@@ -2,7 +2,7 @@
 
 use std::collections::HashMap;
 
-use crate::ast::{Block, ClassDecl, Expr, MethodDecl, Stmt, StructDecl, StructField};
+use crate::ast::{Block, ClassDecl, Expr, MethodDecl, MethodParam, Stmt, StructDecl, StructField, TypeRef};
 use crate::di::ResolvedDi;
 use crate::diagnostic::Diagnostic;
 use crate::sem::builtin::{MAP_BUILTIN, PG_CONNECTION_BUILTIN};
@@ -15,6 +15,10 @@ pub const PRIMITIVE_BOOLEAN: &str = "boolean";
 pub const PRIMITIVE_STRING: &str = "string";
 /// FFI・`this` 受け渡し用の不透明ポインタ（LLVM `ptr`）。
 pub const PRIMITIVE_NATIVE: &str = "native";
+/// ORM 仮引数: テーブルハンドル（`from(table: table)`）。
+pub const SQL_TABLE_TYPE: &str = "table";
+/// ORM 残余仮引数: 列ブランド（`select(...col: column)`）。
+pub const SQL_COLUMN_TYPE: &str = "column";
 
 pub const HTTP_SERVE_METHOD: &str = "serve";
 pub const HTTP_PARSE_QUERY_METHOD: &str = "parseQuery";
@@ -36,20 +40,33 @@ pub enum ValType {
     /// 組み込み `Map<K,V>` instance（`new Map<K,V> { … }`）。
     MapInstance { key_type: String, value_type: String },
     /// 組み込み `List<T>`（JSON デコード・将来の式用）。
-    ListInstance { element_type: String },
+    ListInstance {
+        /// codegen 用の合成 / 名前付き struct 名。
+        element_type: String,
+        /// 推論時の匿名行型（例: `{ id: int, name: string }`）。注釈 `List<UserRow>` では `None`。
+        anon_element: Option<Box<ValType>>,
+    },
+    /// 匿名 struct 型（`{ id: int, name: string }`）。`select` 投影の推論専用。
+    AnonStruct(Vec<(String, ValType)>),
     /// 組み込み `PgConnection.open` の戻り（不透明ハンドル、`ptr`）。
     PgConnectionInstance,
     /// `field?: T`（`T` はプリミティブ）。値が無い状態を `null` で表す。
     Nullable(Box<ValType>),
-    /// `@Table` 合成ハンドル（例: `users`）。
+    /// `pgTable` 合成ハンドル（例: `users`）。
     TableHandle { sql_table: String },
-    /// `users.id`
-    ColumnRef { sql_table: String, column: String },
-    /// `pg.from(…).select(…)` ビルダー（コンパイル時のみ）。
-    PgQuery {
+    /// `users.id`（catalog 列ブランド — コンパイル時のみ）。
+    ColumnBrand {
+        brand: String,
         sql_table: String,
-        columns: Vec<String>,
+        column: String,
+        value_type_name: String,
     },
+    /// DI 注入クラスのインスタンス（ランタイムは `ptr` / `native` と同じ）。
+    ClassInstance(String),
+    /// メソッド仮引数 `table`（実引数は `TableHandle` のみ）。
+    SqlTableParam,
+    /// メソッド仮引数 `column`（実引数は `ColumnBrand` のみ）。
+    SqlColumnParam,
 }
 
 fn resolve_named_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagnostic> {
@@ -62,6 +79,208 @@ fn resolve_named_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagn
         return Ok(ValType::Struct(type_name.to_string()));
     }
     Err(Diagnostic::new(format!("未知の型です: {type_name}")))
+}
+
+fn resolve_method_return_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagnostic> {
+    let base = split_angle_type(type_name)
+        .map(|(b, _)| b)
+        .unwrap_or_else(|| type_name.to_string());
+    if let Some(v) = primitive_name_to_val(&base) {
+        return Ok(v);
+    }
+    if di.structs.contains_key(&base) {
+        return Ok(ValType::Struct(base));
+    }
+    if di.classes.contains_key(&base) {
+        return Ok(ValType::ClassInstance(base));
+    }
+    Err(Diagnostic::new(format!("メソッド戻り型が不正です: {type_name}")))
+}
+
+/// メソッド実引数・extern 実引数（コンパイル時ブランド → `native` など）。
+pub fn method_arg_assignable(expected: &ValType, got: &ValType) -> bool {
+    if expected == got {
+        return true;
+    }
+    if matches!(expected, ValType::Native) {
+        return matches!(
+            got,
+            ValType::Native
+                | ValType::ClassInstance(_)
+                | ValType::Struct(_)
+                | ValType::SqlTableParam
+                | ValType::TableHandle { .. }
+        );
+    }
+    if matches!(expected, ValType::SqlTableParam) {
+        return matches!(got, ValType::TableHandle { .. } | ValType::Struct(_));
+    }
+    if matches!(expected, ValType::SqlColumnParam) {
+        return matches!(got, ValType::ColumnBrand { .. });
+    }
+    false
+}
+
+fn method_return_compatible(declared: &ValType, got: &ValType) -> bool {
+    if declared == got {
+        return true;
+    }
+    if let ValType::ClassInstance(_) = declared {
+        return matches!(got, ValType::ClassInstance(_) | ValType::Native);
+    }
+    false
+}
+
+/// `let x: List<UserRow> = …` の注釈型。
+pub fn resolve_type_ref(di: &ResolvedDi, tr: &TypeRef) -> Result<ValType, Diagnostic> {
+    match tr.name.as_str() {
+        LIST_BUILTIN => {
+            if tr.type_args.len() != 1 {
+                return Err(Diagnostic::new(
+                    "List 注釈は型引数 1 個です（例: List<UserRow>）".to_string(),
+                ));
+            }
+            let elem_tr = crate::ast::TypeRef {
+                name: tr.type_args[0].clone(),
+                type_args: Vec::new(),
+            };
+            let elem_ty = if tr.type_args[0].contains('_') || di.structs.contains_key(&tr.type_args[0]) {
+                resolve_type_ref(di, &elem_tr)?
+            } else if tr.type_args[0].chars().next().is_some_and(|c| c.is_ascii_lowercase())
+                && crate::sem::pg_table::resolve_select_row_type(&di.structs, &tr.type_args[0]).is_some()
+            {
+                resolve_type_ref(
+                    di,
+                    &crate::ast::TypeRef {
+                        name: "SelectRow".to_string(),
+                        type_args: vec![tr.type_args[0].clone()],
+                    },
+                )?
+            } else {
+                resolve_type_ref(di, &elem_tr)?
+            };
+            let element_type = match elem_ty {
+                ValType::Struct(n) => n,
+                _ => {
+                    return Err(Diagnostic::new(
+                        "List の要素型は struct である必要があります".to_string(),
+                    ));
+                }
+            };
+            Ok(ValType::ListInstance {
+                element_type,
+                anon_element: None,
+            })
+        }
+        MAP_BUILTIN => Err(Diagnostic::new(
+            "let 注釈の Map は未対応です".to_string(),
+        )),
+        "SelectRow" => {
+            if tr.type_args.len() != 1 {
+                return Err(Diagnostic::new(
+                    "SelectRow 注釈は型引数 1 個です（例: SelectRow<users>）".to_string(),
+                ));
+            }
+            let table = &tr.type_args[0];
+            let name = crate::sem::pg_table::resolve_select_row_type(&di.structs, table)
+                .ok_or_else(|| {
+                    Diagnostic::new(format!(
+                        "SelectRow<{table}> は未登録です（`pgTable` でスキーマを定義してください）"
+                    ))
+                })?;
+            Ok(ValType::Struct(name))
+        }
+        _ => {
+            if !tr.type_args.is_empty() {
+                return Err(Diagnostic::new(format!(
+                    "型 `{}` に型引数は付けられません",
+                    tr.name
+                )));
+            }
+            resolve_named_type(di, &tr.name)
+        }
+    }
+}
+
+/// 診断用の型表示（匿名 struct を `{ id: int, … }` 形式で出す）。
+pub fn format_val_type(ty: &ValType) -> String {
+    match ty {
+        ValType::ListInstance {
+            anon_element: Some(inner),
+            ..
+        } => format!("List<{}>", format_val_type(inner)),
+        ValType::ListInstance { element_type, .. } => format!("List<{element_type}>"),
+        ValType::AnonStruct(fields) => format!(
+            "{{ {} }}",
+            fields
+                .iter()
+                .map(|(n, t)| format!("{n}: {}", format_val_type(t)))
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        ValType::Nullable(inner) => format!("{}?", format_val_type(inner)),
+        ValType::Struct(name) => name.clone(),
+        ValType::ClassInstance(name) => name.clone(),
+        ValType::Double => "double".to_string(),
+        ValType::Int => "int".to_string(),
+        ValType::Bool => "boolean".to_string(),
+        ValType::String => "string".to_string(),
+        other => format!("{other:?}"),
+    }
+}
+
+/// `let` 注釈と推論結果の互換（`List<UserRow>` ≒ `List<{ id: int, … }>`）。
+pub fn val_types_assignable(di: &ResolvedDi, expected: &ValType, got: &ValType) -> bool {
+    if expected == got {
+        return true;
+    }
+    match (expected, got) {
+        (
+            ValType::ListInstance {
+                element_type: exp_elem,
+                anon_element: None,
+            },
+            ValType::ListInstance {
+                anon_element: Some(anon),
+                ..
+            },
+        ) => anon_struct_matches_named(di, anon, exp_elem),
+        _ => false,
+    }
+}
+
+fn anon_struct_matches_named(di: &ResolvedDi, anon: &ValType, struct_name: &str) -> bool {
+    let ValType::AnonStruct(anon_fields) = anon else {
+        return false;
+    };
+    let Some(decl) = di.structs.get(struct_name) else {
+        return false;
+    };
+    if decl.fields.len() != anon_fields.len() {
+        return false;
+    }
+    for (sf, (an, aty)) in decl.fields.iter().zip(anon_fields.iter()) {
+        if sf.name != *an {
+            return false;
+        }
+        let expected_ty = field_val_type(di, sf);
+        let Ok(expected_ty) = expected_ty else {
+            return false;
+        };
+        if &expected_ty != aty {
+            return false;
+        }
+    }
+    true
+}
+
+fn field_val_type(di: &ResolvedDi, f: &StructField) -> Result<ValType, Diagnostic> {
+    let inner = resolve_field_inner(f, di)?;
+    Ok(if f.nullable {
+        ValType::Nullable(Box::new(inner))
+    } else {
+        inner
+    })
 }
 
 fn resolve_field_inner(field: &StructField, di: &ResolvedDi) -> Result<ValType, Diagnostic> {
@@ -80,6 +299,7 @@ fn resolve_field_inner(field: &StructField, di: &ResolvedDi) -> Result<ValType, 
             }
             Ok(ValType::ListInstance {
                 element_type: elem.clone(),
+                anon_element: None,
             })
         }
         MAP_BUILTIN => {
@@ -104,7 +324,17 @@ fn resolve_field_inner(field: &StructField, di: &ResolvedDi) -> Result<ValType, 
                 value_type: vt.clone(),
             })
         }
-        _ => resolve_named_type(di, &field.type_name),
+        _ => {
+            if let Some(meta) = di.decorator_artifacts.column_brands.get(&field.type_name) {
+                return Ok(ValType::ColumnBrand {
+                    brand: field.type_name.clone(),
+                    sql_table: meta.sql_table.clone(),
+                    column: meta.column.clone(),
+                    value_type_name: meta.value_type_name.clone(),
+                });
+            }
+            resolve_named_type(di, &field.type_name)
+        }
     }
 }
 
@@ -136,9 +366,27 @@ pub fn struct_field_val_type(
     struct_name: &str,
     field: &str,
 ) -> Result<ValType, Diagnostic> {
-    let st = di.structs.get(struct_name).ok_or_else(|| {
+    struct_field_val_type_decl(di.structs.get(struct_name), di, struct_name, field)
+}
+
+fn struct_field_val_type_in_ctx(
+    ctx: &MethodTypes<'_>,
+    struct_name: &str,
+    field: &str,
+) -> Result<ValType, Diagnostic> {
+    let st = lookup_struct_decl(ctx, struct_name).ok_or_else(|| {
         Diagnostic::new(format!("struct が見つかりません: {struct_name}"))
     })?;
+    struct_field_val_type_decl(Some(st), ctx.di, struct_name, field)
+}
+
+fn struct_field_val_type_decl(
+    st: Option<&crate::ast::StructDecl>,
+    di: &ResolvedDi,
+    struct_name: &str,
+    field: &str,
+) -> Result<ValType, Diagnostic> {
+    let st = st.ok_or_else(|| Diagnostic::new(format!("struct が見つかりません: {struct_name}")))?;
     let f = st
         .fields
         .iter()
@@ -147,7 +395,7 @@ pub fn struct_field_val_type(
     struct_field_decl_type(f, di)
 }
 
-fn primitive_name_to_val(name: &str) -> Option<ValType> {
+pub(crate) fn primitive_name_to_val(name: &str) -> Option<ValType> {
     match name {
         PRIMITIVE_DOUBLE => Some(ValType::Double),
         PRIMITIVE_INT => Some(ValType::Int),
@@ -213,6 +461,9 @@ pub fn method_return_type(
         .ok_or_else(|| {
             Diagnostic::new(format!("class {class_name} にメソッド {method} がありません"))
         })?;
+    if let Some(rt) = &m.return_type_name {
+        return resolve_method_return_type(di, rt);
+    }
     let mut scratch = HashMap::new();
     infer_method_return_core(di, class, m, &mut scratch, false)
 }
@@ -253,6 +504,20 @@ fn infer_method_return_core(
         params: method_param_set(di, method)?,
         locals: HashMap::new(),
     };
+    if let Some(rt) = &method.return_type_name {
+        let declared = resolve_method_return_type(di, rt)?;
+        for stmt in &method.body.stmts {
+            if let Stmt::Return(expr) = stmt {
+                let got = infer_expr(&mut ctx, expr, &where_at)?;
+                if !method_return_compatible(&declared, &got) {
+                    return Err(Diagnostic::new(format!(
+                        "{where_at}: return の型 {got:?} は宣言 {declared:?} と一致しません"
+                    )));
+                }
+            }
+        }
+        return finish_method_return_ty(di, class, method, declared, enforce_http_return_rules, &where_at);
+    }
     let mut found: Option<ValType> = None;
     for stmt in &method.body.stmts {
         if let Some(ty) = return_type_from_stmt(&mut ctx, stmt, &where_at)? {
@@ -272,6 +537,17 @@ fn infer_method_return_core(
             "{where_at}: return がないか、return の型を決定できません"
         ))
     })?;
+    finish_method_return_ty(di, class, method, ty, enforce_http_return_rules, &where_at)
+}
+
+fn finish_method_return_ty(
+    di: &ResolvedDi,
+    class: &ClassDecl,
+    method: &MethodDecl,
+    ty: ValType,
+    enforce_http_return_rules: bool,
+    where_at: &str,
+) -> Result<ValType, Diagnostic> {
     if enforce_http_return_rules {
         if matches!(&ty, ValType::Struct(name) if name != HTTP_RESPONSE_STRUCT) {
             return Err(Diagnostic::new(format!(
@@ -284,6 +560,7 @@ fn infer_method_return_core(
             )));
         }
     }
+    let _ = (class, method);
     Ok(ty)
 }
 
@@ -294,6 +571,81 @@ pub(crate) struct MethodTypes<'a> {
     pub(crate) extra_structs: &'a mut HashMap<String, StructDecl>,
     pub(crate) params: HashMap<String, ValType>,
     pub(crate) locals: HashMap<String, ValType>,
+}
+
+pub fn method_variadic_param<'a>(method: &'a MethodDecl) -> Option<&'a MethodParam> {
+    method.params.iter().find(|p| p.is_variadic)
+}
+
+pub fn method_min_argc(method: &MethodDecl) -> usize {
+    method
+        .params
+        .iter()
+        .filter(|p| !p.is_variadic)
+        .count()
+}
+
+pub fn validate_method_arg_count(method: &MethodDecl, argc: usize) -> Result<(), Diagnostic> {
+    let fixed = method_min_argc(method);
+    let variadic = method_variadic_param(method);
+    if let Some(v) = variadic {
+        let min = if method.params.len() == 1 && v.is_variadic {
+            1
+        } else {
+            fixed
+        };
+        if argc < min {
+            return Err(Diagnostic::new(format!(
+                "引数の個数が足りません（{} 個以上、いま: {} 個）",
+                min, argc
+            )));
+        }
+        return Ok(());
+    }
+    if argc != method.params.len() {
+        return Err(Diagnostic::new(format!(
+            "引数の個数が合いません（期待 {} 個、いま: {} 個）",
+            method.params.len(),
+            argc
+        )));
+    }
+    Ok(())
+}
+
+pub fn check_method_call_args(
+    ctx: &mut MethodTypes<'_>,
+    method: &MethodDecl,
+    args: &[Expr],
+    span: &Option<crate::ast::SourceSpan>,
+    where_at: &str,
+    di: &ResolvedDi,
+) -> Result<(), Diagnostic> {
+    validate_method_arg_count(method, args.len()).map_err(|d| span_diag(span, d.message))?;
+    let param_tys = method_param_types(di, method)?;
+    let fixed_params: Vec<&MethodParam> = method.params.iter().filter(|p| !p.is_variadic).collect();
+    let var_param = method_variadic_param(method);
+    for (i, arg) in args.iter().enumerate() {
+        let p = if i < fixed_params.len() {
+            fixed_params[i]
+        } else {
+            var_param.ok_or_else(|| Diagnostic::new("内部エラー: 残余仮引数がありません".to_string()))?
+        };
+        let at = infer_expr(ctx, arg, where_at)?;
+        let expected = param_tys
+            .get(&p.name)
+            .cloned()
+            .ok_or_else(|| Diagnostic::new("内部エラー: 仮引数型がありません".to_string()))?;
+        if !method_arg_assignable(&expected, &at) {
+            return Err(span_diag(
+                span,
+                format!(
+                    "引数 `{}` の型が合いません（期待 {expected:?}、いま {at:?}）",
+                    p.name
+                ),
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub fn method_param_types(
@@ -308,13 +660,39 @@ pub fn method_param_types(
     Ok(m)
 }
 
+fn split_angle_type(type_name: &str) -> Option<(String, Vec<String>)> {
+    let lt = type_name.find('<')?;
+    let base = type_name[..lt].trim().to_string();
+    let rest = &type_name[lt + 1..];
+    let gt = rest.rfind('>')?;
+    let inner = rest[..gt].trim();
+    if inner.is_empty() {
+        return None;
+    }
+    let args = inner
+        .split(',')
+        .map(|s| s.trim().to_string())
+        .collect();
+    Some((base, args))
+}
+
 fn resolve_method_param_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagnostic> {
-    let nullable = type_name.ends_with('?');
+    let nullable = type_name.ends_with('?') && !type_name.ends_with("?>");
     let base = if nullable {
         &type_name[..type_name.len().wrapping_sub(1)]
     } else {
         type_name
     };
+    if let Some((generic_base, args)) = split_angle_type(base) {
+        if generic_base == "Column" && args.len() == 2 && args[1] == "?" {
+            if nullable {
+                return Err(Diagnostic::new(
+                    "`Column<…, ?>` 仮引数に nullable は使えません".to_string(),
+                ));
+            }
+            return Ok(ValType::SqlColumnParam);
+        }
+    }
     if base == PG_CONNECTION_BUILTIN {
         let inner = ValType::PgConnectionInstance;
         return if nullable {
@@ -323,7 +701,23 @@ fn resolve_method_param_type(di: &ResolvedDi, type_name: &str) -> Result<ValType
             Ok(inner)
         };
     }
-    let inner = resolve_named_type(di, base)?;
+    if base == SQL_TABLE_TYPE {
+        if nullable {
+            return Err(Diagnostic::new("`table` 仮引数に nullable は使えません".to_string()));
+        }
+        return Ok(ValType::SqlTableParam);
+    }
+    if base == SQL_COLUMN_TYPE {
+        if nullable {
+            return Err(Diagnostic::new("`column` 仮引数に nullable は使えません".to_string()));
+        }
+        return Ok(ValType::SqlColumnParam);
+    }
+    let inner = if let Some(v) = primitive_name_to_val(base) {
+        v
+    } else {
+        resolve_named_type(di, base)?
+    };
     if di.classes.contains_key(base) {
         return Err(Diagnostic::new(format!(
             "メソッド仮引数にクラス型 `{base}` は使えません（struct・プリミティブ・nullable・PgConnection のみ）"
@@ -347,13 +741,26 @@ fn return_type_from_stmt(
 ) -> Result<Option<ValType>, Diagnostic> {
     match stmt {
         Stmt::Return(expr) => Ok(Some(infer_expr(ctx, expr, where_at)?)),
-        Stmt::Let { name, init } => {
-            if let Some(init) = init {
-                let ty = infer_expr(ctx, init, where_at)?;
-                ctx.locals.insert(name.clone(), ty);
+        Stmt::Let { name, type_ann, init } => {
+            let ty = if let Some(tr) = type_ann {
+                let ann = resolve_type_ref(ctx.di, tr)?;
+                if let Some(init) = init {
+                    let got = infer_expr(ctx, init, where_at)?;
+                    if !val_types_assignable(ctx.di, &ann, &got) {
+                        return Err(Diagnostic::new(format!(
+                            "{where_at}: 型注釈 {} と式の型 {} が一致しません",
+                            format_val_type(&ann),
+                            format_val_type(&got)
+                        )));
+                    }
+                }
+                ann
+            } else if let Some(init) = init {
+                infer_expr(ctx, init, where_at)?
             } else {
-                ctx.locals.insert(name.clone(), ValType::Double);
-            }
+                ValType::Double
+            };
+            ctx.locals.insert(name.clone(), ty);
             Ok(None)
         }
         Stmt::If {
@@ -414,6 +821,19 @@ fn return_types_from_block(
     Ok(found)
 }
 
+fn infer_anon_struct_lit(
+    ctx: &mut MethodTypes<'_>,
+    fields: &[(String, Expr)],
+    where_at: &str,
+) -> Result<ValType, Diagnostic> {
+    let mut out = Vec::with_capacity(fields.len());
+    for (name, expr) in fields {
+        let ty = infer_expr(ctx, expr, where_at)?;
+        out.push((name.clone(), ty));
+    }
+    Ok(ValType::AnonStruct(out))
+}
+
 pub(crate) fn infer_expr(
     ctx: &mut MethodTypes<'_>,
     expr: &Expr,
@@ -428,7 +848,7 @@ pub(crate) fn infer_expr(
             "null リテラルは struct 初期化など期待型が決まる文脈でのみ使えます",
         )),
         Expr::String(_) => Ok(ValType::String),
-        Expr::This => Ok(ValType::Native),
+        Expr::This => Ok(ValType::ClassInstance(ctx.class.name.clone())),
         Expr::Variable { name, span } => {
             if let Some(ty) = ctx.params.get(name) {
                 return Ok(ty.clone());
@@ -436,7 +856,10 @@ pub(crate) fn infer_expr(
             if let Some(ty) = ctx.locals.get(name) {
                 return Ok(ty.clone());
             }
-            if let Some(ty) = crate::sem::db::query::resolve_table_handle_type(
+            if let Some(ty) = ctx.di.imported_globals.get(name) {
+                return Ok(ty.clone());
+            }
+            if let Some(ty) = crate::sem::pg_query::resolve_table_handle_type(
                 &ctx.di.decorator_artifacts.table_catalog,
                 name,
             ) {
@@ -514,19 +937,42 @@ pub(crate) fn infer_expr(
             }
             Ok(tt)
         }
+        Expr::Index { object, index } => {
+            if infer_expr(ctx, index, where_at)? != ValType::Int {
+                return Err(err(where_at, "添字は int である必要があります"));
+            }
+            let ot = infer_expr(ctx, object, where_at)?;
+            let ValType::ListInstance { element_type, .. } = ot else {
+                return Err(err(where_at, "添字 `[]` は List に対してのみ使えます"));
+            };
+            if let Some(v) = primitive_name_to_val(&element_type) {
+                return Ok(v);
+            }
+            if ctx.di.structs.contains_key(&element_type) {
+                return Ok(ValType::Struct(element_type));
+            }
+            Err(err(
+                where_at,
+                format!("List<{element_type}> の要素型は添字アクセスできません"),
+            ))
+        }
         Expr::Field { object, field } => {
             if matches!(object.as_ref(), Expr::This) {
-                if field_type(ctx.class, field).is_none() {
-                    return Err(err(where_at, format!("未知のフィールドです: {field}")));
+                let ty_name = field_type(ctx.class, field)
+                    .ok_or_else(|| err(where_at, format!("未知のフィールドです: {field}")))?;
+                if is_primitive_type(ty_name) {
+                    return Err(err(
+                        where_at,
+                        format!(
+                            "this.{field} は値として使えません（メソッド呼び出しを使ってください）"
+                        ),
+                    ));
                 }
-                return Err(err(
-                    where_at,
-                    format!("this.{field} は値として使えません（メソッド呼び出しを使ってください）"),
-                ));
+                return Ok(ValType::ClassInstance(ty_name.to_string()));
             }
             let ot = infer_expr(ctx, object, where_at)?;
             if let ValType::TableHandle { sql_table } = ot {
-                if let Some(ty) = crate::sem::db::query::resolve_column_ref_on_table(
+                if let Some(ty) = crate::sem::pg_query::resolve_column_ref_on_table(
                     &ctx.di.decorator_artifacts.table_catalog,
                     &sql_table,
                     field,
@@ -541,7 +987,7 @@ pub(crate) fn infer_expr(
             let ValType::Struct(struct_name) = ot else {
                 return Err(err(where_at, "フィールドアクセスは struct 変数に対してのみできます（MVP）"));
             };
-            struct_field_val_type(ctx.di, &struct_name, field)
+            struct_field_val_type_in_ctx(ctx, &struct_name, field)
         }
         Expr::StructLit { type_name, .. } => Err(err(
             where_at,
@@ -549,10 +995,7 @@ pub(crate) fn infer_expr(
                 "`{type_name} {{ … }}` は使えません。`new {type_name} {{ … }}` を使ってください"
             ),
         )),
-        Expr::AnonStructLit { .. } => Err(err(
-            where_at,
-            "匿名 struct `{ … }` は式単体では使えません（`new Map<…> { (\"k\", { x: … }) }` の右側など）",
-        )),
+        Expr::AnonStructLit { fields } => infer_anon_struct_lit(ctx, fields, where_at),
         Expr::New {
             type_name,
             type_args,
@@ -562,6 +1005,8 @@ pub(crate) fn infer_expr(
         } => {
             if type_name == MAP_BUILTIN {
                 infer_new_map(ctx, type_name, type_args, entries, struct_fields, span, where_at)
+            } else if type_name == crate::sem::tuple::TUPLE_BUILTIN {
+                infer_new_tuple(ctx, type_args, entries, struct_fields, span, where_at)
             } else {
                 infer_new_struct(ctx, type_name, type_args, entries, struct_fields, span, where_at)
             }
@@ -570,6 +1015,7 @@ pub(crate) fn infer_expr(
             where_at,
             "配列リテラルは式単体では使えません（select([users.id, …]) の引数など）",
         )),
+        Expr::TupleLit { elements } => infer_tuple_lit(ctx, elements, where_at),
         Expr::MethodCall {
             receiver,
             method,
@@ -577,10 +1023,42 @@ pub(crate) fn infer_expr(
             args,
             span,
         } => {
-            if let Some(ty) = crate::sem::db::query::try_infer_pg_query_method(
-                ctx, receiver, method, args, where_at,
-            )? {
-                return Ok(ty);
+            if let Expr::MethodCall { .. } = receiver.as_ref() {
+                let recv_ty = infer_expr(ctx, receiver, where_at)?;
+                let ValType::ClassInstance(recv_class) = recv_ty else {
+                    return Err(span_diag(
+                        span,
+                        "メソッドチェインの受け手はクラスインスタンスである必要があります",
+                    ));
+                };
+                let m = ctx
+                    .di
+                    .classes
+                    .get(&recv_class)
+                    .ok_or_else(|| err(where_at, format!("クラスが見つかりません: {recv_class}")))?
+                    .methods
+                    .iter()
+                    .find(|m| m.name == *method)
+                    .ok_or_else(|| {
+                        span_diag(
+                            span,
+                            format!("class {recv_class} にメソッド {method} がありません"),
+                        )
+                    })?;
+                check_method_call_args(ctx, m, args, span, where_at, ctx.di)?;
+                if recv_class == crate::sem::pg_query::PG_QUERY_CLASS && method == "many" {
+                    if !args.is_empty() {
+                        return Err(span_diag(span, "many() に引数は付けられません".to_string()));
+                    }
+                    return crate::sem::pg_query::try_infer_pg_many_return(ctx, receiver, where_at)?
+                        .ok_or_else(|| {
+                            span_diag(
+                                span,
+                                "many() は pg.from(テーブル).select(列…).many() の末尾でのみ使えます",
+                            )
+                        });
+                }
+                return method_return_type(ctx.di, &recv_class, method);
             }
             if let Expr::Variable { name, .. } = receiver.as_ref() {
                 if name == KV_BUILTIN {
@@ -632,15 +1110,18 @@ pub(crate) fn infer_expr(
                     if args.is_empty() {
                         return Err(span_diag(
                             span,
-                            "console.log には引数が 1 個以上必要です（すべて double）",
+                            "console.log には引数が 1 個以上必要です",
                         ));
                     }
                     for arg in args {
-                        if infer_expr(ctx, arg, where_at)? != ValType::Double {
-                            return Err(span_diag(
-                                span,
-                                "console.log の引数はすべて double です（MVP）",
-                            ));
+                        match infer_expr(ctx, arg, where_at)? {
+                            ValType::Double | ValType::Int | ValType::String => {}
+                            _ => {
+                                return Err(span_diag(
+                                    span,
+                                    "console.log の引数は double / int / string のみです（MVP）",
+                                ));
+                            }
                         }
                     }
                     return Ok(ValType::Double);
@@ -649,7 +1130,7 @@ pub(crate) fn infer_expr(
                     let value_type = value_type.clone();
                     return infer_map_instance_method(ctx, method, args, span, where_at, &value_type);
                 }
-                if let Some(ValType::ListInstance { element_type }) = ctx.locals.get(name) {
+                if let Some(ValType::ListInstance { element_type, .. }) = ctx.locals.get(name) {
                     let element_type = element_type.clone();
                     return infer_list_instance_method(ctx, method, args, span, where_at, &element_type);
                 }
@@ -726,33 +1207,7 @@ pub(crate) fn infer_expr(
                         format!("class {recv_class} にメソッド {method} がありません（{at}）"),
                     )
                 })?;
-            if args.len() != m.params.len() {
-                return Err(span_diag(
-                    span,
-                    format!(
-                        "引数の個数が合いません: {recv_class}.{method} は {} 個（いま: {}）",
-                        m.params.len(),
-                        args.len()
-                    ),
-                ));
-            }
-            let param_tys = method_param_types(ctx.di, m)?;
-            for (arg, p) in args.iter().zip(&m.params) {
-                let at = infer_expr(ctx, arg, where_at)?;
-                let expected = param_tys
-                    .get(&p.name)
-                    .cloned()
-                    .ok_or_else(|| Diagnostic::new("内部エラー: 仮引数型がありません".to_string()))?;
-                if at != expected {
-                    return Err(span_diag(
-                        span,
-                        format!(
-                            "引数 `{}` の型が合いません（期待 {expected:?}、いま {at:?}）",
-                            p.name
-                        ),
-                    ));
-                }
-            }
+            check_method_call_args(ctx, m, args, span, where_at, ctx.di)?;
             method_return_type(ctx.di, &recv_class, method)
         }
         Expr::Call { callee, args, .. } => infer_extern_call(ctx, callee, args, where_at),
@@ -777,9 +1232,9 @@ fn check_struct_literal(
     fields: &[(String, Expr)],
     where_at: &str,
 ) -> Result<(), Diagnostic> {
-    let st = ctx.di.structs.get(type_name).ok_or_else(|| {
-        Diagnostic::new(format!("{where_at}: 未知の struct です: {type_name}"))
-    })?;
+    let st = lookup_struct_decl(ctx, type_name)
+        .ok_or_else(|| Diagnostic::new(format!("{where_at}: 未知の struct です: {type_name}")))?
+        .clone();
     for decl in &st.fields {
         let Some((_, lit_expr)) = fields.iter().find(|(n, _)| n == &decl.name) else {
             if decl.nullable {
@@ -830,6 +1285,97 @@ fn check_struct_literal(
     Ok(())
 }
 
+fn lookup_struct_decl<'a>(
+    ctx: &'a MethodTypes<'_>,
+    name: &str,
+) -> Option<&'a crate::ast::StructDecl> {
+    ctx.di
+        .structs
+        .get(name)
+        .or_else(|| ctx.extra_structs.get(name))
+}
+
+fn infer_tuple_lit(
+    ctx: &mut MethodTypes<'_>,
+    elements: &[Expr],
+    where_at: &str,
+) -> Result<ValType, Diagnostic> {
+    if elements.len() < 2 {
+        return Err(err(
+            where_at,
+            "タプルは 2 要素以上必要です（例: `(users.id, users.name)`）",
+        ));
+    }
+    let mut type_args = Vec::with_capacity(elements.len());
+    let mut elem_types = Vec::with_capacity(elements.len());
+    for e in elements {
+        let ty = infer_expr(ctx, e, where_at)?;
+        type_args.push(crate::sem::tuple::tuple_type_name_for_val(&ty).map_err(|d| {
+            err(where_at, d.message)
+        })?);
+        elem_types.push(ty);
+    }
+    let inst = crate::sem::tuple::ensure_tuple_monomorph(ctx.extra_structs, &type_args)
+        .map_err(|d| err(where_at, d.message))?;
+    let st = lookup_struct_decl(ctx, &inst)
+        .ok_or_else(|| err(where_at, format!("内部エラー: タプル `{inst}` がありません")))?;
+    for (i, (e, field)) in elements.iter().zip(st.fields.iter()).enumerate() {
+        let got = &elem_types[i];
+        let expected = struct_field_decl_type(field, ctx.di)?;
+        if got != &expected {
+            return Err(err(
+                where_at,
+                format!(
+                    "タプル要素 {i} の型が一致しません（期待 {expected:?}、いま {got:?}）"
+                ),
+            ));
+        }
+        let _ = e;
+    }
+    Ok(ValType::Struct(inst))
+}
+
+fn validate_tuple_element_type_name(di: &ResolvedDi, name: &str) -> Result<(), Diagnostic> {
+    if is_primitive_type(name) || di.structs.contains_key(name) {
+        return Ok(());
+    }
+    if di.decorator_artifacts.column_brands.contains_key(name) {
+        return Ok(());
+    }
+    Err(Diagnostic::new(format!(
+        "Tuple の型引数 `{name}` は未知です（プリミティブ・struct・列ブランド）"
+    )))
+}
+
+fn infer_new_tuple(
+    ctx: &mut MethodTypes<'_>,
+    type_args: &[String],
+    entries: &[(Expr, Expr)],
+    struct_fields: &[(String, Expr)],
+    span: &Option<crate::ast::SourceSpan>,
+    where_at: &str,
+) -> Result<ValType, Diagnostic> {
+    if !entries.is_empty() {
+        return Err(span_diag(
+            span,
+            "Tuple の初期化は `new Tuple<int, string> { _0: …, _1: … }` 形式です",
+        ));
+    }
+    if type_args.len() < 2 {
+        return Err(span_diag(
+            span,
+            "Tuple の型引数は 2 個以上必要です（例: Tuple<int, string>）",
+        ));
+    }
+    for arg in type_args {
+        validate_tuple_element_type_name(ctx.di, arg).map_err(|d| span_diag(span, d.message))?;
+    }
+    let inst = crate::sem::tuple::ensure_tuple_monomorph(ctx.extra_structs, type_args)
+        .map_err(|d| span_diag(span, d.message))?;
+    check_struct_literal(ctx, &inst, struct_fields, where_at)?;
+    Ok(ValType::Struct(inst))
+}
+
 fn infer_new_struct(
     ctx: &mut MethodTypes<'_>,
     type_name: &str,
@@ -839,26 +1385,34 @@ fn infer_new_struct(
     span: &Option<crate::ast::SourceSpan>,
     where_at: &str,
 ) -> Result<ValType, Diagnostic> {
-    if !type_args.is_empty() {
-        return Err(span_diag(
-            span,
-            format!("`new {type_name}<…>` は MVP では未対応です（struct は型引数なしの `new {type_name} {{ … }}`）"),
-        ));
-    }
     if !entries.is_empty() {
         return Err(span_diag(
             span,
             "struct の初期化は `new Point { x: …, y: … }` 形式です（Map の `(key, value)` 構文ではありません）",
         ));
     }
-    if !ctx.di.structs.contains_key(type_name) {
-        return Err(span_diag(
-            span,
-            format!("struct `{type_name}` が見つかりません"),
-        ));
-    }
-    check_struct_literal(ctx, type_name, struct_fields, where_at)?;
-    Ok(ValType::Struct(type_name.to_string()))
+    let decl = ctx.di.structs.get(type_name).ok_or_else(|| {
+        span_diag(span, format!("struct `{type_name}` が見つかりません"))
+    })?;
+    let inst_name = if decl.type_params.is_empty() {
+        if !type_args.is_empty() {
+            return Err(span_diag(
+                span,
+                format!("struct `{type_name}` に型引数は付けられません"),
+            ));
+        }
+        type_name.to_string()
+    } else {
+        let name = crate::sem::generics::ensure_monomorph_in_map(
+            ctx.extra_structs,
+            decl,
+            type_args,
+        )
+        .map_err(|d| span_diag(span, d.message))?;
+        name
+    };
+    check_struct_literal(ctx, &inst_name, struct_fields, where_at)?;
+    Ok(ValType::Struct(inst_name))
 }
 
 fn infer_new_map(
@@ -958,7 +1512,7 @@ fn infer_map_value_expr(
 
 pub(crate) fn list_element_type_name(ty: &ValType) -> Option<String> {
     match ty {
-        ValType::ListInstance { element_type } => Some(element_type.clone()),
+        ValType::ListInstance { element_type, .. } => Some(element_type.clone()),
         ValType::Nullable(inner) => list_element_type_name(inner.as_ref()),
         _ => None,
     }
@@ -1469,7 +2023,7 @@ fn infer_extern_call(
             .get(&p.name)
             .cloned()
             .ok_or_else(|| Diagnostic::new("内部エラー: 仮引数型がありません".to_string()))?;
-        if at != expected {
+        if !method_arg_assignable(&expected, &at) {
             return Err(err(
                 where_at,
                 format!(

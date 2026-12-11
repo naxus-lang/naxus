@@ -1,5 +1,5 @@
-import { Pg } from 'stdlib/db/pg';
-import { PgSettings } from '../pg/pg-settings.nx';
+import { Pg } from 'stdlib/db/pg.nx';
+import { naxus_pg_ds_select } from 'packages/naxus-db-orm/pg-ffi.nx';
 import { Transactional } from 'stdlib/db/transactional';
 
 class StatsService {
@@ -7,6 +7,6 @@ class StatsService {
 
   @Transactional()
   probe() {
-    return this.pg.select("SELECT 1");
+    return naxus_pg_ds_select(this.pg, "SELECT 1");
   }
 }

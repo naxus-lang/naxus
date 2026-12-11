@@ -77,14 +77,6 @@ fn method_param_set(method: &MethodDecl) -> HashSet<String> {
     s
 }
 
-fn method_arity(classes: &HashMap<String, ClassDecl>, class_name: &str, method: &str) -> Option<usize> {
-    let class = classes.get(class_name)?;
-    class
-        .methods
-        .iter()
-        .find(|m| m.name == method)
-        .map(|m| m.params.len())
-}
 
 fn check_block(ctx: &mut MethodCheck<'_>, block: &Block, where_at: &str) -> Result<(), Diagnostic> {
     for stmt in &block.stmts {
@@ -107,19 +99,43 @@ impl MethodCheck<'_> {
 
 fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<(), Diagnostic> {
     match stmt {
-        Stmt::Let { name, init } => {
+        Stmt::Let { name, type_ann, init } => {
             if name == "this" {
                 return Err(err(where_at, "this は let で宣言できません"));
             }
             if ctx.params.contains(name) || ctx.locals.contains(name) {
                 return Err(err(where_at, format!("変数 {name} はすでに宣言されています")));
             }
+            let resolved_ann = if let Some(tr) = type_ann {
+                Some(
+                    crate::sem::types::resolve_type_ref(ctx.di, tr)
+                        .map_err(|d| err(where_at, d.message))?,
+                )
+            } else {
+                None
+            };
             if let Some(init) = init {
                 check_expr_uses_locals(init, where_at, &ctx.moved_locals)?;
                 check_expr(ctx, init, where_at)?;
             }
-            let ty = if let Some(init) = init {
-                infer_expr(&mut ctx.types_ctx(), init, where_at)?
+            let mut tcx = ctx.types_ctx();
+            let ty = if let Some(ann) = resolved_ann {
+                if let Some(init) = init {
+                    let got = infer_expr(&mut tcx, init, where_at)?;
+                    if !crate::sem::types::val_types_assignable(ctx.di, &ann, &got) {
+                        return Err(err(
+                            where_at,
+                            format!(
+                                "型注釈 {} と式の型 {} が一致しません",
+                                crate::sem::types::format_val_type(&ann),
+                                crate::sem::types::format_val_type(&got)
+                            ),
+                        ));
+                    }
+                }
+                ann
+            } else if let Some(init) = init {
+                infer_expr(&mut tcx, init, where_at)?
             } else {
                 ValType::Double
             };
@@ -270,7 +286,12 @@ fn check_expr(ctx: &mut MethodCheck<'_>, expr: &Expr, where_at: &str) -> Result<
                 ));
             }
         };
-        let Some(expected) = method_arity(&ctx.di.classes, &recv_class, method) else {
+        let Some(m) = ctx
+            .di
+            .classes
+            .get(&recv_class)
+            .and_then(|c| c.methods.iter().find(|m| m.name == *method))
+        else {
             return Err(span_diag(
                 span,
                 format!(
@@ -278,15 +299,8 @@ fn check_expr(ctx: &mut MethodCheck<'_>, expr: &Expr, where_at: &str) -> Result<
                 ),
             ));
         };
-        if args.len() != expected {
-            return Err(span_diag(
-                span,
-                format!(
-                    "引数の個数が合いません: {recv_class}.{method} は {expected} 個、呼び出しは {} 個",
-                    args.len()
-                ),
-            ));
-        }
+        crate::sem::types::validate_method_arg_count(m, args.len())
+            .map_err(|d| span_diag(span, d.message))?;
     }
     if let Expr::Assign { name, value } = expr {
         if name == "this" {
@@ -321,10 +335,17 @@ fn check_expr(ctx: &mut MethodCheck<'_>, expr: &Expr, where_at: &str) -> Result<
             ));
         }
         if !ctx.params.contains(name) && !ctx.locals.contains(name) {
-            return Err(span_diag(
-                span,
-                format!("未定義の変数です: {name}（{where_at}）"),
-            ));
+            let is_table_handle = crate::sem::pg_query::resolve_table_handle_type(
+                &ctx.di.decorator_artifacts.table_catalog,
+                name,
+            )
+            .is_some();
+            if !is_table_handle {
+                return Err(span_diag(
+                    span,
+                    format!("未定義の変数です: {name}（{where_at}）"),
+                ));
+            }
         }
     }
     infer_expr(&mut ctx.types_ctx(), expr, where_at)?;

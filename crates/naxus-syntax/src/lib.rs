@@ -28,11 +28,16 @@ pub use sem::json::{
     coerce_field, coerce_json_object_to_struct, coerce_struct_field, parse_json_body_for_struct,
     parse_json_object, CoercedField, JsonAtom, JsonCoerceError, JsonFieldError,
 };
+pub use sem::generics::{monomorph_struct_decl, monomorph_struct_name};
+pub use sem::pg_catalog::column_brand_type_name;
+pub use sem::tuple::{tuple_field_name, tuple_monomorph_decl, tuple_monomorph_name, tuple_type_name_for_val, TUPLE_BUILTIN};
+pub use sem::pg_query::{resolve_column_ref_on_table, resolve_table_handle_type};
 pub use sem::layout;
-pub use sem::db::{build_select_sql, plan_pg_many_call, projection_struct_name, PgManyPlan};
+pub use sem::pg_query::{build_select_sql, plan_pg_many_call, projection_struct_name, PgManyPlan};
 pub use sem::types::{
     entry_run_return_type, extern_param_types, extern_return_type, infer_method_return,
-    method_param_types, method_return_type, struct_field_decl_type, nullable_inner, ValType,
+    method_arg_assignable, method_param_types, method_return_type, struct_field_decl_type,
+    nullable_inner, ValType,
     HTTP_HANDLE_METHOD, HTTP_REQUEST_STRUCT,
     HTTP_RESPONSE_STRUCT, HTTP_SERVE_METHOD,
 };

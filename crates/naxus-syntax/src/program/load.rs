@@ -3,8 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::ast::{ClassDecl, FileDecl, FunctionAst, Program, StructDecl, TopLevel};
-use crate::sem::decorators::table::table_handles_exported_from_struct;
+use crate::ast::{ClassDecl, FileDecl, FunctionAst, ModuleExport, Program, StructDecl, TopLevel};
 use crate::naming::{class_to_kebab_stem, kebab_stem_to_class};
 use crate::parser::parse_source_file;
 use crate::sem::builtin::{LIST_BUILTIN, MAP_BUILTIN};
@@ -33,6 +32,8 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
     let mut extern_fns: HashMap<String, FunctionAst> = HashMap::new();
     let mut visiting: HashSet<PathBuf> = HashSet::new();
     let mut loaded_files: HashSet<PathBuf> = HashSet::new();
+    let mut module_exports: Vec<ModuleExport> = Vec::new();
+    let mut imported_module_bindings: HashSet<String> = HashSet::new();
     load_file(
         &entry,
         &mut classes,
@@ -40,6 +41,8 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
         &mut extern_fns,
         &mut class_files,
         &mut struct_files,
+        &mut module_exports,
+        &mut imported_module_bindings,
         &mut visiting,
         &mut loaded_files,
     )?;
@@ -73,7 +76,11 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
         .collect();
     items.sort_by(|a, b| top_level_name(a).cmp(top_level_name(b)));
 
-    Ok(Program { items })
+    Ok(Program {
+        items,
+        module_exports,
+        imported_module_bindings,
+    })
 }
 
 fn top_level_name(item: &TopLevel) -> &str {
@@ -97,6 +104,8 @@ fn load_file(
     extern_fns: &mut HashMap<String, FunctionAst>,
     class_files: &mut HashMap<String, PathBuf>,
     struct_files: &mut HashMap<String, PathBuf>,
+    module_exports: &mut Vec<ModuleExport>,
+    imported_module_bindings: &mut HashSet<String>,
     visiting: &mut HashSet<PathBuf>,
     loaded_files: &mut HashSet<PathBuf>,
 ) -> Result<(), String> {
@@ -164,6 +173,16 @@ fn load_file(
                 extern_fns.insert(f.name.clone(), f.clone());
             }
         }
+        FileDecl::ModuleLet { name, init } => {
+            if module_exports.iter().any(|e| e.name == *name) {
+                return Err(format!("モジュール export 名が重複しています: {name}"));
+            }
+            module_exports.push(ModuleExport {
+                name: name.clone(),
+                init: init.clone(),
+                source: canonical.clone(),
+            });
+        }
     }
 
     for import in unit.imports {
@@ -175,6 +194,8 @@ fn load_file(
             extern_fns,
             class_files,
             struct_files,
+            module_exports,
+            imported_module_bindings,
             visiting,
             loaded_files,
         )?;
@@ -187,26 +208,19 @@ fn load_file(
                         resolved.display()
                     ));
                 }
+            } else if module_exports
+                .iter()
+                .any(|e| e.source == resolved && e.name == *name)
+            {
+                imported_module_bindings.insert(name.clone());
+                continue;
             } else {
                 let expected = expected_type_from_path(&resolved)?;
                 if name != &expected {
-                    let mut allowed_handles = Vec::new();
-                    for (st_name, st_path) in struct_files.iter() {
-                        if st_path == &resolved {
-                            if let Some(st) = structs.get(st_name) {
-                                if let Some(h) = table_handles_exported_from_struct(st) {
-                                    allowed_handles.push(h);
-                                }
-                            }
-                        }
-                    }
-                    if !allowed_handles.iter().any(|h| h == name) {
-                        return Err(format!(
-                            "{}: import {{ {name} }} は {expected} または @Table のテーブルハンドル {:?} にしてください",
-                            path.display(),
-                            allowed_handles
-                        ));
-                    }
+                    return Err(format!(
+                        "{}: import {{ {name} }} は {expected} または pgTable の export 名にしてください",
+                        path.display()
+                    ));
                 }
             }
         }
@@ -215,6 +229,29 @@ fn load_file(
     loaded_files.insert(canonical.clone());
     visiting.remove(&canonical);
     Ok(())
+}
+
+fn validate_struct_field_type(
+    st: &crate::ast::StructDecl,
+    field: &crate::ast::StructField,
+    di: &ResolvedDi,
+) -> Result<(), crate::diagnostic::Diagnostic> {
+    use crate::sem::builtin::{LIST_BUILTIN, MAP_BUILTIN};
+    if st.type_params.contains(&field.type_name) {
+        return Ok(());
+    }
+    if field.type_name == LIST_BUILTIN
+        && field.type_args.len() == 1
+        && st.type_params.contains(&field.type_args[0])
+    {
+        return Ok(());
+    }
+    if field.type_name == MAP_BUILTIN && !st.type_params.is_empty() {
+        return Err(crate::diagnostic::Diagnostic::new(
+            "ジェネリック struct の Map フィールドは MVP 未対応です".to_string(),
+        ));
+    }
+    struct_field_decl_type(field, di).map(|_| ())
 }
 
 fn validate_all_struct_fields(
@@ -229,6 +266,8 @@ fn validate_all_struct_fields(
         entry_class: ENTRY_CLASS.to_string(),
         entry_method: "run".to_string(),
         decorator_artifacts: DecoratorArtifacts::default(),
+        module_globals: HashMap::new(),
+        imported_globals: HashMap::new(),
         warnings: vec![],
     };
     for (name, st) in structs {
@@ -237,7 +276,7 @@ fn validate_all_struct_fields(
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| name.clone());
         for field in &st.fields {
-            struct_field_decl_type(field, &di).map_err(|d| {
+            validate_struct_field_type(st, field, &di).map_err(|d| {
                 format!(
                     "{path}: struct {name} のフィールド `{}`: {}",
                     field.name, d.message
@@ -293,17 +332,25 @@ fn expected_type_from_path(path: &Path) -> Result<String, String> {
     Ok(kebab_stem_to_class(stem))
 }
 
-fn find_stdlib_root(start: &Path) -> Option<PathBuf> {
+fn find_repo_subdir(start: &Path, name: &str) -> Option<PathBuf> {
     let mut dir = start.to_path_buf();
     loop {
-        let stdlib = dir.join("stdlib");
-        if stdlib.is_dir() {
-            return Some(stdlib);
+        let sub = dir.join(name);
+        if sub.is_dir() {
+            return Some(sub);
         }
         if !dir.pop() {
             return None;
         }
     }
+}
+
+fn find_stdlib_root(start: &Path) -> Option<PathBuf> {
+    find_repo_subdir(start, "stdlib")
+}
+
+fn find_packages_root(start: &Path) -> Option<PathBuf> {
+    find_repo_subdir(start, "packages")
 }
 
 fn resolve_import_path(from_file: &Path, import_path: &str) -> Result<PathBuf, String> {
@@ -326,13 +373,25 @@ fn resolve_import_path(from_file: &Path, import_path: &str) -> Result<PathBuf, S
             path.set_extension("nx");
         }
         path
+    } else if let Some(rest) = import_path.strip_prefix("packages/") {
+        let packages = find_packages_root(parent).ok_or_else(|| {
+            format!(
+                "{}: import 'packages/…' を解決できません（リポジトリ直下の packages/ が見つかりません）",
+                from_file.display()
+            )
+        })?;
+        let mut path = packages.join(rest);
+        if path.extension().is_none() {
+            path.set_extension("nx");
+        }
+        path
     } else {
         parent.join(import_path)
     };
 
     candidate.canonicalize().map_err(|_| {
         format!(
-            "{}: import を解決できません: '{import_path}'（{} が見つかりません。`stdlib/db/pg` または `./foo.nx` を確認してください）",
+            "{}: import を解決できません: '{import_path}'（{} が見つかりません。`stdlib/…` / `packages/…` / `./foo.nx` を確認してください）",
             from_file.display(),
             candidate.display()
         )

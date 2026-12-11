@@ -39,8 +39,9 @@ pub fn is_copy_type(ty: &ValType) -> bool {
             | ValType::Native
             | ValType::PgConnectionInstance
             | ValType::TableHandle { .. }
-            | ValType::ColumnRef { .. }
-            | ValType::PgQuery { .. }
+            | ValType::ColumnBrand { .. }
+            | ValType::ClassInstance(_)
+            | ValType::AnonStruct(_)
             | ValType::Nullable(_)
     )
 }
@@ -83,6 +84,10 @@ pub fn expr_uses_locals(expr: &Expr, out: &mut HashSet<String>) {
             }
         }
         Expr::Field { object, .. } => expr_uses_locals(object, out),
+        Expr::Index { object, index } => {
+            expr_uses_locals(object, out);
+            expr_uses_locals(index, out);
+        }
         Expr::Assign { value, .. } => expr_uses_locals(value, out),
         Expr::StructLit { fields, .. } => {
             for (_, e) in fields {
@@ -107,7 +112,7 @@ pub fn expr_uses_locals(expr: &Expr, out: &mut HashSet<String>) {
                 expr_uses_locals(e, out);
             }
         }
-        Expr::ArrayLit { elements } => {
+        Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
             for e in elements {
                 expr_uses_locals(e, out);
             }
@@ -207,6 +212,9 @@ fn classify_non_copy_return(
         Expr::MethodCall { receiver, .. } if is_di_service_receiver(receiver) => {
             Ok(NonCopyReturn::Fresh)
         }
+        Expr::Index { .. } => Ok(NonCopyReturn::Forbidden(
+            "リスト要素を return できません（MVP）".to_string(),
+        )),
         Expr::Field { object, field } => {
             if matches!(object.as_ref(), Expr::This) {
                 return Ok(NonCopyReturn::Forbidden(format!(

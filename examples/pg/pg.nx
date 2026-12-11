@@ -1,0 +1,18 @@
+import { PgQuery } from './pg-query.nx';
+
+// チェイン型の正本は `Pg` / `PgQuery`。SQL 畳み込みは `.many()` のみ（コンパイラ）。
+class Pg {
+  constructor(private settings: PgSettings) {}
+
+  connect() {
+    return naxus_pg_ds_open(this, this.settings.conninfo());
+  }
+
+  disconnect() {
+    return naxus_pg_ds_close(this);
+  }
+
+  from(table: table): PgQuery {
+    return naxus_pg_query_begin(this, table);
+  }
+}

@@ -39,6 +39,7 @@ pub enum Token {
     LBracket,
     RBracket,
     Dot,
+    Ellipsis,
     At,
 }
 
@@ -137,7 +138,17 @@ impl<'a> Lexer<'a> {
                 }
                 '.' => {
                     self.bump();
-                    Token::Dot
+                    if self.chars.peek() == Some(&'.') {
+                        self.bump();
+                        if self.chars.peek() == Some(&'.') {
+                            self.bump();
+                            Token::Ellipsis
+                        } else {
+                            return Err((self.line, "未対応の演算子です"));
+                        }
+                    } else {
+                        Token::Dot
+                    }
                 }
                 '@' => {
                     self.bump();

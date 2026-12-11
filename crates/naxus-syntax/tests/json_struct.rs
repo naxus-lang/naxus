@@ -11,6 +11,7 @@ fn user_decl() -> StructDecl {
     StructDecl {
         decorators: vec![],
         name: "User".to_string(),
+        type_params: vec![],
         fields: vec![
             StructField {
                 name: "id".to_string(),
@@ -48,6 +49,7 @@ fn json_nested_struct_field() {
         naxus_syntax::ast::StructDecl {
             decorators: vec![],
             name: "Profile".to_string(),
+            type_params: vec![],
             fields: vec![StructField {
                 name: "city".to_string(),
                 nullable: false,
@@ -59,6 +61,7 @@ fn json_nested_struct_field() {
     let user = naxus_syntax::ast::StructDecl {
         decorators: vec![],
         name: "User".to_string(),
+        type_params: vec![],
         fields: vec![
             StructField {
                 name: "id".to_string(),

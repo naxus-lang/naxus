@@ -116,7 +116,7 @@ class App {
 - **`console.log(expr, …);`** / **`Http.serve(port, this.field);`** / **`Kv.set` / `Kv.get` / `Kv.del`** / **`new Map<…> { … }`** — 組み込み（クラス用 `import` とは別）
 - **所有権（MVP）** — 非コピー型ローカルの `return` でムーブ、ムーブ後参照・引数/`this.フィールド` 由来の非コピー `return` はコンパイルエラー（[adr 0013](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0013-ownership-static-check-mvp.md)）
 - 文・式: `let` / `return` / `if` / C 風 `for`、`//` コメント
-- 数値は **`double`**。リテラル **`"..."`** と **`string`** 戻り値・ローカル（MVP）あり。コンストラクタの型名は **クラス型のみ**（DI 用）。**`struct`** は **`new Point { … }`** / **`p.field`**（Map 値の省略形 `{ x: … }` のみ可）。メソッド仮引数は **`p: Point`**（参照渡し）または **`a`**（暗黙 `double`）。
+- 数値は **`double`**。リテラル **`"..."`** と **`string`** 戻り値・ローカル（MVP）あり。コンストラクタの型名は **クラス型のみ**（DI 用）。**`struct`** は **`new Point { … }`** / **`p.field`**（Map 値の省略形 `{ x: … }` のみ可）。**ジェネリック struct**（`struct Box<T> { … }`、`new Box<Point> { … }` → 単態化 `Box_Point`）は MVP。[`examples/generics/`](examples/generics/) と `mise run aot-generics`。メソッド仮引数は **`p: Point`**（参照渡し）または **`a`**（暗黙 `double`）。
 - **`App.run()`** の戻りは `double` または `string`。`string` のとき AOT 実行は stdout に出力し **exit 0**。
 
 ## 便利なタスク
@@ -136,6 +136,8 @@ class App {
 | `mise run pg-init` | `users` テーブル + テスト行（`user=postgres` / `dbname=postgres`） |
 | `mise run aot-pg` | [`examples/pg/main.nx`](examples/pg/main.nx) — `from(users).select([id,name]).many()`（`pg-init` 込み、成功時 exit **0**） |
 | `mise run aot-struct` | [`examples/struct/main.nx`](examples/struct/main.nx) — `Point` を **`GeometryService.lengthSq(p: Point)`** に参照渡し（exit **25**） |
+| `mise run aot-generics` | [`examples/generics/main.nx`](examples/generics/main.nx) — **`new Box<Point>`** 経由で `lengthSq`（exit **25**） |
+| `mise run aot-tuple` | [`examples/tuple/main.nx`](examples/tuple/main.nx) — **`Tuple<double,double>`**（exit **25**） |
 | `mise run aot-map` | [`examples/map/main.nx`](examples/map/main.nx) — 組み込み **`Map`** + Point/`lengthSq`（exit **225** = 200+25） |
 
 計算ベンチは HTTP や `console.log` なしの **ループ・DI のみ**（[戦略メモ](https://github.com/naxus-lang/naxus-docs/blob/main/design/strategy-and-milestones-memo.md) の「ベンチ／計算ループ」）。[`examples/sum-service.nx`](examples/sum-service.nx) は同型の小さなデモ（N=3）。

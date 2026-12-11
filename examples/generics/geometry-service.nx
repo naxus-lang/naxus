@@ -1,0 +1,7 @@
+import { Point } from './point.nx';
+
+class GeometryService {
+  lengthSq(p: Point) {
+    return p.x * p.x + p.y * p.y;
+  }
+}

@@ -1,0 +1,2 @@
+// スカラー SQL（ORM チェイン外）。床は runtime/naxus_pg.c の naxus_pg_ds_select。
+extern function naxus_pg_ds_select(owner: native, sql: string): double;

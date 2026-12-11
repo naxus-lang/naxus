@@ -1,5 +1,0 @@
-@decorator()
-class Table {
-  constructor(tableName: string) {
-  }
-}

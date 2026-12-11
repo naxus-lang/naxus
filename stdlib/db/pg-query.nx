@@ -1,0 +1,9 @@
+class PgQuery<Table> {
+  select(...col: Column<Table, ?>): PgQuery<Table> {
+    return this;
+  }
+
+  many() {
+    return naxus_pg_query_many(this);
+  }
+}

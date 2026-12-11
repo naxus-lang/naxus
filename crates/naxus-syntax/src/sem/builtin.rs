@@ -11,6 +11,7 @@ pub fn synthetic_point_struct() -> StructDecl {
     StructDecl {
         decorators: vec![],
         name: "Point".to_string(),
+        type_params: vec![],
         fields: vec![
             StructField {
                 name: "x".to_string(),
@@ -37,14 +38,17 @@ pub fn synthetic_map_class() -> ClassDecl {
             .map(|(n, ty)| MethodParam {
                 name: n.to_string(),
                 type_name: ty.to_string(),
+                is_variadic: false,
             })
             .collect(),
+        return_type_name: None,
         body: Block {
             stmts: vec![ret_stmt],
         },
     };
     ClassDecl {
         name: MAP_BUILTIN.to_string(),
+        type_params: vec![],
         decorators: vec![],
         ctor_params: vec![],
         methods: vec![
@@ -86,14 +90,17 @@ pub fn synthetic_list_class() -> ClassDecl {
             .map(|(n, ty)| MethodParam {
                 name: n.to_string(),
                 type_name: ty.to_string(),
+                is_variadic: false,
             })
             .collect(),
+        return_type_name: None,
         body: Block {
             stmts: vec![ret_stmt],
         },
     };
     ClassDecl {
         name: LIST_BUILTIN.to_string(),
+        type_params: vec![],
         decorators: vec![],
         ctor_params: vec![],
         methods: vec![
@@ -122,14 +129,17 @@ pub fn synthetic_pg_connection_class() -> ClassDecl {
             .map(|(n, ty)| MethodParam {
                 name: n.to_string(),
                 type_name: ty.to_string(),
+                is_variadic: false,
             })
             .collect(),
+        return_type_name: None,
         body: Block {
             stmts: vec![ret_stmt],
         },
     };
     ClassDecl {
         name: PG_CONNECTION_BUILTIN.to_string(),
+        type_params: vec![],
         decorators: vec![],
         ctor_params: vec![],
         methods: vec![

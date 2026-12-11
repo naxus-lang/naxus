@@ -1,0 +1,3 @@
+struct Column<Table, Value> {
+  _brand: int;
+}

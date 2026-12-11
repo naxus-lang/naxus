@@ -85,6 +85,10 @@ fn walk_expr(e: &Expr, out: &mut HashSet<String>) {
             }
         }
         Expr::Field { object, .. } => walk_expr(object, out),
+        Expr::Index { object, index } => {
+            walk_expr(object, out);
+            walk_expr(index, out);
+        }
         Expr::Assign { value, .. } => walk_expr(value, out),
         Expr::StructLit { fields, .. } => {
             for (_, v) in fields {
@@ -100,7 +104,7 @@ fn walk_expr(e: &Expr, out: &mut HashSet<String>) {
                 walk_expr(v, out);
             }
         }
-        Expr::ArrayLit { elements } => {
+        Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
             for e in elements {
                 walk_expr(e, out);
             }
@@ -109,7 +113,7 @@ fn walk_expr(e: &Expr, out: &mut HashSet<String>) {
     }
 }
 
-pub fn collect_pg_query_row_structs(program: &Program, di: &ResolvedDi) -> HashSet<String> {
+pub fn collect_pg_list_fill_specs(program: &Program, di: &ResolvedDi) -> HashSet<String> {
     let mut out = HashSet::new();
     let catalog = &di.decorator_artifacts.table_catalog;
     if catalog.is_empty() {
@@ -124,8 +128,11 @@ pub fn collect_pg_query_row_structs(program: &Program, di: &ResolvedDi) -> HashS
     out
 }
 
-fn walk_pg_many_stmts(stmts: &[Stmt], di: &ResolvedDi, out: &mut HashSet<String>) {
-    let catalog = &di.decorator_artifacts.table_catalog;
+fn walk_pg_many_stmts(
+    stmts: &[Stmt],
+    di: &ResolvedDi,
+    out: &mut HashSet<String>,
+) {
     for s in stmts {
         match s {
             Stmt::Let { init: None, .. } => {}
@@ -172,11 +179,71 @@ fn walk_pg_many_expr(e: &Expr, di: &ResolvedDi, out: &mut HashSet<String>) {
     {
         if method == "many" {
             if let Ok(Some(plan)) = plan_pg_many_call(catalog, receiver, args) {
-                out.insert(plan.row_struct);
+                out.insert(plan.row_struct.clone());
             }
         }
     }
-    walk_expr(e, out);
+    walk_pg_many_subexprs(e, di, out);
+}
+
+fn walk_pg_many_subexprs(e: &Expr, di: &ResolvedDi, out: &mut HashSet<String>) {
+    match e {
+        Expr::Binary { left, right, .. } => {
+            walk_pg_many_expr(left, di, out);
+            walk_pg_many_expr(right, di, out);
+        }
+        Expr::Ternary { cond, then_expr, else_expr } => {
+            walk_pg_many_expr(cond, di, out);
+            walk_pg_many_expr(then_expr, di, out);
+            walk_pg_many_expr(else_expr, di, out);
+        }
+        Expr::Call { args, .. } => {
+            for a in args {
+                walk_pg_many_expr(a, di, out);
+            }
+        }
+        Expr::MethodCall { receiver, args, .. } => {
+            walk_pg_many_expr(receiver, di, out);
+            for a in args {
+                walk_pg_many_expr(a, di, out);
+            }
+        }
+        Expr::Field { object, .. } => walk_pg_many_expr(object, di, out),
+        Expr::Index { object, index } => {
+            walk_pg_many_expr(object, di, out);
+            walk_pg_many_expr(index, di, out);
+        }
+        Expr::Assign { value, .. } => walk_pg_many_expr(value, di, out),
+        Expr::StructLit { fields, .. } => {
+            for (_, v) in fields {
+                walk_pg_many_expr(v, di, out);
+            }
+        }
+        Expr::New {
+            entries,
+            struct_fields,
+            ..
+        } => {
+            for (a, b) in entries {
+                walk_pg_many_expr(a, di, out);
+                walk_pg_many_expr(b, di, out);
+            }
+            for (_, v) in struct_fields {
+                walk_pg_many_expr(v, di, out);
+            }
+        }
+        Expr::AnonStructLit { fields } => {
+            for (_, v) in fields {
+                walk_pg_many_expr(v, di, out);
+            }
+        }
+        Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
+            for el in elements {
+                walk_pg_many_expr(el, di, out);
+            }
+        }
+        _ => {}
+    }
 }
 
 pub fn decode_symbol_name(struct_name: &str) -> String {
@@ -220,12 +287,14 @@ fn emit_pg_list_fill_one(out: &mut String, struct_name: &str) -> Result<(), Stri
     out.push_str("  %i = phi i64 [ 0, %init ], [ %next, %push ]\n");
     out.push_str("  %cmp = icmp slt i64 %i, %len\n");
     out.push_str("  br i1 %cmp, label %body, label %done\n\nbody:\n");
+    out.push_str(
+        "  %elem = call ptr @naxus_json_array_at(ptr %arr, i64 %i)\n",
+    );
     out.push_str(&format!(
-        "  %elem = call ptr @naxus_json_array_at(ptr %arr, i64 %i)\n"
+        "  %row_sz = getelementptr %{struct_name}, ptr null, i32 1\n"
     ));
-    out.push_str(&format!(
-        "  %row = alloca %{struct_name}, align 8\n"
-    ));
+    out.push_str("  %row_n = ptrtoint ptr %row_sz to i64\n");
+    out.push_str("  %row = call ptr @malloc(i64 %row_n)\n");
     out.push_str(&format!(
         "  %err = call i8 @{dec}(ptr %elem, ptr %row)\n"
     ));
@@ -416,8 +485,24 @@ fn emit_field(
     json_obj: &str,
     fail: &str,
 ) -> Result<(), String> {
-    let slot_start = *slot;
     let key = format!("@naxus.json.key.{st_name}.{field_idx}");
+    emit_field_with_key(out, di, st_name, dest, slot, field_idx, field, json_obj, &key, fail)
+}
+
+fn emit_field_with_key(
+    out: &mut String,
+    di: &ResolvedDi,
+    st_name: &str,
+    dest: &str,
+    slot: &mut u32,
+    field_idx: usize,
+    field: &StructField,
+    json_obj: &str,
+    key: &str,
+    fail: &str,
+) -> Result<(), String> {
+    let slot_start = *slot;
+    let _ = field_idx;
     out.push_str(&format!(
         "  %atom_{slot_start} = call ptr @naxus_json_object_field(ptr {json_obj}, ptr {key})\n"
     ));
@@ -830,6 +915,8 @@ mod tests {
             entry_class: "App".to_string(),
             entry_method: "run".to_string(),
             decorator_artifacts: DecoratorArtifacts::default(),
+            module_globals: HashMap::new(),
+            imported_globals: HashMap::new(),
             warnings: vec![],
         }
     }
@@ -838,6 +925,7 @@ mod tests {
         StructDecl {
             decorators: vec![],
             name: "Row".to_string(),
+            type_params: vec![],
             fields: vec![
                 StructField {
                     name: "tags".to_string(),

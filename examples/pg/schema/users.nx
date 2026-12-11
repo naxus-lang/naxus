@@ -1,0 +1,6 @@
+import { pgTable, integer, text } from 'packages/naxus-db-orm/schema-ffi.nx';
+
+let users = pgTable("users", {
+  id: integer(),
+  name: text(),
+});

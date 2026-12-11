@@ -131,3 +131,19 @@ void naxus_list_ptr_push(void *list, void *ptr) {
     }
     l->items[l->len++] = ptr;
 }
+
+long long naxus_list_ptr_len(void *list) {
+    NaxusListPtr *l = (NaxusListPtr *)list;
+    if (l == NULL) {
+        return 0;
+    }
+    return (long long)l->len;
+}
+
+void *naxus_list_ptr_get(void *list, long long index) {
+    NaxusListPtr *l = (NaxusListPtr *)list;
+    if (l == NULL || index < 0 || (size_t)index >= l->len) {
+        return NULL;
+    }
+    return l->items[(size_t)index];
+}

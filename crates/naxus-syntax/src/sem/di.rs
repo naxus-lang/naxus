@@ -29,6 +29,10 @@ pub struct ResolvedDi {
     pub entry_method: String,
     /// compile-time decorator handler の成果物（HTTP ルートなど）。
     pub decorator_artifacts: DecoratorArtifacts,
+    /// `pgTable` 等のモジュール export（`users` → 記述子 struct 型）。
+    pub module_globals: std::collections::HashMap<String, crate::sem::types::ValType>,
+    /// import された `pgTable` 等（メソッド内の `users` 参照用）。
+    pub imported_globals: std::collections::HashMap<String, crate::sem::types::ValType>,
     pub warnings: Vec<Diagnostic>,
 }
 
@@ -108,7 +112,20 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
     let providers = closure_from_entry(ENTRY_CLASS, &classes)?;
     topo_sort_providers(&providers, &classes)?;
 
-    let (decorator_artifacts, warnings) = process_decorators(&classes, &structs)?;
+    let (mut decorator_artifacts, warnings) = process_decorators(&classes, &structs)?;
+    let mut module_globals = HashMap::new();
+    crate::sem::pg_table::register_pg_tables(
+        &program.module_exports,
+        &mut structs,
+        &mut decorator_artifacts,
+        &mut module_globals,
+    )?;
+    let mut imported_globals = HashMap::new();
+    for name in &program.imported_module_bindings {
+        if let Some(ty) = module_globals.get(name) {
+            imported_globals.insert(name.clone(), ty.clone());
+        }
+    }
     if !decorator_artifacts.http_routes.is_empty() {
         inject_runtime_externs(&mut extern_fns);
     }
@@ -120,6 +137,8 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
         entry_class: ENTRY_CLASS.to_string(),
         entry_method: ENTRY_METHOD.to_string(),
         decorator_artifacts: decorator_artifacts.clone(),
+        module_globals: module_globals.clone(),
+        imported_globals: imported_globals.clone(),
         warnings: warnings.clone(),
     };
     validate_http_after_resolve(&di_stub, &decorator_artifacts)?;
@@ -133,6 +152,8 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
         entry_class: ENTRY_CLASS.to_string(),
         entry_method: ENTRY_METHOD.to_string(),
         decorator_artifacts,
+        module_globals,
+        imported_globals,
         warnings,
     })
 }
@@ -340,6 +361,7 @@ fn expr_uses_pg(expr: &Expr) -> bool {
             else_expr,
         } => expr_uses_pg(cond) || expr_uses_pg(then_expr) || expr_uses_pg(else_expr),
         Expr::Field { object, .. } => expr_uses_pg(object),
+        Expr::Index { object, index } => expr_uses_pg(object) || expr_uses_pg(index),
         Expr::Assign { value, .. } => expr_uses_pg(value),
         Expr::New { entries, struct_fields, .. } => {
             entries.iter().any(|(a, b)| expr_uses_pg(a) || expr_uses_pg(b))
@@ -347,7 +369,9 @@ fn expr_uses_pg(expr: &Expr) -> bool {
         }
         Expr::AnonStructLit { fields } => fields.iter().any(|(_, e)| expr_uses_pg(e)),
         Expr::StructLit { fields, .. } => fields.iter().any(|(_, e)| expr_uses_pg(e)),
-        Expr::ArrayLit { elements } => elements.iter().any(expr_uses_pg),
+        Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
+            elements.iter().any(expr_uses_pg)
+        }
         Expr::Variable { .. }
         | Expr::This
         | Expr::Number(_)
@@ -443,6 +467,7 @@ fn expr_uses_list(expr: &Expr) -> bool {
             else_expr,
         } => expr_uses_list(cond) || expr_uses_list(then_expr) || expr_uses_list(else_expr),
         Expr::Field { object, .. } => expr_uses_list(object),
+        Expr::Index { object, index } => expr_uses_list(object) || expr_uses_list(index),
         Expr::Assign { value, .. } => expr_uses_list(value),
         Expr::StructLit { fields, .. } => fields.iter().any(|(_, e)| expr_uses_list(e)),
         Expr::New { entries, struct_fields, .. } => {
@@ -563,9 +588,12 @@ fn expr_uses_map(expr: &Expr) -> bool {
             else_expr,
         } => expr_uses_map(cond) || expr_uses_map(then_expr) || expr_uses_map(else_expr),
         Expr::Field { object, .. } => expr_uses_map(object),
+        Expr::Index { object, index } => expr_uses_map(object) || expr_uses_map(index),
         Expr::Assign { value, .. } => expr_uses_map(value),
         Expr::StructLit { fields, .. } => fields.iter().any(|(_, e)| expr_uses_map(e)),
-        Expr::ArrayLit { elements } => elements.iter().any(expr_uses_map),
+        Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
+            elements.iter().any(expr_uses_map)
+        }
         Expr::Variable { .. }
         | Expr::This
         | Expr::Number(_)
@@ -656,6 +684,9 @@ fn expr_uses_string_eq(expr: &crate::ast::Expr) -> bool {
             expr_uses_string_eq(cond) || expr_uses_string_eq(then_expr) || expr_uses_string_eq(else_expr)
         }
         crate::ast::Expr::Field { object, .. } => expr_uses_string_eq(object),
+        crate::ast::Expr::Index { object, index } => {
+            expr_uses_string_eq(object) || expr_uses_string_eq(index)
+        }
         crate::ast::Expr::Assign { value, .. } => expr_uses_string_eq(value),
         crate::ast::Expr::StructLit { fields, .. } => fields.iter().any(|(_, e)| expr_uses_string_eq(e)),
         crate::ast::Expr::New {
@@ -671,7 +702,9 @@ fn expr_uses_string_eq(expr: &crate::ast::Expr) -> bool {
         crate::ast::Expr::AnonStructLit { fields } => {
             fields.iter().any(|(_, e)| expr_uses_string_eq(e))
         }
-        crate::ast::Expr::ArrayLit { elements } => elements.iter().any(expr_uses_string_eq),
+        crate::ast::Expr::ArrayLit { elements } | crate::ast::Expr::TupleLit { elements } => {
+            elements.iter().any(expr_uses_string_eq)
+        }
         crate::ast::Expr::Variable { .. }
         | crate::ast::Expr::This
         | crate::ast::Expr::Number(_)
@@ -689,10 +722,12 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
             MethodParam {
                 name: "a".to_string(),
                 type_name: "string".to_string(),
+                is_variadic: false,
             },
             MethodParam {
                 name: "b".to_string(),
                 type_name: "string".to_string(),
+                is_variadic: false,
             },
         ],
         return_type_name: "double".to_string(),
@@ -706,10 +741,12 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
             MethodParam {
                 name: "pattern".to_string(),
                 type_name: "string".to_string(),
+                is_variadic: false,
             },
             MethodParam {
                 name: "path".to_string(),
                 type_name: "string".to_string(),
+                is_variadic: false,
             },
         ],
         return_type_name: "double".to_string(),
@@ -725,10 +762,12 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
             MethodParam {
                 name: "pattern".to_string(),
                 type_name: "string".to_string(),
+                is_variadic: false,
             },
             MethodParam {
                 name: "path".to_string(),
                 type_name: "string".to_string(),
+                is_variadic: false,
             },
         ],
         return_type_name: "double".to_string(),
@@ -744,10 +783,12 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
             MethodParam {
                 name: "pattern".to_string(),
                 type_name: "string".to_string(),
+                is_variadic: false,
             },
             MethodParam {
                 name: "path".to_string(),
                 type_name: "string".to_string(),
+                is_variadic: false,
             },
         ],
         return_type_name: "int".to_string(),
@@ -763,10 +804,12 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
             MethodParam {
                 name: "pattern".to_string(),
                 type_name: "string".to_string(),
+                is_variadic: false,
             },
             MethodParam {
                 name: "path".to_string(),
                 type_name: "string".to_string(),
+                is_variadic: false,
             },
         ],
         return_type_name: "string".to_string(),
@@ -781,6 +824,7 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
         params: vec![MethodParam {
             name: "query".to_string(),
             type_name: "string".to_string(),
+                is_variadic: false,
         }],
         return_type_name: "native".to_string(),
         body: None,
@@ -794,6 +838,7 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
         params: vec![MethodParam {
             name: "url".to_string(),
             type_name: "string".to_string(),
+                is_variadic: false,
         }],
         return_type_name: "string".to_string(),
         body: None,
@@ -808,6 +853,7 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
         params: vec![MethodParam {
             name: "conninfo".to_string(),
             type_name: "string".to_string(),
+                is_variadic: false,
         }],
         return_type_name: "native".to_string(),
         body: None,
@@ -819,6 +865,7 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
         params: vec![MethodParam {
             name: "conn".to_string(),
             type_name: "native".to_string(),
+                is_variadic: false,
         }],
         return_type_name: "double".to_string(),
         body: None,
@@ -831,10 +878,12 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
             MethodParam {
                 name: "conn".to_string(),
                 type_name: "native".to_string(),
+                is_variadic: false,
             },
             MethodParam {
                 name: "sql".to_string(),
                 type_name: "string".to_string(),
+                is_variadic: false,
             },
         ],
         return_type_name: "double".to_string(),
@@ -847,6 +896,7 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
         params: vec![MethodParam {
             name: "conninfo".to_string(),
             type_name: "string".to_string(),
+                is_variadic: false,
         }],
         return_type_name: "native".to_string(),
         body: None,
@@ -861,10 +911,12 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
             MethodParam {
                 name: "conn".to_string(),
                 type_name: "native".to_string(),
+                is_variadic: false,
             },
             MethodParam {
                 name: "sql".to_string(),
                 type_name: "string".to_string(),
+                is_variadic: false,
             },
         ],
         return_type_name: "double".to_string(),
@@ -879,6 +931,7 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
         params: vec![MethodParam {
             name: "conn".to_string(),
             type_name: "native".to_string(),
+                is_variadic: false,
         }],
         return_type_name: "double".to_string(),
         body: None,
@@ -893,10 +946,12 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
             MethodParam {
                 name: "owner".to_string(),
                 type_name: "native".to_string(),
+                is_variadic: false,
             },
             MethodParam {
                 name: "conninfo".to_string(),
                 type_name: "string".to_string(),
+                is_variadic: false,
             },
         ],
         return_type_name: "double".to_string(),
@@ -909,6 +964,7 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
         params: vec![MethodParam {
             name: "owner".to_string(),
             type_name: "native".to_string(),
+                is_variadic: false,
         }],
         return_type_name: "double".to_string(),
         body: None,
@@ -921,10 +977,12 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
             MethodParam {
                 name: "owner".to_string(),
                 type_name: "native".to_string(),
+                is_variadic: false,
             },
             MethodParam {
                 name: "sql".to_string(),
                 type_name: "string".to_string(),
+                is_variadic: false,
             },
         ],
         return_type_name: "double".to_string(),
@@ -932,11 +990,47 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
         is_extern: true,
     };
     extern_fns.entry(ds_select.name.clone()).or_insert(ds_select);
+    let query_begin = FunctionAst {
+        name: "naxus_pg_query_begin".to_string(),
+        params: vec![
+            MethodParam {
+                name: "owner".to_string(),
+                type_name: "native".to_string(),
+                is_variadic: false,
+            },
+            MethodParam {
+                name: "table".to_string(),
+                type_name: "native".to_string(),
+                is_variadic: false,
+            },
+        ],
+        return_type_name: "native".to_string(),
+        body: None,
+        is_extern: true,
+    };
+    extern_fns
+        .entry(query_begin.name.clone())
+        .or_insert(query_begin);
+    let query_many = FunctionAst {
+        name: "naxus_pg_query_many".to_string(),
+        params: vec![MethodParam {
+            name: "query".to_string(),
+            type_name: "native".to_string(),
+            is_variadic: false,
+        }],
+        return_type_name: "native".to_string(),
+        body: None,
+        is_extern: true,
+    };
+    extern_fns
+        .entry(query_many.name.clone())
+        .or_insert(query_many);
     let ds_begin = FunctionAst {
         name: "naxus_pg_ds_begin_request_txn".to_string(),
         params: vec![MethodParam {
             name: "owner".to_string(),
             type_name: "native".to_string(),
+                is_variadic: false,
         }],
         return_type_name: "double".to_string(),
         body: None,
@@ -951,10 +1045,12 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
             MethodParam {
                 name: "owner".to_string(),
                 type_name: "native".to_string(),
+                is_variadic: false,
             },
             MethodParam {
                 name: "commit".to_string(),
                 type_name: "double".to_string(),
+                is_variadic: false,
             },
         ],
         return_type_name: "double".to_string(),

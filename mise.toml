@@ -241,7 +241,7 @@ if test "${code}" -eq 255; then
   exit 1
 fi
 test "${code}" -eq 0
-echo "aot-pg: pg.from(users).select([id,name]).many() + @Transactional 成功（shell exit ${code}）"
+echo "aot-pg: pg.from(users).select(users.id, users.name).many() + @Transactional 成功（shell exit ${code}）"
 """
 
 [tasks.nx-kv]
@@ -269,6 +269,60 @@ echo "aot-kv stdout: ${out}"
 test "${out}" = "2"
 test "${code}" -eq 0
 echo "aot-kv: Kv probe => ${out}"
+"""
+
+[tasks.nx-tuple]
+description = "examples/tuple/main.nx → out/examples/tuple/main.ll（組み込み Tuple）"
+run = """
+set -eu
+if ! test -x target/debug/naxus; then cargo build -q; fi
+mkdir -p out/examples/tuple
+target/debug/naxus compile examples/tuple/main.nx
+"""
+
+[tasks.aot-tuple]
+description = "Tuple<double,double> — 3²+4²=25（exit 25）"
+depends = ["nx-tuple"]
+run = """
+set -eu
+BIN=out/examples/tuple/main
+mkdir -p out/examples/tuple
+xcrun clang -Wno-override-module "$PWD/out/examples/tuple/main.ll" \
+  "$PWD/runtime/naxus_rt.c" -o "$BIN"
+set +e
+"$BIN"
+code=$?
+set -e
+echo "aot-tuple exit code: ${code}"
+test "${code}" -eq 25
+echo "aot-tuple: Tuple<double,double> (3,4) => 25"
+"""
+
+[tasks.nx-generics]
+description = "examples/generics/main.nx → out/examples/generics/main.ll（struct ジェネリクス）"
+run = """
+set -eu
+if ! test -x target/debug/naxus; then cargo build -q; fi
+mkdir -p out/examples/generics
+target/debug/naxus compile examples/generics/main.nx
+"""
+
+[tasks.aot-generics]
+description = "generics 例 — Box<Point> 経由で lengthSq=25（exit 25）"
+depends = ["nx-generics"]
+run = """
+set -eu
+BIN=out/examples/generics/main
+mkdir -p out/examples/generics
+xcrun clang -Wno-override-module "$PWD/out/examples/generics/main.ll" \
+  "$PWD/runtime/naxus_rt.c" -o "$BIN"
+set +e
+"$BIN"
+code=$?
+set -e
+echo "aot-generics exit code: ${code}"
+test "${code}" -eq 25
+echo "aot-generics: Box<Point> (3,4) => x²+y² = 25"
 """
 
 [tasks.nx-struct]

@@ -332,6 +332,23 @@ NaxusJsonValue *naxus_json_parse(const char *text) {
     return v;
 }
 
+NaxusJsonValue *naxus_json_parse_value(const char *text) {
+    if (text == NULL) {
+        return NULL;
+    }
+    const char *p = skip_ws(text);
+    NaxusJsonValue *v = parse_value(&p);
+    if (v == NULL) {
+        return NULL;
+    }
+    p = skip_ws(p);
+    if (*p != '\0') {
+        json_free(v);
+        return NULL;
+    }
+    return v;
+}
+
 void naxus_json_free(NaxusJsonValue *v) {
     json_free(v);
 }

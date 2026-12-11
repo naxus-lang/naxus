@@ -67,6 +67,19 @@ void naxus_console_log(double x) {
     printf("%g\n", x);
 }
 
+void naxus_console_log_int(long long x) {
+    printf("%lld\n", x);
+}
+
+void naxus_console_log_string(const NaxusString *s) {
+    if (s == NULL || s->data == NULL) {
+        putchar('\n');
+        return;
+    }
+    fwrite(s->data, 1, s->len, stdout);
+    putchar('\n');
+}
+
 double naxus_string_eq(const NaxusString *a, const NaxusString *b) {
     if (a == NULL || b == NULL) {
         return 0.0;

@@ -1,14 +1,15 @@
 //! codegen 用: `from.select.many` を SQL + 行 struct に畳む。
 
 use crate::ast::Expr;
-use crate::sem::db::column_list::{build_select_sql, parse_projection_array_arg};
-use crate::sem::db::projection::projection_struct_name;
-use crate::sem::decorators::table::TableCatalogEntry;
+use crate::sem::pg_catalog::TableCatalogEntry;
+use crate::sem::pg_query::column_list::{build_select_sql, parse_projection_args};
+use crate::sem::pg_query::projection::projection_struct_name;
 
 #[derive(Debug, Clone)]
 pub struct PgManyPlan {
     pub sql: String,
     pub row_struct: String,
+    pub columns: Vec<String>,
 }
 
 pub fn plan_pg_many_call(
@@ -28,7 +29,7 @@ pub fn plan_pg_many_call(
     else {
         return Ok(None);
     };
-    if select_method != "select" || select_args.len() != 1 {
+    if select_method != "select" || select_args.is_empty() {
         return Ok(None);
     }
     let Expr::MethodCall {
@@ -48,8 +49,7 @@ pub fn plan_pg_many_call(
     }
     let sql_table = table_from_from_arg(catalog, &from_args[0])
         .ok_or_else(|| "from の引数がテーブルハンドルではありません".to_string())?;
-    let cols = parse_projection_array_arg(catalog, &select_args[0])
-        .map_err(|d| d.message)?;
+    let cols = parse_projection_args(catalog, select_args).map_err(|d| d.message)?;
     let col_names: Vec<String> = cols.iter().map(|c| c.column.clone()).collect();
     let entry = catalog
         .iter()
@@ -65,7 +65,11 @@ pub fn plan_pg_many_call(
         projection_struct_name(&entry.row_struct_name, &col_names)
     };
     let sql = build_select_sql(&sql_table, &col_names);
-    Ok(Some(PgManyPlan { sql, row_struct }))
+    Ok(Some(PgManyPlan {
+        sql,
+        row_struct,
+        columns: col_names,
+    }))
 }
 
 fn matches_pg_receiver(expr: &Expr) -> bool {

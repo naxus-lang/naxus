@@ -12,6 +12,14 @@ const CMP_PREC: i32 = 10;
 const ADD_PREC: i32 = 20;
 const MUL_PREC: i32 = 40;
 
+fn format_type_ref(tr: &crate::ast::TypeRef) -> String {
+    if tr.type_args.is_empty() {
+        tr.name.clone()
+    } else {
+        format!("{}<{}>", tr.name, tr.type_args.join(", "))
+    }
+}
+
 pub struct Parser {
     tokens: Vec<SpannedToken>,
     pos: usize,
@@ -62,8 +70,11 @@ impl Parser {
             FileDecl::Class(self.parse_class_decl()?)
         } else if self.check(&Token::Extern) {
             FileDecl::Extern(self.parse_extern_block()?)
+        } else if self.check(&Token::Let) {
+            let (name, init) = self.parse_top_level_let()?;
+            FileDecl::ModuleLet { name, init }
         } else {
-            return Err(self.err_here("class / struct / extern の定義が必要です"));
+            return Err(self.err_here("class / struct / extern / let の定義が必要です"));
         };
         if !self.at_end() {
             return Err(self.err_here("1 ファイル 1 トップレベル型: 余分な入力があります"));
@@ -82,6 +93,11 @@ impl Parser {
     ) -> Result<StructDecl, ParseError> {
         self.expect(&Token::Struct, "struct")?;
         let name = self.expect_ident("struct 名")?;
+        let type_params = if self.check_op("<") {
+            self.parse_type_params()?
+        } else {
+            Vec::new()
+        };
         let mut fields = Vec::new();
         self.expect(&Token::LBrace, "{")?;
         while !self.check(&Token::RBrace) && !self.at_end() {
@@ -125,8 +141,13 @@ impl Parser {
         Ok(StructDecl {
             decorators,
             name,
+            type_params,
             fields,
         })
+    }
+
+    fn parse_type_params(&mut self) -> Result<Vec<String>, ParseError> {
+        self.parse_type_args_after_lt()
     }
 
     fn parse_import(&mut self) -> Result<ImportDecl, ParseError> {
@@ -156,6 +177,11 @@ impl Parser {
     ) -> Result<ClassDecl, ParseError> {
         self.expect(&Token::Class, "class")?;
         let name = self.expect_ident("クラス名")?;
+        let type_params = if self.check_op("<") {
+            self.parse_type_params()?
+        } else {
+            Vec::new()
+        };
         let mut ctor_params = Vec::new();
         let mut methods = Vec::new();
         self.expect(&Token::LBrace, "{")?;
@@ -172,10 +198,26 @@ impl Parser {
         self.expect(&Token::RBrace, "}")?;
         Ok(ClassDecl {
             name,
+            type_params,
             decorators,
             ctor_params,
             methods,
         })
+    }
+
+    fn parse_top_level_let(&mut self) -> Result<(String, Expr), ParseError> {
+        self.expect(&Token::Let, "let")?;
+        let name = self.expect_ident("変数名")?;
+        if self.check(&Token::Colon) {
+            return Err(self.err_here("トップレベル let に型注釈は書けません（init から推論します）"));
+        }
+        if !self.check_op("=") {
+            return Err(self.err_here("トップレベル let には `=` と初期化式が必要です"));
+        }
+        self.advance();
+        let init = self.parse_expr()?;
+        self.expect(&Token::Semi, ";")?;
+        Ok((name, init))
     }
 
     fn parse_decorators(&mut self) -> Result<Vec<crate::ast::Decorator>, ParseError> {
@@ -236,11 +278,18 @@ impl Parser {
         self.expect(&Token::LParen, "(")?;
         let params = self.parse_param_list()?;
         self.expect(&Token::RParen, ")")?;
+        let return_type_name = if self.check(&Token::Colon) {
+            self.advance();
+            Some(format_type_ref(&self.parse_type_ref()?))
+        } else {
+            None
+        };
         let body = self.parse_block()?;
         Ok(MethodDecl {
             name,
             decorators,
             params,
+            return_type_name,
             body,
         })
     }
@@ -285,18 +334,34 @@ impl Parser {
             return Ok(params);
         }
         loop {
+            let is_variadic = if self.check(&Token::Ellipsis) {
+                self.advance();
+                true
+            } else {
+                false
+            };
             let name = self.expect_ident("仮引数")?;
             let mut type_name = if self.check(&Token::Colon) {
                 self.advance();
-                self.expect_ident("型名")?
+                format_type_ref(&self.parse_type_ref()?)
             } else {
                 "double".to_string()
             };
-            if self.check(&Token::Question) {
+            if self.check(&Token::Question) && !type_name.contains("<?>") {
                 self.advance();
                 type_name.push('?');
             }
-            params.push(MethodParam { name, type_name });
+            params.push(MethodParam {
+                name,
+                type_name,
+                is_variadic,
+            });
+            if is_variadic {
+                if self.check(&Token::Comma) {
+                    return Err(self.err_here("残余仮引数 `...name: T` は仮引数リストの末尾のみです"));
+                }
+                break;
+            }
             if self.check(&Token::Comma) {
                 self.advance();
                 continue;
@@ -341,17 +406,36 @@ impl Parser {
         Ok(Stmt::Expr(expr))
     }
 
+    fn parse_type_ref(&mut self) -> Result<crate::ast::TypeRef, ParseError> {
+        let name = self.expect_ident("型名")?;
+        let type_args = if self.check_op("<") {
+            self.parse_type_args_after_lt()?
+        } else {
+            Vec::new()
+        };
+        Ok(crate::ast::TypeRef { name, type_args })
+    }
+
     fn parse_let_stmt(&mut self) -> Result<Stmt, ParseError> {
         self.advance();
         let name = self.expect_ident("変数名")?;
+        let type_ann = if self.check(&Token::Colon) {
+            self.advance();
+            Some(self.parse_type_ref()?)
+        } else {
+            None
+        };
         let init = if self.check_op("=") {
             self.advance();
             Some(self.parse_expr()?)
         } else {
             None
         };
+        if type_ann.is_none() && init.is_none() {
+            return Err(self.err_here("let には型注釈または初期化式が必要です"));
+        }
         self.expect(&Token::Semi, ";")?;
-        Ok(Stmt::Let { name, init })
+        Ok(Stmt::Let { name, type_ann, init })
     }
 
     fn parse_if_stmt(&mut self) -> Result<Stmt, ParseError> {
@@ -470,33 +554,44 @@ impl Parser {
     fn parse_postfix(&mut self) -> Result<Expr, ParseError> {
         let mut expr = self.parse_unary()?;
         loop {
-            if !self.check(&Token::Dot) {
-                break;
-            }
-            self.advance();
-            let (field, span) = self.expect_member_name_spanned("フィールド名")?;
-            let type_args = if self.check_op("<") {
-                self.parse_type_args_after_lt()?
-            } else {
-                Vec::new()
-            };
-            if self.check(&Token::LParen) {
+            if self.check(&Token::Dot) {
                 self.advance();
-                let args = self.parse_call_args()?;
-                self.expect(&Token::RParen, ")")?;
-                expr = Expr::MethodCall {
-                    receiver: Box::new(expr),
-                    method: field,
-                    type_args,
-                    args,
-                    span: Some(span),
+                let (field, span) = self.expect_member_name_spanned("フィールド名")?;
+                let type_args = if self.check_op("<") {
+                    self.parse_type_args_after_lt()?
+                } else {
+                    Vec::new()
                 };
-            } else {
-                expr = Expr::Field {
-                    object: Box::new(expr),
-                    field,
-                };
+                if self.check(&Token::LParen) {
+                    self.advance();
+                    let args = self.parse_call_args()?;
+                    self.expect(&Token::RParen, ")")?;
+                    expr = Expr::MethodCall {
+                        receiver: Box::new(expr),
+                        method: field,
+                        type_args,
+                        args,
+                        span: Some(span),
+                    };
+                } else {
+                    expr = Expr::Field {
+                        object: Box::new(expr),
+                        field,
+                    };
+                }
+                continue;
             }
+            if self.check(&Token::LBracket) {
+                self.advance();
+                let index = self.parse_expr()?;
+                self.expect(&Token::RBracket, "]")?;
+                expr = Expr::Index {
+                    object: Box::new(expr),
+                    index: Box::new(index),
+                };
+                continue;
+            }
+            break;
         }
         Ok(expr)
     }
@@ -549,10 +644,20 @@ impl Parser {
     fn parse_type_args_after_lt(&mut self) -> Result<Vec<String>, ParseError> {
         self.advance(); // <
         let mut args = Vec::new();
-        args.push(self.expect_ident("型引数")?);
+        if self.check(&Token::Question) {
+            self.advance();
+            args.push("?".to_string());
+        } else {
+            args.push(self.expect_ident("型引数")?);
+        }
         while self.check(&Token::Comma) {
             self.advance();
-            args.push(self.expect_ident("型引数")?);
+            if self.check(&Token::Question) {
+                self.advance();
+                args.push("?".to_string());
+            } else {
+                args.push(self.expect_ident("型引数")?);
+            }
         }
         if !self.check_op(">") {
             return Err(self.err_here("ジェネリクスは `>` で閉じてください"));
@@ -634,12 +739,7 @@ impl Parser {
                     })
                 }
             }
-            Token::LParen => {
-                self.advance();
-                let e = self.parse_expr()?;
-                self.expect(&Token::RParen, ")")?;
-                Ok(e)
-            }
+            Token::LParen => self.parse_paren_expr(),
             Token::LBrace => {
                 self.advance();
                 let fields = self.parse_struct_lit_fields()?;
@@ -665,6 +765,31 @@ impl Parser {
         }
     }
 
+    fn parse_paren_expr(&mut self) -> Result<Expr, ParseError> {
+        self.advance();
+        if self.check(&Token::RParen) {
+            return Err(self.err_here("空の `()` は使えません"));
+        }
+        let first = self.parse_expr()?;
+        if self.check(&Token::Comma) {
+            let mut elements = vec![first];
+            while self.check(&Token::Comma) {
+                self.advance();
+                if self.check(&Token::RParen) {
+                    return Err(self.err_here("タプルは `,` のあとに式が必要です"));
+                }
+                elements.push(self.parse_expr()?);
+            }
+            self.expect(&Token::RParen, ")")?;
+            if elements.len() < 2 {
+                return Err(self.err_here("タプルは 2 要素以上必要です（`(` 式 `,` 式 `)`）"));
+            }
+            return Ok(Expr::TupleLit { elements });
+        }
+        self.expect(&Token::RParen, ")")?;
+        Ok(first)
+    }
+
     fn parse_struct_lit_fields(&mut self) -> Result<Vec<(String, Expr)>, ParseError> {
         let mut fields = Vec::new();
         if self.check(&Token::RBrace) {
@@ -679,6 +804,9 @@ impl Parser {
                 break;
             }
             self.advance();
+            if self.check(&Token::RBrace) {
+                break;
+            }
         }
         Ok(fields)
     }
@@ -752,6 +880,7 @@ impl Parser {
                         | (Token::Question, Token::Question)
                         | (Token::Colon, Token::Colon)
                         | (Token::Dot, Token::Dot)
+                        | (Token::Ellipsis, Token::Ellipsis)
                         | (Token::At, Token::At)
                         | (Token::True, Token::True)
                         | (Token::False, Token::False)
@@ -945,5 +1074,15 @@ class Get {
             decl.fields[2].type_args,
             vec!["string", "string"]
         );
+    }
+
+    #[test]
+    fn parse_variadic_method_param() {
+        let src = r#"class C {
+  select(...cols: column): C {
+    return this;
+  }
+}"#;
+        parse_source_file(src).expect("parse variadic method");
     }
 }

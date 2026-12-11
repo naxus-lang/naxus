@@ -1,7 +1,0 @@
-import { Table } from 'stdlib/db/table';
-
-@Table("users")
-struct UsersRow {
-  id: int;
-  name: string;
-}

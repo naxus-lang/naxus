@@ -385,7 +385,9 @@ pub fn synthetic_http_handle_method(routes: &[HttpRoute]) -> MethodDecl {
         params: vec![MethodParam {
             name: "req".to_string(),
             type_name: HTTP_REQUEST_STRUCT.to_string(),
+            is_variadic: false,
         }],
+        return_type_name: None,
         body: Block { stmts },
     }
 }

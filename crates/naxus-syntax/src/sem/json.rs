@@ -568,6 +568,7 @@ mod tests {
         StructDecl {
             decorators: vec![],
             name: "Row".to_string(),
+            type_params: vec![],
             fields: vec![
                 StructField {
                     name: "id".to_string(),
@@ -650,7 +651,9 @@ mod tests {
     #[test]
     fn list_empty_is_not_null() {
         let decl = StructDecl {
+            decorators: vec![],
             name: "Tags".to_string(),
+            type_params: vec![],
             fields: vec![StructField {
                 name: "items".to_string(),
                 nullable: true,
@@ -668,7 +671,9 @@ mod tests {
     #[test]
     fn map_empty_is_not_null() {
         let decl = StructDecl {
+            decorators: vec![],
             name: "Meta".to_string(),
+            type_params: vec![],
             fields: vec![StructField {
                 name: "props".to_string(),
                 nullable: true,
@@ -686,7 +691,9 @@ mod tests {
     #[test]
     fn list_string_elements_coerce() {
         let decl = StructDecl {
+            decorators: vec![],
             name: "Tags".to_string(),
+            type_params: vec![],
             fields: vec![StructField {
                 name: "items".to_string(),
                 nullable: false,
@@ -709,7 +716,9 @@ mod tests {
     #[test]
     fn list_int_elements_coerce() {
         let decl = StructDecl {
+            decorators: vec![],
             name: "Nums".to_string(),
+            type_params: vec![],
             fields: vec![StructField {
                 name: "vals".to_string(),
                 nullable: false,
@@ -728,7 +737,9 @@ mod tests {
     #[test]
     fn map_int_values_coerce() {
         let decl = StructDecl {
+            decorators: vec![],
             name: "Meta".to_string(),
+            type_params: vec![],
             fields: vec![StructField {
                 name: "counts".to_string(),
                 nullable: false,
@@ -752,7 +763,9 @@ mod tests {
     #[test]
     fn map_string_values_coerce() {
         let decl = StructDecl {
+            decorators: vec![],
             name: "Meta".to_string(),
+            type_params: vec![],
             fields: vec![StructField {
                 name: "props".to_string(),
                 nullable: false,

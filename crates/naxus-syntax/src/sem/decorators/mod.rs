@@ -2,13 +2,13 @@
 
 pub mod http;
 mod registry;
-pub mod table;
 pub mod transactional;
 
 use std::collections::{HashMap, HashSet};
 
 use crate::ast::{ClassDecl, CtorParam, Decorator, Expr};
 use crate::diagnostic::Diagnostic;
+use crate::sem::pg_catalog::ColumnBrandMeta;
 use crate::sem::di::ResolvedDi;
 pub use http::HttpRoute;
 pub use registry::registered_handler_names;
@@ -48,7 +48,9 @@ pub struct DecoratorArtifacts {
     pub http_routes: HashMap<String, Vec<HttpRoute>>,
     /// `@Transactional` 付き (class, method)。
     pub transactional_methods: HashSet<(String, String)>,
-    pub table_catalog: Vec<table::TableCatalogEntry>,
+    pub table_catalog: Vec<crate::sem::pg_catalog::TableCatalogEntry>,
+    /// 列ブランド型 `Col_<table>_<column>` → 行フィールドの値型。
+    pub column_brands: HashMap<String, ColumnBrandMeta>,
 }
 
 pub fn process_decorators(
@@ -323,6 +325,7 @@ mod tests {
             META_DECORATOR_NAME.to_string(),
             ClassDecl {
                 name: META_DECORATOR_NAME.to_string(),
+                type_params: vec![],
                 decorators: vec![Decorator {
                     name: META_DECORATOR_NAME.to_string(),
                     args: vec![],
@@ -340,6 +343,7 @@ mod tests {
     fn meta_requires_paren() {
         let mut c = ClassDecl {
             name: "Get".to_string(),
+            type_params: vec![],
             decorators: vec![Decorator {
                 name: "decorator".to_string(),
                 args: vec![],

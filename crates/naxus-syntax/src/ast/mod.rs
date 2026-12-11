@@ -16,8 +16,19 @@ impl From<crate::lexer::Span> for SourceSpan {
 }
 
 #[derive(Debug, Clone)]
+pub struct ModuleExport {
+    pub name: String,
+    pub init: Expr,
+    pub source: std::path::PathBuf,
+}
+
+#[derive(Debug, Clone)]
 pub struct Program {
     pub items: Vec<TopLevel>,
+    /// `let name = …` モジュール export（load が収集）。
+    pub module_exports: Vec<ModuleExport>,
+    /// import されたモジュール export 名（`users` など）。
+    pub imported_module_bindings: std::collections::HashSet<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -32,6 +43,11 @@ pub enum FileDecl {
     Struct(StructDecl),
     /// `extern function …` のみ（例: `*-ffi.nx`）。
     Extern(Vec<FunctionAst>),
+    /// スキーマ等: `let users = pgTable(...);` のみ（1 export 識別子）。
+    ModuleLet {
+        name: String,
+        init: Expr,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -51,6 +67,8 @@ pub enum TopLevel {
 pub struct StructDecl {
     pub decorators: Vec<Decorator>,
     pub name: String,
+    /// `struct Box<T>` の `T` など。
+    pub type_params: Vec<String>,
     pub fields: Vec<StructField>,
 }
 
@@ -75,6 +93,8 @@ pub struct Decorator {
 #[derive(Debug, Clone)]
 pub struct ClassDecl {
     pub name: String,
+    /// `class PgQuery<Table>` の型パラメータ。
+    pub type_params: Vec<String>,
     pub decorators: Vec<Decorator>,
     pub ctor_params: Vec<CtorParam>,
     pub methods: Vec<MethodDecl>,
@@ -91,6 +111,8 @@ pub struct MethodDecl {
     pub name: String,
     pub decorators: Vec<Decorator>,
     pub params: Vec<MethodParam>,
+    /// 省略時は本体の `return` から推論する。
+    pub return_type_name: Option<String>,
     pub body: Block,
 }
 
@@ -99,6 +121,8 @@ pub struct MethodParam {
     pub name: String,
     /// 省略時パーサが `double` を入れる。
     pub type_name: String,
+    /// `...name: T` の残余仮引数（メソッド末尾 1 個のみ）。
+    pub is_variadic: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -116,10 +140,18 @@ pub struct Block {
     pub stmts: Vec<Stmt>,
 }
 
+/// `List<UserRow>` など let 注釈用。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TypeRef {
+    pub name: String,
+    pub type_args: Vec<String>,
+}
+
 #[derive(Debug, Clone)]
 pub enum Stmt {
     Let {
         name: String,
+        type_ann: Option<TypeRef>,
         init: Option<Expr>,
     },
     Return(Expr),
@@ -166,6 +198,11 @@ pub enum Expr {
         object: Box<Expr>,
         field: String,
     },
+    /// `list[i]`（MVP: `List` + `int` 添字のみ）。
+    Index {
+        object: Box<Expr>,
+        index: Box<Expr>,
+    },
     Assign {
         name: String,
         value: Box<Expr>,
@@ -201,6 +238,10 @@ pub enum Expr {
     },
     /// `[ a, b, … ]`（DB `select([…])` など）。
     ArrayLit {
+        elements: Vec<Expr>,
+    },
+    /// `( a, b, … )` タプル式（列ブランド `(users.id, users.name)` など）。
+    TupleLit {
         elements: Vec<Expr>,
     },
 }

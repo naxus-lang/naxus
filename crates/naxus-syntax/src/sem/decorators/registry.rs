@@ -23,7 +23,6 @@ struct HandlerEntry {
 fn builtin_handlers() -> &'static [HandlerEntry] {
     const HTTP_NAMES: &[&str] = &["Get", "Post", "Controller", "HttpCompose"];
     const TX_NAMES: &[&str] = &["Transactional"];
-    const TABLE_NAMES: &[&str] = &["Table"];
     &[
         HandlerEntry {
             names: HTTP_NAMES,
@@ -32,10 +31,6 @@ fn builtin_handlers() -> &'static [HandlerEntry] {
         HandlerEntry {
             names: TX_NAMES,
             accumulate: super::transactional::accumulate_transactional,
-        },
-        HandlerEntry {
-            names: TABLE_NAMES,
-            accumulate: super::table::accumulate_table,
         },
     ]
 }

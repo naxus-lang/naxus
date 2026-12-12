@@ -81,7 +81,7 @@ cargo test -p naxus-syntax --test errors   # 診断メッセージの回帰（te
 - **`console.log(x, …)`** — TypeScript と同様の **組み込み**（`import` 不要）。引数は **1 個以上の `double`**。実体は [`runtime/naxus_rt.c`](runtime/naxus_rt.c)。**実行は `mise run aot`**（`lli` だけではランタイム未リンク）。
 - **`Http.serve(port, this.<field>)`** — 組み込み入口。表層は [`stdlib/http/`](stdlib/http/) の型 + Controller（**`handle(req: HttpRequest)`** → **`HttpResponse`**、`contentType` 含む）；**`Http.parseQuery`** / 同期 **`Http.get`**。床は [`runtime/naxus_http.c`](runtime/naxus_http.c)。POST body の **`Json.decode<Struct>(req.body)`**（`List` / `Map` フィールド MVP 含む）。スモーク: **`mise run aot-http`**（[0014](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0014-http-request-response-handler.md) / [0017](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0017-http-route-decorators.md)）。
 - **`Kv.set(k, v)` / `Kv.get(k)` / `Kv.del(k)`** — 組み込みのプロセス内 **string → string** KV（のち std `Map` へ移行予定）。`get` は無いキーで空文字。実体は [`runtime/naxus_kv.c`](runtime/naxus_kv.c) + `naxus_rt.c`。スモーク: **`mise run aot-kv`**（[`examples/kv/`](examples/kv/)）。
-- **Postgres（DI）** — `Pg`（[`stdlib/db/pg`](stdlib/db/pg.nx)）+ 例の `PgAdapter`（lifecycle）；業務は `from` / `select` / `many` + [`@Transactional`](stdlib/db/transactional.nx)。import `stdlib/db/...`（[`examples/pg/`](examples/pg/)、[`examples/pg-http/`](examples/pg-http/)）。Postgres を **127.0.0.1:5432** で起動し **`mise run pg-init`** のあと **`mise run aot-pg`**（[`scripts/pg-init.sql`](scripts/pg-init.sql)）。[adr 0004](https://github.com/naxus-lang/naxus-docs/blob/main/adr/common/0004-io-stream-open-close.md) / [dbms 0002](https://github.com/naxus-lang/naxus-docs/blob/main/adr/dbms/0002-pg-request-transaction.md) / [dbms 0003](https://github.com/naxus-lang/naxus-docs/blob/main/adr/dbms/0003-schema-catalog-query-builder.md)
+- **Postgres** — [`Schema.table`](packages/naxus-db-orm/) でスキーマを定義し、DI で注入する [`Pg`](stdlib/db/pg.nx) から `from` → `select` → `many` を一つの式で呼びます。接続は `Pg` が所有します。現時点の `namespace` はコンパイル時の定数生成、`object` は [`PgQuery`](stdlib/db/pg-query.nx) のような式内で完結するクエリに限定しています。[`examples/pg/`](examples/pg/) · [`examples/pg-http/`](examples/pg-http/)
 - **組み込み `Map`**（`import` 不要・**TypeScript の `Map` と同型の方針**）— `new Map<string, Point> { ("k", { x: 1.0, y: 2.0 }) }` など。メソッドは `setString` / `getString` / `setPoint` / `getPointInto`。床は [`runtime/naxus_map.c`](runtime/naxus_map.c)。スモーク: **`mise run aot-map`**（exit **225**）。設計は [adr 0012](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0012-std-map-ownership-and-struct-refs.md) / [0015](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0015-http-surface-map-builtin.md)。
 
 **よく出るエラー（`!> …`）**
@@ -115,9 +115,10 @@ class App {
 
 - `import { Name } from './file.nx';` / **`struct`**（データ専用・フィールドのみ）/ **`class`**（DI + メソッド）/ `constructor(private x: Type)` / `this.field.method()`
 - **`console.log(expr, …);`** / **`Http.serve(port, this.field);`** / **`Kv.set` / `Kv.get` / `Kv.del`** / **`new Map<…> { … }`** — 組み込み（クラス用 `import` とは別）
-- **所有権（MVP）** — 非コピー型ローカルの `return` でムーブ、ムーブ後参照・引数/`this.フィールド` 由来の非コピー `return` はコンパイルエラー（[adr 0013](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0013-ownership-static-check-mvp.md)）
+- **所有権と自動解放** — 所有する `struct` / `List` / `Map` の `let b = a;` はムーブで、以後の `a` の参照はコンパイルエラーです。所有する一時値は式の終了時、ローカルはスコープ終了時（早期 `return`・ループの各反復を含む）に解放します。非コピー型のフィールドやリスト要素を借りるローカルがある間は所有元を移動できません。`Map.getString` は文字列の独立したコピーを返します。[ADR 0032](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0032-lexical-ownership-and-cleanup.md)
 - 文・式: `let` / `return` / `if` / C 風 `for`、`//` コメント
-- 数値は **`double`**。リテラル **`"..."`** と **`string`** 戻り値・ローカル（MVP）あり。コンストラクタの型名は **クラス型のみ**（DI 用）。**`struct`** は **`new Point { … }`** / **`p.field`**（Map 値の省略形 `{ x: … }` のみ可）。**ジェネリック struct**（`struct Box<T> { … }`、`new Box<Point> { … }` → 単態化 `Box_Point`）は MVP。[`examples/generics/`](examples/generics/) と `mise run aot-generics`。メソッド仮引数は **`p: Point`**（参照渡し）または **`a`**（暗黙 `double`）。
+- 数値は **`double`**。リテラル **`"..."`** と **`string`** 戻り値・ローカル（MVP）あり。コンストラクタの型名は **クラス型のみ**（DI 用）。**`struct`** は **`new Point { … }`** / **`p.field`**。**ジェネリック struct**（`struct Box<T> { … }`、`new Box<Point> { … }` → 単態化 `Box_Point`）は MVP。[`examples/generics/`](examples/generics/) と `mise run aot-generics`。メソッド仮引数は **`p: Point`**（参照渡し）または **`a`**（暗黙 `double`）。
+- **フィールド展開** — `struct Wrapped<Row> { ...Row: Box<_>; }` は `Row` の各フィールド名と順序を保ち、`_` を元の型で置換します。`...Row;` は型もそのまま展開します。重複した名前や展開元が struct でない場合はコンパイルエラーになります。
 - **`App.run()`** の戻りは `double` または `string`。`string` のとき AOT 実行は stdout に出力し **exit 0**。
 
 ## 便利なタスク
@@ -135,7 +136,7 @@ class App {
 | `mise run aot-bench` | [`examples/bench/main.nx`](examples/bench/main.nx) — 1..10000 の和 **50005000**（`$?` は **8**＝下位8ビット）＋ `time` |
 | `mise run aot-kv` | [`examples/kv/main.nx`](examples/kv/main.nx) — DI + set/get/overwrite/del（stdout **`2`**、exit 0） |
 | `mise run pg-init` | `users` テーブル + テスト行（`user=postgres` / `dbname=postgres`） |
-| `mise run aot-pg` | [`examples/pg/main.nx`](examples/pg/main.nx) — `from(users).select([id,name]).many()`（`pg-init` 込み、成功時 exit **0**） |
+| `mise run aot-pg` | `127.0.0.1:5432` のテスト用 Postgres で [`examples/pg/main.nx`](examples/pg/main.nx) を実行（`pg-init` が `users` のデータを初期化）。コンパイルだけなら `mise run nx-pg` |
 | `mise run aot-struct` | [`examples/struct/main.nx`](examples/struct/main.nx) — `Point` を **`GeometryService.lengthSq(p: Point)`** に参照渡し（exit **25**） |
 | `mise run aot-generics` | [`examples/generics/main.nx`](examples/generics/main.nx) — **`new Box<Point>`** 経由で `lengthSq`（exit **25**） |
 | `mise run aot-tuple` | [`examples/tuple/main.nx`](examples/tuple/main.nx) — **`Tuple<double,double>`**（exit **25**） |

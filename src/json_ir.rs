@@ -115,8 +115,7 @@ fn walk_expr(e: &Expr, out: &mut HashSet<String>) {
 
 pub fn collect_pg_list_fill_specs(program: &Program, di: &ResolvedDi) -> HashSet<String> {
     let mut out = HashSet::new();
-    let catalog = &di.decorator_artifacts.table_catalog;
-    if catalog.is_empty() {
+    if di.module_globals.is_empty() {
         return out;
     }
     for item in &program.items {
@@ -252,28 +251,35 @@ pub fn emit_pg_list_fill_functions(
     di: &ResolvedDi,
     structs: &HashSet<String>,
 ) -> Result<(), String> {
-    for name in structs {
-        if !di.structs.contains_key(name) {
-            continue;
-        }
-        emit_pg_list_fill_one(out, name)?;
+    let mut names = structs
+        .iter()
+        .filter(|name| di.structs.contains_key(*name))
+        .peekable();
+    if names.peek().is_some() {
+        out.push_str("declare i32 @naxus_list_ptr_try_push(ptr, ptr)\n\n");
+    }
+    for name in names {
+        emit_pg_list_fill_one(out, name);
         out.push('\n');
     }
     Ok(())
 }
 
-fn emit_pg_list_fill_one(out: &mut String, struct_name: &str) -> Result<(), String> {
+fn emit_pg_list_fill_one(out: &mut String, struct_name: &str) {
     let sym = pg_list_fill_symbol_name(struct_name);
     let dec = decode_object_symbol_name(struct_name);
+    let drop_fields = format!("@naxus_drop_fields_{struct_name}");
     out.push_str(&format!(
         "define ptr @{sym}(ptr %arr) {{\nentry:\n"
     ));
     out.push_str("  %bad = icmp eq ptr %arr, null\n");
     out.push_str("  br i1 %bad, label %fail, label %init\n\ninit:\n");
     out.push_str("  %list = call ptr @naxus_list_ptr_new()\n");
+    out.push_str("  %no_list = icmp eq ptr %list, null\n");
+    out.push_str("  br i1 %no_list, label %fail, label %start\n\nstart:\n");
     out.push_str("  %len = call i64 @naxus_json_array_len(ptr %arr)\n");
     out.push_str("  br label %loop\n\nloop:\n");
-    out.push_str("  %i = phi i64 [ 0, %init ], [ %next, %push ]\n");
+    out.push_str("  %i = phi i64 [ 0, %start ], [ %next, %push ]\n");
     out.push_str("  %cmp = icmp slt i64 %i, %len\n");
     out.push_str("  br i1 %cmp, label %body, label %done\n\nbody:\n");
     out.push_str(
@@ -284,17 +290,27 @@ fn emit_pg_list_fill_one(out: &mut String, struct_name: &str) -> Result<(), Stri
     ));
     out.push_str("  %row_n = ptrtoint ptr %row_sz to i64\n");
     out.push_str("  %row = call ptr @malloc(i64 %row_n)\n");
+    out.push_str("  %no_row = icmp eq ptr %row, null\n");
+    out.push_str("  br i1 %no_row, label %drop_list, label %decode\n\ndecode:\n");
     out.push_str(&format!(
         "  %err = call i8 @{dec}(ptr %elem, ptr %row)\n"
     ));
     out.push_str("  %de = icmp ne i8 %err, 0\n");
-    out.push_str("  br i1 %de, label %fail, label %push\n\npush:\n");
-    out.push_str("  call void @naxus_list_ptr_push(ptr %list, ptr %row)\n");
+    out.push_str("  br i1 %de, label %drop_row, label %push\n\npush:\n");
+    out.push_str("  %pushed = call i32 @naxus_list_ptr_try_push(ptr %list, ptr %row)\n");
+    out.push_str("  %ok = icmp ne i32 %pushed, 0\n");
     out.push_str("  %next = add i64 %i, 1\n");
-    out.push_str("  br label %loop\n\ndone:\n");
-    out.push_str("  ret ptr %list\n\nfail:\n");
+    out.push_str("  br i1 %ok, label %loop, label %drop_row\n\ndone:\n");
+    out.push_str("  ret ptr %list\n\ndrop_row:\n");
+    // Until try_push succeeds, this row is not part of the list.
+    out.push_str(&format!("  call void {drop_fields}(ptr %row)\n"));
+    out.push_str("  call void @free(ptr %row)\n");
+    out.push_str("  br label %drop_list\n\ndrop_list:\n");
+    out.push_str(&format!(
+        "  call void @naxus_list_ptr_free(ptr %list, ptr {drop_fields})\n"
+    ));
+    out.push_str("  br label %fail\n\nfail:\n");
     out.push_str("  ret ptr null\n}\n");
-    Ok(())
 }
 
 pub fn emit_json_decode_object_functions(
@@ -318,13 +334,15 @@ fn emit_decode_object_one(out: &mut String, di: &ResolvedDi, struct_name: &str) 
     out.push_str(&format!(
         "define i8 @{sym}(ptr %obj, ptr %out) {{\nentry:\n"
     ));
+    // Even an unknown key can fail before the first field is written.
+    out.push_str(&format!("  store %{struct_name} zeroinitializer, ptr %out\n"));
     out.push_str(&format!(
         "  %unk = call i32 @naxus_json_object_unknown_key(ptr %obj, ptr @naxus.json.keys.{struct_name}, i64 {})\n",
         decl.fields.len()
     ));
     out.push_str("  %has_unk = icmp ne i32 %unk, 0\n");
     out.push_str("  br i1 %has_unk, label %fail, label %fill\n\nfill:\n");
-    emit_fill_object(out, di, struct_name, decl, "%obj", "%out", "fail")?;
+    emit_fill_object(out, di, struct_name, decl, "%obj", &mut 0, "fail")?;
     out.push_str("  ret i8 0\n\nfail:\n  ret i8 1\n}\n");
     Ok(())
 }
@@ -372,6 +390,9 @@ fn emit_one(out: &mut String, di: &ResolvedDi, struct_name: &str) -> Result<(), 
     out.push_str(&format!(
         "define i8 @{sym}(ptr %body_str, ptr %out) {{\nentry:\n"
     ));
+    out.push_str(&format!("  store %{struct_name} zeroinitializer, ptr %out\n"));
+    out.push_str("  %missing = icmp eq ptr %body_str, null\n");
+    out.push_str("  br i1 %missing, label %fail, label %parse\n\nparse:\n");
     out.push_str("  %body_data = load ptr, ptr %body_str, align 8\n");
     out.push_str("  %root = call ptr @naxus_json_parse(ptr %body_data)\n");
     out.push_str("  %bad_parse = icmp eq ptr %root, null\n");
@@ -381,10 +402,12 @@ fn emit_one(out: &mut String, di: &ResolvedDi, struct_name: &str) -> Result<(), 
         decl.fields.len()
     ));
     out.push_str("  %has_unk = icmp ne i32 %unk, 0\n");
-    out.push_str("  br i1 %has_unk, label %fail, label %fill\n\nfill:\n");
-    emit_fill_object(out, di, struct_name, decl, "%root", "%out", "fail")?;
+    out.push_str("  br i1 %has_unk, label %drop_root, label %fill\n\nfill:\n");
+    emit_fill_object(out, di, struct_name, decl, "%root", &mut 0, "drop_root")?;
     out.push_str("  call void @naxus_json_free(ptr %root)\n");
-    out.push_str("  ret i8 0\n\nfail:\n  ret i8 1\n}\n");
+    out.push_str("  ret i8 0\n\ndrop_root:\n");
+    out.push_str("  call void @naxus_json_free(ptr %root)\n");
+    out.push_str("  br label %fail\n\nfail:\n  ret i8 1\n}\n");
     Ok(())
 }
 
@@ -426,72 +449,65 @@ fn emit_fill_object(
     st_name: &str,
     decl: &StructDecl,
     json_obj: &str,
-    dest: &str,
+    slot: &mut u32,
     fail: &str,
 ) -> Result<(), String> {
-    let mut slot: u32 = 0;
+    // Embedded structs share the root's flattened layout and drop routine.
+    // Keep the JSON path distinct from the destination slot (a parent and
+    // its first child can start at the same slot).
     for (i, field) in decl.fields.iter().enumerate() {
-        emit_field(out, di, st_name, dest, &mut slot, i, field, json_obj, fail)?;
+        let key = format!("@naxus.json.key.{}.{i}", decl.name);
+        let Some(sub) = di.structs.get(&field.type_name) else {
+            emit_field(out, st_name, "%out", *slot, field, json_obj, &key, fail)?;
+            *slot += 1 + u32::from(field.nullable && field.type_name != "string");
+            continue;
+        };
+        let path = format!("{}_{i}", json_obj.trim_start_matches('%'));
+        out.push_str(&format!(
+            "  %{path} = call ptr @naxus_json_object_field(ptr {json_obj}, ptr {key})\n"
+        ));
+        if field.nullable {
+            out.push_str(&format!(
+                "  %kind_{path} = call i32 @naxus_json_value_kind(ptr %{path})\n"
+            ));
+            out.push_str(&format!("  %null_{path} = icmp eq i32 %kind_{path}, 0\n"));
+            out.push_str(&format!(
+                "  br i1 %null_{path}, label %done_{path}, label %set_{path}\nset_{path}:\n"
+            ));
+            out.push_str(&format!(
+                "  %tag_{path} = getelementptr %{st_name}, ptr %out, i32 0, i32 {slot}\n"
+            ));
+            out.push_str(&format!("  store i8 1, ptr %tag_{path}, align 1\n"));
+            *slot += 1;
+        }
+        // The runtime also rejects missing and non-object values here.
+        out.push_str(&format!(
+            "  %unk_{path} = call i32 @naxus_json_object_unknown_key(ptr %{path}, ptr @naxus.json.keys.{}, i64 {})\n",
+            sub.name,
+            sub.fields.len()
+        ));
+        out.push_str(&format!("  %bad_{path} = icmp ne i32 %unk_{path}, 0\n"));
+        out.push_str(&format!(
+            "  br i1 %bad_{path}, label %{fail}, label %fill_{path}\nfill_{path}:\n"
+        ));
+        emit_fill_object(out, di, st_name, sub, &format!("%{path}"), slot, fail)?;
+        if field.nullable {
+            out.push_str(&format!("  br label %done_{path}\ndone_{path}:\n"));
+        }
     }
     Ok(())
 }
 
-fn slot_count(field: &StructField, di: &ResolvedDi) -> u32 {
-    if field.type_name == "List" || field.type_name == "Map" {
-        return if field.nullable { 2 } else { 1 };
-    }
-    if field.nullable && field.type_name == "string" {
-        return 1;
-    }
-    if field.nullable {
-        return 1 + type_slots(&field.type_name, di);
-    }
-    type_slots(&field.type_name, di)
-}
-
-fn type_slots(type_name: &str, di: &ResolvedDi) -> u32 {
-    if type_name == "List" || type_name == "Map" {
-        return 1;
-    }
-    if let Some(st) = di.structs.get(type_name) {
-        let mut n = 0;
-        for f in &st.fields {
-            n += slot_count(f, di);
-        }
-        return n;
-    }
-    1
-}
-
 fn emit_field(
     out: &mut String,
-    di: &ResolvedDi,
     st_name: &str,
     dest: &str,
-    slot: &mut u32,
-    field_idx: usize,
-    field: &StructField,
-    json_obj: &str,
-    fail: &str,
-) -> Result<(), String> {
-    let key = format!("@naxus.json.key.{st_name}.{field_idx}");
-    emit_field_with_key(out, di, st_name, dest, slot, field_idx, field, json_obj, &key, fail)
-}
-
-fn emit_field_with_key(
-    out: &mut String,
-    di: &ResolvedDi,
-    st_name: &str,
-    dest: &str,
-    slot: &mut u32,
-    field_idx: usize,
+    slot_start: u32,
     field: &StructField,
     json_obj: &str,
     key: &str,
     fail: &str,
 ) -> Result<(), String> {
-    let slot_start = *slot;
-    let _ = field_idx;
     out.push_str(&format!(
         "  %atom_{slot_start} = call ptr @naxus_json_object_field(ptr {json_obj}, ptr {key})\n"
     ));
@@ -522,54 +538,13 @@ fn emit_field_with_key(
         ));
     }
     if field.type_name == "List" {
-        emit_json_list_field(out, di, st_name, dest, slot_start, field, fail)?;
+        emit_json_list_field(out, st_name, dest, slot_start, field, fail)?;
         out.push_str(&format!("done_{slot_start}:\n"));
-        *slot += slot_count(field, di);
         return Ok(());
     }
     if field.type_name == "Map" {
-        emit_json_map_field(out, di, st_name, dest, slot_start, field, fail)?;
+        emit_json_map_field(out, st_name, dest, slot_start, field, fail)?;
         out.push_str(&format!("done_{slot_start}:\n"));
-        *slot += slot_count(field, di);
-        return Ok(());
-    }
-    if di.structs.contains_key(&field.type_name) {
-        let sub = di.structs.get(&field.type_name).expect("struct");
-        let gep = format!("%emb_{slot_start}");
-        out.push_str(&format!(
-            "  {gep} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot_start}\n"
-        ));
-        out.push_str(&format!(
-            "  %sub_{slot_start} = call ptr @naxus_json_value_as_object(ptr %atom_{slot_start})\n"
-        ));
-        out.push_str(&format!(
-            "  %subbad_{slot_start} = icmp eq ptr %sub_{slot_start}, null\n"
-        ));
-        out.push_str(&format!(
-            "  br i1 %subbad_{slot_start}, label %{fail}, label %subfill_{slot_start}\n"
-        ));
-        out.push_str(&format!("subfill_{slot_start}:\n"));
-        out.push_str(&format!(
-            "  %subunk_{slot_start} = call i32 @naxus_json_object_unknown_key(ptr %sub_{slot_start}, ptr @naxus.json.keys.{}, i64 {})\n",
-            field.type_name,
-            sub.fields.len()
-        ));
-        out.push_str(&format!(
-            "  br i1 %subunk_{slot_start}, label %{fail}, label %subkeys_{slot_start}\n"
-        ));
-        out.push_str(&format!("subkeys_{slot_start}:\n"));
-        emit_fill_object(
-            out,
-            di,
-            &field.type_name,
-            sub,
-            &format!("%sub_{slot_start}"),
-            &gep,
-            fail,
-        )?;
-        out.push_str(&format!("  br label %done_{slot_start}\n"));
-        out.push_str(&format!("done_{slot_start}:\n"));
-        *slot += slot_count(field, di);
         return Ok(());
     }
     match field.type_name.as_str() {
@@ -579,17 +554,13 @@ fn emit_field_with_key(
         "boolean" => store_bool(out, st_name, dest, slot_start, field.nullable)?,
         other => return Err(format!("Json.decode 未対応のフィールド型: {other}")),
     }
-    if !field.nullable {
-        out.push_str(&format!("  br label %done_{slot_start}\n"));
-    }
+    out.push_str(&format!("  br label %done_{slot_start}\n"));
     out.push_str(&format!("done_{slot_start}:\n"));
-    *slot += slot_count(field, di);
     Ok(())
 }
 
 fn emit_json_list_field(
     out: &mut String,
-    _di: &ResolvedDi,
     st_name: &str,
     dest: &str,
     slot_start: u32,
@@ -601,13 +572,12 @@ fn emit_json_list_field(
         .first()
         .map(|s| s.as_str())
         .unwrap_or("?");
-    let (new_fn, fill_fn) = match elem {
-        "string" => ("@naxus_list_string_new", "@naxus_json_fill_list_string"),
-        "int" => ("@naxus_list_int_new", "@naxus_json_fill_list_int"),
+    match elem {
+        "string" | "int" => {}
         other => {
             return Err(format!("Json.decode: List<{other}> は未対応（string / int のみ）"));
         }
-    };
+    }
     out.push_str(&format!(
         "  %arr_{slot_start} = call ptr @naxus_json_value_as_array(ptr %atom_{slot_start})\n"
     ));
@@ -618,60 +588,52 @@ fn emit_json_list_field(
         "  br i1 %arrbad_{slot_start}, label %{fail}, label %listfill_{slot_start}\n"
     ));
     out.push_str(&format!("listfill_{slot_start}:\n"));
-    if field.nullable {
+    let list_slot = if field.nullable {
         out.push_str(&format!(
             "  %ltag_{slot_start} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot_start}\n"
         ));
         out.push_str(&format!("  store i8 1, ptr %ltag_{slot_start}, align 1\n"));
-        out.push_str(&format!(
-            "  %lslot_{slot_start} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {}\n",
-            slot_start + 1
-        ));
-        out.push_str(&format!(
-            "  %lst_{slot_start} = call ptr {new_fn}()\n"
-        ));
-        out.push_str(&format!(
-            "  %lferr_{slot_start} = call i32 {fill_fn}(ptr %arr_{slot_start}, ptr %lst_{slot_start})\n"
-        ));
-        out.push_str(&format!(
-            "  %lferrb_{slot_start} = icmp ne i32 %lferr_{slot_start}, 0\n"
-        ));
-        out.push_str(&format!(
-            "  br i1 %lferrb_{slot_start}, label %{fail}, label %liststore_{slot_start}\n"
-        ));
-        out.push_str(&format!("liststore_{slot_start}:\n"));
-        out.push_str(&format!(
-            "  store ptr %lst_{slot_start}, ptr %lslot_{slot_start}, align 8\n"
-        ));
+        slot_start + 1
     } else {
-        let gep = format!("%lgep_{slot_start}");
-        out.push_str(&format!(
-            "  {gep} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot_start}\n"
-        ));
-        out.push_str(&format!(
-            "  %lst_{slot_start} = call ptr {new_fn}()\n"
-        ));
-        out.push_str(&format!(
-            "  %lferr2_{slot_start} = call i32 {fill_fn}(ptr %arr_{slot_start}, ptr %lst_{slot_start})\n"
-        ));
-        out.push_str(&format!(
-            "  %lferrb2_{slot_start} = icmp ne i32 %lferr2_{slot_start}, 0\n"
-        ));
-        out.push_str(&format!(
-            "  br i1 %lferrb2_{slot_start}, label %{fail}, label %liststore2_{slot_start}\n"
-        ));
-        out.push_str(&format!("liststore2_{slot_start}:\n"));
-        out.push_str(&format!(
-            "  store ptr %lst_{slot_start}, ptr {gep}, align 8\n"
-        ));
-    }
-    out.push_str(&format!("  br label %done_{slot_start}\n"));
+        slot_start
+    };
+    // Publish the handle first so the owner can drop partially filled collections.
+    out.push_str(&format!(
+        "  %lslot_{slot_start} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {list_slot}\n"
+    ));
+    out.push_str(&format!(
+        "  %lst_{slot_start} = call ptr @naxus_list_{elem}_new()\n"
+    ));
+    out.push_str(&format!(
+        "  store ptr %lst_{slot_start}, ptr %lslot_{slot_start}, align 8\n"
+    ));
+    out.push_str(&format!(
+        "  %lferr_{slot_start} = call i32 @naxus_json_fill_list_{elem}(ptr %arr_{slot_start}, ptr %lst_{slot_start})\n"
+    ));
+    out.push_str(&format!(
+        "  %lferrb_{slot_start} = icmp ne i32 %lferr_{slot_start}, 0\n"
+    ));
+    // The runtime's void push ABI does not signal allocation failure.
+    out.push_str(&format!(
+        "  %expected_{slot_start} = call i64 @naxus_json_array_len(ptr %arr_{slot_start})\n"
+    ));
+    out.push_str(&format!(
+        "  %actual_{slot_start} = call i64 @naxus_list_{elem}_len(ptr %lst_{slot_start})\n"
+    ));
+    out.push_str(&format!(
+        "  %short_{slot_start} = icmp ne i64 %expected_{slot_start}, %actual_{slot_start}\n"
+    ));
+    out.push_str(&format!(
+        "  %lbad_{slot_start} = or i1 %lferrb_{slot_start}, %short_{slot_start}\n"
+    ));
+    out.push_str(&format!(
+        "  br i1 %lbad_{slot_start}, label %{fail}, label %done_{slot_start}\n"
+    ));
     Ok(())
 }
 
 fn emit_json_map_field(
     out: &mut String,
-    _di: &ResolvedDi,
     st_name: &str,
     dest: &str,
     slot_start: u32,
@@ -712,23 +674,21 @@ fn emit_json_map_field(
     out.push_str(&format!(
         "  %mmap_{slot_start} = call ptr @naxus_map_new()\n"
     ));
-    let gep = format!("%mmap_{slot_start}");
     out.push_str(&format!(
-        "  %mferr_{slot_start} = call i32 {fill_fn}(ptr %mobj_{slot_start}, ptr {gep})\n"
+        "  %mslot_{slot_start} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {map_slot}\n"
+    ));
+    out.push_str(&format!(
+        "  store ptr %mmap_{slot_start}, ptr %mslot_{slot_start}, align 8\n"
+    ));
+    out.push_str(&format!(
+        "  %mferr_{slot_start} = call i32 {fill_fn}(ptr %mobj_{slot_start}, ptr %mmap_{slot_start})\n"
     ));
     out.push_str(&format!(
         "  %mferrb_{slot_start} = icmp ne i32 %mferr_{slot_start}, 0\n"
     ));
     out.push_str(&format!(
-        "  br i1 %mferrb_{slot_start}, label %{fail}, label %mapstore_{slot_start}\n"
+        "  br i1 %mferrb_{slot_start}, label %{fail}, label %done_{slot_start}\n"
     ));
-    out.push_str(&format!("mapstore_{slot_start}:\n"));
-    out.push_str(&format!(
-        "  %mslot = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {map_slot}\n"
-    ));
-    out.push_str(&format!("  store ptr {gep}, ptr %mslot, align 8\n"));
-    out.push_str(&format!("  br label %done_{slot_start}\n"));
-    let _ = fail;
     Ok(())
 }
 
@@ -797,12 +757,13 @@ fn store_string(
     out.push_str(&format!(
         "  %snew_{slot} = call ptr @naxus_string_from_cstr(ptr %scstr_{slot})\n"
     ));
+    out.push_str(&format!("  %soom_{slot} = icmp eq ptr %snew_{slot}, null\n"));
+    out.push_str(&format!(
+        "  br i1 %soom_{slot}, label %{fail}, label %sowned_{slot}\nsowned_{slot}:\n"
+    ));
     out.push_str(&format!(
         "  store ptr %snew_{slot}, ptr %sval_{slot}, align 8\n"
     ));
-    if nullable {
-        out.push_str(&format!("  br label %done_{slot}\n"));
-    }
     Ok(())
 }
 
@@ -946,5 +907,100 @@ mod tests {
         assert!(out.contains("@naxus_json_fill_list_string"));
         assert!(out.contains("@naxus_json_fill_map_string"));
         assert!(out.contains("define i8 @naxus_json_decode_Row"));
+    }
+
+    #[test]
+    fn pg_list_transfers_ownership_only_after_successful_push() {
+        let di = test_di(collections_row());
+        let mut out = String::new();
+        emit_pg_list_fill_functions(&mut out, &di, &HashSet::new()).unwrap();
+        assert!(out.is_empty());
+        emit_pg_list_fill_functions(&mut out, &di, &HashSet::from(["Row".into()])).unwrap();
+        assert_eq!(out.matches("declare i32 @naxus_list_ptr_try_push").count(), 1);
+        assert!(out.contains("br i1 %no_list, label %fail, label %start"));
+        assert!(out.contains("br i1 %no_row, label %drop_list, label %decode"));
+        assert!(out.contains("br i1 %de, label %drop_row, label %push"));
+        assert!(out.contains("call i32 @naxus_list_ptr_try_push(ptr %list, ptr %row)"));
+        assert!(out.contains("br i1 %ok, label %loop, label %drop_row"));
+        assert!(out.contains("done:\n  ret ptr %list"));
+        assert!(out.contains(
+            "drop_row:\n  call void @naxus_drop_fields_Row(ptr %row)\n  call void @free(ptr %row)\n  br label %drop_list"
+        ));
+        assert!(out.contains(
+            "drop_list:\n  call void @naxus_list_ptr_free(ptr %list, ptr @naxus_drop_fields_Row)"
+        ));
+    }
+
+    #[test]
+    fn nested_fields_use_the_same_flat_slots_as_the_drop_callback() {
+        let mut row = collections_row();
+        let nested = StructDecl {
+            name: "Inner".into(),
+            fields: std::mem::take(&mut row.fields),
+            ..row.clone()
+        };
+        for nullable in [false, true] {
+            row.fields.push(StructField {
+                name: if nullable { "optional" } else { "required" }.into(),
+                nullable,
+                type_name: nested.name.clone(),
+                type_args: vec![],
+            });
+        }
+        let mut di = test_di(row);
+        di.structs.insert(nested.name.clone(), nested);
+        let mut out = String::new();
+        emit_json_decode_object_functions(&mut out, &di, &HashSet::from(["Row".into()])).unwrap();
+        // Inner = { tag, list, tag, map }; the second Inner adds its own tag.
+        for slot in [1, 3, 6, 8] {
+            assert!(out.contains(&format!("getelementptr %Row, ptr %out, i32 0, i32 {slot}\n")));
+        }
+        assert!(!out.contains("getelementptr %Inner"));
+        assert_eq!(out.matches("ptr @naxus.json.key.Inner.0)").count(), 2);
+    }
+
+    #[test]
+    fn partially_decoded_fields_are_safe_to_drop() {
+        let mut row = collections_row();
+        row.fields.push(StructField {
+            name: "ids".into(),
+            nullable: false,
+            type_name: "List".into(),
+            type_args: vec!["int".into()],
+        });
+        for nullable in [false, true] {
+            row.fields.push(StructField {
+                name: if nullable { "alias" } else { "name" }.into(),
+                nullable,
+                type_name: "string".into(),
+                type_args: vec![],
+            });
+        }
+        let di = test_di(row);
+        let structs = HashSet::from(["Row".into()]);
+        let mut body = String::new();
+        let mut obj = String::new();
+        emit_json_decode_functions(&mut body, &di, &structs).unwrap();
+        emit_json_decode_object_functions(&mut obj, &di, &structs).unwrap();
+        assert!(body.contains("drop_root:\n  call void @naxus_json_free(ptr %root)"));
+        assert!(!obj.contains("call void @naxus_json_free"));
+        for ir in [body, obj] {
+            assert!(ir.contains("entry:\n  store %Row zeroinitializer, ptr %out"));
+            for (handle, fill) in [
+                ("%lst_0", "list_string"),
+                ("%mmap_2", "map_string"),
+                ("%lst_4", "list_int"),
+            ] {
+                let store = ir.find(&format!("store ptr {handle},")).unwrap();
+                let fill = ir.find(&format!("call i32 @naxus_json_fill_{fill}")).unwrap();
+                assert!(store < fill);
+            }
+            assert!(ir.contains("call i64 @naxus_list_string_len(ptr %lst_0)"));
+            assert!(ir.contains("call i64 @naxus_list_int_len(ptr %lst_4)"));
+            for slot in [5, 6] {
+                assert!(ir.contains(&format!("icmp eq ptr %snew_{slot}, null")));
+                assert!(ir.contains(&format!("store ptr %snew_{slot}, ptr %sval_{slot}")));
+            }
+        }
     }
 }

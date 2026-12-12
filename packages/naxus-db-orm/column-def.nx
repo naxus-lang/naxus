@@ -1,0 +1,4 @@
+// 列の定義時点では所属テーブルは未定。Value は読み出したときの型。
+struct ColumnDef<Value> {
+  sqlType: string;
+}

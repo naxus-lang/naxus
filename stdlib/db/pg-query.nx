@@ -1,17 +1,19 @@
-import { naxus_pg_ds_query_json } from 'packages/naxus-db-orm/pg-ffi.nx';
+import { Column } from 'packages/naxus-db-orm/column.nx';
+import { PgTable } from 'packages/naxus-db-orm/pg-table.nx';
 
-class PgQuery<Table> {
-  private handle: native;
-  private table: table;
+object PgQuery<Name, Row> {
+  // many() まで Pg を借りる。接続ハンドルは Pg だけが保持する。
+  private pg: Pg;
+  private table: PgTable<Name, Row>;
   private columns: string;
 
-  select(...columns: Column<Table, ?>): PgQuery<Table> {
+  select(...columns: Column<Name, ?>): PgQuery<Name, Row> {
     this.columns = columns.join(", ");
     return this;
   }
 
   many() {
     let sql = "SELECT " + this.columns + " FROM " + this.table.sqlIdentifier;
-    return Json.decode(naxus_pg_ds_query_json(this.handle, sql));
+    return this.pg.query(sql);
   }
 }

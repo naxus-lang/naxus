@@ -1,6 +1,6 @@
 # DB（表層 .nx / 床 C）
 
-Postgres MVP。`Pg` が接続ハンドルを所有し、アプリは FFI を直接呼びません。`PgQuery` は `from` ごとに作り、`select` で列を指定して同じ式の `many()` で完結させます。DI で共有したり、C にクラスを渡したりしません。
+DI が管理する `class Pg` が接続ハンドルを所有し、アプリは FFI を直接呼びません。`from<Name, Row>` ごとに `object PgQuery<Name, Row>` を作り、`select` で列を指定して同じ式の `many()` で完結させます。クエリは `Pg` 自体を借り、接続ハンドルは保持も解放もしません。
 
 | 型 | import | 役割 |
 |----|--------|------|
@@ -9,4 +9,8 @@ Postgres MVP。`Pg` が接続ハンドルを所有し、アプリは FFI を直�
 | **`PgAdapter`** | アプリ側 | Nest 風 lifecycle（`open` / `close` → `Pg` に委譲）。bootstrap が `open`/`close` |
 | **`*Service`** | — | `constructor(private pg: Pg)` + [`@Transactional()`](transactional.nx) |
 
-例: [`../../examples/pg/`](../../examples/pg/)（ローカル確認: `mise run pg-init` → `mise run aot-pg`）— 床: [`../../runtime/naxus_pg.c`](../../runtime/naxus_pg.c) ほか JSON/List
+例: [`../../examples/pg/`](../../examples/pg/) · [スキーマ定義](../../packages/naxus-db-orm/) · [C ランタイム](../../runtime/naxus_pg.c)
+
+現コンパイラはチェインを SQL と選択列の匿名行型に変換するため、`PgQuery` 自体は実行時に確保しません。途中の `PgQuery` の保存や、実行用の `Pg.query` の直接呼び出しはできません。
+
+結果の `List` は独立した所有値です。使い捨てなら式の終了時、`let rows = …many();` なら所有者のスコープ終了時に、各行と文字列を含めて自動解放します。`mise run nx-pg` は DB に接続せずコンパイルできます。

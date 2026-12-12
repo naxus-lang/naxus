@@ -43,7 +43,7 @@ pub enum FileDecl {
     Struct(StructDecl),
     /// `extern function …` のみ（例: `*-ffi.nx`）。
     Extern(Vec<FunctionAst>),
-    /// スキーマ等: `let users = pgTable(...);` のみ（1 export 識別子）。
+    /// モジュール定数 `let name = ...;`（1 export 識別子）。
     ModuleLet {
         name: String,
         init: Expr,
@@ -74,12 +74,19 @@ pub struct StructDecl {
 
 #[derive(Debug, Clone)]
 pub struct StructField {
+    /// 展開時は `...Row`。展開元の取得には `spread_source()` を使う。
     pub name: String,
     /// `field?: T` — JSON / 式上の null を許す（型 `T` はプリミティブ）。
     pub nullable: bool,
     pub type_name: String,
     /// `List<string>` / `Map<string, int>` など（プリミティブ・単一 ident のときは空）。
     pub type_args: Vec<String>,
+}
+
+impl StructField {
+    pub fn spread_source(&self) -> Option<&str> {
+        self.name.strip_prefix("...")
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -96,10 +103,18 @@ pub struct ClassField {
     pub type_name: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeclKind {
+    Class,
+    Object,
+    Namespace,
+}
+
 #[derive(Debug, Clone)]
 pub struct ClassDecl {
+    pub kind: DeclKind,
     pub name: String,
-    /// `class PgQuery<Table>` の型パラメータ。
+    /// 宣言全体で使える型パラメータ。
     pub type_params: Vec<String>,
     pub decorators: Vec<Decorator>,
     /// `private handle: native;`（DI 外のインスタンスフィールド）。
@@ -117,6 +132,7 @@ pub struct CtorParam {
 #[derive(Debug, Clone)]
 pub struct MethodDecl {
     pub name: String,
+    pub type_params: Vec<String>,
     pub decorators: Vec<Decorator>,
     pub params: Vec<MethodParam>,
     /// 省略時は本体の `return` から推論する。
@@ -188,6 +204,14 @@ pub enum Stmt {
     Block(Block),
 }
 
+/// `...source.mapFields((key, value, index) => body)` によるフィールド展開。
+#[derive(Debug, Clone)]
+pub struct FieldMap {
+    pub source: String,
+    pub bindings: [String; 3],
+    pub body: Expr,
+}
+
 #[derive(Debug, Clone)]
 pub enum Expr {
     Binary {
@@ -248,6 +272,7 @@ pub enum Expr {
         entries: Vec<(Expr, Expr)>,
         /// struct の `new` 用フィールド（Map では空）。
         struct_fields: Vec<(String, Expr)>,
+        field_map: Option<Box<FieldMap>>,
         span: Option<SourceSpan>,
     },
     /// 型注釈省略の struct リテラル（`{ x: 1.0, y: 2.0 }`）。

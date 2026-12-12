@@ -53,6 +53,19 @@ fn query_is_folded_from_the_library_body_and_never_crosses_ffi() {
         assert!(ir.contains(r#"SELECT \22id\22, \22name\22 FROM \22users\22 LIMIT 2"#));
         assert!(ir.contains(r#"SELECT \22name\22 FROM \22users\22 LIMIT 2"#));
         assert_eq!(ir.matches("call ptr @naxus_pg_ds_query_json(").count(), 2);
+        let probe = ir
+            .split("define double @PgService_probe(")
+            .nth(1)
+            .unwrap()
+            .split("\n}")
+            .next()
+            .unwrap();
+        assert_eq!(probe.matches("call void @naxus_list_ptr_free(").count(), 2);
+        assert!(
+            probe.find("call void @naxus_console_log_string(").unwrap()
+                < probe.find("call void @naxus_list_ptr_free(").unwrap()
+        );
+        assert!(!probe.contains("@naxus_pg_close"));
         assert_eq!(ir.matches("declare ptr @naxus_pg_connect(ptr)").count(), 1);
         assert!(ir.contains("%Pg = type { double, ptr, ptr }"));
         assert!(!ir.contains("naxus_pg_query_"));
@@ -60,6 +73,32 @@ fn query_is_folded_from_the_library_body_and_never_crosses_ffi() {
         assert!(!ir.contains("@Pg_from("));
         assert!(!ir.contains("naxus_runtime_abort"));
     }
+}
+
+#[test]
+fn discarded_query_result_drops_before_the_next_expression() {
+    let mut p = example();
+    replace_class(
+        &mut p,
+        "class PgService {
+          constructor(private pg: Pg) {}
+          probe() {
+            this.pg.from(users).select(users.name).many();
+            return this.pg.scalar(\"SELECT 1\");
+          }
+        }",
+    );
+    let ir = emit_module(&p, DiStorage::Arena).unwrap();
+    let probe = ir
+        .split("define double @PgService_probe(")
+        .nth(1)
+        .unwrap()
+        .split("\n}")
+        .next()
+        .unwrap();
+    let drop = probe.find("call void @naxus_list_ptr_free(").unwrap();
+    assert!(drop < probe.find("call double @Pg_scalar(").unwrap());
+    assert!(!probe.contains("@naxus_pg_close"));
 }
 
 #[test]

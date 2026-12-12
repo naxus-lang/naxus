@@ -5,7 +5,7 @@ mod scopes;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ast::{
-    Block, ClassDecl, Expr, FunctionAst, MethodParam, Program, Stmt, StructDecl, TopLevel,
+    Block, ClassDecl, DeclKind, Expr, FunctionAst, MethodParam, Program, Stmt, StructDecl, TopLevel,
 };
 use crate::diagnostic::Diagnostic;
 use crate::naming::class_to_kebab_stem;
@@ -35,9 +35,9 @@ pub struct ResolvedDi {
     pub entry_method: String,
     /// compile-time decorator handler の成果物（HTTP ルートなど）。
     pub decorator_artifacts: DecoratorArtifacts,
-    /// `pgTable` 等のモジュール export（`users` → 記述子 struct 型）。
-    pub module_globals: std::collections::HashMap<String, crate::sem::types::ValType>,
-    /// import された `pgTable` 等（メソッド内の `users` 参照用）。
+    /// コンパイル時に展開したモジュール定数と型引数。
+    pub module_globals: HashMap<String, crate::sem::namespace::Expansion>,
+    /// import されたモジュール定数（メソッド内の `users` 参照用）。
     pub imported_globals: std::collections::HashMap<String, crate::sem::types::ValType>,
     pub warnings: Vec<Diagnostic>,
 }
@@ -96,7 +96,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
         ));
     }
     // ClassRef はソースで宣言された型を指し、後から足す合成 class は参照しない。
-    let (mut decorator_artifacts, warnings) = process_decorators(&classes, &structs)?;
+    let (decorator_artifacts, warnings) = process_decorators(&classes, &structs)?;
     validate_scope_dependencies(program, &decorator_artifacts.class_scopes)?;
     if program_uses_builtin_map(&program, &classes) {
         classes.insert(MAP_BUILTIN.to_string(), synthetic_map_class());
@@ -121,20 +121,24 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
 
     let mut providers = closure_from_entry(ENTRY_CLASS, &classes)?;
     let scope_providers = scopes::plan(&mut providers, &decorator_artifacts.class_scopes, &classes)?;
+    for name in providers.iter().chain(scope_providers.values().flatten()) {
+        if classes[name].kind != DeclKind::Class {
+            return Err(format!("{name} は DI で共有できません（class のみ）"));
+        }
+    }
     topo_sort_providers(&providers, &classes)?;
 
+    let constructors = crate::sem::namespace::Constructors::check(&classes, &structs)?;
     let mut module_globals = HashMap::new();
-    crate::sem::pg_table::register_pg_tables(
-        &program.module_exports,
-        &mut structs,
-        &mut decorator_artifacts,
-        &mut module_globals,
-    )?;
     let mut imported_globals = HashMap::new();
-    for name in &program.imported_module_bindings {
-        if let Some(ty) = module_globals.get(name) {
-            imported_globals.insert(name.clone(), ty.clone());
+    for export in &program.module_exports {
+        let value = constructors.expand(&export.init, &mut structs)
+            .map_err(|e| format!("{}: {}: {e}", export.source.display(), export.name))?;
+        if program.imported_module_bindings.contains(&export.name) {
+            let ty = crate::sem::types::ValType::Struct(value.descriptor.clone());
+            imported_globals.insert(export.name.clone(), ty);
         }
+        module_globals.insert(export.name.clone(), value);
     }
     if !decorator_artifacts.http_routes.is_empty() {
         inject_runtime_externs(&mut extern_fns);

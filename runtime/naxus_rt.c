@@ -7,51 +7,31 @@ typedef struct NaxusString {
     unsigned long len;
 } NaxusString;
 
-NaxusString *naxus_string_from_cstr(const char *s) {
-    NaxusString *out = (NaxusString *)malloc(sizeof(NaxusString));
-    if (out == NULL) {
-        return NULL;
-    }
-    if (s == NULL) {
-        out->data = "";
-        out->len = 0;
-        return out;
-    }
-    size_t len = strlen(s);
-    char *buf = (char *)malloc(len + 1);
-    if (buf == NULL) {
-        free(out);
-        return NULL;
-    }
-    memcpy(buf, s, len + 1);
+// Owned strings have one allocation, including the empty string. Literal and
+// borrowed views have the same ABI but are never passed to naxus_string_free.
+static NaxusString *copy_string(const char *data, size_t len) {
+    if (len > (size_t)-1 - sizeof(NaxusString) - 1) return NULL;
+    NaxusString *out = malloc(sizeof(*out) + len + 1);
+    if (out == NULL) return NULL;
+    char *buf = (char *)(out + 1);
+    if (len != 0) memcpy(buf, data, len);
+    buf[len] = '\0';
     out->data = buf;
     out->len = len;
     return out;
 }
 
+NaxusString *naxus_string_from_cstr(const char *s) {
+    return copy_string(s, s ? strlen(s) : 0);
+}
+
 NaxusString *naxus_string_dup(const NaxusString *s) {
-    NaxusString *out = (NaxusString *)malloc(sizeof(NaxusString));
-    if (out == NULL) {
-        return NULL;
-    }
-    if (s == NULL) {
-        return NULL;
-    }
-    if (s->data == NULL || s->len == 0) {
-        out->data = "";
-        out->len = 0;
-        return out;
-    }
-    char *buf = (char *)malloc(s->len + 1);
-    if (buf == NULL) {
-        free(out);
-        return NULL;
-    }
-    memcpy(buf, s->data, s->len);
-    buf[s->len] = '\0';
-    out->data = buf;
-    out->len = s->len;
-    return out;
+    if (s == NULL) return NULL;
+    return copy_string(s->data, s->data ? s->len : 0);
+}
+
+void naxus_string_free(NaxusString *s) {
+    free(s);
 }
 
 void naxus_print_string(const NaxusString *s) {

@@ -376,11 +376,13 @@ pub fn synthetic_http_handle_method(routes: &[HttpRoute]) -> MethodDecl {
             ("body".to_string(), Expr::String("Not Found".to_string())),
             ("contentType".to_string(), Expr::String(String::new())),
         ],
+        field_map: None,
         span: None,
     }));
 
     MethodDecl {
         name: HTTP_HANDLE_METHOD.to_string(),
+        type_params: vec![],
         decorators: vec![],
         params: vec![MethodParam {
             name: "req".to_string(),

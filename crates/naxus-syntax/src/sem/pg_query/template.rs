@@ -3,10 +3,10 @@
 
 use std::collections::HashMap;
 
-use crate::ast::{ClassDecl, Expr, MethodDecl, Stmt};
+use crate::ast::{ClassDecl, DeclKind, Expr, MethodDecl, Stmt, StructDecl};
 use crate::di::ResolvedDi;
 use crate::diagnostic::Diagnostic;
-use crate::sem::types::{method_param_types, private_field_type, ValType};
+use crate::sem::types::{primitive_name_to_val, private_field_type};
 
 pub fn is_query_template(di: &ResolvedDi, class: &str) -> bool {
     di.query_templates.iter().any(|t| t.builder == class)
@@ -14,7 +14,7 @@ pub fn is_query_template(di: &ResolvedDi, class: &str) -> bool {
 
 pub fn is_compile_time_pg_chain_method(di: &ResolvedDi, class: &str, method: &str) -> bool {
     di.query_templates.iter().any(|t| {
-        (class == t.owner && method == t.factory)
+        (class == t.owner && (method == t.factory || method == t.executor))
             || (class == t.builder && (method == t.projection || method == t.terminal))
     })
 }
@@ -25,26 +25,20 @@ pub fn check_template(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
     let mut templates = Vec::new();
     for owner in di.classes.values() {
         for factory in &owner.methods {
-            if !matches!(factory.params.as_slice(), [p] if p.type_name == "table") {
-                continue;
-            }
-            let Some(query) = factory
-                .return_type_name
-                .as_ref()
-                .and_then(|n| di.classes.get(n))
-            else {
+            let Some(result) = factory.return_type_name.as_deref() else {
                 continue;
             };
-            if di
-                .providers
-                .iter()
-                .chain(di.scope_providers.values().flatten())
-                .any(|n| n == &query.name)
+            let base = result
+                .split_once('<')
+                .map_or(result, |(base, _)| base.trim());
+            let Some(query) = di.classes.get(base) else {
+                continue;
+            };
+            // A fluent method returns its own object; it is not a factory.
+            if owner.name == query.name
+                || (factory.type_params.is_empty() && query.kind != DeclKind::Object)
             {
-                return Err(Diagnostic::new(format!(
-                    "{} は DI で共有できません。{} で生成してください",
-                    query.name, factory.name
-                )));
+                continue;
             }
             let template = compile(di, owner, factory, query)
                 .map_err(|e| Diagnostic::new(format!("{}.{}: {e}", owner.name, factory.name)))?;
@@ -69,7 +63,10 @@ pub struct Template {
     pub builder: String,
     pub projection: String,
     pub terminal: String,
+    pub(crate) executor: String,
     pub handle_field: String,
+    pub(super) table_type: String,
+    pub(super) column_type: String,
     sql: Vec<Part>,
 }
 
@@ -115,7 +112,60 @@ fn this_field(expr: &Expr) -> Option<&str> {
     }
 }
 
-// A symbolic query has one borrowed handle, a table and compile-time strings.
+// Type references in signatures are strings. Match the entire application,
+// including the two arguments, in the declaration's own type parameter scope.
+fn applied_base<'a>(ty: &'a str, first: &str, second: &str) -> Option<&'a str> {
+    let (base, args) = ty.split_once('<')?;
+    let (a, b) = args.strip_suffix('>')?.split_once(',')?;
+    (a.trim() == first && b.trim() == second).then_some(base.trim())
+}
+
+fn type_pair<'a>(decl: &str, params: &'a [String]) -> Result<(&'a str, &'a str), String> {
+    if let [a, b] = params {
+        if a != b
+            && params.iter().all(|p| {
+                !matches!(p.as_str(), "" | "?" | "_") && primitive_name_to_val(p).is_none()
+            })
+        {
+            return Ok((a, b));
+        }
+    }
+    Err(format!("{decl} には異なる型パラメータが 2 個必要です"))
+}
+
+fn lookup_struct<'a>(di: &'a ResolvedDi, name: &str) -> Result<&'a StructDecl, String> {
+    di.structs
+        .get(name)
+        .filter(|_| !di.classes.contains_key(name))
+        .ok_or_else(|| format!("ジェネリック struct `{name}` が必要です"))
+}
+
+// Resolve both the identifier field and the projected column declaration
+// from the descriptor itself, even when no schema has been imported yet.
+fn descriptor<'a>(di: &'a ResolvedDi, name: &str) -> Result<(&'a str, &'a str), String> {
+    let decl = lookup_struct(di, name)?;
+    let (owner, row) = type_pair(name, &decl.type_params)?;
+    let [id, columns] = decl.fields.as_slice() else {
+        return Err(format!("{name} には識別子と列の展開が必要です"));
+    };
+    if id.spread_source().is_some()
+        || id.nullable
+        || id.type_name != owner
+        || !id.type_args.is_empty()
+        || columns.spread_source() != Some(row)
+        || columns.nullable
+        || columns.type_args != [owner, "_"]
+        || columns.type_name == name
+        || decl.type_params.contains(&columns.type_name)
+    {
+        return Err(format!("{name} のテーブル識別子または列の展開型が不正です"));
+    }
+    let column = lookup_struct(di, &columns.type_name)?;
+    type_pair(&column.name, &column.type_params)?;
+    Ok((&id.name, &column.name))
+}
+
+// A symbolic query borrows its owner, never the owner's native handle.
 // Each invocation starts with fresh bindings; nothing is put in the DI arena.
 fn compile(
     di: &ResolvedDi,
@@ -123,40 +173,87 @@ fn compile(
     from: &MethodDecl,
     query: &ClassDecl,
 ) -> Result<Template, String> {
-    let source = factory_bindings(pg, from, query)?;
-    let (select, fields) = projection(di, query, source.table)?;
-    let (many, sql) = terminal(di, query, &source, &fields)?;
+    if pg.kind != DeclKind::Class
+        || !pg.type_params.is_empty()
+        || query.kind != DeclKind::Object
+        || !query.decorators.is_empty()
+        || !query.ctor_params.is_empty()
+        || di.structs.contains_key(&query.name)
+        || query.methods.len() != 2
+    {
+        return Err(format!(
+            "{} は class が生成するクエリ専用の object にしてください",
+            query.name
+        ));
+    }
+    let source = factory_bindings(di, pg, from, query)?;
+    let (select, fields) = projection(query, &source)?;
+    let (many, executor, sql) = terminal(query, &source, &fields)?;
+    let handle = executor_handle(di, pg, executor)?;
     Ok(Template {
         owner: pg.name.clone(),
         factory: from.name.clone(),
         builder: query.name.clone(),
         projection: select.name.clone(),
-        terminal: many.name.clone(),
-        handle_field: source.owner_handle.into(),
+        terminal: many.into(),
+        executor: executor.into(),
+        handle_field: handle.into(),
+        table_type: source.table_type.into(),
+        column_type: source.column_type.into(),
         sql,
     })
 }
 
 struct Bindings<'a> {
-    owner_handle: &'a str,
-    query_handle: &'a str,
+    owner: &'a str,
     table: &'a str,
+    columns: &'a str,
+    identifier: &'a str,
+    table_type: &'a str,
+    column_type: &'a str,
 }
 
 fn factory_bindings<'a>(
+    di: &'a ResolvedDi,
     pg: &ClassDecl,
     from: &'a MethodDecl,
     query: &ClassDecl,
 ) -> Result<Bindings<'a>, String> {
     check_method(pg, from)?;
     let [param] = from.params.as_slice() else {
-        return Err("from は table 1 引数です".into());
+        return Err(format!("{} はテーブル 1 引数です", from.name));
     };
+    let (name, row) = type_pair(&from.name, &from.type_params)?;
+    let (q_name, q_row) = type_pair(&query.name, &query.type_params)?;
+    let table_type = applied_base(&param.type_name, name, row)
+        .ok_or_else(|| format!("{} のテーブルの型引数が不正です", from.name))?;
+    let (identifier, column_type) = descriptor(di, table_type)?;
+    let result = from
+        .return_type_name
+        .as_deref()
+        .and_then(|ty| applied_base(ty, name, row));
+    if param.is_variadic
+        || result != Some(&query.name)
+        || from
+            .type_params
+            .iter()
+            .any(|p| p == table_type || p == &query.name)
+        || query
+            .type_params
+            .iter()
+            .any(|p| p == table_type || p == column_type || p == &query.name || p == &pg.name)
+    {
+        return Err(format!(
+            "{} の型パラメータと戻り型が一致しません",
+            from.name
+        ));
+    }
     let [Stmt::Return(Expr::New {
         type_name,
         struct_fields,
         type_args,
         entries,
+        field_map: None,
         ..
     })] = from.body.stmts.as_slice()
     else {
@@ -165,46 +262,53 @@ fn factory_bindings<'a>(
             query.name
         ));
     };
-    if param.type_name != "table"
-        || param.is_variadic
-        || type_name != &query.name
-        || !type_args.is_empty()
+    if type_name != &query.name
+        || type_args != &from.type_params
         || !entries.is_empty()
-        || !query.ctor_params.is_empty()
-        || struct_fields.len() != 2
+        || query.instance_fields.len() != 3
+        || struct_fields.len() != 3
     {
         return Err(format!("{} の初期化が不正です", query.name));
     }
-    let mut handle = None;
+    let mut owner = None;
     let mut table = None;
+    let mut columns = None;
     for (name, value) in struct_fields {
         match private_field_type(query, name) {
-            Some("native") => {
-                let field = this_field(value)
-                    .filter(|f| private_field_type(pg, f) == Some("native"))
-                    .ok_or("接続には native フィールドが必要です")?;
-                handle = Some((name, field));
+            Some("native") => return Err(format!("{} は native を保持できません", query.name)),
+            Some(ty) if ty == pg.name => {
+                if !matches!(value, Expr::This) {
+                    return Err(format!("{}.{name} には this を渡してください", query.name));
+                }
+                owner = Some(name.as_str());
             }
-            Some("table") if matches!(value, Expr::Variable { name, .. } if name == &param.name) => {
+            Some("string") if matches!(value, Expr::String(s) if s.is_empty()) => {
+                columns = Some(name);
+            }
+            Some(ty)
+                if applied_base(ty, q_name, q_row) == Some(table_type)
+                    && matches!(value, Expr::Variable { name, .. } if name == &param.name) =>
+            {
                 table = Some(name);
             }
             _ => return Err(format!("{}.{name} の初期値が不正です", query.name)),
         }
     }
-    let (query_handle, owner_handle) = handle.ok_or("クエリの接続がありません")?;
     Ok(Bindings {
-        owner_handle,
-        query_handle,
+        owner: owner.ok_or("クエリの接続所有者がありません")?,
         table: table.ok_or("クエリのテーブルがありません")?,
+        columns: columns.ok_or("クエリの列文字列がありません")?,
+        table_type,
+        column_type,
+        identifier,
     })
 }
 
 type Strings = HashMap<String, Vec<Part>>;
 
 fn projection<'a>(
-    di: &ResolvedDi,
     query: &'a ClassDecl,
-    table: &str,
+    source: &Bindings<'_>,
 ) -> Result<(&'a MethodDecl, Strings), String> {
     let select = query
         .methods
@@ -213,35 +317,40 @@ fn projection<'a>(
         .ok_or("列を指定するメソッドがありません")?;
     check_method(query, select)?;
     let [cols] = select.params.as_slice() else {
-        return Err("select には列が必要です".into());
+        return Err(format!("{} には列が必要です", select.name));
     };
-    let types = method_param_types(di, select).map_err(|e| e.to_string())?;
-    if types[&cols.name] != ValType::SqlColumnParam
-        || select.return_type_name.is_none()
-        || crate::sem::types::method_return_type(di, &query.name, &select.name)
-            .map_err(|e| e.to_string())?
-            != ValType::ClassInstance(query.name.clone())
+    let (name, row) = type_pair(&query.name, &query.type_params)?;
+    let result = select
+        .return_type_name
+        .as_deref()
+        .and_then(|ty| applied_base(ty, name, row));
+    if !select.type_params.is_empty()
+        || applied_base(&cols.type_name, name, "?") != Some(source.column_type)
+        || result != Some(&query.name)
     {
         return Err(format!(
-            "{} は列を受け取り {} を返してください",
-            select.name, query.name
+            "{} は列 {}<{name}, ?> を受け取り {}<{name}, {row}> を返してください",
+            select.name, source.column_type, query.name
         ));
     }
-    let mut fields = HashMap::new();
+    let mut fields = HashMap::from([(source.columns.to_owned(), Vec::new())]);
     let Some((Stmt::Return(Expr::This), assignments)) = select.body.stmts.split_last() else {
-        return Err("select は this を返してください".into());
+        return Err(format!("{} は this を返してください", select.name));
     };
     for stmt in assignments {
         let Stmt::SetField { field, value } = stmt else {
-            return Err("select はコンパイル時のフィールド代入のみ対応しています".into());
+            return Err(format!(
+                "{} はコンパイル時のフィールド代入のみ対応しています",
+                select.name
+            ));
         };
-        if private_field_type(query, field) != Some("string") {
+        if field != source.columns {
             return Err(format!(
                 "{}.{field} は string フィールドではありません",
                 query.name
             ));
         }
-        let parts = fold(value, table, &fields, &HashMap::new(), Some(&cols.name))?;
+        let parts = fold(value, source, &fields, &HashMap::new(), Some(&cols.name))?;
         fields.insert(field.clone(), parts);
     }
 
@@ -249,14 +358,15 @@ fn projection<'a>(
 }
 
 fn terminal<'a>(
-    di: &ResolvedDi,
     query: &'a ClassDecl,
     source: &Bindings<'_>,
     fields: &Strings,
-) -> Result<(&'a MethodDecl, Vec<Part>), String> {
-    let many = query.methods.iter().find(|m| m.params.is_empty()
-        && matches!(m.body.stmts.last(), Some(Stmt::Return(Expr::MethodCall { method, .. })) if method == "decode"))
-        .ok_or("JSON デコードを行うメソッドがありません")?;
+) -> Result<(&'a str, &'a str, Vec<Part>), String> {
+    let many = query
+        .methods
+        .iter()
+        .find(|m| m.params.is_empty())
+        .ok_or("クエリを実行するメソッドがありません")?;
     check_method(query, many)?;
     let Some((
         Stmt::Return(Expr::MethodCall {
@@ -269,32 +379,24 @@ fn terminal<'a>(
         body,
     )) = many.body.stmts.split_last()
     else {
-        return Err("many に JSON デコードが必要です".into());
+        return Err(format!(
+            "{} は接続所有者のメソッドを返してください",
+            many.name
+        ));
     };
-    if many.return_type_name.is_some()
+    if !many.type_params.is_empty()
+        || many.return_type_name.is_some()
         || !type_args.is_empty()
-        || !matches!(receiver.as_ref(), Expr::Variable { name, .. } if name == "Json")
-        || method != "decode"
+        || this_field(receiver) != Some(source.owner)
     {
-        return Err("many() は Json.decode で投影行を返してください".into());
+        return Err(format!(
+            "{}() は this.{} に SQL の実行を委譲してください",
+            many.name, source.owner
+        ));
     }
-    let [Expr::Call { callee, args }] = args.as_slice() else {
-        return Err("JSON 取得式が不正です".into());
+    let [sql] = args.as_slice() else {
+        return Err(format!("{method} には SQL 文字列を 1 個渡してください"));
     };
-    let [conn, sql] = args.as_slice() else {
-        return Err("SQL 実行には接続と SQL が必要です".into());
-    };
-    let ffi = di
-        .extern_fns
-        .get(callee)
-        .ok_or_else(|| format!("未定義の関数です: {callee}"))?;
-    if callee != "naxus_pg_ds_query_json"
-        || this_field(conn) != Some(source.query_handle)
-        || ffi.return_type_name != "native"
-        || !matches!(ffi.params.as_slice(), [a, b] if a.type_name == "native" && b.type_name == "string")
-    {
-        return Err("JSON 取得には接続ハンドルと SQL 文字列を渡してください".into());
-    }
     let mut locals = HashMap::new();
     for stmt in body {
         let Stmt::Let {
@@ -303,25 +405,94 @@ fn terminal<'a>(
             init: Some(expr),
         } = stmt
         else {
-            return Err("many の SQL はコンパイル時に確定する必要があります".into());
+            return Err(format!(
+                "{} の SQL はコンパイル時に確定する必要があります",
+                many.name
+            ));
         };
-        let value = fold(expr, source.table, fields, &locals, None)?;
+        let value = fold(expr, source, fields, &locals, None)?;
         if locals.insert(name.clone(), value).is_some() {
-            return Err(format!("many: {name} が重複しています"));
+            return Err(format!("{}: {name} が重複しています", many.name));
         }
     }
-    let sql = fold(sql, source.table, fields, &locals, None)?;
+    let sql = fold(sql, source, fields, &locals, None)?;
     if !sql.iter().any(|p| matches!(p, Part::Table))
         || !sql.iter().any(|p| matches!(p, Part::Columns(_)))
     {
-        return Err("many の SQL には from のテーブルと select の列が必要です".into());
+        return Err(format!(
+            "{} の SQL には対象テーブルと選択列が必要です",
+            many.name
+        ));
     }
-    Ok((many, sql))
+    Ok((&many.name, method, sql))
+}
+
+// The helper is folded too. Only accept the exact operation emitted by codegen:
+// read the owner's current handle, pass the SQL unchanged, decode the projection.
+fn executor_handle<'a>(di: &ResolvedDi, pg: &'a ClassDecl, name: &str) -> Result<&'a str, String> {
+    let executor = pg
+        .methods
+        .iter()
+        .find(|m| m.name == name)
+        .ok_or_else(|| format!("{}.{} がありません", pg.name, name))?;
+    check_method(pg, executor)?;
+    let [param] = executor.params.as_slice() else {
+        return Err(format!("{name} は SQL 文字列 1 引数です"));
+    };
+    if !executor.type_params.is_empty()
+        || executor.return_type_name.is_some()
+        || param.is_variadic
+        || param.type_name != "string"
+        || param.name == "Json"
+    {
+        return Err(format!("{name} は string を受け取り投影行を返してください"));
+    }
+    let [Stmt::Return(Expr::MethodCall {
+        receiver,
+        method,
+        args,
+        type_args,
+        ..
+    })] = executor.body.stmts.as_slice()
+    else {
+        return Err(format!(
+            "{name} は Json.decode の return のみ対応しています"
+        ));
+    };
+    if !type_args.is_empty()
+        || !matches!(receiver.as_ref(), Expr::Variable { name, .. } if name == "Json")
+        || method != "decode"
+    {
+        return Err(format!("{name} は Json.decode で投影行を返してください"));
+    }
+    let [Expr::Call { callee, args }] = args.as_slice() else {
+        return Err("JSON 取得式が不正です".into());
+    };
+    let [conn, sql] = args.as_slice() else {
+        return Err("SQL 実行には接続と SQL が必要です".into());
+    };
+    let handle = this_field(conn)
+        .filter(|field| private_field_type(pg, field) == Some("native"))
+        .ok_or("接続には所有者の一意な native フィールドが必要です")?;
+    let ffi = di
+        .extern_fns
+        .get(callee)
+        .ok_or_else(|| format!("未定義の関数です: {callee}"))?;
+    if callee != "naxus_pg_ds_query_json"
+        || !matches!(sql, Expr::Variable { name, .. } if name == &param.name)
+        || !ffi.is_extern
+        || ffi.return_type_name != "native"
+        || !matches!(ffi.params.as_slice(), [a, b] if !a.is_variadic && !b.is_variadic
+            && a.type_name == "native" && b.type_name == "string")
+    {
+        return Err("JSON 取得には接続ハンドルと SQL 引数をそのまま渡してください".into());
+    }
+    Ok(handle)
 }
 
 fn fold(
     expr: &Expr,
-    table: &str,
+    source: &Bindings<'_>,
     fields: &Strings,
     locals: &Strings,
     columns: Option<&str>,
@@ -333,7 +504,7 @@ fn fold(
             .cloned()
             .ok_or_else(|| format!("未知の変数: {name}")),
         Expr::Field { object, field }
-            if field == "sqlIdentifier" && this_field(object) == Some(table) =>
+            if field == source.identifier && this_field(object) == Some(source.table) =>
         {
             Ok(vec![Part::Table])
         }
@@ -342,8 +513,8 @@ fn fold(
             .cloned()
             .ok_or_else(|| format!("未初期化または未知のフィールド: {field}")),
         Expr::Binary { op, left, right } if op == "+" => {
-            let mut parts = fold(left, table, fields, locals, columns)?;
-            parts.extend(fold(right, table, fields, locals, columns)?);
+            let mut parts = fold(left, source, fields, locals, columns)?;
+            parts.extend(fold(right, source, fields, locals, columns)?);
             Ok(parts)
         }
         Expr::MethodCall {

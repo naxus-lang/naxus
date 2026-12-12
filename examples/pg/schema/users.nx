@@ -1,6 +1,6 @@
-import { pgTable, integer, text } from 'packages/naxus-db-orm/schema-ffi.nx';
+import { Schema } from 'packages/naxus-db-orm/schema.nx';
 
-let users = pgTable("users", {
-  id: integer(),
-  name: text(),
+let users = Schema.table("users", {
+  id: Schema.integer(),
+  name: Schema.text(),
 });

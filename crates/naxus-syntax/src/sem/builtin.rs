@@ -1,6 +1,6 @@
 //! 組み込みクラス・ランタイム（import 不要）。
 
-use crate::ast::{Block, ClassDecl, MethodDecl, MethodParam, Stmt, StructDecl, StructField};
+use crate::ast::{Block, ClassDecl, DeclKind, MethodDecl, MethodParam, Stmt, StructDecl, StructField};
 
 pub const MAP_BUILTIN: &str = "Map";
 pub const LIST_BUILTIN: &str = "List";
@@ -32,6 +32,7 @@ pub fn synthetic_point_struct() -> StructDecl {
 pub fn synthetic_map_class() -> ClassDecl {
     let stub = |name: &str, params: Vec<(&str, &str)>, ret_stmt: Stmt| MethodDecl {
         name: name.to_string(),
+        type_params: vec![],
         decorators: vec![],
         params: params
             .into_iter()
@@ -47,6 +48,7 @@ pub fn synthetic_map_class() -> ClassDecl {
         },
     };
     ClassDecl {
+        kind: DeclKind::Class,
         name: MAP_BUILTIN.to_string(),
         type_params: vec![],
         decorators: vec![],
@@ -85,6 +87,7 @@ pub fn synthetic_map_class() -> ClassDecl {
 pub fn synthetic_list_class() -> ClassDecl {
     let stub = |name: &str, params: Vec<(&str, &str)>, ret_stmt: Stmt| MethodDecl {
         name: name.to_string(),
+        type_params: vec![],
         decorators: vec![],
         params: params
             .into_iter()
@@ -100,6 +103,7 @@ pub fn synthetic_list_class() -> ClassDecl {
         },
     };
     ClassDecl {
+        kind: DeclKind::Class,
         name: LIST_BUILTIN.to_string(),
         type_params: vec![],
         decorators: vec![],
@@ -125,6 +129,7 @@ pub fn synthetic_list_class() -> ClassDecl {
 pub fn synthetic_pg_connection_class() -> ClassDecl {
     let stub = |name: &str, params: Vec<(&str, &str)>, ret_stmt: Stmt| MethodDecl {
         name: name.to_string(),
+        type_params: vec![],
         decorators: vec![],
         params: params
             .into_iter()
@@ -140,6 +145,7 @@ pub fn synthetic_pg_connection_class() -> ClassDecl {
         },
     };
     ClassDecl {
+        kind: DeclKind::Class,
         name: PG_CONNECTION_BUILTIN.to_string(),
         type_params: vec![],
         decorators: vec![],

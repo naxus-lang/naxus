@@ -2,11 +2,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{Block, ClassDecl, Expr, MethodDecl, Stmt};
+use crate::ast::{Block, ClassDecl, DeclKind, Expr, MethodDecl, Stmt};
 use crate::di::ResolvedDi;
 use crate::diagnostic::Diagnostic;
 use crate::sem::builtin::{LIST_BUILTIN, MAP_BUILTIN, PG_CONNECTION_BUILTIN};
-use crate::sem::ownership::{check_expr_uses_locals, check_return_ownership};
+use crate::sem::ownership::Ownership;
 use crate::sem::types::{
     entry_run_return_type, infer_expr, infer_method_return, is_primitive_type, is_private_double,
     list_element_type_name, map_value_type_name, method_param_types, scope_binding_key, struct_field_val_type,
@@ -33,11 +33,23 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
             .get(&class_name)
             .expect("class name from keys")
             .clone();
+        if class.kind == DeclKind::Namespace {
+            // Namespace constructors and their bodies were checked at resolution.
+            continue;
+        }
+        if class.kind == DeclKind::Object && !crate::sem::pg_query::is_query_template(di, &class.name) {
+            return Err(Diagnostic::new(format!(
+                "object {} は現在、式内で完結するビルダーにのみ対応しています", class.name
+            )));
+        }
         for method in class.methods.iter() {
             if crate::sem::pg_query::is_compile_time_pg_chain_method(di, &class.name, &method.name) {
                 continue; // Checked together by check_template, including non-DI methods.
             }
             let where_at = format!("class {}.{}()", class.name, method.name);
+            if !method.type_params.is_empty() {
+                return Err(err(&where_at, "実行時のジェネリックメソッドには未対応です"));
+            }
             let param_types = method_param_types(di, method)?;
             let mut projection_structs = HashMap::new();
             {
@@ -48,7 +60,7 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
                     param_types,
                     locals: HashSet::new(),
                     local_types: HashMap::new(),
-                    moved_locals: HashSet::new(),
+                    ownership: Ownership::default(),
                     in_callback: false,
                     projection_structs: &mut projection_structs,
                 };
@@ -69,7 +81,7 @@ struct MethodCheck<'a> {
     param_types: HashMap<String, ValType>,
     locals: HashSet<String>,
     local_types: HashMap<String, ValType>,
-    moved_locals: HashSet<String>,
+    ownership: Ownership,
     in_callback: bool,
     projection_structs: &'a mut HashMap<String, crate::ast::StructDecl>,
 }
@@ -83,27 +95,50 @@ fn method_param_set(method: &MethodDecl) -> HashSet<String> {
     s
 }
 
+enum Flow {
+    Continues,
+    Returns,
+}
 
-fn check_block(ctx: &mut MethodCheck<'_>, block: &Block, where_at: &str) -> Result<(), Diagnostic> {
+/// 戻り値はブロックを抜けた時点でムーブ済みの外側の変数。全経路が return なら None。
+fn check_block(
+    ctx: &mut MethodCheck<'_>,
+    block: &Block,
+    where_at: &str,
+) -> Result<Option<HashSet<String>>, Diagnostic> {
+    let mut child = ctx.child();
+    let mut returns = false;
     for stmt in &block.stmts {
-        check_stmt(ctx, stmt, where_at)?;
+        // return 後の到達不能な文も、従来どおり移動後参照などを診断する。
+        if matches!(check_stmt(&mut child, stmt, where_at)?, Flow::Returns) {
+            returns = true;
+        }
     }
-    Ok(())
+    if returns {
+        return Ok(None);
+    }
+    let mut moved = child.ownership.moved;
+    moved.retain(|name| ctx.locals.contains(name));
+    Ok(Some(moved))
 }
 
 impl MethodCheck<'_> {
-    fn types_ctx(&mut self) -> MethodTypes<'_> {
-        MethodTypes {
+    fn child(&mut self) -> MethodCheck<'_> {
+        MethodCheck {
             class: self.class,
             di: self.di,
-            extra_structs: self.projection_structs,
-            params: self.param_types.clone(),
-            locals: self.local_types.clone(),
+            params: self.params.clone(),
+            param_types: self.param_types.clone(),
+            locals: self.locals.clone(),
+            local_types: self.local_types.clone(),
+            ownership: self.ownership.clone(),
+            in_callback: self.in_callback,
+            projection_structs: self.projection_structs,
         }
     }
 }
 
-fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<(), Diagnostic> {
+fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<Flow, Diagnostic> {
     match stmt {
         Stmt::Let { name, type_ann, init } => {
             if name == "this" {
@@ -120,14 +155,12 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
             } else {
                 None
             };
-            if let Some(init) = init {
-                check_expr_uses_locals(init, where_at, &ctx.moved_locals)?;
-                check_expr(ctx, init, where_at)?;
-            }
-            let mut tcx = ctx.types_ctx();
+            let inferred = init
+                .as_ref()
+                .map(|e| check_expr(ctx, e, where_at))
+                .transpose()?;
             let ty = if let Some(ann) = resolved_ann {
-                if let Some(init) = init {
-                    let got = infer_expr(&mut tcx, init, where_at)?;
+                if let Some(got) = inferred {
                     if !crate::sem::types::val_types_assignable(ctx.di, &ann, &got) {
                         return Err(err(
                             where_at,
@@ -140,49 +173,40 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
                     }
                 }
                 ann
-            } else if let Some(init) = init {
-                infer_expr(&mut tcx, init, where_at)?
             } else {
-                ValType::Double
+                inferred.unwrap_or(ValType::Double)
             };
+            ctx.ownership
+                .bind(name, &ty, init.as_ref(), &ctx.params, where_at)?;
             ctx.locals.insert(name.clone());
             ctx.local_types.insert(name.clone(), ty);
-            ctx.moved_locals.remove(name);
         }
         Stmt::Return(expr) => {
             if ctx.in_callback {
                 return Err(err(where_at, "withScope コールバック内では return できません"));
             }
-            check_expr_uses_locals(expr, where_at, &ctx.moved_locals)?;
             // A private double is copied, unlike a borrowed ctor dependency.
-            if !matches!(expr, Expr::Field { object, field }
-                if matches!(object.as_ref(), Expr::This) && is_private_double(ctx.class, field))
-            {
-                let mut oc = crate::sem::ownership::OwnershipCtx {
-                    class: ctx.class,
-                    di: ctx.di,
-                    params: &ctx.params,
-                    locals: &ctx.locals,
-                    local_types: &ctx.local_types,
-                    param_types: &ctx.param_types,
-                    projection_structs: ctx.projection_structs,
-                };
-                check_return_ownership(&mut oc, expr, where_at, &mut ctx.moved_locals)?;
+            if let Expr::Field { object, field } = expr {
+                if matches!(object.as_ref(), Expr::This) && !is_private_double(ctx.class, field) {
+                    return Err(err(where_at, format!(
+                        "インスタンスフィールド `this.{field}` を return できません（DI 注入オブジェクトはインスタンスが所有）"
+                    )));
+                }
             }
-            check_expr(ctx, expr, where_at)?;
+            let ty = check_expr(ctx, expr, where_at)?;
+            ctx.ownership.check_return(expr, &ty, &ctx.params, where_at)?;
+            return Ok(Flow::Returns);
         }
         Stmt::SetField { field, value } => {
             let expected = match crate::sem::types::private_field_type(ctx.class, field) {
                 Some("double") => ValType::Double,
-                Some("native") if matches!(value, Expr::Null) => return Ok(()),
+                Some("native") if matches!(value, Expr::Null) => return Ok(Flow::Continues),
                 Some("native") => ValType::Native,
                 _ => return Err(err(where_at, format!(
                     "this.{field} への代入は private double / native フィールドのみです（コンストラクタ依存は変更できません）"
                 ))),
             };
-            check_expr_uses_locals(value, where_at, &ctx.moved_locals)?;
-            check_expr(ctx, value, where_at)?;
-            if infer_expr(&mut ctx.types_ctx(), value, where_at)? != expected {
+            if check_expr(ctx, value, where_at)? != expected {
                 return Err(err(where_at, format!("this.{field} への代入には {expected:?} の値が必要です")));
             }
         }
@@ -197,27 +221,19 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
             {
                 return Err(err(where_at, format!("withScope: スコープの class `{scope}` がありません")));
             }
-            if ctx.params.contains(binding) || ctx.local_types.contains_key(binding) {
+            if ctx.params.contains(binding) || ctx.locals.contains(binding) {
                 return Err(err(where_at, format!("スコープ引数 `{binding}` は宣言済みの変数と同名です")));
             }
-            // Share DI metadata and the captured values' types, not declarations.
-            let mut child = MethodCheck {
-                class: ctx.class,
-                di: ctx.di,
-                params: ctx.params.clone(),
-                param_types: ctx.param_types.clone(),
-                locals: ctx.locals.clone(),
-                local_types: ctx.local_types.clone(),
-                moved_locals: ctx.moved_locals.clone(),
-                in_callback: true,
-                projection_structs: ctx.projection_structs,
-            };
+            let mut child = ctx.child();
+            child.in_callback = true;
             child.locals.insert(binding.clone());
             child.local_types.insert(scope_binding_key(binding), ValType::ClassInstance(scope.clone()));
-            check_block(&mut child, body, where_at)?;
+            // withScope は同期的に一度だけ実行される。
+            if let Some(moved) = check_block(&mut child, body, where_at)? {
+                ctx.ownership.moved = moved;
+            }
         }
         Stmt::Expr(expr) => {
-            check_expr_uses_locals(expr, where_at, &ctx.moved_locals)?;
             check_expr(ctx, expr, where_at)?;
         }
         Stmt::If {
@@ -225,11 +241,20 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
             then_branch,
             else_branch,
         } => {
-            infer_expr(&mut ctx.types_ctx(), cond, where_at)?;
-            check_block(ctx, then_branch, where_at)?;
-            if let Some(eb) = else_branch {
-                check_block(ctx, eb, where_at)?;
-            }
+            check_expr(ctx, cond, where_at)?;
+            let then_moves = check_block(ctx, then_branch, where_at)?;
+            let else_moves = match else_branch {
+                Some(eb) => check_block(ctx, eb, where_at)?,
+                None => Some(ctx.ownership.moved.clone()),
+            };
+            ctx.ownership.moved = match (then_moves, else_moves) {
+                (Some(mut a), Some(b)) => {
+                    a.extend(b);
+                    a
+                }
+                (Some(moved), None) | (None, Some(moved)) => moved,
+                (None, None) => return Ok(Flow::Returns),
+            };
         }
         Stmt::For {
             init,
@@ -237,23 +262,46 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
             step,
             body,
         } => {
+            let mut loop_ctx = ctx.child();
             if let Some(init) = init {
-                check_stmt(ctx, init, where_at)?;
+                check_stmt(&mut loop_ctx, init, where_at)?;
             }
             if let Some(c) = cond {
-                infer_expr(&mut ctx.types_ctx(), c, where_at)?;
+                check_expr(&mut loop_ctx, c, where_at)?;
             }
-            check_block(ctx, body, where_at)?;
+            if let Some(moved) = check_block(&mut loop_ctx, body, where_at)? {
+                // 反復のたびに宣言し直されない所有元は、次の反復でも必要。
+                if let Some(name) = moved.difference(&loop_ctx.ownership.moved).min() {
+                    return Err(err(where_at, format!(
+                        "ループ外で宣言した変数 `{name}` の所有権をループ内で移動できません"
+                    )));
+                }
+            }
             if let Some(s) = step {
-                infer_expr(&mut ctx.types_ctx(), s, where_at)?;
+                check_expr(&mut loop_ctx, s, where_at)?;
             }
+            // 初期化式だけは反復しない。初期化で宣言した変数はここで破棄する。
+            ctx.ownership.moved = loop_ctx.ownership.moved;
         }
-        Stmt::Block(b) => check_block(ctx, b, where_at)?,
+        Stmt::Block(b) => {
+            let Some(moved) = check_block(ctx, b, where_at)? else {
+                return Ok(Flow::Returns);
+            };
+            ctx.ownership.moved = moved;
+        }
     }
-    Ok(())
+    Ok(Flow::Continues)
 }
 
-fn check_expr(ctx: &mut MethodCheck<'_>, expr: &Expr, where_at: &str) -> Result<(), Diagnostic> {
+fn check_expr(ctx: &mut MethodCheck<'_>, expr: &Expr, where_at: &str) -> Result<ValType, Diagnostic> {
+    let mut types = MethodTypes {
+        class: ctx.class,
+        di: ctx.di,
+        extra_structs: ctx.projection_structs,
+        params: ctx.param_types.clone(),
+        locals: ctx.local_types.clone(),
+    };
+    ctx.ownership.check_uses(expr, &mut types, where_at)?;
     if let Expr::Binary { op, .. } = expr {
         if !ALLOWED_BINOPS.contains(&op.as_str()) {
             return Err(err(where_at, "未対応の二項演算子です"));
@@ -274,8 +322,7 @@ fn check_expr(ctx: &mut MethodCheck<'_>, expr: &Expr, where_at: &str) -> Result<
                 || name == "Json"
                 || name == PG_CONNECTION_BUILTIN
             {
-                infer_expr(&mut ctx.types_ctx(), expr, where_at)?;
-                return Ok(());
+                return infer_expr(&mut types, expr, where_at);
             }
             if matches!(
                 ctx.local_types.get(name),
@@ -284,13 +331,11 @@ fn check_expr(ctx: &mut MethodCheck<'_>, expr: &Expr, where_at: &str) -> Result<
                 ctx.local_types.get(name).or_else(|| ctx.param_types.get(name)),
                 Some(ValType::PgConnectionInstance)
             ) {
-                infer_expr(&mut ctx.types_ctx(), expr, where_at)?;
-                return Ok(());
+                return infer_expr(&mut types, expr, where_at);
             }
         }
         if matches!(receiver.as_ref(), Expr::MethodCall { .. }) {
-            infer_expr(&mut ctx.types_ctx(), expr, where_at)?;
-            return Ok(());
+            return infer_expr(&mut types, expr, where_at);
         }
         if let Expr::Field { object, field } = receiver.as_ref() {
             if let Expr::Variable { name, .. } = object.as_ref() {
@@ -303,8 +348,7 @@ fn check_expr(ctx: &mut MethodCheck<'_>, expr: &Expr, where_at: &str) -> Result<
                         if list_element_type_name(&fty).is_some()
                             || map_value_type_name(&fty).is_some()
                         {
-                            infer_expr(&mut ctx.types_ctx(), expr, where_at)?;
-                            return Ok(());
+                            return infer_expr(&mut types, expr, where_at);
                         }
                     }
                 }
@@ -357,7 +401,7 @@ fn check_expr(ctx: &mut MethodCheck<'_>, expr: &Expr, where_at: &str) -> Result<
             ));
         };
         crate::sem::types::validate_method_arg_count(m, args.len())
-            .map_err(|d| span_diag(span, d.message))?;
+            .map_err(|d| span_diag(span, format!("{recv_class}.{method}: {}", d.message)))?;
     }
     if let Expr::Assign { name, value } = expr {
         if name == "this" {
@@ -372,41 +416,16 @@ fn check_expr(ctx: &mut MethodCheck<'_>, expr: &Expr, where_at: &str) -> Result<
                 format!("代入先の変数がありません（先に let {name} = … で宣言してください）"),
             ));
         }
-        let vt = infer_expr(&mut ctx.types_ctx(), value, where_at)?;
+        let vt = infer_expr(&mut types, value, where_at)?;
         if ctx.local_types.get(name) != Some(&vt) {
             return Err(err(
                 where_at,
                 format!("変数 {name} への代入の型が一致しません"),
             ));
         }
-        ctx.moved_locals.remove(name);
-        return Ok(());
+        return Ok(vt);
     }
-    if let Expr::Variable { name, span } = expr {
-        if ctx.moved_locals.contains(name) {
-            return Err(span_diag(
-                span,
-                format!(
-                    "変数 `{name}` は所有権が移動済みのため参照できません（`return` で非コピー型を返した後など）"
-                ),
-            ));
-        }
-        if !ctx.params.contains(name) && !ctx.locals.contains(name) {
-            let is_table_handle = crate::sem::pg_query::resolve_table_handle_type(
-                &ctx.di.decorator_artifacts.table_catalog,
-                name,
-            )
-            .is_some();
-            if !is_table_handle {
-                return Err(span_diag(
-                    span,
-                    format!("未定義の変数です: {name}（{where_at}）"),
-                ));
-            }
-        }
-    }
-    infer_expr(&mut ctx.types_ctx(), expr, where_at)?;
-    Ok(())
+    infer_expr(&mut types, expr, where_at)
 }
 
 fn err(where_at: &str, message: impl Into<String>) -> Diagnostic {

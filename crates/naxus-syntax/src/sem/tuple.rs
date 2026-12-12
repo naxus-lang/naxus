@@ -41,7 +41,7 @@ pub fn tuple_monomorph_decl(type_args: &[String]) -> Result<StructDecl, Diagnost
     })
 }
 
-/// 式の型からタプル型引数文字列（`ColumnBrand` → `Col_*` など）。
+/// 式の型からタプル型引数文字列を得る。
 pub fn tuple_type_name_for_val(ty: &crate::sem::types::ValType) -> Result<String, Diagnostic> {
     use crate::sem::types::ValType;
     match ty {
@@ -50,7 +50,6 @@ pub fn tuple_type_name_for_val(ty: &crate::sem::types::ValType) -> Result<String
         ValType::Bool => Ok("boolean".to_string()),
         ValType::String => Ok("string".to_string()),
         ValType::Struct(name) => Ok(name.clone()),
-        ValType::ColumnBrand { brand, .. } => Ok(brand.clone()),
         _ => Err(Diagnostic::new(format!(
             "タプル要素に使えない型です（{:?}）",
             ty

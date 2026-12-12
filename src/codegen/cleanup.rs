@@ -1,0 +1,294 @@
+//! Temporary values live through the full expression. A binding either adopts
+//! the temporary or takes the previous binding's ownership on this path.
+use super::{llvm_slots_for_field, llvm_slots_for_type_name, Expr, FnEmit, ResolvedDi, ValType};
+use std::collections::HashSet;
+use std::fmt::Write;
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Default)]
+pub(super) struct Cleanup {
+    locals: Vec<Owner>,
+    temps: Vec<(String, ValType)>,
+}
+
+struct Owner {
+    name: String,
+    slot: String,
+    ty: ValType,
+}
+
+fn list_drop(element: &str, value: &str) -> String {
+    match element {
+        "int" | "string" => format!("@naxus_list_{element}_free(ptr {value})"),
+        _ => format!("@naxus_list_ptr_free(ptr {value}, ptr @naxus_drop_fields_{element})"),
+    }
+}
+
+// The backend flattens embedded structs. Walk the actual slots, not byte
+// offsets inferred from a standalone instance of the nested type.
+fn owned_fields(di: &ResolvedDi, name: &str, start: usize, out: &mut Vec<(usize, String)>) {
+    let mut slot = start;
+    for field in &di.structs[name].fields {
+        let payload = slot + usize::from(field.nullable && field.type_name != "string");
+        let val = format!("%value.{payload}");
+        let action = match field.type_name.as_str() {
+            "string" => Some(format!("@naxus_string_free(ptr {val})")),
+            "Map" => Some(format!("@naxus_map_free(ptr {val})")),
+            "List" => field.type_args.first().map(|ty| list_drop(ty, &val)),
+            nested if di.structs.contains_key(nested) => {
+                owned_fields(di, nested, payload, out);
+                None
+            }
+            _ => None,
+        };
+        if let Some(action) = action {
+            out.push((payload, action));
+        }
+        slot += llvm_slots_for_field(field, di).len();
+    }
+}
+
+pub(super) fn emit_drop_functions(out: &mut String, di: &ResolvedDi, rows: &HashSet<String>) {
+    let mut callbacks = rows.clone();
+    callbacks.insert(super::HTTP_RESPONSE_STRUCT.to_owned());
+    for st in di.structs.values().filter(|s| s.type_params.is_empty()) {
+        for field in &st.fields {
+            if field.type_name == "List" {
+                callbacks.extend(field.type_args.iter().cloned());
+            }
+        }
+    }
+    let mut names: Vec<_> = di.structs.keys().collect();
+    names.sort();
+    for name in names {
+        if !di.structs[name].type_params.is_empty() {
+            continue;
+        }
+        let mut fields = Vec::new();
+        owned_fields(di, name, 0, &mut fields);
+        if fields.is_empty() && !callbacks.contains(name) {
+            continue;
+        }
+        writeln!(
+            out,
+            "define internal void @naxus_drop_fields_{name}(ptr %row) {{"
+        )
+        .unwrap();
+        out.push_str("entry:\n  %empty = icmp eq ptr %row, null\n  br i1 %empty, label %done, label %drop\ndrop:\n");
+        for (slot, call) in fields.into_iter().rev() {
+            writeln!(
+                out,
+                "  %field.{slot} = getelementptr %{name}, ptr %row, i32 0, i32 {slot}"
+            )
+            .unwrap();
+            writeln!(
+                out,
+                "  %value.{slot} = load ptr, ptr %field.{slot}, align 8"
+            )
+            .unwrap();
+            writeln!(out, "  call void {call}").unwrap();
+        }
+        out.push_str("  br label %done\ndone:\n  ret void\n}\n\n");
+    }
+}
+
+impl FnEmit<'_> {
+    pub(super) fn emit_branch_value(&mut self, expr: &Expr) -> Result<(String, ValType), String> {
+        let (mut value, ty) = self.emit_expr(expr)?;
+        match ty {
+            ValType::String => value = self.owned_string(&value),
+            ValType::ListInstance { .. } | ValType::MapInstance { .. } => {
+                if !self.take_temp(&value) {
+                    return Err("三項演算子では借用中のコレクションを所有値にできません".into());
+                }
+            }
+            _ => {}
+        }
+        Ok((value, ty))
+    }
+
+    pub(super) fn branch_temps(&mut self, mark: usize) -> Vec<(String, ValType)> {
+        self.cleanup.temps.split_off(mark)
+    }
+
+    // An earlier argument can still borrow a string replaced in one branch.
+    // Keep those temporaries until the end of the entire expression. All drop
+    // functions accept null on paths where the temporary was never created.
+    pub(super) fn merge_temps(
+        &mut self,
+        temps: Vec<(String, ValType)>,
+        taken: &str,
+        skipped: &str,
+    ) {
+        for (value, ty) in temps {
+            let ptr = self.fresh_tmp();
+            self.emit_line(format!(
+                "  {ptr} = phi ptr [ {value}, %{taken} ], [ null, %{skipped} ]"
+            ));
+            self.cleanup.temps.push((ptr, ty));
+        }
+    }
+
+    pub(super) fn bind_aggregate(&mut self, name: &str, expr: &Expr, value: &str, ty: &ValType) {
+        if matches!(expr, Expr::Index { .. } | Expr::Field { .. }) {
+            // A field/index binding borrows, it does not own a copy. Extend
+            // temporary storage backing the view (e.g. query()[0]) to the end
+            // of this block. Existing named owners stay where they are.
+            let mut i = 0;
+            while i < self.cleanup.temps.len() {
+                if matches!(self.cleanup.temps[i].1, ValType::String) {
+                    i += 1;
+                } else {
+                    let (parent, parent_ty) = self.cleanup.temps.remove(i);
+                    self.track_owner(name, &parent, parent_ty);
+                }
+            }
+            return;
+        }
+        if !self.take_temp(value) {
+            let Expr::Variable { name: src, .. } = expr else {
+                return;
+            };
+            let Some(previous) = self.cleanup.locals.iter().rev().find(|o| o.name == *src) else {
+                return; // trivial value
+            };
+            // Clear only the executed path. Other branches retain the owner.
+            self.emit_line(format!("  store ptr null, ptr {}, align 8", previous.slot));
+        }
+        self.track_owner(name, value, ty.clone());
+    }
+
+    pub(super) fn require_copyable_fields(&self, name: &str) -> Result<(), String> {
+        let di = self.di.expect("checked struct");
+        for f in &di.structs[name].fields {
+            match f.type_name.as_str() {
+                "List" | "Map" => {
+                    return Err(format!(
+                        "{name}.{} のコレクションを暗黙に複製できません",
+                        f.name
+                    ))
+                }
+                nested if di.structs.contains_key(nested) => {
+                    self.require_copyable_fields(nested)?
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn move_into_field(
+        &mut self,
+        parent: &str,
+        base: &str,
+        offset: u32,
+        src: &str,
+        nested: &str,
+    ) {
+        let di = self.di.expect("checked struct");
+        for (i, ty) in llvm_slots_for_type_name(nested, di).iter().enumerate() {
+            let from = self.struct_field_gep(nested, src, i as u32);
+            let to = self.struct_field_gep(parent, base, offset + i as u32);
+            let value = self.fresh_tmp();
+            self.emit_line(format!("  {value} = load {ty}, ptr {from}"));
+            self.emit_line(format!("  store {ty} {value}, ptr {to}"));
+        }
+    }
+
+    pub(super) fn own_temp(&mut self, value: &str, ty: &ValType) {
+        if let ValType::Struct(name) = ty {
+            let mut fields = Vec::new();
+            owned_fields(self.di.expect("checked struct"), name, 0, &mut fields);
+            if fields.is_empty() {
+                return;
+            }
+        }
+        self.cleanup.temps.push((value.to_owned(), ty.clone()));
+    }
+
+    pub(super) fn take_temp(&mut self, value: &str) -> bool {
+        if let Some(i) = self.cleanup.temps.iter().rposition(|(ptr, _)| ptr == value) {
+            self.cleanup.temps.remove(i);
+            return true;
+        }
+        false
+    }
+
+    fn track_owner(&mut self, name: &str, value: &str, ty: ValType) {
+        let slot = self.fresh_tmp();
+        self.entry_allocas
+            .push(format!("  {slot} = alloca ptr, align 8"));
+        self.emit_line(format!("  store ptr {value}, ptr {slot}, align 8"));
+        self.cleanup.locals.push(Owner {
+            name: name.into(),
+            slot,
+            ty,
+        });
+    }
+
+    pub(super) fn own_string_slot(&mut self, name: &str, slot: &str) {
+        self.cleanup.locals.push(Owner {
+            name: name.into(),
+            slot: slot.into(),
+            ty: ValType::String,
+        });
+    }
+
+    fn emit_drop(&mut self, value: &str, ty: &ValType) {
+        let call = match ty {
+            ValType::Struct(name) => format!("@naxus_drop_fields_{name}(ptr {value})"),
+            ValType::ListInstance { element_type, .. } => list_drop(element_type, value),
+            ValType::MapInstance { .. } => format!("@naxus_map_free(ptr {value})"),
+            ValType::String => format!("@naxus_string_free(ptr {value})"),
+            _ => unreachable!("not an owned resource"),
+        };
+        self.emit_line(format!("  call void {call}"));
+    }
+
+    pub(super) fn temp_mark(&self) -> usize {
+        self.cleanup.temps.len()
+    }
+
+    pub(super) fn finish_temps(&mut self, mark: usize) {
+        while self.cleanup.temps.len() > mark {
+            let (ptr, ty) = self.cleanup.temps.pop().unwrap();
+            self.emit_drop(&ptr, &ty);
+        }
+    }
+
+    pub(super) fn local_mark(&self) -> usize {
+        self.cleanup.locals.len()
+    }
+
+    pub(super) fn emit_drops(&mut self, mark: usize) {
+        for i in (mark..self.cleanup.locals.len()).rev() {
+            let ptr = self.fresh_tmp();
+            let owner = &self.cleanup.locals[i];
+            let ty = owner.ty.clone();
+            self.emit_line(format!("  {ptr} = load ptr, ptr {}, align 8", owner.slot));
+            self.emit_drop(&ptr, &ty);
+        }
+    }
+
+    pub(super) fn leave_block(&mut self, mark: usize) {
+        if !self.returned {
+            self.emit_drops(mark);
+        }
+        self.cleanup.locals.truncate(mark);
+    }
+
+    /// Return strings with an owned ABI. This includes a field borrowed from
+    /// a temporary row: the row may be destroyed before the caller runs.
+    pub(super) fn owned_string(&mut self, value: &str) -> String {
+        if self.take_temp(value) {
+            return value.into();
+        }
+        let result = self.fresh_tmp();
+        self.emit_line(format!(
+            "  {result} = call ptr @naxus_string_dup(ptr {value})"
+        ));
+        result
+    }
+}

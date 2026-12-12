@@ -60,6 +60,23 @@ void *naxus_map_new(void) {
     return calloc(1, 1);
 }
 
+void naxus_map_free(void *inst) {
+    if (inst == NULL) return;
+    MapEntry **link = &map_head;
+    while (*link != NULL) {
+        MapEntry *entry = *link;
+        if (entry->inst != inst) {
+            link = &entry->next;
+            continue;
+        }
+        *link = entry->next;
+        free(entry->key_data);
+        free(entry->str_data);
+        free(entry);
+    }
+    free(inst);
+}
+
 static MapEntry *find_entry(void *inst, const NaxusString *key) {
     if (key == NULL) {
         return NULL;

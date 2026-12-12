@@ -1,264 +1,232 @@
 //! 所有権・ムーブの静的チェック（MVP）。
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-use crate::ast::{ClassDecl, Expr};
-use crate::di::ResolvedDi;
+use crate::ast::Expr;
 use crate::diagnostic::Diagnostic;
 use crate::sem::types::{infer_expr, MethodTypes, ValType};
 
-pub struct OwnershipCtx<'a> {
-    pub class: &'a ClassDecl,
-    pub di: &'a ResolvedDi,
-    pub params: &'a HashSet<String>,
-    pub locals: &'a HashSet<String>,
-    pub local_types: &'a HashMap<String, ValType>,
-    pub param_types: &'a HashMap<String, ValType>,
-    pub projection_structs: &'a mut std::collections::HashMap<String, crate::ast::StructDecl>,
+/// 子ブロックには複製を渡す。外に持ち出すのは継続する経路のムーブだけ。
+#[derive(Clone, Default)]
+pub(super) struct Ownership {
+    pub moved: HashSet<String>,
+    borrowed: HashSet<String>,
+    // 借用先がスコープを抜けるまで、所有元を短いスコープへ移せない。
+    borrowed_owners: HashSet<String>,
 }
 
-impl OwnershipCtx<'_> {
-    pub(crate) fn types_ctx(&mut self) -> MethodTypes<'_> {
-        MethodTypes {
-            class: self.class,
-            di: self.di,
-            extra_structs: self.projection_structs,
-            params: self.param_types.clone(),
-            locals: self.local_types.clone(),
-        }
+fn is_non_copy_type(ty: &ValType) -> bool {
+    match ty {
+        ValType::Struct(_) | ValType::MapInstance { .. } | ValType::ListInstance { .. } => true,
+        ValType::Nullable(inner) => is_non_copy_type(inner),
+        _ => false,
     }
 }
 
-pub fn is_copy_type(ty: &ValType) -> bool {
-    matches!(
-        ty,
-        ValType::Double
-            | ValType::Int
-            | ValType::Bool
-            | ValType::String
-            | ValType::Native
-            | ValType::PgConnectionInstance
-            | ValType::TableHandle { .. }
-            | ValType::ColumnBrand { .. }
-            | ValType::ClassInstance(_)
-            | ValType::AnonStruct(_)
-            | ValType::Nullable(_)
-    )
-}
-
-pub fn is_non_copy_type(ty: &ValType) -> bool {
-    matches!(
-        ty,
-        ValType::Struct(_) | ValType::MapInstance { .. } | ValType::ListInstance { .. }
-    )
-}
-
-/// 式が参照するローカル変数を列挙（`let` の右辺・引数など「使用」）。
-pub fn expr_uses_locals(expr: &Expr, out: &mut HashSet<String>) {
-    match expr {
-        Expr::Variable { name, .. } => {
-            out.insert(name.clone());
-        }
-        Expr::Binary { left, right, .. } => {
-            expr_uses_locals(left, out);
-            expr_uses_locals(right, out);
-        }
-        Expr::Ternary {
-            cond,
-            then_expr,
-            else_expr,
-        } => {
-            expr_uses_locals(cond, out);
-            expr_uses_locals(then_expr, out);
-            expr_uses_locals(else_expr, out);
-        }
-        Expr::Call { args, .. } => {
-            for a in args {
-                expr_uses_locals(a, out);
-            }
-        }
-        Expr::MethodCall { receiver, args, .. } => {
-            expr_uses_locals(receiver, out);
-            for a in args {
-                expr_uses_locals(a, out);
-            }
-        }
-        Expr::Field { object, .. } => expr_uses_locals(object, out),
-        Expr::Index { object, index } => {
-            expr_uses_locals(object, out);
-            expr_uses_locals(index, out);
-        }
-        Expr::Assign { value, .. } => expr_uses_locals(value, out),
-        Expr::StructLit { fields, .. } => {
-            for (_, e) in fields {
-                expr_uses_locals(e, out);
-            }
-        }
-        Expr::New {
-            entries,
-            struct_fields,
-            ..
-        } => {
-            for (k, v) in entries {
-                expr_uses_locals(k, out);
-                expr_uses_locals(v, out);
-            }
-            for (_, e) in struct_fields {
-                expr_uses_locals(e, out);
-            }
-        }
-        Expr::AnonStructLit { fields } => {
-            for (_, e) in fields {
-                expr_uses_locals(e, out);
-            }
-        }
-        Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
-            for e in elements {
-                expr_uses_locals(e, out);
-            }
-        }
-        Expr::Number(_) | Expr::Int(_) | Expr::Bool(_) | Expr::Null | Expr::String(_) | Expr::This => {
-        }
-    }
-}
-
-pub fn check_expr_uses_locals(
-    expr: &Expr,
-    where_at: &str,
-    moved_locals: &HashSet<String>,
-) -> Result<(), Diagnostic> {
-    let mut names = HashSet::new();
-    expr_uses_locals(expr, &mut names);
-    for name in names {
-        if moved_locals.contains(&name) {
-            return Err(err(
-                where_at,
-                format!(
-                    "変数 `{name}` は所有権が移動済みのため参照できません（`return` で非コピー型を返した後など）"
-                ),
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// `return` 式の所有権規則。非コピー型ローカルのムーブを `moved_locals` に記録する。
-pub fn check_return_ownership(
-    ctx: &mut OwnershipCtx<'_>,
-    expr: &Expr,
-    where_at: &str,
-    moved_locals: &mut HashSet<String>,
-) -> Result<(), Diagnostic> {
-    if let Expr::Field { object, field } = expr {
-        if matches!(object.as_ref(), Expr::This) {
-            return Err(err(
-                where_at,
-                format!(
-                    "インスタンスフィールド `this.{field}` を return できません（DI 注入オブジェクトはインスタンスが所有）"
-                ),
-            ));
-        }
-    }
-    let ty = infer_expr(&mut ctx.types_ctx(), expr, where_at)?;
-    if is_copy_type(&ty) {
-        return Ok(());
-    }
-    if !is_non_copy_type(&ty) {
-        return Ok(());
-    }
-    match classify_non_copy_return(ctx, expr, where_at)? {
-        NonCopyReturn::MoveLocal(name) => {
-            if moved_locals.contains(&name) {
-                return Err(err(
-                    where_at,
-                    format!("変数 `{name}` はすでに所有権が移動しています"),
-                ));
-            }
-            moved_locals.insert(name);
-            Ok(())
-        }
-        NonCopyReturn::Fresh => Ok(()),
-        NonCopyReturn::Forbidden(msg) => Err(err(where_at, msg)),
-    }
-}
-
-enum NonCopyReturn {
-    MoveLocal(String),
-    Fresh,
-    Forbidden(String),
-}
-
-fn classify_non_copy_return(
-    ctx: &mut OwnershipCtx<'_>,
-    expr: &Expr,
-    where_at: &str,
-) -> Result<NonCopyReturn, Diagnostic> {
-    match expr {
-        Expr::Variable { name, span } => {
-            if ctx.locals.contains(name) && !ctx.params.contains(name) {
-                return Ok(NonCopyReturn::MoveLocal(name.clone()));
-            }
-            if ctx.params.contains(name) {
-                return Ok(NonCopyReturn::Forbidden(format!(
-                    "引数 `{name}` 由来の非コピー型を return できません"
-                )));
-            }
-            Err(span_diag(
-                span,
-                format!("return する非コピー型の出所が不明です（{where_at}）"),
-            ))
-        }
-        Expr::New { .. } => Ok(NonCopyReturn::Fresh),
-        Expr::MethodCall { receiver, .. } if is_di_service_receiver(receiver) => {
-            Ok(NonCopyReturn::Fresh)
-        }
-        Expr::Index { .. } => Ok(NonCopyReturn::Forbidden(
-            "リスト要素を return できません（MVP）".to_string(),
-        )),
-        Expr::Field { object, field } => {
-            if matches!(object.as_ref(), Expr::This) {
-                return Ok(NonCopyReturn::Forbidden(format!(
-                    "インスタンスフィールド `this.{field}` を return できません（DI 注入オブジェクトはインスタンスが所有）"
-                )));
-            }
-            if let Expr::Variable { name, .. } = object.as_ref() {
-                if ctx.params.contains(name) {
-                    let field_ty = infer_expr(&mut ctx.types_ctx(), expr, where_at)?;
-                    if is_non_copy_type(&field_ty) {
-                        return Ok(NonCopyReturn::Forbidden(format!(
-                            "引数 `{name}.{field}` 由来の非コピー型を return できません"
-                        )));
-                    }
-                    return Ok(NonCopyReturn::Forbidden(format!(
-                        "引数 `{name}` 経由のフィールド `.{field}` を return できません"
-                    )));
+impl Ownership {
+    /// クエリの中間式を単独で型推論せずに、全ての部分式の使用を検査する。
+    pub fn check_uses(
+        &self,
+        expr: &Expr,
+        types: &mut MethodTypes<'_>,
+        where_at: &str,
+    ) -> Result<(), Diagnostic> {
+        let mut check = |e: &Expr| self.check_uses(e, types, where_at);
+        match expr {
+            Expr::Variable { name, span } => {
+                if self.moved.contains(name) {
+                    return Err(span_diag(
+                        span,
+                        format!("変数 `{name}` は所有権が移動済みのため参照できません"),
+                    ));
                 }
-                if ctx.locals.contains(name) && !ctx.params.contains(name) {
-                    let field_ty = infer_expr(&mut ctx.types_ctx(), expr, where_at)?;
-                    if is_non_copy_type(&field_ty) {
-                        return Ok(NonCopyReturn::Forbidden(format!(
-                            "struct ローカル `{name}` の非コピーフィールド `.{field}` は return できません（`{name}` 全体を return してください）"
-                        )));
+            }
+            Expr::Assign { name, value } => {
+                check(value)?;
+                if types.locals.get(name).is_some_and(is_non_copy_type) {
+                    return Err(err(
+                        where_at,
+                        format!("非コピー型の変数 `{name}` には再代入できません"),
+                    ));
+                }
+            }
+            Expr::Binary { left, right, .. } => {
+                check(left)?;
+                check(right)?;
+            }
+            Expr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } => {
+                check(cond)?;
+                check(then_expr)?;
+                check(else_expr)?;
+            }
+            Expr::Call { args, .. } | Expr::MethodCall { args, .. } => {
+                if let Expr::MethodCall { receiver, .. } = expr {
+                    check(receiver)?;
+                }
+                args.iter().try_for_each(check)?;
+            }
+            Expr::Field { object, .. } => check(object)?,
+            Expr::Index { object, index } => {
+                check(object)?;
+                check(index)?;
+            }
+            Expr::StructLit { fields, .. }
+            | Expr::AnonStructLit { fields }
+            | Expr::New {
+                struct_fields: fields,
+                ..
+            } => {
+                if let Expr::New { entries, .. } = expr {
+                    for (key, value) in entries {
+                        check(key)?;
+                        check(value)?;
+                    }
+                }
+                for (field, value) in fields {
+                    self.check_uses(value, types, where_at)?;
+                    // コレクションのポインタを別の所有者に複製しない。
+                    if matches!(
+                        value,
+                        Expr::Variable { .. } | Expr::Field { .. } | Expr::Ternary { .. }
+                    ) && matches!(
+                        infer_expr(types, value, where_at)?,
+                        ValType::ListInstance { .. } | ValType::MapInstance { .. }
+                    ) {
+                        return Err(err(
+                            where_at,
+                            format!("フィールド `{field}` に借用中のコレクションを格納できません"),
+                        ));
                     }
                 }
             }
-            Ok(NonCopyReturn::Forbidden(
-                "この式から非コピー型を return できません".to_string(),
-            ))
+            Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
+                elements.iter().try_for_each(check)?;
+            }
+            Expr::Number(_)
+            | Expr::Int(_)
+            | Expr::Bool(_)
+            | Expr::Null
+            | Expr::String(_)
+            | Expr::This => {}
         }
-        _ => Ok(NonCopyReturn::Forbidden(
-            "非コピー型の return はローカル変数・`new …` のみです（MVP）".to_string(),
-        )),
+        Ok(())
     }
-}
 
-/// `this.<注入フィールド>.メソッド()` の戻り（Router → Controller 委譲など）。
-fn is_di_service_receiver(receiver: &Expr) -> bool {
-    matches!(receiver, Expr::This)
-        || matches!(
-            receiver,
-            Expr::Field { object, .. } if matches!(object.as_ref(), Expr::This)
-        )
+    pub fn bind(
+        &mut self,
+        name: &str,
+        ty: &ValType,
+        init: Option<&Expr>,
+        params: &HashSet<String>,
+        where_at: &str,
+    ) -> Result<(), Diagnostic> {
+        if !is_non_copy_type(ty) {
+            return Ok(());
+        }
+        match init {
+            Some(Expr::Variable { name, .. }) => self.move_local(name, params, "let", where_at),
+            Some(expr @ (Expr::Field { .. } | Expr::Index { .. })) => {
+                if !matches!(ty, ValType::Struct(_)) {
+                    return Err(err(
+                        where_at,
+                        "借用したコレクションは所有元のフィールドを通じて参照してください",
+                    ));
+                }
+                self.borrowed.insert(name.to_owned());
+                self.borrow_source(expr);
+                Ok(())
+            }
+            Some(Expr::New { .. } | Expr::TupleLit { .. } | Expr::MethodCall { .. }) => Ok(()),
+            None => Err(err(
+                where_at,
+                format!("非コピー型の変数 `{name}` には初期化式が必要です"),
+            )),
+            _ => Err(err(
+                where_at,
+                format!("変数 `{name}` の初期化式の所有権を決定できません"),
+            )),
+        }
+    }
+
+    fn borrow_source(&mut self, expr: &Expr) {
+        match expr {
+            Expr::Variable { name, .. } => {
+                self.borrowed_owners.insert(name.clone());
+            }
+            Expr::Field { object, .. } | Expr::Index { object, .. } => self.borrow_source(object),
+            Expr::Ternary {
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                self.borrow_source(then_expr);
+                self.borrow_source(else_expr);
+            }
+            _ => {} // 一時値にはムーブを禁止する名前付き所有元がない。
+        }
+    }
+
+    pub fn check_return(
+        &mut self,
+        expr: &Expr,
+        ty: &ValType,
+        params: &HashSet<String>,
+        where_at: &str,
+    ) -> Result<(), Diagnostic> {
+        if !is_non_copy_type(ty) {
+            return Ok(());
+        }
+        match expr {
+            Expr::Variable { name, .. } => self.move_local(name, params, "return", where_at),
+            Expr::New { .. } => Ok(()),
+            Expr::MethodCall { receiver, .. }
+                if matches!(receiver.as_ref(), Expr::This)
+                    || matches!(receiver.as_ref(), Expr::Field { object, .. } if matches!(object.as_ref(), Expr::This)) =>
+            {
+                Ok(())
+            }
+            Expr::Index { .. } => Err(err(where_at, "借用したリスト要素を return できません")),
+            Expr::Field { field, .. } => Err(err(
+                where_at,
+                format!("借用した非コピーフィールド `.{field}` は return できません"),
+            )),
+            _ => Err(err(where_at, "この式から非コピー型を return できません")),
+        }
+    }
+
+    // 呼び出し側で式全体の使用と型を検査してから、直接の let / return だけを消費する。
+    fn move_local(
+        &mut self,
+        name: &str,
+        params: &HashSet<String>,
+        operation: &str,
+        where_at: &str,
+    ) -> Result<(), Diagnostic> {
+        if params.contains(name) {
+            return Err(err(
+                where_at,
+                format!("引数 `{name}` 由来の非コピー型の所有権を {operation} で移動できません"),
+            ));
+        }
+        if self.borrowed.contains(name) {
+            return Err(err(
+                where_at,
+                format!("借用した変数 `{name}` の所有権を {operation} で移動できません"),
+            ));
+        }
+        if self.borrowed_owners.contains(name) {
+            return Err(err(
+                where_at,
+                format!("変数 `{name}` は借用中のため所有権を移動できません"),
+            ));
+        }
+        self.moved.insert(name.to_owned());
+        Ok(())
+    }
 }
 
 fn err(where_at: &str, message: impl Into<String>) -> Diagnostic {

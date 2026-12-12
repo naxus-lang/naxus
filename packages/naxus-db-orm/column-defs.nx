@@ -1,0 +1,5 @@
+import { ColumnDef } from './column-def.nx';
+
+struct ColumnDefs<Row> {
+  ...Row: ColumnDef<_>;
+}

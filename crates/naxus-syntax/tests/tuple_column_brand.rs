@@ -1,12 +1,13 @@
-//! Tuple 単態化と列ブランド名。
+//! Tuple 単態化とジェネリック struct の型識別。
 
 use naxus_syntax::{
-    column_brand_type_name, tuple_monomorph_decl, tuple_monomorph_name, TUPLE_BUILTIN,
+    monomorph_struct_name, tuple_monomorph_decl, tuple_monomorph_name, TUPLE_BUILTIN,
 };
 
 #[test]
-fn column_brand_type_name_format() {
-    assert_eq!(column_brand_type_name("users", "id"), "Col_users_id");
+fn literal_arguments_distinguish_otherwise_identical_structs() {
+    let field = |name: &str| monomorph_struct_name("Field", &[format!("{name:?}"), "int".into()]);
+    assert_ne!(field("users"), field("posts"));
 }
 
 #[test]

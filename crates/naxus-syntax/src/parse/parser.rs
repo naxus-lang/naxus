@@ -3,8 +3,8 @@
 use std::collections::HashMap;
 
 use crate::ast::{
-    Block, ClassDecl, CtorParam, Decorator, Expr, FileDecl, FunctionAst, ImportDecl, MethodDecl,
-    MethodParam, SourceFile, SourceSpan, StructDecl, StructField, Stmt,
+    Block, ClassDecl, CtorParam, DeclKind, Decorator, Expr, FieldMap, FileDecl, FunctionAst,
+    ImportDecl, MethodDecl, MethodParam, SourceFile, SourceSpan, Stmt, StructDecl, StructField, TypeRef,
 };
 use crate::lexer::{Lexer, SpannedToken, Token};
 
@@ -12,7 +12,7 @@ const CMP_PREC: i32 = 10;
 const ADD_PREC: i32 = 20;
 const MUL_PREC: i32 = 40;
 
-fn format_type_ref(tr: &crate::ast::TypeRef) -> String {
+fn format_type_ref(tr: &TypeRef) -> String {
     if tr.type_args.is_empty() {
         tr.name.clone()
     } else {
@@ -20,11 +20,19 @@ fn format_type_ref(tr: &crate::ast::TypeRef) -> String {
     }
 }
 
+#[derive(Default)]
+struct StructInitializer {
+    fields: Vec<(String, Expr)>,
+    field_map: Option<Box<FieldMap>>,
+}
+
 pub struct Parser {
     tokens: Vec<SpannedToken>,
     pos: usize,
     prec: HashMap<String, i32>,
     in_constructor: bool,
+    in_namespace: bool,
+    in_field_map: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -48,7 +56,14 @@ impl Parser {
         for op in ["<", ">", "<=", ">=", "==", "!="] {
             prec.insert(op.to_string(), CMP_PREC);
         }
-        Ok(Self { tokens, pos: 0, prec, in_constructor: false })
+        Ok(Self {
+            tokens,
+            pos: 0,
+            prec,
+            in_constructor: false,
+            in_namespace: false,
+            in_field_map: false,
+        })
     }
 
     pub fn parse_source_file(&mut self) -> Result<SourceFile, ParseError> {
@@ -56,26 +71,27 @@ impl Parser {
         while self.check(&Token::Import) {
             imports.push(self.parse_import()?);
         }
+        let decorators = self.parse_decorators()?;
+        // `object` / `namespace` は宣言の先頭でのみキーワードとして扱う。
+        let kind = match self.token_at(0) {
+            Some(Token::Class) => Some(DeclKind::Class),
+            Some(Token::Ident(name)) if name == "object" => Some(DeclKind::Object),
+            Some(Token::Ident(name)) if name == "namespace" => Some(DeclKind::Namespace),
+            _ => None,
+        };
         let decl = if self.check(&Token::Struct) {
-            FileDecl::Struct(self.parse_struct_decl()?)
-        } else if self.check(&Token::At) {
-            let decorators = self.parse_decorators()?;
-            if self.check(&Token::Struct) {
-                FileDecl::Struct(self.parse_struct_decl_prefixed(decorators)?)
-            } else if self.check(&Token::Class) {
-                FileDecl::Class(self.parse_class_decl_prefixed(decorators)?)
-            } else {
-                return Err(self.err_here("デコレータの直後は struct または class が必要です"));
-            }
-        } else if self.check(&Token::Class) {
-            FileDecl::Class(self.parse_class_decl()?)
+            FileDecl::Struct(self.parse_struct_decl(decorators)?)
+        } else if let Some(kind) = kind {
+            FileDecl::Class(self.parse_class_decl(kind, decorators)?)
+        } else if !decorators.is_empty() {
+            return Err(self.err_here("デコレータの直後は struct / class / object / namespace が必要です"));
         } else if self.check(&Token::Extern) {
             FileDecl::Extern(self.parse_extern_block()?)
         } else if self.check(&Token::Let) {
             let (name, init) = self.parse_top_level_let()?;
             FileDecl::ModuleLet { name, init }
         } else {
-            return Err(self.err_here("class / struct / extern / let の定義が必要です"));
+            return Err(self.err_here("class / struct / object / namespace / extern / let の定義が必要です"));
         };
         if !self.at_end() {
             return Err(self.err_here("1 ファイル 1 トップレベル型: 余分な入力があります"));
@@ -83,32 +99,25 @@ impl Parser {
         Ok(SourceFile { imports, decl })
     }
 
-    fn parse_struct_decl(&mut self) -> Result<StructDecl, ParseError> {
-        let decorators = self.parse_decorators()?;
-        self.parse_struct_decl_prefixed(decorators)
-    }
-
-    fn parse_struct_decl_prefixed(
-        &mut self,
-        decorators: Vec<Decorator>,
-    ) -> Result<StructDecl, ParseError> {
+    fn parse_struct_decl(&mut self, decorators: Vec<Decorator>) -> Result<StructDecl, ParseError> {
         self.expect(&Token::Struct, "struct")?;
-        let name = self.expect_ident("struct 名")?;
-        let type_params = if self.check_op("<") {
-            self.parse_type_params()?
-        } else {
-            Vec::new()
-        };
+        let name = self.expect_type_name("struct 名")?;
+        let type_params = self.parse_type_params()?;
         let mut fields = Vec::new();
         self.expect(&Token::LBrace, "{")?;
         while !self.check(&Token::RBrace) && !self.at_end() {
             if self.check(&Token::Constructor) {
                 return Err(self.err_here("struct に constructor は書けません"));
             }
-            if !matches!(self.peek_token(), Token::Ident(_)) {
-                return Err(self.err_here("struct にはフィールド宣言のみ書けます"));
+            if self.check(&Token::Ellipsis) {
+                fields.push(self.parse_struct_spread()?);
+                continue;
             }
-            let field_name = self.expect_ident("フィールド名")?;
+            let (field_name, _) =
+                self.expect_member_name_spanned("struct にはフィールド宣言のみ書けます")?;
+            if field_name == "_" {
+                return Err(self.err_here("`_` は展開するフィールドの型にのみ使えます"));
+            }
             if self.check(&Token::LParen) {
                 return Err(self.err_here(
                     "struct はメソッドを持てません（フィールドのみ `名前: 型;`）",
@@ -121,18 +130,13 @@ impl Parser {
                 false
             };
             self.expect(&Token::Colon, ":")?;
-            let type_name = self.expect_ident("型名")?;
-            let type_args = if self.check_op("<") {
-                self.parse_type_args_after_lt()?
-            } else {
-                Vec::new()
-            };
+            let ty = self.parse_type_ref(false)?;
             self.expect(&Token::Semi, ";")?;
             fields.push(StructField {
                 name: field_name,
                 nullable,
-                type_name,
-                type_args,
+                type_name: ty.name,
+                type_args: ty.type_args,
             });
         }
         self.expect(&Token::RBrace, "}")?;
@@ -147,8 +151,44 @@ impl Parser {
         })
     }
 
+    fn parse_struct_spread(&mut self) -> Result<StructField, ParseError> {
+        self.advance(); // ...
+        let source = self.expect_type_name("`...` の後には展開元の型名が必要です")?;
+        let ty = if self.check(&Token::Colon) {
+            self.advance();
+            self.parse_type_ref(true)?
+        } else {
+            // `...Row;` は各フィールドの型をそのまま使う。
+            TypeRef { name: "_".into(), type_args: vec![] }
+        };
+        self.expect(&Token::Semi, "フィールド展開は `...型名;` または `...型名: 型;` です")?;
+        Ok(StructField {
+            name: format!("...{source}"),
+            nullable: false,
+            type_name: ty.name,
+            type_args: ty.type_args,
+        })
+    }
+
     fn parse_type_params(&mut self) -> Result<Vec<String>, ParseError> {
-        self.parse_type_args_after_lt()
+        if !self.check_op("<") {
+            return Ok(Vec::new());
+        }
+        self.advance();
+        let mut params = Vec::new();
+        loop {
+            let name = self.expect_type_name("型パラメータ名")?;
+            if params.contains(&name) {
+                return Err(self.err_here("型パラメータ名が重複しています"));
+            }
+            params.push(name);
+            if !self.check(&Token::Comma) {
+                break;
+            }
+            self.advance();
+        }
+        self.expect(&Token::Op(">".into()), "型パラメータは `>` で閉じてください")?;
+        Ok(params)
     }
 
     fn parse_import(&mut self) -> Result<ImportDecl, ParseError> {
@@ -167,33 +207,32 @@ impl Parser {
         Ok(ImportDecl { names, path })
     }
 
-    fn parse_class_decl(&mut self) -> Result<ClassDecl, ParseError> {
-        let decorators = self.parse_decorators()?;
-        self.parse_class_decl_prefixed(decorators)
-    }
-
-    fn parse_class_decl_prefixed(
+    fn parse_class_decl(
         &mut self,
+        kind: DeclKind,
         decorators: Vec<Decorator>,
     ) -> Result<ClassDecl, ParseError> {
-        self.expect(&Token::Class, "class")?;
-        let name = self.expect_ident("クラス名")?;
-        let type_params = if self.check_op("<") {
-            self.parse_type_params()?
-        } else {
-            Vec::new()
-        };
+        self.advance(); // class / object / namespace
+        let name = self.expect_type_name("宣言名")?;
+        let type_params = self.parse_type_params()?;
+        self.in_namespace = kind == DeclKind::Namespace;
         let mut instance_fields = Vec::new();
         let mut ctor_params = Vec::new();
         let mut methods = Vec::new();
         self.expect(&Token::LBrace, "{")?;
         while !self.check(&Token::RBrace) && !self.at_end() {
             if self.check(&Token::Constructor) {
+                if kind != DeclKind::Class {
+                    return Err(self.err_here("constructor は class にのみ書けます"));
+                }
                 if !ctor_params.is_empty() {
                     return Err(self.err_here("constructor は1つだけです"));
                 }
                 ctor_params = self.parse_constructor()?;
             } else if self.check(&Token::Private) {
+                if self.in_namespace {
+                    return Err(self.err_here("namespace にフィールドは書けません"));
+                }
                 instance_fields.push(self.parse_instance_field()?);
             } else {
                 methods.push(self.parse_method()?);
@@ -201,6 +240,7 @@ impl Parser {
         }
         self.expect(&Token::RBrace, "}")?;
         Ok(ClassDecl {
+            kind,
             name,
             type_params,
             decorators,
@@ -212,9 +252,9 @@ impl Parser {
 
     fn parse_instance_field(&mut self) -> Result<crate::ast::ClassField, ParseError> {
         self.expect(&Token::Private, "private")?;
-        let name = self.expect_ident("フィールド名")?;
+        let (name, _) = self.expect_member_name_spanned("フィールド名")?;
         self.expect(&Token::Colon, ":")?;
-        let type_name = self.expect_ident("型名")?;
+        let type_name = format_type_ref(&self.parse_type_ref(false)?);
         self.expect(&Token::Semi, ";")?;
         Ok(crate::ast::ClassField { name, type_name })
     }
@@ -291,18 +331,20 @@ impl Parser {
     fn parse_method(&mut self) -> Result<MethodDecl, ParseError> {
         let decorators = self.parse_decorators()?;
         let (name, _) = self.expect_member_name_spanned("メソッド名")?;
+        let type_params = self.parse_type_params()?;
         self.expect(&Token::LParen, "(")?;
         let params = self.parse_param_list()?;
         self.expect(&Token::RParen, ")")?;
         let return_type_name = if self.check(&Token::Colon) {
             self.advance();
-            Some(format_type_ref(&self.parse_type_ref()?))
+            Some(format_type_ref(&self.parse_type_ref(false)?))
         } else {
             None
         };
         let body = self.parse_block()?;
         Ok(MethodDecl {
             name,
+            type_params,
             decorators,
             params,
             return_type_name,
@@ -359,7 +401,7 @@ impl Parser {
             let name = self.expect_ident("仮引数")?;
             let mut type_name = if self.check(&Token::Colon) {
                 self.advance();
-                format_type_ref(&self.parse_type_ref()?)
+                format_type_ref(&self.parse_type_ref(false)?)
             } else {
                 "double".to_string()
             };
@@ -418,7 +460,8 @@ impl Parser {
             return Ok(Stmt::Block(b));
         }
         // A scope callback is a statement, not a first-class function expression.
-        if self.check(&Token::This)
+        if !self.in_namespace
+            && self.check(&Token::This)
             && self.token_at(1) == Some(&Token::Dot)
             && matches!(self.token_at(2), Some(Token::Ident(_)))
             && self.token_at(3) == Some(&Token::Dot)
@@ -461,14 +504,25 @@ impl Parser {
         Ok(Stmt::Expr(expr))
     }
 
-    fn parse_type_ref(&mut self) -> Result<crate::ast::TypeRef, ParseError> {
-        let name = self.expect_ident("型名")?;
+    fn expect_type_name(&mut self, what: &'static str) -> Result<String, ParseError> {
+        if matches!(self.token_at(0), Some(Token::Ident(name)) if name == "_") {
+            return Err(self.err_here("`_` は展開するフィールドの型にのみ使えます"));
+        }
+        self.expect_ident(what)
+    }
+
+    fn parse_type_ref(&mut self, allow_placeholder: bool) -> Result<TypeRef, ParseError> {
+        if allow_placeholder && matches!(self.token_at(0), Some(Token::Ident(name)) if name == "_") {
+            self.advance();
+            return Ok(TypeRef { name: "_".into(), type_args: vec![] });
+        }
+        let name = self.expect_type_name("型名")?;
         let type_args = if self.check_op("<") {
-            self.parse_type_args_after_lt()?
+            self.parse_type_args_after_lt(allow_placeholder)?
         } else {
             Vec::new()
         };
-        Ok(crate::ast::TypeRef { name, type_args })
+        Ok(TypeRef { name, type_args })
     }
 
     fn parse_let_stmt(&mut self) -> Result<Stmt, ParseError> {
@@ -476,7 +530,7 @@ impl Parser {
         let name = self.expect_ident("変数名")?;
         let type_ann = if self.check(&Token::Colon) {
             self.advance();
-            Some(self.parse_type_ref()?)
+            Some(self.parse_type_ref(false)?)
         } else {
             None
         };
@@ -613,7 +667,7 @@ impl Parser {
                 self.advance();
                 let (field, span) = self.expect_member_name_spanned("フィールド名")?;
                 let type_args = if self.at_method_type_args() {
-                    self.parse_type_args_after_lt()?
+                    self.parse_type_args_after_lt(self.in_field_map)?
                 } else {
                     Vec::new()
                 };
@@ -674,45 +728,41 @@ impl Parser {
     fn parse_new_expr(&mut self) -> Result<Expr, ParseError> {
         let span = self.current_span();
         self.expect(&Token::New, "new")?;
-        let type_name = self.expect_ident("型名")?;
-        let type_args = if self.check_op("<") {
-            self.parse_type_args_after_lt()?
-        } else {
-            Vec::new()
-        };
+        let ty = self.parse_type_ref(self.in_field_map)?;
         self.expect(&Token::LBrace, "{")?;
-        let (entries, struct_fields) = if type_name == "Map" {
-            (self.parse_map_init_entries()?, Vec::new())
+        let (entries, init) = if ty.name == "Map" {
+            (self.parse_map_init_entries()?, StructInitializer::default())
         } else {
-            (Vec::new(), self.parse_struct_lit_fields()?)
+            (Vec::new(), self.parse_struct_lit_fields(true)?)
         };
         self.expect(&Token::RBrace, "}")?;
         Ok(Expr::New {
-            type_name,
-            type_args,
+            type_name: ty.name,
+            type_args: ty.type_args,
             entries,
-            struct_fields,
+            struct_fields: init.fields,
+            field_map: init.field_map,
             span: Some(span),
         })
     }
 
-    fn parse_type_args_after_lt(&mut self) -> Result<Vec<String>, ParseError> {
+    fn parse_type_args_after_lt(
+        &mut self,
+        allow_placeholder: bool,
+    ) -> Result<Vec<String>, ParseError> {
         self.advance(); // <
         let mut args = Vec::new();
-        if self.check(&Token::Question) {
-            self.advance();
-            args.push("?".to_string());
-        } else {
-            args.push(self.expect_ident("型引数")?);
-        }
-        while self.check(&Token::Comma) {
-            self.advance();
+        loop {
             if self.check(&Token::Question) {
                 self.advance();
                 args.push("?".to_string());
             } else {
-                args.push(self.expect_ident("型引数")?);
+                args.push(format_type_ref(&self.parse_type_ref(allow_placeholder)?));
             }
+            if !self.check(&Token::Comma) {
+                break;
+            }
+            self.advance();
         }
         if !self.check_op(">") {
             return Err(self.err_here("ジェネリクスは `>` で閉じてください"));
@@ -743,6 +793,9 @@ impl Parser {
 
     fn parse_primary(&mut self) -> Result<Expr, ParseError> {
         if self.check(&Token::This) {
+            if self.in_namespace {
+                return Err(self.err_here("namespace では `this` は使えません"));
+            }
             self.advance();
             return Ok(Expr::This);
         }
@@ -781,7 +834,7 @@ impl Parser {
                     Ok(Expr::Call { callee: name, args })
                 } else if self.check(&Token::LBrace) {
                     self.advance();
-                    let fields = self.parse_struct_lit_fields()?;
+                    let fields = self.parse_struct_lit_fields(false)?.fields;
                     self.expect(&Token::RBrace, "}")?;
                     Ok(Expr::StructLit {
                         type_name: name,
@@ -797,7 +850,7 @@ impl Parser {
             Token::LParen => self.parse_paren_expr(),
             Token::LBrace => {
                 self.advance();
-                let fields = self.parse_struct_lit_fields()?;
+                let fields = self.parse_struct_lit_fields(false)?.fields;
                 self.expect(&Token::RBrace, "}")?;
                 Ok(Expr::AnonStructLit { fields })
             }
@@ -845,16 +898,26 @@ impl Parser {
         Ok(first)
     }
 
-    fn parse_struct_lit_fields(&mut self) -> Result<Vec<(String, Expr)>, ParseError> {
-        let mut fields = Vec::new();
+    fn parse_struct_lit_fields(&mut self, allow_spread: bool) -> Result<StructInitializer, ParseError> {
+        let mut init = StructInitializer::default();
         if self.check(&Token::RBrace) {
             return Err(self.err_here("struct リテラルには少なくとも 1 フィールドが必要です"));
         }
         loop {
-            let name = self.expect_ident("フィールド名")?;
-            self.expect(&Token::Colon, ":")?;
-            let value = self.parse_expr()?;
-            fields.push((name, value));
+            if self.check(&Token::Ellipsis) {
+                if !allow_spread {
+                    return Err(self.err_here("フィールドの値の展開は `new` でのみ使えます"));
+                }
+                if init.field_map.is_some() {
+                    return Err(self.err_here("`new` のフィールド展開は 1 個だけです"));
+                }
+                init.field_map = Some(Box::new(self.parse_field_map()?));
+            } else {
+                let (name, _) = self.expect_member_name_spanned("フィールド名")?;
+                self.expect(&Token::Colon, ":")?;
+                let value = self.parse_expr()?;
+                init.fields.push((name, value));
+            }
             if !self.check(&Token::Comma) {
                 break;
             }
@@ -863,7 +926,32 @@ impl Parser {
                 break;
             }
         }
-        Ok(fields)
+        Ok(init)
+    }
+
+    fn parse_field_map(&mut self) -> Result<FieldMap, ParseError> {
+        self.advance(); // ...
+        let source = self.expect_ident("展開元の変数名")?;
+        self.expect(&Token::Dot, "フィールドの展開には `.mapFields(...)` が必要です")?;
+        self.expect(&Token::Ident("mapFields".into()), "mapFields")?;
+        self.expect(&Token::LParen, "(")?;
+        self.expect(&Token::LParen, "mapFields には `(key, value, index) => 式` が必要です")?;
+        let key = self.expect_ident("キーの引数名")?;
+        self.expect(&Token::Comma, ",")?;
+        let value = self.expect_ident("値の引数名")?;
+        self.expect(&Token::Comma, ",")?;
+        let index = self.expect_ident("インデックスの引数名")?;
+        if key == value || key == index || value == index {
+            return Err(self.err_here("mapFields の引数名が重複しています"));
+        }
+        self.expect(&Token::RParen, ")")?;
+        self.expect(&Token::Op("=>".into()), "mapFields のコールバックには `=>` が必要です")?;
+        let outer = self.in_field_map;
+        self.in_field_map = true;
+        let body = self.parse_expr()?;
+        self.in_field_map = outer;
+        self.expect(&Token::RParen, ")")?;
+        Ok(FieldMap { source, bindings: [key, value, index], body })
     }
 
     fn parse_call_args(&mut self) -> Result<Vec<Expr>, ParseError> {
@@ -905,12 +993,21 @@ impl Parser {
         if !self.check_op("<") {
             return false;
         }
-        let mut i = 1;
-        while matches!(self.token_at(i), Some(Token::Ident(_) | Token::Question | Token::Comma)) {
-            i += 1;
+        let mut depth = 1;
+        for (i, tok) in self.tokens[self.pos..].iter().enumerate().skip(1) {
+            match &tok.token {
+                Token::Ident(_) | Token::Question | Token::Comma => {}
+                Token::Op(op) if op == "<" => depth += 1,
+                Token::Op(op) if op == ">" => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return self.token_at(i + 1) == Some(&Token::LParen);
+                    }
+                }
+                _ => return false,
+            }
         }
-        matches!(self.token_at(i), Some(Token::Op(op)) if op == ">")
-            && self.token_at(i + 1) == Some(&Token::LParen)
+        false
     }
 
     fn check(&self, tok: &Token) -> bool {
@@ -1156,5 +1253,141 @@ class Get {
   }
 }"#;
         parse_source_file(src).expect("parse variadic method");
+    }
+
+    #[test]
+    fn parse_spread_fields_and_identity() {
+        let src = "struct Result<N, R, S> {
+            from: N;
+            ...R: Tag<N, _>;
+            ...S;
+        }";
+        let FileDecl::Struct(st) = parse_source_file(src).unwrap().decl else { panic!() };
+        assert_eq!(st.fields[0].name, "from");
+        assert_eq!(st.fields[0].spread_source(), None);
+        let mapped = &st.fields[1];
+        assert_eq!(mapped.name, "...R");
+        assert_eq!(mapped.spread_source(), Some("R"));
+        assert!(!mapped.nullable);
+        assert_eq!(mapped.type_name, "Tag");
+        assert_eq!(mapped.type_args, ["N", "_"]);
+        let identity = &st.fields[2];
+        assert_eq!(identity.spread_source(), Some("S"));
+        assert_eq!(identity.type_name, "_");
+        assert!(identity.type_args.is_empty());
+
+        let src = "struct Tags<R> { ...R: Tag<_>; }";
+        let FileDecl::Struct(st) = parse_source_file(src).unwrap().decl else { panic!() };
+        assert_eq!(st.fields[0].type_args, ["_"]);
+    }
+
+    #[test]
+    fn parse_namespace_field_map() {
+        let src = "namespace Factory {
+            make<N, R>(name: N, items: Tags<R>): Result<N, R> {
+                return new Result<N, R> {
+                    from: name,
+                    ...items.mapFields((key, _item, index) =>
+                        new Tag<N, _> { rank: index }
+                    ),
+                };
+            }
+        }";
+        let FileDecl::Class(ns) = parse_source_file(src).unwrap().decl else { panic!() };
+        assert_eq!(ns.kind, DeclKind::Namespace);
+        let method = &ns.methods[0];
+        assert_eq!(method.type_params, ["N", "R"]);
+        assert_eq!(method.return_type_name.as_deref(), Some("Result<N, R>"));
+        let Stmt::Return(Expr::New { struct_fields, field_map: Some(map), .. }) =
+            &method.body.stmts[0] else { panic!() };
+        assert_eq!(struct_fields.len(), 1);
+        assert_eq!(struct_fields[0].0, "from");
+        assert_eq!(map.source, "items");
+        assert_eq!(map.bindings, ["key", "_item", "index"]);
+        let Expr::New { type_args, struct_fields, field_map: None, .. } = &map.body else { panic!() };
+        assert_eq!(type_args, &["N", "_"]);
+        assert!(matches!(&struct_fields[0].1, Expr::Variable { name, .. } if name == "index"));
+    }
+
+    #[test]
+    fn parse_object_and_nested_generic_methods() {
+        let src = "object Cursor<N, R> {
+            private data: Pair<N, R>;
+            step(...items: Tag<N, ?>): Cursor<N, R> { return this; }
+        }";
+        let FileDecl::Class(obj) = parse_source_file(src).unwrap().decl else { panic!() };
+        assert_eq!(obj.kind, DeclKind::Object);
+        assert_eq!(obj.type_params, ["N", "R"]);
+        assert_eq!(obj.instance_fields[0].type_name, "Pair<N, R>");
+        assert_eq!(obj.methods[0].params[0].type_name, "Tag<N, ?>");
+        assert!(obj.methods[0].params[0].is_variadic);
+        assert!(obj.methods[0].type_params.is_empty());
+
+        let src = "class Service {
+            from<N, R>(input: Box<Pair<N, R>>) {
+                if (this.count < limit) { return this.from<Pair<N, R>, R>(input); }
+                return new Box<Pair<N, R>> { data: input };
+            }
+        }";
+        let FileDecl::Class(service) = parse_source_file(src).unwrap().decl else { panic!() };
+        assert_eq!(service.kind, DeclKind::Class);
+        let method = &service.methods[0];
+        assert_eq!(method.name, "from");
+        assert_eq!(method.type_params, ["N", "R"]);
+        assert_eq!(method.params[0].type_name, "Box<Pair<N, R>>");
+        let Stmt::If { cond, then_branch, .. } = &method.body.stmts[0] else { panic!() };
+        assert!(matches!(cond, Expr::Binary { op, .. } if op == "<"));
+        let Stmt::Return(Expr::MethodCall { type_args, .. }) = &then_branch.stmts[0] else { panic!() };
+        assert_eq!(type_args, &["Pair<N, R>", "R"]);
+        let Stmt::Return(Expr::New { type_args, .. }) = &method.body.stmts[1] else { panic!() };
+        assert_eq!(type_args, &["Pair<N, R>"]);
+    }
+
+    #[test]
+    fn reject_invalid_declarations() {
+        for src in [
+            "object X { constructor() {} }",
+            "namespace X { constructor() {} }",
+            "namespace X { private x: int; }",
+            "namespace X { x: int; }",
+            "namespace X { m() { return this; } }",
+            "namespace X { m() { this.a.withScope<S>(s => {}); } }",
+            "class X { make<?>() {} }",
+            "class X { make<T, T>() {} }",
+            "class X { make<T<R>>() {} }",
+            "struct X<_> { x: int; }",
+            "struct X { x: _; }",
+            "struct X { x: Box<Pair<int, _>>; }",
+            "struct X<T> { ..._; }",
+            "struct X<T> { ...: Box<_>; }",
+            "struct X<T> { ...T?: Box<_>; }",
+            "struct X<T> { ...T: ; }",
+            "struct X<T> { ...T: Box<_>; x: Box<_>; }",
+            "struct X<T> { ...T: Box<_<T>>; }",
+            "struct X<T> { ...T: Box<_; }",
+            "struct X<T> { ...T }",
+        ] {
+            assert!(parse_source_file(src).is_err(), "{src}");
+        }
+    }
+
+    #[test]
+    fn reject_invalid_value_spreads() {
+        for expr in [
+            "new X<_> { x: 1 }",
+            "{ ...xs.mapFields((k, v, i) => i) }",
+            "new X { ...xs }",
+            "new X { ...xs.map((k, v, i) => i) }",
+            "new X { ...xs.mapFields((k, v) => v) }",
+            "new X { ...xs.mapFields((k, v, i, j) => i) }",
+            "new X { ...xs.mapFields((k, k, i) => i) }",
+            "new X { ...xs.mapFields((k, v, i) i) }",
+            "new X { ...xs.mapFields((k, v, i) => ) }",
+            "new X { ...xs.mapFields((k, v, i) => i), ...ys.mapFields((k, v, i) => i) }",
+            "new X { ...xs.mapFields((k, v, i) => i), y: new Y<_> { y: 1 } }",
+        ] {
+            let src = format!("let x = {expr};");
+            assert!(parse_source_file(&src).is_err(), "{src}");
+        }
     }
 }

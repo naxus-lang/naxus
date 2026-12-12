@@ -1,68 +1,62 @@
-//! `select(users.id, …)` の列リスト。
+//! 可変長引数の列参照を検証し、選択順にフィールドを返す。
 
-use crate::ast::Expr;
-use crate::diagnostic::Diagnostic;
-use crate::sem::pg_catalog::TableCatalogEntry;
+use std::collections::HashSet;
 
-pub struct ParsedColumn {
-    pub sql_table: String,
-    pub column: String,
-}
+use crate::ast::{Expr, StructField};
+use crate::sem::generics::monomorph_struct_name;
+use crate::sem::namespace::Expansion;
 
-pub fn parse_projection_args(
-    catalog: &[TableCatalogEntry],
+pub(super) fn parse_projection_args<'a>(
+    table: &Expansion,
+    fields: &[StructField],
+    source: &[StructField],
     args: &[Expr],
-) -> Result<Vec<ParsedColumn>, Diagnostic> {
+    resolve: impl Fn(&str) -> Result<&'a Expansion, String>,
+) -> Result<Vec<StructField>, String> {
     if args.is_empty() {
-        return Err(Diagnostic::new(
-            "select の列を 1 個以上指定してください（例: select(users.id, users.name)）".to_string(),
-        ));
+        return Err("列を 1 個以上指定してください".into());
     }
-    let mut out = Vec::new();
-    let mut table: Option<String> = None;
-    for elem in args {
-        let col = column_ref_from_expr(catalog, elem)?;
-        if let Some(ref t) = table {
-            if *t != col.sql_table {
-                return Err(Diagnostic::new(
-                    "select の列は同じテーブルに属している必要があります".to_string(),
-                ));
-            }
-        } else {
-            table = Some(col.sql_table.clone());
+    let literal = format!("{:?}", table.name);
+    let mut columns = Vec::with_capacity(args.len());
+    let mut seen = HashSet::new();
+    for arg in args {
+        let Expr::Field { object, field } = arg else {
+            return Err("引数には `テーブル.列名` 形式の列参照を指定してください".into());
+        };
+        let Expr::Variable { name, .. } = object.as_ref() else {
+            return Err("列参照には import したテーブル名が必要です".into());
+        };
+        let owner = resolve(name)?;
+        // The export name locates the declaration. The literal, not that
+        // spelling or the shape of the row, binds the first type argument.
+        if owner.descriptor != table.descriptor {
+            return Err(format!(
+                "列 `{name}.{field}` は `{}` と同じテーブルに属している必要があります",
+                table.name
+            ));
         }
-        out.push(col);
+        let Some(col) = source.iter().find(|c| c.name == *field) else {
+            return Err(format!(
+                "テーブル `{}` に列 `{field}` がありません",
+                owner.name
+            ));
+        };
+        let expected =
+            monomorph_struct_name(&table.mapped, &[literal.clone(), col.type_name.clone()]);
+        if !fields.iter().any(|f| {
+            f.name == *field
+                && f.type_name == expected
+                && f.type_args.is_empty()
+                && f.nullable == col.nullable
+        }) {
+            return Err(format!(
+                "`{name}.{field}` の型がテーブルの行型と一致しません"
+            ));
+        }
+        if !seen.insert(field) {
+            return Err(format!("列 `{field}` が重複しています"));
+        }
+        columns.push(col.clone());
     }
-    Ok(out)
-}
-
-fn column_ref_from_expr(
-    catalog: &[TableCatalogEntry],
-    expr: &Expr,
-) -> Result<ParsedColumn, Diagnostic> {
-    let Expr::Field { object, field } = expr else {
-        return Err(Diagnostic::new(
-            "select の引数は `users.列名` 形式の列参照です".to_string(),
-        ));
-    };
-    let Expr::Variable { name: handle, .. } = object.as_ref() else {
-        return Err(Diagnostic::new(
-            "select の列参照は `テーブルハンドル.列` です".to_string(),
-        ));
-    };
-    let Some(entry) = catalog.iter().find(|e| e.handle_ident == *handle) else {
-        return Err(Diagnostic::new(format!(
-            "未知のテーブルハンドル `{handle}`（`pgTable` の export を import しましたか？）"
-        )));
-    };
-    if !entry.columns.iter().any(|c| c.name == *field) {
-        return Err(Diagnostic::new(format!(
-            "テーブル `{}` に列 `{field}` がありません",
-            entry.sql_table
-        )));
-    }
-    Ok(ParsedColumn {
-        sql_table: entry.sql_table.clone(),
-        column: field.clone(),
-    })
+    Ok(columns)
 }

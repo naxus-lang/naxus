@@ -1,0 +1,27 @@
+import { Column } from './column.nx';
+import { ColumnDef } from './column-def.nx';
+import { ColumnDefs } from './column-defs.nx';
+import { PgTable } from './pg-table.nx';
+
+namespace Schema {
+  integer(): ColumnDef<int> {
+    return new ColumnDef<int> { sqlType: "integer" };
+  }
+
+  text(): ColumnDef<string> {
+    return new ColumnDef<string> { sqlType: "text" };
+  }
+
+  table<Name, Row>(
+    name: Name,
+    columns: ColumnDefs<Row>
+  ): PgTable<Name, Row> {
+    // mapFields はキーを保ち、宣言順に各列をテーブルに結び付ける。
+    return new PgTable<Name, Row> {
+      sqlIdentifier: name,
+      ...columns.mapFields((key, _column, index) =>
+        new Column<Name, _> { _brand: index }
+      ),
+    };
+  }
+}

@@ -1,0 +1,7 @@
+import { Column } from './column.nx';
+
+// 同じ列構成でもテーブルを区別できるよう、名前のリテラル型を保持する。
+struct PgTable<Name, Row> {
+  sqlIdentifier: Name;
+  ...Row: Column<Name, _>;
+}

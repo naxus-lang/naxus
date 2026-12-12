@@ -1,10 +1,20 @@
 # naxus-db-orm（路線 A・公式 ORM パッケージ）
 
-**スキーマ FFI** と列ブランド型の置き場。接続・クエリ API の正本は [`stdlib/db/`](../../stdlib/db/)（`Pg` / `PgQuery`）。
+スキーマ定義と列の型を提供します。スキーマはモジュール定数としてコンパイル時に確定します。
 
-- スキーマ: `schema-ffi.nx` の `pgTable` / `integer` / `text`（例: `examples/pg/schema/users.nx`）。
-- 列ブランド表層: `column.nx`（`Column<Table, Value>` — コンパイラが `select(...)` と連携）。
-- 接続・SQL 実行: `pg-ffi.nx` は libpq の不透明ハンドルを扱う `extern` 宣言。アプリからのスカラー SQL は `Pg.scalar(sql)`（例: `examples/pg-http/stats-service.nx`）。
-- クエリ畳み込み: `sem/pg_query` が `pgTable` の列情報と `stdlib/db/pg-query.nx` の式から SQL をコンパイル時に確定します。C は SQL と接続ハンドルを受け取り、JSON を返します。
+```nx
+import { Schema } from 'packages/naxus-db-orm/schema.nx';
 
-ADR: [naxus-docs `adr/compiler/0025`](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0025-generics-monomorph-route-a-orm.md)
+let users = Schema.table("users", {
+  id: Schema.integer(),
+  name: Schema.text(),
+});
+```
+
+[`Schema`](schema.nx) は DI や接続を必要としません。`integer()` と `text()` が返す [`ColumnDef<Value>`](column-def.nx) の集合 [`ColumnDefs<Row>`](column-defs.nx) から `Row` を `{ id: int, name: string }` と推論します。
+
+[`PgTable<Name, Row>`](pg-table.nx) の `...Row: Column<Name, _>;` により、`users.id` は [`Column<"users", int>`](column.nx) になります。列の所属を決めるのは変数名ではなく、`table` に渡した名前のリテラルです。`select` の結果は選んだ列の順に並び、`List<UserRow>` を指定する場合はフィールド名・順序・型の一致が必要です。
+
+接続とクエリは [`stdlib/db/`](../../stdlib/db/) の `Pg` / `PgQuery` が担当します。C への接続・SQL 実行の宣言は [`pg-ffi.nx`](pg-ffi.nx) に限ります。
+
+例: [`users.nx`](../../examples/pg/schema/users.nx) · [ADR 0030](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0030-class-struct-object-namespace.md)

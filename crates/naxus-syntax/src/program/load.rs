@@ -3,13 +3,18 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use crate::ast::{ClassDecl, FileDecl, FunctionAst, ModuleExport, Program, StructDecl, TopLevel};
+use crate::ast::{
+    ClassDecl, DeclKind, FileDecl, FunctionAst, ModuleExport, Program, StructDecl, StructField,
+    TopLevel,
+};
+use crate::diagnostic::Diagnostic;
 use crate::naming::{class_to_kebab_stem, kebab_stem_to_class};
 use crate::parser::parse_source_file;
 use crate::sem::builtin::{LIST_BUILTIN, MAP_BUILTIN};
 use crate::sem::decorators::DecoratorArtifacts;
 use crate::sem::di::ResolvedDi;
-use crate::sem::types::{is_primitive_type, struct_field_decl_type};
+use crate::sem::generics::{check_arity, ensure_monomorph_in_map, validate_spread};
+use crate::sem::types::{is_primitive_type, split_angle_type, struct_field_decl_type};
 
 const ENTRY_CLASS: &str = "App";
 const ENTRY_FILE: &str = "main.nx";
@@ -57,11 +62,12 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
         ));
     }
 
-    validate_all_struct_fields(&structs, &struct_files)?;
+    validate_all_struct_fields(&mut structs, &struct_files)?;
     validate_ctor_dependencies(&classes, &class_files, &structs)?;
 
     let app = classes
         .get(ENTRY_CLASS)
+        .filter(|app| app.kind == DeclKind::Class)
         .ok_or_else(|| format!("{ENTRY_FILE} に class {ENTRY_CLASS} が必要です"))?;
 
     if !app.methods.iter().any(|m| m.name == "run") {
@@ -218,7 +224,7 @@ fn load_file(
                 let expected = expected_type_from_path(&resolved)?;
                 if name != &expected {
                     return Err(format!(
-                        "{}: import {{ {name} }} は {expected} または pgTable の export 名にしてください",
+                        "{}: import {{ {name} }} は {expected} またはモジュールの export 名にしてください",
                         path.display()
                     ));
                 }
@@ -232,30 +238,70 @@ fn load_file(
 }
 
 fn validate_struct_field_type(
-    st: &crate::ast::StructDecl,
-    field: &crate::ast::StructField,
+    st: &StructDecl,
+    field: &StructField,
     di: &ResolvedDi,
-) -> Result<(), crate::diagnostic::Diagnostic> {
-    use crate::sem::builtin::{LIST_BUILTIN, MAP_BUILTIN};
-    if st.type_params.contains(&field.type_name) {
+) -> Result<(), Diagnostic> {
+    validate_spread(st, field)?;
+    if field.type_name == "_" {
         return Ok(());
     }
-    if field.type_name == LIST_BUILTIN
-        && field.type_args.len() == 1
-        && st.type_params.contains(&field.type_args[0])
-    {
+    if st.type_params.contains(&field.type_name) {
+        if !field.type_args.is_empty() {
+            return Err(Diagnostic::new("型パラメータに型引数は付けられません"));
+        }
         return Ok(());
     }
     if field.type_name == MAP_BUILTIN && !st.type_params.is_empty() {
-        return Err(crate::diagnostic::Diagnostic::new(
-            "ジェネリック struct の Map フィールドは MVP 未対応です".to_string(),
+        return Err(Diagnostic::new(
+            "ジェネリック struct の Map フィールドは MVP 未対応です",
         ));
     }
-    struct_field_decl_type(field, di).map(|_| ())
+    if matches!(field.type_name.as_str(), LIST_BUILTIN | MAP_BUILTIN) {
+        if field.type_name == LIST_BUILTIN
+            && matches!(field.type_args.as_slice(), [arg] if st.type_params.contains(arg))
+        {
+            return Ok(());
+        }
+        return struct_field_decl_type(field, di).map(|_| ());
+    }
+    let template = di.structs.get(&field.type_name);
+    if field.type_args.is_empty() && template.is_none_or(|s| s.type_params.is_empty()) {
+        return struct_field_decl_type(field, di).map(|_| ());
+    }
+    validate_struct_application(st, &field.type_name, &field.type_args, di)
+}
+
+fn validate_struct_application(
+    st: &StructDecl,
+    name: &str,
+    args: &[String],
+    di: &ResolvedDi,
+) -> Result<(), Diagnostic> {
+    let template = di
+        .structs
+        .get(name)
+        .ok_or_else(|| Diagnostic::new(format!("struct `{name}` が見つかりません")))?;
+    check_arity(template, args)?;
+    for arg in args {
+        if arg == "_" || st.type_params.contains(arg) || is_primitive_type(arg) {
+            continue;
+        }
+        if let Some((inner, nested)) = split_angle_type(arg) {
+            validate_struct_application(st, &inner, &nested, di)?;
+        } else if di
+            .structs
+            .get(arg)
+            .is_none_or(|s| !s.type_params.is_empty())
+        {
+            return Err(Diagnostic::new(format!("未知の型引数です: `{arg}`")));
+        }
+    }
+    Ok(())
 }
 
 fn validate_all_struct_fields(
-    structs: &HashMap<String, StructDecl>,
+    structs: &mut HashMap<String, StructDecl>,
     struct_files: &HashMap<String, PathBuf>,
 ) -> Result<(), String> {
     let di = ResolvedDi {
@@ -272,20 +318,81 @@ fn validate_all_struct_fields(
         imported_globals: HashMap::new(),
         warnings: vec![],
     };
-    for (name, st) in structs {
+    let mut instances = HashMap::new();
+    for (name, st) in structs.iter_mut() {
         let path = struct_files
             .get(name)
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| name.clone());
-        for field in &st.fields {
-            validate_struct_field_type(st, field, &di).map_err(|d| {
+        for param in &st.type_params {
+            if is_primitive_type(param) || matches!(param.as_str(), LIST_BUILTIN | MAP_BUILTIN) {
+                return Err(format!(
+                    "{path}: struct {name} の型パラメータに組み込み型 `{param}` は使えません"
+                ));
+            }
+        }
+        let mut fields = HashSet::new();
+        for field in &mut st.fields {
+            if !fields.insert(&field.name) {
+                return Err(format!(
+                    "{path}: struct {name} のフィールド `{}` が重複しています",
+                    field.name
+                ));
+            }
+            let diagnostic = |d: Diagnostic| {
                 format!(
                     "{path}: struct {name} のフィールド `{}`: {}",
                     field.name, d.message
                 )
-            })?;
+            };
+            validate_struct_field_type(&di.structs[name], field, &di).map_err(diagnostic)?;
+            // 非ジェネリック struct の Box<int> などは `new` を待たず具体化する。
+            if st.type_params.is_empty()
+                && !field.type_args.is_empty()
+                && !matches!(field.type_name.as_str(), LIST_BUILTIN | MAP_BUILTIN)
+            {
+                field.type_name = ensure_monomorph_in_map(
+                    &mut instances,
+                    &di.structs,
+                    &di.structs[&field.type_name],
+                    &field.type_args,
+                )
+                .map_err(diagnostic)?;
+                field.type_args.clear();
+            }
         }
     }
+    structs.extend(instances);
+    let mut checked = HashSet::new();
+    let mut active = HashSet::new();
+    for st in structs.values() {
+        check_struct_cycles(st, structs, &mut active, &mut checked)?;
+    }
+    Ok(())
+}
+
+// struct は値として埋め込まれるため、単態化後も含めサイズが有限である必要がある。
+fn check_struct_cycles<'a>(
+    st: &'a StructDecl,
+    structs: &'a HashMap<String, StructDecl>,
+    active: &mut HashSet<&'a str>,
+    checked: &mut HashSet<&'a str>,
+) -> Result<(), String> {
+    if checked.contains(st.name.as_str()) {
+        return Ok(());
+    }
+    if !active.insert(&st.name) {
+        return Err(format!("struct `{}` のフィールドに循環があります", st.name));
+    }
+    for field in &st.fields {
+        if !st.type_params.contains(&field.type_name) {
+            if let Some(nested) = structs.get(&field.type_name) {
+                check_struct_cycles(nested, structs, active, checked)?;
+            }
+        }
+    }
+    active.remove(st.name.as_str());
+    checked.insert(&st.name);
     Ok(())
 }
 
@@ -406,6 +513,9 @@ fn validate_ctor_dependencies(
     structs: &HashMap<String, StructDecl>,
 ) -> Result<(), String> {
     for (owner, class) in classes {
+        if class.kind != DeclKind::Class {
+            continue;
+        }
         let from = class_files
             .get(owner)
             .map(|p| p.display().to_string())
@@ -441,8 +551,22 @@ fn validate_ctor_dependencies(
             if param.type_name == MAP_BUILTIN {
                 continue;
             }
-            if classes.contains_key(&param.type_name) {
-                continue;
+            if let Some(dep) = classes.get(&param.type_name) {
+                match dep.kind {
+                    DeclKind::Class => continue,
+                    DeclKind::Object => {
+                        return Err(format!(
+                            "{from}: object {} は DI で共有できません。new で生成してください",
+                            dep.name
+                        ));
+                    }
+                    DeclKind::Namespace => {
+                        return Err(format!(
+                            "{from}: namespace {} は ctor に注入できません（依存注入は class のみ）",
+                            dep.name
+                        ));
+                    }
+                }
             }
             let stem = class_to_kebab_stem(&param.type_name);
             return Err(format!(

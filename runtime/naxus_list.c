@@ -1,3 +1,4 @@
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -12,6 +13,18 @@ typedef struct NaxusListInt {
     size_t len;
     size_t cap;
 } NaxusListInt;
+
+static void *grow_items(void *items, size_t *cap, size_t item_size) {
+    if (*cap > SIZE_MAX / item_size / 2) {
+        return NULL;
+    }
+    size_t next = *cap == 0 ? 8 : *cap * 2;
+    void *grown = realloc(items, next * item_size);
+    if (grown != NULL) {
+        *cap = next;
+    }
+    return grown;
+}
 
 static char *copy_cstr(const char *s) {
     if (s == NULL) {
@@ -30,6 +43,18 @@ void *naxus_list_string_new(void) {
     return calloc(1, sizeof(NaxusListString));
 }
 
+void naxus_list_string_free(void *list) {
+    NaxusListString *l = list;
+    if (l == NULL) {
+        return;
+    }
+    for (size_t i = 0; i < l->len; i++) {
+        free(l->items[i]);
+    }
+    free(l->items);
+    free(l);
+}
+
 void naxus_list_string_push_cstr(void *list, const char *cstr) {
     NaxusListString *l = (NaxusListString *)list;
     if (l == NULL) {
@@ -39,15 +64,13 @@ void naxus_list_string_push_cstr(void *list, const char *cstr) {
     if (owned == NULL) {
         return;
     }
-    if (l->len + 1 > l->cap) {
-        size_t nc = l->cap == 0 ? 8 : l->cap * 2;
-        char **ni = (char **)realloc(l->items, nc * sizeof(char *));
+    if (l->len == l->cap) {
+        char **ni = grow_items(l->items, &l->cap, sizeof(*l->items));
         if (ni == NULL) {
             free(owned);
             return;
         }
         l->items = ni;
-        l->cap = nc;
     }
     l->items[l->len++] = owned;
 }
@@ -72,19 +95,25 @@ void *naxus_list_int_new(void) {
     return calloc(1, sizeof(NaxusListInt));
 }
 
+void naxus_list_int_free(void *list) {
+    NaxusListInt *l = list;
+    if (l != NULL) {
+        free(l->items);
+        free(l);
+    }
+}
+
 void naxus_list_int_push(void *list, long long value) {
     NaxusListInt *l = (NaxusListInt *)list;
     if (l == NULL) {
         return;
     }
-    if (l->len + 1 > l->cap) {
-        size_t nc = l->cap == 0 ? 8 : l->cap * 2;
-        long long *ni = (long long *)realloc(l->items, nc * sizeof(long long));
+    if (l->len == l->cap) {
+        long long *ni = grow_items(l->items, &l->cap, sizeof(*l->items));
         if (ni == NULL) {
             return;
         }
         l->items = ni;
-        l->cap = nc;
     }
     l->items[l->len++] = value;
 }
@@ -115,21 +144,41 @@ void *naxus_list_ptr_new(void) {
     return calloc(1, sizeof(NaxusListPtr));
 }
 
-void naxus_list_ptr_push(void *list, void *ptr) {
-    NaxusListPtr *l = (NaxusListPtr *)list;
+void naxus_list_ptr_free(void *list, void (*drop_fields)(void *)) {
+    NaxusListPtr *l = list;
     if (l == NULL) {
         return;
     }
-    if (l->len + 1 > l->cap) {
-        size_t nc = l->cap == 0 ? 8 : l->cap * 2;
-        void **ni = (void **)realloc(l->items, nc * sizeof(void *));
+    for (size_t i = 0; i < l->len; i++) {
+        void *row = l->items[i];
+        if (row != NULL && drop_fields != NULL) {
+            drop_fields(row);
+        }
+        free(row);
+    }
+    free(l->items);
+    free(l);
+}
+
+/* Ownership of ptr transfers to the list only on success (1). */
+int naxus_list_ptr_try_push(void *list, void *ptr) {
+    NaxusListPtr *l = (NaxusListPtr *)list;
+    if (l == NULL) {
+        return 0;
+    }
+    if (l->len == l->cap) {
+        void **ni = grow_items(l->items, &l->cap, sizeof(*l->items));
         if (ni == NULL) {
-            return;
+            return 0;
         }
         l->items = ni;
-        l->cap = nc;
     }
     l->items[l->len++] = ptr;
+    return 1;
+}
+
+void naxus_list_ptr_push(void *list, void *ptr) {
+    (void)naxus_list_ptr_try_push(list, ptr);
 }
 
 long long naxus_list_ptr_len(void *list) {

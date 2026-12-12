@@ -1,5 +1,6 @@
 import { PgQuery } from './pg-query.nx';
-import { naxus_pg_connect, naxus_pg_close, naxus_pg_scalar } from 'packages/naxus-db-orm/pg-ffi.nx';
+import { PgTable } from 'packages/naxus-db-orm/pg-table.nx';
+import { naxus_pg_connect, naxus_pg_close, naxus_pg_scalar, naxus_pg_ds_query_json } from 'packages/naxus-db-orm/pg-ffi.nx';
 
 class Pg {
   private handle: native;
@@ -23,7 +24,11 @@ class Pg {
     return naxus_pg_scalar(this.handle, sql);
   }
 
-  from(table: table): PgQuery {
-    return new PgQuery { handle: this.handle, table: table };
+  from<Name, Row>(table: PgTable<Name, Row>): PgQuery<Name, Row> {
+    return new PgQuery<Name, Row> { pg: this, table: table, columns: "" };
+  }
+
+  query(sql: string) {
+    return Json.decode(naxus_pg_ds_query_json(this.handle, sql));
   }
 }

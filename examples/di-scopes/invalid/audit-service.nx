@@ -1,0 +1,5 @@
+import { RequestCache } from '../request-cache.nx';
+
+class AuditService {
+  constructor(private cache: RequestCache) {}
+}

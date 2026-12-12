@@ -79,6 +79,21 @@ echo "aot exit code: ${code}"
 test "${code}" -eq 0
 """
 
+[tasks.aot-di-scopes]
+description = "親の配置を切り替えて子 DI の共有・分離・境界終了を実行検証"
+run = """
+set -eu
+for storage in arena stack; do
+  set --
+  if [ "$storage" = stack ]; then set -- --di-stack; fi
+  bin=out/examples/di-scopes/$storage
+  cargo run --quiet -- compile examples/di-scopes/main.nx "$@" -o "$bin.ll"
+  xcrun clang -Wno-override-module "$bin.ll" runtime/naxus_rt.c -o "$bin"
+  "$bin" > "$bin.stdout"
+  diff -u examples/di-scopes/expected.stdout "$bin.stdout"
+done
+"""
+
 [tasks.lli]
 description = "out/examples/main.ll の llvm-as 検証（実行は mise run aot 推奨）"
 depends = ["nx"]

@@ -25,6 +25,10 @@ fn builtin_handlers() -> &'static [HandlerEntry] {
     const TX_NAMES: &[&str] = &["Transactional"];
     &[
         HandlerEntry {
+            names: &["Scoped"],
+            accumulate: super::scoped::accumulate_scoped,
+        },
+        HandlerEntry {
             names: HTTP_NAMES,
             accumulate: super::http::accumulate_http,
         },

@@ -1,0 +1,17 @@
+import { Scoped } from 'stdlib/di/scoped';
+import { HttpRequestScope } from './http-request-scope.nx';
+import { AppConfig } from './app-config.nx';
+import { RequestCache } from './request-cache.nx';
+
+@Scoped(HttpRequestScope)
+class RequestHandler {
+  constructor(private config: AppConfig, private cache: RequestCache) {}
+
+  write(value: double): void {
+    this.cache.write(value);
+  }
+
+  configRevision(): double {
+    return this.config.current();
+  }
+}

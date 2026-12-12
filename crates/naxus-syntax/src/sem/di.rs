@@ -1,6 +1,8 @@
 //! コンパイル時 DI 解決（`App` エントリ・ctor の推移閉包）。
 
-use std::collections::{HashMap, HashSet};
+mod scopes;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::ast::{
     Block, ClassDecl, Expr, FunctionAst, MethodParam, Program, Stmt, StructDecl, TopLevel,
@@ -25,6 +27,8 @@ pub struct ResolvedDi {
     pub structs: HashMap<String, StructDecl>,
     pub extern_fns: HashMap<String, FunctionAst>,
     pub providers: Vec<String>,
+    /// Boundary kind → per-opening providers, dependencies first. Never part of the app arena.
+    pub scope_providers: BTreeMap<String, Vec<String>>,
     pub entry_class: String,
     pub entry_method: String,
     /// compile-time decorator handler の成果物（HTTP ルートなど）。
@@ -89,6 +93,9 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
             "class {PG_CONNECTION_BUILTIN} は組み込みです（ユーザー定義の class {PG_CONNECTION_BUILTIN} は書けません）"
         ));
     }
+    // ClassRef はソースで宣言された型を指し、後から足す合成 class は参照しない。
+    let (mut decorator_artifacts, warnings) = process_decorators(&classes, &structs)?;
+    validate_scope_dependencies(program, &decorator_artifacts.class_scopes)?;
     if program_uses_builtin_map(&program, &classes) {
         classes.insert(MAP_BUILTIN.to_string(), synthetic_map_class());
         if !structs.contains_key("Point") {
@@ -104,15 +111,16 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
             synthetic_pg_connection_class(),
         );
         inject_pg_externs(&mut extern_fns);
+        inject_runtime_externs(&mut extern_fns);
     }
     if program_uses_builtin_map(&program, &classes) || program_uses_string_eq(&program, &classes) {
         inject_runtime_externs(&mut extern_fns);
     }
 
-    let providers = closure_from_entry(ENTRY_CLASS, &classes)?;
+    let mut providers = closure_from_entry(ENTRY_CLASS, &classes)?;
+    let scope_providers = scopes::plan(&mut providers, &decorator_artifacts.class_scopes, &classes)?;
     topo_sort_providers(&providers, &classes)?;
 
-    let (mut decorator_artifacts, warnings) = process_decorators(&classes, &structs)?;
     let mut module_globals = HashMap::new();
     crate::sem::pg_table::register_pg_tables(
         &program.module_exports,
@@ -129,33 +137,59 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
     if !decorator_artifacts.http_routes.is_empty() {
         inject_runtime_externs(&mut extern_fns);
     }
-    let di_stub = ResolvedDi {
-        classes: classes.clone(),
-        structs: structs.clone(),
-        extern_fns: extern_fns.clone(),
-        providers: providers.clone(),
-        entry_class: ENTRY_CLASS.to_string(),
-        entry_method: ENTRY_METHOD.to_string(),
-        decorator_artifacts: decorator_artifacts.clone(),
-        module_globals: module_globals.clone(),
-        imported_globals: imported_globals.clone(),
-        warnings: warnings.clone(),
-    };
-    validate_http_after_resolve(&di_stub, &decorator_artifacts)?;
-    validate_transactional_requires_pg(&providers, &decorator_artifacts)?;
-
-    Ok(ResolvedDi {
+    let di = ResolvedDi {
         classes,
         structs,
         extern_fns,
         providers,
+        scope_providers,
         entry_class: ENTRY_CLASS.to_string(),
         entry_method: ENTRY_METHOD.to_string(),
         decorator_artifacts,
         module_globals,
         imported_globals,
         warnings,
-    })
+    };
+    validate_http_after_resolve(&di, &di.decorator_artifacts)?;
+    validate_transactional_requires_pg(&di.providers, &di.decorator_artifacts)?;
+    Ok(di)
+}
+
+/// 生成入口からの到達性に関係なく、import された宣言の辺を検査する。
+fn validate_scope_dependencies(
+    program: &Program,
+    scopes: &HashMap<String, String>,
+) -> Result<(), String> {
+    if scopes.is_empty() {
+        return Ok(());
+    }
+    if let Some(scope) = scopes.get(ENTRY_CLASS) {
+        return Err(format!(
+            "class {ENTRY_CLASS} はアプリ共有です。@Scoped({scope}) は指定できません"
+        ));
+    }
+    for item in &program.items {
+        let TopLevel::Class(class) = item else {
+            continue;
+        };
+        if crate::sem::decorators::is_decorator_definition_class(class) {
+            continue; // 定義 class の ctor は DI でなくデコレータ引数のスキーマ。
+        }
+        let owner_scope = scopes.get(&class.name);
+        for param in &class.ctor_params {
+            let Some(dep_scope) = scopes.get(&param.type_name) else {
+                continue;
+            };
+            if owner_scope != Some(dep_scope) {
+                let owner_scope = owner_scope.map(String::as_str).unwrap_or("アプリ共有");
+                return Err(format!(
+                    "DI スコープ違反: {} ({owner_scope}) → {} ({dep_scope})。コンストラクタ引数 `{}` は同じスコープまたは親のインスタンスだけを保持できます",
+                    class.name, param.type_name, param.name
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `App` から ctor で辿れるクラス名（`App` 含む）。
@@ -192,6 +226,9 @@ fn visit(
     stack.push(name.to_string());
     let class = classes.get(name).ok_or_else(|| format!("クラスが見つかりません: {name}"))?;
     for dep in &class.ctor_params {
+        if dep.type_name == crate::sem::types::PRIMITIVE_NATIVE {
+            continue;
+        }
         if !classes.contains_key(&dep.type_name) {
             let stem = class_to_kebab_stem(&dep.type_name);
             return Err(format!(
@@ -312,7 +349,7 @@ fn block_uses_pg(block: &Block) -> bool {
 fn stmt_uses_pg(stmt: &Stmt) -> bool {
     match stmt {
         Stmt::Let { init, .. } => init.as_ref().is_some_and(expr_uses_pg),
-        Stmt::Return(e) | Stmt::Expr(e) => expr_uses_pg(e),
+        Stmt::SetField { value: e, .. } | Stmt::Return(e) | Stmt::Expr(e) => expr_uses_pg(e),
         Stmt::If {
             cond,
             then_branch,
@@ -334,7 +371,7 @@ fn stmt_uses_pg(stmt: &Stmt) -> bool {
                 || step.as_ref().is_some_and(expr_uses_pg)
                 || block_uses_pg(body)
         }
-        Stmt::Block(b) => block_uses_pg(b),
+        Stmt::WithScope { body: b, .. } | Stmt::Block(b) => block_uses_pg(b),
     }
 }
 
@@ -413,7 +450,7 @@ fn block_uses_list(block: &Block) -> bool {
                     return true;
                 }
             }
-            Stmt::Return(e) | Stmt::Expr(e) => {
+            Stmt::SetField { value: e, .. } | Stmt::Return(e) | Stmt::Expr(e) => {
                 if expr_uses_list(e) {
                     return true;
                 }
@@ -441,7 +478,7 @@ fn block_uses_list(block: &Block) -> bool {
                     return true;
                 }
             }
-            Stmt::Block(b) => {
+            Stmt::WithScope { body: b, .. } | Stmt::Block(b) => {
                 if block_uses_list(b) {
                     return true;
                 }
@@ -518,7 +555,7 @@ fn block_uses_map(block: &Block) -> bool {
                     return true;
                 }
             }
-            Stmt::Return(e) | Stmt::Expr(e) => {
+            Stmt::SetField { value: e, .. } | Stmt::Return(e) | Stmt::Expr(e) => {
                 if expr_uses_map(e) {
                     return true;
                 }
@@ -546,7 +583,7 @@ fn block_uses_map(block: &Block) -> bool {
                     return true;
                 }
             }
-            Stmt::Block(b) => {
+            Stmt::WithScope { body: b, .. } | Stmt::Block(b) => {
                 if block_uses_map(b) {
                     return true;
                 }
@@ -644,7 +681,7 @@ fn block_uses_string_eq(block: &crate::ast::Block) -> bool {
 fn stmt_uses_string_eq(stmt: &crate::ast::Stmt) -> bool {
     match stmt {
         crate::ast::Stmt::Let { init, .. } => init.as_ref().is_some_and(expr_uses_string_eq),
-        crate::ast::Stmt::Return(e) | crate::ast::Stmt::Expr(e) => expr_uses_string_eq(e),
+        Stmt::SetField { value: e, .. } | Stmt::Return(e) | Stmt::Expr(e) => expr_uses_string_eq(e),
         crate::ast::Stmt::If {
             cond,
             then_branch,
@@ -661,7 +698,7 @@ fn stmt_uses_string_eq(stmt: &crate::ast::Stmt) -> bool {
                 || step.as_ref().is_some_and(expr_uses_string_eq)
                 || block_uses_string_eq(body)
         }
-        crate::ast::Stmt::Block(b) => block_uses_string_eq(b),
+        Stmt::WithScope { body: b, .. } | Stmt::Block(b) => block_uses_string_eq(b),
     }
 }
 
@@ -716,6 +753,16 @@ fn expr_uses_string_eq(expr: &crate::ast::Expr) -> bool {
 }
 
 fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, FunctionAst>) {
+    let runtime_abort = FunctionAst {
+        name: "naxus_runtime_abort".to_string(),
+        params: vec![],
+        return_type_name: "void".to_string(),
+        body: None,
+        is_extern: true,
+    };
+    extern_fns
+        .entry(runtime_abort.name.clone())
+        .or_insert(runtime_abort);
     let eq = FunctionAst {
         name: "naxus_string_eq".to_string(),
         params: vec![
@@ -944,7 +991,7 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
         name: "naxus_pg_ds_open".to_string(),
         params: vec![
             MethodParam {
-                name: "owner".to_string(),
+                name: "pg".to_string(),
                 type_name: "native".to_string(),
                 is_variadic: false,
             },
@@ -962,7 +1009,7 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
     let ds_close = FunctionAst {
         name: "naxus_pg_ds_close".to_string(),
         params: vec![MethodParam {
-            name: "owner".to_string(),
+            name: "pg".to_string(),
             type_name: "native".to_string(),
                 is_variadic: false,
         }],
@@ -975,7 +1022,7 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
         name: "naxus_pg_ds_select".to_string(),
         params: vec![
             MethodParam {
-                name: "owner".to_string(),
+                name: "ds_handle".to_string(),
                 type_name: "native".to_string(),
                 is_variadic: false,
             },
@@ -994,7 +1041,7 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
         name: "naxus_pg_query_begin".to_string(),
         params: vec![
             MethodParam {
-                name: "owner".to_string(),
+                name: "ds_handle".to_string(),
                 type_name: "native".to_string(),
                 is_variadic: false,
             },
@@ -1028,7 +1075,7 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
     let ds_begin = FunctionAst {
         name: "naxus_pg_ds_begin_request_txn".to_string(),
         params: vec![MethodParam {
-            name: "owner".to_string(),
+            name: "ds_handle".to_string(),
             type_name: "native".to_string(),
                 is_variadic: false,
         }],
@@ -1043,7 +1090,7 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
         name: "naxus_pg_ds_end_request_txn".to_string(),
         params: vec![
             MethodParam {
-                name: "owner".to_string(),
+                name: "ds_handle".to_string(),
                 type_name: "native".to_string(),
                 is_variadic: false,
             },

@@ -24,7 +24,7 @@ fn walk_stmts(stmts: &[Stmt], out: &mut HashSet<String>) {
             Stmt::Let { init: Some(e), .. } => walk_expr(e, out),
             Stmt::Let { init: None, .. } => {}
             Stmt::Return(e) => walk_expr(e, out),
-            Stmt::Expr(e) => walk_expr(e, out),
+            Stmt::SetField { value: e, .. } | Stmt::Expr(e) => walk_expr(e, out),
             Stmt::If {
                 cond,
                 then_branch,
@@ -48,7 +48,7 @@ fn walk_stmts(stmts: &[Stmt], out: &mut HashSet<String>) {
                 }
                 walk_stmts(&body.stmts, out);
             }
-            Stmt::Block(b) => walk_stmts(&b.stmts, out),
+            Stmt::WithScope { body: b, .. } | Stmt::Block(b) => walk_stmts(&b.stmts, out),
         }
     }
 }
@@ -138,7 +138,7 @@ fn walk_pg_many_stmts(
             Stmt::Let { init: None, .. } => {}
             Stmt::Let { init: Some(e), .. } => walk_pg_many_expr(e, di, out),
             Stmt::Return(e) => walk_pg_many_expr(e, di, out),
-            Stmt::Expr(e) => walk_pg_many_expr(e, di, out),
+            Stmt::SetField { value: e, .. } | Stmt::Expr(e) => walk_pg_many_expr(e, di, out),
             Stmt::If {
                 then_branch,
                 else_branch,
@@ -163,7 +163,7 @@ fn walk_pg_many_stmts(
                 }
                 walk_pg_many_stmts(&body.stmts, di, out);
             }
-            Stmt::Block(b) => walk_pg_many_stmts(&b.stmts, di, out),
+            Stmt::WithScope { body: b, .. } | Stmt::Block(b) => walk_pg_many_stmts(&b.stmts, di, out),
         }
     }
 }
@@ -912,6 +912,7 @@ mod tests {
             structs: HashMap::from([(row.name.clone(), row)]),
             extern_fns: HashMap::new(),
             providers: vec![],
+            scope_providers: Default::default(),
             entry_class: "App".to_string(),
             entry_method: "run".to_string(),
             decorator_artifacts: DecoratorArtifacts::default(),

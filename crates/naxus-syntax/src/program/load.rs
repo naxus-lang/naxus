@@ -263,6 +263,7 @@ fn validate_all_struct_fields(
         structs: structs.clone(),
         extern_fns: HashMap::new(),
         providers: vec![],
+        scope_providers: Default::default(),
         entry_class: ENTRY_CLASS.to_string(),
         entry_method: "run".to_string(),
         decorator_artifacts: DecoratorArtifacts::default(),
@@ -412,13 +413,16 @@ fn validate_ctor_dependencies(
             if crate::sem::decorators::is_decorator_definition_class(class) {
                 if !matches!(
                     param.type_name.as_str(),
-                    "string" | "double" | "int" | "boolean"
+                    "string" | "double" | "int" | "boolean" | "ClassRef"
                 ) {
                     return Err(format!(
-                        "{from}: デコレータ定義 class の ctor は string / double / int / boolean のみです（いま: `{}`）",
+                        "{from}: デコレータ定義 class の ctor は string / double / int / boolean / ClassRef のみです（いま: `{}`）",
                         param.type_name
                     ));
                 }
+                continue;
+            }
+            if param.type_name == crate::sem::types::PRIMITIVE_NATIVE {
                 continue;
             }
             if is_primitive_type(&param.type_name) {

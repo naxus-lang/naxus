@@ -75,8 +75,9 @@ cargo test -p naxus-syntax --test errors   # 診断メッセージの回帰（te
 - **エントリは常に `main.nx`**。中身は `class App` のみ（`run()` が起動点）。
 - **1 ファイル 1 クラス**。ファイル名は kebab-case（例: `sum-service.nx`）、クラス名は PascalCase（`SumService`）。
 - 依存は **`import { SumService } from './sum-service.nx';`**。コンパイラは import をたどって読み込む。
-- **コンパイル時 DI**: `App` からコンストラクタ型をたどった閉包だけを new し、循環はコンパイルエラー。ランタイム DI コンテナはなし。
-- **DI の配置（既定）**: 1 回の **`malloc` アリーナ**に載せ、`App.run()` 後に `free`。`mise run graph` でグラフとバイト見積もり・スタック候補を表示。候補のときだけ `compile --di-stack` で従来のスタック `alloca` も可。
+- **コンパイル時 DI**: `App` と子スコープの入口から必要なクラスをコンストラクタの型で決定し、循環はコンパイルエラー。ランタイム DI コンテナはありません。
+- **DI スコープ**: 無指定はアプリ共有です。`@Scoped(HttpRequestScope)` のクラスには、同じスコープまたはアプリ共有の依存を注入できます。逆向き・兄弟間の直接注入は[ビルドエラー](examples/di-scopes/invalid/main.nx)です。`AppScope` を注入し、`this.appScope.withScope<HttpRequestScope>(s => { ... });` 内で `s.resolve<RequestHandler>().method()` と呼びます。`mise run aot-di-scopes` で[同時に開いた2つの子](examples/di-scopes/main.nx)の共有・分離・解放後の振る舞いを確認できます。
+- **DI の配置（既定）**: アプリ共有分は 1 個のアリーナに載せ、`App.run()` 後に解放します。子は境界を開くたびに別のアリーナを確保し、同期ブロック末尾でその子だけを解放します。`naxus graph <main.nx>` は親と子を分けて表示します。`compile --di-stack` はスタック候補の親だけをスタックに載せます。
 - **`console.log(x, …)`** — TypeScript と同様の **組み込み**（`import` 不要）。引数は **1 個以上の `double`**。実体は [`runtime/naxus_rt.c`](runtime/naxus_rt.c)。**実行は `mise run aot`**（`lli` だけではランタイム未リンク）。
 - **`Http.serve(port, this.<field>)`** — 組み込み入口。表層は [`stdlib/http/`](stdlib/http/) の型 + Controller（**`handle(req: HttpRequest)`** → **`HttpResponse`**、`contentType` 含む）；**`Http.parseQuery`** / 同期 **`Http.get`**。床は [`runtime/naxus_http.c`](runtime/naxus_http.c)。POST body の **`Json.decode<Struct>(req.body)`**（`List` / `Map` フィールド MVP 含む）。スモーク: **`mise run aot-http`**（[0014](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0014-http-request-response-handler.md) / [0017](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0017-http-route-decorators.md)）。
 - **`Kv.set(k, v)` / `Kv.get(k)` / `Kv.del(k)`** — 組み込みのプロセス内 **string → string** KV（のち std `Map` へ移行予定）。`get` は無いキーで空文字。実体は [`runtime/naxus_kv.c`](runtime/naxus_kv.c) + `naxus_rt.c`。スモーク: **`mise run aot-kv`**（[`examples/kv/`](examples/kv/)）。

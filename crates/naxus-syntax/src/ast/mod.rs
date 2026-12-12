@@ -91,11 +91,19 @@ pub struct Decorator {
 }
 
 #[derive(Debug, Clone)]
+pub struct ClassField {
+    pub name: String,
+    pub type_name: String,
+}
+
+#[derive(Debug, Clone)]
 pub struct ClassDecl {
     pub name: String,
     /// `class PgQuery<Table>` の型パラメータ。
     pub type_params: Vec<String>,
     pub decorators: Vec<Decorator>,
+    /// `private handle: native;`（DI 外のインスタンスフィールド）。
+    pub instance_fields: Vec<ClassField>,
     pub ctor_params: Vec<CtorParam>,
     pub methods: Vec<MethodDecl>,
 }
@@ -156,6 +164,16 @@ pub enum Stmt {
     },
     Return(Expr),
     Expr(Expr),
+    SetField {
+        field: String,
+        value: Expr,
+    },
+    WithScope {
+        field: String,
+        scope: String,
+        binding: String,
+        body: Block,
+    },
     If {
         cond: Expr,
         then_branch: Block,

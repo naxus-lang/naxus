@@ -2,6 +2,7 @@
 
 pub mod http;
 mod registry;
+mod scoped;
 pub mod transactional;
 
 use std::collections::{HashMap, HashSet};
@@ -45,6 +46,8 @@ pub struct DecoratorApplication {
 
 #[derive(Debug, Clone, Default)]
 pub struct DecoratorArtifacts {
+    /// `@Scoped` を宣言した class → スコープを識別する class 名。未指定はアプリ共有。
+    pub class_scopes: HashMap<String, String>,
     pub http_routes: HashMap<String, Vec<HttpRoute>>,
     /// `@Transactional` 付き (class, method)。
     pub transactional_methods: HashSet<(String, String)>,
@@ -178,7 +181,7 @@ fn collect_applications(
                 ));
             }
             let def = resolve_application(dec, definitions)?;
-            validate_application_args(dec, def)?;
+            validate_application_args(dec, def, classes)?;
             out.push(DecoratorApplication {
                 site: DecoratorSite::Class {
                     class_name: class.name.clone(),
@@ -196,7 +199,7 @@ fn collect_applications(
                     ));
                 }
                 let def = resolve_application(dec, definitions)?;
-                validate_application_args(dec, def)?;
+                validate_application_args(dec, def, classes)?;
                 out.push(DecoratorApplication {
                     site: DecoratorSite::Method {
                         class_name: class.name.clone(),
@@ -217,7 +220,7 @@ fn collect_applications(
                 ));
             }
             let def = resolve_application(dec, definitions)?;
-            validate_application_args(dec, def)?;
+            validate_application_args(dec, def, classes)?;
             out.push(DecoratorApplication {
                 site: DecoratorSite::Struct {
                     struct_name: st.name.clone(),
@@ -248,7 +251,11 @@ fn resolve_application<'a>(
     })
 }
 
-fn validate_application_args(dec: &Decorator, def: &DecoratorDefinition) -> Result<(), String> {
+fn validate_application_args(
+    dec: &Decorator,
+    def: &DecoratorDefinition,
+    classes: &HashMap<String, ClassDecl>,
+) -> Result<(), String> {
     if def.class_name == "Controller" {
         return http::validate_controller_args(dec);
     }
@@ -267,7 +274,20 @@ fn validate_application_args(dec: &Decorator, def: &DecoratorDefinition) -> Resu
         ));
     }
     for (arg, param) in dec.args.iter().zip(&def.ctor_params) {
-        validate_const_arg(arg, &param.type_name)?;
+        if param.type_name == "ClassRef" {
+            let Expr::Variable { name, .. } = arg else {
+                return Err(format!(
+                    "@{} の `{}` には class 名を指定してください", dec.name, param.name
+                ));
+            };
+            if !classes.contains_key(name) {
+                return Err(format!(
+                    "@{}: class `{name}` を解決できません（import を確認してください）", dec.name
+                ));
+            }
+        } else {
+            validate_const_arg(arg, &param.type_name)?;
+        }
     }
     Ok(())
 }
@@ -331,6 +351,7 @@ mod tests {
                     args: vec![],
                     paren: true,
                 }],
+                instance_fields: vec![],
                 ctor_params: vec![],
                 methods: vec![],
             },
@@ -349,6 +370,7 @@ mod tests {
                 args: vec![],
                 paren: false,
             }],
+            instance_fields: vec![],
             ctor_params: vec![],
             methods: vec![],
         };

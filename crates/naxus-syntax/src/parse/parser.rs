@@ -24,6 +24,7 @@ pub struct Parser {
     tokens: Vec<SpannedToken>,
     pos: usize,
     prec: HashMap<String, i32>,
+    in_constructor: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -47,7 +48,7 @@ impl Parser {
         for op in ["<", ">", "<=", ">=", "==", "!="] {
             prec.insert(op.to_string(), CMP_PREC);
         }
-        Ok(Self { tokens, pos: 0, prec })
+        Ok(Self { tokens, pos: 0, prec, in_constructor: false })
     }
 
     pub fn parse_source_file(&mut self) -> Result<SourceFile, ParseError> {
@@ -182,6 +183,7 @@ impl Parser {
         } else {
             Vec::new()
         };
+        let mut instance_fields = Vec::new();
         let mut ctor_params = Vec::new();
         let mut methods = Vec::new();
         self.expect(&Token::LBrace, "{")?;
@@ -191,6 +193,8 @@ impl Parser {
                     return Err(self.err_here("constructor は1つだけです"));
                 }
                 ctor_params = self.parse_constructor()?;
+            } else if self.check(&Token::Private) {
+                instance_fields.push(self.parse_instance_field()?);
             } else {
                 methods.push(self.parse_method()?);
             }
@@ -200,9 +204,19 @@ impl Parser {
             name,
             type_params,
             decorators,
+            instance_fields,
             ctor_params,
             methods,
         })
+    }
+
+    fn parse_instance_field(&mut self) -> Result<crate::ast::ClassField, ParseError> {
+        self.expect(&Token::Private, "private")?;
+        let name = self.expect_ident("フィールド名")?;
+        self.expect(&Token::Colon, ":")?;
+        let type_name = self.expect_ident("型名")?;
+        self.expect(&Token::Semi, ";")?;
+        Ok(crate::ast::ClassField { name, type_name })
     }
 
     fn parse_top_level_let(&mut self) -> Result<(String, Expr), ParseError> {
@@ -268,7 +282,9 @@ impl Parser {
             }
         }
         self.expect(&Token::RParen, ")")?;
+        self.in_constructor = true;
         self.parse_block()?;
+        self.in_constructor = false;
         Ok(params)
     }
 
@@ -401,7 +417,46 @@ impl Parser {
             let b = self.parse_block()?;
             return Ok(Stmt::Block(b));
         }
+        // A scope callback is a statement, not a first-class function expression.
+        if self.check(&Token::This)
+            && self.token_at(1) == Some(&Token::Dot)
+            && matches!(self.token_at(2), Some(Token::Ident(_)))
+            && self.token_at(3) == Some(&Token::Dot)
+            && matches!(self.token_at(4), Some(Token::Ident(m)) if m == "withScope")
+            && matches!(self.token_at(5), Some(Token::Op(op)) if op == "<")
+            && matches!(self.token_at(10), Some(Token::Op(op)) if op == "=>")
+        {
+            if self.in_constructor {
+                return Err(self.err_here("constructor の本体で withScope は使えません"));
+            }
+            self.pos += 2; // this.
+            let field = self.expect_ident("AppScope フィールド名")?;
+            self.pos += 3; // .withScope<
+            let scope = self.expect_ident("withScope の型引数にはスコープの class 名が必要です")?;
+            self.expect(&Token::Op(">".into()), "withScope の型引数は 1 個です")?;
+            self.expect(&Token::LParen, "(")?;
+            let binding = self.expect_ident("withScope コールバックの引数名")?;
+            self.expect(&Token::Op("=>".into()), "withScope のコールバックには `=>` が必要です")?;
+            let body = self.parse_block()?;
+            self.expect(&Token::RParen, ")")?;
+            self.expect(&Token::Semi, ";")?;
+            return Ok(Stmt::WithScope { field, scope, binding, body });
+        }
         let expr = self.parse_expr()?;
+        if self.check_op("=") {
+            if let Expr::Field { object, field } = expr {
+                if matches!(*object, Expr::This) {
+                    if self.in_constructor {
+                        return Err(self.err_here("constructor の本体でのフィールド代入は未対応です"));
+                    }
+                    self.advance();
+                    let value = self.parse_expr()?;
+                    self.expect(&Token::Semi, ";")?;
+                    return Ok(Stmt::SetField { field, value });
+                }
+            }
+            return Err(self.err_here("フィールドへの代入は `this.フィールド = 式;` のみです"));
+        }
         self.expect(&Token::Semi, ";")?;
         Ok(Stmt::Expr(expr))
     }
@@ -557,7 +612,7 @@ impl Parser {
             if self.check(&Token::Dot) {
                 self.advance();
                 let (field, span) = self.expect_member_name_spanned("フィールド名")?;
-                let type_args = if self.check_op("<") {
+                let type_args = if self.at_method_type_args() {
                     self.parse_type_args_after_lt()?
                 } else {
                     Vec::new()
@@ -839,6 +894,23 @@ impl Parser {
             .get(self.pos)
             .map(|t| t.token.clone())
             .unwrap_or(Token::Semi)
+    }
+
+    fn token_at(&self, offset: usize) -> Option<&Token> {
+        self.tokens.get(self.pos + offset).map(|t| &t.token)
+    }
+
+    // `this.count < limit` is a comparison; only `<...>(` starts a generic call.
+    fn at_method_type_args(&self) -> bool {
+        if !self.check_op("<") {
+            return false;
+        }
+        let mut i = 1;
+        while matches!(self.token_at(i), Some(Token::Ident(_) | Token::Question | Token::Comma)) {
+            i += 1;
+        }
+        matches!(self.token_at(i), Some(Token::Op(op)) if op == ">")
+            && self.token_at(i + 1) == Some(&Token::LParen)
     }
 
     fn check(&self, tok: &Token) -> bool {

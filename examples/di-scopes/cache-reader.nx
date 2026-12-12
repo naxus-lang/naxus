@@ -1,0 +1,12 @@
+import { Scoped } from 'stdlib/di/scoped';
+import { HttpRequestScope } from './http-request-scope.nx';
+import { RequestCache } from './request-cache.nx';
+
+@Scoped(HttpRequestScope)
+class CacheReader {
+  constructor(private cache: RequestCache) {}
+
+  read(): double {
+    return this.cache.read();
+  }
+}

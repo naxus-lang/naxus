@@ -50,6 +50,7 @@ pub fn synthetic_map_class() -> ClassDecl {
         name: MAP_BUILTIN.to_string(),
         type_params: vec![],
         decorators: vec![],
+        instance_fields: vec![],
         ctor_params: vec![],
         methods: vec![
             stub(
@@ -102,6 +103,7 @@ pub fn synthetic_list_class() -> ClassDecl {
         name: LIST_BUILTIN.to_string(),
         type_params: vec![],
         decorators: vec![],
+        instance_fields: vec![],
         ctor_params: vec![],
         methods: vec![
             stub("length", vec![], Stmt::Return(crate::ast::Expr::Int(0))),
@@ -141,6 +143,7 @@ pub fn synthetic_pg_connection_class() -> ClassDecl {
         name: PG_CONNECTION_BUILTIN.to_string(),
         type_params: vec![],
         decorators: vec![],
+        instance_fields: vec![],
         ctor_params: vec![],
         methods: vec![
             stub(

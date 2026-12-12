@@ -1,0 +1,11 @@
+class AppConfig {
+  private revision: double;
+
+  publish(revision: double): void {
+    this.revision = revision;
+  }
+
+  current(): double {
+    return this.revision;
+  }
+}

@@ -1,0 +1,30 @@
+import { AppScope } from 'stdlib/di/app-scope';
+import { HttpRequestScope } from './http-request-scope.nx';
+import { AppConfig } from './app-config.nx';
+import { CacheReader } from './cache-reader.nx';
+import { RequestHandler } from './request-handler.nx';
+
+class App {
+  constructor(private appScope: AppScope, private config: AppConfig) {}
+
+  run() {
+    this.config.publish(7.0);
+    this.appScope.withScope<HttpRequestScope>(b => {
+      b.resolve<RequestHandler>().write(22.0);
+      this.appScope.withScope<HttpRequestScope>(a => {
+        // A は新規。B の書き込みは見えない。
+        console.log(a.resolve<CacheReader>().read());
+        a.resolve<RequestHandler>().write(11.0);
+        console.log(a.resolve<CacheReader>().read());
+        console.log(b.resolve<CacheReader>().read());
+        console.log(a.resolve<RequestHandler>().configRevision());
+        this.config.publish(8.0);
+      });
+      // A を閉じても、B のキャッシュとアプリ共有の設定は有効。
+      console.log(b.resolve<CacheReader>().read());
+      console.log(b.resolve<RequestHandler>().configRevision());
+    });
+    console.log(this.config.current());
+    return 0.0;
+  }
+}

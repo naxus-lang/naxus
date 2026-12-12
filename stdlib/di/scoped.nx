@@ -1,0 +1,4 @@
+@decorator()
+class Scoped {
+  constructor(scope: ClassRef) {}
+}

@@ -1,0 +1,9 @@
+import { AuditService } from './audit-service.nx';
+
+class App {
+  constructor(private audit: AuditService) {}
+
+  run() {
+    return 0.0;
+  }
+}

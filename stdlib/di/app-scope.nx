@@ -1,0 +1,2 @@
+// DI が注入するアプリ単位の境界ファクトリ。withScope の生成計画は静的に決まる。
+class AppScope {}

@@ -2,6 +2,9 @@
 
 use std::collections::HashMap;
 
+mod scopes;
+use scopes::{emitted_providers, ScopeFrame, APP_SCOPE};
+
 use naxus_syntax::ast::{
     Block, ClassDecl, Expr, FunctionAst, Program, Stmt, StructDecl, TopLevel,
 };
@@ -10,7 +13,8 @@ use naxus_syntax::synthetic_http_handle_method;
 use naxus_syntax::layout::arena_layout;
 use naxus_syntax::{
     check, entry_run_return_type, extern_param_types, extern_return_type, monomorph_struct_name,
-    plan_pg_many_call, is_transactional_method, method_param_types, method_return_type,
+    plan_pg_many_call, is_transactional_method,
+    method_param_types, method_return_type,
     method_arg_assignable, struct_field_decl_type, resolve_column_ref_on_table,
     resolve_table_handle_type, tuple_field_name,
     tuple_monomorph_name, tuple_type_name_for_val, TUPLE_BUILTIN, ValType,
@@ -39,6 +43,9 @@ pub fn emit_module(program: &Program, storage: DiStorage) -> Result<String, Stri
     let mut out = String::from("; ModuleID = 'naxus'\nsource_filename = \"naxus\"\n\n");
     out.push_str("declare ptr @malloc(i64)\n");
     out.push_str("declare void @free(ptr)\n");
+    if !di.scope_providers.is_empty() {
+        out.push_str("declare void @llvm.trap()\n");
+    }
     out.push_str("declare void @naxus_console_log(double)\n");
     out.push_str("declare void @naxus_console_log_int(i64)\n");
     out.push_str("declare void @naxus_console_log_string(ptr)\n");
@@ -253,15 +260,22 @@ fn struct_field_index(decl: &StructDecl, field: &str, di: &ResolvedDi) -> Result
 }
 
 fn emit_class_types(out: &mut String, di: &ResolvedDi) -> Result<(), String> {
-    for name in &di.providers {
+    for name in emitted_providers(di) {
         let class = di.classes.get(name).expect("validated");
-        let n = class.ctor_params.len();
-        if n == 0 {
+        let mut fields: Vec<_> = class.instance_fields.iter()
+            .map(|f| if f.type_name == "double" { "double" } else { "ptr" })
+            .chain(std::iter::repeat_n("ptr", class.ctor_params.len()))
+            .collect();
+        if name == APP_SCOPE && !di.scope_providers.is_empty() {
+            if !fields.is_empty() {
+                return Err("withScope の AppScope はフィールドを持てません".to_string());
+            }
+            fields.push("ptr"); // このアプリの共有インスタンス表。ソースからは見えない。
+        }
+        if fields.is_empty() {
             out.push_str(&format!("{0} = type {{ }}\n", type_name(name)));
         } else {
-            let fields = std::iter::repeat_n("ptr", n)
-                .collect::<Vec<_>>()
-                .join(", ");
+            let fields = fields.join(", ");
             out.push_str(&format!("{} = type {{ {fields} }}\n", type_name(name)));
         }
     }
@@ -272,7 +286,7 @@ fn emit_class_types(out: &mut String, di: &ResolvedDi) -> Result<(), String> {
 }
 
 fn program_needs_map_opaque(di: &ResolvedDi) -> bool {
-    if di.providers.iter().any(|n| n == "Map") {
+    if emitted_providers(di).any(|n| n == "Map") {
         return false;
     }
     if di.classes.contains_key("Map") {
@@ -293,7 +307,7 @@ fn emit_class_methods(
     di: &ResolvedDi,
     string_literals: &mut Vec<String>,
 ) -> Result<(), String> {
-    for name in &di.providers {
+    for name in emitted_providers(di) {
         if name == "Map" {
             continue;
         }
@@ -313,7 +327,7 @@ fn emit_class_methods(
         }
     }
     if let Some(map_class) = di.classes.get("Map") {
-        if di.providers.iter().any(|n| n == "Map") {
+        if emitted_providers(di).any(|n| n == "Map") {
             out.push_str(&emit_class_init(map_class)?);
             out.push('\n');
         }
@@ -327,22 +341,35 @@ fn emit_class_methods(
 
 fn emit_class_init(class: &ClassDecl) -> Result<String, String> {
     let mut params = vec!["ptr %this".to_string()];
-    for (i, p) in class.ctor_params.iter().enumerate() {
+    for p in &class.ctor_params {
         params.push(format!("ptr %{}", p.name));
-        let _ = i;
     }
     let mut s = format!(
-        "define void @{}({}) {{\nentry:\n",
+        "define void @{}({}) {{\ninit.entry:\n",
         init_symbol(&class.name),
         params.join(", ")
     );
-    for (i, p) in class.ctor_params.iter().enumerate() {
+    let base = class.instance_fields.len();
+    for (i, f) in class.instance_fields.iter().enumerate() {
+        let zero = match f.type_name.as_str() {
+            "native" => "ptr null",
+            "double" => "double 0.0",
+            _ => continue,
+        };
         s.push_str(&format!(
-            "  %gep{i} = getelementptr {}, ptr %this, i32 0, i32 {i}\n",
+            "  %field.{i} = getelementptr {}, ptr %this, i32 0, i32 {i}\n",
+            type_name(&class.name)
+        ));
+        s.push_str(&format!("  store {zero}, ptr %field.{i}, align 8\n"));
+    }
+    for (i, p) in class.ctor_params.iter().enumerate() {
+        let slot = base + i;
+        s.push_str(&format!(
+            "  %field.{slot} = getelementptr {}, ptr %this, i32 0, i32 {slot}\n",
             type_name(&class.name)
         ));
         s.push_str(&format!(
-            "  store ptr %{}, ptr %gep{i}, align 8\n",
+            "  store ptr %{}, ptr %field.{slot}, align 8\n",
             p.name
         ));
     }
@@ -371,12 +398,16 @@ fn emit_class_method(
     let mut param_names = vec!["this".to_string()];
     param_names.extend(method.params.iter().map(|p| p.name.clone()));
 
-    let field_map: HashMap<String, (u32, String)> = class
-        .ctor_params
-        .iter()
-        .enumerate()
-        .map(|(i, p)| (p.name.clone(), (i as u32, p.type_name.clone())))
-        .collect();
+    let mut field_map: HashMap<String, (u32, String)> = HashMap::new();
+    let mut slot: u32 = 0;
+    for f in &class.instance_fields {
+        field_map.insert(f.name.clone(), (slot, f.type_name.clone()));
+        slot += 1;
+    }
+    for p in &class.ctor_params {
+        field_map.insert(p.name.clone(), (slot, p.type_name.clone()));
+        slot += 1;
+    }
 
     let transactional =
         is_transactional_method(&di.decorator_artifacts, &class.name, &method.name);
@@ -397,7 +428,12 @@ fn emit_class_method(
     }
     emit.emit_block(&method.body, false)?;
     if !emit.returned {
-        return Err("メソッドは return で終わる必要があります".to_string());
+        if matches!(emit.return_type, ValType::Void) {
+            emit.emit_line("  ret void".to_string());
+            emit.returned = true;
+        } else {
+            return Err("メソッドは return で終わる必要があります".to_string());
+        }
     }
     let ret_llvm = llvm_val_type(&emit.return_type);
     let mut s = format!(
@@ -449,7 +485,8 @@ fn emit_class_method(
             ValType::TableHandle { .. }
             | ValType::ColumnBrand { .. }
             | ValType::SqlColumnParam
-            | ValType::AnonStruct(_) => {
+            | ValType::AnonStruct(_)
+            | ValType::Void => {
                 return Err("メソッド仮引数に DB コンパイル時専用型は使えません".to_string());
             }
         }
@@ -468,6 +505,9 @@ fn emit_bootstrap_main_arena(out: &mut String, di: &ResolvedDi) -> Result<(), St
         "  %arena = call ptr @malloc(i64 {})\n",
         layout.total_bytes
     ));
+    if !di.scope_providers.is_empty() {
+        s.push_str("  %arena.failed = icmp eq ptr %arena, null\n  br i1 %arena.failed, label %arena.oom, label %arena.ready\narena.oom:\n  call void @llvm.trap()\n  unreachable\narena.ready:\n");
+    }
 
     let mut instances: HashMap<String, String> = HashMap::new();
     for slot in &layout.slots {
@@ -517,14 +557,18 @@ fn emit_inits_and_run(
         let inst = instances
             .get(class_name)
             .ok_or_else(|| "インスタンスがありません".to_string())?;
-        emit_init_call(s, class_name, class, inst, instances)?;
+        s.push_str(&init_call(class, inst, |dep| {
+            instances.get(dep).cloned().ok_or_else(|| format!("DI の依存がありません: {dep}"))
+        })?);
+        s.push('\n');
+    }
+    if !di.scope_providers.is_empty() {
+        scopes::emit_app_scope_table(s, di, instances)?;
     }
 
     if di.providers.iter().any(|p| p == PG_ADAPTER_CLASS) {
         if let Some(inst) = instances.get(PG_ADAPTER_CLASS) {
-            s.push_str(&format!(
-                "  call double @{PG_ADAPTER_CLASS}_open(ptr {inst})\n"
-            ));
+            emit_lifecycle_method_call(s, di, PG_ADAPTER_CLASS, "open", inst)?;
         }
     }
 
@@ -563,42 +607,62 @@ fn emit_inits_and_run(
             | ValType::ColumnBrand { .. }
             | ValType::SqlTableParam
             | ValType::SqlColumnParam
-            | ValType::AnonStruct(_) => {
+            | ValType::AnonStruct(_)
+            | ValType::Void => {
             return Err("App.run() の戻りは double または string である必要があります".to_string());
         }
     }
 
     if di.providers.iter().any(|p| p == PG_ADAPTER_CLASS) {
         if let Some(inst) = instances.get(PG_ADAPTER_CLASS) {
-            s.push_str(&format!(
-                "  call double @{PG_ADAPTER_CLASS}_close(ptr {inst})\n"
-            ));
+            emit_lifecycle_method_call(s, di, PG_ADAPTER_CLASS, "close", inst)?;
         }
     }
 
     Ok(())
 }
 
-fn emit_init_call(
+fn emit_lifecycle_method_call(
     s: &mut String,
+    di: &ResolvedDi,
     class_name: &str,
+    method: &str,
+    inst: &str,
+) -> Result<(), String> {
+    let ret = method_return_type(di, class_name, method).map_err(|d| d.to_string())?;
+    let sym = method_symbol(class_name, method);
+  let llvm = llvm_val_type(&ret);
+    if matches!(ret, ValType::Void) {
+        s.push_str(&format!("  call void @{sym}(ptr {inst})\n"));
+    } else if matches!(ret, ValType::Double) {
+        s.push_str(&format!("  call double @{sym}(ptr {inst})\n"));
+    } else {
+        return Err(format!(
+            "bootstrap lifecycle {class_name}.{method}(): 想定外の戻り型 {llvm}"
+        ));
+    }
+    Ok(())
+}
+
+fn init_call(
     class: &ClassDecl,
     inst_ptr: &str,
-    instances: &HashMap<String, String>,
-) -> Result<(), String> {
+    mut dependency: impl FnMut(&str) -> Result<String, String>,
+) -> Result<String, String> {
     let mut args = vec![format!("ptr {inst_ptr}")];
     for dep in &class.ctor_params {
-        let dep_ptr = instances
-            .get(&dep.type_name)
-            .ok_or_else(|| "DI の依存解決に失敗しました".to_string())?;
+        if dep.type_name == "native" {
+            args.push("ptr null".to_string());
+            continue;
+        }
+        let dep_ptr = dependency(&dep.type_name)?;
         args.push(format!("ptr {dep_ptr}"));
     }
-    s.push_str(&format!(
-        "  call void @{}({})\n",
-        init_symbol(class_name),
+    Ok(format!(
+        "  call void @{}({})",
+        init_symbol(&class.name),
         args.join(", ")
-    ));
-    Ok(())
+    ))
 }
 
 fn emit_lli_exit_wrapper() -> &'static str {
@@ -665,6 +729,7 @@ struct FnEmit<'a> {
     param_names: HashMap<String, ()>,
     param_val_types: HashMap<String, ValType>,
     local_allocas: HashMap<String, (String, ValType)>,
+    scopes: Vec<ScopeFrame>,
     entry_allocas: Vec<String>,
     blocks: Vec<EmittedBlock>,
     cur_block: usize,
@@ -743,15 +808,16 @@ impl<'a> FnEmit<'a> {
             (ctx.class_name.clone(), idx)
         };
         let tmp_gep = self.fresh_tmp();
-        let tmp_load = self.fresh_tmp();
+        let pg_inst = self.fresh_tmp();
         self.emit_line(format!(
             "  {tmp_gep} = getelementptr {}, ptr %this, i32 0, i32 {pg_idx}",
             type_name_mangled(&class_name)
         ));
-        self.emit_line(format!("  {tmp_load} = load ptr, ptr {tmp_gep}, align 8"));
-        self.txn_pg_owner = Some(tmp_load.clone());
+        self.emit_line(format!("  {pg_inst} = load ptr, ptr {tmp_gep}, align 8"));
+        let ds_handle = self.emit_pg_ds_handle_from_pg_inst(pg_inst)?;
+        self.txn_pg_owner = Some(ds_handle.clone());
         self.emit_line(format!(
-            "  call double @naxus_pg_ds_begin_request_txn(ptr {tmp_load})"
+            "  call double @naxus_pg_ds_begin_request_txn(ptr {ds_handle})"
         ));
         Ok(())
     }
@@ -785,9 +851,10 @@ impl<'a> FnEmit<'a> {
             param_names,
             param_val_types,
             local_allocas: HashMap::new(),
+            scopes: Vec::new(),
             entry_allocas: Vec::new(),
             blocks: vec![EmittedBlock {
-                label: "entry".to_string(),
+                label: "method.entry".to_string(),
                 insts: Vec::new(),
             }],
             cur_block: 0,
@@ -807,13 +874,13 @@ impl<'a> FnEmit<'a> {
     fn fresh_tmp(&mut self) -> String {
         let n = self.tmp;
         self.tmp += 1;
-        format!("%tmp{n}")
+        format!("%tmp.{n}")
     }
 
     fn fresh_label(&mut self, prefix: &str) -> String {
         let n = self.label_id;
         self.label_id += 1;
-        format!("{prefix}{n}")
+        format!("{prefix}.{n}")
     }
 
     fn emit_line(&mut self, line: String) {
@@ -835,7 +902,7 @@ impl<'a> FnEmit<'a> {
                 out.push('\n');
             }
             out.push_str(&format!("{}:\n", block.label));
-            if block.label == "entry" && !self.entry_allocas.is_empty() {
+            if i == 0 {
                 for a in &self.entry_allocas {
                     out.push_str(a);
                     out.push('\n');
@@ -942,7 +1009,8 @@ impl<'a> FnEmit<'a> {
             | ValType::ColumnBrand { .. }
             | ValType::SqlTableParam
             | ValType::SqlColumnParam
-            | ValType::AnonStruct(_) => {
+            | ValType::AnonStruct(_)
+            | ValType::Void => {
                 return Err("DB コンパイル時専用型は let に使えません".to_string());
             }
         }
@@ -987,7 +1055,8 @@ impl<'a> FnEmit<'a> {
             | ValType::ColumnBrand { .. }
             | ValType::SqlTableParam
             | ValType::SqlColumnParam
-            | ValType::AnonStruct(_) => {
+            | ValType::AnonStruct(_)
+            | ValType::Void => {
                 return Err("DB コンパイル時専用型は store できません".to_string());
             }
         }
@@ -1226,7 +1295,8 @@ impl<'a> FnEmit<'a> {
             | ValType::ColumnBrand { .. }
             | ValType::SqlTableParam
             | ValType::SqlColumnParam
-            | ValType::AnonStruct(_) => {
+            | ValType::AnonStruct(_)
+            | ValType::Void => {
                 return ptr.to_string();
             }
         }
@@ -1250,7 +1320,23 @@ impl<'a> FnEmit<'a> {
                 self.declare_local(name, init.as_ref())?;
                 Ok(None)
             }
+            Stmt::SetField { field, value } => {
+                let (addr, ty) = self.this_field_address(field)?;
+                let (v, value_ty) = self.emit_expr(value)?;
+                if ty != ValType::Double || value_ty != ValType::Double {
+                    return Err(format!("this.{field} への代入は double のみです"));
+                }
+                self.store_val(&addr, ty, &v)?;
+                Ok(None)
+            }
+            Stmt::WithScope { field, scope, binding, body } => {
+                self.emit_with_scope(field, scope, binding, body)?;
+                Ok(None)
+            }
             Stmt::Return(expr) => {
+                if !self.scopes.is_empty() {
+                    return Err("withScope の本体では return を使えません".to_string());
+                }
                 let (v, _) = self.emit_expr(expr)?;
                 self.emit_transactional_end()?;
                 if matches!(
@@ -1353,14 +1439,15 @@ impl<'a> FnEmit<'a> {
         self.emit_block(body, false)?;
         if !self.returned {
             self.emit_line(format!("  br label %{step_label}"));
-        } else {
-            return Ok(None);
+            self.start_block(step_label);
+            if let Some(s) = step {
+                let _ = self.emit_expr(s)?;
+            }
+            self.emit_line(format!("  br label %{header}"));
+        } else if cond.is_none() {
+            return Ok(None); // 無条件ループの本体は必ず return する。
         }
-        self.start_block(step_label);
-        if let Some(s) = step {
-            let _ = self.emit_expr(s)?;
-        }
-        self.emit_line(format!("  br label %{header}"));
+        self.returned = false; // 条件が最初から偽なら本体は実行されない。
         self.start_block(exit_label);
         Ok(None)
     }
@@ -1473,7 +1560,10 @@ impl<'a> FnEmit<'a> {
         if !matches!(object.as_ref(), Expr::This) {
             return Err("Http.serve の第2引数は this.フィールドです".to_string());
         }
-        let (inst_ptr, handler_class) = self.emit_field_ptr(object.as_ref(), field)?;
+        let (inst_ptr, handler_ty) = self.emit_field_ptr(object.as_ref(), field)?;
+        let ValType::ClassInstance(handler_class) = handler_ty else {
+            return Err("Http.serve の第2引数はクラス型フィールドです".to_string());
+        };
         let handle_sym = method_symbol(&handler_class, "handle");
         let tmp = self.fresh_tmp();
         self.emit_line(format!(
@@ -1536,7 +1626,8 @@ impl<'a> FnEmit<'a> {
             | ValType::ColumnBrand { .. }
             | ValType::SqlTableParam
             | ValType::SqlColumnParam
-            | ValType::AnonStruct(_) => {
+            | ValType::AnonStruct(_)
+            | ValType::Void => {
                 return Err("DB コンパイル時専用型の struct フィールドはありません".to_string());
             }
             ValType::Nullable(inner) if matches!(inner.as_ref(), ValType::String) => {
@@ -1876,7 +1967,8 @@ impl<'a> FnEmit<'a> {
             | ValType::ColumnBrand { .. }
             | ValType::SqlTableParam
             | ValType::SqlColumnParam
-            | ValType::AnonStruct(_) => {
+            | ValType::AnonStruct(_)
+            | ValType::Void => {
                 return Err("struct リテラルに DB コンパイル時専用型は使えません".to_string());
             }
         }
@@ -1904,14 +1996,27 @@ impl<'a> FnEmit<'a> {
                 plan.row_struct
             )));
         }
-        let (pg_ptr, _) = match self.emit_field_ptr(&Expr::This, "pg") {
+        let pg_expr = match Self::pg_receiver_from_many_chain(select_chain) {
+            Some(e) => e,
+            None => return None,
+        };
+        let (pg_inst, pg_ty) = match self.emit_expr(pg_expr) {
             Ok(v) => v,
+            Err(e) => return Some(Err(e)),
+        };
+        if !matches!(pg_ty, ValType::ClassInstance(ref n) if n == "Pg") {
+            return Some(Err(
+                "from.select.many の接続は class Pg である必要があります".to_string(),
+            ));
+        }
+        let ds_handle = match self.emit_pg_ds_handle_from_pg_inst(pg_inst) {
+            Ok(h) => h,
             Err(e) => return Some(Err(e)),
         };
         let sql_id = intern_string_literal(self.string_literals, &plan.sql);
         let json_ptr = self.fresh_tmp();
         self.emit_line(format!(
-            "  {json_ptr} = call ptr @naxus_pg_ds_query_json(ptr {pg_ptr}, ptr @naxus.str.{sql_id})"
+            "  {json_ptr} = call ptr @naxus_pg_ds_query_json(ptr {ds_handle}, ptr @naxus.str.{sql_id})"
         ));
         let root = self.fresh_tmp();
         self.emit_line(format!(
@@ -2014,13 +2119,10 @@ impl<'a> FnEmit<'a> {
         Ok((tmp, ValType::Double))
     }
 
-    fn emit_field_ptr(&mut self, object: &Expr, field: &str) -> Result<(String, String), String> {
+    fn this_field_address(&mut self, field: &str) -> Result<(String, ValType), String> {
         let Some(ctx) = self.method_ctx.as_ref() else {
             return Err("フィールド参照はクラスメソッド内のみです".to_string());
         };
-        if !matches!(object, Expr::This) {
-            return Err("this.x のみ対応しています".to_string());
-        }
         let (index, type_name) = ctx
             .fields
             .get(field)
@@ -2032,9 +2134,117 @@ impl<'a> FnEmit<'a> {
             "  {gep} = getelementptr {}, ptr %this, i32 0, i32 {index}",
             type_name_mangled(&owner)
         ));
+        Ok((gep, class_field_val_type(&type_name)))
+    }
+
+    fn emit_field_ptr(&mut self, object: &Expr, field: &str) -> Result<(String, ValType), String> {
+        if !matches!(object, Expr::This) {
+            return Err("this.x のみ対応しています".to_string());
+        }
+        let (addr, ty) = self.this_field_address(field)?;
+        Ok((self.load_local(&addr, &ty), ty))
+    }
+
+    fn pg_handle_field_index(&self) -> Result<u32, String> {
+        let di = self
+            .di
+            .as_ref()
+            .ok_or_else(|| "内部エラー: DI がありません".to_string())?;
+        let pg = di
+            .classes
+            .get("Pg")
+            .ok_or_else(|| "内部エラー: class Pg がありません".to_string())?;
+        pg.instance_fields
+            .iter()
+            .position(|f| f.name == "handle")
+            .map(|i| i as u32)
+            .or_else(|| {
+                let base = pg.instance_fields.len() as u32;
+                pg.ctor_params
+                    .iter()
+                    .position(|p| p.name == "handle")
+                    .map(|i| base + i as u32)
+            })
+            .ok_or_else(|| "class Pg に handle: native フィールドが必要です".to_string())
+    }
+
+    fn emit_pg_ds_handle_from_pg_inst(&mut self, pg_inst: String) -> Result<String, String> {
+        let idx = self.pg_handle_field_index()?;
+        let gep = self.fresh_tmp();
+        self.emit_line(format!(
+            "  {gep} = getelementptr {}, ptr {pg_inst}, i32 0, i32 {idx}",
+            type_name("Pg")
+        ));
         let loaded = self.fresh_tmp();
         self.emit_line(format!("  {loaded} = load ptr, ptr {gep}, align 8"));
-        Ok((loaded, type_name.clone()))
+        Ok(loaded)
+    }
+
+    fn emit_class_field_load(
+        &mut self,
+        class_name: &str,
+        inst_ptr: &str,
+        field: &str,
+    ) -> Result<(String, ValType), String> {
+        let di = self
+            .di
+            .as_ref()
+            .ok_or_else(|| "内部エラー: DI がありません".to_string())?;
+        let class = di
+            .classes
+            .get(class_name)
+            .ok_or_else(|| format!("クラスが見つかりません: {class_name}"))?;
+        let (index, field_ty) = class
+            .instance_fields
+            .iter()
+            .enumerate()
+            .find(|(_, f)| f.name == field)
+            .map(|(i, f)| (i as u32, f.type_name.as_str()))
+            .or_else(|| {
+                let base = class.instance_fields.len() as u32;
+                class
+                    .ctor_params
+                    .iter()
+                    .enumerate()
+                    .find(|(_, p)| p.name == field)
+                    .map(|(i, p)| (base + i as u32, p.type_name.as_str()))
+            })
+            .ok_or_else(|| format!("未知のフィールドです: {field}"))?;
+        let gep = self.fresh_tmp();
+        self.emit_line(format!(
+            "  {gep} = getelementptr {}, ptr {inst_ptr}, i32 0, i32 {index}",
+            type_name(class_name)
+        ));
+        let ty = class_field_val_type(field_ty);
+        Ok((self.load_local(&gep, &ty), ty))
+    }
+
+    fn pg_receiver_from_many_chain(select_chain: &Expr) -> Option<&Expr> {
+        let Expr::MethodCall {
+            receiver: select_recv,
+            method: select_method,
+            args: select_args,
+            ..
+        } = select_chain
+        else {
+            return None;
+        };
+        if select_method != "select" || select_args.is_empty() {
+            return None;
+        }
+        let Expr::MethodCall {
+            receiver: from_recv,
+            method: from_method,
+            args: from_args,
+            ..
+        } = select_recv.as_ref()
+        else {
+            return None;
+        };
+        if from_method != "from" || from_args.len() != 1 {
+            return None;
+        }
+        Some(from_recv.as_ref())
     }
 
     fn emit_expr(&mut self, expr: &Expr) -> Result<(String, ValType), String> {
@@ -2085,7 +2295,8 @@ impl<'a> FnEmit<'a> {
                             ValType::TableHandle { .. }
                             | ValType::ColumnBrand { .. }
                             | ValType::SqlColumnParam
-                            | ValType::AnonStruct(_) => Err(
+                            | ValType::AnonStruct(_)
+                            | ValType::Void => Err(
                                 "メソッド仮引数に DB コンパイル時専用型は使えません".to_string(),
                             ),
                         };
@@ -2135,11 +2346,14 @@ impl<'a> FnEmit<'a> {
                 if let ValType::Struct(struct_name) = obj_ty {
                     return self.emit_struct_field_load(&struct_name, &obj, field);
                 }
-                if !matches!(object.as_ref(), Expr::This) {
-                    return Err("フィールドアクセスは struct 変数または this を想定しています".to_string());
+                if let ValType::ClassInstance(class_name) = obj_ty {
+                    return self.emit_class_field_load(&class_name, &obj, field);
                 }
-                let (ptr, class_name) = self.emit_field_ptr(object, field)?;
-                Ok((ptr, ValType::ClassInstance(class_name)))
+                if !matches!(object.as_ref(), Expr::This) {
+                    return Err("フィールドアクセスは struct / class 変数または this を想定しています".to_string());
+                }
+                let (ptr, val_ty) = self.emit_field_ptr(object, field)?;
+                Ok((ptr, val_ty))
             }
             Expr::StructLit { type_name, fields } => self.emit_struct_lit(type_name, fields),
             Expr::AnonStructLit { fields } => {
@@ -2166,7 +2380,8 @@ impl<'a> FnEmit<'a> {
                 args,
                 span: _,
             } => {
-                if method == "many" {
+                let scoped_receiver = self.scoped_receiver(receiver)?;
+                if scoped_receiver.is_none() && method == "many" {
                     if let Some(r) = self.try_emit_pg_query_many(receiver, args) {
                         return r;
                     }
@@ -2261,14 +2476,18 @@ impl<'a> FnEmit<'a> {
                 }
                 let (recv_ptr, recv_class) = match receiver.as_ref() {
                     Expr::MethodCall { .. } => {
-                        let (p, ty) = self.emit_expr(receiver)?;
-                        let ValType::ClassInstance(c) = ty else {
-                            return Err(
-                                "メソッドチェインの受け手はクラスインスタンスである必要があります"
-                                    .to_string(),
-                            );
-                        };
-                        (p, c)
+                        if let Some(resolved) = scoped_receiver {
+                            resolved
+                        } else {
+                            let (p, ty) = self.emit_expr(receiver)?;
+                            let ValType::ClassInstance(c) = ty else {
+                                return Err(
+                                    "メソッドチェインの受け手はクラスインスタンスである必要があります"
+                                        .to_string(),
+                                );
+                            };
+                            (p, c)
+                        }
                     }
                     Expr::This => {
                         let class_name = self
@@ -2281,7 +2500,16 @@ impl<'a> FnEmit<'a> {
                             .clone();
                         ("%this".to_string(), class_name)
                     }
-                    Expr::Field { object, field } => self.emit_field_ptr(object, field)?,
+                    Expr::Field { object, field } => {
+                        let (p, ty) = self.emit_field_ptr(object, field)?;
+                        let ValType::ClassInstance(c) = ty else {
+                            return Err(
+                                "this.フィールド はクラス型である必要があります（メソッド呼び出し用）"
+                                    .to_string(),
+                            );
+                        };
+                        (p, c)
+                    }
                     _ => return Err(
                         "メソッド呼び出しのレシーバが不正です（this または this.フィールド.method() を想定）"
                             .to_string(),
@@ -2334,13 +2562,25 @@ impl<'a> FnEmit<'a> {
                         | ValType::ColumnBrand { .. }
                         | ValType::SqlTableParam
                         | ValType::SqlColumnParam
-                        | ValType::AnonStruct(_) => {
-                            arg_vals.push(format!("ptr {v}"))
+                        | ValType::AnonStruct(_)
+                        | ValType::Void => {
+                            return Err(format!(
+                                "引数 `{}` の型が合いません（codegen）",
+                                p.name
+                            ));
                         }
                     }
                 }
-                let tmp = self.fresh_tmp();
                 let ret_llvm = llvm_val_type(&ret_ty);
+                if matches!(ret_ty, ValType::Void) {
+                    self.emit_line(format!(
+                        "  call void @{}({})",
+                        method_symbol(&recv_class, method),
+                        arg_vals.join(", ")
+                    ));
+                    return Ok(("0".to_string(), ValType::Void));
+                }
+                let tmp = self.fresh_tmp();
                 self.emit_line(format!(
                     "  {tmp} = call {ret_llvm} @{}({})",
                     method_symbol(&recv_class, method),
@@ -2419,7 +2659,8 @@ impl<'a> FnEmit<'a> {
             | ValType::ColumnBrand { .. }
             | ValType::SqlTableParam
             | ValType::SqlColumnParam
-            | ValType::AnonStruct(_) => {
+            | ValType::AnonStruct(_)
+            | ValType::Void => {
                 return Err("三項演算子に DB コンパイル時専用型は使えません".to_string());
             }
         }
@@ -2833,7 +3074,8 @@ impl<'a> FnEmit<'a> {
             | ValType::ColumnBrand { .. }
             | ValType::SqlTableParam
             | ValType::SqlColumnParam
-            | ValType::AnonStruct(_) => {
+            | ValType::AnonStruct(_)
+            | ValType::Void => {
                     return Err("Map メソッドに DB コンパイル時専用型は渡せません".to_string());
                 }
             }
@@ -2938,8 +3180,15 @@ impl<'a> FnEmit<'a> {
             let llvm = llvm_val_type(expected);
             arg_vals.push(format!("{llvm} {v}"));
         }
-        let tmp = self.fresh_tmp();
         let ret_llvm = llvm_val_type(&ret_ty);
+        if matches!(ret_ty, ValType::Void) {
+            self.emit_line(format!(
+                "  call void @{callee}({})",
+                arg_vals.join(", ")
+            ));
+            return Ok(("0".to_string(), ValType::Void));
+        }
+        let tmp = self.fresh_tmp();
         self.emit_line(format!(
             "  {tmp} = call {ret_llvm} @{callee}({})",
             arg_vals.join(", ")
@@ -3012,6 +3261,14 @@ fn map_value_type_name(ty: &ValType) -> Option<String> {
     }
 }
 
+fn class_field_val_type(ty: &str) -> ValType {
+    match ty {
+        "double" => ValType::Double,
+        "native" => ValType::Native,
+        _ => ValType::ClassInstance(ty.to_string()),
+    }
+}
+
 fn llvm_val_type(ty: &ValType) -> &'static str {
     match ty {
         ValType::Double => "double",
@@ -3031,6 +3288,7 @@ fn llvm_val_type(ty: &ValType) -> &'static str {
             | ValType::SqlTableParam
             | ValType::SqlColumnParam
             | ValType::AnonStruct(_) => "ptr",
+        ValType::Void => "void",
     }
 }
 
@@ -3109,6 +3367,6 @@ fn format_float(n: f64) -> String {
     }
     let s = format!("{:.6e}", n);
     let (mant, exp) = s.split_once('e').unwrap_or((&s, "0"));
-    let exp = exp.trim_start_matches('+');
-    format!("{mant}e+{exp}")
+    let sign = if exp.starts_with('-') { "" } else { "+" };
+    format!("{mant}e{sign}{exp}")
 }

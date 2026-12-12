@@ -181,6 +181,10 @@ impl<'a> Lexer<'a> {
                 self.bump();
                 "=="
             }
+            ('=', Some('>')) => {
+                self.bump();
+                "=>"
+            }
             ('!', Some('=')) => {
                 self.bump();
                 "!="

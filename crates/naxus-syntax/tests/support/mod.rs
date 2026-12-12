@@ -1,6 +1,7 @@
 //! 一時プロジェクト用ヘルパ（統合テスト）。
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 pub struct TempNx {
     pub dir: PathBuf,
@@ -8,17 +9,18 @@ pub struct TempNx {
 
 impl TempNx {
     pub fn new(label: &str) -> Self {
+        static NEXT_PROJECT: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "naxus-syntax-test-{}-{}-{}",
+            "naxus-syntax-test-{}-{}-{}-{}",
             label,
             std::process::id(),
+            NEXT_PROJECT.fetch_add(1, Ordering::Relaxed),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map(|d| d.as_nanos())
                 .unwrap_or(0)
         ));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("create temp dir");
+        std::fs::create_dir(&dir).expect("create unique temp dir");
         Self { dir }
     }
 

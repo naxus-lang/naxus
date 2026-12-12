@@ -8,8 +8,8 @@ use crate::diagnostic::Diagnostic;
 use crate::sem::builtin::{LIST_BUILTIN, MAP_BUILTIN, PG_CONNECTION_BUILTIN};
 use crate::sem::ownership::{check_expr_uses_locals, check_return_ownership};
 use crate::sem::types::{
-    entry_run_return_type, infer_expr, infer_method_return, is_primitive_type,
-    list_element_type_name, map_value_type_name, method_param_types, struct_field_val_type,
+    entry_run_return_type, infer_expr, infer_method_return, is_primitive_type, is_private_double,
+    list_element_type_name, map_value_type_name, method_param_types, scope_binding_key, struct_field_val_type,
     MethodTypes, ValType,
 };
 
@@ -45,6 +45,7 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
                     locals: HashSet::new(),
                     local_types: HashMap::new(),
                     moved_locals: HashSet::new(),
+                    in_callback: false,
                     projection_structs: &mut projection_structs,
                 };
                 check_block(&mut ctx, &method.body, &where_at)?;
@@ -65,6 +66,7 @@ struct MethodCheck<'a> {
     locals: HashSet<String>,
     local_types: HashMap<String, ValType>,
     moved_locals: HashSet<String>,
+    in_callback: bool,
     projection_structs: &'a mut HashMap<String, crate::ast::StructDecl>,
 }
 
@@ -144,7 +146,13 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
             ctx.moved_locals.remove(name);
         }
         Stmt::Return(expr) => {
+            if ctx.in_callback {
+                return Err(err(where_at, "withScope コールバック内では return できません"));
+            }
             check_expr_uses_locals(expr, where_at, &ctx.moved_locals)?;
+            // A private double is copied, unlike a borrowed ctor dependency.
+            if !matches!(expr, Expr::Field { object, field }
+                if matches!(object.as_ref(), Expr::This) && is_private_double(ctx.class, field))
             {
                 let mut oc = crate::sem::ownership::OwnershipCtx {
                     class: ctx.class,
@@ -158,6 +166,48 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
                 check_return_ownership(&mut oc, expr, where_at, &mut ctx.moved_locals)?;
             }
             check_expr(ctx, expr, where_at)?;
+        }
+        Stmt::SetField { field, value } => {
+            if !is_private_double(ctx.class, field) {
+                return Err(err(where_at, format!(
+                    "this.{field} への代入は private double フィールドのみです（コンストラクタ依存は変更できません）"
+                )));
+            }
+            check_expr_uses_locals(value, where_at, &ctx.moved_locals)?;
+            check_expr(ctx, value, where_at)?;
+            if infer_expr(&mut ctx.types_ctx(), value, where_at)? != ValType::Double {
+                return Err(err(where_at, format!("this.{field} への代入には double の値が必要です")));
+            }
+        }
+        Stmt::WithScope { field, scope, binding, body } => {
+            if !ctx.class.ctor_params.iter().any(|p| p.name == *field && p.type_name == "AppScope")
+                || ctx.class.instance_fields.iter().any(|f| f.name == *field)
+            {
+                return Err(err(where_at, format!("this.{field}.withScope の受け手には AppScope を注入してください")));
+            }
+            if !ctx.di.classes.contains_key(scope)
+                || matches!(scope.as_str(), MAP_BUILTIN | LIST_BUILTIN | PG_CONNECTION_BUILTIN)
+            {
+                return Err(err(where_at, format!("withScope: スコープの class `{scope}` がありません")));
+            }
+            if ctx.params.contains(binding) || ctx.local_types.contains_key(binding) {
+                return Err(err(where_at, format!("スコープ引数 `{binding}` は宣言済みの変数と同名です")));
+            }
+            // Share DI metadata and the captured values' types, not declarations.
+            let mut child = MethodCheck {
+                class: ctx.class,
+                di: ctx.di,
+                params: ctx.params.clone(),
+                param_types: ctx.param_types.clone(),
+                locals: ctx.locals.clone(),
+                local_types: ctx.local_types.clone(),
+                moved_locals: ctx.moved_locals.clone(),
+                in_callback: true,
+                projection_structs: ctx.projection_structs,
+            };
+            child.locals.insert(binding.clone());
+            child.local_types.insert(scope_binding_key(binding), ValType::ClassInstance(scope.clone()));
+            check_block(&mut child, body, where_at)?;
         }
         Stmt::Expr(expr) => {
             check_expr_uses_locals(expr, where_at, &ctx.moved_locals)?;

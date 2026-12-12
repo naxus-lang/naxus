@@ -30,7 +30,7 @@ pub struct StorageReport {
 }
 
 pub fn class_object_size(class: &ClassDecl) -> u64 {
-    let n = class.ctor_params.len();
+    let n = class.instance_fields.len() + class.ctor_params.len();
     if n == 0 {
         PTR_SIZE
     } else {
@@ -40,10 +40,14 @@ pub fn class_object_size(class: &ClassDecl) -> u64 {
 
 pub fn arena_layout(di: &ResolvedDi) -> Result<ArenaLayout, String> {
     let order = provider_order(&di.providers, &di.classes)?;
+    layout_for_order(di, &order)
+}
+
+pub fn layout_for_order(di: &ResolvedDi, order: &[String]) -> Result<ArenaLayout, String> {
     let mut offset = 0u64;
     let mut slots = Vec::new();
-    for name in &order {
-        let class = di.classes.get(name).expect("validated");
+    for name in order {
+        let class = di.classes.get(name).ok_or_else(|| format!("未知の DI クラス: {name}"))?;
         let size = class_object_size(class);
         offset = align_up(offset, PTR_SIZE);
         slots.push(ClassSlot {
@@ -93,7 +97,11 @@ fn align_up(v: u64, align: u64) -> u64 {
 
 pub fn format_di_graph(di: &ResolvedDi, report: &StorageReport) -> String {
     let mut out = String::new();
-    out.push_str("DI グラフ（App から ctor 閉包）\n");
+    out.push_str(if di.scope_providers.is_empty() {
+        "DI グラフ（App から ctor 閉包）\n"
+    } else {
+        "DI グラフ（アプリ共有：子が必要とする共有依存を含む）\n"
+    });
     for name in &di.providers {
         let class = di.classes.get(name).expect("validated");
         out.push_str(&format!("  {name}\n"));
@@ -116,6 +124,12 @@ pub fn format_di_graph(di: &ResolvedDi, report: &StorageReport) -> String {
         "スタック候補: {} — {}\n",
         report.stack_candidate, report.stack_note
     ));
+    for (scope, providers) in &di.scope_providers {
+        out.push_str(&format!("\n子スコープ {scope}（境界ごとに生成）\n"));
+        for name in providers {
+            out.push_str(&format!("  {name}\n"));
+        }
+    }
     out
 }
 

@@ -15,6 +15,7 @@ pub const PRIMITIVE_BOOLEAN: &str = "boolean";
 pub const PRIMITIVE_STRING: &str = "string";
 /// FFI・`this` 受け渡し用の不透明ポインタ（LLVM `ptr`）。
 pub const PRIMITIVE_NATIVE: &str = "native";
+pub const PRIMITIVE_VOID: &str = "void";
 /// ORM 仮引数: テーブルハンドル（`from(table: table)`）。
 pub const SQL_TABLE_TYPE: &str = "table";
 /// ORM 残余仮引数: 列ブランド（`select(...col: column)`）。
@@ -67,6 +68,8 @@ pub enum ValType {
     SqlTableParam,
     /// メソッド仮引数 `column`（実引数は `ColumnBrand` のみ）。
     SqlColumnParam,
+    /// メソッド戻り `void`（lifecycle 等）。
+    Void,
 }
 
 fn resolve_named_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagnostic> {
@@ -402,6 +405,7 @@ pub(crate) fn primitive_name_to_val(name: &str) -> Option<ValType> {
         PRIMITIVE_BOOLEAN => Some(ValType::Bool),
         PRIMITIVE_STRING => Some(ValType::String),
         PRIMITIVE_NATIVE => Some(ValType::Native),
+        PRIMITIVE_VOID => Some(ValType::Void),
         _ => None,
     }
 }
@@ -506,9 +510,25 @@ fn infer_method_return_core(
     };
     if let Some(rt) = &method.return_type_name {
         let declared = resolve_method_return_type(di, rt)?;
+        if matches!(declared, ValType::Void) {
+            for stmt in &method.body.stmts {
+                if let Stmt::Return(_) = stmt {
+                    return Err(Diagnostic::new(format!(
+                        "{where_at}: void メソッドに return は書けません"
+                    )));
+                }
+            }
+            return finish_method_return_ty(
+                di,
+                class,
+                method,
+                ValType::Void,
+                enforce_http_return_rules,
+                &where_at,
+            );
+        }
         for stmt in &method.body.stmts {
-            if let Stmt::Return(expr) = stmt {
-                let got = infer_expr(&mut ctx, expr, &where_at)?;
+            if let Some(got) = return_type_from_stmt(&mut ctx, stmt, &where_at)? {
                 if !method_return_compatible(&declared, &got) {
                     return Err(Diagnostic::new(format!(
                         "{where_at}: return の型 {got:?} は宣言 {declared:?} と一致しません"
@@ -571,6 +591,20 @@ pub(crate) struct MethodTypes<'a> {
     pub(crate) extra_structs: &'a mut HashMap<String, StructDecl>,
     pub(crate) params: HashMap<String, ValType>,
     pub(crate) locals: HashMap<String, ValType>,
+}
+
+// Handle bindings share the lifetime of the local environment, but are never
+// values. The ':' cannot occur in a source identifier. In particular no user
+// class name or inferred local type can grant the authority to resolve.
+pub(crate) fn scope_binding_key(binding: &str) -> String {
+    format!(":scope:{binding}")
+}
+
+fn bound_scope<'a>(ctx: &'a MethodTypes<'_>, name: &str) -> Option<&'a str> {
+    match ctx.locals.get(&scope_binding_key(name)) {
+        Some(ValType::ClassInstance(scope)) => Some(scope),
+        _ => None,
+    }
 }
 
 pub fn method_variadic_param<'a>(method: &'a MethodDecl) -> Option<&'a MethodParam> {
@@ -795,7 +829,8 @@ fn return_type_from_stmt(
             }
             return_types_from_block(ctx, body, where_at)
         }
-        Stmt::Expr(_) => Ok(None),
+        // A callback cannot return from its enclosing method or declare a local in it.
+        Stmt::WithScope { .. } | Stmt::SetField { .. } | Stmt::Expr(_) => Ok(None),
     }
 }
 
@@ -848,8 +883,16 @@ pub(crate) fn infer_expr(
             "null リテラルは struct 初期化など期待型が決まる文脈でのみ使えます",
         )),
         Expr::String(_) => Ok(ValType::String),
-        Expr::This => Ok(ValType::ClassInstance(ctx.class.name.clone())),
+        Expr::This => {
+            if ctx.di.decorator_artifacts.class_scopes.contains_key(&ctx.class.name) {
+                return Err(err(where_at, "スコープ所有の this は生の参照として渡せません"));
+            }
+            Ok(ValType::ClassInstance(ctx.class.name.clone()))
+        }
         Expr::Variable { name, span } => {
+            if bound_scope(ctx, name).is_some() {
+                return Err(span_diag(span, format!("スコープ引数 `{name}` は resolve<T>() の受け手としてのみ使えます")));
+            }
             if let Some(ty) = ctx.params.get(name) {
                 return Ok(ty.clone());
             }
@@ -960,6 +1003,12 @@ pub(crate) fn infer_expr(
             if matches!(object.as_ref(), Expr::This) {
                 let ty_name = field_type(ctx.class, field)
                     .ok_or_else(|| err(where_at, format!("未知のフィールドです: {field}")))?;
+                if is_private_double(ctx.class, field) {
+                    return Ok(ValType::Double);
+                }
+                if ty_name == PRIMITIVE_NATIVE {
+                    return Ok(ValType::Native);
+                }
                 if is_primitive_type(ty_name) {
                     return Err(err(
                         where_at,
@@ -968,9 +1017,33 @@ pub(crate) fn infer_expr(
                         ),
                     ));
                 }
+                if ctx.di.decorator_artifacts.class_scopes.contains_key(ty_name) {
+                    return Err(err(where_at, format!("スコープ所有の this.{field} は生の参照として渡せません")));
+                }
                 return Ok(ValType::ClassInstance(ty_name.to_string()));
             }
             let ot = infer_expr(ctx, object, where_at)?;
+            if let ValType::ClassInstance(class_name) = ot {
+                let nested = ctx
+                    .di
+                    .classes
+                    .get(&class_name)
+                    .ok_or_else(|| err(where_at, format!("クラスが見つかりません: {class_name}")))?;
+                let ty_name = field_type(nested, field)
+                    .ok_or_else(|| err(where_at, format!("未知のフィールドです: {field}")))?;
+                if ty_name == PRIMITIVE_NATIVE {
+                    return Ok(ValType::Native);
+                }
+                if is_primitive_type(ty_name) {
+                    return Err(err(
+                        where_at,
+                        format!(
+                            "{class_name}.{field} は値として使えません（メソッド呼び出しを使ってください）"
+                        ),
+                    ));
+                }
+                return Ok(ValType::ClassInstance(ty_name.to_string()));
+            }
             if let ValType::TableHandle { sql_table } = ot {
                 if let Some(ty) = crate::sem::pg_query::resolve_column_ref_on_table(
                     &ctx.di.decorator_artifacts.table_catalog,
@@ -1023,8 +1096,15 @@ pub(crate) fn infer_expr(
             args,
             span,
         } => {
+            if method == "resolve" && !type_args.is_empty() && resolved_receiver(ctx, expr)?.is_some() {
+                return Err(span_diag(span, "resolve<T>() の生の参照は値として使えません（直後にメソッドを呼んでください）"));
+            }
             if let Expr::MethodCall { .. } = receiver.as_ref() {
-                let recv_ty = infer_expr(ctx, receiver, where_at)?;
+                let scoped = resolved_receiver(ctx, receiver)?;
+                let recv_ty = match scoped {
+                    Some(class) => ValType::ClassInstance(class.to_owned()),
+                    None => infer_expr(ctx, receiver, where_at)?,
+                };
                 let ValType::ClassInstance(recv_class) = recv_ty else {
                     return Err(span_diag(
                         span,
@@ -1045,6 +1125,9 @@ pub(crate) fn infer_expr(
                             format!("class {recv_class} にメソッド {method} がありません"),
                         )
                     })?;
+                if scoped.is_some() && !type_args.is_empty() {
+                    return Err(span_diag(span, "resolve したインスタンスのメソッドに型引数は付けられません"));
+                }
                 check_method_call_args(ctx, m, args, span, where_at, ctx.di)?;
                 if recv_class == crate::sem::pg_query::PG_QUERY_CLASS && method == "many" {
                     if !args.is_empty() {
@@ -1058,7 +1141,18 @@ pub(crate) fn infer_expr(
                             )
                         });
                 }
-                return method_return_type(ctx.di, &recv_class, method);
+                let result = method_return_type(ctx.di, &recv_class, method)?;
+                if scoped.is_some() && matches!(result, ValType::ClassInstance(_) | ValType::Native) {
+                    return Err(span_diag(span, "resolve したインスタンスのメソッドから生の参照を取り出せません"));
+                }
+                return Ok(result);
+            }
+            if let Expr::Variable { name, .. } = receiver.as_ref() {
+                if bound_scope(ctx, name).is_some() {
+                    return Err(span_diag(span, format!(
+                        "スコープ引数 `{name}` は `{name}.resolve<T>().method(...)` の形でのみ使えます"
+                    )));
+                }
             }
             if let Expr::Variable { name, .. } = receiver.as_ref() {
                 if name == KV_BUILTIN {
@@ -1210,20 +1304,64 @@ pub(crate) fn infer_expr(
             check_method_call_args(ctx, m, args, span, where_at, ctx.di)?;
             method_return_type(ctx.di, &recv_class, method)
         }
-        Expr::Call { callee, args, .. } => infer_extern_call(ctx, callee, args, where_at),
+        Expr::Call { callee, args, .. } => {
+            if bound_scope(ctx, callee).is_some() {
+                return Err(err(where_at, format!("スコープ引数 `{callee}` は関数ではありません")));
+            }
+            infer_extern_call(ctx, callee, args, where_at)
+        }
         Expr::Assign { name, value } => {
+            if bound_scope(ctx, name).is_some() {
+                return Err(err(where_at, format!("スコープ引数 `{name}` に代入できません")));
+            }
             let vt = infer_expr(ctx, value, where_at)?;
-            if let Some(local) = ctx.locals.get(name) {
-                if *local != vt {
-                    return Err(err(
-                        where_at,
-                        format!("変数 {name} への代入の型が一致しません"),
-                    ));
-                }
+            let local = ctx.locals.get(name).ok_or_else(|| {
+                err(where_at, format!("代入先のローカル変数がありません: {name}"))
+            })?;
+            if *local != vt {
+                return Err(err(
+                    where_at,
+                    format!("変数 {name} への代入の型が一致しません"),
+                ));
             }
             Ok(vt)
         }
     }
+}
+
+/// Only this immediate receiver position consumes a resolve. No expression
+/// type is ever assigned to the borrowed instance or to the callback handle.
+fn resolved_receiver<'a>(
+    ctx: &MethodTypes<'_>,
+    expr: &'a Expr,
+) -> Result<Option<&'a str>, Diagnostic> {
+    let Expr::MethodCall { receiver, method, type_args, args, span } = expr else {
+        return Ok(None);
+    };
+    let Expr::Variable { name, .. } = receiver.as_ref() else { return Ok(None) };
+    let Some(scope) = bound_scope(ctx, name) else { return Ok(None) };
+    let [target] = type_args.as_slice() else {
+        return Err(span_diag(span, "スコープ引数には resolve<T>() の型引数が 1 個必要です"));
+    };
+    if method != "resolve" || !args.is_empty() {
+        return Err(span_diag(span, "スコープ引数には引数なしの resolve<T>() のみ使えます"));
+    }
+    if !ctx.di.classes.contains_key(target) {
+        return Err(span_diag(span, format!("resolve<{target}>: class `{target}` が見つかりません")));
+    }
+    if ctx.di.decorator_artifacts.class_scopes.get(target).map(String::as_str) != Some(scope) {
+        return Err(span_diag(span, format!(
+            "resolve<{target}>: @Scoped({scope}) の class のみ解決できます（親の依存はコンストラクタで注入してください）"
+        )));
+    }
+    Ok(Some(target))
+}
+
+pub(crate) fn is_private_double(class: &ClassDecl, field: &str) -> bool {
+    let mut fields = class.instance_fields.iter().filter(|f| f.name == field);
+    fields.next().is_some_and(|f| f.type_name == PRIMITIVE_DOUBLE)
+        && fields.next().is_none()
+        && !class.ctor_params.iter().any(|p| p.name == field)
 }
 
 fn check_struct_literal(
@@ -2038,10 +2176,17 @@ fn infer_extern_call(
 
 fn field_type<'a>(class: &'a ClassDecl, field: &str) -> Option<&'a str> {
     class
-        .ctor_params
+        .instance_fields
         .iter()
-        .find(|p| p.name == field)
-        .map(|p| p.type_name.as_str())
+        .find(|f| f.name == field)
+        .map(|f| f.type_name.as_str())
+        .or_else(|| {
+            class
+                .ctor_params
+                .iter()
+                .find(|p| p.name == field)
+                .map(|p| p.type_name.as_str())
+        })
 }
 
 fn err(where_at: &str, message: impl Into<String>) -> Diagnostic {

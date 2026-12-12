@@ -169,19 +169,8 @@ fn walk_pg_many_stmts(
 }
 
 fn walk_pg_many_expr(e: &Expr, di: &ResolvedDi, out: &mut HashSet<String>) {
-    let catalog = &di.decorator_artifacts.table_catalog;
-    if let Expr::MethodCall {
-        receiver,
-        method,
-        args,
-        ..
-    } = e
-    {
-        if method == "many" {
-            if let Ok(Some(plan)) = plan_pg_many_call(catalog, receiver, args) {
-                out.insert(plan.row_struct.clone());
-            }
-        }
+    if let Ok(Some(plan)) = plan_pg_many_call(di, None, e) {
+        out.insert(plan.row_struct);
     }
     walk_pg_many_subexprs(e, di, out);
 }
@@ -911,6 +900,7 @@ mod tests {
             classes: HashMap::new(),
             structs: HashMap::from([(row.name.clone(), row)]),
             extern_fns: HashMap::new(),
+            query_templates: Vec::new(),
             providers: vec![],
             scope_providers: Default::default(),
             entry_class: "App".to_string(),

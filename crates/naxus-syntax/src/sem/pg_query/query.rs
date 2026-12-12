@@ -7,43 +7,31 @@ use crate::sem::pg_query::plan::plan_pg_many_call;
 use crate::sem::pg_query::projection::{anon_row_type_from_struct_name, ensure_projection_struct};
 use crate::sem::types::{MethodTypes, ValType};
 
-pub const PG_QUERY_CLASS: &str = "PgQuery";
-
 fn err(where_at: &str, msg: impl Into<String>) -> Diagnostic {
     Diagnostic::new(format!("{}: {}", where_at, msg.into()))
 }
 
 pub fn try_infer_pg_many_return(
     ctx: &mut MethodTypes<'_>,
-    select_chain: &Expr,
+    call: &Expr,
     where_at: &str,
 ) -> Result<Option<ValType>, Diagnostic> {
     let catalog = &ctx.di.decorator_artifacts.table_catalog;
     if catalog.is_empty() {
         return Ok(None);
     }
-    let plan = plan_pg_many_call(catalog, select_chain, &[]).map_err(|e| err(where_at, e))?;
+    let plan = plan_pg_many_call(ctx.di, Some(ctx.class), call).map_err(|e| err(where_at, e))?;
     let Some(plan) = plan else {
         return Ok(None);
     };
-    let entry = catalog
-        .iter()
-        .find(|e| e.row_struct_name == plan.row_struct)
-        .or_else(|| {
-            catalog.iter().find(|e| {
-                plan.row_struct
-                    .starts_with(&format!("{}_", e.row_struct_name))
-            })
-        })
-        .ok_or_else(|| err(where_at, "内部エラー: catalog と projection"))?;
-    let proj = if plan.row_struct == entry.row_struct_name {
-        plan.row_struct.clone()
+    let proj = if plan.row_struct == plan.row_base {
+        plan.row_struct
     } else {
         ensure_projection_struct(
             ctx.extra_structs,
             &ctx.di.structs,
             catalog,
-            &entry.row_struct_name,
+            plan.row_base,
             &plan.columns,
         )
         .map_err(|m| err(where_at, m))?

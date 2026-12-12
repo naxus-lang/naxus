@@ -16,6 +16,7 @@ use crate::sem::types::{
 const ALLOWED_BINOPS: &[&str] = &["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!="];
 
 pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
+    crate::sem::pg_query::check_template(di)?;
     let class_names: Vec<String> = di
         .classes
         .keys()
@@ -33,6 +34,9 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
             .expect("class name from keys")
             .clone();
         for method in class.methods.iter() {
+            if crate::sem::pg_query::is_compile_time_pg_chain_method(di, &class.name, &method.name) {
+                continue; // Checked together by check_template, including non-DI methods.
+            }
             let where_at = format!("class {}.{}()", class.name, method.name);
             let param_types = method_param_types(di, method)?;
             let mut projection_structs = HashMap::new();
@@ -168,15 +172,18 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
             check_expr(ctx, expr, where_at)?;
         }
         Stmt::SetField { field, value } => {
-            if !is_private_double(ctx.class, field) {
-                return Err(err(where_at, format!(
-                    "this.{field} への代入は private double フィールドのみです（コンストラクタ依存は変更できません）"
-                )));
-            }
+            let expected = match crate::sem::types::private_field_type(ctx.class, field) {
+                Some("double") => ValType::Double,
+                Some("native") if matches!(value, Expr::Null) => return Ok(()),
+                Some("native") => ValType::Native,
+                _ => return Err(err(where_at, format!(
+                    "this.{field} への代入は private double / native フィールドのみです（コンストラクタ依存は変更できません）"
+                ))),
+            };
             check_expr_uses_locals(value, where_at, &ctx.moved_locals)?;
             check_expr(ctx, value, where_at)?;
-            if infer_expr(&mut ctx.types_ctx(), value, where_at)? != ValType::Double {
-                return Err(err(where_at, format!("this.{field} への代入には double の値が必要です")));
+            if infer_expr(&mut ctx.types_ctx(), value, where_at)? != expected {
+                return Err(err(where_at, format!("this.{field} への代入には {expected:?} の値が必要です")));
             }
         }
         Stmt::WithScope { field, scope, binding, body } => {

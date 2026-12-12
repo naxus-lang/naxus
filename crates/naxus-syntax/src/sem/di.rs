@@ -26,6 +26,8 @@ pub struct ResolvedDi {
     pub classes: HashMap<String, ClassDecl>,
     pub structs: HashMap<String, StructDecl>,
     pub extern_fns: HashMap<String, FunctionAst>,
+    /// Validated once by check; shared by type inference and IR generation.
+    pub query_templates: Vec<crate::sem::pg_query::Template>,
     pub providers: Vec<String>,
     /// Boundary kind → per-opening providers, dependencies first. Never part of the app arena.
     pub scope_providers: BTreeMap<String, Vec<String>>,
@@ -141,6 +143,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
         classes,
         structs,
         extern_fns,
+        query_templates: Vec::new(),
         providers,
         scope_providers,
         entry_class: ENTRY_CLASS.to_string(),
@@ -753,16 +756,6 @@ fn expr_uses_string_eq(expr: &crate::ast::Expr) -> bool {
 }
 
 fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, FunctionAst>) {
-    let runtime_abort = FunctionAst {
-        name: "naxus_runtime_abort".to_string(),
-        params: vec![],
-        return_type_name: "void".to_string(),
-        body: None,
-        is_extern: true,
-    };
-    extern_fns
-        .entry(runtime_abort.name.clone())
-        .or_insert(runtime_abort);
     let eq = FunctionAst {
         name: "naxus_string_eq".to_string(),
         params: vec![
@@ -895,49 +888,6 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
 }
 
 fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, FunctionAst>) {
-    let connect = FunctionAst {
-        name: "naxus_pg_connect".to_string(),
-        params: vec![MethodParam {
-            name: "conninfo".to_string(),
-            type_name: "string".to_string(),
-                is_variadic: false,
-        }],
-        return_type_name: "native".to_string(),
-        body: None,
-        is_extern: true,
-    };
-    extern_fns.entry(connect.name.clone()).or_insert(connect);
-    let close = FunctionAst {
-        name: "naxus_pg_close".to_string(),
-        params: vec![MethodParam {
-            name: "conn".to_string(),
-            type_name: "native".to_string(),
-                is_variadic: false,
-        }],
-        return_type_name: "double".to_string(),
-        body: None,
-        is_extern: true,
-    };
-    extern_fns.entry(close.name.clone()).or_insert(close);
-    let scalar = FunctionAst {
-        name: "naxus_pg_scalar".to_string(),
-        params: vec![
-            MethodParam {
-                name: "conn".to_string(),
-                type_name: "native".to_string(),
-                is_variadic: false,
-            },
-            MethodParam {
-                name: "sql".to_string(),
-                type_name: "string".to_string(),
-                is_variadic: false,
-            },
-        ],
-        return_type_name: "double".to_string(),
-        body: None,
-        is_extern: true,
-    };
-    extern_fns.entry(scalar.name.clone()).or_insert(scalar);
     let conn_open = FunctionAst {
         name: "naxus_pg_connection_open".to_string(),
         params: vec![MethodParam {
@@ -987,91 +937,6 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
     extern_fns
         .entry(conn_close.name.clone())
         .or_insert(conn_close);
-    let ds_open = FunctionAst {
-        name: "naxus_pg_ds_open".to_string(),
-        params: vec![
-            MethodParam {
-                name: "pg".to_string(),
-                type_name: "native".to_string(),
-                is_variadic: false,
-            },
-            MethodParam {
-                name: "conninfo".to_string(),
-                type_name: "string".to_string(),
-                is_variadic: false,
-            },
-        ],
-        return_type_name: "double".to_string(),
-        body: None,
-        is_extern: true,
-    };
-    extern_fns.entry(ds_open.name.clone()).or_insert(ds_open);
-    let ds_close = FunctionAst {
-        name: "naxus_pg_ds_close".to_string(),
-        params: vec![MethodParam {
-            name: "pg".to_string(),
-            type_name: "native".to_string(),
-                is_variadic: false,
-        }],
-        return_type_name: "double".to_string(),
-        body: None,
-        is_extern: true,
-    };
-    extern_fns.entry(ds_close.name.clone()).or_insert(ds_close);
-    let ds_select = FunctionAst {
-        name: "naxus_pg_ds_select".to_string(),
-        params: vec![
-            MethodParam {
-                name: "ds_handle".to_string(),
-                type_name: "native".to_string(),
-                is_variadic: false,
-            },
-            MethodParam {
-                name: "sql".to_string(),
-                type_name: "string".to_string(),
-                is_variadic: false,
-            },
-        ],
-        return_type_name: "double".to_string(),
-        body: None,
-        is_extern: true,
-    };
-    extern_fns.entry(ds_select.name.clone()).or_insert(ds_select);
-    let query_begin = FunctionAst {
-        name: "naxus_pg_query_begin".to_string(),
-        params: vec![
-            MethodParam {
-                name: "ds_handle".to_string(),
-                type_name: "native".to_string(),
-                is_variadic: false,
-            },
-            MethodParam {
-                name: "table".to_string(),
-                type_name: "native".to_string(),
-                is_variadic: false,
-            },
-        ],
-        return_type_name: "native".to_string(),
-        body: None,
-        is_extern: true,
-    };
-    extern_fns
-        .entry(query_begin.name.clone())
-        .or_insert(query_begin);
-    let query_many = FunctionAst {
-        name: "naxus_pg_query_many".to_string(),
-        params: vec![MethodParam {
-            name: "query".to_string(),
-            type_name: "native".to_string(),
-            is_variadic: false,
-        }],
-        return_type_name: "native".to_string(),
-        body: None,
-        is_extern: true,
-    };
-    extern_fns
-        .entry(query_many.name.clone())
-        .or_insert(query_many);
     let ds_begin = FunctionAst {
         name: "naxus_pg_ds_begin_request_txn".to_string(),
         params: vec![MethodParam {

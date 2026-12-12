@@ -262,6 +262,7 @@ fn validate_all_struct_fields(
         classes: HashMap::new(),
         structs: structs.clone(),
         extern_fns: HashMap::new(),
+        query_templates: Vec::new(),
         providers: vec![],
         scope_providers: Default::default(),
         entry_class: ENTRY_CLASS.to_string(),

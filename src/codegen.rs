@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 
 mod scopes;
+#[cfg(test)]
+mod pg_tests;
 use scopes::{emitted_providers, ScopeFrame, APP_SCOPE};
 
 use naxus_syntax::ast::{
@@ -64,18 +66,9 @@ pub fn emit_module(program: &Program, storage: DiStorage) -> Result<String, Stri
     out.push_str("declare double @naxus_kv_set(ptr, ptr)\n");
     out.push_str("declare ptr @naxus_kv_get(ptr)\n");
     out.push_str("declare double @naxus_kv_del(ptr)\n");
-    out.push_str("declare ptr @naxus_pg_connect(ptr)\n");
-    out.push_str("declare double @naxus_pg_close(ptr)\n");
-    out.push_str("declare double @naxus_pg_scalar(ptr, ptr)\n");
     out.push_str("declare ptr @naxus_pg_connection_open(ptr)\n");
     out.push_str("declare double @naxus_pg_connection_scalar(ptr, ptr)\n");
     out.push_str("declare double @naxus_pg_connection_close(ptr)\n");
-    out.push_str("declare double @naxus_pg_ds_open(ptr, ptr)\n");
-    out.push_str("declare double @naxus_pg_ds_close(ptr)\n");
-    out.push_str("declare double @naxus_pg_ds_select(ptr, ptr)\n");
-    out.push_str("declare ptr @naxus_pg_query_begin(ptr, ptr)\n");
-    out.push_str("declare ptr @naxus_pg_query_many(ptr)\n");
-    out.push_str("declare ptr @naxus_pg_ds_query_json(ptr, ptr)\n");
     out.push_str("declare i64 @naxus_json_array_len(ptr)\n");
     out.push_str("declare ptr @naxus_json_array_at(ptr, i64)\n");
     out.push_str("declare ptr @naxus_list_ptr_new()\n");
@@ -315,6 +308,9 @@ fn emit_class_methods(
         out.push_str(&emit_class_init(class)?);
         out.push('\n');
         for method in &class.methods {
+            if naxus_syntax::is_compile_time_pg_chain_method(di, name, &method.name) {
+                continue;
+            }
             out.push_str(&emit_class_method(di, class, method, string_literals)?);
             out.push('\n');
         }
@@ -566,11 +562,18 @@ fn emit_inits_and_run(
         scopes::emit_app_scope_table(s, di, instances)?;
     }
 
-    if di.providers.iter().any(|p| p == PG_ADAPTER_CLASS) {
-        if let Some(inst) = instances.get(PG_ADAPTER_CLASS) {
-            emit_lifecycle_method_call(s, di, PG_ADAPTER_CLASS, "open", inst)?;
-        }
+    let adapter = instances.get(PG_ADAPTER_CLASS);
+    let checked_open = if let Some(inst) = adapter {
+        emit_lifecycle_method_call(s, di, PG_ADAPTER_CLASS, "open", inst)?
+    } else {
+        false
+    };
+    if checked_open {
+        s.push_str("  %opened = fcmp oeq double %open.status, 0.0\n");
+        s.push_str("  br i1 %opened, label %app.run, label %open.failed\n");
+        s.push_str("open.failed:\n  br label %app.done\napp.run:\n");
     }
+    let result = if checked_open { "%run.result" } else { "%ret" };
 
     let entry_ptr = instances
         .get(&di.entry_class)
@@ -580,12 +583,12 @@ fn emit_inits_and_run(
     let sym = method_symbol(&di.entry_class, &di.entry_method);
     match run_ret {
         ValType::Double => {
-            s.push_str(&format!("  %ret = call double @{sym}(ptr {entry_ptr})\n"));
+            s.push_str(&format!("  {result} = call double @{sym}(ptr {entry_ptr})\n"));
         }
         ValType::String => {
             s.push_str(&format!("  %ret_s = call ptr @{sym}(ptr {entry_ptr})\n"));
             s.push_str("  call void @naxus_print_string(ptr %ret_s)\n");
-            s.push_str("  %ret = fadd double 0.0, 0.0\n");
+            s.push_str(&format!("  {result} = fadd double 0.0, 0.0\n"));
         }
         ValType::Int | ValType::Bool => {
             return Err("App.run() の戻りは double または string である必要があります".to_string());
@@ -613,10 +616,12 @@ fn emit_inits_and_run(
         }
     }
 
-    if di.providers.iter().any(|p| p == PG_ADAPTER_CLASS) {
-        if let Some(inst) = instances.get(PG_ADAPTER_CLASS) {
-            emit_lifecycle_method_call(s, di, PG_ADAPTER_CLASS, "close", inst)?;
-        }
+    if let Some(inst) = adapter {
+        emit_lifecycle_method_call(s, di, PG_ADAPTER_CLASS, "close", inst)?;
+    }
+    if checked_open {
+        s.push_str("  br label %app.done\napp.done:\n");
+        s.push_str("  %ret = phi double [ %open.status, %open.failed ], [ %run.result, %app.run ]\n");
     }
 
     Ok(())
@@ -628,20 +633,20 @@ fn emit_lifecycle_method_call(
     class_name: &str,
     method: &str,
     inst: &str,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let ret = method_return_type(di, class_name, method).map_err(|d| d.to_string())?;
     let sym = method_symbol(class_name, method);
-  let llvm = llvm_val_type(&ret);
+    let llvm = llvm_val_type(&ret);
     if matches!(ret, ValType::Void) {
         s.push_str(&format!("  call void @{sym}(ptr {inst})\n"));
     } else if matches!(ret, ValType::Double) {
-        s.push_str(&format!("  call double @{sym}(ptr {inst})\n"));
+        s.push_str(&format!("  %{method}.status = call double @{sym}(ptr {inst})\n"));
     } else {
         return Err(format!(
             "bootstrap lifecycle {class_name}.{method}(): 想定外の戻り型 {llvm}"
         ));
     }
-    Ok(())
+    Ok(ret == ValType::Double)
 }
 
 fn init_call(
@@ -814,26 +819,37 @@ impl<'a> FnEmit<'a> {
             type_name_mangled(&class_name)
         ));
         self.emit_line(format!("  {pg_inst} = load ptr, ptr {tmp_gep}, align 8"));
-        let ds_handle = self.emit_pg_ds_handle_from_pg_inst(pg_inst)?;
-        self.txn_pg_owner = Some(ds_handle.clone());
+        let ds_handle = self.transaction_handle(&pg_inst)?;
+        self.txn_pg_owner = Some(pg_inst);
         self.emit_line(format!(
-            "  call double @naxus_pg_ds_begin_request_txn(ptr {ds_handle})"
+            "  %txn.status = call double @naxus_pg_ds_begin_request_txn(ptr {ds_handle})"
         ));
         Ok(())
+    }
+
+    fn transaction_handle(&mut self, owner: &str) -> Result<String, String> {
+        let field = self.di.and_then(|di| di.query_templates.iter()
+            .find(|t| t.owner == PG_TXN_OWNER_CLASS))
+            .map(|t| t.handle_field.as_str()).unwrap_or("handle");
+        self.emit_pg_handle(PG_TXN_OWNER_CLASS, owner, field)
     }
 
     fn emit_transactional_end(&mut self) -> Result<(), String> {
         if !self.transactional {
             return Ok(());
         }
-        let Some(ds) = self.txn_pg_owner.as_ref() else {
+        let Some(owner) = self.txn_pg_owner.clone() else {
             return Err(
                 "@Transactional を使うには DI グラフに Pg が必要です".to_string(),
             );
         };
-        self.emit_line(format!(
-            "  call double @naxus_pg_ds_end_request_txn(ptr {ds}, double 1.0)"
-        ));
+        // Keep the owner, not a potentially closed libpq pointer, across the user method.
+        let current = self.transaction_handle(&owner)?;
+        let started = self.fresh_tmp();
+        let handle = self.fresh_tmp();
+        self.emit_line(format!("  {started} = fcmp oeq double %txn.status, 0.0"));
+        self.emit_line(format!("  {handle} = select i1 {started}, ptr {current}, ptr null"));
+        self.emit_line(format!("  call double @naxus_pg_ds_end_request_txn(ptr {handle}, double 1.0)"));
         Ok(())
     }
 
@@ -1322,9 +1338,13 @@ impl<'a> FnEmit<'a> {
             }
             Stmt::SetField { field, value } => {
                 let (addr, ty) = self.this_field_address(field)?;
+                if ty == ValType::Native && matches!(value, Expr::Null) {
+                    self.store_val(&addr, ty, "null")?;
+                    return Ok(None);
+                }
                 let (v, value_ty) = self.emit_expr(value)?;
-                if ty != ValType::Double || value_ty != ValType::Double {
-                    return Err(format!("this.{field} への代入は double のみです"));
+                if !matches!(ty, ValType::Double | ValType::Native) || value_ty != ty {
+                    return Err(format!("this.{field} への代入の型が一致しません"));
                 }
                 self.store_val(&addr, ty, &v)?;
                 Ok(None)
@@ -1977,15 +1997,11 @@ impl<'a> FnEmit<'a> {
 
     fn try_emit_pg_query_many(
         &mut self,
-        select_chain: &Expr,
-        args: &[Expr],
+        call: &Expr,
     ) -> Option<Result<(String, ValType), String>> {
-        if !args.is_empty() {
-            return Some(Err("many() に引数は付けられません".to_string()));
-        }
         let di = self.di?;
-        let catalog = &di.decorator_artifacts.table_catalog;
-        let plan = match plan_pg_many_call(catalog, select_chain, args) {
+        let caller = di.classes.get(&self.method_ctx.as_ref()?.class_name)?;
+        let plan = match plan_pg_many_call(di, Some(caller), call) {
             Ok(Some(p)) => p,
             Ok(None) => return None,
             Err(e) => return Some(Err(e)),
@@ -1996,20 +2012,14 @@ impl<'a> FnEmit<'a> {
                 plan.row_struct
             )));
         }
-        let pg_expr = match Self::pg_receiver_from_many_chain(select_chain) {
-            Some(e) => e,
-            None => return None,
-        };
-        let (pg_inst, pg_ty) = match self.emit_expr(pg_expr) {
+        let (pg_inst, pg_ty) = match self.emit_expr(plan.receiver) {
             Ok(v) => v,
             Err(e) => return Some(Err(e)),
         };
-        if !matches!(pg_ty, ValType::ClassInstance(ref n) if n == "Pg") {
-            return Some(Err(
-                "from.select.many の接続は class Pg である必要があります".to_string(),
-            ));
+        if !matches!(pg_ty, ValType::ClassInstance(ref n) if n == plan.owner) {
+            return None;
         }
-        let ds_handle = match self.emit_pg_ds_handle_from_pg_inst(pg_inst) {
+        let ds_handle = match self.emit_pg_handle(plan.owner, &pg_inst, plan.handle_field) {
             Ok(h) => h,
             Err(e) => return Some(Err(e)),
         };
@@ -2022,6 +2032,7 @@ impl<'a> FnEmit<'a> {
         self.emit_line(format!(
             "  {root} = call ptr @naxus_json_parse_value(ptr {json_ptr})"
         ));
+        self.emit_line(format!("  call void @free(ptr {json_ptr})"));
         let arr = self.fresh_tmp();
         self.emit_line(format!(
             "  {arr} = call ptr @naxus_json_value_as_array(ptr {root})"
@@ -2145,39 +2156,12 @@ impl<'a> FnEmit<'a> {
         Ok((self.load_local(&addr, &ty), ty))
     }
 
-    fn pg_handle_field_index(&self) -> Result<u32, String> {
-        let di = self
-            .di
-            .as_ref()
-            .ok_or_else(|| "内部エラー: DI がありません".to_string())?;
-        let pg = di
-            .classes
-            .get("Pg")
-            .ok_or_else(|| "内部エラー: class Pg がありません".to_string())?;
-        pg.instance_fields
-            .iter()
-            .position(|f| f.name == "handle")
-            .map(|i| i as u32)
-            .or_else(|| {
-                let base = pg.instance_fields.len() as u32;
-                pg.ctor_params
-                    .iter()
-                    .position(|p| p.name == "handle")
-                    .map(|i| base + i as u32)
-            })
-            .ok_or_else(|| "class Pg に handle: native フィールドが必要です".to_string())
-    }
-
-    fn emit_pg_ds_handle_from_pg_inst(&mut self, pg_inst: String) -> Result<String, String> {
-        let idx = self.pg_handle_field_index()?;
-        let gep = self.fresh_tmp();
-        self.emit_line(format!(
-            "  {gep} = getelementptr {}, ptr {pg_inst}, i32 0, i32 {idx}",
-            type_name("Pg")
-        ));
-        let loaded = self.fresh_tmp();
-        self.emit_line(format!("  {loaded} = load ptr, ptr {gep}, align 8"));
-        Ok(loaded)
+    fn emit_pg_handle(&mut self, owner: &str, pg_inst: &str, field: &str) -> Result<String, String> {
+        let (handle, ty) = self.emit_class_field_load(owner, pg_inst, field)?;
+        if ty != ValType::Native {
+            return Err(format!("{owner}.{field} は native である必要があります"));
+        }
+        Ok(handle)
     }
 
     fn emit_class_field_load(
@@ -2217,34 +2201,6 @@ impl<'a> FnEmit<'a> {
         ));
         let ty = class_field_val_type(field_ty);
         Ok((self.load_local(&gep, &ty), ty))
-    }
-
-    fn pg_receiver_from_many_chain(select_chain: &Expr) -> Option<&Expr> {
-        let Expr::MethodCall {
-            receiver: select_recv,
-            method: select_method,
-            args: select_args,
-            ..
-        } = select_chain
-        else {
-            return None;
-        };
-        if select_method != "select" || select_args.is_empty() {
-            return None;
-        }
-        let Expr::MethodCall {
-            receiver: from_recv,
-            method: from_method,
-            args: from_args,
-            ..
-        } = select_recv.as_ref()
-        else {
-            return None;
-        };
-        if from_method != "from" || from_args.len() != 1 {
-            return None;
-        }
-        Some(from_recv.as_ref())
     }
 
     fn emit_expr(&mut self, expr: &Expr) -> Result<(String, ValType), String> {
@@ -2381,8 +2337,8 @@ impl<'a> FnEmit<'a> {
                 span: _,
             } => {
                 let scoped_receiver = self.scoped_receiver(receiver)?;
-                if scoped_receiver.is_none() && method == "many" {
-                    if let Some(r) = self.try_emit_pg_query_many(receiver, args) {
+                if scoped_receiver.is_none() && matches!(receiver.as_ref(), Expr::MethodCall { .. }) {
+                    if let Some(r) = self.try_emit_pg_query_many(expr) {
                         return r;
                     }
                 }
@@ -2673,28 +2629,16 @@ impl<'a> FnEmit<'a> {
         left: &Expr,
         right: &Expr,
     ) -> Result<(String, ValType), String> {
-        if matches!(op, "==" | "!=") {
-            if matches!(right, Expr::Null) {
-                if let Some((tag, ty)) = self.emit_nullable_tag_expr(left)? {
-                    return self.emit_nullable_null_compare(op, &tag, &ty);
-                }
+        if matches!(op, "==" | "!=") && (matches!(left, Expr::Null) || matches!(right, Expr::Null)) {
+            let value = if matches!(left, Expr::Null) { right } else { left };
+            if let Some((tag, ty)) = self.emit_nullable_tag_expr(value)? {
+                return self.emit_nullable_null_compare(op, &tag, &ty);
             }
-            if matches!(left, Expr::Null) {
-                if let Some((tag, ty)) = self.emit_nullable_tag_expr(right)? {
-                    return self.emit_nullable_null_compare(op, &tag, &ty);
-                }
-            }
+            let (ptr, ty) = self.emit_expr(value)?;
+            return self.emit_nullable_null_compare(op, &ptr, &ty);
         }
         let (lhs, lt) = self.emit_expr(left)?;
         let (rhs, rt) = self.emit_expr(right)?;
-        if matches!(op, "==" | "!=") {
-            if matches!(left, Expr::Null) {
-                return self.emit_nullable_null_compare(op, &rhs, &rt);
-            }
-            if matches!(right, Expr::Null) {
-                return self.emit_nullable_null_compare(op, &lhs, &lt);
-            }
-        }
         if matches!(op, "==" | "!=") && lt == ValType::String && rt == ValType::String {
             let eq = self.fresh_tmp();
             self.emit_line(format!(
@@ -2844,13 +2788,15 @@ impl<'a> FnEmit<'a> {
         ptr_v: &str,
         ty: &ValType,
     ) -> Result<(String, ValType), String> {
-        let ValType::Nullable(inner) = ty else {
-            return Err("null とは nullable 型だけ比較できます".to_string());
+        let inner = match ty {
+            ValType::Native => ty,
+            ValType::Nullable(inner) => inner.as_ref(),
+            _ => return Err("null と比較できるのは native / nullable 型のみです".to_string()),
         };
         let cmp = self.fresh_tmp();
         let pred = if op == "==" { "eq" } else { "ne" };
-        match inner.as_ref() {
-            ValType::String => {
+        match inner {
+            ValType::String | ValType::Native => {
                 self.emit_line(format!("  {cmp} = icmp {pred} ptr {ptr_v}, null"));
             }
             ValType::Int | ValType::Double | ValType::Bool => {

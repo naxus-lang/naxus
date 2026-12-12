@@ -1,9 +1,17 @@
+import { naxus_pg_ds_query_json } from 'packages/naxus-db-orm/pg-ffi.nx';
+
 class PgQuery<Table> {
-  select(...col: Column<Table, ?>): PgQuery<Table> {
+  private handle: native;
+  private table: table;
+  private columns: string;
+
+  select(...columns: Column<Table, ?>): PgQuery<Table> {
+    this.columns = columns.join(", ");
     return this;
   }
 
   many() {
-    return naxus_pg_query_many(this);
+    let sql = "SELECT " + this.columns + " FROM " + this.table.sqlIdentifier;
+    return Json.decode(naxus_pg_ds_query_json(this.handle, sql));
   }
 }

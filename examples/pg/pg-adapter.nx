@@ -1,4 +1,4 @@
-import { Pg } from './pg.nx';
+import { Pg } from 'stdlib/db/pg.nx';
 import { PgSettings } from './pg-settings.nx';
 
 class PgAdapter {

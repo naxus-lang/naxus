@@ -66,8 +66,3 @@ fn column_ref_from_expr(
         column: field.clone(),
     })
 }
-
-pub fn build_select_sql(table: &str, columns: &[String]) -> String {
-    let cols = columns.join(", ");
-    format!("SELECT {cols} FROM {table}")
-}

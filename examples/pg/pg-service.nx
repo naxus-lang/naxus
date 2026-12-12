@@ -1,13 +1,14 @@
-import { Pg } from './pg.nx';
+import { Pg } from 'stdlib/db/pg.nx';
 import { Transactional } from 'stdlib/db/transactional';
 import { users } from './schema/users.nx';
+import { UserRow } from './user-row.nx';
 
 class PgService {
   constructor(private pg: Pg) {}
 
   @Transactional()
   probe() {
-    let a: List<SelectRow_users> = this.pg.from(users).select(users.id, users.name).many();
+    let a: List<UserRow> = this.pg.from(users).select(users.id, users.name).many();
     let b = this.pg.from(users).select(users.id, users.name).many();
     console.log(a[0].id);
     console.log(a[0].name);

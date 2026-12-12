@@ -1,17 +1,29 @@
 import { PgQuery } from './pg-query.nx';
+import { naxus_pg_connect, naxus_pg_close, naxus_pg_scalar } from 'packages/naxus-db-orm/pg-ffi.nx';
 
 class Pg {
+  private handle: native;
+
   constructor(private settings: PgSettings) {}
 
   connect() {
-    return naxus_pg_ds_open(this, this.settings.conninfo());
+    if (this.handle == null) {
+      this.handle = naxus_pg_connect(this.settings.conninfo());
+    }
+    return this.handle == null ? -1.0 : 0.0;
   }
 
   disconnect() {
-    return naxus_pg_ds_close(this);
+    let result = naxus_pg_close(this.handle);
+    this.handle = null;
+    return result;
+  }
+
+  scalar(sql: string): double {
+    return naxus_pg_scalar(this.handle, sql);
   }
 
   from(table: table): PgQuery {
-    return naxus_pg_query_begin(this, table);
+    return new PgQuery { handle: this.handle, table: table };
   }
 }

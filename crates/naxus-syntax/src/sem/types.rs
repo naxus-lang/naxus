@@ -100,36 +100,16 @@ fn resolve_method_return_type(di: &ResolvedDi, type_name: &str) -> Result<ValTyp
     Err(Diagnostic::new(format!("メソッド戻り型が不正です: {type_name}")))
 }
 
-/// メソッド実引数・extern 実引数（コンパイル時ブランド → `native` など）。
+/// FFI の native は不透明ハンドル。LLVM 上で同じ ptr でもクラスとは互換でない。
 pub fn method_arg_assignable(expected: &ValType, got: &ValType) -> bool {
     if expected == got {
         return true;
-    }
-    if matches!(expected, ValType::Native) {
-        return matches!(
-            got,
-            ValType::Native
-                | ValType::ClassInstance(_)
-                | ValType::Struct(_)
-                | ValType::SqlTableParam
-                | ValType::TableHandle { .. }
-        );
     }
     if matches!(expected, ValType::SqlTableParam) {
         return matches!(got, ValType::TableHandle { .. } | ValType::Struct(_));
     }
     if matches!(expected, ValType::SqlColumnParam) {
         return matches!(got, ValType::ColumnBrand { .. });
-    }
-    false
-}
-
-fn method_return_compatible(declared: &ValType, got: &ValType) -> bool {
-    if declared == got {
-        return true;
-    }
-    if let ValType::ClassInstance(_) = declared {
-        return matches!(got, ValType::ClassInstance(_) | ValType::Native);
     }
     false
 }
@@ -529,7 +509,7 @@ fn infer_method_return_core(
         }
         for stmt in &method.body.stmts {
             if let Some(got) = return_type_from_stmt(&mut ctx, stmt, &where_at)? {
-                if !method_return_compatible(&declared, &got) {
+                if declared != got {
                     return Err(Diagnostic::new(format!(
                         "{where_at}: return の型 {got:?} は宣言 {declared:?} と一致しません"
                     )));
@@ -874,6 +854,18 @@ pub(crate) fn infer_expr(
     expr: &Expr,
     where_at: &str,
 ) -> Result<ValType, Diagnostic> {
+    let ty = infer_receiver(ctx, expr, where_at)?;
+    if matches!(&ty, ValType::ClassInstance(name) if crate::sem::pg_query::is_query_template(ctx.di, name)) {
+        return Err(err(where_at, "クエリは .many() まで同じ式で完結させてください"));
+    }
+    Ok(ty)
+}
+
+fn infer_receiver(
+    ctx: &mut MethodTypes<'_>,
+    expr: &Expr,
+    where_at: &str,
+) -> Result<ValType, Diagnostic> {
     match expr {
         Expr::Number(_) => Ok(ValType::Double),
         Expr::Int(_) => Ok(ValType::Int),
@@ -923,13 +915,13 @@ pub(crate) fn infer_expr(
             if matches!(op.as_str(), "==" | "!=") {
                 if matches!(right.as_ref(), Expr::Null) {
                     let lt = infer_expr(ctx, left, where_at)?;
-                    if nullable_inner(&lt).is_some() {
+                    if lt == ValType::Native || nullable_inner(&lt).is_some() {
                         return Ok(ValType::Bool);
                     }
                 }
                 if matches!(left.as_ref(), Expr::Null) {
                     let rt = infer_expr(ctx, right, where_at)?;
-                    if nullable_inner(&rt).is_some() {
+                    if rt == ValType::Native || nullable_inner(&rt).is_some() {
                         return Ok(ValType::Bool);
                     }
                 }
@@ -1032,7 +1024,9 @@ pub(crate) fn infer_expr(
                 let ty_name = field_type(nested, field)
                     .ok_or_else(|| err(where_at, format!("未知のフィールドです: {field}")))?;
                 if ty_name == PRIMITIVE_NATIVE {
-                    return Ok(ValType::Native);
+                    return Err(err(where_at, format!(
+                        "{class_name}.{field} は private native です。所有クラスのメソッドを使ってください"
+                    )));
                 }
                 if is_primitive_type(ty_name) {
                     return Err(err(
@@ -1103,7 +1097,7 @@ pub(crate) fn infer_expr(
                 let scoped = resolved_receiver(ctx, receiver)?;
                 let recv_ty = match scoped {
                     Some(class) => ValType::ClassInstance(class.to_owned()),
-                    None => infer_expr(ctx, receiver, where_at)?,
+                    None => infer_receiver(ctx, receiver, where_at)?,
                 };
                 let ValType::ClassInstance(recv_class) = recv_ty else {
                     return Err(span_diag(
@@ -1129,11 +1123,8 @@ pub(crate) fn infer_expr(
                     return Err(span_diag(span, "resolve したインスタンスのメソッドに型引数は付けられません"));
                 }
                 check_method_call_args(ctx, m, args, span, where_at, ctx.di)?;
-                if recv_class == crate::sem::pg_query::PG_QUERY_CLASS && method == "many" {
-                    if !args.is_empty() {
-                        return Err(span_diag(span, "many() に引数は付けられません".to_string()));
-                    }
-                    return crate::sem::pg_query::try_infer_pg_many_return(ctx, receiver, where_at)?
+                if ctx.di.query_templates.iter().any(|t| t.builder == recv_class && t.terminal == *method) {
+                    return crate::sem::pg_query::try_infer_pg_many_return(ctx, expr, where_at)?
                         .ok_or_else(|| {
                             span_diag(
                                 span,
@@ -1358,10 +1349,14 @@ fn resolved_receiver<'a>(
 }
 
 pub(crate) fn is_private_double(class: &ClassDecl, field: &str) -> bool {
+    private_field_type(class, field) == Some(PRIMITIVE_DOUBLE)
+}
+
+pub(crate) fn private_field_type<'a>(class: &'a ClassDecl, field: &str) -> Option<&'a str> {
     let mut fields = class.instance_fields.iter().filter(|f| f.name == field);
-    fields.next().is_some_and(|f| f.type_name == PRIMITIVE_DOUBLE)
-        && fields.next().is_none()
-        && !class.ctor_params.iter().any(|p| p.name == field)
+    let first = fields.next()?;
+    (fields.next().is_none() && !class.ctor_params.iter().any(|p| p.name == field))
+        .then_some(first.type_name.as_str())
 }
 
 fn check_struct_literal(

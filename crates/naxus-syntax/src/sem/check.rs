@@ -36,6 +36,7 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
             continue;
         }
         if class.kind == DeclKind::Object
+            && class.type_params.is_empty()
             && !crate::sem::pg_query::is_query_template(di, &class.name)
         {
             crate::sem::object::validate_object(di, &class)?;
@@ -46,6 +47,13 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
                 continue; // Checked together by check_template, including non-DI methods.
             }
             let where_at = format!("class {}.{}()", class.name, method.name);
+            // Generic objects are not runtime values. A factory's body is checked
+            // at the call, where the type arguments are known.
+            if (class.kind == DeclKind::Object && !class.type_params.is_empty())
+                || crate::sem::applied::is_expression_factory(di, &class.name, method)
+            {
+                continue;
+            }
             if !method.type_params.is_empty() {
                 return Err(err(&where_at, "実行時のジェネリックメソッドには未対応です"));
             }

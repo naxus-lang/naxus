@@ -131,7 +131,7 @@ fn generic_runtime_object_rejected() {
     fx.write("box.nx", "object Box<T> {\n  private value: T;\n}\n");
     fx.write(
         "main.nx",
-        "import { Box } from './box.nx';\nclass App {\n  run() {\n    return 0.0;\n  }\n}\n",
+        "import { Box } from './box.nx';\nclass App {\n  run() {\n    let unused = new Box<int> { value: 1 };\n    return 0.0;\n  }\n}\n",
     );
     assert_check_err(&fx.main_path(), &["ジェネリック object"]);
 }

@@ -1,0 +1,9 @@
+import { Maker } from './maker.nx';
+
+class App {
+  constructor(private maker: Maker) {}
+
+  run() {
+    return this.maker.make(3.0).get();
+  }
+}

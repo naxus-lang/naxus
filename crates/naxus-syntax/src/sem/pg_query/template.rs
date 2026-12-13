@@ -1,4 +1,6 @@
 //! Fold the .nx builder before codegen. Only the connection is a runtime value.
+//! The query text is an ordinary constant string: literals, concatenation,
+//! the expanded identifier, and a join of the selected names.
 //! Unsupported statements must fail here, never disappear during folding.
 
 use std::collections::HashMap;
@@ -44,18 +46,23 @@ pub fn check_template(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
             }
             let template = compile(di, owner, factory, query)
                 .map_err(|e| Diagnostic::new(format!("{}.{}: {e}", owner.name, factory.name)))?;
-            templates.push(template);
+            if let Some(template) = template {
+                templates.push(template);
+            }
         }
     }
     di.query_templates = templates;
     Ok(())
 }
 
+/// A compile-time string. `Ident` and `Join` are filled with plain text at the call.
 #[derive(Clone, Debug)]
-enum Part {
-    Literal(String),
-    Table,
-    Columns(String),
+enum Const {
+    Text(String),
+    /// The table handle's expanded identifier.
+    Ident,
+    /// Selected names concatenated with this separator.
+    Join(String),
 }
 
 #[derive(Clone, Debug)]
@@ -69,21 +76,19 @@ pub struct Template {
     pub handle_field: String,
     pub(super) table_type: String,
     pub(super) column_type: String,
-    sql: Vec<Part>,
+    sql: Vec<Const>,
 }
 
 impl Template {
-    pub fn render(&self, table: &str, columns: &[String]) -> String {
-        let quote = |s: &str| format!("\"{}\"", s.replace('"', "\"\""));
+    /// Substitute the identifier and the joined names, then concatenate.
+    /// Quoting stays in the surrounding text.
+    pub fn eval(&self, ident: &str, names: &[String]) -> String {
         let mut sql = String::new();
-        for part in &self.sql {
-            match part {
-                Part::Literal(s) => sql.push_str(s),
-                Part::Table => sql.push_str(&quote(table)),
-                Part::Columns(sep) => {
-                    let names: Vec<_> = columns.iter().map(|s| quote(s)).collect();
-                    sql.push_str(&names.join(sep));
-                }
+        for piece in &self.sql {
+            match piece {
+                Const::Text(s) => sql.push_str(s),
+                Const::Ident => sql.push_str(ident),
+                Const::Join(sep) => sql.push_str(&names.join(sep)),
             }
         }
         sql
@@ -174,7 +179,8 @@ fn compile(
     pg: &ClassDecl,
     from: &MethodDecl,
     query: &ClassDecl,
-) -> Result<Template, String> {
+) -> Result<Option<Template>, String> {
+    // Any other generic object is an ordinary factory, not a query.
     if pg.kind != DeclKind::Class
         || !pg.type_params.is_empty()
         || query.kind != DeclKind::Object
@@ -183,16 +189,13 @@ fn compile(
         || di.structs.contains_key(&query.name)
         || query.methods.len() != 2
     {
-        return Err(format!(
-            "{} は class が生成するクエリ専用の object にしてください",
-            query.name
-        ));
+        return Ok(None);
     }
     let source = factory_bindings(di, pg, from, query)?;
     let (select, fields) = projection(query, &source)?;
     let (many, executor, sql) = terminal(query, &source, &fields)?;
     let handle = executor_handle(di, pg, executor)?;
-    Ok(Template {
+    Ok(Some(Template {
         owner: pg.name.clone(),
         factory: from.name.clone(),
         builder: query.name.clone(),
@@ -203,7 +206,7 @@ fn compile(
         table_type: source.table_type.into(),
         column_type: source.column_type.into(),
         sql,
-    })
+    }))
 }
 
 struct Bindings<'a> {
@@ -308,7 +311,7 @@ fn factory_bindings<'a>(
     })
 }
 
-type Strings = HashMap<String, Vec<Part>>;
+type Strings = HashMap<String, Vec<Const>>;
 
 fn projection<'a>(
     query: &'a ClassDecl,
@@ -365,7 +368,7 @@ fn terminal<'a>(
     query: &'a ClassDecl,
     source: &Bindings<'_>,
     fields: &Strings,
-) -> Result<(&'a str, &'a str, Vec<Part>), String> {
+) -> Result<(&'a str, &'a str, Vec<Const>), String> {
     let many = query
         .methods
         .iter()
@@ -420,8 +423,8 @@ fn terminal<'a>(
         }
     }
     let sql = fold(sql, source, fields, &locals, None)?;
-    if !sql.iter().any(|p| matches!(p, Part::Table))
-        || !sql.iter().any(|p| matches!(p, Part::Columns(_)))
+    if !sql.iter().any(|p| matches!(p, Const::Ident))
+        || !sql.iter().any(|p| matches!(p, Const::Join(_)))
     {
         return Err(format!(
             "{} の SQL には対象テーブルと選択列が必要です",
@@ -502,9 +505,9 @@ fn fold(
     fields: &Strings,
     locals: &Strings,
     columns: Option<&str>,
-) -> Result<Vec<Part>, String> {
+) -> Result<Vec<Const>, String> {
     match expr {
-        Expr::String(s) => Ok(vec![Part::Literal(s.clone())]),
+        Expr::String(s) => Ok(vec![Const::Text(s.clone())]),
         Expr::Variable { name, .. } => locals
             .get(name)
             .cloned()
@@ -512,7 +515,7 @@ fn fold(
         Expr::Field { object, field }
             if field == source.identifier && this_field(object) == Some(source.table) =>
         {
-            Ok(vec![Part::Table])
+            Ok(vec![Const::Ident])
         }
         Expr::Field { object, field } if matches!(**object, Expr::This) => fields
             .get(field)
@@ -536,8 +539,39 @@ fn fold(
             let [Expr::String(sep)] = args.as_slice() else {
                 return Err("join の区切りは文字列定数です".into());
             };
-            Ok(vec![Part::Columns(sep.clone())])
+            Ok(vec![Const::Join(sep.clone())])
         }
-        _ => Err("コンパイル時に SQL 文字列を確定できません".into()),
+        _ => Err("コンパイル時に文字列を確定できません".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Const, Template};
+
+    #[test]
+    fn eval_concatenates_the_identifier_and_joined_names() {
+        let template = Template {
+            owner: String::new(),
+            factory: String::new(),
+            builder: String::new(),
+            projection: String::new(),
+            terminal: String::new(),
+            executor: String::new(),
+            handle_field: String::new(),
+            table_type: String::new(),
+            column_type: String::new(),
+            sql: vec![
+                Const::Text("SELECT \"".into()),
+                Const::Join("\", \"".into()),
+                Const::Text("\" FROM \"".into()),
+                Const::Ident,
+                Const::Text("\"".into()),
+            ],
+        };
+        assert_eq!(
+            template.eval("users", &["id".into(), "name".into()]),
+            "SELECT \"id\", \"name\" FROM \"users\""
+        );
     }
 }

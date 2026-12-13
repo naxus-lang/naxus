@@ -4,6 +4,8 @@ use std::collections::HashMap;
 
 mod cleanup;
 mod collection;
+#[cfg(test)]
+mod generic_factory_tests;
 mod object;
 #[cfg(test)]
 mod pg_tests;
@@ -380,7 +382,9 @@ fn emit_class_methods(
         out.push_str(&emit_class_init(class)?);
         out.push('\n');
         for method in &class.methods {
-            if naxus_syntax::is_compile_time_pg_chain_method(di, name, &method.name) {
+            if naxus_syntax::is_compile_time_pg_chain_method(di, name, &method.name)
+                || !method.type_params.is_empty()
+            {
                 continue;
             }
             out.push_str(&emit_class_method(di, class, method, string_literals)?);
@@ -2025,6 +2029,19 @@ impl<'a> FnEmit<'a> {
         Ok(())
     }
 
+    fn try_emit_generic_factory(
+        &mut self,
+        call: &Expr,
+    ) -> Option<Result<(String, ValType), String>> {
+        let di = self.di?;
+        let caller = di.classes.get(&self.method_ctx.as_ref()?.class_name)?;
+        match naxus_syntax::generic_factory_value(di, caller, call) {
+            Ok(Some(value)) => Some(self.emit_expr(value)),
+            Ok(None) => None,
+            Err(e) => Some(Err(e)),
+        }
+    }
+
     fn try_emit_pg_query_many(&mut self, call: &Expr) -> Option<Result<(String, ValType), String>> {
         let di = self.di?;
         let caller = di.classes.get(&self.method_ctx.as_ref()?.class_name)?;
@@ -2413,6 +2430,9 @@ impl<'a> FnEmit<'a> {
                 let scoped_receiver = self.scoped_receiver(receiver)?;
                 if scoped_receiver.is_none() && matches!(receiver.as_ref(), Expr::MethodCall { .. })
                 {
+                    if let Some(r) = self.try_emit_generic_factory(expr) {
+                        return r;
+                    }
                     if let Some(r) = self.try_emit_pg_query_many(expr) {
                         return r;
                     }

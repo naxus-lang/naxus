@@ -1,0 +1,7 @@
+import { Box } from './box.nx';
+
+class Maker {
+  make<T>(value: T): Box<T> {
+    return new Box<T> { value: value };
+  }
+}

@@ -1,0 +1,7 @@
+object Box<T> {
+  private value: T;
+
+  get(): T {
+    return this.value;
+  }
+}

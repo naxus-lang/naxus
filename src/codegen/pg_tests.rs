@@ -37,8 +37,8 @@ fn query_is_folded_from_the_library_body_and_never_crosses_ffi() {
     replace_class(
         &mut p,
         &include_str!("../../stdlib/db/pg-query.nx").replace(
-            "this.table.sqlIdentifier;",
-            "this.table.sqlIdentifier + \" LIMIT 2\";",
+            "this.table.sqlIdentifier + '\"'",
+            "this.table.sqlIdentifier + '\" LIMIT 2'",
         ),
     );
     replace_class(

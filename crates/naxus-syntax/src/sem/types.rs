@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 
 use crate::ast::{
-    Block, ClassDecl, Expr, MethodDecl, MethodParam, Stmt, StructDecl, StructField, TypeRef,
+    Block, ClassDecl, DeclKind, Expr, MethodDecl, MethodParam, Stmt, StructDecl, StructField,
+    TypeRef,
 };
 use crate::di::ResolvedDi;
 use crate::diagnostic::Diagnostic;
@@ -1148,6 +1149,14 @@ fn infer_receiver(
                     "mapFields は namespace の定数生成でのみ使えます",
                 ));
             }
+            if ctx.di.classes.get(type_name).is_some_and(|class| {
+                class.kind == DeclKind::Object && !class.type_params.is_empty()
+            }) {
+                return Err(span_diag(
+                    span,
+                    format!("object {type_name}: 実行時のジェネリック object には未対応です"),
+                ));
+            }
             if type_name == MAP_BUILTIN {
                 infer_new_map(
                     ctx,
@@ -1202,6 +1211,9 @@ fn infer_receiver(
                     span,
                     "resolve<T>() の生の参照は値として使えません（直後にメソッドを呼んでください）",
                 ));
+            }
+            if let Some(ty) = crate::sem::applied::try_infer(ctx, expr, where_at)? {
+                return Ok(ty);
             }
             if let Expr::MethodCall { .. } = receiver.as_ref() {
                 // Validate the complete generic chain with its literal name
@@ -1461,6 +1473,12 @@ fn infer_receiver(
                 return Err(span_diag(
                     span,
                     format!("クエリは .{}() まで同じ式で完結させてください", t.terminal),
+                ));
+            }
+            if crate::sem::applied::is_expression_factory(ctx.di, &recv_class, m) {
+                return Err(span_diag(
+                    span,
+                    "ジェネリック object は同じ式でメソッドを呼んでください",
                 ));
             }
             check_method_call_args(ctx, &recv_class, m, args, span, where_at, ctx.di)?;

@@ -8,12 +8,12 @@ object PgQuery<Name, Row> {
   private columns: string;
 
   select(...columns: Column<Name, ?>): PgQuery<Name, Row> {
-    this.columns = columns.join(", ");
+    this.columns = columns.join('", "');
     return this;
   }
 
   many() {
-    let sql = "SELECT " + this.columns + " FROM " + this.table.sqlIdentifier;
+    let sql = 'SELECT "' + this.columns + '" FROM "' + this.table.sqlIdentifier + '"';
     return this.pg.query(sql);
   }
 }

@@ -1,4 +1,6 @@
-//! codegen 用: `from.select.many` を SQL + 行 struct に畳む。
+//! Walk a query call chain of any length and fold it to SQL plus a row struct.
+//! The chain is factory, then the projection method, then the terminal method.
+//! It is not a fixed three-deep pattern match.
 
 use crate::ast::{ClassDecl, DeclKind, Expr, StructField};
 use crate::di::ResolvedDi;
@@ -13,6 +15,12 @@ pub struct PgManyPlan<'a> {
     pub sql: String,
     pub row_struct: String,
     pub(super) fields: Vec<StructField>,
+}
+
+struct Step<'a> {
+    method: &'a str,
+    args: &'a [Expr],
+    type_args: &'a [String],
 }
 
 pub fn plan_pg_many_call<'a>(
@@ -33,43 +41,24 @@ pub(super) fn plan_with_bindings<'a>(
     if di.query_templates.is_empty() {
         return Ok(None);
     }
-    let Expr::MethodCall {
-        receiver: many_receiver,
-        method,
-        args,
-        type_args,
-        ..
-    } = call
-    else {
+    let (steps, root) = peel(call);
+    // Shorter chains are typed as ordinary calls so an unfinished factory still
+    // asks for the terminal method. The projection may be repeated; the last
+    // call supplies the columns.
+    if steps.len() < 3 {
         return Ok(None);
-    };
-    let Expr::MethodCall {
-        receiver: select_recv,
-        method: select_method,
-        args: select_args,
-        type_args: select_types,
-        ..
-    } = many_receiver.as_ref()
-    else {
-        return Ok(None);
-    };
-    let Expr::MethodCall {
-        receiver: from_recv,
-        method: from_method,
-        args: from_args,
-        type_args: from_types,
-        ..
-    } = select_recv.as_ref()
-    else {
-        return Ok(None);
-    };
-    let Expr::Field { object, field } = from_recv.as_ref() else {
+    }
+    let last = steps.len() - 1;
+    let factory = &steps[0];
+    let terminal = &steps[last];
+    let projections = &steps[1..last];
+    let projection = &projections[projections.len() - 1];
+    let Expr::Field { object, field } = root else {
         return Ok(None);
     };
     if !matches!(**object, Expr::This) {
         return Ok(None);
     }
-    // The JSON helper collector has no caller; inference and emission do.
     let owner = if let Some(c) = caller {
         let mut params = c.ctor_params.iter().filter(|p| p.name == *field);
         let Some(param) = params.next() else {
@@ -88,20 +77,25 @@ pub(super) fn plan_with_bindings<'a>(
     let mut candidates = di
         .query_templates
         .iter()
-        .filter(|t| t.factory == *from_method && owner.is_none_or(|ty| ty == &t.owner))
+        .filter(|t| {
+            t.factory == factory.method
+                && t.terminal == terminal.method
+                && owner.is_none_or(|ty| ty == &t.owner)
+        })
         .peekable();
     let Some(expected) = candidates.peek() else {
         return Ok(None);
     };
-    if !type_args.is_empty() || !select_types.is_empty() || !from_types.is_empty() {
+    if steps.iter().any(|step| !step.type_args.is_empty()) {
         return Err("クエリの型引数はテーブルと列から推論します".into());
     }
-    if !args.is_empty() {
+    if !terminal.args.is_empty() {
         return Err(format!("{}() に引数は指定できません", expected.terminal));
     }
-    let [Expr::Variable { name, .. }] = from_args.as_slice() else {
+    let [Expr::Variable { name, .. }] = factory.args else {
         return Err(format!(
-            "{from_method} の引数がテーブルハンドルではありません"
+            "{} の引数がテーブルハンドルではありません",
+            factory.method
         ));
     };
     let resolve = |handle: &str| {
@@ -118,14 +112,15 @@ pub(super) fn plan_with_bindings<'a>(
     };
     let entry = resolve(name)?;
     let template = candidates.find(|t| {
-        t.projection == *select_method
-            && t.terminal == *method
+        t.projection == projection.method
+            && projections.iter().all(|step| step.method == t.projection)
             && t.table_type == entry.output
             && t.column_type == entry.mapped
     });
     let Some(template) = template else {
         return Err(format!(
-            "{from_method}({name}).{select_method}(…).{method}() のメソッドまたはテーブル・列の型が一致しません"
+            "{}.{}(…).{}() のメソッドまたはテーブル・列の型が一致しません",
+            factory.method, projection.method, terminal.method
         ));
     };
     let descriptor = &di
@@ -137,16 +132,38 @@ pub(super) fn plan_with_bindings<'a>(
         .structs
         .get(&entry.source_type)
         .ok_or_else(|| format!("`{name}` の展開元の型がありません"))?;
-    let fields = parse_projection_args(entry, descriptor, &source.fields, select_args, resolve)
-        .map_err(|e| format!("{select_method}: {e}"))?;
+    let fields = parse_projection_args(entry, descriptor, &source.fields, projection.args, resolve)
+        .map_err(|e| format!("{}: {e}", projection.method))?;
     let col_names: Vec<_> = fields.iter().map(|f| f.name.clone()).collect();
-    let sql = template.render(&entry.name, &col_names);
+    let sql = template.eval(&entry.name, &col_names);
     Ok(Some(PgManyPlan {
-        receiver: from_recv,
+        receiver: root,
         owner: &template.owner,
         handle_field: &template.handle_field,
         sql,
         row_struct: anonymous_struct_name(&fields),
         fields,
     }))
+}
+
+fn peel(expr: &Expr) -> (Vec<Step<'_>>, &Expr) {
+    let mut steps = Vec::new();
+    let mut cur = expr;
+    while let Expr::MethodCall {
+        receiver,
+        method,
+        args,
+        type_args,
+        ..
+    } = cur
+    {
+        steps.push(Step {
+            method,
+            args,
+            type_args,
+        });
+        cur = receiver;
+    }
+    steps.reverse();
+    (steps, cur)
 }

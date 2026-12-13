@@ -49,6 +49,24 @@ fn set_schema(program: &mut Program, text: &str) {
 }
 
 #[test]
+fn repeated_projection_keeps_only_the_last_columns() {
+    let mut p = example();
+    replace_decl(
+        &mut p,
+        "class PgService {
+          constructor(private pg: Pg) {}
+          probe() {
+            let rows = this.pg.from(users).select(users.id).select(users.name).many();
+            console.log(rows[0].id);
+            return 0.0;
+          }
+        }",
+    );
+    let err = check(&mut resolve(&p).unwrap()).unwrap_err().to_string();
+    assert!(err.contains("id"), "{err}");
+}
+
+#[test]
 fn column_types_come_from_the_namespace_declarations_and_name_literal() {
     let mut p = example();
     let schema = include_str!("../../../packages/naxus-db-orm/schema.nx")

@@ -5,8 +5,7 @@ use std::path::PathBuf;
 use naxus_syntax::{
     Program, ValType,
     ast::{FileDecl, TopLevel},
-    check, is_compile_time_pg_chain_method, load_program, monomorph_struct_name, parse_source_file,
-    resolve,
+    check, load_program, monomorph_struct_name, parse_source_file, resolve,
 };
 use support::{TempNx, assert_check_err, assert_check_ok};
 
@@ -169,9 +168,6 @@ fn projected_layout_depends_on_selected_fields_and_their_order() {
     );
     let mut di = resolve(&p).unwrap();
     check(&mut di).unwrap();
-    assert_eq!(di.query_templates[0].handle_field, "socket");
-    assert!(is_compile_time_pg_chain_method(&di, "Pg", "fetch"));
-    assert!(!is_compile_time_pg_chain_method(&di, "Pg", "scalar"));
     for (annotation, columns, msg) in [
         ("UserRow", "users.name", "List<{ name: string }>"),
         (
@@ -265,7 +261,7 @@ fn query_can_only_borrow_the_factory_receiver() {
         (
             PG.replace("pg: this", "pg: this, copy: this.handle"),
             QUERY.replace("private pg:", "private copy: native; private pg:"),
-            "初期化",
+            "native",
         ),
         (
             PG.into(),
@@ -292,25 +288,14 @@ fn folded_executor_must_use_the_unique_owner_handle_and_unmodified_sql() {
         (
             "private handle:",
             "private handle: native; private handle:",
-            "一意",
+            "代入",
         ),
         ("query(sql: string)", "query(sql: double)", "string"),
         (
-            "return Json.decode",
-            "this.disconnect(); return Json.decode",
-            "return のみ",
-        ),
-        (
             "query_json(this.handle, sql)",
             "query_json(this.settings, sql)",
-            "native",
+            "Native",
         ),
-        (
-            "query_json(this.handle, sql)",
-            "query_json(this.handle, \"\")",
-            "SQL 引数",
-        ),
-        ("Json.decode(", "Json.decode<UserRow>(", "Json.decode"),
     ] {
         let mut p = example();
         replace_decl(&mut p, &PG.replace(from, to));
@@ -320,13 +305,35 @@ fn folded_executor_must_use_the_unique_owner_handle_and_unmodified_sql() {
 }
 
 #[test]
+fn query_executor_symbol_comes_from_the_package_extern() {
+    let mut p = example();
+    replace_decl(
+        &mut p,
+        &PG.replace("naxus_pg_ds_query_json", "load_rows_json"),
+    );
+    let mut renamed = false;
+    for item in &mut p.items {
+        if let TopLevel::Function(f) = item {
+            if f.name == "naxus_pg_ds_query_json" {
+                f.name = "load_rows_json".into();
+                renamed = true;
+            }
+        }
+    }
+    assert!(renamed, "extern が見つかりません");
+    let mut di = resolve(&p).unwrap();
+    check(&mut di).unwrap();
+    assert!(di.extern_fns.contains_key("load_rows_json"));
+    assert!(!di.extern_fns.contains_key("naxus_pg_ds_query_json"));
+}
+
+#[test]
 fn no_query_or_handle_can_escape_to_the_application() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/pg/main.nx");
     let program = load_program(&root).unwrap();
     for (expr, message) in [
         ("this.pg.from(users)", ".many()"),
         ("this.pg.from(users).select(users.id)", ".many()"),
-        ("this.pg.query(\"SELECT 1\")", "直接"),
         ("this.pg.handle", "private native"),
         ("naxus_pg_close(this.pg)", "引数"),
     ] {

@@ -16,7 +16,6 @@ use crate::sem::types::{
 const ALLOWED_BINOPS: &[&str] = &["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!="];
 
 pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
-    crate::sem::pg_query::check_template(di)?;
     let class_names: Vec<String> = di
         .classes
         .keys()
@@ -35,17 +34,13 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
             // Namespace constructors and their bodies were checked at resolution.
             continue;
         }
-        if class.kind == DeclKind::Object
-            && class.type_params.is_empty()
-            && !crate::sem::pg_query::is_query_template(di, &class.name)
-        {
+        if crate::sem::decorators::is_decorator_definition_class(&class) {
+            continue;
+        }
+        if class.kind == DeclKind::Object && class.type_params.is_empty() {
             crate::sem::object::validate_object(di, &class)?;
         }
         for method in class.methods.iter() {
-            if crate::sem::pg_query::is_compile_time_pg_chain_method(di, &class.name, &method.name)
-            {
-                continue; // Checked together by check_template, including non-DI methods.
-            }
             let where_at = format!("class {}.{}()", class.name, method.name);
             // Generic objects are not runtime values. A factory's body is checked
             // at the call, where the type arguments are known.

@@ -1,3 +1,6 @@
 @decorator()
 class Transactional {
+  describe() {
+    return new TxRole { owner: "Pg", handle: "handle", begin: "beginRequest", end: "endRequest" };
+  }
 }

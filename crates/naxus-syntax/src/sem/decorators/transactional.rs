@@ -14,16 +14,40 @@ pub fn validate_transactional_args(args_len: usize) -> Result<(), String> {
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TransactionSpec {
+    pub owner: String,
+    pub handle: String,
+    pub begin: String,
+    pub end: String,
+}
+
 pub fn accumulate_transactional(
     applications: &[DecoratorApplication],
     classes: &HashMap<String, ClassDecl>,
     _structs: &HashMap<String, StructDecl>,
-    _definitions: &HashMap<String, DecoratorDefinition>,
+    definitions: &HashMap<String, DecoratorDefinition>,
     artifacts: &mut DecoratorArtifacts,
 ) -> Result<(), String> {
     for app in applications {
-        if app.decorator_name != "Transactional" {
+        let Some(def) = definitions.get(&app.decorator_name) else {
             continue;
+        };
+        let Some(owner) = def.meta.get("owner").filter(|s| !s.is_empty()) else {
+            continue;
+        };
+        let spec = TransactionSpec {
+            owner: owner.clone(),
+            handle: required_meta(def, "handle")?,
+            begin: required_meta(def, "begin")?,
+            end: required_meta(def, "end")?,
+        };
+        if let Some(previous) = &artifacts.transaction {
+            if previous != &spec {
+                return Err("トランザクションの開始と終了の宣言が一致しません".into());
+            }
+        } else {
+            artifacts.transaction = Some(spec);
         }
         validate_transactional_args(app.args.len())?;
         match &app.site {
@@ -51,6 +75,14 @@ pub fn accumulate_transactional(
     Ok(())
 }
 
+fn required_meta(def: &DecoratorDefinition, key: &str) -> Result<String, String> {
+    def.meta
+        .get(key)
+        .filter(|s| !s.is_empty())
+        .cloned()
+        .ok_or_else(|| format!("トランザクションの describe に `{key}` が必要です"))
+}
+
 pub fn validate_transactional_requires_pg(
     providers: &[String],
     artifacts: &DecoratorArtifacts,
@@ -58,13 +90,16 @@ pub fn validate_transactional_requires_pg(
     if artifacts.transactional_methods.is_empty() {
         return Ok(());
     }
-    if providers.iter().any(|p| p == "Pg") {
+    let Some(spec) = &artifacts.transaction else {
+        return Err("トランザクションの開始と終了が宣言されていません".into());
+    };
+    if providers.iter().any(|p| p == &spec.owner) {
         return Ok(());
     }
-    Err(
-        "@Transactional を使うには DI グラフに Pg が必要です（PgSettings → Pg → PgAdapter → …）"
-            .to_string(),
-    )
+    Err(format!(
+        "@Transactional を使うには DI グラフに {} が必要です",
+        spec.owner
+    ))
 }
 
 pub fn is_transactional_method(

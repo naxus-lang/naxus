@@ -1,0 +1,31 @@
+import { Item } from './item.nx';
+
+class App {
+  run() {
+    let empty = Json.decode<List<Item>>('[]');
+    if (Json.peekDecodeOk() == false) {
+      return 1.0;
+    }
+    let rows = Json.decode<List<Item>>('[{"name":"ada","n":2}]');
+    if (Json.peekDecodeOk() == false) {
+      return 1.0;
+    }
+    let row: Item = rows[0];
+    let nameOk = row.name == "ada";
+    let nOk = row.n == 2;
+    let bad = Json.decode<List<Item>>('[{"name":"ada","n":2},{"name":1}]');
+    if (Json.peekDecodeOk()) {
+      return 1.0;
+    }
+    if (empty.length() == 0) {
+      if (rows.length() == 1) {
+        if (nameOk) {
+          if (nOk) {
+            return 0.0;
+          }
+        }
+      }
+    }
+    return 1.0;
+  }
+}

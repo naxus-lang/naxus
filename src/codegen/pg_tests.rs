@@ -52,7 +52,8 @@ fn query_is_folded_from_the_library_body_and_never_crosses_ffi() {
         let ir = emit_module(&p, mode).unwrap();
         assert!(ir.contains(r#"SELECT \22id\22, \22name\22 FROM \22users\22 LIMIT 2"#));
         assert!(ir.contains(r#"SELECT \22name\22 FROM \22users\22 LIMIT 2"#));
-        assert_eq!(ir.matches("call ptr @naxus_pg_ds_query_json(").count(), 2);
+        assert_eq!(ir.matches("call ptr @Pg_query(").count(), 2);
+        assert_eq!(ir.matches("call ptr @naxus_pg_ds_query_json(").count(), 1);
         let probe = ir
             .split("define double @PgService_probe(")
             .nth(1)
@@ -158,6 +159,48 @@ fn pg_handle_lifecycle() {
     let output = run_asan(&failed);
     assert_eq!(output.status.code(), Some(255));
     assert!(output.stdout.is_empty());
+}
+
+#[test]
+fn transaction_commits_on_return_and_on_early_return() {
+    let ir = emit_module(&example(), DiStorage::Arena).unwrap();
+    let probe = function_body(&ir, "PgService_probe");
+    let begin = probe.find("call double @Pg_beginRequest(").unwrap();
+    let query = probe.find("call ptr @Pg_query(").unwrap();
+    let end = probe.find("call double @Pg_endRequest(").unwrap();
+    let ret = probe.find("ret double").unwrap();
+    assert!(begin < query && end < ret, "{probe}");
+    assert!(probe.contains("call double @Pg_endRequest(") && probe.contains(", double 1.0)"));
+    assert!(!probe.contains("double 0.0)"));
+    assert!(!probe.contains("@PgAdapter_close"));
+    assert!(ir.contains("call double @PgAdapter_close(") || ir.contains("@PgAdapter_close"));
+
+    let mut early = example();
+    replace_class(
+        &mut early,
+        r#"class PgService {
+          constructor(private pg: Pg) {}
+          @Transactional()
+          probe() {
+            if (this.pg.scalar("SELECT 1") == 0.0) { return 0.0; }
+            return 1.0;
+          }
+        }"#,
+    );
+    let ir = emit_module(&early, DiStorage::Arena).unwrap();
+    let probe = function_body(&ir, "PgService_probe");
+    assert_eq!(probe.matches("call double @Pg_endRequest(").count(), 2);
+    assert_eq!(probe.matches(", double 1.0)").count(), 2);
+    assert!(probe.find("call double @Pg_endRequest(").unwrap() < probe.find("ret double").unwrap());
+}
+
+fn function_body<'a>(ir: &'a str, name: &str) -> &'a str {
+    ir.split(&format!("define double @{name}("))
+        .nth(1)
+        .unwrap()
+        .split("\n}")
+        .next()
+        .unwrap()
 }
 
 fn run_asan(p: &Program) -> std::process::Output {

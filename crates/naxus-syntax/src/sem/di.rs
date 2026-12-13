@@ -26,8 +26,6 @@ pub struct ResolvedDi {
     pub classes: HashMap<String, ClassDecl>,
     pub structs: HashMap<String, StructDecl>,
     pub extern_fns: HashMap<String, FunctionAst>,
-    /// Validated once by check; shared by type inference and IR generation.
-    pub query_templates: Vec<crate::sem::pg_query::Template>,
     pub providers: Vec<String>,
     /// Boundary kind → per-opening providers, dependencies first. Never part of the app arena.
     pub scope_providers: BTreeMap<String, Vec<String>>,
@@ -152,7 +150,6 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
         classes,
         structs,
         extern_fns,
-        query_templates: Vec::new(),
         providers,
         scope_providers,
         entry_class: ENTRY_CLASS.to_string(),

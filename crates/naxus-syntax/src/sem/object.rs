@@ -15,11 +15,9 @@ use crate::sem::types::{
 
 /// Compile-time query builders are folded away and have no runtime layout.
 pub fn runtime_object<'a>(di: &'a ResolvedDi, name: &str) -> Option<&'a ClassDecl> {
-    di.classes.get(name).filter(|c| {
-        c.kind == DeclKind::Object
-            && c.type_params.is_empty()
-            && !crate::sem::pg_query::is_query_template(di, name)
-    })
+    di.classes
+        .get(name)
+        .filter(|c| c.kind == DeclKind::Object && c.type_params.is_empty())
 }
 
 pub fn is_runtime_object(di: &ResolvedDi, class: &ClassDecl) -> bool {

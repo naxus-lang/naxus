@@ -32,12 +32,13 @@ pub struct HttpRoute {
     pub handler_passes_req: bool,
 }
 
-pub fn validate_controller_args(dec: &Decorator) -> Result<(), String> {
+pub fn validate_prefix_args(dec: &Decorator) -> Result<(), String> {
     match dec.args.len() {
         0 => Ok(()),
         1 => validate_const_arg(&dec.args[0], "string"),
         n => Err(format!(
-            "デコレータ `@Controller` の引数は 0 個または 1 個です（いま: {n}）"
+            "デコレータ `@{}` の引数は 0 個または 1 個です（いま: {n}）",
+            dec.name
         )),
     }
 }
@@ -53,31 +54,34 @@ pub fn accumulate_http(
     let mut routes_by_class: HashMap<String, Vec<HttpRoute>> = HashMap::new();
 
     for app in applications {
-        if app.decorator_name == "Controller" {
+        let Some(meta) = definitions.get(&app.decorator_name) else {
+            continue;
+        };
+        if meta.meta.get("prefix").is_some_and(|s| !s.is_empty()) {
             let DecoratorSite::Class { class_name } = &app.site else {
                 return Err(format!(
-                    "デコレータ `@Controller` は class にだけ付けられます（いま: {class_name} のメソッド）",
+                    "デコレータ `@{}` は class にだけ付けられます（いま: {class_name} のメソッド）",
+                    app.decorator_name,
                     class_name = match &app.site {
                         DecoratorSite::Method { class_name, .. } => class_name,
                         _ => unreachable!(),
                     }
                 ));
             };
-            if !definitions.contains_key("Controller") {
-                continue;
-            }
             let prefix = controller_prefix_args(&app.args)?;
             prefixes.insert(class_name.clone(), prefix);
         }
     }
 
     for app in applications {
-        if app.decorator_name != "Get" && app.decorator_name != "Post" {
+        let Some(meta) = definitions.get(&app.decorator_name) else {
             continue;
-        }
-        if !definitions.contains_key(&app.decorator_name) {
+        };
+        let Some(http_method) = meta.meta.get("method").filter(|s| !s.is_empty()) else {
             continue;
-        }
+        };
+        let http_method = http_method.clone();
+        let is_post = http_method == "POST";
         let DecoratorSite::Method {
             class_name,
             method_name,
@@ -96,7 +100,8 @@ pub fn accumulate_http(
             .ok_or_else(|| format!("内部エラー: class がありません: {class_name}"))?;
         if class.methods.iter().any(|m| m.name == HTTP_HANDLE_METHOD) {
             return Err(format!(
-                "class {class_name}: 手書きの `handle()` と `@Get` は同時に使えません"
+                "class {class_name}: 手書きの `handle()` と `@{}` は同時に使えません",
+                app.decorator_name
             ));
         }
         let method = class
@@ -106,20 +111,31 @@ pub fn accumulate_http(
             .ok_or_else(|| {
                 format!("内部エラー: method がありません: {class_name}.{method_name}")
             })?;
-        let is_post = app.decorator_name == "Post";
         if is_post {
             if method.params.len() != 1 {
                 return Err(format!(
-                    "class {class_name}.{method_name}(): `@Post` は `req: {HTTP_REQUEST_STRUCT}` の仮引数 1 個が必要です"
+                    "class {class_name}.{method_name}(): `@{}` は `req: {HTTP_REQUEST_STRUCT}` の仮引数 1 個が必要です",
+                    app.decorator_name
                 ));
             }
             if method.params[0].type_name != HTTP_REQUEST_STRUCT {
                 return Err(format!(
-                    "class {class_name}.{method_name}(): `@Post` の仮引数は `{HTTP_REQUEST_STRUCT}` 型です"
+                    "class {class_name}.{method_name}(): `@{}` の仮引数は `{HTTP_REQUEST_STRUCT}` 型です",
+                    app.decorator_name
                 ));
             }
         }
-        let path = string_from_arg(&app.args[0])?;
+        let path_index = meta
+            .ctor_params
+            .iter()
+            .position(|p| meta.meta.get("path").is_some_and(|name| name == &p.name))
+            .unwrap_or(0);
+        let path = string_from_arg(app.args.get(path_index).ok_or_else(|| {
+            format!(
+                "デコレータ `@{}` のパス引数がありません",
+                app.decorator_name
+            )
+        })?)?;
         let prefix = prefixes.get(class_name).map(|s| s.as_str()).unwrap_or("");
         let full_path = join_controller_path(prefix, &path);
         let path_param = parse_path_param(&full_path)?;
@@ -173,11 +189,7 @@ pub fn accumulate_http(
                 && method.params.len() == 1
                 && method.params[0].type_name == HTTP_REQUEST_STRUCT);
         let route = HttpRoute {
-            http_method: if is_post {
-                "POST".to_string()
-            } else {
-                "GET".to_string()
-            },
+            http_method,
             path: full_path,
             handler_method: method_name.clone(),
             delegate_field: None,
@@ -195,12 +207,13 @@ pub fn accumulate_http(
     Ok(())
 }
 
-pub fn validate_http_compose_args(dec: &Decorator) -> Result<(), String> {
+pub fn validate_compose_args(dec: &Decorator) -> Result<(), String> {
     if dec.args.is_empty() {
         Ok(())
     } else {
         Err(format!(
-            "デコレータ `@HttpCompose` に引数は書けません（いま: {} 個）",
+            "デコレータ `@{}` に引数は書けません（いま: {} 個）",
+            dec.name,
             dec.args.len()
         ))
     }
@@ -212,12 +225,12 @@ fn accumulate_http_compose(
     definitions: &HashMap<String, DecoratorDefinition>,
     artifacts: &mut DecoratorArtifacts,
 ) -> Result<(), String> {
-    if !definitions.contains_key("HttpCompose") {
-        return Ok(());
-    }
     let snapshot = artifacts.http_routes.clone();
     for app in applications {
-        if app.decorator_name != "HttpCompose" {
+        if !definitions
+            .get(&app.decorator_name)
+            .is_some_and(|def| def.meta.get("compose").is_some_and(|kind| kind == "ctor"))
+        {
             continue;
         }
         let DecoratorSite::Class { class_name } = &app.site else {

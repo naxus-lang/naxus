@@ -6,6 +6,8 @@ mod cleanup;
 mod collection;
 #[cfg(test)]
 mod generic_factory_tests;
+#[cfg(test)]
+mod json_list_tests;
 mod object;
 #[cfg(test)]
 mod pg_tests;
@@ -19,11 +21,10 @@ use naxus_syntax::synthetic_http_handle_method;
 use naxus_syntax::{
     TUPLE_BUILTIN, ValType, check, extern_param_types, extern_return_type, is_transactional_method,
     method_arg_assignable, method_param_types, method_return_type, monomorph_struct_name,
-    plan_pg_many_call, struct_field_decl_type, tuple_monomorph_name, tuple_type_name_for_val,
+    plan_const_query, struct_field_decl_type, tuple_monomorph_name, tuple_type_name_for_val,
 };
 
 const PG_ADAPTER_CLASS: &str = "PgAdapter";
-const PG_TXN_OWNER_CLASS: &str = "Pg";
 use naxus_syntax::HTTP_RESPONSE_STRUCT;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -39,9 +40,13 @@ pub fn emit_module(program: &Program, storage: DiStorage) -> Result<String, Stri
     let mut di = resolve(program)?;
     check(&mut di).map_err(|d| d.to_string())?;
     let di = object::with_object_layouts(&di);
-    let mut json_structs = crate::json_ir::collect_json_decode_structs(program);
-    let pg_list_fills = crate::json_ir::collect_pg_list_fill_specs(program, &di);
-    json_structs.extend(pg_list_fills.iter().cloned());
+    let (mut json_structs, mut list_fills) = crate::json_ir::collect_json_decode_uses(program);
+    // A generic `Json.decode<List<Row>>` is instantiated at the call. The
+    // parameter name is not a struct.
+    json_structs.retain(|name| di.structs.contains_key(name));
+    list_fills.retain(|name| di.structs.contains_key(name));
+    list_fills.extend(crate::json_ir::collect_pg_list_fill_specs(program, &di));
+    json_structs.extend(list_fills.iter().cloned());
 
     let mut out = String::from("; ModuleID = 'naxus'\nsource_filename = \"naxus\"\n\n");
     out.push_str("declare ptr @malloc(i64)\n");
@@ -169,15 +174,16 @@ pub fn emit_module(program: &Program, storage: DiStorage) -> Result<String, Stri
 
     emit_class_types(&mut out, &di)?;
     emit_struct_types(&mut out, &di)?;
-    cleanup::emit_drop_functions(&mut out, &di, &pg_list_fills);
+    cleanup::emit_drop_functions(&mut out, &di, &list_fills);
     object::emit_object_drops(&mut out, &di);
     if !json_structs.is_empty() {
         crate::json_ir::emit_json_decode_functions(&mut out, &di, &json_structs)?;
         crate::json_ir::emit_json_decode_object_functions(&mut out, &di, &json_structs)?;
         out.push('\n');
     }
-    if !pg_list_fills.is_empty() {
-        crate::json_ir::emit_pg_list_fill_functions(&mut out, &di, &pg_list_fills)?;
+    if !list_fills.is_empty() {
+        crate::json_ir::emit_json_list_fill_functions(&mut out, &di, &list_fills)?;
+        crate::json_ir::emit_json_decode_list_functions(&mut out, &list_fills)?;
         out.push('\n');
     }
     if di.structs.contains_key(HTTP_RESPONSE_STRUCT) {
@@ -382,9 +388,7 @@ fn emit_class_methods(
         out.push_str(&emit_class_init(class)?);
         out.push('\n');
         for method in &class.methods {
-            if naxus_syntax::is_compile_time_pg_chain_method(di, name, &method.name)
-                || !method.type_params.is_empty()
-            {
+            if !method.type_params.is_empty() {
                 continue;
             }
             out.push_str(&emit_class_method(di, class, method, string_literals)?);
@@ -876,6 +880,7 @@ impl<'a> FnEmit<'a> {
         if self.txn_pg_owner.is_some() {
             return Ok(());
         }
+        let spec = self.transaction_spec()?.clone();
         let (class_name, pg_idx) = {
             let ctx = self
                 .method_ctx
@@ -884,12 +889,12 @@ impl<'a> FnEmit<'a> {
             let idx = ctx
                 .fields
                 .values()
-                .find(|(_, ty)| ty.as_str() == PG_TXN_OWNER_CLASS)
+                .find(|(_, ty)| ty.as_str() == spec.owner)
                 .map(|(index, _)| *index)
                 .ok_or_else(|| {
                     format!(
-                        "class {}: @Transactional には ctor 注入の {PG_TXN_OWNER_CLASS} フィールドが必要です",
-                        ctx.class_name
+                        "class {}: トランザクションには ctor 注入の {} が必要です",
+                        ctx.class_name, spec.owner
                     )
                 })?;
             (ctx.class_name.clone(), idx)
@@ -901,25 +906,23 @@ impl<'a> FnEmit<'a> {
             type_name_mangled(&class_name)
         ));
         self.emit_line(format!("  {pg_inst} = load ptr, ptr {tmp_gep}, align 8"));
-        let ds_handle = self.transaction_handle(&pg_inst)?;
-        self.txn_pg_owner = Some(pg_inst);
+        self.txn_pg_owner = Some(pg_inst.clone());
+        let begin = method_symbol(&spec.owner, &spec.begin);
         self.emit_line(format!(
-            "  %txn.status = call double @naxus_pg_ds_begin_request_txn(ptr {ds_handle})"
+            "  %txn.status = call double @{begin}(ptr {pg_inst})"
         ));
         Ok(())
     }
 
+    fn transaction_spec(&self) -> Result<naxus_syntax::TransactionSpec, String> {
+        self.di
+            .and_then(|di| di.decorator_artifacts.transaction.clone())
+            .ok_or_else(|| "トランザクションの開始と終了が宣言されていません".to_string())
+    }
+
     fn transaction_handle(&mut self, owner: &str) -> Result<String, String> {
-        let field = self
-            .di
-            .and_then(|di| {
-                di.query_templates
-                    .iter()
-                    .find(|t| t.owner == PG_TXN_OWNER_CLASS)
-            })
-            .map(|t| t.handle_field.as_str())
-            .unwrap_or("handle");
-        self.emit_pg_handle(PG_TXN_OWNER_CLASS, owner, field)
+        let spec = self.transaction_spec()?;
+        self.emit_pg_handle(&spec.owner, owner, &spec.handle)
     }
 
     fn emit_transactional_end(&mut self) -> Result<(), String> {
@@ -927,8 +930,9 @@ impl<'a> FnEmit<'a> {
             return Ok(());
         }
         let Some(owner) = self.txn_pg_owner.clone() else {
-            return Err("@Transactional を使うには DI グラフに Pg が必要です".to_string());
+            return Err("トランザクションの接続がありません".to_string());
         };
+        let spec = self.transaction_spec()?;
         // Keep the owner, not a potentially closed libpq pointer, across the user method.
         let current = self.transaction_handle(&owner)?;
         let started = self.fresh_tmp();
@@ -937,8 +941,9 @@ impl<'a> FnEmit<'a> {
         self.emit_line(format!(
             "  {handle} = select i1 {started}, ptr {current}, ptr null"
         ));
+        let end = method_symbol(&spec.owner, &spec.end);
         self.emit_line(format!(
-            "  call double @naxus_pg_ds_end_request_txn(ptr {handle}, double 1.0)"
+            "  call double @{end}(ptr {owner}, ptr {handle}, double 1.0)"
         ));
         Ok(())
     }
@@ -2042,49 +2047,58 @@ impl<'a> FnEmit<'a> {
         }
     }
 
-    fn try_emit_pg_query_many(&mut self, call: &Expr) -> Option<Result<(String, ValType), String>> {
+    fn try_emit_const_query(&mut self, call: &Expr) -> Option<Result<(String, ValType), String>> {
         let di = self.di?;
         let caller = di.classes.get(&self.method_ctx.as_ref()?.class_name)?;
-        let plan = match plan_pg_many_call(di, Some(caller), call) {
+        let plan = match plan_const_query(di, Some(caller), call) {
             Ok(Some(p)) => p,
             Ok(None) => return None,
             Err(e) => return Some(Err(e)),
         };
+        if plan.returns_text {
+            let sql_id = intern_string_literal(self.string_literals, &plan.sql);
+            // The literal is not owned. Callers free a method result, so hand back a copy.
+            let global = format!("@naxus.str.{sql_id}");
+            let owned = self.fresh_tmp();
+            self.emit_line(format!(
+                "  {owned} = call ptr @naxus_string_dup(ptr {global})"
+            ));
+            return Some(Ok((owned, ValType::String)));
+        }
         if !di.structs.contains_key(&plan.row_struct) {
             return Some(Err(format!(
                 "行 struct `{}` が DI にありません（check を通してください）",
                 plan.row_struct
             )));
         }
-        let (pg_inst, pg_ty) = match self.emit_expr(plan.receiver) {
+        let Some(receiver) = plan.call_receiver else {
+            return Some(Err("クエリの実行メソッドがありません".to_string()));
+        };
+        let (owner, owner_ty) = match self.emit_expr(receiver) {
             Ok(v) => v,
             Err(e) => return Some(Err(e)),
         };
-        if !matches!(pg_ty, ValType::ClassInstance(ref n) if n == plan.owner) {
-            return None;
-        }
-        let ds_handle = match self.emit_pg_handle(plan.owner, &pg_inst, plan.handle_field) {
-            Ok(h) => h,
-            Err(e) => return Some(Err(e)),
+        let ValType::ClassInstance(owner_class) = owner_ty else {
+            return Some(Err("クエリの実行先はクラスである必要があります".to_string()));
         };
-        let sql_id = intern_string_literal(self.string_literals, &plan.sql);
-        let json_ptr = self.fresh_tmp();
-        self.emit_line(format!(
-            "  {json_ptr} = call ptr @naxus_pg_ds_query_json(ptr {ds_handle}, ptr @naxus.str.{sql_id})"
-        ));
-        let root = self.fresh_tmp();
-        self.emit_line(format!(
-            "  {root} = call ptr @naxus_json_parse_value(ptr {json_ptr})"
-        ));
-        self.emit_line(format!("  call void @free(ptr {json_ptr})"));
-        let arr = self.fresh_tmp();
-        self.emit_line(format!(
-            "  {arr} = call ptr @naxus_json_value_as_array(ptr {root})"
-        ));
-        let fill_sym = crate::json_ir::pg_list_fill_symbol_name(&plan.row_struct);
+        let sql = Expr::String(plan.sql.clone());
+        let (body, body_ty) =
+            match self.emit_instance_call(owner, owner_class, plan.call_method, &[sql]) {
+                Ok(v) => v,
+                Err(e) => return Some(Err(e)),
+            };
+        if body_ty != ValType::String {
+            return Some(Err("クエリの結果は string である必要があります".to_string()));
+        }
+        let sym = crate::json_ir::json_list_decode_symbol_name(&plan.row_struct);
         let list = self.fresh_tmp();
-        self.emit_line(format!("  {list} = call ptr @{fill_sym}(ptr {arr})"));
-        self.emit_line(format!("  call void @naxus_json_free(ptr {root})"));
+        self.emit_line(format!("  {list} = call ptr @{sym}(ptr {body})"));
+        self.emit_line(format!("  call void @naxus_string_free(ptr {body})"));
+        let bad = self.fresh_tmp();
+        let flag = self.fresh_tmp();
+        self.emit_line(format!("  {bad} = icmp eq ptr {list}, null"));
+        self.emit_line(format!("  {flag} = zext i1 {bad} to i8"));
+        self.last_json_decode_ok = Some(flag);
         Some(Ok((
             list,
             ValType::ListInstance {
@@ -2433,7 +2447,7 @@ impl<'a> FnEmit<'a> {
                     if let Some(r) = self.try_emit_generic_factory(expr) {
                         return r;
                     }
-                    if let Some(r) = self.try_emit_pg_query_many(expr) {
+                    if let Some(r) = self.try_emit_const_query(expr) {
                         return r;
                     }
                 }
@@ -2754,6 +2768,23 @@ impl<'a> FnEmit<'a> {
         let (body, body_ty) = self.emit_expr(&args[0])?;
         if body_ty != ValType::String {
             return Err("Json.decode の引数は string です".to_string());
+        }
+        if let Some(element) = naxus_syntax::json_list_element(st) {
+            let sym = crate::json_ir::json_list_decode_symbol_name(&element);
+            let list = self.fresh_tmp();
+            self.emit_line(format!("  {list} = call ptr @{sym}(ptr {body})"));
+            let bad = self.fresh_tmp();
+            let flag = self.fresh_tmp();
+            self.emit_line(format!("  {bad} = icmp eq ptr {list}, null"));
+            self.emit_line(format!("  {flag} = zext i1 {bad} to i8"));
+            self.last_json_decode_ok = Some(flag);
+            return Ok((
+                list,
+                ValType::ListInstance {
+                    element_type: element,
+                    anon_element: None,
+                },
+            ));
         }
         let tmp = self.fresh_tmp();
         self.entry_allocas

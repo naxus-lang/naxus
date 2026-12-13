@@ -18,8 +18,9 @@ pub use lex::lexer;
 pub use parse::parser;
 pub use program::{load, naming};
 pub use sem::check;
+pub use sem::const_query::{ConstQueryPlan, plan_const_query};
 pub use sem::decorators::http::{HttpRoute, synthetic_http_handle_method};
-pub use sem::decorators::transactional::is_transactional_method;
+pub use sem::decorators::transactional::{TransactionSpec, is_transactional_method};
 pub use sem::decorators::{
     DecoratorArtifacts, META_DECORATOR_NAME, is_decorator_definition_class,
     registered_handler_names,
@@ -34,7 +35,6 @@ pub use sem::json::{
 };
 pub use sem::layout;
 pub use sem::object::{object_field_type, object_layout_fields, returns_receiver, runtime_object};
-pub use sem::pg_query::{PgManyPlan, is_compile_time_pg_chain_method, plan_pg_many_call};
 pub use sem::tuple::{
     TUPLE_BUILTIN, tuple_field_name, tuple_monomorph_decl, tuple_monomorph_name,
     tuple_type_name_for_val,
@@ -42,8 +42,8 @@ pub use sem::tuple::{
 pub use sem::types::{
     HTTP_HANDLE_METHOD, HTTP_REQUEST_STRUCT, HTTP_RESPONSE_STRUCT, HTTP_SERVE_METHOD, ValType,
     entry_run_return_type, extern_param_types, extern_return_type, infer_method_return,
-    method_arg_assignable, method_decl_return_type, method_param_types, method_return_type,
-    nullable_inner, struct_field_decl_type,
+    json_list_element, method_arg_assignable, method_decl_return_type, method_param_types,
+    method_return_type, nullable_inner, struct_field_decl_type,
 };
 
 pub use ast::Program;

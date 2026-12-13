@@ -50,3 +50,9 @@ class App {
     );
     support::assert_check_ok(&main);
 }
+
+#[test]
+fn check_json_decode_list_of_struct() {
+    let src = compiler_examples("examples/json-list/main.nx");
+    support::assert_check_ok(&src);
+}

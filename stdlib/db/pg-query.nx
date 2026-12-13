@@ -14,6 +14,6 @@ object PgQuery<Name, Row> {
 
   many() {
     let sql = 'SELECT "' + this.columns + '" FROM "' + this.table.sqlIdentifier + '"';
-    return this.pg.query(sql);
+    return Json.decode<List<Row>>(this.pg.query(sql));
   }
 }

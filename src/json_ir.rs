@@ -1,39 +1,41 @@
-//! `Json.decode<Struct>` 用 LLVM IR（規則の正本は `sem/json.rs`）。
+//! `Json.decode<Struct>` と `Json.decode<List<Struct>>` 用 LLVM IR（規則の正本は `sem/json.rs`）。
 
 use std::collections::HashSet;
 
 use naxus_syntax::Program;
 use naxus_syntax::ast::{Expr, Stmt, StructDecl, StructField, TopLevel};
 use naxus_syntax::di::ResolvedDi;
-use naxus_syntax::plan_pg_many_call;
+use naxus_syntax::plan_const_query;
 
-pub fn collect_json_decode_structs(program: &Program) -> HashSet<String> {
-    let mut out = HashSet::new();
+/// Struct decodes, and the element types of `Json.decode<List<Struct>>`.
+pub fn collect_json_decode_uses(program: &Program) -> (HashSet<String>, HashSet<String>) {
+    let mut structs = HashSet::new();
+    let mut lists = HashSet::new();
     for item in &program.items {
         let TopLevel::Class(c) = item else { continue };
         for m in &c.methods {
-            walk_stmts(&m.body.stmts, &mut out);
+            walk_stmts(&m.body.stmts, &mut structs, &mut lists);
         }
     }
-    out
+    (structs, lists)
 }
 
-fn walk_stmts(stmts: &[Stmt], out: &mut HashSet<String>) {
+fn walk_stmts(stmts: &[Stmt], structs: &mut HashSet<String>, lists: &mut HashSet<String>) {
     for s in stmts {
         match s {
-            Stmt::Let { init: Some(e), .. } => walk_expr(e, out),
+            Stmt::Let { init: Some(e), .. } => walk_expr(e, structs, lists),
             Stmt::Let { init: None, .. } => {}
-            Stmt::Return(e) => walk_expr(e, out),
-            Stmt::SetField { value: e, .. } | Stmt::Expr(e) => walk_expr(e, out),
+            Stmt::Return(e) => walk_expr(e, structs, lists),
+            Stmt::SetField { value: e, .. } | Stmt::Expr(e) => walk_expr(e, structs, lists),
             Stmt::If {
                 cond,
                 then_branch,
                 else_branch,
             } => {
-                walk_expr(cond, out);
-                walk_stmts(&then_branch.stmts, out);
+                walk_expr(cond, structs, lists);
+                walk_stmts(&then_branch.stmts, structs, lists);
                 if let Some(b) = else_branch {
-                    walk_stmts(&b.stmts, out);
+                    walk_stmts(&b.stmts, structs, lists);
                 }
             }
             Stmt::For {
@@ -44,22 +46,24 @@ fn walk_stmts(stmts: &[Stmt], out: &mut HashSet<String>) {
                 ..
             } => {
                 if let Some(init) = init {
-                    walk_stmts(std::slice::from_ref(init.as_ref()), out);
+                    walk_stmts(std::slice::from_ref(init.as_ref()), structs, lists);
                 }
                 if let Some(c) = cond {
-                    walk_expr(c, out);
+                    walk_expr(c, structs, lists);
                 }
                 if let Some(s) = step {
-                    walk_expr(s, out);
+                    walk_expr(s, structs, lists);
                 }
-                walk_stmts(&body.stmts, out);
+                walk_stmts(&body.stmts, structs, lists);
             }
-            Stmt::WithScope { body: b, .. } | Stmt::Block(b) => walk_stmts(&b.stmts, out),
+            Stmt::WithScope { body: b, .. } | Stmt::Block(b) => {
+                walk_stmts(&b.stmts, structs, lists)
+            }
         }
     }
 }
 
-fn walk_expr(e: &Expr, out: &mut HashSet<String>) {
+fn walk_expr(e: &Expr, structs: &mut HashSet<String>, lists: &mut HashSet<String>) {
     match e {
         Expr::MethodCall {
             receiver,
@@ -71,47 +75,52 @@ fn walk_expr(e: &Expr, out: &mut HashSet<String>) {
             && matches!(receiver.as_ref(), Expr::Variable { name, .. } if name == "Json")
             && type_args.len() == 1 =>
         {
-            out.insert(type_args[0].clone());
+            if let Some(element) = naxus_syntax::json_list_element(&type_args[0]) {
+                structs.insert(element.clone());
+                lists.insert(element);
+            } else {
+                structs.insert(type_args[0].clone());
+            }
             for a in args {
-                walk_expr(a, out);
+                walk_expr(a, structs, lists);
             }
         }
         Expr::Binary { left, right, .. } => {
-            walk_expr(left, out);
-            walk_expr(right, out);
+            walk_expr(left, structs, lists);
+            walk_expr(right, structs, lists);
         }
         Expr::Ternary {
             cond,
             then_expr,
             else_expr,
         } => {
-            walk_expr(cond, out);
-            walk_expr(then_expr, out);
-            walk_expr(else_expr, out);
+            walk_expr(cond, structs, lists);
+            walk_expr(then_expr, structs, lists);
+            walk_expr(else_expr, structs, lists);
         }
         Expr::Call { args, .. } | Expr::MethodCall { args, .. } => {
             for a in args {
-                walk_expr(a, out);
+                walk_expr(a, structs, lists);
             }
         }
-        Expr::Field { object, .. } => walk_expr(object, out),
+        Expr::Field { object, .. } => walk_expr(object, structs, lists),
         Expr::Index { object, index } => {
-            walk_expr(object, out);
-            walk_expr(index, out);
+            walk_expr(object, structs, lists);
+            walk_expr(index, structs, lists);
         }
         Expr::IndexAssign {
             object,
             index,
             value,
         } => {
-            walk_expr(object, out);
-            walk_expr(index, out);
-            walk_expr(value, out);
+            walk_expr(object, structs, lists);
+            walk_expr(index, structs, lists);
+            walk_expr(value, structs, lists);
         }
-        Expr::Assign { value, .. } => walk_expr(value, out),
+        Expr::Assign { value, .. } => walk_expr(value, structs, lists),
         Expr::StructLit { fields, .. } => {
             for (_, v) in fields {
-                walk_expr(v, out);
+                walk_expr(v, structs, lists);
             }
         }
         Expr::New {
@@ -120,16 +129,16 @@ fn walk_expr(e: &Expr, out: &mut HashSet<String>) {
             ..
         } => {
             for (a, b) in entries {
-                walk_expr(a, out);
-                walk_expr(b, out);
+                walk_expr(a, structs, lists);
+                walk_expr(b, structs, lists);
             }
             for (_, v) in struct_fields {
-                walk_expr(v, out);
+                walk_expr(v, structs, lists);
             }
         }
         Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
             for e in elements {
-                walk_expr(e, out);
+                walk_expr(e, structs, lists);
             }
         }
         _ => {}
@@ -144,29 +153,36 @@ pub fn collect_pg_list_fill_specs(program: &Program, di: &ResolvedDi) -> HashSet
     for item in &program.items {
         let TopLevel::Class(c) = item else { continue };
         for m in &c.methods {
-            walk_pg_many_stmts(&m.body.stmts, di, &mut out);
+            walk_const_query_stmts(&m.body.stmts, di, Some(c), &mut out);
         }
     }
     out
 }
 
-fn walk_pg_many_stmts(stmts: &[Stmt], di: &ResolvedDi, out: &mut HashSet<String>) {
+fn walk_const_query_stmts(
+    stmts: &[Stmt],
+    di: &ResolvedDi,
+    caller: Option<&naxus_syntax::ast::ClassDecl>,
+    out: &mut HashSet<String>,
+) {
     for s in stmts {
         match s {
             Stmt::Let { init: None, .. } => {}
-            Stmt::Let { init: Some(e), .. } => walk_pg_many_expr(e, di, out),
-            Stmt::Return(e) => walk_pg_many_expr(e, di, out),
-            Stmt::SetField { value: e, .. } | Stmt::Expr(e) => walk_pg_many_expr(e, di, out),
+            Stmt::Let { init: Some(e), .. } => walk_const_query_expr(e, di, caller, out),
+            Stmt::Return(e) => walk_const_query_expr(e, di, caller, out),
+            Stmt::SetField { value: e, .. } | Stmt::Expr(e) => {
+                walk_const_query_expr(e, di, caller, out)
+            }
             Stmt::If {
                 then_branch,
                 else_branch,
                 cond,
                 ..
             } => {
-                walk_pg_many_expr(cond, di, out);
-                walk_pg_many_stmts(&then_branch.stmts, di, out);
+                walk_const_query_expr(cond, di, caller, out);
+                walk_const_query_stmts(&then_branch.stmts, di, caller, out);
                 if let Some(b) = else_branch {
-                    walk_pg_many_stmts(&b.stmts, di, out);
+                    walk_const_query_stmts(&b.stmts, di, caller, out);
                 }
             }
             Stmt::For {
@@ -177,74 +193,86 @@ fn walk_pg_many_stmts(stmts: &[Stmt], di: &ResolvedDi, out: &mut HashSet<String>
                 ..
             } => {
                 if let Some(init) = init {
-                    walk_pg_many_stmts(std::slice::from_ref(init.as_ref()), di, out);
+                    walk_const_query_stmts(std::slice::from_ref(init.as_ref()), di, caller, out);
                 }
                 if let Some(c) = cond {
-                    walk_pg_many_expr(c, di, out);
+                    walk_const_query_expr(c, di, caller, out);
                 }
                 if let Some(st) = step {
-                    walk_pg_many_expr(st, di, out);
+                    walk_const_query_expr(st, di, caller, out);
                 }
-                walk_pg_many_stmts(&body.stmts, di, out);
+                walk_const_query_stmts(&body.stmts, di, caller, out);
             }
             Stmt::WithScope { body: b, .. } | Stmt::Block(b) => {
-                walk_pg_many_stmts(&b.stmts, di, out)
+                walk_const_query_stmts(&b.stmts, di, caller, out)
             }
         }
     }
 }
 
-fn walk_pg_many_expr(e: &Expr, di: &ResolvedDi, out: &mut HashSet<String>) {
-    if let Ok(Some(plan)) = plan_pg_many_call(di, None, e) {
-        out.insert(plan.row_struct);
+fn walk_const_query_expr(
+    e: &Expr,
+    di: &ResolvedDi,
+    caller: Option<&naxus_syntax::ast::ClassDecl>,
+    out: &mut HashSet<String>,
+) {
+    if let Ok(Some(plan)) = plan_const_query(di, caller, e) {
+        if !plan.row_struct.is_empty() {
+            out.insert(plan.row_struct);
+        }
     }
-    walk_pg_many_subexprs(e, di, out);
+    walk_const_query_subexprs(e, di, caller, out);
 }
 
-fn walk_pg_many_subexprs(e: &Expr, di: &ResolvedDi, out: &mut HashSet<String>) {
+fn walk_const_query_subexprs(
+    e: &Expr,
+    di: &ResolvedDi,
+    caller: Option<&naxus_syntax::ast::ClassDecl>,
+    out: &mut HashSet<String>,
+) {
     match e {
         Expr::Binary { left, right, .. } => {
-            walk_pg_many_expr(left, di, out);
-            walk_pg_many_expr(right, di, out);
+            walk_const_query_expr(left, di, caller, out);
+            walk_const_query_expr(right, di, caller, out);
         }
         Expr::Ternary {
             cond,
             then_expr,
             else_expr,
         } => {
-            walk_pg_many_expr(cond, di, out);
-            walk_pg_many_expr(then_expr, di, out);
-            walk_pg_many_expr(else_expr, di, out);
+            walk_const_query_expr(cond, di, caller, out);
+            walk_const_query_expr(then_expr, di, caller, out);
+            walk_const_query_expr(else_expr, di, caller, out);
         }
         Expr::Call { args, .. } => {
             for a in args {
-                walk_pg_many_expr(a, di, out);
+                walk_const_query_expr(a, di, caller, out);
             }
         }
         Expr::MethodCall { receiver, args, .. } => {
-            walk_pg_many_expr(receiver, di, out);
+            walk_const_query_expr(receiver, di, caller, out);
             for a in args {
-                walk_pg_many_expr(a, di, out);
+                walk_const_query_expr(a, di, caller, out);
             }
         }
-        Expr::Field { object, .. } => walk_pg_many_expr(object, di, out),
+        Expr::Field { object, .. } => walk_const_query_expr(object, di, caller, out),
         Expr::Index { object, index } => {
-            walk_pg_many_expr(object, di, out);
-            walk_pg_many_expr(index, di, out);
+            walk_const_query_expr(object, di, caller, out);
+            walk_const_query_expr(index, di, caller, out);
         }
         Expr::IndexAssign {
             object,
             index,
             value,
         } => {
-            walk_pg_many_expr(object, di, out);
-            walk_pg_many_expr(index, di, out);
-            walk_pg_many_expr(value, di, out);
+            walk_const_query_expr(object, di, caller, out);
+            walk_const_query_expr(index, di, caller, out);
+            walk_const_query_expr(value, di, caller, out);
         }
-        Expr::Assign { value, .. } => walk_pg_many_expr(value, di, out),
+        Expr::Assign { value, .. } => walk_const_query_expr(value, di, caller, out),
         Expr::StructLit { fields, .. } => {
             for (_, v) in fields {
-                walk_pg_many_expr(v, di, out);
+                walk_const_query_expr(v, di, caller, out);
             }
         }
         Expr::New {
@@ -253,21 +281,21 @@ fn walk_pg_many_subexprs(e: &Expr, di: &ResolvedDi, out: &mut HashSet<String>) {
             ..
         } => {
             for (a, b) in entries {
-                walk_pg_many_expr(a, di, out);
-                walk_pg_many_expr(b, di, out);
+                walk_const_query_expr(a, di, caller, out);
+                walk_const_query_expr(b, di, caller, out);
             }
             for (_, v) in struct_fields {
-                walk_pg_many_expr(v, di, out);
+                walk_const_query_expr(v, di, caller, out);
             }
         }
         Expr::AnonStructLit { fields } => {
             for (_, v) in fields {
-                walk_pg_many_expr(v, di, out);
+                walk_const_query_expr(v, di, caller, out);
             }
         }
         Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
             for el in elements {
-                walk_pg_many_expr(el, di, out);
+                walk_const_query_expr(el, di, caller, out);
             }
         }
         _ => {}
@@ -282,11 +310,15 @@ pub fn decode_object_symbol_name(struct_name: &str) -> String {
     format!("naxus_json_decode_obj_{struct_name}")
 }
 
-pub fn pg_list_fill_symbol_name(struct_name: &str) -> String {
-    format!("naxus_pg_list_fill_{struct_name}")
+pub fn json_list_fill_symbol_name(struct_name: &str) -> String {
+    format!("naxus_json_list_fill_{struct_name}")
 }
 
-pub fn emit_pg_list_fill_functions(
+pub fn json_list_decode_symbol_name(struct_name: &str) -> String {
+    format!("naxus_json_decode_list_{struct_name}")
+}
+
+pub fn emit_json_list_fill_functions(
     out: &mut String,
     di: &ResolvedDi,
     structs: &HashSet<String>,
@@ -299,14 +331,14 @@ pub fn emit_pg_list_fill_functions(
         out.push_str("declare i32 @naxus_list_ptr_try_push(ptr, ptr)\n\n");
     }
     for name in names {
-        emit_pg_list_fill_one(out, name);
+        emit_json_list_fill_one(out, name);
         out.push('\n');
     }
     Ok(())
 }
 
-fn emit_pg_list_fill_one(out: &mut String, struct_name: &str) {
-    let sym = pg_list_fill_symbol_name(struct_name);
+fn emit_json_list_fill_one(out: &mut String, struct_name: &str) {
+    let sym = json_list_fill_symbol_name(struct_name);
     let dec = decode_object_symbol_name(struct_name);
     let drop_fields = format!("@naxus_drop_fields_{struct_name}");
     out.push_str(&format!("define ptr @{sym}(ptr %arr) {{\nentry:\n"));
@@ -345,6 +377,33 @@ fn emit_pg_list_fill_one(out: &mut String, struct_name: &str) {
     ));
     out.push_str("  br label %fail\n\nfail:\n");
     out.push_str("  ret ptr null\n}\n");
+}
+
+/// `string` の JSON 配列を、共有の行フィルで所有 `List` にする。失敗時は null。
+pub fn emit_json_decode_list_functions(
+    out: &mut String,
+    structs: &HashSet<String>,
+) -> Result<(), String> {
+    for name in structs {
+        let sym = json_list_decode_symbol_name(name);
+        let fill = json_list_fill_symbol_name(name);
+        out.push_str(&format!("define ptr @{sym}(ptr %body_str) {{\nentry:\n"));
+        out.push_str("  %missing = icmp eq ptr %body_str, null\n");
+        out.push_str("  br i1 %missing, label %fail, label %parse\n\nparse:\n");
+        out.push_str("  %body_data = load ptr, ptr %body_str, align 8\n");
+        out.push_str("  %root = call ptr @naxus_json_parse_value(ptr %body_data)\n");
+        out.push_str("  %bad_parse = icmp eq ptr %root, null\n");
+        out.push_str("  br i1 %bad_parse, label %fail, label %array\n\narray:\n");
+        out.push_str("  %arr = call ptr @naxus_json_value_as_array(ptr %root)\n");
+        out.push_str("  %no_arr = icmp eq ptr %arr, null\n");
+        out.push_str("  br i1 %no_arr, label %drop_root, label %fill\n\nfill:\n");
+        out.push_str(&format!("  %list = call ptr @{fill}(ptr %arr)\n"));
+        out.push_str("  call void @naxus_json_free(ptr %root)\n");
+        out.push_str("  ret ptr %list\n\ndrop_root:\n");
+        out.push_str("  call void @naxus_json_free(ptr %root)\n");
+        out.push_str("  br label %fail\n\nfail:\n  ret ptr null\n}\n\n");
+    }
+    Ok(())
 }
 
 pub fn emit_json_decode_object_functions(
@@ -928,7 +987,6 @@ mod tests {
             classes: HashMap::new(),
             structs: HashMap::from([(row.name.clone(), row)]),
             extern_fns: HashMap::new(),
-            query_templates: Vec::new(),
             providers: vec![],
             scope_providers: Default::default(),
             entry_class: "App".to_string(),
@@ -980,9 +1038,9 @@ mod tests {
     fn pg_list_transfers_ownership_only_after_successful_push() {
         let di = test_di(collections_row());
         let mut out = String::new();
-        emit_pg_list_fill_functions(&mut out, &di, &HashSet::new()).unwrap();
+        emit_json_list_fill_functions(&mut out, &di, &HashSet::new()).unwrap();
         assert!(out.is_empty());
-        emit_pg_list_fill_functions(&mut out, &di, &HashSet::from(["Row".into()])).unwrap();
+        emit_json_list_fill_functions(&mut out, &di, &HashSet::from(["Row".into()])).unwrap();
         assert_eq!(
             out.matches("declare i32 @naxus_list_ptr_try_push").count(),
             1

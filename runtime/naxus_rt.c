@@ -25,6 +25,15 @@ NaxusString *naxus_string_from_cstr(const char *s) {
     return copy_string(s, s ? strlen(s) : 0);
 }
 
+// Copies a malloc'd C string into one Naxus string, then frees the source.
+// The compiler does not infer this from an extern return type.
+NaxusString *naxus_string_from_owned_cstr(char *s) {
+    if (s == NULL) return NULL;
+    NaxusString *out = naxus_string_from_cstr(s);
+    free(s);
+    return out;
+}
+
 NaxusString *naxus_string_dup(const NaxusString *s) {
     if (s == NULL) return NULL;
     return copy_string(s->data, s->data ? s->len : 0);

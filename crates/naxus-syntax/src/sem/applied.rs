@@ -142,17 +142,20 @@ fn decode<'a>(
     let Some(object) = generic_object(di, ret) else {
         return Ok(None);
     };
+    let reader = object
+        .methods
+        .iter()
+        .find(|m| m.name == *method)
+        .ok_or_else(|| format!("object {} にメソッド {method} がありません", object.name))?;
+    if returned_field(&reader.body).is_none() {
+        return Ok(None);
+    }
     if !factory_types.is_empty() || !type_args.is_empty() {
         return Err("型引数は引数から推論します".into());
     }
     if !args.is_empty() {
         return Err(format!("{method}() に引数は指定できません"));
     }
-    let reader = object
-        .methods
-        .iter()
-        .find(|m| m.name == *method)
-        .ok_or_else(|| format!("object {} にメソッド {method} がありません", object.name))?;
     if !reader.type_params.is_empty() {
         return Err(format!(
             "{}.{} に型パラメータは指定できません",
@@ -163,12 +166,9 @@ fn decode<'a>(
         .return_type_name
         .as_deref()
         .ok_or_else(|| format!("{}.{} の戻り型を指定してください", object.name, reader.name))?;
-    let field = returned_field(&reader.body).ok_or_else(|| {
-        format!(
-            "{}.{} はフィールドを return してください",
-            object.name, reader.name
-        )
-    })?;
+    let Some(field) = returned_field(&reader.body) else {
+        return Ok(None);
+    };
     let field_type = private_field_type(object, field)
         .ok_or_else(|| format!("{} にフィールド {field} がありません", object.name))?;
     if factory_args.len() != factory.params.len() {
@@ -209,10 +209,7 @@ fn generic_object<'a>(di: &'a ResolvedDi, type_name: &str) -> Option<&'a ClassDe
         .map(|(base, _)| base)
         .unwrap_or_else(|| type_name.to_string());
     let class = di.classes.get(&base)?;
-    (class.kind == DeclKind::Object
-        && !class.type_params.is_empty()
-        && !crate::sem::pg_query::is_query_template(di, &class.name))
-    .then_some(class)
+    (class.kind == DeclKind::Object && !class.type_params.is_empty()).then_some(class)
 }
 
 fn receiver_class<'a>(caller: &'a ClassDecl, recv: &Expr) -> Option<&'a str> {

@@ -2,14 +2,14 @@
 
 use crate::ast::{Expr, StructDecl};
 use crate::diagnostic::Diagnostic;
-use crate::sem::pg_query::plan::plan_with_bindings;
+use crate::sem::const_query::plan::plan_with_bindings;
 use crate::sem::types::{MethodTypes, ValType, scope_binding_key, struct_field_decl_type};
 
 fn err(where_at: &str, msg: impl Into<String>) -> Diagnostic {
     Diagnostic::new(format!("{}: {}", where_at, msg.into()))
 }
 
-pub fn try_infer_pg_many_return(
+pub fn try_infer_const_query_return(
     ctx: &mut MethodTypes<'_>,
     call: &Expr,
     where_at: &str,
@@ -23,6 +23,9 @@ pub fn try_infer_pg_many_return(
     let Some(plan) = plan else {
         return Ok(None);
     };
+    if plan.returns_text {
+        return Ok(Some(ValType::String));
+    }
     let mut fields = Vec::with_capacity(plan.fields.len());
     for f in &plan.fields {
         fields.push((f.name.clone(), struct_field_decl_type(f, ctx.di)?));

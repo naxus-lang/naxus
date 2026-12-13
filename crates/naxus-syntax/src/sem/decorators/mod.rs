@@ -7,7 +7,7 @@ pub mod transactional;
 
 use std::collections::{HashMap, HashSet};
 
-use crate::ast::{ClassDecl, CtorParam, Decorator, Expr};
+use crate::ast::{ClassDecl, CtorParam, Decorator, Expr, Stmt};
 use crate::diagnostic::Diagnostic;
 use crate::sem::di::ResolvedDi;
 pub use http::HttpRoute;
@@ -24,6 +24,8 @@ pub fn is_decorator_definition_class(class: &ClassDecl) -> bool {
 pub struct DecoratorDefinition {
     pub class_name: String,
     pub ctor_params: Vec<CtorParam>,
+    /// `describe()` が返す文字列定数。空ならこのデコレータにルートの意味はない。
+    pub meta: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone)]
@@ -52,8 +54,10 @@ pub struct DecoratorArtifacts {
     /// `@Scoped` を宣言した class → スコープを識別する class 名。未指定はアプリ共有。
     pub class_scopes: HashMap<String, String>,
     pub http_routes: HashMap<String, Vec<HttpRoute>>,
-    /// `@Transactional` 付き (class, method)。
+    /// トランザクションを宣言した (class, method)。
     pub transactional_methods: HashSet<(String, String)>,
+    /// パッケージが宣言した開始・終了。名前は `.nx` の describe から来る。
+    pub transaction: Option<transactional::TransactionSpec>,
 }
 
 pub fn process_decorators(
@@ -66,7 +70,10 @@ pub fn process_decorators(
 
     let registered = registry::registered_handler_names();
     for app in &applications {
-        if !registered.contains(app.decorator_name.as_str()) {
+        let described = definitions
+            .get(&app.decorator_name)
+            .is_some_and(|def| !def.meta.is_empty());
+        if !registered.contains(app.decorator_name.as_str()) && !described {
             warnings.push(Diagnostic::warning(format!(
                 "デコレータ `{}` に compile-time handler が未登録のため、効果は適用されません",
                 app.decorator_name
@@ -108,6 +115,7 @@ fn collect_definitions(
             DecoratorDefinition {
                 class_name: class.name.clone(),
                 ctor_params: class.ctor_params.clone(),
+                meta: decorator_meta(class)?,
             },
         );
     }
@@ -158,6 +166,55 @@ fn validate_meta_decorator_class(class: &ClassDecl) -> Result<(), String> {
         ));
     }
     Ok(())
+}
+
+fn decorator_meta(class: &ClassDecl) -> Result<HashMap<String, String>, String> {
+    let describes: Vec<_> = class
+        .methods
+        .iter()
+        .filter(|m| m.name == "describe")
+        .collect();
+    if describes.is_empty() {
+        return Ok(HashMap::new());
+    }
+    if describes.len() != 1 || !describes[0].params.is_empty() {
+        return Err(format!(
+            "class {}: describe() は引数なしで一度だけ定義してください",
+            class.name
+        ));
+    }
+    let [
+        Stmt::Return(Expr::New {
+            entries,
+            struct_fields,
+            type_args,
+            field_map: None,
+            ..
+        }),
+    ] = describes[0].body.stmts.as_slice()
+    else {
+        return Err(format!(
+            "class {}: describe() は文字列フィールドの return new だけです",
+            class.name
+        ));
+    };
+    if !entries.is_empty() || !type_args.is_empty() {
+        return Err(format!(
+            "class {}: describe() の値は文字列フィールドだけです",
+            class.name
+        ));
+    }
+    let mut meta = HashMap::new();
+    for (name, value) in struct_fields {
+        let Expr::String(text) = value else {
+            return Err(format!(
+                "class {}: describe() の `{name}` は文字列定数です",
+                class.name
+            ));
+        };
+        meta.insert(name.clone(), text.clone());
+    }
+    Ok(meta)
 }
 
 fn collect_applications(
@@ -256,13 +313,13 @@ fn validate_application_args(
     def: &DecoratorDefinition,
     classes: &HashMap<String, ClassDecl>,
 ) -> Result<(), String> {
-    if def.class_name == "Controller" {
-        return http::validate_controller_args(dec);
+    if def.meta.get("prefix").is_some_and(|s| !s.is_empty()) {
+        return http::validate_prefix_args(dec);
     }
-    if def.class_name == "HttpCompose" {
-        return http::validate_http_compose_args(dec);
+    if def.meta.get("compose").is_some_and(|s| s == "ctor") {
+        return http::validate_compose_args(dec);
     }
-    if def.class_name == "Transactional" {
+    if def.meta.get("owner").is_some_and(|s| !s.is_empty()) {
         return transactional::validate_transactional_args(dec.args.len());
     }
     if dec.args.len() != def.ctor_params.len() {

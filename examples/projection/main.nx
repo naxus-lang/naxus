@@ -1,0 +1,10 @@
+import { Maker } from './maker.nx';
+import { users } from '../pg/schema/users.nx';
+
+class App {
+  constructor(private maker: Maker) {}
+
+  run() {
+    return this.maker.open(users).select(users.id, users.name).finish();
+  }
+}

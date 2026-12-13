@@ -622,15 +622,6 @@ pub fn check_method_call_args(
 ) -> Result<(), Diagnostic> {
     validate_method_arg_count(method, args.len())
         .map_err(|d| span_diag(span, format!("{owner}.{}: {}", method.name, d.message)))?;
-    if crate::sem::pg_query::is_compile_time_pg_chain_method(di, owner, &method.name) {
-        return Err(span_diag(
-            span,
-            format!(
-                "{owner}.{} はクエリ式の外から直接呼び出せません",
-                method.name
-            ),
-        ));
-    }
     let param_tys = method_param_types(di, method)?;
     let fixed_params: Vec<&MethodParam> = method.params.iter().filter(|p| !p.is_variadic).collect();
     let var_param = method_variadic_param(method);
@@ -669,6 +660,16 @@ pub fn method_param_types(
         m.insert(p.name.clone(), ty);
     }
     Ok(m)
+}
+
+/// `List<Row>` の要素 struct 名。それ以外は `None`。
+pub fn json_list_element(type_arg: &str) -> Option<String> {
+    let (base, args) = split_angle_type(type_arg)?;
+    if base == "List" && args.len() == 1 {
+        args.into_iter().next()
+    } else {
+        None
+    }
 }
 
 pub(crate) fn split_angle_type(type_name: &str) -> Option<(String, Vec<String>)> {
@@ -892,6 +893,40 @@ fn infer_anon_struct_lit(
     Ok(ValType::AnonStruct(out))
 }
 
+fn unfinished_generic_object(class: &ClassDecl) -> Option<String> {
+    if class.kind != DeclKind::Object || class.type_params.is_empty() {
+        return None;
+    }
+    let terminal = class.methods.iter().find(|method| {
+        method.params.is_empty()
+            && !matches!(method.body.stmts.last(), Some(Stmt::Return(Expr::This)))
+            && method.body.stmts.iter().any(|stmt| match stmt {
+                Stmt::Return(expr) | Stmt::Expr(expr) | Stmt::SetField { value: expr, .. } => {
+                    folds_to_value(expr)
+                }
+                Stmt::Let {
+                    init: Some(expr), ..
+                } => folds_to_value(expr),
+                _ => false,
+            })
+    });
+    Some(match terminal {
+        Some(method) => format!(
+            "ジェネリック object は .{}() まで同じ式で完結させてください",
+            method.name
+        ),
+        None => "ジェネリック object は同じ式でメソッドを呼んでください".to_string(),
+    })
+}
+
+fn folds_to_value(expr: &Expr) -> bool {
+    match expr {
+        Expr::Binary { .. } | Expr::MethodCall { .. } | Expr::Call { .. } => true,
+        Expr::Field { object, .. } => folds_to_value(object),
+        _ => false,
+    }
+}
+
 pub(crate) fn infer_expr(
     ctx: &mut MethodTypes<'_>,
     expr: &Expr,
@@ -899,11 +934,10 @@ pub(crate) fn infer_expr(
 ) -> Result<ValType, Diagnostic> {
     let ty = infer_receiver(ctx, expr, where_at)?;
     if let ValType::ClassInstance(name) = &ty {
-        if let Some(t) = ctx.di.query_templates.iter().find(|t| t.builder == *name) {
-            return Err(err(
-                where_at,
-                format!("クエリは .{}() まで同じ式で完結させてください", t.terminal),
-            ));
+        if let Some(class) = ctx.di.classes.get(name) {
+            if let Some(message) = unfinished_generic_object(class) {
+                return Err(err(where_at, message));
+            }
         }
     }
     Ok(ty)
@@ -1219,7 +1253,7 @@ fn infer_receiver(
                 // Validate the complete generic chain with its literal name
                 // binding before resolving any unbound receiver in isolation.
                 if let Some(ty) =
-                    crate::sem::pg_query::try_infer_pg_many_return(ctx, expr, where_at)?
+                    crate::sem::const_query::try_infer_const_query_return(ctx, expr, where_at)?
                 {
                     return Ok(ty);
                 }
@@ -1464,22 +1498,17 @@ fn infer_receiver(
                         format!("class {recv_class} にメソッド {method} がありません（{at}）"),
                     )
                 })?;
-            if let Some(t) = ctx
-                .di
-                .query_templates
-                .iter()
-                .find(|t| t.owner == recv_class && t.factory == *method)
-            {
-                return Err(span_diag(
-                    span,
-                    format!("クエリは .{}() まで同じ式で完結させてください", t.terminal),
-                ));
-            }
             if crate::sem::applied::is_expression_factory(ctx.di, &recv_class, m) {
-                return Err(span_diag(
-                    span,
-                    "ジェネリック object は同じ式でメソッドを呼んでください",
-                ));
+                let message = m
+                    .return_type_name
+                    .as_deref()
+                    .and_then(|ty| split_angle_type(ty))
+                    .and_then(|(base, _)| ctx.di.classes.get(&base))
+                    .and_then(|class| unfinished_generic_object(class))
+                    .unwrap_or_else(|| {
+                        "ジェネリック object は同じ式でメソッドを呼んでください".to_string()
+                    });
+                return Err(span_diag(span, message));
             }
             check_method_call_args(ctx, &recv_class, m, args, span, where_at, ctx.di)?;
             method_return_type(ctx.di, &recv_class, method)
@@ -2138,16 +2167,29 @@ fn infer_json_decode(
     if type_args.len() != 1 {
         return Err(span_diag(
             span,
-            "Json.decode は型引数 1 個（struct 名）です。例: Json.decode<User>(req.body)",
+            "Json.decode は型引数 1 個です。例: Json.decode<User>(text) / Json.decode<List<User>>(text)",
         ));
     }
     let st = &type_args[0];
-    if !ctx.di.structs.contains_key(st) {
+    let result = if ctx.di.structs.contains_key(st) {
+        ValType::Struct(st.clone())
+    } else if let Some(element) = json_list_element(st) {
+        if !ctx.di.structs.contains_key(&element) {
+            return Err(span_diag(
+                span,
+                format!("Json.decode の List 要素 `{element}` は struct である必要があります"),
+            ));
+        }
+        ValType::ListInstance {
+            element_type: element,
+            anon_element: None,
+        }
+    } else {
         return Err(span_diag(
             span,
-            format!("Json.decode の型引数 `{st}` は struct である必要があります"),
+            format!("Json.decode の型引数 `{st}` は struct か List<struct> である必要があります"),
         ));
-    }
+    };
     if args.len() != 1 {
         return Err(span_diag(span, "Json.decode は JSON 文字列 1 引数です"));
     }
@@ -2157,7 +2199,7 @@ fn infer_json_decode(
             "Json.decode の引数は string（例: req.body）です",
         ));
     }
-    Ok(ValType::Struct(st.clone()))
+    Ok(result)
 }
 
 fn infer_pg_connection_open(

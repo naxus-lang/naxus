@@ -1,5 +1,8 @@
 @decorator()
 class HttpCompose {
-  constructor() {
+  constructor() {}
+
+  describe() {
+    return new RouteRole { method: "", path: "", prefix: "", compose: "ctor" };
   }
 }

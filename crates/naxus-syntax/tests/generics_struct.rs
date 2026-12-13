@@ -187,7 +187,6 @@ fn namespace_infers_fields_without_a_query_or_database_package() {
         header.fields[1].type_name,
         naxus_syntax::monomorph_struct_name("Cell", &["\"A, B\"".into(), "boolean".into()])
     );
-    assert!(di.query_templates.is_empty());
 }
 
 #[test]

@@ -1,5 +1,8 @@
 @decorator()
 class Post {
-  constructor(path: string) {
+  constructor(path: string) {}
+
+  describe() {
+    return new RouteRole { method: "POST", path: "path", prefix: "", compose: "" };
   }
 }

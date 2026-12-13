@@ -1,0 +1,6 @@
+struct RouteRole {
+  method: string;
+  path: string;
+  prefix: string;
+  compose: string;
+}

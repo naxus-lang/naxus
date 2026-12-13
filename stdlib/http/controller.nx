@@ -1,5 +1,8 @@
 @decorator()
 class Controller {
-  constructor(prefix: string) {
+  constructor(prefix: string) {}
+
+  describe() {
+    return new RouteRole { method: "", path: "", prefix: "prefix", compose: "" };
   }
 }

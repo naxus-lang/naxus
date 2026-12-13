@@ -1,5 +1,7 @@
 //! コンパイル時デコレータ基盤（組み込みは `@decorator()` のみ）。
 
+mod compose;
+pub use compose::CallComposition;
 pub mod http;
 mod registry;
 mod scoped;
@@ -28,7 +30,7 @@ pub struct DecoratorDefinition {
     pub meta: HashMap<String, String>,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum DecoratorSite {
     Class {
         class_name: String,
@@ -44,6 +46,7 @@ pub enum DecoratorSite {
 
 #[derive(Debug, Clone)]
 pub struct DecoratorApplication {
+    pub span: Option<crate::ast::SourceSpan>,
     pub site: DecoratorSite,
     pub decorator_name: String,
     pub args: Vec<Expr>,
@@ -51,6 +54,12 @@ pub struct DecoratorApplication {
 
 #[derive(Debug, Clone, Default)]
 pub struct DecoratorArtifacts {
+    /// Throw tags follow sorted struct names for deterministic IR.
+    pub errors: std::collections::BTreeSet<String>,
+    pub http_handlers: HashSet<String>,
+    pub lifecycle: HashMap<String, (String, String)>,
+    pub entries: HashMap<(String, String), Vec<CallComposition>>,
+    pub compositions: HashMap<(String, String), CallComposition>,
     /// `@Scoped` を宣言した class → スコープを識別する class 名。未指定はアプリ共有。
     pub class_scopes: HashMap<String, String>,
     pub http_routes: HashMap<String, Vec<HttpRoute>>,
@@ -68,19 +77,6 @@ pub fn process_decorators(
     let mut warnings = Vec::new();
     let applications = collect_applications(classes, structs, &definitions, &mut warnings)?;
 
-    let registered = registry::registered_handler_names();
-    for app in &applications {
-        let described = definitions
-            .get(&app.decorator_name)
-            .is_some_and(|def| !def.meta.is_empty());
-        if !registered.contains(app.decorator_name.as_str()) && !described {
-            warnings.push(Diagnostic::warning(format!(
-                "デコレータ `{}` に compile-time handler が未登録のため、効果は適用されません",
-                app.decorator_name
-            )));
-        }
-    }
-
     let mut artifacts = DecoratorArtifacts::default();
     registry::run_registered_handlers(
         &applications,
@@ -89,6 +85,56 @@ pub fn process_decorators(
         &definitions,
         &mut artifacts,
     )?;
+    let used = compose::plan(classes, &applications, &definitions, &mut artifacts)?;
+    for app in &applications {
+        let meta = &definitions[&app.decorator_name].meta;
+        if meta.get("interceptor").is_some_and(|s| s == "true")
+            && !matches!(&app.site,DecoratorSite::Class{class_name} if classes[class_name].kind==crate::ast::DeclKind::Class)
+        {
+            return Err("@Interceptor() は DI class に指定してください".into());
+        }
+        if let Some(open) = meta.get("open") {
+            let DecoratorSite::Class { class_name } = &app.site else {
+                return Err("lifecycle は class にだけ指定できます".into());
+            };
+            let close = meta.get("close").ok_or("lifecycle の close が必要です")?;
+            if artifacts.class_scopes.contains_key(class_name)
+                || classes[class_name].kind != crate::ast::DeclKind::Class
+            {
+                return Err(format!(
+                    "{class_name}: lifecycle はアプリ共有 class 専用です"
+                ));
+            }
+            if artifacts
+                .lifecycle
+                .insert(class_name.clone(), (open.clone(), close.clone()))
+                .is_some()
+            {
+                return Err(format!("{class_name}: lifecycle が重複しています"));
+            }
+        }
+    }
+    let registered = registry::registered_handler_names();
+    for app in &applications {
+        let described = definitions
+            .get(&app.decorator_name)
+            .is_some_and(|def| !def.meta.is_empty());
+        if !registered.contains(app.decorator_name.as_str())
+            && !described
+            && !used.contains(&(app.site.clone(), app.decorator_name.clone()))
+        {
+            let warning = Diagnostic::warning(format!(
+                "デコレータ `{}` に compile-time handler が未登録のため、効果は適用されません",
+                app.decorator_name
+            ));
+            warnings.push(match &app.site {
+                DecoratorSite::Class { class_name } | DecoratorSite::Method { class_name, .. } => {
+                    warning.located(&classes[class_name], app.span)
+                }
+                _ => warning,
+            });
+        }
+    }
 
     Ok((artifacts, warnings))
 }
@@ -106,7 +152,18 @@ fn collect_definitions(
         if !is_decorator_definition_class(class) {
             continue;
         }
-        validate_meta_decorator_class(class)?;
+        validate_meta_decorator_class(class)
+            .map_err(|e| class.locate(class.decorators.first().and_then(|d| d.span), e))?;
+        compose::validate_definition(class).map_err(|e| {
+            class.locate(
+                class
+                    .methods
+                    .iter()
+                    .find(|m| m.name == "compose")
+                    .and_then(|m| m.span),
+                e,
+            )
+        })?;
         if defs.contains_key(&class.name) {
             return Err(format!("内部エラー: デコレータ定義が重複: {}", class.name));
         }
@@ -237,9 +294,11 @@ fn collect_applications(
                     class.name
                 ));
             }
-            let def = resolve_application(dec, definitions)?;
-            validate_application_args(dec, def, classes)?;
+            let def =
+                resolve_application(dec, definitions).map_err(|e| class.locate(dec.span, e))?;
+            validate_application_args(dec, def, classes).map_err(|e| class.locate(dec.span, e))?;
             out.push(DecoratorApplication {
+                span: dec.span,
                 site: DecoratorSite::Class {
                     class_name: class.name.clone(),
                 },
@@ -255,9 +314,12 @@ fn collect_applications(
                         class.name, method.name
                     ));
                 }
-                let def = resolve_application(dec, definitions)?;
-                validate_application_args(dec, def, classes)?;
+                let def =
+                    resolve_application(dec, definitions).map_err(|e| class.locate(dec.span, e))?;
+                validate_application_args(dec, def, classes)
+                    .map_err(|e| class.locate(dec.span, e))?;
                 out.push(DecoratorApplication {
+                    span: dec.span,
                     site: DecoratorSite::Method {
                         class_name: class.name.clone(),
                         method_name: method.name.clone(),
@@ -279,6 +341,7 @@ fn collect_applications(
             let def = resolve_application(dec, definitions)?;
             validate_application_args(dec, def, classes)?;
             out.push(DecoratorApplication {
+                span: dec.span,
                 site: DecoratorSite::Struct {
                     struct_name: st.name.clone(),
                 },
@@ -331,14 +394,20 @@ fn validate_application_args(
         ));
     }
     for (arg, param) in dec.args.iter().zip(&def.ctor_params) {
-        if param.type_name == "ClassRef" {
+        if param.type_name == "MethodRef" {
+            compose::validate_method_arg(arg, classes)
+                .map_err(|e| format!("@{} の `{}`: {e}", dec.name, param.name))?;
+        } else if param.type_name == "ClassRef" {
             let Expr::Variable { name, .. } = arg else {
                 return Err(format!(
                     "@{} の `{}` には class 名を指定してください",
                     dec.name, param.name
                 ));
             };
-            if !classes.contains_key(name) {
+            if !classes
+                .get(name)
+                .is_some_and(|c| c.kind == crate::ast::DeclKind::Class)
+            {
                 return Err(format!(
                     "@{}: class `{name}` を解決できません（import を確認してください）",
                     dec.name
@@ -405,10 +474,12 @@ mod tests {
         classes.insert(
             META_DECORATOR_NAME.to_string(),
             ClassDecl {
+                source: None,
                 kind: crate::ast::DeclKind::Class,
                 name: META_DECORATOR_NAME.to_string(),
                 type_params: vec![],
                 decorators: vec![Decorator {
+                    span: None,
                     name: META_DECORATOR_NAME.to_string(),
                     args: vec![],
                     paren: true,
@@ -425,10 +496,12 @@ mod tests {
     #[test]
     fn meta_requires_paren() {
         let mut c = ClassDecl {
+            source: None,
             kind: crate::ast::DeclKind::Class,
             name: "Get".to_string(),
             type_params: vec![],
             decorators: vec![Decorator {
+                span: None,
                 name: "decorator".to_string(),
                 args: vec![],
                 paren: false,

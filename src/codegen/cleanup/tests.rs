@@ -28,6 +28,7 @@ fn fixture() -> Program {
             return original.name;
           }
           probe() {
+            let users = Tables.users;
             for (let i = 0; i < 3; i = i + 1) {
               let rows = this.pg.from(users).select(users.name, users.id).many();
               let moved = rows;
@@ -62,6 +63,8 @@ fn fixture() -> Program {
         .iter_mut()
         .find(|t| matches!(t, TopLevel::Class(c) if c.name == service.name))
         .unwrap();
+    let mut service = service;
+    naxus_syntax::load::bind_constants(&mut service, &p.imported_module_bindings).unwrap();
     *slot = TopLevel::Class(service);
     p
 }
@@ -124,6 +127,8 @@ fn balanced_allocations_on_move_loop_and_partial_decode() {
         void tracked_free(void *p) { if (p) --live; free(p); }
         void *naxus_pg_connect(void *s) { assert(!connected); connected = 1; return &connected; }
         double naxus_pg_close(void *p) { assert(connected && p == &connected); connected = 0; return 0; }
+        double naxus_pg_ds_begin_request_txn(void *p) { assert(connected && p == &connected); return 0; }
+        double naxus_pg_ds_end_request_txn(void *p, double commit) { assert(connected && p == &connected && commit == 1); return 0; }
         double naxus_pg_scalar(void *p, void *s) { assert(connected && p == &connected); return 0; }
         char *naxus_pg_ds_query_json(void *p, void *s) {
             assert(connected && p == &connected);

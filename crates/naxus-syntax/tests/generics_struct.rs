@@ -173,15 +173,15 @@ fn namespace_infers_fields_without_a_query_or_database_package() {
     fx.write(
         "tasks.nx",
         r#"import { Sheet } from './sheet.nx';
-           let tasks = Sheet.make("A, B", { done: Sheet.flag() });"#,
+           namespace Tasks { const tasks = Sheet.make("A, B", { done: Sheet.flag() }); }"#,
     );
     fx.write(
         "main.nx",
-        "import { tasks } from './tasks.nx'; class App { run() { return 0.0; } }",
+        "import { Tasks } from './tasks.nx'; class App { run() { return 0.0; } }",
     );
     let mut di = resolve(&load_program(&fx.main_path()).unwrap()).unwrap();
     check(&mut di).unwrap();
-    let header = &di.structs[&di.module_globals["tasks"].descriptor];
+    let header = &di.structs[&di.module_globals["Tasks.tasks"].descriptor];
     assert_eq!(header.fields[1].name, "done");
     assert_eq!(
         header.fields[1].type_name,

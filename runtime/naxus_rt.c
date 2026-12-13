@@ -1,4 +1,11 @@
 #include <stdio.h>
+
+void naxus_report_error(int code) {
+    const char *cause = code == 1 ? "before failed" :
+                        code == 2 ? "after failed" :
+                        code == 3 ? "lifecycle open failed" : "unhandled error";
+    fprintf(stderr, "naxus: %s\n", cause);
+}
 #include <stdlib.h>
 #include <string.h>
 

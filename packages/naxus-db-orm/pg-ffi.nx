@@ -1,4 +1,6 @@
 // native は libpq の接続ハンドル。クラスやテーブル記述子は渡さない。
+extern function naxus_pg_ds_begin_request_txn(handle: native): double;
+extern function naxus_pg_ds_end_request_txn(handle: native, commit: double): double;
 extern function naxus_pg_connect(conninfo: string): native;
 extern function naxus_pg_close(handle: native): double;
 extern function naxus_pg_scalar(handle: native, sql: string): double;

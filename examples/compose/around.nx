@@ -1,0 +1,9 @@
+@decorator()
+class Around {
+  constructor(first: MethodRef, last: MethodRef) {}
+
+  compose(target: MethodRef) {
+    target.before(this.first);
+    target.after(this.last);
+  }
+}

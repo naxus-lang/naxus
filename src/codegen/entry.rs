@@ -1,0 +1,323 @@
+//! Entry-only hooks. A request owns its error state even when the server lives
+//! for the entire process. Normal method calls never re-enter dispatch wrappers.
+use super::*;
+use naxus_syntax::CallComposition;
+
+pub(super) fn enabled(di: &ResolvedDi) -> bool {
+    let a = &di.decorator_artifacts;
+    !a.entries.is_empty() || a.transaction.is_some() || !a.errors.is_empty()
+}
+
+pub(super) fn extra(di: &ResolvedDi) -> &'static str {
+    if enabled(di) { ", ptr %nx.state" } else { "" }
+}
+
+pub(super) fn symbol(di: &ResolvedDi, class: &str, method: &str) -> String {
+    let mut sym = method_symbol(class, method);
+    if di
+        .decorator_artifacts
+        .entries
+        .contains_key(&(class.into(), method.into()))
+    {
+        sym.push_str(".entry");
+    }
+    sym
+}
+
+pub(super) fn init_state(app: &str) -> String {
+    format!(
+        "  %nx.state = alloca %Naxus.State, align 8\n  store %Naxus.State zeroinitializer, ptr %nx.state\n  %nx.app = getelementptr %Naxus.State, ptr %nx.state, i32 0, i32 1\n  store ptr {app}, ptr %nx.app\n"
+    )
+}
+
+impl FnEmit<'_> {
+    pub(super) fn guard(&mut self) -> Result<(), String> {
+        if self.in_hook || !self.di.is_some_and(enabled) {
+            return Ok(());
+        }
+        let code = self.fresh_tmp();
+        let ok = self.fresh_tmp();
+        self.emit_line(format!("  {code} = load i32, ptr %nx.state"));
+        self.emit_line(format!("  {ok} = icmp eq i32 {code}, 0"));
+        self.branch_failure(ok, 0)
+    }
+
+    pub(super) fn require_status(&mut self, status: &str, code: i32) -> Result<(), String> {
+        let ok = self.fresh_tmp();
+        self.emit_line(format!("  {ok} = fcmp oeq double {status}, 0.0"));
+        self.branch_failure(ok, code)
+    }
+
+    fn branch_failure(&mut self, ok: String, code: i32) -> Result<(), String> {
+        let failed = self.fresh_label("fail");
+        let next = self.fresh_label("continue");
+        self.emit_line(format!("  br i1 {ok}, label %{next}, label %{failed}"));
+        self.start_block(failed);
+        if code != 0 {
+            self.emit_line(format!("  store i32 {code}, ptr %nx.state"));
+        }
+        self.unwind()?;
+        self.start_block(next);
+        Ok(())
+    }
+
+    pub(super) fn unwind(&mut self) -> Result<(), String> {
+        // Keep the normal branch's ownership bookkeeping intact.
+        let saved = self.cleanup.clone();
+        self.finish_temps(0);
+        self.emit_drops(0);
+        self.cleanup = saved;
+        for i in (0..self.scopes.len()).rev() {
+            self.emit_line(format!("  call void @free(ptr {})", self.scopes[i].arena));
+        }
+        if self.txn_active {
+            self.end_transaction(false)?;
+        }
+        self.in_hook = true;
+        for i in (0..self.active).rev() {
+            if let Some((hook, ty)) = &self.layers[i].typed_error {
+                self.convert_error(&self.layers[i].provider, hook, ty)?;
+            }
+            for call in &self.layers[i].on_error {
+                // Cleanup runs with a clear state so it can call other methods.
+                let saved = self.fresh_tmp();
+                self.emit_line(format!("  {saved} = load %Naxus.State, ptr %nx.state"));
+                self.emit_line("  store i32 0, ptr %nx.state".into());
+                self.emit_expr(call)?;
+                self.emit_line("  call void @nx.drop.error(ptr %nx.state)".into());
+                self.emit_line(format!("  store %Naxus.State {saved}, ptr %nx.state"));
+            }
+        }
+        self.in_hook = false;
+        if self.http_callback {
+            let code = self.fresh_tmp();
+            let handled = self.fresh_tmp();
+            let done = self.fresh_label("handled");
+            let fail = self.fresh_label("unhandled");
+            self.emit_line(format!("  {code} = load i32, ptr %nx.state"));
+            self.emit_line(format!("  {handled} = icmp eq i32 {code}, 4"));
+            self.emit_line(format!("  br i1 {handled}, label %{done}, label %{fail}"));
+            self.start_block(fail);
+            self.emit_line("  call void @nx.drop.error(ptr %nx.state)".into());
+            self.emit_line(
+                "  call void @naxus_drop_fields_HttpResponse(ptr @naxus.http.response.scratch)"
+                    .into(),
+            );
+            self.emit_line(
+                "  store %HttpResponse zeroinitializer, ptr @naxus.http.response.scratch".into(),
+            );
+            self.emit_line("  store double 500.0, ptr @naxus.http.response.scratch".into());
+            self.emit_line(format!("  br label %{done}"));
+            self.start_block(done);
+            self.emit_line("  ret ptr @naxus.http.response.scratch".into());
+        } else if self.return_type == ValType::Void {
+            self.emit_line("  ret void".into());
+        } else {
+            self.emit_line(format!(
+                "  ret {} zeroinitializer",
+                llvm_val_type(&self.return_type)
+            ));
+        }
+        Ok(())
+    }
+
+    fn hook(&mut self, call: &Expr, code: i32) -> Result<(), String> {
+        self.in_hook = true;
+        let (status, ty) = self.emit_expr(call)?;
+        self.in_hook = false;
+        self.guard()?;
+        if ty == ValType::Double {
+            self.require_status(&status, code)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn start_layers(&mut self) -> Result<(), String> {
+        for (i, layer) in self.layers.iter().enumerate() {
+            for call in &layer.before {
+                self.hook(call, 1)?;
+            }
+            self.active = i + 1;
+        }
+        Ok(())
+    }
+
+    pub(super) fn end_layers(&mut self) -> Result<(), String> {
+        let active = self.active;
+        for i in (0..active).rev() {
+            self.active = i + 1;
+            for call in &self.layers[i].after {
+                self.hook(call, 2)?;
+            }
+        }
+        self.active = active;
+        Ok(())
+    }
+}
+
+pub(super) fn callback(
+    di: &ResolvedDi,
+    handler: &str,
+    literals: &mut Vec<String>,
+) -> Result<String, String> {
+    let app = &di.classes[&di.entry_class];
+    let fields = app
+        .ctor_params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            (
+                p.name.clone(),
+                ((i + app.instance_fields.len()) as u32, p.type_name.clone()),
+            )
+        })
+        .collect();
+    let mut emit = FnEmit::new_method(
+        &[],
+        HashMap::new(),
+        MethodContext {
+            class_name: app.name.clone(),
+            fields,
+        },
+        di,
+        ValType::Struct(HTTP_RESPONSE_STRUCT.into()),
+        literals,
+        false,
+    );
+    emit.http_callback = true;
+    emit.layers = layers(di, &di.entry_class, &di.entry_method);
+    emit.emit_line("  %this = load ptr, ptr %ctx".into());
+    emit.emit_line("  %slot = getelementptr ptr, ptr %ctx, i32 1".into());
+    emit.emit_line("  %handler = load ptr, ptr %slot".into());
+    emit.emit_line(init_state("%this"));
+    emit.start_layers()?;
+    let target = symbol(di, handler, "handle");
+    emit.emit_line(format!(
+        "  %response = call ptr @{target}(ptr %handler, ptr %req, ptr %nx.state)"
+    ));
+    emit.guard()?;
+    emit.end_layers()?;
+    emit.emit_line("  ret ptr %response".into());
+    Ok(format!(
+        "define internal ptr @nx.http.{handler}(ptr %ctx, ptr %req) {{\n{}}}\n",
+        emit.finish_body()
+    ))
+}
+
+pub(super) fn layers<'a>(di: &'a ResolvedDi, class: &str, method: &str) -> &'a [CallComposition] {
+    di.decorator_artifacts
+        .entries
+        .get(&(class.into(), method.into()))
+        .map_or(&[], Vec::as_slice)
+}
+
+// Tags 1..=3 denote status failures, 4 a handled error. User struct tags are
+// assigned in sorted order. Only the currently active entry owns the payload.
+const FIRST_STRUCT: usize = 10;
+pub(super) fn drop_function(out: &mut String, di: &ResolvedDi) {
+    out.push_str("define internal void @nx.drop.error(ptr %state) {\nentry:\n  %tag = load i32, ptr %state\n  %slot = getelementptr %Naxus.State, ptr %state, i32 0, i32 2\n  %payload = load ptr, ptr %slot\n  switch i32 %tag, label %done [\n");
+    for (i, _) in di.decorator_artifacts.errors.iter().enumerate() {
+        out.push_str(&format!("    i32 {}, label %drop.{i}\n", FIRST_STRUCT + i));
+    }
+    out.push_str("  ]\n");
+    for (i, ty) in di.decorator_artifacts.errors.iter().enumerate() {
+        out.push_str(&format!("drop.{i}:\n  call void @naxus_drop_fields_{ty}(ptr %payload)\n  call void @free(ptr %payload)\n  store ptr null, ptr %slot\n  br label %done\n"));
+    }
+    out.push_str("done:\n  ret void\n}\n");
+}
+
+impl FnEmit<'_> {
+    fn error_tag(&self, ty: &str) -> Option<usize> {
+        self.di?
+            .decorator_artifacts
+            .errors
+            .iter()
+            .position(|name| name == ty)
+            .map(|i| i + FIRST_STRUCT)
+    }
+
+    pub(super) fn emit_throw(&mut self, expr: &Expr) -> Result<(), String> {
+        let (value, ValType::Struct(ty)) = self.emit_expr(expr)? else {
+            return Err("throw には struct が必要です".into());
+        };
+        let tag = self.error_tag(&ty).ok_or("throw の型が未解決です")?;
+        let size = self.fresh_tmp();
+        let heap = self.fresh_tmp();
+        let data = self.fresh_tmp();
+        let slot = self.fresh_tmp();
+        self.emit_line(format!(
+            "  {size} = ptrtoint ptr getelementptr (%{ty}, ptr null, i32 1) to i64"
+        ));
+        self.emit_line(format!("  {heap} = call ptr @malloc(i64 {size})"));
+        self.emit_line(format!("  {data} = load %{ty}, ptr {value}"));
+        self.emit_line(format!("  store %{ty} {data}, ptr {heap}"));
+        self.take_temp(&value);
+        self.emit_line(format!(
+            "  {slot} = getelementptr %Naxus.State, ptr %nx.state, i32 0, i32 2"
+        ));
+        self.emit_line(format!("  store ptr {heap}, ptr {slot}"));
+        self.emit_line(format!("  store i32 {tag}, ptr %nx.state"));
+        self.unwind()
+    }
+
+    fn convert_error(&mut self, owner: &str, method: &str, ty: &str) -> Result<(), String> {
+        let Some(tag) = self.error_tag(ty) else {
+            return Ok(());
+        };
+        let caller = &self.method_ctx.as_ref().unwrap().class_name.clone();
+        let di = self.di.unwrap();
+        let field = &di.classes[caller]
+            .ctor_params
+            .iter()
+            .find(|p| p.type_name == owner)
+            .unwrap()
+            .name;
+        let ret = method_return_type(di, owner, method).map_err(|d| d.to_string())?;
+        let code = self.fresh_tmp();
+        let matches = self.fresh_tmp();
+        let convert = self.fresh_label("map");
+        let done = self.fresh_label("mapped");
+        self.emit_line(format!("  {code} = load i32, ptr %nx.state"));
+        self.emit_line(format!("  {matches} = icmp eq i32 {code}, {tag}"));
+        self.emit_line(format!(
+            "  br i1 {matches}, label %{convert}, label %{done}"
+        ));
+        self.start_block(convert);
+        let (instance, _) = self.emit_class_field_load(caller, "%this", field)?;
+        let state = self.fresh_tmp();
+        let payload = self.fresh_tmp();
+        let result = self.fresh_tmp();
+        self.emit_line(format!("  {state} = load %Naxus.State, ptr %nx.state"));
+        self.emit_line(format!(
+            "  {payload} = extractvalue %Naxus.State {state}, 2"
+        ));
+        self.emit_line("  store i32 0, ptr %nx.state".into());
+        self.emit_line(format!(
+            "  {result} = call {} @{}(ptr {instance}, ptr {payload}, ptr %nx.state)",
+            llvm_val_type(&ret),
+            method_symbol(owner, method)
+        ));
+        let next = self.fresh_tmp();
+        let ok = self.fresh_tmp();
+        let handled = self.fresh_label("converted");
+        self.emit_line(format!("  {next} = load i32, ptr %nx.state"));
+        self.emit_line(format!("  {ok} = icmp eq i32 {next}, 0"));
+        self.emit_line("  call void @nx.drop.error(ptr %nx.state)".into());
+        self.emit_line(format!("  store %Naxus.State {state}, ptr %nx.state"));
+        self.emit_line("  call void @nx.drop.error(ptr %nx.state)".into());
+        self.emit_line("  store i32 5, ptr %nx.state".into());
+        self.emit_line(format!("  br i1 {ok}, label %{handled}, label %{done}"));
+        self.start_block(handled);
+        if ret == ValType::Double {
+            let slot = self.fresh_tmp();
+            self.emit_line(format!(
+                "  {slot} = getelementptr %Naxus.State, ptr %nx.state, i32 0, i32 3"
+            ));
+            self.emit_line(format!("  store double {result}, ptr {slot}"));
+        }
+        self.emit_line("  store i32 4, ptr %nx.state".into());
+        self.emit_line(format!("  br label %{done}"));
+        self.start_block(done);
+        Ok(())
+    }
+}

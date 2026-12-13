@@ -429,6 +429,7 @@ pub fn method_decl_return_type(
     }
     let mut scratch = HashMap::new();
     infer_method_return_core(di, class, m, &mut scratch, false)
+        .map_err(|d| d.located(class, m.span))
 }
 
 pub fn entry_run_return_type(di: &mut ResolvedDi) -> Result<ValType, Diagnostic> {
@@ -486,8 +487,10 @@ fn infer_method_return_core(
                 &where_at,
             );
         }
-        for stmt in &method.body.stmts {
-            if let Some(got) = return_type_from_stmt(&mut ctx, stmt, &where_at)? {
+        for (i, stmt) in method.body.stmts.iter().enumerate() {
+            if let Some(got) = return_type_from_stmt(&mut ctx, stmt, &where_at)
+                .map_err(|d| d.located(class, method.body.spans.get(i).copied()))?
+            {
                 if declared != got {
                     return Err(Diagnostic::new(format!(
                         "{where_at}: return の型 {got:?} は宣言 {declared:?} と一致しません"
@@ -505,8 +508,10 @@ fn infer_method_return_core(
         );
     }
     let mut found: Option<ValType> = None;
-    for stmt in &method.body.stmts {
-        if let Some(ty) = return_type_from_stmt(&mut ctx, stmt, &where_at)? {
+    for (i, stmt) in method.body.stmts.iter().enumerate() {
+        if let Some(ty) = return_type_from_stmt(&mut ctx, stmt, &where_at)
+            .map_err(|d| d.located(class, method.body.spans.get(i).copied()))?
+        {
             match found {
                 None => found = Some(ty),
                 Some(ref prev) if prev == &ty => {}
@@ -758,6 +763,7 @@ fn return_type_from_stmt(
     where_at: &str,
 ) -> Result<Option<ValType>, Diagnostic> {
     match stmt {
+        Stmt::Throw(_) => Ok(None),
         Stmt::Return(expr) => Ok(Some(infer_expr(ctx, expr, where_at)?)),
         Stmt::Let {
             name,

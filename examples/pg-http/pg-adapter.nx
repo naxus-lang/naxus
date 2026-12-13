@@ -1,6 +1,8 @@
+import { Lifecycle } from 'stdlib/di/lifecycle.nx';
 import { Pg } from 'stdlib/db/pg.nx';
 import { PgSettings } from '../pg/pg-settings.nx';
 
+@Lifecycle()
 class PgAdapter {
   constructor(private settings: PgSettings, private pg: Pg) {}
 

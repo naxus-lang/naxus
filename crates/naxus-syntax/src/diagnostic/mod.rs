@@ -74,3 +74,64 @@ impl fmt::Display for Diagnostic {
         write!(f, "{prefix} {}", self.message)
     }
 }
+
+impl Diagnostic {
+    pub(crate) fn located(
+        mut self,
+        class: &crate::ast::ClassDecl,
+        span: Option<SourceSpan>,
+    ) -> Self {
+        if self.file.is_none() {
+            self.file = class.source.clone();
+        }
+        if let Some(s) = span.filter(|_| self.line.is_none()) {
+            self = self.at(s);
+        }
+        self
+    }
+
+    // The old load/resolve API carries an optional location as a prefix.
+    pub fn from_loader(message: String) -> Self {
+        let Some((file, rest)) = message.split_once(".nx:") else {
+            return Self::new(message);
+        };
+        let mut rest = rest.trim_start();
+        let mut number = || {
+            let (n, tail) = rest.split_once(':')?;
+            let n = n.parse().ok()?;
+            rest = tail.trim_start();
+            Some(n)
+        };
+        let line = number();
+        let column = line.and_then(|_| number());
+        let mut diag = Self::new(rest).in_file(format!("{file}.nx"));
+        diag.line = line;
+        diag.column = column;
+        diag
+    }
+}
+
+impl crate::ast::ClassDecl {
+    pub(crate) fn locate(&self, span: Option<SourceSpan>, message: String) -> String {
+        match (&self.source, span) {
+            (Some(path), Some(s)) => {
+                format!("{}:{}:{}: {message}", path.display(), s.line, s.column)
+            }
+            _ => message,
+        }
+    }
+}
+
+/// Single frontend used by check, compile and the language server.
+pub fn analyze_file(
+    path: &std::path::Path,
+    mut warn: impl FnMut(&Diagnostic),
+) -> Result<(crate::Program, crate::di::ResolvedDi), Diagnostic> {
+    let program = crate::load_program(path).map_err(Diagnostic::from_loader)?;
+    let mut di = crate::resolve(&program).map_err(Diagnostic::from_loader)?;
+    for warning in &di.warnings {
+        warn(warning);
+    }
+    crate::check(&mut di)?;
+    Ok((program, di))
+}

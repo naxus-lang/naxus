@@ -245,6 +245,7 @@ fn projected_list_moves_without_owning_its_indexed_rows() {
             "class PgService {{
                constructor(private pg: Pg) {{}}
                probe() {{
+                 let users = Tables.users;
                  let a = this.pg.from(users).select(users.id, users.name).many();
                  let b: List<UserRow> = a;
                  let row = b[0];
@@ -261,6 +262,9 @@ fn projected_list_moves_without_owning_its_indexed_rows() {
             .items
             .iter_mut()
             .find(|i| matches!(i, TopLevel::Class(c) if c.name == "PgService"))
+            .unwrap();
+        let mut service = service;
+        naxus_syntax::load::bind_constants(&mut service, &program.imported_module_bindings)
             .unwrap();
         *item = TopLevel::Class(service);
         let result = check(&mut resolve(&program).unwrap());

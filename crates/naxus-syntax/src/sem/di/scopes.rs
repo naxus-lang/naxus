@@ -9,6 +9,7 @@ pub(super) fn plan(
     app: &mut Vec<String>,
     scopes: &HashMap<String, String>,
     classes: &HashMap<String, ClassDecl>,
+    handlers: &mut HashSet<String>,
 ) -> Result<BTreeMap<String, Vec<String>>, String> {
     let mut children = BTreeMap::<String, Vec<String>>::new();
     let mut seen: HashSet<_> = app.iter().cloned().collect();
@@ -17,12 +18,14 @@ pub(super) fn plan(
         let class = &classes[&owner];
         let mut roots = Roots {
             owner: class,
+            handlers: HashSet::new(),
             bindings: Vec::new(),
             by_kind: BTreeMap::new(),
         };
         for method in &class.methods {
             roots.block(&method.body)?;
         }
+        handlers.extend(roots.handlers);
         for (kind, targets) in roots.by_kind {
             if !classes.contains_key(&kind) {
                 return Err(format!("withScope: スコープの class `{kind}` がありません"));
@@ -69,6 +72,7 @@ pub(super) fn plan(
 
 struct Roots<'a> {
     owner: &'a ClassDecl,
+    handlers: HashSet<String>,
     bindings: Vec<(&'a str, &'a str)>,
     by_kind: BTreeMap<String, BTreeSet<String>>,
 }
@@ -139,15 +143,14 @@ impl<'a> Roots<'a> {
                     self.expr(e)?;
                 }
             }
-            Stmt::SetField { value: e, .. } | Stmt::Return(e) | Stmt::Expr(e) => self.expr(e)?,
+            Stmt::SetField { value: e, .. } | Stmt::Throw(e) | Stmt::Return(e) | Stmt::Expr(e) => {
+                self.expr(e)?
+            }
         }
         Ok(())
     }
 
     fn expr(&mut self, e: &Expr) -> Result<(), String> {
-        if self.bindings.is_empty() {
-            return Ok(());
-        }
         match e {
             Expr::MethodCall {
                 receiver,
@@ -157,6 +160,15 @@ impl<'a> Roots<'a> {
                 ..
             } => {
                 if let Expr::Variable { name, .. } = receiver.as_ref() {
+                    if name == "Http" && method == "serve" {
+                        if let Some(Expr::Field { field, .. }) = args.get(1) {
+                            if let Some(p) =
+                                self.owner.ctor_params.iter().find(|p| p.name == *field)
+                            {
+                                self.handlers.insert(p.type_name.clone());
+                            }
+                        }
+                    }
                     if let Some((_, kind)) = self.bindings.iter().rev().find(|(b, _)| b == name) {
                         let [target] = type_args.as_slice() else {
                             return Err(format!(

@@ -16,6 +16,8 @@ use crate::sem::di::ResolvedDi;
 use crate::sem::generics::{check_arity, ensure_monomorph_in_map, validate_spread};
 use crate::sem::types::{is_primitive_type, split_angle_type, struct_field_decl_type};
 
+pub use super::constants::bind_constants;
+
 const ENTRY_CLASS: &str = "App";
 const ENTRY_FILE: &str = "main.nx";
 
@@ -140,6 +142,7 @@ fn load_file(
         }
     })?;
 
+    let mut imports = HashSet::new();
     match &unit.decl {
         FileDecl::Class(class) => {
             validate_type_name_for_file(&canonical, &class.name)?;
@@ -152,8 +155,20 @@ fn load_file(
                     class.name
                 ));
             }
+            for (member, init) in &unit.constants {
+                if class.methods.iter().any(|m| m.name == *member) {
+                    return Err(format!("{}.{member} が重複しています", class.name));
+                }
+                module_exports.push(ModuleExport {
+                    name: format!("{}.{member}", class.name),
+                    init: init.clone(),
+                    source: canonical.clone(),
+                });
+            }
             let class_name = class.name.clone();
-            classes.insert(class_name.clone(), class.clone());
+            let mut loaded = class.clone();
+            loaded.source = Some(canonical.clone());
+            classes.insert(class_name.clone(), loaded);
             class_files.insert(class_name, canonical.clone());
         }
         FileDecl::Struct(st) => {
@@ -185,16 +200,6 @@ fn load_file(
                 extern_fns.insert(f.name.clone(), f.clone());
             }
         }
-        FileDecl::ModuleLet { name, init } => {
-            if module_exports.iter().any(|e| e.name == *name) {
-                return Err(format!("モジュール export 名が重複しています: {name}"));
-            }
-            module_exports.push(ModuleExport {
-                name: name.clone(),
-                init: init.clone(),
-                source: canonical.clone(),
-            });
-        }
     }
 
     for import in unit.imports {
@@ -212,6 +217,7 @@ fn load_file(
             loaded_files,
         )?;
         for name in &import.names {
+            imports.insert(name.clone());
             if is_ffi_file(&resolved) {
                 if !extern_fns.contains_key(name) {
                     return Err(format!(
@@ -220,17 +226,11 @@ fn load_file(
                         resolved.display()
                     ));
                 }
-            } else if module_exports
-                .iter()
-                .any(|e| e.source == resolved && e.name == *name)
-            {
-                imported_module_bindings.insert(name.clone());
-                continue;
             } else {
                 let expected = expected_type_from_path(&resolved)?;
                 if name != &expected {
                     return Err(format!(
-                        "{}: import {{ {name} }} は {expected} またはモジュールの export 名にしてください",
+                        "{}: import {{ {name} }} は {expected} にしてください",
                         path.display()
                     ));
                 }
@@ -238,6 +238,25 @@ fn load_file(
         }
     }
 
+    if let FileDecl::Class(c) = &unit.decl {
+        let class = classes.get_mut(&c.name).unwrap();
+        let mut visible = HashSet::new();
+        for exp in module_exports.iter() {
+            if exp
+                .name
+                .split_once('.')
+                .is_some_and(|(ns, _)| imports.contains(ns) || ns == c.name)
+            {
+                visible.insert(exp.name.clone());
+                imported_module_bindings.insert(exp.name.clone());
+            }
+        }
+        for (_, init) in &unit.constants {
+            super::constants::check_initializer(init, &imports, &c.name)
+                .map_err(|e| format!("{}: {e}", canonical.display()))?;
+        }
+        bind_constants(class, &visible).map_err(|e| format!("{}: {e}", canonical.display()))?;
+    }
     loaded_files.insert(canonical.clone());
     visiting.remove(&canonical);
     Ok(())
@@ -529,13 +548,17 @@ fn validate_ctor_dependencies(
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| owner.clone());
         for param in &class.ctor_params {
+            let from = param
+                .span
+                .map(|s| format!("{from}:{}:{}", s.line, s.column))
+                .unwrap_or_else(|| from.clone());
             if crate::sem::decorators::is_decorator_definition_class(class) {
                 if !matches!(
                     param.type_name.as_str(),
-                    "string" | "double" | "int" | "boolean" | "ClassRef"
+                    "string" | "double" | "int" | "boolean" | "ClassRef" | "MethodRef"
                 ) {
                     return Err(format!(
-                        "{from}: デコレータ定義 class の ctor は string / double / int / boolean / ClassRef のみです（いま: `{}`）",
+                        "{from}: デコレータ定義 class の ctor は string / double / int / boolean / ClassRef / MethodRef のみです（いま: `{}`）",
                         param.type_name
                     ));
                 }

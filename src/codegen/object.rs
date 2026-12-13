@@ -252,9 +252,17 @@ impl FnEmit<'_> {
                 }
             }
         }
-        let symbol = method_symbol(&recv_class, method);
+        let symbol = if self.routing {
+            super::entry::symbol(di, &recv_class, method)
+        } else {
+            method_symbol(&recv_class, method)
+        };
+        if super::entry::enabled(di) && recv_class != "Map" {
+            arg_vals.push("ptr %nx.state".into());
+        }
         if matches!(ret_ty, ValType::Void) {
             self.emit_line(format!("  call void @{symbol}({})", arg_vals.join(", ")));
+            self.guard()?;
             return Ok(("0".to_string(), ValType::Void));
         }
         let tmp = self.fresh_tmp();
@@ -263,6 +271,7 @@ impl FnEmit<'_> {
             llvm_val_type(&ret_ty),
             arg_vals.join(", ")
         ));
+        self.guard()?;
         if chain {
             return Ok((recv_ptr, ret_ty));
         }
@@ -275,7 +284,7 @@ impl FnEmit<'_> {
             self.entry_allocas
                 .push(format!("  {local} = alloca %HttpResponse, align 8"));
             self.move_response(&tmp, &local);
-            self.own_temp(&local, &ret_ty);
+            // emit_expr registers this struct once, including discarded hook results.
             return Ok((local, ret_ty));
         }
         Ok((tmp, ret_ty))

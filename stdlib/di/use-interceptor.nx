@@ -1,0 +1,20 @@
+@decorator()
+class UseInterceptor {
+  constructor(hooks: ClassRef) {}
+
+  describe() {
+    return new HookRole { scope: "entry" };
+  }
+
+  compose(target: MethodRef) {
+    if (this.hooks.hasMethod("before")) {
+      target.before(this.hooks.before);
+    }
+    if (this.hooks.hasMethod("after")) {
+      target.after(this.hooks.after);
+    }
+    if (this.hooks.hasMethod("onError")) {
+      target.onError(this.hooks.onError);
+    }
+  }
+}

@@ -1,0 +1,24 @@
+import { Logger } from './logger.nx';
+import { UseInterceptor } from './use-interceptor.nx';
+import { Label } from './label.nx';
+import { Around } from './around.nx';
+
+class App {
+  constructor(private logger: Logger) {}
+
+  @UseInterceptor(Logger)
+  @Label("find users")
+  findAll(early: boolean) {
+    console.log("body");
+    if (early) {
+      return "early";
+    }
+    return "normal";
+  }
+
+  @Around(Logger.open, Logger.close)
+  run() {
+    console.log(this.findAll(true));
+    return this.findAll(false);
+  }
+}

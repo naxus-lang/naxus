@@ -28,6 +28,8 @@ fn replace_class(program: &mut Program, source: &str) {
         .iter_mut()
         .find(|i| matches!(i, TopLevel::Class(c) if c.name == class.name))
         .unwrap();
+    let mut class = class;
+    naxus_syntax::load::bind_constants(&mut class, &program.imported_module_bindings).unwrap();
     *item = TopLevel::Class(class);
 }
 
@@ -61,10 +63,11 @@ fn query_is_folded_from_the_library_body_and_never_crosses_ffi() {
             .split("\n}")
             .next()
             .unwrap();
-        assert_eq!(probe.matches("call void @naxus_list_ptr_free(").count(), 2);
+        // The failed second query releases the first list. Normal return owns both.
+        assert_eq!(probe.matches("call void @naxus_list_ptr_free(").count(), 3);
         assert!(
             probe.find("call void @naxus_console_log_string(").unwrap()
-                < probe.find("call void @naxus_list_ptr_free(").unwrap()
+                < probe.rfind("call void @naxus_list_ptr_free(").unwrap()
         );
         assert!(!probe.contains("@naxus_pg_close"));
         assert_eq!(ir.matches("declare ptr @naxus_pg_connect(ptr)").count(), 1);
@@ -84,7 +87,7 @@ fn discarded_query_result_drops_before_the_next_expression() {
         "class PgService {
           constructor(private pg: Pg) {}
           probe() {
-            this.pg.from(users).select(users.name).many();
+            this.pg.from(Tables.users).select(Tables.users.name).many();
             return this.pg.scalar(\"SELECT 1\");
           }
         }",
@@ -97,7 +100,7 @@ fn discarded_query_result_drops_before_the_next_expression() {
         .split("\n}")
         .next()
         .unwrap();
-    let drop = probe.find("call void @naxus_list_ptr_free(").unwrap();
+    let drop = probe.rfind("call void @naxus_list_ptr_free(").unwrap();
     assert!(drop < probe.find("call double @Pg_scalar(").unwrap());
     assert!(!probe.contains("@naxus_pg_close"));
 }
@@ -118,6 +121,16 @@ fn unhandled_query_statements_are_not_silently_erased() {
 #[ignore = "requires clang, pg_config and the local PostgreSQL of examples/pg (read only)"]
 fn pg_handle_lifecycle() {
     let mut p = example();
+    if let Ok(socket) = std::env::var("NAXUS_TEST_PG_SOCKET") {
+        replace_class(
+            &mut p,
+            &format!(
+                r#"class PgSettings {{
+            conninfo() {{ return "host={socket} user=postgres dbname=postgres"; }}
+        }}"#
+            ),
+        );
+    }
     replace_class(
         &mut p,
         r#"
@@ -162,36 +175,20 @@ fn pg_handle_lifecycle() {
 }
 
 #[test]
-fn transaction_commits_on_return_and_on_early_return() {
+fn transaction_belongs_to_the_entry_and_wraps_the_service() {
     let ir = emit_module(&example(), DiStorage::Arena).unwrap();
-    let probe = function_body(&ir, "PgService_probe");
-    let begin = probe.find("call double @Pg_beginRequest(").unwrap();
-    let query = probe.find("call ptr @Pg_query(").unwrap();
-    let end = probe.find("call double @Pg_endRequest(").unwrap();
-    let ret = probe.find("ret double").unwrap();
-    assert!(begin < query && end < ret, "{probe}");
-    assert!(probe.contains("call double @Pg_endRequest(") && probe.contains(", double 1.0)"));
-    assert!(!probe.contains("double 0.0)"));
-    assert!(!probe.contains("@PgAdapter_close"));
-    assert!(ir.contains("call double @PgAdapter_close(") || ir.contains("@PgAdapter_close"));
-
-    let mut early = example();
-    replace_class(
-        &mut early,
-        r#"class PgService {
-          constructor(private pg: Pg) {}
-          @Transactional()
-          probe() {
-            if (this.pg.scalar("SELECT 1") == 0.0) { return 0.0; }
-            return 1.0;
-          }
-        }"#,
-    );
-    let ir = emit_module(&early, DiStorage::Arena).unwrap();
-    let probe = function_body(&ir, "PgService_probe");
-    assert_eq!(probe.matches("call double @Pg_endRequest(").count(), 2);
-    assert_eq!(probe.matches(", double 1.0)").count(), 2);
-    assert!(probe.find("call double @Pg_endRequest(").unwrap() < probe.find("ret double").unwrap());
+    let entry = function_body(&ir, "App_run.entry");
+    let before = entry
+        .find("call double @TransactionInterceptor_before(")
+        .unwrap();
+    let body = entry.find("call double @App_run(").unwrap();
+    let after = entry
+        .find("call double @TransactionInterceptor_after(")
+        .unwrap();
+    assert!(before < body && body < after);
+    assert!(entry.contains("call double @TransactionInterceptor_onError("));
+    assert!(!function_body(&ir, "PgService_probe").contains("Interceptor"));
+    assert!(ir.contains("call double @PgAdapter_close("));
 }
 
 fn function_body<'a>(ir: &'a str, name: &str) -> &'a str {

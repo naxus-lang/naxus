@@ -22,7 +22,7 @@ pub use sem::const_query::{ConstQueryPlan, plan_const_query};
 pub use sem::decorators::http::{HttpRoute, synthetic_http_handle_method};
 pub use sem::decorators::transactional::{TransactionSpec, is_transactional_method};
 pub use sem::decorators::{
-    DecoratorArtifacts, META_DECORATOR_NAME, is_decorator_definition_class,
+    CallComposition, DecoratorArtifacts, META_DECORATOR_NAME, is_decorator_definition_class,
     registered_handler_names,
 };
 pub use sem::di;

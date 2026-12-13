@@ -25,7 +25,7 @@ fn walk_stmts(stmts: &[Stmt], structs: &mut HashSet<String>, lists: &mut HashSet
         match s {
             Stmt::Let { init: Some(e), .. } => walk_expr(e, structs, lists),
             Stmt::Let { init: None, .. } => {}
-            Stmt::Return(e) => walk_expr(e, structs, lists),
+            Stmt::Throw(e) | Stmt::Return(e) => walk_expr(e, structs, lists),
             Stmt::SetField { value: e, .. } | Stmt::Expr(e) => walk_expr(e, structs, lists),
             Stmt::If {
                 cond,
@@ -169,7 +169,7 @@ fn walk_const_query_stmts(
         match s {
             Stmt::Let { init: None, .. } => {}
             Stmt::Let { init: Some(e), .. } => walk_const_query_expr(e, di, caller, out),
-            Stmt::Return(e) => walk_const_query_expr(e, di, caller, out),
+            Stmt::Throw(e) | Stmt::Return(e) => walk_const_query_expr(e, di, caller, out),
             Stmt::SetField { value: e, .. } | Stmt::Expr(e) => {
                 walk_const_query_expr(e, di, caller, out)
             }

@@ -94,6 +94,7 @@ fn block_returns(block: &Block) -> Vec<&Expr> {
 
 fn stmt_returns<'a>(stmt: &'a Stmt, out: &mut Vec<&'a Expr>) {
     match stmt {
+        Stmt::Throw(_) => (),
         Stmt::Return(e) => out.push(e),
         Stmt::If {
             then_branch,

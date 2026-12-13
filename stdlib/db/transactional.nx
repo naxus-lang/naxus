@@ -1,6 +1,14 @@
+import { TransactionInterceptor } from './transaction-interceptor.nx';
+
 @decorator()
 class Transactional {
   describe() {
-    return new TxRole { owner: "Pg", handle: "handle", begin: "beginRequest", end: "endRequest" };
+    return new HookRole { scope: "entry", order: "innermost" };
+  }
+
+  compose(target: MethodRef) {
+    target.before(TransactionInterceptor.before);
+    target.after(TransactionInterceptor.after);
+    target.onError(TransactionInterceptor.onError);
   }
 }

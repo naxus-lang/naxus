@@ -97,7 +97,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
         ));
     }
     // ClassRef はソースで宣言された型を指し、後から足す合成 class は参照しない。
-    let (decorator_artifacts, warnings) = process_decorators(&classes, &structs)?;
+    let (mut decorator_artifacts, mut warnings) = process_decorators(&classes, &structs)?;
     validate_scope_dependencies(program, &decorator_artifacts.class_scopes)?;
     if program_uses_builtin_map(&program, &classes) {
         classes.insert(MAP_BUILTIN.to_string(), synthetic_map_class());
@@ -121,8 +121,12 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
     }
 
     let mut providers = closure_from_entry(ENTRY_CLASS, &classes)?;
-    let scope_providers =
-        scopes::plan(&mut providers, &decorator_artifacts.class_scopes, &classes)?;
+    let scope_providers = scopes::plan(
+        &mut providers,
+        &decorator_artifacts.class_scopes,
+        &classes,
+        &mut decorator_artifacts.http_handlers,
+    )?;
     for name in providers.iter().chain(scope_providers.values().flatten()) {
         if classes[name].kind != DeclKind::Class {
             return Err(format!("{name} は DI で共有できません（class のみ）"));
@@ -146,6 +150,16 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
     if !decorator_artifacts.http_routes.is_empty() {
         inject_runtime_externs(&mut extern_fns);
     }
+    if providers.iter().any(|n| n == "PgAdapter")
+        && !decorator_artifacts.lifecycle.contains_key("PgAdapter")
+    {
+        warnings.push(crate::Diagnostic::warning(
+            "PgAdapter の自動起動は非推奨です。@Lifecycle() を指定してください",
+        ));
+        decorator_artifacts
+            .lifecycle
+            .insert("PgAdapter".into(), ("open".into(), "close".into()));
+    }
     let di = ResolvedDi {
         classes,
         structs,
@@ -159,6 +173,26 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
         imported_globals,
         warnings,
     };
+    for (name, (open, close)) in &di.decorator_artifacts.lifecycle {
+        for op in [open, close] {
+            let m = di.classes[name]
+                .methods
+                .iter()
+                .find(|m| m.name == *op)
+                .ok_or_else(|| format!("class {name}: lifecycle {op} がありません"))?;
+            if !m.params.is_empty()
+                || !m.type_params.is_empty()
+                || !matches!(
+                    crate::method_return_type(&di, name, op).map_err(|d| d.to_string())?,
+                    crate::ValType::Double | crate::ValType::Void
+                )
+            {
+                return Err(format!(
+                    "class {name}: lifecycle {op} は引数なしの void / double です"
+                ));
+            }
+        }
+    }
     validate_http_after_resolve(&di, &di.decorator_artifacts)?;
     validate_transactional_requires_pg(&di.providers, &di.decorator_artifacts)?;
     Ok(di)
@@ -191,10 +225,10 @@ fn validate_scope_dependencies(
             };
             if owner_scope != Some(dep_scope) {
                 let owner_scope = owner_scope.map(String::as_str).unwrap_or("アプリ共有");
-                return Err(format!(
+                return Err(class.locate(param.span,format!(
                     "DI スコープ違反: {} ({owner_scope}) → {} ({dep_scope})。コンストラクタ引数 `{}` は同じスコープまたは親のインスタンスだけを保持できます",
                     class.name, param.type_name, param.name
-                ));
+                )));
             }
         }
     }
@@ -326,15 +360,11 @@ pub fn program_uses_pg(program: &Program, classes: &HashMap<String, ClassDecl>) 
 }
 
 fn class_uses_pg(class: &ClassDecl) -> bool {
-    if class.name == "Pg" || class.name == "PgAdapter" {
-        return true;
-    }
     for m in &class.methods {
-        if m.params.iter().any(|p| {
-            p.type_name == PG_CONNECTION_BUILTIN
-                || p.type_name == "Pg"
-                || p.type_name == "PgAdapter"
-        }) {
+        if m.params
+            .iter()
+            .any(|p| p.type_name == PG_CONNECTION_BUILTIN)
+        {
             return true;
         }
         if block_uses_pg(&m.body) {
@@ -356,7 +386,9 @@ fn block_uses_pg(block: &Block) -> bool {
 fn stmt_uses_pg(stmt: &Stmt) -> bool {
     match stmt {
         Stmt::Let { init, .. } => init.as_ref().is_some_and(expr_uses_pg),
-        Stmt::SetField { value: e, .. } | Stmt::Return(e) | Stmt::Expr(e) => expr_uses_pg(e),
+        Stmt::SetField { value: e, .. } | Stmt::Throw(e) | Stmt::Return(e) | Stmt::Expr(e) => {
+            expr_uses_pg(e)
+        }
         Stmt::If {
             cond,
             then_branch,
@@ -472,7 +504,7 @@ fn block_uses_list(block: &Block) -> bool {
                     return true;
                 }
             }
-            Stmt::SetField { value: e, .. } | Stmt::Return(e) | Stmt::Expr(e) => {
+            Stmt::SetField { value: e, .. } | Stmt::Throw(e) | Stmt::Return(e) | Stmt::Expr(e) => {
                 if expr_uses_list(e) {
                     return true;
                 }
@@ -593,7 +625,7 @@ fn block_uses_map(block: &Block) -> bool {
                     return true;
                 }
             }
-            Stmt::SetField { value: e, .. } | Stmt::Return(e) | Stmt::Expr(e) => {
+            Stmt::SetField { value: e, .. } | Stmt::Throw(e) | Stmt::Return(e) | Stmt::Expr(e) => {
                 if expr_uses_map(e) {
                     return true;
                 }
@@ -727,7 +759,9 @@ fn block_uses_string_eq(block: &crate::ast::Block) -> bool {
 fn stmt_uses_string_eq(stmt: &crate::ast::Stmt) -> bool {
     match stmt {
         crate::ast::Stmt::Let { init, .. } => init.as_ref().is_some_and(expr_uses_string_eq),
-        Stmt::SetField { value: e, .. } | Stmt::Return(e) | Stmt::Expr(e) => expr_uses_string_eq(e),
+        Stmt::SetField { value: e, .. } | Stmt::Throw(e) | Stmt::Return(e) | Stmt::Expr(e) => {
+            expr_uses_string_eq(e)
+        }
         crate::ast::Stmt::If {
             cond,
             then_branch,
@@ -998,37 +1032,6 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
     extern_fns
         .entry(conn_close.name.clone())
         .or_insert(conn_close);
-    let ds_begin = FunctionAst {
-        name: "naxus_pg_ds_begin_request_txn".to_string(),
-        params: vec![MethodParam {
-            name: "ds_handle".to_string(),
-            type_name: "native".to_string(),
-            is_variadic: false,
-        }],
-        return_type_name: "double".to_string(),
-        body: None,
-        is_extern: true,
-    };
-    extern_fns.entry(ds_begin.name.clone()).or_insert(ds_begin);
-    let ds_end = FunctionAst {
-        name: "naxus_pg_ds_end_request_txn".to_string(),
-        params: vec![
-            MethodParam {
-                name: "ds_handle".to_string(),
-                type_name: "native".to_string(),
-                is_variadic: false,
-            },
-            MethodParam {
-                name: "commit".to_string(),
-                type_name: "double".to_string(),
-                is_variadic: false,
-            },
-        ],
-        return_type_name: "double".to_string(),
-        body: None,
-        is_extern: true,
-    };
-    extern_fns.entry(ds_end.name.clone()).or_insert(ds_end);
 }
 
 #[cfg(test)]

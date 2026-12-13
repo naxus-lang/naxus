@@ -1,0 +1,17 @@
+import { Label } from './label.nx';
+
+@decorator()
+class UseInterceptor {
+  constructor(hooks: ClassRef) {}
+
+  compose(target: MethodRef) {
+    let enter: MethodRef = this.hooks.before;
+    let tags = target.getDecorators();
+    if (tags.has(Label)) {
+      target.before(enter, tags.get(Label).text);
+    } else {
+      target.before(enter, target.name);
+    }
+    target.after(this.hooks.after);
+  }
+}

@@ -1,0 +1,3 @@
+struct UserNotFound {
+  userId: int;
+}

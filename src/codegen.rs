@@ -5,6 +5,8 @@ use std::collections::HashMap;
 mod cleanup;
 mod collection;
 #[cfg(test)]
+mod compose_tests;
+#[cfg(test)]
 mod generic_factory_tests;
 #[cfg(test)]
 mod json_list_tests;
@@ -24,7 +26,7 @@ use naxus_syntax::{
     plan_const_query, struct_field_decl_type, tuple_monomorph_name, tuple_type_name_for_val,
 };
 
-const PG_ADAPTER_CLASS: &str = "PgAdapter";
+mod entry;
 use naxus_syntax::HTTP_RESPONSE_STRUCT;
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -39,7 +41,15 @@ pub enum DiStorage {
 pub fn emit_module(program: &Program, storage: DiStorage) -> Result<String, String> {
     let mut di = resolve(program)?;
     check(&mut di).map_err(|d| d.to_string())?;
-    let di = object::with_object_layouts(&di);
+    emit_checked(program, &di, storage)
+}
+
+pub fn emit_checked(
+    program: &Program,
+    di: &ResolvedDi,
+    storage: DiStorage,
+) -> Result<String, String> {
+    let di = object::with_object_layouts(di);
     let (mut json_structs, mut list_fills) = crate::json_ir::collect_json_decode_uses(program);
     // A generic `Json.decode<List<Row>>` is instantiated at the call. The
     // parameter name is not a struct.
@@ -126,8 +136,7 @@ pub fn emit_module(program: &Program, storage: DiStorage) -> Result<String, Stri
     out.push_str("declare void @naxus_list_ptr_push(ptr, ptr)\n");
     out.push_str("declare i64 @naxus_list_ptr_len(ptr)\n");
     out.push_str("declare ptr @naxus_list_ptr_get(ptr, i64)\n");
-    out.push_str("declare double @naxus_pg_ds_begin_request_txn(ptr)\n");
-    out.push_str("declare double @naxus_pg_ds_end_request_txn(ptr, double)\n");
+
     out.push_str("declare double @naxus_map_set_string(ptr, ptr, ptr)\n");
     out.push_str("declare ptr @naxus_map_get_string(ptr, ptr)\n");
     out.push_str("declare double @naxus_map_set_point(ptr, ptr, ptr)\n");
@@ -172,6 +181,10 @@ pub fn emit_module(program: &Program, storage: DiStorage) -> Result<String, Stri
         }
     }
 
+    out.push_str("declare void @naxus_report_error(i32)\n");
+    if entry::enabled(&di) {
+        out.push_str("%Naxus.State = type { i32, ptr, ptr, double }\n");
+    }
     emit_class_types(&mut out, &di)?;
     emit_struct_types(&mut out, &di)?;
     cleanup::emit_drop_functions(&mut out, &di, &list_fills);
@@ -192,6 +205,9 @@ pub fn emit_module(program: &Program, storage: DiStorage) -> Result<String, Stri
         );
     }
     out.push('\n');
+    if entry::enabled(&di) {
+        entry::drop_function(&mut out, &di);
+    }
     emit_class_methods(&mut out, &di, &mut string_literals)?;
     object::emit_object_methods(&mut out, &di, &mut string_literals)?;
     emit_string_literals(&mut out, &string_literals);
@@ -392,7 +408,15 @@ fn emit_class_methods(
                 continue;
             }
             out.push_str(&emit_class_method(di, class, method, string_literals)?);
+            if !entry::layers(di, name, &method.name).is_empty()
+                && !(name == &di.entry_class && !di.decorator_artifacts.http_handlers.is_empty())
+            {
+                out.push_str(&emit_method_mode(di, class, method, string_literals, true)?);
+            }
             out.push('\n');
+        }
+        if entry::enabled(di) && di.decorator_artifacts.http_handlers.contains(name) {
+            out.push_str(&entry::callback(di, name, string_literals)?);
         }
         if let Some(routes) = di.decorator_artifacts.http_routes.get(name) {
             if !routes.is_empty() {
@@ -459,6 +483,16 @@ fn emit_class_method(
     method: &naxus_syntax::ast::MethodDecl,
     string_literals: &mut Vec<String>,
 ) -> Result<String, String> {
+    emit_method_mode(di, class, method, string_literals, false)
+}
+
+fn emit_method_mode(
+    di: &ResolvedDi,
+    class: &ClassDecl,
+    method: &naxus_syntax::ast::MethodDecl,
+    string_literals: &mut Vec<String>,
+    dispatch: bool,
+) -> Result<String, String> {
     if class.name == "Map" {
         return emit_builtin_map_method(di, method);
     }
@@ -485,7 +519,8 @@ fn emit_class_method(
         slot += 1;
     }
 
-    let transactional = is_transactional_method(&di.decorator_artifacts, &class.name, &method.name);
+    let transactional =
+        !dispatch && is_transactional_method(&di.decorator_artifacts, &class.name, &method.name);
     let mut emit = FnEmit::new_method(
         &param_names,
         param_types,
@@ -498,13 +533,47 @@ fn emit_class_method(
         string_literals,
         transactional,
     );
-    if emit.transactional {
-        emit.emit_transactional_begin()?;
+    emit.routing =
+        method.name == "handle" && di.decorator_artifacts.http_routes.contains_key(&class.name);
+    if dispatch {
+        emit.layers = entry::layers(di, &class.name, &method.name);
+        emit.start_layers()?;
+        // Only this dispatch wrapper adds entry hooks. Calls within the class
+        // use the original symbol, including recursive and delegated calls.
+        let call = Expr::MethodCall {
+            receiver: Box::new(Expr::This),
+            method: method.name.clone(),
+            args: method
+                .params
+                .iter()
+                .map(|p| Expr::Variable {
+                    name: p.name.clone(),
+                    span: None,
+                })
+                .collect(),
+            type_args: vec![],
+            span: None,
+        };
+        emit.emit_stmt(&Stmt::Return(call))?;
+    } else {
+        if emit.transactional {
+            emit.emit_transactional_begin()?;
+        }
+        if let Some(plan) = di
+            .decorator_artifacts
+            .compositions
+            .get(&(class.name.clone(), method.name.clone()))
+        {
+            emit.emit_calls(&plan.before)?;
+            emit.after_calls = &plan.after;
+        }
+        emit.emit_block(&method.body, false)?;
     }
-    emit.emit_block(&method.body, false)?;
     if !emit.returned {
         if matches!(emit.return_type, ValType::Void) {
+            emit.emit_calls(emit.after_calls)?;
             emit.emit_transactional_end()?;
+            emit.end_layers()?;
             emit.emit_line("  ret void".to_string());
             emit.returned = true;
         } else {
@@ -514,7 +583,11 @@ fn emit_class_method(
     let ret_llvm = llvm_val_type(&emit.return_type);
     let mut s = format!(
         "define {ret_llvm} @{}(ptr %this",
-        method_symbol(&class.name, &method.name)
+        if dispatch {
+            entry::symbol(di, &class.name, &method.name)
+        } else {
+            method_symbol(&class.name, &method.name)
+        }
     );
     for p in &method.params {
         let ty = emit
@@ -561,6 +634,7 @@ fn emit_class_method(
             }
         }
     }
+    s.push_str(entry::extra(di));
     s.push_str(") {\n");
     s.push_str(&emit.finish_body());
     s.push_str("}\n");
@@ -639,35 +713,56 @@ fn emit_inits_and_run(
         scopes::emit_app_scope_table(s, di, instances)?;
     }
 
-    let adapter = instances.get(PG_ADAPTER_CLASS);
-    let checked_open = if let Some(inst) = adapter {
-        emit_lifecycle_method_call(s, di, PG_ADAPTER_CLASS, "open", inst)?
-    } else {
-        false
-    };
-    if checked_open {
-        s.push_str("  %opened = fcmp oeq double %open.status, 0.0\n");
-        s.push_str("  br i1 %opened, label %app.run, label %open.failed\n");
-        s.push_str("open.failed:\n  br label %app.done\napp.run:\n");
+    let entry_ptr = &instances[&di.entry_class];
+    let checked = entry::enabled(di);
+    if checked {
+        s.push_str(&entry::init_state(entry_ptr));
     }
-    let result = if checked_open { "%run.result" } else { "%ret" };
-
-    let entry_ptr = instances
-        .get(&di.entry_class)
-        .ok_or_else(|| "エントリクラスのインスタンスがありません".to_string())?;
+    let extra = entry::extra(di);
+    let mut started = Vec::new();
+    s.push_str("  %app.result = alloca double\n  store double 1.0, ptr %app.result\n");
+    for class in order {
+        let Some((open, close)) = di.decorator_artifacts.lifecycle.get(class) else {
+            continue;
+        };
+        let i = started.len();
+        let status = format!("%open.status.{i}");
+        let has_result =
+            emit_lifecycle_method_call(s, di, class, open, &instances[class], &status)?;
+        if has_result {
+            s.push_str(&format!("  %opened.{i} = fcmp oeq double {status}, 0.0\n  br i1 %opened.{i}, label %started.{i}, label %open.failed.{i}\nopen.failed.{i}:\n  call void @naxus_report_error(i32 3)\n  store double {status}, ptr %app.result\n  br label %close.{i}\nstarted.{i}:\n"));
+        }
+        if checked {
+            s.push_str(&format!("  %open.error.{i} = load i32, ptr %nx.state\n  %open.ok.{i} = icmp eq i32 %open.error.{i}, 0\n  br i1 %open.ok.{i}, label %ready.{i}, label %close.{i}\nready.{i}:\n"));
+        }
+        started.push((class, close));
+    }
+    let result = "%run.result";
     let run_ret =
         method_return_type(di, &di.entry_class, &di.entry_method).map_err(|d| d.to_string())?;
-    let sym = method_symbol(&di.entry_class, &di.entry_method);
+    let sym = if di.decorator_artifacts.http_handlers.is_empty() {
+        entry::symbol(di, &di.entry_class, &di.entry_method)
+    } else {
+        method_symbol(&di.entry_class, &di.entry_method)
+    };
     match run_ret {
         ValType::Double => {
             s.push_str(&format!(
-                "  {result} = call double @{sym}(ptr {entry_ptr})\n"
+                "  {result} = call double @{sym}(ptr {entry_ptr}{extra})\n"
             ));
         }
         ValType::String => {
-            s.push_str(&format!("  %ret_s = call ptr @{sym}(ptr {entry_ptr})\n"));
+            s.push_str(&format!(
+                "  %ret_s = call ptr @{sym}(ptr {entry_ptr}{extra})\n"
+            ));
+            if checked {
+                s.push_str("  %string.err = load i32, ptr %nx.state\n  %string.ok = icmp eq i32 %string.err, 0\n  br i1 %string.ok, label %print, label %string.done\nprint:\n");
+            }
             s.push_str("  call void @naxus_print_string(ptr %ret_s)\n");
             s.push_str("  call void @naxus_string_free(ptr %ret_s)\n");
+            if checked {
+                s.push_str("  br label %string.done\nstring.done:\n");
+            }
             s.push_str(&format!("  {result} = fadd double 0.0, 0.0\n"));
         }
         ValType::Int | ValType::Bool => {
@@ -700,16 +795,29 @@ fn emit_inits_and_run(
         );
         s.push_str("  store %HttpResponse zeroinitializer, ptr @naxus.http.response.scratch\n");
     }
-    if let Some(inst) = adapter {
-        emit_lifecycle_method_call(s, di, PG_ADAPTER_CLASS, "close", inst)?;
+    s.push_str("  store double %run.result, ptr %app.result\n");
+    s.push_str(&format!("  br label %close.{}\n", started.len()));
+    for (i, (class, close)) in started.into_iter().enumerate().rev() {
+        s.push_str(&format!("close.{}:\n", i + 1));
+        if checked {
+            s.push_str(&format!(
+                "  %saved.{i} = load %Naxus.State, ptr %nx.state\n  store i32 0, ptr %nx.state\n"
+            ));
+        }
+        let status = format!("%close.status.{i}");
+        if emit_lifecycle_method_call(s, di, class, close, &instances[class], &status)? {
+            s.push_str(&format!("  %closed.{i} = fcmp oeq double {status}, 0.0\n  %prev.{i} = load double, ptr %app.result\n  %next.{i} = select i1 %closed.{i}, double %prev.{i}, double 1.0\n  store double %next.{i}, ptr %app.result\n"));
+        }
+        if checked {
+            s.push_str(&format!("  call void @nx.drop.error(ptr %nx.state)\n  store %Naxus.State %saved.{i}, ptr %nx.state\n"));
+        }
+        s.push_str(&format!("  br label %close.{i}\n"));
     }
-    if checked_open {
-        s.push_str("  br label %app.done\napp.done:\n");
-        s.push_str(
-            "  %ret = phi double [ %open.status, %open.failed ], [ %run.result, %app.run ]\n",
-        );
+    s.push_str("close.0:\n");
+    if checked {
+        s.push_str("  %error = load i32, ptr %nx.state\n  %success = icmp eq i32 %error, 0\n  br i1 %success, label %app.done, label %app.error\napp.error:\n  %mapped = icmp eq i32 %error, 4\n  br i1 %mapped, label %handled, label %unhandled\nhandled:\n  %exit.slot = getelementptr %Naxus.State, ptr %nx.state, i32 0, i32 3\n  %mapped.exit = load double, ptr %exit.slot\n  store double %mapped.exit, ptr %app.result\n  br label %app.done\nunhandled:\n  call void @nx.drop.error(ptr %nx.state)\n  call void @naxus_report_error(i32 %error)\n  store double 1.0, ptr %app.result\n  br label %app.done\napp.done:\n");
     }
-
+    s.push_str("  %ret = load double, ptr %app.result\n");
     Ok(())
 }
 
@@ -719,21 +827,20 @@ fn emit_lifecycle_method_call(
     class_name: &str,
     method: &str,
     inst: &str,
+    status: &str,
 ) -> Result<bool, String> {
     let ret = method_return_type(di, class_name, method).map_err(|d| d.to_string())?;
     let sym = method_symbol(class_name, method);
-    let llvm = llvm_val_type(&ret);
-    if matches!(ret, ValType::Void) {
-        s.push_str(&format!("  call void @{sym}(ptr {inst})\n"));
-    } else if matches!(ret, ValType::Double) {
-        s.push_str(&format!(
-            "  %{method}.status = call double @{sym}(ptr {inst})\n"
-        ));
+    let extra = entry::extra(di);
+    let lhs = if ret == ValType::Double {
+        format!("{status} = ")
     } else {
-        return Err(format!(
-            "bootstrap lifecycle {class_name}.{method}(): 想定外の戻り型 {llvm}"
-        ));
-    }
+        String::new()
+    };
+    s.push_str(&format!(
+        "  {lhs}call {} @{sym}(ptr {inst}{extra})\n",
+        llvm_val_type(&ret)
+    ));
     Ok(ret == ValType::Double)
 }
 
@@ -837,6 +944,13 @@ struct FnEmit<'a> {
     last_json_decode_ok: Option<String>,
     transactional: bool,
     txn_pg_owner: Option<String>,
+    layers: &'a [naxus_syntax::CallComposition],
+    active: usize,
+    http_callback: bool,
+    in_hook: bool,
+    routing: bool,
+    txn_active: bool,
+    after_calls: &'a [Expr],
 }
 
 impl<'a> FnEmit<'a> {
@@ -871,6 +985,15 @@ impl<'a> FnEmit<'a> {
             string_literals,
             transactional,
         )
+    }
+
+    fn emit_calls(&mut self, calls: &[Expr]) -> Result<(), String> {
+        for call in calls {
+            let mark = self.temp_mark();
+            self.emit_expr(call)?;
+            self.finish_temps(mark);
+        }
+        Ok(())
     }
 
     fn emit_transactional_begin(&mut self) -> Result<(), String> {
@@ -909,8 +1032,11 @@ impl<'a> FnEmit<'a> {
         self.txn_pg_owner = Some(pg_inst.clone());
         let begin = method_symbol(&spec.owner, &spec.begin);
         self.emit_line(format!(
-            "  %txn.status = call double @{begin}(ptr {pg_inst})"
+            "  %txn.status = call double @{begin}(ptr {pg_inst}, ptr %nx.state)"
         ));
+        self.guard()?;
+        self.require_status("%txn.status", 1)?;
+        self.txn_active = true;
         Ok(())
     }
 
@@ -929,22 +1055,34 @@ impl<'a> FnEmit<'a> {
         if !self.transactional {
             return Ok(());
         }
-        let Some(owner) = self.txn_pg_owner.clone() else {
-            return Err("トランザクションの接続がありません".to_string());
-        };
+        self.txn_active = false;
+        self.end_transaction(true)?;
+        self.txn_active = true;
+        Ok(())
+    }
+
+    fn end_transaction(&mut self, commit: bool) -> Result<(), String> {
+        let owner = self
+            .txn_pg_owner
+            .clone()
+            .ok_or("トランザクションの接続がありません")?;
         let spec = self.transaction_spec()?;
-        // Keep the owner, not a potentially closed libpq pointer, across the user method.
-        let current = self.transaction_handle(&owner)?;
-        let started = self.fresh_tmp();
-        let handle = self.fresh_tmp();
-        self.emit_line(format!("  {started} = fcmp oeq double %txn.status, 0.0"));
-        self.emit_line(format!(
-            "  {handle} = select i1 {started}, ptr {current}, ptr null"
-        ));
+        let handle = self.transaction_handle(&owner)?;
         let end = method_symbol(&spec.owner, &spec.end);
-        self.emit_line(format!(
-            "  call double @{end}(ptr {owner}, ptr {handle}, double 1.0)"
-        ));
+        let status = self.fresh_tmp();
+        let flag = if commit { "1.0" } else { "0.0" };
+        let saved = self.fresh_tmp();
+        if !commit {
+            self.emit_line(format!("  {saved} = load %Naxus.State, ptr %nx.state"));
+            self.emit_line("  store i32 0, ptr %nx.state".into());
+        }
+        self.emit_line(format!("  {status} = call double @{end}(ptr {owner}, ptr {handle}, double {flag}, ptr %nx.state)"));
+        if commit {
+            self.guard()?;
+            self.require_status(&status, 2)?;
+        } else {
+            self.emit_line(format!("  store %Naxus.State {saved}, ptr %nx.state"));
+        }
         Ok(())
     }
 
@@ -980,6 +1118,13 @@ impl<'a> FnEmit<'a> {
             last_json_decode_ok: None,
             transactional,
             txn_pg_owner: None,
+            layers: &[],
+            active: 0,
+            http_callback: false,
+            in_hook: false,
+            routing: false,
+            txn_active: false,
+            after_calls: &[],
         }
     }
 
@@ -1432,13 +1577,33 @@ impl<'a> FnEmit<'a> {
                 self.emit_with_scope(field, scope, binding, body)?;
                 Ok(None)
             }
+            Stmt::Throw(expr) => {
+                self.emit_throw(expr)?;
+                self.returned = true;
+                Ok(None)
+            }
             Stmt::Return(expr) => {
                 if !self.scopes.is_empty() {
                     return Err("withScope の本体では return を使えません".to_string());
                 }
                 let (value, _) = self.emit_expr(expr)?;
+                // Snapshot borrowed strings before hooks can mutate their owner.
+                // Publish HttpResponse to the shared scratch only after hooks.
+                let value = if self.return_type == ValType::String {
+                    self.owned_string(&value)
+                } else {
+                    value
+                };
+                if self.return_type == ValType::String {
+                    self.own_temp(&value, &ValType::String);
+                }
+                self.emit_calls(self.after_calls)?;
+                self.emit_transactional_end()?;
+                self.end_layers()?;
+                if self.return_type == ValType::String {
+                    self.take_temp(&value);
+                }
                 let result = match &self.return_type {
-                    ValType::String => self.owned_string(&value),
                     ValType::Struct(name) if name == HTTP_RESPONSE_STRUCT => {
                         let scratch = "@naxus.http.response.scratch";
                         // The HTTP callback borrows the result until its next invocation.
@@ -1456,7 +1621,6 @@ impl<'a> FnEmit<'a> {
                 };
                 self.finish_temps(0);
                 self.emit_drops(0);
-                self.emit_transactional_end()?;
                 let ret_llvm = llvm_val_type(&self.return_type);
                 self.emit_line(format!("  ret {ret_llvm} {result}"));
                 self.returned = true;
@@ -1637,7 +1801,26 @@ impl<'a> FnEmit<'a> {
         let ValType::ClassInstance(handler_class) = handler_ty else {
             return Err("Http.serve の第2引数はクラス型フィールドです".to_string());
         };
-        let handle_sym = method_symbol(&handler_class, "handle");
+        let (inst_ptr, handle_sym) = if self.di.is_some_and(entry::enabled) {
+            let ctx = self.fresh_tmp();
+            let app_slot = self.fresh_tmp();
+            let app = self.fresh_tmp();
+            let handler_slot = self.fresh_tmp();
+            self.entry_allocas
+                .push(format!("  {ctx} = alloca ptr, i32 2, align 8"));
+            self.emit_line(format!(
+                "  {app_slot} = getelementptr %Naxus.State, ptr %nx.state, i32 0, i32 1"
+            ));
+            self.emit_line(format!("  {app} = load ptr, ptr {app_slot}"));
+            self.emit_line(format!("  store ptr {app}, ptr {ctx}"));
+            self.emit_line(format!(
+                "  {handler_slot} = getelementptr ptr, ptr {ctx}, i32 1"
+            ));
+            self.emit_line(format!("  store ptr {inst_ptr}, ptr {handler_slot}"));
+            (ctx, format!("nx.http.{handler_class}"))
+        } else {
+            (inst_ptr, method_symbol(&handler_class, "handle"))
+        };
         let tmp = self.fresh_tmp();
         self.emit_line(format!(
             "  {tmp} = call double @naxus_http_serve(double {port}, ptr {inst_ptr}, ptr @{handle_sym})"
@@ -2290,7 +2473,9 @@ impl<'a> FnEmit<'a> {
                 ty == ValType::String
                     && matches!(
                         callee.as_str(),
-                        "naxus_string_dup" | "naxus_http_route_param_string"
+                        "naxus_string_dup"
+                            | "naxus_string_from_owned_cstr"
+                            | "naxus_http_route_param_string"
                     )
             }
             _ => false,

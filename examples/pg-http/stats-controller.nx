@@ -1,3 +1,5 @@
+import { Transactional } from 'stdlib/db/transactional.nx';
+import { TransactionInterceptor } from 'stdlib/db/transaction-interceptor.nx';
 import { StatsService } from './stats-service.nx';
 import { Controller } from '../../stdlib/http/controller.nx';
 import { Get } from '../../stdlib/http/get.nx';
@@ -5,8 +7,9 @@ import { HttpResponse } from '../../stdlib/http/http-response.nx';
 
 @Controller("/api")
 class StatsController {
-  constructor(private stats: StatsService) {}
+  constructor(private stats: StatsService, private tx: TransactionInterceptor) {}
 
+  @Transactional()
   @Get("/db")
   dbCheck() {
     this.stats.probe();

@@ -1,0 +1,6 @@
+@decorator()
+class Lifecycle {
+  describe() {
+    return new LifecycleRole { open: "open", close: "close" };
+  }
+}

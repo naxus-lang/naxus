@@ -24,7 +24,7 @@ fn example() -> Program {
 }
 
 fn replace_decl(program: &mut Program, text: &str) {
-    let FileDecl::Class(decl) = parse_source_file(text).unwrap().decl else {
+    let FileDecl::Class(mut decl) = parse_source_file(text).unwrap().decl else {
         panic!()
     };
     let item = program
@@ -32,13 +32,16 @@ fn replace_decl(program: &mut Program, text: &str) {
         .iter_mut()
         .find(|i| matches!(i, TopLevel::Class(c) if c.name == decl.name))
         .unwrap();
+    naxus_syntax::load::bind_constants(&mut decl, &program.imported_module_bindings).unwrap();
     *item = TopLevel::Class(decl);
 }
 
 fn set_schema(program: &mut Program, text: &str) {
-    let FileDecl::ModuleLet { name, init } = parse_source_file(text).unwrap().decl else {
-        panic!()
-    };
+    let (member, init) = parse_source_file(&format!("namespace Tables {{ {text} }}"))
+        .unwrap()
+        .constants
+        .remove(0);
+    let name = format!("Tables.{member}");
     let mut export = program.module_exports[0].clone();
     export.init = init;
     export.name = name.clone();
@@ -55,6 +58,7 @@ fn repeated_projection_keeps_only_the_last_columns() {
         "class PgService {
           constructor(private pg: Pg) {}
           probe() {
+            let users = Tables.users;
             let rows = this.pg.from(users).select(users.id).select(users.name).many();
             console.log(rows[0].id);
             return 0.0;
@@ -75,13 +79,13 @@ fn column_types_come_from_the_namespace_declarations_and_name_literal() {
     replace_decl(&mut p, &schema);
     set_schema(
         &mut p,
-        r#"let users = Schema.define("people", {
+        r#"const users = Schema.define("people", {
         id: Schema.number(), name: Schema.label()
     });"#,
     );
     let mut di = resolve(&p).unwrap();
     check(&mut di).unwrap();
-    let ValType::Struct(table) = &di.imported_globals["users"] else {
+    let ValType::Struct(table) = &di.imported_globals["Tables.users"] else {
         panic!()
     };
     let fields = &di.structs[table].fields;
@@ -102,7 +106,7 @@ fn projection_checks_literal_ownership_even_for_identical_rows() {
     let mut p = example();
     set_schema(
         &mut p,
-        r#"let posts = Schema.table("posts", {
+        r#"const posts = Schema.table("posts", {
         id: Schema.integer(), name: Schema.text()
     });"#,
     );
@@ -118,7 +122,7 @@ fn projection_checks_literal_ownership_even_for_identical_rows() {
             &format!(
                 "class PgService {{
             constructor(private pg: Pg) {{}}
-            probe() {{ let a = this.pg.from(users).select({cols}).many(); return 0.0; }}
+            probe() {{ let users = Tables.users; let posts = Tables.posts; let a = this.pg.from(users).select({cols}).many(); return 0.0; }}
         }}"
             ),
         );
@@ -153,7 +157,7 @@ fn projected_layout_depends_on_selected_fields_and_their_order() {
         format!(
             "class PgService {{
           constructor(private pg: Pg) {{}}
-          probe() {{ {body} return 0.0; }}
+          probe() {{ let users = Tables.users; {body} return 0.0; }}
         }}"
         )
     };
@@ -199,7 +203,7 @@ fn invalid_field_maps_and_ambiguous_schema_fields_fail_before_codegen() {
         let mut p = example();
         set_schema(
             &mut p,
-            &format!("let users = Schema.table(\"users\", {{ {definitions} }});"),
+            &format!("const users = Schema.table(\"users\", {{ {definitions} }});"),
         );
         let err = resolve(&p).unwrap_err();
         assert!(err.contains(msg), "{definitions}: {err}");
@@ -300,7 +304,11 @@ fn folded_executor_must_use_the_unique_owner_handle_and_unmodified_sql() {
         let mut p = example();
         replace_decl(&mut p, &PG.replace(from, to));
         let err = check(&mut resolve(&p).unwrap()).unwrap_err().to_string();
-        assert!(err.contains(message), "{to}: {err}");
+        assert!(
+            err.to_ascii_lowercase()
+                .contains(&message.to_ascii_lowercase()),
+            "{to}: {err}"
+        );
     }
 }
 
@@ -340,7 +348,7 @@ fn no_query_or_handle_can_escape_to_the_application() {
         let mut p = program.clone();
         let FileDecl::Class(service) = parse_source_file(&format!(
             "class PgService {{ constructor(private pg: Pg) {{}}
-             probe() {{ let escaped = {expr}; return 0.0; }} }}"
+             probe() {{ let users = Tables.users; let escaped = {expr}; return 0.0; }} }}"
         ))
         .unwrap()
         .decl
@@ -352,6 +360,8 @@ fn no_query_or_handle_can_escape_to_the_application() {
             .iter_mut()
             .find(|i| matches!(i, TopLevel::Class(c) if c.name == "PgService"))
             .unwrap();
+        let mut service = service;
+        naxus_syntax::load::bind_constants(&mut service, &p.imported_module_bindings).unwrap();
         *item = TopLevel::Class(service);
         let err = check(&mut resolve(&p).unwrap()).unwrap_err().to_string();
         assert!(err.contains(message), "{expr}: {err}");

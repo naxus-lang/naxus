@@ -1,0 +1,8 @@
+import { Interceptor } from 'stdlib/di/interceptor';
+
+@Interceptor()
+class Audit {
+  before(): void { console.log("users"); }
+  after(): void { console.log("done"); }
+  onError(): void { console.log("failed"); }
+}

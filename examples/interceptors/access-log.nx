@@ -1,0 +1,8 @@
+import { Interceptor } from 'stdlib/di/interceptor';
+
+@Interceptor()
+class AccessLog {
+  before(): void { console.log("request"); }
+  after(): void { console.log("success"); }
+  onError(): void { console.log("error"); }
+}

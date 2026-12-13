@@ -1,0 +1,10 @@
+import { UserNotFound } from './user-not-found.nx';
+
+class UserService {
+  find(id: int) {
+    if (id != 1) {
+      throw new UserNotFound { userId: id };
+    }
+    return "alice";
+  }
+}

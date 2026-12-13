@@ -244,6 +244,10 @@ double naxus_pg_ds_end_request_txn(PGconn *conn, double commit_flag) {
     if (status != PQTRANS_INTRANS && status != PQTRANS_INERROR) {
         return -1.0;
     }
+    if (status == PQTRANS_INERROR) {
+        double result = pg_exec_status(conn, "ROLLBACK");
+        return commit_flag != 0.0 ? -1.0 : result;
+    }
     const char *sql = (commit_flag != 0.0) ? "COMMIT" : "ROLLBACK";
     return pg_exec_status(conn, sql);
 }

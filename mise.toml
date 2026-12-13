@@ -44,6 +44,11 @@ run = "cargo build"
 description = "構文クレートだけチェック（LLVM リンクなし・最速）"
 run = "cargo check -p naxus-syntax"
 
+[tasks.check-examples]
+description = "全サンプルを型検査し、LLVM IR と失敗例の診断を検証"
+depends = ["build"]
+run = "bash scripts/check-examples.sh"
+
 [tasks.check-all]
 description = "コンパイラ全体を cargo check"
 run = "cargo check"
@@ -77,6 +82,34 @@ code=$?
 set -e
 echo "aot exit code: ${code}"
 test "${code}" -eq 0
+"""
+
+[tasks.aot-pg-isolated]
+description = "一時 PostgreSQL でトランザクションを実行検証（既存 DB への接続なし）"
+depends = ["build"]
+run = "python3 scripts/test-pg-isolated.py"
+
+[tasks.aot-entries]
+description = "HTTP / CLI の Interceptor、トランザクション、DI 起動と解放を AOT 検証"
+depends = ["build"]
+run = "python3 scripts/test-entries.py"
+
+[tasks.aot-compose]
+description = "コンパイル時デコレータの前後処理と戻り値を arena / stack で検証"
+depends = ["build"]
+run = """
+set -eu
+for storage in arena stack; do
+  set --
+  if [ "$storage" = stack ]; then set -- --di-stack; fi
+  bin=out/examples/compose/$storage
+  target/debug/naxus compile examples/compose/main.nx "$@" -o "$bin.ll"
+  llvm-as "$bin.ll" -o /dev/null
+  xcrun clang -Wno-override-module "$bin.ll" runtime/naxus_rt.c -o "$bin"
+  "$bin" > "$bin.stdout"
+  diff -u examples/compose/expected.stdout "$bin.stdout"
+done
+cat out/examples/compose/arena.stdout
 """
 
 [tasks.aot-di-scopes]

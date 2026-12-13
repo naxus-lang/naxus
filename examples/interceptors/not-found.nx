@@ -1,0 +1,11 @@
+import { Interceptor } from 'stdlib/di/interceptor';
+import { HttpResponse } from 'stdlib/http/http-response';
+import { UserNotFound } from './user-not-found.nx';
+
+@Interceptor()
+class NotFound {
+  onError(error: UserNotFound): HttpResponse {
+    console.log(error.userId);
+    return new HttpResponse { status: 404.0, body: "user not found", contentType: "" };
+  }
+}

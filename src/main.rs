@@ -11,7 +11,7 @@ use std::process::ExitCode;
 
 use crate::codegen::{DiStorage, emit_module};
 use naxus_syntax::{
-    Program, check, format_di_graph, load_program, parse_source_file, resolve, storage_report,
+    Program, format_di_graph, load_program, parse_source_file, resolve, storage_report,
 };
 
 /// 既定: 入力パスを `out/` 以下にミラーした `.ll`（リポジトリ直下に出力しない）
@@ -19,42 +19,35 @@ fn default_output_path(input: &Path) -> PathBuf {
     PathBuf::from("out").join(input.with_extension("ll"))
 }
 
-fn compile_to_ll(input: &Path, output: &Path, storage: DiStorage) -> Result<(), String> {
-    let program = load_program(input).map_err(|err| {
-        eprintln!("!> {err}");
-        err
-    })?;
+fn analyze(input: &Path) -> Result<(Program, naxus_syntax::di::ResolvedDi), String> {
+    naxus_syntax::diagnostic::analyze_file(input, |warning| eprintln!("{warning}"))
+        .map_err(|e| e.to_string())
+}
 
-    let mut di = resolve(&program).map_err(|e| {
-        eprintln!("!> {e}");
-        e
-    })?;
-    for w in &di.warnings {
-        if w.severity == naxus_syntax::DiagnosticSeverity::Warning {
-            eprintln!("{w}");
+fn report(result: Result<(), String>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            if err.contains("!>") {
+                eprintln!("{err}");
+            } else {
+                eprintln!("!> {err}");
+            }
+            ExitCode::FAILURE
         }
     }
+}
 
-    check(&mut di).map_err(|d| {
-        eprintln!("!> {d}");
-        d.to_string()
-    })?;
-
+fn compile_to_ll(input: &Path, output: &Path, storage: DiStorage) -> Result<(), String> {
+    let (program, di) = analyze(input)?;
     if matches!(storage, DiStorage::Stack) {
-        let report = storage_report(&di).map_err(|e| {
-            eprintln!("!> {e}");
-            e
-        })?;
+        let report = storage_report(&di)?;
         if !report.stack_candidate {
-            eprintln!(">! --di-stack: スタック配置は不可 — {}", report.stack_note);
             return Err(format!("スタック配置できません: {}", report.stack_note));
         }
     }
 
-    let ir = emit_module(&program, storage).map_err(|err| {
-        eprintln!("!> {err}");
-        err
-    })?;
+    let ir = codegen::emit_checked(&program, &di, storage)?;
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent).map_err(|_| "出力ディレクトリを作れません".to_string())?;
     }
@@ -121,6 +114,7 @@ naxus — `.nx` から LLVM IR を出力（コンパイラ本体は LLVM にリ�
 
 使い方:
   naxus compile <main.nx> [-o <output.ll>] [--di-stack]
+  naxus check <main.nx>          # IR を生成せずに検査
   naxus graph <main.nx>          # DI グラフと配置見積もり
 
 DI オブジェクトの既定配置はヒープ・アリーナ。`naxus graph` でスタック候補を確認し、
@@ -139,6 +133,12 @@ fn main() -> ExitCode {
     }
 
     let command = args[1].as_str();
+    if command == "check" {
+        return report(match &args[2..] {
+            [input] => analyze(Path::new(input)).map(|_| ()),
+            _ => Err("naxus check <main.nx>".into()),
+        });
+    }
     if command == "compile" {
         let input = match args.get(2) {
             Some(p) => PathBuf::from(p),
@@ -161,11 +161,7 @@ fn main() -> ExitCode {
             default_output_path(&input)
         };
 
-        return if compile_to_ll(&input, &output, storage).is_ok() {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        };
+        return report(compile_to_ll(&input, &output, storage));
     }
 
     if command == "graph" {
@@ -185,11 +181,7 @@ fn main() -> ExitCode {
     if command.ends_with(".nx") || Path::new(command).extension().is_some_and(|e| e == "nx") {
         let input = PathBuf::from(command);
         let output = default_output_path(&input);
-        return if compile_to_ll(&input, &output, DiStorage::Arena).is_ok() {
-            ExitCode::SUCCESS
-        } else {
-            ExitCode::FAILURE
-        };
+        return report(compile_to_ll(&input, &output, DiStorage::Arena));
     }
 
     if command == "repl" {

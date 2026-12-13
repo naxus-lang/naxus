@@ -1,0 +1,14 @@
+import { UseInterceptor } from 'stdlib/di/use-interceptor';
+import { HttpRequest } from 'stdlib/http/http-request';
+import { AccessLog } from './access-log.nx';
+import { UserController } from './user-controller.nx';
+
+@UseInterceptor(AccessLog)
+class App {
+  constructor(private log: AccessLog, private users: UserController) {}
+
+  run() {
+    Http.serve(19082.0, this.users);
+    return 0.0;
+  }
+}

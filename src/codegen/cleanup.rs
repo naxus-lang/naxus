@@ -7,12 +7,13 @@ use std::fmt::Write;
 #[cfg(test)]
 mod tests;
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Cleanup {
     locals: Vec<Owner>,
     temps: Vec<(String, ValType)>,
 }
 
+#[derive(Clone)]
 struct Owner {
     name: String,
     slot: String,

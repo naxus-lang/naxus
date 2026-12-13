@@ -25,15 +25,16 @@ pub struct ModuleExport {
 #[derive(Debug, Clone)]
 pub struct Program {
     pub items: Vec<TopLevel>,
-    /// `let name = …` モジュール export（load が収集）。
+    /// namespace の定数（load が収集）。
     pub module_exports: Vec<ModuleExport>,
-    /// import されたモジュール export 名（`users` など）。
+    /// import されたモジュール export 名（`Tables.users` など）。
     pub imported_module_bindings: std::collections::HashSet<String>,
 }
 
 #[derive(Debug, Clone)]
 pub struct SourceFile {
     pub imports: Vec<ImportDecl>,
+    pub constants: Vec<(String, Expr)>,
     pub decl: FileDecl,
 }
 
@@ -43,11 +44,6 @@ pub enum FileDecl {
     Struct(StructDecl),
     /// `extern function …` のみ（例: `*-ffi.nx`）。
     Extern(Vec<FunctionAst>),
-    /// モジュール定数 `let name = ...;`（1 export 識別子）。
-    ModuleLet {
-        name: String,
-        init: Expr,
-    },
 }
 
 #[derive(Debug, Clone)]
@@ -91,6 +87,7 @@ impl StructField {
 
 #[derive(Debug, Clone)]
 pub struct Decorator {
+    pub span: Option<SourceSpan>,
     pub name: String,
     pub args: Vec<Expr>,
     /// `@Foo(...)` と書かれた場合 true（`@decorator()` 判定用）。
@@ -112,6 +109,7 @@ pub enum DeclKind {
 
 #[derive(Debug, Clone)]
 pub struct ClassDecl {
+    pub source: Option<std::path::PathBuf>,
     pub kind: DeclKind,
     pub name: String,
     /// 宣言全体で使える型パラメータ。
@@ -125,12 +123,14 @@ pub struct ClassDecl {
 
 #[derive(Debug, Clone)]
 pub struct CtorParam {
+    pub span: Option<SourceSpan>,
     pub name: String,
     pub type_name: String,
 }
 
 #[derive(Debug, Clone)]
 pub struct MethodDecl {
+    pub span: Option<SourceSpan>,
     pub name: String,
     pub type_params: Vec<String>,
     pub decorators: Vec<Decorator>,
@@ -161,6 +161,7 @@ pub struct FunctionAst {
 
 #[derive(Debug, Clone)]
 pub struct Block {
+    pub spans: Vec<SourceSpan>,
     pub stmts: Vec<Stmt>,
 }
 
@@ -179,6 +180,7 @@ pub enum Stmt {
         init: Option<Expr>,
     },
     Return(Expr),
+    Throw(Expr),
     Expr(Expr),
     SetField {
         field: String,

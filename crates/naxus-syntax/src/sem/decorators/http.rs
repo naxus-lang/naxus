@@ -374,6 +374,7 @@ pub fn synthetic_http_handle_method(routes: &[HttpRoute]) -> MethodDecl {
         stmts.push(Stmt::If {
             cond: route_match_expr(route),
             then_branch: Block {
+                spans: vec![],
                 stmts: vec![Stmt::Return(Expr::MethodCall {
                     receiver: Box::new(receiver),
                     method: route.handler_method.clone(),
@@ -399,6 +400,7 @@ pub fn synthetic_http_handle_method(routes: &[HttpRoute]) -> MethodDecl {
     }));
 
     MethodDecl {
+        span: None,
         name: HTTP_HANDLE_METHOD.to_string(),
         type_params: vec![],
         decorators: vec![],
@@ -408,7 +410,10 @@ pub fn synthetic_http_handle_method(routes: &[HttpRoute]) -> MethodDecl {
             is_variadic: false,
         }],
         return_type_name: None,
-        body: Block { stmts },
+        body: Block {
+            stmts,
+            spans: vec![],
+        },
     }
 }
 

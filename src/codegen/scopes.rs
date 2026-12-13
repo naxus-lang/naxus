@@ -47,6 +47,7 @@ pub(super) fn emit_app_scope_table(
 }
 
 pub(super) struct ScopeFrame {
+    pub(super) arena: String,
     binding: String,
     // Only the child providers are exposed through this callback binding.
     instances: HashMap<String, String>,
@@ -119,6 +120,7 @@ impl FnEmit<'_> {
         }
 
         self.scopes.push(ScopeFrame {
+            arena: arena.clone(),
             binding: binding.to_string(),
             instances,
         });
@@ -128,7 +130,9 @@ impl FnEmit<'_> {
         self.local_allocas = outer_locals;
         self.last_json_decode_ok = outer_json;
         self.scopes.pop();
-        self.emit_line(format!("  call void @free(ptr {arena})"));
+        if !self.returned {
+            self.emit_line(format!("  call void @free(ptr {arena})"));
+        }
         Ok(())
     }
 

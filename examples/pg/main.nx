@@ -1,9 +1,12 @@
+import { Transactional } from 'stdlib/db/transactional.nx';
+import { TransactionInterceptor } from 'stdlib/db/transaction-interceptor.nx';
 import { PgAdapter } from './pg-adapter.nx';
 import { PgService } from './pg-service.nx';
 
 class App {
-  constructor(private adapter: PgAdapter, private pg: PgService) {}
+  constructor(private adapter: PgAdapter, private pg: PgService, private tx: TransactionInterceptor) {}
 
+  @Transactional()
   run() {
     return this.pg.probe();
   }

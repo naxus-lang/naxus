@@ -1,0 +1,6 @@
+@decorator()
+class Interceptor {
+  describe() {
+    return new HookRole { interceptor: "true" };
+  }
+}

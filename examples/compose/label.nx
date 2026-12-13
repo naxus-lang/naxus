@@ -1,0 +1,4 @@
+@decorator()
+class Label {
+  constructor(text: string) {}
+}

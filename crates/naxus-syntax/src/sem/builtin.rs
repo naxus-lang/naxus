@@ -33,6 +33,7 @@ pub fn synthetic_point_struct() -> StructDecl {
 
 pub fn synthetic_map_class() -> ClassDecl {
     let stub = |name: &str, params: Vec<(&str, &str)>, ret_stmt: Stmt| MethodDecl {
+        span: None,
         name: name.to_string(),
         type_params: vec![],
         decorators: vec![],
@@ -46,10 +47,12 @@ pub fn synthetic_map_class() -> ClassDecl {
             .collect(),
         return_type_name: None,
         body: Block {
+            spans: vec![],
             stmts: vec![ret_stmt],
         },
     };
     ClassDecl {
+        source: None,
         kind: DeclKind::Class,
         name: MAP_BUILTIN.to_string(),
         type_params: vec![],
@@ -88,6 +91,7 @@ pub fn synthetic_map_class() -> ClassDecl {
 
 pub fn synthetic_list_class() -> ClassDecl {
     let stub = |name: &str, params: Vec<(&str, &str)>, ret_stmt: Stmt| MethodDecl {
+        span: None,
         name: name.to_string(),
         type_params: vec![],
         decorators: vec![],
@@ -101,10 +105,12 @@ pub fn synthetic_list_class() -> ClassDecl {
             .collect(),
         return_type_name: None,
         body: Block {
+            spans: vec![],
             stmts: vec![ret_stmt],
         },
     };
     ClassDecl {
+        source: None,
         kind: DeclKind::Class,
         name: LIST_BUILTIN.to_string(),
         type_params: vec![],
@@ -130,6 +136,7 @@ pub fn synthetic_list_class() -> ClassDecl {
 /// 組み込み Postgres 接続（`PgConnection.open` とインスタンスメソッドは codegen / ランタイム）。
 pub fn synthetic_pg_connection_class() -> ClassDecl {
     let stub = |name: &str, params: Vec<(&str, &str)>, ret_stmt: Stmt| MethodDecl {
+        span: None,
         name: name.to_string(),
         type_params: vec![],
         decorators: vec![],
@@ -143,10 +150,12 @@ pub fn synthetic_pg_connection_class() -> ClassDecl {
             .collect(),
         return_type_name: None,
         body: Block {
+            spans: vec![],
             stmts: vec![ret_stmt],
         },
     };
     ClassDecl {
+        source: None,
         kind: DeclKind::Class,
         name: PG_CONNECTION_BUILTIN.to_string(),
         type_params: vec![],

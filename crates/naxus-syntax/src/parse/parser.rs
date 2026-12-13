@@ -33,6 +33,7 @@ pub struct Parser {
     prec: HashMap<String, i32>,
     in_constructor: bool,
     in_namespace: bool,
+    constants: Vec<(String, Expr)>,
     in_field_map: bool,
 }
 
@@ -63,6 +64,7 @@ impl Parser {
             prec,
             in_constructor: false,
             in_namespace: false,
+            constants: Vec::new(),
             in_field_map: false,
         })
     }
@@ -91,16 +93,22 @@ impl Parser {
         } else if self.check(&Token::Extern) {
             FileDecl::Extern(self.parse_extern_block()?)
         } else if self.check(&Token::Let) {
-            let (name, init) = self.parse_top_level_let()?;
-            FileDecl::ModuleLet { name, init }
+            return Err(self.err_here("トップレベル let は namespace 内の const に移してください"));
+        } else if matches!(self.token_at(0),Some(Token::Ident(s)) if s=="const") {
+            return Err(self.err_here("const は namespace 内に宣言してください"));
         } else {
-            return Err(self
-                .err_here("class / struct / object / namespace / extern / let の定義が必要です"));
+            return Err(
+                self.err_here("class / struct / object / namespace / extern の定義が必要です")
+            );
         };
         if !self.at_end() {
             return Err(self.err_here("1 ファイル 1 トップレベル型: 余分な入力があります"));
         }
-        Ok(SourceFile { imports, decl })
+        Ok(SourceFile {
+            imports,
+            decl,
+            constants: std::mem::take(&mut self.constants),
+        })
     }
 
     fn parse_struct_decl(&mut self, decorators: Vec<Decorator>) -> Result<StructDecl, ParseError> {
@@ -234,7 +242,22 @@ impl Parser {
         let mut methods = Vec::new();
         self.expect(&Token::LBrace, "{")?;
         while !self.check(&Token::RBrace) && !self.at_end() {
-            if self.check(&Token::Constructor) {
+            if self.in_namespace && matches!(self.token_at(0),Some(Token::Ident(s)) if s=="const") {
+                self.advance();
+                let member = self.expect_ident("定数名")?;
+                if self.constants.iter().any(|(key, _)| *key == member) {
+                    return Err(self.err_here("namespace の定数が重複しています"));
+                }
+                if !self.check_op("=") {
+                    return Err(self.err_here("const には初期化式が必要です"));
+                }
+                self.advance();
+                let value = self.parse_expr()?;
+                self.expect(&Token::Semi, ";")?;
+                self.constants.push((member, value));
+            } else if self.in_namespace && self.check(&Token::Let) {
+                return Err(self.err_here("namespace 内の定数には const を使ってください"));
+            } else if self.check(&Token::Constructor) {
                 if kind != DeclKind::Class {
                     return Err(self.err_here("constructor は class にのみ書けます"));
                 }
@@ -253,6 +276,7 @@ impl Parser {
         }
         self.expect(&Token::RBrace, "}")?;
         Ok(ClassDecl {
+            source: None,
             kind,
             name,
             type_params,
@@ -272,26 +296,10 @@ impl Parser {
         Ok(crate::ast::ClassField { name, type_name })
     }
 
-    fn parse_top_level_let(&mut self) -> Result<(String, Expr), ParseError> {
-        self.expect(&Token::Let, "let")?;
-        let name = self.expect_ident("変数名")?;
-        if self.check(&Token::Colon) {
-            return Err(
-                self.err_here("トップレベル let に型注釈は書けません（init から推論します）")
-            );
-        }
-        if !self.check_op("=") {
-            return Err(self.err_here("トップレベル let には `=` と初期化式が必要です"));
-        }
-        self.advance();
-        let init = self.parse_expr()?;
-        self.expect(&Token::Semi, ";")?;
-        Ok((name, init))
-    }
-
     fn parse_decorators(&mut self) -> Result<Vec<crate::ast::Decorator>, ParseError> {
         let mut decorators = Vec::new();
         while self.check(&Token::At) {
+            let span = Some(self.current_span());
             self.advance();
             let name = self.expect_ident("デコレータ名")?;
             let (args, paren) = if self.check(&Token::LParen) {
@@ -311,7 +319,12 @@ impl Parser {
             } else {
                 (Vec::new(), false)
             };
-            decorators.push(crate::ast::Decorator { name, args, paren });
+            decorators.push(crate::ast::Decorator {
+                name,
+                args,
+                paren,
+                span,
+            });
         }
         Ok(decorators)
     }
@@ -325,10 +338,14 @@ impl Parser {
                 if self.check(&Token::Private) {
                     self.advance();
                 }
-                let name = self.expect_ident("引数名")?;
+                let (name, span) = self.expect_ident_spanned("引数名")?;
                 self.expect(&Token::Colon, ":")?;
                 let type_name = self.expect_ident("型名")?;
-                params.push(CtorParam { name, type_name });
+                params.push(CtorParam {
+                    name,
+                    type_name,
+                    span: Some(span),
+                });
                 if self.check(&Token::Comma) {
                     self.advance();
                     continue;
@@ -345,7 +362,7 @@ impl Parser {
 
     fn parse_method(&mut self) -> Result<MethodDecl, ParseError> {
         let decorators = self.parse_decorators()?;
-        let (name, _) = self.expect_member_name_spanned("メソッド名")?;
+        let (name, span) = self.expect_member_name_spanned("メソッド名")?;
         let type_params = self.parse_type_params()?;
         self.expect(&Token::LParen, "(")?;
         let params = self.parse_param_list()?;
@@ -358,6 +375,7 @@ impl Parser {
         };
         let body = self.parse_block()?;
         Ok(MethodDecl {
+            span: Some(span),
             name,
             type_params,
             decorators,
@@ -449,16 +467,26 @@ impl Parser {
     fn parse_block(&mut self) -> Result<Block, ParseError> {
         self.expect(&Token::LBrace, "{")?;
         let mut stmts = Vec::new();
+        let mut spans = Vec::new();
         while !self.check(&Token::RBrace) && !self.at_end() {
+            spans.push(self.current_span());
             stmts.push(self.parse_stmt()?);
         }
         self.expect(&Token::RBrace, "}")?;
-        Ok(Block { stmts })
+        Ok(Block { stmts, spans })
     }
 
     fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
         if self.check(&Token::Let) {
             return self.parse_let_stmt();
+        }
+        if matches!(self.token_at(0), Some(Token::Ident(s)) if s=="throw")
+            && matches!(self.token_at(1), Some(Token::New))
+        {
+            self.advance();
+            let expr = self.parse_expr()?;
+            self.expect(&Token::Semi, ";")?;
+            return Ok(Stmt::Throw(expr));
         }
         if self.check(&Token::Return) {
             self.advance();

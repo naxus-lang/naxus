@@ -63,6 +63,21 @@ cargo test -p naxus-syntax --test errors   # 診断メッセージの回帰（te
 
 **`cargo clean` は通常不要**です。字句・構文だけ触るときは `mise run check` で十分速いです。
 
+## 新しい機能を試す
+
+| コマンド | 確認できること |
+|---|---|
+| `target/debug/naxus check examples/interceptors/main.nx` | `mise run build` 後に、IR を出力せずに compile と共通の意味解析を実行 |
+| `mise run check-examples` | 全サンプルのコンパイル、LLVM IR の検証、失敗例の診断 |
+| `mise run aot-entries` | Interceptor、型付きエラー、トランザクション、DI の開始・終了。HTTP サーバーや DB の起動は不要 |
+| `mise run aot-pg-isolated` | 一時 PostgreSQL でクエリと SQL 失敗時の rollback を実行。PostgreSQL の開発環境と Python 3 が必要 |
+
+[App](examples/interceptors/main.nx) の `@UseInterceptor(AccessLog)` はリクエストごとに動きます。[Controller](examples/interceptors/user-controller.nx) の `@UseInterceptor(Audit)` はそのクラスのルートにだけ適用します。`/users/detail` では [Service](examples/interceptors/user-service.nx) が送出した `UserNotFound` を [NotFound.onError](examples/interceptors/not-found.nx) が 404 に変換します。前処理は App → Controller → メソッド、正常時の `after()` と失敗時の `onError()` は逆順です。
+
+標準の [UseInterceptor](stdlib/di/use-interceptor.nx) は `scope: "entry"` を宣言しています。通常のメソッド呼び出しに毎回処理を挿入する場合は [compose の例](examples/compose/use-interceptor.nx) を参照してください。
+
+スキーマは [namespace Tables](examples/pg/schema/tables.nx) に `const users` として宣言し、利用するファイルで `Tables` を import します。[メソッド内の別名](examples/pg/pg-service.nx) と [修飾参照](examples/projection/main.nx) のどちらもコンパイル時に解決します。
+
 ## `.nx` をコンパイルする
 
 | 場所 | 役割 |
@@ -76,6 +91,7 @@ cargo test -p naxus-syntax --test errors   # 診断メッセージの回帰（te
 - **1 ファイル 1 クラス**。ファイル名は kebab-case（例: `sum-service.nx`）、クラス名は PascalCase（`SumService`）。
 - 依存は **`import { SumService } from './sum-service.nx';`**。コンパイラは import をたどって読み込む。
 - **コンパイル時 DI**: `App` と子スコープの入口から必要なクラスをコンストラクタの型で決定し、循環はコンパイルエラー。ランタイム DI コンテナはありません。
+- **コンパイル時デコレータ** — [定義例](examples/compose/use-interceptor.nx) の `compose(target: MethodRef)` が `getDecorators()` で注釈を読み、`target.before(...)` と `target.after(...)` で直接注入した依存のメソッドを指定します。[適用例](examples/compose/main.nx) は `@UseInterceptor(Logger)` でクラスを、`@Around(Logger.open, Logger.close)` でメソッドを渡します。`mise run aot-compose` で通常・早期 return の実行順と戻り値を検証できます。生成コードは `out/examples/compose/arena.ll` の `@App_findAll` にあります。
 - **DI スコープ**: 無指定はアプリ共有です。`@Scoped(HttpRequestScope)` のクラスには、同じスコープまたはアプリ共有の依存を注入できます。逆向き・兄弟間の直接注入は[ビルドエラー](examples/di-scopes/invalid/main.nx)です。`AppScope` を注入し、`this.appScope.withScope<HttpRequestScope>(s => { ... });` 内で `s.resolve<RequestHandler>().method()` と呼びます。`mise run aot-di-scopes` で[同時に開いた2つの子](examples/di-scopes/main.nx)の共有・分離・解放後の振る舞いを確認できます。
 - **DI の配置（既定）**: アプリ共有分は 1 個のアリーナに載せ、`App.run()` 後に解放します。子は境界を開くたびに別のアリーナを確保し、同期ブロック末尾でその子だけを解放します。`naxus graph <main.nx>` は親と子を分けて表示します。`compile --di-stack` はスタック候補の親だけをスタックに載せます。
 - **`console.log(x, …)`** — TypeScript と同様の **組み込み**（`import` 不要）。引数は **1 個以上の `double`**。実体は [`runtime/naxus_rt.c`](runtime/naxus_rt.c)。**実行は `mise run aot`**（`lli` だけではランタイム未リンク）。

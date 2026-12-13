@@ -16,7 +16,7 @@ use crate::sem::types::{
 const ALLOWED_BINOPS: &[&str] = &["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!="];
 
 pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
-    let class_names: Vec<String> = di
+    let mut class_names: Vec<String> = di
         .classes
         .keys()
         .filter(|name| {
@@ -24,6 +24,7 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
         })
         .cloned()
         .collect();
+    class_names.sort();
     for class_name in class_names {
         let class = di
             .classes
@@ -52,7 +53,8 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
             if !method.type_params.is_empty() {
                 return Err(err(&where_at, "実行時のジェネリックメソッドには未対応です"));
             }
-            let param_types = method_param_types(di, method)?;
+            let param_types =
+                method_param_types(di, method).map_err(|d| d.located(&class, method.span))?;
             let mut projection_structs = HashMap::new();
             {
                 let mut ctx = MethodCheck {
@@ -69,7 +71,68 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
                 check_block(&mut ctx, &method.body, &where_at)?;
             }
             di.structs.extend(projection_structs);
-            infer_method_return(di, &class, method)?;
+            infer_method_return(di, &class, method).map_err(|d| d.located(&class, method.span))?;
+        }
+    }
+    for ((class, method), layers) in &di.decorator_artifacts.entries {
+        // The HTTP call checks the handler signature. A helper called "handle"
+        // that is never passed to Http.serve is not a dispatch boundary.
+        if method == crate::HTTP_HANDLE_METHOD
+            && !di.decorator_artifacts.http_handlers.contains(class)
+        {
+            return Err(Diagnostic::new(format!(
+                "{class}.{method}: 手書きの handle は Http.serve の入口に限ります"
+            ))
+            .located(
+                &di.classes[class],
+                layers.first().and_then(|layer| layer.span),
+            ));
+        }
+        let mut mappings = HashSet::new();
+        for layer in layers {
+            let diagnostic =
+                |message: String| Diagnostic::new(message).located(&di.classes[class], layer.span);
+            if let Some((hook, ty)) = &layer.typed_error {
+                if !di.structs.get(ty).is_some_and(|s| s.type_params.is_empty()) {
+                    return Err(diagnostic(format!(
+                        "class {class}.{method}(): onError の引数 {ty} は具体的な struct です"
+                    )));
+                }
+                if !mappings.insert((layer.method_level, ty)) {
+                    return Err(diagnostic(format!(
+                        "class {class}.{method}(): 同じ階層の onError({ty}) が重複しています"
+                    )));
+                }
+                let http =
+                    class != &di.entry_class || !di.decorator_artifacts.http_handlers.is_empty();
+                let expected = if http {
+                    ValType::Struct(crate::HTTP_RESPONSE_STRUCT.into())
+                } else {
+                    ValType::Double
+                };
+                if crate::method_return_type(di, &layer.provider, hook)? != expected {
+                    return Err(diagnostic(format!(
+                        "class {class}.{method}(): onError({ty}) の戻り型は {expected:?} です"
+                    )));
+                }
+            }
+            for call in layer
+                .before
+                .iter()
+                .chain(&layer.after)
+                .chain(&layer.on_error)
+            {
+                let Expr::MethodCall { method: hook, .. } = call else {
+                    unreachable!()
+                };
+                let ty = crate::method_return_type(di, &layer.provider, hook)?;
+                if !matches!(ty, ValType::Void | ValType::Double) {
+                    return Err(diagnostic(format!(
+                        "class {class}.{method}(): {}.{hook} は void / double を返してください",
+                        layer.provider
+                    )));
+                }
+            }
         }
     }
     entry_run_return_type(di)?;
@@ -110,9 +173,13 @@ fn check_block(
 ) -> Result<Option<HashSet<String>>, Diagnostic> {
     let mut child = ctx.child();
     let mut returns = false;
-    for stmt in &block.stmts {
+    for (index, stmt) in block.stmts.iter().enumerate() {
         // return 後の到達不能な文も、従来どおり移動後参照などを診断する。
-        if matches!(check_stmt(&mut child, stmt, where_at)?, Flow::Returns) {
+        if matches!(
+            check_stmt(&mut child, stmt, where_at)
+                .map_err(|d| d.located(child.class, block.spans.get(index).copied()))?,
+            Flow::Returns
+        ) {
             returns = true;
         }
     }
@@ -197,6 +264,20 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
                 .bind(name, &ty, init.as_ref(), &ctx.params, where_at)?;
             ctx.locals.insert(name.clone());
             ctx.local_types.insert(name.clone(), ty);
+        }
+        Stmt::Throw(expr) => {
+            let ty = check_expr(ctx, expr, where_at)?;
+            let ValType::Struct(name) = ty else {
+                return Err(err(where_at, "throw には所有可能な struct が必要です"));
+            };
+            if !matches!(expr, Expr::New { .. }) || !ctx.di.structs.contains_key(&name) {
+                return Err(err(
+                    where_at,
+                    "throw new には具体的な struct を指定してください",
+                ));
+            }
+            ctx.di.decorator_artifacts.errors.insert(name);
+            return Ok(Flow::Returns);
         }
         Stmt::Return(expr) => {
             if ctx.in_callback {

@@ -2,7 +2,7 @@
 
 mod support;
 
-use support::{assert_check_err, assert_check_ok, TempNx};
+use support::{TempNx, assert_check_err, assert_check_ok};
 
 #[test]
 fn int_arithmetic_and_boolean_condition() {
@@ -18,10 +18,7 @@ class App {
 }
 "#,
     );
-    assert_check_err(
-        &fx.main_path(),
-        &["App.run()", "double", "string"],
-    );
+    assert_check_err(&fx.main_path(), &["App.run()", "double", "string"]);
 }
 
 #[test]
@@ -65,10 +62,7 @@ class App {
 }
 "#,
     );
-    assert_check_err(
-        &fx.main_path(),
-        &["App.run()", "double", "string"],
-    );
+    assert_check_err(&fx.main_path(), &["App.run()", "double", "string"]);
 }
 
 #[test]

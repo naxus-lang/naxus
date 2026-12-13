@@ -2,9 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{
-    DecoratorApplication, DecoratorArtifacts, DecoratorDefinition,
-};
+use super::{DecoratorApplication, DecoratorArtifacts, DecoratorDefinition};
 use crate::ast::{ClassDecl, StructDecl};
 
 pub type AccumulateFn = fn(

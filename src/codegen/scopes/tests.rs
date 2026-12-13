@@ -1,4 +1,4 @@
-use crate::codegen::{emit_module, DiStorage};
+use crate::codegen::{DiStorage, emit_module};
 use naxus_syntax::ast::{FileDecl, Program, TopLevel};
 use naxus_syntax::parse_source_file;
 use std::io::Write;

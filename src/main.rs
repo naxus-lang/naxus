@@ -9,9 +9,9 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use crate::codegen::{emit_module, DiStorage};
+use crate::codegen::{DiStorage, emit_module};
 use naxus_syntax::{
-    check, format_di_graph, load_program, parse_source_file, resolve, storage_report, Program,
+    Program, check, format_di_graph, load_program, parse_source_file, resolve, storage_report,
 };
 
 /// 既定: 入力パスを `out/` 以下にミラーした `.ll`（リポジトリ直下に出力しない）
@@ -46,14 +46,8 @@ fn compile_to_ll(input: &Path, output: &Path, storage: DiStorage) -> Result<(), 
             e
         })?;
         if !report.stack_candidate {
-            eprintln!(
-                ">! --di-stack: スタック配置は不可 — {}",
-                report.stack_note
-            );
-            return Err(format!(
-                "スタック配置できません: {}",
-                report.stack_note
-            ));
+            eprintln!(">! --di-stack: スタック配置は不可 — {}", report.stack_note);
+            return Err(format!("スタック配置できません: {}", report.stack_note));
         }
     }
 

@@ -1,0 +1,17 @@
+import { CounterFactory } from './counter-factory.nx';
+import { Point } from './point.nx';
+import { Scorer } from './scorer.nx';
+import { Tally } from './tally.nx';
+
+class App {
+  constructor(private factory: CounterFactory, private scorer: Scorer) {}
+
+  run() {
+    let c = this.factory.make("draft");
+    c.add(2.0).add(3.0).rename("final");
+    console.log(c.name());
+    let t = new Tally { counter: c, origin: new Point { x: 1.0, y: 0.0 }, scorer: this.scorer };
+    t.bump().bump();
+    return t.score();
+  }
+}

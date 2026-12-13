@@ -2,17 +2,15 @@
 
 use std::collections::HashMap;
 
-use crate::ast::{
-    Block, ClassDecl, Decorator, Expr, MethodDecl, MethodParam, Stmt, StructDecl,
-};
+use crate::ast::{Block, ClassDecl, Decorator, Expr, MethodDecl, MethodParam, Stmt, StructDecl};
 use crate::sem::decorators::{
-    string_from_arg, validate_const_arg, DecoratorApplication, DecoratorArtifacts,
-    DecoratorDefinition, DecoratorSite,
+    DecoratorApplication, DecoratorArtifacts, DecoratorDefinition, DecoratorSite, string_from_arg,
+    validate_const_arg,
 };
 use crate::sem::di::ResolvedDi;
 use crate::sem::types::{
-    is_primitive_type, method_return_type, ValType, HTTP_HANDLE_METHOD, HTTP_REQUEST_STRUCT,
-    HTTP_RESPONSE_STRUCT,
+    HTTP_HANDLE_METHOD, HTTP_REQUEST_STRUCT, HTTP_RESPONSE_STRUCT, ValType, is_primitive_type,
+    method_return_type,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -105,7 +103,9 @@ pub fn accumulate_http(
             .methods
             .iter()
             .find(|m| m.name == *method_name)
-            .ok_or_else(|| format!("内部エラー: method がありません: {class_name}.{method_name}"))?;
+            .ok_or_else(|| {
+                format!("内部エラー: method がありません: {class_name}.{method_name}")
+            })?;
         let is_post = app.decorator_name == "Post";
         if is_post {
             if method.params.len() != 1 {
@@ -280,9 +280,13 @@ fn accumulate_http_compose(
     Ok(())
 }
 
-pub fn validate_routes(di: &ResolvedDi, http_routes: &HashMap<String, Vec<HttpRoute>>) -> Result<(), String> {
+pub fn validate_routes(
+    di: &ResolvedDi,
+    http_routes: &HashMap<String, Vec<HttpRoute>>,
+) -> Result<(), String> {
     if !http_routes.is_empty()
-        && (!di.structs.contains_key(HTTP_REQUEST_STRUCT) || !di.structs.contains_key(HTTP_RESPONSE_STRUCT))
+        && (!di.structs.contains_key(HTTP_REQUEST_STRUCT)
+            || !di.structs.contains_key(HTTP_RESPONSE_STRUCT))
     {
         return Err(
             "HTTP デコレータを使うには struct `HttpRequest` と `HttpResponse` を import してください"
@@ -295,16 +299,17 @@ pub fn validate_routes(di: &ResolvedDi, http_routes: &HashMap<String, Vec<HttpRo
             .get(class_name)
             .ok_or_else(|| format!("内部エラー: クラスがありません: {class_name}"))?;
         for route in routes {
-            let owner = if let Some(field) = &route.delegate_field {
-                let param = class.ctor_params.iter().find(|p| p.name == *field).ok_or_else(|| {
+            let owner =
+                if let Some(field) = &route.delegate_field {
+                    let param = class.ctor_params.iter().find(|p| p.name == *field).ok_or_else(|| {
                     format!(
                         "内部エラー: class {class_name} に委譲フィールド `{field}` がありません"
                     )
                 })?;
-                param.type_name.as_str()
-            } else {
-                class_name.as_str()
-            };
+                    param.type_name.as_str()
+                } else {
+                    class_name.as_str()
+                };
             let owner_class = di
                 .classes
                 .get(owner)
@@ -319,8 +324,8 @@ pub fn validate_routes(di: &ResolvedDi, http_routes: &HashMap<String, Vec<HttpRo
                     route.handler_method
                 ));
             }
-            let ret = method_return_type(di, owner, &route.handler_method)
-                .map_err(|d| d.to_string())?;
+            let ret =
+                method_return_type(di, owner, &route.handler_method).map_err(|d| d.to_string())?;
             if ret != ValType::Struct(HTTP_RESPONSE_STRUCT.to_string()) {
                 return Err(format!(
                     "class {class_name}.{}(): `@Get` の戻りは `{HTTP_RESPONSE_STRUCT}` である必要があります",

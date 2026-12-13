@@ -234,10 +234,13 @@ fn child_method_can_open_a_sibling_from_the_same_parent() {
 #[test]
 fn ordinary_method_names_do_not_become_reserved() {
     let tmp = project();
-    service(&tmp, "class Service {
+    service(
+        &tmp,
+        "class Service {
         withScope(n: double): double { return n; }
         resolve(): double { return 1.0; }
-    }");
+    }",
+    );
     tmp.write("main.nx", "import { Service } from './service.nx';
         class App { constructor(private service: Service) {}
           run() { this.service.withScope<WorldScope>(1.0); return this.service.resolve<WorldScope>(); }

@@ -1,0 +1,22 @@
+object Counter {
+  private count: double;
+  private label: string;
+
+  add(n: double): Counter {
+    this.count = this.count + n;
+    return this;
+  }
+
+  rename(label: string): Counter {
+    this.label = label;
+    return this;
+  }
+
+  total() {
+    return this.count;
+  }
+
+  name() {
+    return this.label;
+  }
+}

@@ -4,7 +4,8 @@ use std::collections::HashSet;
 
 use crate::ast::Expr;
 use crate::diagnostic::Diagnostic;
-use crate::sem::types::{infer_expr, MethodTypes, ValType};
+use crate::sem::object::{borrowed_chain_root, runtime_object};
+use crate::sem::types::{MethodTypes, ValType, infer_expr};
 
 /// 子ブロックには複製を渡す。外に持ち出すのは継続する経路のムーブだけ。
 #[derive(Clone, Default)]
@@ -17,7 +18,10 @@ pub(super) struct Ownership {
 
 fn is_non_copy_type(ty: &ValType) -> bool {
     match ty {
-        ValType::Struct(_) | ValType::MapInstance { .. } | ValType::ListInstance { .. } => true,
+        ValType::Struct(_)
+        | ValType::Object(_)
+        | ValType::MapInstance { .. }
+        | ValType::ListInstance { .. } => true,
         ValType::Nullable(inner) => is_non_copy_type(inner),
         _ => false,
     }
@@ -26,7 +30,7 @@ fn is_non_copy_type(ty: &ValType) -> bool {
 impl Ownership {
     /// クエリの中間式を単独で型推論せずに、全ての部分式の使用を検査する。
     pub fn check_uses(
-        &self,
+        &mut self,
         expr: &Expr,
         types: &mut MethodTypes<'_>,
         where_at: &str,
@@ -74,6 +78,15 @@ impl Ownership {
                 check(object)?;
                 check(index)?;
             }
+            Expr::IndexAssign {
+                object,
+                index,
+                value,
+            } => {
+                check(object)?;
+                check(index)?;
+                check(value)?;
+            }
             Expr::StructLit { fields, .. }
             | Expr::AnonStructLit { fields }
             | Expr::New {
@@ -86,14 +99,33 @@ impl Ownership {
                         check(value)?;
                     }
                 }
+                let into_object = matches!(
+                    expr,
+                    Expr::New { type_name, .. } if runtime_object(types.di, type_name).is_some()
+                );
                 for (field, value) in fields {
                     self.check_uses(value, types, where_at)?;
+                    if matches!(value, Expr::Null) {
+                        continue;
+                    }
+                    let vt = infer_expr(types, value, where_at)?;
+                    if into_object
+                        && matches!(
+                            vt,
+                            ValType::Object(_)
+                                | ValType::ListInstance { .. }
+                                | ValType::MapInstance { .. }
+                        )
+                    {
+                        self.move_into_field(field, value, types, where_at)?;
+                        continue;
+                    }
                     // コレクションのポインタを別の所有者に複製しない。
                     if matches!(
                         value,
                         Expr::Variable { .. } | Expr::Field { .. } | Expr::Ternary { .. }
                     ) && matches!(
-                        infer_expr(types, value, where_at)?,
+                        vt,
                         ValType::ListInstance { .. } | ValType::MapInstance { .. }
                     ) {
                         return Err(err(
@@ -116,6 +148,37 @@ impl Ownership {
         Ok(())
     }
 
+    fn move_into_field(
+        &mut self,
+        field: &str,
+        value: &Expr,
+        types: &mut MethodTypes<'_>,
+        where_at: &str,
+    ) -> Result<(), Diagnostic> {
+        match value {
+            Expr::Variable { name, .. } => {
+                let params: HashSet<String> = types.params.keys().cloned().collect();
+                self.move_local(name, &params, "フィールドへの格納", where_at)
+            }
+            Expr::New { .. } => Ok(()),
+            Expr::MethodCall { .. } => match borrowed_chain_root(types, value) {
+                Some(root) => Err(err(
+                    where_at,
+                    format!(
+                        "フィールド `{field}` に {root} の借用（メソッドチェーンの結果）は格納できません"
+                    ),
+                )),
+                None => Ok(()),
+            },
+            _ => Err(err(
+                where_at,
+                format!(
+                    "フィールド `{field}` には所有する値（new・ローカル変数・メソッドの戻り値）を格納してください"
+                ),
+            )),
+        }
+    }
+
     pub fn bind(
         &mut self,
         name: &str,
@@ -129,8 +192,9 @@ impl Ownership {
         }
         match init {
             Some(Expr::Variable { name, .. }) => self.move_local(name, params, "let", where_at),
-            Some(expr @ (Expr::Field { .. } | Expr::Index { .. })) => {
-                if !matches!(ty, ValType::Struct(_)) {
+            Some(Expr::Index { .. }) => Ok(()),
+            Some(expr @ Expr::Field { .. }) => {
+                if !matches!(ty, ValType::Struct(_) | ValType::Object(_)) {
                     return Err(err(
                         where_at,
                         "借用したコレクションは所有元のフィールドを通じて参照してください",
@@ -189,7 +253,7 @@ impl Ownership {
             {
                 Ok(())
             }
-            Expr::Index { .. } => Err(err(where_at, "借用したリスト要素を return できません")),
+            Expr::Index { .. } => Ok(()),
             Expr::Field { field, .. } => Err(err(
                 where_at,
                 format!("借用した非コピーフィールド `.{field}` は return できません"),

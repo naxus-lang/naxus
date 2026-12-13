@@ -1,0 +1,18 @@
+import { Counter } from './counter.nx';
+import { Point } from './point.nx';
+import { Scorer } from './scorer.nx';
+
+object Tally {
+  private counter: Counter;
+  private origin: Point;
+  private scorer: Scorer;
+
+  bump(): Tally {
+    this.counter.add(1.0);
+    return this;
+  }
+
+  score() {
+    return this.scorer.weight(this.counter.total()) + this.origin.x;
+  }
+}

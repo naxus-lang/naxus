@@ -4,7 +4,10 @@ import { HttpResponse } from '../../stdlib/http/http-response.nx';
 
 class UserService {
   createFromRequest(req: HttpRequest) {
-    let ct = req.headers.getString("content-type");
+    let ct = req.headers.get("content-type");
+    if (ct == null) {
+      return new HttpResponse { status: 415.0, body: "unsupported media type", contentType: "" };
+    }
     if (ct != "application/json") {
       return new HttpResponse { status: 415.0, body: "unsupported media type", contentType: "" };
     }
@@ -29,7 +32,7 @@ class UserService {
     if (u.id == 10) {
       let n = u.tags.length();
       if (n == 2) {
-        if (u.tags.getString(0) == "a") {
+        if (u.tags[0] == "a") {
           return new HttpResponse { status: 200.0, body: "id=10,tags", contentType: "" };
         }
       }

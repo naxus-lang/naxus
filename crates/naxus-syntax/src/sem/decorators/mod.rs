@@ -28,12 +28,16 @@ pub struct DecoratorDefinition {
 
 #[derive(Debug, Clone)]
 pub enum DecoratorSite {
-    Class { class_name: String },
+    Class {
+        class_name: String,
+    },
     Method {
         class_name: String,
         method_name: String,
     },
-    Struct { struct_name: String },
+    Struct {
+        struct_name: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -273,12 +277,14 @@ fn validate_application_args(
         if param.type_name == "ClassRef" {
             let Expr::Variable { name, .. } = arg else {
                 return Err(format!(
-                    "@{} の `{}` には class 名を指定してください", dec.name, param.name
+                    "@{} の `{}` には class 名を指定してください",
+                    dec.name, param.name
                 ));
             };
             if !classes.contains_key(name) {
                 return Err(format!(
-                    "@{}: class `{name}` を解決できません（import を確認してください）", dec.name
+                    "@{}: class `{name}` を解決できません（import を確認してください）",
+                    dec.name
                 ));
             }
         } else {
@@ -307,7 +313,9 @@ pub(crate) fn validate_const_arg(arg: &Expr, type_name: &str) -> Result<(), Stri
         }
         "boolean" => {
             if !matches!(arg, Expr::Bool(_)) {
-                return Err("デコレータ引数は true / false リテラルである必要があります".to_string());
+                return Err(
+                    "デコレータ引数は true / false リテラルである必要があります".to_string()
+                );
             }
         }
         other => return Err(format!("デコレータ定義の未対応 ctor 型です: {other}")),

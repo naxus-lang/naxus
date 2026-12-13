@@ -1,7 +1,7 @@
 mod support;
 
-use support::assert_check_ok;
 use std::path::PathBuf;
+use support::assert_check_ok;
 
 #[test]
 fn check_pg_example_with_transactional() {

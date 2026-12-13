@@ -2,7 +2,7 @@
 
 mod support;
 
-use support::{assert_check_err, assert_check_ok, TempNx};
+use support::{TempNx, assert_check_err, assert_check_ok};
 
 #[test]
 fn check_kv_probe_ok() {
@@ -104,7 +104,7 @@ class Svc {
   bad() {
     let m = new Map<string, string> { };
     return m;
-    m.setString("a", "1");
+    m.set("a", "1");
     return 0.0;
   }
 }
@@ -222,12 +222,11 @@ fn map_receiver_is_checked_after_move() {
     let fx = ownership_case(
         r#"let a = new Map<string, string> {};
            let b = a;
-           b.setString("k", "v");
-           return b.getString("k");"#,
+           b.set("k", "v");
+           return b.get("k");"#,
     );
     assert_check_ok(&fx.main_path());
-    let fx =
-        ownership_case(r#"let a = Http.parseQuery("k=v"); let b = a; return a.getString("k");"#);
+    let fx = ownership_case(r#"let a = Http.parseQuery("k=v"); let b = a; return a.get("k");"#);
     assert_check_err(&fx.main_path(), &["移動済み", "`a`"]);
 }
 
@@ -239,8 +238,8 @@ fn projected_list_moves_without_owning_its_indexed_rows() {
     for (usage, expected) in [
         ("console.log(row.id);", None),
         ("console.log(a[0].id);", Some("移動済み")),
-        ("let copy = row;", Some("借用")),
-        ("let next = b;", Some("借用中")),
+        ("let copy = row; console.log(row.id);", Some("移動済み")),
+        ("let next = b; console.log(row.id);", None),
     ] {
         let source = format!(
             "class PgService {{
@@ -355,7 +354,7 @@ fn synchronous_scope_moves_captured_owners() {
              run() {
                let a = new Map<string, string> {};
                this.factory.withScope<World>(s => { let b = a; });
-               return a.getString("k");
+               return a.get("k");
              }
            }"#,
     );
@@ -379,13 +378,13 @@ fn borrows_are_lexical_and_cannot_become_owners() {
             "let x = new Team { lead: p, users: team.users }; return x.lead.id;",
             "借用",
         ),
-        ("let x = team.users[0]; let y = x; return y.id;", "借用"),
+        ("let x = team.users[0]; let y = x; return x.id;", "移動済み"),
         (
             "let x = team.lead; { let y = team; } return x.id;",
             "借用中",
         ),
         (
-            "let x = team.users[0]; let y = team; return x.id;",
+            "let x = team.lead; let y = team.users[0]; let z = team; return x.id;",
             "借用中",
         ),
         (

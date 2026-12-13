@@ -1,6 +1,8 @@
 //! 組み込みクラス・ランタイム（import 不要）。
 
-use crate::ast::{Block, ClassDecl, DeclKind, MethodDecl, MethodParam, Stmt, StructDecl, StructField};
+use crate::ast::{
+    Block, ClassDecl, DeclKind, MethodDecl, MethodParam, Stmt, StructDecl, StructField,
+};
 
 pub const MAP_BUILTIN: &str = "Map";
 pub const LIST_BUILTIN: &str = "List";

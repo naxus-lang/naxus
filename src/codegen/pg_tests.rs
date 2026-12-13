@@ -1,4 +1,4 @@
-use super::{emit_module, DiStorage};
+use super::{DiStorage, emit_module};
 use naxus_syntax::ast::{FileDecl, Program, TopLevel};
 use naxus_syntax::{load_program, parse_source_file};
 use std::io::Write;

@@ -22,8 +22,8 @@ class UserController {
   @Get("/echo-q")
   echoQ(req: HttpRequest) {
     let q = Http.parseQuery(req.query);
-    let v = q.getString("q");
-    if (v == "") {
+    let v = q.get("q");
+    if (v == null) {
       return new HttpResponse { status: 400.0, body: "missing q", contentType: "" };
     }
     return new HttpResponse { status: 200.0, body: v, contentType: "" };

@@ -35,8 +35,10 @@ pub fn check_template(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
                 continue;
             };
             // A fluent method returns its own object; it is not a factory.
+            // Only generic objects can be templates: runtime objects are not generic.
             if owner.name == query.name
                 || (factory.type_params.is_empty() && query.kind != DeclKind::Object)
+                || (query.kind == DeclKind::Object && query.type_params.is_empty())
             {
                 continue;
             }
@@ -248,14 +250,16 @@ fn factory_bindings<'a>(
             from.name
         ));
     }
-    let [Stmt::Return(Expr::New {
-        type_name,
-        struct_fields,
-        type_args,
-        entries,
-        field_map: None,
-        ..
-    })] = from.body.stmts.as_slice()
+    let [
+        Stmt::Return(Expr::New {
+            type_name,
+            struct_fields,
+            type_args,
+            entries,
+            field_map: None,
+            ..
+        }),
+    ] = from.body.stmts.as_slice()
     else {
         return Err(format!(
             "new {} の値を返してください（native はクラスではありません）",
@@ -447,13 +451,15 @@ fn executor_handle<'a>(di: &ResolvedDi, pg: &'a ClassDecl, name: &str) -> Result
     {
         return Err(format!("{name} は string を受け取り投影行を返してください"));
     }
-    let [Stmt::Return(Expr::MethodCall {
-        receiver,
-        method,
-        args,
-        type_args,
-        ..
-    })] = executor.body.stmts.as_slice()
+    let [
+        Stmt::Return(Expr::MethodCall {
+            receiver,
+            method,
+            args,
+            type_args,
+            ..
+        }),
+    ] = executor.body.stmts.as_slice()
     else {
         return Err(format!(
             "{name} は Json.decode の return のみ対応しています"

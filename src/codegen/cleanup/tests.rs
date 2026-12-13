@@ -1,6 +1,6 @@
-use crate::codegen::{emit_module, DiStorage};
+use crate::codegen::{DiStorage, emit_module};
 use naxus_syntax::ast::{FileDecl, TopLevel};
-use naxus_syntax::{load_program, parse_source_file, Program};
+use naxus_syntax::{Program, load_program, parse_source_file};
 use std::{fs, path::Path, process::Command};
 
 fn fixture() -> Program {
@@ -36,15 +36,15 @@ fn fixture() -> Program {
               this.pg.from(users).select(users.name, users.id).many();
               let row = this.pg.from(users).select(users.name, users.id).many()[0];
               let m = new Map<string, string> {};
-              m.setString("key", row.name);
-              let saved = m.getString("key");
+              m.set("key", row.name);
+              let saved = m["key"];
               let movedMap = m;
-              movedMap.setString("key", "changed");
+              movedMap["key"] = "changed";
               console.log(saved);
               let s = this.label(1.0);
               s = this.label(0.0);
-              movedMap.setString(s, true ? (s = "changed") : s);
-              let first = this.response(movedMap.getString("kept"));
+              movedMap.set(s, true ? (s = "changed") : s);
+              let first = this.response(movedMap["kept"]);
               this.response("next");
               console.log(first.body);
             }
@@ -156,22 +156,23 @@ fn balanced_allocations_on_move_loop_and_partial_decode() {
         } else {
             Command::new("clang")
         };
-        assert!(cc
-            .args(["-fsanitize=address", "-Wno-override-module", "-include"])
-            .arg(&header)
-            .arg(&ll)
-            .arg(&driver)
-            .args([
-                "runtime/naxus_rt.c",
-                "runtime/naxus_map.c",
-                "runtime/naxus_list.c",
-                "runtime/naxus_json.c"
-            ])
-            .arg("-o")
-            .arg(&bin)
-            .status()
-            .unwrap()
-            .success());
+        assert!(
+            cc.args(["-fsanitize=address", "-Wno-override-module", "-include"])
+                .arg(&header)
+                .arg(&ll)
+                .arg(&driver)
+                .args([
+                    "runtime/naxus_rt.c",
+                    "runtime/naxus_map.c",
+                    "runtime/naxus_list.c",
+                    "runtime/naxus_json.c"
+                ])
+                .arg("-o")
+                .arg(&bin)
+                .status()
+                .unwrap()
+                .success()
+        );
         let output = Command::new(&bin).output().unwrap();
         assert!(
             output.status.success(),

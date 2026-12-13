@@ -196,3 +196,315 @@ void *naxus_list_ptr_get(void *list, long long index) {
     }
     return l->items[(size_t)index];
 }
+
+typedef struct NaxusString {
+    const char *data;
+    unsigned long len;
+} NaxusString;
+
+extern void *naxus_string_from_cstr(const char *s);
+
+static int cstr_eq(const char *item, const NaxusString *val) {
+    size_t n;
+    if (item == NULL) {
+        item = "";
+    }
+    n = strlen(item);
+    if (val == NULL || val->data == NULL) {
+        return n == 0;
+    }
+    if (n != val->len) {
+        return 0;
+    }
+    return n == 0 || memcmp(item, val->data, n) == 0;
+}
+
+void naxus_list_string_push(void *list, const NaxusString *val) {
+    const char *data = val != NULL && val->data != NULL ? val->data : "";
+    naxus_list_string_push_cstr(list, data);
+}
+
+int naxus_list_string_remove(void *list, const NaxusString *val) {
+    NaxusListString *l = list;
+    size_t i;
+    if (l == NULL) {
+        return 0;
+    }
+    for (i = 0; i < l->len; i++) {
+        if (!cstr_eq(l->items[i], val)) {
+            continue;
+        }
+        free(l->items[i]);
+        memmove(&l->items[i], &l->items[i + 1], (l->len - i - 1) * sizeof(*l->items));
+        l->len--;
+        return 1;
+    }
+    return 0;
+}
+
+void *naxus_list_string_pop(void *list) {
+    NaxusListString *l = list;
+    char *item;
+    void *owned;
+    if (l == NULL || l->len == 0) {
+        return NULL;
+    }
+    item = l->items[--l->len];
+    owned = naxus_string_from_cstr(item);
+    free(item);
+    return owned;
+}
+
+int naxus_list_string_set(void *list, long long index, const NaxusString *val) {
+    NaxusListString *l = list;
+    char *owned;
+    const char *data;
+    if (l == NULL || index < 0 || (size_t)index >= l->len) {
+        return 1;
+    }
+    data = val != NULL && val->data != NULL ? val->data : "";
+    owned = copy_cstr(data);
+    if (owned == NULL) {
+        return 1;
+    }
+    free(l->items[(size_t)index]);
+    l->items[(size_t)index] = owned;
+    return 0;
+}
+
+int naxus_list_int_remove(void *list, long long value) {
+    NaxusListInt *l = list;
+    size_t i;
+    if (l == NULL) {
+        return 0;
+    }
+    for (i = 0; i < l->len; i++) {
+        if (l->items[i] != value) {
+            continue;
+        }
+        memmove(&l->items[i], &l->items[i + 1], (l->len - i - 1) * sizeof(*l->items));
+        l->len--;
+        return 1;
+    }
+    return 0;
+}
+
+int naxus_list_int_pop(void *list, long long *out) {
+    NaxusListInt *l = list;
+    if (l == NULL || l->len == 0) {
+        return 0;
+    }
+    *out = l->items[--l->len];
+    return 1;
+}
+
+int naxus_list_int_set(void *list, long long index, long long value) {
+    NaxusListInt *l = list;
+    if (l == NULL || index < 0 || (size_t)index >= l->len) {
+        return 1;
+    }
+    l->items[(size_t)index] = value;
+    return 0;
+}
+
+typedef struct NaxusListF64 {
+    double *items;
+    size_t len;
+    size_t cap;
+} NaxusListF64;
+
+void *naxus_list_f64_new(void) {
+    return calloc(1, sizeof(NaxusListF64));
+}
+
+void naxus_list_f64_free(void *list) {
+    NaxusListF64 *l = list;
+    if (l != NULL) {
+        free(l->items);
+        free(l);
+    }
+}
+
+static int f64_push(NaxusListF64 *l, double value) {
+    if (l->len == l->cap) {
+        double *ni = grow_items(l->items, &l->cap, sizeof(*l->items));
+        if (ni == NULL) {
+            return 0;
+        }
+        l->items = ni;
+    }
+    l->items[l->len++] = value;
+    return 1;
+}
+
+void naxus_list_f64_push(void *list, double value) {
+    if (list != NULL) {
+        (void)f64_push(list, value);
+    }
+}
+
+long long naxus_list_f64_len(void *list) {
+    NaxusListF64 *l = list;
+    return l == NULL ? 0 : (long long)l->len;
+}
+
+int naxus_list_f64_get(void *list, long long index, double *out) {
+    NaxusListF64 *l = list;
+    if (l == NULL || index < 0 || (size_t)index >= l->len) {
+        return 0;
+    }
+    *out = l->items[(size_t)index];
+    return 1;
+}
+
+int naxus_list_f64_set(void *list, long long index, double value) {
+    NaxusListF64 *l = list;
+    if (l == NULL || index < 0 || (size_t)index >= l->len) {
+        return 1;
+    }
+    l->items[(size_t)index] = value;
+    return 0;
+}
+
+int naxus_list_f64_remove(void *list, double value) {
+    NaxusListF64 *l = list;
+    size_t i;
+    if (l == NULL) {
+        return 0;
+    }
+    for (i = 0; i < l->len; i++) {
+        if (l->items[i] != value) {
+            continue;
+        }
+        memmove(&l->items[i], &l->items[i + 1], (l->len - i - 1) * sizeof(*l->items));
+        l->len--;
+        return 1;
+    }
+    return 0;
+}
+
+int naxus_list_f64_pop(void *list, double *out) {
+    NaxusListF64 *l = list;
+    if (l == NULL || l->len == 0) {
+        return 0;
+    }
+    *out = l->items[--l->len];
+    return 1;
+}
+
+typedef struct NaxusListBool {
+    char *items;
+    size_t len;
+    size_t cap;
+} NaxusListBool;
+
+void *naxus_list_bool_new(void) {
+    return calloc(1, sizeof(NaxusListBool));
+}
+
+void naxus_list_bool_free(void *list) {
+    NaxusListBool *l = list;
+    if (l != NULL) {
+        free(l->items);
+        free(l);
+    }
+}
+
+void naxus_list_bool_push(void *list, char value) {
+    NaxusListBool *l = list;
+    if (l == NULL) {
+        return;
+    }
+    if (l->len == l->cap) {
+        char *ni = grow_items(l->items, &l->cap, sizeof(*l->items));
+        if (ni == NULL) {
+            return;
+        }
+        l->items = ni;
+    }
+    l->items[l->len++] = value;
+}
+
+long long naxus_list_bool_len(void *list) {
+    NaxusListBool *l = list;
+    return l == NULL ? 0 : (long long)l->len;
+}
+
+int naxus_list_bool_get(void *list, long long index, char *out) {
+    NaxusListBool *l = list;
+    if (l == NULL || index < 0 || (size_t)index >= l->len) {
+        return 0;
+    }
+    *out = l->items[(size_t)index];
+    return 1;
+}
+
+int naxus_list_bool_set(void *list, long long index, char value) {
+    NaxusListBool *l = list;
+    if (l == NULL || index < 0 || (size_t)index >= l->len) {
+        return 1;
+    }
+    l->items[(size_t)index] = value;
+    return 0;
+}
+
+int naxus_list_bool_remove(void *list, char value) {
+    NaxusListBool *l = list;
+    size_t i;
+    if (l == NULL) {
+        return 0;
+    }
+    for (i = 0; i < l->len; i++) {
+        if (l->items[i] != value) {
+            continue;
+        }
+        memmove(&l->items[i], &l->items[i + 1], (l->len - i - 1) * sizeof(*l->items));
+        l->len--;
+        return 1;
+    }
+    return 0;
+}
+
+int naxus_list_bool_pop(void *list, char *out) {
+    NaxusListBool *l = list;
+    if (l == NULL || l->len == 0) {
+        return 0;
+    }
+    *out = l->items[--l->len];
+    return 1;
+}
+
+void *naxus_list_ptr_pop(void *list) {
+    NaxusListPtr *l = list;
+    if (l == NULL || l->len == 0) {
+        return NULL;
+    }
+    return l->items[--l->len];
+}
+
+void *naxus_list_ptr_replace(void *list, long long index, void *ptr) {
+    NaxusListPtr *l = list;
+    void *old;
+    if (l == NULL || index < 0 || (size_t)index >= l->len) {
+        return NULL;
+    }
+    old = l->items[(size_t)index];
+    l->items[(size_t)index] = ptr;
+    return old;
+}
+
+static void ptr_remove_at(NaxusListPtr *l, size_t index) {
+    memmove(&l->items[index], &l->items[index + 1], (l->len - index - 1) * sizeof(*l->items));
+    l->len--;
+}
+
+void *naxus_list_ptr_take_at(void *list, long long index) {
+    NaxusListPtr *l = list;
+    void *item;
+    if (l == NULL || index < 0 || (size_t)index >= l->len) {
+        return NULL;
+    }
+    item = l->items[(size_t)index];
+    ptr_remove_at(l, (size_t)index);
+    return item;
+}

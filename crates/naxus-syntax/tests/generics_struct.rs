@@ -6,7 +6,7 @@ use naxus_syntax::ast::{FileDecl, StructDecl, StructField};
 use naxus_syntax::{
     check, load_program, monomorph_struct_decl, monomorph_struct_name, parse_source_file, resolve,
 };
-use support::{assert_check_err, assert_check_ok, assert_load_err, TempNx};
+use support::{TempNx, assert_check_err, assert_check_ok, assert_load_err};
 
 #[test]
 fn monomorph_struct_name_joins_args() {
@@ -108,14 +108,16 @@ fn new_wrapper_aot() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let ir = fx.dir.join("main.ll");
     let bin = fx.dir.join("main");
-    assert!(Command::new(root.join("target/debug/naxus"))
-        .arg("compile")
-        .arg(fx.main_path())
-        .arg("-o")
-        .arg(&ir)
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        Command::new(root.join("target/debug/naxus"))
+            .arg("compile")
+            .arg(fx.main_path())
+            .arg("-o")
+            .arg(&ir)
+            .status()
+            .unwrap()
+            .success()
+    );
     let mut clang = if cfg!(target_os = "macos") {
         let mut cmd = Command::new("xcrun");
         cmd.arg("clang");
@@ -123,15 +125,17 @@ fn new_wrapper_aot() {
     } else {
         Command::new("clang")
     };
-    assert!(clang
-        .arg("-Wno-override-module")
-        .arg(&ir)
-        .arg(root.join("runtime/naxus_rt.c"))
-        .arg("-o")
-        .arg(&bin)
-        .status()
-        .unwrap()
-        .success());
+    assert!(
+        clang
+            .arg("-Wno-override-module")
+            .arg(&ir)
+            .arg(root.join("runtime/naxus_rt.c"))
+            .arg("-o")
+            .arg(&bin)
+            .status()
+            .unwrap()
+            .success()
+    );
     let output = Command::new(bin).output().unwrap();
     assert!(output.status.success());
     assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), "Alice");

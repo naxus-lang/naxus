@@ -3,8 +3,8 @@
 mod support;
 
 use naxus_syntax::diagnostic::DiagnosticSeverity;
-use naxus_syntax::{check, load_program, resolve, registered_handler_names};
-use support::{assert_err_contains, TempNx};
+use naxus_syntax::{check, load_program, registered_handler_names, resolve};
+use support::{TempNx, assert_err_contains};
 
 #[test]
 fn resolve_warns_on_unregistered_decorator_handler() {

@@ -6,13 +6,12 @@ class MapProbeService {
 
   probe() {
     let strings = new Map<string, string> { };
-    strings.setString("a", "1");
-    strings.setString("a", "2");
-    let s = strings.getString("a");
+    strings.set("a", "1");
+    strings.set("a", "2");
+    let s = strings["a"];
     let str_ok = naxus_string_eq(s, "2");
     let points = new Map<string, Point> { ("k", { x: 3.0, y: 4.0 }) };
-    let q = new Point { x: 0.0, y: 0.0 };
-    points.getPointInto("k", q);
+    let q = points["k"];
     return this.geo.lengthSq(q) + str_ok * 200.0;
   }
 }

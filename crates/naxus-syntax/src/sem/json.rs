@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use crate::ast::{StructDecl, StructField};
 use crate::sem::builtin::MAP_BUILTIN;
 use crate::sem::types::{
-    ValType, LIST_BUILTIN, PRIMITIVE_BOOLEAN, PRIMITIVE_DOUBLE, PRIMITIVE_INT, PRIMITIVE_STRING,
+    LIST_BUILTIN, PRIMITIVE_BOOLEAN, PRIMITIVE_DOUBLE, PRIMITIVE_INT, PRIMITIVE_STRING, ValType,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -90,7 +90,7 @@ pub fn coerce_struct_field(
     atom: &JsonAtom,
     structs: &HashMap<String, StructDecl>,
 ) -> Result<CoercedField, JsonFieldError> {
-  if !field.nullable {
+    if !field.nullable {
         if matches!(atom, JsonAtom::Missing | JsonAtom::Null) {
             return Err(JsonFieldError::TypeMismatch {
                 field: field.name.clone(),
@@ -105,13 +105,7 @@ pub fn coerce_struct_field(
     match field.type_name.as_str() {
         LIST_BUILTIN => coerce_list_field(field, atom, structs),
         MAP_BUILTIN => coerce_map_field(field, atom, structs),
-        other => coerce_primitive_or_struct(
-            &field.name,
-            other,
-            field.nullable,
-            atom,
-            structs,
-        ),
+        other => coerce_primitive_or_struct(&field.name, other, field.nullable, atom, structs),
     }
 }
 
@@ -119,11 +113,7 @@ fn field_display_type(field: &StructField) -> String {
     if field.type_args.is_empty() {
         field.type_name.clone()
     } else {
-        format!(
-            "{}<{}>",
-            field.type_name,
-            field.type_args.join(", ")
-        )
+        format!("{}<{}>", field.type_name, field.type_args.join(", "))
     }
 }
 
@@ -148,13 +138,20 @@ fn coerce_list_field(
     atom: &JsonAtom,
     structs: &HashMap<String, StructDecl>,
 ) -> Result<CoercedField, JsonFieldError> {
-    let elem = field.type_args.first().ok_or_else(|| JsonFieldError::TypeMismatch {
-        field: field.name.clone(),
-        expected: field_display_type(field),
-        got: "missing List element type".to_string(),
-    })?;
+    let elem = field
+        .type_args
+        .first()
+        .ok_or_else(|| JsonFieldError::TypeMismatch {
+            field: field.name.clone(),
+            expected: field_display_type(field),
+            got: "missing List element type".to_string(),
+        })?;
     let JsonAtom::Array(items) = atom else {
-        return Err(type_mismatch_name(&field.name, &field_display_type(field), atom));
+        return Err(type_mismatch_name(
+            &field.name,
+            &field_display_type(field),
+            atom,
+        ));
     };
     let mut out = Vec::with_capacity(items.len());
     for (i, item) in items.iter().enumerate() {
@@ -183,7 +180,11 @@ fn coerce_map_field(
             got: "missing Map value type".to_string(),
         })?;
     let JsonAtom::Object(map) = atom else {
-        return Err(type_mismatch_name(&field.name, &field_display_type(field), atom));
+        return Err(type_mismatch_name(
+            &field.name,
+            &field_display_type(field),
+            atom,
+        ));
     };
     let mut keys: Vec<_> = map.keys().collect();
     keys.sort();
@@ -234,7 +235,9 @@ fn coerce_primitive_or_struct(
         }
         PRIMITIVE_INT => {
             let n = match atom {
-                JsonAtom::Number(n) if n.fract() == 0.0 && *n >= i64::MIN as f64 && *n <= i64::MAX as f64 => {
+                JsonAtom::Number(n)
+                    if n.fract() == 0.0 && *n >= i64::MIN as f64 && *n <= i64::MAX as f64 =>
+                {
                     *n as i64
                 }
                 JsonAtom::String(s) if s.is_empty() => {
@@ -255,12 +258,14 @@ fn coerce_primitive_or_struct(
             _ => Err(type_mismatch(field, type_name, atom)),
         },
         other => {
-            let nested = structs.get(other).ok_or_else(|| type_mismatch(field, type_name, atom))?;
+            let nested = structs
+                .get(other)
+                .ok_or_else(|| type_mismatch(field, type_name, atom))?;
             let JsonAtom::Object(map) = atom else {
                 return Err(type_mismatch(field, type_name, atom));
             };
-            let fields = coerce_json_object_to_struct(nested, map, structs)
-                .map_err(|e| match e {
+            let fields =
+                coerce_json_object_to_struct(nested, map, structs).map_err(|e| match e {
                     JsonCoerceError::Field(f) => f,
                     JsonCoerceError::UnknownProperty(k) => JsonFieldError::TypeMismatch {
                         field: field.to_string(),
@@ -285,7 +290,9 @@ pub fn parse_json_object(input: &str) -> Result<HashMap<String, JsonAtom>, JsonC
     let map = p.parse_object()?;
     p.skip_ws();
     if !p.eof() {
-        return Err(JsonCoerceError::Parse("JSON の後に余計な文字があります".to_string()));
+        return Err(JsonCoerceError::Parse(
+            "JSON の後に余計な文字があります".to_string(),
+        ));
     }
     Ok(map)
 }
@@ -448,7 +455,9 @@ impl<'a> Parser<'a> {
             Some(c) if c == '-' || c.is_ascii_digit() => self.parse_number(),
             Some('{') => self.parse_object().map(JsonAtom::Object),
             Some('[') => self.parse_array().map(JsonAtom::Array),
-            _ => Err(JsonCoerceError::Parse("JSON 値を読み取れません".to_string())),
+            _ => Err(JsonCoerceError::Parse(
+                "JSON 値を読み取れません".to_string(),
+            )),
         }
     }
 
@@ -492,20 +501,22 @@ impl<'a> Parser<'a> {
     fn parse_string(&mut self) -> Result<String, JsonCoerceError> {
         self.skip_ws();
         if self.bump() != Some('"') {
-            return Err(JsonCoerceError::Parse("文字列は `\"` で始まります".to_string()));
+            return Err(JsonCoerceError::Parse(
+                "文字列は `\"` で始まります".to_string(),
+            ));
         }
         let mut out = String::new();
         loop {
-            let c = self.bump().ok_or_else(|| {
-                JsonCoerceError::Parse("文字列が閉じられていません".to_string())
-            })?;
+            let c = self
+                .bump()
+                .ok_or_else(|| JsonCoerceError::Parse("文字列が閉じられていません".to_string()))?;
             if c == '"' {
                 return Ok(out);
             }
             if c == '\\' {
-                let esc = self.bump().ok_or_else(|| {
-                    JsonCoerceError::Parse("エスケープが不完全です".to_string())
-                })?;
+                let esc = self
+                    .bump()
+                    .ok_or_else(|| JsonCoerceError::Parse("エスケープが不完全です".to_string()))?;
                 match esc {
                     '"' => out.push('"'),
                     '\\' => out.push('\\'),
@@ -588,32 +599,38 @@ mod tests {
 
     #[test]
     fn nullable_string_empty_is_null() {
-        assert!(coerce_nullable_field(
-            "n",
-            "string",
-            true,
-            &JsonAtom::String(String::new()),
-            &row_map()
-        )
-        .unwrap()
-        .is_none());
+        assert!(
+            coerce_nullable_field(
+                "n",
+                "string",
+                true,
+                &JsonAtom::String(String::new()),
+                &row_map()
+            )
+            .unwrap()
+            .is_none()
+        );
     }
 
     #[test]
     fn nullable_int_rejects_empty_string() {
-        assert!(coerce_nullable_field(
-            "n",
-            "int",
-            true,
-            &JsonAtom::String(String::new()),
-            &row_map()
-        )
-        .is_err());
+        assert!(
+            coerce_nullable_field(
+                "n",
+                "int",
+                true,
+                &JsonAtom::String(String::new()),
+                &row_map()
+            )
+            .is_err()
+        );
     }
 
     #[test]
     fn required_string_rejects_missing() {
-        assert!(coerce_nullable_field("n", "string", false, &JsonAtom::Missing, &row_map()).is_err());
+        assert!(
+            coerce_nullable_field("n", "string", false, &JsonAtom::Missing, &row_map()).is_err()
+        );
     }
 
     #[test]
@@ -625,26 +642,24 @@ mod tests {
 
     #[test]
     fn object_empty_string_note_is_null() {
-        let fields = parse_json_body_for_struct(&row_decl(), r#"{ "id": 2, "note": "" }"#, &row_map())
-            .unwrap();
+        let fields =
+            parse_json_body_for_struct(&row_decl(), r#"{ "id": 2, "note": "" }"#, &row_map())
+                .unwrap();
         assert_eq!(fields[1].1, CoercedField::Null);
     }
 
     #[test]
     fn object_unknown_key_errors() {
-        let err =
-            parse_json_body_for_struct(&row_decl(), r#"{ "id": 1, "extra": 9 }"#, &row_map()).unwrap_err();
+        let err = parse_json_body_for_struct(&row_decl(), r#"{ "id": 1, "extra": 9 }"#, &row_map())
+            .unwrap_err();
         assert_eq!(err, JsonCoerceError::UnknownProperty("extra".to_string()));
     }
 
     #[test]
     fn object_int_question_rejects_empty_string() {
-        let err = parse_json_body_for_struct(
-            &row_decl(),
-            r#"{ "id": "", "note": null }"#,
-            &row_map(),
-        )
-        .unwrap_err();
+        let err =
+            parse_json_body_for_struct(&row_decl(), r#"{ "id": "", "note": null }"#, &row_map())
+                .unwrap_err();
         assert!(matches!(err, JsonCoerceError::Field(_)));
     }
 
@@ -702,8 +717,7 @@ mod tests {
             }],
         };
         let m = HashMap::from([("Tags".to_string(), decl.clone())]);
-        let ok =
-            parse_json_body_for_struct(&decl, r#"{ "items": ["a", "b"] }"#, &m).unwrap();
+        let ok = parse_json_body_for_struct(&decl, r#"{ "items": ["a", "b"] }"#, &m).unwrap();
         assert_eq!(
             ok[0].1,
             CoercedField::List(vec![
@@ -748,12 +762,7 @@ mod tests {
             }],
         };
         let m = HashMap::from([("Meta".to_string(), decl.clone())]);
-        let ok = parse_json_body_for_struct(
-            &decl,
-            r#"{ "counts": { "a": 3 } }"#,
-            &m,
-        )
-        .unwrap();
+        let ok = parse_json_body_for_struct(&decl, r#"{ "counts": { "a": 3 } }"#, &m).unwrap();
         assert_eq!(
             ok[0].1,
             CoercedField::Map(vec![("a".to_string(), CoercedField::Int(3))])
@@ -774,12 +783,7 @@ mod tests {
             }],
         };
         let m = HashMap::from([("Meta".to_string(), decl.clone())]);
-        let ok = parse_json_body_for_struct(
-            &decl,
-            r#"{ "props": { "k": "v" } }"#,
-            &m,
-        )
-        .unwrap();
+        let ok = parse_json_body_for_struct(&decl, r#"{ "props": { "k": "v" } }"#, &m).unwrap();
         assert_eq!(
             ok[0].1,
             CoercedField::Map(vec![(

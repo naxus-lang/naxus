@@ -3,11 +3,12 @@ mod support;
 use std::path::PathBuf;
 
 use naxus_syntax::{
+    Program, ValType,
     ast::{FileDecl, TopLevel},
     check, is_compile_time_pg_chain_method, load_program, monomorph_struct_name, parse_source_file,
-    resolve, Program, ValType,
+    resolve,
 };
-use support::{assert_check_err, assert_check_ok, TempNx};
+use support::{TempNx, assert_check_err, assert_check_ok};
 
 const PG: &str = include_str!("../../../stdlib/db/pg.nx");
 const QUERY: &str = include_str!("../../../stdlib/db/pg-query.nx");

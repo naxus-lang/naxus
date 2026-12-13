@@ -392,3 +392,30 @@ echo "aot-map exit code: ${code}"
 test "${code}" -eq 225
 echo "aot-map: string 上書き(×200) + lengthSq(25) => exit 225"
 """
+
+[tasks.nx-object]
+description = "examples/object/main.nx → out/examples/object/main.ll（実行時 object）"
+run = """
+set -eu
+if ! test -x target/debug/naxus; then cargo build -q; fi
+mkdir -p out/examples/object
+target/debug/naxus compile examples/object/main.nx
+"""
+
+[tasks.aot-object]
+description = "実行時 object（チェーン・ムーブ・自動解放）を AOT 実行（exit 15）"
+depends = ["nx-object"]
+run = """
+set -eu
+BIN=out/examples/object/main
+xcrun clang -Wno-override-module "$PWD/out/examples/object/main.ll" \
+  "$PWD/runtime/naxus_rt.c" "$PWD/runtime/naxus_map.c" -o "$BIN"
+set +e
+out=$("$BIN")
+code=$?
+set -e
+echo "${out}"
+echo "aot-object exit code: ${code}"
+test "${out}" = "final"
+test "${code}" -eq 15
+"""

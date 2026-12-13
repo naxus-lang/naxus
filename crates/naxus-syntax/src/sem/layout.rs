@@ -1,7 +1,7 @@
 //! DI オブジェクトの配置（アリーナ）とスタック可否の静的見積もり。
 
 use crate::ast::ClassDecl;
-use crate::di::{provider_order, ResolvedDi};
+use crate::di::{ResolvedDi, provider_order};
 
 /// 8 バイト境界。空クラスも 1 スロット分確保する。
 pub const PTR_SIZE: u64 = 8;
@@ -47,7 +47,10 @@ pub fn layout_for_order(di: &ResolvedDi, order: &[String]) -> Result<ArenaLayout
     let mut offset = 0u64;
     let mut slots = Vec::new();
     for name in order {
-        let class = di.classes.get(name).ok_or_else(|| format!("未知の DI クラス: {name}"))?;
+        let class = di
+            .classes
+            .get(name)
+            .ok_or_else(|| format!("未知の DI クラス: {name}"))?;
         let size = class_object_size(class);
         offset = align_up(offset, PTR_SIZE);
         slots.push(ClassSlot {
@@ -64,17 +67,11 @@ pub fn layout_for_order(di: &ResolvedDi, order: &[String]) -> Result<ArenaLayout
 pub fn storage_report(di: &ResolvedDi) -> Result<StorageReport, String> {
     let layout = arena_layout(di)?;
     let (stack_candidate, stack_note) = if layout.total_bytes > STACK_CANDIDATE_LIMIT {
-        (
-            false,
-            "アリーナ合計が閾値超過（既定はヒープ・アリーナ）",
-        )
+        (false, "アリーナ合計が閾値超過（既定はヒープ・アリーナ）")
     } else if pointers_escape_main(di) {
         (false, "DI ポインタがエントリ外へエスケープする可能性あり")
     } else {
-        (
-            true,
-            "閉包のみ・合計が閾値内（将来スタック配置の候補）",
-        )
+        (true, "閉包のみ・合計が閾値内（将来スタック配置の候補）")
     };
     Ok(StorageReport {
         layout,
@@ -116,10 +113,7 @@ pub fn format_di_graph(di: &ResolvedDi, report: &StorageReport) -> String {
             slot.name, slot.offset, slot.size
         ));
     }
-    out.push_str(&format!(
-        "\n合計: {} bytes\n",
-        report.layout.total_bytes
-    ));
+    out.push_str(&format!("\n合計: {} bytes\n", report.layout.total_bytes));
     out.push_str(&format!(
         "スタック候補: {} — {}\n",
         report.stack_candidate, report.stack_note
@@ -136,8 +130,8 @@ pub fn format_di_graph(di: &ResolvedDi, report: &StorageReport) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::load::load_program;
     use crate::di::resolve;
+    use crate::load::load_program;
     use std::path::PathBuf;
 
     #[test]

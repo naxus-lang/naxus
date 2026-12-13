@@ -3,7 +3,7 @@
 use crate::ast::{Expr, StructDecl};
 use crate::diagnostic::Diagnostic;
 use crate::sem::pg_query::plan::plan_with_bindings;
-use crate::sem::types::{scope_binding_key, struct_field_decl_type, MethodTypes, ValType};
+use crate::sem::types::{MethodTypes, ValType, scope_binding_key, struct_field_decl_type};
 
 fn err(where_at: &str, msg: impl Into<String>) -> Diagnostic {
     Diagnostic::new(format!("{}: {}", where_at, msg.into()))

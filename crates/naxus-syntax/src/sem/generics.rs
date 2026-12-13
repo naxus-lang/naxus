@@ -6,7 +6,7 @@ use std::fmt::Write;
 use crate::ast::{StructDecl, StructField};
 use crate::diagnostic::Diagnostic;
 use crate::sem::builtin::{LIST_BUILTIN, MAP_BUILTIN};
-use crate::sem::types::{is_primitive_type, split_angle_type, PRIMITIVE_STRING};
+use crate::sem::types::{PRIMITIVE_STRING, is_primitive_type, split_angle_type};
 
 /// Anonymous layouts are identified by ordered, concrete fields, never by
 /// the name of a variable or a library type. `.` cannot occur in an nx ident.

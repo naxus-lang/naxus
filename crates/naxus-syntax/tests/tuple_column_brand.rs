@@ -1,7 +1,7 @@
 //! Tuple 単態化とジェネリック struct の型識別。
 
 use naxus_syntax::{
-    monomorph_struct_name, tuple_monomorph_decl, tuple_monomorph_name, TUPLE_BUILTIN,
+    TUPLE_BUILTIN, monomorph_struct_name, tuple_monomorph_decl, tuple_monomorph_name,
 };
 
 #[test]

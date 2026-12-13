@@ -184,6 +184,15 @@ impl<'a> Roots<'a> {
                 self.expr(left)?;
                 self.expr(right)?;
             }
+            Expr::IndexAssign {
+                object,
+                index,
+                value,
+            } => {
+                self.expr(object)?;
+                self.expr(index)?;
+                self.expr(value)?;
+            }
             Expr::Ternary {
                 cond,
                 then_expr,

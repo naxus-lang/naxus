@@ -10,12 +10,12 @@ use crate::ast::{
 use crate::diagnostic::Diagnostic;
 use crate::naming::class_to_kebab_stem;
 use crate::sem::builtin::{
-    synthetic_list_class, synthetic_map_class, synthetic_pg_connection_class,
-    synthetic_point_struct, LIST_BUILTIN, MAP_BUILTIN, PG_CONNECTION_BUILTIN,
+    LIST_BUILTIN, MAP_BUILTIN, PG_CONNECTION_BUILTIN, synthetic_list_class, synthetic_map_class,
+    synthetic_pg_connection_class, synthetic_point_struct,
 };
 use crate::sem::decorators::{
-    process_decorators, transactional::validate_transactional_requires_pg, validate_http_after_resolve,
-    DecoratorArtifacts,
+    DecoratorArtifacts, process_decorators, transactional::validate_transactional_requires_pg,
+    validate_http_after_resolve,
 };
 
 const ENTRY_CLASS: &str = "App";
@@ -63,7 +63,10 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
             }
             TopLevel::Function(f) => {
                 if !f.is_extern {
-                    return Err(format!("トップレベル関数 `{}` は MVP では extern のみです", f.name));
+                    return Err(format!(
+                        "トップレベル関数 `{}` は MVP では extern のみです",
+                        f.name
+                    ));
                 }
                 if extern_fns.contains_key(&f.name) {
                     return Err(format!("extern 関数名が重複しています: {}", f.name));
@@ -120,7 +123,8 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
     }
 
     let mut providers = closure_from_entry(ENTRY_CLASS, &classes)?;
-    let scope_providers = scopes::plan(&mut providers, &decorator_artifacts.class_scopes, &classes)?;
+    let scope_providers =
+        scopes::plan(&mut providers, &decorator_artifacts.class_scopes, &classes)?;
     for name in providers.iter().chain(scope_providers.values().flatten()) {
         if classes[name].kind != DeclKind::Class {
             return Err(format!("{name} は DI で共有できません（class のみ）"));
@@ -132,7 +136,8 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
     let mut module_globals = HashMap::new();
     let mut imported_globals = HashMap::new();
     for export in &program.module_exports {
-        let value = constructors.expand(&export.init, &mut structs)
+        let value = constructors
+            .expand(&export.init, &mut structs)
             .map_err(|e| format!("{}: {}: {e}", export.source.display(), export.name))?;
         if program.imported_module_bindings.contains(&export.name) {
             let ty = crate::sem::types::ValType::Struct(value.descriptor.clone());
@@ -225,13 +230,12 @@ fn visit(
     if let Some(pos) = stack.iter().position(|s| s == name) {
         let mut cycle: Vec<String> = stack[pos..].to_vec();
         cycle.push(name.to_string());
-        return Err(format!(
-            "DI グラフに循環があります: {}",
-            cycle.join(" → ")
-        ));
+        return Err(format!("DI グラフに循環があります: {}", cycle.join(" → ")));
     }
     stack.push(name.to_string());
-    let class = classes.get(name).ok_or_else(|| format!("クラスが見つかりません: {name}"))?;
+    let class = classes
+        .get(name)
+        .ok_or_else(|| format!("クラスが見つかりません: {name}"))?;
     for dep in &class.ctor_params {
         if dep.type_name == crate::sem::types::PRIMITIVE_NATIVE {
             continue;
@@ -274,13 +278,12 @@ pub fn provider_order(
         if let Some(pos) = stack.iter().position(|s| s == name) {
             let mut cycle: Vec<String> = stack[pos..].to_vec();
             cycle.push(name.to_string());
-            return Err(format!(
-                "DI グラフに循環があります: {}",
-                cycle.join(" → ")
-            ));
+            return Err(format!("DI グラフに循環があります: {}", cycle.join(" → ")));
         }
         stack.push(name.to_string());
-        let class = classes.get(name).ok_or_else(|| format!("クラスが見つかりません: {name}"))?;
+        let class = classes
+            .get(name)
+            .ok_or_else(|| format!("クラスが見つかりません: {name}"))?;
         for dep in &class.ctor_params {
             if set.contains(&dep.type_name) {
                 visit_prov(&dep.type_name, classes, set, stack, done, order)?;
@@ -372,8 +375,7 @@ fn stmt_uses_pg(stmt: &Stmt) -> bool {
             step,
             body,
         } => {
-            init.as_ref()
-                .is_some_and(|s| stmt_uses_pg(s.as_ref()))
+            init.as_ref().is_some_and(|s| stmt_uses_pg(s.as_ref()))
                 || cond.as_ref().is_some_and(expr_uses_pg)
                 || step.as_ref().is_some_and(expr_uses_pg)
                 || block_uses_pg(body)
@@ -384,7 +386,12 @@ fn stmt_uses_pg(stmt: &Stmt) -> bool {
 
 fn expr_uses_pg(expr: &Expr) -> bool {
     match expr {
-        Expr::MethodCall { receiver, method, args, .. } => {
+        Expr::MethodCall {
+            receiver,
+            method,
+            args,
+            ..
+        } => {
             if let Expr::Variable { name, .. } = receiver.as_ref() {
                 if name == PG_CONNECTION_BUILTIN {
                     return method.as_str() == "open";
@@ -406,9 +413,20 @@ fn expr_uses_pg(expr: &Expr) -> bool {
         } => expr_uses_pg(cond) || expr_uses_pg(then_expr) || expr_uses_pg(else_expr),
         Expr::Field { object, .. } => expr_uses_pg(object),
         Expr::Index { object, index } => expr_uses_pg(object) || expr_uses_pg(index),
+        Expr::IndexAssign {
+            object,
+            index,
+            value,
+        } => expr_uses_pg(object) || expr_uses_pg(index) || expr_uses_pg(value),
         Expr::Assign { value, .. } => expr_uses_pg(value),
-        Expr::New { entries, struct_fields, .. } => {
-            entries.iter().any(|(a, b)| expr_uses_pg(a) || expr_uses_pg(b))
+        Expr::New {
+            entries,
+            struct_fields,
+            ..
+        } => {
+            entries
+                .iter()
+                .any(|(a, b)| expr_uses_pg(a) || expr_uses_pg(b))
                 || struct_fields.iter().any(|(_, e)| expr_uses_pg(e))
         }
         Expr::AnonStructLit { fields } => fields.iter().any(|(_, e)| expr_uses_pg(e)),
@@ -474,10 +492,13 @@ fn block_uses_list(block: &Block) -> bool {
                     return true;
                 }
             }
-            Stmt::For { init, cond, step, body } => {
-                if init
-                    .as_ref()
-                    .is_some_and(|s| stmt_uses_map_init(s))
+            Stmt::For {
+                init,
+                cond,
+                step,
+                body,
+            } => {
+                if init.as_ref().is_some_and(|s| stmt_uses_map_init(s))
                     || cond.as_ref().is_some_and(expr_uses_list)
                     || step.as_ref().is_some_and(expr_uses_list)
                     || block_uses_list(body)
@@ -497,10 +518,14 @@ fn block_uses_list(block: &Block) -> bool {
 
 fn expr_uses_list(expr: &Expr) -> bool {
     match expr {
-        Expr::MethodCall { receiver, method, .. } => {
+        Expr::MethodCall {
+            receiver, method, ..
+        } => {
             method == "length"
-                || method == "getString"
-                || method == "getInt"
+                || method == "add"
+                || method == "remove"
+                || method == "pop"
+                || method == "at"
                 || expr_uses_list(receiver)
         }
         Expr::Call { args, .. } => args.iter().any(expr_uses_list),
@@ -512,9 +537,18 @@ fn expr_uses_list(expr: &Expr) -> bool {
         } => expr_uses_list(cond) || expr_uses_list(then_expr) || expr_uses_list(else_expr),
         Expr::Field { object, .. } => expr_uses_list(object),
         Expr::Index { object, index } => expr_uses_list(object) || expr_uses_list(index),
+        Expr::IndexAssign {
+            object,
+            index,
+            value,
+        } => expr_uses_list(object) || expr_uses_list(index) || expr_uses_list(value),
         Expr::Assign { value, .. } => expr_uses_list(value),
         Expr::StructLit { fields, .. } => fields.iter().any(|(_, e)| expr_uses_list(e)),
-        Expr::New { entries, struct_fields, .. } => {
+        Expr::New {
+            entries,
+            struct_fields,
+            ..
+        } => {
             entries
                 .iter()
                 .any(|(a, b)| expr_uses_list(a) || expr_uses_list(b))
@@ -579,10 +613,13 @@ fn block_uses_map(block: &Block) -> bool {
                     return true;
                 }
             }
-            Stmt::For { init, cond, step, body } => {
-                if init
-                    .as_ref()
-                    .is_some_and(|s| stmt_uses_map_init(s))
+            Stmt::For {
+                init,
+                cond,
+                step,
+                body,
+            } => {
+                if init.as_ref().is_some_and(|s| stmt_uses_map_init(s))
                     || cond.as_ref().is_some_and(expr_uses_map)
                     || step.as_ref().is_some_and(expr_uses_map)
                     || block_uses_map(body)
@@ -633,6 +670,11 @@ fn expr_uses_map(expr: &Expr) -> bool {
         } => expr_uses_map(cond) || expr_uses_map(then_expr) || expr_uses_map(else_expr),
         Expr::Field { object, .. } => expr_uses_map(object),
         Expr::Index { object, index } => expr_uses_map(object) || expr_uses_map(index),
+        Expr::IndexAssign {
+            object,
+            index,
+            value,
+        } => expr_uses_map(object) || expr_uses_map(index) || expr_uses_map(value),
         Expr::Assign { value, .. } => expr_uses_map(value),
         Expr::StructLit { fields, .. } => fields.iter().any(|(_, e)| expr_uses_map(e)),
         Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
@@ -696,9 +738,16 @@ fn stmt_uses_string_eq(stmt: &crate::ast::Stmt) -> bool {
         } => {
             expr_uses_string_eq(cond)
                 || block_uses_string_eq(then_branch)
-                || else_branch.as_ref().is_some_and(|b| block_uses_string_eq(b))
+                || else_branch
+                    .as_ref()
+                    .is_some_and(|b| block_uses_string_eq(b))
         }
-        crate::ast::Stmt::For { init, cond, step, body } => {
+        crate::ast::Stmt::For {
+            init,
+            cond,
+            step,
+            body,
+        } => {
             init.as_ref()
                 .is_some_and(|s| stmt_uses_string_eq(s.as_ref()))
                 || cond.as_ref().is_some_and(expr_uses_string_eq)
@@ -725,23 +774,34 @@ fn expr_uses_string_eq(expr: &crate::ast::Expr) -> bool {
             then_expr,
             else_expr,
         } => {
-            expr_uses_string_eq(cond) || expr_uses_string_eq(then_expr) || expr_uses_string_eq(else_expr)
+            expr_uses_string_eq(cond)
+                || expr_uses_string_eq(then_expr)
+                || expr_uses_string_eq(else_expr)
         }
         crate::ast::Expr::Field { object, .. } => expr_uses_string_eq(object),
         crate::ast::Expr::Index { object, index } => {
             expr_uses_string_eq(object) || expr_uses_string_eq(index)
         }
+        crate::ast::Expr::IndexAssign {
+            object,
+            index,
+            value,
+        } => {
+            expr_uses_string_eq(object) || expr_uses_string_eq(index) || expr_uses_string_eq(value)
+        }
         crate::ast::Expr::Assign { value, .. } => expr_uses_string_eq(value),
-        crate::ast::Expr::StructLit { fields, .. } => fields.iter().any(|(_, e)| expr_uses_string_eq(e)),
+        crate::ast::Expr::StructLit { fields, .. } => {
+            fields.iter().any(|(_, e)| expr_uses_string_eq(e))
+        }
         crate::ast::Expr::New {
             entries,
             struct_fields,
             ..
         } => {
-            entries.iter().any(|(a, b)| expr_uses_string_eq(a) || expr_uses_string_eq(b))
-                || struct_fields
-                    .iter()
-                    .any(|(_, e)| expr_uses_string_eq(e))
+            entries
+                .iter()
+                .any(|(a, b)| expr_uses_string_eq(a) || expr_uses_string_eq(b))
+                || struct_fields.iter().any(|(_, e)| expr_uses_string_eq(e))
         }
         crate::ast::Expr::AnonStructLit { fields } => {
             fields.iter().any(|(_, e)| expr_uses_string_eq(e))
@@ -868,7 +928,7 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
         params: vec![MethodParam {
             name: "query".to_string(),
             type_name: "string".to_string(),
-                is_variadic: false,
+            is_variadic: false,
         }],
         return_type_name: "native".to_string(),
         body: None,
@@ -882,7 +942,7 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
         params: vec![MethodParam {
             name: "url".to_string(),
             type_name: "string".to_string(),
-                is_variadic: false,
+            is_variadic: false,
         }],
         return_type_name: "string".to_string(),
         body: None,
@@ -897,7 +957,7 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
         params: vec![MethodParam {
             name: "conninfo".to_string(),
             type_name: "string".to_string(),
-                is_variadic: false,
+            is_variadic: false,
         }],
         return_type_name: "native".to_string(),
         body: None,
@@ -932,7 +992,7 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
         params: vec![MethodParam {
             name: "conn".to_string(),
             type_name: "native".to_string(),
-                is_variadic: false,
+            is_variadic: false,
         }],
         return_type_name: "double".to_string(),
         body: None,
@@ -946,15 +1006,13 @@ fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, Function
         params: vec![MethodParam {
             name: "ds_handle".to_string(),
             type_name: "native".to_string(),
-                is_variadic: false,
+            is_variadic: false,
         }],
         return_type_name: "double".to_string(),
         body: None,
         is_extern: true,
     };
-    extern_fns
-        .entry(ds_begin.name.clone())
-        .or_insert(ds_begin);
+    extern_fns.entry(ds_begin.name.clone()).or_insert(ds_begin);
     let ds_end = FunctionAst {
         name: "naxus_pg_ds_end_request_txn".to_string(),
         params: vec![
@@ -984,8 +1042,7 @@ mod tests {
 
     #[test]
     fn resolve_examples_layout() {
-        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../examples/main.nx");
+        let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../examples/main.nx");
         let prog = load_program(&root).expect("load");
         let di = resolve(&prog).expect("di");
         assert_eq!(di.entry_class, "App");

@@ -1,12 +1,13 @@
 pub mod builtin;
 pub mod check;
-pub mod generics;
-pub mod tuple;
-pub mod di;
 pub mod decorators;
+pub mod di;
+pub mod generics;
 pub mod json;
 pub mod layout;
 mod namespace;
+pub mod object;
 pub mod ownership;
 pub mod pg_query;
+pub mod tuple;
 pub mod types;

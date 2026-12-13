@@ -4,7 +4,8 @@ use std::collections::HashMap;
 
 use crate::ast::{
     Block, ClassDecl, CtorParam, DeclKind, Decorator, Expr, FieldMap, FileDecl, FunctionAst,
-    ImportDecl, MethodDecl, MethodParam, SourceFile, SourceSpan, Stmt, StructDecl, StructField, TypeRef,
+    ImportDecl, MethodDecl, MethodParam, SourceFile, SourceSpan, Stmt, StructDecl, StructField,
+    TypeRef,
 };
 use crate::lexer::{Lexer, SpannedToken, Token};
 
@@ -84,14 +85,17 @@ impl Parser {
         } else if let Some(kind) = kind {
             FileDecl::Class(self.parse_class_decl(kind, decorators)?)
         } else if !decorators.is_empty() {
-            return Err(self.err_here("デコレータの直後は struct / class / object / namespace が必要です"));
+            return Err(
+                self.err_here("デコレータの直後は struct / class / object / namespace が必要です")
+            );
         } else if self.check(&Token::Extern) {
             FileDecl::Extern(self.parse_extern_block()?)
         } else if self.check(&Token::Let) {
             let (name, init) = self.parse_top_level_let()?;
             FileDecl::ModuleLet { name, init }
         } else {
-            return Err(self.err_here("class / struct / object / namespace / extern / let の定義が必要です"));
+            return Err(self
+                .err_here("class / struct / object / namespace / extern / let の定義が必要です"));
         };
         if !self.at_end() {
             return Err(self.err_here("1 ファイル 1 トップレベル型: 余分な入力があります"));
@@ -119,9 +123,9 @@ impl Parser {
                 return Err(self.err_here("`_` は展開するフィールドの型にのみ使えます"));
             }
             if self.check(&Token::LParen) {
-                return Err(self.err_here(
-                    "struct はメソッドを持てません（フィールドのみ `名前: 型;`）",
-                ));
+                return Err(
+                    self.err_here("struct はメソッドを持てません（フィールドのみ `名前: 型;`）")
+                );
             }
             let nullable = if self.check(&Token::Question) {
                 self.advance();
@@ -159,9 +163,15 @@ impl Parser {
             self.parse_type_ref(true)?
         } else {
             // `...Row;` は各フィールドの型をそのまま使う。
-            TypeRef { name: "_".into(), type_args: vec![] }
+            TypeRef {
+                name: "_".into(),
+                type_args: vec![],
+            }
         };
-        self.expect(&Token::Semi, "フィールド展開は `...型名;` または `...型名: 型;` です")?;
+        self.expect(
+            &Token::Semi,
+            "フィールド展開は `...型名;` または `...型名: 型;` です",
+        )?;
         Ok(StructField {
             name: format!("...{source}"),
             nullable: false,
@@ -187,7 +197,10 @@ impl Parser {
             }
             self.advance();
         }
-        self.expect(&Token::Op(">".into()), "型パラメータは `>` で閉じてください")?;
+        self.expect(
+            &Token::Op(">".into()),
+            "型パラメータは `>` で閉じてください",
+        )?;
         Ok(params)
     }
 
@@ -263,7 +276,9 @@ impl Parser {
         self.expect(&Token::Let, "let")?;
         let name = self.expect_ident("変数名")?;
         if self.check(&Token::Colon) {
-            return Err(self.err_here("トップレベル let に型注釈は書けません（init から推論します）"));
+            return Err(
+                self.err_here("トップレベル let に型注釈は書けません（init から推論します）")
+            );
         }
         if !self.check_op("=") {
             return Err(self.err_here("トップレベル let には `=` と初期化式が必要です"));
@@ -416,7 +431,9 @@ impl Parser {
             });
             if is_variadic {
                 if self.check(&Token::Comma) {
-                    return Err(self.err_here("残余仮引数 `...name: T` は仮引数リストの末尾のみです"));
+                    return Err(
+                        self.err_here("残余仮引数 `...name: T` は仮引数リストの末尾のみです")
+                    );
                 }
                 break;
             }
@@ -479,18 +496,28 @@ impl Parser {
             self.expect(&Token::Op(">".into()), "withScope の型引数は 1 個です")?;
             self.expect(&Token::LParen, "(")?;
             let binding = self.expect_ident("withScope コールバックの引数名")?;
-            self.expect(&Token::Op("=>".into()), "withScope のコールバックには `=>` が必要です")?;
+            self.expect(
+                &Token::Op("=>".into()),
+                "withScope のコールバックには `=>` が必要です",
+            )?;
             let body = self.parse_block()?;
             self.expect(&Token::RParen, ")")?;
             self.expect(&Token::Semi, ";")?;
-            return Ok(Stmt::WithScope { field, scope, binding, body });
+            return Ok(Stmt::WithScope {
+                field,
+                scope,
+                binding,
+                body,
+            });
         }
         let expr = self.parse_expr()?;
         if self.check_op("=") {
             if let Expr::Field { object, field } = expr {
                 if matches!(*object, Expr::This) {
                     if self.in_constructor {
-                        return Err(self.err_here("constructor の本体でのフィールド代入は未対応です"));
+                        return Err(
+                            self.err_here("constructor の本体でのフィールド代入は未対応です")
+                        );
                     }
                     self.advance();
                     let value = self.parse_expr()?;
@@ -512,9 +539,13 @@ impl Parser {
     }
 
     fn parse_type_ref(&mut self, allow_placeholder: bool) -> Result<TypeRef, ParseError> {
-        if allow_placeholder && matches!(self.token_at(0), Some(Token::Ident(name)) if name == "_") {
+        if allow_placeholder && matches!(self.token_at(0), Some(Token::Ident(name)) if name == "_")
+        {
             self.advance();
-            return Ok(TypeRef { name: "_".into(), type_args: vec![] });
+            return Ok(TypeRef {
+                name: "_".into(),
+                type_args: vec![],
+            });
         }
         let name = self.expect_type_name("型名")?;
         let type_args = if self.check_op("<") {
@@ -544,7 +575,11 @@ impl Parser {
             return Err(self.err_here("let には型注釈または初期化式が必要です"));
         }
         self.expect(&Token::Semi, ";")?;
-        Ok(Stmt::Let { name, type_ann, init })
+        Ok(Stmt::Let {
+            name,
+            type_ann,
+            init,
+        })
     }
 
     fn parse_if_stmt(&mut self) -> Result<Stmt, ParseError> {
@@ -625,17 +660,29 @@ impl Parser {
 
     fn parse_assignment(&mut self) -> Result<Expr, ParseError> {
         let lhs = self.parse_binary(0)?;
-        if let Expr::Variable { name, .. } = &lhs {
-            if self.check_op("=") {
+        if !self.check_op("=") {
+            return Ok(lhs);
+        }
+        match lhs {
+            Expr::Variable { name, .. } => {
                 self.advance();
                 let rhs = self.parse_assignment()?;
-                return Ok(Expr::Assign {
-                    name: name.clone(),
+                Ok(Expr::Assign {
+                    name,
                     value: Box::new(rhs),
-                });
+                })
             }
+            Expr::Index { object, index } => {
+                self.advance();
+                let value = self.parse_assignment()?;
+                Ok(Expr::IndexAssign {
+                    object,
+                    index,
+                    value: Box::new(value),
+                })
+            }
+            _ => Ok(lhs),
         }
-        Ok(lhs)
     }
 
     fn parse_binary(&mut self, min_prec: i32) -> Result<Expr, ParseError> {
@@ -898,7 +945,10 @@ impl Parser {
         Ok(first)
     }
 
-    fn parse_struct_lit_fields(&mut self, allow_spread: bool) -> Result<StructInitializer, ParseError> {
+    fn parse_struct_lit_fields(
+        &mut self,
+        allow_spread: bool,
+    ) -> Result<StructInitializer, ParseError> {
         let mut init = StructInitializer::default();
         if self.check(&Token::RBrace) {
             return Err(self.err_here("struct リテラルには少なくとも 1 フィールドが必要です"));
@@ -932,10 +982,16 @@ impl Parser {
     fn parse_field_map(&mut self) -> Result<FieldMap, ParseError> {
         self.advance(); // ...
         let source = self.expect_ident("展開元の変数名")?;
-        self.expect(&Token::Dot, "フィールドの展開には `.mapFields(...)` が必要です")?;
+        self.expect(
+            &Token::Dot,
+            "フィールドの展開には `.mapFields(...)` が必要です",
+        )?;
         self.expect(&Token::Ident("mapFields".into()), "mapFields")?;
         self.expect(&Token::LParen, "(")?;
-        self.expect(&Token::LParen, "mapFields には `(key, value, index) => 式` が必要です")?;
+        self.expect(
+            &Token::LParen,
+            "mapFields には `(key, value, index) => 式` が必要です",
+        )?;
         let key = self.expect_ident("キーの引数名")?;
         self.expect(&Token::Comma, ",")?;
         let value = self.expect_ident("値の引数名")?;
@@ -945,13 +1001,20 @@ impl Parser {
             return Err(self.err_here("mapFields の引数名が重複しています"));
         }
         self.expect(&Token::RParen, ")")?;
-        self.expect(&Token::Op("=>".into()), "mapFields のコールバックには `=>` が必要です")?;
+        self.expect(
+            &Token::Op("=>".into()),
+            "mapFields のコールバックには `=>` が必要です",
+        )?;
         let outer = self.in_field_map;
         self.in_field_map = true;
         let body = self.parse_expr()?;
         self.in_field_map = outer;
         self.expect(&Token::RParen, ")")?;
-        Ok(FieldMap { source, bindings: [key, value, index], body })
+        Ok(FieldMap {
+            source,
+            bindings: [key, value, index],
+            body,
+        })
     }
 
     fn parse_call_args(&mut self) -> Result<Vec<Expr>, ParseError> {
@@ -1019,42 +1082,44 @@ impl Parser {
             (Token::Number(a), Token::Number(b)) => (a - b).abs() < f64::EPSILON,
             (Token::Int(a), Token::Int(b)) => a == b,
             (Token::Op(a), Token::Op(b)) => a == b,
-                    (Token::StringLiteral(a), Token::StringLiteral(b)) => a == b,
-            (a, b) => std::mem::discriminant(a) == std::mem::discriminant(b)
-                && matches!(
-                    (a, b),
-                    (Token::Import, Token::Import)
-                        | (Token::From, Token::From)
-                        | (Token::Function, Token::Function)
-                        | (Token::Extern, Token::Extern)
-                        | (Token::Let, Token::Let)
-                        | (Token::New, Token::New)
-                        | (Token::Return, Token::Return)
-                        | (Token::If, Token::If)
-                        | (Token::Else, Token::Else)
-                        | (Token::For, Token::For)
-                        | (Token::Class, Token::Class)
-                        | (Token::Struct, Token::Struct)
-                        | (Token::Constructor, Token::Constructor)
-                        | (Token::This, Token::This)
-                        | (Token::Private, Token::Private)
-                        | (Token::LParen, Token::LParen)
-                        | (Token::RParen, Token::RParen)
-                        | (Token::LBrace, Token::LBrace)
-                        | (Token::RBrace, Token::RBrace)
-                        | (Token::LBracket, Token::LBracket)
-                        | (Token::RBracket, Token::RBracket)
-                        | (Token::Comma, Token::Comma)
-                        | (Token::Semi, Token::Semi)
-                        | (Token::Question, Token::Question)
-                        | (Token::Colon, Token::Colon)
-                        | (Token::Dot, Token::Dot)
-                        | (Token::Ellipsis, Token::Ellipsis)
-                        | (Token::At, Token::At)
-                        | (Token::True, Token::True)
-                        | (Token::False, Token::False)
-                        | (Token::Null, Token::Null)
-                ),
+            (Token::StringLiteral(a), Token::StringLiteral(b)) => a == b,
+            (a, b) => {
+                std::mem::discriminant(a) == std::mem::discriminant(b)
+                    && matches!(
+                        (a, b),
+                        (Token::Import, Token::Import)
+                            | (Token::From, Token::From)
+                            | (Token::Function, Token::Function)
+                            | (Token::Extern, Token::Extern)
+                            | (Token::Let, Token::Let)
+                            | (Token::New, Token::New)
+                            | (Token::Return, Token::Return)
+                            | (Token::If, Token::If)
+                            | (Token::Else, Token::Else)
+                            | (Token::For, Token::For)
+                            | (Token::Class, Token::Class)
+                            | (Token::Struct, Token::Struct)
+                            | (Token::Constructor, Token::Constructor)
+                            | (Token::This, Token::This)
+                            | (Token::Private, Token::Private)
+                            | (Token::LParen, Token::LParen)
+                            | (Token::RParen, Token::RParen)
+                            | (Token::LBrace, Token::LBrace)
+                            | (Token::RBrace, Token::RBrace)
+                            | (Token::LBracket, Token::LBracket)
+                            | (Token::RBracket, Token::RBracket)
+                            | (Token::Comma, Token::Comma)
+                            | (Token::Semi, Token::Semi)
+                            | (Token::Question, Token::Question)
+                            | (Token::Colon, Token::Colon)
+                            | (Token::Dot, Token::Dot)
+                            | (Token::Ellipsis, Token::Ellipsis)
+                            | (Token::At, Token::At)
+                            | (Token::True, Token::True)
+                            | (Token::False, Token::False)
+                            | (Token::Null, Token::Null)
+                    )
+            }
         }
     }
 
@@ -1099,7 +1164,10 @@ impl Parser {
         Err(self.err_here(what))
     }
 
-    fn expect_ident_spanned(&mut self, what: &'static str) -> Result<(String, SourceSpan), ParseError> {
+    fn expect_ident_spanned(
+        &mut self,
+        what: &'static str,
+    ) -> Result<(String, SourceSpan), ParseError> {
         if let Token::Ident(name) = self.peek_token() {
             let span = SourceSpan::from(self.tokens[self.pos].span);
             self.advance();
@@ -1113,10 +1181,7 @@ impl Parser {
         self.tokens
             .get(self.pos)
             .map(|t| SourceSpan::from(t.span))
-            .unwrap_or(SourceSpan {
-                line: 1,
-                column: 1,
-            })
+            .unwrap_or(SourceSpan { line: 1, column: 1 })
     }
 
     fn expect_string(&mut self, what: &'static str) -> Result<String, ParseError> {
@@ -1160,10 +1225,13 @@ class Foo {
 }
 "#;
         let file = parse_source_file(src).expect("parse");
-        assert_eq!(match file.decl {
-            FileDecl::Class(c) => c.name,
-            _ => panic!("expected class"),
-        }, "Foo");
+        assert_eq!(
+            match file.decl {
+                FileDecl::Class(c) => c.name,
+                _ => panic!("expected class"),
+            },
+            "Foo"
+        );
     }
 
     #[test]
@@ -1177,10 +1245,13 @@ class App {
 "#;
         let file = parse_source_file(src).expect("parse");
         assert_eq!(file.imports.len(), 1);
-        assert_eq!(match file.decl {
-            FileDecl::Class(c) => c.name,
-            _ => panic!("expected class"),
-        }, "App");
+        assert_eq!(
+            match file.decl {
+                FileDecl::Class(c) => c.name,
+                _ => panic!("expected class"),
+            },
+            "App"
+        );
     }
 
     #[test]
@@ -1239,10 +1310,7 @@ class Get {
         assert_eq!(decl.fields[1].type_args, vec!["string"]);
         assert!(decl.fields[1].nullable);
         assert_eq!(decl.fields[2].type_name, "Map");
-        assert_eq!(
-            decl.fields[2].type_args,
-            vec!["string", "string"]
-        );
+        assert_eq!(decl.fields[2].type_args, vec!["string", "string"]);
     }
 
     #[test]
@@ -1262,7 +1330,9 @@ class Get {
             ...R: Tag<N, _>;
             ...S;
         }";
-        let FileDecl::Struct(st) = parse_source_file(src).unwrap().decl else { panic!() };
+        let FileDecl::Struct(st) = parse_source_file(src).unwrap().decl else {
+            panic!()
+        };
         assert_eq!(st.fields[0].name, "from");
         assert_eq!(st.fields[0].spread_source(), None);
         let mapped = &st.fields[1];
@@ -1277,7 +1347,9 @@ class Get {
         assert!(identity.type_args.is_empty());
 
         let src = "struct Tags<R> { ...R: Tag<_>; }";
-        let FileDecl::Struct(st) = parse_source_file(src).unwrap().decl else { panic!() };
+        let FileDecl::Struct(st) = parse_source_file(src).unwrap().decl else {
+            panic!()
+        };
         assert_eq!(st.fields[0].type_args, ["_"]);
     }
 
@@ -1293,18 +1365,34 @@ class Get {
                 };
             }
         }";
-        let FileDecl::Class(ns) = parse_source_file(src).unwrap().decl else { panic!() };
+        let FileDecl::Class(ns) = parse_source_file(src).unwrap().decl else {
+            panic!()
+        };
         assert_eq!(ns.kind, DeclKind::Namespace);
         let method = &ns.methods[0];
         assert_eq!(method.type_params, ["N", "R"]);
         assert_eq!(method.return_type_name.as_deref(), Some("Result<N, R>"));
-        let Stmt::Return(Expr::New { struct_fields, field_map: Some(map), .. }) =
-            &method.body.stmts[0] else { panic!() };
+        let Stmt::Return(Expr::New {
+            struct_fields,
+            field_map: Some(map),
+            ..
+        }) = &method.body.stmts[0]
+        else {
+            panic!()
+        };
         assert_eq!(struct_fields.len(), 1);
         assert_eq!(struct_fields[0].0, "from");
         assert_eq!(map.source, "items");
         assert_eq!(map.bindings, ["key", "_item", "index"]);
-        let Expr::New { type_args, struct_fields, field_map: None, .. } = &map.body else { panic!() };
+        let Expr::New {
+            type_args,
+            struct_fields,
+            field_map: None,
+            ..
+        } = &map.body
+        else {
+            panic!()
+        };
         assert_eq!(type_args, &["N", "_"]);
         assert!(matches!(&struct_fields[0].1, Expr::Variable { name, .. } if name == "index"));
     }
@@ -1315,7 +1403,9 @@ class Get {
             private data: Pair<N, R>;
             step(...items: Tag<N, ?>): Cursor<N, R> { return this; }
         }";
-        let FileDecl::Class(obj) = parse_source_file(src).unwrap().decl else { panic!() };
+        let FileDecl::Class(obj) = parse_source_file(src).unwrap().decl else {
+            panic!()
+        };
         assert_eq!(obj.kind, DeclKind::Object);
         assert_eq!(obj.type_params, ["N", "R"]);
         assert_eq!(obj.instance_fields[0].type_name, "Pair<N, R>");
@@ -1329,17 +1419,28 @@ class Get {
                 return new Box<Pair<N, R>> { data: input };
             }
         }";
-        let FileDecl::Class(service) = parse_source_file(src).unwrap().decl else { panic!() };
+        let FileDecl::Class(service) = parse_source_file(src).unwrap().decl else {
+            panic!()
+        };
         assert_eq!(service.kind, DeclKind::Class);
         let method = &service.methods[0];
         assert_eq!(method.name, "from");
         assert_eq!(method.type_params, ["N", "R"]);
         assert_eq!(method.params[0].type_name, "Box<Pair<N, R>>");
-        let Stmt::If { cond, then_branch, .. } = &method.body.stmts[0] else { panic!() };
+        let Stmt::If {
+            cond, then_branch, ..
+        } = &method.body.stmts[0]
+        else {
+            panic!()
+        };
         assert!(matches!(cond, Expr::Binary { op, .. } if op == "<"));
-        let Stmt::Return(Expr::MethodCall { type_args, .. }) = &then_branch.stmts[0] else { panic!() };
+        let Stmt::Return(Expr::MethodCall { type_args, .. }) = &then_branch.stmts[0] else {
+            panic!()
+        };
         assert_eq!(type_args, &["Pair<N, R>", "R"]);
-        let Stmt::Return(Expr::New { type_args, .. }) = &method.body.stmts[1] else { panic!() };
+        let Stmt::Return(Expr::New { type_args, .. }) = &method.body.stmts[1] else {
+            panic!()
+        };
         assert_eq!(type_args, &["Pair<N, R>"]);
     }
 

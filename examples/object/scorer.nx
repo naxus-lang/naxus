@@ -1,0 +1,5 @@
+class Scorer {
+  weight(n: double) {
+    return n * 2.0;
+  }
+}

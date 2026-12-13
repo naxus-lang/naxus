@@ -13,34 +13,36 @@ mod sem;
 pub mod ast;
 pub mod diagnostic;
 
+pub use diagnostic::DiagnosticSeverity;
 pub use lex::lexer;
 pub use parse::parser;
 pub use program::{load, naming};
 pub use sem::check;
-pub use sem::di;
-pub use sem::decorators::http::{synthetic_http_handle_method, HttpRoute};
-pub use sem::decorators::{
-    is_decorator_definition_class, registered_handler_names, DecoratorArtifacts, META_DECORATOR_NAME,
-};
+pub use sem::decorators::http::{HttpRoute, synthetic_http_handle_method};
 pub use sem::decorators::transactional::is_transactional_method;
-pub use diagnostic::DiagnosticSeverity;
-pub use sem::json::{
-    coerce_field, coerce_json_object_to_struct, coerce_struct_field, parse_json_body_for_struct,
-    parse_json_object, CoercedField, JsonAtom, JsonCoerceError, JsonFieldError,
+pub use sem::decorators::{
+    DecoratorArtifacts, META_DECORATOR_NAME, is_decorator_definition_class,
+    registered_handler_names,
 };
+pub use sem::di;
 pub use sem::generics::{monomorph_struct_decl, monomorph_struct_name};
-pub use sem::tuple::{tuple_field_name, tuple_monomorph_decl, tuple_monomorph_name, tuple_type_name_for_val, TUPLE_BUILTIN};
+pub use sem::json::{
+    CoercedField, JsonAtom, JsonCoerceError, JsonFieldError, coerce_field,
+    coerce_json_object_to_struct, coerce_struct_field, parse_json_body_for_struct,
+    parse_json_object,
+};
 pub use sem::layout;
-pub use sem::pg_query::{
-    is_compile_time_pg_chain_method, plan_pg_many_call,
-    PgManyPlan,
+pub use sem::object::{object_field_type, object_layout_fields, returns_receiver, runtime_object};
+pub use sem::pg_query::{PgManyPlan, is_compile_time_pg_chain_method, plan_pg_many_call};
+pub use sem::tuple::{
+    TUPLE_BUILTIN, tuple_field_name, tuple_monomorph_decl, tuple_monomorph_name,
+    tuple_type_name_for_val,
 };
 pub use sem::types::{
+    HTTP_HANDLE_METHOD, HTTP_REQUEST_STRUCT, HTTP_RESPONSE_STRUCT, HTTP_SERVE_METHOD, ValType,
     entry_run_return_type, extern_param_types, extern_return_type, infer_method_return,
-    method_arg_assignable, method_decl_return_type, method_param_types, method_return_type, struct_field_decl_type,
-    nullable_inner, ValType,
-    HTTP_HANDLE_METHOD, HTTP_REQUEST_STRUCT,
-    HTTP_RESPONSE_STRUCT, HTTP_SERVE_METHOD,
+    method_arg_assignable, method_decl_return_type, method_param_types, method_return_type,
+    nullable_inner, struct_field_decl_type,
 };
 
 pub use ast::Program;

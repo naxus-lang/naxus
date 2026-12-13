@@ -1,0 +1,7 @@
+import { Counter } from './counter.nx';
+
+class CounterFactory {
+  make(label: string): Counter {
+    return new Counter { count: 0.0, label: label };
+  }
+}

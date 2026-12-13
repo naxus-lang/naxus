@@ -2,7 +2,7 @@
 //! known at compile time; the only runtime data shared between openings is a
 //! table of this application's already-initialized instances.
 
-use super::{init_call, Block, Expr, FnEmit, HashMap, ResolvedDi, ValType};
+use super::{Block, Expr, FnEmit, HashMap, ResolvedDi, ValType, init_call};
 use naxus_syntax::layout::layout_for_order;
 use std::collections::HashSet;
 

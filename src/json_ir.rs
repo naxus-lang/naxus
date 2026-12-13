@@ -2,10 +2,10 @@
 
 use std::collections::HashSet;
 
+use naxus_syntax::Program;
 use naxus_syntax::ast::{Expr, Stmt, StructDecl, StructField, TopLevel};
 use naxus_syntax::di::ResolvedDi;
 use naxus_syntax::plan_pg_many_call;
-use naxus_syntax::Program;
 
 pub fn collect_json_decode_structs(program: &Program) -> HashSet<String> {
     let mut out = HashSet::new();
@@ -36,7 +36,13 @@ fn walk_stmts(stmts: &[Stmt], out: &mut HashSet<String>) {
                     walk_stmts(&b.stmts, out);
                 }
             }
-            Stmt::For { init, cond, step, body, .. } => {
+            Stmt::For {
+                init,
+                cond,
+                step,
+                body,
+                ..
+            } => {
                 if let Some(init) = init {
                     walk_stmts(std::slice::from_ref(init.as_ref()), out);
                 }
@@ -74,7 +80,11 @@ fn walk_expr(e: &Expr, out: &mut HashSet<String>) {
             walk_expr(left, out);
             walk_expr(right, out);
         }
-        Expr::Ternary { cond, then_expr, else_expr } => {
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
             walk_expr(cond, out);
             walk_expr(then_expr, out);
             walk_expr(else_expr, out);
@@ -89,13 +99,26 @@ fn walk_expr(e: &Expr, out: &mut HashSet<String>) {
             walk_expr(object, out);
             walk_expr(index, out);
         }
+        Expr::IndexAssign {
+            object,
+            index,
+            value,
+        } => {
+            walk_expr(object, out);
+            walk_expr(index, out);
+            walk_expr(value, out);
+        }
         Expr::Assign { value, .. } => walk_expr(value, out),
         Expr::StructLit { fields, .. } => {
             for (_, v) in fields {
                 walk_expr(v, out);
             }
         }
-        Expr::New { entries, struct_fields, .. } => {
+        Expr::New {
+            entries,
+            struct_fields,
+            ..
+        } => {
             for (a, b) in entries {
                 walk_expr(a, out);
                 walk_expr(b, out);
@@ -127,11 +150,7 @@ pub fn collect_pg_list_fill_specs(program: &Program, di: &ResolvedDi) -> HashSet
     out
 }
 
-fn walk_pg_many_stmts(
-    stmts: &[Stmt],
-    di: &ResolvedDi,
-    out: &mut HashSet<String>,
-) {
+fn walk_pg_many_stmts(stmts: &[Stmt], di: &ResolvedDi, out: &mut HashSet<String>) {
     for s in stmts {
         match s {
             Stmt::Let { init: None, .. } => {}
@@ -150,7 +169,13 @@ fn walk_pg_many_stmts(
                     walk_pg_many_stmts(&b.stmts, di, out);
                 }
             }
-            Stmt::For { init, cond, step, body, .. } => {
+            Stmt::For {
+                init,
+                cond,
+                step,
+                body,
+                ..
+            } => {
                 if let Some(init) = init {
                     walk_pg_many_stmts(std::slice::from_ref(init.as_ref()), di, out);
                 }
@@ -162,7 +187,9 @@ fn walk_pg_many_stmts(
                 }
                 walk_pg_many_stmts(&body.stmts, di, out);
             }
-            Stmt::WithScope { body: b, .. } | Stmt::Block(b) => walk_pg_many_stmts(&b.stmts, di, out),
+            Stmt::WithScope { body: b, .. } | Stmt::Block(b) => {
+                walk_pg_many_stmts(&b.stmts, di, out)
+            }
         }
     }
 }
@@ -180,7 +207,11 @@ fn walk_pg_many_subexprs(e: &Expr, di: &ResolvedDi, out: &mut HashSet<String>) {
             walk_pg_many_expr(left, di, out);
             walk_pg_many_expr(right, di, out);
         }
-        Expr::Ternary { cond, then_expr, else_expr } => {
+        Expr::Ternary {
+            cond,
+            then_expr,
+            else_expr,
+        } => {
             walk_pg_many_expr(cond, di, out);
             walk_pg_many_expr(then_expr, di, out);
             walk_pg_many_expr(else_expr, di, out);
@@ -200,6 +231,15 @@ fn walk_pg_many_subexprs(e: &Expr, di: &ResolvedDi, out: &mut HashSet<String>) {
         Expr::Index { object, index } => {
             walk_pg_many_expr(object, di, out);
             walk_pg_many_expr(index, di, out);
+        }
+        Expr::IndexAssign {
+            object,
+            index,
+            value,
+        } => {
+            walk_pg_many_expr(object, di, out);
+            walk_pg_many_expr(index, di, out);
+            walk_pg_many_expr(value, di, out);
         }
         Expr::Assign { value, .. } => walk_pg_many_expr(value, di, out),
         Expr::StructLit { fields, .. } => {
@@ -269,9 +309,7 @@ fn emit_pg_list_fill_one(out: &mut String, struct_name: &str) {
     let sym = pg_list_fill_symbol_name(struct_name);
     let dec = decode_object_symbol_name(struct_name);
     let drop_fields = format!("@naxus_drop_fields_{struct_name}");
-    out.push_str(&format!(
-        "define ptr @{sym}(ptr %arr) {{\nentry:\n"
-    ));
+    out.push_str(&format!("define ptr @{sym}(ptr %arr) {{\nentry:\n"));
     out.push_str("  %bad = icmp eq ptr %arr, null\n");
     out.push_str("  br i1 %bad, label %fail, label %init\n\ninit:\n");
     out.push_str("  %list = call ptr @naxus_list_ptr_new()\n");
@@ -282,9 +320,7 @@ fn emit_pg_list_fill_one(out: &mut String, struct_name: &str) {
     out.push_str("  %i = phi i64 [ 0, %start ], [ %next, %push ]\n");
     out.push_str("  %cmp = icmp slt i64 %i, %len\n");
     out.push_str("  br i1 %cmp, label %body, label %done\n\nbody:\n");
-    out.push_str(
-        "  %elem = call ptr @naxus_json_array_at(ptr %arr, i64 %i)\n",
-    );
+    out.push_str("  %elem = call ptr @naxus_json_array_at(ptr %arr, i64 %i)\n");
     out.push_str(&format!(
         "  %row_sz = getelementptr %{struct_name}, ptr null, i32 1\n"
     ));
@@ -292,9 +328,7 @@ fn emit_pg_list_fill_one(out: &mut String, struct_name: &str) {
     out.push_str("  %row = call ptr @malloc(i64 %row_n)\n");
     out.push_str("  %no_row = icmp eq ptr %row, null\n");
     out.push_str("  br i1 %no_row, label %drop_list, label %decode\n\ndecode:\n");
-    out.push_str(&format!(
-        "  %err = call i8 @{dec}(ptr %elem, ptr %row)\n"
-    ));
+    out.push_str(&format!("  %err = call i8 @{dec}(ptr %elem, ptr %row)\n"));
     out.push_str("  %de = icmp ne i8 %err, 0\n");
     out.push_str("  br i1 %de, label %drop_row, label %push\n\npush:\n");
     out.push_str("  %pushed = call i32 @naxus_list_ptr_try_push(ptr %list, ptr %row)\n");
@@ -325,7 +359,11 @@ pub fn emit_json_decode_object_functions(
     Ok(())
 }
 
-fn emit_decode_object_one(out: &mut String, di: &ResolvedDi, struct_name: &str) -> Result<(), String> {
+fn emit_decode_object_one(
+    out: &mut String,
+    di: &ResolvedDi,
+    struct_name: &str,
+) -> Result<(), String> {
     let decl = di
         .structs
         .get(struct_name)
@@ -335,7 +373,9 @@ fn emit_decode_object_one(out: &mut String, di: &ResolvedDi, struct_name: &str) 
         "define i8 @{sym}(ptr %obj, ptr %out) {{\nentry:\n"
     ));
     // Even an unknown key can fail before the first field is written.
-    out.push_str(&format!("  store %{struct_name} zeroinitializer, ptr %out\n"));
+    out.push_str(&format!(
+        "  store %{struct_name} zeroinitializer, ptr %out\n"
+    ));
     out.push_str(&format!(
         "  %unk = call i32 @naxus_json_object_unknown_key(ptr %obj, ptr @naxus.json.keys.{struct_name}, i64 {})\n",
         decl.fields.len()
@@ -390,7 +430,9 @@ fn emit_one(out: &mut String, di: &ResolvedDi, struct_name: &str) -> Result<(), 
     out.push_str(&format!(
         "define i8 @{sym}(ptr %body_str, ptr %out) {{\nentry:\n"
     ));
-    out.push_str(&format!("  store %{struct_name} zeroinitializer, ptr %out\n"));
+    out.push_str(&format!(
+        "  store %{struct_name} zeroinitializer, ptr %out\n"
+    ));
     out.push_str("  %missing = icmp eq ptr %body_str, null\n");
     out.push_str("  br i1 %missing, label %fail, label %parse\n\nparse:\n");
     out.push_str("  %body_data = load ptr, ptr %body_str, align 8\n");
@@ -434,11 +476,12 @@ fn emit_key_globals(out: &mut String, decl: &StructDecl) {
         decl.fields.len()
     ));
     for i in 0..decl.fields.len() {
-        let sep = if i + 1 == decl.fields.len() { "\n" } else { ",\n" };
-        out.push_str(&format!(
-            "  ptr @naxus.json.key.{}.{i}{sep}",
-            decl.name
-        ));
+        let sep = if i + 1 == decl.fields.len() {
+            "\n"
+        } else {
+            ",\n"
+        };
+        out.push_str(&format!("  ptr @naxus.json.key.{}.{i}{sep}", decl.name));
     }
     out.push_str("]\n\n");
 }
@@ -512,7 +555,9 @@ fn emit_field(
         "  %atom_{slot_start} = call ptr @naxus_json_object_field(ptr {json_obj}, ptr {key})\n"
     ));
     if field.nullable {
-        out.push_str(&format!("  %miss_{slot_start} = icmp eq ptr %atom_{slot_start}, null\n"));
+        out.push_str(&format!(
+            "  %miss_{slot_start} = icmp eq ptr %atom_{slot_start}, null\n"
+        ));
         out.push_str(&format!(
             "  br i1 %miss_{slot_start}, label %null_{slot_start}, label %k_{slot_start}\n"
         ));
@@ -567,15 +612,13 @@ fn emit_json_list_field(
     field: &StructField,
     fail: &str,
 ) -> Result<(), String> {
-    let elem = field
-        .type_args
-        .first()
-        .map(|s| s.as_str())
-        .unwrap_or("?");
+    let elem = field.type_args.first().map(|s| s.as_str()).unwrap_or("?");
     match elem {
         "string" | "int" => {}
         other => {
-            return Err(format!("Json.decode: List<{other}> は未対応（string / int のみ）"));
+            return Err(format!(
+                "Json.decode: List<{other}> は未対応（string / int のみ）"
+            ));
         }
     }
     out.push_str(&format!(
@@ -743,9 +786,7 @@ fn store_string(
         "sclen_{slot}:\n  %slen_{slot} = call i64 @strlen(ptr %scstr_{slot})\n"
     ));
     if nullable {
-        out.push_str(&format!(
-            "  %sempty_{slot} = icmp eq i64 %slen_{slot}, 0\n"
-        ));
+        out.push_str(&format!("  %sempty_{slot} = icmp eq i64 %slen_{slot}, 0\n"));
         out.push_str(&format!(
             "  br i1 %sempty_{slot}, label %null_{slot}, label %sstore_{slot}\n"
         ));
@@ -757,7 +798,9 @@ fn store_string(
     out.push_str(&format!(
         "  %snew_{slot} = call ptr @naxus_string_from_cstr(ptr %scstr_{slot})\n"
     ));
-    out.push_str(&format!("  %soom_{slot} = icmp eq ptr %snew_{slot}, null\n"));
+    out.push_str(&format!(
+        "  %soom_{slot} = icmp eq ptr %snew_{slot}, null\n"
+    ));
     out.push_str(&format!(
         "  br i1 %soom_{slot}, label %{fail}, label %sowned_{slot}\nsowned_{slot}:\n"
     ));
@@ -767,7 +810,13 @@ fn store_string(
     Ok(())
 }
 
-fn store_int(out: &mut String, st_name: &str, dest: &str, slot: u32, nullable: bool) -> Result<(), String> {
+fn store_int(
+    out: &mut String,
+    st_name: &str,
+    dest: &str,
+    slot: u32,
+    nullable: bool,
+) -> Result<(), String> {
     out.push_str(&format!(
         "  %inum_{slot} = call double @naxus_json_value_as_number(ptr %atom_{slot})\n"
     ));
@@ -783,7 +832,9 @@ fn store_int(out: &mut String, st_name: &str, dest: &str, slot: u32, nullable: b
         out.push_str(&format!(
             "  %i64_{slot} = fptosi double %inum_{slot} to i64\n"
         ));
-        out.push_str(&format!("  store i64 %i64_{slot}, ptr %ivalp_{slot}, align 8\n"));
+        out.push_str(&format!(
+            "  store i64 %i64_{slot}, ptr %ivalp_{slot}, align 8\n"
+        ));
     } else {
         out.push_str(&format!(
             "  %ivalp_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot}\n"
@@ -791,12 +842,20 @@ fn store_int(out: &mut String, st_name: &str, dest: &str, slot: u32, nullable: b
         out.push_str(&format!(
             "  %i64_{slot} = fptosi double %inum_{slot} to i64\n"
         ));
-        out.push_str(&format!("  store i64 %i64_{slot}, ptr %ivalp_{slot}, align 8\n"));
+        out.push_str(&format!(
+            "  store i64 %i64_{slot}, ptr %ivalp_{slot}, align 8\n"
+        ));
     }
     Ok(())
 }
 
-fn store_double(out: &mut String, st_name: &str, dest: &str, slot: u32, nullable: bool) -> Result<(), String> {
+fn store_double(
+    out: &mut String,
+    st_name: &str,
+    dest: &str,
+    slot: u32,
+    nullable: bool,
+) -> Result<(), String> {
     out.push_str(&format!(
         "  %dnum_{slot} = call double @naxus_json_value_as_number(ptr %atom_{slot})\n"
     ));
@@ -814,17 +873,23 @@ fn store_double(out: &mut String, st_name: &str, dest: &str, slot: u32, nullable
             "  %dval_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot}\n"
         ));
     }
-    out.push_str(&format!("  store double %dnum_{slot}, ptr %dval_{slot}, align 8\n"));
+    out.push_str(&format!(
+        "  store double %dnum_{slot}, ptr %dval_{slot}, align 8\n"
+    ));
     Ok(())
 }
 
-fn store_bool(out: &mut String, st_name: &str, dest: &str, slot: u32, nullable: bool) -> Result<(), String> {
+fn store_bool(
+    out: &mut String,
+    st_name: &str,
+    dest: &str,
+    slot: u32,
+    nullable: bool,
+) -> Result<(), String> {
     out.push_str(&format!(
         "  %bnum_{slot} = call i32 @naxus_json_value_as_bool(ptr %atom_{slot})\n"
     ));
-    out.push_str(&format!(
-        "  %bi8_{slot} = trunc i32 %bnum_{slot} to i8\n"
-    ));
+    out.push_str(&format!("  %bi8_{slot} = trunc i32 %bnum_{slot} to i8\n"));
     if nullable {
         out.push_str(&format!(
             "  %btag_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot}\n"
@@ -839,7 +904,9 @@ fn store_bool(out: &mut String, st_name: &str, dest: &str, slot: u32, nullable: 
             "  %bval_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot}\n"
         ));
     }
-    out.push_str(&format!("  store i8 %bi8_{slot}, ptr %bval_{slot}, align 1\n"));
+    out.push_str(&format!(
+        "  store i8 %bi8_{slot}, ptr %bval_{slot}, align 1\n"
+    ));
     Ok(())
 }
 
@@ -852,9 +919,9 @@ mod tests {
     use std::collections::HashMap;
 
     use super::*;
+    use naxus_syntax::DecoratorArtifacts;
     use naxus_syntax::ast::StructDecl;
     use naxus_syntax::di::ResolvedDi;
-    use naxus_syntax::DecoratorArtifacts;
 
     fn test_di(row: StructDecl) -> ResolvedDi {
         ResolvedDi {
@@ -916,7 +983,10 @@ mod tests {
         emit_pg_list_fill_functions(&mut out, &di, &HashSet::new()).unwrap();
         assert!(out.is_empty());
         emit_pg_list_fill_functions(&mut out, &di, &HashSet::from(["Row".into()])).unwrap();
-        assert_eq!(out.matches("declare i32 @naxus_list_ptr_try_push").count(), 1);
+        assert_eq!(
+            out.matches("declare i32 @naxus_list_ptr_try_push").count(),
+            1
+        );
         assert!(out.contains("br i1 %no_list, label %fail, label %start"));
         assert!(out.contains("br i1 %no_row, label %drop_list, label %decode"));
         assert!(out.contains("br i1 %de, label %drop_row, label %push"));
@@ -953,7 +1023,9 @@ mod tests {
         emit_json_decode_object_functions(&mut out, &di, &HashSet::from(["Row".into()])).unwrap();
         // Inner = { tag, list, tag, map }; the second Inner adds its own tag.
         for slot in [1, 3, 6, 8] {
-            assert!(out.contains(&format!("getelementptr %Row, ptr %out, i32 0, i32 {slot}\n")));
+            assert!(out.contains(&format!(
+                "getelementptr %Row, ptr %out, i32 0, i32 {slot}\n"
+            )));
         }
         assert!(!out.contains("getelementptr %Inner"));
         assert_eq!(out.matches("ptr @naxus.json.key.Inner.0)").count(), 2);
@@ -992,7 +1064,9 @@ mod tests {
                 ("%lst_4", "list_int"),
             ] {
                 let store = ir.find(&format!("store ptr {handle},")).unwrap();
-                let fill = ir.find(&format!("call i32 @naxus_json_fill_{fill}")).unwrap();
+                let fill = ir
+                    .find(&format!("call i32 @naxus_json_fill_{fill}"))
+                    .unwrap();
                 assert!(store < fill);
             }
             assert!(ir.contains("call i64 @naxus_list_string_len(ptr %lst_0)"));

@@ -240,10 +240,16 @@ pub enum Expr {
         object: Box<Expr>,
         field: String,
     },
-    /// `list[i]`（MVP: `List` + `int` 添字のみ）。
+    /// `list[i]` または `map[key]`。読み取りは所有するコピー。
     Index {
         object: Box<Expr>,
         index: Box<Expr>,
+    },
+    /// `list[i] = value` / `map[key] = value`。値はコピーして格納する。
+    IndexAssign {
+        object: Box<Expr>,
+        index: Box<Expr>,
+        value: Box<Expr>,
     },
     Assign {
         name: String,

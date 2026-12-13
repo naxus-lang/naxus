@@ -3,7 +3,7 @@
 mod support;
 
 use naxus_syntax::{load_program, parse_source_file, resolve};
-use support::{assert_check_err, assert_err_contains, assert_load_err, TempNx};
+use support::{TempNx, assert_check_err, assert_err_contains, assert_load_err};
 
 #[test]
 fn parse_error_reports_line() {
@@ -54,18 +54,17 @@ class App { constructor(private sum: SumService) {} run() { return 0; } }
 
     assert_load_err(
         &fx.main_path(),
-        &[
-            "import を解決できません",
-            "no-such-file.nx",
-            ".nx",
-        ],
+        &["import を解決できません", "no-such-file.nx", ".nx"],
     );
 }
 
 #[test]
 fn load_import_name_mismatch_kebab_pascal() {
     let fx = TempNx::new("import-name");
-    fx.write("sum-service.nx", "class SumService { compute() { return 0; } }\n");
+    fx.write(
+        "sum-service.nx",
+        "class SumService { compute() { return 0; } }\n",
+    );
     fx.write(
         "main.nx",
         r#"
@@ -74,16 +73,16 @@ class App { constructor(private sum: WrongName) {} run() { return 0; } }
 "#,
     );
 
-    assert_load_err(
-        &fx.main_path(),
-        &["import { WrongName }", "SumService"],
-    );
+    assert_load_err(&fx.main_path(), &["import { WrongName }", "SumService"]);
 }
 
 #[test]
 fn load_class_name_must_match_kebab_file() {
     let fx = TempNx::new("class-name");
-    fx.write("sum-service.nx", "class NotSumService { compute() { return 0; } }\n");
+    fx.write(
+        "sum-service.nx",
+        "class NotSumService { compute() { return 0; } }\n",
+    );
     fx.write(
         "main.nx",
         r#"
@@ -144,7 +143,7 @@ import { Foo } from './foo.nx';
 class App { constructor(private f: Foo) {} run() { return 0; } }
 "#,
     );
-  // App は main 側で既にロード済みのため foo から import 不要
+    // App は main 側で既にロード済みのため foo から import 不要
     fx.write("foo.nx", "class Foo { constructor(private a: App) {} }\n");
 
     let program = load_program(&fx.main_path()).expect("load should succeed");
@@ -314,7 +313,10 @@ class App {
 #[test]
 fn check_wrong_method_arity() {
     let fx = TempNx::new("bad-arity");
-    fx.write("sum-service.nx", "class SumService { compute() { return 0; } }\n");
+    fx.write(
+        "sum-service.nx",
+        "class SumService { compute() { return 0; } }\n",
+    );
     fx.write(
         "main.nx",
         r#"
@@ -327,5 +329,8 @@ class App {
 }
 "#,
     );
-    assert_check_err(&fx.main_path(), &["引数の個数が合いません", "SumService", "compute"]);
+    assert_check_err(
+        &fx.main_path(),
+        &["引数の個数が合いません", "SumService", "compute"],
+    );
 }

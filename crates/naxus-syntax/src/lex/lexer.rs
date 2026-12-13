@@ -229,15 +229,11 @@ impl<'a> Lexer<'a> {
                 self.bump();
             }
             let slice = &self.input[start..self.pos];
-            let n: f64 = slice
-                .parse()
-                .map_err(|_| (self.line, "数値が不正です"))?;
+            let n: f64 = slice.parse().map_err(|_| (self.line, "数値が不正です"))?;
             return Ok(Token::Number(n));
         }
         let slice = &self.input[start..self.pos];
-        let n: i64 = slice
-            .parse()
-            .map_err(|_| (self.line, "整数が不正です"))?;
+        let n: i64 = slice.parse().map_err(|_| (self.line, "整数が不正です"))?;
         Ok(Token::Int(n))
     }
 

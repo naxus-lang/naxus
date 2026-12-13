@@ -36,9 +36,9 @@ pub fn accumulate_transactional(
                     .insert((class_name.clone(), method_name.clone()));
             }
             DecoratorSite::Class { class_name } => {
-                let class = classes.get(class_name).ok_or_else(|| {
-                    format!("内部エラー: class が見つかりません: {class_name}")
-                })?;
+                let class = classes
+                    .get(class_name)
+                    .ok_or_else(|| format!("内部エラー: class が見つかりません: {class_name}"))?;
                 for m in &class.methods {
                     artifacts
                         .transactional_methods

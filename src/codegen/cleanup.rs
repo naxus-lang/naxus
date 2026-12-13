@@ -1,6 +1,6 @@
 //! Temporary values live through the full expression. A binding either adopts
 //! the temporary or takes the previous binding's ownership on this path.
-use super::{llvm_slots_for_field, llvm_slots_for_type_name, Expr, FnEmit, ResolvedDi, ValType};
+use super::{Expr, FnEmit, ResolvedDi, ValType, llvm_slots_for_field, llvm_slots_for_type_name};
 use std::collections::HashSet;
 use std::fmt::Write;
 
@@ -22,13 +22,20 @@ struct Owner {
 fn list_drop(element: &str, value: &str) -> String {
     match element {
         "int" | "string" => format!("@naxus_list_{element}_free(ptr {value})"),
+        "double" => format!("@naxus_list_f64_free(ptr {value})"),
+        "boolean" => format!("@naxus_list_bool_free(ptr {value})"),
         _ => format!("@naxus_list_ptr_free(ptr {value}, ptr @naxus_drop_fields_{element})"),
     }
 }
 
 // The backend flattens embedded structs. Walk the actual slots, not byte
 // offsets inferred from a standalone instance of the nested type.
-fn owned_fields(di: &ResolvedDi, name: &str, start: usize, out: &mut Vec<(usize, String)>) {
+pub(super) fn owned_fields(
+    di: &ResolvedDi,
+    name: &str,
+    start: usize,
+    out: &mut Vec<(usize, String)>,
+) {
     let mut slot = start;
     for field in &di.structs[name].fields {
         let payload = slot + usize::from(field.nullable && field.type_name != "string");
@@ -40,6 +47,9 @@ fn owned_fields(di: &ResolvedDi, name: &str, start: usize, out: &mut Vec<(usize,
             nested if di.structs.contains_key(nested) => {
                 owned_fields(di, nested, payload, out);
                 None
+            }
+            nested if naxus_syntax::runtime_object(di, nested).is_some() => {
+                Some(format!("@naxus_drop_object_{nested}(ptr {val})"))
             }
             _ => None,
         };
@@ -63,14 +73,13 @@ pub(super) fn emit_drop_functions(out: &mut String, di: &ResolvedDi, rows: &Hash
     let mut names: Vec<_> = di.structs.keys().collect();
     names.sort();
     for name in names {
-        if !di.structs[name].type_params.is_empty() {
+        // Object layouts are released together with their heap block.
+        if !di.structs[name].type_params.is_empty() || name.starts_with("obj.") {
             continue;
         }
         let mut fields = Vec::new();
         owned_fields(di, name, 0, &mut fields);
-        if fields.is_empty() && !callbacks.contains(name) {
-            continue;
-        }
+        let _ = &callbacks;
         writeln!(
             out,
             "define internal void @naxus_drop_fields_{name}(ptr %row) {{"
@@ -99,9 +108,9 @@ impl FnEmit<'_> {
         let (mut value, ty) = self.emit_expr(expr)?;
         match ty {
             ValType::String => value = self.owned_string(&value),
-            ValType::ListInstance { .. } | ValType::MapInstance { .. } => {
+            ValType::ListInstance { .. } | ValType::MapInstance { .. } | ValType::Object(_) => {
                 if !self.take_temp(&value) {
-                    return Err("三項演算子では借用中のコレクションを所有値にできません".into());
+                    return Err("三項演算子では借用中の値を所有値にできません".into());
                 }
             }
             _ => {}
@@ -132,10 +141,9 @@ impl FnEmit<'_> {
     }
 
     pub(super) fn bind_aggregate(&mut self, name: &str, expr: &Expr, value: &str, ty: &ValType) {
-        if matches!(expr, Expr::Index { .. } | Expr::Field { .. }) {
-            // A field/index binding borrows, it does not own a copy. Extend
-            // temporary storage backing the view (e.g. query()[0]) to the end
-            // of this block. Existing named owners stay where they are.
+        if matches!(expr, Expr::Field { .. }) {
+            // A field binding borrows. Extend temporary storage backing the
+            // view to the end of this block. An index is an owned copy.
             let mut i = 0;
             while i < self.cleanup.temps.len() {
                 if matches!(self.cleanup.temps[i].1, ValType::String) {
@@ -147,17 +155,26 @@ impl FnEmit<'_> {
             }
             return;
         }
-        if !self.take_temp(value) {
-            let Expr::Variable { name: src, .. } = expr else {
-                return;
-            };
-            let Some(previous) = self.cleanup.locals.iter().rev().find(|o| o.name == *src) else {
-                return; // trivial value
-            };
-            // Clear only the executed path. Other branches retain the owner.
-            self.emit_line(format!("  store ptr null, ptr {}, align 8", previous.slot));
+        if !self.give_away(expr, value) {
+            return; // trivial value
         }
         self.track_owner(name, value, ty.clone());
+    }
+
+    /// Transfer the value to a new owner: adopt a temporary or clear the
+    /// previous local on the executed path. Other branches keep their owner.
+    pub(super) fn give_away(&mut self, expr: &Expr, value: &str) -> bool {
+        if self.take_temp(value) {
+            return true;
+        }
+        let Expr::Variable { name, .. } = expr else {
+            return false;
+        };
+        let Some(previous) = self.cleanup.locals.iter().rev().find(|o| o.name == *name) else {
+            return false;
+        };
+        self.emit_line(format!("  store ptr null, ptr {}, align 8", previous.slot));
+        true
     }
 
     pub(super) fn require_copyable_fields(&self, name: &str) -> Result<(), String> {
@@ -168,7 +185,7 @@ impl FnEmit<'_> {
                     return Err(format!(
                         "{name}.{} のコレクションを暗黙に複製できません",
                         f.name
-                    ))
+                    ));
                 }
                 nested if di.structs.contains_key(nested) => {
                     self.require_copyable_fields(nested)?
@@ -216,7 +233,7 @@ impl FnEmit<'_> {
         false
     }
 
-    fn track_owner(&mut self, name: &str, value: &str, ty: ValType) {
+    pub(super) fn track_owner(&mut self, name: &str, value: &str, ty: ValType) {
         let slot = self.fresh_tmp();
         self.entry_allocas
             .push(format!("  {slot} = alloca ptr, align 8"));
@@ -239,6 +256,12 @@ impl FnEmit<'_> {
     fn emit_drop(&mut self, value: &str, ty: &ValType) {
         let call = match ty {
             ValType::Struct(name) => format!("@naxus_drop_fields_{name}(ptr {value})"),
+            ValType::Nullable(inner) => match inner.as_ref() {
+                ValType::String => format!("@naxus_string_free(ptr {value})"),
+                ValType::Struct(name) => format!("@naxus_drop_fields_{name}(ptr {value})"),
+                _ => return,
+            },
+            ValType::Object(name) => format!("@naxus_drop_object_{name}(ptr {value})"),
             ValType::ListInstance { element_type, .. } => list_drop(element_type, value),
             ValType::MapInstance { .. } => format!("@naxus_map_free(ptr {value})"),
             ValType::String => format!("@naxus_string_free(ptr {value})"),

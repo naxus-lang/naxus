@@ -147,7 +147,10 @@ fn load_file(
                 return Err(format!("クラス名が重複しています: {}", class.name));
             }
             if structs.contains_key(&class.name) {
-                return Err(format!("型名が class と struct で重複しています: {}", class.name));
+                return Err(format!(
+                    "型名が class と struct で重複しています: {}",
+                    class.name
+                ));
             }
             let class_name = class.name.clone();
             classes.insert(class_name.clone(), class.clone());
@@ -159,7 +162,10 @@ fn load_file(
                 return Err(format!("struct 名が重複しています: {}", st.name));
             }
             if classes.contains_key(&st.name) {
-                return Err(format!("型名が class と struct で重複しています: {}", st.name));
+                return Err(format!(
+                    "型名が class と struct で重複しています: {}",
+                    st.name
+                ));
             }
             let struct_name = st.name.clone();
             structs.insert(struct_name.clone(), st.clone());
@@ -463,9 +469,12 @@ fn find_packages_root(start: &Path) -> Option<PathBuf> {
 }
 
 fn resolve_import_path(from_file: &Path, import_path: &str) -> Result<PathBuf, String> {
-    let canonical_from = from_file
-        .canonicalize()
-        .map_err(|_| format!("import の基準ファイルを解決できません: {}", from_file.display()))?;
+    let canonical_from = from_file.canonicalize().map_err(|_| {
+        format!(
+            "import の基準ファイルを解決できません: {}",
+            from_file.display()
+        )
+    })?;
     let parent = canonical_from
         .parent()
         .ok_or_else(|| "import の基準ディレクトリがありません".to_string())?;

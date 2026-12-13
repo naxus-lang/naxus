@@ -2,7 +2,7 @@
 
 mod support;
 
-use support::{assert_check_ok, TempNx};
+use support::{TempNx, assert_check_ok};
 
 #[test]
 fn nullable_struct_literal_omit_and_null() {

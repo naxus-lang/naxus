@@ -162,14 +162,16 @@ fn check_constructor<'a>(
     if !method.decorators.is_empty() || method.params.iter().any(|p| p.is_variadic) {
         return Err("namespace の定数生成にデコレータや可変長引数は使えません".into());
     }
-    let [Stmt::Return(Expr::New {
-        type_name,
-        type_args,
-        entries,
-        struct_fields,
-        field_map,
-        ..
-    })] = method.body.stmts.as_slice()
+    let [
+        Stmt::Return(Expr::New {
+            type_name,
+            type_args,
+            entries,
+            struct_fields,
+            field_map,
+            ..
+        }),
+    ] = method.body.stmts.as_slice()
     else {
         return Err("namespace の定数生成は `return new ...;` のみ対応しています".into());
     };

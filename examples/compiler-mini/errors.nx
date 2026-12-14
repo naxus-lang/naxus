@@ -1,0 +1,11 @@
+import { Interceptor } from 'stdlib/di/interceptor';
+import { SyntaxError } from './syntax-error.nx';
+
+@Interceptor()
+class Errors {
+  error(e: SyntaxError): double {
+    console.log("syntax error at");
+    console.log(e.offset);
+    return 1.0;
+  }
+}

@@ -6,3 +6,5 @@ extern function naxus_pg_close(handle: native): double;
 extern function naxus_pg_scalar(handle: native, sql: string): double;
 extern function naxus_pg_ds_query_json(handle: native, sql: string): native;
 extern function naxus_string_from_owned_cstr(raw: native): string;
+extern function naxus_pg_bound_rows(handle: native, sql: string, param: string): native;
+extern function naxus_pg_execute(handle: native, sql: string): double;

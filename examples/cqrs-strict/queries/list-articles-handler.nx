@@ -1,0 +1,10 @@
+import { QueryHandler } from 'packages/naxus-cqrs/query-handler.nx';
+import { ArticleQueryService } from '../article-query-service.nx';
+import { ListArticles } from '../list-articles.nx';
+import { Article } from '../article.nx';
+
+@QueryHandler()
+class ListArticlesHandler {
+  constructor(private service: ArticleQueryService) {}
+  handle(query: ListArticles): List<Article> { return this.service.list(query); }
+}

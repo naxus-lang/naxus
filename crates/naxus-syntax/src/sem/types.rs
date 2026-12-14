@@ -71,7 +71,11 @@ fn resolve_named_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagn
             return Ok(v);
         }
     }
-    if di.structs.contains_key(type_name) {
+    if di
+        .structs
+        .get(type_name)
+        .is_some_and(|s| s.type_params.is_empty())
+    {
         return Ok(ValType::Struct(type_name.to_string()));
     }
     if crate::sem::object::runtime_object(di, type_name).is_some() {
@@ -81,13 +85,18 @@ fn resolve_named_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagn
 }
 
 fn resolve_method_return_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagnostic> {
-    let base = split_angle_type(type_name)
-        .map(|(b, _)| b)
-        .unwrap_or_else(|| type_name.to_string());
+    if let Some((name, type_args)) = split_angle_type(type_name) {
+        return resolve_type_ref(di, &TypeRef { name, type_args });
+    }
+    let base = type_name.to_owned();
     if let Some(v) = primitive_name_to_val(&base) {
         return Ok(v);
     }
-    if di.structs.contains_key(&base) {
+    if di
+        .structs
+        .get(&base)
+        .is_some_and(|s| s.type_params.is_empty())
+    {
         return Ok(ValType::Struct(base));
     }
     if crate::sem::object::runtime_object(di, &base).is_some() {
@@ -109,37 +118,29 @@ pub fn method_arg_assignable(expected: &ValType, got: &ValType) -> bool {
 /// `let x: List<UserRow> = …` の注釈型。
 pub fn resolve_type_ref(di: &ResolvedDi, tr: &TypeRef) -> Result<ValType, Diagnostic> {
     match tr.name.as_str() {
-        LIST_BUILTIN => {
-            if tr.type_args.len() != 1 {
-                return Err(Diagnostic::new(
-                    "List 注釈は型引数 1 個です（例: List<UserRow>）".to_string(),
-                ));
-            }
-            let element_type = tr.type_args[0].clone();
-            if !di
+        LIST_BUILTIN | MAP_BUILTIN => resolve_field_inner(
+            &StructField {
+                name: String::new(),
+                nullable: false,
+                type_name: tr.name.clone(),
+                type_args: tr.type_args.clone(),
+            },
+            di,
+        ),
+        _ if !tr.type_args.is_empty() => {
+            let decl = di
                 .structs
-                .get(&element_type)
-                .is_some_and(|s| s.type_params.is_empty())
-            {
-                return Err(Diagnostic::new(format!(
-                    "List の要素型 `{element_type}` は具体的な struct である必要があります"
-                )));
-            }
-            Ok(ValType::ListInstance {
-                element_type,
-                anon_element: None,
-            })
+                .get(&tr.name)
+                .ok_or_else(|| Diagnostic::new(format!("未知の型 {}", tr.name)))?;
+            let name = super::generics::ensure_monomorph_in_map(
+                &mut HashMap::new(),
+                &di.structs,
+                decl,
+                &tr.type_args,
+            )?;
+            Ok(ValType::Struct(name))
         }
-        MAP_BUILTIN => Err(Diagnostic::new("let 注釈の Map は未対応です".to_string())),
-        _ => {
-            if !tr.type_args.is_empty() {
-                return Err(Diagnostic::new(format!(
-                    "型 `{}` に型引数は付けられません",
-                    tr.name
-                )));
-            }
-            resolve_named_type(di, &tr.name)
-        }
+        _ => resolve_named_type(di, &tr.name),
     }
 }
 
@@ -235,7 +236,7 @@ fn resolve_field_inner(field: &StructField, di: &ResolvedDi) -> Result<ValType, 
             let elem = &field.type_args[0];
             if !json_collection_element_allowed(di, elem) {
                 return Err(Diagnostic::new(format!(
-                    "List の要素型 `{elem}` は未対応です（プリミティブまたは struct）"
+                    "List の要素型 {elem} はプリミティブまたは具体的な struct を指定してください"
                 )));
             }
             Ok(ValType::ListInstance {
@@ -274,7 +275,11 @@ fn resolve_field_inner(field: &StructField, di: &ResolvedDi) -> Result<ValType, 
 }
 
 fn json_collection_element_allowed(di: &ResolvedDi, name: &str) -> bool {
-    is_primitive_type(name) || di.structs.contains_key(name)
+    matches!(name, "int" | "double" | "boolean" | "string")
+        || di
+            .structs
+            .get(name)
+            .is_some_and(|s| s.type_params.is_empty())
 }
 
 pub fn struct_field_decl_type(field: &StructField, di: &ResolvedDi) -> Result<ValType, Diagnostic> {
@@ -426,12 +431,25 @@ pub fn method_decl_return_type(
     class: &ClassDecl,
     m: &MethodDecl,
 ) -> Result<ValType, Diagnostic> {
+    let key = (class.name.clone(), m.name.clone());
+    if let Some(plan) = di.ownership.methods.get(&key) {
+        return Ok(plan.result.clone());
+    }
     if let Some(rt) = &m.return_type_name {
         return resolve_method_return_type(di, rt);
     }
-    let mut scratch = HashMap::new();
-    infer_method_return_core(di, class, m, &mut scratch, false)
-        .map_err(|d| d.located(class, m.span))
+    // Only the current inference stack is active, never other LSP requests.
+    thread_local! {static ACTIVE:std::cell::RefCell<std::collections::HashSet<(String,String)>>=Default::default();}
+    if !ACTIVE.with(|a| a.borrow_mut().insert(key.clone())) {
+        return Err(Diagnostic::new(format!(
+            "再帰する {}.{} は戻り型を指定してください",
+            class.name, m.name
+        ))
+        .located(class, m.span));
+    }
+    let result = infer_method_return_core(di, class, m, &mut HashMap::new(), false);
+    ACTIVE.with(|a| a.borrow_mut().remove(&key));
+    result.map_err(|d| d.located(class, m.span))
 }
 
 pub fn entry_run_return_type(di: &mut ResolvedDi) -> Result<ValType, Diagnostic> {
@@ -460,7 +478,7 @@ fn infer_method_return_core(
     class: &ClassDecl,
     method: &MethodDecl,
     extra_structs: &mut HashMap<String, StructDecl>,
-    enforce_http_return_rules: bool,
+    check_runtime_result: bool,
 ) -> Result<ValType, Diagnostic> {
     let where_at = format!(
         "class {}.{}()",
@@ -484,34 +502,20 @@ fn infer_method_return_core(
                     )));
                 }
             }
-            return finish_method_return_ty(
-                di,
-                class,
-                method,
-                ValType::Void,
-                enforce_http_return_rules,
-                &where_at,
-            );
+            return finish_method_return_ty(ValType::Void, check_runtime_result, &where_at);
         }
         for (i, stmt) in method.body.stmts.iter().enumerate() {
             if let Some(got) = return_type_from_stmt(&mut ctx, stmt, &where_at)
                 .map_err(|d| d.located(class, method.body.spans.get(i).copied()))?
             {
-                if declared != got {
+                if !val_types_assignable(di, &declared, &got) {
                     return Err(Diagnostic::new(format!(
                         "{where_at}: return の型 {got:?} は宣言 {declared:?} と一致しません"
                     )));
                 }
             }
         }
-        return finish_method_return_ty(
-            di,
-            class,
-            method,
-            declared,
-            enforce_http_return_rules,
-            &where_at,
-        );
+        return finish_method_return_ty(declared, check_runtime_result, &where_at);
     }
     let mut found: Option<ValType> = None;
     for (i, stmt) in method.body.stmts.iter().enumerate() {
@@ -534,15 +538,12 @@ fn infer_method_return_core(
             "{where_at}: return がないか、return の型を決定できません"
         ))
     })?;
-    finish_method_return_ty(di, class, method, ty, enforce_http_return_rules, &where_at)
+    finish_method_return_ty(ty, check_runtime_result, &where_at)
 }
 
 fn finish_method_return_ty(
-    di: &ResolvedDi,
-    class: &ClassDecl,
-    method: &MethodDecl,
     ty: ValType,
-    enforce_http_return_rules: bool,
+    check_runtime_result: bool,
     where_at: &str,
 ) -> Result<ValType, Diagnostic> {
     if ty == ValType::Error {
@@ -550,22 +551,16 @@ fn finish_method_return_ty(
             "{where_at}: 借用した Error は返せません"
         )));
     }
-    if enforce_http_return_rules {
-        if matches!(&ty, ValType::Struct(name) if name != HTTP_RESPONSE_STRUCT) {
-            return Err(Diagnostic::new(format!(
-                "{where_at}: メソッドの戻りに struct は使えません（MVP: `HttpResponse` のみ `handle()` で可）"
-            )));
-        }
-        if matches!(
-            ty,
-            ValType::MapInstance { .. } | ValType::ListInstance { .. }
-        ) {
-            return Err(Diagnostic::new(format!(
-                "{where_at}: メソッドの戻りに Map / List は使えません（非コピー型は return 時に所有権が移動します）"
-            )));
-        }
+    if matches!(&ty, ValType::Nullable(inner) if **inner != ValType::String) {
+        return Err(Diagnostic::new(format!(
+            "{where_at}: string 以外の nullable の戻り値は未対応です。null を判定してから返してください"
+        )));
     }
-    let _ = (class, method);
+    if check_runtime_result && matches!(ty, ValType::ClassInstance(_)) {
+        return Err(Diagnostic::new(format!(
+            "{where_at}: DI クラスは返せません"
+        )));
+    }
     Ok(ty)
 }
 
@@ -726,6 +721,9 @@ pub(crate) fn split_angle_type(type_name: &str) -> Option<(String, Vec<String>)>
 }
 
 fn resolve_method_param_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagnostic> {
+    if let Some((name, type_args)) = split_angle_type(type_name) {
+        return resolve_type_ref(di, &TypeRef { name, type_args });
+    }
     let nullable = type_name.ends_with('?') && !type_name.ends_with("?>");
     let base = if nullable {
         &type_name[..type_name.len().wrapping_sub(1)]
@@ -1042,6 +1040,9 @@ fn infer_receiver(
             }
             let lt = infer_expr(ctx, left, where_at)?;
             let rt = infer_expr(ctx, right, where_at)?;
+            if op == "+" && lt == ValType::String && rt == ValType::String {
+                return Ok(ValType::String);
+            }
             if matches!(op.as_str(), "==" | "!=") && lt == ValType::String && rt == ValType::String
             {
                 return Ok(ValType::Double);
@@ -1068,7 +1069,7 @@ fn infer_receiver(
             Err(err(
                 where_at,
                 format!(
-                    "演算子 {op} は同型の double / int / boolean、または string の == / != で使えます"
+                    "演算子 {op} は同型の double / int / boolean、または string の + / == / != で使えます"
                 ),
             ))
         }
@@ -1212,7 +1213,18 @@ fn infer_receiver(
                     format!("object {type_name}: 実行時のジェネリック object には未対応です"),
                 ));
             }
-            if type_name == MAP_BUILTIN {
+            if type_name == LIST_BUILTIN {
+                if !entries.is_empty() || !struct_fields.is_empty() {
+                    return Err(span_diag(span, "List の初期化には {} を指定してください"));
+                }
+                resolve_type_ref(
+                    ctx.di,
+                    &TypeRef {
+                        name: type_name.clone(),
+                        type_args: type_args.clone(),
+                    },
+                )
+            } else if type_name == MAP_BUILTIN {
                 infer_new_map(
                     ctx,
                     type_name,
@@ -1258,6 +1270,26 @@ fn infer_receiver(
             args,
             span,
         } => {
+            if matches!(method.as_str(), "length" | "byteLength" | "charAt")
+                && !matches!(receiver.as_ref(), Expr::This)
+                && infer_receiver(ctx, receiver, where_at)? == ValType::String
+            {
+                if type_args.is_empty() {
+                    match (method.as_str(), args.as_slice()) {
+                        ("length" | "byteLength", []) => return Ok(ValType::Int),
+                        ("charAt", [index])
+                            if infer_expr(ctx, index, where_at)? == ValType::Int =>
+                        {
+                            return Ok(ValType::String);
+                        }
+                        _ => {}
+                    }
+                }
+                return Err(span_diag(
+                    span,
+                    "string には length()、byteLength()、charAt(index: int) が使えます",
+                ));
+            }
             if method == "resolve"
                 && !type_args.is_empty()
                 && resolved_receiver(ctx, expr)?.is_some()
@@ -1283,6 +1315,12 @@ fn infer_receiver(
                     Some(class) => ValType::ClassInstance(class.to_owned()),
                     None => infer_receiver(ctx, receiver, where_at)?,
                 };
+                if let Some(elem) = list_element_type_name(&recv_ty) {
+                    return infer_list_instance_method(ctx, method, args, span, where_at, &elem);
+                }
+                if let Some(vt) = map_value_type_name(&recv_ty) {
+                    return infer_map_instance_method(ctx, method, args, span, where_at, &vt);
+                }
                 if let ValType::Object(owner) = &recv_ty {
                     return crate::sem::object::infer_object_call(ctx, owner, expr, where_at);
                 }
@@ -1344,6 +1382,43 @@ fn infer_receiver(
                         ),
                     ));
                 }
+                if name == "Json" && method == "encode" {
+                    if args.len() != 1 || !type_args.is_empty() {
+                        return Err(span_diag(span, "Json.encode(value) は引数 1 個です"));
+                    }
+                    let ty = infer_expr(ctx, &args[0], where_at)?;
+                    let name = match &ty {
+                        ValType::Struct(name)
+                        | ValType::ListInstance {
+                            element_type: name, ..
+                        } => name,
+                        _ => {
+                            return Err(span_diag(
+                                span,
+                                "Json.encode には struct または List<struct> が必要です",
+                            ));
+                        }
+                    };
+                    let decl = ctx
+                        .extra_structs
+                        .get(name)
+                        .or_else(|| ctx.di.structs.get(name));
+                    if !decl.is_some_and(|s| {
+                        s.fields.iter().all(|f| {
+                            !f.nullable
+                                && matches!(
+                                    f.type_name.as_str(),
+                                    "int" | "double" | "boolean" | "string"
+                                )
+                        })
+                    }) {
+                        return Err(span_diag(
+                            span,
+                            "Json.encode には非 nullable の基本型だけを持つ struct を指定してください",
+                        ));
+                    }
+                    return Ok(ValType::String);
+                }
                 if name == "Json" && method == "decode" {
                     return infer_json_decode(ctx, type_args, args, span, where_at);
                 }
@@ -1392,7 +1467,9 @@ fn infer_receiver(
                     }
                     return Ok(ValType::Double);
                 }
-                if let Some(ValType::MapInstance { value_type, .. }) = ctx.locals.get(name) {
+                if let Some(ValType::MapInstance { value_type, .. }) =
+                    ctx.locals.get(name).or_else(|| ctx.params.get(name))
+                {
                     let value_type = value_type.clone();
                     return infer_map_instance_method(
                         ctx,
@@ -1403,7 +1480,9 @@ fn infer_receiver(
                         &value_type,
                     );
                 }
-                if let Some(ValType::ListInstance { element_type, .. }) = ctx.locals.get(name) {
+                if let Some(ValType::ListInstance { element_type, .. }) =
+                    ctx.locals.get(name).or_else(|| ctx.params.get(name))
+                {
                     let element_type = element_type.clone();
                     return infer_list_instance_method(
                         ctx,
@@ -1428,6 +1507,17 @@ fn infer_receiver(
                 return Err(err(where_at, format!("未定義の変数です: {name}")));
             }
             if let Expr::Field { object, field } = receiver.as_ref() {
+                if !matches!(object.as_ref(), Expr::This | Expr::Variable { .. }) {
+                    let ty = infer_expr(ctx, receiver, where_at)?;
+                    if let Some(elem) = list_element_type_name(&ty) {
+                        return infer_list_instance_method(
+                            ctx, method, args, span, where_at, &elem,
+                        );
+                    }
+                    if let Some(vt) = map_value_type_name(&ty) {
+                        return infer_map_instance_method(ctx, method, args, span, where_at, &vt);
+                    }
+                }
                 if let Expr::Variable { name, .. } = object.as_ref() {
                     let struct_ty = ctx.locals.get(name).or_else(|| ctx.params.get(name));
                     if let Some(ValType::Struct(struct_name)) = struct_ty {
@@ -1901,11 +1991,7 @@ fn infer_new_map(
             format!("Map のキー型は `string` のみです（いま: {key_type}）"),
         ));
     }
-    if !matches!(
-        value_type.as_str(),
-        PRIMITIVE_STRING | "int" | "double" | "boolean"
-    ) && !ctx.di.structs.contains_key(value_type)
-    {
+    if !json_collection_element_allowed(ctx.di, value_type) {
         return Err(span_diag(
             span,
             format!(

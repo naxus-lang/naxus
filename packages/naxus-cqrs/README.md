@@ -60,6 +60,19 @@ DI 検査は依存の宣言を対象にします。独自のドライバー、�
 
 [HTTP 版の Controller](../../examples/cqrs-strict/http/article-controller.nx) は参照用 Handler を直接注入し、更新は CommandBus 経由で呼び出します。`POST /articles/pair` の本文が `reject` なら 2 件目の更新で例外が発生し、2 件とも取り消して 409 を返します。正常時は 2 件確定して 201 を返します。`GET /articles/status` は専用の読み取り接続から状態を確認します。
 
+## 記事の作成と更新
+
+[サンプルのテーブル定義](../../examples/cqrs-strict/schema.sql) では、DB が ID、作成日時、更新日時、バージョンの初期値を設定します。[Command Repository](../../examples/cqrs-strict/article-command-repository.nx) は入力を JSON に変換し、SQL の $1 にバインドします。作成・更新の RETURNING が返した行を Article として Controller に渡します。戻り行が不要な処理には CommandDb.execute(sql) が使えます。
+
+| HTTP | 入出力 |
+|---|---|
+| POST /articles | slug、title、description、body を受け取り、作成した記事を 201 で返します。 |
+| POST /articles/update | 同じ項目と version を受け取り、slug と version が一致する行を更新します。一致しない場合は 409 です。 |
+| GET /articles/:slug | 記事を返します。該当しなければ 404 です。 |
+| GET /articles | 一覧を JSON 配列で返します。 |
+
+入力のデコード失敗は 400、DB エラーは 500 です。この記事例は RealWorld の一部を使った言語機能の検証用です。
+
 ## 検証
 
 リポジトリ直下で `mise run aot-cqrs` と `mise run aot-pg-isolated` を実行します。後者は一時 PostgreSQL 上でテーブルと 2 ロールを作り、テスト用にコピーした設定だけを書き換えます。既存 DB は使いません。

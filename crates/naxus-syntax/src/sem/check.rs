@@ -15,6 +15,39 @@ use crate::sem::types::{
 const ALLOWED_BINOPS: &[&str] = &["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!="];
 
 pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
+    di.ownership = Default::default();
+    // Materialize signature types before checking callers, independently of
+    // class order or the presence of a matching construction in a body.
+    let mut concrete = HashMap::new();
+    for class in di.classes.values().filter(|c| c.type_params.is_empty()) {
+        for method in &class.methods {
+            if !method.type_params.is_empty()
+                || crate::sem::applied::is_expression_factory(di, &class.name, method)
+            {
+                continue;
+            }
+            for ty in method
+                .params
+                .iter()
+                .map(|p| &p.type_name)
+                .chain(&method.return_type_name)
+            {
+                let Some((name, args)) = super::types::split_angle_type(ty) else {
+                    continue;
+                };
+                if let Some(decl) = di.structs.get(&name) {
+                    super::generics::ensure_monomorph_in_map(
+                        &mut concrete,
+                        &di.structs,
+                        decl,
+                        &args,
+                    )
+                    .map_err(|d| d.located(class, method.span))?;
+                }
+            }
+        }
+    }
+    di.structs.extend(concrete);
     let mut class_names: Vec<String> = di
         .classes
         .keys()
@@ -59,6 +92,7 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
             let param_types =
                 method_param_types(di, method).map_err(|d| d.located(&class, method.span))?;
             let mut projection_structs = HashMap::new();
+            let falls_through;
             {
                 let mut ctx = MethodCheck {
                     class: &class,
@@ -71,10 +105,37 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
                     in_callback: false,
                     projection_structs: &mut projection_structs,
                 };
-                check_block(&mut ctx, &method.body, &where_at)?;
+                falls_through = check_block(&mut ctx, &method.body, &where_at)?.is_some();
             }
             di.structs.extend(projection_structs);
-            infer_method_return(di, &class, method).map_err(|d| d.located(&class, method.span))?;
+            let result = infer_method_return(di, &class, method)
+                .map_err(|d| d.located(&class, method.span))?;
+            if falls_through && result != ValType::Void {
+                return Err(
+                    err(&where_at, "全ての経路で return または throw が必要です")
+                        .located(&class, method.span),
+                );
+            }
+            let forward_local = match method.body.stmts.as_slice() {
+                [
+                    ..,
+                    Stmt::Let {
+                        name,
+                        init:
+                            Some(Expr::New { .. } | Expr::MethodCall { .. } | Expr::StructLit { .. }),
+                        ..
+                    },
+                    Stmt::Return(Expr::Variable { name: returned, .. }),
+                ] if name == returned => Some(name.clone()),
+                _ => None,
+            };
+            di.ownership.methods.insert(
+                (class.name.clone(), method.name.clone()),
+                crate::ownership::MethodPlan {
+                    result,
+                    forward_local,
+                },
+            );
         }
     }
     for ((class, method), layers) in &di.decorator_artifacts.entries {
@@ -134,6 +195,11 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
         }
     }
     entry_run_return_type(di)?;
+    for (name, decl) in &di.structs {
+        if decl.type_params.is_empty() {
+            di.ownership.layout(name, &di.structs, &di.classes);
+        }
+    }
     Ok(())
 }
 

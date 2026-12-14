@@ -811,6 +811,8 @@ impl Parser {
         self.expect(&Token::LBrace, "{")?;
         let (entries, init) = if ty.name == "Map" {
             (self.parse_map_init_entries()?, StructInitializer::default())
+        } else if ty.name == "List" && self.check(&Token::RBrace) {
+            (Vec::new(), StructInitializer::default())
         } else {
             (Vec::new(), self.parse_struct_lit_fields(true)?)
         };

@@ -1,8 +1,8 @@
 //! Runtime objects: a heap block laid out like a struct, a generated drop
 //! function, and methods that take the block as `%this`.
 use super::{
-    Expr, FnEmit, HTTP_RESPONSE_STRUCT, ResolvedDi, ValType, emit_class_method,
-    llvm_field_begin_index, llvm_slots_for_field, llvm_val_type, method_symbol,
+    Expr, FnEmit, ResolvedDi, ValType, emit_class_method, llvm_field_begin_index,
+    llvm_slots_for_field, llvm_val_type, method_symbol,
 };
 use naxus_syntax::ast::{MethodDecl, StructDecl};
 use naxus_syntax::{
@@ -27,11 +27,12 @@ pub(super) fn with_object_layouts(di: &ResolvedDi) -> ResolvedDi {
             name.clone(),
             StructDecl {
                 decorators: Vec::new(),
-                name,
+                name: name.clone(),
                 type_params: Vec::new(),
                 fields: object_layout_fields(class),
             },
         );
+        out.ownership.layout(&name, &out.structs, &out.classes);
     }
     out
 }
@@ -171,6 +172,9 @@ impl FnEmit<'_> {
         self.emit_line("  call void @llvm.trap()".into());
         self.emit_line("  unreachable".into());
         self.start_block(ready);
+        self.emit_line(format!("  store %{layout} zeroinitializer, ptr {ptr}"));
+        let ty = ValType::Object(name.to_owned());
+        self.own_temp(&ptr, &ty);
         let mut slot = 0u32;
         for f in &decl.fields {
             let start = slot;
@@ -194,8 +198,7 @@ impl FnEmit<'_> {
                 _ => self.store_struct_field_value(&layout, &ptr, start, f, &v, &vt)?,
             }
         }
-        let ty = ValType::Object(name.to_owned());
-        self.own_temp(&ptr, &ty);
+
         Ok((ptr, ty))
     }
 
@@ -226,6 +229,13 @@ impl FnEmit<'_> {
         let chain = returns_receiver(class, m);
         let ret_ty = method_decl_return_type(di, class, m).map_err(|d| d.to_string())?;
         let mut arg_vals = vec![format!("ptr {recv_ptr}")];
+        let destination = if let ValType::Struct(name) = &ret_ty {
+            let out = self.struct_destination(name);
+            arg_vals.push(format!("ptr {out}"));
+            Some(out)
+        } else {
+            None
+        };
         for ((v, got), p) in values.into_iter().zip(&m.params) {
             match got {
                 ValType::Double => arg_vals.push(format!("double {v}")),
@@ -274,14 +284,8 @@ impl FnEmit<'_> {
         if matches!(ret_ty, ValType::Object(_)) {
             self.own_temp(&tmp, &ret_ty);
         }
-        if matches!(&ret_ty, ValType::Struct(name) if name == HTTP_RESPONSE_STRUCT) {
-            // A second call must not invalidate a previous Naxus result.
-            let local = self.fresh_tmp();
-            self.entry_allocas
-                .push(format!("  {local} = alloca %HttpResponse, align 8"));
-            self.move_response(&tmp, &local);
-            // emit_expr registers this struct once, including discarded hook results.
-            return Ok((local, ret_ty));
+        if let Some(out) = destination {
+            return Ok((out, ret_ty));
         }
         Ok((tmp, ret_ty))
     }

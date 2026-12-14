@@ -1,5 +1,6 @@
 """Run the PG entry against a fresh, socket-only server. Never use the user's DB."""
 import os
+import json
 from pathlib import Path
 from shutil import copytree
 from subprocess import run, check_output
@@ -13,15 +14,8 @@ def pg_config(option):
 def test_cqrs(project, sock, db, lib):
     source = Path(project) / "cqrs-strict"
     copytree("examples/cqrs-strict", source)
-    run([*db, "-c", """
-        CREATE ROLE naxus_reader LOGIN;
-        CREATE ROLE naxus_writer LOGIN;
-        CREATE TABLE articles(id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY);
-        GRANT USAGE ON SCHEMA public TO naxus_reader, naxus_writer;
-        GRANT SELECT ON articles TO naxus_reader;
-        GRANT SELECT, INSERT ON articles TO naxus_writer;
-    """], check=True)
-    for role, name in [("reader", "query-settings"), ("writer", "pg-settings")]:
+    run([*db, "-c", (source / "schema.sql").read_text()], check=True)
+    for name in ("query-settings", "pg-settings"):
         cfg = source / (name + ".nx")
         cfg.write_text(cfg.read_text().replace('dbname=naxus_cqrs', 'host=' + sock + ' dbname=postgres'))
     reader = list(db)
@@ -32,8 +26,8 @@ def test_cqrs(project, sock, db, lib):
     main = source / "main.nx"
     original = main.read_text()
     for mode in ("arena", "stack"):
-        for case in ("success", "throw", "quoted-name", "projection", "wrong-role", "http"):
-            run([*db, "-c", "TRUNCATE articles"], check=True)
+        for case in ("success", "throw", "execute-failure", "quoted-name", "projection", "wrong-role", "http"):
+            run([*db, "-c", "TRUNCATE articles RESTART IDENTITY"], check=True)
             if case == "projection":
                 run([*db, "-c", "INSERT INTO articles OVERRIDING SYSTEM VALUE VALUES (42)"], check=True)
             cfg = source / "query-settings.nx"
@@ -44,6 +38,11 @@ def test_cqrs(project, sock, db, lib):
             if case == "throw":
                 app = app.replace("let second = new AddArticle { reject: false }",
                                   "let second = new AddArticle { reject: true }")
+            repo = source / "article-command-repository.nx"
+            original_repo = repo.read_text()
+            if case == "execute-failure":
+                # A failed non-returning statement must roll back the preceding insert.
+                repo.write_text(original_repo.replace("return id;", 'this.db.execute("UPDATE articles SET version=version+1"); this.db.execute("UPDATE missing_table SET id=1"); return id;'))
             if case == "quoted-name":
                 app = app.replace('table: "articles"', 'table: "articles; DROP TABLE articles"')
             main.write_text(app)
@@ -59,10 +58,26 @@ def test_cqrs(project, sock, db, lib):
                  "-L", lib, "-Wl,-rpath,"+str(lib), "-lpq", "-o", exe], check=True)
             result = run([exe], text=True, capture_output=True)
             cfg.write_text(settings)
-            if case == "wrong-role":
+            repo.write_text(original_repo)
+            if case == "execute-failure":
+                assert result.returncode == 1 and "unhandled error" in result.stderr, result
+            elif case == "wrong-role":
                 assert result.returncode == 255 and not result.stdout and "lifecycle open failed" in result.stderr, result
+            elif case == "http":
+                assert result.returncode == 0, result
+                lines = result.stdout.splitlines()
+                assert lines[:4] == (entry.parent / "expected.stdout").read_text().splitlines(), result
+                assert [line.split(" ")[0] for line in lines[4:]] == [
+                    "201", "200", "409", "404", "500", "200", "200", "400"], result
+                created, updated, found, all_rows = [json.loads(lines[i].split(" ", 1)[1]) for i in (4, 5, 9, 10)]
+                assert created["id"] == updated["id"] and created["title"] == "123", created
+                assert created["version"] == 1 and updated["version"] == 2
+                assert created["createdAt"] == updated["createdAt"]
+                assert created["updatedAt"] != updated["updatedAt"]
+                assert updated["title"] == "Naxus's \"記事\"" and updated["body"] == "a\nb", updated
+                assert updated == found and found in all_rows and len(all_rows) == 3, result
             elif case == "projection":
-                assert result.returncode == 0 and result.stdout.split() == ["42", "1", "2", "3", "1"], result
+                assert result.returncode == 0 and result.stdout.split() == ["42", "1", "1", "2", "1"], result
             elif case == "throw":
                 assert result.returncode == 7 and result.stdout.split() == ["0", "0", "1", "1"], result
             elif case == "quoted-name":
@@ -70,7 +85,7 @@ def test_cqrs(project, sock, db, lib):
             else:
                 assert result.returncode == 0 and result.stdout == (entry.parent / "expected.stdout").read_text(), result
             actual = check_output([*db, "-c", "SELECT count(*) FROM articles"], text=True).strip()
-            assert actual == {"throw": "0", "wrong-role": "0", "projection": "3"}.get(case, "2"), (mode, case, actual)
+            assert actual == {"http": "3", "execute-failure": "0", "throw": "0", "wrong-role": "0", "projection": "3"}.get(case, "2"), (mode, case, actual)
     print("CQRS PostgreSQL: role separation, visibility, CLI/HTTP atomic rollback and quoted names passed")
 
 

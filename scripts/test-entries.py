@@ -25,10 +25,13 @@ def execute(source, expected, code=0, stack=False, http=False):
         cmd.append("--di-stack")
     run(cmd, check=True)
     run(["llvm-as", ir, "-o", "/dev/null"], check=True)
-    run(["xcrun", "clang", "-Wno-override-module", "-fsanitize=address", ir,
+    ir.write_text(ir.read_text().replace("@malloc(", "@tracked_malloc(").replace("@free(", "@tracked_free("))
+    run(["xcrun", "clang", "-Wno-override-module", "-fsanitize=address",
+         "-include", "scripts/track-alloc.h", "scripts/track-alloc.c", ir,
          "runtime/naxus_rt.c", *([root / "http.c", root / "paths.c", "runtime/naxus_map.c"] if http else []), "-o", binary], check=True)
     result = run([binary], text=True, capture_output=True)
     assert result.returncode == code, (result.returncode, result.stdout, result.stderr)
+    assert "live=0\n" in result.stderr, result
     assert result.stdout.split() == expected.split(), (result.stdout, expected)
     if code == 1:
         assert "naxus:" in result.stderr
@@ -161,12 +164,16 @@ put("http.c", r'''
 typedef struct {const char *data; unsigned long len;} Str;
 typedef struct {Str *method, *path, *query, *body; void *headers;} Req;
 typedef struct {double status; Str *body, *content;} Res;
-double naxus_http_serve(double port, void *ctx, const Res *(*cb)(void*,const Req*)) {
+double naxus_http_serve(double port, void *ctx, const Res *(*cb)(void*,Res*,const Req*)) {
     const char *paths[]={"/list","/export","/fail","/missing","/list"};
     for(int i=0; i<5; i++){
         Str get={"GET",3}, path={paths[i],strlen(paths[i])}, empty={"",0};
         Req req={&get,&path,&empty,&empty,NULL};
-        printf("%.0f\n",cb(ctx,&req)->status);
+        extern void naxus_string_free(Str *);
+        Res out={0};
+        printf("%.0f\n",cb(ctx,&out,&req)->status);
+        naxus_string_free(out.body);
+        naxus_string_free(out.content);
     }
     return 0;
 }
@@ -214,6 +221,13 @@ expected = """
 +Global -Global 404
 +Global +Audit body -Audit -Global 200"""
 execute(app, expected, http=True)
+# App-level after() fails after the controller has populated the caller's output.
+global_file = root / "global.nx"
+original = global_file.read_text()
+global_file.write_text(original.replace('after(): void {console.log("-Global");}',
+                                        'after() {console.log("-Global"); return -1.0;}'))
+execute(app, expected.replace("-Global 200", "-Global !Global 500").replace("-Global 404", "-Global !Global 500"), http=True)
+global_file.write_text(original)
 execute(app.replace("Gateway","Users").replace("gateway.nx","users.nx"), expected, http=True)
 reject(app.replace("private g: Global, ", ""), "直接注入")
 put("users.nx",controller.replace("@UseInterceptor(Limit)", "@UseInterceptor(Audit)"))
@@ -375,8 +389,8 @@ driver = root / "http.c"
 driver.write_text(driver.read_text()
     .replace('"/list","/export","/fail","/missing","/list"',
              '"/users/list","/users/detail","/users/list","/missing","/users/list"')
-    .replace('printf("%.0f\\n",cb(ctx,&req)->status);',
-             'const Res *r=cb(ctx,&req); printf("%.0f %s\\n",r->status,r->body->data);'))
+    .replace('printf("%.0f\\n",cb(ctx,&out,&req)->status);',
+             'const Res *r=cb(ctx,&out,&req); printf("%.0f %s\\n",r->status,r->body->data);'))
 execute(Path("examples/interceptors/main.nx"), """
 request users done success 200 alice
 request users 2 failed error 404 user not found

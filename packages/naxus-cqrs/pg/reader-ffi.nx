@@ -1,3 +1,5 @@
 extern function naxus_pg_connect_reader(conninfo: string): native;
 extern function naxus_pg_count_rows(handle: native, table: string): double;
 extern function naxus_pg_read_rows(handle: native, projection: string): native;
+
+extern function naxus_pg_read_where(handle: native, projection: string, field: string, value: string): native;

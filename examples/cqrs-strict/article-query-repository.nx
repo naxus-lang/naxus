@@ -1,3 +1,8 @@
+import { DatabaseError } from 'packages/naxus-cqrs/pg/database-error';
+import { Article } from './article.nx';
+import { FindArticle } from './find-article.nx';
+import { ListArticles } from './list-articles.nx';
+import { ArticleMissing } from './article-missing.nx';
 import { Tables } from './tables.nx';
 import { ArticleRow } from './article-row.nx';
 import { QueryRepository } from 'packages/naxus-cqrs/query-repository';
@@ -14,4 +19,19 @@ class ArticleQueryRepository {
   }
 
   count(table: string): double { return this.db.count(table); }
+
+  find(query: FindArticle): Article {
+    let rows = Json.decode<List<Article>>(this.db.whereEqual("id,slug,title,description,body,createdAt,updatedAt,version:articles", "slug", query.slug));
+    if (Json.peekDecodeOk() == false) { throw new DatabaseError { operation: "find" }; }
+    if (rows.length() == 0) { throw new ArticleMissing { slug: query.slug }; }
+    return rows[0];
+  }
+
+  list(query: ListArticles): List<Article> {
+    let articles = Tables.articles;
+    if (query.title != "") {
+      return Json.decode<List<Article>>(this.db.whereEqual("id,slug,title,description,body,createdAt,updatedAt,version:articles", "title", query.title));
+    }
+    return this.db.from(articles).select(articles.id, articles.slug, articles.title, articles.description, articles.body, articles.createdAt, articles.updatedAt, articles.version).many();
+  }
 }

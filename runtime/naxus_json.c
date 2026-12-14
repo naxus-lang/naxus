@@ -99,8 +99,35 @@ static int parse_string(const char **inp, char **out) {
         if (c == '\\') {
             c = *p++;
             if (c == 'u') {
-                p += 4;
-                continue;
+                unsigned code = 0;
+                for (int j = 0; j < 4; ++j) {
+                    unsigned char digit = (unsigned char)*p;
+                    if (!isxdigit(digit)) { free(buf); return 0; }
+                    code = code * 16 + (isdigit(digit) ? digit - '0' : tolower(digit) - 'a' + 10);
+                    p++;
+                }
+                if (code == 0 || (code >= 0xd800 && code <= 0xdfff)) { free(buf); return 0; }
+                if (len + 4 >= cap) {
+                    cap *= 2;
+                    char *next = realloc(buf, cap);
+                    if (!next) { free(buf); return 0; }
+                    buf = next;
+                }
+                if (code >= 2048) buf[len++] = 0xe0 | (code >> 12);
+                if (code >= 128) {
+                    buf[len++] = (code >= 2048 ? 0x80 : 0xc0) | ((code >> 6) & 63);
+                    c = 0x80 | (code & 63);
+                } else c = (char)code;
+            } else {
+                switch (c) {
+                case 'n': c = '\n'; break;
+                case 'r': c = '\r'; break;
+                case 't': c = '\t'; break;
+                case 'f': c = '\f'; break;
+                case 'b': c = '\b'; break;
+                case '"': case '\\': case '/': break;
+                default: free(buf); return 0;
+                }
             }
         }
         if (len + 1 >= cap) {
@@ -561,4 +588,79 @@ int naxus_json_fill_map_string(const NaxusJsonValue *obj, void *map_inst) {
         }
     }
     return 0;
+}
+// Offsets are computed by LLVM from the target layout. Encoding borrows rows.
+#include <stdio.h>
+#include <math.h>
+typedef struct { const NaxusString *key; size_t offset; int kind; } JsonField;
+typedef struct { char *data; size_t len, cap; } JsonWriter;
+extern long long naxus_list_ptr_len(void *);
+extern void *naxus_list_ptr_get(void *, long long);
+extern NaxusString *naxus_string_from_owned_cstr(char *);
+
+static void write_byte(JsonWriter *w, char byte) {
+    if (w->len == w->cap) {
+        if (w->cap > (size_t)-1 / 2) abort();
+        w->cap = w->cap ? 2 * w->cap : 128;
+        w->data = realloc(w->data, w->cap);
+        if (!w->data) abort();
+    }
+    w->data[w->len++] = byte;
+}
+
+static void write_text(JsonWriter *w, const char *text) {
+    while (*text) write_byte(w, *text++);
+}
+
+static void write_quoted(JsonWriter *w, const NaxusString *s) {
+    write_byte(w, '"');
+    for (size_t i = 0; s && i < s->len; ++i) {
+        unsigned char ch = s->data[i];
+        if (ch < 32) {
+            char escape[7];
+            snprintf(escape, sizeof escape, "\\u%04x", ch);
+            write_text(w, escape);
+        } else {
+            if (ch == '"' || ch == '\\') write_byte(w, '\\');
+            write_byte(w, ch);
+        }
+    }
+    write_byte(w, '"');
+}
+
+NaxusString *naxus_json_encode(void *value, int list, const JsonField *fields, size_t n) {
+    JsonWriter w = {0};
+    long long len = list ? naxus_list_ptr_len(value) : 1;
+    if (list) write_byte(&w, '[');
+    for (long long i = 0; i < len; ++i) {
+        if (i) write_byte(&w, ',');
+        write_byte(&w, '{');
+        const char *row = list ? naxus_list_ptr_get(value, i) : value;
+        for (size_t j = 0; j < n; ++j) {
+            const void *field = row + fields[j].offset;
+            if (j) write_byte(&w, ',');
+            write_quoted(&w, fields[j].key);
+            write_byte(&w, ':');
+            char number[64];
+            switch (fields[j].kind) {
+            case 0: write_quoted(&w, *(const NaxusString *const *)field); break;
+            case 1:
+                snprintf(number, sizeof number, "%lld", *(const long long *)field);
+                write_text(&w, number);
+                break;
+            case 2: {
+                double d = *(const double *)field;
+                snprintf(number, sizeof number, "%.17g", d);
+                write_text(&w, isfinite(d) ? number : "null");
+                break;
+            }
+            case 3: write_text(&w, *(const unsigned char *)field ? "true" : "false"); break;
+            default: abort();
+            }
+        }
+        write_byte(&w, '}');
+    }
+    if (list) write_byte(&w, ']');
+    write_byte(&w, 0);
+    return naxus_string_from_owned_cstr(w.data);
 }

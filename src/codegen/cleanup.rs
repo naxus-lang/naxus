@@ -1,7 +1,6 @@
 //! Temporary values live through the full expression. A binding either adopts
 //! the temporary or takes the previous binding's ownership on this path.
-use super::{Expr, FnEmit, ResolvedDi, ValType, llvm_slots_for_field, llvm_slots_for_type_name};
-use std::collections::HashSet;
+use super::{Expr, FnEmit, ResolvedDi, ValType, llvm_slots_for_type_name};
 use std::fmt::Write;
 
 #[cfg(test)]
@@ -37,39 +36,90 @@ pub(super) fn owned_fields(
     start: usize,
     out: &mut Vec<(usize, String)>,
 ) {
-    let mut slot = start;
-    for field in &di.structs[name].fields {
-        let payload = slot + usize::from(field.nullable && field.type_name != "string");
-        let val = format!("%value.{payload}");
-        let action = match field.type_name.as_str() {
-            "string" => Some(format!("@naxus_string_free(ptr {val})")),
-            "Map" => Some(format!("@naxus_map_free(ptr {val})")),
-            "List" => field.type_args.first().map(|ty| list_drop(ty, &val)),
-            nested if di.structs.contains_key(nested) => {
-                owned_fields(di, nested, payload, out);
-                None
-            }
-            nested if naxus_syntax::runtime_object(di, nested).is_some() => {
-                Some(format!("@naxus_drop_object_{nested}(ptr {val})"))
-            }
-            _ => None,
+    use naxus_syntax::ownership::Resource::*;
+    for (offset, resource) in &di.ownership.fields[name] {
+        let slot = start + offset;
+        let val = format!("%value.{slot}");
+        let action = match resource {
+            String => format!("@naxus_string_free(ptr {val})"),
+            Map(_) => format!("@naxus_map_free(ptr {val})"),
+            List(ty) => list_drop(ty, &val),
+            Object(nested) => format!("@naxus_drop_object_{nested}(ptr {val})"),
         };
-        if let Some(action) = action {
-            out.push((payload, action));
-        }
-        slot += llvm_slots_for_field(field, di).len();
+        out.push((slot, action));
     }
 }
 
-pub(super) fn emit_drop_functions(out: &mut String, di: &ResolvedDi, rows: &HashSet<String>) {
-    let mut callbacks = rows.clone();
-    callbacks.insert(super::HTTP_RESPONSE_STRUCT.to_owned());
-    for st in di.structs.values().filter(|s| s.type_params.is_empty()) {
-        for field in &st.fields {
-            if field.type_name == "List" {
-                callbacks.extend(field.type_args.iter().cloned());
+pub(super) fn list_suffix(ty: &str) -> &str {
+    match ty {
+        "int" | "string" => ty,
+        "double" => "f64",
+        "boolean" => "bool",
+        _ => "ptr",
+    }
+}
+
+fn emit_copy(out: &mut String, di: &ResolvedDi, name: &str) {
+    use naxus_syntax::ownership::Resource;
+    writeln!(
+        out,
+        r#"define internal void @nx.copy.{name}(ptr %dst, ptr %src) {{
+  %value = load %{name}, ptr %src, align 1
+  store %{name} %value, ptr %dst, align 1"#
+    )
+    .unwrap();
+    for (slot, r) in &di.ownership.fields[name] {
+        let clone = match r {
+            Resource::String => format!("@naxus_string_dup(ptr %old{slot})"),
+            Resource::Map(ty) | Resource::List(ty) => {
+                let callback = if di.structs.contains_key(ty) {
+                    format!("@nx.clone.{ty}")
+                } else {
+                    "null".into()
+                };
+                let kind = if matches!(r, Resource::Map(_)) {
+                    "map".into()
+                } else {
+                    format!("list_{}", list_suffix(ty))
+                };
+                format!("@naxus_{kind}_clone(ptr %old{slot}, ptr {callback})")
             }
-        }
+            Resource::Object(_) => unreachable!("objects cannot be stored in value types"),
+        };
+        writeln!(
+            out,
+            r#"  %field{slot} = getelementptr %{name}, ptr %dst, i32 0, i32 {slot}
+  %old{slot} = load ptr, ptr %field{slot}, align 1
+  %new{slot} = call ptr {clone}
+  store ptr %new{slot}, ptr %field{slot}, align 1"#
+        )
+        .unwrap();
+    }
+    writeln!(
+        out,
+        r#"  ret void
+}}
+define internal ptr @nx.clone.{name}(ptr %src) {{
+  %end = getelementptr %{name}, ptr null, i32 1
+  %size = ptrtoint ptr %end to i64
+  %dst = call ptr @malloc(i64 %size)
+  call void @nx.copy.{name}(ptr %dst, ptr %src)
+  ret ptr %dst
+}}"#
+    )
+    .unwrap();
+}
+
+pub(super) fn emit_drop_functions(out: &mut String, di: &ResolvedDi) {
+    for kind in [
+        "map",
+        "list_int",
+        "list_string",
+        "list_bool",
+        "list_f64",
+        "list_ptr",
+    ] {
+        writeln!(out, "declare ptr @naxus_{kind}_clone(ptr, ptr)").unwrap();
     }
     let mut names: Vec<_> = di.structs.keys().collect();
     names.sort();
@@ -78,9 +128,9 @@ pub(super) fn emit_drop_functions(out: &mut String, di: &ResolvedDi, rows: &Hash
         if !di.structs[name].type_params.is_empty() || name.starts_with("obj.") {
             continue;
         }
+        emit_copy(out, di, name);
         let mut fields = Vec::new();
         owned_fields(di, name, 0, &mut fields);
-        let _ = &callbacks;
         writeln!(
             out,
             "define internal void @naxus_drop_fields_{name}(ptr %row) {{"
@@ -142,7 +192,7 @@ impl FnEmit<'_> {
     }
 
     pub(super) fn bind_aggregate(&mut self, name: &str, expr: &Expr, value: &str, ty: &ValType) {
-        if matches!(expr, Expr::Field { .. }) {
+        if naxus_syntax::ownership::binding(expr, ty) == naxus_syntax::ownership::Action::Borrow {
             // A field binding borrows. Extend temporary storage backing the
             // view to the end of this block. An index is an owned copy.
             let mut i = 0;
@@ -178,25 +228,6 @@ impl FnEmit<'_> {
         true
     }
 
-    pub(super) fn require_copyable_fields(&self, name: &str) -> Result<(), String> {
-        let di = self.di.expect("checked struct");
-        for f in &di.structs[name].fields {
-            match f.type_name.as_str() {
-                "List" | "Map" => {
-                    return Err(format!(
-                        "{name}.{} のコレクションを暗黙に複製できません",
-                        f.name
-                    ));
-                }
-                nested if di.structs.contains_key(nested) => {
-                    self.require_copyable_fields(nested)?
-                }
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-
     pub(super) fn move_into_field(
         &mut self,
         parent: &str,
@@ -217,9 +248,7 @@ impl FnEmit<'_> {
 
     pub(super) fn own_temp(&mut self, value: &str, ty: &ValType) {
         if let ValType::Struct(name) = ty {
-            let mut fields = Vec::new();
-            owned_fields(self.di.expect("checked struct"), name, 0, &mut fields);
-            if fields.is_empty() {
+            if !self.di.expect("checked struct").ownership.needs_drop(name) {
                 return;
             }
         }

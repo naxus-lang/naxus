@@ -121,9 +121,7 @@ fn void_fallthrough_and_http_response_cleanup() {
     assert_eq!(noop.matches("@naxus_drop_fields_HttpResponse(").count(), 1);
     assert!(noop.ends_with("ret void"));
     let handle = body(&ir, "define ptr @App_handle(");
-    assert!(
-        handle.find("@Logger_close(").unwrap()
-            < handle.find("@naxus.http.response.scratch").unwrap()
-    );
-    assert!(handle.ends_with("ret ptr @naxus.http.response.scratch"));
+    assert!(handle.find("@Logger_close(").unwrap() < handle.find("ret ptr %nx.out").unwrap());
+    assert!(handle.ends_with("ret ptr %nx.out"));
+    assert!(!ir.contains("@naxus.http.response.scratch"));
 }

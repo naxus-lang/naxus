@@ -1,3 +1,5 @@
+import { ArticleMissing } from '../article-missing.nx';
+import { DatabaseError } from 'packages/naxus-cqrs/pg/database-error.nx';
 import { Interceptor } from 'stdlib/di/interceptor';
 import { HttpResponse } from 'stdlib/http/http-response';
 import { ArticleRejected } from '../article-rejected.nx';
@@ -6,5 +8,13 @@ import { ArticleRejected } from '../article-rejected.nx';
 class ArticleErrors {
   error(e: ArticleRejected): HttpResponse {
     return new HttpResponse { status: 409.0, body: "rejected", contentType: "" };
+  }
+
+  error(e: ArticleMissing): HttpResponse {
+    return new HttpResponse { status: 404.0, body: "missing", contentType: "" };
+  }
+
+  error(e: DatabaseError): HttpResponse {
+    return new HttpResponse { status: 500.0, body: "database error", contentType: "" };
   }
 }

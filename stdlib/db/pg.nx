@@ -1,6 +1,6 @@
 import { PgQuery } from './pg-query.nx';
 import { PgTable } from 'packages/naxus-db-orm/pg-table.nx';
-import { naxus_pg_ds_begin_request_txn, naxus_pg_ds_end_request_txn, naxus_pg_connect, naxus_pg_close, naxus_pg_scalar, naxus_pg_ds_query_json, naxus_string_from_owned_cstr } from 'packages/naxus-db-orm/pg-ffi.nx';
+import { naxus_pg_bound_rows, naxus_pg_execute, naxus_pg_ds_begin_request_txn, naxus_pg_ds_end_request_txn, naxus_pg_connect, naxus_pg_close, naxus_pg_scalar, naxus_pg_ds_query_json, naxus_string_from_owned_cstr } from 'packages/naxus-db-orm/pg-ffi.nx';
 
 class Pg {
   private handle: native;
@@ -31,6 +31,12 @@ class Pg {
   query(sql: string): string {
     return naxus_string_from_owned_cstr(naxus_pg_ds_query_json(this.handle, sql));
   }
+
+  boundRows(sql: string, param: string): string {
+    return naxus_string_from_owned_cstr(naxus_pg_bound_rows(this.handle, sql, param));
+  }
+
+  execute(sql: string): double { return naxus_pg_execute(this.handle, sql); }
 
   begin(): double {
     return naxus_pg_ds_begin_request_txn(this.handle);

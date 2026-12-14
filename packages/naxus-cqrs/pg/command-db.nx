@@ -1,3 +1,4 @@
+import { DatabaseError } from './database-error.nx';
 import { CommandStore } from '../command-store.nx';
 import { Pg } from 'stdlib/db/pg';
 
@@ -5,6 +6,16 @@ import { Pg } from 'stdlib/db/pg';
 @CommandStore(Pg)
 class CommandDb {
   constructor(private pg: Pg) {}
+
+  execute(sql: string): void {
+    if (this.pg.execute(sql) != 0.0) { throw new DatabaseError { operation: "execute" }; }
+  }
+
+  returning(sql: string, param: string): string {
+    let result = this.pg.boundRows(sql, param);
+    if (result == "") { throw new DatabaseError { operation: "returning" }; }
+    return result;
+  }
 
   scalar(sql: string): double { return this.pg.scalar(sql); }
   query(sql: string): string { return this.pg.query(sql); }

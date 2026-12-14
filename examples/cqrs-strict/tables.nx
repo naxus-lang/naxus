@@ -3,5 +3,12 @@ import { Schema } from 'packages/naxus-db-orm/schema';
 namespace Tables {
   const articles = Schema.table("articles", {
     id: Schema.integer(),
+    slug: Schema.text(),
+    title: Schema.text(),
+    description: Schema.text(),
+    body: Schema.text(),
+    createdAt: Schema.text(),
+    updatedAt: Schema.text(),
+    version: Schema.integer(),
   });
 }

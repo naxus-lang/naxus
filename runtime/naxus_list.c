@@ -508,3 +508,67 @@ void *naxus_list_ptr_take_at(void *list, long long index) {
     ptr_remove_at(l, (size_t)index);
     return item;
 }
+void *naxus_list_string_clone(void *list, void *(*clone)(void *)) {
+    NaxusListString *src = list;
+    if (!src) return NULL;
+    NaxusListString *dst = naxus_list_string_new();
+    if (!dst) abort();
+    (void)clone;
+    for (size_t i = 0; i < src->len; i++) {
+        NaxusString s = {src->items[i], strlen(src->items[i])};
+        naxus_list_string_push(dst, &s);
+        if (dst->len != i + 1) abort();
+    }
+    return dst;
+}
+
+void *naxus_list_int_clone(void *list, void *(*clone)(void *)) {
+    NaxusListInt *src = list;
+    if (!src) return NULL;
+    NaxusListInt *dst = naxus_list_int_new();
+    if (!dst) abort();
+    (void)clone;
+    for (size_t i = 0; i < src->len; i++) {
+        naxus_list_int_push(dst, src->items[i]);
+        if (dst->len != i + 1) abort();
+    }
+    return dst;
+}
+
+void *naxus_list_bool_clone(void *list, void *(*clone)(void *)) {
+    NaxusListBool *src = list;
+    if (!src) return NULL;
+    NaxusListBool *dst = naxus_list_bool_new();
+    if (!dst) abort();
+    (void)clone;
+    for (size_t i = 0; i < src->len; i++) {
+        naxus_list_bool_push(dst, src->items[i]);
+        if (dst->len != i + 1) abort();
+    }
+    return dst;
+}
+
+void *naxus_list_f64_clone(void *list, void *(*clone)(void *)) {
+    NaxusListF64 *src = list;
+    if (!src) return NULL;
+    NaxusListF64 *dst = naxus_list_f64_new();
+    if (!dst) abort();
+    (void)clone;
+    for (size_t i = 0; i < src->len; i++) {
+        naxus_list_f64_push(dst, src->items[i]);
+        if (dst->len != i + 1) abort();
+    }
+    return dst;
+}
+
+void *naxus_list_ptr_clone(void *list, void *(*clone)(void *)) {
+    NaxusListPtr *src = list;
+    if (!src) return NULL;
+    NaxusListPtr *dst = naxus_list_ptr_new();
+    if (!dst) abort();
+    for (size_t i = 0; i < src->len; i++) {
+        naxus_list_ptr_push(dst, clone(src->items[i]));
+        if (dst->len != i + 1) abort();
+    }
+    return dst;
+}

@@ -1,9 +1,10 @@
+import { DatabaseError } from './database-error.nx';
 import { QueryStore } from '../query-store.nx';
 import { Lifecycle } from 'stdlib/di/lifecycle';
 import { PgTable } from 'packages/naxus-db-orm/pg-table';
 import { QueryRows } from './query-rows.nx';
 import { naxus_string_from_owned_cstr, naxus_pg_close } from 'packages/naxus-db-orm/pg-ffi.nx';
-import { naxus_pg_connect_reader, naxus_pg_count_rows, naxus_pg_read_rows } from './reader-ffi.nx';
+import { naxus_pg_read_where, naxus_pg_connect_reader, naxus_pg_count_rows, naxus_pg_read_rows } from './reader-ffi.nx';
 
 @Lifecycle()
 @QueryStore()
@@ -30,7 +31,15 @@ class QueryDb {
   }
 
   rows(projection: string): string {
-    return naxus_string_from_owned_cstr(naxus_pg_read_rows(this.handle, projection));
+    let result = naxus_string_from_owned_cstr(naxus_pg_read_rows(this.handle, projection));
+    if (result == "") { throw new DatabaseError { operation: "read" }; }
+    return result;
+  }
+
+  whereEqual(projection: string, field: string, value: string): string {
+    let result = naxus_string_from_owned_cstr(naxus_pg_read_where(this.handle, projection, field, value));
+    if (result == "") { throw new DatabaseError { operation: "read" }; }
+    return result;
   }
 
   count(table: string): double {

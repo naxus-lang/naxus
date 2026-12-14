@@ -457,3 +457,19 @@ test "${code}" -eq 15
 description = "クラス合成・直接 DI と生成した Bus の AOT 検証（DB 検証は aot-pg-isolated）"
 depends = ["build"]
 run = "python3 scripts/test-cqrs.py"
+
+[tasks.aot-ownership]
+depends = ["build"]
+run = "python3 scripts/test-values.py ownership"
+
+[tasks.aot-returns]
+depends = ["build"]
+run = "python3 scripts/test-values.py returns"
+
+[tasks.aot-strings]
+depends = ["build"]
+run = "python3 scripts/test-values.py strings"
+
+[tasks.aot-compiler-mini]
+depends = ["build"]
+run = "python3 scripts/test-values.py compiler-mini"

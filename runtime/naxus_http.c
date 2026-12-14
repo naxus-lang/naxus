@@ -1,4 +1,5 @@
 #include <stdio.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -22,6 +23,8 @@ typedef struct {
 } NaxusHttpRequest;
 
 extern void *naxus_map_new(void);
+extern void naxus_map_free(void *);
+extern void naxus_string_free(NaxusString *);
 extern double naxus_map_set_string(void *inst, const NaxusString *key, const NaxusString *val);
 
 typedef struct {
@@ -32,7 +35,7 @@ typedef struct {
 
 extern NaxusString *naxus_string_from_cstr(const char *s);
 
-typedef const NaxusHttpResponse *(*NaxusHttpHandleFn)(void *inst, const NaxusHttpRequest *req);
+typedef const NaxusHttpResponse *(*NaxusHttpHandleFn)(void *inst, NaxusHttpResponse *out, const NaxusHttpRequest *req);
 
 static int parse_request_line(
     const char *buf,
@@ -428,6 +431,22 @@ NaxusString *naxus_http_get(const NaxusString *url) {
     return naxus_string_from_cstr(sep + 4);
 }
 
+// A disconnected peer must not bypass response cleanup.
+static int send_all(int fd, const char *data, size_t n) {
+    int flags = 0;
+#ifdef MSG_NOSIGNAL
+    flags = MSG_NOSIGNAL;
+#endif
+    while (n) {
+        ssize_t written = send(fd, data, n, flags);
+        if (written < 0 && errno == EINTR) continue;
+        if (written <= 0) return 0;
+        data += written;
+        n -= (size_t)written;
+    }
+    return 1;
+}
+
 static void send_response(
     int fd,
     int code,
@@ -448,12 +467,8 @@ static void send_response(
         status,
         ctype,
         body_len);
-    if (hlen > 0) {
-        send(fd, hdr, (size_t)hlen, 0);
-    }
-    if (body_len > 0 && body != NULL) {
-        send(fd, body, body_len, 0);
-    }
+    if (hlen <= 0 || (size_t)hlen >= sizeof hdr) return;
+    if (send_all(fd, hdr, (size_t)hlen) && body) send_all(fd, body, body_len);
 }
 
 double naxus_http_serve(double port, void *inst, NaxusHttpHandleFn handle) {
@@ -492,6 +507,10 @@ double naxus_http_serve(double port, void *inst, NaxusHttpHandleFn handle) {
             perror("accept");
             continue;
         }
+#ifdef SO_NOSIGPIPE
+        int suppress_pipe = 1;
+        setsockopt(cli, SOL_SOCKET, SO_NOSIGPIPE, &suppress_pipe, sizeof suppress_pipe);
+#endif
         // TCP may split the headers and body across several reads.
         struct timeval timeout = { .tv_sec = 5 };
         setsockopt(cli, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
@@ -557,7 +576,8 @@ double naxus_http_serve(double port, void *inst, NaxusHttpHandleFn handle) {
             headers_map,
         };
 
-        const NaxusHttpResponse *resp = handle(inst, &req);
+        NaxusHttpResponse response = {0};
+        const NaxusHttpResponse *resp = handle(inst, &response, &req);
         int code = 404;
         const char *status = "Not Found";
         const char *body = "";
@@ -583,6 +603,9 @@ double naxus_http_serve(double port, void *inst, NaxusHttpHandleFn handle) {
             }
         }
         send_response(cli, code, status, content_type, body, body_len);
+        naxus_string_free((NaxusString *)response.body);
+        naxus_string_free((NaxusString *)response.content_type);
+        naxus_map_free(headers_map);
         close(cli);
     }
     close(srv);

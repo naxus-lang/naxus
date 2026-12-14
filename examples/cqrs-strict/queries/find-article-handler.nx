@@ -1,0 +1,10 @@
+import { QueryHandler } from 'packages/naxus-cqrs/query-handler.nx';
+import { ArticleQueryService } from '../article-query-service.nx';
+import { FindArticle } from '../find-article.nx';
+import { Article } from '../article.nx';
+
+@QueryHandler()
+class FindArticleHandler {
+  constructor(private service: ArticleQueryService) {}
+  handle(query: FindArticle): Article { return this.service.find(query); }
+}

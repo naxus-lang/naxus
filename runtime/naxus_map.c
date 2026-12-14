@@ -21,16 +21,15 @@ typedef enum MapValKind {
 } MapValKind;
 
 typedef struct MapInst {
+    struct MapEntry *head;
     void (*drop_value)(void *);
 } MapInst;
 
 typedef struct MapEntry {
-    void *inst;
     char *key_data;
     unsigned long key_len;
     MapValKind kind;
-    char *str_data;
-    unsigned long str_len;
+    NaxusString str;
     double point_x;
     double point_y;
     long long int_val;
@@ -40,7 +39,6 @@ typedef struct MapEntry {
     struct MapEntry *next;
 } MapEntry;
 
-static MapEntry *map_head = NULL;
 
 static int naxus_str_eq(const NaxusString *a, const char *key_data, unsigned long key_len) {
     if (a == NULL || a->data == NULL) {
@@ -79,8 +77,8 @@ void *naxus_map_new_with_drop(void (*drop_value)(void *)) {
 static void release_value(void *inst, MapEntry *entry) {
     MapInst *map = inst;
     if (entry->kind == MAP_VAL_STRING) {
-        free(entry->str_data);
-        entry->str_data = NULL;
+        free((void *)entry->str.data);
+        entry->str.data = NULL;
     } else if (entry->kind == MAP_VAL_PTR && entry->ptr_val != NULL) {
         if (map != NULL && map->drop_value != NULL) {
             map->drop_value(entry->ptr_val);
@@ -92,13 +90,9 @@ static void release_value(void *inst, MapEntry *entry) {
 
 void naxus_map_free(void *inst) {
     if (inst == NULL) return;
-    MapEntry **link = &map_head;
+    MapEntry **link = &((MapInst *)inst)->head;
     while (*link != NULL) {
         MapEntry *entry = *link;
-        if (entry->inst != inst) {
-            link = &entry->next;
-            continue;
-        }
         *link = entry->next;
         release_value(inst, entry);
         free(entry->key_data);
@@ -108,11 +102,12 @@ void naxus_map_free(void *inst) {
 }
 
 static MapEntry *find_entry(void *inst, const NaxusString *key) {
+    if (inst == NULL) return NULL;
     if (key == NULL) {
         return NULL;
     }
-    for (MapEntry *e = map_head; e != NULL; e = e->next) {
-        if (e->inst == inst && naxus_str_eq(key, e->key_data, e->key_len)) {
+    for (MapEntry *e = ((MapInst *)inst)->head; e != NULL; e = e->next) {
+        if (naxus_str_eq(key, e->key_data, e->key_len)) {
             return e;
         }
     }
@@ -133,29 +128,28 @@ double naxus_map_set_string(void *inst, const NaxusString *key, const NaxusStrin
         if (new_val == NULL) {
             return 1.0;
         }
-        free(e->str_data);
-        e->str_data = new_val;
-        e->str_len = val->len;
+        free((void *)e->str.data);
+        e->str.data = new_val;
+        e->str.len = val->len;
         return 0.0;
     }
     e = (MapEntry *)calloc(1, sizeof(MapEntry));
     if (e == NULL) {
         return 1.0;
     }
-    e->inst = inst;
     e->key_data = copy_bytes(key->data, key->len);
-    e->str_data = copy_bytes(val->data, val->len);
-    if (e->key_data == NULL || e->str_data == NULL) {
+    e->str.data = copy_bytes(val->data, val->len);
+    if (e->key_data == NULL || e->str.data == NULL) {
         free(e->key_data);
-        free(e->str_data);
+        free((void *)e->str.data);
         free(e);
         return 1.0;
     }
     e->key_len = key->len;
-    e->str_len = val->len;
+    e->str.len = val->len;
     e->kind = MAP_VAL_STRING;
-    e->next = map_head;
-    map_head = e;
+    e->next = ((MapInst *)inst)->head;
+    ((MapInst *)inst)->head = e;
     return 0.0;
 }
 
@@ -176,7 +170,6 @@ double naxus_map_set_int(void *inst, const NaxusString *key, long long val) {
     if (e == NULL) {
         return 1.0;
     }
-    e->inst = inst;
     e->key_data = copy_bytes(key->data, key->len);
     if (e->key_data == NULL) {
         free(e);
@@ -185,8 +178,8 @@ double naxus_map_set_int(void *inst, const NaxusString *key, long long val) {
     e->key_len = key->len;
     e->kind = MAP_VAL_INT;
     e->int_val = val;
-    e->next = map_head;
-    map_head = e;
+    e->next = ((MapInst *)inst)->head;
+    ((MapInst *)inst)->head = e;
     return 0.0;
 }
 
@@ -204,11 +197,7 @@ const NaxusString *naxus_map_get_string(void *inst, const NaxusString *key) {
     if (e == NULL || e->kind != MAP_VAL_STRING) {
         return NULL;
     }
-    static NaxusString view;
-    view.data = e->str_data;
-    view.len = e->str_len;
-    (void)inst;
-    return &view;
+    return &e->str;
 }
 
 double naxus_map_set_point(void *inst, const NaxusString *key, const NaxusPoint *p) {
@@ -229,7 +218,6 @@ double naxus_map_set_point(void *inst, const NaxusString *key, const NaxusPoint 
     if (e == NULL) {
         return 1.0;
     }
-    e->inst = inst;
     e->key_data = copy_bytes(key->data, key->len);
     if (e->key_data == NULL) {
         free(e);
@@ -239,8 +227,8 @@ double naxus_map_set_point(void *inst, const NaxusString *key, const NaxusPoint 
     e->kind = MAP_VAL_POINT;
     e->point_x = p->x;
     e->point_y = p->y;
-    e->next = map_head;
-    map_head = e;
+    e->next = ((MapInst *)inst)->head;
+    ((MapInst *)inst)->head = e;
     return 0.0;
 }
 
@@ -269,24 +257,22 @@ static MapEntry *ensure_entry(void *inst, const NaxusString *key) {
     if (e == NULL) {
         return NULL;
     }
-    e->inst = inst;
     e->key_data = copy_bytes(key->data, key->len);
     if (e->key_data == NULL) {
         free(e);
         return NULL;
     }
     e->key_len = key->len;
-    e->next = map_head;
-    map_head = e;
+    e->next = ((MapInst *)inst)->head;
+    ((MapInst *)inst)->head = e;
     return e;
 }
 
 long long naxus_map_size(void *inst) {
+    if (inst == NULL) return 0;
     long long n = 0;
-    for (MapEntry *e = map_head; e != NULL; e = e->next) {
-        if (e->inst == inst) {
-            n++;
-        }
+    for (MapEntry *e = ((MapInst *)inst)->head; e != NULL; e = e->next) {
+        n++;
     }
     return n;
 }
@@ -296,10 +282,11 @@ int naxus_map_has(void *inst, const NaxusString *key) {
 }
 
 static int remove_entry(void *inst, const NaxusString *key, MapEntry **out) {
-    MapEntry **link = &map_head;
+    if (inst == NULL) return 0;
+    MapEntry **link = &((MapInst *)inst)->head;
     while (*link != NULL) {
         MapEntry *e = *link;
-        if (e->inst == inst && naxus_str_eq(key, e->key_data, e->key_len)) {
+        if (naxus_str_eq(key, e->key_data, e->key_len)) {
             *link = e->next;
             *out = e;
             return 1;
@@ -319,9 +306,9 @@ char *naxus_map_take_string(void *inst, const NaxusString *key, unsigned long *l
         }
         return NULL;
     }
-    char *data = e->str_data;
+    char *data = (char *)e->str.data;
     if (len != NULL) {
-        *len = e->str_len;
+        *len = e->str.len;
     }
     free(e->key_data);
     free(e);
@@ -478,4 +465,23 @@ int naxus_map_take_bool(void *inst, const NaxusString *key, char *out) {
     free(e->key_data);
     free(e);
     return 1;
+}
+void *naxus_map_clone(void *inst, void *(*clone)(void *)) {
+    MapInst *src = inst;
+    if (!src) return NULL;
+    MapInst *dst = naxus_map_new_with_drop(src->drop_value);
+    if (!dst) abort();
+    for (MapEntry *e = src->head; e; e = e->next) {
+        MapEntry *copy = malloc(sizeof(*copy));
+        if (!copy) abort();
+        *copy = *e;
+        copy->key_data = copy_bytes(e->key_data, e->key_len);
+        if (e->kind == MAP_VAL_STRING)
+            copy->str.data = copy_bytes(e->str.data, e->str.len);
+        if (e->kind == MAP_VAL_PTR && e->ptr_val)
+            copy->ptr_val = clone(e->ptr_val);
+        copy->next = dst->head;
+        dst->head = copy;
+    }
+    return dst;
 }

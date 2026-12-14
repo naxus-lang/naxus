@@ -368,6 +368,7 @@ fn validate_all_struct_fields(
     struct_files: &HashMap<String, PathBuf>,
 ) -> Result<(), String> {
     let di = ResolvedDi {
+        ownership: Default::default(),
         classes: HashMap::new(),
         structs: structs.clone(),
         extern_fns: HashMap::new(),

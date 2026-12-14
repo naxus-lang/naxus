@@ -1,3 +1,6 @@
+import { UpdateArticle } from './update-article.nx';
+import { CreateArticle } from './create-article.nx';
+import { Article } from './article.nx';
 import { CommandService } from 'packages/naxus-cqrs/command-service';
 import { ArticleCommandRepository } from './article-command-repository.nx';
 import { ArticleRejected } from './article-rejected.nx';
@@ -6,8 +9,18 @@ import { ArticleRejected } from './article-rejected.nx';
 class ArticleCommandService {
   constructor(private repository: ArticleCommandRepository) {}
   add(reject: boolean): double {
-    let count = this.repository.add();
+    let id = this.repository.add();
     if (reject) { throw new ArticleRejected { code: 1 }; }
-    return count;
+    return id;
+  }
+
+  create(command: CreateArticle): Article {
+    let result = this.repository.create(command);
+    return result;
+  }
+
+  update(command: UpdateArticle): Article {
+    let result = this.repository.update(command);
+    return result;
   }
 }

@@ -12,6 +12,20 @@ LLVM 上で動く小さな言語のコンパイラです。**表面構文は Typ
 
 [使い方とサンプル](packages/naxus-cqrs/README.md) では、通常の DI、Query・Command の分離、依存する層の順序を検査する構成を比較できます。Handler の登録と Bus の生成規則は `.nx` で定義します。
 
+## 所有する値の戻りと文字列
+
+メソッドは具体的な struct、`List<T>`、`Map<string, T>` を返せます。戻り型の推論と明示の両方に対応します。呼び出し側は受け取った値を所有し、コンパイラが解放処理を生成します。引数のコレクションは借用です。要素の変更はできますが、その引数自体を戻り値にはできません。
+
+[小さなコンパイラ](examples/compiler-mini/main.nx) は `Lexer.tokenize(source: string): List<Token>` の結果を `Parser.parse(tokens: List<Token>): Expression` に渡します。文字列の `length()` と `charAt(i)` は Unicode スカラー値を単位にし、`byteLength()` は UTF-8 のバイト数を返します。範囲外の `charAt` は空文字列です。
+
+| 検証コマンド | 確認する動作 |
+|---|---|
+| `mise run aot-ownership` | 入れ子の値の複製、初期化途中の例外、解放回数 |
+| `mise run aot-returns` | 値の返却、借用の診断、直接返却とローカル変数経由の LLVM IR |
+| `mise run aot-strings` | UTF-8 の文字数、バイト数、添字 |
+| `mise run aot-compiler-mini` | 字句解析、構文解析、エラー位置 |
+| `mise run aot-pg-isolated` | 専用の一時 DB で記事の作成、更新、取得、ロールバック |
+
 ## 前提
 
 - [mise](https://mise.jdx.dev/) がインストール済みであること

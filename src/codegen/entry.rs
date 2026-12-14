@@ -112,17 +112,11 @@ impl FnEmit<'_> {
             self.emit_line(format!("  br i1 {handled}, label %{done}, label %{fail}"));
             self.start_block(fail);
             self.emit_line("  call void @nx.drop.error(ptr %nx.state)".into());
-            self.emit_line(
-                "  call void @naxus_drop_fields_HttpResponse(ptr @naxus.http.response.scratch)"
-                    .into(),
-            );
-            self.emit_line(
-                "  store %HttpResponse zeroinitializer, ptr @naxus.http.response.scratch".into(),
-            );
-            self.emit_line("  store double 500.0, ptr @naxus.http.response.scratch".into());
+            self.emit_line("  store %HttpResponse zeroinitializer, ptr %nx.out".into());
+            self.emit_line("  store double 500.0, ptr %nx.out".into());
             self.emit_line(format!("  br label %{done}"));
             self.start_block(done);
-            self.emit_line("  ret ptr @naxus.http.response.scratch".into());
+            self.emit_line("  ret ptr %nx.out".into());
         } else if self.return_type == ValType::Void {
             self.emit_line("  ret void".into());
         } else {
@@ -203,16 +197,20 @@ pub(super) fn callback(
     emit.emit_line("  %slot = getelementptr ptr, ptr %ctx, i32 1".into());
     emit.emit_line("  %handler = load ptr, ptr %slot".into());
     emit.emit_line(init_state("%this"));
+    emit.emit_line("  %http.out = getelementptr %Naxus.State, ptr %nx.state, i32 0, i32 4".into());
+    emit.emit_line("  store ptr %nx.out, ptr %http.out".into());
     emit.start_layers()?;
     let target = symbol(di, handler, "handle");
     emit.emit_line(format!(
-        "  %response = call ptr @{target}(ptr %handler, ptr %req, ptr %nx.state)"
+        "  %response = call ptr @{target}(ptr %handler, ptr %nx.out, ptr %req, ptr %nx.state)"
     ));
     emit.guard()?;
+    emit.own_temp("%nx.out", &ValType::Struct(HTTP_RESPONSE_STRUCT.into()));
     emit.end_layers()?;
+    emit.take_temp("%nx.out");
     emit.emit_line("  ret ptr %response".into());
     Ok(format!(
-        "define internal ptr @nx.http.{handler}(ptr %ctx, ptr %req) {{\n{}}}\n",
+        "define internal ptr @nx.http.{handler}(ptr %ctx, ptr %nx.out, ptr %req) {{\n{}}}\n",
         emit.finish_body()
     ))
 }
@@ -309,8 +307,15 @@ impl FnEmit<'_> {
             "  {payload} = extractvalue %Naxus.State {state}, 2"
         ));
         self.emit_line("  store i32 0, ptr %nx.state".into());
+        let output = if matches!(ret, ValType::Struct(_)) {
+            let ptr = self.fresh_tmp();
+            self.emit_line(format!("  {ptr} = extractvalue %Naxus.State {state}, 4"));
+            format!(", ptr {ptr}")
+        } else {
+            String::new()
+        };
         self.emit_line(format!(
-            "  {result} = call {} @{}(ptr {instance}, ptr {payload}, ptr %nx.state)",
+            "  {result} = call {} @{}(ptr {instance}{output}, ptr {payload}, ptr %nx.state)",
             llvm_val_type(&ret),
             method_symbol(owner, method)
         ));

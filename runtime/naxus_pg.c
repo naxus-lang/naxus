@@ -127,6 +127,12 @@ static int json_append_json_string(char **buf, size_t *len, size_t *cap, const c
                 return 0;
             }
         }
+        if ((unsigned char)*p < 32) {
+            char escape[7];
+            snprintf(escape, sizeof escape, "\\u%04x", (unsigned char)*p);
+            if (!json_append_raw(buf, len, cap, escape)) return 0;
+            continue;
+        }
         char one[2] = {*p, '\0'};
         if (!json_append_raw(buf, len, cap, one)) {
             return 0;
@@ -135,22 +141,8 @@ static int json_append_json_string(char **buf, size_t *len, size_t *cap, const c
     return json_append_raw(buf, len, cap, "\"");
 }
 
-static int pq_value_is_int(const char *v) {
-    if (v == NULL || *v == '\0') {
-        return 0;
-    }
-    char *end = NULL;
-    strtol(v, &end, 10);
-    return end != v && *end == '\0';
-}
-
-/* Same opaque PGconn as naxus_pg_connect / naxus_pg_scalar / naxus_pg_close.
- * The caller owns the returned JSON buffer. */
-char *naxus_pg_ds_query_json(PGconn *conn, const NaxusString *sql) {
-    if (conn == NULL || sql == NULL || sql->data == NULL) {
-        return NULL;
-    }
-    PGresult *res = PQexec(conn, sql->data);
+// The caller owns the returned buffer. Keep numeric text as text.
+static char *result_json(PGresult *res) {
     if (res == NULL) {
         return NULL;
     }
@@ -197,7 +189,8 @@ char *naxus_pg_ds_query_json(PGconn *conn, const NaxusString *sql) {
                 free(buf);
                 return NULL;
             }
-            if (pq_value_is_int(val)) {
+            Oid type = PQftype(res, c);
+            if (type == 20 || type == 21 || type == 23) { // int8, int2, int4
                 if (!json_append_raw(&buf, &len, &cap, val)) {
                     PQclear(res);
                     free(buf);
@@ -224,6 +217,27 @@ char *naxus_pg_ds_query_json(PGconn *conn, const NaxusString *sql) {
     }
     PQclear(res);
     return buf;
+}
+
+char *naxus_pg_ds_query_json(PGconn *conn, const NaxusString *sql) {
+    return conn && sql && sql->data ? result_json(PQexec(conn, sql->data)) : NULL;
+}
+
+// A single parameter can carry an entire typed command as JSON.
+char *naxus_pg_bound_rows(PGconn *conn, const NaxusString *sql, const NaxusString *value) {
+    if (!conn || !sql || !sql->data || !value || !value->data ||
+        memchr(value->data, 0, value->len)) return NULL;
+    const char *values[] = {value->data};
+    return result_json(PQexecParams(conn, sql->data, 1, NULL, values, NULL, NULL, 0));
+}
+
+double naxus_pg_execute(PGconn *conn, const NaxusString *sql) {
+    if (!conn || !sql || !sql->data) return -1;
+    PGresult *res = PQexecParams(conn, sql->data, 0, NULL, NULL, NULL, NULL, 0);
+    if (!res) return -1;
+    double result = PQresultStatus(res) == PGRES_COMMAND_OK ? 0 : -1;
+    PQclear(res);
+    return result;
 }
 
 double naxus_pg_ds_begin_request_txn(PGconn *conn) {
@@ -303,7 +317,8 @@ double naxus_pg_count_rows(PGconn *conn, const NaxusString *table) {
 
 /* The constant projection is "col1,col2:table". Quote each identifier
  * independently, even for callers that do not use the typed builder. */
-char *naxus_pg_read_rows(PGconn *conn, const NaxusString *projection) {
+static char *read_rows(PGconn *conn, const NaxusString *projection,
+                       const NaxusString *field, const NaxusString *value) {
     if (!conn || !projection || !projection->data ||
         memchr(projection->data, '\0', projection->len)) return NULL;
     const char *start = projection->data;
@@ -328,8 +343,23 @@ char *naxus_pg_read_rows(PGconn *conn, const NaxusString *projection) {
             NaxusString table = {sep + 1, end - sep - 1};
             char *sql = reader_statement(conn, &table, prefix);
             if (!sql) break;
-            NaxusString statement = {sql, strlen(sql)};
-            rows = naxus_pg_ds_query_json(conn, &statement);
+            if (field && field->data && field->len && value) {
+                char *column = PQescapeIdentifier(conn, field->data, field->len);
+                if (column) {
+                    size_t size = strlen(sql) + strlen(column) + 32;
+                    char *filtered = malloc(size);
+                    if (filtered) {
+                        snprintf(filtered, size, "%s WHERE %s = $1", sql, column);
+                        NaxusString statement = {filtered, strlen(filtered)};
+                        rows = naxus_pg_bound_rows(conn, &statement, value);
+                        free(filtered);
+                    }
+                    PQfreemem(column);
+                }
+            } else if (!field && !value) {
+                NaxusString statement = {sql, strlen(sql)};
+                rows = naxus_pg_ds_query_json(conn, &statement);
+            }
             free(sql);
             break;
         }
@@ -337,4 +367,13 @@ char *naxus_pg_read_rows(PGconn *conn, const NaxusString *projection) {
     }
     free(prefix);
     return rows;
+}
+
+char *naxus_pg_read_rows(PGconn *conn, const NaxusString *projection) {
+    return read_rows(conn, projection, NULL, NULL);
+}
+
+char *naxus_pg_read_where(PGconn *conn, const NaxusString *projection,
+                          const NaxusString *field, const NaxusString *value) {
+    return read_rows(conn, projection, field, value);
 }

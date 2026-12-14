@@ -1,4 +1,4 @@
-//! Map / List の読み書き。言語上はコピー。`rows[i].name` だけは
+//! Map / List の読み書き。添字に続くフィールドの参照では
 //! 行全体を複製せず、読んだフィールドだけを複製する。
 use super::{FnEmit, ValType, type_name};
 use naxus_syntax::ast::Expr;
@@ -89,7 +89,36 @@ pub(super) fn try_indexed_field(
         emit.own_temp(&dup, &ValType::String);
         return Ok((dup, ValType::String));
     }
-    Ok((loaded, ty))
+    // A mutation of the source collection can immediately release this row.
+    // Keep an independent value even for a nested field.
+    let copy = match &ty {
+        ValType::Struct(name) => copy_struct(emit, name, &loaded)?,
+        ValType::MapInstance {
+            value_type: elem, ..
+        }
+        | ValType::ListInstance {
+            element_type: elem, ..
+        } => {
+            let copy = emit.fresh_tmp();
+            let kind = if matches!(ty, ValType::MapInstance { .. }) {
+                "map".into()
+            } else {
+                format!("list_{}", super::cleanup::list_suffix(elem))
+            };
+            let callback = if is_struct(elem) {
+                format!("@nx.clone.{elem}")
+            } else {
+                "null".into()
+            };
+            emit.emit_line(format!(
+                "  {copy} = call ptr @naxus_{kind}_clone(ptr {loaded}, ptr {callback})"
+            ));
+            copy
+        }
+        _ => return Ok((loaded, ty)),
+    };
+    emit.own_temp(&copy, &ty);
+    Ok((copy, ty))
 }
 
 pub(super) fn emit_map_method(
@@ -177,6 +206,13 @@ pub(super) fn emit_new_map(
     } else {
         emit.emit_line(format!("  {ptr} = call ptr @naxus_map_new()"));
     }
+    emit.own_temp(
+        &ptr,
+        &ValType::MapInstance {
+            key_type: key_type.clone(),
+            value_type: value_type.clone(),
+        },
+    );
     for (key, value) in entries {
         let (k, _) = emit.emit_expr(key)?;
         let (v, _) = emit_map_init_value(emit, &value_type, value)?;
@@ -525,9 +561,7 @@ fn optional_struct(emit: &mut FnEmit, name: &str, heap: &str) -> Result<(String,
 }
 
 fn copy_struct(emit: &mut FnEmit, name: &str, src: &str) -> Result<String, String> {
-    let dest = emit.fresh_tmp();
-    emit.entry_allocas
-        .push(format!("  {dest} = alloca {}, align 8", type_name(name)));
+    let dest = emit.struct_destination(name);
     emit.emit_copy_struct_all_fields(&dest, src, name)?;
     Ok(dest)
 }
@@ -1156,12 +1190,5 @@ fn drop_fn(emit: &FnEmit, name: &str) -> String {
 }
 
 fn drop_fn_needed(emit: &FnEmit, name: &str) -> bool {
-    emit.di
-        .as_ref()
-        .and_then(|di| di.structs.get(name))
-        .is_some_and(|decl| {
-            decl.fields.iter().any(|field| {
-                field.type_name == "string" || field.type_name == "Map" || field.type_name == "List"
-            })
-        })
+    emit.di.is_some_and(|di| di.ownership.needs_drop(name))
 }

@@ -1,3 +1,6 @@
+import { ListArticles } from './list-articles.nx';
+import { FindArticle } from './find-article.nx';
+import { Article } from './article.nx';
 import { QueryService } from 'packages/naxus-cqrs/query-service';
 import { ArticleQueryRepository } from './article-query-repository.nx';
 
@@ -6,4 +9,14 @@ class ArticleQueryService {
   constructor(private repository: ArticleQueryRepository) {}
   firstId(fallback: int): int { return this.repository.firstId(fallback); }
   count(table: string): double { return this.repository.count(table); }
+
+  find(query: FindArticle): Article {
+    let result = this.repository.find(query);
+    return result;
+  }
+
+  list(query: ListArticles): List<Article> {
+    let result = this.repository.list(query);
+    return result;
+  }
 }

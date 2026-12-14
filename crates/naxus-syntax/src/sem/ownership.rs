@@ -1,4 +1,4 @@
-//! 所有権・ムーブの静的チェック（MVP）。
+//! 所有権の検査と、値の移動・複製・解放に使う計画。
 
 use std::collections::HashSet;
 
@@ -193,6 +193,7 @@ impl Ownership {
         match init {
             Some(Expr::Variable { name, .. }) => self.move_local(name, params, "let", where_at),
             Some(Expr::Index { .. }) => Ok(()),
+            Some(expr @ Expr::Field { .. }) if binding(expr, ty) == Action::Copy => Ok(()),
             Some(expr @ Expr::Field { .. }) => {
                 if !matches!(ty, ValType::Struct(_) | ValType::Object(_)) {
                     return Err(err(
@@ -246,14 +247,9 @@ impl Ownership {
         }
         match expr {
             Expr::Variable { name, .. } => self.move_local(name, params, "return", where_at),
-            Expr::New { .. } => Ok(()),
-            Expr::MethodCall { receiver, .. }
-                if matches!(receiver.as_ref(), Expr::This)
-                    || matches!(receiver.as_ref(), Expr::Field { object, .. } if matches!(object.as_ref(), Expr::This)) =>
-            {
-                Ok(())
-            }
+            Expr::New { .. } | Expr::StructLit { .. } | Expr::MethodCall { .. } => Ok(()),
             Expr::Index { .. } => Ok(()),
+            Expr::Field { .. } if binding(expr, ty) == Action::Copy => Ok(()),
             Expr::Field { field, .. } => Err(err(
                 where_at,
                 format!("借用した非コピーフィールド `.{field}` は return できません"),
@@ -303,4 +299,139 @@ fn span_diag(span: &Option<crate::ast::SourceSpan>, message: impl Into<String>) 
         d = d.at(*s);
     }
     d
+}
+
+/// Ownership of a value at a use site, shared by checking and lowering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Action {
+    Copy,
+    Move,
+    Borrow,
+    Drop,
+}
+
+pub fn binding(expr: &Expr, ty: &ValType) -> Action {
+    if !is_non_copy_type(ty) {
+        return Action::Copy;
+    }
+    match expr {
+        Expr::Field { object, .. } if matches!(object.as_ref(), Expr::Index { .. }) => Action::Copy,
+        Expr::Field { .. } | Expr::This => Action::Borrow,
+        Expr::Index { .. } => Action::Copy,
+        _ => Action::Move,
+    }
+}
+
+/// Constructors register before evaluating children, so they can unwind.
+/// The ordinary expression path adopts only completed call and index results.
+pub fn temporary(expr: &Expr, ty: &ValType) -> Option<Action> {
+    let inner = match ty {
+        ValType::Nullable(t) => t.as_ref(),
+        _ => ty,
+    };
+    let resource = matches!(
+        inner,
+        ValType::String
+            | ValType::Struct(_)
+            | ValType::ListInstance { .. }
+            | ValType::MapInstance { .. }
+    );
+    match expr {
+        Expr::Binary { op, .. } if op == "+" && *ty == ValType::String => Some(Action::Drop),
+        Expr::MethodCall { .. } | Expr::Index { .. } if resource => Some(Action::Drop),
+        Expr::Ternary { .. }
+            if matches!(
+                ty,
+                ValType::String
+                    | ValType::ListInstance { .. }
+                    | ValType::MapInstance { .. }
+                    | ValType::Object(_)
+            ) =>
+        {
+            Some(Action::Drop)
+        }
+        Expr::Call { callee, .. }
+            if *ty == ValType::String
+                && matches!(
+                    callee.as_str(),
+                    "naxus_string_dup"
+                        | "naxus_string_from_owned_cstr"
+                        | "naxus_http_route_param_string"
+                ) =>
+        {
+            Some(Action::Drop)
+        }
+        _ => None,
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Resource {
+    String,
+    List(String),
+    Map(String),
+    Object(String),
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Plan {
+    /// Index in the flattened field list, not a byte offset.
+    pub fields: std::collections::HashMap<String, Vec<(usize, Resource)>>,
+    pub methods: std::collections::HashMap<(String, String), MethodPlan>,
+}
+
+#[derive(Clone, Debug)]
+pub struct MethodPlan {
+    pub result: ValType,
+    pub forward_local: Option<String>,
+}
+
+impl Plan {
+    pub fn layout(
+        &mut self,
+        name: &str,
+        structs: &std::collections::HashMap<String, crate::ast::StructDecl>,
+        classes: &std::collections::HashMap<String, crate::ast::ClassDecl>,
+    ) {
+        fn walk(
+            name: &str,
+            structs: &std::collections::HashMap<String, crate::ast::StructDecl>,
+            classes: &std::collections::HashMap<String, crate::ast::ClassDecl>,
+            slot: &mut usize,
+            out: &mut Vec<(usize, Resource)>,
+        ) {
+            for f in &structs[name].fields {
+                *slot += usize::from(f.nullable && f.type_name != "string");
+                let op = match f.type_name.as_str() {
+                    "string" => Some(Resource::String),
+                    "List" => f.type_args.first().cloned().map(Resource::List),
+                    "Map" => f.type_args.last().cloned().map(Resource::Map),
+                    inner if structs.contains_key(inner) => {
+                        walk(inner, structs, classes, slot, out);
+                        continue;
+                    }
+                    obj if classes
+                        .get(obj)
+                        .is_some_and(|c| c.kind == crate::ast::DeclKind::Object) =>
+                    {
+                        Some(Resource::Object(obj.to_string()))
+                    }
+                    _ => None,
+                };
+                if let Some(r) = op {
+                    out.push((*slot, r));
+                }
+                *slot += 1;
+            }
+        }
+        let mut fields = Vec::new();
+        walk(name, structs, classes, &mut 0, &mut fields);
+        self.fields.insert(name.into(), fields);
+    }
+
+    pub fn needs_drop(&self, name: &str) -> bool {
+        self.fields
+            .get(name)
+            .is_some_and(|fields| !fields.is_empty())
+    }
 }

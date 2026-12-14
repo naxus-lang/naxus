@@ -1,3 +1,8 @@
+import { QueryBus } from '../query-bus.nx';
+import { CreateArticle } from '../create-article.nx';
+import { UpdateArticle } from '../update-article.nx';
+import { FindArticle } from '../find-article.nx';
+import { ListArticles } from '../list-articles.nx';
 import { Controller } from 'stdlib/http/controller';
 import { Get } from 'stdlib/http/get';
 import { Post } from 'stdlib/http/post';
@@ -14,7 +19,7 @@ import { AddArticle } from '../add-article.nx';
 
 @Controller("/articles")
 class ArticleController {
-  constructor(private counts: CountArticlesHandler, private commands: CommandBus, private errors: ArticleErrors, private tx: TransactionInterceptor) {}
+  constructor(private queries: QueryBus, private counts: CountArticlesHandler, private commands: CommandBus, private errors: ArticleErrors, private tx: TransactionInterceptor) {}
 
   @Get("/status")
   status() {
@@ -38,5 +43,43 @@ class ArticleController {
     this.commands.execute(first);
     this.commands.execute(second);
     return new HttpResponse { status: 201.0, body: "created", contentType: "" };
+  }
+
+  @Post("")
+  @UseInterceptor(ArticleErrors)
+  @Transactional()
+  create(req: HttpRequest) {
+    let command = Json.decode<CreateArticle>(req.body);
+    if (Json.peekDecodeOk() == false) {
+      return new HttpResponse { status: 400.0, body: "invalid", contentType: "" };
+    }
+    let article = this.commands.execute(command);
+    return new HttpResponse { status: 201.0, body: Json.encode(article), contentType: "application/json" };
+  }
+
+  @Post("/update")
+  @UseInterceptor(ArticleErrors)
+  @Transactional()
+  update(req: HttpRequest) {
+    let command = Json.decode<UpdateArticle>(req.body);
+    if (Json.peekDecodeOk() == false) {
+      return new HttpResponse { status: 400.0, body: "invalid", contentType: "" };
+    }
+    let article = this.commands.execute(command);
+    return new HttpResponse { status: 200.0, body: Json.encode(article), contentType: "application/json" };
+  }
+
+  @Get("")
+  @UseInterceptor(ArticleErrors)
+  list() {
+    let articles = this.queries.execute(new ListArticles { title: "" });
+    return new HttpResponse { status: 200.0, body: Json.encode(articles), contentType: "application/json" };
+  }
+
+  @Get("/:slug")
+  @UseInterceptor(ArticleErrors)
+  find(slug: string) {
+    let article = this.queries.execute(new FindArticle { slug: slug });
+    return new HttpResponse { status: 200.0, body: Json.encode(article), contentType: "application/json" };
   }
 }

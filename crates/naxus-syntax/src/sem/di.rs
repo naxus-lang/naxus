@@ -23,6 +23,7 @@ const ENTRY_METHOD: &str = "run";
 
 #[derive(Debug, Clone)]
 pub struct ResolvedDi {
+    pub ownership: crate::ownership::Plan,
     pub classes: HashMap<String, ClassDecl>,
     pub structs: HashMap<String, StructDecl>,
     pub extern_fns: HashMap<String, FunctionAst>,
@@ -178,6 +179,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
             .insert("PgAdapter".into(), ("open".into(), "close".into()));
     }
     let di = ResolvedDi {
+        ownership: Default::default(),
         classes,
         structs,
         extern_fns,
@@ -499,7 +501,12 @@ pub fn program_uses_list(program: &Program) -> bool {
             }
             TopLevel::Class(class) => {
                 for m in &class.methods {
-                    if block_uses_list(&m.body) {
+                    if m.params.iter().any(|p| p.type_name.starts_with("List<"))
+                        || m.return_type_name
+                            .as_deref()
+                            .is_some_and(|t| t.starts_with("List<"))
+                        || block_uses_list(&m.body)
+                    {
                         return true;
                     }
                 }
@@ -590,11 +597,13 @@ fn expr_uses_list(expr: &Expr) -> bool {
         Expr::New {
             entries,
             struct_fields,
+            type_name,
             ..
         } => {
-            entries
-                .iter()
-                .any(|(a, b)| expr_uses_list(a) || expr_uses_list(b))
+            type_name == LIST_BUILTIN
+                || entries
+                    .iter()
+                    .any(|(a, b)| expr_uses_list(a) || expr_uses_list(b))
                 || struct_fields.iter().any(|(_, e)| expr_uses_list(e))
         }
         _ => false,

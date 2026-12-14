@@ -984,6 +984,7 @@ mod tests {
 
     fn test_di(row: StructDecl) -> ResolvedDi {
         ResolvedDi {
+            ownership: Default::default(),
             classes: HashMap::new(),
             structs: HashMap::from([(row.name.clone(), row)]),
             extern_fns: HashMap::new(),

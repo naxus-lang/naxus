@@ -130,6 +130,8 @@ fn balanced_allocations_on_move_loop_and_partial_decode() {
         double naxus_pg_ds_begin_request_txn(void *p) { assert(connected && p == &connected); return 0; }
         double naxus_pg_ds_end_request_txn(void *p, double commit) { assert(connected && p == &connected && commit == 1); return 0; }
         double naxus_pg_scalar(void *p, void *s) { assert(connected && p == &connected); return 0; }
+        char *naxus_pg_bound_rows(void *p, void *s, void *v) { abort(); }
+        double naxus_pg_execute(void *p, void *s) { abort(); }
         char *naxus_pg_ds_query_json(void *p, void *s) {
             assert(connected && p == &connected);
             if (!calls) baseline = live;

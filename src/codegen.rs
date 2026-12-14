@@ -141,7 +141,9 @@ pub fn emit_checked(
     out.push_str("declare ptr @naxus_map_get_string(ptr, ptr)\n");
     out.push_str("declare double @naxus_map_set_point(ptr, ptr, ptr)\n");
     out.push_str("declare double @naxus_map_get_point_into(ptr, ptr, ptr)\n");
+    out.push_str("declare i64 @naxus_string_length(ptr, ptr)\ndeclare i64 @naxus_string_bytes(ptr)\ndeclare ptr @naxus_string_char_at(ptr, i64, ptr)\ndeclare ptr @naxus_string_concat(ptr, ptr)\n");
     out.push_str("declare double @naxus_string_eq(ptr, ptr)\n");
+    out.push_str("%Naxus.JsonField = type { ptr, i64, i32 }\ndeclare ptr @naxus_json_encode(ptr, i32, ptr, i64)\n");
     out.push_str("declare ptr @naxus_json_parse(ptr)\n");
     out.push_str("declare ptr @naxus_json_parse_value(ptr)\n");
     out.push_str("declare void @naxus_json_free(ptr)\n");
@@ -183,11 +185,11 @@ pub fn emit_checked(
 
     out.push_str("declare void @naxus_report_error(i32)\n");
     if entry::enabled(&di) {
-        out.push_str("%Naxus.State = type { i32, ptr, ptr, double }\n");
+        out.push_str("%Naxus.State = type { i32, ptr, ptr, double, ptr }\n");
     }
     emit_class_types(&mut out, &di)?;
     emit_struct_types(&mut out, &di)?;
-    cleanup::emit_drop_functions(&mut out, &di, &list_fills);
+    cleanup::emit_drop_functions(&mut out, &di);
     object::emit_object_drops(&mut out, &di);
     if !json_structs.is_empty() {
         crate::json_ir::emit_json_decode_functions(&mut out, &di, &json_structs)?;
@@ -198,11 +200,6 @@ pub fn emit_checked(
         crate::json_ir::emit_json_list_fill_functions(&mut out, &di, &list_fills)?;
         crate::json_ir::emit_json_decode_list_functions(&mut out, &list_fills)?;
         out.push('\n');
-    }
-    if di.structs.contains_key(HTTP_RESPONSE_STRUCT) {
-        out.push_str(
-            "@naxus.http.response.scratch = private global %HttpResponse zeroinitializer\n\n",
-        );
     }
     out.push('\n');
     if entry::enabled(&di) {
@@ -227,14 +224,6 @@ fn optional_payload(ty: &ValType) -> &'static str {
         ValType::Int => "i64",
         ValType::Double => "double",
         _ => "i8",
-    }
-}
-
-fn heap_resource(ty: &ValType) -> bool {
-    match ty {
-        ValType::String | ValType::Struct(_) => true,
-        ValType::Nullable(inner) => matches!(inner.as_ref(), ValType::String | ValType::Struct(_)),
-        _ => false,
     }
 }
 
@@ -567,7 +556,31 @@ fn emit_method_mode(
             emit.emit_calls(&plan.before)?;
             emit.after_calls = &plan.after;
         }
-        emit.emit_block(&method.body, false)?;
+        let forward = di
+            .ownership
+            .methods
+            .get(&(class.name.clone(), method.name.clone()))
+            .and_then(|plan| plan.forward_local.as_ref());
+        // Normalize let x = producer(); return x; before allocating owner slots.
+        if forward.is_some()
+            && matches!(
+                emit.return_type,
+                ValType::Struct(_) | ValType::ListInstance { .. } | ValType::MapInstance { .. }
+            )
+        {
+            let mut body = method.body.clone();
+            body.stmts.pop();
+            let Some(Stmt::Let {
+                init: Some(init), ..
+            }) = body.stmts.pop()
+            else {
+                unreachable!()
+            };
+            body.stmts.push(Stmt::Return(init));
+            emit.emit_block(&body, false)?;
+        } else {
+            emit.emit_block(&method.body, false)?;
+        }
     }
     if !emit.returned {
         if matches!(emit.return_type, ValType::Void) {
@@ -589,6 +602,9 @@ fn emit_method_mode(
             method_symbol(&class.name, &method.name)
         }
     );
+    if matches!(emit.return_type, ValType::Struct(_)) {
+        s.push_str(", ptr %nx.out");
+    }
     for p in &method.params {
         let ty = emit
             .param_val_types
@@ -791,12 +807,6 @@ fn emit_inits_and_run(
         }
     }
 
-    if di.structs.contains_key(HTTP_RESPONSE_STRUCT) {
-        s.push_str(
-            "  call void @naxus_drop_fields_HttpResponse(ptr @naxus.http.response.scratch)\n",
-        );
-        s.push_str("  store %HttpResponse zeroinitializer, ptr @naxus.http.response.scratch\n");
-    }
     s.push_str("  store double %run.result, ptr %app.result\n");
     s.push_str(&format!("  br label %close.{}\n", started.len()));
     for (i, (class, close)) in started.into_iter().enumerate().rev() {
@@ -949,6 +959,8 @@ struct FnEmit<'a> {
     layers: &'a [naxus_syntax::CallComposition],
     active: usize,
     http_callback: bool,
+    use_out: bool,
+    string_cursors: HashMap<String, String>,
     in_hook: bool,
     routing: bool,
     txn_active: bool,
@@ -1123,6 +1135,8 @@ impl<'a> FnEmit<'a> {
             layers: &[],
             active: 0,
             http_callback: false,
+            use_out: false,
+            string_cursors: Default::default(),
             in_hook: false,
             routing: false,
             txn_active: false,
@@ -1253,7 +1267,7 @@ impl<'a> FnEmit<'a> {
                 self.emit_line(format!("  store ptr {dup}, ptr {ptr}, align 8"));
             }
             ValType::Struct(struct_name) => {
-                self.emit_struct_copy(ptr, val, &struct_name)?;
+                self.emit_copy_struct_all_fields(ptr, val, &struct_name)?;
             }
             ValType::Error
             | ValType::Native
@@ -1274,210 +1288,15 @@ impl<'a> FnEmit<'a> {
         Ok(())
     }
 
-    fn emit_struct_copy(&mut self, dest: &str, src: &str, struct_name: &str) -> Result<(), String> {
-        self.emit_copy_struct_all_fields(dest, src, struct_name)
-    }
-
     fn emit_copy_struct_all_fields(
         &mut self,
         dest: &str,
         src: &str,
         struct_name: &str,
     ) -> Result<(), String> {
-        let di = (*self
-            .di
-            .as_ref()
-            .ok_or_else(|| "内部エラー: DI がありません".to_string())?)
-        .clone();
-        let field_decls = di
-            .structs
-            .get(struct_name)
-            .ok_or_else(|| format!("struct が見つかりません: {struct_name}"))?
-            .fields
-            .clone();
-        let mut slot: u32 = 0;
-        for field_decl in field_decls {
-            let slot_start = slot;
-            slot += llvm_slots_for_field(&field_decl, &di).len() as u32;
-            if field_decl.nullable && field_decl.type_name == "string" {
-                self.copy_ptr_slot(struct_name, src, dest, slot_start)?;
-            } else if field_decl.nullable {
-                self.copy_nullable_non_string_slot(
-                    struct_name,
-                    src,
-                    dest,
-                    slot_start,
-                    &field_decl.type_name,
-                )?;
-            } else if field_decl.type_name == "List" || field_decl.type_name == "Map" {
-                self.copy_ptr_slot_no_dup(struct_name, src, dest, slot_start)?;
-            } else if di.structs.contains_key(&field_decl.type_name) {
-                self.copy_embedded_struct(
-                    &di,
-                    struct_name,
-                    src,
-                    dest,
-                    slot_start,
-                    &field_decl.type_name,
-                )?;
-            } else {
-                self.copy_primitive_slot(
-                    struct_name,
-                    src,
-                    dest,
-                    slot_start,
-                    &field_decl.type_name,
-                    field_decl.type_name == "string",
-                )?;
-            }
-        }
-        Ok(())
-    }
-
-    fn copy_ptr_slot(
-        &mut self,
-        st_name: &str,
-        src: &str,
-        dest: &str,
-        slot: u32,
-    ) -> Result<(), String> {
-        let src_gep = self.struct_field_gep(st_name, src, slot);
-        let dest_gep = self.struct_field_gep(st_name, dest, slot);
-        let v = self.fresh_tmp();
-        self.emit_line(format!("  {v} = load ptr, ptr {src_gep}, align 8"));
-        let dup = self.fresh_tmp();
-        self.emit_line(format!("  {dup} = call ptr @naxus_string_dup(ptr {v})"));
-        self.emit_line(format!("  store ptr {dup}, ptr {dest_gep}, align 8"));
-        Ok(())
-    }
-
-    fn copy_ptr_slot_no_dup(
-        &mut self,
-        st_name: &str,
-        src: &str,
-        dest: &str,
-        slot: u32,
-    ) -> Result<(), String> {
-        let src_gep = self.struct_field_gep(st_name, src, slot);
-        let dest_gep = self.struct_field_gep(st_name, dest, slot);
-        let v = self.fresh_tmp();
-        self.emit_line(format!("  {v} = load ptr, ptr {src_gep}, align 8"));
-        self.emit_line(format!("  store ptr {v}, ptr {dest_gep}, align 8"));
-        Ok(())
-    }
-
-    fn copy_primitive_slot(
-        &mut self,
-        st_name: &str,
-        src: &str,
-        dest: &str,
-        slot: u32,
-        type_name: &str,
-        dup_string: bool,
-    ) -> Result<(), String> {
-        let src_gep = self.struct_field_gep(st_name, src, slot);
-        let dest_gep = self.struct_field_gep(st_name, dest, slot);
-        match type_name {
-            "double" => {
-                let v = self.fresh_tmp();
-                self.emit_line(format!("  {v} = load double, ptr {src_gep}, align 8"));
-                self.emit_line(format!("  store double {v}, ptr {dest_gep}, align 8"));
-            }
-            "int" => {
-                let v = self.fresh_tmp();
-                self.emit_line(format!("  {v} = load i64, ptr {src_gep}, align 8"));
-                self.emit_line(format!("  store i64 {v}, ptr {dest_gep}, align 8"));
-            }
-            "boolean" => {
-                let v = self.fresh_tmp();
-                self.emit_line(format!("  {v} = load i8, ptr {src_gep}, align 1"));
-                self.emit_line(format!("  store i8 {v}, ptr {dest_gep}, align 1"));
-            }
-            "string" if dup_string => {
-                self.copy_ptr_slot(st_name, src, dest, slot)?;
-                return Ok(());
-            }
-            other => return Err(format!("未対応のフィールド型です: {other}")),
-        }
-        Ok(())
-    }
-
-    fn copy_embedded_struct(
-        &mut self,
-        di: &ResolvedDi,
-        parent: &str,
-        src: &str,
-        dest: &str,
-        slot_start: u32,
-        nested_name: &str,
-    ) -> Result<(), String> {
-        let nested = di
-            .structs
-            .get(nested_name)
-            .ok_or_else(|| format!("struct が見つかりません: {nested_name}"))?;
-        let mut sub = slot_start;
-        for nf in &nested.fields {
-            let sub_start = sub;
-            let slot_len = llvm_slots_for_field(nf, di).len() as u32;
-            sub += slot_len;
-            if nf.nullable && nf.type_name == "string" {
-                self.copy_ptr_slot(parent, src, dest, sub_start)?;
-            } else if nf.nullable {
-                self.copy_nullable_non_string_slot(parent, src, dest, sub_start, &nf.type_name)?;
-            } else if di.structs.contains_key(&nf.type_name) {
-                self.copy_embedded_struct(di, parent, src, dest, sub_start, &nf.type_name)?;
-            } else {
-                self.copy_primitive_slot(
-                    parent,
-                    src,
-                    dest,
-                    sub_start,
-                    &nf.type_name,
-                    nf.type_name == "string",
-                )?;
-            }
-        }
-        Ok(())
-    }
-
-    fn copy_nullable_non_string_slot(
-        &mut self,
-        st_name: &str,
-        src: &str,
-        dest: &str,
-        slot_start: u32,
-        type_name: &str,
-    ) -> Result<(), String> {
-        let tag_src = self.struct_field_gep(st_name, src, slot_start);
-        let tag_dst = self.struct_field_gep(st_name, dest, slot_start);
-        let tag = self.fresh_tmp();
-        self.emit_line(format!("  {tag} = load i8, ptr {tag_src}, align 1"));
-        self.emit_line(format!("  store i8 {tag}, ptr {tag_dst}, align 1"));
-        let val_src = self.struct_field_gep(st_name, src, slot_start + 1);
-        let val_dst = self.struct_field_gep(st_name, dest, slot_start + 1);
-        match type_name {
-            "double" => {
-                let v = self.fresh_tmp();
-                self.emit_line(format!("  {v} = load double, ptr {val_src}, align 8"));
-                self.emit_line(format!("  store double {v}, ptr {val_dst}, align 8"));
-            }
-            "int" => {
-                let v = self.fresh_tmp();
-                self.emit_line(format!("  {v} = load i64, ptr {val_src}, align 8"));
-                self.emit_line(format!("  store i64 {v}, ptr {val_dst}, align 8"));
-            }
-            "boolean" => {
-                let v = self.fresh_tmp();
-                self.emit_line(format!("  {v} = load i8, ptr {val_src}, align 1"));
-                self.emit_line(format!("  store i8 {v}, ptr {val_dst}, align 1"));
-            }
-            "List" | "Map" => {
-                let v = self.fresh_tmp();
-                self.emit_line(format!("  {v} = load ptr, ptr {val_src}, align 8"));
-                self.emit_line(format!("  store ptr {v}, ptr {val_dst}, align 8"));
-            }
-            other => return Err(format!("未対応の nullable 型です: {other}")),
-        }
+        self.emit_line(format!(
+            "  call void @nx.copy.{struct_name}(ptr {dest}, ptr {src})"
+        ));
         Ok(())
     }
 
@@ -1590,34 +1409,38 @@ impl<'a> FnEmit<'a> {
                 if !self.scopes.is_empty() {
                     return Err("withScope の本体では return を使えません".to_string());
                 }
-                let (value, _) = self.emit_expr(expr)?;
+                let (value, _) =
+                    self.emit_expr_target(expr, matches!(self.return_type, ValType::Struct(_)))?;
                 // Snapshot borrowed strings before hooks can mutate their owner.
-                // Publish HttpResponse to the shared scratch only after hooks.
-                let value = if self.return_type == ValType::String {
+                let string_result = self.return_type == ValType::String
+                    || matches!(&self.return_type,ValType::Nullable(inner) if **inner==ValType::String);
+                let value = if string_result {
                     self.owned_string(&value)
                 } else {
                     value
                 };
-                if self.return_type == ValType::String {
+                if string_result {
                     self.own_temp(&value, &ValType::String);
                 }
                 self.emit_calls(self.after_calls)?;
                 self.emit_transactional_end()?;
                 self.end_layers()?;
-                if self.return_type == ValType::String {
+                if string_result {
                     self.take_temp(&value);
                 }
-                let result = match &self.return_type {
-                    ValType::Struct(name) if name == HTTP_RESPONSE_STRUCT => {
-                        let scratch = "@naxus.http.response.scratch";
-                        // The HTTP callback borrows the result until its next invocation.
-                        self.emit_line(format!(
-                            "  call void @naxus_drop_fields_HttpResponse(ptr {scratch})"
-                        ));
-                        self.move_response(&value, scratch);
-                        scratch.to_string()
+                let result = match self.return_type.clone() {
+                    ValType::Struct(name) => {
+                        self.give_away(expr, &value);
+                        if value != "%nx.out" {
+                            let fields = self.fresh_tmp();
+                            self.emit_line(format!("  {fields} = load %{name}, ptr {value}"));
+                            self.emit_line(format!("  store %{name} {fields}, ptr %nx.out"));
+                        }
+                        "%nx.out".to_string()
                     }
-                    ValType::Object(_) => {
+                    ValType::Object(_)
+                    | ValType::ListInstance { .. }
+                    | ValType::MapInstance { .. } => {
                         self.give_away(expr, &value);
                         value
                     }
@@ -1872,7 +1695,23 @@ impl<'a> FnEmit<'a> {
                 self.emit_line(format!("  {loaded} = load ptr, ptr {gep}, align 8"));
             }
             ValType::Struct(name) => {
-                return Ok((gep, ValType::Struct(name)));
+                // A flattened field may start at an offset incompatible with
+                // the alignment or trailing padding of its standalone type.
+                let view = self.fresh_tmp();
+                self.entry_allocas
+                    .push(format!("  {view} = alloca %{name}, align 8"));
+                for (i, ty) in llvm_slots_for_type_name(&name, self.di.unwrap())
+                    .iter()
+                    .enumerate()
+                {
+                    let from =
+                        self.struct_field_gep(struct_name, struct_ptr, idx as u32 + i as u32);
+                    let to = self.struct_field_gep(&name, &view, i as u32);
+                    let item = self.fresh_tmp();
+                    self.emit_line(format!("  {item} = load {ty}, ptr {from}"));
+                    self.emit_line(format!("  store {ty} {item}, ptr {to}"));
+                }
+                return Ok((view, ValType::Struct(name)));
             }
             ValType::ListInstance { .. } | ValType::MapInstance { .. } => {
                 self.emit_line(format!("  {loaded} = load ptr, ptr {gep}, align 8"));
@@ -1936,13 +1775,6 @@ impl<'a> FnEmit<'a> {
             },
         }
         Ok((loaded, ret_ty))
-    }
-
-    fn move_response(&mut self, src: &str, dest: &str) {
-        let fields = self.fresh_tmp();
-        self.emit_line(format!("  {fields} = load %HttpResponse, ptr {src}"));
-        self.emit_line(format!("  store %HttpResponse zeroinitializer, ptr {src}"));
-        self.emit_line(format!("  store %HttpResponse {fields}, ptr {dest}"));
     }
 
     fn resolve_struct_inst_name(
@@ -2026,6 +1858,16 @@ impl<'a> FnEmit<'a> {
         Ok((tmp, ty))
     }
 
+    fn struct_destination(&mut self, name: &str) -> String {
+        if self.use_out && self.return_type == ValType::Struct(name.into()) {
+            return "%nx.out".into();
+        }
+        let tmp = self.fresh_tmp();
+        self.entry_allocas
+            .push(format!("  {tmp} = alloca %{name}, align 8"));
+        tmp
+    }
+
     fn emit_struct_lit(
         &mut self,
         st_name: &str,
@@ -2042,9 +1884,10 @@ impl<'a> FnEmit<'a> {
             .ok_or_else(|| format!("struct が見つかりません: {st_name}"))?
             .fields
             .clone();
-        let tmp = self.fresh_tmp();
-        self.entry_allocas
-            .push(format!("  {tmp} = alloca {}, align 8", type_name(st_name)));
+        let tmp = self.struct_destination(st_name);
+        self.emit_line(format!("  store %{st_name} zeroinitializer, ptr {tmp}"));
+        let ty = ValType::Struct(st_name.to_string());
+        self.own_temp(&tmp, &ty);
         let mut slot: u32 = 0;
         for field_decl in &field_decls {
             let slot_start = slot;
@@ -2083,8 +1926,6 @@ impl<'a> FnEmit<'a> {
                 self.store_struct_field_null(st_name, &tmp, slot_start, field_decl)?;
             }
         }
-        let ty = ValType::Struct(st_name.to_string());
-        self.own_temp(&tmp, &ty);
         Ok((tmp, ty))
     }
 
@@ -2201,8 +2042,11 @@ impl<'a> FnEmit<'a> {
                 if self.take_temp(v) {
                     self.move_into_field(st_name, base, slot_start, v, nested_name);
                 } else {
-                    self.require_copyable_fields(nested_name)?;
-                    self.emit_copy_struct_all_fields(&gep, v, nested_name)?;
+                    let copy = self.fresh_tmp();
+                    self.entry_allocas
+                        .push(format!("  {copy} = alloca %{nested_name}, align 8"));
+                    self.emit_copy_struct_all_fields(&copy, v, nested_name)?;
+                    self.move_into_field(st_name, base, slot_start, &copy, nested_name);
                 }
             }
             ValType::ListInstance { .. } | ValType::MapInstance { .. } => {
@@ -2454,42 +2298,65 @@ impl<'a> FnEmit<'a> {
     }
 
     fn emit_expr(&mut self, expr: &Expr) -> Result<(String, ValType), String> {
-        let (value, ty) = self.emit_expr_inner(expr)?;
-        // Only producers register ownership. Field reads, DI services, native
-        // handles, constants and row indexing are borrowed views.
-        let owned = match expr {
-            Expr::MethodCall {
-                receiver, method, ..
-            } => {
-                heap_resource(&ty)
-                    || matches!(
-                        ty,
-                        ValType::ListInstance { .. } | ValType::MapInstance { .. }
-                    )
-                    || (matches!(receiver.as_ref(), Expr::Variable { name, .. } if name == "Json")
-                        && method == "decode")
-            }
-            Expr::Index { .. } => heap_resource(&ty),
-            Expr::Ternary { .. } => matches!(
-                ty,
-                ValType::String | ValType::ListInstance { .. } | ValType::MapInstance { .. }
-            ),
-            Expr::New { .. } => matches!(ty, ValType::MapInstance { .. }),
-            Expr::Call { callee, .. } => {
-                ty == ValType::String
-                    && matches!(
-                        callee.as_str(),
-                        "naxus_string_dup"
-                            | "naxus_string_from_owned_cstr"
-                            | "naxus_http_route_param_string"
-                    )
-            }
-            _ => false,
-        };
-        if owned {
+        self.emit_expr_target(expr, false)
+    }
+
+    // A nested argument must never claim the destination of the outer call.
+    fn emit_expr_target(
+        &mut self,
+        expr: &Expr,
+        use_out: bool,
+    ) -> Result<(String, ValType), String> {
+        let previous = std::mem::replace(&mut self.use_out, use_out);
+        let result = self.emit_expr_inner(expr);
+        self.use_out = previous;
+        let (value, ty) = result?;
+        if naxus_syntax::ownership::temporary(expr, &ty).is_some() {
             self.own_temp(&value, &ty);
         }
         Ok((value, ty))
+    }
+
+    fn string_method(
+        &mut self,
+        p: &str,
+        method: &str,
+        args: &[Expr],
+    ) -> Result<(String, ValType), String> {
+        // Only immutable parameters can reuse a cursor across loop iterations.
+        let cache = if let Some(name) = p
+            .strip_prefix('%')
+            .filter(|n| self.param_val_types.get(*n) == Some(&ValType::String))
+        {
+            if let Some(slot) = self.string_cursors.get(name) {
+                slot.clone()
+            } else {
+                let slot = self.fresh_tmp();
+                self.entry_allocas.push(format!("  {slot} = alloca [3 x i64], align 8\n  store [3 x i64] zeroinitializer, ptr {slot}"));
+                self.string_cursors.insert(name.into(), slot.clone());
+                slot
+            }
+        } else {
+            "null".into()
+        };
+        let r = self.fresh_tmp();
+        match method {
+            "length" => self.emit_line(format!(
+                "  {r} = call i64 @naxus_string_length(ptr {p}, ptr {cache})"
+            )),
+            "byteLength" => {
+                self.emit_line(format!("  {r} = call i64 @naxus_string_bytes(ptr {p})"))
+            }
+            "charAt" => {
+                let (index, _) = self.emit_expr(&args[0])?;
+                self.emit_line(format!(
+                    "  {r} = call ptr @naxus_string_char_at(ptr {p}, i64 {index}, ptr {cache})"
+                ));
+                return Ok((r, ValType::String));
+            }
+            _ => return Err(format!("未知の string メソッド {method}")),
+        }
+        Ok((r, ValType::Int))
     }
 
     fn emit_expr_inner(&mut self, expr: &Expr) -> Result<(String, ValType), String> {
@@ -2531,7 +2398,7 @@ impl<'a> FnEmit<'a> {
                             ValType::Bool => Ok((format!("%{name}"), ValType::Bool)),
                             ValType::String => Ok((format!("%{name}"), ValType::String)),
                             ValType::MapInstance { .. } | ValType::ListInstance { .. } => {
-                                Err("メソッド仮引数に Map / List は使えません".to_string())
+                                Ok((format!("%{name}"), ty.clone()))
                             }
                             ValType::PgConnectionInstance => Ok((format!("%{name}"), ty.clone())),
                             ValType::Nullable(inner)
@@ -2614,7 +2481,18 @@ impl<'a> FnEmit<'a> {
                 struct_fields,
                 ..
             } => {
-                if type_name == "Map" {
+                if type_name == "List" {
+                    let element_type = type_args[0].clone();
+                    let suffix = cleanup::list_suffix(&element_type);
+                    let ptr = self.fresh_tmp();
+                    self.emit_line(format!("  {ptr} = call ptr @naxus_list_{suffix}_new()"));
+                    let ty = ValType::ListInstance {
+                        element_type,
+                        anon_element: None,
+                    };
+                    self.own_temp(&ptr, &ty);
+                    Ok((ptr, ty))
+                } else if type_name == "Map" {
                     self.emit_new_map(type_args, entries)
                 } else if self
                     .di
@@ -2633,6 +2511,17 @@ impl<'a> FnEmit<'a> {
                 args,
                 span: _,
             } => {
+                if matches!(
+                    receiver.as_ref(),
+                    Expr::String(_)
+                        | Expr::Binary { .. }
+                        | Expr::Index { .. }
+                        | Expr::Ternary { .. }
+                ) && matches!(method.as_str(), "length" | "byteLength" | "charAt")
+                {
+                    let (p, _) = self.emit_expr(receiver)?;
+                    return self.string_method(&p, method, args);
+                }
                 let scoped_receiver = self.scoped_receiver(receiver)?;
                 if scoped_receiver.is_none() && matches!(receiver.as_ref(), Expr::MethodCall { .. })
                 {
@@ -2644,6 +2533,9 @@ impl<'a> FnEmit<'a> {
                     }
                 }
                 if let Expr::Variable { name, .. } = receiver.as_ref() {
+                    if name == "Json" && method == "encode" {
+                        return self.emit_json_encode(&args[0]);
+                    }
                     if name == "Json" && method == "decode" {
                         return self.emit_json_decode(type_args, args);
                     }
@@ -2690,6 +2582,33 @@ impl<'a> FnEmit<'a> {
                             )),
                         };
                     }
+                    if self.param_val_types.get(name) == Some(&ValType::String)
+                        || self
+                            .local_allocas
+                            .get(name)
+                            .is_some_and(|(_, ty)| *ty == ValType::String)
+                    {
+                        let (p, _) = self.emit_expr(receiver)?;
+                        return self.string_method(&p, method, args);
+                    }
+                    if let Some(ty) = self.param_val_types.get(name) {
+                        if let Some(elem) = list_element_type_name(ty) {
+                            return self.emit_user_list_method(
+                                format!("%{name}"),
+                                method,
+                                args,
+                                &elem,
+                            );
+                        }
+                        if let Some(vt) = map_value_type_name(ty) {
+                            return self.emit_user_map_method(
+                                format!("%{name}"),
+                                method,
+                                args,
+                                &vt,
+                            );
+                        }
+                    }
                     if let Some((recv_ptr, ValType::MapInstance { value_type, .. })) =
                         self.local_allocas.get(name).cloned()
                     {
@@ -2725,6 +2644,9 @@ impl<'a> FnEmit<'a> {
                 if let Expr::Field { object, field } = receiver.as_ref() {
                     if matches!(object.as_ref(), Expr::This) && self.current_object().is_some() {
                         let (recv, fty) = self.emit_object_field(field)?;
+                        if fty == ValType::String {
+                            return self.string_method(&recv, method, args);
+                        }
                         if let Some(elem) = list_element_type_name(&fty) {
                             return self.emit_user_list_method(recv, method, args, &elem);
                         }
@@ -2741,6 +2663,9 @@ impl<'a> FnEmit<'a> {
                     let (obj, obj_ty) = self.emit_expr(object)?;
                     if let ValType::Struct(struct_name) = obj_ty {
                         let (recv, fty) = self.emit_struct_field_load(&struct_name, &obj, field)?;
+                        if fty == ValType::String {
+                            return self.string_method(&recv, method, args);
+                        }
                         if let Some(elem) = list_element_type_name(&fty) {
                             return self.emit_user_list_method(recv, method, args, &elem);
                         }
@@ -2755,6 +2680,9 @@ impl<'a> FnEmit<'a> {
                             resolved
                         } else {
                             let (p, ty) = self.emit_expr(receiver)?;
+                            if ty==ValType::String{return self.string_method(&p,method,args);}
+                            if let Some(elem)=list_element_type_name(&ty){return self.emit_user_list_method(p,method,args,&elem);}
+                            if let Some(vt)=map_value_type_name(&ty){return self.emit_user_map_method(p,method,args,&vt);}
                             if let ValType::Object(owner) = ty {
                                 return self.emit_instance_call(p, owner, method, args);
                             }
@@ -2903,6 +2831,13 @@ impl<'a> FnEmit<'a> {
         }
         let (lhs, lt) = self.emit_expr(left)?;
         let (rhs, rt) = self.emit_expr(right)?;
+        if op == "+" && lt == ValType::String && rt == ValType::String {
+            let result = self.fresh_tmp();
+            self.emit_line(format!(
+                "  {result} = call ptr @naxus_string_concat(ptr {lhs}, ptr {rhs})"
+            ));
+            return Ok((result, ValType::String));
+        }
         if matches!(op, "==" | "!=") && lt == ValType::String && rt == ValType::String {
             let eq = self.fresh_tmp();
             self.emit_line(format!(
@@ -2950,6 +2885,39 @@ impl<'a> FnEmit<'a> {
         Ok((tmp, ValType::Double))
     }
 
+    fn emit_json_encode(&mut self, arg: &Expr) -> Result<(String, ValType), String> {
+        let (value, ty) = self.emit_expr(arg)?;
+        let (name, list) = match ty {
+            ValType::Struct(n) => (n, 0),
+            ValType::ListInstance { element_type, .. } => (element_type, 1),
+            _ => return Err("Json.encode には struct または List<struct> が必要です".into()),
+        };
+        let fields = &self.di.unwrap().structs[&name].fields;
+        let count = fields.len();
+        let schema = self.fresh_tmp();
+        self.entry_allocas.push(format!(
+            "  {schema} = alloca [{count} x %Naxus.JsonField], align 8"
+        ));
+        for (i, f) in fields.iter().enumerate() {
+            let key = intern_string_literal(self.string_literals, &f.name);
+            let kind = match f.type_name.as_str() {
+                "string" => 0,
+                "int" => 1,
+                "double" => 2,
+                "boolean" => 3,
+                _ => return Err("Json.encode のフィールド型が不正です".into()),
+            };
+            let slot = self.fresh_tmp();
+            self.emit_line(format!(
+                "  {slot} = getelementptr %Naxus.JsonField, ptr {schema}, i64 {i}"
+            ));
+            self.emit_line(format!("  store %Naxus.JsonField {{ ptr @naxus.str.{key}, i64 ptrtoint (ptr getelementptr (%{name}, ptr null, i32 0, i32 {i}) to i64), i32 {kind} }}, ptr {slot}"));
+        }
+        let out = self.fresh_tmp();
+        self.emit_line(format!("  {out} = call ptr @naxus_json_encode(ptr {value}, i32 {list}, ptr {schema}, i64 {count})"));
+        Ok((out, ValType::String))
+    }
+
     fn emit_json_decode(
         &mut self,
         type_args: &[String],
@@ -2979,9 +2947,7 @@ impl<'a> FnEmit<'a> {
                 },
             ));
         }
-        let tmp = self.fresh_tmp();
-        self.entry_allocas
-            .push(format!("  {tmp} = alloca {}, align 8", type_name(st)));
+        let tmp = self.struct_destination(st);
         let sym = crate::json_ir::decode_symbol_name(st);
         let ok_tmp = self.fresh_tmp();
         self.emit_line(format!(
@@ -3010,7 +2976,7 @@ impl<'a> FnEmit<'a> {
     ) -> Result<(), String> {
         match inner {
             ValType::String => {
-                self.take_temp(init);
+                let init = self.owned_string(init);
                 let ptr = self.fresh_tmp();
                 self.entry_allocas
                     .push(format!("  {ptr} = alloca ptr, align 8"));

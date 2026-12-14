@@ -1,0 +1,8 @@
+@decorator()
+class NativeResource {
+  constructor(private release: string) {}
+
+  describe() {
+    return new ResourceRole { resource: "native" };
+  }
+}

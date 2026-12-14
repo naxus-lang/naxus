@@ -1,0 +1,14 @@
+import { NativeResource } from 'stdlib/io/native-resource';
+
+@NativeResource("test_drop")
+extern type Probe;
+
+@NativeResource("other_drop")
+extern type Other;
+
+extern function test_case(): string;
+extern function test_new(id: int): NativeHandle<Probe>;
+extern function test_id(probe: NativeHandle<Probe>): int;
+extern function test_drop(probe: NativeHandle<Probe>): void;
+extern function other_drop(other: NativeHandle<Other>): void;
+extern function other_id(other: NativeHandle<Other>): int;

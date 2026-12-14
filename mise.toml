@@ -90,7 +90,7 @@ depends = ["build"]
 run = "python3 scripts/test-pg-isolated.py"
 
 [tasks.aot-entries]
-description = "HTTP / CLI の Interceptor、トランザクション、DI 起動と解放を AOT 検証"
+description = "通常メソッドと HTTP / CLI の Interceptor、トランザクション、DI 起動と解放を AOT 検証"
 depends = ["build"]
 run = "python3 scripts/test-entries.py"
 
@@ -511,3 +511,8 @@ run = "python3 scripts/test-values.py strings"
 [tasks.aot-compiler-mini]
 depends = ["build"]
 run = "python3 scripts/test-values.py compiler-mini"
+
+[tasks.aot-io]
+description = "ハンドル所有権、ファイル I/O、文字コードとファイル入力版 compiler-mini を AOT 検証"
+depends = ["build"]
+run = "python3 scripts/test-io.py"

@@ -67,7 +67,11 @@ impl FnEmit<'_> {
         addr
     }
 
-    fn sequence_parts(&mut self, value: &str, ty: &ValType) -> (String, String, ArrayElement) {
+    pub(super) fn sequence_parts(
+        &mut self,
+        value: &str,
+        ty: &ValType,
+    ) -> (String, String, ArrayElement) {
         match *ty {
             ValType::Array { element, len } => (value.into(), len.to_string(), element),
             ValType::Slice(element) => {

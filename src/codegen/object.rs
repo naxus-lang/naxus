@@ -171,7 +171,7 @@ impl FnEmit<'_> {
         self.emit_line("  call void @llvm.trap()".into());
         self.emit_line("  unreachable".into());
         self.start_block(ready);
-        self.emit_line(format!("  store %{layout} zeroinitializer, ptr {ptr}"));
+        self.zero_struct(&layout, &ptr);
         let ty = ValType::Object(name.to_owned());
         self.own_temp(&ptr, &ty);
         let mut slot = 0u32;
@@ -190,7 +190,7 @@ impl FnEmit<'_> {
                     let gep = self.struct_field_gep(&layout, &ptr, start);
                     self.emit_line(format!("  store ptr {v}, ptr {gep}, align 8"));
                 }
-                ValType::ClassInstance(_) => {
+                ValType::NativeHandle(_) | ValType::ClassInstance(_) => {
                     let gep = self.struct_field_gep(&layout, &ptr, start);
                     self.emit_line(format!("  store ptr {v}, ptr {gep}, align 8"));
                 }
@@ -254,6 +254,7 @@ impl FnEmit<'_> {
                 | ValType::String
                 | ValType::Error
                 | ValType::Native
+                | ValType::NativeHandle(_)
                 | ValType::ClassInstance(_)
                 | ValType::MapInstance { .. }
                 | ValType::ListInstance { .. }

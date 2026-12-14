@@ -1,0 +1,16 @@
+import { Interceptor } from 'stdlib/di/interceptor';
+import { Files } from 'stdlib/io/files';
+import { IoError } from 'stdlib/io/io-error';
+import { IoErrorKind } from 'stdlib/io/io-error-kind';
+
+@Interceptor()
+class FileFallback {
+  constructor(private files: Files) {}
+
+  error(e: IoError): string {
+    if (e.kind == IoErrorKind.NotFound) {
+      return this.files.readText("default.txt");
+    }
+    throw new IoError { operation: e.operation, path: e.path, kind: e.kind, osCode: e.osCode };
+  }
+}

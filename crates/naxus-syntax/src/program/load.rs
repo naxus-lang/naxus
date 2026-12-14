@@ -21,6 +21,14 @@ pub use super::constants::bind_constants;
 const ENTRY_CLASS: &str = "App";
 const ENTRY_FILE: &str = "main.nx";
 
+#[derive(Default)]
+struct Externs {
+    functions: HashMap<String, FunctionAst>,
+    resources: std::collections::BTreeMap<String, crate::ast::Decorator>,
+    // Import checks must resolve each symbol to its declaring module.
+    files: HashMap<String, PathBuf>,
+}
+
 pub fn load_program(entry: &Path) -> Result<Program, String> {
     let entry = entry
         .canonicalize()
@@ -36,7 +44,7 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
     let mut structs: HashMap<String, StructDecl> = HashMap::new();
     let mut class_files: HashMap<String, PathBuf> = HashMap::new();
     let mut struct_files: HashMap<String, PathBuf> = HashMap::new();
-    let mut extern_fns: HashMap<String, FunctionAst> = HashMap::new();
+    let mut ffi = Externs::default();
     let mut visiting: HashSet<PathBuf> = HashSet::new();
     let mut loaded_files: HashSet<PathBuf> = HashSet::new();
     let mut module_exports: Vec<ModuleExport> = Vec::new();
@@ -47,7 +55,7 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
         &mut direct_imports,
         &mut classes,
         &mut structs,
-        &mut extern_fns,
+        &mut ffi,
         &mut class_files,
         &mut struct_files,
         &mut module_exports,
@@ -55,7 +63,19 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
         &mut visiting,
         &mut loaded_files,
     )?;
-    for name in ["Array", "Slice"] {
+    for name in ffi.resources.keys() {
+        if classes.contains_key(name)
+            || structs.contains_key(name)
+            || is_primitive_type(name)
+            || matches!(
+                name.as_str(),
+                "native" | "void" | "Error" | "List" | "Map" | "Array" | "Slice" | "NativeHandle"
+            )
+        {
+            return Err(format!("extern type {name} は既存の型と重複しています"));
+        }
+    }
+    for name in ["Array", "Slice", "NativeHandle"] {
         if classes.contains_key(name) || structs.contains_key(name) {
             return Err(format!("{name} は組み込みの型名です"));
         }
@@ -93,11 +113,12 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
                 TopLevel::Struct(s)
             }
         }))
-        .chain(extern_fns.values().cloned().map(TopLevel::Function))
+        .chain(ffi.functions.into_values().map(TopLevel::Function))
         .collect();
     items.sort_by(|a, b| top_level_name(a).cmp(top_level_name(b)));
 
     Ok(Program {
+        resources: ffi.resources,
         direct_imports,
         items,
         module_exports,
@@ -139,7 +160,7 @@ fn load_file(
     direct_imports: &mut HashMap<String, Vec<String>>,
     classes: &mut HashMap<String, ClassDecl>,
     structs: &mut HashMap<String, StructDecl>,
-    extern_fns: &mut HashMap<String, FunctionAst>,
+    ffi: &mut Externs,
     class_files: &mut HashMap<String, PathBuf>,
     struct_files: &mut HashMap<String, PathBuf>,
     module_exports: &mut Vec<ModuleExport>,
@@ -216,18 +237,43 @@ fn load_file(
             structs.insert(struct_name.clone(), st.clone());
             struct_files.insert(struct_name, canonical.clone());
         }
-        FileDecl::Extern(fns) => {
+        FileDecl::Extern {
+            resources: tags,
+            functions: fns,
+        } => {
             if !is_ffi_file(&canonical) {
                 return Err(format!(
                     "{}: extern 専用ファイル名は `*-ffi.nx` にしてください",
                     path.display()
                 ));
             }
+            for (tag, dec) in tags {
+                if ffi.files.insert(tag.clone(), canonical.clone()).is_some() {
+                    return Err(format!("extern type が重複しています: {tag}"));
+                }
+                let [crate::ast::Expr::String(release)] = dec.args.as_slice() else {
+                    return Err(format!(
+                        "extern type {tag}: 解放関数名を文字列で指定してください"
+                    ));
+                };
+                let handle = format!("NativeHandle<{tag}>");
+                if !fns.iter().any(|f| {
+                    f.name == *release && f.return_type_name == "void"
+                        && matches!(f.params.as_slice(), [p] if !p.is_variadic && p.type_name == handle)
+                }) {
+                    return Err(format!("{}: 解放関数 {release}(handle: {handle}): void が必要です", path.display()));
+                }
+                ffi.resources.insert(tag.clone(), dec.clone());
+            }
             for f in fns {
-                if extern_fns.contains_key(&f.name) {
+                if ffi
+                    .files
+                    .insert(f.name.clone(), canonical.clone())
+                    .is_some()
+                {
                     return Err(format!("extern 関数名が重複しています: {}", f.name));
                 }
-                extern_fns.insert(f.name.clone(), f.clone());
+                ffi.functions.insert(f.name.clone(), f.clone());
             }
         }
     }
@@ -254,7 +300,7 @@ fn load_file(
                 direct_imports,
                 classes,
                 structs,
-                extern_fns,
+                ffi,
                 class_files,
                 struct_files,
                 module_exports,
@@ -267,7 +313,7 @@ fn load_file(
                     edges.push(name.clone());
                 }
                 if is_ffi_file(&resolved) {
-                    if !extern_fns.contains_key(name) {
+                    if ffi.files.get(name) != Some(&resolved) {
                         return Err(format!(
                             "{}: import {{ {name} }} は {} に extern 宣言がありません",
                             path.display(),
@@ -286,7 +332,54 @@ fn load_file(
             }
         }
     }
+    let require_import = |name: &str| {
+        if imports.contains(name) {
+            Ok(())
+        } else {
+            Err(format!("{}: {name} を import してください", path.display()))
+        }
+    };
+    if let FileDecl::Extern {
+        resources: tags,
+        functions,
+    } = &unit.decl
+    {
+        for (_, dec) in tags {
+            require_import(&dec.name)?;
+        }
+        for f in functions {
+            for ty in f
+                .params
+                .iter()
+                .map(|p| &p.type_name)
+                .chain([&f.return_type_name])
+            {
+                if let Some((base, args)) = split_angle_type(ty)
+                    && base == "NativeHandle"
+                    && let [tag] = args.as_slice()
+                    && !tags.iter().any(|(t, _)| t == tag)
+                {
+                    require_import(tag)?;
+                }
+            }
+        }
+    }
     if let FileDecl::Class(c) = &unit.decl {
+        for field in &c.instance_fields {
+            if let Some((base, args)) = split_angle_type(&field.type_name)
+                && base == "NativeHandle"
+            {
+                if c.kind != DeclKind::Object || !c.type_params.is_empty() {
+                    return Err(format!(
+                        "{}: NativeHandle は非ジェネリック object の private フィールド専用です",
+                        path.display()
+                    ));
+                }
+                if let [tag] = args.as_slice() {
+                    require_import(tag)?;
+                }
+            }
+        }
         direct_imports.insert(c.name.clone(), edges);
         let class = classes.get_mut(&c.name).unwrap();
         let mut visible = HashSet::new();
@@ -406,6 +499,7 @@ fn validate_all_struct_fields(
     struct_files: &HashMap<String, PathBuf>,
 ) -> Result<(), String> {
     let di = ResolvedDi {
+        native_releases: Default::default(),
         ownership: Default::default(),
         classes: HashMap::new(),
         structs: structs.clone(),

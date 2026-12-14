@@ -1,0 +1,36 @@
+import { Files } from 'stdlib/io/files';
+import { StrictLayers } from 'packages/naxus-cqrs/strict-layers';
+import { PgAdapter } from '../pg-adapter.nx';
+import { QuerySettings } from '../query-settings.nx';
+import { QueryBus } from '../query-bus.nx';
+import { ListArticles } from '../list-articles.nx';
+import { ArticleFilter } from '../article-filter.nx';
+import { Article } from '../article.nx';
+
+@StrictLayers()
+class App {
+  constructor(private adapter: PgAdapter, private queries: QueryBus, private files: Files) {}
+
+  run() {
+    let rows = this.queries.execute(new ListArticles { filter: ArticleFilter.All });
+    let writer = this.files.openWrite("articles.jsonl");
+    for (let i = 0; i < rows.length(); i = i + 1) {
+      writer.writeLine(Json.encode(rows[i]));
+    }
+    writer.close();
+    let reader = this.files.openText("articles.jsonl");
+    let done = false;
+    for (; done == false; ) {
+      match (reader.readLine()) {
+        .Line(line) => {
+          let article = Json.decode<Article>(line);
+          if (Json.peekDecodeOk() == false) { return 1.0; }
+          console.log(Json.encode(article));
+        }
+        .Eof => { done = true; }
+      }
+    }
+    reader.close();
+    return 0.0;
+  }
+}

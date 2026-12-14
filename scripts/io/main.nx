@@ -1,0 +1,109 @@
+import { Files } from 'stdlib/io/files';
+import { TextEncoding } from 'stdlib/io/text-encoding';
+import { UseInterceptor } from 'stdlib/di/use-interceptor';
+import { Errors } from './errors.nx';
+import { Pair } from './pair.nx';
+import { test_case, test_new } from './test-ffi.nx';
+
+class App {
+  constructor(private files: Files, private errors: Errors) {}
+
+  second(): int {
+    this.files.readText("missing");
+    return 2;
+  }
+
+  encoding(mode: string): TextEncoding {
+    if (mode.endsWith("le")) { return TextEncoding.Utf16Le; }
+    if (mode.endsWith("be")) { return TextEncoding.Utf16Be; }
+    if (mode.endsWith("cp")) { return TextEncoding.Cp932; }
+    return TextEncoding.Utf8;
+  }
+
+  @UseInterceptor(Errors)
+  run() {
+    let mode = test_case();
+    let encoding = this.encoding(mode);
+    if (mode == "partial") {
+      let pair = new Pair { first: test_new(1), last: test_new(this.second()) };
+      return 9.0;
+    }
+    if (mode == "move") {
+      let pair = new Pair { first: test_new(1), last: test_new(2) };
+      let moved = pair;
+      console.log(moved.id());
+      return 0.0;
+    }
+    if (mode == "two") {
+      let a = this.files.openText("input");
+      let b = this.files.openText("input");
+      let moved = a;
+      match (moved.readLine()) {
+        .Line(line) => { console.log(line); }
+        .Eof => { return 3.0; }
+      }
+      console.log(b.readAll());
+      console.log(moved.readAll());
+      return 0.0;
+    }
+    if (mode == "tail") {
+      let stream = this.files.openRead("input");
+      match (stream.read()) {
+        .Data(chunk) => {
+          console.log(chunk.size);
+          console.log(int(chunk.data[4095]));
+        }
+        .Eof => { return 3.0; }
+      }
+      return 0.0;
+    }
+    if (mode == "closed") {
+      let stream = this.files.openRead("input");
+      stream.close();
+      stream.close();
+      stream.read();
+    }
+    if (mode == "closedWriter") {
+      let writer = this.files.openWrite("output");
+      let bytes = [u8(65)];
+      writer.write(bytes.slice(0, 0));
+      writer.close();
+      writer.close();
+      writer.write(bytes.slice(0, 1));
+    }
+    if (mode == "parent") { this.files.createDirectory("absent/dir"); }
+    if (mode == "mkdir") { this.files.createDirectory("dir"); }
+    if (mode == "list") {
+      let entries = this.files.list("dir");
+      for (let i = 0; i < entries.length(); i = i + 1) {
+        console.log(entries[i].name);
+        if (entries[i].isFile) { console.log("file"); }
+        if (entries[i].isSymlink) { console.log("link"); }
+        if (entries[i].isDirectory) { console.log("dir"); }
+      }
+    }
+    if (mode == "path") { this.files.readText(this.files.readText("input")); }
+    if (mode == "new") { this.files.writeText("output", "new"); }
+    if (mode.startsWith("replace")) {
+      this.files.replaceText("output", "A日𐐀", encoding);
+    }
+    if (mode.startsWith("round")) {
+      let text = this.files.readText("input", encoding);
+      this.files.writeText("output", text, encoding);
+      console.log(text);
+    }
+    if (mode.startsWith("lines")) {
+      let reader = this.files.openText("input", encoding);
+      let done = false;
+      for (; done == false; ) {
+        match (reader.readLine()) {
+          .Line(text) => { console.log(">" + text); }
+          .Eof => { done = true; }
+        }
+      }
+      reader.close();
+      reader.close();
+    }
+    return 0.0;
+  }
+}

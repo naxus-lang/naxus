@@ -319,7 +319,11 @@ pub(super) fn validate(
 ) -> Result<(), Diagnostic> {
     if class.kind != DeclKind::Class
         || !class.type_params.is_empty()
-        || !m.decorators.is_empty()
+        || (!m.decorators.is_empty()
+            && !di
+                .decorator_artifacts
+                .method_hooks
+                .contains_key(&(class.name.clone(), m.name.clone())))
         || m.params.iter().any(|p| p.is_variadic)
         || (class.name == di.entry_class && m.name == di.entry_method)
     {

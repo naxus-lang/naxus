@@ -23,6 +23,7 @@ const ENTRY_METHOD: &str = "run";
 
 #[derive(Debug, Clone)]
 pub struct ResolvedDi {
+    pub native_releases: HashMap<String, String>,
     pub ownership: crate::ownership::Plan,
     pub classes: HashMap<String, ClassDecl>,
     pub structs: HashMap<String, StructDecl>,
@@ -179,6 +180,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
             .insert("PgAdapter".into(), ("open".into(), "close".into()));
     }
     let di = ResolvedDi {
+        native_releases: super::decorators::native_releases(program, &definitions, &classes)?,
         ownership: Default::default(),
         classes,
         structs,
@@ -192,6 +194,12 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
         imported_globals,
         warnings,
     };
+    for item in &program.items {
+        if let TopLevel::Function(f) = item {
+            crate::extern_return_type(&di, f).map_err(|d| format!("{}: {d}", f.name))?;
+            crate::extern_param_types(&di, f).map_err(|d| format!("{}: {d}", f.name))?;
+        }
+    }
     for (name, (open, close)) in &di.decorator_artifacts.lifecycle {
         for op in [open, close] {
             let m = di.classes[name]

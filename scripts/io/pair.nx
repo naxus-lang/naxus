@@ -1,0 +1,8 @@
+import { Probe, test_id, test_drop, other_id, test_new } from './test-ffi.nx';
+
+object Pair {
+  private first: NativeHandle<Probe>;
+  private last: NativeHandle<Probe>;
+
+  id(): int { return test_id(this.first); }
+}

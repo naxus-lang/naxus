@@ -172,6 +172,19 @@ impl Ownership {
                     if matches!(value, Expr::Null) {
                         continue;
                     }
+                    // The initializer checker alone admits direct handle acquisition.
+                    // There is no local owner to move in this case.
+                    if into_object
+                        && let Expr::Call { callee, .. } = value
+                        && types.di.extern_fns.get(callee).is_some_and(|f| {
+                            matches!(
+                                super::types::extern_return_type(types.di, f),
+                                Ok(ValType::NativeHandle(_))
+                            )
+                        })
+                    {
+                        continue;
+                    }
                     let vt = infer_expr(types, value, where_at)?;
                     self.check_storage(value, &vt)?;
                     if into_object
@@ -432,7 +445,7 @@ pub fn binding(expr: &Expr, ty: &ValType) -> Action {
     if matches!(ty, ValType::Array { .. })
         && matches!(
             expr,
-            Expr::New { .. } | Expr::ArrayLit { .. } | Expr::MethodCall { .. }
+            Expr::New { .. } | Expr::ArrayLit { .. } | Expr::Call { .. } | Expr::MethodCall { .. }
         )
     {
         return Action::Move;
@@ -499,6 +512,7 @@ pub fn temporary(expr: &Expr, ty: &ValType) -> Option<Action> {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Resource {
+    NativeHandle(String),
     String,
     List(String),
     Map(String),
@@ -547,6 +561,7 @@ impl Plan {
                     f.nullable && !matches!(f.type_name.as_str(), "string" | "decimal"),
                 );
                 let op = match f.type_name.as_str() {
+                    "NativeHandle" => f.type_args.first().cloned().map(Resource::NativeHandle),
                     "string" | "decimal" => Some(Resource::String),
                     "List" => f.type_args.first().cloned().map(Resource::List),
                     "Map" => f.type_args.last().cloned().map(Resource::Map),

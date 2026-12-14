@@ -34,7 +34,11 @@ class Lexer {
     let size = source.length();
     for (let i = 0; i < size; i = i + 1) {
       let cp = source.codePointAt(i);
-      if (cp != 32) {
+      let space = cp == 32;
+      if (cp == 9) { space = true; }
+      if (cp == 10) { space = true; }
+      if (cp == 13) { space = true; }
+      if (space == false) {
         let start = i;
         let identifier = this.isIdentifierStart(cp);
         let integer = this.isDigit(cp);

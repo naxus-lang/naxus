@@ -24,6 +24,7 @@ pub struct ModuleExport {
 
 #[derive(Debug, Clone)]
 pub struct Program {
+    pub resources: std::collections::BTreeMap<String, Decorator>,
     pub items: Vec<TopLevel>,
     /// Import edges before transitive closure, in source / directory order.
     pub direct_imports: std::collections::HashMap<String, Vec<String>>,
@@ -45,8 +46,10 @@ pub enum FileDecl {
     Class(ClassDecl),
     Struct(StructDecl),
     Enum(StructDecl),
-    /// `extern function …` のみ（例: `*-ffi.nx`）。
-    Extern(Vec<FunctionAst>),
+    Extern {
+        resources: Vec<(String, Decorator)>,
+        functions: Vec<FunctionAst>,
+    },
 }
 
 #[derive(Debug, Clone)]

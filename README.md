@@ -10,6 +10,12 @@ LLVM 上で動く小さな言語のコンパイラです。**表面構文は Typ
 
 **naxus 本体（Rust）は LLVM にリンクしません。** `.nx` からテキストの LLVM IR（`.ll`）を出し、実行は mise 入りの `lli` / `clang` などに任せます。
 
+## ファイル I/O と NativeHandle
+
+`import { Files } from 'stdlib/io/files';` で `Files` をコンストラクタに注入できます。`this.files.readText("input.nx")` は UTF-8 を検査し、失敗時に `IoError` を送出します。`writeText` は新規作成、`replaceText` は一時ファイルを使った置き換えです。
+
+[ファイル入力版の字句・構文解析器](examples/compiler-mini/file/main.nx)、[バイナリコピー](examples/io/main.nx)、[記事の JSON Lines 出力](examples/cqrs-strict/export/main.nx) で使い方を確認できます。[stdlib/io](stdlib/io/README.md) にリンク方法と `NativeHandle<T>` の取得・借用・解放規約をまとめています。
+
 ## 任意精度の十進数
 
 金額や料率は `0.1m` のように書きます。`decimal(3)` は整数、`decimal("19.95")` は十進文字列からの変換です。`double` と `f32` からの変換はできません。
@@ -116,6 +122,7 @@ let part = text.substring(i, 3);  // "日𐐀"
 | `mise run aot-enums` | enum と match の分岐、複製、例外時の解放 |
 | `mise run aot-generic-methods` | 型推論、具体型ごとの生成数、復号と構文解析時の解放 |
 | `mise run aot-arrays` | 配列の独立性、借用、範囲外の例外、最適化前後のメモリ検査 |
+| `mise run aot-io` | ファイル、ディレクトリ、文字コード、ハンドルの解放、短い読み書きと障害時のテスト |
 | `mise run aot-strings` | UTF-8 の文字境界、検索、部分文字列、範囲違反と解放 |
 | `mise run bench-lexer` | 長い識別子と短い語の反復で、文字の走査回数とコピー量を比較 |
 | `mise run aot-compiler-mini` | 字句解析、構文解析、エラー位置 |
@@ -188,7 +195,11 @@ cargo test -p naxus-syntax --test errors   # 診断メッセージの回帰（te
 
 [App](examples/interceptors/main.nx) の `@UseInterceptor(AccessLog)` はリクエストごとに動きます。[Controller](examples/interceptors/user-controller.nx) の `@UseInterceptor(Audit)` はそのクラスのルートにだけ適用します。`/users/detail` では [Service](examples/interceptors/user-service.nx) が送出した `UserNotFound` を [NotFound.error](examples/interceptors/not-found.nx) が 404 に変換します。前処理は App → Controller → メソッド、正常時の `after()` と失敗時の `error()` は逆順です。
 
-標準の [UseInterceptor](stdlib/di/use-interceptor.nx) は `scope: "entry"` を宣言しています。通常のメソッド呼び出しに毎回処理を挿入する場合は [compose の例](examples/compose/use-interceptor.nx) を参照してください。
+標準の [UseInterceptor](stdlib/di/use-interceptor.nx) は `scope: "interceptor"` を宣言しています。通常の DI クラス全体や個別のメソッドにも指定できます。App・HTTP のクラス全体に付けた場合は従来どおり入口でだけ実行します。`@Transactional()` は引き続き入口専用です。
+
+[FileService.read](examples/io/fallback/file-service.nx) は [FileFallback.error](examples/io/fallback/file-fallback.nx) でファイルがない場合だけ既定ファイルを読みます。変換結果の型は対象メソッドと一致する必要があります。[呼び出し元](examples/io/fallback/main.nx) は戻り値を受け取って次の行に進みます。変換に失敗すると呼び出し元に例外が伝わります。ロールバックが必要な失敗は入口まで伝えてください。
+
+`target/debug/naxus graph examples/io/fallback/main.nx` で通常メソッドごとの適用順と型別の変換候補を確認できます。独自デコレータで直接呼び出しを合成する手順は [compose の例](examples/compose/use-interceptor.nx) を参照してください。
 
 スキーマは [namespace Tables](examples/pg/schema/tables.nx) に `const users` として宣言し、利用するファイルで `Tables` を import します。[メソッド内の別名](examples/pg/pg-service.nx) と [修飾参照](examples/projection/main.nx) のどちらもコンパイル時に解決します。
 

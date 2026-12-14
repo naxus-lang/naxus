@@ -1,0 +1,12 @@
+import { UseInterceptor } from 'stdlib/di/use-interceptor';
+import { Files } from 'stdlib/io/files';
+import { FileFallback } from './file-fallback.nx';
+
+class FileService {
+  constructor(private files: Files, private fallback: FileFallback) {}
+
+  @UseInterceptor(FileFallback)
+  read(path: string): string {
+    return this.files.readText(path);
+  }
+}

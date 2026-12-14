@@ -1,0 +1,23 @@
+import { NativeResource } from './native-resource.nx';
+
+@NativeResource("nx_io_release")
+extern type IoFile;
+
+extern function nx_io_open_read(path: string): NativeHandle<IoFile>;
+extern function nx_io_open_write(path: string): NativeHandle<IoFile>;
+extern function nx_io_open_text(path: string, encoding: int): NativeHandle<IoFile>;
+extern function nx_io_write_text(path: string, text: string, encoding: int, replace: boolean): NativeHandle<IoFile>;
+extern function nx_io_mkdir(path: string): NativeHandle<IoFile>;
+extern function nx_io_list(path: string): NativeHandle<IoFile>;
+extern function nx_io_entry_name(file: NativeHandle<IoFile>, index: int): string;
+extern function nx_io_entry_kind(file: NativeHandle<IoFile>, index: int): int;
+extern function nx_io_read(file: NativeHandle<IoFile>): Array<u8, 4096>;
+extern function nx_io_write(file: NativeHandle<IoFile>, bytes: Slice<u8>): void;
+extern function nx_io_write_line(file: NativeHandle<IoFile>, text: string): void;
+extern function nx_io_text(file: NativeHandle<IoFile>, line: boolean): string;
+extern function nx_io_size(file: NativeHandle<IoFile>): int;
+extern function nx_io_error(file: NativeHandle<IoFile>): int;
+extern function nx_io_code(file: NativeHandle<IoFile>): int;
+extern function nx_io_path(file: NativeHandle<IoFile>): string;
+extern function nx_io_close(file: NativeHandle<IoFile>): void;
+extern function nx_io_release(file: NativeHandle<IoFile>): void;

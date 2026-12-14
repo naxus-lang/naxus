@@ -41,6 +41,21 @@ pub(super) fn emit_field_drops(out: &mut String, di: &ResolvedDi, name: &str, ba
         .unwrap();
         let val = format!("%value.{slot}");
         let action = match resource {
+            NativeHandle(tag) => {
+                let release = &di.native_releases[tag];
+                writeln!(
+                    out,
+                    "  {val} = load ptr, ptr %field.{slot}, align 8
+  %has.{slot} = icmp ne ptr {val}, null
+  br i1 %has.{slot}, label %release.{slot}, label %next.{slot}
+release.{slot}:
+  call void @{release}(ptr {val})
+  br label %next.{slot}
+next.{slot}:"
+                )
+                .unwrap();
+                continue;
+            }
             Variant(ty) => {
                 writeln!(out, "  call void @nx.variant.drop.{ty}(ptr %field.{slot})").unwrap();
                 continue;
@@ -71,11 +86,27 @@ fn emit_copy(out: &mut String, di: &ResolvedDi, name: &str) {
     use naxus_syntax::ownership::Resource;
     writeln!(
         out,
-        r#"define internal void @nx.copy.{name}(ptr %dst, ptr %src) {{
-  %value = load %{name}, ptr %src, align 1
-  store %{name} %value, ptr %dst, align 1"#
+        "define internal void @nx.copy.{name}(ptr %dst, ptr %src) {{"
     )
     .unwrap();
+    // Loading an inline array as an aggregate can expand a single 4 KiB
+    // copy into thousands of scalar loads/stores. Keep it a block copy.
+    if super::has_inline_array(name, di) {
+        writeln!(
+            out,
+            r#"  %end = getelementptr %{name}, ptr null, i32 1
+  %size = ptrtoint ptr %end to i64
+  call void @llvm.memcpy.p0.p0.i64(ptr %dst, ptr %src, i64 %size, i1 false)"#
+        )
+        .unwrap();
+    } else {
+        writeln!(
+            out,
+            r#"  %value = load %{name}, ptr %src, align 1
+  store %{name} %value, ptr %dst, align 1"#
+        )
+        .unwrap();
+    }
     for (slot, r) in &di.ownership.fields[name] {
         let clone = match r {
             Resource::Variant(ty) => {
@@ -96,7 +127,9 @@ fn emit_copy(out: &mut String, di: &ResolvedDi, name: &str) {
                 };
                 format!("@naxus_{kind}_clone(ptr %old{slot}, ptr {callback})")
             }
-            Resource::Object(_) => unreachable!("objects cannot be stored in value types"),
+            Resource::NativeHandle(_) | Resource::Object(_) => {
+                unreachable!("objects cannot be stored in value types")
+            }
         };
         writeln!(
             out,

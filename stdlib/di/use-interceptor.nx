@@ -3,7 +3,7 @@ class UseInterceptor {
   constructor(hooks: ClassRef) {}
 
   describe() {
-    return new HookRole { scope: "entry" };
+    return new HookRole { scope: "interceptor" };
   }
 
   compose(target: MethodRef) {

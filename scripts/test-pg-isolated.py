@@ -26,8 +26,12 @@ def test_cqrs(project, sock, db, lib):
     main = source / "main.nx"
     original = main.read_text()
     for mode in ("arena", "stack"):
-        for case in ("success", "throw", "bounds", "execute-failure", "quoted-name", "projection", "wrong-role", "filters", "http"):
+        for case in ("success", "throw", "bounds", "execute-failure", "quoted-name", "projection", "wrong-role", "filters", "export", "http"):
             run([*db, "-c", "TRUNCATE articles RESTART IDENTITY"], check=True)
+            if case == "export":
+                (source / "articles.jsonl").unlink(missing_ok=True)
+                run([*db, "-c", r"""INSERT INTO articles(title,body,version)
+                    VALUES ('A日𐐀', E'first\nsecond', 3), ('記事', 'body', 7)"""], check=True)
             if case == "projection":
                 run([*db, "-c", "INSERT INTO articles OVERRIDING SYSTEM VALUE VALUES (42)"], check=True)
             cfg = source / "query-settings.nx"
@@ -74,19 +78,28 @@ import { ListArticles } from './list-articles.nx';
             args = ["--di-stack"] if mode == "stack" else []
             entry = source / "http/main.nx" if case == "http" else main
             extra = ["scripts/cqrs-http-test.c"] if case == "http" else []
+            if case == "export":
+                entry = source / "export/main.nx"
+                extra = ["runtime/naxus_io.c", "-liconv"]
             run(["target/debug/naxus", "compile", entry, "-o", ir, *args], check=True)
             run(["llvm-as", ir, "-o", "/dev/null"], check=True)
             run(["xcrun", "clang", "-fsanitize=address", "-Wno-override-module", ir, *extra,
                  "runtime/naxus_pg.c", "runtime/naxus_json.c", "runtime/naxus_rt.c",
                  "runtime/naxus_list.c", "runtime/naxus_map.c", "-I", pg_config("--includedir"),
                  "-L", lib, "-Wl,-rpath,"+str(lib), "-lpq", "-o", exe], check=True)
-            result = run([exe], text=True, capture_output=True)
+            result = run([exe.resolve()], cwd=source, text=True, capture_output=True)
             cfg.write_text(settings)
             repo.write_text(original_repo)
             if case in ("bounds", "execute-failure"):
                 assert result.returncode == 1 and "unhandled error" in result.stderr, result
             elif case == "wrong-role":
                 assert result.returncode == 255 and not result.stdout and "lifecycle open failed" in result.stderr, result
+            elif case == "export":
+                assert result.returncode == 0, (result, (source / "articles.jsonl").read_bytes())
+                expected = {(1, "A日𐐀", "first\nsecond", 3), (2, "記事", "body", 7)}
+                for text in ((source / "articles.jsonl").read_text(), result.stdout):
+                    rows = [json.loads(line) for line in text.splitlines()]
+                    assert len(rows) == 2 and {(r["id"], r["title"], r["body"], r["version"]) for r in rows} == expected, rows
             elif case == "http":
                 assert result.returncode == 0, result
                 lines = result.stdout.splitlines()
@@ -118,7 +131,7 @@ import { ListArticles } from './list-articles.nx';
                 assert result.returncode == 0 and result.stdout == (entry.parent / "expected.stdout").read_text(), result
             actual = check_output([*db, "-c", "SELECT count(*) FROM articles"], text=True).strip()
             assert actual == {"http": "4", "filters": "3", "execute-failure": "0", "bounds": "0", "throw": "0", "wrong-role": "0", "projection": "3"}.get(case, "2"), (mode, case, actual)
-    print("CQRS PostgreSQL: role separation, visibility, CLI/HTTP atomic rollback and quoted names passed")
+    print("CQRS PostgreSQL: role separation, visibility, JSON Lines export, CLI/HTTP atomic rollback and quoted names passed")
 
 
 bin_dir = pg_config("--bindir")

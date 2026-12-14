@@ -397,3 +397,108 @@ request users 2 failed error 404 user not found
 request users done success 200 alice
 request success 404 Not Found
 request users done success 200 alice""", http=True)
+
+# Ordinary DI calls recover locally, including handle() on a non-HTTP service.
+put("broken.nx", "struct Broken { message: string; }")
+put("report.nx", "struct Report { value: string; }")
+imports = """import { Interceptor } from 'stdlib/di/interceptor';
+import { Broken } from './broken.nx';
+import { SecondError } from './second-error.nx';
+import { Report } from './report.nx';
+"""
+trace = imports + """@Interceptor() class Trace {
+  before(): void { console.log("outer"); }
+  after(): void { console.log("done"); }
+  error(): void { console.log("cleanup"); }
+  error(e: Broken): string { return "outer-exact"; }
+}"""
+put("trace.nx", trace)
+recover = imports + """@Interceptor() class Recover {
+  before(): void { console.log("inner"); }
+  after(): void { console.log("after"); }
+  error(): void { console.log("lost"); }
+  error(e: Error): string { return "fallback"; }
+  error(e: Broken): string { return e.message; }
+}"""
+put("recover.nx", recover)
+service = """import { UseInterceptor } from 'stdlib/di/use-interceptor';
+import { Trace } from './trace.nx';
+import { Recover } from './recover.nx';
+import { Broken } from './broken.nx';
+import { Report } from './report.nx';
+@UseInterceptor(Trace) class Worker {
+  constructor(private trace: Trace, private recover: Recover) {}
+  @UseInterceptor(Recover)
+  handle(n: int): string {
+    if (n == 1) { throw new Broken {message: "recovered"}; }
+    return "value";
+  }
+}"""
+put("worker.nx", service)
+calls = """import { Worker } from './worker.nx';
+class App {
+  constructor(private worker: Worker) {}
+  run() {
+    for (let i = 0; i < 3; i = i + 1) { console.log(this.worker.handle(i)); }
+    return 0.0;
+  }
+}"""
+success = "outer inner after done value "
+failure = "outer inner lost cleanup "
+execute(calls, success + failure + "recovered " + success)
+graph = run([compiler, "graph", main], text=True, capture_output=True, check=True).stdout
+assert "Worker.handle  Trace → Recover" in graph
+assert graph.index("Recover.error(Broken)") < graph.index("Recover.error(Error)") < graph.index("Trace.error(Broken)")
+put("recover.nx", recover.replace("error(e: Broken): string { return e.message; }", ""))
+execute(calls, success + failure + "fallback " + success, stack=True)
+put("recover.nx", recover.replace('console.log("inner");', 'throw new Broken {message: "early"};'))
+execute(calls, "outer cleanup outer-exact " * 3)
+put("recover.nx", recover.replace('console.log("after");', 'throw new Broken {message: "late"};'))
+execute(calls, failure + "late " + failure + "recovered " + failure + "late ")
+outer = """import { UseInterceptor } from 'stdlib/di/use-interceptor';
+import { Handler } from './handler.nx';
+""" + calls.replace("class App", "@UseInterceptor(Handler) class App").replace(
+    "private worker: Worker", "private worker: Worker, private h: Handler")
+for original in ['return e.message;', 'console.log("lost");']:
+    put("recover.nx", recover.replace(original, 'throw new SecondError {code: 8.0};'))
+    execute(outer, success + "outer inner " + ("lost " if original.startswith("return") else "")
+            + "cleanup cleanup second", 8)
+put("recover.nx", recover.replace("error(e: Broken): string { return e.message; }",
+                                  "error(e: Broken): int { return 1; }"))
+reject(calls, "戻り型は string")
+put("recover.nx", recover)
+put("worker.nx", service.replace("@UseInterceptor(Recover)", "@UseInterceptor(Trace)"))
+reject(calls, "重複")
+put("pg-settings.nx", 'class PgSettings { conninfo() { return ""; } }')
+put("worker.nx", "import { PgSettings } from './pg-settings.nx';\nimport { Transactional } from 'stdlib/db/transactional';\n" +
+    service.replace("@UseInterceptor(Recover)", "@Transactional()"))
+reject(calls, "HTTP の入口")
+put("worker.nx", service.replace("@UseInterceptor(Trace)", "").replace("): string", "): Report")
+    .replace('return "value";', 'return new Report {value: "value"};'))
+put("recover.nx", imports + """@Interceptor() class Recover {
+  after(): void {throw new Broken {message: "after"};}
+  error(e: Broken): Report {return new Report {value: e.message};}
+}""")
+execute(calls.replace("console.log(this.worker.handle(i));", "let r = this.worker.handle(i); console.log(r.value);"),
+        "after recovered after")
+put("worker.nx", service.replace("@UseInterceptor(Trace)", "").replace("): string", "): void")
+    .replace('return "value";', 'console.log("ok");'))
+put("recover.nx", imports + """@Interceptor() class Recover {
+  error(e: Broken): void {console.log(e.message);}
+}""")
+execute(calls.replace("console.log(this.worker.handle(i));", "this.worker.handle(i);"), "ok recovered ok")
+put("recover.nx", imports + """@Interceptor() class Recover {
+  before(): void {console.log("call");}
+}""")
+put("worker.nx", service.split("  handle(")[0].replace("@UseInterceptor(Trace)", "") +
+    "  identity<T>(v: T): T {return v;} }")
+execute(calls.replace("this.worker.handle(i)", "this.worker.identity(i)"), "call 0 call 1 call 2")
+# A concrete specialization must still agree with the mapper's return type.
+put("recover.nx", recover)
+reject(calls.replace("this.worker.handle(i)", "this.worker.identity(i)"), "戻り型は int")
+# A decorator on one overload must not intercept its sibling.
+put("worker.nx", service.replace("@UseInterceptor(Trace)", "").replace(
+    "@UseInterceptor(Recover)", 'handle(s: string): string {return s;} @UseInterceptor(Recover)'))
+execute(calls.replace("for (let i", 'console.log(this.worker.handle("plain")); for (let i'),
+        "plain inner after value inner lost recovered inner after value")
+print("method recovery, cleanup, propagation, return types and generic calls passed")

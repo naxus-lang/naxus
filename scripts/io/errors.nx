@@ -1,0 +1,22 @@
+import { Interceptor } from 'stdlib/di/interceptor';
+import { IoError } from 'stdlib/io/io-error';
+import { IoErrorKind } from 'stdlib/io/io-error-kind';
+
+@Interceptor()
+class Errors {
+  error(e: IoError): double {
+    console.log(e.operation);
+    console.log(e.path);
+    match (e.kind) {
+      .NotFound => { console.log("missing"); }
+      .AlreadyExists => { console.log("exists"); }
+      .PermissionDenied => { console.log("denied"); }
+      .InvalidPath => { console.log("path"); }
+      .Closed => { console.log("closed"); }
+      .Encoding => { console.log("encoding"); }
+      .Other => { console.log("other"); }
+    }
+    if (e.osCode != 0) { console.log("os"); }
+    return 7.0;
+  }
+}

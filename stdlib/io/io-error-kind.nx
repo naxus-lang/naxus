@@ -1,0 +1,9 @@
+enum IoErrorKind {
+  NotFound;
+  AlreadyExists;
+  PermissionDenied;
+  InvalidPath;
+  Closed;
+  Encoding;
+  Other;
+}

@@ -1,0 +1,18 @@
+import { Files } from 'stdlib/io/files';
+import { UseInterceptor } from 'stdlib/di/use-interceptor';
+import { Errors } from './errors.nx';
+import { Lexer } from '../lexer.nx';
+import { Parser } from '../parser.nx';
+
+class App {
+  constructor(private files: Files, private lexer: Lexer, private parser: Parser, private errors: Errors) {}
+
+  @UseInterceptor(Errors)
+  run() {
+    let source = this.files.readText("input.nx");
+    let tokens = this.lexer.tokenize(source);
+    let tree = this.parser.parse(tokens);
+    console.log(tree.name + " = " + tree.left + " " + tree.operator + " " + tree.right);
+    return 0.0;
+  }
+}

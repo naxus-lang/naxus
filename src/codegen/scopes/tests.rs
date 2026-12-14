@@ -17,6 +17,7 @@ fn program(classes: &[&str]) -> Program {
     Program {
         items,
         module_exports: vec![],
+        resources: Default::default(),
         direct_imports: Default::default(),
         imported_module_bindings: Default::default(),
     }

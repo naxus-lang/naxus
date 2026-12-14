@@ -1,11 +1,14 @@
-//! Entry-only hooks. A request owns its error state even when the server lives
-//! for the entire process. Normal method calls never re-enter dispatch wrappers.
+//! Entry hooks map errors to CLI/HTTP results. Ordinary DI method hooks
+//! recover at the immediate call site, sharing the caller's error state.
 use super::*;
 use naxus_syntax::CallComposition;
 
 pub(super) fn enabled(di: &ResolvedDi) -> bool {
     let a = &di.decorator_artifacts;
-    !a.entries.is_empty() || a.transaction.is_some() || !a.errors.is_empty()
+    !a.entries.is_empty()
+        || !a.method_hooks.is_empty()
+        || a.transaction.is_some()
+        || !a.errors.is_empty()
 }
 
 pub(super) fn extra(di: &ResolvedDi) -> &'static str {
@@ -74,6 +77,11 @@ impl FnEmit<'_> {
             self.end_transaction(false)?;
         }
         self.in_hook = true;
+        if self.method_boundary {
+            self.unwind_method()?;
+            self.in_hook = false;
+            return Ok(());
+        }
         // Postpone the catch-all until every exact match at this scope has
         // been considered, even if it belongs to another provider.
         let mut fallback = None;
@@ -117,7 +125,50 @@ impl FnEmit<'_> {
             self.emit_line(format!("  br label %{done}"));
             self.start_block(done);
             self.emit_line("  ret ptr %nx.out".into());
-        } else if self.return_type == ValType::Void {
+        } else {
+            self.propagate();
+        }
+        Ok(())
+    }
+
+    /// Keep a single failure boundary regardless of the number of exits
+    /// in the wrapped body. No lookup or indirect call at runtime.
+    pub(super) fn wrap_method(&mut self, symbol: &str, args: &str) -> Result<(), String> {
+        self.start_layers()?;
+        let ty = self.return_type.clone();
+        let llvm = llvm_val_type(&ty);
+        let result = if ty == ValType::Void {
+            ""
+        } else {
+            "%nx.value = "
+        };
+        self.emit_line(format!("  {result}call {llvm} @{symbol}.body({args})"));
+        self.guard()?;
+        // The body transferred ownership on success. An after() failure
+        // must release that value before a handler can reuse %nx.out.
+        if matches!(
+            ty,
+            ValType::String
+                | ValType::Decimal
+                | ValType::Struct(_)
+                | ValType::Object(_)
+                | ValType::ListInstance { .. }
+                | ValType::MapInstance { .. }
+        ) {
+            self.own_temp("%nx.value", &ty);
+        }
+        self.end_layers()?;
+        self.take_temp("%nx.value");
+        if ty == ValType::Void {
+            self.emit_line("  ret void".into());
+        } else {
+            self.emit_line(format!("  ret {llvm} %nx.value"));
+        }
+        Ok(())
+    }
+
+    fn propagate(&mut self) {
+        if self.return_type == ValType::Void {
             self.emit_line("  ret void".into());
         } else {
             self.emit_line(format!(
@@ -125,7 +176,68 @@ impl FnEmit<'_> {
                 llvm_val_type(&self.return_type)
             ));
         }
+    }
+
+    fn unwind_method(&mut self) -> Result<(), String> {
+        let layers = &self.layers[..self.active];
+        let mut failed = None;
+        for layer in layers.iter().rev() {
+            for call in &layer.error {
+                // Run all active cleanups. If one throws, keep its new error
+                // for the caller and skip the mappers at this boundary.
+                let saved = self.fresh_tmp();
+                self.emit_line(format!("  {saved} = load %Naxus.State, ptr %nx.state"));
+                self.emit_line("  store i32 0, ptr %nx.state".into());
+                self.emit_expr(call)?;
+                let code = self.fresh_tmp();
+                let threw = self.fresh_tmp();
+                self.emit_line(format!("  {code} = load i32, ptr %nx.state"));
+                self.emit_line(format!("  {threw} = icmp ne i32 {code}, 0"));
+                let replace = self.fresh_label("replace.error");
+                let restore = self.fresh_label("restore.error");
+                let done = self.fresh_label("cleanup.done");
+                self.emit_line(format!(
+                    "  br i1 {threw}, label %{replace}, label %{restore}"
+                ));
+                self.start_block(replace);
+                self.release_previous(&saved);
+                self.emit_line(format!("  br label %{done}"));
+                self.start_block(restore);
+                self.emit_line(format!("  store %Naxus.State {saved}, ptr %nx.state"));
+                self.emit_line(format!("  br label %{done}"));
+                self.start_block(done);
+                failed = Some(if let Some(prev) = failed {
+                    let either = self.fresh_tmp();
+                    self.emit_line(format!("  {either} = or i1 {prev}, {threw}"));
+                    either
+                } else {
+                    threw
+                });
+            }
+        }
+        if let Some(failed) = failed {
+            let propagate = self.fresh_label("propagate");
+            let recover = self.fresh_label("recover");
+            self.emit_line(format!(
+                "  br i1 {failed}, label %{propagate}, label %{recover}"
+            ));
+            self.start_block(propagate);
+            self.propagate();
+            self.start_block(recover);
+        }
+        for (owner, hook, ty) in CallComposition::recovery_order(layers) {
+            self.convert_error(owner, hook, ty)?;
+        }
+        self.propagate();
         Ok(())
+    }
+
+    fn release_previous(&mut self, saved: &str) {
+        let next = self.fresh_tmp();
+        self.emit_line(format!("  {next} = load %Naxus.State, ptr %nx.state"));
+        self.emit_line(format!("  store %Naxus.State {saved}, ptr %nx.state"));
+        self.emit_line("  call void @nx.drop.error(ptr %nx.state)".into());
+        self.emit_line(format!("  store %Naxus.State {next}, ptr %nx.state"));
     }
 
     fn hook(&mut self, call: &Expr, code: i32) -> Result<(), String> {
@@ -312,19 +424,46 @@ impl FnEmit<'_> {
         self.emit_line(format!(
             "  {payload} = extractvalue %Naxus.State {state}, 2"
         ));
+        // A successful recovery continues with a clean state. Only the
+        // saved state owns the payload while the mapper borrows it.
+        let clean = self.fresh_tmp();
+        self.emit_line(format!(
+            "  {clean} = insertvalue %Naxus.State {state}, ptr null, 2"
+        ));
+        self.emit_line(format!("  store %Naxus.State {clean}, ptr %nx.state"));
         self.emit_line("  store i32 0, ptr %nx.state".into());
-        let output = if matches!(ret, ValType::Struct(_)) {
-            let ptr = self.fresh_tmp();
-            self.emit_line(format!("  {ptr} = extractvalue %Naxus.State {state}, 4"));
-            format!(", ptr {ptr}")
-        } else {
+        let output =
+            if self.method_boundary && matches!(ret, ValType::Struct(_) | ValType::Array { .. }) {
+                ", ptr %nx.out".into()
+            } else if matches!(ret, ValType::Struct(_)) {
+                let ptr = self.fresh_tmp();
+                self.emit_line(format!("  {ptr} = extractvalue %Naxus.State {state}, 4"));
+                format!(", ptr {ptr}")
+            } else {
+                String::new()
+            };
+        let assign = if ret == ValType::Void {
             String::new()
+        } else {
+            format!("{result} = ")
         };
         self.emit_line(format!(
-            "  {result} = call {} @{}(ptr {instance}{output}, ptr {payload}, ptr %nx.state)",
+            "  {assign}call {} @{}(ptr {instance}{output}, ptr {payload}, ptr %nx.state)",
             llvm_val_type(&ret),
             method_symbol(owner, method)
         ));
+        if self.method_boundary {
+            // A failed mapper leaves the new throw in the caller's state.
+            // Never feed it back through the same mapper or a local fallback.
+            self.release_previous(&state);
+            if ret == ValType::Void {
+                self.emit_line("  ret void".into());
+            } else {
+                self.emit_line(format!("  ret {} {result}", llvm_val_type(&ret)));
+            }
+            self.start_block(done);
+            return Ok(());
+        }
         let next = self.fresh_tmp();
         let ok = self.fresh_tmp();
         let handled = self.fresh_label("converted");

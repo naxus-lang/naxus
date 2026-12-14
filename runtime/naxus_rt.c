@@ -14,10 +14,7 @@ void naxus_report_error(int code) {
 #include <stdlib.h>
 #include <string.h>
 
-typedef struct NaxusString {
-    const char *data;
-    unsigned long len;
-} NaxusString;
+#include "naxus_string.h"
 
 // Owned strings have one allocation, including the empty string. Literal and
 // borrowed views have the same ABI but are never passed to naxus_string_free.
@@ -128,6 +125,15 @@ static size_t scalar_width(const unsigned char *s, size_t n) {
     if ((s[0] == 0xe0 && s[1] < 0xa0) || (s[0] == 0xed && s[1] >= 0xa0) ||
         (s[0] == 0xf0 && s[1] < 0x90) || (s[0] == 0xf4 && s[1] >= 0x90)) return 0;
     return w;
+}
+
+int naxus_valid_utf8(const char *data, size_t len) {
+    for (size_t i = 0; i < len;) {
+        size_t width = scalar_width((const unsigned char *)data + i, len - i);
+        if (!width) return 0;
+        i += width;
+    }
+    return 1;
 }
 
 long long naxus_string_bytes(const NaxusString *s) {

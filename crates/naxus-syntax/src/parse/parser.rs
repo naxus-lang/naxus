@@ -93,12 +93,12 @@ impl Parser {
             FileDecl::Enum(self.parse_enum_decl()?)
         } else if let Some(kind) = kind {
             FileDecl::Class(self.parse_class_decl(kind, decorators)?)
+        } else if self.check(&Token::Extern) {
+            self.parse_extern_block(decorators)?
         } else if !decorators.is_empty() {
             return Err(
                 self.err_here("デコレータの直後は struct / class / object / namespace が必要です")
             );
-        } else if self.check(&Token::Extern) {
-            FileDecl::Extern(self.parse_extern_block()?)
         } else if self.check(&Token::Let) {
             return Err(self.err_here("トップレベル let は namespace 内の const に移してください"));
         } else if matches!(self.token_at(0),Some(Token::Ident(s)) if s=="const") {
@@ -433,7 +433,27 @@ impl Parser {
         })
     }
 
-    fn parse_extern_block(&mut self) -> Result<Vec<FunctionAst>, ParseError> {
+    fn parse_extern_block(
+        &mut self,
+        mut decorators: Vec<Decorator>,
+    ) -> Result<FileDecl, ParseError> {
+        let mut resources = Vec::new();
+        while self.check(&Token::Extern)
+            && matches!(self.token_at(1), Some(Token::Ident(s)) if s=="type")
+        {
+            self.advance();
+            self.advance();
+            let name = self.expect_type_name("extern type の名前")?;
+            self.expect(&Token::Semi, ";")?;
+            let [dec] = decorators.as_slice() else {
+                return Err(self.err_here("extern type に解放規約を 1 個指定してください"));
+            };
+            resources.push((name, dec.clone()));
+            decorators = self.parse_decorators()?;
+        }
+        if !decorators.is_empty() {
+            return Err(self.err_here("extern のデコレータは extern type に指定してください"));
+        }
         let mut fns = Vec::new();
         while self.check(&Token::Extern) {
             fns.push(self.parse_extern_function()?);
@@ -441,7 +461,10 @@ impl Parser {
         if fns.is_empty() {
             return Err(self.err_here("extern function が 1 個以上必要です"));
         }
-        Ok(fns)
+        Ok(FileDecl::Extern {
+            resources,
+            functions: fns,
+        })
     }
 
     fn parse_extern_function(&mut self) -> Result<FunctionAst, ParseError> {
@@ -453,7 +476,7 @@ impl Parser {
         self.expect(&Token::RParen, ")")?;
         let return_type_name = if self.check(&Token::Colon) {
             self.advance();
-            self.expect_ident("戻り型")?
+            format_type_ref(&self.parse_type_ref(false)?)
         } else {
             "double".to_string()
         };

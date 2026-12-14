@@ -1014,6 +1014,7 @@ mod tests {
             ownership: Default::default(),
             classes: HashMap::new(),
             structs: HashMap::from([(row.name.clone(), row)]),
+            native_releases: Default::default(),
             extern_fns: HashMap::new(),
             providers: vec![],
             scope_providers: Default::default(),

@@ -60,6 +60,8 @@ pub struct DecoratorArtifacts {
     pub http_handlers: HashSet<String>,
     pub lifecycle: HashMap<String, (String, String)>,
     pub entries: HashMap<(String, String), Vec<CallComposition>>,
+    /// Ordinary method boundaries return a value to their immediate caller.
+    pub method_hooks: std::collections::BTreeMap<(String, String), Vec<CallComposition>>,
     pub compositions: HashMap<(String, String), CallComposition>,
     /// `@Scoped` を宣言した class → スコープを識別する class 名。未指定はアプリ共有。
     pub class_scopes: HashMap<String, String>,
@@ -270,6 +272,32 @@ fn decorator_meta(class: &ClassDecl) -> Result<HashMap<String, String>, String> 
     Ok(meta)
 }
 
+pub(super) fn native_releases(
+    program: &crate::ast::Program,
+    definitions: &HashMap<String, DecoratorDefinition>,
+    classes: &HashMap<String, ClassDecl>,
+) -> Result<HashMap<String, String>, String> {
+    let mut releases = HashMap::new();
+    for (name, dec) in &program.resources {
+        let def = resolve_application(dec, definitions)?;
+        validate_arguments(dec, def, classes)?;
+        let [Expr::String(release)] = dec.args.as_slice() else {
+            return Err(format!("extern type {name} の解放関数がありません"));
+        };
+        if !def
+            .meta
+            .get("resource")
+            .is_some_and(|role| role == "native")
+        {
+            return Err(format!(
+                "extern type {name} に native 資源のデコレータが必要です"
+            ));
+        }
+        releases.insert(name.clone(), release.clone());
+    }
+    Ok(releases)
+}
+
 fn collect_applications(
     classes: &HashMap<String, ClassDecl>,
     structs: &HashMap<String, crate::ast::StructDecl>,
@@ -368,6 +396,17 @@ fn resolve_application<'a>(
 }
 
 fn validate_application_args(
+    dec: &Decorator,
+    def: &DecoratorDefinition,
+    classes: &HashMap<String, ClassDecl>,
+) -> Result<(), String> {
+    if def.meta.contains_key("resource") {
+        return Err("資源のデコレータは extern type にだけ指定できます".into());
+    }
+    validate_arguments(dec, def, classes)
+}
+
+fn validate_arguments(
     dec: &Decorator,
     def: &DecoratorDefinition,
     classes: &HashMap<String, ClassDecl>,

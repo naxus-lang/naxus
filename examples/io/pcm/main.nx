@@ -1,0 +1,40 @@
+import { Files } from 'stdlib/io/files';
+import { TruncatedSample } from './truncated-sample.nx';
+
+// Signed 16-bit little-endian mono PCM. A read may stop between two bytes
+// of one sample. Keep just the low byte while waiting for the next chunk.
+class App {
+  constructor(private files: Files) {}
+
+  run() {
+    let stream = this.files.openRead("audio.pcm");
+    let low = -1;
+    let samples = 0;
+    let peak = 0;
+    let done = false;
+    for (; done == false; ) {
+      match (stream.read()) {
+        .Data(chunk) => {
+          for (let i = 0; i < chunk.size; i = i + 1) {
+            let byte = int(chunk.data[i]);
+            if (low < 0) {
+              low = byte;
+            } else {
+              let amplitude = low + (byte << 8);
+              if (amplitude >= 32768) { amplitude = 65536 - amplitude; }
+              if (amplitude > peak) { peak = amplitude; }
+              samples = samples + 1;
+              low = -1;
+            }
+          }
+        }
+        .Eof => { done = true; }
+      }
+    }
+    stream.close();
+    if (low >= 0) { throw new TruncatedSample { index: samples }; }
+    console.log(samples);
+    console.log(peak);
+    return 0.0;
+  }
+}

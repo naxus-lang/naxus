@@ -1,0 +1,74 @@
+import { IoStatus } from './io-status.nx';
+import { FileReader } from './file-reader.nx';
+import { FileWriter } from './file-writer.nx';
+import { TextReader } from './text-reader.nx';
+import { TextEncoding } from './text-encoding.nx';
+import { DirectoryEntry } from './directory-entry.nx';
+import { FileOperation } from './file-operation.nx';
+import { nx_io_open_read, nx_io_open_write, nx_io_open_text, nx_io_write_text, nx_io_mkdir, nx_io_list } from './io-ffi.nx';
+
+class Files {
+  constructor(private status: IoStatus) {}
+
+  openRead(path: string): FileReader {
+    let reader = new FileReader { handle: nx_io_open_read(path), status: this.status };
+    reader.check("openRead");
+    return reader;
+  }
+
+  openWrite(path: string): FileWriter {
+    let writer = new FileWriter { handle: nx_io_open_write(path), status: this.status };
+    writer.check("openWrite");
+    return writer;
+  }
+
+  openText(path: string): TextReader {
+    return this.openText(path, TextEncoding.Utf8);
+  }
+
+  openText(path: string, encoding: TextEncoding): TextReader {
+    let reader = new TextReader { handle: nx_io_open_text(path, this.status.encoding(encoding)), status: this.status };
+    reader.check("openText");
+    return reader;
+  }
+
+  readText(path: string): string {
+    return this.readText(path, TextEncoding.Utf8);
+  }
+
+  readText(path: string, encoding: TextEncoding): string {
+    let reader = this.openText(path, encoding);
+    let text = reader.readAll();
+    reader.close();
+    return text;
+  }
+
+  writeText(path: string, text: string): void {
+    this.writeText(path, text, TextEncoding.Utf8);
+  }
+
+  writeText(path: string, text: string, encoding: TextEncoding): void {
+    let op = new FileOperation { handle: nx_io_write_text(path, text, this.status.encoding(encoding), false), status: this.status };
+    op.check("writeText");
+  }
+
+  replaceText(path: string, text: string): void {
+    this.replaceText(path, text, TextEncoding.Utf8);
+  }
+
+  replaceText(path: string, text: string, encoding: TextEncoding): void {
+    let op = new FileOperation { handle: nx_io_write_text(path, text, this.status.encoding(encoding), true), status: this.status };
+    op.check("replaceText");
+  }
+
+  createDirectory(path: string): void {
+    let op = new FileOperation { handle: nx_io_mkdir(path), status: this.status };
+    op.check("createDirectory");
+  }
+
+  list(path: string): List<DirectoryEntry> {
+    let op = new FileOperation { handle: nx_io_list(path), status: this.status };
+    op.check("list");
+    return op.entries();
+  }
+}

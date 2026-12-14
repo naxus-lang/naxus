@@ -1,0 +1,1 @@
+struct ByteChunk { data: Array<u8, 4096>; size: int; }

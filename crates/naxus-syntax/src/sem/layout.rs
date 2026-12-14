@@ -106,6 +106,21 @@ pub fn format_di_graph(di: &ResolvedDi, report: &StorageReport) -> String {
             out.push_str(&format!("    └─ ctor → {0}\n", dep.type_name));
         }
     }
+    let hooks = &di.decorator_artifacts.method_hooks;
+    if !hooks.is_empty() {
+        out.push_str("\nメソッドの Interceptor（外側 → 内側）\n");
+        for ((class, method), layers) in hooks {
+            let path = layers
+                .iter()
+                .map(|l| l.provider.as_str())
+                .collect::<Vec<_>>()
+                .join(" → ");
+            out.push_str(&format!("  {class}.{method}  {path}\n"));
+            for (provider, _, ty) in crate::CallComposition::recovery_order(layers) {
+                out.push_str(&format!("    {ty} → {provider}.error({ty})\n"));
+            }
+        }
+    }
     out.push_str("\nアリーナ配置\n");
     for slot in &report.layout.slots {
         out.push_str(&format!(

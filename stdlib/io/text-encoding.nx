@@ -1,0 +1,6 @@
+enum TextEncoding {
+  Utf8;
+  Utf16Le;
+  Utf16Be;
+  Cp932;
+}

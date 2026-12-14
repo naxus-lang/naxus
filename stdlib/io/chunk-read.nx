@@ -1,0 +1,3 @@
+import { ByteChunk } from './byte-chunk.nx';
+
+enum ChunkRead { Data(ByteChunk); Eof; }

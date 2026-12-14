@@ -47,6 +47,7 @@ pub enum ValType {
     Bool,
     String,
     Native,
+    NativeHandle(String),
     Struct(String),
     /// 組み込み `Map<K,V>` instance（`new Map<K,V> { … }`）。
     MapInstance {
@@ -158,6 +159,7 @@ pub fn resolve_type_ref(di: &ResolvedDi, tr: &TypeRef) -> Result<ValType, Diagno
 /// 診断用の型表示（匿名 struct を `{ id: int, … }` 形式で出す）。
 pub fn format_val_type(ty: &ValType) -> String {
     match ty {
+        ValType::NativeHandle(tag) => format!("NativeHandle<{tag}>"),
         ValType::Array { element, len } => format!("Array<{}, {len}>", element.name()),
         ValType::Slice(element) => format!("Slice<{}>", element.name()),
         ValType::ListInstance {
@@ -396,6 +398,11 @@ pub fn extern_return_type(
     di: &ResolvedDi,
     func: &crate::ast::FunctionAst,
 ) -> Result<ValType, Diagnostic> {
+    if let Some((base, args)) = split_angle_type(&func.return_type_name) {
+        if base == "Array" && matches!(args.as_slice(),[item,_] if item=="u8") {
+            return super::array::sequence_type(&base, &args);
+        }
+    }
     resolve_ffi_type(di, &func.return_type_name)
 }
 
@@ -405,12 +412,38 @@ pub fn extern_param_types(
 ) -> Result<HashMap<String, ValType>, Diagnostic> {
     let mut m = HashMap::new();
     for p in &func.params {
-        m.insert(p.name.clone(), resolve_ffi_type(di, &p.type_name)?);
+        let ty = if p.type_name == "Slice<u8>" {
+            super::array::sequence_type("Slice", &["u8".into()])?
+        } else {
+            resolve_ffi_type(di, &p.type_name)?
+        };
+        if p.is_variadic || ty == ValType::Void || m.insert(p.name.clone(), ty).is_some() {
+            return Err(Diagnostic::new(format!(
+                "extern の仮引数が不正です: {}",
+                p.name
+            )));
+        }
     }
     Ok(m)
 }
 
+pub(super) fn native_handle(di: &ResolvedDi, args: &[String]) -> Result<ValType, Diagnostic> {
+    if let [tag] = args {
+        if di.native_releases.contains_key(tag) {
+            return Ok(ValType::NativeHandle(tag.clone()));
+        }
+    }
+    Err(Diagnostic::new(
+        "NativeHandle<T> の T には extern type を 1 個指定してください",
+    ))
+}
+
 fn resolve_ffi_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagnostic> {
+    if let Some((base, args)) = split_angle_type(type_name) {
+        if base == "NativeHandle" {
+            return native_handle(di, &args);
+        }
+    }
     if let Some(v) = primitive_name_to_val(type_name) {
         return Ok(v);
     }
@@ -1008,6 +1041,12 @@ pub(crate) fn infer_expr(
     where_at: &str,
 ) -> Result<ValType, Diagnostic> {
     let ty = infer_receiver(ctx, expr, where_at)?;
+    if matches!(ty, ValType::NativeHandle(_)) {
+        return Err(err(
+            where_at,
+            "NativeHandle は object フィールドの直接初期化と extern 引数への借用だけに使えます",
+        ));
+    }
     if let ValType::ClassInstance(name) = &ty {
         if let Some(class) = ctx.di.classes.get(name) {
             if let Some(message) = unfinished_generic_object(class) {
@@ -2087,7 +2126,17 @@ fn infer_new_object(
         };
         let expected = crate::sem::object::object_field_type(ctx.di, &class, &decl.name)
             .map_err(|d| span_diag(span, d.message))?;
-        let got = infer_expr(ctx, value, where_at)?;
+        let got = if matches!(expected, ValType::NativeHandle(_)) {
+            let Expr::Call { callee, args } = value else {
+                return Err(span_diag(
+                    span,
+                    "NativeHandle は取得用 extern の呼び出しで直接初期化してください",
+                ));
+            };
+            infer_extern_call(ctx, callee, args, where_at)?
+        } else {
+            infer_expr(ctx, value, where_at)?
+        };
         if !val_types_assignable(ctx.di, &expected, &got) {
             return Err(span_diag(
                 span,
@@ -2888,17 +2937,33 @@ fn infer_extern_call(
     }
     let param_tys = extern_param_types(ctx.di, func)?;
     for (arg, p) in args.iter().zip(&func.params) {
-        let at = infer_expr(ctx, arg, where_at)?;
         let expected = param_tys
             .get(&p.name)
             .cloned()
             .ok_or_else(|| Diagnostic::new("内部エラー: 仮引数型がありません".to_string()))?;
+        if let ValType::NativeHandle(tag) = &expected
+            && ctx.di.native_releases[tag] == callee
+        {
+            return Err(err(
+                where_at,
+                format!("解放関数 {callee} は直接呼び出せません"),
+            ));
+        }
+        let at = if matches!(expected, ValType::NativeHandle(_))
+            && matches!(arg, Expr::Field { object, .. } if matches!(object.as_ref(), Expr::This))
+        {
+            infer_receiver(ctx, arg, where_at)?
+        } else {
+            infer_expr(ctx, arg, where_at)?
+        };
         if !method_arg_assignable(&expected, &at) {
             return Err(err(
                 where_at,
                 format!(
-                    "引数 `{}` の型が合いません（期待 {expected:?}、いま {at:?}）",
-                    p.name
+                    "引数 `{}` の型が合いません（期待 {}、いま {}）",
+                    p.name,
+                    format_val_type(&expected),
+                    format_val_type(&at)
                 ),
             ));
         }

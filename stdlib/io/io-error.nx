@@ -1,0 +1,8 @@
+import { IoErrorKind } from './io-error-kind.nx';
+
+struct IoError {
+  operation: string;
+  path: string;
+  kind: IoErrorKind;
+  osCode: int;
+}

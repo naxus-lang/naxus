@@ -13,6 +13,22 @@ fn body<'a>(ir: &'a str, signature: &str) -> &'a str {
 }
 
 #[test]
+fn recovery_is_local_to_the_decorated_call() {
+    let p =
+        load_program(&Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/io/fallback/main.nx"))
+            .unwrap();
+    for storage in [DiStorage::Arena, DiStorage::Stack] {
+        let ir = emit_module(&p, storage).unwrap();
+        let call = body(&ir, "define ptr @FileService_read(");
+        assert_eq!(call.matches("@FileService_read.body(").count(), 1);
+        assert_eq!(call.matches("@FileFallback_error(").count(), 1);
+        let run = body(&ir, "define double @App_run(");
+        assert_eq!(run.matches("@FileService_read(").count(), 1);
+        assert!(!run.contains("@FileFallback_error("));
+    }
+}
+
+#[test]
 fn direct_calls_wrap_every_return_and_preserve_the_result() {
     let p = load_program(&Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/compose/main.nx"))
         .unwrap();

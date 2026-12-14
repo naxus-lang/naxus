@@ -96,9 +96,19 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
             );
             // Generic objects are not runtime values. A factory's body is checked
             // at the call, where the type arguments are known.
-            if (class.kind == DeclKind::Object && !class.type_params.is_empty())
-                || crate::sem::applied::is_expression_factory(di, &class.name, method)
-            {
+            if class.kind == DeclKind::Object && !class.type_params.is_empty() {
+                continue;
+            }
+            if crate::sem::applied::is_expression_factory(di, &class.name, method) {
+                if let Some(hooks) = di
+                    .decorator_artifacts
+                    .method_hooks
+                    .get(&(class.name.clone(), method.name.clone()))
+                {
+                    return Err(Diagnostic::new(format!(
+                        "{where_at}: 実行時に呼び出されない式ファクトリには Interceptor を適用できません"
+                    )).located(&class, hooks.first().and_then(|hook| hook.span)));
+                }
                 continue;
             }
             if !method.type_params.is_empty() {
@@ -134,10 +144,29 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
     for (owner, method) in generated {
         di.classes.get_mut(&owner).unwrap().methods.push(method);
     }
-    for ((class, method), layers) in &di.decorator_artifacts.entries {
+    let artifacts = &di.decorator_artifacts;
+    let mut hooks = artifacts
+        .entries
+        .iter()
+        .map(|(key, layers)| (key, layers, true))
+        .chain(
+            artifacts
+                .method_hooks
+                .iter()
+                .map(|(key, layers)| (key, layers, false)),
+        )
+        .collect::<Vec<_>>();
+    hooks.sort_by_key(|(key, _, _)| *key);
+    for ((class, method), layers, entry) in hooks {
+        let template = !entry
+            && di.classes[class]
+                .methods
+                .iter()
+                .any(|m| m.name == *method && !m.type_params.is_empty());
         // The HTTP call checks the handler signature. A helper called "handle"
         // that is never passed to Http.serve is not a dispatch boundary.
-        if method == crate::HTTP_HANDLE_METHOD
+        if entry
+            && method == crate::HTTP_HANDLE_METHOD
             && !di.decorator_artifacts.http_handlers.contains(class)
         {
             return Err(Diagnostic::new(format!(
@@ -168,16 +197,26 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
                         "class {class}.{method}(): 同じ階層の error({ty}) が重複しています"
                     )));
                 }
+                // Only the return type depends on the specialization.
+                if template {
+                    continue;
+                }
                 let http =
                     class != &di.entry_class || !di.decorator_artifacts.http_handlers.is_empty();
-                let expected = if http {
+                let expected = if !entry {
+                    crate::method_return_type(di, class, method)?
+                } else if http {
                     ValType::Struct(crate::HTTP_RESPONSE_STRUCT.into())
                 } else {
                     ValType::Double
                 };
-                if crate::method_return_type(di, &layer.provider, hook)? != expected {
+                let actual = crate::method_return_type(di, &layer.provider, hook)?;
+                if actual != expected {
                     return Err(diagnostic(format!(
-                        "class {class}.{method}(): error({ty}) の戻り型は {expected:?} です"
+                        "class {class}.{method}(): {}.error({ty}) の戻り型は {} が必要です（指定 {}）",
+                        layer.provider,
+                        super::types::format_val_type(&expected),
+                        super::types::format_val_type(&actual)
                     )));
                 }
             }
@@ -250,6 +289,16 @@ fn check_instances(
             message: format!("{}: {}", key.label(), d.message),
             ..site.clone()
         })?;
+        if let Some(hooks) = di
+            .decorator_artifacts
+            .method_hooks
+            .get(&(class.name.clone(), key.method.clone()))
+            .cloned()
+        {
+            di.decorator_artifacts
+                .method_hooks
+                .insert((class.name.clone(), method.name.clone()), hooks);
+        }
         let uses = check_method(di, &class, &method, &key.label()).map_err(|mut d| {
             let location = site
                 .file
@@ -529,16 +578,34 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
             }
             // A private double is copied, unlike a borrowed ctor dependency.
             if let Expr::Field { object, field } = expr {
-                let copied = crate::sem::object::is_runtime_object(ctx.di, ctx.class)
-                    && matches!(
-                        crate::sem::object::object_field_type(ctx.di, ctx.class, field),
-                        Ok(ValType::Double
+                let field_ty = if matches!(object.as_ref(), Expr::This)
+                    && crate::sem::object::is_runtime_object(ctx.di, ctx.class)
+                {
+                    Some(crate::sem::object::object_field_type(
+                        ctx.di, ctx.class, field,
+                    )?)
+                } else {
+                    None
+                };
+                if let Some(ValType::NativeHandle(tag)) = &field_ty {
+                    return Err(err(
+                        where_at,
+                        format!(
+                            "this.{field} の NativeHandle<{tag}> は所有者から取り出して return できません"
+                        ),
+                    ));
+                }
+                let copied = matches!(
+                    field_ty,
+                    Some(
+                        ValType::Double
                             | ValType::Int
                             | ValType::Number(_)
                             | ValType::Bool
                             | ValType::Decimal
-                            | ValType::String)
-                    );
+                            | ValType::String
+                    )
+                );
                 if matches!(object.as_ref(), Expr::This)
                     && !copied
                     && !is_private_double(ctx.class, field)

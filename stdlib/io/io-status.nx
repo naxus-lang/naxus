@@ -1,0 +1,28 @@
+import { IoError } from './io-error.nx';
+import { IoErrorKind } from './io-error-kind.nx';
+import { TextEncoding } from './text-encoding.nx';
+
+class IoStatus {
+  encoding(value: TextEncoding): int {
+    match (value) {
+      .Utf8 => { return 0; }
+      .Utf16Le => { return 1; }
+      .Utf16Be => { return 2; }
+      .Cp932 => { return 3; }
+    }
+  }
+
+  kind(code: int): IoErrorKind {
+    if (code == 1) { return IoErrorKind.NotFound; }
+    if (code == 2) { return IoErrorKind.AlreadyExists; }
+    if (code == 3) { return IoErrorKind.PermissionDenied; }
+    if (code == 4) { return IoErrorKind.InvalidPath; }
+    if (code == 5) { return IoErrorKind.Closed; }
+    if (code == 6) { return IoErrorKind.Encoding; }
+    return IoErrorKind.Other;
+  }
+
+  fail(operation: string, path: string, code: int, osCode: int): void {
+    throw new IoError { operation: operation, path: path, kind: this.kind(code), osCode: osCode };
+  }
+}

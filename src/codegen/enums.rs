@@ -100,7 +100,7 @@ impl FnEmit<'_> {
             return Ok((tag.to_string(), ValType::Tag(name.into())));
         }
         let dst = self.struct_destination(name);
-        self.emit_line(format!("  store %{name} zeroinitializer, ptr {dst}"));
+        self.zero_struct(name, &dst);
         let ty = ValType::Struct(name.into());
         self.own_temp(&dst, &ty);
         if let Some([arg]) = args {

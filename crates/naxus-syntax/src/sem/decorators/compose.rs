@@ -24,6 +24,25 @@ pub struct CallComposition {
     pub after: Vec<Expr>,
 }
 
+impl CallComposition {
+    /// Ordered (provider, hook symbol, error type) for both graph and codegen.
+    pub fn recovery_order(layers: &[Self]) -> Vec<(&str, &str, &str)> {
+        let mut order = Vec::new();
+        for local in [true, false] {
+            for fallback in [false, true] {
+                for layer in layers.iter().rev().filter(|l| l.method_level == local) {
+                    for (hook, ty) in &layer.typed_errors {
+                        if (ty == "Error") == fallback {
+                            order.push((layer.provider.as_str(), hook.as_str(), ty.as_str()));
+                        }
+                    }
+                }
+            }
+        }
+        order
+    }
+}
+
 type Classes = HashMap<String, ClassDecl>;
 type Used = HashSet<(DecoratorSite, String)>;
 
@@ -45,11 +64,14 @@ pub(super) fn validate_definition(class: &ClassDecl) -> Result<(), String> {
     Ok(())
 }
 
-fn is_entry(artifacts: &DecoratorArtifacts, class: &str, method: &str) -> bool {
+fn is_entry(artifacts: &DecoratorArtifacts, class: &ClassDecl, target: &MethodDecl) -> bool {
+    let class = class.name.as_str();
+    let method = target.name.as_str();
     if class == "App" {
         return method == "run";
     }
-    method == "handle"
+    (method == "handle"
+        && matches!(target.params.as_slice(), [p] if p.type_name == crate::HTTP_REQUEST_STRUCT))
         || artifacts.http_routes.get(class).is_some_and(|routes| {
             routes
                 .iter()
@@ -104,11 +126,14 @@ pub(super) fn plan(
             .get("scope")
             .is_some_and(|s| s == "entry")
         {
-            let valid = |m: &str| is_entry(artifacts, name, m);
-            let ok = match &app.site {
-                DecoratorSite::Method { method_name, .. } => valid(method_name),
-                _ => classes[name].methods.iter().any(|m| valid(&m.name)),
-            };
+            let class = &classes[name];
+            let ok = class.methods.iter().any(|target| {
+                let selected = match &app.site {
+                    DecoratorSite::Method { method_name, .. } => method_name == &target.name,
+                    _ => true,
+                };
+                selected && is_entry(artifacts, class, target)
+            });
             if !ok {
                 return Err(classes[name].locate(
                     app.span,
@@ -129,7 +154,11 @@ pub(super) fn plan(
         .values()
         .filter(|c| c.kind == DeclKind::Class && !is_decorator_definition_class(c))
     {
+        // App and controller class annotations keep their entry-only extent.
+        // An explicit annotation on an ordinary helper still wraps that call.
+        let has_entry = class.methods.iter().any(|m| is_entry(artifacts, class, m));
         for target in &class.methods {
+            let boundary = is_entry(artifacts, class, target);
             // A class decorator surrounds method decorators. Preserve source
             // order inside one decorator, including multiple after calls.
             let mut layers = Vec::new();
@@ -148,15 +177,16 @@ pub(super) fn plan(
                 if rule.params[0].type_name == "ClassRef" {
                     continue;
                 }
-                let entry = definitions[&def.name]
-                    .meta
-                    .get("scope")
-                    .is_some_and(|s| s == "entry");
-                if entry && !is_entry(artifacts, &class.name, &target.name) {
+                let scope = definitions[&def.name].meta.get("scope").map(String::as_str);
+                let interceptor = matches!(scope, Some("entry" | "interceptor"));
+                if !boundary
+                    && (scope == Some("entry")
+                        || (scope == Some("interceptor") && !local && has_entry))
+                {
                     continue;
                 }
                 let mut context = Context {
-                    entry,
+                    interceptor,
                     classes,
                     class,
                     target,
@@ -174,7 +204,7 @@ pub(super) fn plan(
                         format!("@{} → {}.{}: {e}", dec.name, class.name, target.name),
                     )
                 })?;
-                if entry {
+                if interceptor {
                     let mut plan = context.calls;
                     plan.span = dec.span;
                     plan.method_level = local;
@@ -237,7 +267,15 @@ pub(super) fn plan(
                             ),
                         ));
                     }
-                    artifacts.entries.entry(key.clone()).or_default().push(plan);
+                    if boundary {
+                        artifacts.entries.entry(key.clone()).or_default().push(plan);
+                    } else {
+                        artifacts
+                            .method_hooks
+                            .entry(key.clone())
+                            .or_default()
+                            .push(plan);
+                    }
                 }
             }
             if layers.is_empty() {
@@ -292,7 +330,7 @@ pub(super) fn plan(
 }
 
 struct Context<'a, 'u> {
-    entry: bool,
+    interceptor: bool,
     classes: &'a Classes,
     class: &'a ClassDecl,
     target: &'a MethodDecl,
@@ -358,8 +396,11 @@ impl Context<'_, '_> {
                         return Err("compose の適用先以外のメソッドは変更できません".into());
                     }
                     let is_error = method == "error";
-                    if is_error && !self.entry {
-                        return Err("error は入口のフックです".into());
+                    if is_error && !self.interceptor {
+                        return Err(
+                            "error には scope が interceptor または entry のデコレータが必要です"
+                                .into(),
+                        );
                     }
                     let Some((first, rest)) = args.split_first() else {
                         return Err("フックの第 1 引数には MethodRef が必要です".into());
@@ -394,8 +435,7 @@ impl Context<'_, '_> {
                 }
                 _ => {
                     return Err(
-                        "compose では let、if、対象の before / after と入口の error だけを使えます"
-                            .into(),
+                        "compose では let、if、対象の before / after / error だけを使えます".into(),
                     );
                 }
             }
@@ -413,10 +453,10 @@ impl Context<'_, '_> {
         rest: &[Expr],
         operation: &str,
     ) -> Result<(), String> {
-        if self.entry {
+        if self.interceptor {
             if !self.calls.provider.is_empty() && self.calls.provider != owner.name {
                 return Err(
-                    "1 つの入口デコレータは 1 つの Interceptor 型を指定してください".into(),
+                    "1 つのフック用デコレータは 1 つの Interceptor 型を指定してください".into(),
                 );
             }
             self.calls.provider = owner.name.clone();

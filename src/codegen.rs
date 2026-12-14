@@ -326,6 +326,12 @@ fn llvm_slots_for_field(f: &naxus_syntax::ast::StructField, di: &ResolvedDi) -> 
     llvm_slots_for_type_name(&f.type_name, di)
 }
 
+fn has_inline_array(name: &str, di: &ResolvedDi) -> bool {
+    llvm_slots_for_type_name(name, di)
+        .iter()
+        .any(|s| matches!(s, LayoutSlot::Array(..)))
+}
+
 fn llvm_slots_for_type_name(type_name: &str, di: &ResolvedDi) -> Vec<LayoutSlot> {
     if let Some(st) = di.structs.get(type_name) {
         if st.is_enum() {
@@ -640,14 +646,13 @@ fn emit_method_mode(
         }
     }
     let ret_llvm = llvm_val_type(&emit.return_type);
-    let mut s = format!(
-        "define {ret_llvm} @{}(ptr %this",
-        if dispatch {
-            entry::symbol(di, &class.name, &method.name)
-        } else {
-            method_symbol(&class.name, &method.name)
-        }
-    );
+    let symbol = if dispatch {
+        entry::symbol(di, &class.name, &method.name)
+    } else {
+        method_symbol(&class.name, &method.name)
+    };
+    // Reuse the exact ABI (including output storage) for a direct body call.
+    let mut s = String::from("ptr %this");
     if matches!(emit.return_type, ValType::Struct(_) | ValType::Array { .. }) {
         s.push_str(", ptr %nx.out");
     }
@@ -669,6 +674,7 @@ fn emit_method_mode(
             | ValType::Decimal
             | ValType::Error
             | ValType::Native
+            | ValType::NativeHandle(_)
             | ValType::ClassInstance(_)
             | ValType::Object(_)
             | ValType::MapInstance { .. }
@@ -710,10 +716,32 @@ fn emit_method_mode(
         }
     }
     s.push_str(entry::extra(di));
-    s.push_str(") {\n");
-    s.push_str(&emit.finish_body());
-    s.push_str("}\n");
-    Ok(s)
+    let body = emit.finish_body();
+    if !dispatch
+        && let Some(layers) = di
+            .decorator_artifacts
+            .method_hooks
+            .get(&(class.name.clone(), method.name.clone()))
+    {
+        let mut wrapper = FnEmit::new_method(
+            &param_names,
+            emit.param_val_types,
+            emit.method_ctx.unwrap(),
+            di,
+            emit.return_type,
+            string_literals,
+            false,
+        );
+        wrapper.method_boundary = true;
+        wrapper.layers = layers;
+        wrapper.wrap_method(&symbol, &s)?;
+        return Ok(format!(
+            "define internal {ret_llvm} @{symbol}.body({s}) {{\n{body}}}\n\
+                           define {ret_llvm} @{symbol}({s}) {{\n{}}}\n",
+            wrapper.finish_body()
+        ));
+    }
+    Ok(format!("define {ret_llvm} @{symbol}({s}) {{\n{body}}}\n"))
 }
 
 fn emit_bootstrap_main_arena(out: &mut String, di: &ResolvedDi) -> Result<(), String> {
@@ -854,6 +882,7 @@ fn emit_inits_and_run(
         }
         ValType::Error
         | ValType::Native
+        | ValType::NativeHandle(_)
         | ValType::ClassInstance(_)
         | ValType::Object(_)
         | ValType::MapInstance { .. }
@@ -955,16 +984,28 @@ fn emit_declare_extern_fn(di: &ResolvedDi, func: &FunctionAst) -> Result<String,
     let ret_ty = extern_return_type(di, func).map_err(|d| d.to_string())?;
     let param_tys = extern_param_types(di, func).map_err(|d| d.to_string())?;
     let mut params = Vec::new();
+    let result = if matches!(ret_ty, ValType::Array { .. }) {
+        params.push("ptr, i64".to_owned());
+        "void"
+    } else {
+        llvm_val_type(&ret_ty)
+    };
     for p in &func.params {
         let ty = param_tys
             .get(&p.name)
             .ok_or_else(|| format!("内部エラー: 仮引数型がありません: {}", p.name))?;
-        let llvm = llvm_val_type(ty);
-        params.push(format!("{llvm}"));
+        params.push(
+            if matches!(ty, ValType::Slice(_)) {
+                "ptr, i64"
+            } else {
+                llvm_val_type(ty)
+            }
+            .to_owned(),
+        );
     }
     Ok(format!(
         "declare {} @{}({})",
-        llvm_val_type(&ret_ty),
+        result,
         &func.name,
         params.join(", ")
     ))
@@ -1023,6 +1064,7 @@ struct FnEmit<'a> {
     layers: &'a [naxus_syntax::CallComposition],
     active: usize,
     http_callback: bool,
+    method_boundary: bool,
     use_out: bool,
     string_cursors: HashMap<(String, bool), String>,
     in_hook: bool,
@@ -1200,6 +1242,7 @@ impl<'a> FnEmit<'a> {
             layers: &[],
             active: 0,
             http_callback: false,
+            method_boundary: false,
             use_out: false,
             string_cursors: Default::default(),
             in_hook: false,
@@ -1310,7 +1353,10 @@ impl<'a> FnEmit<'a> {
                 self.local_allocas.insert(name.into(), (init_val, ty));
                 return Ok(());
             }
-            ValType::Error | ValType::Native | ValType::ClassInstance(_) => {
+            ValType::Error
+            | ValType::Native
+            | ValType::NativeHandle(_)
+            | ValType::ClassInstance(_) => {
                 self.entry_allocas
                     .push(format!("  {ptr} = alloca ptr, align 8"));
             }
@@ -1359,6 +1405,7 @@ impl<'a> FnEmit<'a> {
             }
             ValType::Error
             | ValType::Native
+            | ValType::NativeHandle(_)
             | ValType::ClassInstance(_)
             | ValType::Object(_)
             | ValType::MapInstance { .. }
@@ -1407,6 +1454,7 @@ impl<'a> FnEmit<'a> {
             | ValType::Decimal
             | ValType::Error
             | ValType::Native
+            | ValType::NativeHandle(_)
             | ValType::ClassInstance(_)
             | ValType::Object(_)
             | ValType::MapInstance { .. }
@@ -1828,6 +1876,7 @@ impl<'a> FnEmit<'a> {
             }
             ValType::Error
             | ValType::Native
+            | ValType::NativeHandle(_)
             | ValType::ClassInstance(_)
             | ValType::Object(_)
             | ValType::PgConnectionInstance => {
@@ -1950,6 +1999,14 @@ impl<'a> FnEmit<'a> {
         Ok((tmp, ty))
     }
 
+    fn zero_struct(&mut self, name: &str, dst: &str) {
+        if has_inline_array(name, self.di.expect("checked layout")) {
+            self.emit_line(format!("  call void @llvm.memset.p0.i64(ptr {dst}, i8 0, i64 ptrtoint (ptr getelementptr (%{name}, ptr null, i32 1) to i64), i1 false)"));
+        } else {
+            self.emit_line(format!("  store %{name} zeroinitializer, ptr {dst}"));
+        }
+    }
+
     fn struct_destination(&mut self, name: &str) -> String {
         if self.use_out && self.return_type == ValType::Struct(name.into()) {
             return "%nx.out".into();
@@ -1977,7 +2034,7 @@ impl<'a> FnEmit<'a> {
             .fields
             .clone();
         let tmp = self.struct_destination(st_name);
-        self.emit_line(format!("  store %{st_name} zeroinitializer, ptr {tmp}"));
+        self.zero_struct(st_name, &tmp);
         let ty = ValType::Struct(st_name.to_string());
         self.own_temp(&tmp, &ty);
         let mut slot: u32 = 0;
@@ -2152,6 +2209,7 @@ impl<'a> FnEmit<'a> {
             }
             ValType::Error
             | ValType::Native
+            | ValType::NativeHandle(_)
             | ValType::ClassInstance(_)
             | ValType::Object(_)
             | ValType::PgConnectionInstance
@@ -2453,6 +2511,7 @@ impl<'a> FnEmit<'a> {
                             | ValType::Struct(_)
                             | ValType::Error
                             | ValType::Native
+                            | ValType::NativeHandle(_)
                             | ValType::ClassInstance(_)
                             | ValType::Object(_) => Ok((format!("%{name}"), ty.clone())),
                             ValType::Double => Ok((format!("%{name}"), ValType::Double)),
@@ -2914,6 +2973,7 @@ impl<'a> FnEmit<'a> {
             | ValType::Decimal
             | ValType::Error
             | ValType::Native
+            | ValType::NativeHandle(_)
             | ValType::ClassInstance(_)
             | ValType::Object(_)
             | ValType::MapInstance { .. }
@@ -3410,6 +3470,16 @@ impl<'a> FnEmit<'a> {
         let param_tys = extern_param_types(di, func).map_err(|d| d.to_string())?;
         let ret_ty = extern_return_type(di, func).map_err(|d| d.to_string())?;
         let mut arg_vals = Vec::new();
+        let destination = if let ValType::Array { element, len } = ret_ty {
+            let out = self.array_destination(element, len);
+            self.emit_line(format!(
+                "  call void @llvm.memset.p0.i64(ptr {out}, i8 0, i64 {len}, i1 false)"
+            ));
+            arg_vals.push(format!("ptr {out}, i64 {len}"));
+            Some(out)
+        } else {
+            None
+        };
         for (arg, p) in args.iter().zip(&func.params) {
             let expected = param_tys
                 .get(&p.name)
@@ -3418,8 +3488,17 @@ impl<'a> FnEmit<'a> {
             if !method_arg_assignable(expected, &got) {
                 return Err(format!("引数 `{}` の型が合いません（codegen）", p.name));
             }
-            let llvm = llvm_val_type(expected);
-            arg_vals.push(format!("{llvm} {v}"));
+            if matches!(expected, ValType::Slice(_)) {
+                let (base, len, _) = self.sequence_parts(&v, expected);
+                arg_vals.push(format!("ptr {base}, i64 {len}"));
+            } else {
+                let llvm = llvm_val_type(expected);
+                arg_vals.push(format!("{llvm} {v}"));
+            }
+        }
+        if let Some(out) = destination {
+            self.emit_line(format!("  call void @{callee}({})", arg_vals.join(", ")));
+            return Ok((out, ret_ty));
         }
         let ret_llvm = llvm_val_type(&ret_ty);
         if matches!(ret_ty, ValType::Void) {
@@ -3431,6 +3510,18 @@ impl<'a> FnEmit<'a> {
             "  {tmp} = call {ret_llvm} @{callee}({})",
             arg_vals.join(", ")
         ));
+        // A handle-backed string view may be invalidated by the very next
+        // argument of an enclosing call. Snapshot it before evaluating that.
+        if ret_ty == ValType::String
+            && param_tys
+                .values()
+                .any(|t| matches!(t, ValType::NativeHandle(_)))
+        {
+            let copy = self.fresh_tmp();
+            self.emit_line(format!("  {copy} = call ptr @naxus_string_dup(ptr {tmp})"));
+            self.own_temp(&copy, &ret_ty);
+            return Ok((copy, ret_ty));
+        }
         Ok((tmp, ret_ty))
     }
 }
@@ -3515,6 +3606,7 @@ fn llvm_val_type(ty: &ValType) -> &'static str {
         | ValType::Decimal
         | ValType::Error
         | ValType::Native
+        | ValType::NativeHandle(_)
         | ValType::ClassInstance(_)
         | ValType::Object(_)
         | ValType::MapInstance { .. }

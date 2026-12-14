@@ -57,6 +57,9 @@ pub fn object_field_type(
             ))
         })?;
     let name = decl.type_name.as_str();
+    if name == "NativeHandle" {
+        return super::types::native_handle(di, &decl.type_args);
+    }
     if name == PRIMITIVE_NATIVE {
         return Err(Diagnostic::new(format!(
             "object {}.{field}: native は class が所有してください（object は解放規約のない値を持てません）",

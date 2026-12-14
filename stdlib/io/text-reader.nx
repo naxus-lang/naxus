@@ -1,0 +1,33 @@
+import { LineRead } from './line-read.nx';
+import { IoStatus } from './io-status.nx';
+import { IoFile, nx_io_error, nx_io_path, nx_io_code, nx_io_close, nx_io_text, nx_io_size } from './io-ffi.nx';
+
+object TextReader {
+  private handle: NativeHandle<IoFile>;
+  private status: IoStatus;
+
+  check(operation: string): void {
+    let code = nx_io_error(this.handle);
+    if (code != 0) {
+      this.status.fail(operation, nx_io_path(this.handle), code, nx_io_code(this.handle));
+    }
+  }
+
+  readLine(): LineRead {
+    let text = nx_io_text(this.handle, true);
+    this.check("readLine");
+    if (nx_io_size(this.handle) == 0) { return LineRead.Eof; }
+    return LineRead.Line(text);
+  }
+
+  readAll(): string {
+    let text = nx_io_text(this.handle, false);
+    this.check("readText");
+    return text;
+  }
+
+  close(): void {
+    nx_io_close(this.handle);
+    this.check("close");
+  }
+}

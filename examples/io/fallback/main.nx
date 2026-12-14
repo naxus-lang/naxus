@@ -1,0 +1,12 @@
+import { FileService } from './file-service.nx';
+
+class App {
+  constructor(private files: FileService) {}
+
+  run() {
+    let text = this.files.read("input.txt");
+    console.log(text);
+    console.log("continued");
+    return 0.0;
+  }
+}

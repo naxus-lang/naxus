@@ -1,0 +1,30 @@
+import { IoFile, nx_io_error, nx_io_path, nx_io_code, nx_io_size, nx_io_entry_name, nx_io_entry_kind } from './io-ffi.nx';
+import { DirectoryEntry } from './directory-entry.nx';
+import { IoStatus } from './io-status.nx';
+
+object FileOperation {
+  private handle: NativeHandle<IoFile>;
+  private status: IoStatus;
+
+  check(operation: string): void {
+    let code = nx_io_error(this.handle);
+    if (code != 0) {
+      this.status.fail(operation, nx_io_path(this.handle), code, nx_io_code(this.handle));
+    }
+  }
+
+  entries(): List<DirectoryEntry> {
+    let result = new List<DirectoryEntry> {};
+    let count = nx_io_size(this.handle);
+    for (let i = 0; i < count; i = i + 1) {
+      let kind = nx_io_entry_kind(this.handle, i);
+      result.add(new DirectoryEntry {
+        name: nx_io_entry_name(this.handle, i),
+        isFile: kind == 1,
+        isDirectory: kind == 2,
+        isSymlink: kind == 3,
+      });
+    }
+    return result;
+  }
+}

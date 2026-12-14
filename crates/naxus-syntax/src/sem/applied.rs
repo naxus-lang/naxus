@@ -299,8 +299,10 @@ fn factory_inits<'a>(
 fn type_name(ty: &ValType) -> Result<String, String> {
     match ty {
         ValType::Double => Ok("double".into()),
+        ValType::Number(n) => Ok(n.name().into()),
         ValType::Int => Ok("int".into()),
         ValType::Bool => Ok("boolean".into()),
+        ValType::Decimal => Ok("decimal".into()),
         ValType::String => Ok("string".into()),
         ValType::Struct(name) => Ok(name.clone()),
         _ => Err("ファクトリの引数は double / int / boolean / string / struct です".into()),

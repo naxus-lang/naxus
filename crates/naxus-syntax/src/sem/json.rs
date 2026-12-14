@@ -19,6 +19,8 @@ pub enum JsonAtom {
     Null,
     String(String),
     Number(f64),
+    /// Keep the token intact until the destination type is known.
+    NumberText(String),
     Bool(bool),
     Object(HashMap<String, JsonAtom>),
     Array(Vec<JsonAtom>),
@@ -29,6 +31,7 @@ pub enum CoercedField {
     Null,
     String(String),
     Int(i64),
+    Decimal(String),
     Double(f64),
     Bool(bool),
     Struct(Vec<(String, CoercedField)>),
@@ -70,6 +73,7 @@ pub fn coerce_nullable_field(
     match coerce_field(field, type_name, nullable, atom, structs)? {
         CoercedField::Null => Ok(None),
         CoercedField::String(_) if type_name == PRIMITIVE_STRING => Ok(Some(ValType::String)),
+        CoercedField::Decimal(_) if type_name == "decimal" => Ok(Some(ValType::Decimal)),
         CoercedField::Int(_) if type_name == PRIMITIVE_INT => Ok(Some(ValType::Int)),
         CoercedField::Double(_) if type_name == PRIMITIVE_DOUBLE => Ok(Some(ValType::Double)),
         CoercedField::Bool(_) if type_name == PRIMITIVE_BOOLEAN => Ok(Some(ValType::Bool)),
@@ -233,8 +237,19 @@ fn coerce_primitive_or_struct(
             }
             Ok(CoercedField::String(s.clone()))
         }
+        "decimal" => {
+            let (JsonAtom::String(s) | JsonAtom::NumberText(s)) = atom else {
+                return Err(type_mismatch(field, type_name, atom));
+            };
+            super::decimal::canonical(s)
+                .map(CoercedField::Decimal)
+                .ok_or_else(|| type_mismatch(field, type_name, atom))
+        }
         PRIMITIVE_INT => {
             let n = match atom {
+                JsonAtom::NumberText(s) => super::decimal::canonical(s)
+                    .and_then(|v| v.parse().ok())
+                    .ok_or_else(|| type_mismatch(field, type_name, atom))?,
                 JsonAtom::Number(n)
                     if n.fract() == 0.0 && *n >= i64::MIN as f64 && *n <= i64::MAX as f64 =>
                 {
@@ -248,6 +263,10 @@ fn coerce_primitive_or_struct(
             Ok(CoercedField::Int(n))
         }
         PRIMITIVE_DOUBLE => match atom {
+            JsonAtom::NumberText(s) => s
+                .parse()
+                .map(CoercedField::Double)
+                .map_err(|_| type_mismatch(field, type_name, atom)),
             JsonAtom::Number(n) => Ok(CoercedField::Double(*n)),
             JsonAtom::String(s) if s.is_empty() => Err(type_mismatch(field, type_name, atom)),
             _ => Err(type_mismatch(field, type_name, atom)),
@@ -475,6 +494,9 @@ impl<'a> Parser<'a> {
         if self.peek() == Some('-') {
             self.bump();
         }
+        if !matches!(self.peek(), Some(c) if c.is_ascii_digit()) {
+            return Err(JsonCoerceError::Parse("数値の整数部が不正です".into()));
+        }
         if self.peek() == Some('0') {
             self.bump();
         } else {
@@ -492,10 +514,7 @@ impl<'a> Parser<'a> {
             }
         }
         let slice = &self.s[start..self.i];
-        let n: f64 = slice
-            .parse()
-            .map_err(|_| JsonCoerceError::Parse("数値を解析できません".to_string()))?;
-        Ok(JsonAtom::Number(n))
+        Ok(JsonAtom::NumberText(slice.to_string()))
     }
 
     fn parse_string(&mut self) -> Result<String, JsonCoerceError> {
@@ -595,6 +614,23 @@ mod tests {
                 },
             ],
         }
+    }
+
+    #[test]
+    fn decimal_text_and_number_preserve_precision() {
+        let obj = parse_json_object(
+            r#"{"a":123456789012345678901234567890.123456789,"b":"-000.000","bad":"0.1.2"}"#,
+        )
+        .unwrap();
+        let read = |key: &str| coerce_field(key, "decimal", false, &obj[key], &row_map());
+        assert_eq!(
+            read("a"),
+            Ok(CoercedField::Decimal(
+                "123456789012345678901234567890.123456789".into()
+            ))
+        );
+        assert_eq!(read("b"), Ok(CoercedField::Decimal("0".into())));
+        assert!(read("bad").is_err());
     }
 
     #[test]

@@ -25,8 +25,10 @@ pub enum Token {
     Null,
     Ident(String),
     StringLiteral(String),
+    Decimal(String),
     Number(f64),
     Int(i64),
+    Unsigned(u64),
     Op(String),
     LParen,
     RParen,
@@ -157,7 +159,9 @@ impl<'a> Lexer<'a> {
                 '\'' | '"' => self.lex_string(ch)?,
                 '0'..='9' => self.lex_number_token(start)?,
                 'a'..='z' | 'A'..='Z' | '_' => self.lex_ident(),
-                '+' | '-' | '*' | '/' | '=' | '<' | '>' | '!' => self.lex_operator(ch),
+                '+' | '-' | '*' | '/' | '=' | '<' | '>' | '!' | '&' | '|' | '^' | '~' | '%' => {
+                    self.lex_operator(ch)
+                }
                 _ => return Err((self.line, "未対応の文字です")),
             };
 
@@ -220,21 +224,53 @@ impl<'a> Lexer<'a> {
     }
 
     fn lex_number_token(&mut self, start: usize) -> Result<Token, (usize, &'static str)> {
+        if self.input[start..].starts_with("0x") || self.input[start..].starts_with("0b") {
+            let radix = if self.input[start..].starts_with("0x") {
+                16
+            } else {
+                2
+            };
+            while self.pos < start + 2 {
+                self.bump();
+            }
+            while matches!(self.chars.peek(), Some(c) if c.is_digit(radix)) {
+                self.bump();
+            }
+            return self.integer_token(start + 2, radix);
+        }
         while matches!(self.chars.peek(), Some(c) if c.is_ascii_digit()) {
             self.bump();
         }
-        if self.chars.peek() == Some(&'.') {
+        let fraction = self.chars.peek() == Some(&'.');
+        if fraction {
             self.bump();
             while matches!(self.chars.peek(), Some(c) if c.is_ascii_digit()) {
                 self.bump();
             }
+        }
+        if self.chars.peek() == Some(&'m') {
+            let raw = &self.input[start..self.pos];
+            if raw.ends_with('.') {
+                return Err((self.line, "decimal の小数部に数字が必要です"));
+            }
+            self.bump();
+            return Ok(Token::Decimal(raw.into()));
+        }
+        if fraction {
             let slice = &self.input[start..self.pos];
             let n: f64 = slice.parse().map_err(|_| (self.line, "数値が不正です"))?;
             return Ok(Token::Number(n));
         }
-        let slice = &self.input[start..self.pos];
-        let n: i64 = slice.parse().map_err(|_| (self.line, "整数が不正です"))?;
-        Ok(Token::Int(n))
+        self.integer_token(start, 10)
+    }
+
+    fn integer_token(&self, start: usize, radix: u32) -> Result<Token, (usize, &'static str)> {
+        let n = u64::from_str_radix(&self.input[start..self.pos], radix)
+            .map_err(|_| (self.line, "整数リテラルが不正か u64 の範囲を超えています"))?;
+        Ok(match i64::try_from(n) {
+            Ok(s) => Token::Int(s),
+            Err(_) => Token::Unsigned(n),
+        })
     }
 
     fn lex_string(&mut self, quote: char) -> Result<Token, (usize, &'static str)> {

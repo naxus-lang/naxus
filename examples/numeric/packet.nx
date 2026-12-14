@@ -1,0 +1,6 @@
+struct Packet {
+  kind: u8;
+  flags: u8;
+  sequence: u32;
+  gain: f32;
+}

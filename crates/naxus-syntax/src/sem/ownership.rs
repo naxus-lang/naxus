@@ -331,18 +331,24 @@ pub fn temporary(expr: &Expr, ty: &ValType) -> Option<Action> {
     };
     let resource = matches!(
         inner,
-        ValType::String
+        ValType::Decimal
+            | ValType::String
             | ValType::Struct(_)
             | ValType::ListInstance { .. }
             | ValType::MapInstance { .. }
     );
     match expr {
+        Expr::Call { callee, .. } if *ty == ValType::Decimal && callee != "#decimal" => {
+            Some(Action::Drop)
+        }
+        Expr::Binary { .. } if *ty == ValType::Decimal => Some(Action::Drop),
         Expr::Binary { op, .. } if op == "+" && *ty == ValType::String => Some(Action::Drop),
         Expr::MethodCall { .. } | Expr::Index { .. } if resource => Some(Action::Drop),
         Expr::Ternary { .. }
             if matches!(
                 ty,
-                ValType::String
+                ValType::Decimal
+                    | ValType::String
                     | ValType::ListInstance { .. }
                     | ValType::MapInstance { .. }
                     | ValType::Object(_)
@@ -401,9 +407,11 @@ impl Plan {
             out: &mut Vec<(usize, Resource)>,
         ) {
             for f in &structs[name].fields {
-                *slot += usize::from(f.nullable && f.type_name != "string");
+                *slot += usize::from(
+                    f.nullable && !matches!(f.type_name.as_str(), "string" | "decimal"),
+                );
                 let op = match f.type_name.as_str() {
-                    "string" => Some(Resource::String),
+                    "string" | "decimal" => Some(Resource::String),
                     "List" => f.type_args.first().cloned().map(Resource::List),
                     "Map" => f.type_args.last().cloned().map(Resource::Map),
                     inner if structs.contains_key(inner) => {

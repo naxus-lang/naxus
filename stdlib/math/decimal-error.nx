@@ -1,0 +1,2 @@
+// 1 ゼロ除算、2 無限小数、3 不正な十進表記、4 不正な桁数
+struct DecimalError { code: int; }

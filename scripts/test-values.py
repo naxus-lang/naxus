@@ -40,6 +40,23 @@ def execute(source, expected, code=0):
     return text
 
 
+def expect_numeric_trap(expr):
+    # Exercise the generated guard at -O2. Redirect the trap to a distinct
+    # exit code to avoid OS crash reports for expected failures.
+    main.write_text(f"""class App {{
+      test(by: int): int {{ return int({expr}); }}
+      run() {{ console.log(this.test(256)); return 0.0; }}
+    }}""")
+    ir, exe = root / "trap.ll", root / "trap"
+    run([compiler, "compile", main, "-o", ir], check=True)
+    run(["llvm-as", ir, "-o", "/dev/null"], check=True)
+    ir.write_text(ir.read_text().replace("call void @llvm.trap()", "call void @_Exit(i32 86)")
+                  + "\ndeclare void @_Exit(i32) noreturn\n")
+    run(["clang", "-O2", "-Wno-override-module", ir, *runtime, "-o", exe], check=True)
+    result = run([exe], capture_output=True)
+    assert result.returncode == 86, (expr, result)
+
+
 if suite == "compiler-mini":
     copytree("examples/compiler-mini", root, dirs_exist_ok=True)
     app = main.read_text()
@@ -50,6 +67,203 @@ if suite == "compiler-mini":
         ("let x = 1 ? 2;", "syntax error at\n10\n", 1),
     ]:
         execute(app.replace("let x = 1 + 2;", expr), output, code)
+
+elif suite == "decimal":
+    copytree("examples/decimal", root, dirs_exist_ok=True)
+    app = main.read_text()
+    execute(app, "0.3\n65.84\n0.125\n0.33\n-1.01\n")
+    put("amount.nx", "struct Amount { value: decimal; }")
+    put("ledger.nx", "struct Ledger { amounts: List<decimal>; byName: Map<string, decimal>; total: decimal; }")
+    prefix = """import { Amount } from './amount.nx';
+    import { Ledger } from './ledger.nx';
+    """
+    execute(prefix + """class App {
+      run() {
+        let x = 9999999999999999.99m * 9999999999.99999999m;
+        console.log(x);
+        let bill = new Amount { value: x };
+        let json = Json.encode(bill);
+        console.log(json);
+        let copy = Json.decode<Amount>(json);
+        if (copy.value != x) { return 1.0; }
+        let raw = Json.decode<Amount>('{"value":123456789012345678901234567890.123456789}');
+        console.log(raw.value);
+        let book = Json.decode<Ledger>('{"amounts":[1.00,"2.20"],"byName":{"a":"3.3"},"total":6.6}');
+        let rows = new List<Ledger> {};
+        rows.add(book);
+        let vals = rows[0].amounts;
+        vals.remove(1m);
+        let found = vals.at(0);
+        if (found == null) { return 2.0; }
+        console.log(found);
+        let map = rows[0].byName;
+        map.set("b", vals.pop());
+        let b = map.delete("b");
+        if (b == null) { return 3.0; }
+        console.log(map["a"] + b);
+        let bad = Json.decode<Ledger>('{"amounts":[1,"12x"],"byName":{},"total":5}');
+        if (Json.peekDecodeOk()) { return 4.0; }
+        return 0.0;
+      }
+    }""", '99999999999999999800000000.0000000001\n{"value":"99999999999999999800000000.0000000001"}\n'
+          '123456789012345678901234567890.123456789\n2.2\n5.5\n')
+    execute("""class App {
+      run() {
+        if (1.0m != 1.00m) { return 1.0; }
+        if (-1m >= 0m) { return 2.0; }
+        if (0.000m != -0m) { return 3.0; }
+        if (0.1m + 0.2m != 0.3m) { return 4.0; }
+        let v = decimal("-000001.2300");
+        v = v - 0.77m;
+        console.log(v);
+        console.log(decimal(18446744073709551615));
+        console.log(1m / 0.0000000000000000000000000000000000000001m);
+        console.log(1m.divide(6m, 32, RoundingMode.HalfUp));
+        console.log(8.125m.round(2, RoundingMode.HalfEven));
+        console.log(8.135m.round(2, RoundingMode.HalfEven));
+        console.log((-1.25m).round(1, RoundingMode.HalfDown));
+        console.log((-1.001m).round(2, RoundingMode.Floor));
+        console.log((-1.001m).round(2, RoundingMode.Ceiling));
+        console.log(9.999m.round(2, RoundingMode.Up));
+        console.log((-2.9m).round(0, RoundingMode.Down));
+        return 0.0;
+      }
+    }""", "-2\n18446744073709551615\n1" + "0"*40 + "\n0.16666666666666666666666666666667\n8.12\n8.14\n-1.2\n-1.01\n-1\n10\n-2\n")
+    # Also compare generated code to an independent decimal implementation.
+    # Keep source generation deterministic and avoid binary floats throughout.
+    from decimal import Decimal, localcontext
+    from random import Random
+    rng = Random(95)
+    expressions, expected = [], []
+    def sample(expr, result):
+        expressions.append(f"console.log({expr});")
+        expected.append(format(result.normalize(), "f") if result else "0")
+
+    with localcontext() as ctx:
+        ctx.prec = 512
+        for mode, rounding in [("HalfUp", "ROUND_HALF_UP"), ("HalfEven", "ROUND_HALF_EVEN"),
+                               ("Floor", "ROUND_FLOOR"), ("Ceiling", "ROUND_CEILING"),
+                               ("Down", "ROUND_DOWN"), ("Up", "ROUND_UP"), ("HalfDown", "ROUND_HALF_DOWN")]:
+            for sign in [-1, 1]:
+                a = Decimal(sign * rng.randrange(10**60, 10**90)).scaleb(-rng.randrange(100))
+                b = Decimal(rng.choice([-1, 1]) * rng.randrange(1, 10**50)).scaleb(-rng.randrange(55))
+                x, y = f"({a:f}m)", f"({b:f}m)"
+                sample(f"{x} + {y}", a + b)
+                sample(f"{x} - {y}", a - b)
+                sample(f"{x} * {y}", a * b)
+                sample(f"{x} / 128m", a / 128)
+                places = rng.randrange(50)
+                unit = Decimal(1).scaleb(-places)
+                sample(f"{x}.round({places}, RoundingMode.{mode})", a.quantize(unit, rounding))
+                sample(f"{x}.divide({y}, {places}, RoundingMode.{mode})", (a/b).quantize(unit, rounding))
+        sample("1m / " + str(2**400) + "m", Decimal(1) / Decimal(2**400))
+    execute("class App { run() { " + "\n".join(expressions) + " return 0.0; } }",
+            "\n".join(expected) + "\n")
+    for expr, code in [("1m / 0m",1), ("1m / 3m",2),
+                       ("1m.divide(0m, 2, RoundingMode.HalfUp)",1), ('decimal("bad")',3),
+                       ("1m.divide(3m, places, RoundingMode.Down)",4)]:
+        source = prefix + app[:app.index("    console.log")] + """
+        let result = this.calculate(-1);
+        console.log(result);
+        return 0.0;
+      }
+      calculate(places: int): decimal {
+        let book = new Ledger { amounts: new List<decimal> {},
+          byName: new Map<string, decimal> { ("a", 42m) }, total: EXPR };
+        return book.total;
+      }
+    }"""
+        execute(source.replace("EXPR", expr), str(code) + "\n", 1)
+    execute("""class App {
+      compute(x: decimal): decimal { return x / 0.3m; }
+      run() {
+        let amount: decimal = 3.000m;
+        let answer = this.compute(amount);
+        console.log(answer);
+        let values = new List<decimal> {};
+        values.add(1.00m);
+        values.add(0.0m);
+        values[1] = values[0] + 2m;
+        let m = new Map<string, decimal> { ("fee", 0.5m) };
+        let fee = m.get("fee");
+        if (fee == null) { return 1.0; }
+        console.log((values[1] - fee).round(0, RoundingMode.HalfEven));
+        return 0.0;
+      }
+    }""", "10\n2\n")
+    for expr, reason in [("1m + 1.0", "同型"), ("decimal(0.1)", "十進文字列"),
+                         ("1m.round(-1, RoundingMode.Down)", "桁数"),
+                         ("1m.round(2, RoundingMode.Unknown)", "丸め方法")]:
+        reject("class App { run() { let v = " + expr + "; return 0.0; } }", reason)
+
+elif suite == "numeric":
+    copytree("examples/numeric", root, dirs_exist_ok=True)
+    execute(main.read_text(), "42\n128\n7\n3\n-2\n")
+    ir = execute("""class App {
+      shift(v: u8, by: i64): u8 { return v << by; }
+      run() {
+        console.log(u8(255) + u8(1));
+        console.log(i32(2147483647) + i32(1));
+        console.log(u32(0) - u32(1));
+        console.log(~u8(0b1010));
+        console.log(1 | 2 ^ 3 & 4 << 1 + 1);
+        console.log(0xffffffffffffffff);
+        console.log(18446744073709551615 / u64(2));
+        console.log(u64(-1) >> 63);
+        console.log(i64(-9223372036854775808) >> 63);
+        console.log(i32(-17) % i32(5));
+        console.log(u32(-1) % u32(4));
+        console.log(int(f32(-3.75)));
+        console.log(u8(f32(400.0)));
+        console.log(int(f32(16777217)));
+        console.log(this.shift(u8(1), 7));
+        if (u64(-1) <= u64(0)) { return 1.0; }
+        if (i32(-1) >= i32(0)) { return 2.0; }
+        return 0.0;
+      }
+    }""", "0\n-2147483648\n4294967295\n245\n3\n18446744073709551615\n"
+          "9223372036854775807\n1\n-1\n-2\n3\n-3\n255\n16777216\n128\n")
+    assert "icmp uge i64 %by, 8" in ir and "call void @llvm.trap()" in ir
+    execute("""class App {
+      bytes(): List<u8> {
+        let data = new List<u8> {};
+        data.add(u8(255));
+        return data;
+      }
+      run() {
+        let data = this.bytes();
+        console.log(data[0] + u8(1));
+        data[0] = u8(128);
+        let item = data.at(0);
+        if (item == null) { return 1.0; } console.log(item);
+        let last = data.pop();
+        console.log(last);
+        let m = new Map<string, u64> { ("x", u64(-1)) };
+        console.log(m["x"]);
+        m.set("x", u64(7));
+        let v = m.get("x");
+        if (v == null) { return 1.0; } console.log(v);
+        let floats = new List<f32> {};
+        floats.add(f32(1.5));
+        console.log(floats[0] + f32(1.0));
+        return 0.0;
+      }
+    }""", "0\n128\n128\n18446744073709551615\n7\n2.5\n")
+    for expr in ["u8(1) << by", "u32(1) >> -by", "i32(1) / i32(by - 256)",
+                 "-9223372036854775808 % (by - 257)"]:
+        expect_numeric_trap(expr)
+    reject("""class App {
+      value(v: int): int { return v; }
+      value(v: i64): i64 { return v; }
+      run() { return 0.0; }
+    }""", "重複")
+    for expr, reason in [
+        ("18446744073709551616", "u64"), ("0x", "整数リテラル"),
+        ("u8(1) << 8", "シフト幅"), ("1 >> -1", "シフト幅"),
+        ("u32(1) + i32(1)", "同型"), ("~1.0", "整数型"),
+        ("f32(1) & f32(2)", "演算子"), ('u8("x")', "数値型"),
+    ]:
+        reject("class App { run() { let x = " + expr + "; return 0.0; } }", reason)
 
 elif suite == "strings":
     execute("""class App {

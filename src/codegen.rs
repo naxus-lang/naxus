@@ -6,11 +6,14 @@ mod cleanup;
 mod collection;
 #[cfg(test)]
 mod compose_tests;
+mod decimal;
 #[cfg(test)]
 mod generic_factory_tests;
 #[cfg(test)]
 mod json_list_tests;
+mod numeric;
 mod object;
+use naxus_syntax::Numeric;
 #[cfg(test)]
 mod pg_tests;
 mod scopes;
@@ -61,6 +64,8 @@ pub fn emit_checked(
     let mut out = String::from("; ModuleID = 'naxus'\nsource_filename = \"naxus\"\n\n");
     out.push_str("declare ptr @malloc(i64)\n");
     out.push_str("declare void @free(ptr)\n");
+    numeric::declarations(&mut out);
+    decimal::declarations(&mut out);
     out.push_str("declare void @llvm.trap()\n");
     out.push_str("declare void @naxus_console_log(double)\n");
     out.push_str("declare void @naxus_console_log_int(i64)\n");
@@ -152,6 +157,7 @@ pub fn emit_checked(
     out.push_str("declare i32 @naxus_json_value_kind(ptr)\n");
     out.push_str("declare double @naxus_json_value_as_number(ptr)\n");
     out.push_str("declare i32 @naxus_json_value_as_bool(ptr)\n");
+    out.push_str("declare ptr @naxus_json_decimal(ptr)\ndeclare i32 @naxus_json_fill_list_decimal(ptr, ptr)\ndeclare i32 @naxus_json_fill_map_decimal(ptr, ptr)\n");
     out.push_str("declare ptr @naxus_json_value_as_cstr(ptr)\n");
     out.push_str("declare ptr @naxus_json_value_as_object(ptr)\n");
     out.push_str("declare ptr @naxus_json_value_as_array(ptr)\n");
@@ -221,6 +227,8 @@ pub fn emit_checked(
 
 fn optional_payload(ty: &ValType) -> &'static str {
     match ty {
+        ValType::Number(n) if n.float() => "double",
+        ValType::Number(_) => "i64",
         ValType::Int => "i64",
         ValType::Double => "double",
         _ => "i8",
@@ -259,9 +267,10 @@ fn emit_struct_types(out: &mut String, di: &ResolvedDi) -> Result<(), String> {
 }
 
 fn llvm_struct_field_type(type_name: &str) -> &'static str {
+    if let Some(n) = Numeric::named(type_name) {
+        return numeric::llvm(n);
+    }
     match type_name {
-        "double" => "double",
-        "int" => "i64",
         "boolean" => "i8",
         "string" => "ptr",
         _ => "ptr",
@@ -275,7 +284,7 @@ fn llvm_slots_for_field(f: &naxus_syntax::ast::StructField, di: &ResolvedDi) -> 
         }
         return vec!["ptr".to_string()];
     }
-    if f.nullable && f.type_name == "string" {
+    if f.nullable && matches!(f.type_name.as_str(), "string" | "decimal") {
         return vec!["ptr".to_string()];
     }
     if f.nullable {
@@ -612,10 +621,13 @@ fn emit_method_mode(
             .ok_or_else(|| format!("内部エラー: 仮引数型がありません: {}", p.name))?;
         match ty {
             ValType::Double => s.push_str(&format!(", double %{}", p.name)),
-            ValType::Int => s.push_str(&format!(", i64 %{}", p.name)),
+            ValType::Int | ValType::Number(_) => {
+                s.push_str(&format!(", {} %{}", llvm_val_type(ty), p.name))
+            }
             ValType::Bool => s.push_str(&format!(", i8 %{}", p.name)),
             ValType::Struct(_) => s.push_str(&format!(", ptr %{}", p.name)),
             ValType::String
+            | ValType::Decimal
             | ValType::Error
             | ValType::Native
             | ValType::ClassInstance(_)
@@ -623,12 +635,19 @@ fn emit_method_mode(
             | ValType::MapInstance { .. }
             | ValType::ListInstance { .. }
             | ValType::PgConnectionInstance => s.push_str(&format!(", ptr %{}", p.name)),
-            ValType::Nullable(inner) if matches!(inner.as_ref(), ValType::String) => {
+            ValType::Nullable(inner)
+                if matches!(inner.as_ref(), ValType::String | ValType::Decimal) =>
+            {
                 s.push_str(&format!(", ptr %{}", p.name));
             }
             ValType::Nullable(inner) => match inner.as_ref() {
-                ValType::Int => {
-                    s.push_str(&format!(", i8 %{}_tag, i64 %{}", p.name, p.name));
+                ValType::Int | ValType::Number(_) => {
+                    s.push_str(&format!(
+                        ", i8 %{}_tag, {} %{}",
+                        p.name,
+                        llvm_val_type(inner),
+                        p.name
+                    ));
                 }
                 ValType::Double => {
                     s.push_str(&format!(", i8 %{}_tag, double %{}", p.name, p.name));
@@ -782,7 +801,7 @@ fn emit_inits_and_run(
             }
             s.push_str(&format!("  {result} = fadd double 0.0, 0.0\n"));
         }
-        ValType::Int | ValType::Bool => {
+        ValType::Decimal | ValType::Int | ValType::Number(_) | ValType::Bool => {
             return Err("App.run() の戻りは double または string である必要があります".to_string());
         }
         ValType::Struct(_) => {
@@ -1201,15 +1220,15 @@ impl<'a> FnEmit<'a> {
                 self.entry_allocas
                     .push(format!("  {ptr} = alloca double, align 8"));
             }
-            ValType::Int => {
+            ValType::Int | ValType::Number(_) => {
                 self.entry_allocas
-                    .push(format!("  {ptr} = alloca i64, align 8"));
+                    .push(format!("  {ptr} = alloca {}, align 8", llvm_val_type(&ty)));
             }
             ValType::Bool => {
                 self.entry_allocas
                     .push(format!("  {ptr} = alloca i8, align 1"));
             }
-            ValType::String => {
+            ValType::String | ValType::Decimal => {
                 self.entry_allocas
                     .push(format!("  {ptr} = alloca ptr, align 8"));
                 let owned = self.owned_string(&init_val);
@@ -1255,13 +1274,16 @@ impl<'a> FnEmit<'a> {
             ValType::Double => {
                 self.emit_line(format!("  store double {val}, ptr {ptr}, align 8"));
             }
+            ValType::Number(n) => {
+                self.emit_line(format!("  store {} {val}, ptr {ptr}", numeric::llvm(n)))
+            }
             ValType::Int => {
                 self.emit_line(format!("  store i64 {val}, ptr {ptr}, align 8"));
             }
             ValType::Bool => {
                 self.emit_line(format!("  store i8 {val}, ptr {ptr}, align 1"));
             }
-            ValType::String => {
+            ValType::String | ValType::Decimal => {
                 let dup = self.fresh_tmp();
                 self.emit_line(format!("  {dup} = call ptr @naxus_string_dup(ptr {val})"));
                 self.emit_line(format!("  store ptr {dup}, ptr {ptr}, align 8"));
@@ -1306,6 +1328,9 @@ impl<'a> FnEmit<'a> {
             ValType::Double => {
                 self.emit_line(format!("  {tmp} = load double, ptr {ptr}, align 8"));
             }
+            ValType::Number(n) => {
+                self.emit_line(format!("  {tmp} = load {}, ptr {ptr}", numeric::llvm(*n)))
+            }
             ValType::Int => {
                 self.emit_line(format!("  {tmp} = load i64, ptr {ptr}, align 8"));
             }
@@ -1313,6 +1338,7 @@ impl<'a> FnEmit<'a> {
                 self.emit_line(format!("  {tmp} = load i8, ptr {ptr}, align 1"));
             }
             ValType::String
+            | ValType::Decimal
             | ValType::Error
             | ValType::Native
             | ValType::ClassInstance(_)
@@ -1325,7 +1351,9 @@ impl<'a> FnEmit<'a> {
             ValType::Struct(_) => {
                 return ptr.to_string();
             }
-            ValType::Nullable(inner) if matches!(inner.as_ref(), ValType::String) => {
+            ValType::Nullable(inner)
+                if matches!(inner.as_ref(), ValType::String | ValType::Decimal) =>
+            {
                 self.emit_line(format!("  {tmp} = load ptr, ptr {ptr}, align 8"));
             }
             ValType::Nullable(_) => {
@@ -1412,7 +1440,7 @@ impl<'a> FnEmit<'a> {
                 let (value, _) =
                     self.emit_expr_target(expr, matches!(self.return_type, ValType::Struct(_)))?;
                 // Snapshot borrowed strings before hooks can mutate their owner.
-                let string_result = self.return_type == ValType::String
+                let string_result = matches!(self.return_type, ValType::String | ValType::Decimal)
                     || matches!(&self.return_type,ValType::Nullable(inner) if **inner==ValType::String);
                 let value = if string_result {
                     self.owned_string(&value)
@@ -1566,10 +1594,11 @@ impl<'a> FnEmit<'a> {
                 ValType::Double => {
                     self.emit_line(format!("  call void @naxus_console_log(double {val})"));
                 }
+                ValType::Number(n) => self.log_numeric(n, &val),
                 ValType::Int => {
                     self.emit_line(format!("  call void @naxus_console_log_int(i64 {val})"));
                 }
-                ValType::String => {
+                ValType::String | ValType::Decimal => {
                     self.emit_line(format!("  call void @naxus_console_log_string(ptr {val})"));
                 }
                 _ => {
@@ -1685,13 +1714,16 @@ impl<'a> FnEmit<'a> {
             ValType::Double => {
                 self.emit_line(format!("  {loaded} = load double, ptr {gep}, align 8"));
             }
+            ValType::Number(n) => {
+                self.emit_line(format!("  {loaded} = load {}, ptr {gep}", numeric::llvm(n)))
+            }
             ValType::Int => {
                 self.emit_line(format!("  {loaded} = load i64, ptr {gep}, align 8"));
             }
             ValType::Bool => {
                 self.emit_line(format!("  {loaded} = load i8, ptr {gep}, align 1"));
             }
-            ValType::String => {
+            ValType::String | ValType::Decimal => {
                 self.emit_line(format!("  {loaded} = load ptr, ptr {gep}, align 8"));
             }
             ValType::Struct(name) => {
@@ -1726,36 +1758,18 @@ impl<'a> FnEmit<'a> {
             ValType::AnonStruct(_) | ValType::Void => {
                 return Err("struct フィールドに匿名 struct / void は使えません".to_string());
             }
-            ValType::Nullable(inner) if matches!(inner.as_ref(), ValType::String) => {
+            ValType::Nullable(inner)
+                if matches!(inner.as_ref(), ValType::String | ValType::Decimal) =>
+            {
                 self.emit_line(format!("  {loaded} = load ptr, ptr {gep}, align 8"));
             }
             ValType::Nullable(inner) => match inner.as_ref() {
-                ValType::Int => {
-                    let val_gep = self.fresh_tmp();
+                ValType::Int | ValType::Double | ValType::Number(_) | ValType::Bool => {
+                    let val_gep = self.struct_field_gep(struct_name, struct_ptr, idx as u32 + 1);
                     self.emit_line(format!(
-                        "  {val_gep} = getelementptr {}, ptr {struct_ptr}, i32 0, i32 {}",
-                        type_name(struct_name),
-                        idx + 1
+                        "  {loaded} = load {}, ptr {val_gep}",
+                        llvm_val_type(&inner)
                     ));
-                    self.emit_line(format!("  {loaded} = load i64, ptr {val_gep}, align 8"));
-                }
-                ValType::Double => {
-                    let val_gep = self.fresh_tmp();
-                    self.emit_line(format!(
-                        "  {val_gep} = getelementptr {}, ptr {struct_ptr}, i32 0, i32 {}",
-                        type_name(struct_name),
-                        idx + 1
-                    ));
-                    self.emit_line(format!("  {loaded} = load double, ptr {val_gep}, align 8"));
-                }
-                ValType::Bool => {
-                    let val_gep = self.fresh_tmp();
-                    self.emit_line(format!(
-                        "  {val_gep} = getelementptr {}, ptr {struct_ptr}, i32 0, i32 {}",
-                        type_name(struct_name),
-                        idx + 1
-                    ));
-                    self.emit_line(format!("  {loaded} = load i8, ptr {val_gep}, align 1"));
                 }
                 ValType::Struct(_) => {
                     return Err("nullable struct フィールドの読み取りは未対応です".to_string());
@@ -1945,7 +1959,7 @@ impl<'a> FnEmit<'a> {
         slot_start: u32,
         field: &naxus_syntax::ast::StructField,
     ) -> Result<(), String> {
-        if field.nullable && field.type_name == "string" {
+        if field.nullable && matches!(field.type_name.as_str(), "string" | "decimal") {
             let gep = self.struct_field_gep(st_name, base, slot_start);
             self.emit_line(format!("  store ptr null, ptr {gep}, align 8"));
             return Ok(());
@@ -1960,6 +1974,10 @@ impl<'a> FnEmit<'a> {
                 "boolean" => self.emit_line(format!("  store i8 0, ptr {gep_val}, align 1")),
                 "List" | "Map" => {
                     self.emit_line(format!("  store ptr null, ptr {gep_val}, align 8"));
+                }
+                name if Numeric::named(name).is_some() => {
+                    let ty = llvm_struct_field_type(name);
+                    self.emit_line(format!("  store {ty} zeroinitializer, ptr {gep_val}"));
                 }
                 other => return Err(format!("未対応の nullable 型です: {other}")),
             }
@@ -1987,8 +2005,8 @@ impl<'a> FnEmit<'a> {
                 st_name, field.name
             ));
         }
-        if field.nullable && field.type_name == "string" {
-            if *val_ty != ValType::String {
+        if field.nullable && matches!(field.type_name.as_str(), "string" | "decimal") {
+            if !matches!(val_ty, ValType::String | ValType::Decimal) {
                 return Err("nullable string フィールドの型が一致しません".to_string());
             }
             let gep = self.struct_field_gep(st_name, base, slot_start);
@@ -2001,14 +2019,11 @@ impl<'a> FnEmit<'a> {
             self.emit_line(format!("  store i8 1, ptr {gep_tag}, align 1"));
             let gep_val = self.struct_field_gep(st_name, base, slot_start + 1);
             match val_ty {
-                ValType::Int => {
-                    self.emit_line(format!("  store i64 {v}, ptr {gep_val}, align 8"));
-                }
-                ValType::Double => {
-                    self.emit_line(format!("  store double {v}, ptr {gep_val}, align 8"));
-                }
-                ValType::Bool => {
-                    self.emit_line(format!("  store i8 {v}, ptr {gep_val}, align 1"));
+                ValType::Int | ValType::Double | ValType::Number(_) | ValType::Bool => {
+                    self.emit_line(format!(
+                        "  store {} {v}, ptr {gep_val}",
+                        llvm_val_type(val_ty)
+                    ));
                 }
                 ValType::ListInstance { .. } | ValType::MapInstance { .. } => {
                     self.emit_line(format!("  store ptr {v}, ptr {gep_val}, align 8"));
@@ -2022,13 +2037,16 @@ impl<'a> FnEmit<'a> {
             ValType::Double => {
                 self.emit_line(format!("  store double {v}, ptr {gep}, align 8"));
             }
+            ValType::Number(n) => {
+                self.emit_line(format!("  store {} {v}, ptr {gep}", numeric::llvm(*n)))
+            }
             ValType::Int => {
                 self.emit_line(format!("  store i64 {v}, ptr {gep}, align 8"));
             }
             ValType::Bool => {
                 self.emit_line(format!("  store i8 {v}, ptr {gep}, align 1"));
             }
-            ValType::String => {
+            ValType::String | ValType::Decimal => {
                 let dup = self.owned_string(v);
                 self.emit_line(format!("  store ptr {dup}, ptr {gep}, align 8"));
             }
@@ -2394,22 +2412,27 @@ impl<'a> FnEmit<'a> {
                             | ValType::ClassInstance(_)
                             | ValType::Object(_) => Ok((format!("%{name}"), ty.clone())),
                             ValType::Double => Ok((format!("%{name}"), ValType::Double)),
-                            ValType::Int => Ok((format!("%{name}"), ValType::Int)),
+                            ValType::Int | ValType::Number(_) => {
+                                Ok((format!("%{name}"), ty.clone()))
+                            }
                             ValType::Bool => Ok((format!("%{name}"), ValType::Bool)),
-                            ValType::String => Ok((format!("%{name}"), ValType::String)),
+                            ValType::String | ValType::Decimal => {
+                                Ok((format!("%{name}"), ty.clone()))
+                            }
                             ValType::MapInstance { .. } | ValType::ListInstance { .. } => {
                                 Ok((format!("%{name}"), ty.clone()))
                             }
                             ValType::PgConnectionInstance => Ok((format!("%{name}"), ty.clone())),
                             ValType::Nullable(inner)
-                                if matches!(inner.as_ref(), ValType::String) =>
+                                if matches!(inner.as_ref(), ValType::String | ValType::Decimal) =>
                             {
                                 Ok((format!("%{name}"), ty.clone()))
                             }
                             ValType::Nullable(inner) => match inner.as_ref() {
-                                ValType::Int | ValType::Double | ValType::Bool => {
-                                    Ok((format!("%{name}"), ty.clone()))
-                                }
+                                ValType::Int
+                                | ValType::Double
+                                | ValType::Number(_)
+                                | ValType::Bool => Ok((format!("%{name}"), ty.clone())),
                                 _ => {
                                     Err("メソッド仮引数の nullable struct は未対応です".to_string())
                                 }
@@ -2521,6 +2544,21 @@ impl<'a> FnEmit<'a> {
                 {
                     let (p, _) = self.emit_expr(receiver)?;
                     return self.string_method(&p, method, args);
+                }
+                if matches!(method.as_str(), "divide" | "round")
+                    && let Some(mode) = args.last().and_then(naxus_syntax::rounding_mode)
+                {
+                    let (lhs, ty) = self.emit_expr(receiver)?;
+                    if ty != ValType::Decimal {
+                        return Err("decimal の丸めには decimal 型が必要です".into());
+                    }
+                    let (rhs, scale) = if method == "divide" {
+                        (self.emit_expr(&args[0])?.0, &args[1])
+                    } else {
+                        (self.decimal_const("1"), &args[0])
+                    };
+                    let places = self.emit_expr(scale)?.0;
+                    return self.decimal_calc("/", &lhs, &rhs, &places, mode);
                 }
                 let scoped_receiver = self.scoped_receiver(receiver)?;
                 if scoped_receiver.is_none() && matches!(receiver.as_ref(), Expr::MethodCall { .. })
@@ -2732,6 +2770,15 @@ impl<'a> FnEmit<'a> {
                 then_expr,
                 else_expr,
             } => self.emit_ternary(cond, then_expr, else_expr),
+            Expr::Call { callee, args } if matches!(callee.as_str(), "decimal" | "#decimal") => {
+                self.decimal_cast(callee, &args[0])
+            }
+            Expr::Call { callee, args }
+                if Numeric::named(callee).is_some()
+                    || matches!(callee.as_str(), "#neg" | "#not") =>
+            {
+                self.numeric_call(callee, &args[0])
+            }
             Expr::Call { callee, args } => self.emit_extern_call(callee, args),
             Expr::Assign { name, value } => self.emit_assign(name, value),
         }
@@ -2774,9 +2821,10 @@ impl<'a> FnEmit<'a> {
                     "  {phi} = phi double [ {then_val}, %{then_label} ], [ {else_val}, %{else_label} ]"
                 ));
             }
-            ValType::Int => {
+            ValType::Int | ValType::Number(_) => {
                 self.emit_line(format!(
-                    "  {phi} = phi i64 [ {then_val}, %{then_label} ], [ {else_val}, %{else_label} ]"
+                    "  {phi} = phi {} [ {then_val}, %{then_label} ], [ {else_val}, %{else_label} ]",
+                    llvm_val_type(&val_ty)
                 ));
             }
             ValType::Bool => {
@@ -2785,6 +2833,7 @@ impl<'a> FnEmit<'a> {
                 ));
             }
             ValType::String
+            | ValType::Decimal
             | ValType::Error
             | ValType::Native
             | ValType::ClassInstance(_)
@@ -2831,6 +2880,9 @@ impl<'a> FnEmit<'a> {
         }
         let (lhs, lt) = self.emit_expr(left)?;
         let (rhs, rt) = self.emit_expr(right)?;
+        if lt == ValType::Decimal && rt == lt {
+            return self.decimal_binary(op, &lhs, &rhs);
+        }
         if op == "+" && lt == ValType::String && rt == ValType::String {
             let result = self.fresh_tmp();
             self.emit_line(format!(
@@ -2863,8 +2915,10 @@ impl<'a> FnEmit<'a> {
             self.emit_line(format!("  {out} = zext i1 {cmp} to i8"));
             return Ok((out, ValType::Bool));
         }
-        if lt == ValType::Int && rt == ValType::Int {
-            return self.emit_int_binary(op, &lhs, &rhs);
+        if let (Some(a), Some(b)) = (lt.numeric(), rt.numeric()) {
+            if a != Numeric::F64 {
+                return self.numeric_binary(op, a, &lhs, b, &rhs);
+            }
         }
         if let Some(pred) = fcmp_predicate(op) {
             let cmp = self.fresh_tmp();
@@ -2901,7 +2955,7 @@ impl<'a> FnEmit<'a> {
         for (i, f) in fields.iter().enumerate() {
             let key = intern_string_literal(self.string_literals, &f.name);
             let kind = match f.type_name.as_str() {
-                "string" => 0,
+                "string" | "decimal" => 0,
                 "int" => 1,
                 "double" => 2,
                 "boolean" => 3,
@@ -2975,7 +3029,7 @@ impl<'a> FnEmit<'a> {
         init: &str,
     ) -> Result<(), String> {
         match inner {
-            ValType::String => {
+            ValType::String | ValType::Decimal => {
                 let init = self.owned_string(init);
                 let ptr = self.fresh_tmp();
                 self.entry_allocas
@@ -2984,7 +3038,7 @@ impl<'a> FnEmit<'a> {
                 self.own_string_slot(name, &ptr);
                 self.local_allocas.insert(
                     name.to_string(),
-                    (ptr, ValType::Nullable(Box::new(ValType::String))),
+                    (ptr, ValType::Nullable(Box::new(inner.clone()))),
                 );
             }
             ValType::Struct(struct_name) => {
@@ -2998,7 +3052,7 @@ impl<'a> FnEmit<'a> {
                     ),
                 );
             }
-            ValType::Int | ValType::Double | ValType::Bool => {
+            ValType::Int | ValType::Double | ValType::Number(_) | ValType::Bool => {
                 self.local_allocas.insert(
                     name.to_string(),
                     (init.to_string(), ValType::Nullable(Box::new(inner.clone()))),
@@ -3011,9 +3065,9 @@ impl<'a> FnEmit<'a> {
 
     fn load_nullable_local(&mut self, ptr: &str, inner: &ValType) -> String {
         match inner {
-            ValType::String => self.load_local(ptr, &ValType::String),
+            ValType::String | ValType::Decimal => self.load_local(ptr, &ValType::String),
             ValType::Struct(_) => ptr.to_string(),
-            ValType::Int | ValType::Double | ValType::Bool => {
+            ValType::Int | ValType::Double | ValType::Number(_) | ValType::Bool => {
                 self.load_optional_payload(ptr, inner)
             }
             _ => ptr.to_string(),
@@ -3022,7 +3076,7 @@ impl<'a> FnEmit<'a> {
 
     fn nullable_local_tag(&mut self, ptr: &str, inner: &ValType) -> String {
         match inner {
-            ValType::String => self.load_local(ptr, &ValType::String),
+            ValType::String | ValType::Decimal => self.load_local(ptr, &ValType::String),
             ValType::Struct(_) => ptr.to_string(),
             _ => {
                 let field = self.fresh_tmp();
@@ -3042,7 +3096,7 @@ impl<'a> FnEmit<'a> {
             ValType::Nullable(inner)
                 if matches!(
                     inner.as_ref(),
-                    ValType::Int | ValType::Double | ValType::Bool
+                    ValType::Int | ValType::Double | ValType::Number(_) | ValType::Bool
                 ) =>
             {
                 self.nullable_local_tag(ptr, inner)
@@ -3059,7 +3113,19 @@ impl<'a> FnEmit<'a> {
             "  {field} = getelementptr {{ i8, {llvm} }}, ptr {ptr}, i32 0, i32 1"
         ));
         self.emit_line(format!("  {value} = load {llvm}, ptr {field}, align 8"));
-        value
+        if let ValType::Number(n) = inner {
+            self.convert_number(
+                &value,
+                if n.float() {
+                    Numeric::F64
+                } else {
+                    Numeric::I64
+                },
+                *n,
+            )
+        } else {
+            value
+        }
     }
 
     fn emit_nullable_tag_expr(&mut self, expr: &Expr) -> Result<Option<(String, ValType)>, String> {
@@ -3070,8 +3136,9 @@ impl<'a> FnEmit<'a> {
             }
             if let Some(fty @ ValType::Nullable(inner)) = self.param_val_types.get(name) {
                 let tag = match inner.as_ref() {
-                    ValType::String => format!("%{name}"),
+                    ValType::String | ValType::Decimal => format!("%{name}"),
                     ValType::Int
+                    | ValType::Number(_)
                     | ValType::Double
                     | ValType::Bool
                     | ValType::ListInstance { .. }
@@ -3105,10 +3172,10 @@ impl<'a> FnEmit<'a> {
         ));
         let tag = self.fresh_tmp();
         match inner.as_ref() {
-            ValType::String => {
+            ValType::String | ValType::Decimal => {
                 self.emit_line(format!("  {tag} = load ptr, ptr {gep}, align 8"));
             }
-            ValType::Int | ValType::Double | ValType::Bool => {
+            ValType::Int | ValType::Double | ValType::Number(_) | ValType::Bool => {
                 self.emit_line(format!("  {tag} = load i8, ptr {gep}, align 1"));
             }
             ValType::ListInstance { .. } | ValType::MapInstance { .. } => {
@@ -3133,10 +3200,10 @@ impl<'a> FnEmit<'a> {
         let cmp = self.fresh_tmp();
         let pred = if op == "==" { "eq" } else { "ne" };
         match inner {
-            ValType::String | ValType::Native | ValType::Struct(_) => {
+            ValType::Decimal | ValType::String | ValType::Native | ValType::Struct(_) => {
                 self.emit_line(format!("  {cmp} = icmp {pred} ptr {ptr_v}, null"));
             }
-            ValType::Int | ValType::Double | ValType::Bool => {
+            ValType::Int | ValType::Double | ValType::Number(_) | ValType::Bool => {
                 self.emit_line(format!("  {cmp} = icmp {pred} i8 {ptr_v}, 0"));
             }
             ValType::ListInstance { .. } | ValType::MapInstance { .. } => {
@@ -3151,45 +3218,6 @@ impl<'a> FnEmit<'a> {
         Ok((out, ValType::Bool))
     }
 
-    fn emit_int_binary(
-        &mut self,
-        op: &str,
-        lhs: &str,
-        rhs: &str,
-    ) -> Result<(String, ValType), String> {
-        match op {
-            "==" | "!=" | "<" | ">" | "<=" | ">=" => {
-                let pred = icmp_predicate(op).ok_or_else(|| format!("未対応の比較です: {op}"))?;
-                let cmp = self.fresh_tmp();
-                self.emit_line(format!("  {cmp} = icmp {pred} i64 {lhs}, {rhs}"));
-                let out = self.fresh_tmp();
-                self.emit_line(format!("  {out} = zext i1 {cmp} to i8"));
-                Ok((out, ValType::Bool))
-            }
-            "+" => {
-                let tmp = self.fresh_tmp();
-                self.emit_line(format!("  {tmp} = add i64 {lhs}, {rhs}"));
-                Ok((tmp, ValType::Int))
-            }
-            "-" => {
-                let tmp = self.fresh_tmp();
-                self.emit_line(format!("  {tmp} = sub i64 {lhs}, {rhs}"));
-                Ok((tmp, ValType::Int))
-            }
-            "*" => {
-                let tmp = self.fresh_tmp();
-                self.emit_line(format!("  {tmp} = mul i64 {lhs}, {rhs}"));
-                Ok((tmp, ValType::Int))
-            }
-            "/" => {
-                let tmp = self.fresh_tmp();
-                self.emit_line(format!("  {tmp} = sdiv i64 {lhs}, {rhs}"));
-                Ok((tmp, ValType::Int))
-            }
-            _ => Err(format!("int では未対応の演算子です: {op}")),
-        }
-    }
-
     fn emit_condition_i1(&mut self, cond: &Expr) -> Result<String, String> {
         let mark = self.temp_mark();
         let (v, ty) = self.emit_expr(cond)?;
@@ -3197,6 +3225,12 @@ impl<'a> FnEmit<'a> {
         match ty {
             ValType::Bool => {
                 self.emit_line(format!("  {cmp} = icmp ne i8 {v}, 0"));
+            }
+            ValType::Number(n) if n.float() => {
+                self.emit_line(format!("  {cmp} = fcmp one float {v}, 0.0"))
+            }
+            ValType::Number(n) => {
+                self.emit_line(format!("  {cmp} = icmp ne {} {v}, 0", numeric::llvm(n)))
             }
             ValType::Int => {
                 self.emit_line(format!("  {cmp} = icmp ne i64 {v}, 0"));
@@ -3229,7 +3263,7 @@ impl<'a> FnEmit<'a> {
         if vt != ty {
             return Err(format!("変数 {name} への代入の型が一致しません"));
         }
-        if ty == ValType::String {
+        if matches!(ty, ValType::String | ValType::Decimal) {
             // Keep the previous value alive through the entire expression,
             // including earlier arguments and self-assignment.
             let old = self.load_local(&ptr, &ty);
@@ -3393,9 +3427,11 @@ fn class_field_val_type(ty: &str) -> ValType {
 fn llvm_val_type(ty: &ValType) -> &'static str {
     match ty {
         ValType::Double => "double",
+        ValType::Number(n) => numeric::llvm(*n),
         ValType::Int => "i64",
         ValType::Bool => "i8",
         ValType::String
+        | ValType::Decimal
         | ValType::Error
         | ValType::Native
         | ValType::ClassInstance(_)
@@ -3404,7 +3440,11 @@ fn llvm_val_type(ty: &ValType) -> &'static str {
         | ValType::ListInstance { .. }
         | ValType::PgConnectionInstance => "ptr",
         ValType::Struct(_) => "ptr",
-        ValType::Nullable(inner) if matches!(inner.as_ref(), ValType::String) => "ptr",
+        ValType::Nullable(inner)
+            if matches!(inner.as_ref(), ValType::String | ValType::Decimal) =>
+        {
+            "ptr"
+        }
         ValType::Nullable(_) => "i8",
         ValType::AnonStruct(_) => "ptr",
         ValType::Void => "void",

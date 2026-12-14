@@ -19,6 +19,7 @@ pub use parse::parser;
 pub use program::{load, naming};
 pub use sem::check;
 pub use sem::const_query::{ConstQueryPlan, plan_const_query};
+pub use sem::decimal::rounding_mode;
 pub use sem::decorators::http::{HttpRoute, synthetic_http_handle_method};
 pub use sem::decorators::transactional::{TransactionSpec, is_transactional_method};
 pub use sem::decorators::{
@@ -34,6 +35,7 @@ pub use sem::json::{
     parse_json_object,
 };
 pub use sem::layout;
+pub use sem::numeric::Numeric;
 pub use sem::object::{object_field_type, object_layout_fields, returns_receiver, runtime_object};
 pub use sem::overload::select_method;
 pub use sem::ownership;

@@ -4,9 +4,26 @@
 
 **設計・ADR・用語集**は別リポジトリ [**naxus-docs**](https://github.com/naxus-lang/naxus-docs) が正本です（[`docs/README.md`](docs/README.md)）。
 
+[開発計画と実施結果（M1〜M21）](https://github.com/naxus-lang/naxus-docs/blob/main/design/compiler-next.md) に各段階の対象と検証手順をまとめています。
+
 LLVM 上で動く小さな言語のコンパイラです。**表面構文は TypeScript / JavaScript に近い**ほうを目指しています（Kaleidoscope のチュートリアル実装をベースに IR を生成）。
 
 **naxus 本体（Rust）は LLVM にリンクしません。** `.nx` からテキストの LLVM IR（`.ll`）を出し、実行は mise 入りの `lli` / `clang` などに任せます。
+
+## 任意精度の十進数
+
+金額や料率は `0.1m` のように書きます。`decimal(3)` は整数、`decimal("19.95")` は十進文字列からの変換です。`double` と `f32` からの変換はできません。
+
+```nx
+let total = (19.95m * decimal(3) * (1m + 0.10m)).round(2, RoundingMode.HalfUp);
+console.log(total); // 65.84
+console.log(1m / 8m); // 0.125
+console.log(1m.divide(3m, 2, RoundingMode.HalfEven)); // 0.33
+```
+
+`1m / 3m` など商が有限小数にならない場合とゼロ除算では [DecimalError](stdlib/math/decimal-error.nx) を送出します。[計算例](examples/decimal/main.nx) と [Interceptor](examples/decimal/errors.nx) は `mise run aot-decimal` で検証できます。
+
+`Json.encode` は decimal フィールドを十進文字列で出力します。`Json.decode` は指数を使わない十進文字列と JSON 数値を受け付けます。小数部の末尾のゼロは保持しません。PostgreSQL の連携例は [naxus-db-orm](packages/naxus-db-orm/README.md) にあります。
 
 ## CQRS と DI の制約
 
@@ -131,7 +148,7 @@ let byEmail = this.users.find("alice@example.com");
 - **コンパイル時デコレータ** — [定義例](examples/compose/use-interceptor.nx) の `compose(target: MethodRef)` が `getDecorators()` で注釈を読み、`target.before(...)` と `target.after(...)` で直接注入した依存のメソッドを指定します。[適用例](examples/compose/main.nx) は `@UseInterceptor(Logger)` でクラスを、`@Around(Logger.open, Logger.close)` でメソッドを渡します。`mise run aot-compose` で通常・早期 return の実行順と戻り値を検証できます。生成コードは `out/examples/compose/arena.ll` の `@App_findAll` にあります。
 - **DI スコープ**: 無指定はアプリ共有です。`@Scoped(HttpRequestScope)` のクラスには、同じスコープまたはアプリ共有の依存を注入できます。逆向き・兄弟間の直接注入は[ビルドエラー](examples/di-scopes/invalid/main.nx)です。`AppScope` を注入し、`this.appScope.withScope<HttpRequestScope>(s => { ... });` 内で `s.resolve<RequestHandler>().method()` と呼びます。`mise run aot-di-scopes` で[同時に開いた2つの子](examples/di-scopes/main.nx)の共有・分離・解放後の振る舞いを確認できます。
 - **DI の配置（既定）**: アプリ共有分は 1 個のアリーナに載せ、`App.run()` 後に解放します。子は境界を開くたびに別のアリーナを確保し、同期ブロック末尾でその子だけを解放します。`naxus graph <main.nx>` は親と子を分けて表示します。`compile --di-stack` はスタック候補の親だけをスタックに載せます。
-- **`console.log(x, …)`** — TypeScript と同様の **組み込み**（`import` 不要）。引数は **1 個以上の `double`**。実体は [`runtime/naxus_rt.c`](runtime/naxus_rt.c)。**実行は `mise run aot`**（`lli` だけではランタイム未リンク）。
+- **`console.log(x, …)`** — TypeScript と同様の **組み込み**（`import` 不要）。引数は **1 個以上の数値または `string`**。実体は [`runtime/naxus_rt.c`](runtime/naxus_rt.c)。**実行は `mise run aot`**（`lli` だけではランタイム未リンク）。
 - **`Http.serve(port, this.<field>)`** — 組み込み入口。表層は [`stdlib/http/`](stdlib/http/) の型 + Controller（**`handle(req: HttpRequest)`** → **`HttpResponse`**、`contentType` 含む）；**`Http.parseQuery`** / 同期 **`Http.get`**。床は [`runtime/naxus_http.c`](runtime/naxus_http.c)。POST body の **`Json.decode<Struct>(req.body)`**（`List` / `Map` フィールド MVP 含む）。JSON 配列そのものは **`Json.decode<List<Struct>>(text)`**（[`examples/json-list/`](examples/json-list/)）。スモーク: **`mise run aot-http`**（[0014](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0014-http-request-response-handler.md) / [0017](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0017-http-route-decorators.md)）。
 - **`Kv.set(k, v)` / `Kv.get(k)` / `Kv.del(k)`** — 組み込みのプロセス内 **string → string** KV（のち std `Map` へ移行予定）。`get` は無いキーで空文字。実体は [`runtime/naxus_kv.c`](runtime/naxus_kv.c) + `naxus_rt.c`。スモーク: **`mise run aot-kv`**（[`examples/kv/`](examples/kv/)）。
 - **Postgres** — [`Schema.table`](packages/naxus-db-orm/) でスキーマを定義し、DI で注入する [`Pg`](stdlib/db/pg.nx) から `from` → `select` → `many` を一つの式で呼びます。接続は `Pg` が所有します。現時点の `namespace` はコンパイル時の定数生成に限定しています。ジェネリック `object` の [`PgQuery`](stdlib/db/pg-query.nx) は、同じ式の中で定数として畳み込みます。識別子の引用は `pg-query.nx` の文字列式が行い、コンパイラは定数の連結と列名の結合だけをします。行の JSON は [`pg.nx`](stdlib/db/pg.nx) が extern のバッファを `string` にしてから `Json.decode` します。コンパイラはその関数名を持ちません。[`examples/pg/`](examples/pg/) · [`examples/pg-http/`](examples/pg-http/)
@@ -171,7 +188,7 @@ class App {
 - **`object`** — `new Counter { count: 0.0, label: "a" }` でヒープに確保し、所有者は一つです（移動・自動解放は下の規則に従う）。フィールドは private で、メソッド内の `this.f` だけで扱います。数値・真偽値・`string` のフィールドは更新でき、`struct` / `List` / `Map` / `object` のフィールドは `new` 後に置き換えられません。`return this;` のチェーン結果は受け手の借用です。`class` 型のフィールドは DI の値を借ります。ジェネリック `object` は実行時の値にはせず、ファクトリの戻りを同じ式で読めます（[`examples/generic-factory/`](examples/generic-factory/)）。`struct` に `object` を置くことは未対応です。[`examples/object/`](examples/object/) と `mise run aot-object`。[ADR 0033](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0033-runtime-object.md) / [0035](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0035-expression-generic-object.md)
 - **所有権と自動解放** — 所有する `struct` / `List` / `Map` / `object` の `let b = a;` はムーブで、以後の `a` の参照はコンパイルエラーです。所有する一時値は式の終了時、ローカルはスコープ終了時（早期 `return`・ループの各反復を含む）に解放します。非コピー型のフィールドを借りるローカルがある間は所有元を移動できません。`List` と `Map` の添字はコピーなので、取り出しても元を移動できます。[ADR 0032](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0032-lexical-ownership-and-cleanup.md) / [0034](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0034-map-list-copy-api.md)
 - 文・式: `let` / `return` / `if` / C 風 `for`、`//` コメント
-- 数値は **`double`**。リテラル **`"..."`** と **`string`** 戻り値・ローカル（MVP）あり。コンストラクタの型名は **クラス型のみ**（DI 用）。**`struct`** は **`new Point { … }`** / **`p.field`**。**ジェネリック struct**（`struct Box<T> { … }`、`new Box<Point> { … }` → 単態化 `Box_Point`）は MVP。[`examples/generics/`](examples/generics/) と `mise run aot-generics`。メソッド仮引数は **`p: Point`**（参照渡し）または **`a`**（暗黙 `double`）。
+- 整数は `u8`、`i32`、`u32`、`i64`（`int`）、`u64`、浮動小数点数は `f32` と `double` です。型の変換は `u8(word >> 40)` のように明示します。[ビット演算の例](examples/numeric/main.nx) は `mise run aot-numeric` で実行できます。リテラル **`"..."`** と **`string`** 戻り値・ローカル（MVP）あり。コンストラクタの型名は **クラス型のみ**（DI 用）。**`struct`** は **`new Point { … }`** / **`p.field`**。**ジェネリック struct**（`struct Box<T> { … }`、`new Box<Point> { … }` → 単態化 `Box_Point`）は MVP。[`examples/generics/`](examples/generics/) と `mise run aot-generics`。メソッド仮引数は **`p: Point`**（参照渡し）または **`a`**（暗黙 `double`）。
 - **フィールド展開** — `struct Wrapped<Row> { ...Row: Box<_>; }` は `Row` の各フィールド名と順序を保ち、`_` を元の型で置換します。`...Row;` は型もそのまま展開します。重複した名前や展開元が struct でない場合はコンパイルエラーになります。
 - **`App.run()`** の戻りは `double` または `string`。`string` のとき AOT 実行は stdout に出力し **exit 0**。
 

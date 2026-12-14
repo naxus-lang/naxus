@@ -46,8 +46,10 @@ pub fn tuple_type_name_for_val(ty: &crate::sem::types::ValType) -> Result<String
     use crate::sem::types::ValType;
     match ty {
         ValType::Double => Ok("double".to_string()),
+        ValType::Number(n) => Ok(n.name().into()),
         ValType::Int => Ok("int".to_string()),
         ValType::Bool => Ok("boolean".to_string()),
+        ValType::Decimal => Ok("decimal".into()),
         ValType::String => Ok("string".to_string()),
         ValType::Struct(name) => Ok(name.clone()),
         _ => Err(Diagnostic::new(format!(

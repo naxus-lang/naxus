@@ -1,0 +1,10 @@
+import { Interceptor } from 'stdlib/di/interceptor';
+import { DecimalError } from 'stdlib/math/decimal-error';
+
+@Interceptor()
+class Errors {
+  error(e: DecimalError): double {
+    console.log(e.code);
+    return 1.0;
+  }
+}

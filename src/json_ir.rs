@@ -561,7 +561,9 @@ fn emit_fill_object(
         let key = format!("@naxus.json.key.{}.{i}", decl.name);
         let Some(sub) = di.structs.get(&field.type_name) else {
             emit_field(out, st_name, "%out", *slot, field, json_obj, &key, fail)?;
-            *slot += 1 + u32::from(field.nullable && field.type_name != "string");
+            *slot += 1 + u32::from(
+                field.nullable && !matches!(field.type_name.as_str(), "string" | "decimal"),
+            );
             continue;
         };
         let path = format!("{}_{i}", json_obj.trim_start_matches('%'));
@@ -652,6 +654,10 @@ fn emit_field(
         return Ok(());
     }
     match field.type_name.as_str() {
+        "decimal" => {
+            let i = slot_start;
+            out.push_str(&format!("  %dec_{i} = call ptr @naxus_json_decimal(ptr %atom_{i})\n  %baddec_{i} = icmp eq ptr %dec_{i}, null\n  br i1 %baddec_{i}, label %{fail}, label %decok_{i}\ndecok_{i}:\n  %dslot_{i} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {i}\n  store ptr %dec_{i}, ptr %dslot_{i}\n"));
+        }
         "string" => store_string(out, st_name, dest, slot_start, field.nullable, fail)?,
         "int" => store_int(out, st_name, dest, slot_start, field.nullable)?,
         "double" => store_double(out, st_name, dest, slot_start, field.nullable)?,
@@ -673,10 +679,10 @@ fn emit_json_list_field(
 ) -> Result<(), String> {
     let elem = field.type_args.first().map(|s| s.as_str()).unwrap_or("?");
     match elem {
-        "string" | "int" => {}
+        "string" | "int" | "decimal" => {}
         other => {
             return Err(format!(
-                "Json.decode: List<{other}> は未対応（string / int のみ）"
+                "Json.decode: List<{other}> は未対応（string / int / decimal のみ）"
             ));
         }
     }
@@ -690,6 +696,7 @@ fn emit_json_list_field(
         "  br i1 %arrbad_{slot_start}, label %{fail}, label %listfill_{slot_start}\n"
     ));
     out.push_str(&format!("listfill_{slot_start}:\n"));
+    let storage = if elem == "decimal" { "string" } else { elem };
     let list_slot = if field.nullable {
         out.push_str(&format!(
             "  %ltag_{slot_start} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot_start}\n"
@@ -704,7 +711,7 @@ fn emit_json_list_field(
         "  %lslot_{slot_start} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {list_slot}\n"
     ));
     out.push_str(&format!(
-        "  %lst_{slot_start} = call ptr @naxus_list_{elem}_new()\n"
+        "  %lst_{slot_start} = call ptr @naxus_list_{storage}_new()\n"
     ));
     out.push_str(&format!(
         "  store ptr %lst_{slot_start}, ptr %lslot_{slot_start}, align 8\n"
@@ -720,7 +727,7 @@ fn emit_json_list_field(
         "  %expected_{slot_start} = call i64 @naxus_json_array_len(ptr %arr_{slot_start})\n"
     ));
     out.push_str(&format!(
-        "  %actual_{slot_start} = call i64 @naxus_list_{elem}_len(ptr %lst_{slot_start})\n"
+        "  %actual_{slot_start} = call i64 @naxus_list_{storage}_len(ptr %lst_{slot_start})\n"
     ));
     out.push_str(&format!(
         "  %short_{slot_start} = icmp ne i64 %expected_{slot_start}, %actual_{slot_start}\n"
@@ -746,11 +753,12 @@ fn emit_json_map_field(
         return Err("Json.decode: Map のキー型は string のみです".to_string());
     }
     let fill_fn = match field.type_args[1].as_str() {
+        "decimal" => "@naxus_json_fill_map_decimal",
         "string" => "@naxus_json_fill_map_string",
         "int" => "@naxus_json_fill_map_int",
         other => {
             return Err(format!(
-                "Json.decode: Map<string, {other}> は未対応（string / int のみ）"
+                "Json.decode: Map<string, {other}> は未対応（string / int / decimal のみ）"
             ));
         }
     };
@@ -809,7 +817,7 @@ fn store_null(out: &mut String, st_name: &str, dest: &str, slot: u32, field: &St
         out.push_str(&format!("  store ptr null, ptr {val}, align 8\n"));
         return;
     }
-    if field.type_name == "string" && field.nullable {
+    if matches!(field.type_name.as_str(), "string" | "decimal") && field.nullable {
         let gep = format!("%nul_{slot}");
         out.push_str(&format!(
             "  {gep} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot}\n"

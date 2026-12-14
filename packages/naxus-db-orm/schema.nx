@@ -8,6 +8,10 @@ namespace Schema {
     return new ColumnDef<int> { sqlType: "integer" };
   }
 
+  decimal(): ColumnDef<decimal> {
+    return new ColumnDef<decimal> { sqlType: "numeric" };
+  }
+
   text(): ColumnDef<string> {
     return new ColumnDef<string> { sqlType: "text" };
   }

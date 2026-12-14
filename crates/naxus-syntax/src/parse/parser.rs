@@ -52,7 +52,10 @@ impl Parser {
         for op in ["+", "-"] {
             prec.insert(op.to_string(), ADD_PREC);
         }
-        for op in ["*", "/"] {
+        for (op, level) in [("|", 11), ("^", 12), ("&", 13), ("<<", 15), (">>", 15)] {
+            prec.insert(op.to_string(), level);
+        }
+        for op in ["*", "/", "%"] {
             prec.insert(op.to_string(), MUL_PREC);
         }
         for op in ["<", ">", "<=", ">=", "==", "!="] {
@@ -579,7 +582,10 @@ impl Parser {
                 type_args: vec![],
             });
         }
-        let name = self.expect_type_name("型名")?;
+        let mut name = self.expect_type_name("型名")?;
+        if name == "i64" {
+            name = "int".into();
+        }
         let type_args = if self.check_op("<") {
             self.parse_type_args_after_lt(allow_placeholder)?
         } else {
@@ -718,17 +724,33 @@ impl Parser {
     }
 
     fn parse_binary(&mut self, min_prec: i32) -> Result<Expr, ParseError> {
-        let mut lhs = self.parse_postfix()?;
+        let mut lhs = self.parse_unary()?;
         loop {
-            let prec = self.infix_prec();
-            if prec <= 0 || prec < min_prec {
+            let Token::Op(mut op) = self.peek_token() else {
+                break;
+            };
+            // Pair angle tokens only in expressions. Nested generic types keep
+            // their two independent closing brackets.
+            let shift = matches!(op.as_str(), "<" | ">")
+                && matches!(self.token_at(1),Some(Token::Op(next)) if next==&op);
+            let shift = shift && {
+                let first = &self.tokens[self.pos].span;
+                let second = &self.tokens[self.pos + 1].span;
+                first.line == second.line && first.col + 1 == second.col
+            };
+            if shift {
+                op = op.repeat(2);
+            }
+            let Some(&prec) = self.prec.get(&op) else {
+                break;
+            };
+            if prec < min_prec {
                 break;
             }
-            let op = match self.peek_token() {
-                Token::Op(s) => s,
-                _ => break,
-            };
             self.advance();
+            if shift {
+                self.advance();
+            }
             let rhs = self.parse_binary(prec + 1)?;
             lhs = Expr::Binary {
                 op,
@@ -740,7 +762,11 @@ impl Parser {
     }
 
     fn parse_postfix(&mut self) -> Result<Expr, ParseError> {
-        let mut expr = self.parse_unary()?;
+        let mut expr = if self.check(&Token::New) {
+            self.parse_new_expr()?
+        } else {
+            self.parse_primary()?
+        };
         loop {
             if self.check(&Token::Dot) {
                 self.advance();
@@ -785,23 +811,32 @@ impl Parser {
     }
 
     fn parse_unary(&mut self) -> Result<Expr, ParseError> {
-        if self.check_op("-") {
+        if self.check_op("-") || self.check_op("~") {
+            let minus = self.check_op("-");
             self.advance();
-            let o = self.parse_unary()?;
-            return Ok(Expr::Binary {
-                op: "-".to_string(),
-                left: Box::new(Expr::Number(0.0)),
-                right: Box::new(o),
+            if minus && self.peek_token() == Token::Unsigned(1u64 << 63) {
+                self.advance();
+                return Ok(Expr::Int(i64::MIN));
+            }
+            let arg = self.parse_unary()?;
+            if minus {
+                if let Expr::Int(n) = arg {
+                    return Ok(Expr::Int(n.wrapping_neg()));
+                }
+                if let Expr::Number(n) = arg {
+                    return Ok(Expr::Number(-n));
+                }
+            }
+            return Ok(Expr::Call {
+                callee: if minus { "#neg" } else { "#not" }.into(),
+                args: vec![arg],
             });
         }
         if self.check_op("+") {
             self.advance();
             return self.parse_unary();
         }
-        if self.check(&Token::New) {
-            return self.parse_new_expr();
-        }
-        self.parse_primary()
+        self.parse_postfix()
     }
 
     fn parse_new_expr(&mut self) -> Result<Expr, ParseError> {
@@ -884,6 +919,22 @@ impl Parser {
             Token::Number(n) => {
                 self.advance();
                 Ok(Expr::Number(n))
+            }
+            Token::Decimal(raw) => {
+                self.advance();
+                let normalized = crate::sem::decimal::canonical(&raw)
+                    .ok_or_else(|| self.err_here("decimal リテラルが不正です"))?;
+                Ok(Expr::Call {
+                    callee: "#decimal".into(),
+                    args: vec![Expr::String(normalized)],
+                })
+            }
+            Token::Unsigned(n) => {
+                self.advance();
+                Ok(Expr::Call {
+                    callee: "u64".into(),
+                    args: vec![Expr::Int(n as i64)],
+                })
             }
             Token::Int(n) => {
                 self.advance();
@@ -1065,13 +1116,6 @@ impl Parser {
             break;
         }
         Ok(args)
-    }
-
-    fn infix_prec(&self) -> i32 {
-        match self.peek_token() {
-            Token::Op(op) => *self.prec.get(&op).unwrap_or(&0),
-            _ => -1,
-        }
     }
 
     fn peek_token(&self) -> Token {

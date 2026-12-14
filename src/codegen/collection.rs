@@ -1,7 +1,55 @@
 //! Map / List の読み書き。添字に続くフィールドの参照では
 //! 行全体を複製せず、読んだフィールドだけを複製する。
 use super::{FnEmit, ValType, type_name};
-use naxus_syntax::ast::Expr;
+use naxus_syntax::{Numeric, ast::Expr};
+
+// The collection ABI has one integer slot and one floating-point slot.
+// Convert only at the boundary so expressions retain their declared width.
+pub(super) fn storage_type(name: &str) -> &str {
+    if name == "decimal" {
+        return "string";
+    }
+    match Numeric::named(name) {
+        Some(n) if n.float() => "double",
+        Some(_) => "int",
+        None => name,
+    }
+}
+
+fn pack(emit: &mut FnEmit, val: &str, ty: &str) -> String {
+    match Numeric::named(ty) {
+        Some(n) => emit.convert_number(val, n, Numeric::named(storage_type(ty)).unwrap()),
+        None => val.to_string(),
+    }
+}
+
+fn unpack(
+    emit: &mut FnEmit,
+    (v, t): (String, ValType),
+    name: &str,
+) -> Result<(String, ValType), String> {
+    if name == "decimal" {
+        return Ok((
+            v,
+            if matches!(t, ValType::Nullable(_)) {
+                ValType::Nullable(Box::new(ValType::Decimal))
+            } else {
+                ValType::Decimal
+            },
+        ));
+    }
+    if let Some(n) = Numeric::named(name) {
+        if matches!(t, ValType::Nullable(_)) {
+            // Nullable slots are converted on access, after the null check.
+            return Ok((v, ValType::Nullable(Box::new(n.ty()))));
+        }
+        return Ok((
+            emit.convert_number(&v, Numeric::named(storage_type(name)).unwrap(), n),
+            n.ty(),
+        ));
+    }
+    Ok((v, t))
+}
 
 pub(super) fn emit_list_index(
     emit: &mut FnEmit,
@@ -23,14 +71,22 @@ pub(super) fn emit_list_index(
     let (idx, _) = emit.emit_expr(index)?;
     match list_ty {
         ValType::ListInstance { element_type, .. } => {
-            let elem = element_val(&element_type)?;
+            let storage = storage_type(&element_type);
+            let elem = element_val(storage)?;
             let len = list_len(emit, &list, &element_type);
             trap_unless_in_range(emit, &idx, &len);
-            Ok(load_list_copy(emit, &list, &idx, &element_type, &elem)?)
+            {
+                let value = load_list_copy(emit, &list, &idx, storage, &elem)?;
+                unpack(emit, value, &element_type)
+            }
         }
         ValType::MapInstance { value_type, .. } => {
-            let elem = element_val(&value_type)?;
-            load_map_copy(emit, &list, &idx, &value_type, &elem, true)
+            let storage = storage_type(&value_type);
+            let elem = element_val(storage)?;
+            {
+                let value = load_map_copy(emit, &list, &idx, storage, &elem, true)?;
+                unpack(emit, value, &value_type)
+            }
         }
         _ => Err("添字 `[]` は List と Map に対してのみ使えます".to_string()),
     }
@@ -81,13 +137,13 @@ pub(super) fn try_indexed_field(
         _ => return Err("添字 `[]` は List と Map に対してのみ使えます".to_string()),
     };
     let (loaded, ty) = emit.emit_struct_field_load(&struct_name, &element, field)?;
-    if ty == ValType::String {
+    if matches!(ty, ValType::String | ValType::Decimal) {
         let dup = emit.fresh_tmp();
         emit.emit_line(format!(
             "  {dup} = call ptr @naxus_string_dup(ptr {loaded})"
         ));
         emit.own_temp(&dup, &ValType::String);
-        return Ok((dup, ValType::String));
+        return Ok((dup, ty));
     }
     // A mutation of the source collection can immediately release this row.
     // Keep an independent value even for a nested field.
@@ -128,7 +184,8 @@ pub(super) fn emit_map_method(
     args: &[Expr],
     value_type: &str,
 ) -> Result<(String, ValType), String> {
-    let elem = element_val(value_type)?;
+    let storage = storage_type(value_type);
+    let elem = element_val(storage)?;
     match method {
         "size" => {
             let tmp = emit.fresh_tmp();
@@ -153,9 +210,15 @@ pub(super) fn emit_map_method(
         }
         "get" => {
             let (key, _) = emit.emit_expr(&args[0])?;
-            load_map_copy(emit, recv, &key, value_type, &elem, false)
+            {
+                let value = load_map_copy(emit, recv, &key, storage, &elem, false)?;
+                unpack(emit, value, value_type)
+            }
         }
-        "delete" => take_map(emit, recv, args, value_type, &elem),
+        "delete" => {
+            let value = take_map(emit, recv, args, storage, &elem)?;
+            unpack(emit, value, value_type)
+        }
         _ => Err(format!("Map にメソッド {method} はありません")),
     }
 }
@@ -167,7 +230,8 @@ pub(super) fn emit_list_method(
     args: &[Expr],
     element_type: &str,
 ) -> Result<(String, ValType), String> {
-    let elem = element_val(element_type)?;
+    let storage = storage_type(element_type);
+    let elem = element_val(storage)?;
     match method {
         "length" => Ok((list_len(emit, recv, element_type), ValType::Int)),
         "add" => {
@@ -182,10 +246,16 @@ pub(super) fn emit_list_method(
                 ValType::Bool,
             ))
         }
-        "pop" => pop_list(emit, recv, element_type, &elem),
+        "pop" => {
+            let value = pop_list(emit, recv, storage, &elem)?;
+            unpack(emit, value, element_type)
+        }
         "at" => {
             let (idx, _) = emit.emit_expr(&args[0])?;
-            at_list(emit, recv, &idx, element_type, &elem)
+            {
+                let value = at_list(emit, recv, &idx, storage, &elem)?;
+                unpack(emit, value, element_type)
+            }
         }
         _ => Err(format!("List にメソッド {method} はありません")),
     }
@@ -261,12 +331,15 @@ fn element_val(name: &str) -> Result<ValType, String> {
 }
 
 fn is_struct(name: &str) -> bool {
-    !matches!(name, "double" | "int" | "boolean" | "string" | "void")
+    !matches!(
+        storage_type(name),
+        "double" | "int" | "boolean" | "string" | "void"
+    )
 }
 
 fn list_len(emit: &mut FnEmit, list: &str, element: &str) -> String {
     let tmp = emit.fresh_tmp();
-    let func = match element {
+    let func = match storage_type(element) {
         "string" => "naxus_list_string_len",
         "int" => "naxus_list_int_len",
         "double" => "naxus_list_f64_len",
@@ -293,7 +366,7 @@ fn trap_if_null(emit: &mut FnEmit, ptr: &str) {
     trap_if(emit, &nil);
 }
 
-fn trap_if(emit: &mut FnEmit, cond: &str) {
+pub(super) fn trap_if(emit: &mut FnEmit, cond: &str) {
     let bad = emit.fresh_label("trap");
     let good = emit.fresh_label("ok");
     emit.emit_line(format!("  br i1 {cond}, label %{bad}, label %{good}"));
@@ -604,7 +677,9 @@ fn store_map(
     val: &str,
     value_type: &str,
 ) -> Result<(), String> {
-    match value_type {
+    let stored = pack(emit, val, value_type);
+    let val = stored.as_str();
+    match storage_type(value_type) {
         "string" => emit.emit_line(format!(
             "  call double @naxus_map_set_string(ptr {map}, ptr {key}, ptr {val})"
         )),
@@ -777,7 +852,9 @@ fn store_list(
     val: &str,
     element: &str,
 ) -> Result<(), String> {
-    match element {
+    let stored = pack(emit, val, element);
+    let val = stored.as_str();
+    match storage_type(element) {
         "string" => emit.emit_line(format!(
             "  call i32 @naxus_list_string_set(ptr {list}, i64 {index}, ptr {val})"
         )),
@@ -803,7 +880,9 @@ fn store_list(
 }
 
 fn add_list(emit: &mut FnEmit, list: &str, val: &str, element: &str) -> Result<(), String> {
-    match element {
+    let stored = pack(emit, val, element);
+    let val = stored.as_str();
+    match storage_type(element) {
         "string" => emit.emit_line(format!(
             "  call void @naxus_list_string_push(ptr {list}, ptr {val})"
         )),
@@ -834,7 +913,9 @@ fn remove_list(
     _elem: &ValType,
 ) -> Result<String, String> {
     let raw = emit.fresh_tmp();
-    match element {
+    let stored = pack(emit, val, element);
+    let val = stored.as_str();
+    match storage_type(element) {
         "string" => emit.emit_line(format!(
             "  {raw} = call i32 @naxus_list_string_remove(ptr {list}, ptr {val})"
         )),
@@ -937,10 +1018,17 @@ fn struct_eq(emit: &mut FnEmit, name: &str, left: &str, right: &str) -> Result<S
 fn values_eq(emit: &mut FnEmit, ty: &ValType, left: &str, right: &str) -> Result<String, String> {
     let tmp = emit.fresh_tmp();
     match ty {
+        ValType::Number(n) => {
+            let op = if n.float() { "fcmp oeq" } else { "icmp eq" };
+            emit.emit_line(format!(
+                "  {tmp} = {op} {} {left}, {right}",
+                super::numeric::llvm(*n)
+            ));
+        }
         ValType::Int => emit.emit_line(format!("  {tmp} = icmp eq i64 {left}, {right}")),
         ValType::Bool => emit.emit_line(format!("  {tmp} = icmp eq i8 {left}, {right}")),
         ValType::Double => emit.emit_line(format!("  {tmp} = fcmp oeq double {left}, {right}")),
-        ValType::String => {
+        ValType::String | ValType::Decimal => {
             let raw = emit.fresh_tmp();
             emit.emit_line(format!(
                 "  {raw} = call double @naxus_string_eq(ptr {left}, ptr {right})"

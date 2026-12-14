@@ -33,14 +33,14 @@ class Lexer {
             kind = "integer";
           } else {
             if (this.contains("=+;", c) == false) {
-              throw new SyntaxError { offset: i };
+              throw new SyntaxError { offset: u64(i) };
             }
           }
         }
-        tokens.add(new Token { kind: kind, text: text, offset: start });
+        tokens.add(new Token { kind: kind, text: text, offset: u64(start) });
       }
     }
-    tokens.add(new Token { kind: "EOF", text: "", offset: source.length() });
+    tokens.add(new Token { kind: "EOF", text: "", offset: u64(source.length()) });
     return tokens;
   }
 }

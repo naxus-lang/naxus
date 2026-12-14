@@ -251,7 +251,13 @@ impl FnEmit<'_> {
         let (value, ValType::Struct(ty)) = self.emit_expr(expr)? else {
             return Err("throw には struct が必要です".into());
         };
-        let tag = self.error_tag(&ty).ok_or("throw の型が未解決です")?;
+        self.throw_payload(value, &ty)
+    }
+
+    pub(super) fn throw_payload(&mut self, value: String, ty: &str) -> Result<(), String> {
+        let tag = self
+            .error_tag(ty)
+            .ok_or_else(|| format!("throw の型 {ty} が未解決です"))?;
         let size = self.fresh_tmp();
         let heap = self.fresh_tmp();
         let data = self.fresh_tmp();

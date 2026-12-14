@@ -59,6 +59,10 @@ void naxus_print_string(const NaxusString *s) {
     putchar('\n');
 }
 
+void naxus_console_log_u64(unsigned long long x) {
+    printf("%llu\n", x);
+}
+
 void naxus_console_log(double x) {
     printf("%g\n", x);
 }
@@ -163,3 +167,5 @@ NaxusString *naxus_string_concat(const NaxusString *a, const NaxusString *b) {
     out->len = n + m;
     return out;
 }
+
+#include "naxus_decimal.h"

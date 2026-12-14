@@ -109,7 +109,35 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
             'class PgSettings { conninfo() { return "host=' + sock +
             ' user=postgres dbname=postgres"; } }')
         lib = pg_config("--libdir")
-        for case in ("success", "sql-error", "throw"):
+        run([*db, "-c", "CREATE TABLE invoices(amount numeric(36,10) NOT NULL)"], check=True)
+        for case in ("success", "decimal", "decimal-rollback", "sql-error", "throw"):
+            if case in ("decimal", "decimal-rollback"):
+                (source / "invoice.nx").write_text("struct Invoice { amount: decimal; }")
+                (source / "schema/tables.nx").write_text("""import { Schema } from 'packages/naxus-db-orm/schema';
+                namespace Tables {
+                  const invoices = Schema.table("invoices", { amount: Schema.decimal() });
+                }""")
+                service = """import { Pg } from 'stdlib/db/pg';
+                import { Invoice } from './invoice.nx';
+                import { Tables } from './schema/tables.nx';
+                class PgService {
+                  constructor(private pg: Pg) {}
+                  probe() {
+                    let amount = 9999999999999999.99m * 9999999999.99999999m;
+                    let invoice = new Invoice { amount: amount };
+                    let sql = "INSERT INTO invoices VALUES (($1::jsonb->>'amount')::numeric) RETURNING amount";
+                    let inserted = Json.decode<List<Invoice>>(this.pg.boundRows(sql, Json.encode(invoice)));
+                    if (Json.peekDecodeOk() == false) { return 2.0; }
+                    if (inserted[0].amount != amount) { return 3.0; }
+                    let rows: List<Invoice> = this.pg.from(Tables.invoices).select(Tables.invoices.amount).many();
+                    console.log(rows[0].amount);
+                    if (rows[0].amount != amount) { return 4.0; }
+                    return 0.0;
+                  }
+                }"""
+                if case == "decimal-rollback":
+                    service = service.replace("return 0.0;", "console.log(amount / 0m); return 0.0;")
+                (source / "pg-service.nx").write_text(service)
             if case == "sql-error":
                 (source/"pg-service.nx").write_text("""import { Pg } from 'stdlib/db/pg';
                 class PgService {
@@ -152,18 +180,27 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
                                 .replace("@Transactional()", "@UseInterceptor(Convert) @Transactional()"))
             ir, exe = source/"app.ll", source/"app"
             run(["target/debug/naxus", "compile", source/"main.nx", "-o", ir], check=True)
+            run(["llvm-as", ir, "-o", "/dev/null"], check=True)
             run(["xcrun", "clang", "-fsanitize=address", "-Wno-override-module", ir,
                  "runtime/naxus_pg.c", "runtime/naxus_json.c", "runtime/naxus_rt.c",
                  "runtime/naxus_list.c", "runtime/naxus_map.c", "-I", pg_config("--includedir"),
                  "-L", lib, "-Wl,-rpath,"+str(lib), "-lpq", "-o", exe], check=True)
             result = run([exe], text=True, capture_output=True)
-            if case == "sql-error":
+            if case in ("decimal", "decimal-rollback"):
+                expected = "99999999999999999800000000.0000000001"
+                assert result.stdout.strip() == expected, result
+                assert result.returncode == (1 if case == "decimal-rollback" else 0), result
+                if case == "decimal-rollback":
+                    assert "unhandled error" in result.stderr, result
+                assert check_output([*db, "-c", "SELECT amount FROM invoices"], text=True).splitlines() == [expected]
+            elif case == "sql-error":
                 assert result.returncode == 1 and "after failed" in result.stderr, result
             elif case == "throw":
                 assert result.returncode == 7 and result.stdout.split() == ["2", "1"], result
             else:
                 assert result.returncode == 0 and result.stdout.split() == ["1", "alice"], result
             assert check_output([*db, "-c", "SELECT count(*) FROM users"], text=True).strip() == "1"
+        print("PostgreSQL decimal: numeric(36,10) RETURNING, typed projection and rollback passed")
         run(["cargo", "test", "--locked", "--offline", "--bin", "naxus", "pg_handle_lifecycle",
              "--", "--ignored"], check=True, env={**os.environ, "NAXUS_TEST_PG_SOCKET": sock})
         test_cqrs(project, sock, db, lib)

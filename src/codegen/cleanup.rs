@@ -20,6 +20,7 @@ struct Owner {
 }
 
 fn list_drop(element: &str, value: &str) -> String {
+    let element = super::collection::storage_type(element);
     match element {
         "int" | "string" => format!("@naxus_list_{element}_free(ptr {value})"),
         "double" => format!("@naxus_list_f64_free(ptr {value})"),
@@ -51,8 +52,8 @@ pub(super) fn owned_fields(
 }
 
 pub(super) fn list_suffix(ty: &str) -> &str {
-    match ty {
-        "int" | "string" => ty,
+    match super::collection::storage_type(ty) {
+        name @ ("int" | "string") => name,
         "double" => "f64",
         "boolean" => "bool",
         _ => "ptr",
@@ -158,7 +159,7 @@ impl FnEmit<'_> {
     pub(super) fn emit_branch_value(&mut self, expr: &Expr) -> Result<(String, ValType), String> {
         let (mut value, ty) = self.emit_expr(expr)?;
         match ty {
-            ValType::String => value = self.owned_string(&value),
+            ValType::String | ValType::Decimal => value = self.owned_string(&value),
             ValType::ListInstance { .. } | ValType::MapInstance { .. } | ValType::Object(_) => {
                 if !self.take_temp(&value) {
                     return Err("三項演算子では借用中の値を所有値にできません".into());
@@ -197,7 +198,7 @@ impl FnEmit<'_> {
             // view to the end of this block. An index is an owned copy.
             let mut i = 0;
             while i < self.cleanup.temps.len() {
-                if matches!(self.cleanup.temps[i].1, ValType::String) {
+                if matches!(self.cleanup.temps[i].1, ValType::String | ValType::Decimal) {
                     i += 1;
                 } else {
                     let (parent, parent_ty) = self.cleanup.temps.remove(i);
@@ -287,14 +288,14 @@ impl FnEmit<'_> {
         let call = match ty {
             ValType::Struct(name) => format!("@naxus_drop_fields_{name}(ptr {value})"),
             ValType::Nullable(inner) => match inner.as_ref() {
-                ValType::String => format!("@naxus_string_free(ptr {value})"),
+                ValType::String | ValType::Decimal => format!("@naxus_string_free(ptr {value})"),
                 ValType::Struct(name) => format!("@naxus_drop_fields_{name}(ptr {value})"),
                 _ => return,
             },
             ValType::Object(name) => format!("@naxus_drop_object_{name}(ptr {value})"),
             ValType::ListInstance { element_type, .. } => list_drop(element_type, value),
             ValType::MapInstance { .. } => format!("@naxus_map_free(ptr {value})"),
-            ValType::String => format!("@naxus_string_free(ptr {value})"),
+            ValType::String | ValType::Decimal => format!("@naxus_string_free(ptr {value})"),
             _ => unreachable!("not an owned resource"),
         };
         self.emit_line(format!("  call void {call}"));

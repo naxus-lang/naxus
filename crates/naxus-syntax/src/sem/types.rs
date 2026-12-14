@@ -35,6 +35,8 @@ pub enum ValType {
     Error,
     Double,
     Int,
+    Number(crate::Numeric),
+    Decimal,
     Bool,
     String,
     Native,
@@ -165,7 +167,9 @@ pub fn format_val_type(ty: &ValType) -> String {
         ValType::ClassInstance(name) | ValType::Object(name) => name.clone(),
         ValType::Double => "double".to_string(),
         ValType::Int => "int".to_string(),
+        ValType::Number(n) => n.name().into(),
         ValType::Bool => "boolean".to_string(),
+        ValType::Decimal => "decimal".into(),
         ValType::String => "string".to_string(),
         other => format!("{other:?}"),
     }
@@ -275,7 +279,7 @@ fn resolve_field_inner(field: &StructField, di: &ResolvedDi) -> Result<ValType, 
 }
 
 fn json_collection_element_allowed(di: &ResolvedDi, name: &str) -> bool {
-    matches!(name, "int" | "double" | "boolean" | "string")
+    is_primitive_type(name)
         || di
             .structs
             .get(name)
@@ -352,10 +356,12 @@ fn struct_field_val_type_decl(
 }
 
 pub(crate) fn primitive_name_to_val(name: &str) -> Option<ValType> {
+    if let Some(n) = crate::Numeric::named(name) {
+        return Some(n.ty());
+    }
     match name {
-        PRIMITIVE_DOUBLE => Some(ValType::Double),
-        PRIMITIVE_INT => Some(ValType::Int),
         PRIMITIVE_BOOLEAN => Some(ValType::Bool),
+        "decimal" => Some(ValType::Decimal),
         PRIMITIVE_STRING => Some(ValType::String),
         PRIMITIVE_NATIVE => Some(ValType::Native),
         PRIMITIVE_VOID => Some(ValType::Void),
@@ -364,14 +370,15 @@ pub(crate) fn primitive_name_to_val(name: &str) -> Option<ValType> {
 }
 
 pub fn is_primitive_type(name: &str) -> bool {
-    matches!(
-        name,
-        PRIMITIVE_DOUBLE | PRIMITIVE_INT | PRIMITIVE_BOOLEAN | PRIMITIVE_STRING
-    )
+    crate::Numeric::named(name).is_some()
+        || matches!(name, PRIMITIVE_BOOLEAN | PRIMITIVE_STRING | "decimal")
 }
 
 pub fn is_condition_type(ty: &ValType) -> bool {
-    matches!(ty, ValType::Double | ValType::Int | ValType::Bool)
+    matches!(
+        ty,
+        ValType::Double | ValType::Int | ValType::Number(_) | ValType::Bool
+    )
 }
 
 pub fn extern_return_type(
@@ -1040,6 +1047,17 @@ fn infer_receiver(
             }
             let lt = infer_expr(ctx, left, where_at)?;
             let rt = infer_expr(ctx, right, where_at)?;
+            if lt == ValType::Decimal && rt == lt {
+                return match op.as_str() {
+                    "==" | "!=" | "<" | ">" | "<=" | ">=" => Ok(ValType::Bool),
+                    "+" | "-" | "*" => Ok(lt),
+                    "/" => {
+                        super::decimal::register_error(ctx)?;
+                        Ok(lt)
+                    }
+                    _ => Err(err(where_at, "decimal で使える演算は四則演算と比較です")),
+                };
+            }
             if op == "+" && lt == ValType::String && rt == ValType::String {
                 return Ok(ValType::String);
             }
@@ -1056,20 +1074,42 @@ fn infer_receiver(
                     "boolean では == と != のみ使えます".to_string(),
                 ));
             }
-            if lt == ValType::Int && rt == ValType::Int {
-                return match op.as_str() {
-                    "==" | "!=" | "<" | ">" | "<=" | ">=" => Ok(ValType::Bool),
-                    "+" | "-" | "*" | "/" => Ok(ValType::Int),
-                    _ => Err(err(where_at, format!("int では未対応の演算子です: {op}"))),
-                };
-            }
-            if lt == ValType::Double && rt == ValType::Double {
-                return Ok(ValType::Double);
+            if let (Some(a), Some(b)) = (lt.numeric(), rt.numeric()) {
+                if matches!(op.as_str(), "<<" | ">>") && !a.float() && !b.float() {
+                    if let Expr::Int(n) = right.as_ref() {
+                        if !(0..a.bits() as i64).contains(n) {
+                            return Err(err(
+                                where_at,
+                                format!("{} のシフト幅は 0 以上 {} 未満です", a.name(), a.bits()),
+                            ));
+                        }
+                    }
+                    return Ok(lt);
+                }
+                if a == b {
+                    match op.as_str() {
+                        "==" | "!=" | "<" | ">" | "<=" | ">=" => {
+                            return Ok(if lt == ValType::Double {
+                                lt
+                            } else {
+                                ValType::Bool
+                            });
+                        }
+                        "+" | "-" | "*" | "/" => return Ok(lt),
+                        "&" | "|" | "^" | "%" if !a.float() => return Ok(lt),
+                        _ => {
+                            return Err(err(
+                                where_at,
+                                format!("{} では演算子 {op} は使えません", a.name()),
+                            ));
+                        }
+                    }
+                }
             }
             Err(err(
                 where_at,
                 format!(
-                    "演算子 {op} は同型の double / int / boolean、または string の + / == / != で使えます"
+                    "演算子 {op} は同型の数値 / boolean、または string の + / == / != で使えます"
                 ),
             ))
         }
@@ -1082,7 +1122,7 @@ fn infer_receiver(
             if !is_condition_type(&ct) {
                 return Err(err(
                     where_at,
-                    "条件式は double / int / boolean である必要があります".to_string(),
+                    "条件式には数値または boolean が必要です".to_string(),
                 ));
             }
             let tt = infer_expr(ctx, then_expr, where_at)?;
@@ -1270,6 +1310,15 @@ fn infer_receiver(
             args,
             span,
         } => {
+            if matches!(method.as_str(), "round" | "divide")
+                && !matches!(receiver.as_ref(), Expr::This)
+                && infer_receiver(ctx, receiver, where_at)? == ValType::Decimal
+            {
+                if !type_args.is_empty() {
+                    return Err(span_diag(span, "decimal の演算に型引数は指定できません"));
+                }
+                return super::decimal::method(ctx, method, args, where_at);
+            }
             if matches!(method.as_str(), "length" | "byteLength" | "charAt")
                 && !matches!(receiver.as_ref(), Expr::This)
                 && infer_receiver(ctx, receiver, where_at)? == ValType::String
@@ -1408,13 +1457,13 @@ fn infer_receiver(
                             !f.nullable
                                 && matches!(
                                     f.type_name.as_str(),
-                                    "int" | "double" | "boolean" | "string"
+                                    "int" | "double" | "boolean" | "string" | "decimal"
                                 )
                         })
                     }) {
                         return Err(span_diag(
                             span,
-                            "Json.encode には非 nullable の基本型だけを持つ struct を指定してください",
+                            "Json.encode には非 nullable の int / double / decimal / boolean / string だけを持つ struct を指定してください",
                         ));
                     }
                     return Ok(ValType::String);
@@ -1456,11 +1505,15 @@ fn infer_receiver(
                     }
                     for arg in args {
                         match infer_expr(ctx, arg, where_at)? {
-                            ValType::Double | ValType::Int | ValType::String => {}
+                            ValType::Double
+                            | ValType::Int
+                            | ValType::Number(_)
+                            | ValType::String
+                            | ValType::Decimal => {}
                             _ => {
                                 return Err(span_diag(
                                     span,
-                                    "console.log の引数は double / int / string のみです（MVP）",
+                                    "console.log の引数は数値または string です",
                                 ));
                             }
                         }
@@ -1618,6 +1671,44 @@ fn infer_receiver(
             method_decl_return_type(ctx.di, recv, m)
         }
         Expr::Call { callee, args, .. } => {
+            if callee == "#decimal" {
+                return Ok(ValType::Decimal);
+            }
+            if callee == "decimal" {
+                let [arg] = args.as_slice() else {
+                    return Err(err(
+                        where_at,
+                        "decimal は整数または十進文字列 1 個を受け取ります",
+                    ));
+                };
+                let from = infer_expr(ctx, arg, where_at)?;
+                if from == ValType::String {
+                    super::decimal::register_error(ctx)?;
+                } else if !from.numeric().is_some_and(|n| !n.float()) {
+                    return Err(err(
+                        where_at,
+                        "decimal への変換には整数または十進文字列を使ってください",
+                    ));
+                }
+                return Ok(ValType::Decimal);
+            }
+            let cast = crate::Numeric::named(callee);
+            if cast.is_some() || matches!(callee.as_str(), "#not" | "#neg") {
+                let [arg] = args.as_slice() else {
+                    return Err(err(where_at, "数値変換には引数が 1 個必要です"));
+                };
+                let ty = infer_expr(ctx, arg, where_at)?;
+                if callee == "#neg" && ty == ValType::Decimal {
+                    return Ok(ty);
+                }
+                let n = ty
+                    .numeric()
+                    .ok_or_else(|| err(where_at, "数値型の引数が必要です"))?;
+                if callee == "#not" && n.float() {
+                    return Err(err(where_at, "~ は整数型にのみ使えます"));
+                }
+                return Ok(cast.unwrap_or(n).ty());
+            }
             if bound_scope(ctx, callee).is_some() {
                 return Err(err(
                     where_at,
@@ -1995,7 +2086,7 @@ fn infer_new_map(
         return Err(span_diag(
             span,
             format!(
-                "Map の値型 `{value_type}` が見つかりません（double / int / boolean / string / struct）"
+                "Map の値型 `{value_type}` が見つかりません（数値 / boolean / string / struct）"
             ),
         ));
     }
@@ -2086,7 +2177,12 @@ fn collection_element_type(
     if let Some(v) = primitive_name_to_val(element_type) {
         if matches!(
             v,
-            ValType::Double | ValType::Int | ValType::Bool | ValType::String
+            ValType::Double
+                | ValType::Int
+                | ValType::Number(_)
+                | ValType::Bool
+                | ValType::String
+                | ValType::Decimal
         ) {
             return Ok(v);
         }
@@ -2100,7 +2196,7 @@ fn collection_element_type(
         )));
     }
     Err(Diagnostic::new(format!(
-        "コレクションの要素型 `{element_type}` は未対応です（double / int / boolean / string / struct）"
+        "コレクションの要素型 `{element_type}` は未対応です（数値 / boolean / string / struct）"
     )))
 }
 
@@ -2298,6 +2394,32 @@ fn infer_json_decode(
             span,
             "Json.decode の引数は string（例: req.body）です",
         ));
+    }
+    // The JSON runtime only supports the original numeric wire types.
+    // Inspect nested fields too, before generating an incompatible decoder.
+    let root = json_list_element(st).unwrap_or_else(|| st.clone());
+    let mut todo = vec![root.as_str()];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(name) = todo.pop() {
+        if !seen.insert(name) {
+            continue;
+        }
+        let Some(decl) = ctx.di.structs.get(name) else {
+            continue;
+        };
+        for field in &decl.fields {
+            let ty = field.type_args.last().unwrap_or(&field.type_name);
+            if matches!(primitive_name_to_val(ty), Some(ValType::Number(_))) {
+                return Err(span_diag(
+                    span,
+                    format!(
+                        "Json.decode は {name}.{} の {ty} に未対応です。int または double に読み込んでから明示変換してください",
+                        field.name
+                    ),
+                ));
+            }
+            todo.push(ty);
+        }
     }
     Ok(result)
 }

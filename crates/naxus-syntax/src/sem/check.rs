@@ -12,8 +12,6 @@ use crate::sem::types::{
     is_private_double, method_param_types, scope_binding_key,
 };
 
-const ALLOWED_BINOPS: &[&str] = &["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!="];
-
 pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
     di.ownership = Default::default();
     // Materialize signature types before checking callers, independently of
@@ -106,6 +104,9 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
                     projection_structs: &mut projection_structs,
                 };
                 falls_through = check_block(&mut ctx, &method.body, &where_at)?.is_some();
+            }
+            if projection_structs.contains_key("DecimalError") {
+                di.decorator_artifacts.errors.insert("DecimalError".into());
             }
             di.structs.extend(projection_structs);
             let result = infer_method_return(di, &class, method)
@@ -355,7 +356,12 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
                 let copied = crate::sem::object::is_runtime_object(ctx.di, ctx.class)
                     && matches!(
                         crate::sem::object::object_field_type(ctx.di, ctx.class, field),
-                        Ok(ValType::Double | ValType::Int | ValType::Bool | ValType::String)
+                        Ok(ValType::Double
+                            | ValType::Int
+                            | ValType::Number(_)
+                            | ValType::Bool
+                            | ValType::Decimal
+                            | ValType::String)
                     );
                 if matches!(object.as_ref(), Expr::This)
                     && !copied
@@ -392,7 +398,12 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
                 .map_err(|d| err(where_at, d.message))?;
             if !matches!(
                 expected,
-                ValType::Double | ValType::Int | ValType::Bool | ValType::String
+                ValType::Double
+                    | ValType::Int
+                    | ValType::Number(_)
+                    | ValType::Bool
+                    | ValType::Decimal
+                    | ValType::String
             ) {
                 return Err(err(
                     where_at,
@@ -600,11 +611,6 @@ fn check_expr(
         locals: ctx.local_types.clone(),
     };
     ctx.ownership.check_uses(expr, &mut types, where_at)?;
-    if let Expr::Binary { op, .. } = expr {
-        if !ALLOWED_BINOPS.contains(&op.as_str()) {
-            return Err(err(where_at, "未対応の二項演算子です"));
-        }
-    }
     if let Expr::Assign { name, value } = expr {
         if name == "this" {
             return Err(err(where_at, "this への代入はできません"));

@@ -1,0 +1,29 @@
+import { Packet } from './packet.nx';
+
+class App {
+  unpack(word: u64): Packet {
+    return new Packet {
+      kind: u8(word >> 40),
+      flags: u8(word >> 32),
+      sequence: u32(word),
+      gain: f32(1.5)
+    };
+  }
+
+  pack(p: Packet): u64 {
+    return u64(p.kind) << 40 | u64(p.flags) << 32 | u64(p.sequence);
+  }
+
+  run() {
+    let packet = this.unpack(u64(0x2a8100000007));
+    console.log(packet.kind);
+    console.log(packet.flags & u8(0b10000000));
+    console.log(packet.sequence);
+    console.log(packet.gain * f32(2.0));
+    if (this.pack(packet) != u64(0x2a8100000007)) { return 1.0; }
+    let delta: i32 = i32(-8);
+    let sign: i64 = i64(delta >> 2);
+    console.log(sign);
+    return 0.0;
+  }
+}

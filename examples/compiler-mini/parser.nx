@@ -4,7 +4,7 @@ import { SyntaxError } from './syntax-error.nx';
 
 class Parser {
   expect(tokens: List<Token>, index: int, kind: string): void {
-    if (index >= tokens.length()) { throw new SyntaxError { offset: index }; }
+    if (index >= tokens.length()) { throw new SyntaxError { offset: u64(index) }; }
     if (tokens[index].kind != kind) {
       throw new SyntaxError { offset: tokens[index].offset };
     }

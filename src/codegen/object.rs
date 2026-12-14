@@ -105,7 +105,7 @@ impl FnEmit<'_> {
         let (layout, index, ty) = self.object_field_slot(field)?;
         let gep = self.struct_field_gep(&layout, "%this", index);
         let value = self.load_local(&gep, &ty);
-        if ty == ValType::String {
+        if matches!(ty, ValType::String | ValType::Decimal) {
             let copy = self.fresh_tmp();
             self.emit_line(format!(
                 "  {copy} = call ptr @naxus_string_dup(ptr {value})"
@@ -126,9 +126,13 @@ impl FnEmit<'_> {
         let gep = self.struct_field_gep(&layout, "%this", index);
         match ty {
             ValType::Double => self.emit_line(format!("  store double {v}, ptr {gep}, align 8")),
+            ValType::Number(n) => self.emit_line(format!(
+                "  store {} {v}, ptr {gep}",
+                super::numeric::llvm(n)
+            )),
             ValType::Int => self.emit_line(format!("  store i64 {v}, ptr {gep}, align 8")),
             ValType::Bool => self.emit_line(format!("  store i8 {v}, ptr {gep}, align 1")),
-            ValType::String => {
+            ValType::String | ValType::Decimal => {
                 let old = self.fresh_tmp();
                 self.emit_line(format!("  {old} = load ptr, ptr {gep}, align 8"));
                 let new = self.owned_string(&v);
@@ -239,10 +243,13 @@ impl FnEmit<'_> {
         for ((v, got), p) in values.into_iter().zip(&m.params) {
             match got {
                 ValType::Double => arg_vals.push(format!("double {v}")),
-                ValType::Int => arg_vals.push(format!("i64 {v}")),
+                ValType::Int | ValType::Number(_) => {
+                    arg_vals.push(format!("{} {v}", llvm_val_type(&got)))
+                }
                 ValType::Bool => arg_vals.push(format!("i8 {v}")),
                 ValType::Struct(_)
                 | ValType::Object(_)
+                | ValType::Decimal
                 | ValType::String
                 | ValType::Error
                 | ValType::Native

@@ -466,6 +466,14 @@ run = "python3 scripts/test-values.py ownership"
 depends = ["build"]
 run = "python3 scripts/test-values.py returns"
 
+[tasks.aot-decimal]
+depends = ["build"]
+run = "python3 scripts/test-values.py decimal"
+
+[tasks.aot-numeric]
+depends = ["build"]
+run = "python3 scripts/test-values.py numeric"
+
 [tasks.aot-strings]
 depends = ["build"]
 run = "python3 scripts/test-values.py strings"

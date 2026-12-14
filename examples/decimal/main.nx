@@ -1,0 +1,20 @@
+import { UseInterceptor } from 'stdlib/di/use-interceptor';
+import { Errors } from './errors.nx';
+
+class App {
+  constructor(private errors: Errors) {}
+
+  total(price: decimal, quantity: int, taxRate: decimal): decimal {
+    return (price * decimal(quantity) * (1m + taxRate)).round(2, RoundingMode.HalfUp);
+  }
+
+  @UseInterceptor(Errors)
+  run() {
+    console.log(0.1m + 0.2m);
+    console.log(this.total(19.95m, 3, 0.10m));
+    console.log(1m / 8m);
+    console.log(1m.divide(3m, 2, RoundingMode.HalfUp));
+    console.log((-1.005m).round(2, RoundingMode.HalfUp));
+    return 0.0;
+  }
+}

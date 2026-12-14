@@ -86,7 +86,13 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
     let mut items: Vec<TopLevel> = classes
         .into_values()
         .map(TopLevel::Class)
-        .chain(structs.into_values().map(TopLevel::Struct))
+        .chain(structs.into_values().map(|s| {
+            if s.is_enum() {
+                TopLevel::Enum(s)
+            } else {
+                TopLevel::Struct(s)
+            }
+        }))
         .chain(extern_fns.values().cloned().map(TopLevel::Function))
         .collect();
     items.sort_by(|a, b| top_level_name(a).cmp(top_level_name(b)));
@@ -102,7 +108,7 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
 fn top_level_name(item: &TopLevel) -> &str {
     match item {
         TopLevel::Class(c) => &c.name,
-        TopLevel::Struct(s) => &s.name,
+        TopLevel::Struct(s) | TopLevel::Enum(s) => &s.name,
         TopLevel::Function(f) => &f.name,
     }
 }
@@ -195,7 +201,7 @@ fn load_file(
             classes.insert(class_name.clone(), loaded);
             class_files.insert(class_name, canonical.clone());
         }
-        FileDecl::Struct(st) => {
+        FileDecl::Struct(st) | FileDecl::Enum(st) => {
             validate_type_name_for_file(&canonical, &st.name)?;
             if structs.contains_key(&st.name) {
                 return Err(format!("struct 名が重複しています: {}", st.name));
@@ -298,7 +304,13 @@ fn load_file(
             super::constants::check_initializer(init, &imports, &c.name)
                 .map_err(|e| format!("{}: {e}", canonical.display()))?;
         }
-        bind_constants(class, &visible).map_err(|e| format!("{}: {e}", canonical.display()))?;
+        let enum_names = imports
+            .iter()
+            .filter(|n| structs.get(*n).is_some_and(StructDecl::is_enum))
+            .cloned()
+            .collect();
+        super::constants::bind_names(class, &visible, &enum_names)
+            .map_err(|e| format!("{}: {e}", canonical.display()))?;
     }
     loaded_files.insert(canonical.clone());
     visiting.remove(&canonical);
@@ -413,6 +425,50 @@ fn validate_all_struct_fields(
             .get(name)
             .map(|p| p.display().to_string())
             .unwrap_or_else(|| name.clone());
+        if st.is_enum()
+            && (is_primitive_type(name)
+                || matches!(
+                    name.as_str(),
+                    "List"
+                        | "Map"
+                        | "Array"
+                        | "Slice"
+                        | "Error"
+                        | "void"
+                        | "native"
+                        | "RoundingMode"
+                ))
+        {
+            return Err(format!("{path}: enum に予約済みの型名 {name} は使えません"));
+        }
+        let mut seen = HashSet::new();
+        for variant in &mut st.variants {
+            let at = format!("{path}:{}:{}", variant.span.line, variant.span.column);
+            if !seen.insert(&variant.name) {
+                return Err(format!("{at}: {name}.{} が重複しています", variant.name));
+            }
+            if let Some(ty) = &mut variant.payload {
+                let actual = crate::sem::generics::concrete_type(
+                    &mut instances,
+                    &di.structs,
+                    ty,
+                    &mut HashSet::new(),
+                )
+                .map_err(|d| format!("{at}: {}", d.message))?;
+                if !is_primitive_type(&actual)
+                    && !di
+                        .structs
+                        .get(&actual)
+                        .or_else(|| instances.get(&actual))
+                        .is_some_and(|d| !d.is_enum())
+                {
+                    return Err(format!(
+                        "{at}: enum の値には基本型または具体的な struct が必要です"
+                    ));
+                }
+                *ty = actual;
+            }
+        }
         for param in &st.type_params {
             if is_primitive_type(param) || matches!(param.as_str(), LIST_BUILTIN | MAP_BUILTIN) {
                 return Err(format!(
@@ -488,6 +544,11 @@ fn check_struct_cycles<'a>(
     }
     if !active.insert(&st.name) {
         return Err(format!("struct `{}` のフィールドに循環があります", st.name));
+    }
+    for v in &st.variants {
+        if let Some(inner) = v.payload.as_ref().and_then(|t| structs.get(t)) {
+            check_struct_cycles(inner, structs, active, checked)?;
+        }
     }
     for field in &st.fields {
         if !st.type_params.contains(&field.type_name) {

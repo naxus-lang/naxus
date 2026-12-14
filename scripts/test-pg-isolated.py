@@ -26,7 +26,7 @@ def test_cqrs(project, sock, db, lib):
     main = source / "main.nx"
     original = main.read_text()
     for mode in ("arena", "stack"):
-        for case in ("success", "throw", "bounds", "execute-failure", "quoted-name", "projection", "wrong-role", "http"):
+        for case in ("success", "throw", "bounds", "execute-failure", "quoted-name", "projection", "wrong-role", "filters", "http"):
             run([*db, "-c", "TRUNCATE articles RESTART IDENTITY"], check=True)
             if case == "projection":
                 run([*db, "-c", "INSERT INTO articles OVERRIDING SYSTEM VALUE VALUES (42)"], check=True)
@@ -48,6 +48,22 @@ def test_cqrs(project, sock, db, lib):
                 repo.write_text(original_repo.replace("return id;", 'this.db.execute("UPDATE articles SET version=version+1"); this.db.execute("UPDATE missing_table SET id=1"); return id;'))
             if case == "quoted-name":
                 app = app.replace('table: "articles"', 'table: "articles; DROP TABLE articles"')
+            if case == "filters":
+                run([*db, "-c", "INSERT INTO articles(title) VALUES (''),('Naxus')"], check=True)
+                app = """import { ArticleFilter } from './article-filter.nx';
+import { ListArticles } from './list-articles.nx';
+""" + app[:app.index("    let firstArticle")] + """
+    let all = this.queries.execute(new ListArticles { filter: ArticleFilter.All });
+    let blank = this.queries.execute(new ListArticles { filter: ArticleFilter.Title("") });
+    let named = this.queries.execute(new ListArticles { filter: ArticleFilter.Title("Naxus") });
+    let none = this.queries.execute(new ListArticles { filter: ArticleFilter.Title("unknown") });
+    console.log(Json.encode(all));
+    console.log(Json.encode(blank));
+    console.log(Json.encode(named));
+    console.log(Json.encode(none));
+    return 0.0;
+  }
+}"""
             main.write_text(app)
             ir, exe = source / "cqrs.ll", source / "cqrs"
             args = ["--di-stack"] if mode == "stack" else []
@@ -79,6 +95,10 @@ def test_cqrs(project, sock, db, lib):
                 assert created["updatedAt"] != updated["updatedAt"]
                 assert updated["title"] == "Naxus's \"記事\"" and updated["body"] == "a\nb", updated
                 assert updated == found and found in all_rows and len(all_rows) == 3, result
+            elif case == "filters":
+                assert result.returncode == 0, result
+                ids = [{a["id"] for a in json.loads(line)} for line in result.stdout.splitlines()]
+                assert ids == [{1, 2}, {1}, {2}, set()], result
             elif case == "projection":
                 assert result.returncode == 0 and result.stdout.split() == ["42", "1", "1", "2", "1"], result
             elif case == "throw":

@@ -1,15 +1,15 @@
 //! `Json.decode<Struct>` と `Json.decode<List<Struct>>` 用 LLVM IR（規則の正本は `sem/json.rs`）。
 
-use std::collections::HashSet;
+use std::collections::BTreeSet;
 
 use naxus_syntax::ast::{Expr, Stmt, StructDecl, StructField};
 use naxus_syntax::di::ResolvedDi;
 use naxus_syntax::plan_const_query;
 
 /// Struct decodes, and the element types of `Json.decode<List<Struct>>`.
-pub fn collect_json_decode_uses(di: &ResolvedDi) -> (HashSet<String>, HashSet<String>) {
-    let mut structs = HashSet::new();
-    let mut lists = HashSet::new();
+pub fn collect_json_decode_uses(di: &ResolvedDi) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut structs = BTreeSet::new();
+    let mut lists = BTreeSet::new();
     for c in di.classes.values() {
         for m in c.methods.iter().filter(|m| m.type_params.is_empty()) {
             walk_stmts(&m.body.stmts, &mut structs, &mut lists);
@@ -18,9 +18,15 @@ pub fn collect_json_decode_uses(di: &ResolvedDi) -> (HashSet<String>, HashSet<St
     (structs, lists)
 }
 
-fn walk_stmts(stmts: &[Stmt], structs: &mut HashSet<String>, lists: &mut HashSet<String>) {
+fn walk_stmts(stmts: &[Stmt], structs: &mut BTreeSet<String>, lists: &mut BTreeSet<String>) {
     for s in stmts {
         match s {
+            Stmt::Match { subject, arms } => {
+                walk_expr(subject, structs, lists);
+                for arm in arms {
+                    walk_stmts(&arm.body.stmts, structs, lists);
+                }
+            }
             Stmt::Let { init: Some(e), .. } => walk_expr(e, structs, lists),
             Stmt::Let { init: None, .. } => {}
             Stmt::Throw(e) | Stmt::Return(e) => walk_expr(e, structs, lists),
@@ -61,8 +67,13 @@ fn walk_stmts(stmts: &[Stmt], structs: &mut HashSet<String>, lists: &mut HashSet
     }
 }
 
-fn walk_expr(e: &Expr, structs: &mut HashSet<String>, lists: &mut HashSet<String>) {
+fn walk_expr(e: &Expr, structs: &mut BTreeSet<String>, lists: &mut BTreeSet<String>) {
     match e {
+        Expr::Variant { args: values, .. } => {
+            for arg in values.iter().flatten() {
+                walk_expr(arg, structs, lists);
+            }
+        }
         Expr::MethodCall {
             receiver,
             method,
@@ -143,8 +154,8 @@ fn walk_expr(e: &Expr, structs: &mut HashSet<String>, lists: &mut HashSet<String
     }
 }
 
-pub fn collect_pg_list_fill_specs(di: &ResolvedDi) -> HashSet<String> {
-    let mut out = HashSet::new();
+pub fn collect_pg_list_fill_specs(di: &ResolvedDi) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
     if di.module_globals.is_empty() {
         return out;
     }
@@ -160,10 +171,16 @@ fn walk_const_query_stmts(
     stmts: &[Stmt],
     di: &ResolvedDi,
     caller: Option<&naxus_syntax::ast::ClassDecl>,
-    out: &mut HashSet<String>,
+    out: &mut BTreeSet<String>,
 ) {
     for s in stmts {
         match s {
+            Stmt::Match { subject, arms } => {
+                walk_const_query_expr(subject, di, caller, out);
+                for arm in arms {
+                    walk_const_query_stmts(&arm.body.stmts, di, caller, out);
+                }
+            }
             Stmt::Let { init: None, .. } => {}
             Stmt::Let { init: Some(e), .. } => walk_const_query_expr(e, di, caller, out),
             Stmt::Throw(e) | Stmt::Return(e) => walk_const_query_expr(e, di, caller, out),
@@ -211,7 +228,7 @@ fn walk_const_query_expr(
     e: &Expr,
     di: &ResolvedDi,
     caller: Option<&naxus_syntax::ast::ClassDecl>,
-    out: &mut HashSet<String>,
+    out: &mut BTreeSet<String>,
 ) {
     if let Ok(Some(plan)) = plan_const_query(di, caller, e) {
         if !plan.row_struct.is_empty() {
@@ -225,9 +242,14 @@ fn walk_const_query_subexprs(
     e: &Expr,
     di: &ResolvedDi,
     caller: Option<&naxus_syntax::ast::ClassDecl>,
-    out: &mut HashSet<String>,
+    out: &mut BTreeSet<String>,
 ) {
     match e {
+        Expr::Variant { args: values, .. } => {
+            for arg in values.iter().flatten() {
+                walk_const_query_expr(arg, di, caller, out);
+            }
+        }
         Expr::Binary { left, right, .. } => {
             walk_const_query_expr(left, di, caller, out);
             walk_const_query_expr(right, di, caller, out);
@@ -318,7 +340,7 @@ pub fn json_list_decode_symbol_name(struct_name: &str) -> String {
 pub fn emit_json_list_fill_functions(
     out: &mut String,
     di: &ResolvedDi,
-    structs: &HashSet<String>,
+    structs: &BTreeSet<String>,
 ) -> Result<(), String> {
     let mut names = structs
         .iter()
@@ -379,7 +401,7 @@ fn emit_json_list_fill_one(out: &mut String, struct_name: &str) {
 /// `string` の JSON 配列を、共有の行フィルで所有 `List` にする。失敗時は null。
 pub fn emit_json_decode_list_functions(
     out: &mut String,
-    structs: &HashSet<String>,
+    structs: &BTreeSet<String>,
 ) -> Result<(), String> {
     for name in structs {
         let sym = json_list_decode_symbol_name(name);
@@ -406,7 +428,7 @@ pub fn emit_json_decode_list_functions(
 pub fn emit_json_decode_object_functions(
     out: &mut String,
     di: &ResolvedDi,
-    structs: &HashSet<String>,
+    structs: &BTreeSet<String>,
 ) -> Result<(), String> {
     for name in structs {
         emit_decode_object_one(out, di, name)?;
@@ -446,9 +468,9 @@ fn emit_decode_object_one(
 pub fn emit_json_decode_functions(
     out: &mut String,
     di: &ResolvedDi,
-    structs: &HashSet<String>,
+    structs: &BTreeSet<String>,
 ) -> Result<(), String> {
-    let mut queued = HashSet::new();
+    let mut queued = BTreeSet::new();
     for name in structs {
         queue_struct_keys(di, name, &mut queued);
     }
@@ -464,7 +486,7 @@ pub fn emit_json_decode_functions(
     Ok(())
 }
 
-fn queue_struct_keys(di: &ResolvedDi, name: &str, out: &mut HashSet<String>) {
+fn queue_struct_keys(di: &ResolvedDi, name: &str, out: &mut BTreeSet<String>) {
     if !out.insert(name.to_string()) {
         return;
     }
@@ -1006,6 +1028,7 @@ mod tests {
 
     fn collections_row() -> StructDecl {
         StructDecl {
+            variants: Vec::new(),
             application: None,
             decorators: vec![],
             name: "Row".to_string(),
@@ -1033,7 +1056,7 @@ mod tests {
         let name = row.name.clone();
         let di = test_di(row);
         let mut out = String::new();
-        emit_json_decode_functions(&mut out, &di, &HashSet::from([name])).expect("emit");
+        emit_json_decode_functions(&mut out, &di, &BTreeSet::from([name])).expect("emit");
         assert!(out.contains("@naxus_json_value_as_array"));
         assert!(out.contains("@naxus_list_string_new"));
         assert!(out.contains("@naxus_json_fill_list_string"));
@@ -1045,9 +1068,9 @@ mod tests {
     fn pg_list_transfers_ownership_only_after_successful_push() {
         let di = test_di(collections_row());
         let mut out = String::new();
-        emit_json_list_fill_functions(&mut out, &di, &HashSet::new()).unwrap();
+        emit_json_list_fill_functions(&mut out, &di, &BTreeSet::new()).unwrap();
         assert!(out.is_empty());
-        emit_json_list_fill_functions(&mut out, &di, &HashSet::from(["Row".into()])).unwrap();
+        emit_json_list_fill_functions(&mut out, &di, &BTreeSet::from(["Row".into()])).unwrap();
         assert_eq!(
             out.matches("declare i32 @naxus_list_ptr_try_push").count(),
             1
@@ -1070,6 +1093,7 @@ mod tests {
     fn nested_fields_use_the_same_flat_slots_as_the_drop_callback() {
         let mut row = collections_row();
         let nested = StructDecl {
+            variants: Vec::new(),
             application: None,
             name: "Inner".into(),
             fields: std::mem::take(&mut row.fields),
@@ -1086,7 +1110,7 @@ mod tests {
         let mut di = test_di(row);
         di.structs.insert(nested.name.clone(), nested);
         let mut out = String::new();
-        emit_json_decode_object_functions(&mut out, &di, &HashSet::from(["Row".into()])).unwrap();
+        emit_json_decode_object_functions(&mut out, &di, &BTreeSet::from(["Row".into()])).unwrap();
         // Inner = { tag, list, tag, map }; the second Inner adds its own tag.
         for slot in [1, 3, 6, 8] {
             assert!(out.contains(&format!(
@@ -1115,7 +1139,7 @@ mod tests {
             });
         }
         let di = test_di(row);
-        let structs = HashSet::from(["Row".into()]);
+        let structs = BTreeSet::from(["Row".into()]);
         let mut body = String::new();
         let mut obj = String::new();
         emit_json_decode_functions(&mut body, &di, &structs).unwrap();

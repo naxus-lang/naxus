@@ -213,6 +213,7 @@ fn expand_decl<'a>(
         }
     }
     Ok(StructDecl {
+        variants: Vec::new(),
         application: Some(TypeRef {
             name: decl.name.clone(),
             type_args: type_args.to_vec(),
@@ -286,6 +287,13 @@ fn materialize(
     let mut concrete = expand_decl(decl, &args, lookup)?;
     concrete.name = name.clone();
     for field in &mut concrete.fields {
+        if field.nullable
+            && structs
+                .get(&field.type_name)
+                .is_some_and(StructDecl::is_enum)
+        {
+            return Err(Diagnostic::new("nullable enum は未対応です"));
+        }
         if field.type_name == "Slice" {
             return Err(Diagnostic::new(
                 "借用した Slice をフィールドに保持できません",
@@ -342,6 +350,11 @@ fn normalize_collection(
         }
     };
     *item = concrete_type(map, structs, item, active)?;
+    if structs.get(item).is_some_and(StructDecl::is_enum) {
+        return Err(Diagnostic::new(
+            "List / Map の要素に enum は直接指定できません",
+        ));
+    }
     if !is_primitive_type(item) && !structs.contains_key(item) && !map.contains_key(item) {
         return Err(Diagnostic::new(format!(
             "コレクションの要素型 {item} は数値 / boolean / string / struct に限ります"
@@ -351,7 +364,7 @@ fn normalize_collection(
 }
 
 /// Normalize applications from the inside out. Only nominal structs get layout names.
-pub(super) fn concrete_type(
+pub(crate) fn concrete_type(
     map: &mut HashMap<String, StructDecl>,
     structs: &HashMap<String, StructDecl>,
     ty: &str,

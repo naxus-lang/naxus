@@ -54,7 +54,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
                 }
                 classes.insert(c.name.clone(), c.clone());
             }
-            TopLevel::Struct(s) => {
+            TopLevel::Struct(s) | TopLevel::Enum(s) => {
                 if structs.contains_key(&s.name) {
                     return Err(format!("struct 名が重複しています: {}", s.name));
                 }
@@ -401,6 +401,9 @@ fn block_uses_pg(block: &Block) -> bool {
 
 fn stmt_uses_pg(stmt: &Stmt) -> bool {
     match stmt {
+        Stmt::Match { subject, arms } => {
+            expr_uses_pg(subject) || arms.iter().any(|arm| block_uses_pg(&arm.body))
+        }
         Stmt::Let { init, .. } => init.as_ref().is_some_and(expr_uses_pg),
         Stmt::SetField { value: e, .. } | Stmt::Throw(e) | Stmt::Return(e) | Stmt::Expr(e) => {
             expr_uses_pg(e)
@@ -431,6 +434,7 @@ fn stmt_uses_pg(stmt: &Stmt) -> bool {
 
 fn expr_uses_pg(expr: &Expr) -> bool {
     match expr {
+        Expr::Variant { args, .. } => args.iter().flatten().any(expr_uses_pg),
         Expr::MethodCall {
             receiver,
             method,
@@ -492,7 +496,7 @@ fn expr_uses_pg(expr: &Expr) -> bool {
 pub fn program_uses_list(program: &Program) -> bool {
     for item in &program.items {
         match item {
-            TopLevel::Struct(st) => {
+            TopLevel::Struct(st) | TopLevel::Enum(st) => {
                 for f in &st.fields {
                     if f.type_name == LIST_BUILTIN {
                         return true;
@@ -520,6 +524,11 @@ pub fn program_uses_list(program: &Program) -> bool {
 fn block_uses_list(block: &Block) -> bool {
     for stmt in &block.stmts {
         match stmt {
+            Stmt::Match { subject, arms } => {
+                if expr_uses_list(subject) || arms.iter().any(|arm| block_uses_list(&arm.body)) {
+                    return true;
+                }
+            }
             Stmt::Let { init, .. } => {
                 if init.as_ref().is_some_and(expr_uses_list) {
                     return true;
@@ -568,6 +577,7 @@ fn block_uses_list(block: &Block) -> bool {
 
 fn expr_uses_list(expr: &Expr) -> bool {
     match expr {
+        Expr::Variant { args, .. } => args.iter().flatten().any(expr_uses_list),
         Expr::MethodCall {
             receiver, method, ..
         } => {
@@ -643,6 +653,11 @@ pub fn program_uses_builtin_map(
 fn block_uses_map(block: &Block) -> bool {
     for stmt in &block.stmts {
         match stmt {
+            Stmt::Match { subject, arms } => {
+                if expr_uses_map(subject) || arms.iter().any(|arm| block_uses_map(&arm.body)) {
+                    return true;
+                }
+            }
             Stmt::Let { init, .. } => {
                 if init.as_ref().is_some_and(expr_uses_map) {
                     return true;
@@ -698,6 +713,7 @@ fn stmt_uses_map_init(stmt: &Stmt) -> bool {
 
 fn expr_uses_map(expr: &Expr) -> bool {
     match expr {
+        Expr::Variant { args, .. } => args.iter().flatten().any(expr_uses_map),
         Expr::New { type_name, .. } => type_name == MAP_BUILTIN,
         Expr::AnonStructLit { .. } => false,
         Expr::Call { args, .. } => args.iter().any(expr_uses_map),
@@ -781,6 +797,9 @@ fn block_uses_string_eq(block: &crate::ast::Block) -> bool {
 
 fn stmt_uses_string_eq(stmt: &crate::ast::Stmt) -> bool {
     match stmt {
+        Stmt::Match { subject, arms } => {
+            expr_uses_string_eq(subject) || arms.iter().any(|arm| block_uses_string_eq(&arm.body))
+        }
         crate::ast::Stmt::Let { init, .. } => init.as_ref().is_some_and(expr_uses_string_eq),
         Stmt::SetField { value: e, .. } | Stmt::Throw(e) | Stmt::Return(e) | Stmt::Expr(e) => {
             expr_uses_string_eq(e)
@@ -814,6 +833,7 @@ fn stmt_uses_string_eq(stmt: &crate::ast::Stmt) -> bool {
 
 fn expr_uses_string_eq(expr: &crate::ast::Expr) -> bool {
     match expr {
+        Expr::Variant { args, .. } => args.iter().flatten().any(expr_uses_string_eq),
         crate::ast::Expr::Call { callee, args } => {
             callee == "naxus_string_eq" || args.iter().any(expr_uses_string_eq)
         }

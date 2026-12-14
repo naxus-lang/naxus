@@ -26,6 +26,7 @@ pub(super) fn with_object_layouts(di: &ResolvedDi) -> ResolvedDi {
         out.structs.insert(
             name.clone(),
             StructDecl {
+                variants: Vec::new(),
                 application: None,
                 decorators: Vec::new(),
                 name: name.clone(),
@@ -51,8 +52,7 @@ fn object_decls(di: &ResolvedDi) -> Vec<&naxus_syntax::ast::ClassDecl> {
 pub(super) fn emit_object_drops(out: &mut String, di: &ResolvedDi) {
     for class in object_decls(di) {
         let layout = layout_name(&class.name);
-        let mut fields = Vec::new();
-        super::cleanup::owned_fields(di, &layout, 0, &mut fields);
+
         writeln!(
             out,
             "define internal void @naxus_drop_object_{}(ptr %obj) {{",
@@ -60,13 +60,7 @@ pub(super) fn emit_object_drops(out: &mut String, di: &ResolvedDi) {
         )
         .unwrap();
         out.push_str("entry:\n  %empty = icmp eq ptr %obj, null\n  br i1 %empty, label %done, label %drop\ndrop:\n");
-        for (slot, call) in fields.into_iter().rev() {
-            writeln!(
-                out,
-                "  %field.{slot} = getelementptr %{layout}, ptr %obj, i32 0, i32 {slot}\n  %value.{slot} = load ptr, ptr %field.{slot}, align 8\n  call void {call}"
-            )
-            .unwrap();
-        }
+        super::cleanup::emit_field_drops(out, di, &layout, "%obj");
         out.push_str("  call void @free(ptr %obj)\n  br label %done\ndone:\n  ret void\n}\n\n");
     }
 }
@@ -248,9 +242,11 @@ impl FnEmit<'_> {
         for ((v, got), p) in values.into_iter().zip(&m.params) {
             match got {
                 ValType::Double => arg_vals.push(format!("double {v}")),
-                ValType::Array { .. } | ValType::Slice(_) | ValType::Int | ValType::Number(_) => {
-                    arg_vals.push(format!("{} {v}", llvm_val_type(&got)))
-                }
+                ValType::Array { .. }
+                | ValType::Slice(_)
+                | ValType::Tag(_)
+                | ValType::Int
+                | ValType::Number(_) => arg_vals.push(format!("{} {v}", llvm_val_type(&got))),
                 ValType::Bool => arg_vals.push(format!("i8 {v}")),
                 ValType::Struct(_)
                 | ValType::Object(_)

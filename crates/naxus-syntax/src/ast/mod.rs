@@ -44,6 +44,7 @@ pub struct SourceFile {
 pub enum FileDecl {
     Class(ClassDecl),
     Struct(StructDecl),
+    Enum(StructDecl),
     /// `extern function …` のみ（例: `*-ffi.nx`）。
     Extern(Vec<FunctionAst>),
 }
@@ -60,10 +61,29 @@ pub enum TopLevel {
     Function(FunctionAst),
     Class(ClassDecl),
     Struct(StructDecl),
+    Enum(StructDecl),
 }
 
 #[derive(Debug, Clone)]
+pub struct EnumVariant {
+    pub name: String,
+    pub span: SourceSpan,
+    /// Normalized to a concrete nominal or primitive type by the loader.
+    pub payload: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MatchArm {
+    pub variant: String,
+    pub span: SourceSpan,
+    pub binding: Option<String>,
+    pub body: Block,
+}
+
+/// Named data declarations share the same import and type registry.
+#[derive(Debug, Clone)]
 pub struct StructDecl {
+    pub variants: Vec<EnumVariant>,
     /// Concrete type arguments, independent of the LLVM layout name.
     pub application: Option<TypeRef>,
     pub decorators: Vec<Decorator>,
@@ -84,6 +104,14 @@ pub struct StructField {
     pub type_args: Vec<String>,
 }
 
+impl StructDecl {
+    pub fn is_enum(&self) -> bool {
+        !self.variants.is_empty()
+    }
+    pub fn tag_only(&self) -> bool {
+        self.is_enum() && self.variants.iter().all(|v| v.payload.is_none())
+    }
+}
 impl StructField {
     pub fn spread_source(&self) -> Option<&str> {
         self.name.strip_prefix("...")
@@ -179,6 +207,10 @@ pub struct TypeRef {
 
 #[derive(Debug, Clone)]
 pub enum Stmt {
+    Match {
+        subject: Expr,
+        arms: Vec<MatchArm>,
+    },
     Let {
         name: String,
         type_ann: Option<TypeRef>,
@@ -221,6 +253,13 @@ pub struct FieldMap {
 
 #[derive(Debug, Clone)]
 pub enum Expr {
+    /// Qualified constructor after import and lexical name resolution.
+    Variant {
+        name: String,
+        variant: String,
+        args: Option<Vec<Expr>>,
+        span: SourceSpan,
+    },
     Binary {
         op: String,
         left: Box<Expr>,

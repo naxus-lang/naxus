@@ -470,6 +470,21 @@ run = "python3 scripts/test-values.py returns"
 depends = ["build"]
 run = "python3 scripts/test-values.py decimal"
 
+[tasks.aot-enums]
+depends = ["build"]
+run = "python3 scripts/test-values.py enums"
+
+[tasks.bench-compile]
+description = "リリース版の工程ごとの中央値を計測"
+run = """
+cargo build --release --locked
+python3 scripts/bench-compile.py
+"""
+
+[tasks.check-determinism]
+depends = ["build"]
+run = "python3 scripts/check-determinism.py"
+
 [tasks.aot-generic-methods]
 depends = ["build"]
 run = "python3 scripts/test-values.py generic-methods"

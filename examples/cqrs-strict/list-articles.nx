@@ -1,1 +1,3 @@
-struct ListArticles { title: string; }
+import { ArticleFilter } from './article-filter.nx';
+
+struct ListArticles { filter: ArticleFilter; }

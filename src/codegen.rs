@@ -8,6 +8,7 @@ mod collection;
 #[cfg(test)]
 mod compose_tests;
 mod decimal;
+mod enums;
 #[cfg(test)]
 mod generic_factory_tests;
 #[cfg(test)]
@@ -258,11 +259,14 @@ fn emit_struct_types(out: &mut String, di: &ResolvedDi) -> Result<(), String> {
             continue; // Only monomorphized declarations have a layout.
         }
         out.push_str(&format!("{} = type {{ ", type_name(name)));
-        let mut fields: Vec<String> = Vec::new();
-        for f in &st.fields {
-            fields.extend(llvm_slots_for_field(f, di));
-        }
-        out.push_str(&fields.join(", "));
+        let fields = llvm_slots_for_type_name(name, di);
+        out.push_str(
+            &fields
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
         out.push_str(" }\n");
     }
     Ok(())
@@ -279,39 +283,60 @@ fn llvm_struct_field_type(type_name: &str) -> &'static str {
     }
 }
 
-fn llvm_slots_for_field(f: &naxus_syntax::ast::StructField, di: &ResolvedDi) -> Vec<String> {
+// Keep inline array counts when computing the space for an enum payload.
+enum LayoutSlot {
+    Scalar(&'static str),
+    Array(&'static str, usize),
+}
+
+impl std::fmt::Display for LayoutSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Scalar(ty) => f.write_str(ty),
+            Self::Array(ty, count) => write!(f, "[{count} x {ty}]"),
+        }
+    }
+}
+
+fn llvm_slots_for_field(f: &naxus_syntax::ast::StructField, di: &ResolvedDi) -> Vec<LayoutSlot> {
     if f.type_name == "Array" {
         let Ok(ValType::Array { element, len }) = struct_field_decl_type(f, di) else {
             unreachable!("checked array field")
         };
-        return vec![array::layout(element, len)];
+        return vec![LayoutSlot::Array(
+            llvm_val_type(&element.ty()),
+            len as usize,
+        )];
     }
     if f.type_name == "List" || f.type_name == "Map" {
         if f.nullable {
-            return vec!["i8".to_string(), "ptr".to_string()];
+            return vec![LayoutSlot::Scalar("i8"), LayoutSlot::Scalar("ptr")];
         }
-        return vec!["ptr".to_string()];
+        return vec![LayoutSlot::Scalar("ptr")];
     }
     if f.nullable && matches!(f.type_name.as_str(), "string" | "decimal") {
-        return vec!["ptr".to_string()];
+        return vec![LayoutSlot::Scalar("ptr")];
     }
     if f.nullable {
         let mut inner = llvm_slots_for_type_name(&f.type_name, di);
-        inner.insert(0, "i8".to_string());
+        inner.insert(0, LayoutSlot::Scalar("i8"));
         return inner;
     }
     llvm_slots_for_type_name(&f.type_name, di)
 }
 
-fn llvm_slots_for_type_name(type_name: &str, di: &ResolvedDi) -> Vec<String> {
+fn llvm_slots_for_type_name(type_name: &str, di: &ResolvedDi) -> Vec<LayoutSlot> {
     if let Some(st) = di.structs.get(type_name) {
+        if st.is_enum() {
+            return enums::layout(st, di);
+        }
         let mut slots = Vec::new();
         for f in &st.fields {
             slots.extend(llvm_slots_for_field(f, di));
         }
         return slots;
     }
-    vec![llvm_struct_field_type(type_name).to_string()]
+    vec![LayoutSlot::Scalar(llvm_struct_field_type(type_name))]
 }
 
 fn struct_field_val_type(
@@ -632,7 +657,7 @@ fn emit_method_mode(
             .ok_or_else(|| format!("内部エラー: 仮引数型がありません: {}", p.name))?;
         match ty {
             ValType::Double => s.push_str(&format!(", double %{}", p.name)),
-            ValType::Int | ValType::Number(_) => {
+            ValType::Tag(_) | ValType::Int | ValType::Number(_) => {
                 s.push_str(&format!(", {} %{}", llvm_val_type(ty), p.name))
             }
             ValType::Bool => s.push_str(&format!(", i8 %{}", p.name)),
@@ -817,6 +842,7 @@ fn emit_inits_and_run(
         ValType::Array { .. }
         | ValType::Slice(_)
         | ValType::Decimal
+        | ValType::Tag(_)
         | ValType::Int
         | ValType::Number(_)
         | ValType::Bool => {
@@ -1063,8 +1089,9 @@ impl<'a> FnEmit<'a> {
             let idx = ctx
                 .fields
                 .values()
-                .find(|(_, ty)| ty.as_str() == spec.owner)
+                .filter(|(_, ty)| ty.as_str() == spec.owner)
                 .map(|(index, _)| *index)
+                .min()
                 .ok_or_else(|| {
                     format!(
                         "class {}: トランザクションには ctor 注入の {} が必要です",
@@ -1256,7 +1283,7 @@ impl<'a> FnEmit<'a> {
                 self.entry_allocas
                     .push(format!("  {ptr} = alloca double, align 8"));
             }
-            ValType::Int | ValType::Number(_) => {
+            ValType::Tag(_) | ValType::Int | ValType::Number(_) => {
                 self.entry_allocas
                     .push(format!("  {ptr} = alloca {}, align 8", llvm_val_type(&ty)));
             }
@@ -1313,7 +1340,7 @@ impl<'a> FnEmit<'a> {
             ValType::Number(n) => {
                 self.emit_line(format!("  store {} {val}, ptr {ptr}", numeric::llvm(n)))
             }
-            ValType::Int => {
+            ValType::Tag(_) | ValType::Int => {
                 self.emit_line(format!("  store i64 {val}, ptr {ptr}, align 8"));
             }
             ValType::Bool => {
@@ -1369,7 +1396,7 @@ impl<'a> FnEmit<'a> {
             ValType::Number(n) => {
                 self.emit_line(format!("  {tmp} = load {}, ptr {ptr}", numeric::llvm(*n)))
             }
-            ValType::Int => {
+            ValType::Tag(_) | ValType::Int => {
                 self.emit_line(format!("  {tmp} = load i64, ptr {ptr}, align 8"));
             }
             ValType::Bool => {
@@ -1526,6 +1553,10 @@ impl<'a> FnEmit<'a> {
                 Ok(None)
             }
             Stmt::Expr(expr) => Ok(Some(self.emit_expr(expr)?.0)),
+            Stmt::Match { subject, arms } => {
+                self.emit_match(subject, arms)?;
+                Ok(None)
+            }
             Stmt::If {
                 cond,
                 then_branch,
@@ -1763,7 +1794,7 @@ impl<'a> FnEmit<'a> {
             ValType::Number(n) => {
                 self.emit_line(format!("  {loaded} = load {}, ptr {gep}", numeric::llvm(n)))
             }
-            ValType::Int => {
+            ValType::Tag(_) | ValType::Int => {
                 self.emit_line(format!("  {loaded} = load i64, ptr {gep}, align 8"));
             }
             ValType::Bool => {
@@ -2088,7 +2119,7 @@ impl<'a> FnEmit<'a> {
             ValType::Number(n) => {
                 self.emit_line(format!("  store {} {v}, ptr {gep}", numeric::llvm(*n)))
             }
-            ValType::Int => {
+            ValType::Tag(_) | ValType::Int => {
                 self.emit_line(format!("  store i64 {v}, ptr {gep}, align 8"));
             }
             ValType::Bool => {
@@ -2428,6 +2459,12 @@ impl<'a> FnEmit<'a> {
     fn emit_expr_inner(&mut self, expr: &Expr) -> Result<(String, ValType), String> {
         match expr {
             Expr::Number(n) => Ok((format_float(*n), ValType::Double)),
+            Expr::Variant {
+                name,
+                variant,
+                args,
+                ..
+            } => self.emit_variant(name, variant, args.as_deref()),
             Expr::Int(n) => Ok((n.to_string(), ValType::Int)),
             Expr::Bool(b) => Ok((if *b { "1" } else { "0" }.to_string(), ValType::Bool)),
             Expr::Null => Err(
@@ -2460,7 +2497,7 @@ impl<'a> FnEmit<'a> {
                             | ValType::ClassInstance(_)
                             | ValType::Object(_) => Ok((format!("%{name}"), ty.clone())),
                             ValType::Double => Ok((format!("%{name}"), ValType::Double)),
-                            ValType::Int | ValType::Number(_) => {
+                            ValType::Tag(_) | ValType::Int | ValType::Number(_) => {
                                 Ok((format!("%{name}"), ty.clone()))
                             }
                             ValType::Bool => Ok((format!("%{name}"), ValType::Bool)),
@@ -2901,7 +2938,11 @@ impl<'a> FnEmit<'a> {
                     "  {phi} = phi double [ {then_val}, %{then_label} ], [ {else_val}, %{else_label} ]"
                 ));
             }
-            ValType::Array { .. } | ValType::Slice(_) | ValType::Int | ValType::Number(_) => {
+            ValType::Array { .. }
+            | ValType::Slice(_)
+            | ValType::Tag(_)
+            | ValType::Int
+            | ValType::Number(_) => {
                 self.emit_line(format!(
                     "  {phi} = phi {} [ {then_val}, %{then_label} ], [ {else_val}, %{else_label} ]",
                     llvm_val_type(&val_ty)
@@ -2984,13 +3025,16 @@ impl<'a> FnEmit<'a> {
             self.emit_line(format!("  {tmp} = fsub double {one}, {eq}"));
             return Ok((tmp, ValType::Double));
         }
-        if lt == ValType::Bool && rt == ValType::Bool {
+        if matches!(lt, ValType::Bool | ValType::Tag(_)) && rt == lt {
             if !matches!(op, "==" | "!=") {
                 return Err("boolean では == と != のみ使えます".to_string());
             }
             let cmp = self.fresh_tmp();
             let pred = if op == "==" { "eq" } else { "ne" };
-            self.emit_line(format!("  {cmp} = icmp {pred} i8 {lhs}, {rhs}"));
+            self.emit_line(format!(
+                "  {cmp} = icmp {pred} {} {lhs}, {rhs}",
+                llvm_val_type(&lt)
+            ));
             let out = self.fresh_tmp();
             self.emit_line(format!("  {out} = zext i1 {cmp} to i8"));
             return Ok((out, ValType::Bool));
@@ -3508,7 +3552,7 @@ fn llvm_val_type(ty: &ValType) -> &'static str {
     match ty {
         ValType::Double => "double",
         ValType::Number(n) => numeric::llvm(*n),
-        ValType::Int => "i64",
+        ValType::Tag(_) | ValType::Int => "i64",
         ValType::Bool => "i8",
         ValType::String
         | ValType::Decimal

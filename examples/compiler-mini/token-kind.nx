@@ -1,0 +1,9 @@
+enum TokenKind {
+  Let;
+  Identifier;
+  Equal;
+  Integer;
+  Plus;
+  Semicolon;
+  Eof;
+}

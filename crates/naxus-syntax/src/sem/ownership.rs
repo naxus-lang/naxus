@@ -12,6 +12,7 @@ use crate::sem::types::{MethodTypes, ValType, infer_expr};
 pub(super) struct Ownership {
     pub moved: HashSet<String>,
     borrowed: HashSet<String>,
+    pattern_loans: HashSet<String>,
     // 借用先がスコープを抜けるまで、所有元を短いスコープへ移せない。
     borrowed_owners: HashSet<String>,
 }
@@ -28,6 +29,42 @@ fn is_non_copy_type(ty: &ValType) -> bool {
 }
 
 impl Ownership {
+    pub fn match_subject(&mut self, subject: &Expr, binding: Option<&str>) {
+        self.borrow_source(subject);
+        if let Some(name) = binding {
+            self.borrowed.insert(name.into());
+            self.pattern_loans.insert(name.into());
+        }
+    }
+
+    fn pattern_source<'a>(&self, mut expr: &'a Expr) -> Option<&'a str> {
+        while let Expr::Field { object, .. } = expr {
+            expr = object;
+        }
+        match expr {
+            Expr::Variable { name, .. } if self.pattern_loans.contains(name) => Some(name),
+            Expr::Ternary {
+                then_expr,
+                else_expr,
+                ..
+            } => self
+                .pattern_source(then_expr)
+                .or_else(|| self.pattern_source(else_expr)),
+            _ => None,
+        }
+    }
+
+    fn check_storage(&self, value: &Expr, ty: &ValType) -> Result<(), Diagnostic> {
+        if is_non_copy_type(ty)
+            && let Some(name) = self.pattern_source(value)
+        {
+            return Err(Diagnostic::new(format!(
+                "match で借用した {name} を所有フィールドに格納できません"
+            )));
+        }
+        Ok(())
+    }
+
     /// クエリの中間式を単独で型推論せずに、全ての部分式の使用を検査する。
     pub fn check_uses(
         &mut self,
@@ -45,8 +82,19 @@ impl Ownership {
                     ));
                 }
             }
+            Expr::Variant { args, .. } => {
+                for arg in args.iter().flatten() {
+                    self.check_uses(arg, types, where_at)?;
+                    if self.pattern_source(arg).is_some() {
+                        self.check_storage(arg, &infer_expr(types, arg, where_at)?)?;
+                    }
+                }
+            }
             Expr::Assign { name, value } => {
-                check(value)?;
+                if self.pattern_loans.contains(name) {
+                    return Err(err(where_at, "match の束縛には再代入できません"));
+                }
+                self.check_uses(value, types, where_at)?;
                 if matches!(
                     types.locals.get(name),
                     Some(ValType::Slice(_) | ValType::Array { .. })
@@ -125,6 +173,7 @@ impl Ownership {
                         continue;
                     }
                     let vt = infer_expr(types, value, where_at)?;
+                    self.check_storage(value, &vt)?;
                     if into_object
                         && matches!(
                             vt,
@@ -226,10 +275,18 @@ impl Ownership {
                     ));
                 }
                 self.borrowed.insert(name.to_owned());
+                if self.pattern_source(expr).is_some() {
+                    self.pattern_loans.insert(name.to_owned());
+                }
                 self.borrow_source(expr);
                 Ok(())
             }
-            Some(Expr::New { .. } | Expr::TupleLit { .. } | Expr::MethodCall { .. }) => Ok(()),
+            Some(
+                Expr::Variant { .. }
+                | Expr::New { .. }
+                | Expr::TupleLit { .. }
+                | Expr::MethodCall { .. },
+            ) => Ok(()),
             None => Err(err(
                 where_at,
                 format!("非コピー型の変数 `{name}` には初期化式が必要です"),
@@ -302,7 +359,10 @@ impl Ownership {
         }
         match expr {
             Expr::Variable { name, .. } => self.move_local(name, params, "return", where_at),
-            Expr::New { .. } | Expr::StructLit { .. } | Expr::MethodCall { .. } => Ok(()),
+            Expr::Variant { .. }
+            | Expr::New { .. }
+            | Expr::StructLit { .. }
+            | Expr::MethodCall { .. } => Ok(()),
             Expr::Index { .. } => Ok(()),
             Expr::Field { .. } if binding(expr, ty) == Action::Copy => Ok(()),
             Expr::Field { field, .. } => Err(err(
@@ -443,6 +503,7 @@ pub enum Resource {
     List(String),
     Map(String),
     Object(String),
+    Variant(String),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -472,6 +533,15 @@ impl Plan {
             slot: &mut usize,
             out: &mut Vec<(usize, Resource)>,
         ) {
+            if structs[name].is_enum() {
+                if structs[name].tag_only() {
+                    *slot += 1;
+                } else {
+                    out.push((*slot, Resource::Variant(name.into())));
+                    *slot += 2;
+                }
+                return;
+            }
             for f in &structs[name].fields {
                 *slot += usize::from(
                     f.nullable && !matches!(f.type_name.as_str(), "string" | "decimal"),

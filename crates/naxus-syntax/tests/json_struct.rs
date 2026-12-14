@@ -7,6 +7,7 @@ use naxus_syntax::{CoercedField, JsonCoerceError, parse_json_body_for_struct};
 
 fn user_decl() -> StructDecl {
     StructDecl {
+        variants: Vec::new(),
         application: None,
         decorators: vec![],
         name: "User".to_string(),
@@ -43,6 +44,7 @@ fn json_nested_struct_field() {
     #[allow(clippy::too_many_lines)]
     fn profile_decl() -> naxus_syntax::ast::StructDecl {
         naxus_syntax::ast::StructDecl {
+            variants: Vec::new(),
             application: None,
             decorators: vec![],
             name: "Profile".to_string(),
@@ -56,6 +58,7 @@ fn json_nested_struct_field() {
         }
     }
     let user = naxus_syntax::ast::StructDecl {
+        variants: Vec::new(),
         application: None,
         decorators: vec![],
         name: "User".to_string(),

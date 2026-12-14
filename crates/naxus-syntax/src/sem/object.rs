@@ -84,7 +84,7 @@ pub fn returns_receiver(class: &ClassDecl, method: &MethodDecl) -> bool {
             .any(|e| matches!(e, Expr::This))
 }
 
-fn block_returns(block: &Block) -> Vec<&Expr> {
+pub(super) fn block_returns(block: &Block) -> Vec<&Expr> {
     let mut out = Vec::new();
     for stmt in &block.stmts {
         stmt_returns(stmt, &mut out);
@@ -96,6 +96,11 @@ fn stmt_returns<'a>(stmt: &'a Stmt, out: &mut Vec<&'a Expr>) {
     match stmt {
         Stmt::Throw(_) => (),
         Stmt::Return(e) => out.push(e),
+        Stmt::Match { arms, .. } => {
+            for arm in arms {
+                out.extend(block_returns(&arm.body));
+            }
+        }
         Stmt::If {
             then_branch,
             else_branch,

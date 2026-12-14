@@ -1,9 +1,10 @@
+import { TokenKind } from './token-kind.nx';
 import { Token } from './token.nx';
 import { Expression } from './expression.nx';
 import { SyntaxError } from './syntax-error.nx';
 
 class Parser {
-  expect(tokens: List<Token>, index: int, kind: string): void {
+  expect(tokens: List<Token>, index: int, kind: TokenKind): void {
     if (index >= tokens.length()) { throw new SyntaxError { offset: u64(index) }; }
     if (tokens[index].kind != kind) {
       throw new SyntaxError { offset: tokens[index].offset };
@@ -11,14 +12,14 @@ class Parser {
   }
 
   parse(tokens: List<Token>): Expression {
-    this.expect(tokens, 0, "let");
-    this.expect(tokens, 1, "identifier");
-    this.expect(tokens, 2, "=");
-    this.expect(tokens, 3, "integer");
-    this.expect(tokens, 4, "+");
-    this.expect(tokens, 5, "integer");
-    this.expect(tokens, 6, ";");
-    this.expect(tokens, 7, "EOF");
+    this.expect(tokens, 0, TokenKind.Let);
+    this.expect(tokens, 1, TokenKind.Identifier);
+    this.expect(tokens, 2, TokenKind.Equal);
+    this.expect(tokens, 3, TokenKind.Integer);
+    this.expect(tokens, 4, TokenKind.Plus);
+    this.expect(tokens, 5, TokenKind.Integer);
+    this.expect(tokens, 6, TokenKind.Semicolon);
+    this.expect(tokens, 7, TokenKind.Eof);
     return new Expression {
       name: tokens[1].text, left: tokens[3].text,
       operator: tokens[4].text, right: tokens[5].text

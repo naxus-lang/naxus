@@ -7,6 +7,7 @@ pub mod const_query;
 pub mod decimal;
 pub mod decorators;
 pub mod di;
+mod enums;
 pub mod generics;
 pub mod json;
 pub mod layout;

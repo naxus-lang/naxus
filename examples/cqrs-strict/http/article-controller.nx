@@ -1,3 +1,4 @@
+import { ArticleFilter } from '../article-filter.nx';
 import { QueryBus } from '../query-bus.nx';
 import { CreateArticle } from '../create-article.nx';
 import { UpdateArticle } from '../update-article.nx';
@@ -72,7 +73,7 @@ class ArticleController {
   @Get("")
   @UseInterceptor(ArticleErrors)
   list() {
-    let articles = this.queries.execute(new ListArticles { title: "" });
+    let articles = this.queries.execute(new ListArticles { filter: ArticleFilter.All });
     return new HttpResponse { status: 200.0, body: Json.encode(articles), contentType: "application/json" };
   }
 

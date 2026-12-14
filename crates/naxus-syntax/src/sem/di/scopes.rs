@@ -123,6 +123,12 @@ impl<'a> Roots<'a> {
                 self.bindings.pop();
             }
             Stmt::Block(b) => self.block(b)?,
+            Stmt::Match { subject, arms } => {
+                self.expr(subject)?;
+                for arm in arms {
+                    self.block(&arm.body)?;
+                }
+            }
             Stmt::If {
                 cond,
                 then_branch,
@@ -165,6 +171,11 @@ impl<'a> Roots<'a> {
 
     fn expr(&mut self, e: &Expr) -> Result<(), String> {
         match e {
+            Expr::Variant { args, .. } => {
+                for arg in args.iter().flatten() {
+                    self.expr(arg)?;
+                }
+            }
             Expr::MethodCall {
                 receiver,
                 method,

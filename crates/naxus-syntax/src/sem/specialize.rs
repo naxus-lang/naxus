@@ -189,7 +189,8 @@ fn result_type(ctx: &mut MethodTypes<'_>, name: &str) -> Result<ValType, Diagnos
             _ => super::array::sequence_type(&base, &args),
         };
     }
-    Ok(super::types::primitive_name_to_val(&name).unwrap_or(ValType::Struct(name)))
+    Ok(super::types::primitive_name_to_val(&name)
+        .unwrap_or_else(|| super::enums::named(ctx.di, &name)))
 }
 
 pub(super) fn call(

@@ -33,7 +33,7 @@ def execute(source, expected, code=0):
         run(["llvm-as", ir, "-o", "/dev/null"], check=True)
         text = ir.read_text()
         ir.write_text(text.replace("@malloc(", "@tracked_malloc(").replace("@free(", "@tracked_free("))
-        for opt in (["-O0", "-O2"] if suite in ("arrays", "generic-methods") else ["-O0"]):
+        for opt in (["-O0", "-O2"] if suite in ("arrays", "generic-methods", "enums") else ["-O0"]):
             run([*clang, opt, "-fsanitize=address", "-Wno-override-module", "-include", "scripts/track-alloc.h",
                  ir, "scripts/track-alloc.c", *runtime, "-o", exe], check=True)
             result = run([exe], text=True, capture_output=True)
@@ -170,7 +170,7 @@ elif suite == "generic-methods":
         if (index >= items.length()) { throw new SyntaxError { offset: u64(index) }; }
         return items[index];
       }
-      expect(tokens: List<Token>, index: int, kind: string): void {
+      expect(tokens: List<Token>, index: int, kind: TokenKind): void {
         let token = this.checkedAt(tokens, index);
         if (token.kind != kind) { throw new SyntaxError { offset: token.offset }; }
       }
@@ -191,6 +191,125 @@ elif suite == "generic-methods":
         return 0.0;
       }
     }""", "main.nx:4:27 !> 型パラメータ T が一致しません")
+
+elif suite == "enums":
+    copytree("examples/enums", root, dirs_exist_ok=True)
+    ir = execute(main.read_text(), "all\ntitle=\ntitle=Naxus\n")
+    assert "switch i64" in ir
+    put("kind.nx", "enum Kind { Begin; End; }")
+    put("box.nx", "struct Box<T> { value: T; }")
+    put("record.nx", "struct Record { id: int; name: string; tags: List<string>; }")
+    put("item.nx", """import { Record } from './record.nx';
+        import { Box } from './box.nx';
+        enum Item { Empty; Text(string); Row(Record); Number(Box<int>); Amount(decimal); Flag(boolean); Small(u8); }""")
+    put("packet.nx", """import { Item } from './item.nx';
+        struct Packet { ok: boolean; bytes: Array<u32, 3>; item: Item; }""")
+    put("message.nx", """import { Packet } from './packet.nx';
+        enum Message { Send(Packet); Skip; }""")
+    put("entry.nx", """import { Item } from './item.nx';
+        import { Kind } from './kind.nx';
+        struct Entry { kind: Kind; item: Item; tail: string; }""")
+    imports = """import { Kind } from './kind.nx';
+    import { Box } from './box.nx';
+    import { Item } from './item.nx';
+    import { Entry } from './entry.nx';
+    import { Packet } from './packet.nx';
+    import { Message } from './message.nx';
+    import { Record } from './record.nx';
+    """
+    app = imports + """class App {
+      marker(): Kind { console.log("once"); return Kind.Begin; }
+      pass<T>(k: T): T { return k; }
+      decode<T>(k: Kind, text: string): List<T> {
+        match (k) {
+          .Begin => { return Json.decode<List<T>>(text); }
+          .End => { return new List<T> {}; }
+        }
+      }
+      read<T>(item: T): string {
+        match (item) {
+          .Row(row) => { return row.name + row.tags[0]; }
+          .Text(text) => { return text; }
+          .Number(box) => { console.log(box.value); return "number"; }
+          .Amount(amount) => { console.log(amount); return "decimal"; }
+          .Flag(flag) => { if (flag) { return "yes"; } return "no"; }
+          .Small(byte) => { console.log(byte); return "byte"; }
+          .Empty => { return "empty"; }
+        }
+      }
+      make(): Item {
+        return Item.Row(new Record { id: 1, name: "n" + "x", tags: this.tags() });
+      }
+      tags(): List<string> { let tags = new List<string> {}; tags.add("!"); return tags; }
+      run() {
+        let box = new Box { value: this.pass(Kind.End) };
+        match (this.marker()) {
+          .Begin => {
+            match (box.value) {
+              .End => {
+                let items = this.decode<Record>(Kind.Begin, "[]");
+                if (items.length() != 0) { return 1.0; }
+                console.log("begin");
+              }
+              .Begin => { return 1.0; }
+            }
+          }
+          .End => { return 1.0; }
+        }
+        let packet = new Packet { ok: true, bytes: [u32(7), u32(8), u32(9)], item: this.make() };
+        match (Message.Send(packet)) {
+          .Send(p) => {
+            if (p.bytes[2] != u32(9)) { return 1.0; }
+            console.log(this.read(p.item));
+          }
+          .Skip => { return 1.0; }
+        }
+        console.log(this.read(packet.item));
+        let rows = new List<Entry> {};
+        for (let i = 0; i < 10; i = i + 1) {
+          let entry = new Entry { kind: Kind.Begin, item: this.make(), tail: "last" };
+          rows.add(entry);
+        }
+        let saved = rows[0].item;
+        rows[0] = new Entry { kind: Kind.End, item: Item.Text("a" + "b"), tail: "t" };
+        if (rows[0].kind != Kind.End) { return 1.0; }
+        console.log(this.read(saved));
+        console.log(this.read(saved));
+        console.log(this.read(rows[0].item));
+        console.log(this.read(Item.Empty));
+        console.log(this.read(Item.Number(new Box { value: 27 })));
+        console.log(this.read(Item.Amount(1.20m + 0.1m)));
+        console.log(this.read(Item.Flag(true)));
+        console.log(this.read(Item.Small(u8(42))));
+        return 0.0;
+      }
+    }"""
+    ir = execute(app, "once\nbegin\nnx!\nnx!\nnx!\nnx!\nab\nempty\n27\nnumber\n1.3\ndecimal\nyes\n42\nbyte\n")
+    assert "@naxus_json_decode_list_Record(" in ir
+    assert ir.count("call i64 @App_marker(") == 1
+    put("failure.nx", "struct Failure { reason: string; }")
+    put("errors.nx", """import { Interceptor } from 'stdlib/di/interceptor';
+    import { Failure } from './failure.nx';
+    @Interceptor() class Errors {
+      error(e: Failure): double { console.log(e.reason); return 1.0; }
+    }""")
+    app = """import { ArticleFilter } from './article-filter.nx';
+    import { UseInterceptor } from 'stdlib/di/use-interceptor';
+    import { Failure } from './failure.nx';
+    import { Errors } from './errors.nx';
+    class App {
+      constructor(private errors: Errors) {}
+      fail(): string { throw new Failure { reason: "init" }; }
+      @UseInterceptor(Errors)
+      run() {
+        match (ArticleFilter.Title("nx" + "!")) {
+          .All => { return 2.0; }
+          .Title(s) => { throw new Failure { reason: s }; }
+        }
+      }
+    }"""
+    execute(app, "nx!\n", 1)
+    execute(app.replace('"nx" + "!"', "this.fail()"), "init\n", 1)
 
 elif suite == "arrays":
     ir = execute(Path("examples/arrays/main.nx").read_text(), "7\n8\n")

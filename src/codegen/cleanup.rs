@@ -31,23 +31,30 @@ fn list_drop(element: &str, value: &str) -> String {
 
 // The backend flattens embedded structs. Walk the actual slots, not byte
 // offsets inferred from a standalone instance of the nested type.
-pub(super) fn owned_fields(
-    di: &ResolvedDi,
-    name: &str,
-    start: usize,
-    out: &mut Vec<(usize, String)>,
-) {
+pub(super) fn emit_field_drops(out: &mut String, di: &ResolvedDi, name: &str, base: &str) {
     use naxus_syntax::ownership::Resource::*;
-    for (offset, resource) in &di.ownership.fields[name] {
-        let slot = start + offset;
+    for (slot, resource) in di.ownership.fields[name].iter().rev() {
+        writeln!(
+            out,
+            "  %field.{slot} = getelementptr %{name}, ptr {base}, i32 0, i32 {slot}"
+        )
+        .unwrap();
         let val = format!("%value.{slot}");
         let action = match resource {
+            Variant(ty) => {
+                writeln!(out, "  call void @nx.variant.drop.{ty}(ptr %field.{slot})").unwrap();
+                continue;
+            }
             String => format!("@naxus_string_free(ptr {val})"),
             Map(_) => format!("@naxus_map_free(ptr {val})"),
             List(ty) => list_drop(ty, &val),
             Object(nested) => format!("@naxus_drop_object_{nested}(ptr {val})"),
         };
-        out.push((slot, action));
+        writeln!(
+            out,
+            "  {val} = load ptr, ptr %field.{slot}, align 8\n  call void {action}"
+        )
+        .unwrap();
     }
 }
 
@@ -71,6 +78,10 @@ fn emit_copy(out: &mut String, di: &ResolvedDi, name: &str) {
     .unwrap();
     for (slot, r) in &di.ownership.fields[name] {
         let clone = match r {
+            Resource::Variant(ty) => {
+                writeln!(out,"  %field{slot} = getelementptr %{name}, ptr %dst, i32 0, i32 {slot}\n  call void @nx.variant.clone.{ty}(ptr %field{slot})").unwrap();
+                continue;
+            }
             Resource::String => format!("@naxus_string_dup(ptr %old{slot})"),
             Resource::Map(ty) | Resource::List(ty) => {
                 let callback = if di.structs.contains_key(ty) {
@@ -129,28 +140,18 @@ pub(super) fn emit_drop_functions(out: &mut String, di: &ResolvedDi) {
         if !di.structs[name].type_params.is_empty() || name.starts_with("obj.") {
             continue;
         }
+        let st = &di.structs[name];
+        if st.is_enum() && !st.tag_only() {
+            super::enums::emit_helpers(out, di, st);
+        }
         emit_copy(out, di, name);
-        let mut fields = Vec::new();
-        owned_fields(di, name, 0, &mut fields);
         writeln!(
             out,
             "define internal void @naxus_drop_fields_{name}(ptr %row) {{"
         )
         .unwrap();
         out.push_str("entry:\n  %empty = icmp eq ptr %row, null\n  br i1 %empty, label %done, label %drop\ndrop:\n");
-        for (slot, call) in fields.into_iter().rev() {
-            writeln!(
-                out,
-                "  %field.{slot} = getelementptr %{name}, ptr %row, i32 0, i32 {slot}"
-            )
-            .unwrap();
-            writeln!(
-                out,
-                "  %value.{slot} = load ptr, ptr %field.{slot}, align 8"
-            )
-            .unwrap();
-            writeln!(out, "  call void {call}").unwrap();
-        }
+        emit_field_drops(out, di, name, "%row");
         out.push_str("  br label %done\ndone:\n  ret void\n}\n\n");
     }
 }

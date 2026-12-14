@@ -87,6 +87,10 @@ impl Parser {
         };
         let decl = if self.check(&Token::Struct) {
             FileDecl::Struct(self.parse_struct_decl(decorators)?)
+        } else if decorators.is_empty()
+            && matches!(self.token_at(0),Some(Token::Ident(s)) if s=="enum")
+        {
+            FileDecl::Enum(self.parse_enum_decl()?)
         } else if let Some(kind) = kind {
             FileDecl::Class(self.parse_class_decl(kind, decorators)?)
         } else if !decorators.is_empty() {
@@ -100,9 +104,8 @@ impl Parser {
         } else if matches!(self.token_at(0),Some(Token::Ident(s)) if s=="const") {
             return Err(self.err_here("const は namespace 内に宣言してください"));
         } else {
-            return Err(
-                self.err_here("class / struct / object / namespace / extern の定義が必要です")
-            );
+            return Err(self
+                .err_here("class / struct / enum / object / namespace / extern の定義が必要です"));
         };
         if !self.at_end() {
             return Err(self.err_here("1 ファイル 1 トップレベル型: 余分な入力があります"));
@@ -111,6 +114,42 @@ impl Parser {
             imports,
             decl,
             constants: std::mem::take(&mut self.constants),
+        })
+    }
+
+    fn parse_enum_decl(&mut self) -> Result<StructDecl, ParseError> {
+        self.advance();
+        let name = self.expect_type_name("enum 名")?;
+        self.expect(&Token::LBrace, "{")?;
+        let mut variants = Vec::new();
+        while !self.check(&Token::RBrace) && !self.at_end() {
+            let (variant, span) = self.expect_ident_spanned("enum の選択肢")?;
+            let payload = if self.check(&Token::LParen) {
+                self.advance();
+                let ty = format_type_ref(&self.parse_type_ref(false)?);
+                self.expect(&Token::RParen, "enum の選択肢が持てる値は 1 個です")?;
+                Some(ty)
+            } else {
+                None
+            };
+            self.expect(&Token::Semi, ";")?;
+            variants.push(crate::ast::EnumVariant {
+                name: variant,
+                span,
+                payload,
+            });
+        }
+        if variants.is_empty() {
+            return Err(self.err_here("enum には選択肢が必要です"));
+        }
+        self.expect(&Token::RBrace, "}")?;
+        Ok(StructDecl {
+            name,
+            variants,
+            application: None,
+            decorators: vec![],
+            type_params: vec![],
+            fields: vec![],
         })
     }
 
@@ -159,6 +198,7 @@ impl Parser {
             return Err(self.err_here("struct には 1 個以上のフィールドが必要です"));
         }
         Ok(StructDecl {
+            variants: Vec::new(),
             application: None,
             decorators,
             name,
@@ -484,7 +524,65 @@ impl Parser {
         Ok(Block { stmts, spans })
     }
 
+    fn parse_match(&mut self) -> Result<Stmt, ParseError> {
+        self.advance();
+        self.expect(&Token::LParen, "(")?;
+        let subject = self.parse_expr()?;
+        self.expect(&Token::RParen, ")")?;
+        self.expect(&Token::LBrace, "{")?;
+        let mut arms = Vec::new();
+        while !self.check(&Token::RBrace) && !self.at_end() {
+            self.expect(&Token::Dot, "match には .選択肢 を指定してください")?;
+            let (variant, span) = self.expect_ident_spanned("選択肢")?;
+            let binding = if self.check(&Token::LParen) {
+                self.advance();
+                let name = self.expect_ident("束縛名または _")?;
+                self.expect(&Token::RParen, ")")?;
+                Some(name)
+            } else {
+                None
+            };
+            if !self.check_op("=>") {
+                return Err(self.err_here("=>"));
+            }
+            self.advance();
+            arms.push(crate::ast::MatchArm {
+                variant,
+                span,
+                binding,
+                body: self.parse_block()?,
+            });
+        }
+        self.expect(&Token::RBrace, "}")?;
+        Ok(Stmt::Match { subject, arms })
+    }
+
+    fn starts_match(&self) -> bool {
+        if !matches!(self.token_at(0),Some(Token::Ident(s)) if s=="match")
+            || self.token_at(1) != Some(&Token::LParen)
+        {
+            return false;
+        }
+        let mut depth = 0;
+        for (i, t) in self.tokens[self.pos..].iter().enumerate().skip(1) {
+            match t.token {
+                Token::LParen => depth += 1,
+                Token::RParen => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return self.token_at(i + 1) == Some(&Token::LBrace);
+                    }
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
+        if self.starts_match() {
+            return self.parse_match();
+        }
         if self.check(&Token::Let) {
             return self.parse_let_stmt();
         }

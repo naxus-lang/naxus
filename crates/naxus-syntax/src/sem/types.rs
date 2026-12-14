@@ -33,6 +33,8 @@ const KV_BUILTIN: &str = "Kv";
 pub enum ValType {
     /// Opaque, borrowed payload of a thrown struct.
     Error,
+    /// Payload-free enum. Enums with payloads use the owned aggregate ABI.
+    Tag(String),
     Double,
     Int,
     Number(crate::Numeric),
@@ -83,7 +85,7 @@ fn resolve_named_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagn
         .get(type_name)
         .is_some_and(|s| s.type_params.is_empty())
     {
-        return Ok(ValType::Struct(type_name.to_string()));
+        return Ok(super::enums::named(di, type_name));
     }
     if crate::sem::object::runtime_object(di, type_name).is_some() {
         return Ok(ValType::Object(type_name.to_string()));
@@ -104,7 +106,7 @@ fn resolve_method_return_type(di: &ResolvedDi, type_name: &str) -> Result<ValTyp
         .get(&base)
         .is_some_and(|s| s.type_params.is_empty())
     {
-        return Ok(ValType::Struct(base));
+        return Ok(super::enums::named(di, &base));
     }
     if crate::sem::object::runtime_object(di, &base).is_some() {
         return Ok(ValType::Object(base));
@@ -176,7 +178,7 @@ pub fn format_val_type(ty: &ValType) -> String {
                 .join(", ")
         ),
         ValType::Nullable(inner) => format!("{}?", format_val_type(inner)),
-        ValType::Struct(name) => name.clone(),
+        ValType::Struct(name) | ValType::Tag(name) => name.clone(),
         ValType::ClassInstance(name) | ValType::Object(name) => name.clone(),
         ValType::Double => "double".to_string(),
         ValType::Int => "int".to_string(),
@@ -296,6 +298,9 @@ fn resolve_field_inner(
 }
 
 fn json_collection_element_allowed(di: &ResolvedDi, name: &str) -> bool {
+    if di.structs.get(name).is_some_and(StructDecl::is_enum) {
+        return false;
+    }
     is_primitive_type(name)
         || di
             .structs
@@ -304,6 +309,14 @@ fn json_collection_element_allowed(di: &ResolvedDi, name: &str) -> bool {
 }
 
 pub fn struct_field_decl_type(field: &StructField, di: &ResolvedDi) -> Result<ValType, Diagnostic> {
+    if field.nullable
+        && di
+            .structs
+            .get(&field.type_name)
+            .is_some_and(StructDecl::is_enum)
+    {
+        return Err(Diagnostic::new("nullable enum は未対応です"));
+    }
     let inner = resolve_field_inner(field, di, None)?;
     if field.nullable {
         Ok(ValType::Nullable(Box::new(inner)))
@@ -401,8 +414,8 @@ fn resolve_ffi_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagnos
     if let Some(v) = primitive_name_to_val(type_name) {
         return Ok(v);
     }
-    if di.structs.contains_key(type_name) {
-        return Ok(ValType::Struct(type_name.to_string()));
+    if di.structs.get(type_name).is_some_and(|d| !d.is_enum()) {
+        return Ok(super::enums::named(di, type_name));
     }
     Err(Diagnostic::new(format!(
         "extern の未知の型です: {type_name}"
@@ -513,12 +526,10 @@ fn infer_method_return_core(
     if let Some(rt) = &method.return_type_name {
         let declared = resolve_method_return_type(di, rt)?;
         if matches!(declared, ValType::Void) {
-            for stmt in &method.body.stmts {
-                if let Stmt::Return(_) = stmt {
-                    return Err(Diagnostic::new(format!(
-                        "{where_at}: void メソッドに return は書けません"
-                    )));
-                }
+            if !super::object::block_returns(&method.body).is_empty() {
+                return Err(Diagnostic::new(format!(
+                    "{where_at}: void メソッドに return は書けません"
+                )));
             }
             return finish_method_return_ty(ValType::Void, check_runtime_result, &where_at);
         }
@@ -755,6 +766,9 @@ fn resolve_method_param_type(di: &ResolvedDi, type_name: &str) -> Result<ValType
     } else {
         type_name
     };
+    if nullable && di.structs.get(base).is_some_and(StructDecl::is_enum) {
+        return Err(Diagnostic::new("nullable enum は未対応です"));
+    }
     if base == PG_CONNECTION_BUILTIN {
         let inner = ValType::PgConnectionInstance;
         return if nullable {
@@ -801,6 +815,23 @@ fn return_type_from_stmt(
     where_at: &str,
 ) -> Result<Option<ValType>, Diagnostic> {
     match stmt {
+        Stmt::Match { subject, arms } => {
+            let subject_ty = infer_expr(ctx, subject, where_at)?;
+            let bindings = super::enums::patterns(ctx.di, &subject_ty, arms)?;
+            let mut result = None;
+            for (arm, binding) in arms.iter().zip(bindings) {
+                let saved = ctx.locals.clone();
+                if let Some((name, ty)) = binding {
+                    ctx.locals.insert(name, ty);
+                }
+                if let Some(ty) = return_types_from_block(ctx, &arm.body, where_at)? {
+                    result =
+                        Some(merge_return_ty(where_at, result, ty).map_err(|d| d.at(arm.span))?);
+                }
+                ctx.locals = saved;
+            }
+            Ok(result)
+        }
         Stmt::Throw(_) => Ok(None),
         Stmt::Return(expr) => Ok(Some(infer_expr(ctx, expr, where_at)?)),
         Stmt::Let {
@@ -993,6 +1024,13 @@ fn infer_receiver(
     where_at: &str,
 ) -> Result<ValType, Diagnostic> {
     match expr {
+        Expr::Variant {
+            name,
+            variant,
+            args,
+            span,
+        } => super::enums::construct(ctx, name, variant, args.as_deref(), where_at)
+            .map_err(|d| if d.line.is_some() { d } else { d.at(*span) }),
         Expr::Number(_) => Ok(ValType::Double),
         Expr::Int(_) => Ok(ValType::Int),
         Expr::Bool(_) => Ok(ValType::Bool),
@@ -1082,6 +1120,15 @@ fn infer_receiver(
             if matches!(op.as_str(), "==" | "!=") && lt == ValType::String && rt == ValType::String
             {
                 return Ok(ValType::Double);
+            }
+            if matches!(lt, ValType::Tag(_)) || matches!(rt, ValType::Tag(_)) {
+                if lt == rt && matches!(op.as_str(), "==" | "!=") {
+                    return Ok(ValType::Bool);
+                }
+                return Err(err(
+                    where_at,
+                    "enum は同じ型の値どうしで == と != のみ使えます",
+                ));
             }
             if lt == ValType::Bool && rt == ValType::Bool {
                 if matches!(op.as_str(), "==" | "!=") {
@@ -1490,13 +1537,14 @@ fn infer_receiver(
                         .get(name)
                         .or_else(|| ctx.di.structs.get(name));
                     if !decl.is_some_and(|s| {
-                        s.fields.iter().all(|f| {
-                            !f.nullable
-                                && matches!(
-                                    f.type_name.as_str(),
-                                    "int" | "double" | "boolean" | "string" | "decimal"
-                                )
-                        })
+                        !s.is_enum()
+                            && s.fields.iter().all(|f| {
+                                !f.nullable
+                                    && matches!(
+                                        f.type_name.as_str(),
+                                        "int" | "double" | "boolean" | "string" | "decimal"
+                                    )
+                            })
                     }) {
                         return Err(span_diag(
                             span,
@@ -2086,6 +2134,12 @@ fn infer_new_struct(
         .structs
         .get(type_name)
         .ok_or_else(|| span_diag(span, format!("struct `{type_name}` が見つかりません")))?;
+    if decl.is_enum() {
+        return Err(span_diag(
+            span,
+            "enum は new を使わず選択肢を指定してください",
+        ));
+    }
     let mut inferred_fields = HashMap::new();
     let inst_name = if decl.type_params.is_empty() {
         if !type_args.is_empty() {
@@ -2498,6 +2552,9 @@ fn infer_json_decode(
         let Some(decl) = ctx.di.structs.get(name) else {
             continue;
         };
+        if decl.is_enum() {
+            return Err(span_diag(span, "Json.decode の enum は未対応です"));
+        }
         for field in &decl.fields {
             let ty = field.type_args.last().unwrap_or(&field.type_name);
             if field.type_name == "Array" {
@@ -2897,6 +2954,7 @@ pub(super) fn register_error(
     ctx.extra_structs
         .entry(name.into())
         .or_insert_with(|| StructDecl {
+            variants: Vec::new(),
             application: None,
             name: name.into(),
             decorators: vec![],

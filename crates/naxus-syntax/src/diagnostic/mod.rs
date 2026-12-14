@@ -125,13 +125,25 @@ impl crate::ast::ClassDecl {
 /// Single frontend used by check, compile and the language server.
 pub fn analyze_file(
     path: &std::path::Path,
-    mut warn: impl FnMut(&Diagnostic),
+    warn: impl FnMut(&Diagnostic),
 ) -> Result<(crate::Program, crate::di::ResolvedDi), Diagnostic> {
+    analyze_file_with_phases(path, warn, |_| {})
+}
+
+/// Report the start of each phase without putting clocks or CLI output in the LSP.
+pub fn analyze_file_with_phases(
+    path: &std::path::Path,
+    mut warn: impl FnMut(&Diagnostic),
+    mut begin: impl FnMut(&'static str),
+) -> Result<(crate::Program, crate::di::ResolvedDi), Diagnostic> {
+    begin("load");
     let program = crate::load_program(path).map_err(Diagnostic::from_loader)?;
+    begin("resolve");
     let mut di = crate::resolve(&program).map_err(Diagnostic::from_loader)?;
     for warning in &di.warnings {
         warn(warning);
     }
+    begin("check");
     crate::check(&mut di)?;
     Ok((program, di))
 }

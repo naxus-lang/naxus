@@ -32,12 +32,20 @@ pub(super) fn check_initializer(
 }
 
 pub fn bind_constants(class: &mut ClassDecl, visible: &HashSet<String>) -> Result<(), String> {
-    if visible.is_empty() {
+    bind_names(class, visible, &HashSet::new())
+}
+pub(super) fn bind_names(
+    class: &mut ClassDecl,
+    visible: &HashSet<String>,
+    enums: &HashSet<String>,
+) -> Result<(), String> {
+    if visible.is_empty() && enums.is_empty() {
         return Ok(());
     }
     for m in &mut class.methods {
         let mut bindings = Bindings {
             visible,
+            enums,
             aliases: HashMap::new(),
             names: m.params.iter().map(|p| p.name.clone()).collect(),
         };
@@ -51,6 +59,7 @@ pub fn bind_constants(class: &mut ClassDecl, visible: &HashSet<String>) -> Resul
 #[derive(Clone)]
 struct Bindings<'a> {
     visible: &'a HashSet<String>,
+    enums: &'a HashSet<String>,
     aliases: HashMap<String, String>,
     names: HashSet<String>,
 }
@@ -101,7 +110,24 @@ impl Bindings<'_> {
             Stmt::Throw(e) | Stmt::Expr(e) | Stmt::Return(e) | Stmt::SetField { value: e, .. } => {
                 self.expr(e)?
             }
-            Stmt::Block(b) | Stmt::WithScope { body: b, .. } => self.clone().block(b)?,
+            Stmt::Block(b) => self.clone().block(b)?,
+            Stmt::WithScope { binding, body, .. } => {
+                let mut scope = self.clone();
+                scope.names.insert(binding.clone());
+                scope.aliases.remove(binding);
+                scope.block(body)?;
+            }
+            Stmt::Match { subject, arms } => {
+                self.expr(subject)?;
+                for arm in arms {
+                    let mut scope = self.clone();
+                    if let Some(name) = &arm.binding {
+                        scope.names.insert(name.clone());
+                        scope.aliases.remove(name);
+                    }
+                    scope.block(&mut arm.body)?;
+                }
+            }
             Stmt::If {
                 cond,
                 then_branch,
@@ -146,6 +172,15 @@ impl Bindings<'_> {
             }
             Expr::Field { object, field } => {
                 if let Expr::Variable { name, span } = object.as_ref() {
+                    if !self.names.contains(name) && self.enums.contains(name) {
+                        *e = Expr::Variant {
+                            name: name.clone(),
+                            variant: field.clone(),
+                            args: None,
+                            span: span.unwrap_or_default(),
+                        };
+                        return Ok(());
+                    }
                     let qualified = format!("{name}.{field}");
                     if !self.names.contains(name) && self.visible.contains(&qualified) {
                         *e = Expr::Variable {
@@ -163,10 +198,30 @@ impl Bindings<'_> {
                 }
                 self.expr(value)?;
             }
-            Expr::MethodCall { receiver, args, .. } => {
+            Expr::MethodCall {
+                receiver,
+                method,
+                type_args,
+                args,
+                span,
+            } => {
                 self.expr(receiver)?;
-                for a in args {
+                for a in &mut *args {
                     self.expr(a)?;
+                }
+                if let Expr::Variable { name, .. } = receiver.as_ref()
+                    && !self.names.contains(name)
+                    && self.enums.contains(name)
+                {
+                    if !type_args.is_empty() {
+                        return Err("enum の選択肢に型引数は指定できません".into());
+                    }
+                    *e = Expr::Variant {
+                        name: name.clone(),
+                        variant: method.clone(),
+                        args: Some(std::mem::take(args)),
+                        span: span.unwrap_or_default(),
+                    };
                 }
             }
             Expr::Call { args, .. }

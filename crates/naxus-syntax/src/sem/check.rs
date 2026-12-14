@@ -153,7 +153,12 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
             let diagnostic =
                 |message: String| Diagnostic::new(message).located(&di.classes[class], layer.span);
             for (hook, ty) in &layer.typed_errors {
-                if ty != "Error" && !di.structs.get(ty).is_some_and(|s| s.type_params.is_empty()) {
+                if ty != "Error"
+                    && !di
+                        .structs
+                        .get(ty)
+                        .is_some_and(|s| !s.is_enum() && s.type_params.is_empty())
+                {
                     return Err(diagnostic(format!(
                         "class {class}.{method}(): error の引数 {ty} は具体的な struct または Error です"
                     )));
@@ -417,6 +422,22 @@ impl MethodCheck<'_> {
     }
 }
 
+fn merge_paths(
+    ctx: &mut MethodCheck<'_>,
+    paths: impl IntoIterator<Item = Option<HashSet<String>>>,
+) -> Flow {
+    let mut continuing = paths.into_iter().flatten();
+    let Some(mut moved) = continuing.next() else {
+        return Flow::Returns;
+    };
+    for path in continuing {
+        moved.extend(path);
+    }
+    moved.retain(|n| ctx.locals.contains(n));
+    ctx.ownership.moved = moved;
+    Flow::Continues
+}
+
 fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<Flow, Diagnostic> {
     match stmt {
         Stmt::Let {
@@ -470,6 +491,9 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
             } else {
                 inferred.unwrap_or(ValType::Double)
             };
+            if init.is_none() && matches!(ty, ValType::Tag(_)) {
+                return Err(err(where_at, "enum には初期値が必要です"));
+            }
             ctx.ownership.bind(
                 name,
                 &ty,
@@ -642,12 +666,36 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
         Stmt::Expr(expr) => {
             check_expr(ctx, expr, where_at)?;
         }
+        Stmt::Match { subject, arms } => {
+            let ty = check_expr(ctx, subject, where_at)?;
+            let bindings = super::enums::patterns(ctx.di, &ty, arms)?;
+            let mut paths = Vec::new();
+            for (arm, binding) in arms.iter().zip(bindings) {
+                let mut branch = ctx.child();
+                if let Some((name, ty)) = &binding {
+                    if branch.params.contains(name) || !branch.locals.insert(name.clone()) {
+                        return Err(
+                            err(where_at, format!("変数 {name} はすでに宣言されています"))
+                                .at(arm.span),
+                        );
+                    }
+                    branch.local_types.insert(name.clone(), ty.clone());
+                }
+                if matches!(ty, ValType::Struct(_)) {
+                    branch
+                        .ownership
+                        .match_subject(subject, binding.as_ref().map(|(n, _)| n.as_str()));
+                }
+                paths.push(check_block(&mut branch, &arm.body, where_at)?);
+            }
+            return Ok(merge_paths(ctx, paths));
+        }
         Stmt::If {
             cond,
             then_branch,
             else_branch,
         } => {
-            check_expr(ctx, cond, where_at)?;
+            check_condition(ctx, cond, where_at)?;
             let narrowed = null_checked_local(cond).and_then(|name| {
                 match ctx.local_types.get(&name).cloned() {
                     Some(ValType::Nullable(inner)) => Some((name, *inner)),
@@ -674,14 +722,7 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
                     ctx.local_types.insert(name, saved);
                 }
             }
-            ctx.ownership.moved = match (then_moves, else_moves) {
-                (Some(mut a), Some(b)) => {
-                    a.extend(b);
-                    a
-                }
-                (Some(moved), None) | (None, Some(moved)) => moved,
-                (None, None) => return Ok(Flow::Returns),
-            };
+            return Ok(merge_paths(ctx, [then_moves, else_moves]));
         }
         Stmt::For {
             init,
@@ -694,7 +735,7 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
                 check_stmt(&mut loop_ctx, init, where_at)?;
             }
             if let Some(c) = cond {
-                check_expr(&mut loop_ctx, c, where_at)?;
+                check_condition(&mut loop_ctx, c, where_at)?;
             }
             if let Some(moved) = check_block(&mut loop_ctx, body, where_at)? {
                 // 反復のたびに宣言し直されない所有元は、次の反復でも必要。
@@ -750,6 +791,13 @@ fn borrowed_chain(ctx: &mut MethodCheck<'_>, expr: &Expr) -> Option<String> {
         locals: ctx.local_types.clone(),
     };
     crate::sem::object::borrowed_chain_root(&mut types, expr)
+}
+
+fn check_condition(ctx: &mut MethodCheck<'_>, expr: &Expr, at: &str) -> Result<(), Diagnostic> {
+    if !super::types::is_condition_type(&check_expr(ctx, expr, at)?) {
+        return Err(err(at, "条件式には数値または boolean が必要です"));
+    }
+    Ok(())
 }
 
 fn check_expr(

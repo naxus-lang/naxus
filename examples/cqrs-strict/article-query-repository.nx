@@ -34,10 +34,18 @@ class ArticleQueryRepository {
   }
 
   list(query: ListArticles): List<Article> {
-    let articles = Tables.articles;
-    if (query.title != "") {
-      return this.decodeRows<Article>(this.db.whereEqual("id,slug,title,description,body,createdAt,updatedAt,version:articles", "title", query.title), "list");
+    match (query.filter) {
+      .All => { return this.all(); }
+      .Title(title) => { return this.byTitle(title); }
     }
+  }
+
+  byTitle(title: string): List<Article> {
+    return this.decodeRows<Article>(this.db.whereEqual("id,slug,title,description,body,createdAt,updatedAt,version:articles", "title", title), "list");
+  }
+
+  all(): List<Article> {
+    let articles = Tables.articles;
     return this.db.from(articles).select(articles.id, articles.slug, articles.title, articles.description, articles.body, articles.createdAt, articles.updatedAt, articles.version).many();
   }
 }

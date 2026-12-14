@@ -131,6 +131,7 @@ impl<'a> Constructors<'a> {
             instances.insert(
                 source_type.clone(),
                 StructDecl {
+                    variants: Vec::new(),
                     application: None,
                     name: source_type.clone(),
                     decorators: vec![],

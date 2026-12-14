@@ -109,6 +109,12 @@ impl Rewrite<'_> {
                 self.expr(e)?
             }
             Stmt::WithScope { body, .. } | Stmt::Block(body) => self.block(body)?,
+            Stmt::Match { subject, arms } => {
+                self.expr(subject)?;
+                for arm in arms {
+                    self.block(&mut arm.body)?;
+                }
+            }
             Stmt::If {
                 cond,
                 then_branch,
@@ -142,6 +148,11 @@ impl Rewrite<'_> {
     }
     fn expr(&mut self, e: &mut Expr) -> Result<(), Diagnostic> {
         match e {
+            Expr::Variant { args, .. } => {
+                for arg in args.iter_mut().flatten() {
+                    self.expr(arg)?;
+                }
+            }
             Expr::New {
                 type_name,
                 type_args,

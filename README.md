@@ -29,6 +29,32 @@ console.log(1m.divide(3m, 2, RoundingMode.HalfEven)); // 0.33
 
 [使い方とサンプル](packages/naxus-cqrs/README.md) では、通常の DI、Query・Command の分離、依存する層の順序を検査する構成を比較できます。Handler の登録と Bus の生成規則は `.nx` で定義します。
 
+## enum と match
+
+[記事一覧](examples/cqrs-strict/article-query-repository.nx) では、[ArticleFilter](examples/cqrs-strict/article-filter.nx) で全件取得とタイトルの完全一致を区別します。`ArticleFilter.Title("")` は空文字のタイトルだけを選びます。
+
+```nx
+match (query.filter) {
+  .All => { return this.all(); }
+  .Title(title) => { return this.byTitle(title); }
+}
+```
+
+全ての選択肢を 1 回ずつ記述します。値を使わない場合は `.Title(_)` と書けます。対象は 1 回だけ評価され、分岐後も使用できます。取り出した struct は分岐内で借用します。[最小の例](examples/enums/main.nx) は `mise run aot-enums` で検証できます。
+
+値を持たない [TokenKind](examples/compiler-mini/token-kind.nx) は同じ型どうしで `==` と `!=` を使えます。コレクションには [Token](examples/compiler-mini/token.nx) のように enum をフィールドに持つ struct を格納します。enum を直接要素にする List・Map や自動 JSON 変換には未対応です。
+
+## コンパイル時間と IR の再現性
+
+```sh
+mise run build
+target/debug/naxus check examples/compiler-mini/main.nx --timings
+target/debug/naxus compile examples/cqrs-strict/main.nx --timings -o out/cqrs.ll
+mise run bench-compile
+```
+
+`--timings` を付けると、読み込みと構文解析、依存解決、意味解析、IR 生成、書き出しの所要時間と合計をマイクロ秒単位で標準エラーに表示します。`check` は意味解析までです。`bench-compile` はリリース版で予備実行後の 11 回の中央値を表示します。プロセス起動や外部ツールでの最適化・リンクは含みません。各回に全体をビルドします。
+
 ## ジェネリックメソッドと型推論
 
 通常の class で型パラメータを宣言できます。戻り型は明示します。
@@ -70,6 +96,7 @@ console.log(tail[0]); // 129
 |---|---|
 | `mise run aot-ownership` | 入れ子の値の複製、初期化途中の例外、解放回数 |
 | `mise run aot-returns` | 値の返却、借用の診断、直接返却とローカル変数経由の LLVM IR |
+| `mise run aot-enums` | enum と match の分岐、複製、例外時の解放 |
 | `mise run aot-generic-methods` | 型推論、具体型ごとの生成数、復号と構文解析時の解放 |
 | `mise run aot-arrays` | 配列の独立性、借用、範囲外の例外、最適化前後のメモリ検査 |
 | `mise run aot-strings` | UTF-8 の文字数、バイト数、添字 |
@@ -136,6 +163,7 @@ cargo test -p naxus-syntax --test errors   # 診断メッセージの回帰（te
 | コマンド | 確認できること |
 |---|---|
 | `target/debug/naxus check examples/interceptors/main.nx` | `mise run build` 後に、IR を出力せずに compile と共通の意味解析を実行 |
+| `mise run check-determinism` | 別プロセスで生成した IR のバイト比較、計測と診断の確認 |
 | `mise run check-examples` | 全サンプルのコンパイル、LLVM IR の検証、失敗例の診断 |
 | `mise run aot-entries` | Interceptor、型付きエラー、トランザクション、DI の開始・終了。HTTP サーバーや DB の起動は不要 |
 | `mise run aot-pg-isolated` | 一時 PostgreSQL でクエリと SQL 失敗時の rollback を実行。PostgreSQL の開発環境と Python 3 が必要 |

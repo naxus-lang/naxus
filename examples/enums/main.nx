@@ -1,0 +1,18 @@
+import { ArticleFilter } from './article-filter.nx';
+
+class App {
+  describe(filter: ArticleFilter): string {
+    match (filter) {
+      .All => { return "all"; }
+      .Title(title) => { return "title=" + title; }
+    }
+  }
+
+  run() {
+    let filter = ArticleFilter.Title("Naxus");
+    console.log(this.describe(ArticleFilter.All));
+    console.log(this.describe(ArticleFilter.Title("")));
+    console.log(this.describe(filter));
+    return 0.0;
+  }
+}

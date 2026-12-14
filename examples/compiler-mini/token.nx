@@ -1,1 +1,3 @@
-struct Token { kind: string; text: string; offset: u64; }
+import { TokenKind } from './token-kind.nx';
+
+struct Token { kind: TokenKind; text: string; offset: u64; }

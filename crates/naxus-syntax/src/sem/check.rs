@@ -92,7 +92,12 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
             let mut projection_structs = HashMap::new();
             let falls_through;
             {
+                let mut extents = super::array::Extents::default();
+                for (name, ty) in &param_types {
+                    extents.bind(name, ty, None);
+                }
                 let mut ctx = MethodCheck {
+                    extents,
                     class: &class,
                     di,
                     params: method_param_set(method),
@@ -105,8 +110,10 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
                 };
                 falls_through = check_block(&mut ctx, &method.body, &where_at)?.is_some();
             }
-            if projection_structs.contains_key("DecimalError") {
-                di.decorator_artifacts.errors.insert("DecimalError".into());
+            for name in ["DecimalError", "BoundsError"] {
+                if projection_structs.contains_key(name) {
+                    di.decorator_artifacts.errors.insert(name.into());
+                }
             }
             di.structs.extend(projection_structs);
             let result = infer_method_return(di, &class, method)
@@ -123,7 +130,12 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
                     Stmt::Let {
                         name,
                         init:
-                            Some(Expr::New { .. } | Expr::MethodCall { .. } | Expr::StructLit { .. }),
+                            Some(
+                                Expr::New { .. }
+                                | Expr::MethodCall { .. }
+                                | Expr::StructLit { .. }
+                                | Expr::ArrayLit { .. },
+                            ),
                         ..
                     },
                     Stmt::Return(Expr::Variable { name: returned, .. }),
@@ -212,6 +224,7 @@ struct MethodCheck<'a> {
     locals: HashSet<String>,
     local_types: HashMap<String, ValType>,
     ownership: Ownership,
+    extents: super::array::Extents,
     in_callback: bool,
     projection_structs: &'a mut HashMap<String, crate::ast::StructDecl>,
 }
@@ -266,6 +279,7 @@ impl MethodCheck<'_> {
             locals: self.locals.clone(),
             local_types: self.local_types.clone(),
             ownership: self.ownership.clone(),
+            extents: self.extents.clone(),
             in_callback: self.in_callback,
             projection_structs: self.projection_structs,
         }
@@ -325,9 +339,16 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
             } else {
                 inferred.unwrap_or(ValType::Double)
             };
-            ctx.ownership
-                .bind(name, &ty, init.as_ref(), &ctx.params, where_at)?;
+            ctx.ownership.bind(
+                name,
+                &ty,
+                init.as_ref(),
+                &ctx.extents,
+                &ctx.params,
+                where_at,
+            )?;
             ctx.locals.insert(name.clone());
+            ctx.extents.bind(name, &ty, init.as_ref());
             ctx.local_types.insert(name.clone(), ty);
         }
         Stmt::Throw(expr) => {
@@ -589,6 +610,7 @@ fn null_checked_local(cond: &Expr) -> Option<String> {
 
 fn borrowed_chain(ctx: &mut MethodCheck<'_>, expr: &Expr) -> Option<String> {
     let mut types = MethodTypes {
+        extents: &ctx.extents,
         class: ctx.class,
         di: ctx.di,
         extra_structs: ctx.projection_structs,
@@ -604,6 +626,7 @@ fn check_expr(
     where_at: &str,
 ) -> Result<ValType, Diagnostic> {
     let mut types = MethodTypes {
+        extents: &ctx.extents,
         class: ctx.class,
         di: ctx.di,
         extra_structs: ctx.projection_structs,

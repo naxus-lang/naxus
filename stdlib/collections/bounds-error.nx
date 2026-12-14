@@ -1,0 +1,2 @@
+// 1 添字の範囲外、2 スライスの範囲外または開始・終了位置の逆転
+struct BoundsError { code: int; }

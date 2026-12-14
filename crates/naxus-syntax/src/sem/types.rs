@@ -36,6 +36,11 @@ pub enum ValType {
     Double,
     Int,
     Number(crate::Numeric),
+    Array {
+        element: super::array::ArrayElement,
+        len: u32,
+    },
+    Slice(super::array::ArrayElement),
     Decimal,
     Bool,
     String,
@@ -120,6 +125,7 @@ pub fn method_arg_assignable(expected: &ValType, got: &ValType) -> bool {
 /// `let x: List<UserRow> = …` の注釈型。
 pub fn resolve_type_ref(di: &ResolvedDi, tr: &TypeRef) -> Result<ValType, Diagnostic> {
     match tr.name.as_str() {
+        "Array" | "Slice" => super::array::sequence_type(&tr.name, &tr.type_args),
         LIST_BUILTIN | MAP_BUILTIN => resolve_field_inner(
             &StructField {
                 name: String::new(),
@@ -149,6 +155,8 @@ pub fn resolve_type_ref(di: &ResolvedDi, tr: &TypeRef) -> Result<ValType, Diagno
 /// 診断用の型表示（匿名 struct を `{ id: int, … }` 形式で出す）。
 pub fn format_val_type(ty: &ValType) -> String {
     match ty {
+        ValType::Array { element, len } => format!("Array<{}, {len}>", element.name()),
+        ValType::Slice(element) => format!("Slice<{}>", element.name()),
         ValType::ListInstance {
             anon_element: Some(inner),
             ..
@@ -231,6 +239,11 @@ fn field_val_type(di: &ResolvedDi, f: &StructField) -> Result<ValType, Diagnosti
 
 fn resolve_field_inner(field: &StructField, di: &ResolvedDi) -> Result<ValType, Diagnostic> {
     match field.type_name.as_str() {
+        "Slice" => Err(Diagnostic::new(
+            "借用した Slice をフィールドに保持できません",
+        )),
+        "Array" if field.nullable => Err(Diagnostic::new("nullable Array フィールドは未対応です")),
+        "Array" => super::array::sequence_type("Array", &field.type_args),
         LIST_BUILTIN => {
             if field.type_args.len() != 1 {
                 return Err(Diagnostic::new(
@@ -493,6 +506,7 @@ fn infer_method_return_core(
         super::overload::source_name(&method.name)
     );
     let mut ctx = MethodTypes {
+        extents: &Default::default(),
         class,
         di,
         extra_structs,
@@ -553,6 +567,11 @@ fn finish_method_return_ty(
     check_runtime_result: bool,
     where_at: &str,
 ) -> Result<ValType, Diagnostic> {
+    if matches!(ty, ValType::Slice(_)) {
+        return Err(Diagnostic::new(format!(
+            "{where_at}: 借用した Slice は返せません。Array を返してください"
+        )));
+    }
     if ty == ValType::Error {
         return Err(Diagnostic::new(format!(
             "{where_at}: 借用した Error は返せません"
@@ -572,6 +591,7 @@ fn finish_method_return_ty(
 }
 
 pub(crate) struct MethodTypes<'a> {
+    pub(super) extents: &'a super::array::Extents,
     pub(crate) class: &'a ClassDecl,
     pub(crate) di: &'a ResolvedDi,
     /// `select` 投影用合成 struct（check 終了時に `di.structs` へマージ）。
@@ -1132,13 +1152,13 @@ fn infer_receiver(
             }
             Ok(tt)
         }
-        Expr::Index { object, index } => infer_index(ctx, object, index, where_at),
+        Expr::Index { object, index } => infer_index(ctx, object, index, false, where_at),
         Expr::IndexAssign {
             object,
             index,
             value,
         } => {
-            let expected = infer_index(ctx, object, index, where_at)?;
+            let expected = infer_index(ctx, object, index, true, where_at)?;
             let got = infer_expr(ctx, value, where_at)?;
             if got != expected {
                 return Err(err(
@@ -1239,6 +1259,15 @@ fn infer_receiver(
             field_map,
             span,
         } => {
+            if type_name == "Array" {
+                if !struct_fields.is_empty() || field_map.is_some() || !entries.is_empty() {
+                    return Err(err(
+                        where_at,
+                        "Array の初期値は配列リテラルで指定してください",
+                    ));
+                }
+                return super::array::sequence_type(type_name, type_args);
+            }
             if field_map.is_some() {
                 return Err(span_diag(
                     span,
@@ -1298,10 +1327,7 @@ fn infer_receiver(
                 )
             }
         }
-        Expr::ArrayLit { .. } => Err(err(
-            where_at,
-            "配列リテラルは式単体では使えません（select([users.id, …]) の引数など）",
-        )),
+        Expr::ArrayLit { elements } => super::array::literal(ctx, elements, where_at),
         Expr::TupleLit { elements } => infer_tuple_lit(ctx, elements, where_at),
         Expr::MethodCall {
             receiver,
@@ -1310,6 +1336,36 @@ fn infer_receiver(
             args,
             span,
         } => {
+            if matches!(
+                method.as_str(),
+                "slice" | "length" | "byteLength" | "charAt"
+            ) && !matches!(receiver.as_ref(), Expr::This)
+            {
+                let ty = infer_receiver(ctx, receiver, where_at)?;
+                if matches!(ty, ValType::Array { .. } | ValType::Slice(_)) {
+                    if !type_args.is_empty() {
+                        return Err(span_diag(span, "配列操作に型引数は指定できません"));
+                    }
+                    return super::array::method(ctx, &ty, receiver, method, args, where_at);
+                }
+                if ty == ValType::String && method != "slice" {
+                    if type_args.is_empty() {
+                        match (method.as_str(), args.as_slice()) {
+                            ("length" | "byteLength", []) => return Ok(ValType::Int),
+                            ("charAt", [index])
+                                if infer_expr(ctx, index, where_at)? == ValType::Int =>
+                            {
+                                return Ok(ValType::String);
+                            }
+                            _ => {}
+                        }
+                    }
+                    return Err(span_diag(
+                        span,
+                        "string には length()、byteLength()、charAt(index: int) が使えます",
+                    ));
+                }
+            }
             if matches!(method.as_str(), "round" | "divide")
                 && !matches!(receiver.as_ref(), Expr::This)
                 && infer_receiver(ctx, receiver, where_at)? == ValType::Decimal
@@ -1318,26 +1374,6 @@ fn infer_receiver(
                     return Err(span_diag(span, "decimal の演算に型引数は指定できません"));
                 }
                 return super::decimal::method(ctx, method, args, where_at);
-            }
-            if matches!(method.as_str(), "length" | "byteLength" | "charAt")
-                && !matches!(receiver.as_ref(), Expr::This)
-                && infer_receiver(ctx, receiver, where_at)? == ValType::String
-            {
-                if type_args.is_empty() {
-                    match (method.as_str(), args.as_slice()) {
-                        ("length" | "byteLength", []) => return Ok(ValType::Int),
-                        ("charAt", [index])
-                            if infer_expr(ctx, index, where_at)? == ValType::Int =>
-                        {
-                            return Ok(ValType::String);
-                        }
-                        _ => {}
-                    }
-                }
-                return Err(span_diag(
-                    span,
-                    "string には length()、byteLength()、charAt(index: int) が使えます",
-                ));
             }
             if method == "resolve"
                 && !type_args.is_empty()
@@ -2204,6 +2240,7 @@ fn infer_index(
     ctx: &mut MethodTypes<'_>,
     object: &Expr,
     index: &Expr,
+    write: bool,
     where_at: &str,
 ) -> Result<ValType, Diagnostic> {
     let ot = match infer_expr(ctx, object, where_at)? {
@@ -2219,6 +2256,23 @@ fn infer_index(
     };
     let it = infer_expr(ctx, index, where_at)?;
     match ot {
+        ValType::Slice(_) if write => return Err(err(where_at, "Slice は読み取り専用です")),
+        ValType::Array { .. }
+            if write
+                && !matches!(object, Expr::Variable { name, .. } if ctx.locals.contains_key(name)) =>
+        {
+            return Err(err(
+                where_at,
+                "書き込めるのはローカルの Array だけです。引数は読み取り専用です",
+            ));
+        }
+        ValType::Array { element, .. } | ValType::Slice(element) => {
+            if it != ValType::Int {
+                return Err(err(where_at, "配列の添字は int です"));
+            }
+            super::array::check_index(ctx, &ot, object, index)?;
+            Ok(element.ty())
+        }
         ValType::ListInstance { element_type, .. } => {
             if it != ValType::Int {
                 return Err(err(where_at, "List の添字は int である必要があります"));
@@ -2233,7 +2287,7 @@ fn infer_index(
         }
         _ => Err(err(
             where_at,
-            "添字 `[]` は List と Map に対してのみ使えます",
+            "添字 `[]` は Array、Slice、List、Map で使えます",
         )),
     }
 }
@@ -2409,6 +2463,12 @@ fn infer_json_decode(
         };
         for field in &decl.fields {
             let ty = field.type_args.last().unwrap_or(&field.type_name);
+            if field.type_name == "Array" {
+                return Err(span_diag(
+                    span,
+                    "Json.decode の Array フィールドは未対応です",
+                ));
+            }
             if matches!(primitive_name_to_val(ty), Some(ValType::Number(_))) {
                 return Err(span_diag(
                     span,
@@ -2779,4 +2839,36 @@ fn span_diag(span: &Option<crate::ast::SourceSpan>, message: impl Into<String>) 
         d = d.at(*s);
     }
     d
+}
+
+// Supply the payload even when the caller has no typed interceptor.
+// An imported declaration must agree with the runtime layout.
+pub(super) fn register_error(
+    ctx: &mut MethodTypes<'_>,
+    name: &str,
+    path: &str,
+) -> Result<(), Diagnostic> {
+    if let Some(decl) = ctx.di.structs.get(name) {
+        if !decl.type_params.is_empty()
+            || !matches!(decl.fields.as_slice(),[f] if f.name=="code" && f.type_name=="int" && !f.nullable && f.type_args.is_empty())
+        {
+            return Err(Diagnostic::new(format!(
+                "{name} には {path} を使用してください"
+            )));
+        }
+    }
+    ctx.extra_structs
+        .entry(name.into())
+        .or_insert_with(|| StructDecl {
+            name: name.into(),
+            decorators: vec![],
+            type_params: vec![],
+            fields: vec![StructField {
+                name: "code".into(),
+                type_name: "int".into(),
+                type_args: vec![],
+                nullable: false,
+            }],
+        });
+    Ok(())
 }

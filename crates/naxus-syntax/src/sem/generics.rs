@@ -283,6 +283,10 @@ fn materialize(
     }
     let mut concrete = expand_decl(decl, &args, lookup)?;
     for field in &mut concrete.fields {
+        if field.type_name == "Array" {
+            super::array::sequence_type("Array", &field.type_args)?;
+            continue;
+        }
         if field.type_args.is_empty()
             || matches!(field.type_name.as_str(), LIST_BUILTIN | MAP_BUILTIN)
         {

@@ -70,6 +70,10 @@ pub(super) fn emit_list_index(
     };
     let (idx, _) = emit.emit_expr(index)?;
     match list_ty {
+        ValType::Array { .. } | ValType::Slice(_) => {
+            let (ptr, ty) = emit.checked_element(&list, &list_ty, &idx)?;
+            Ok((emit.load_local(&ptr, &ty), ty))
+        }
         ValType::ListInstance { element_type, .. } => {
             let storage = storage_type(&element_type);
             let elem = element_val(storage)?;
@@ -88,7 +92,7 @@ pub(super) fn emit_list_index(
                 unpack(emit, value, &value_type)
             }
         }
-        _ => Err("添字 `[]` は List と Map に対してのみ使えます".to_string()),
+        _ => Err("添字 `[]` は Array、Slice、List、Map で使えます".to_string()),
     }
 }
 
@@ -100,6 +104,11 @@ pub(super) fn emit_index_assign(
 ) -> Result<(), String> {
     let (coll, coll_ty) = emit.emit_expr(object)?;
     let (idx, _) = emit.emit_expr(index)?;
+    if matches!(coll_ty, ValType::Array { .. }) {
+        let (ptr, ty) = emit.checked_element(&coll, &coll_ty, &idx)?;
+        let (val, _) = emit.emit_expr(value)?;
+        return emit.store_val(&ptr, ty, &val);
+    }
     let (val, _) = emit.emit_expr(value)?;
     match coll_ty {
         ValType::ListInstance { element_type, .. } => {
@@ -108,7 +117,7 @@ pub(super) fn emit_index_assign(
             store_list(emit, &coll, &idx, &val, &element_type)
         }
         ValType::MapInstance { value_type, .. } => store_map(emit, &coll, &idx, &val, &value_type),
-        _ => Err("添字への代入は List と Map に対してのみ使えます".to_string()),
+        _ => Err("添字への代入は Array、List、Map で使えます".to_string()),
     }
 }
 
@@ -134,7 +143,7 @@ pub(super) fn try_indexed_field(
             trap_if_null(emit, &ptr);
             (ptr, value_type)
         }
-        _ => return Err("添字 `[]` は List と Map に対してのみ使えます".to_string()),
+        _ => return Err("添字 `[]` は Array、Slice、List、Map で使えます".to_string()),
     };
     let (loaded, ty) = emit.emit_struct_field_load(&struct_name, &element, field)?;
     if matches!(ty, ValType::String | ValType::Decimal) {
@@ -148,6 +157,12 @@ pub(super) fn try_indexed_field(
     // A mutation of the source collection can immediately release this row.
     // Keep an independent value even for a nested field.
     let copy = match &ty {
+        ValType::Array { element, len } => {
+            // The next argument may remove the row before the callee reads it.
+            let dst = emit.array_destination(*element, *len);
+            emit.copy_array(&dst, &loaded, *element, *len);
+            return Ok((dst, ty));
+        }
         ValType::Struct(name) => copy_struct(emit, name, &loaded)?,
         ValType::MapInstance {
             value_type: elem, ..

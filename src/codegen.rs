@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+mod array;
 mod cleanup;
 mod collection;
 #[cfg(test)]
@@ -128,6 +129,7 @@ pub fn emit_checked(
     out.push_str("declare ptr @naxus_list_ptr_pop(ptr)\n");
     out.push_str("declare ptr @naxus_list_ptr_replace(ptr, i64, ptr)\n");
     out.push_str("declare ptr @naxus_list_ptr_take_at(ptr, i64)\n");
+    out.push_str("declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)\n");
     out.push_str("declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)\n");
     out.push_str("declare double @naxus_kv_set(ptr, ptr)\n");
     out.push_str("declare ptr @naxus_kv_get(ptr)\n");
@@ -278,6 +280,12 @@ fn llvm_struct_field_type(type_name: &str) -> &'static str {
 }
 
 fn llvm_slots_for_field(f: &naxus_syntax::ast::StructField, di: &ResolvedDi) -> Vec<String> {
+    if f.type_name == "Array" {
+        let Ok(ValType::Array { element, len }) = struct_field_decl_type(f, di) else {
+            unreachable!("checked array field")
+        };
+        return vec![array::layout(element, len)];
+    }
     if f.type_name == "List" || f.type_name == "Map" {
         if f.nullable {
             return vec!["i8".to_string(), "ptr".to_string()];
@@ -574,7 +582,10 @@ fn emit_method_mode(
         if forward.is_some()
             && matches!(
                 emit.return_type,
-                ValType::Struct(_) | ValType::ListInstance { .. } | ValType::MapInstance { .. }
+                ValType::Struct(_)
+                    | ValType::Array { .. }
+                    | ValType::ListInstance { .. }
+                    | ValType::MapInstance { .. }
             )
         {
             let mut body = method.body.clone();
@@ -611,7 +622,7 @@ fn emit_method_mode(
             method_symbol(&class.name, &method.name)
         }
     );
-    if matches!(emit.return_type, ValType::Struct(_)) {
+    if matches!(emit.return_type, ValType::Struct(_) | ValType::Array { .. }) {
         s.push_str(", ptr %nx.out");
     }
     for p in &method.params {
@@ -625,7 +636,9 @@ fn emit_method_mode(
                 s.push_str(&format!(", {} %{}", llvm_val_type(ty), p.name))
             }
             ValType::Bool => s.push_str(&format!(", i8 %{}", p.name)),
-            ValType::Struct(_) => s.push_str(&format!(", ptr %{}", p.name)),
+            ValType::Struct(_) | ValType::Array { .. } | ValType::Slice(_) => {
+                s.push_str(&format!(", {} %{}", llvm_val_type(ty), p.name))
+            }
             ValType::String
             | ValType::Decimal
             | ValType::Error
@@ -801,7 +814,12 @@ fn emit_inits_and_run(
             }
             s.push_str(&format!("  {result} = fadd double 0.0, 0.0\n"));
         }
-        ValType::Decimal | ValType::Int | ValType::Number(_) | ValType::Bool => {
+        ValType::Array { .. }
+        | ValType::Slice(_)
+        | ValType::Decimal
+        | ValType::Int
+        | ValType::Number(_)
+        | ValType::Bool => {
             return Err("App.run() の戻りは double または string である必要があります".to_string());
         }
         ValType::Struct(_) => {
@@ -1216,6 +1234,24 @@ impl<'a> FnEmit<'a> {
         };
         let ptr = self.fresh_tmp();
         match ty {
+            ValType::Array { element, len } => {
+                let local = if init.is_some_and(|expr| {
+                    naxus_syntax::ownership::binding(expr, &ty)
+                        == naxus_syntax::ownership::Action::Move
+                }) {
+                    init_val
+                } else {
+                    let dst = self.array_destination(element, len);
+                    self.copy_array(&dst, &init_val, element, len);
+                    dst
+                };
+                self.local_allocas.insert(name.into(), (local, ty));
+                return Ok(());
+            }
+            ValType::Slice(_) => {
+                self.local_allocas.insert(name.into(), (init_val, ty));
+                return Ok(());
+            }
             ValType::Double => {
                 self.entry_allocas
                     .push(format!("  {ptr} = alloca double, align 8"));
@@ -1288,6 +1324,8 @@ impl<'a> FnEmit<'a> {
                 self.emit_line(format!("  {dup} = call ptr @naxus_string_dup(ptr {val})"));
                 self.emit_line(format!("  store ptr {dup}, ptr {ptr}, align 8"));
             }
+            ValType::Array { element, len } => self.copy_array(ptr, val, element, len),
+            ValType::Slice(_) => return Err("Slice は再代入できません".into()),
             ValType::Struct(struct_name) => {
                 self.emit_copy_struct_all_fields(ptr, val, &struct_name)?;
             }
@@ -1348,7 +1386,7 @@ impl<'a> FnEmit<'a> {
             | ValType::PgConnectionInstance => {
                 self.emit_line(format!("  {tmp} = load ptr, ptr {ptr}, align 8"));
             }
-            ValType::Struct(_) => {
+            ValType::Struct(_) | ValType::Array { .. } | ValType::Slice(_) => {
                 return ptr.to_string();
             }
             ValType::Nullable(inner)
@@ -1437,8 +1475,10 @@ impl<'a> FnEmit<'a> {
                 if !self.scopes.is_empty() {
                     return Err("withScope の本体では return を使えません".to_string());
                 }
-                let (value, _) =
-                    self.emit_expr_target(expr, matches!(self.return_type, ValType::Struct(_)))?;
+                let (value, _) = self.emit_expr_target(
+                    expr,
+                    matches!(self.return_type, ValType::Struct(_) | ValType::Array { .. }),
+                )?;
                 // Snapshot borrowed strings before hooks can mutate their owner.
                 let string_result = matches!(self.return_type, ValType::String | ValType::Decimal)
                     || matches!(&self.return_type,ValType::Nullable(inner) if **inner==ValType::String);
@@ -1457,6 +1497,10 @@ impl<'a> FnEmit<'a> {
                     self.take_temp(&value);
                 }
                 let result = match self.return_type.clone() {
+                    ValType::Array { element, len } => {
+                        self.copy_array("%nx.out", &value, element, len);
+                        "%nx.out".into()
+                    }
                     ValType::Struct(name) => {
                         self.give_away(expr, &value);
                         if value != "%nx.out" {
@@ -1711,6 +1755,8 @@ impl<'a> FnEmit<'a> {
         ));
         let loaded = self.fresh_tmp();
         match fty {
+            ValType::Array { .. } => return Ok((gep, ret_ty)),
+            ValType::Slice(_) => return Err("Slice はフィールドに保持できません".into()),
             ValType::Double => {
                 self.emit_line(format!("  {loaded} = load double, ptr {gep}, align 8"));
             }
@@ -2034,6 +2080,8 @@ impl<'a> FnEmit<'a> {
         }
         let gep = self.struct_field_gep(st_name, base, slot_start);
         match val_ty {
+            ValType::Array { element, len } => self.copy_array(&gep, v, *element, *len),
+            ValType::Slice(_) => return Err("Slice はフィールドに保持できません".into()),
             ValType::Double => {
                 self.emit_line(format!("  store double {v}, ptr {gep}, align 8"));
             }
@@ -2395,9 +2443,7 @@ impl<'a> FnEmit<'a> {
                 self.current_object()
                     .map_or(ValType::Native, ValType::Object),
             )),
-            Expr::ArrayLit { .. } => {
-                Err("配列リテラルは select([…]) 内のみ（単独では codegen しません）".to_string())
-            }
+            Expr::ArrayLit { elements } => self.array_literal(elements),
             Expr::TupleLit { elements } => self.emit_tuple_lit(elements),
             Expr::Variable { name, span: _ } => {
                 if self.param_names.contains_key(name) {
@@ -2406,7 +2452,9 @@ impl<'a> FnEmit<'a> {
                     }
                     if let Some(ty) = self.param_val_types.get(name) {
                         return match ty {
-                            ValType::Struct(_)
+                            ValType::Array { .. }
+                            | ValType::Slice(_)
+                            | ValType::Struct(_)
                             | ValType::Error
                             | ValType::Native
                             | ValType::ClassInstance(_)
@@ -2446,7 +2494,9 @@ impl<'a> FnEmit<'a> {
                 }
                 if let Some((ptr, ty)) = self.local_allocas.get(name).cloned() {
                     match ty {
-                        ValType::Struct(_)
+                        ValType::Array { .. }
+                        | ValType::Slice(_)
+                        | ValType::Struct(_)
                         | ValType::Object(_)
                         | ValType::MapInstance { .. }
                         | ValType::ListInstance { .. }
@@ -2504,7 +2554,9 @@ impl<'a> FnEmit<'a> {
                 struct_fields,
                 ..
             } => {
-                if type_name == "List" {
+                if type_name == "Array" {
+                    self.zero_array(type_args)
+                } else if type_name == "List" {
                     let element_type = type_args[0].clone();
                     let suffix = cleanup::list_suffix(&element_type);
                     let ptr = self.fresh_tmp();
@@ -2536,13 +2588,23 @@ impl<'a> FnEmit<'a> {
             } => {
                 if matches!(
                     receiver.as_ref(),
-                    Expr::String(_)
+                    Expr::ArrayLit { .. }
+                        | Expr::New { .. }
+                        | Expr::String(_)
                         | Expr::Binary { .. }
                         | Expr::Index { .. }
                         | Expr::Ternary { .. }
-                ) && matches!(method.as_str(), "length" | "byteLength" | "charAt")
-                {
-                    let (p, _) = self.emit_expr(receiver)?;
+                ) && matches!(
+                    method.as_str(),
+                    "slice" | "length" | "byteLength" | "charAt"
+                ) {
+                    let (p, ty) = self.emit_expr(receiver)?;
+                    if matches!(ty, ValType::Array { .. } | ValType::Slice(_)) {
+                        return self.sequence_method(&p, &ty, method, args);
+                    }
+                    if let ValType::Object(owner) = ty {
+                        return self.emit_instance_call(p, owner, method, args);
+                    }
                     return self.string_method(&p, method, args);
                 }
                 if matches!(method.as_str(), "divide" | "round")
@@ -2620,6 +2682,15 @@ impl<'a> FnEmit<'a> {
                             )),
                         };
                     }
+                    if matches!(
+                        self.param_val_types
+                            .get(name)
+                            .or_else(|| self.local_allocas.get(name).map(|(_, t)| t)),
+                        Some(ValType::Array { .. } | ValType::Slice(_))
+                    ) {
+                        let (p, ty) = self.emit_expr(receiver)?;
+                        return self.sequence_method(&p, &ty, method, args);
+                    }
                     if self.param_val_types.get(name) == Some(&ValType::String)
                         || self
                             .local_allocas
@@ -2682,6 +2753,9 @@ impl<'a> FnEmit<'a> {
                 if let Expr::Field { object, field } = receiver.as_ref() {
                     if matches!(object.as_ref(), Expr::This) && self.current_object().is_some() {
                         let (recv, fty) = self.emit_object_field(field)?;
+                        if matches!(fty, ValType::Array { .. } | ValType::Slice(_)) {
+                            return self.sequence_method(&recv, &fty, method, args);
+                        }
                         if fty == ValType::String {
                             return self.string_method(&recv, method, args);
                         }
@@ -2701,6 +2775,9 @@ impl<'a> FnEmit<'a> {
                     let (obj, obj_ty) = self.emit_expr(object)?;
                     if let ValType::Struct(struct_name) = obj_ty {
                         let (recv, fty) = self.emit_struct_field_load(&struct_name, &obj, field)?;
+                        if matches!(fty, ValType::Array { .. } | ValType::Slice(_)) {
+                            return self.sequence_method(&recv, &fty, method, args);
+                        }
                         if fty == ValType::String {
                             return self.string_method(&recv, method, args);
                         }
@@ -2718,6 +2795,9 @@ impl<'a> FnEmit<'a> {
                             resolved
                         } else {
                             let (p, ty) = self.emit_expr(receiver)?;
+                            if matches!(ty, ValType::Array { .. } | ValType::Slice(_)) {
+                                return self.sequence_method(&p, &ty, method, args);
+                            }
                             if ty==ValType::String{return self.string_method(&p,method,args);}
                             if let Some(elem)=list_element_type_name(&ty){return self.emit_user_list_method(p,method,args,&elem);}
                             if let Some(vt)=map_value_type_name(&ty){return self.emit_user_map_method(p,method,args,&vt);}
@@ -2821,7 +2901,7 @@ impl<'a> FnEmit<'a> {
                     "  {phi} = phi double [ {then_val}, %{then_label} ], [ {else_val}, %{else_label} ]"
                 ));
             }
-            ValType::Int | ValType::Number(_) => {
+            ValType::Array { .. } | ValType::Slice(_) | ValType::Int | ValType::Number(_) => {
                 self.emit_line(format!(
                     "  {phi} = phi {} [ {then_val}, %{then_label} ], [ {else_val}, %{else_label} ]",
                     llvm_val_type(&val_ty)
@@ -3439,7 +3519,8 @@ fn llvm_val_type(ty: &ValType) -> &'static str {
         | ValType::MapInstance { .. }
         | ValType::ListInstance { .. }
         | ValType::PgConnectionInstance => "ptr",
-        ValType::Struct(_) => "ptr",
+        ValType::Struct(_) | ValType::Array { .. } => "ptr",
+        ValType::Slice(_) => "{ ptr, i64 }",
         ValType::Nullable(inner)
             if matches!(inner.as_ref(), ValType::String | ValType::Decimal) =>
         {

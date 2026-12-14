@@ -17,6 +17,7 @@ pub use diagnostic::DiagnosticSeverity;
 pub use lex::lexer;
 pub use parse::parser;
 pub use program::{load, naming};
+pub use sem::array::{ArrayElement, sequence_type};
 pub use sem::check;
 pub use sem::const_query::{ConstQueryPlan, plan_const_query};
 pub use sem::decimal::rounding_mode;

@@ -29,6 +29,22 @@ console.log(1m.divide(3m, 2, RoundingMode.HalfEven)); // 0.33
 
 [使い方とサンプル](packages/naxus-cqrs/README.md) では、通常の DI、Query・Command の分離、依存する層の順序を検査する構成を比較できます。Handler の登録と Bus の生成規則は `.nx` で定義します。
 
+## 固定長配列と読み取り専用スライス
+
+[6 バイトのパケット](examples/arrays/main.nx) を分解して再構築する例は `mise run aot-arrays` で実行できます。
+
+```nx
+let bytes: Array<u8, 3> = [u8(42), u8(129), u8(7)];
+let copy = bytes;
+copy[0] = u8(0);
+let tail: Slice<u8> = bytes.slice(1, bytes.length());
+console.log(tail[0]); // 129
+```
+
+`Array<T, N>` は独立した値です。`new Array<u8, 256> {}` は全要素をゼロで初期化します。要素は固定幅の数値または `boolean` で、配列 1 個の上限は 64 KiB です。引数は読み取り専用で、配列を返したり struct に格納したりできます。
+
+`slice(start, end)` は終了位置を含まず、要素をコピーしません。スライスを変数に束縛した場合はブロック末尾まで、引数に直接渡した場合は呼び出し終了まで、元の配列を変更できません。スライスはローカル変数と引数に使えます。範囲外は静的に判定できればコンパイルエラーになり、実行時は [BoundsError](stdlib/collections/bounds-error.nx) を送出します。
+
 ## 所有する値の戻りと文字列
 
 メソッドは具体的な struct、`List<T>`、`Map<string, T>` を返せます。戻り型の推論と明示の両方に対応します。呼び出し側は受け取った値を所有し、コンパイラが解放処理を生成します。引数のコレクションは借用です。要素の変更はできますが、その引数自体を戻り値にはできません。
@@ -39,6 +55,7 @@ console.log(1m.divide(3m, 2, RoundingMode.HalfEven)); // 0.33
 |---|---|
 | `mise run aot-ownership` | 入れ子の値の複製、初期化途中の例外、解放回数 |
 | `mise run aot-returns` | 値の返却、借用の診断、直接返却とローカル変数経由の LLVM IR |
+| `mise run aot-arrays` | 配列の独立性、借用、範囲外の例外、最適化前後のメモリ検査 |
 | `mise run aot-strings` | UTF-8 の文字数、バイト数、添字 |
 | `mise run aot-compiler-mini` | 字句解析、構文解析、エラー位置 |
 | `mise run aot-pg-isolated` | 専用の一時 DB で記事の作成、更新、取得、ロールバック |

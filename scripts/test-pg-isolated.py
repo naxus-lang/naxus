@@ -26,7 +26,7 @@ def test_cqrs(project, sock, db, lib):
     main = source / "main.nx"
     original = main.read_text()
     for mode in ("arena", "stack"):
-        for case in ("success", "throw", "execute-failure", "quoted-name", "projection", "wrong-role", "http"):
+        for case in ("success", "throw", "bounds", "execute-failure", "quoted-name", "projection", "wrong-role", "http"):
             run([*db, "-c", "TRUNCATE articles RESTART IDENTITY"], check=True)
             if case == "projection":
                 run([*db, "-c", "INSERT INTO articles OVERRIDING SYSTEM VALUE VALUES (42)"], check=True)
@@ -40,6 +40,9 @@ def test_cqrs(project, sock, db, lib):
                                   "let second = new AddArticle { reject: true }")
             repo = source / "article-command-repository.nx"
             original_repo = repo.read_text()
+            if case == "bounds":
+                # Fail after writing a row. The array index must be checked at runtime.
+                repo.write_text(original_repo.replace("return id;", "let row = [id]; let index = int(id); return row[index];"))
             if case == "execute-failure":
                 # A failed non-returning statement must roll back the preceding insert.
                 repo.write_text(original_repo.replace("return id;", 'this.db.execute("UPDATE articles SET version=version+1"); this.db.execute("UPDATE missing_table SET id=1"); return id;'))
@@ -59,7 +62,7 @@ def test_cqrs(project, sock, db, lib):
             result = run([exe], text=True, capture_output=True)
             cfg.write_text(settings)
             repo.write_text(original_repo)
-            if case == "execute-failure":
+            if case in ("bounds", "execute-failure"):
                 assert result.returncode == 1 and "unhandled error" in result.stderr, result
             elif case == "wrong-role":
                 assert result.returncode == 255 and not result.stdout and "lifecycle open failed" in result.stderr, result
@@ -85,7 +88,7 @@ def test_cqrs(project, sock, db, lib):
             else:
                 assert result.returncode == 0 and result.stdout == (entry.parent / "expected.stdout").read_text(), result
             actual = check_output([*db, "-c", "SELECT count(*) FROM articles"], text=True).strip()
-            assert actual == {"http": "3", "execute-failure": "0", "throw": "0", "wrong-role": "0", "projection": "3"}.get(case, "2"), (mode, case, actual)
+            assert actual == {"http": "3", "execute-failure": "0", "bounds": "0", "throw": "0", "wrong-role": "0", "projection": "3"}.get(case, "2"), (mode, case, actual)
     print("CQRS PostgreSQL: role separation, visibility, CLI/HTTP atomic rollback and quoted names passed")
 
 

@@ -1,4 +1,5 @@
 mod applied;
+pub mod array;
 pub use applied::generic_factory_value;
 pub mod builtin;
 pub mod check;

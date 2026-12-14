@@ -55,6 +55,11 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
         &mut visiting,
         &mut loaded_files,
     )?;
+    for name in ["Array", "Slice"] {
+        if classes.contains_key(name) || structs.contains_key(name) {
+            return Err(format!("{name} は組み込みの型名です"));
+        }
+    }
     if classes.contains_key(MAP_BUILTIN) {
         return Err(format!(
             "class {MAP_BUILTIN} は組み込みです（ユーザー定義の class {MAP_BUILTIN} は書けません）"
@@ -320,7 +325,16 @@ fn validate_struct_field_type(
             "ジェネリック struct の Map フィールドは MVP 未対応です",
         ));
     }
-    if matches!(field.type_name.as_str(), LIST_BUILTIN | MAP_BUILTIN) {
+    if matches!(
+        field.type_name.as_str(),
+        LIST_BUILTIN | MAP_BUILTIN | "Array" | "Slice"
+    ) {
+        if field.type_name == "Array"
+            && !field.nullable
+            && matches!(field.type_args.as_slice(), [arg,_] if st.type_params.contains(arg))
+        {
+            return Ok(());
+        }
         if field.type_name == LIST_BUILTIN
             && matches!(field.type_args.as_slice(), [arg] if st.type_params.contains(arg))
         {
@@ -412,7 +426,10 @@ fn validate_all_struct_fields(
             // 非ジェネリック struct の Box<int> などは `new` を待たず具体化する。
             if st.type_params.is_empty()
                 && !field.type_args.is_empty()
-                && !matches!(field.type_name.as_str(), LIST_BUILTIN | MAP_BUILTIN)
+                && !matches!(
+                    field.type_name.as_str(),
+                    LIST_BUILTIN | MAP_BUILTIN | "Array" | "Slice"
+                )
             {
                 field.type_name = ensure_monomorph_in_map(
                     &mut instances,

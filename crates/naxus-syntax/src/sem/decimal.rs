@@ -1,10 +1,7 @@
 //! Decimal operations preserve all base-ten digits. Modes are only recognized
 //! in the mode argument, so user methods named round/divide remain available.
 use super::types::{MethodTypes, ValType, infer_expr};
-use crate::{
-    ast::{Expr, StructDecl, StructField},
-    diagnostic::Diagnostic,
-};
+use crate::{ast::Expr, diagnostic::Diagnostic};
 
 // Literals and the syntax crate's JSON decoder use the same canonical
 // spelling as the runtime. No limit on significant digits or scale.
@@ -85,31 +82,6 @@ pub(super) fn method(
     Ok(ValType::Decimal)
 }
 
-// Supply the payload even when the caller has no typed interceptor.
-// An imported declaration must agree with the runtime layout.
 pub(super) fn register_error(ctx: &mut MethodTypes<'_>) -> Result<(), Diagnostic> {
-    let name = "DecimalError";
-    if let Some(decl) = ctx.di.structs.get(name) {
-        if !decl.type_params.is_empty()
-            || !matches!(decl.fields.as_slice(),[f] if f.name=="code" && f.type_name=="int" && !f.nullable && f.type_args.is_empty())
-        {
-            return Err(Diagnostic::new(
-                "DecimalError には stdlib/math/decimal-error を使用してください",
-            ));
-        }
-    }
-    ctx.extra_structs
-        .entry(name.into())
-        .or_insert_with(|| StructDecl {
-            name: name.into(),
-            decorators: vec![],
-            type_params: vec![],
-            fields: vec![StructField {
-                name: "code".into(),
-                type_name: "int".into(),
-                type_args: vec![],
-                nullable: false,
-            }],
-        });
-    Ok(())
+    super::types::register_error(ctx, "DecimalError", "stdlib/math/decimal-error")
 }

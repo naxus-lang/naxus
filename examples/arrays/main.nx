@@ -1,0 +1,32 @@
+class App {
+  readHeader(bytes: Slice<u8>): int {
+    return (int(bytes[0]) << 8) | int(bytes[1]);
+  }
+
+  readSequence(bytes: Slice<u8>): u32 {
+    let value = u32(0);
+    for (let i = 0; i < bytes.length(); i = i + 1) {
+      value = (value << 8) | u32(bytes[i]);
+    }
+    return value;
+  }
+
+  pack(header: int, sequence: u32): Array<u8, 6> {
+    return [u8(header >> 8), u8(header), u8(sequence >> 24),
+            u8(sequence >> 16), u8(sequence >> 8), u8(sequence)];
+  }
+
+  run() {
+    let packet: Array<u8, 6> = [u8(42), u8(129), u8(0), u8(0), u8(0), u8(7)];
+    let header = this.readHeader(packet.slice(0, 2));
+    let sequence = this.readSequence(packet.slice(2, packet.length()));
+    let rebuilt = this.pack(header, sequence);
+    for (let i = 0; i < packet.length(); i = i + 1) {
+      if (rebuilt[i] != packet[i]) { return 1.0; }
+    }
+    packet[5] = u8(8);
+    console.log(sequence);
+    console.log(this.readSequence(packet.slice(2, 6)));
+    return 0.0;
+  }
+}

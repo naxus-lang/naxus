@@ -6,6 +6,7 @@ from subprocess import run
 from tempfile import TemporaryDirectory
 
 suite = sys.argv[1]
+clang = ["xcrun", "clang"] if sys.platform == "darwin" else ["clang"]
 work = TemporaryDirectory(dir="out")
 root = Path(work.name)
 main = root / "main.nx"
@@ -32,11 +33,12 @@ def execute(source, expected, code=0):
         run(["llvm-as", ir, "-o", "/dev/null"], check=True)
         text = ir.read_text()
         ir.write_text(text.replace("@malloc(", "@tracked_malloc(").replace("@free(", "@tracked_free("))
-        run(["clang", "-fsanitize=address", "-Wno-override-module", "-include", "scripts/track-alloc.h",
-             ir, "scripts/track-alloc.c", *runtime, "-o", exe], check=True)
-        result = run([exe], text=True, capture_output=True)
-        assert result.returncode == code and result.stdout == expected, result
-        assert "live=0\n" in result.stderr, result
+        for opt in (["-O0", "-O2"] if suite == "arrays" else ["-O0"]):
+            run([*clang, opt, "-fsanitize=address", "-Wno-override-module", "-include", "scripts/track-alloc.h",
+                 ir, "scripts/track-alloc.c", *runtime, "-o", exe], check=True)
+            result = run([exe], text=True, capture_output=True)
+            assert result.returncode == code and result.stdout == expected, result
+            assert "live=0\n" in result.stderr, result
     return text
 
 
@@ -52,7 +54,7 @@ def expect_numeric_trap(expr):
     run(["llvm-as", ir, "-o", "/dev/null"], check=True)
     ir.write_text(ir.read_text().replace("call void @llvm.trap()", "call void @_Exit(i32 86)")
                   + "\ndeclare void @_Exit(i32) noreturn\n")
-    run(["clang", "-O2", "-Wno-override-module", ir, *runtime, "-o", exe], check=True)
+    run([*clang, "-O2", "-Wno-override-module", ir, *runtime, "-o", exe], check=True)
     result = run([exe], capture_output=True)
     assert result.returncode == 86, (expr, result)
 
@@ -67,6 +69,102 @@ if suite == "compiler-mini":
         ("let x = 1 ? 2;", "syntax error at\n10\n", 1),
     ]:
         execute(app.replace("let x = 1 + 2;", expr), output, code)
+
+elif suite == "arrays":
+    ir = execute(Path("examples/arrays/main.nx").read_text(), "7\n8\n")
+    assert "alloca [6 x i8]" in ir and "{ ptr, i64 } %bytes" in ir
+    assert "call void @llvm.memcpy" not in ir
+    pack = ir.split("define ptr @App_pack(", 1)[1].split("\n}", 1)[0]
+    assert "ptr %nx.out" in pack and "alloca [6 x i8]" not in pack
+    put("frame.nx", "struct Frame { prefix: u8; bytes: Array<u8, 3>; label: string; }")
+    ir = execute("""import { Frame } from './frame.nx';
+    class App {
+      copy(a: Array<u8, 3>): Array<u8, 3> { return a; }
+      make() { let bytes = [u8(1), u8(2), u8(3)]; return bytes; }
+      read(s: Slice<u8>): u8 { return s[0]; }
+      first(a: Array<u8, 3>, popped: Frame): u8 { return a[0]; }
+      run() {
+        let a = this.make();
+        let b = a;
+        let c = this.copy(a);
+        let frame = new Frame { prefix: u8(4), bytes: a, label: "frame" };
+        a[0] = u8(9);
+        console.log(a[0]);
+        console.log(b[0]);
+        console.log(c[0]);
+        console.log(frame.bytes[0]);
+        console.log(frame.label);
+        let saved = frame.bytes;
+        saved[0] = u8(7);
+        console.log(this.read(frame.bytes.slice(0, 1)));
+        let frames = new List<Frame> {};
+        frames.add(frame);
+        console.log(frames[0].bytes[2]);
+        if (this.first(frames[0].bytes, frames.pop()) != u8(1)) { return 5.0; }
+        let max = new Array<u8, 65536> {};
+        max[65535] = u8(255);
+        if (max[65535] != u8(255)) { return 3.0; }
+        let zero = new Array<u8, 256> {};
+        console.log(zero[255]);
+        let empty = new Array<int, 0> {};
+        console.log(empty.slice(0, 0).length());
+        {
+          let v = a.slice(0, a.length());
+          let alias = v;
+          let sub = alias.slice(1, 3);
+          console.log(sub[1]);
+          console.log(sub.slice(2, 2).length());
+        }
+        a[1] = u8(8);
+        console.log(this.read(a.slice(1, 2)));
+        let flags = [false, true];
+        for (let k=0; k<2; k=k+1) {
+          let selected = flags[k] ? b.slice(0,1) : c.slice(0,1);
+          if (selected[0] != u8(1)) { return 4.0; }
+        }
+        b[0] = u8(2);
+        c[0] = u8(3);
+        if (flags[0]) { return 2.0; }
+        let floats = [f32(0.5), f32(1.25)];
+        if (flags[1]) { console.log(floats[1]); }
+        return 0.0;
+      }
+    }""", "9\n1\n1\n1\nframe\n1\n3\n0\n0\n3\n0\n8\n1.25\n")
+    assert "[3 x i8]" in ir and "call void @llvm.memcpy" in ir
+    put("errors.nx", """import { Interceptor } from 'stdlib/di/interceptor';
+    import { BoundsError } from 'stdlib/collections/bounds-error';
+    @Interceptor()
+    class Errors {
+      error(e: BoundsError): double { console.log(e.code); return 9.0; }
+    }""")
+    put("partial.nx", "struct Partial { name: string; tags: List<int>; last: int; }")
+    for expr, code in [
+        ("a[i]", 1), ("a[9223372036854775807 - i + 1]", 1),
+        ("a.slice(0, 1)[i]", 1), ("a.slice(-i, 1).length()", 2),
+        ("a.slice(i, 0).length()", 2), ("a.slice(1, i + 1).length()", 2),
+        ("this.write(-i)", 1),
+    ]:
+        execute("""import { UseInterceptor } from 'stdlib/di/use-interceptor';
+        import { Errors } from './errors.nx';
+        import { Partial } from './partial.nx';
+        class App {
+          constructor(private errors: Errors) {}
+          write(i: int): int { let a = [1]; a[i] = 5; return 6; }
+          fail(i: int): int {
+            let a = [42];
+            let p = new Partial { name: "start", tags: new List<int> {}, last: EXPR };
+            return p.last;
+          }
+          @UseInterceptor(Errors)
+          run() { console.log(this.fail(1)); return 0.0; }
+        }""".replace("EXPR", expr), f"{code}\n", 9)
+    for stmt, reason in [
+        ("let b: Array<int, 3> = a;", "一致しません"),
+        ("let b = [1, false];", "同じ型"),
+        ("let b = a[2];", "範囲外"),
+        ("let s = a.slice(0, 2); a[0] = 5;", "借用中"),
+    ]:
+        reject("class App { run() { let a = [1, 2]; " + stmt + " return 0.0; } }", reason)
 
 elif suite == "decimal":
     copytree("examples/decimal", root, dirs_exist_ok=True)

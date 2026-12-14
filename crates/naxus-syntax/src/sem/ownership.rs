@@ -47,6 +47,12 @@ impl Ownership {
             }
             Expr::Assign { name, value } => {
                 check(value)?;
+                if matches!(
+                    types.locals.get(name),
+                    Some(ValType::Slice(_) | ValType::Array { .. })
+                ) {
+                    return Err(err(where_at, "Array と Slice の再代入はできません"));
+                }
                 if types.locals.get(name).is_some_and(is_non_copy_type) {
                     return Err(err(
                         where_at,
@@ -86,6 +92,16 @@ impl Ownership {
                 check(object)?;
                 check(index)?;
                 check(value)?;
+                if let Expr::Variable { name, .. } = object.as_ref() {
+                    if self.borrowed_owners.contains(name)
+                        && matches!(types.locals.get(name), Some(ValType::Array { .. }))
+                    {
+                        return Err(err(
+                            where_at,
+                            format!("Slice が借用中の配列 {name} は変更できません"),
+                        ));
+                    }
+                }
             }
             Expr::StructLit { fields, .. }
             | Expr::AnonStructLit { fields }
@@ -184,9 +200,17 @@ impl Ownership {
         name: &str,
         ty: &ValType,
         init: Option<&Expr>,
+        extents: &super::array::Extents,
         params: &HashSet<String>,
         where_at: &str,
     ) -> Result<(), Diagnostic> {
+        if matches!(ty, ValType::Slice(_) | ValType::Array { .. }) && init.is_none() {
+            return Err(err(where_at, "Array と Slice の宣言には初期化式が必要です"));
+        }
+        if matches!(ty, ValType::Slice(_)) {
+            self.borrow_slice(init.unwrap(), extents, where_at)?;
+            return Ok(());
+        }
         if !is_non_copy_type(ty) {
             return Ok(());
         }
@@ -213,6 +237,37 @@ impl Ownership {
             _ => Err(err(
                 where_at,
                 format!("変数 `{name}` の初期化式の所有権を決定できません"),
+            )),
+        }
+    }
+
+    // A stored view must ultimately refer to a named local or parameter.
+    // Copying an existing view keeps the original loan active in the parent block.
+    fn borrow_slice(
+        &mut self,
+        expr: &Expr,
+        extents: &super::array::Extents,
+        at: &str,
+    ) -> Result<(), Diagnostic> {
+        match expr {
+            Expr::Variable { name, .. } if extents.named_sequence(name) => {
+                self.borrowed_owners.insert(name.clone());
+                Ok(())
+            }
+            Expr::MethodCall {
+                receiver, method, ..
+            } if method == "slice" => self.borrow_slice(receiver, extents, at),
+            Expr::Ternary {
+                then_expr,
+                else_expr,
+                ..
+            } => {
+                self.borrow_slice(then_expr, extents, at)?;
+                self.borrow_slice(else_expr, extents, at)
+            }
+            _ => Err(err(
+                at,
+                "一時値を借用する Slice は保持できません。先に配列を let に束縛してください",
             )),
         }
     }
@@ -311,6 +366,17 @@ pub enum Action {
 }
 
 pub fn binding(expr: &Expr, ty: &ValType) -> Action {
+    if matches!(ty, ValType::Slice(_)) {
+        return Action::Borrow;
+    }
+    if matches!(ty, ValType::Array { .. })
+        && matches!(
+            expr,
+            Expr::New { .. } | Expr::ArrayLit { .. } | Expr::MethodCall { .. }
+        )
+    {
+        return Action::Move;
+    }
     if !is_non_copy_type(ty) {
         return Action::Copy;
     }

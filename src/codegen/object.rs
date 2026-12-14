@@ -233,7 +233,11 @@ impl FnEmit<'_> {
         let chain = returns_receiver(class, m);
         let ret_ty = method_decl_return_type(di, class, m).map_err(|d| d.to_string())?;
         let mut arg_vals = vec![format!("ptr {recv_ptr}")];
-        let destination = if let ValType::Struct(name) = &ret_ty {
+        let destination = if let ValType::Array { element, len } = ret_ty {
+            let out = self.array_destination(element, len);
+            arg_vals.push(format!("ptr {out}"));
+            Some(out)
+        } else if let ValType::Struct(name) = &ret_ty {
             let out = self.struct_destination(name);
             arg_vals.push(format!("ptr {out}"));
             Some(out)
@@ -243,7 +247,7 @@ impl FnEmit<'_> {
         for ((v, got), p) in values.into_iter().zip(&m.params) {
             match got {
                 ValType::Double => arg_vals.push(format!("double {v}")),
-                ValType::Int | ValType::Number(_) => {
+                ValType::Array { .. } | ValType::Slice(_) | ValType::Int | ValType::Number(_) => {
                     arg_vals.push(format!("{} {v}", llvm_val_type(&got)))
                 }
                 ValType::Bool => arg_vals.push(format!("i8 {v}")),

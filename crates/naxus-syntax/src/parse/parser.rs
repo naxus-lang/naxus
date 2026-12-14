@@ -586,7 +586,20 @@ impl Parser {
         if name == "i64" {
             name = "int".into();
         }
-        let type_args = if self.check_op("<") {
+        let type_args = if name == "Array" && self.check_op("<") {
+            self.advance();
+            let element = format_type_ref(&self.parse_type_ref(false)?);
+            self.expect(&Token::Comma, ",")?;
+            let Token::Int(len) = self.peek_token() else {
+                return Err(self.err_here("Array の長さは非負の整数リテラルです"));
+            };
+            self.advance();
+            if !self.check_op(">") {
+                return Err(self.err_here("Array<T, N> を > で閉じてください"));
+            }
+            self.advance();
+            vec![element, len.to_string()]
+        } else if self.check_op("<") {
             self.parse_type_args_after_lt(allow_placeholder)?
         } else {
             Vec::new()
@@ -846,7 +859,7 @@ impl Parser {
         self.expect(&Token::LBrace, "{")?;
         let (entries, init) = if ty.name == "Map" {
             (self.parse_map_init_entries()?, StructInitializer::default())
-        } else if ty.name == "List" && self.check(&Token::RBrace) {
+        } else if matches!(ty.name.as_str(), "Array" | "List") && self.check(&Token::RBrace) {
             (Vec::new(), StructInitializer::default())
         } else {
             (Vec::new(), self.parse_struct_lit_fields(true)?)

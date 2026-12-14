@@ -33,7 +33,7 @@ def execute(source, expected, code=0):
         run(["llvm-as", ir, "-o", "/dev/null"], check=True)
         text = ir.read_text()
         ir.write_text(text.replace("@malloc(", "@tracked_malloc(").replace("@free(", "@tracked_free("))
-        for opt in (["-O0", "-O2"] if suite == "arrays" else ["-O0"]):
+        for opt in (["-O0", "-O2"] if suite in ("arrays", "generic-methods") else ["-O0"]):
             run([*clang, opt, "-fsanitize=address", "-Wno-override-module", "-include", "scripts/track-alloc.h",
                  ir, "scripts/track-alloc.c", *runtime, "-o", exe], check=True)
             result = run([exe], text=True, capture_output=True)
@@ -69,6 +69,128 @@ if suite == "compiler-mini":
         ("let x = 1 ? 2;", "syntax error at\n10\n", 1),
     ]:
         execute(app.replace("let x = 1 + 2;", expr), output, code)
+
+elif suite == "generic-methods":
+    def definitions(ir, symbol):
+        return sum(line.startswith("define ") and "@" + symbol + ".generic." in line
+                   for line in ir.splitlines())
+
+    ir = execute(Path("examples/generic-methods/main.nx").read_text(), "42\n-1\n20\n")
+    assert definitions(ir, "App_firstOr") == 2
+
+    put("box.nx", "struct Box<T> { value: T; }")
+    put("helper.nx", """class Helper {
+      echo<T>(x: T): T { let copy: T = x; return copy; }
+      unused<T>(a: T): T { return a + a; }
+      number(): int { return this.echo<i64>(7); }
+    }""")
+    source = """import { Helper } from './helper.nx';
+    import { Box } from './box.nx';
+    class App {
+      constructor(private helper: Helper) {}
+      noisy(): int { console.log(8); return 9; }
+      wrap<T>(x: T): Box<T> { return new Box<T> { value: this.helper.echo<T>(x) }; }
+      first<T>(items: List<Box<T>>): T { return items[0].value; }
+      lookup<T>(items: Map<string, T>): T { return items["key"]; }
+      head<T>(a: Array<T, 2>): T { return a[0]; }
+      repeat<T>(x: T, n: int): T {
+        if (n == 0) { return x; }
+        return this.repeat(x, n - 1);
+      }
+      clone<T>(items: List<T>): List<T> {
+        let result = new List<T> {};
+        for (let i = 0; i < items.length(); i = i + 1) { result.add(items[i]); }
+        return result;
+      }
+      run() {
+        console.log(this.helper.number());
+        console.log(this.helper.echo(this.noisy()));
+        console.log(this.helper.echo(u64(10)));
+        let xs = new List<Box<int>> {};
+        xs.add(this.wrap(11));
+        let ys = this.clone(xs);
+        console.log(this.first(ys));
+        let nested = new Box { value: new Box { value: 12 } };
+        console.log(nested.value.value);
+        let pair = new Box<Array<u8, 2>> { value: [u8(13), u8(1)] };
+        let triple = new Box { value: [u8(14), u8(2), u8(3)] };
+        console.log(this.head(pair.value));
+        console.log(triple.value[0]);
+        let map = new Map<string, string> { ("key", "test") };
+        console.log(this.repeat(this.lookup(map), 2));
+        return 0.0;
+      }
+    }"""
+    ir = execute(source, "7\n8\n9\n10\n11\n12\n13\n14\ntest\n")
+    assert definitions(ir, "Helper_echo") == 2
+    assert definitions(ir, "Helper_unused") == 0
+    assert definitions(ir, "App_repeat") == 1
+
+    for name in ("article", "article-row"):
+        put(name + ".nx", Path("examples/cqrs-strict", name + ".nx").read_text())
+    put("database-error.nx", Path("packages/naxus-cqrs/pg/database-error.nx").read_text())
+    repository = Path("examples/cqrs-strict/article-query-repository.nx").read_text()
+    decoder = repository[repository.index("  decodeRows<"):repository.index("  firstId(")]
+    app = """import { Article } from './article.nx';
+    import { ArticleRow } from './article-row.nx';
+    import { DatabaseError } from './database-error.nx';
+    class App {
+    """ + decoder + """
+      run() {
+        let ids = new List<ArticleRow> {};
+        ids.add(new ArticleRow { id: 27 });
+        let rows = this.decodeRows<ArticleRow>(Json.encode(ids), "ids");
+        console.log(rows[0].id);
+        let articles = this.decodeRows<Article>("[]", "list");
+        console.log(articles.length());
+        return 0.0;
+      }
+    }"""
+    ir = execute(app, "27\n0\n")
+    assert definitions(ir, "App_decodeRows") == 2
+    put("decode-errors.nx", """import { Interceptor } from 'stdlib/di/interceptor';
+    import { DatabaseError } from './database-error.nx';
+    @Interceptor()
+    class DecodeErrors {
+      error(e: DatabaseError): double { console.log(e.operation); return 1.0; }
+    }""")
+    invalid = app.replace("class App {", """import { UseInterceptor } from 'stdlib/di/use-interceptor';
+    import { DecodeErrors } from './decode-errors.nx';
+    class App {
+      constructor(private errors: DecodeErrors) {}""")
+    invalid = invalid.replace("run() {", "@UseInterceptor(DecodeErrors) run() {")
+    execute(invalid.replace('("[]", "list")', '("[", "list")'), "27\nlist\n", 1)
+
+    # The production parser reads just the kind. Here we exercise returning
+    # a whole owned Token from a borrowed list, including cleanup on throw.
+    copytree("examples/compiler-mini", root, dirs_exist_ok=True)
+    parser = (root / "parser.nx").read_text()
+    parser = parser[:parser.index("  expect(")] + """
+      checkedAt<T>(items: List<T>, index: int): T {
+        if (index >= items.length()) { throw new SyntaxError { offset: u64(index) }; }
+        return items[index];
+      }
+      expect(tokens: List<Token>, index: int, kind: string): void {
+        let token = this.checkedAt(tokens, index);
+        if (token.kind != kind) { throw new SyntaxError { offset: token.offset }; }
+      }
+    """ + parser[parser.index("  parse("):]
+    put("parser.nx", parser)
+    app = main.read_text()
+    ir = execute(app, "x = 1 + 2\n")
+    assert definitions(ir, "Parser_checkedAt") == 1
+    execute(app.replace("let x = 1 + 2;", "let x = 1 + ;"), "syntax error at\n12\n", 1)
+    execute(app.replace('this.lexer.tokenize("let x = 1 + 2;")', "new List<Token> {}")
+            .replace("class App", "import { Token } from './token.nx';\nclass App"),
+            "syntax error at\n0\n", 1)
+
+    reject("""class App {
+      same<T>(x: T, y: T): T { return x; }
+      run() {
+        let result = this.same(u8(1), 2);
+        return 0.0;
+      }
+    }""", "main.nx:4:27 !> 型パラメータ T が一致しません")
 
 elif suite == "arrays":
     ir = execute(Path("examples/arrays/main.nx").read_text(), "7\n8\n")

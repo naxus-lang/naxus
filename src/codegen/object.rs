@@ -26,6 +26,7 @@ pub(super) fn with_object_layouts(di: &ResolvedDi) -> ResolvedDi {
         out.structs.insert(
             name.clone(),
             StructDecl {
+                application: None,
                 decorators: Vec::new(),
                 name: name.clone(),
                 type_params: Vec::new(),

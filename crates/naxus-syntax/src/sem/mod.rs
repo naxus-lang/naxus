@@ -15,5 +15,6 @@ pub mod numeric;
 pub mod object;
 pub mod overload;
 pub mod ownership;
+mod specialize;
 pub mod tuple;
 pub mod types;

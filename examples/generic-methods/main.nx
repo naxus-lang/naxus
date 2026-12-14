@@ -1,0 +1,15 @@
+class App {
+  firstOr<T>(items: Slice<T>, fallback: T): T {
+    if (items.length() == 0) { return fallback; }
+    return items[0];
+  }
+
+  run() {
+    let bytes = [u8(42), u8(7)];
+    let numbers = [10, 20];
+    console.log(this.firstOr(bytes.slice(0, 2), u8(0)));   // 42
+    console.log(this.firstOr(numbers.slice(0, 0), -1));    // -1
+    console.log(this.firstOr<int>(numbers.slice(1, 2), 0)); // 20
+    return 0.0;
+  }
+}

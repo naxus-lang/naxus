@@ -596,6 +596,7 @@ mod tests {
 
     fn row_decl() -> StructDecl {
         StructDecl {
+            application: None,
             decorators: vec![],
             name: "Row".to_string(),
             type_params: vec![],
@@ -702,6 +703,7 @@ mod tests {
     #[test]
     fn list_empty_is_not_null() {
         let decl = StructDecl {
+            application: None,
             decorators: vec![],
             name: "Tags".to_string(),
             type_params: vec![],
@@ -722,6 +724,7 @@ mod tests {
     #[test]
     fn map_empty_is_not_null() {
         let decl = StructDecl {
+            application: None,
             decorators: vec![],
             name: "Meta".to_string(),
             type_params: vec![],
@@ -742,6 +745,7 @@ mod tests {
     #[test]
     fn list_string_elements_coerce() {
         let decl = StructDecl {
+            application: None,
             decorators: vec![],
             name: "Tags".to_string(),
             type_params: vec![],
@@ -766,6 +770,7 @@ mod tests {
     #[test]
     fn list_int_elements_coerce() {
         let decl = StructDecl {
+            application: None,
             decorators: vec![],
             name: "Nums".to_string(),
             type_params: vec![],
@@ -787,6 +792,7 @@ mod tests {
     #[test]
     fn map_int_values_coerce() {
         let decl = StructDecl {
+            application: None,
             decorators: vec![],
             name: "Meta".to_string(),
             type_params: vec![],
@@ -808,6 +814,7 @@ mod tests {
     #[test]
     fn map_string_values_coerce() {
         let decl = StructDecl {
+            application: None,
             decorators: vec![],
             name: "Meta".to_string(),
             type_params: vec![],

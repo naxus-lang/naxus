@@ -34,6 +34,7 @@ pub fn try_infer_const_query_return(
         ctx.extra_structs
             .entry(plan.row_struct.clone())
             .or_insert_with(|| StructDecl {
+                application: None,
                 name: plan.row_struct.clone(),
                 type_params: vec![],
                 decorators: vec![],

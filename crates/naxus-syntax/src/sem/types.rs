@@ -134,6 +134,7 @@ pub fn resolve_type_ref(di: &ResolvedDi, tr: &TypeRef) -> Result<ValType, Diagno
                 type_args: tr.type_args.clone(),
             },
             di,
+            None,
         ),
         _ if !tr.type_args.is_empty() => {
             let decl = di
@@ -162,6 +163,10 @@ pub fn format_val_type(ty: &ValType) -> String {
             ..
         } => format!("List<{}>", format_val_type(inner)),
         ValType::ListInstance { element_type, .. } => format!("List<{element_type}>"),
+        ValType::MapInstance {
+            key_type,
+            value_type,
+        } => format!("Map<{key_type}, {value_type}>"),
         ValType::AnonStruct(fields) => format!(
             "{{ {} }}",
             fields
@@ -217,7 +222,7 @@ fn anon_struct_matches_named(di: &ResolvedDi, anon: &ValType, struct_name: &str)
         if sf.name != *an {
             return false;
         }
-        let expected_ty = field_val_type(di, sf);
+        let expected_ty = struct_field_decl_type(sf, di);
         let Ok(expected_ty) = expected_ty else {
             return false;
         };
@@ -228,16 +233,11 @@ fn anon_struct_matches_named(di: &ResolvedDi, anon: &ValType, struct_name: &str)
     true
 }
 
-fn field_val_type(di: &ResolvedDi, f: &StructField) -> Result<ValType, Diagnostic> {
-    let inner = resolve_field_inner(f, di)?;
-    Ok(if f.nullable {
-        ValType::Nullable(Box::new(inner))
-    } else {
-        inner
-    })
-}
-
-fn resolve_field_inner(field: &StructField, di: &ResolvedDi) -> Result<ValType, Diagnostic> {
+fn resolve_field_inner(
+    field: &StructField,
+    di: &ResolvedDi,
+    extra: Option<&HashMap<String, StructDecl>>,
+) -> Result<ValType, Diagnostic> {
     match field.type_name.as_str() {
         "Slice" => Err(Diagnostic::new(
             "借用した Slice をフィールドに保持できません",
@@ -251,7 +251,9 @@ fn resolve_field_inner(field: &StructField, di: &ResolvedDi) -> Result<ValType, 
                 ));
             }
             let elem = &field.type_args[0];
-            if !json_collection_element_allowed(di, elem) {
+            if !json_collection_element_allowed(di, elem)
+                && !extra.is_some_and(|x| x.contains_key(elem))
+            {
                 return Err(Diagnostic::new(format!(
                     "List の要素型 {elem} はプリミティブまたは具体的な struct を指定してください"
                 )));
@@ -274,7 +276,9 @@ fn resolve_field_inner(field: &StructField, di: &ResolvedDi) -> Result<ValType, 
                 ));
             }
             let vt = &field.type_args[1];
-            if !json_collection_element_allowed(di, vt) {
+            if !json_collection_element_allowed(di, vt)
+                && !extra.is_some_and(|x| x.contains_key(vt))
+            {
                 return Err(Diagnostic::new(format!(
                     "Map の値型 `{vt}` は未対応です（プリミティブまたは struct）"
                 )));
@@ -300,7 +304,7 @@ fn json_collection_element_allowed(di: &ResolvedDi, name: &str) -> bool {
 }
 
 pub fn struct_field_decl_type(field: &StructField, di: &ResolvedDi) -> Result<ValType, Diagnostic> {
-    let inner = resolve_field_inner(field, di)?;
+    let inner = resolve_field_inner(field, di, None)?;
     if field.nullable {
         Ok(ValType::Nullable(Box::new(inner)))
     } else {
@@ -313,14 +317,6 @@ pub fn nullable_inner<'a>(ty: &'a ValType) -> Option<&'a ValType> {
         ValType::Nullable(inner) => Some(inner.as_ref()),
         _ => None,
     }
-}
-
-pub fn struct_field_val_type(
-    di: &ResolvedDi,
-    struct_name: &str,
-    field: &str,
-) -> Result<ValType, Diagnostic> {
-    struct_field_val_type_decl(di.structs.get(struct_name), di, struct_name, field)
 }
 
 fn struct_field_val_type_in_ctx(
@@ -349,23 +345,12 @@ fn field_type_in_ctx(ctx: &MethodTypes<'_>, field: &StructField) -> Result<ValTy
             ty
         });
     }
-    struct_field_decl_type(field, ctx.di)
-}
-
-fn struct_field_val_type_decl(
-    st: Option<&crate::ast::StructDecl>,
-    di: &ResolvedDi,
-    struct_name: &str,
-    field: &str,
-) -> Result<ValType, Diagnostic> {
-    let st =
-        st.ok_or_else(|| Diagnostic::new(format!("struct が見つかりません: {struct_name}")))?;
-    let f = st.fields.iter().find(|f| f.name == field).ok_or_else(|| {
-        Diagnostic::new(format!(
-            "struct {struct_name} にフィールド {field} がありません"
-        ))
-    })?;
-    struct_field_decl_type(f, di)
+    let inner = resolve_field_inner(field, ctx.di, Some(ctx.extra_structs))?;
+    Ok(if field.nullable {
+        ValType::Nullable(Box::new(inner))
+    } else {
+        inner
+    })
 }
 
 pub(crate) fn primitive_name_to_val(name: &str) -> Option<ValType> {
@@ -451,6 +436,17 @@ pub fn method_decl_return_type(
     class: &ClassDecl,
     m: &MethodDecl,
 ) -> Result<ValType, Diagnostic> {
+    infer_callee_return(di, class, m, &mut HashMap::new())
+}
+
+// Keep concrete struct applications discovered while inferring a later
+// declaration available to the caller (e.g. unbox(makeBox())).
+fn infer_callee_return(
+    di: &ResolvedDi,
+    class: &ClassDecl,
+    m: &MethodDecl,
+    extra_structs: &mut HashMap<String, StructDecl>,
+) -> Result<ValType, Diagnostic> {
     let key = (class.name.clone(), m.name.clone());
     if let Some(plan) = di.ownership.methods.get(&key) {
         return Ok(plan.result.clone());
@@ -467,7 +463,7 @@ pub fn method_decl_return_type(
         ))
         .located(class, m.span));
     }
-    let result = infer_method_return_core(di, class, m, &mut HashMap::new(), false);
+    let result = infer_method_return_core(di, class, m, extra_structs, false);
     ACTIVE.with(|a| a.borrow_mut().remove(&key));
     result.map_err(|d| d.located(class, m.span))
 }
@@ -506,6 +502,7 @@ fn infer_method_return_core(
         super::overload::source_name(&method.name)
     );
     let mut ctx = MethodTypes {
+        uses: None,
         extents: &Default::default(),
         class,
         di,
@@ -591,6 +588,7 @@ fn finish_method_return_ty(
 }
 
 pub(crate) struct MethodTypes<'a> {
+    pub(super) uses: Option<&'a mut super::specialize::Uses>,
     pub(super) extents: &'a super::array::Extents,
     pub(crate) class: &'a ClassDecl,
     pub(crate) di: &'a ResolvedDi,
@@ -1418,6 +1416,9 @@ fn infer_receiver(
                 let recv = ctx.di.classes.get(&recv_class).ok_or_else(|| {
                     err(where_at, format!("クラスが見つかりません: {recv_class}"))
                 })?;
+                if let Some(result) = super::specialize::call(ctx, recv, expr, where_at)? {
+                    return Ok(result);
+                }
                 let m = super::overload::resolve_call(ctx, recv, method, args, span, where_at)?
                     .ok_or_else(|| {
                         span_diag(
@@ -1432,7 +1433,7 @@ fn infer_receiver(
                     ));
                 }
 
-                let result = method_decl_return_type(ctx.di, recv, m)?;
+                let result = infer_callee_return(ctx.di, recv, m, ctx.extra_structs)?;
                 if scoped.is_some() && matches!(result, ValType::ClassInstance(_) | ValType::Native)
                 {
                     return Err(span_diag(
@@ -1610,7 +1611,7 @@ fn infer_receiver(
                 if let Expr::Variable { name, .. } = object.as_ref() {
                     let struct_ty = ctx.locals.get(name).or_else(|| ctx.params.get(name));
                     if let Some(ValType::Struct(struct_name)) = struct_ty {
-                        let fty = struct_field_val_type(ctx.di, struct_name, field)
+                        let fty = struct_field_val_type_in_ctx(ctx, struct_name, field)
                             .map_err(|d| err(where_at, d.message))?;
                         if let Some(elem) = list_element_type_name(&fty) {
                             return infer_list_instance_method(
@@ -1679,6 +1680,9 @@ fn infer_receiver(
                 ctx.di.classes.get(&recv_class).ok_or_else(|| {
                     err(where_at, format!("クラスが見つかりません: {recv_class}"))
                 })?;
+            if let Some(result) = super::specialize::call(ctx, recv, expr, where_at)? {
+                return Ok(result);
+            }
             let m = super::overload::resolve_call(ctx, recv, method, args, span, where_at)?
                 .ok_or_else(|| {
                     let at = if field_name.is_empty() {
@@ -1704,7 +1708,7 @@ fn infer_receiver(
                 return Err(span_diag(span, message));
             }
 
-            method_decl_return_type(ctx.di, recv, m)
+            infer_callee_return(ctx.di, recv, m, ctx.extra_structs)
         }
         Expr::Call { callee, args, .. } => {
             if callee == "#decimal" {
@@ -1853,6 +1857,18 @@ fn check_struct_literal(
     fields: &[(String, Expr)],
     where_at: &str,
 ) -> Result<(), Diagnostic> {
+    check_literal_fields(ctx, type_name, fields, where_at, HashMap::new())
+}
+
+// Inference has already visited the initializers of an implicit application.
+// Reuse their types so nested constructors are not rechecked at every level.
+fn check_literal_fields(
+    ctx: &mut MethodTypes<'_>,
+    type_name: &str,
+    fields: &[(String, Expr)],
+    where_at: &str,
+    mut inferred: HashMap<String, ValType>,
+) -> Result<(), Diagnostic> {
     let st = lookup_struct_decl(ctx, type_name)
         .ok_or_else(|| Diagnostic::new(format!("{where_at}: 未知の struct です: {type_name}")))?
         .clone();
@@ -1876,7 +1892,10 @@ fn check_struct_literal(
             }
             continue;
         }
-        let got = infer_expr(ctx, lit_expr, where_at)?;
+        let got = match inferred.remove(&decl.name) {
+            Some(ty) => ty,
+            None => infer_expr(ctx, lit_expr, where_at)?,
+        };
         match &expected {
             ValType::Nullable(inner) => {
                 if got != **inner {
@@ -1947,7 +1966,7 @@ fn infer_tuple_lit(
     })?;
     for (i, (e, field)) in elements.iter().zip(st.fields.iter()).enumerate() {
         let got = &elem_types[i];
-        let expected = struct_field_decl_type(field, ctx.di)?;
+        let expected = field_type_in_ctx(ctx, field)?;
         if got != &expected {
             return Err(err(
                 where_at,
@@ -2067,6 +2086,7 @@ fn infer_new_struct(
         .structs
         .get(type_name)
         .ok_or_else(|| span_diag(span, format!("struct `{type_name}` が見つかりません")))?;
+    let mut inferred_fields = HashMap::new();
     let inst_name = if decl.type_params.is_empty() {
         if !type_args.is_empty() {
             return Err(span_diag(
@@ -2076,6 +2096,20 @@ fn infer_new_struct(
         }
         type_name.to_string()
     } else {
+        let inferred;
+        let type_args = if type_args.is_empty() {
+            inferred = super::specialize::struct_args(
+                ctx,
+                decl,
+                struct_fields,
+                where_at,
+                &mut inferred_fields,
+            )
+            .map_err(|d| span_diag(span, d.message))?;
+            &inferred
+        } else {
+            type_args
+        };
         let name = crate::sem::generics::ensure_monomorph_in_map(
             ctx.extra_structs,
             &ctx.di.structs,
@@ -2083,9 +2117,12 @@ fn infer_new_struct(
             type_args,
         )
         .map_err(|d| span_diag(span, d.message))?;
+        if let Some(uses) = ctx.uses.as_deref_mut() {
+            uses.constructed(*span, &name);
+        }
         name
     };
-    check_struct_literal(ctx, &inst_name, struct_fields, where_at)?;
+    check_literal_fields(ctx, &inst_name, struct_fields, where_at, inferred_fields)?;
     Ok(ValType::Struct(inst_name))
 }
 
@@ -2860,6 +2897,7 @@ pub(super) fn register_error(
     ctx.extra_structs
         .entry(name.into())
         .or_insert_with(|| StructDecl {
+            application: None,
             name: name.into(),
             decorators: vec![],
             type_params: vec![],

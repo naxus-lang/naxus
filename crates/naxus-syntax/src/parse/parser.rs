@@ -159,6 +159,7 @@ impl Parser {
             return Err(self.err_here("struct には 1 個以上のフィールドが必要です"));
         }
         Ok(StructDecl {
+            application: None,
             decorators,
             name,
             type_params,
@@ -1150,7 +1151,7 @@ impl Parser {
         let mut depth = 1;
         for (i, tok) in self.tokens[self.pos..].iter().enumerate().skip(1) {
             match &tok.token {
-                Token::Ident(_) | Token::Question | Token::Comma => {}
+                Token::Ident(_) | Token::Question | Token::Comma | Token::Int(_) => {}
                 Token::Op(op) if op == "<" => depth += 1,
                 Token::Op(op) if op == ">" => {
                     depth -= 1;

@@ -64,6 +64,8 @@ pub enum TopLevel {
 
 #[derive(Debug, Clone)]
 pub struct StructDecl {
+    /// Concrete type arguments, independent of the LLVM layout name.
+    pub application: Option<TypeRef>,
     pub decorators: Vec<Decorator>,
     pub name: String,
     /// `struct Box<T>` の `T` など。

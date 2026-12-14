@@ -29,6 +29,21 @@ console.log(1m.divide(3m, 2, RoundingMode.HalfEven)); // 0.33
 
 [使い方とサンプル](packages/naxus-cqrs/README.md) では、通常の DI、Query・Command の分離、依存する層の順序を検査する構成を比較できます。Handler の登録と Bus の生成規則は `.nx` で定義します。
 
+## ジェネリックメソッドと型推論
+
+通常の class で型パラメータを宣言できます。戻り型は明示します。
+
+```nx
+firstOr<T>(items: Slice<T>, fallback: T): T {
+  if (items.length() == 0) { return fallback; }
+  return items[0];
+}
+```
+
+`this.firstOr(bytes.slice(0, 2), u8(0))` は引数から `T = u8` と推論します。型引数をすべて指定することもできます。戻り型にだけ現れる型は [記事の復号](examples/cqrs-strict/article-command-repository.nx) の `this.decodeRows<Article>(text, "create")` のように指定します。
+
+`struct Box<T> { value: T; }` なら `new Box { value: 7 }` は `Box<int>` になります。具体型ごとに同じ実装を共有し、所有権と借用の規則も適用します。[実行例](examples/generic-methods/main.nx) は `mise run aot-generic-methods` で検証できます。
+
 ## 固定長配列と読み取り専用スライス
 
 [6 バイトのパケット](examples/arrays/main.nx) を分解して再構築する例は `mise run aot-arrays` で実行できます。
@@ -55,6 +70,7 @@ console.log(tail[0]); // 129
 |---|---|
 | `mise run aot-ownership` | 入れ子の値の複製、初期化途中の例外、解放回数 |
 | `mise run aot-returns` | 値の返却、借用の診断、直接返却とローカル変数経由の LLVM IR |
+| `mise run aot-generic-methods` | 型推論、具体型ごとの生成数、復号と構文解析時の解放 |
 | `mise run aot-arrays` | 配列の独立性、借用、範囲外の例外、最適化前後のメモリ検査 |
 | `mise run aot-strings` | UTF-8 の文字数、バイト数、添字 |
 | `mise run aot-compiler-mini` | 字句解析、構文解析、エラー位置 |
@@ -205,7 +221,7 @@ class App {
 - **`object`** — `new Counter { count: 0.0, label: "a" }` でヒープに確保し、所有者は一つです（移動・自動解放は下の規則に従う）。フィールドは private で、メソッド内の `this.f` だけで扱います。数値・真偽値・`string` のフィールドは更新でき、`struct` / `List` / `Map` / `object` のフィールドは `new` 後に置き換えられません。`return this;` のチェーン結果は受け手の借用です。`class` 型のフィールドは DI の値を借ります。ジェネリック `object` は実行時の値にはせず、ファクトリの戻りを同じ式で読めます（[`examples/generic-factory/`](examples/generic-factory/)）。`struct` に `object` を置くことは未対応です。[`examples/object/`](examples/object/) と `mise run aot-object`。[ADR 0033](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0033-runtime-object.md) / [0035](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0035-expression-generic-object.md)
 - **所有権と自動解放** — 所有する `struct` / `List` / `Map` / `object` の `let b = a;` はムーブで、以後の `a` の参照はコンパイルエラーです。所有する一時値は式の終了時、ローカルはスコープ終了時（早期 `return`・ループの各反復を含む）に解放します。非コピー型のフィールドを借りるローカルがある間は所有元を移動できません。`List` と `Map` の添字はコピーなので、取り出しても元を移動できます。[ADR 0032](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0032-lexical-ownership-and-cleanup.md) / [0034](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0034-map-list-copy-api.md)
 - 文・式: `let` / `return` / `if` / C 風 `for`、`//` コメント
-- 整数は `u8`、`i32`、`u32`、`i64`（`int`）、`u64`、浮動小数点数は `f32` と `double` です。型の変換は `u8(word >> 40)` のように明示します。[ビット演算の例](examples/numeric/main.nx) は `mise run aot-numeric` で実行できます。リテラル **`"..."`** と **`string`** 戻り値・ローカル（MVP）あり。コンストラクタの型名は **クラス型のみ**（DI 用）。**`struct`** は **`new Point { … }`** / **`p.field`**。**ジェネリック struct**（`struct Box<T> { … }`、`new Box<Point> { … }` → 単態化 `Box_Point`）は MVP。[`examples/generics/`](examples/generics/) と `mise run aot-generics`。メソッド仮引数は **`p: Point`**（参照渡し）または **`a`**（暗黙 `double`）。
+- 整数は `u8`、`i32`、`u32`、`i64`（`int`）、`u64`、浮動小数点数は `f32` と `double` です。型の変換は `u8(word >> 40)` のように明示します。[ビット演算の例](examples/numeric/main.nx) は `mise run aot-numeric` で実行できます。リテラル **`"..."`** と **`string`** 戻り値・ローカル（MVP）あり。コンストラクタの型名は **クラス型のみ**（DI 用）。**`struct`** は **`new Point { … }`** / **`p.field`**。**ジェネリック struct**（`struct Box<T> { … }`、`new Box<Point> { … }` → 単態化 `Box_Point`）では初期値から型引数を推論できます。[`examples/generics/`](examples/generics/) と `mise run aot-generics`。メソッド仮引数は **`p: Point`**（参照渡し）または **`a`**（暗黙 `double`）。
 - **フィールド展開** — `struct Wrapped<Row> { ...Row: Box<_>; }` は `Row` の各フィールド名と順序を保ち、`_` を元の型で置換します。`...Row;` は型もそのまま展開します。重複した名前や展開元が struct でない場合はコンパイルエラーになります。
 - **`App.run()`** の戻りは `double` または `string`。`string` のとき AOT 実行は stdout に出力し **exit 0**。
 

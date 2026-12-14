@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::specialize::{self, Instance, Uses};
 use crate::ast::{Block, ClassDecl, DeclKind, Expr, MethodDecl, Stmt};
 use crate::di::ResolvedDi;
 use crate::diagnostic::Diagnostic;
@@ -14,6 +15,20 @@ use crate::sem::types::{
 
 pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
     di.ownership = Default::default();
+    for class in di.classes.values_mut() {
+        if class.kind == DeclKind::Namespace
+            || !class.type_params.is_empty()
+            || super::decorators::is_decorator_definition_class(class)
+        {
+            continue;
+        }
+        for i in 0..class.methods.len() {
+            if class.methods[i].type_params.is_empty() {
+                specialize::prepare(&mut class.methods[i], &mut di.structs)
+                    .map_err(|d| d.located(class, class.methods[i].span))?;
+            }
+        }
+    }
     // Materialize signature types before checking callers, independently of
     // class order or the presence of a matching construction in a body.
     let mut concrete = HashMap::new();
@@ -55,6 +70,8 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
         .cloned()
         .collect();
     class_names.sort();
+    let mut pending = std::collections::VecDeque::new();
+    let mut rewrites = Vec::new();
     for class_name in class_names {
         let class = di
             .classes
@@ -85,71 +102,37 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
                 continue;
             }
             if !method.type_params.is_empty() {
-                return Err(err(&where_at, "実行時のジェネリックメソッドには未対応です"));
+                specialize::validate(di, &class, method)
+                    .map_err(|d| d.located(&class, method.span))?;
+                continue;
             }
-            let param_types =
-                method_param_types(di, method).map_err(|d| d.located(&class, method.span))?;
-            let mut projection_structs = HashMap::new();
-            let falls_through;
-            {
-                let mut extents = super::array::Extents::default();
-                for (name, ty) in &param_types {
-                    extents.bind(name, ty, None);
-                }
-                let mut ctx = MethodCheck {
-                    extents,
-                    class: &class,
-                    di,
-                    params: method_param_set(method),
-                    param_types,
-                    locals: HashSet::new(),
-                    local_types: HashMap::new(),
-                    ownership: Ownership::default(),
-                    in_callback: false,
-                    projection_structs: &mut projection_structs,
-                };
-                falls_through = check_block(&mut ctx, &method.body, &where_at)?.is_some();
+            let uses = check_method(di, &class, method, &where_at)?;
+            for (span, key) in uses.calls() {
+                pending.push_back((
+                    key.clone(),
+                    Vec::<Instance>::new(),
+                    Diagnostic::new("").located(&class, Some(span)),
+                ));
             }
-            for name in ["DecimalError", "BoundsError"] {
-                if projection_structs.contains_key(name) {
-                    di.decorator_artifacts.errors.insert(name.into());
-                }
-            }
-            di.structs.extend(projection_structs);
-            let result = infer_method_return(di, &class, method)
-                .map_err(|d| d.located(&class, method.span))?;
-            if falls_through && result != ValType::Void {
-                return Err(
-                    err(&where_at, "全ての経路で return または throw が必要です")
-                        .located(&class, method.span),
-                );
-            }
-            let forward_local = match method.body.stmts.as_slice() {
-                [
-                    ..,
-                    Stmt::Let {
-                        name,
-                        init:
-                            Some(
-                                Expr::New { .. }
-                                | Expr::MethodCall { .. }
-                                | Expr::StructLit { .. }
-                                | Expr::ArrayLit { .. },
-                            ),
-                        ..
-                    },
-                    Stmt::Return(Expr::Variable { name: returned, .. }),
-                ] if name == returned => Some(name.clone()),
-                _ => None,
-            };
-            di.ownership.methods.insert(
-                (class.name.clone(), method.name.clone()),
-                crate::ownership::MethodPlan {
-                    result,
-                    forward_local,
-                },
-            );
+            rewrites.push((class_name.clone(), method.name.clone(), uses));
         }
+    }
+    // Keep the original templates visible throughout inference. Only replace
+    // call targets after all concrete declarations have passed normal checking.
+    let generated = check_instances(di, pending)?;
+    for (owner, name, uses) in rewrites {
+        let method = di
+            .classes
+            .get_mut(&owner)
+            .unwrap()
+            .methods
+            .iter_mut()
+            .find(|m| m.name == name)
+            .unwrap();
+        uses.apply(method);
+    }
+    for (owner, method) in generated {
+        di.classes.get_mut(&owner).unwrap().methods.push(method);
     }
     for ((class, method), layers) in &di.decorator_artifacts.entries {
         // The HTTP call checks the handler signature. A helper called "handle"
@@ -216,7 +199,154 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
     Ok(())
 }
 
+type Pending = std::collections::VecDeque<(Instance, Vec<Instance>, Diagnostic)>;
+
+fn check_instances(
+    di: &mut ResolvedDi,
+    mut pending: Pending,
+) -> Result<Vec<(String, MethodDecl)>, Diagnostic> {
+    let mut edges: HashMap<Instance, Vec<(Instance, Diagnostic)>> = HashMap::new();
+    let mut reached = HashSet::new();
+    let mut generated = Vec::new();
+    while let Some((key, mut path, site)) = pending.pop_front() {
+        if path.iter().any(|ancestor| {
+            ancestor.owner == key.owner && ancestor.method == key.method && ancestor != &key
+        }) {
+            path.push(key);
+            return Err(Diagnostic {
+                message: format!(
+                    "型引数を変更する再帰はできません: {}",
+                    path.iter()
+                        .map(Instance::label)
+                        .collect::<Vec<_>>()
+                        .join(" → ")
+                ),
+                ..site
+            });
+        }
+        // Two entry points may reach the same concrete method. Reuse its
+        // checked edges but test recursion for each newly reachable ancestor.
+        let mut new_path = false;
+        for ancestor in &path {
+            new_path |= reached.insert((ancestor.clone(), key.clone()));
+        }
+        if let Some(calls) = edges.get(&key) {
+            if !new_path || path.contains(&key) {
+                continue;
+            }
+            path.push(key);
+            for (next, site) in calls {
+                pending.push_back((next.clone(), path.clone(), site.clone()));
+            }
+            continue;
+        }
+        let class = di.classes[&key.owner].clone();
+        let mut method = key.instantiate(di).map_err(|d| Diagnostic {
+            message: format!("{}: {}", key.label(), d.message),
+            ..site.clone()
+        })?;
+        let uses = check_method(di, &class, &method, &key.label()).map_err(|mut d| {
+            let location = site
+                .file
+                .as_ref()
+                .map(|f| f.display().to_string())
+                .unwrap_or_default();
+            d.message = format!(
+                "{} — {} の呼び出し元 {}:{}:{}",
+                d.message,
+                key.label(),
+                location,
+                site.line.unwrap_or(0),
+                site.column.unwrap_or(0)
+            );
+            d
+        })?;
+        path.push(key.clone());
+        let mut calls = Vec::new();
+        for (span, next) in uses.calls() {
+            let site = Diagnostic::new("").located(&class, Some(span));
+            pending.push_back((next.clone(), path.clone(), site.clone()));
+            calls.push((next.clone(), site));
+        }
+        edges.insert(key, calls);
+        uses.apply(&mut method);
+        generated.push((class.name, method));
+    }
+    Ok(generated)
+}
+
+fn check_method(
+    di: &mut ResolvedDi,
+    class: &ClassDecl,
+    method: &MethodDecl,
+    where_at: &str,
+) -> Result<Uses, Diagnostic> {
+    let mut uses = Uses::default();
+    let param_types = method_param_types(di, method).map_err(|d| d.located(class, method.span))?;
+    let mut projection_structs = HashMap::new();
+    let falls_through;
+    {
+        let mut extents = super::array::Extents::default();
+        for (name, ty) in &param_types {
+            extents.bind(name, ty, None);
+        }
+        let mut ctx = MethodCheck {
+            uses: &mut uses,
+            extents,
+            class,
+            di,
+            params: method_param_set(method),
+            param_types,
+            locals: HashSet::new(),
+            local_types: HashMap::new(),
+            ownership: Ownership::default(),
+            in_callback: false,
+            projection_structs: &mut projection_structs,
+        };
+        falls_through = check_block(&mut ctx, &method.body, where_at)?.is_some();
+    }
+    for name in ["DecimalError", "BoundsError"] {
+        if projection_structs.contains_key(name) {
+            di.decorator_artifacts.errors.insert(name.into());
+        }
+    }
+    di.structs.extend(projection_structs);
+    let result =
+        infer_method_return(di, class, method).map_err(|d| d.located(class, method.span))?;
+    if falls_through && result != ValType::Void {
+        return Err(err(where_at, "全ての経路で return または throw が必要です")
+            .located(class, method.span));
+    }
+    let forward_local = match method.body.stmts.as_slice() {
+        [
+            ..,
+            Stmt::Let {
+                name,
+                init:
+                    Some(
+                        Expr::New { .. }
+                        | Expr::MethodCall { .. }
+                        | Expr::StructLit { .. }
+                        | Expr::ArrayLit { .. },
+                    ),
+                ..
+            },
+            Stmt::Return(Expr::Variable { name: returned, .. }),
+        ] if name == returned => Some(name.clone()),
+        _ => None,
+    };
+    di.ownership.methods.insert(
+        (class.name.clone(), method.name.clone()),
+        crate::ownership::MethodPlan {
+            result,
+            forward_local,
+        },
+    );
+    Ok(uses)
+}
+
 struct MethodCheck<'a> {
+    uses: &'a mut Uses,
     class: &'a ClassDecl,
     di: &'a mut ResolvedDi,
     params: HashSet<String>,
@@ -272,6 +402,7 @@ fn check_block(
 impl MethodCheck<'_> {
     fn child(&mut self) -> MethodCheck<'_> {
         MethodCheck {
+            uses: self.uses,
             class: self.class,
             di: self.di,
             params: self.params.clone(),
@@ -610,6 +741,7 @@ fn null_checked_local(cond: &Expr) -> Option<String> {
 
 fn borrowed_chain(ctx: &mut MethodCheck<'_>, expr: &Expr) -> Option<String> {
     let mut types = MethodTypes {
+        uses: Some(ctx.uses),
         extents: &ctx.extents,
         class: ctx.class,
         di: ctx.di,
@@ -626,6 +758,7 @@ fn check_expr(
     where_at: &str,
 ) -> Result<ValType, Diagnostic> {
     let mut types = MethodTypes {
+        uses: Some(ctx.uses),
         extents: &ctx.extents,
         class: ctx.class,
         di: ctx.di,

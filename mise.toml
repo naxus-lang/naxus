@@ -470,6 +470,10 @@ run = "python3 scripts/test-values.py returns"
 depends = ["build"]
 run = "python3 scripts/test-values.py decimal"
 
+[tasks.aot-generic-methods]
+depends = ["build"]
+run = "python3 scripts/test-values.py generic-methods"
+
 [tasks.aot-arrays]
 depends = ["build"]
 run = "python3 scripts/test-values.py arrays"

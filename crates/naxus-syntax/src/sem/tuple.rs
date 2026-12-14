@@ -34,6 +34,7 @@ pub fn tuple_monomorph_decl(type_args: &[String]) -> Result<StructDecl, Diagnost
         })
         .collect();
     Ok(StructDecl {
+        application: None,
         decorators: vec![],
         name: tuple_monomorph_name(type_args),
         type_params: vec![],

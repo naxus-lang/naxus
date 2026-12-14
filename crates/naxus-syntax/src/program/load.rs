@@ -320,11 +320,6 @@ fn validate_struct_field_type(
         }
         return Ok(());
     }
-    if field.type_name == MAP_BUILTIN && !st.type_params.is_empty() {
-        return Err(Diagnostic::new(
-            "ジェネリック struct の Map フィールドは MVP 未対応です",
-        ));
-    }
     if matches!(
         field.type_name.as_str(),
         LIST_BUILTIN | MAP_BUILTIN | "Array" | "Slice"
@@ -335,10 +330,18 @@ fn validate_struct_field_type(
         {
             return Ok(());
         }
-        if field.type_name == LIST_BUILTIN
-            && matches!(field.type_args.as_slice(), [arg] if st.type_params.contains(arg))
-        {
-            return Ok(());
+        let item = match (field.type_name.as_str(), field.type_args.as_slice()) {
+            (LIST_BUILTIN, [item]) => Some(item),
+            (MAP_BUILTIN, [key, item]) if key == "string" => Some(item),
+            _ => None,
+        };
+        if let Some(item) = item {
+            if st.type_params.contains(item) {
+                return Ok(());
+            }
+            if let Some((base, args)) = split_angle_type(item) {
+                return validate_struct_application(st, &base, &args, di);
+            }
         }
         return struct_field_decl_type(field, di).map(|_| ());
     }
@@ -355,6 +358,15 @@ fn validate_struct_application(
     args: &[String],
     di: &ResolvedDi,
 ) -> Result<(), Diagnostic> {
+    if name == "Array" {
+        let mut args = args.to_vec();
+        if let Some(item) = args.first_mut()
+            && st.type_params.contains(item)
+        {
+            *item = "u8".into();
+        }
+        return crate::sem::array::sequence_type(name, &args).map(|_| ());
+    }
     let template = di
         .structs
         .get(name)
@@ -423,6 +435,19 @@ fn validate_all_struct_fields(
                 )
             };
             validate_struct_field_type(&di.structs[name], field, &di).map_err(diagnostic)?;
+            if st.type_params.is_empty()
+                && matches!(field.type_name.as_str(), LIST_BUILTIN | MAP_BUILTIN)
+                && let Some(item) = field.type_args.last_mut()
+                && let Some((base, args)) = split_angle_type(item)
+            {
+                let Some(decl) = di.structs.get(&base) else {
+                    return Err(diagnostic(Diagnostic::new(
+                        "コレクションの要素には具体的な struct を指定してください",
+                    )));
+                };
+                *item = ensure_monomorph_in_map(&mut instances, &di.structs, decl, &args)
+                    .map_err(diagnostic)?;
+            }
             // 非ジェネリック struct の Box<int> などは `new` を待たず具体化する。
             if st.type_params.is_empty()
                 && !field.type_args.is_empty()

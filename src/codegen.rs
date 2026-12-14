@@ -54,12 +54,12 @@ pub fn emit_checked(
     storage: DiStorage,
 ) -> Result<String, String> {
     let di = object::with_object_layouts(di);
-    let (mut json_structs, mut list_fills) = crate::json_ir::collect_json_decode_uses(program);
+    let (mut json_structs, mut list_fills) = crate::json_ir::collect_json_decode_uses(&di);
     // A generic `Json.decode<List<Row>>` is instantiated at the call. The
     // parameter name is not a struct.
     json_structs.retain(|name| di.structs.contains_key(name));
     list_fills.retain(|name| di.structs.contains_key(name));
-    list_fills.extend(crate::json_ir::collect_pg_list_fill_specs(program, &di));
+    list_fills.extend(crate::json_ir::collect_pg_list_fill_specs(&di));
     json_structs.extend(list_fills.iter().cloned());
 
     let mut out = String::from("; ModuleID = 'naxus'\nsource_filename = \"naxus\"\n\n");

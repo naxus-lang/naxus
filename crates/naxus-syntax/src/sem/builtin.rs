@@ -11,6 +11,7 @@ pub const PG_CONNECTION_BUILTIN: &str = "PgConnection";
 /// 組み込み `Map` の `setPoint` / `getPointInto` 型検査用（ユーザーが定義していないときのみ注入）。
 pub fn synthetic_point_struct() -> StructDecl {
     StructDecl {
+        application: None,
         decorators: vec![],
         name: "Point".to_string(),
         type_params: vec![],

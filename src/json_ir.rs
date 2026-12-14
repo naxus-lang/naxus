@@ -2,18 +2,16 @@
 
 use std::collections::HashSet;
 
-use naxus_syntax::Program;
-use naxus_syntax::ast::{Expr, Stmt, StructDecl, StructField, TopLevel};
+use naxus_syntax::ast::{Expr, Stmt, StructDecl, StructField};
 use naxus_syntax::di::ResolvedDi;
 use naxus_syntax::plan_const_query;
 
 /// Struct decodes, and the element types of `Json.decode<List<Struct>>`.
-pub fn collect_json_decode_uses(program: &Program) -> (HashSet<String>, HashSet<String>) {
+pub fn collect_json_decode_uses(di: &ResolvedDi) -> (HashSet<String>, HashSet<String>) {
     let mut structs = HashSet::new();
     let mut lists = HashSet::new();
-    for item in &program.items {
-        let TopLevel::Class(c) = item else { continue };
-        for m in &c.methods {
+    for c in di.classes.values() {
+        for m in c.methods.iter().filter(|m| m.type_params.is_empty()) {
             walk_stmts(&m.body.stmts, &mut structs, &mut lists);
         }
     }
@@ -145,14 +143,13 @@ fn walk_expr(e: &Expr, structs: &mut HashSet<String>, lists: &mut HashSet<String
     }
 }
 
-pub fn collect_pg_list_fill_specs(program: &Program, di: &ResolvedDi) -> HashSet<String> {
+pub fn collect_pg_list_fill_specs(di: &ResolvedDi) -> HashSet<String> {
     let mut out = HashSet::new();
     if di.module_globals.is_empty() {
         return out;
     }
-    for item in &program.items {
-        let TopLevel::Class(c) = item else { continue };
-        for m in &c.methods {
+    for c in di.classes.values() {
+        for m in c.methods.iter().filter(|m| m.type_params.is_empty()) {
             walk_const_query_stmts(&m.body.stmts, di, Some(c), &mut out);
         }
     }
@@ -1009,6 +1006,7 @@ mod tests {
 
     fn collections_row() -> StructDecl {
         StructDecl {
+            application: None,
             decorators: vec![],
             name: "Row".to_string(),
             type_params: vec![],
@@ -1072,6 +1070,7 @@ mod tests {
     fn nested_fields_use_the_same_flat_slots_as_the_drop_callback() {
         let mut row = collections_row();
         let nested = StructDecl {
+            application: None,
             name: "Inner".into(),
             fields: std::mem::take(&mut row.fields),
             ..row.clone()

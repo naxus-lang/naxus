@@ -19,6 +19,7 @@ fn monomorph_struct_name_joins_args() {
 #[test]
 fn monomorph_box_point_field_type() {
     let decl = StructDecl {
+        application: None,
         decorators: vec![],
         name: "Box".to_string(),
         type_params: vec!["T".to_string()],

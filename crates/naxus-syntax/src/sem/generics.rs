@@ -3,7 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
-use crate::ast::{StructDecl, StructField};
+use crate::ast::{StructDecl, StructField, TypeRef};
 use crate::diagnostic::Diagnostic;
 use crate::sem::builtin::{LIST_BUILTIN, MAP_BUILTIN};
 use crate::sem::types::{PRIMITIVE_STRING, is_primitive_type, split_angle_type};
@@ -157,18 +157,19 @@ fn expand_decl<'a>(
     };
     for field in &decl.fields {
         validate_spread(decl, field)?;
-        if field.type_name == MAP_BUILTIN {
-            return Err(Diagnostic::new(
-                "ジェネリック struct の Map フィールドは MVP 未対応です",
-            ));
-        }
         let mut template = field.clone();
         for arg in &mut template.type_args {
             *arg = subst(arg)?;
         }
         let Some(source) = field.spread_source() else {
             if template.type_args.is_empty() {
-                template.type_name = field_type(subst(&field.type_name)?);
+                let actual = field_type(subst(&field.type_name)?);
+                if let Some((base, args)) = split_angle_type(&actual) {
+                    template.type_name = base;
+                    template.type_args = args;
+                } else {
+                    template.type_name = actual;
+                }
             } else if template.type_name == LIST_BUILTIN {
                 if template.type_args.len() != 1 {
                     return Err(Diagnostic::new("List フィールドは型引数 1 個です"));
@@ -212,6 +213,10 @@ fn expand_decl<'a>(
         }
     }
     Ok(StructDecl {
+        application: Some(TypeRef {
+            name: decl.name.clone(),
+            type_args: type_args.to_vec(),
+        }),
         decorators: Vec::new(),
         name: monomorph_struct_name(&decl.name, type_args),
         type_params: Vec::new(),
@@ -252,28 +257,25 @@ fn materialize(
     active: &mut HashSet<String>,
 ) -> Result<String, Diagnostic> {
     check_arity(decl, type_args)?;
-    let mut args = type_args.to_vec();
-    for arg in &mut args {
-        if is_primitive_type(arg) || is_literal(arg) {
-            continue;
-        }
-        if let Some((base, nested)) = split_angle_type(arg) {
-            *arg = materialize_named(map, structs, &base, &nested, active)?;
-        } else if structs
-            .get(arg)
-            .or_else(|| map.get(arg))
-            .is_none_or(|s| !s.type_params.is_empty())
-        {
-            return Err(Diagnostic::new(format!(
-                "struct `{}` の型引数 `{arg}` は未知の型か、具体型ではありません",
-                decl.name
-            )));
-        }
-    }
+    let args = type_args
+        .iter()
+        .map(|ty| concrete_type(map, structs, ty, active))
+        .collect::<Result<Vec<_>, _>>()?;
     let lookup = |ty: &str| structs.get(ty).or_else(|| map.get(ty));
-    let name = monomorph_struct_name(&decl.name, &args);
-    if lookup(&name).is_some() {
-        return Ok(name);
+    let mut name = monomorph_struct_name(&decl.name, &args);
+    let key = TypeRef {
+        name: decl.name.clone(),
+        type_args: args.clone(),
+    };
+    if let Some(existing) = lookup(&name) {
+        if existing.application.as_ref() == Some(&key) {
+            return Ok(name);
+        }
+        // Underscores and nested applications can produce the same readable name.
+        name = format!(".struct.{}.{}", decl.name, encode_args(&args));
+        if lookup(&name).is_some_and(|s| s.application.as_ref() == Some(&key)) {
+            return Ok(name);
+        }
     }
     // `A<T> { next: A<Box<T>>; }` は合成名が毎回変わるので、宣言名で巡回を検出する。
     if !active.insert(decl.name.clone()) {
@@ -282,14 +284,25 @@ fn materialize(
         )));
     }
     let mut concrete = expand_decl(decl, &args, lookup)?;
+    concrete.name = name.clone();
     for field in &mut concrete.fields {
+        if field.type_name == "Slice" {
+            return Err(Diagnostic::new(
+                "借用した Slice をフィールドに保持できません",
+            ));
+        }
         if field.type_name == "Array" {
+            if field.nullable {
+                return Err(Diagnostic::new("nullable Array フィールドは未対応です"));
+            }
             super::array::sequence_type("Array", &field.type_args)?;
             continue;
         }
-        if field.type_args.is_empty()
-            || matches!(field.type_name.as_str(), LIST_BUILTIN | MAP_BUILTIN)
-        {
+        if matches!(field.type_name.as_str(), LIST_BUILTIN | MAP_BUILTIN) {
+            normalize_collection(map, structs, &field.type_name, &mut field.type_args, active)?;
+            continue;
+        }
+        if field.type_args.is_empty() {
             continue;
         }
         field.type_name =
@@ -299,6 +312,80 @@ fn materialize(
     active.remove(&decl.name);
     map.insert(name.clone(), concrete);
     Ok(name)
+}
+
+pub(super) fn encode_args(args: &[String]) -> String {
+    let mut key = String::new();
+    for arg in args {
+        write!(key, "{}.", arg.len()).unwrap();
+        for b in arg.bytes() {
+            write!(key, "{b:02x}").unwrap();
+        }
+    }
+    key
+}
+
+fn normalize_collection(
+    map: &mut HashMap<String, StructDecl>,
+    structs: &HashMap<String, StructDecl>,
+    base: &str,
+    args: &mut [String],
+    active: &mut HashSet<String>,
+) -> Result<(), Diagnostic> {
+    let item = match (base, args) {
+        (LIST_BUILTIN, [item]) => item,
+        (MAP_BUILTIN, [key, item]) if key == "string" => item,
+        _ => {
+            return Err(Diagnostic::new(
+                "List<T> または Map<string, T> を指定してください",
+            ));
+        }
+    };
+    *item = concrete_type(map, structs, item, active)?;
+    if !is_primitive_type(item) && !structs.contains_key(item) && !map.contains_key(item) {
+        return Err(Diagnostic::new(format!(
+            "コレクションの要素型 {item} は数値 / boolean / string / struct に限ります"
+        )));
+    }
+    Ok(())
+}
+
+/// Normalize applications from the inside out. Only nominal structs get layout names.
+pub(super) fn concrete_type(
+    map: &mut HashMap<String, StructDecl>,
+    structs: &HashMap<String, StructDecl>,
+    ty: &str,
+    active: &mut HashSet<String>,
+) -> Result<String, Diagnostic> {
+    if ty == "i64" {
+        return Ok("int".into());
+    }
+    if is_primitive_type(ty) || is_literal(ty) {
+        return Ok(ty.into());
+    }
+    if let Some((base, mut args)) = split_angle_type(ty) {
+        match base.as_str() {
+            "Array" | "Slice" => {
+                return super::array::sequence_type(&base, &args)
+                    .map(|t| super::types::format_val_type(&t));
+            }
+            LIST_BUILTIN | MAP_BUILTIN => {
+                normalize_collection(map, structs, &base, &mut args, active)?;
+                return Ok(format!("{base}<{}>", args.join(", ")));
+            }
+            _ => return materialize_named(map, structs, &base, &args, active),
+        }
+    }
+    if structs
+        .get(ty)
+        .or_else(|| map.get(ty))
+        .is_some_and(|s| s.type_params.is_empty())
+    {
+        return Ok(ty.into());
+    }
+    Err(Diagnostic::new(format!(
+        "型引数 `{ty}` は未知の型か、具体型ではありません"
+    )))
 }
 
 fn materialize_named(
@@ -351,6 +438,23 @@ mod tests {
             assert_eq!(nested.fields[1].type_name, "Box_int");
             assert_eq!(map["Box_int"].fields[0].type_name, "int");
         }
+    }
+
+    #[test]
+    fn readable_name_collision_preserves_the_original_layout_and_alias_identity() {
+        let template = parse("struct Box<T> { value:T; }");
+        let existing = parse("struct Box_int { other:string; }");
+        let structs = HashMap::from([(existing.name.clone(), existing)]);
+        let mut instances = HashMap::new();
+        let mut materialize = |arg: &str| {
+            ensure_monomorph_in_map(&mut instances, &structs, &template, &[arg.into()]).unwrap()
+        };
+        let name = materialize("int");
+        assert_ne!(name, "Box_int");
+        assert_eq!(materialize("i64"), name);
+        assert_ne!(materialize("u64"), name);
+        assert_eq!(instances[&name].fields[0].type_name, "int");
+        assert_eq!(structs["Box_int"].fields[0].name, "other");
     }
 
     #[test]

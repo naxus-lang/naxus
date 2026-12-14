@@ -1,0 +1,20 @@
+import { HttpRouter } from 'stdlib/http/http-router';
+import { HttpRequest } from 'stdlib/http/http-request';
+import { HttpResponse } from 'stdlib/http/http-response';
+
+class ReportRouter {
+  constructor(private standard: HttpRouter) {}
+
+  matches(req: HttpRequest, method: string, path: string, parameter: string): double {
+    if (naxus_string_eq(path, "/list")) {
+      if (naxus_string_eq(req.path, "/export")) {
+        return naxus_string_eq(req.method, method);
+      }
+    }
+    return this.standard.matches(req, method, path, parameter);
+  }
+
+  fallback(req: HttpRequest): HttpResponse {
+    return new HttpResponse { status: 410.0, body: "report retired", contentType: "" };
+  }
+}

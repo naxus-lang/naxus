@@ -9,8 +9,7 @@ use crate::sem::builtin::{LIST_BUILTIN, MAP_BUILTIN, PG_CONNECTION_BUILTIN};
 use crate::sem::ownership::Ownership;
 use crate::sem::types::{
     MethodTypes, ValType, entry_run_return_type, infer_expr, infer_method_return,
-    is_primitive_type, is_private_double, list_element_type_name, map_value_type_name,
-    method_param_types, scope_binding_key, struct_field_val_type,
+    is_private_double, method_param_types, scope_binding_key,
 };
 
 const ALLOWED_BINOPS: &[&str] = &["+", "-", "*", "/", "<", ">", "<=", ">=", "==", "!="];
@@ -42,7 +41,11 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
             crate::sem::object::validate_object(di, &class)?;
         }
         for method in class.methods.iter() {
-            let where_at = format!("class {}.{}()", class.name, method.name);
+            let where_at = format!(
+                "class {}.{}()",
+                class.name,
+                super::overload::source_name(&method.name)
+            );
             // Generic objects are not runtime values. A factory's body is checked
             // at the call, where the type arguments are known.
             if (class.kind == DeclKind::Object && !class.type_params.is_empty())
@@ -92,15 +95,15 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
         for layer in layers {
             let diagnostic =
                 |message: String| Diagnostic::new(message).located(&di.classes[class], layer.span);
-            if let Some((hook, ty)) = &layer.typed_error {
-                if !di.structs.get(ty).is_some_and(|s| s.type_params.is_empty()) {
+            for (hook, ty) in &layer.typed_errors {
+                if ty != "Error" && !di.structs.get(ty).is_some_and(|s| s.type_params.is_empty()) {
                     return Err(diagnostic(format!(
-                        "class {class}.{method}(): onError の引数 {ty} は具体的な struct です"
+                        "class {class}.{method}(): error の引数 {ty} は具体的な struct または Error です"
                     )));
                 }
                 if !mappings.insert((layer.method_level, ty)) {
                     return Err(diagnostic(format!(
-                        "class {class}.{method}(): 同じ階層の onError({ty}) が重複しています"
+                        "class {class}.{method}(): 同じ階層の error({ty}) が重複しています"
                     )));
                 }
                 let http =
@@ -112,16 +115,11 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
                 };
                 if crate::method_return_type(di, &layer.provider, hook)? != expected {
                     return Err(diagnostic(format!(
-                        "class {class}.{method}(): onError({ty}) の戻り型は {expected:?} です"
+                        "class {class}.{method}(): error({ty}) の戻り型は {expected:?} です"
                     )));
                 }
             }
-            for call in layer
-                .before
-                .iter()
-                .chain(&layer.after)
-                .chain(&layer.on_error)
-            {
+            for call in layer.before.iter().chain(&layer.after).chain(&layer.error) {
                 let Expr::MethodCall { method: hook, .. } = call else {
                     unreachable!()
                 };
@@ -541,108 +539,6 @@ fn check_expr(
             return Err(err(where_at, "未対応の二項演算子です"));
         }
     }
-    if let Expr::MethodCall {
-        receiver,
-        method,
-        type_args: _,
-        args,
-        span,
-    } = expr
-    {
-        if let Expr::Variable { name, .. } = receiver.as_ref() {
-            if name == "console"
-                || name == "Http"
-                || name == "Kv"
-                || name == "Json"
-                || name == PG_CONNECTION_BUILTIN
-            {
-                return infer_expr(&mut types, expr, where_at);
-            }
-            if matches!(
-                ctx.local_types.get(name),
-                Some(ValType::MapInstance { .. } | ValType::ListInstance { .. })
-            ) || matches!(
-                ctx.local_types
-                    .get(name)
-                    .or_else(|| ctx.param_types.get(name)),
-                Some(ValType::PgConnectionInstance | ValType::Object(_))
-            ) {
-                return infer_expr(&mut types, expr, where_at);
-            }
-        }
-        if matches!(
-            receiver.as_ref(),
-            Expr::MethodCall { .. } | Expr::New { .. }
-        ) || crate::sem::object::is_runtime_object(ctx.di, ctx.class)
-        {
-            return infer_expr(&mut types, expr, where_at);
-        }
-        if let Expr::Field { object, field } = receiver.as_ref() {
-            if let Expr::Variable { name, .. } = object.as_ref() {
-                let struct_ty = ctx
-                    .local_types
-                    .get(name)
-                    .or_else(|| ctx.param_types.get(name));
-                if let Some(ValType::Struct(struct_name)) = struct_ty {
-                    if let Ok(fty) = struct_field_val_type(ctx.di, struct_name, field) {
-                        if list_element_type_name(&fty).is_some()
-                            || map_value_type_name(&fty).is_some()
-                        {
-                            return infer_expr(&mut types, expr, where_at);
-                        }
-                    }
-                }
-            }
-        }
-        let (field_name, recv_class) = match receiver.as_ref() {
-            Expr::This => (String::new(), ctx.class.name.clone()),
-            Expr::Field { object, field } => {
-                if !matches!(object.as_ref(), Expr::This) {
-                    return Err(err(
-                        where_at,
-                        "メソッド呼び出しは this.フィールド.method() を想定しています",
-                    ));
-                }
-                let fields: HashMap<_, _> = ctx
-                    .class
-                    .ctor_params
-                    .iter()
-                    .map(|p| (p.name.as_str(), p.type_name.as_str()))
-                    .collect();
-                let ty = *fields
-                    .get(field.as_str())
-                    .ok_or_else(|| err(where_at, format!("未知のフィールドです: {field}")))?;
-                if is_primitive_type(ty) {
-                    return Err(err(
-                        where_at,
-                        format!("this.{field} はクラス型ではないためメソッドを呼べません"),
-                    ));
-                }
-                (field.clone(), ty.to_string())
-            }
-            _ => {
-                return Err(err(
-                    where_at,
-                    "メソッド呼び出しのレシーバが不正です（this.フィールド.method() を想定）",
-                ));
-            }
-        };
-        let Some(m) = ctx
-            .di
-            .classes
-            .get(&recv_class)
-            .and_then(|c| c.methods.iter().find(|m| m.name == *method))
-        else {
-            return Err(span_diag(
-                span,
-                format!(
-                    "class {recv_class} にメソッド {method} がありません（this.{field_name}.{method}）"
-                ),
-            ));
-        };
-        crate::sem::types::validate_method_arg_count(m, args.len())
-            .map_err(|d| span_diag(span, format!("{recv_class}.{method}: {}", d.message)))?;
-    }
     if let Expr::Assign { name, value } = expr {
         if name == "this" {
             return Err(err(where_at, "this への代入はできません"));
@@ -670,12 +566,4 @@ fn check_expr(
 
 fn err(where_at: &str, message: impl Into<String>) -> Diagnostic {
     Diagnostic::new(format!("{}: {}", where_at, message.into()))
-}
-
-fn span_diag(span: &Option<crate::ast::SourceSpan>, message: impl Into<String>) -> Diagnostic {
-    let mut d = Diagnostic::new(message);
-    if let Some(s) = span {
-        d = d.at(*s);
-    }
-    d
 }

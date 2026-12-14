@@ -1,0 +1,10 @@
+import { HttpRouter } from 'stdlib/http/http-router';
+
+@decorator()
+class Read {
+  constructor(url: string) {}
+
+  describe() {
+    return new RouteRole { router: "HttpRouter", method: "GET", path: "url", binding: "auto" };
+  }
+}

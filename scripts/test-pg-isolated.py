@@ -50,9 +50,10 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
                 import { Rejected } from './rejected.nx';
                 @Interceptor() class Convert {
                   constructor(private pg: Pg) {}
-                  onError(error: Rejected) {
+                  error(e: Error) { return 9.0; }
+                  error(e: Rejected) {
                     console.log(this.pg.scalar("SELECT count(*) FROM users"));
-                    return error.code;
+                    return e.code;
                   }
                 }""")
                 (source/"pg-service.nx").write_text("""import { Pg } from 'stdlib/db/pg';

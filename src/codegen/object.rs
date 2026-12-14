@@ -6,8 +6,8 @@ use super::{
 };
 use naxus_syntax::ast::{MethodDecl, StructDecl};
 use naxus_syntax::{
-    method_arg_assignable, method_param_types, method_return_type, object_field_type,
-    object_layout_fields, returns_receiver, runtime_object,
+    method_decl_return_type, object_field_type, object_layout_fields, returns_receiver,
+    runtime_object,
 };
 use std::fmt::Write;
 
@@ -215,30 +215,26 @@ impl FnEmit<'_> {
             .classes
             .get(&recv_class)
             .ok_or_else(|| format!("クラスが見つかりません: {recv_class}"))?;
-        let m: &MethodDecl = class
-            .methods
+        let values = args
             .iter()
-            .find(|m| m.name == *method)
-            .ok_or_else(|| format!("class {recv_class} にメソッド {method} がありません"))?;
+            .map(|arg| self.emit_expr(arg))
+            .collect::<Result<Vec<_>, _>>()?;
+        let types = values.iter().map(|(_, ty)| ty.clone()).collect::<Vec<_>>();
+        let m: &MethodDecl =
+            naxus_syntax::select_method(di, class, method, &types).map_err(|d| d.to_string())?;
+        let method = m.name.as_str();
         let chain = returns_receiver(class, m);
-        let param_tys = method_param_types(di, m).map_err(|d| d.to_string())?;
-        let ret_ty = method_return_type(di, &recv_class, method).map_err(|d| d.to_string())?;
+        let ret_ty = method_decl_return_type(di, class, m).map_err(|d| d.to_string())?;
         let mut arg_vals = vec![format!("ptr {recv_ptr}")];
-        for (arg, p) in args.iter().zip(&m.params) {
-            let expected = param_tys
-                .get(&p.name)
-                .ok_or_else(|| format!("内部エラー: 仮引数型がありません: {}", p.name))?;
-            let (v, got) = self.emit_expr(arg)?;
-            if !method_arg_assignable(expected, &got) {
-                return Err(format!("引数 `{}` の型が合いません（codegen）", p.name));
-            }
-            match expected {
+        for ((v, got), p) in values.into_iter().zip(&m.params) {
+            match got {
                 ValType::Double => arg_vals.push(format!("double {v}")),
                 ValType::Int => arg_vals.push(format!("i64 {v}")),
                 ValType::Bool => arg_vals.push(format!("i8 {v}")),
                 ValType::Struct(_)
                 | ValType::Object(_)
                 | ValType::String
+                | ValType::Error
                 | ValType::Native
                 | ValType::ClassInstance(_)
                 | ValType::MapInstance { .. }

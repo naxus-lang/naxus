@@ -16,10 +16,10 @@ use value::Value;
 pub struct CallComposition {
     pub span: Option<crate::ast::SourceSpan>,
     pub provider: String,
-    pub typed_error: Option<(String, String)>,
+    pub typed_errors: Vec<(String, String)>,
     pub method_level: bool,
     pub innermost: bool,
-    pub on_error: Vec<Expr>,
+    pub error: Vec<Expr>,
     pub before: Vec<Expr>,
     pub after: Vec<Expr>,
 }
@@ -327,7 +327,7 @@ impl Context<'_, '_> {
                     type_args,
                     ..
                 }) if type_args.is_empty()
-                    && matches!(method.as_str(), "before" | "after" | "onError") =>
+                    && matches!(method.as_str(), "before" | "after" | "error") =>
                 {
                     let Value::Method(owner, target) = self.eval(receiver)? else {
                         return Err(format!("{method} の受け手には MethodRef が必要です"));
@@ -335,25 +335,46 @@ impl Context<'_, '_> {
                     if owner.name != self.class.name || target.name != self.target.name {
                         return Err("compose の適用先以外のメソッドは変更できません".into());
                     }
-                    if method == "onError" && !self.entry {
-                        return Err("onError は入口のフックです".into());
+                    let is_error = method == "error";
+                    if is_error && !self.entry {
+                        return Err("error は入口のフックです".into());
                     }
-                    let call = self.call(args, method == "onError")?;
-                    if method == "onError" && self.calls.typed_error.is_some() {
-                        continue;
-                    }
-                    if method == "onError" {
-                        self.calls.on_error.push(call);
-                        continue;
-                    }
-                    if method == "before" {
-                        self.calls.before.push(call);
-                    } else {
-                        self.calls.after.push(call);
+                    let Some((first, rest)) = args.split_first() else {
+                        return Err("フックの第 1 引数には MethodRef が必要です".into());
+                    };
+                    match self.eval(first)? {
+                        Value::Method(owner, hook) => self.register(owner, hook, rest, method)?,
+                        Value::Overloads(owner, hooks) if is_error && rest.is_empty() => {
+                            for hook in hooks {
+                                self.register(owner, hook, rest, method)?;
+                            }
+                        }
+                        Value::Overloads(owner, hooks) => {
+                            let types = rest
+                                .iter()
+                                .map(|arg| self.eval(arg).map(|v| v.kind()))
+                                .collect::<Result<Vec<_>, _>>()?;
+                            let hook = hooks
+                                .into_iter()
+                                .find(|h| {
+                                    h.params
+                                        .iter()
+                                        .map(|p| p.type_name.as_str())
+                                        .eq(types.iter().copied())
+                                })
+                                .ok_or_else(|| {
+                                    format!("{} に引数の型と一致するフックがありません", owner.name)
+                                })?;
+                            self.register(owner, hook, rest, method)?;
+                        }
+                        _ => return Err("フックの第 1 引数には MethodRef が必要です".into()),
                     }
                 }
                 _ => {
-                    return Err("compose では let、if、対象の before / after だけを使えます".into());
+                    return Err(
+                        "compose では let、if、対象の before / after と入口の error だけを使えます"
+                            .into(),
+                    );
                 }
             }
         }
@@ -363,13 +384,13 @@ impl Context<'_, '_> {
         Ok(())
     }
 
-    fn call(&mut self, args: &[Expr], error: bool) -> Result<Expr, String> {
-        let Some((first, rest)) = args.split_first() else {
-            return Err("before / after の第 1 引数には MethodRef が必要です".into());
-        };
-        let Value::Method(owner, hook) = self.eval(first)? else {
-            return Err("before / after の第 1 引数には MethodRef が必要です".into());
-        };
+    fn register(
+        &mut self,
+        owner: &ClassDecl,
+        hook: &MethodDecl,
+        rest: &[Expr],
+        operation: &str,
+    ) -> Result<(), String> {
         if self.entry {
             if !self.calls.provider.is_empty() && self.calls.provider != owner.name {
                 return Err(
@@ -398,12 +419,13 @@ impl Context<'_, '_> {
                 owner.name, hook.name
             ));
         }
-        if error && self.calls.typed_error.is_some() {
-            return Err("型付き onError が重複しています".into());
+        if operation == "error" && hook.params.len() == 1 && rest.is_empty() {
+            self.calls
+                .typed_errors
+                .push((hook.name.clone(), hook.params[0].type_name.clone()));
+            return Ok(());
         }
-        if error && hook.params.len() == 1 && rest.is_empty() {
-            self.calls.typed_error = Some((hook.name.clone(), hook.params[0].type_name.clone()));
-        } else if rest.len() != hook.params.len() {
+        if rest.len() != hook.params.len() {
             return Err(format!(
                 "{}.{} の引数は {} 個です（いま: {}）",
                 owner.name,
@@ -422,7 +444,7 @@ impl Context<'_, '_> {
                 .map_err(|e| format!("{}.{} 引数 {}: {e}", owner.name, hook.name, param.name))?;
             values.push(literal);
         }
-        Ok(Expr::MethodCall {
+        let call = Expr::MethodCall {
             receiver: Box::new(Expr::Field {
                 object: Box::new(Expr::This),
                 field: field.name.clone(),
@@ -431,6 +453,13 @@ impl Context<'_, '_> {
             args: values,
             type_args: vec![],
             span: None,
-        })
+        };
+        match operation {
+            "before" => self.calls.before.push(call),
+            "after" => self.calls.after.push(call),
+            "error" => self.calls.error.push(call),
+            _ => unreachable!(),
+        }
+        Ok(())
     }
 }

@@ -4,8 +4,12 @@ import { UserNotFound } from './user-not-found.nx';
 
 @Interceptor()
 class NotFound {
-  onError(error: UserNotFound): HttpResponse {
-    console.log(error.userId);
+  error(e: Error): HttpResponse {
+    return new HttpResponse { status: 500.0, body: "lookup failed", contentType: "" };
+  }
+
+  error(e: UserNotFound): HttpResponse {
+    console.log(e.userId);
     return new HttpResponse { status: 404.0, body: "user not found", contentType: "" };
   }
 }

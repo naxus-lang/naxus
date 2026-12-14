@@ -13,8 +13,8 @@ class UseInterceptor {
     if (this.hooks.hasMethod("after")) {
       target.after(this.hooks.after);
     }
-    if (this.hooks.hasMethod("onError")) {
-      target.onError(this.hooks.onError);
+    if (this.hooks.hasMethod("error")) {
+      target.error(this.hooks.error);
     }
   }
 }

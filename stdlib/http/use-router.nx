@@ -1,0 +1,8 @@
+@decorator()
+class UseRouter {
+  constructor(router: ClassRef) {}
+
+  describe() {
+    return new RouteRole { routerArg: "router" };
+  }
+}

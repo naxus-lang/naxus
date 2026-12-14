@@ -136,3 +136,70 @@ fn qualified_constants_require_a_local_import_and_aliases_are_lexical() {
     );
     p.reject("重複");
 }
+
+#[test]
+fn overload_resolution_uses_argument_types_and_preserves_source_locations() {
+    let p = Project::new("overloads");
+    let app = r#"import { Lookup } from './lookup.nx';
+class App {
+  constructor(private lookup: Lookup) {}
+  run() {
+    let id: int = this.lookup.find("alice");
+    let label: string = this.lookup.find(id);
+    return this.lookup.find(id, label);
+  }
+}"#;
+    let lookup = r#"class Lookup {
+  find(id: int) { return "alice"; }
+  find(label: string) { return 1; }
+  find(id: int, label: string) { return 0.0; }
+}"#;
+    p.write("main.nx", app);
+    p.write("lookup.nx", lookup);
+    let output = p.run("compile");
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let ir = fs::read_to_string(p.0.join("out/main.ll")).unwrap();
+    for ty in ["i64", "ptr", "double"] {
+        assert_eq!(ir.matches(&format!("call {ty} @Lookup_find.")).count(), 1);
+    }
+    p.write(
+        "main.nx",
+        &app.replace("find(id, label)", "find(label, id)"),
+    );
+    p.reject("一致するオーバーロード");
+    p.write("main.nx", app);
+    p.write(
+        "lookup.nx",
+        &lookup.replace("find(label: string)", "find(other: int)"),
+    );
+    p.reject("lookup.nx:3:");
+}
+
+#[test]
+fn overloaded_error_handlers_require_distinct_borrowed_structs_or_error() {
+    let p = Project::new("handlers");
+    p.write(
+        "main.nx",
+        r#"import { UseInterceptor } from 'stdlib/di/use-interceptor';
+import { Handler } from './handler.nx';
+@UseInterceptor(Handler) class App {
+  constructor(private handler: Handler) {}
+  run() {return 0.0;}
+}"#,
+    );
+    let handler = r#"import { Interceptor } from 'stdlib/di/interceptor';
+@Interceptor() class Handler {
+  error(): void {}
+  error(e: Error) {return 7.0;}
+}"#;
+    p.write("handler.nx", handler);
+    assert!(p.run("check").status.success());
+    p.write("handler.nx", &handler.replace("e: Error", "e: int"));
+    p.reject("struct または Error");
+    p.write("handler.nx", &handler.replace("return 7.0;", "return e;"));
+    p.reject("Error は返せません");
+}

@@ -1,0 +1,18 @@
+import { Get } from 'stdlib/http/get';
+import { UseRouter } from 'stdlib/http/use-router';
+import { ReportRouter } from './report-router.nx';
+import { Read } from './read.nx';
+import { HttpResponse } from 'stdlib/http/http-response';
+
+@UseRouter(ReportRouter)
+class ReportController {
+  @Read("/summary")
+  summary() {
+    return new HttpResponse { status: 200.0, body: "summary", contentType: "" };
+  }
+
+  @Get("/list")
+  list() {
+    return new HttpResponse { status: 200.0, body: "reports", contentType: "" };
+  }
+}

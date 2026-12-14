@@ -72,11 +72,30 @@ cargo test -p naxus-syntax --test errors   # 診断メッセージの回帰（te
 | `mise run aot-entries` | Interceptor、型付きエラー、トランザクション、DI の開始・終了。HTTP サーバーや DB の起動は不要 |
 | `mise run aot-pg-isolated` | 一時 PostgreSQL でクエリと SQL 失敗時の rollback を実行。PostgreSQL の開発環境と Python 3 が必要 |
 
-[App](examples/interceptors/main.nx) の `@UseInterceptor(AccessLog)` はリクエストごとに動きます。[Controller](examples/interceptors/user-controller.nx) の `@UseInterceptor(Audit)` はそのクラスのルートにだけ適用します。`/users/detail` では [Service](examples/interceptors/user-service.nx) が送出した `UserNotFound` を [NotFound.onError](examples/interceptors/not-found.nx) が 404 に変換します。前処理は App → Controller → メソッド、正常時の `after()` と失敗時の `onError()` は逆順です。
+[App](examples/interceptors/main.nx) の `@UseInterceptor(AccessLog)` はリクエストごとに動きます。[Controller](examples/interceptors/user-controller.nx) の `@UseInterceptor(Audit)` はそのクラスのルートにだけ適用します。`/users/detail` では [Service](examples/interceptors/user-service.nx) が送出した `UserNotFound` を [NotFound.error](examples/interceptors/not-found.nx) が 404 に変換します。前処理は App → Controller → メソッド、正常時の `after()` と失敗時の `error()` は逆順です。
 
 標準の [UseInterceptor](stdlib/di/use-interceptor.nx) は `scope: "entry"` を宣言しています。通常のメソッド呼び出しに毎回処理を挿入する場合は [compose の例](examples/compose/use-interceptor.nx) を参照してください。
 
 スキーマは [namespace Tables](examples/pg/schema/tables.nx) に `const users` として宣言し、利用するファイルで `Tables` を import します。[メソッド内の別名](examples/pg/pg-service.nx) と [修飾参照](examples/projection/main.nx) のどちらもコンパイル時に解決します。
+
+### メソッドのオーバーロード
+
+[UserService](examples/interceptors/user-service.nx) は `find(id: int)` と `find(email: string)` を定義します。呼び出し先は引数の個数と型の並びでコンパイル時に決まります。
+
+```nx
+let byId = this.users.find(1);
+let byEmail = this.users.find("alice@example.com");
+```
+
+同じ名前・同じ引数型の並びで戻り型だけを変えるとコンパイルエラーになります。対象は `class` と `object` の固定引数の実行時メソッドです。
+
+[NotFound](examples/interceptors/not-found.nx) は `error(e: UserNotFound)` と `error(e: Error)` を併用します。送出された struct に対してメソッド → Controller → App の順に探し、各階層では具体型が一致すればそちらを、なければ `Error` を選びます。引数なしの `error()` は失敗時の後始末を担当します。`mise run aot-entries` で通常の呼び出しと CLI・HTTP のエラー変換を確認できます。
+
+### HTTP のルーティングを変更する
+
+[Get](stdlib/http/get.nx) と [Post](stdlib/http/post.nx) は `describe()` で HTTP メソッド、パス引数、引数の渡し方を指定します。[HttpRouter](stdlib/http/http-router.nx) の `matches` がリクエストと各候補を比較し、どれにも一致しなければ `fallback` が応答を作ります。
+
+[ReportController](examples/routing/report-controller.nx) に付けた `@UseRouter(ReportRouter)` は、既存の `@Get("/list")` と独自の [Read](examples/routing/read.nx) の両方に適用されます。[ReportRouter](examples/routing/report-router.nx) は `GET /export` を `GET /list` の別名として扱い、未一致時は 410 を返します。複数の Controller をまとめる場合は `@HttpCompose()` と同じクラスに `@UseRouter(T)` を指定して全ルートに適用できます。
 
 ## `.nx` をコンパイルする
 

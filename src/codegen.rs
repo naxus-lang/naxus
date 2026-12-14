@@ -600,6 +600,7 @@ fn emit_method_mode(
             ValType::Bool => s.push_str(&format!(", i8 %{}", p.name)),
             ValType::Struct(_) => s.push_str(&format!(", ptr %{}", p.name)),
             ValType::String
+            | ValType::Error
             | ValType::Native
             | ValType::ClassInstance(_)
             | ValType::Object(_)
@@ -771,7 +772,8 @@ fn emit_inits_and_run(
         ValType::Struct(_) => {
             return Err("App.run() の戻りに struct は使えません（MVP）".to_string());
         }
-        ValType::Native
+        ValType::Error
+        | ValType::Native
         | ValType::ClassInstance(_)
         | ValType::Object(_)
         | ValType::MapInstance { .. }
@@ -1211,7 +1213,7 @@ impl<'a> FnEmit<'a> {
                 self.local_allocas.insert(name.into(), (init_val, ty));
                 return Ok(());
             }
-            ValType::Native | ValType::ClassInstance(_) => {
+            ValType::Error | ValType::Native | ValType::ClassInstance(_) => {
                 self.entry_allocas
                     .push(format!("  {ptr} = alloca ptr, align 8"));
             }
@@ -1253,7 +1255,8 @@ impl<'a> FnEmit<'a> {
             ValType::Struct(struct_name) => {
                 self.emit_struct_copy(ptr, val, &struct_name)?;
             }
-            ValType::Native
+            ValType::Error
+            | ValType::Native
             | ValType::ClassInstance(_)
             | ValType::Object(_)
             | ValType::MapInstance { .. }
@@ -1491,6 +1494,7 @@ impl<'a> FnEmit<'a> {
                 self.emit_line(format!("  {tmp} = load i8, ptr {ptr}, align 1"));
             }
             ValType::String
+            | ValType::Error
             | ValType::Native
             | ValType::ClassInstance(_)
             | ValType::Object(_)
@@ -1873,7 +1877,8 @@ impl<'a> FnEmit<'a> {
             ValType::ListInstance { .. } | ValType::MapInstance { .. } => {
                 self.emit_line(format!("  {loaded} = load ptr, ptr {gep}, align 8"));
             }
-            ValType::Native
+            ValType::Error
+            | ValType::Native
             | ValType::ClassInstance(_)
             | ValType::Object(_)
             | ValType::PgConnectionInstance => {
@@ -2203,7 +2208,8 @@ impl<'a> FnEmit<'a> {
             ValType::ListInstance { .. } | ValType::MapInstance { .. } => {
                 self.emit_line(format!("  store ptr {v}, ptr {gep}, align 8"));
             }
-            ValType::Native
+            ValType::Error
+            | ValType::Native
             | ValType::ClassInstance(_)
             | ValType::Object(_)
             | ValType::PgConnectionInstance
@@ -2516,6 +2522,7 @@ impl<'a> FnEmit<'a> {
                     if let Some(ty) = self.param_val_types.get(name) {
                         return match ty {
                             ValType::Struct(_)
+                            | ValType::Error
                             | ValType::Native
                             | ValType::ClassInstance(_)
                             | ValType::Object(_) => Ok((format!("%{name}"), ty.clone())),
@@ -2850,6 +2857,7 @@ impl<'a> FnEmit<'a> {
                 ));
             }
             ValType::String
+            | ValType::Error
             | ValType::Native
             | ValType::ClassInstance(_)
             | ValType::Object(_)
@@ -3422,6 +3430,7 @@ fn llvm_val_type(ty: &ValType) -> &'static str {
         ValType::Int => "i64",
         ValType::Bool => "i8",
         ValType::String
+        | ValType::Error
         | ValType::Native
         | ValType::ClassInstance(_)
         | ValType::Object(_)

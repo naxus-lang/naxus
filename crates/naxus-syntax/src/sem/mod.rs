@@ -10,6 +10,7 @@ pub mod json;
 pub mod layout;
 mod namespace;
 pub mod object;
+pub mod overload;
 pub mod ownership;
 pub mod tuple;
 pub mod types;

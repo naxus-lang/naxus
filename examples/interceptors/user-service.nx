@@ -1,6 +1,13 @@
 import { UserNotFound } from './user-not-found.nx';
 
 class UserService {
+  find(email: string) {
+    if (email == "alice@example.com") {
+      return this.find(1);
+    }
+    throw new UserNotFound { userId: 0 };
+  }
+
   find(id: int) {
     if (id != 1) {
       throw new UserNotFound { userId: id };

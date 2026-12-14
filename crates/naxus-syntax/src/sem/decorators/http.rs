@@ -22,13 +22,14 @@ pub enum PathParamKind {
 #[derive(Debug, Clone)]
 pub struct HttpRoute {
     pub http_method: String,
+    pub router: String,
     pub path: String,
     pub handler_method: String,
     /// `@HttpCompose` 時に `this.<field>.method()` へ委譲するフィールド名。
     pub delegate_field: Option<String>,
     /// パス末尾の `/:name` と仮引数型（`int` / `string`）。
     pub path_param: Option<(String, PathParamKind)>,
-    /// 合成 `handle` が `req` をハンドラに渡す（`POST` / `GET(req: HttpRequest)`）。
+    /// 合成 handle が req をハンドラに渡す。
     pub handler_passes_req: bool,
 }
 
@@ -50,6 +51,7 @@ pub fn accumulate_http(
     definitions: &HashMap<String, DecoratorDefinition>,
     artifacts: &mut DecoratorArtifacts,
 ) -> Result<(), String> {
+    let mut overrides = HashMap::new();
     let mut prefixes: HashMap<String, String> = HashMap::new();
     let mut routes_by_class: HashMap<String, Vec<HttpRoute>> = HashMap::new();
 
@@ -57,6 +59,31 @@ pub fn accumulate_http(
         let Some(meta) = definitions.get(&app.decorator_name) else {
             continue;
         };
+        if let Some(argument) = meta.meta.get("routerArg") {
+            let DecoratorSite::Class { class_name } = &app.site else {
+                return Err(format!(
+                    "@{} は class にだけ指定できます",
+                    app.decorator_name
+                ));
+            };
+            let arg = meta
+                .ctor_params
+                .iter()
+                .position(|p| p.name == *argument && p.type_name == "ClassRef")
+                .and_then(|i| app.args.get(i));
+            let Some(Expr::Variable { name, .. }) = arg else {
+                return Err(format!(
+                    "@{}: routerArg には ClassRef の引数名を指定してください",
+                    app.decorator_name
+                ));
+            };
+            if overrides.insert(class_name.clone(), name.clone()).is_some() {
+                return Err(classes[class_name].locate(
+                    app.span,
+                    format!("{class_name}: router の指定が重複しています"),
+                ));
+            }
+        }
         if meta.meta.get("prefix").is_some_and(|s| !s.is_empty()) {
             let DecoratorSite::Class { class_name } = &app.site else {
                 return Err(format!(
@@ -64,6 +91,7 @@ pub fn accumulate_http(
                     app.decorator_name,
                     class_name = match &app.site {
                         DecoratorSite::Method { class_name, .. } => class_name,
+                        DecoratorSite::Struct { struct_name } => struct_name,
                         _ => unreachable!(),
                     }
                 ));
@@ -81,16 +109,31 @@ pub fn accumulate_http(
             continue;
         };
         let http_method = http_method.clone();
-        let is_post = http_method == "POST";
+        let name = &app.decorator_name;
+        let router = meta
+            .meta
+            .get("router")
+            .map(String::as_str)
+            .unwrap_or("HttpRouter");
+        let request_only = match meta.meta.get("binding").map(String::as_str) {
+            None | Some("auto") => false,
+            Some("request") => true,
+            Some(other) => {
+                return Err(format!(
+                    "@{name}: binding は auto / request です（{other}）"
+                ));
+            }
+        };
         let DecoratorSite::Method {
             class_name,
             method_name,
         } = &app.site
         else {
             return Err(format!(
-                "デコレータ `@Get` はメソッドにだけ付けられます（いま: class {class_name}）",
+                "デコレータ `@{name}` はメソッドにだけ付けられます（いま: class {class_name}）",
                 class_name = match &app.site {
                     DecoratorSite::Class { class_name } => class_name,
+                    DecoratorSite::Struct { struct_name } => struct_name,
                     _ => unreachable!(),
                 }
             ));
@@ -111,7 +154,7 @@ pub fn accumulate_http(
             .ok_or_else(|| {
                 format!("内部エラー: method がありません: {class_name}.{method_name}")
             })?;
-        if is_post {
+        if request_only {
             if method.params.len() != 1 {
                 return Err(format!(
                     "class {class_name}.{method_name}(): `@{}` は `req: {HTTP_REQUEST_STRUCT}` の仮引数 1 個が必要です",
@@ -129,7 +172,7 @@ pub fn accumulate_http(
             .ctor_params
             .iter()
             .position(|p| meta.meta.get("path").is_some_and(|name| name == &p.name))
-            .unwrap_or(0);
+            .ok_or_else(|| format!("@{name}: path にコンストラクタの引数名が必要です"))?;
         let path = string_from_arg(app.args.get(path_index).ok_or_else(|| {
             format!(
                 "デコレータ `@{}` のパス引数がありません",
@@ -139,18 +182,16 @@ pub fn accumulate_http(
         let prefix = prefixes.get(class_name).map(|s| s.as_str()).unwrap_or("");
         let full_path = join_controller_path(prefix, &path);
         let path_param = parse_path_param(&full_path)?;
-        if is_post {
-            if !method.params.is_empty() && path_param.is_none() {
-                // already validated POST req above
-            } else if path_param.is_some() {
+        if request_only {
+            if path_param.is_some() {
                 return Err(format!(
-                    "class {class_name}.{method_name}(): `@Post` にパスパラメータ `/:name` は未対応です"
+                    "class {class_name}.{method_name}(): `@{name}` にパスパラメータ `/:name` は未対応です"
                 ));
             }
         } else if let Some(ref pname) = path_param {
             if method.params.len() != 1 {
                 return Err(format!(
-                    "class {class_name}.{method_name}(): `@Get(\"…/:{pname}\")` は仮引数 1 個が必要です"
+                    "class {class_name}.{method_name}(): `@{name}(\"…/:{pname}\")` は仮引数 1 個が必要です"
                 ));
             }
             if method.params[0].name != *pname {
@@ -167,12 +208,12 @@ pub fn accumulate_http(
         } else if method.params.len() == 1 {
             if method.params[0].type_name != HTTP_REQUEST_STRUCT {
                 return Err(format!(
-                    "class {class_name}.{method_name}(): `@Get` の仮引数は `{HTTP_REQUEST_STRUCT}` のみです"
+                    "class {class_name}.{method_name}(): `@{name}` の仮引数は `{HTTP_REQUEST_STRUCT}` のみです"
                 ));
             }
         } else if !method.params.is_empty() {
             return Err(format!(
-                "class {class_name}.{method_name}(): `@Get` 付きメソッドは仮引数なし、または `{HTTP_REQUEST_STRUCT}` 1 個です"
+                "class {class_name}.{method_name}(): `@{name}` 付きメソッドは仮引数なし、または `{HTTP_REQUEST_STRUCT}` 1 個です"
             ));
         }
         let path_param = path_param.map(|pname| {
@@ -183,12 +224,12 @@ pub fn accumulate_http(
             };
             (pname, kind)
         });
-        let handler_passes_req = is_post
-            || (!is_post
-                && path_param.is_none()
-                && method.params.len() == 1
-                && method.params[0].type_name == HTTP_REQUEST_STRUCT);
+        let handler_passes_req = path_param.is_none() && !method.params.is_empty();
         let route = HttpRoute {
+            router: overrides
+                .get(class_name)
+                .cloned()
+                .unwrap_or_else(|| router.to_owned()),
             http_method,
             path: full_path,
             handler_method: method_name.clone(),
@@ -204,6 +245,16 @@ pub fn accumulate_http(
 
     artifacts.http_routes = routes_by_class;
     accumulate_http_compose(applications, classes, definitions, artifacts)?;
+    // A gateway can select one policy for all delegates, including fallback.
+    for (owner, router) in overrides {
+        let routes = artifacts
+            .http_routes
+            .get_mut(&owner)
+            .ok_or_else(|| format!("{owner}: router の適用先に HTTP ルートがありません"))?;
+        for route in routes {
+            route.router.clone_from(&router);
+        }
+    }
     Ok(())
 }
 
@@ -293,6 +344,97 @@ fn accumulate_http_compose(
     Ok(())
 }
 
+/// The generated handle uses an ordinary DI dependency. Add it after
+/// collecting gateway delegates so it cannot become a route source.
+pub(crate) fn bind_routers(
+    classes: &mut HashMap<String, ClassDecl>,
+    artifacts: &DecoratorArtifacts,
+) -> Result<(), String> {
+    for (owner, routes) in &artifacts.http_routes {
+        let Some(first) = routes.first() else {
+            continue;
+        };
+        let router = &first.router;
+        if routes.iter().any(|r| r.router != *router) {
+            return Err(format!(
+                "{owner}: 同じ handle のルートは共通の router を指定してください"
+            ));
+        }
+        // Earlier RouteRole definitions did not import the default router.
+        if router == "HttpRouter" && !classes.contains_key(router) {
+            let file =
+                crate::parse_source_file(include_str!("../../../../../stdlib/http/http-router.nx"))
+                    .map_err(|(_, msg)| msg.to_string())?;
+            let crate::ast::FileDecl::Class(standard) = file.decl else {
+                unreachable!()
+            };
+            classes.insert(router.clone(), standard);
+        }
+        let ty = classes
+            .get(router)
+            .ok_or_else(|| format!("{owner}: router {router} を import してください"))?;
+        if ty.kind != crate::ast::DeclKind::Class
+            || super::is_decorator_definition_class(ty)
+            || !ty.type_params.is_empty()
+            || artifacts.class_scopes.contains_key(router)
+        {
+            return Err(format!(
+                "{owner}: router {router} はアプリ共有の DI class を指定してください"
+            ));
+        }
+        let class = classes.get_mut(owner).unwrap();
+        if class.ctor_params.iter().any(|p| p.name == ROUTER_FIELD)
+            || class.instance_fields.iter().any(|p| p.name == ROUTER_FIELD)
+        {
+            return Err(format!(
+                "{owner}: {ROUTER_FIELD} はルーター用の予約フィールドです"
+            ));
+        }
+        class.ctor_params.push(crate::ast::CtorParam {
+            name: ROUTER_FIELD.into(),
+            span: None,
+            type_name: router.clone(),
+        });
+    }
+    Ok(())
+}
+
+fn validate_router(di: &ResolvedDi, router: &str) -> Result<(), String> {
+    let class = &di.classes[router];
+    for (name, params, result) in [
+        (
+            "matches",
+            &[HTTP_REQUEST_STRUCT, "string", "string", "string"][..],
+            ValType::Double,
+        ),
+        (
+            "fallback",
+            &[HTTP_REQUEST_STRUCT][..],
+            ValType::Struct(HTTP_RESPONSE_STRUCT.into()),
+        ),
+    ] {
+        let mut methods = class.methods.iter().filter(|m| m.name == name);
+        let valid = methods.next().is_some_and(|m| {
+            m.type_params.is_empty()
+                && m.params.iter().all(|p| !p.is_variadic)
+                && m.params
+                    .iter()
+                    .map(|p| p.type_name.as_str())
+                    .eq(params.iter().copied())
+        });
+        if !valid
+            || methods.next().is_some()
+            || method_return_type(di, router, name).map_err(|d| d.to_string())? != result
+        {
+            return Err(format!(
+                "router {router}.{name}({}) の戻り型は {result:?} です。引数と戻り型を確認してください",
+                params.join(", ")
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn validate_routes(
     di: &ResolvedDi,
     http_routes: &HashMap<String, Vec<HttpRoute>>,
@@ -307,6 +449,9 @@ pub fn validate_routes(
         );
     }
     for (class_name, routes) in http_routes {
+        if let Some(first) = routes.first() {
+            validate_router(di, &first.router)?;
+        }
         let class = di
             .classes
             .get(class_name)
@@ -341,7 +486,7 @@ pub fn validate_routes(
                 method_return_type(di, owner, &route.handler_method).map_err(|d| d.to_string())?;
             if ret != ValType::Struct(HTTP_RESPONSE_STRUCT.to_string()) {
                 return Err(format!(
-                    "class {class_name}.{}(): `@Get` の戻りは `{HTTP_RESPONSE_STRUCT}` である必要があります",
+                    "class {class_name}.{}(): ルートの戻りは `{HTTP_RESPONSE_STRUCT}` である必要があります",
                     route.handler_method
                 ));
             }
@@ -386,18 +531,7 @@ pub fn synthetic_http_handle_method(routes: &[HttpRoute]) -> MethodDecl {
             else_branch: None,
         });
     }
-    stmts.push(Stmt::Return(Expr::New {
-        type_name: HTTP_RESPONSE_STRUCT.to_string(),
-        type_args: vec![],
-        entries: vec![],
-        struct_fields: vec![
-            ("status".to_string(), Expr::Number(404.0)),
-            ("body".to_string(), Expr::String("Not Found".to_string())),
-            ("contentType".to_string(), Expr::String(String::new())),
-        ],
-        field_map: None,
-        span: None,
-    }));
+    stmts.push(Stmt::Return(router_call("fallback", vec![request()])));
 
     MethodDecl {
         span: None,
@@ -417,34 +551,43 @@ pub fn synthetic_http_handle_method(routes: &[HttpRoute]) -> MethodDecl {
     }
 }
 
-fn route_match_expr(route: &HttpRoute) -> Expr {
-    let req_field = |field: &str| Expr::Field {
-        object: Box::new(Expr::Variable {
-            name: "req".to_string(),
-            span: None,
-        }),
-        field: field.to_string(),
-    };
-    let str_eq = |field: &str, lit: &str| Expr::Call {
-        callee: "naxus_string_eq".to_string(),
-        args: vec![req_field(field), Expr::String(lit.to_string())],
-    };
-    let path_cond = match route.path_param {
-        Some((_, PathParamKind::Int)) => Expr::Call {
-            callee: "naxus_http_route_param_match_int".to_string(),
-            args: vec![Expr::String(route.path.clone()), req_field("path")],
-        },
-        Some((_, PathParamKind::String)) => Expr::Call {
-            callee: "naxus_http_route_param_match".to_string(),
-            args: vec![Expr::String(route.path.clone()), req_field("path")],
-        },
-        None => str_eq("path", &route.path),
-    };
-    Expr::Binary {
-        op: "*".to_string(),
-        left: Box::new(str_eq("method", &route.http_method)),
-        right: Box::new(path_cond),
+const ROUTER_FIELD: &str = "__nxRouter";
+
+fn request() -> Expr {
+    Expr::Variable {
+        name: "req".into(),
+        span: None,
     }
+}
+
+fn router_call(method: &str, args: Vec<Expr>) -> Expr {
+    Expr::MethodCall {
+        receiver: Box::new(Expr::Field {
+            object: Box::new(Expr::This),
+            field: ROUTER_FIELD.into(),
+        }),
+        method: method.into(),
+        type_args: vec![],
+        args,
+        span: None,
+    }
+}
+
+fn route_match_expr(route: &HttpRoute) -> Expr {
+    let parameter = match route.path_param {
+        Some((_, PathParamKind::Int)) => "int",
+        Some((_, PathParamKind::String)) => "string",
+        None => "",
+    };
+    router_call(
+        "matches",
+        vec![
+            request(),
+            Expr::String(route.http_method.clone()),
+            Expr::String(route.path.clone()),
+            Expr::String(parameter.into()),
+        ],
+    )
 }
 
 fn route_param_expr(route: &HttpRoute, kind: PathParamKind) -> Expr {

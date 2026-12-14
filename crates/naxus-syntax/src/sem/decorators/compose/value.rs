@@ -5,10 +5,12 @@ use super::{
     ClassDecl, Classes, Context, DeclKind, Decorator, DecoratorSite, Expr, MethodDecl,
     is_decorator_definition_class,
 };
+use crate::sem::overload::source_name;
 
 #[derive(Clone)]
 pub(super) enum Value<'a> {
     Class(&'a ClassDecl),
+    Overloads(&'a ClassDecl, Vec<&'a MethodDecl>),
     Method(&'a ClassDecl, &'a MethodDecl),
     Decorators(DecoratorSite, &'a [Decorator]),
     Annotation(&'a Decorator),
@@ -19,6 +21,7 @@ impl<'a> Value<'a> {
     pub(super) fn kind(&self) -> &'static str {
         match self {
             Self::Class(_) => "ClassRef",
+            Self::Overloads(..) => "オーバーロードされたメソッド",
             Self::Method(..) => "MethodRef",
             Self::Decorators(..) => "Decorators",
             Self::Annotation(_) => "DecoratorRef",
@@ -34,12 +37,17 @@ impl<'a> Value<'a> {
         if class.kind != DeclKind::Class || is_decorator_definition_class(class) {
             return Err(format!("{} は実行時の class ではありません", class.name));
         }
-        let mut methods = class.methods.iter().filter(|m| m.name == name);
+        let mut methods = class
+            .methods
+            .iter()
+            .filter(|m| source_name(&m.name) == name);
         let method = methods
             .next()
             .ok_or_else(|| format!("class {} にメソッド {name} がありません", class.name))?;
-        if methods.next().is_some() {
-            return Err(format!("{}.{} の宣言が重複しています", class.name, name));
+        if let Some(second) = methods.next() {
+            let mut group = vec![method, second];
+            group.extend(methods);
+            return Ok(Self::Overloads(class, group));
         }
         Ok(Self::Method(class, method))
     }
@@ -110,7 +118,9 @@ impl<'a> Context<'a, '_> {
                 Class(c) if field == "name" => Ok(Literal(Expr::String(c.name.clone()))),
                 Class(c) => Value::method(c, field),
                 Method(c, _) if field == "owner" => Ok(Class(c)),
-                Method(_, m) if field == "name" => Ok(Literal(Expr::String(m.name.clone()))),
+                Method(_, m) if field == "name" => {
+                    Ok(Literal(Expr::String(source_name(&m.name).into())))
+                }
                 Decorators(_, items) if field == "length" => {
                     Ok(Literal(Expr::Int(items.len() as i64)))
                 }
@@ -164,7 +174,7 @@ impl<'a> Context<'a, '_> {
                             return Err("hasMethod には string が必要です".into());
                         };
                         Ok(Literal(Expr::Bool(
-                            c.methods.iter().any(|m| m.name == name),
+                            c.methods.iter().any(|m| source_name(&m.name) == name),
                         )))
                     }
                     (Class(c), "getMethod", [name]) => {

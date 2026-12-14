@@ -74,11 +74,12 @@ impl FnEmit<'_> {
             self.end_transaction(false)?;
         }
         self.in_hook = true;
+        // Postpone the catch-all until every exact match at this scope has
+        // been considered, even if it belongs to another provider.
+        let mut fallback = None;
         for i in (0..self.active).rev() {
-            if let Some((hook, ty)) = &self.layers[i].typed_error {
-                self.convert_error(&self.layers[i].provider, hook, ty)?;
-            }
-            for call in &self.layers[i].on_error {
+            let layer = &self.layers[i];
+            for call in &layer.error {
                 // Cleanup runs with a clear state so it can call other methods.
                 let saved = self.fresh_tmp();
                 self.emit_line(format!("  {saved} = load %Naxus.State, ptr %nx.state"));
@@ -86,6 +87,18 @@ impl FnEmit<'_> {
                 self.emit_expr(call)?;
                 self.emit_line("  call void @nx.drop.error(ptr %nx.state)".into());
                 self.emit_line(format!("  store %Naxus.State {saved}, ptr %nx.state"));
+            }
+            for (hook, ty) in &layer.typed_errors {
+                if ty == "Error" {
+                    fallback = Some((&layer.provider, hook));
+                } else {
+                    self.convert_error(&layer.provider, hook, ty)?;
+                }
+            }
+            if i == 0 || self.layers[i - 1].method_level != layer.method_level {
+                if let Some((provider, hook)) = fallback.take() {
+                    self.convert_error(provider, hook, "Error")?;
+                }
             }
         }
         self.in_hook = false;
@@ -261,7 +274,11 @@ impl FnEmit<'_> {
     }
 
     fn convert_error(&mut self, owner: &str, method: &str, ty: &str) -> Result<(), String> {
-        let Some(tag) = self.error_tag(ty) else {
+        let (predicate, tag) = if ty == "Error" {
+            ("uge", FIRST_STRUCT)
+        } else if let Some(tag) = self.error_tag(ty) {
+            ("eq", tag)
+        } else {
             return Ok(());
         };
         let caller = &self.method_ctx.as_ref().unwrap().class_name.clone();
@@ -278,7 +295,7 @@ impl FnEmit<'_> {
         let convert = self.fresh_label("map");
         let done = self.fresh_label("mapped");
         self.emit_line(format!("  {code} = load i32, ptr %nx.state"));
-        self.emit_line(format!("  {matches} = icmp eq i32 {code}, {tag}"));
+        self.emit_line(format!("  {matches} = icmp {predicate} i32 {code}, {tag}"));
         self.emit_line(format!(
             "  br i1 {matches}, label %{convert}, label %{done}"
         ));

@@ -1,0 +1,10 @@
+import { ReportController } from './report-controller.nx';
+
+class App {
+  constructor(private reports: ReportController) {}
+
+  run() {
+    Http.serve(19083.0, this.reports);
+    return 0.0;
+  }
+}

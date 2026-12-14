@@ -31,6 +31,8 @@ const KV_BUILTIN: &str = "Kv";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValType {
+    /// Opaque, borrowed payload of a thrown struct.
+    Error,
     Double,
     Int,
     Bool,
@@ -460,7 +462,11 @@ fn infer_method_return_core(
     extra_structs: &mut HashMap<String, StructDecl>,
     enforce_http_return_rules: bool,
 ) -> Result<ValType, Diagnostic> {
-    let where_at = format!("class {}.{}()", class.name, method.name);
+    let where_at = format!(
+        "class {}.{}()",
+        class.name,
+        super::overload::source_name(&method.name)
+    );
     let mut ctx = MethodTypes {
         class,
         di,
@@ -539,6 +545,11 @@ fn finish_method_return_ty(
     enforce_http_return_rules: bool,
     where_at: &str,
 ) -> Result<ValType, Diagnostic> {
+    if ty == ValType::Error {
+        return Err(Diagnostic::new(format!(
+            "{where_at}: 借用した Error は返せません"
+        )));
+    }
     if enforce_http_return_rules {
         if matches!(&ty, ValType::Struct(name) if name != HTTP_RESPONSE_STRUCT) {
             return Err(Diagnostic::new(format!(
@@ -661,7 +672,11 @@ pub fn method_param_types(
 ) -> Result<HashMap<String, ValType>, Diagnostic> {
     let mut m = HashMap::new();
     for p in &method.params {
-        let ty = resolve_method_param_type(di, &p.type_name)?;
+        let ty = if p.type_name == "Error" {
+            ValType::Error
+        } else {
+            resolve_method_param_type(di, &p.type_name)?
+        };
         m.insert(p.name.clone(), ty);
     }
     Ok(m)
@@ -1277,14 +1292,10 @@ fn infer_receiver(
                         "メソッドチェインの受け手はクラスインスタンスである必要があります",
                     ));
                 };
-                let m = ctx
-                    .di
-                    .classes
-                    .get(&recv_class)
-                    .ok_or_else(|| err(where_at, format!("クラスが見つかりません: {recv_class}")))?
-                    .methods
-                    .iter()
-                    .find(|m| m.name == *method)
+                let recv = ctx.di.classes.get(&recv_class).ok_or_else(|| {
+                    err(where_at, format!("クラスが見つかりません: {recv_class}"))
+                })?;
+                let m = super::overload::resolve_call(ctx, recv, method, args, span, where_at)?
                     .ok_or_else(|| {
                         span_diag(
                             span,
@@ -1297,8 +1308,8 @@ fn infer_receiver(
                         "resolve したインスタンスのメソッドに型引数は付けられません",
                     ));
                 }
-                check_method_call_args(ctx, &recv_class, m, args, span, where_at, ctx.di)?;
-                let result = method_return_type(ctx.di, &recv_class, method)?;
+
+                let result = method_decl_return_type(ctx.di, recv, m)?;
                 if scoped.is_some() && matches!(result, ValType::ClassInstance(_) | ValType::Native)
                 {
                     return Err(span_diag(
@@ -1489,10 +1500,7 @@ fn infer_receiver(
                 ctx.di.classes.get(&recv_class).ok_or_else(|| {
                     err(where_at, format!("クラスが見つかりません: {recv_class}"))
                 })?;
-            let m = recv
-                .methods
-                .iter()
-                .find(|m| m.name == *method)
+            let m = super::overload::resolve_call(ctx, recv, method, args, span, where_at)?
                 .ok_or_else(|| {
                     let at = if field_name.is_empty() {
                         format!("this.{method}")
@@ -1516,8 +1524,8 @@ fn infer_receiver(
                     });
                 return Err(span_diag(span, message));
             }
-            check_method_call_args(ctx, &recv_class, m, args, span, where_at, ctx.di)?;
-            method_return_type(ctx.di, &recv_class, method)
+
+            method_decl_return_type(ctx.di, recv, m)
         }
         Expr::Call { callee, args, .. } => {
             if bound_scope(ctx, callee).is_some() {
@@ -2384,7 +2392,7 @@ pub(crate) fn check_http_serve(
         return Err(span_diag(
             span,
             format!(
-                "class {handler_class} に `handle(req: HttpRequest)` か `@Get` デコレータが必要です"
+                "class {handler_class} に `handle(req: HttpRequest)` か ルートデコレータが必要です"
             ),
         ));
     }
@@ -2393,7 +2401,9 @@ pub(crate) fn check_http_serve(
             if handle.is_some() {
                 return Err(span_diag(
                     span,
-                    format!("class {handler_class}: `handle()` と `@Get` は同時に使えません"),
+                    format!(
+                        "class {handler_class}: `handle()` とルートデコレータは同時に使えません"
+                    ),
                 ));
             }
             if !ctx.di.structs.contains_key(HTTP_REQUEST_STRUCT) {

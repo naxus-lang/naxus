@@ -13,7 +13,8 @@ class UserController {
 
   @Get("/list")
   list() {
-    return new HttpResponse { status: 200.0, body: "alice", contentType: "" };
+    let name = this.users.find("alice@example.com");
+    return new HttpResponse { status: 200.0, body: name, contentType: "" };
   }
 
   @Get("/detail")

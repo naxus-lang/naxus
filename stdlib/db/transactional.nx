@@ -9,6 +9,6 @@ class Transactional {
   compose(target: MethodRef) {
     target.before(TransactionInterceptor.before);
     target.after(TransactionInterceptor.after);
-    target.onError(TransactionInterceptor.onError);
+    target.error(TransactionInterceptor.error);
   }
 }

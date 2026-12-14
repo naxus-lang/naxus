@@ -4,6 +4,7 @@
 #include <strings.h>
 #include <unistd.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
@@ -491,13 +492,41 @@ double naxus_http_serve(double port, void *inst, NaxusHttpHandleFn handle) {
             perror("accept");
             continue;
         }
-        char buf[2048];
-        ssize_t n = recv(cli, buf, sizeof(buf) - 1, 0);
-        if (n <= 0) {
+        // TCP may split the headers and body across several reads.
+        struct timeval timeout = { .tv_sec = 5 };
+        setsockopt(cli, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        char buf[2048 + 4096];
+        size_t n = 0;
+        const char *sep = NULL;
+        while (n < 2047 && sep == NULL) {
+            ssize_t count = recv(cli, buf + n, 2047 - n, 0);
+            if (count <= 0) break;
+            n += (size_t)count;
+            sep = header_body_sep(buf, n);
+        }
+        if (sep == NULL) {
             close(cli);
             continue;
         }
         buf[n] = '\0';
+        size_t hdr_len = (size_t)(sep - buf);
+        size_t content_len = n - hdr_len;
+        parse_content_length(buf, hdr_len, &content_len);
+        if (content_len > 4095) {
+            send_response(cli, 413, "Content Too Large", NULL, "", 0);
+            close(cli);
+            continue;
+        }
+        while (n < hdr_len + content_len) {
+            ssize_t count = recv(cli, buf + n, hdr_len + content_len - n, 0);
+            if (count <= 0) break;
+            n += (size_t)count;
+        }
+        if (n < hdr_len + content_len) {
+            close(cli);
+            continue;
+        }
+        buf[hdr_len + content_len] = '\0';
 
         char method_buf[32];
         char path_buf[512];
@@ -513,34 +542,12 @@ double naxus_http_serve(double port, void *inst, NaxusHttpHandleFn handle) {
         NaxusString method_str = { method_buf, strlen(method_buf) };
         NaxusString path_str = { path_buf, strlen(path_buf) };
         NaxusString query_str = { query_buf, strlen(query_buf) };
-        static char body_buf[4096];
-        static NaxusString body_str = { "", 0 };
-        body_str.data = "";
-        body_str.len = 0;
+        NaxusString body_str = { sep, content_len };
         void *headers_map = naxus_map_new();
-        const char *sep = header_body_sep(buf, (size_t)n);
-        if (sep != NULL) {
-            size_t hdr_len = (size_t)(sep - buf);
-            const char *hdr_start = buf;
-            const char *first_nl = memchr(buf, '\n', hdr_len);
-            if (first_nl != NULL && (size_t)(first_nl - buf) < hdr_len) {
-                hdr_start = first_nl + 1;
-                fill_headers_from_block(headers_map, hdr_start, (size_t)(sep - hdr_start));
-            }
-            size_t want = (size_t)(buf + n - sep);
-            size_t content_len = 0;
-            if (parse_content_length(buf, hdr_len, &content_len) && content_len < want) {
-                want = content_len;
-            }
-            if (want > sizeof(body_buf) - 1) {
-                want = sizeof(body_buf) - 1;
-            }
-            if (want > 0) {
-                memcpy(body_buf, sep, want);
-                body_buf[want] = '\0';
-                body_str.data = body_buf;
-                body_str.len = want;
-            }
+        const char *first_nl = memchr(buf, '\n', hdr_len);
+        if (first_nl != NULL) {
+            const char *hdr_start = first_nl + 1;
+            fill_headers_from_block(headers_map, hdr_start, (size_t)(sep - hdr_start));
         }
         NaxusHttpRequest req = {
             &method_str,

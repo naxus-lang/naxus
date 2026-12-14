@@ -26,7 +26,7 @@ def execute(source, expected, code=0, stack=False, http=False):
     run(cmd, check=True)
     run(["llvm-as", ir, "-o", "/dev/null"], check=True)
     run(["xcrun", "clang", "-Wno-override-module", "-fsanitize=address", ir,
-         "runtime/naxus_rt.c", *([root / "http.c", "runtime/naxus_map.c"] if http else []), "-o", binary], check=True)
+         "runtime/naxus_rt.c", *([root / "http.c", root / "paths.c", "runtime/naxus_map.c"] if http else []), "-o", binary], check=True)
     result = run([binary], text=True, capture_output=True)
     assert result.returncode == code, (result.returncode, result.stdout, result.stderr)
     assert result.stdout.split() == expected.split(), (result.stdout, expected)
@@ -42,6 +42,61 @@ def reject(source, expected):
     assert results[0].stderr == results[1].stderr
     assert expected in results[0].stderr and results[0].stderr.count("!>") == 1, results
 
+
+# Static selection uses argument types, not parameter names or the expected return.
+put("picker.nx", """object Picker {
+  private mark: double;
+  pick(v: int) {return v;}
+  pick(v: string) {return v;}
+}""")
+ordinary = """import { Picker } from './picker.nx';
+class App {
+  run(v: int) {return v;}
+  choose() {return this.run(12);}
+  choose(v: int) {return "integer";}
+  choose(v: string) {return 99;}
+  choose(v: int, name: string) {return name;}
+  choose(name: string, v: int) {return v;}
+  run() {
+    let picker = new Picker {mark: 1.0};
+    console.log(this.choose());
+    console.log(this.choose(picker.pick(1)));
+    console.log(this.choose(picker.pick("hello")));
+    console.log(this.choose(2, "two"));
+    console.log(this.choose("first", 3));
+    return 0.0;
+  }
+}"""
+execute(ordinary, "12 integer 99 two 3")
+reject(ordinary.replace("choose(v: string)", "choose(other: int)"), "戻り型だけ")
+reject(ordinary.replace("this.choose()", "this.choose(true)"), "一致するオーバーロード")
+reject(ordinary.replace("this.choose()", "this.choose(1, 2, 3)"), "一致するオーバーロード")
+
+put("first-error.nx", "struct FirstError { code: double; }")
+put("second-error.nx", "struct SecondError { code: double; }")
+put("third-error.nx", "struct ThirdError { code: double; }")
+put("handler.nx", """import { Interceptor } from 'stdlib/di/interceptor';
+import { FirstError } from './first-error.nx';
+import { SecondError } from './second-error.nx';
+@Interceptor() class Handler {
+  error(e: Error) {console.log("fallback"); return 9.0;}
+  error(e: FirstError) {console.log("first"); return e.code;}
+  error(): void {console.log("cleanup");}
+  error(e: SecondError) {console.log("second"); return e.code;}
+}""")
+overloaded = """import { UseInterceptor } from 'stdlib/di/use-interceptor';
+import { Handler } from './handler.nx';
+import { FirstError } from './first-error.nx';
+import { SecondError } from './second-error.nx';
+import { ThirdError } from './third-error.nx';
+@UseInterceptor(Handler) class App {
+  constructor(private h: Handler) {}
+  run(): double {throw new TYPE {code: 7.0};}
+}"""
+execute(overloaded.replace("TYPE", "FirstError"), "cleanup first", 7)
+execute(overloaded.replace("TYPE", "SecondError"), "cleanup second", 7, stack=True)
+execute(overloaded.replace("TYPE", "ThirdError"), "cleanup fallback", 9)
+print("method and interceptor overloads passed")
 
 put("unit-of-work.nx", '''@decorator()
 class UnitOfWork {
@@ -98,6 +153,8 @@ for stack in (False, True):
                 1 if fail else 0, stack)
 
 # Exercise the real generated callback repeatedly in a single bootstrap frame.
+put("paths.c", '#define naxus_http_serve unused_serve\n#include "' +
+    str(Path("runtime/naxus_http.c").resolve()) + '"\n')
 put("http.c", r'''
 #include <stdio.h>
 #include <string.h>
@@ -120,7 +177,7 @@ for name in ("Global", "Audit", "Limit", "Fail"):
     @Interceptor() class {name} {{
       before() {{console.log("+{name}"); return {status};}}
       after(): void {{console.log("-{name}");}}
-      onError(): void {{console.log("!{name}");}}
+      error(): void {{console.log("!{name}");}}
     }}""")
 put("gateway.nx", """import { HttpCompose } from 'stdlib/http/http-compose';
 import { Users } from './users.nx';
@@ -190,9 +247,9 @@ put("convert.nx", """import { Interceptor } from 'stdlib/di/interceptor';
 import { Missing } from './missing.nx';
 import { HttpResponse } from 'stdlib/http/http-response';
 @Interceptor() class Convert {
-  onError(error: Missing): HttpResponse {
-    console.log(error.message);
-    return new HttpResponse {status: 404.0, body: error.message, contentType: ""};
+  error(e: Missing): HttpResponse {
+    console.log(e.message);
+    return new HttpResponse {status: 404.0, body: e.message, contentType: ""};
   }
 }""")
 typed = ("import { Convert } from './convert.nx';\nimport { Lookup } from './lookup.nx';\n" +
@@ -206,7 +263,7 @@ execute(app, expected.replace("+Fail ", ""), http=True)
 put("exit-status.nx", """import { Interceptor } from 'stdlib/di/interceptor';
 import { Missing } from './missing.nx';
 @Interceptor() class ExitStatus {
-  onError(error: Missing) {console.log(error.message); return 7.0;}
+  error(e: Missing) {console.log(e.message); return 7.0;}
 }""")
 execute("""import { UseInterceptor } from 'stdlib/di/use-interceptor';
 import { ExitStatus } from './exit-status.nx';
@@ -256,7 +313,7 @@ for name, status in (("Local", 409), ("Outer", 422)):
     put(name.lower() + ".nx", (root / "convert.nx").read_text()
         .replace("class Convert", "class " + name)
         .replace("404.0", str(status) + ".0")
-        .replace("console.log(error.message)", f'console.log("{name}")'))
+        .replace("console.log(e.message)", f'console.log("{name}")'))
 mapped_app = ("import { Outer } from './outer.nx';\n" + app
               .replace("private g:", "private outer: Outer, private g:")
               .replace("@UseInterceptor(Global)", "@UseInterceptor(Outer) @UseInterceptor(Global)"))
@@ -272,8 +329,46 @@ for source, failure in [
     execute(mapped_app, expected.replace("+Fail !Audit !Global 500", failure), http=True)
 put("users.nx", mapped_users.replace("@UseInterceptor(Local)", "")
     .replace("@UseInterceptor(Convert)", "@UseInterceptor(Local) @UseInterceptor(Convert)"))
-reject(mapped_app, "同じ階層の onError")
+reject(mapped_app, "同じ階層の error")
+# A local fallback wins over an outer exact mapper, but loses to any
+# exact mapper at the same level, independent of injection order.
+local = root / "local.nx"
+local.write_text(local.read_text().replace("e: Missing", "e: Error").replace("body: e.message", 'body: "fallback"'))
+same_scope = mapped_users.replace("@UseInterceptor(Local)", "").replace(
+    "@UseInterceptor(Convert)", "@UseInterceptor(Local) @UseInterceptor(Convert)")
+for source, failure in [
+    (same_scope, "missing !Audit !Global 404"),
+    (same_scope.replace("private local: Local, ", "").replace(
+        "private lookup: Lookup", "private lookup: Lookup, private local: Local"), "missing !Audit !Global 404"),
+    (mapped_users.replace("@UseInterceptor(Convert)", ""), "!Audit Local !Global 409"),
+]:
+    put("users.nx", source)
+    execute(mapped_app, expected.replace("+Fail !Audit !Global 500", failure), http=True)
 print("scope cleanup, reverse error order and mapper priority passed")
+
+# A gateway may override the routing policy without changing any route.
+put("users.nx", controller)
+put("custom.nx", """import { HttpRequest } from 'stdlib/http/http-request';
+import { HttpResponse } from 'stdlib/http/http-response';
+class Custom {
+  matches(req: HttpRequest, method: string, path: string, parameter: string): double {
+    return 0.0;
+  }
+  fallback(req: HttpRequest): HttpResponse {
+    return new HttpResponse {status: 410.0, body: "gone", contentType: ""};
+  }
+}""")
+gateway = root / "gateway.nx"
+gateway.write_text("import { UseRouter } from 'stdlib/http/use-router';\n"
+                   "import { Custom } from './custom.nx';\n" +
+                   gateway.read_text().replace("@HttpCompose()", "@HttpCompose() @UseRouter(Custom)"))
+execute(app, "+Global -Global 410 " * 5, http=True)
+custom = root / "custom.nx"
+custom.write_text(custom.read_text().replace("parameter: string", "parameter: int"))
+reject(app, "Custom.matches")
+
+# The .nx router accepts an alias and supplies its own fallback.
+execute(Path("examples/routing/main.nx"), "200 200 410 410 200", http=True)
 
 # Exercise the public example, including the body of a mapped error.
 driver = root / "http.c"

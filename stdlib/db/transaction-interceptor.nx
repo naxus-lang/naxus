@@ -7,5 +7,5 @@ class TransactionInterceptor {
 
   before(): double { return this.pg.begin(); }
   after(): double { return this.pg.commit(); }
-  onError(): double { return this.pg.rollback(); }
+  error(): double { return this.pg.rollback(); }
 }

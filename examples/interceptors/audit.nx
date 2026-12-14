@@ -4,5 +4,5 @@ import { Interceptor } from 'stdlib/di/interceptor';
 class Audit {
   before(): void { console.log("users"); }
   after(): void { console.log("done"); }
-  onError(): void { console.log("failed"); }
+  error(): void { console.log("failed"); }
 }

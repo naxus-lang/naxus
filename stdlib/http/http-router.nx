@@ -1,0 +1,21 @@
+import { HttpRequest } from './http-request.nx';
+import { HttpResponse } from './http-response.nx';
+
+class HttpRouter {
+  matches(req: HttpRequest, method: string, path: string, parameter: string): double {
+    if (naxus_string_eq(req.method, method) == 0.0) {
+      return 0.0;
+    }
+    if (naxus_string_eq(parameter, "int")) {
+      return naxus_http_route_param_match_int(path, req.path);
+    }
+    if (naxus_string_eq(parameter, "string")) {
+      return naxus_http_route_param_match(path, req.path);
+    }
+    return naxus_string_eq(req.path, path);
+  }
+
+  fallback(req: HttpRequest): HttpResponse {
+    return new HttpResponse { status: 404.0, body: "Not Found", contentType: "" };
+  }
+}

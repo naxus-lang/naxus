@@ -188,7 +188,11 @@ pub(crate) fn borrowed_chain_root(types: &mut MethodTypes<'_>, expr: &Expr) -> O
     let mut cur = expr;
     let mut chained = false;
     while let Expr::MethodCall {
-        receiver, method, ..
+        receiver,
+        method,
+        args,
+        span,
+        ..
     } = cur
     {
         let Some(owner) = object_receiver(types, receiver) else {
@@ -197,7 +201,10 @@ pub(crate) fn borrowed_chain_root(types: &mut MethodTypes<'_>, expr: &Expr) -> O
         let Some(class) = runtime_object(types.di, &owner) else {
             break;
         };
-        let Some(m) = class.methods.iter().find(|m| m.name == *method) else {
+        let Some(m) = super::overload::resolve_call(types, class, method, args, span, "")
+            .ok()
+            .flatten()
+        else {
             break;
         };
         if !returns_receiver(class, m) {
@@ -237,10 +244,7 @@ pub(crate) fn infer_object_call(
         unreachable!("object call");
     };
     let di = types.di;
-    let m = di
-        .classes
-        .get(owner)
-        .and_then(|c| c.methods.iter().find(|m| m.name == *method))
+    let m = super::overload::resolve_call(types, &di.classes[owner], method, args, span, where_at)?
         .ok_or_else(|| {
             let mut d = Diagnostic::new(format!("object {owner} にメソッド {method} がありません"));
             if let Some(s) = span {
@@ -253,6 +257,5 @@ pub(crate) fn infer_object_call(
             "{where_at}: {owner}.{method} に型引数は付けられません"
         )));
     }
-    crate::sem::types::check_method_call_args(types, owner, m, args, span, where_at, di)?;
-    method_return_type(di, owner, method)
+    method_return_type(di, owner, &m.name)
 }

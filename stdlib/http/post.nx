@@ -1,8 +1,10 @@
+import { HttpRouter } from './http-router.nx';
+
 @decorator()
 class Post {
   constructor(path: string) {}
 
   describe() {
-    return new RouteRole { method: "POST", path: "path", prefix: "", compose: "" };
+    return new RouteRole { method: "POST", path: "path", router: "HttpRouter", binding: "request" };
   }
 }

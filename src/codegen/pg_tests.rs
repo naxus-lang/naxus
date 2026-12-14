@@ -186,7 +186,7 @@ fn transaction_belongs_to_the_entry_and_wraps_the_service() {
         .find("call double @TransactionInterceptor_after(")
         .unwrap();
     assert!(before < body && body < after);
-    assert!(entry.contains("call double @TransactionInterceptor_onError("));
+    assert!(entry.contains("call double @TransactionInterceptor_error("));
     assert!(!function_body(&ir, "PgService_probe").contains("Interceptor"));
     assert!(ir.contains("call double @PgAdapter_close("));
 }

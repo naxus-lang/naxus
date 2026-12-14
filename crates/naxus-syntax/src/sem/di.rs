@@ -74,6 +74,12 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
         }
     }
 
+    if classes.contains_key("Error") || structs.contains_key("Error") {
+        return Err("Error は送出エラーの借用に使う組み込み型です".into());
+    }
+    for class in classes.values_mut() {
+        super::overload::prepare(class)?;
+    }
     let app = classes
         .get(ENTRY_CLASS)
         .ok_or_else(|| format!("{ENTRY_CLASS} クラスが必要です"))?;
@@ -98,6 +104,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
     }
     // ClassRef はソースで宣言された型を指し、後から足す合成 class は参照しない。
     let (mut decorator_artifacts, mut warnings) = process_decorators(&classes, &structs)?;
+    crate::sem::decorators::http::bind_routers(&mut classes, &decorator_artifacts)?;
     validate_scope_dependencies(program, &decorator_artifacts.class_scopes)?;
     if program_uses_builtin_map(&program, &classes) {
         classes.insert(MAP_BUILTIN.to_string(), synthetic_map_class());

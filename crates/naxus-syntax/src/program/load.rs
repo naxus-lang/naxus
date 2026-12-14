@@ -30,6 +30,29 @@ struct Externs {
 }
 
 pub fn load_program(entry: &Path) -> Result<Program, String> {
+    load_with(entry, &mut DefaultLoader)
+}
+
+/// Hooks see the raw, unbound AST and each import in declaration order.
+pub trait SourceLoader {
+    fn read(&mut self, path: &Path) -> std::io::Result<String> {
+        std::fs::read_to_string(path)
+    }
+
+    fn parse(
+        &mut self,
+        _path: &Path,
+        source: &str,
+    ) -> Result<crate::ast::SourceFile, (usize, &'static str)> {
+        parse_source_file(source)
+    }
+    fn imported(&mut self, _from: &Path, _path: &str, _directory: bool, _files: &[PathBuf]) {}
+}
+
+struct DefaultLoader;
+impl SourceLoader for DefaultLoader {}
+
+pub fn load_with(entry: &Path, loader: &mut dyn SourceLoader) -> Result<Program, String> {
     let entry = entry
         .canonicalize()
         .map_err(|_| format!("入力を解決できません: {}", entry.display()))?;
@@ -51,6 +74,7 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
     let mut imported_module_bindings: HashSet<String> = HashSet::new();
     let mut direct_imports = HashMap::new();
     load_file(
+        loader,
         &entry,
         &mut direct_imports,
         &mut classes,
@@ -156,6 +180,7 @@ fn directory_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 fn load_file(
+    loader: &mut dyn SourceLoader,
     path: &Path,
     direct_imports: &mut HashMap<String, Vec<String>>,
     classes: &mut HashMap<String, ClassDecl>,
@@ -168,9 +193,9 @@ fn load_file(
     visiting: &mut HashSet<PathBuf>,
     loaded_files: &mut HashSet<PathBuf>,
 ) -> Result<(), String> {
-    let canonical = path
-        .canonicalize()
-        .map_err(|_| format!("ファイルを解決できません: {}", path.display()))?;
+    // The entry and explicit imports are canonical. Directory imports enumerate
+    // regular files directly under a canonical directory (no symlinks).
+    let canonical = path.to_owned();
 
     if loaded_files.contains(&canonical) {
         return Ok(());
@@ -183,9 +208,10 @@ fn load_file(
         ));
     }
 
-    let source = std::fs::read_to_string(&canonical)
+    let source = loader
+        .read(&canonical)
         .map_err(|_| format!("ファイルを読めません: {}", path.display()))?;
-    let unit = parse_source_file(&source).map_err(|(line, msg)| {
+    let unit = loader.parse(&canonical, &source).map_err(|(line, msg)| {
         if line == 0 {
             format!("{}: {msg}", path.display())
         } else {
@@ -281,12 +307,8 @@ fn load_file(
     let mut edges = Vec::new();
     for import in unit.imports {
         let directory = import.names.is_empty();
-        let resolved = resolve_import_path(&canonical, &import.path, directory)?;
-        let files = if directory {
-            directory_files(&resolved)?
-        } else {
-            vec![resolved]
-        };
+        let files = import_files(&canonical, &import.path, directory)?;
+        loader.imported(&canonical, &import.path, directory, &files);
         for resolved in files {
             let names = if !directory {
                 import.names.clone()
@@ -296,6 +318,7 @@ fn load_file(
                 vec![expected_type_from_path(&resolved)?]
             };
             load_file(
+                loader,
                 &resolved,
                 direct_imports,
                 classes,
@@ -722,18 +745,22 @@ fn find_packages_root(start: &Path) -> Option<PathBuf> {
     find_repo_subdir(start, "packages")
 }
 
+/// Repeat the same search and directory expansion when validating a cached build.
+pub fn import_files(from: &Path, path: &str, directory: bool) -> Result<Vec<PathBuf>, String> {
+    let resolved = resolve_import_path(from, path, directory)?;
+    if directory {
+        directory_files(&resolved)
+    } else {
+        Ok(vec![resolved])
+    }
+}
+
 fn resolve_import_path(
     from_file: &Path,
     import_path: &str,
     directory: bool,
 ) -> Result<PathBuf, String> {
-    let canonical_from = from_file.canonicalize().map_err(|_| {
-        format!(
-            "import の基準ファイルを解決できません: {}",
-            from_file.display()
-        )
-    })?;
-    let parent = canonical_from
+    let parent = from_file
         .parent()
         .ok_or_else(|| "import の基準ディレクトリがありません".to_string())?;
 

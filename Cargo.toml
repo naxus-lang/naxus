@@ -8,4 +8,10 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-naxus-syntax = { path = "crates/naxus-syntax" }
+naxus-syntax = { path = "crates/naxus-syntax", features = ["serialization"] }
+postcard = { version = "1", default-features = false, features = ["alloc"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.10"
+
+[build-dependencies]
+sha2 = "0.10"

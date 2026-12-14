@@ -1,6 +1,7 @@
 //! naxus: `.nx` → LLVM IR（`.ll`）。JIT は使わない。
 
 mod codegen;
+mod incremental;
 mod json_ir;
 
 use std::env;
@@ -84,8 +85,37 @@ fn compile_to_ll(
     output: &Path,
     storage: DiStorage,
     timing: &mut Timings,
+    incremental: bool,
+    units: usize,
 ) -> Result<(), String> {
-    let (program, di) = analyze(input, timing)?;
+    let mut cache =
+        incremental.then(|| incremental::Cache::open(input, matches!(storage, DiStorage::Stack)));
+    let (program, di) = if let Some(cache) = cache.as_mut() {
+        timing.begin("lookup");
+        if let Some(ir) = cache.lookup() {
+            if timing.enabled {
+                eprintln!("cache hit");
+            }
+            write_ir(output, &ir, timing)?;
+            timing.finish();
+            eprintln!("wrote {}", output.display());
+            return Ok(());
+        }
+        timing.begin("load");
+        let program = naxus_syntax::load::load_with(input, cache)
+            .map_err(|err| naxus_syntax::Diagnostic::from_loader(err).to_string())?;
+        if timing.enabled {
+            cache.stats();
+        }
+        naxus_syntax::diagnostic::analyze_program(
+            program,
+            |w| cache.warn(w),
+            |name| timing.begin(name),
+        )
+        .map_err(|e| e.to_string())?
+    } else {
+        analyze(input, timing)?
+    };
     if matches!(storage, DiStorage::Stack) {
         let report = storage_report(&di)?;
         if !report.stack_candidate {
@@ -94,15 +124,37 @@ fn compile_to_ll(
     }
 
     timing.begin("emit");
+    if units > 1 {
+        let parts = codegen::emit_units(&program, &di, storage, units)?;
+        timing.begin("write");
+        fs::create_dir_all(output).map_err(|e| format!("{}: {e}", output.display()))?;
+        for (index, part) in parts.iter().enumerate() {
+            let path = output.join(format!("unit{index}.ll"));
+            fs::write(&path, part).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        timing.finish();
+        eprintln!("wrote {}", output.display());
+        return Ok(());
+    }
     let ir = codegen::emit_checked(&program, &di, storage)?;
+    write_ir(output, &ir, timing)?;
+    if let Some(cache) = cache {
+        timing.begin("cache_store");
+        if !cache.save(ir) && timing.enabled {
+            eprintln!("cache unavailable");
+        }
+    }
+    timing.finish();
+    eprintln!("wrote {}", output.display());
+    Ok(())
+}
+
+fn write_ir(output: &Path, ir: &str, timing: &mut Timings) -> Result<(), String> {
     timing.begin("write");
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent).map_err(|_| "出力ディレクトリを作れません".to_string())?;
     }
-    fs::write(output, &ir).map_err(|_| "出力ファイルを書けません".to_string())?;
-    timing.finish();
-    eprintln!("wrote {}", output.display());
-    Ok(())
+    fs::write(output, ir).map_err(|_| "出力ファイルを書けません".to_string())
 }
 
 fn repl() {
@@ -164,7 +216,8 @@ fn print_usage() {
 naxus — `.nx` から LLVM IR を出力（コンパイラ本体は LLVM にリンクしない）
 
 使い方:
-  naxus compile <main.nx> [-o <output.ll>] [--di-stack] [--timings]
+  naxus compile <main.nx> [-o <output.ll>] [--di-stack] [--timings] [--incremental]
+  naxus compile <main.nx> --emit-units <2..64> -o <directory> [--di-stack] [--timings]
   naxus check <main.nx> [--timings] # IR を生成せずに検査
   naxus graph <main.nx>          # DI グラフと配置見積もり
 
@@ -215,6 +268,30 @@ fn main() -> ExitCode {
         } else {
             DiStorage::Arena
         };
+        let incremental = args.iter().any(|a| a == "--incremental");
+        let units = if let Some(pos) = args.iter().position(|a| a == "--emit-units") {
+            let Some(n) = args
+                .get(pos + 1)
+                .and_then(|v| v.parse::<usize>().ok())
+                .filter(|n| (2..=64).contains(n))
+            else {
+                return report(Err("--emit-units には 2〜64 を指定してください".into()));
+            };
+            if incremental {
+                return report(Err("--emit-units と --incremental は併用できません".into()));
+            }
+            if !args
+                .windows(2)
+                .any(|a| matches!(a[0].as_str(), "-o" | "--output") && !a[1].starts_with('-'))
+            {
+                return report(Err(
+                    "--emit-units には -o で出力ディレクトリを指定してください".into(),
+                ));
+            }
+            n
+        } else {
+            1
+        };
         let output = if let Some(pos) = args.iter().position(|a| a == "-o" || a == "--output") {
             args.get(pos + 1)
                 .map(PathBuf::from)
@@ -223,7 +300,14 @@ fn main() -> ExitCode {
             default_output_path(&input)
         };
 
-        return report(compile_to_ll(&input, &output, storage, &mut timing));
+        return report(compile_to_ll(
+            &input,
+            &output,
+            storage,
+            &mut timing,
+            incremental,
+            units,
+        ));
     }
 
     if command == "graph" {
@@ -248,6 +332,8 @@ fn main() -> ExitCode {
             &output,
             DiStorage::Arena,
             &mut timing,
+            false,
+            1,
         ));
     }
 

@@ -61,6 +61,60 @@ mise run bench-compile
 
 `--timings` を付けると、読み込みと構文解析、依存解決、意味解析、IR 生成、書き出しの所要時間と合計をマイクロ秒単位で標準エラーに表示します。`check` は意味解析までです。`bench-compile` はリリース版で予備実行後の 11 回の中央値を表示します。プロセス起動や外部ツールでの最適化・リンクは含みません。各回に全体をビルドします。
 
+### 差分ビルド
+
+通常の `naxus compile` は LLVM IR を一括出力します。開発時に実行ファイルを作り直す場合は、下記の[分割 AOT](#分割-aot) を使います。現時点のドライバは Python スクリプトです。`naxus build` は未実装です。
+
+#### 一括 IR と AST のキャッシュ（実験機能）
+
+```sh
+target/debug/naxus compile examples/compiler-mini/main.nx --incremental --timings
+mise run check-incremental
+mise run bench-incremental
+mise run bench-incremental-scale
+```
+
+`bench-incremental-scale` は 100・500・1,000・5,000 ファイルの DI ツリーを一時生成し、末端の 1 ファイルを編集して、通常・差分・変更なしの各 IR を比較します。リリース版のビルド後に `python3 scripts/bench-incremental-scale.py --steps 64` で各メソッドの加算を 8 回から 64 回に変更できます。
+
+`--incremental` を付けると作業ディレクトリの `.naxus/cache/v2/` に、エントリと DI 配置ごとの成功結果を保存します。変更なしのときは保存済み IR を出力し、編集時は内容が同じファイルの AST を復元してプログラム全体を検査します。依存情報・IR・AST を別々に保存し、再利用した AST は書き直しません。旧形式の v1 は読み込みません。キャッシュは削除しても再生成できます。`check` はキャッシュを作りません。
+
+`--timings` を併用すると、ヒット時は `cache hit`、再解析時は `cache miss` と AST 再利用数・解析数、字句解析・構文解析・復元の時間が表示されます。初回と編集時には照合・保存の負担で通常ビルドより遅くなる場合があります。[設計と検証方法](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0057-incremental-build.md) を参照してください。
+
+### 分割 AOT
+
+```sh
+mise exec -- cargo build --release --locked
+target/release/naxus compile examples/bench/main.nx --emit-units 4 -o out/units
+mise exec -- python3 scripts/split_build.py examples/bench/main.nx -o out/bench
+mise exec -- python3 scripts/split_build.py examples/bench/main.nx --units 1 -O2 -o out/bench-release
+mise run check-split
+mise run bench-split
+mise run bench-split-runtime
+```
+
+`bench-split` はコンパイラ起動からリンク完了まで、`bench-split-runtime` は生成したアプリの処理時間を比較します。後者は一時コピーで計測し、各実行の集計値を照合します。表示は中央値（ms）、中央絶対偏差（ms）、一括版に対する所要時間の増減率です。正の値ほど時間がかかります。
+
+同じコマンドで再ビルドすると、`reused=4/4` のように再利用したオブジェクト数が表示されます。bench の実行時の終了コードは 8 です。macOS では mise の LLVM 20 と Xcode Command Line Tools を使います。
+
+- 開発用の既定は直接分割（`--units 4 -O0`）です。実行速度を優先する場合は一括ビルド（`--units 1 -O2`）を推奨します。分割時のオブジェクトは `.naxus/cache/objects-v1/` に保存します。
+- 直接分割（`--direct`）では Naxus がクラスを振り分けて `unit0.ll` から順に生成します。比較用の `--external` を指定すると一括出力に `llvm-split` を適用します。どちらも全体の意味解析を行い、最後に毎回リンクします。
+- `--di-stack` は両方式で使用できます。`--incremental` は一括 IR を保存するため直接分割とは併用できません。従来の外部分割と組み合わせる場合は `--external --incremental` を指定します。
+- 既定では `runtime/naxus_rt.c` をリンクします。追加のランタイムが必要な場合は `--link runtime/naxus_rt.c --link runtime/naxus_list.c` のように、必要な入力をすべて指定します。
+
+#### 直接分割で ThinLTO を試す
+
+```sh
+mise exec -- python3 scripts/split_build.py examples/bench/main.nx --direct --thinlto -O2 -o out/bench
+mise run check-thinlto
+mise run bench-thinlto
+```
+
+`--thinlto` は直接分割専用です。`--direct` は省略できます。コンパイル時に各単位の LLVM ビットコードを保存し、リンク時に単位をまたぐ最適化と機械語生成を行います。`bitcode reused=3/4` はリンク前の再利用数です。リンカー側の機械語キャッシュは別途管理されます。macOS では Apple のリンカーを使います。ほかの環境向けの LLD 経路は未検証です。
+
+`bench-thinlto` では -O2 の一括・直接分割・直接分割＋ThinLTO を比較します。ビルドの `link` はリンク時の最適化を含みます。実行時間はアプリ内のループで測ります。
+
+[分割単位と検証範囲](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0058-split-aot.md)
+
 ## ジェネリックメソッドと型推論
 
 通常の class で型パラメータを宣言できます。戻り型は明示します。

@@ -118,3 +118,5 @@ mise.local.toml
 # Added by cargo
 
 /target
+/.naxus/
+/scripts/__pycache__/

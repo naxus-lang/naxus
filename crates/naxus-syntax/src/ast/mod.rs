@@ -1,5 +1,9 @@
 //! naxus AST（TypeScript 風・1 ファイル 1 トップレベル型）。
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SourceSpan {
     pub line: u32,
@@ -34,6 +38,10 @@ pub struct Program {
     pub imported_module_bindings: std::collections::HashSet<String>,
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub struct SourceFile {
     pub imports: Vec<ImportDecl>,
@@ -41,6 +49,10 @@ pub struct SourceFile {
     pub decl: FileDecl,
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub enum FileDecl {
     Class(ClassDecl),
@@ -52,6 +64,10 @@ pub enum FileDecl {
     },
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub struct ImportDecl {
     /// Empty only for `import * from` (expanded by the loader).
@@ -67,6 +83,10 @@ pub enum TopLevel {
     Enum(StructDecl),
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub struct EnumVariant {
     pub name: String,
@@ -75,6 +95,10 @@ pub struct EnumVariant {
     pub payload: Option<String>,
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub struct MatchArm {
     pub variant: String,
@@ -84,6 +108,10 @@ pub struct MatchArm {
 }
 
 /// Named data declarations share the same import and type registry.
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub struct StructDecl {
     pub variants: Vec<EnumVariant>,
@@ -96,6 +124,10 @@ pub struct StructDecl {
     pub fields: Vec<StructField>,
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub struct StructField {
     /// 展開時は `...Row`。展開元の取得には `spread_source()` を使う。
@@ -121,6 +153,10 @@ impl StructField {
     }
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub struct Decorator {
     pub span: Option<SourceSpan>,
@@ -130,12 +166,20 @@ pub struct Decorator {
     pub paren: bool,
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub struct ClassField {
     pub name: String,
     pub type_name: String,
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DeclKind {
     Class,
@@ -143,6 +187,10 @@ pub enum DeclKind {
     Namespace,
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub struct ClassDecl {
     pub source: Option<std::path::PathBuf>,
@@ -157,6 +205,10 @@ pub struct ClassDecl {
     pub methods: Vec<MethodDecl>,
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub struct CtorParam {
     pub span: Option<SourceSpan>,
@@ -164,6 +216,10 @@ pub struct CtorParam {
     pub type_name: String,
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub struct MethodDecl {
     pub span: Option<SourceSpan>,
@@ -176,6 +232,10 @@ pub struct MethodDecl {
     pub body: Block,
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub struct MethodParam {
     pub name: String,
@@ -185,6 +245,10 @@ pub struct MethodParam {
     pub is_variadic: bool,
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub struct FunctionAst {
     pub name: String,
@@ -195,6 +259,10 @@ pub struct FunctionAst {
     pub is_extern: bool,
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub struct Block {
     pub spans: Vec<SourceSpan>,
@@ -202,12 +270,20 @@ pub struct Block {
 }
 
 /// `List<UserRow>` など let 注釈用。
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TypeRef {
     pub name: String,
     pub type_args: Vec<String>,
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub enum Stmt {
     Match {
@@ -247,6 +323,10 @@ pub enum Stmt {
 }
 
 /// `...source.mapFields((key, value, index) => body)` によるフィールド展開。
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub struct FieldMap {
     pub source: String,
@@ -254,6 +334,10 @@ pub struct FieldMap {
     pub body: Expr,
 }
 
+#[cfg_attr(
+    feature = "serialization",
+    derive(serde::Serialize, serde::Deserialize)
+)]
 #[derive(Debug, Clone)]
 pub enum Expr {
     /// Qualified constructor after import and lexical name resolution.

@@ -6,3 +6,9 @@ edition = "2024"
 [lib]
 name = "naxus_syntax"
 path = "src/lib.rs"
+
+[features]
+serialization = ["dep:serde"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"], optional = true }

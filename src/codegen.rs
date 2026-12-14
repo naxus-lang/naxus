@@ -20,6 +20,7 @@ use naxus_syntax::Numeric;
 mod pg_tests;
 mod scopes;
 mod string;
+mod units;
 use scopes::{APP_SCOPE, ScopeFrame, emitted_providers};
 
 use naxus_syntax::ast::{Block, ClassDecl, Expr, FunctionAst, Program, Stmt, StructDecl, TopLevel};
@@ -55,6 +56,15 @@ pub fn emit_checked(
     di: &ResolvedDi,
     storage: DiStorage,
 ) -> Result<String, String> {
+    Ok(emit_units(program, di, storage, 1)?.pop().unwrap())
+}
+
+pub fn emit_units(
+    program: &Program,
+    di: &ResolvedDi,
+    storage: DiStorage,
+    count: usize,
+) -> Result<Vec<String>, String> {
     let di = object::with_object_layouts(di);
     let (mut json_structs, mut list_fills) = crate::json_ir::collect_json_decode_uses(&di);
     // A generic `Json.decode<List<Row>>` is instantiated at the call. The
@@ -181,8 +191,6 @@ pub fn emit_checked(
     out.push_str("declare ptr @naxus_string_from_cstr(ptr)\n");
     out.push_str("declare i64 @strlen(ptr)\n");
 
-    let mut string_literals: Vec<String> = Vec::new();
-
     const LINKED_IN_RT: &[&str] = &["naxus_string_dup"];
     for item in &program.items {
         if let TopLevel::Function(f) = item {
@@ -199,6 +207,11 @@ pub fn emit_checked(
     }
     emit_class_types(&mut out, &di)?;
     emit_struct_types(&mut out, &di)?;
+    let header = if count > 1 {
+        std::mem::take(&mut out)
+    } else {
+        String::new()
+    };
     cleanup::emit_drop_functions(&mut out, &di);
     object::emit_object_drops(&mut out, &di);
     if !json_structs.is_empty() {
@@ -215,18 +228,25 @@ pub fn emit_checked(
     if entry::enabled(&di) {
         entry::drop_function(&mut out, &di);
     }
-    emit_class_methods(&mut out, &di, &mut string_literals)?;
-    object::emit_object_methods(&mut out, &di, &mut string_literals)?;
-    emit_string_literals(&mut out, &string_literals);
-    out.push('\n');
-    match storage {
-        DiStorage::Arena => emit_bootstrap_main_arena(&mut out, &di)?,
-        DiStorage::Stack => emit_bootstrap_main_stack(&mut out, &di)?,
+    let mut modules: Vec<_> = (0..count).map(|_| units::Unit::default()).collect();
+    modules[0].body = out;
+    emit_class_methods(&mut modules, &di)?;
+    let units::Unit { body, literals } = &mut modules[0];
+    object::emit_object_methods(body, &di, literals)?;
+    if count == 1 {
+        emit_string_literals(body, literals);
     }
-    out.push('\n');
-    out.push_str(emit_lli_exit_wrapper());
-
-    Ok(out)
+    body.push('\n');
+    match storage {
+        DiStorage::Arena => emit_bootstrap_main_arena(body, &di)?,
+        DiStorage::Stack => emit_bootstrap_main_stack(body, &di)?,
+    }
+    body.push('\n');
+    body.push_str(emit_lli_exit_wrapper());
+    if count == 1 {
+        return Ok(vec![std::mem::take(body)]);
+    }
+    units::finish(&header, modules)
 }
 
 fn optional_payload(ty: &ValType) -> &'static str {
@@ -429,15 +449,20 @@ fn program_needs_map_opaque(di: &ResolvedDi) -> bool {
     false
 }
 
-fn emit_class_methods(
-    out: &mut String,
-    di: &ResolvedDi,
-    string_literals: &mut Vec<String>,
-) -> Result<(), String> {
+fn emit_class_methods(modules: &mut [units::Unit], di: &ResolvedDi) -> Result<(), String> {
     for name in emitted_providers(di) {
         if name == "Map" {
             continue;
         }
+        let owner = if name == &di.entry_class {
+            0
+        } else {
+            units::provider(name, modules.len())
+        };
+        let units::Unit {
+            body: out,
+            literals: string_literals,
+        } = &mut modules[owner];
         let class = di.classes.get(name).expect("validated");
         out.push_str(&emit_class_init(class)?);
         out.push('\n');
@@ -464,6 +489,10 @@ fn emit_class_methods(
             }
         }
     }
+    let units::Unit {
+        body: out,
+        literals: string_literals,
+    } = &mut modules[0];
     if let Some(map_class) = di.classes.get("Map") {
         if emitted_providers(di).any(|n| n == "Map") {
             out.push_str(&emit_class_init(map_class)?);

@@ -133,11 +133,20 @@ pub fn analyze_file(
 /// Report the start of each phase without putting clocks or CLI output in the LSP.
 pub fn analyze_file_with_phases(
     path: &std::path::Path,
-    mut warn: impl FnMut(&Diagnostic),
+    warn: impl FnMut(&Diagnostic),
     mut begin: impl FnMut(&'static str),
 ) -> Result<(crate::Program, crate::di::ResolvedDi), Diagnostic> {
     begin("load");
     let program = crate::load_program(path).map_err(Diagnostic::from_loader)?;
+    analyze_program(program, warn, begin)
+}
+
+/// Shared continuation for callers supplying their own source loader.
+pub fn analyze_program(
+    program: crate::Program,
+    mut warn: impl FnMut(&Diagnostic),
+    mut begin: impl FnMut(&'static str),
+) -> Result<(crate::Program, crate::di::ResolvedDi), Diagnostic> {
     begin("resolve");
     let mut di = crate::resolve(&program).map_err(Diagnostic::from_loader)?;
     for warning in &di.warnings {

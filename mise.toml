@@ -516,3 +516,58 @@ run = "python3 scripts/test-values.py compiler-mini"
 description = "ハンドル所有権、ファイル I/O、文字コードとファイル入力版 compiler-mini を AOT 検証"
 depends = ["build"]
 run = "python3 scripts/test-io.py"
+
+[tasks.check-incremental]
+description = "差分ビルドと全体ビルドの IR・診断を比較"
+depends = ["build"]
+run = "python3 scripts/check-incremental.py"
+
+[tasks.bench-incremental]
+description = "全体・初回・変更なし・1 ファイル変更の中央値を比較"
+run = """
+cargo build --release --locked
+python3 scripts/bench-incremental.py
+"""
+
+[tasks.bench-incremental-scale]
+description = "100〜5000 ファイルの DI ツリーで通常・編集・変更なしを比較"
+run = """
+cargo build --release --locked
+python3 scripts/bench-incremental-scale.py
+"""
+
+[tasks.bench-split]
+description = "LLVM 分割とオブジェクト再利用をリンク完了まで比較"
+run = """
+cargo build --release --locked
+python3 -B scripts/bench-split.py
+"""
+
+[tasks.check-split]
+description = "分割 AOT と通常 AOT の実行結果とキャッシュの無効化を検証"
+run = """
+cargo build --release --locked
+python3 -B scripts/check-split.py
+"""
+
+[tasks.bench-split-runtime]
+description = "一括・外部分割・直接分割で生成したプログラム内の処理時間を比較"
+run = """
+cargo build --release --locked
+python3 -B scripts/bench-split-runtime.py
+"""
+
+[tasks.bench-thinlto]
+description = "一括・直接分割・直接分割＋ThinLTO のビルド時間と実行時間を比較"
+run = """
+cargo build --release --locked
+python3 -B scripts/bench-split.py --opt 2 --thinlto
+python3 -B scripts/bench-split-runtime.py --opt 2 --thinlto
+"""
+
+[tasks.check-thinlto]
+description = "直接分割＋ThinLTO の実行結果とキャッシュを検証"
+run = """
+cargo build --release --locked
+python3 -B scripts/check-split.py --thinlto
+"""

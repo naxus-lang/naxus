@@ -474,6 +474,13 @@ run = "python3 scripts/test-values.py decimal"
 depends = ["build"]
 run = "python3 scripts/test-values.py enums"
 
+[tasks.bench-lexer]
+description = "長い識別子と短いトークン列の UTF-8 走査・コピー量を検証"
+run = """
+cargo build --release --locked
+python3 scripts/bench-lexer.py
+"""
+
 [tasks.bench-compile]
 description = "リリース版の工程ごとの中央値を計測"
 run = """

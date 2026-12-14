@@ -33,7 +33,7 @@ def execute(source, expected, code=0):
         run(["llvm-as", ir, "-o", "/dev/null"], check=True)
         text = ir.read_text()
         ir.write_text(text.replace("@malloc(", "@tracked_malloc(").replace("@free(", "@tracked_free("))
-        for opt in (["-O0", "-O2"] if suite in ("arrays", "generic-methods", "enums") else ["-O0"]):
+        for opt in (["-O0", "-O2"] if suite in ("arrays", "generic-methods", "enums", "strings") else ["-O0"]):
             run([*clang, opt, "-fsanitize=address", "-Wno-override-module", "-include", "scripts/track-alloc.h",
                  ir, "scripts/track-alloc.c", *runtime, "-o", exe], check=True)
             result = run([exe], text=True, capture_output=True)
@@ -605,6 +605,11 @@ elif suite == "numeric":
         reject("class App { run() { let x = " + expr + "; return 0.0; } }", reason)
 
 elif suite == "strings":
+    for opt in ("-O0", "-O2"):
+        probe = root / "test-utf8"
+        run([*clang, opt, "-fsanitize=address,undefined", "-fno-sanitize-recover=all",
+             "scripts/test-utf8.c", "-o", probe], check=True)
+        run([probe], check=True)
     execute("""class App {
       read(s: string): void {
         console.log(s.length()); console.log(s.byteLength());
@@ -615,6 +620,90 @@ elif suite == "strings":
     }""",
             "3\n8\nA\n日\n𐐀\nA\n\n\n0\n")
     reject('class App { run(){ "x".charAt(0.0); return 0.0; } }', "charAt")
+
+    execute(Path("examples/strings/main.nx").read_text(), "26085\n4\n-1\n日𐐀\n")
+    put("part.nx", "struct Part { text: string; }")
+    put("word.nx", "enum Word { Found(string); Missing; }")
+    execute("""import { Part } from './part.nx';
+    import { Word } from './word.nx';
+    class App {
+      get(s: string): string { return s.substring(1, s.length()); }
+      marker(n: int): int { console.log(n); return n; }
+      contains(s: string): boolean { return s.contains("日"); }
+      scan(s: string): void {
+        for (let i = 0; i <= s.length(); i = i + 1) {
+          let off = s.byteOffset(i);
+          console.log(off);
+          console.log(s.scalarIndex(off));
+          console.log(s.codePointAt(i));
+        }
+        console.log(s.scalarIndex(2));
+        console.log(s.byteOffset(0 - 1));
+        console.log(s.codePointAt(0 - 1));
+        console.log(s.scalarIndex(s.byteLength() + 1));
+        console.log(s.byteOffset(s.length() + 1));
+        console.log(s.substring(0, 0));
+        console.log(s.substring(s.length(), s.length()));
+      }
+      run() {
+        this.scan("Aé日𐐀");
+        let part = new Part { text: this.get("A日𐐀") };
+        let list = new List<string> {};
+        list.add(part.text.substring(this.marker(0), this.marker(1)));
+        let found = Word.Found((list[0] + "𐐀").substring(0, 2));
+        match (found) {
+          .Missing => { return 1.0; }
+          .Found(t) => { console.log(t.substring(1, 2)); console.log(t); }
+        }
+        console.log(this.get(part.text).codePointAt(0));
+        if (this.contains(list[0]) == false) { return 2.0; }
+        if ("".contains("") == false) { return 3.0; }
+        if ("日".startsWith("") == false) { return 4.0; }
+        if ("".endsWith("") == false) { return 5.0; }
+        if ("abc".startsWith("abcd")) { return 6.0; }
+        if ("日a".endsWith("日")) { return 7.0; }
+        if ("a".contains("A")) { return 8.0; }
+        console.log("é".indexOf("é"));
+        console.log("é".indexOf("́"));
+        console.log("あaaab".indexOf("aab"));
+        console.log("a".indexOf(""));
+        console.log("".indexOf("abc"));
+        console.log("A日𐐀".substring(1, 3).indexOf("𐐀"));
+        return 0.0;
+      }
+    }""", "0\n0\n65\n1\n1\n233\n3\n2\n26085\n6\n3\n66560\n10\n4\n-1\n"
+          "-1\n-1\n-1\n-1\n-1\n\n\n0\n1\n𐐀\n日𐐀\n66560\n-1\n1\n2\n0\n-1\n1\n")
+    put("errors.nx", """import { Interceptor } from 'stdlib/di/interceptor';
+        import { BoundsError } from 'stdlib/collections/bounds-error';
+        @Interceptor() class Errors {
+          error(e: BoundsError): double { console.log(e.code); return 7.0; }
+        }""")
+    put("pair.nx", "struct Pair { first: string; second: string; }")
+    app = """import { UseInterceptor } from 'stdlib/di/use-interceptor';
+    import { Pair } from './pair.nx';
+    import { Errors } from './errors.nx';
+    class App {
+      constructor(private errors: Errors) {}
+      cut(start: int, end: int): Pair {
+        return new Pair { first: "A日".substring(1, 2), second: ("A" + "日").substring(start, end) };
+      }
+      @UseInterceptor(Errors)
+      run() {
+        let pair = this.cut(START, END);
+        console.log(pair.second);
+        return 0.0;
+      }
+    }"""
+    for start, end in [("0 - 1", "1"), ("2", "1"), ("1", "3")]:
+        execute(app.replace("START", start).replace("END", end), "2\n", 7)
+    for expr, reason in [
+        ('"日".substring(0, 2)', "範囲外"),
+        ('"ab".substring(1, 0)', "開始位置"),
+        ('"abc".substring(0 - 1, 0)', "範囲外"),
+        ('"abc".codePointAt("x")', "int"),
+        ('"abc".contains(0)', "string"),
+    ]:
+        reject("class App { run() { let x = " + expr + "; return 0.0; } }", reason)
 
 elif suite == "returns":
     put("row.nx", "struct Row { name: string; }")

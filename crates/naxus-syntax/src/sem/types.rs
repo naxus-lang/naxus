@@ -1381,10 +1381,9 @@ fn infer_receiver(
             args,
             span,
         } => {
-            if matches!(
-                method.as_str(),
-                "slice" | "length" | "byteLength" | "charAt"
-            ) && !matches!(receiver.as_ref(), Expr::This)
+            let string_method = super::string::StringMethod::named(method);
+            if (string_method.is_some() || method == "slice")
+                && !matches!(receiver.as_ref(), Expr::This)
             {
                 let ty = infer_receiver(ctx, receiver, where_at)?;
                 if matches!(ty, ValType::Array { .. } | ValType::Slice(_)) {
@@ -1393,22 +1392,21 @@ fn infer_receiver(
                     }
                     return super::array::method(ctx, &ty, receiver, method, args, where_at);
                 }
-                if ty == ValType::String && method != "slice" {
-                    if type_args.is_empty() {
-                        match (method.as_str(), args.as_slice()) {
-                            ("length" | "byteLength", []) => return Ok(ValType::Int),
-                            ("charAt", [index])
-                                if infer_expr(ctx, index, where_at)? == ValType::Int =>
-                            {
-                                return Ok(ValType::String);
-                            }
-                            _ => {}
-                        }
+                if ty == ValType::String
+                    && let Some(op) = string_method
+                {
+                    if !type_args.is_empty() {
+                        return Err(span_diag(
+                            span,
+                            format!("string.{method} に型引数は指定できません"),
+                        ));
                     }
-                    return Err(span_diag(
-                        span,
-                        "string には length()、byteLength()、charAt(index: int) が使えます",
-                    ));
+                    return op.check(ctx, receiver, method, args, where_at).map_err(
+                        |d| match span {
+                            Some(s) if d.line.is_none() => d.at(*s),
+                            _ => d,
+                        },
+                    );
                 }
             }
             if matches!(method.as_str(), "round" | "divide")

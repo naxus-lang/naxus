@@ -81,7 +81,7 @@ impl FnEmit<'_> {
         }
     }
 
-    fn require_bounds(&mut self, valid: &str, code: u8) -> Result<(), String> {
+    pub(super) fn require_bounds(&mut self, valid: &str, code: u8) -> Result<(), String> {
         let ok = self.fresh_label("bounds.ok");
         let fail = self.fresh_label("bounds.error");
         self.emit_line(format!("  br i1 {valid}, label %{ok}, label %{fail}"));

@@ -1,0 +1,17 @@
+class App {
+  run() {
+    let title = "A日𐐀";
+    let start = title.indexOf("日");
+    if (start < 0) { return 1.0; }
+    console.log(title.codePointAt(start));
+    console.log(title.byteOffset(start + 1));
+    console.log(title.scalarIndex(2));
+    let suffix = title.substring(start, title.length());
+    if (suffix.startsWith("日")) {
+      if (suffix.endsWith("𐐀")) {
+        if (title.contains(suffix)) { console.log(suffix); }
+      }
+    }
+    return 0.0;
+  }
+}

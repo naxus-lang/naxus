@@ -92,6 +92,23 @@ console.log(tail[0]); // 129
 
 [小さなコンパイラ](examples/compiler-mini/main.nx) は `Lexer.tokenize(source: string): List<Token>` の結果を `Parser.parse(tokens: List<Token>): Expression` に渡します。文字列の `length()` と `charAt(i)` は Unicode スカラー値を単位にし、`byteLength()` は UTF-8 のバイト数を返します。範囲外の `charAt` は空文字列です。
 
+### UTF-8 の位置と検索
+
+[実行例](examples/strings/main.nx) の `"A日𐐀"` は 3 文字、8 バイトです。
+
+```nx
+let text = "A日𐐀";
+let i = text.indexOf("日");        // 1
+let cp = text.codePointAt(i);     // 26085
+let offset = text.byteOffset(2);  // 4
+let mid = text.scalarIndex(2);    // -1 （「日」の途中）
+let part = text.substring(i, 3);  // "日𐐀"
+```
+
+`substring(start, end)` は開始位置を含み、終了位置を含まない所有文字列を返します。空区間も有効です。区間違反は静的に判定できればコンパイルエラー、実行時は `BoundsError`（code 2）になります。
+
+`codePointAt` と位置変換は無効な位置で `-1` を返します。位置変換では末尾も有効です。`indexOf` は最初の文字位置を返し、該当なしは `-1` です。`contains`、`startsWith`、`endsWith` は真偽値を返します。空の検索語はどの文字列にも一致します。大文字小文字を区別し、Unicode 正規化は行いません。
+
 | 検証コマンド | 確認する動作 |
 |---|---|
 | `mise run aot-ownership` | 入れ子の値の複製、初期化途中の例外、解放回数 |
@@ -99,7 +116,8 @@ console.log(tail[0]); // 129
 | `mise run aot-enums` | enum と match の分岐、複製、例外時の解放 |
 | `mise run aot-generic-methods` | 型推論、具体型ごとの生成数、復号と構文解析時の解放 |
 | `mise run aot-arrays` | 配列の独立性、借用、範囲外の例外、最適化前後のメモリ検査 |
-| `mise run aot-strings` | UTF-8 の文字数、バイト数、添字 |
+| `mise run aot-strings` | UTF-8 の文字境界、検索、部分文字列、範囲違反と解放 |
+| `mise run bench-lexer` | 長い識別子と短い語の反復で、文字の走査回数とコピー量を比較 |
 | `mise run aot-compiler-mini` | 字句解析、構文解析、エラー位置 |
 | `mise run aot-pg-isolated` | 専用の一時 DB で記事の作成、更新、取得、ロールバック |
 

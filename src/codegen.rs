@@ -19,6 +19,7 @@ use naxus_syntax::Numeric;
 #[cfg(test)]
 mod pg_tests;
 mod scopes;
+mod string;
 use scopes::{APP_SCOPE, ScopeFrame, emitted_providers};
 
 use naxus_syntax::ast::{Block, ClassDecl, Expr, FunctionAst, Program, Stmt, StructDecl, TopLevel};
@@ -149,7 +150,7 @@ pub fn emit_checked(
     out.push_str("declare ptr @naxus_map_get_string(ptr, ptr)\n");
     out.push_str("declare double @naxus_map_set_point(ptr, ptr, ptr)\n");
     out.push_str("declare double @naxus_map_get_point_into(ptr, ptr, ptr)\n");
-    out.push_str("declare i64 @naxus_string_length(ptr, ptr)\ndeclare i64 @naxus_string_bytes(ptr)\ndeclare ptr @naxus_string_char_at(ptr, i64, ptr)\ndeclare ptr @naxus_string_concat(ptr, ptr)\n");
+    string::declarations(&mut out);
     out.push_str("declare double @naxus_string_eq(ptr, ptr)\n");
     out.push_str("%Naxus.JsonField = type { ptr, i64, i32 }\ndeclare ptr @naxus_json_encode(ptr, i32, ptr, i64)\n");
     out.push_str("declare ptr @naxus_json_parse(ptr)\n");
@@ -1023,7 +1024,7 @@ struct FnEmit<'a> {
     active: usize,
     http_callback: bool,
     use_out: bool,
-    string_cursors: HashMap<String, String>,
+    string_cursors: HashMap<(String, bool), String>,
     in_hook: bool,
     routing: bool,
     txn_active: bool,
@@ -2414,48 +2415,6 @@ impl<'a> FnEmit<'a> {
         Ok((value, ty))
     }
 
-    fn string_method(
-        &mut self,
-        p: &str,
-        method: &str,
-        args: &[Expr],
-    ) -> Result<(String, ValType), String> {
-        // Only immutable parameters can reuse a cursor across loop iterations.
-        let cache = if let Some(name) = p
-            .strip_prefix('%')
-            .filter(|n| self.param_val_types.get(*n) == Some(&ValType::String))
-        {
-            if let Some(slot) = self.string_cursors.get(name) {
-                slot.clone()
-            } else {
-                let slot = self.fresh_tmp();
-                self.entry_allocas.push(format!("  {slot} = alloca [3 x i64], align 8\n  store [3 x i64] zeroinitializer, ptr {slot}"));
-                self.string_cursors.insert(name.into(), slot.clone());
-                slot
-            }
-        } else {
-            "null".into()
-        };
-        let r = self.fresh_tmp();
-        match method {
-            "length" => self.emit_line(format!(
-                "  {r} = call i64 @naxus_string_length(ptr {p}, ptr {cache})"
-            )),
-            "byteLength" => {
-                self.emit_line(format!("  {r} = call i64 @naxus_string_bytes(ptr {p})"))
-            }
-            "charAt" => {
-                let (index, _) = self.emit_expr(&args[0])?;
-                self.emit_line(format!(
-                    "  {r} = call ptr @naxus_string_char_at(ptr {p}, i64 {index}, ptr {cache})"
-                ));
-                return Ok((r, ValType::String));
-            }
-            _ => return Err(format!("未知の string メソッド {method}")),
-        }
-        Ok((r, ValType::Int))
-    }
-
     fn emit_expr_inner(&mut self, expr: &Expr) -> Result<(String, ValType), String> {
         match expr {
             Expr::Number(n) => Ok((format_float(*n), ValType::Double)),
@@ -2631,10 +2590,8 @@ impl<'a> FnEmit<'a> {
                         | Expr::Binary { .. }
                         | Expr::Index { .. }
                         | Expr::Ternary { .. }
-                ) && matches!(
-                    method.as_str(),
-                    "slice" | "length" | "byteLength" | "charAt"
-                ) {
+                ) && (method == "slice" || naxus_syntax::StringMethod::named(method).is_some())
+                {
                     let (p, ty) = self.emit_expr(receiver)?;
                     if matches!(ty, ValType::Array { .. } | ValType::Slice(_)) {
                         return self.sequence_method(&p, &ty, method, args);

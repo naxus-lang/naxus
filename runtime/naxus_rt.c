@@ -1,4 +1,9 @@
 #include <stdio.h>
+#include <stdint.h>
+
+#ifndef NX_STRING_COUNT
+#define NX_STRING_COUNT(field, amount) ((void)0)
+#endif
 
 void naxus_report_error(int code) {
     const char *cause = code == 1 ? "before failed" :
@@ -16,15 +21,21 @@ typedef struct NaxusString {
 
 // Owned strings have one allocation, including the empty string. Literal and
 // borrowed views have the same ABI but are never passed to naxus_string_free.
-static NaxusString *copy_string(const char *data, size_t len) {
+static NaxusString *allocate_string(size_t len) {
     if (len > (size_t)-1 - sizeof(NaxusString) - 1) return NULL;
     NaxusString *out = malloc(sizeof(*out) + len + 1);
     if (out == NULL) return NULL;
     char *buf = (char *)(out + 1);
-    if (len != 0) memcpy(buf, data, len);
     buf[len] = '\0';
     out->data = buf;
     out->len = len;
+    return out;
+}
+
+static NaxusString *copy_string(const char *data, size_t len) {
+    NaxusString *out = allocate_string(len);
+    if (out && len) memcpy(out + 1, data, len);
+    NX_STRING_COUNT(copied, len);
     return out;
 }
 
@@ -108,6 +119,7 @@ void naxus_console_log_many(int n, double *xs) {
 // Three words of caller storage: cached length + 1, scalar index, byte offset.
 // Invalid input consumes one byte and yields the replacement character.
 static size_t scalar_width(const unsigned char *s, size_t n) {
+    NX_STRING_COUNT(scanned, 1);
     if (!n || s[0] < 0x80) return 1;
     if (s[0] < 0xc2 || s[0] > 0xf4) return 0;
     size_t w = s[0] < 0xe0 ? 2 : s[0] < 0xf0 ? 3 : 4;
@@ -134,37 +146,164 @@ long long naxus_string_length(const NaxusString *s, size_t *cursor) {
     return (long long)count;
 }
 
+// All offsets below refer to the original bytes. Invalid bytes each stand for
+// one replacement scalar, even if several occur consecutively.
+static unsigned next_scalar(const NaxusString *s, size_t *offset) {
+    const unsigned char *p = (const unsigned char *)s->data + *offset;
+    size_t w = scalar_width(p, s->len - *offset);
+    *offset += w ? w : 1;
+    if (!w) return 0xfffd;
+    if (w == 1) return p[0];
+    unsigned cp = p[0] & (0x7f >> w);
+    for (size_t i = 1; i < w; i++) cp = (cp << 6) | (p[i] & 0x3f);
+    return cp;
+}
+
+// Seek a boundary (including the end) in one unit and return the other.
+// An unsuccessful lookup leaves the last valid cursor untouched.
+static long long seek_boundary(const NaxusString *s, long long target, int bytes, size_t *cursor) {
+    if (!s || target < 0 || (size_t)target > s->len) return -1;
+    size_t i = 0, off = 0, goal = (size_t)target;
+    if (cursor && cursor[bytes ? 2 : 1] <= goal) {
+        i = cursor[1];
+        off = cursor[2];
+    }
+    while ((bytes ? off : i) < goal) {
+        if (off == s->len) return -1;
+        size_t w = scalar_width((const unsigned char *)s->data + off, s->len - off);
+        off += w ? w : 1;
+        i++;
+    }
+    if (bytes && off != goal) return -1;
+    if (cursor) { cursor[1] = i; cursor[2] = off; }
+    return (long long)(bytes ? i : off);
+}
+
+long long naxus_string_byte_offset(const NaxusString *s, long long index, size_t *cursor) {
+    return seek_boundary(s, index, 0, cursor);
+}
+
+long long naxus_string_scalar_index(const NaxusString *s, long long offset, size_t *cursor) {
+    return seek_boundary(s, offset, 1, cursor);
+}
+
+long long naxus_string_code_point_at(const NaxusString *s, long long index, size_t *cursor) {
+    long long pos = seek_boundary(s, index, 0, cursor);
+    if (pos < 0 || (size_t)pos == s->len) return -1;
+    size_t off = (size_t)pos;
+    return next_scalar(s, &off);
+}
+
 NaxusString *naxus_string_char_at(const NaxusString *s, long long index, size_t *cursor) {
-    if (!s || index < 0 || (size_t)index >= s->len) return copy_string("", 0);
-    size_t pos = 0, offset = 0;
-    if (cursor && cursor[1] <= (size_t)index) {
-        pos = cursor[1];
-        offset = cursor[2];
+    NX_STRING_COUNT(char_at, 1);
+    long long pos = seek_boundary(s, index, 0, cursor);
+    if (pos < 0 || (size_t)pos == s->len) return copy_string("", 0);
+    const char *p = s->data + pos;
+    size_t w = scalar_width((const unsigned char *)p, s->len - pos);
+    return w ? copy_string(p, w) : copy_string("\xef\xbf\xbd", 3);
+}
+
+// NULL signals only an invalid range. The caller converts it to BoundsError.
+NaxusString *naxus_string_substring(const NaxusString *s, long long start, long long end, size_t *cursor) {
+    if (!s || start < 0 || end < start || (size_t)end > s->len) return NULL;
+    long long pos = seek_boundary(s, start, 0, cursor);
+    if (pos < 0) return NULL;
+    size_t first = (size_t)pos, off = first, invalid = 0;
+    for (long long i = start; i < end; i++) {
+        if (off == s->len) return NULL;
+        size_t w = scalar_width((const unsigned char *)s->data + off, s->len - off);
+        if (!w) invalid++;
+        off += w ? w : 1;
     }
-    while (offset < s->len) {
-        const char *p = s->data + offset;
-        size_t w = scalar_width((const unsigned char *)p, s->len - offset);
-        if (pos == (size_t)index) {
-            if (cursor) { cursor[1] = pos; cursor[2] = offset; }
-            return w ? copy_string(p, w) : copy_string("\xef\xbf\xbd", 3);
-        }
-        offset += w ? w : 1;
-        pos++;
+    if (cursor) { cursor[1] = (size_t)end; cursor[2] = off; }
+    size_t n = off - first;
+    if (!invalid) {
+        NaxusString *out = copy_string(n ? s->data + first : "", n);
+        if (!out) abort();
+        return out;
     }
-    return copy_string("", 0);
+    // Only malformed input needs a second pass to expand replacement scalars.
+    if (invalid > ((size_t)-1 - n) / 2) abort();
+    NaxusString *out = allocate_string(n + invalid * 2);
+    if (!out) abort();
+    char *dst = (char *)(out + 1);
+    for (size_t i = first; i < off;) {
+        size_t w = scalar_width((const unsigned char *)s->data + i, off - i);
+        if (w) { memcpy(dst, s->data + i, w); dst += w; i += w; }
+        else { memcpy(dst, "\xef\xbf\xbd", 3); dst += 3; i++; }
+    }
+    return out;
+}
+
+static int matches_at(const NaxusString *s, size_t off, const NaxusString *needle) {
+    size_t j = 0;
+    while (j < needle->len) {
+        if (off == s->len || next_scalar(s, &off) != next_scalar(needle, &j)) return 0;
+    }
+    return 1;
+}
+
+long long naxus_string_starts_with(const NaxusString *s, const NaxusString *needle) {
+    return s && needle && matches_at(s, 0, needle);
+}
+
+// Step back at most four bytes. A candidate must end exactly at the old
+// boundary, otherwise the last byte is a standalone replacement scalar.
+static unsigned previous_scalar(const NaxusString *s, size_t *end) {
+    size_t start = *end - 1;
+    const unsigned char *p = (const unsigned char *)s->data;
+    while (start && *end - start < 4 && (p[start] & 0xc0) == 0x80) start--;
+    size_t off = start;
+    unsigned cp = next_scalar(s, &off);
+    if (off != *end) {
+        (*end)--;
+        return 0xfffd;
+    }
+    *end = start;
+    return cp;
+}
+
+long long naxus_string_ends_with(const NaxusString *s, const NaxusString *needle) {
+    if (!s || !needle) return 0;
+    size_t i = s->len, j = needle->len;
+    while (j) {
+        if (!i || previous_scalar(s, &i) != previous_scalar(needle, &j)) return 0;
+    }
+    return 1;
+}
+
+// Keep a rolling scalar hash over the candidate window. Compare every hash
+// match to handle collisions. No decoding buffers or owned strings are needed.
+long long naxus_string_index_of(const NaxusString *s, const NaxusString *needle) {
+    if (!s || !needle) return -1;
+    if (!needle->len) return 0;
+    const uint64_t base = 1000003;
+    uint64_t expected = 0, actual = 0, power = 1;
+    size_t left = 0, right = 0, j = 0;
+    while (j < needle->len) {
+        if (right == s->len) return -1;
+        if (j) power *= base;
+        expected = expected * base + next_scalar(needle, &j);
+        actual = actual * base + next_scalar(s, &right);
+    }
+    for (long long i = 0;; i++) {
+        if (actual == expected && matches_at(s, left, needle)) return i;
+        if (right == s->len) return -1;
+        actual -= power * next_scalar(s, &left);
+        actual = actual * base + next_scalar(s, &right);
+    }
 }
 
 NaxusString *naxus_string_concat(const NaxusString *a, const NaxusString *b) {
     size_t n = a ? a->len : 0, m = b ? b->len : 0;
-    if (n > (size_t)-1 - m || n + m > (size_t)-1 - sizeof(NaxusString) - 1) abort();
-    NaxusString *out = malloc(sizeof(*out) + n + m + 1);
+    if (n > (size_t)-1 - m) abort();
+    NX_STRING_COUNT(concats, 1);
+    NX_STRING_COUNT(concat_bytes, n + m);
+    NaxusString *out = allocate_string(n + m);
     if (!out) abort();
     char *buf = (char *)(out + 1);
     if (n) memcpy(buf, a->data, n);
     if (m) memcpy(buf + n, b->data, m);
-    buf[n + m] = 0;
-    out->data = buf;
-    out->len = n + m;
     return out;
 }
 

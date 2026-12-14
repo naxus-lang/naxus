@@ -118,6 +118,7 @@ impl Extents {
     fn length(&self, e: &Expr) -> Option<i64> {
         match e {
             Expr::Variable { name, .. } => self.0.get(name).copied().flatten(),
+            Expr::String(text) => text.chars().count().try_into().ok(),
             Expr::ArrayLit { elements } => elements.len().try_into().ok(),
             Expr::New {
                 type_name,
@@ -141,7 +142,7 @@ impl Extents {
         }
     }
 
-    fn position(&self, expr: &Expr) -> Option<i64> {
+    pub(super) fn position(&self, expr: &Expr) -> Option<i64> {
         match expr {
             Expr::Int(i) => Some(*i),
             Expr::MethodCall {

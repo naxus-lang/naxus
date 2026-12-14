@@ -40,6 +40,7 @@ pub use sem::numeric::Numeric;
 pub use sem::object::{object_field_type, object_layout_fields, returns_receiver, runtime_object};
 pub use sem::overload::select_method;
 pub use sem::ownership;
+pub use sem::string::StringMethod;
 pub use sem::tuple::{
     TUPLE_BUILTIN, tuple_field_name, tuple_monomorph_decl, tuple_monomorph_name,
     tuple_type_name_for_val,

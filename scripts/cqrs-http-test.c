@@ -31,5 +31,8 @@ double naxus_http_serve(double port, void *ctx, NaxusHttpHandleFn handle) {
     request(ctx, handle, "GET", "/articles/nx", "");
     request(ctx, handle, "GET", "/articles", "");
     request(ctx, handle, "POST", "/articles", "{}");
+    request(ctx, handle, "POST", "/articles",
+            "{\"slug\":\"utf8\",\"title\":\"A日𐐀\",\"description\":\"test\",\"body\":\"text\"}");
+    request(ctx, handle, "GET", "/articles/utf8", "");
     return 0;
 }

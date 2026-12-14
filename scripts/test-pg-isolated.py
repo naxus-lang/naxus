@@ -49,7 +49,7 @@ def test_cqrs(project, sock, db, lib):
             if case == "quoted-name":
                 app = app.replace('table: "articles"', 'table: "articles; DROP TABLE articles"')
             if case == "filters":
-                run([*db, "-c", "INSERT INTO articles(title) VALUES (''),('Naxus')"], check=True)
+                run([*db, "-c", "INSERT INTO articles(title) VALUES (''),('Naxus'),('A日𐐀')"], check=True)
                 app = """import { ArticleFilter } from './article-filter.nx';
 import { ListArticles } from './list-articles.nx';
 """ + app[:app.index("    let firstArticle")] + """
@@ -57,6 +57,11 @@ import { ListArticles } from './list-articles.nx';
     let blank = this.queries.execute(new ListArticles { filter: ArticleFilter.Title("") });
     let named = this.queries.execute(new ListArticles { filter: ArticleFilter.Title("Naxus") });
     let none = this.queries.execute(new ListArticles { filter: ArticleFilter.Title("unknown") });
+    let unicode = this.queries.execute(new ListArticles { filter: ArticleFilter.Title("A日𐐀") });
+    let article = unicode[0];
+    console.log(article.title.indexOf("日"));
+    console.log(article.title.substring(1, 3));
+    console.log(article.title);
     console.log(Json.encode(all));
     console.log(Json.encode(blank));
     console.log(Json.encode(named));
@@ -87,7 +92,9 @@ import { ListArticles } from './list-articles.nx';
                 lines = result.stdout.splitlines()
                 assert lines[:4] == (entry.parent / "expected.stdout").read_text().splitlines(), result
                 assert [line.split(" ")[0] for line in lines[4:]] == [
-                    "201", "200", "409", "404", "500", "200", "200", "400"], result
+                    "201", "200", "409", "404", "500", "200", "200", "400", "201", "200"], result
+                utf8, fetched = [json.loads(line.split(" ", 1)[1]) for line in lines[-2:]]
+                assert utf8 == fetched and utf8["title"] == "A日𐐀", result
                 created, updated, found, all_rows = [json.loads(lines[i].split(" ", 1)[1]) for i in (4, 5, 9, 10)]
                 assert created["id"] == updated["id"] and created["title"] == "123", created
                 assert created["version"] == 1 and updated["version"] == 2
@@ -97,8 +104,10 @@ import { ListArticles } from './list-articles.nx';
                 assert updated == found and found in all_rows and len(all_rows) == 3, result
             elif case == "filters":
                 assert result.returncode == 0, result
-                ids = [{a["id"] for a in json.loads(line)} for line in result.stdout.splitlines()]
-                assert ids == [{1, 2}, {1}, {2}, set()], result
+                lines = result.stdout.splitlines()
+                assert lines[:3] == ["1", "日𐐀", "A日𐐀"], result
+                ids = [{a["id"] for a in json.loads(line)} for line in lines[3:]]
+                assert ids == [{1, 2, 3}, {1}, {2}, set()], result
             elif case == "projection":
                 assert result.returncode == 0 and result.stdout.split() == ["42", "1", "1", "2", "1"], result
             elif case == "throw":
@@ -108,7 +117,7 @@ import { ListArticles } from './list-articles.nx';
             else:
                 assert result.returncode == 0 and result.stdout == (entry.parent / "expected.stdout").read_text(), result
             actual = check_output([*db, "-c", "SELECT count(*) FROM articles"], text=True).strip()
-            assert actual == {"http": "3", "execute-failure": "0", "bounds": "0", "throw": "0", "wrong-role": "0", "projection": "3"}.get(case, "2"), (mode, case, actual)
+            assert actual == {"http": "4", "filters": "3", "execute-failure": "0", "bounds": "0", "throw": "0", "wrong-role": "0", "projection": "3"}.get(case, "2"), (mode, case, actual)
     print("CQRS PostgreSQL: role separation, visibility, CLI/HTTP atomic rollback and quoted names passed")
 
 
@@ -133,7 +142,10 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
             ' user=postgres dbname=postgres"; } }')
         lib = pg_config("--libdir")
         run([*db, "-c", "CREATE TABLE invoices(amount numeric(36,10) NOT NULL)"], check=True)
-        for case in ("success", "decimal", "decimal-rollback", "sql-error", "throw"):
+        main = source / "main.nx"
+        base_main = main.read_text()
+        for case in ("success", "decimal", "decimal-rollback", "sql-error", "throw", "substring"):
+            main.write_text(base_main)
             if case in ("decimal", "decimal-rollback"):
                 (source / "invoice.nx").write_text("struct Invoice { amount: decimal; }")
                 (source / "schema/tables.nx").write_text("""import { Schema } from 'packages/naxus-db-orm/schema';
@@ -171,32 +183,42 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
                     return 0.0;
                   }
                 }""")
-            if case == "throw":
+            if case in ("throw", "substring"):
                 # Query on the very same connection inside the mapper. Without
                 # rollback it would still see the newly inserted second row.
-                (source/"rejected.nx").write_text("struct Rejected { code: double; }")
-                (source/"convert.nx").write_text("""import { Pg } from 'stdlib/db/pg';
-                import { Interceptor } from 'stdlib/di/interceptor';
-                import { Rejected } from './rejected.nx';
-                @Interceptor() class Convert {
-                  constructor(private pg: Pg) {}
-                  error(e: Error) { return 9.0; }
-                  error(e: Rejected) {
+                if case == "substring":
+                    error_type, module = "BoundsError", "stdlib/collections/bounds-error"
+                    exit_code = "double(e.code)"
+                    trigger = """let end = int(this.pg.scalar("SELECT count(*) FROM users"));
+                    console.log("日".substring(0, end));
+                    return 0.0;"""
+                else:
+                    (source/"rejected.nx").write_text("struct Rejected { code: double; }")
+                    error_type, module = "Rejected", "./rejected.nx"
+                    exit_code = "e.code"
+                    trigger = "throw new Rejected { code: 7.0 };"
+                error_import = f"import {{ {error_type} }} from '{module}';"
+                (source/"convert.nx").write_text(f"""import {{ Pg }} from 'stdlib/db/pg';
+                import {{ Interceptor }} from 'stdlib/di/interceptor';
+                {error_import}
+                @Interceptor() class Convert {{
+                  constructor(private pg: Pg) {{}}
+                  error(e: Error) {{ return 9.0; }}
+                  error(e: {error_type}) {{
                     console.log(this.pg.scalar("SELECT count(*) FROM users"));
-                    return e.code;
-                  }
-                }""")
-                (source/"pg-service.nx").write_text("""import { Pg } from 'stdlib/db/pg';
-                import { Rejected } from './rejected.nx';
-                class PgService {
-                  constructor(private pg: Pg) {}
-                  probe(): double {
+                    return {exit_code};
+                  }}
+                }}""")
+                (source/"pg-service.nx").write_text(f"""import {{ Pg }} from 'stdlib/db/pg';
+                {error_import}
+                class PgService {{
+                  constructor(private pg: Pg) {{}}
+                  probe(): double {{
                     this.pg.scalar("INSERT INTO users VALUES(2,'bob') RETURNING id");
                     console.log(this.pg.scalar("SELECT count(*) FROM users"));
-                    throw new Rejected { code: 7.0 };
-                  }
-                }""")
-                main = source/"main.nx"
+                    {trigger}
+                  }}
+                }}""")
                 main.write_text("import { UseInterceptor } from 'stdlib/di/use-interceptor';\n"
                                 "import { Convert } from './convert.nx';\n" +
                                 main.read_text().replace("private tx:", "private mapper: Convert, private tx:")
@@ -218,8 +240,9 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
                 assert check_output([*db, "-c", "SELECT amount FROM invoices"], text=True).splitlines() == [expected]
             elif case == "sql-error":
                 assert result.returncode == 1 and "after failed" in result.stderr, result
-            elif case == "throw":
-                assert result.returncode == 7 and result.stdout.split() == ["2", "1"], result
+            elif case in ("throw", "substring"):
+                expected = 7 if case == "throw" else 2
+                assert result.returncode == expected and result.stdout.split() == ["2", "1"], result
             else:
                 assert result.returncode == 0 and result.stdout.split() == ["1", "alice"], result
             assert check_output([*db, "-c", "SELECT count(*) FROM users"], text=True).strip() == "1"
@@ -227,6 +250,6 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
         run(["cargo", "test", "--locked", "--offline", "--bin", "naxus", "pg_handle_lifecycle",
              "--", "--ignored"], check=True, env={**os.environ, "NAXUS_TEST_PG_SOCKET": sock})
         test_cqrs(project, sock, db, lib)
-        print("PostgreSQL lifecycle, success and rollback passed")
+        print("PostgreSQL lifecycle, UTF-8 article round trip and substring rollback passed")
     finally:
         run([*control, "-m", "fast", "stop"], check=True)

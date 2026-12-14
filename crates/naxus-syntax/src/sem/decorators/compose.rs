@@ -34,11 +34,11 @@ pub(super) fn validate_definition(class: &ClassDecl) -> Result<(), String> {
     };
     if methods.next().is_some()
         || !m.type_params.is_empty()
-        || !matches!(m.params.as_slice(), [p] if p.type_name == "MethodRef" && !p.is_variadic)
+        || !matches!(m.params.as_slice(), [p] if matches!(p.type_name.as_str(), "MethodRef" | "ClassRef") && !p.is_variadic)
         || !matches!(m.return_type_name.as_deref(), None | Some("void"))
     {
         return Err(format!(
-            "@{}: compose(target: MethodRef) を一度だけ定義してください",
+            "@{}: compose(target: MethodRef) または compose(target: ClassRef) を一度だけ定義してください",
             class.name
         ));
     }
@@ -66,7 +66,26 @@ pub(super) fn plan(
     let mut used = HashSet::new();
     for app in applications {
         let def = &classes[&app.decorator_name];
-        if !def.methods.iter().any(|m| m.name == "compose") {
+        let rule = def.methods.iter().find(|m| m.name == "compose");
+        if rule.is_some_and(|r| r.params[0].type_name == "ClassRef") || def.decorators.len() > 1 {
+            if !matches!(&app.site,DecoratorSite::Class{class_name} if classes[class_name].kind == DeclKind::Class)
+            {
+                let msg = format!(
+                    "@{}: ClassRef の適用先は DI class です。メソッドには MethodRef を使ってください",
+                    def.name
+                );
+                return Err(match &app.site {
+                    DecoratorSite::Class { class_name }
+                    | DecoratorSite::Method { class_name, .. } => {
+                        classes[class_name].locate(app.span, msg)
+                    }
+                    _ => msg,
+                });
+            }
+            used.insert((app.site.clone(), def.name.clone()));
+            continue;
+        }
+        if rule.is_none() {
             continue;
         }
         let name = match &app.site {
@@ -126,6 +145,9 @@ pub(super) fn plan(
                 let Some(rule) = def.methods.iter().find(|m| m.name == "compose") else {
                     continue;
                 };
+                if rule.params[0].type_name == "ClassRef" {
+                    continue;
+                }
                 let entry = definitions[&def.name]
                     .meta
                     .get("scope")

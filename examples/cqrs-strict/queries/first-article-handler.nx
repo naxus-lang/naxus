@@ -1,0 +1,9 @@
+import { QueryHandler } from 'packages/naxus-cqrs/query-handler';
+import { FirstArticle } from '../first-article.nx';
+import { ArticleQueryService } from '../article-query-service.nx';
+
+@QueryHandler()
+class FirstArticleHandler {
+  constructor(private service: ArticleQueryService) {}
+  handle(query: FirstArticle): int { return this.service.firstId(query.fallback); }
+}

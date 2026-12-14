@@ -1,0 +1,10 @@
+import { Interceptor } from 'stdlib/di/interceptor';
+import { HttpResponse } from 'stdlib/http/http-response';
+import { ArticleRejected } from '../article-rejected.nx';
+
+@Interceptor()
+class ArticleErrors {
+  error(e: ArticleRejected): HttpResponse {
+    return new HttpResponse { status: 409.0, body: "rejected", contentType: "" };
+  }
+}

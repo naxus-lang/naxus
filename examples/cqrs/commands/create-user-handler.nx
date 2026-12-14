@@ -1,0 +1,13 @@
+import { CommandHandler } from 'packages/naxus-cqrs/command-handler';
+import { CreateUser } from '../messages/create-user.nx';
+import { Logger } from '../logger.nx';
+
+@CommandHandler()
+class CreateUserHandler {
+  constructor(private logger: Logger) {}
+
+  handle(command: CreateUser): int {
+    this.logger.log(command.name);
+    return 2;
+  }
+}

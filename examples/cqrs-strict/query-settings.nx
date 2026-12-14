@@ -1,0 +1,6 @@
+import { Shared } from 'packages/naxus-cqrs/shared';
+
+@Shared()
+class QuerySettings {
+  conninfo() { return "dbname=naxus_cqrs user=naxus_reader"; }
+}

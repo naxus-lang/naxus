@@ -1,0 +1,21 @@
+import { QueryBus } from './query-bus.nx';
+import { CommandBus } from './command-bus.nx';
+import { GetUserHandler } from './queries/get-user-handler.nx';
+import { GetUser } from './messages/get-user.nx';
+import { CreateUser } from './messages/create-user.nx';
+import { RemoveUser } from './messages/remove-user.nx';
+
+class App {
+  constructor(private direct: GetUserHandler, private queries: QueryBus, private commands: CommandBus) {}
+
+  run() {
+    let request = new GetUser { id: 1 };
+    console.log(this.direct.handle(request));
+    console.log(this.queries.execute(request));
+    let create = new CreateUser { name: "bob" };
+    console.log(this.commands.execute(create));
+    let remove = new RemoveUser { id: 2 };
+    this.commands.execute(remove);
+    return 0.0;
+  }
+}

@@ -1,0 +1,10 @@
+import { Catalog } from './catalog.nx';
+
+class App {
+  constructor(private catalog: Catalog) {}
+
+  run() {
+    console.log(this.catalog.name());
+    return 0.0;
+  }
+}

@@ -78,6 +78,7 @@ fn repl() {
                 naxus_syntax::ast::FileDecl::Class(c) => Program {
                     items: vec![naxus_syntax::ast::TopLevel::Class(c)],
                     module_exports: vec![],
+                    direct_imports: Default::default(),
                     imported_module_bindings: std::collections::HashSet::new(),
                 },
                 _ => {

@@ -1,0 +1,11 @@
+import { CommandStore } from '../command-store.nx';
+import { Pg } from 'stdlib/db/pg';
+
+// Use the exact Pg instance managed by the entry transaction interceptor.
+@CommandStore(Pg)
+class CommandDb {
+  constructor(private pg: Pg) {}
+
+  scalar(sql: string): double { return this.pg.scalar(sql); }
+  query(sql: string): string { return this.pg.query(sql); }
+}

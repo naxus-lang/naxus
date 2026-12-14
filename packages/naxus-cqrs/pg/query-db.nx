@@ -1,0 +1,39 @@
+import { QueryStore } from '../query-store.nx';
+import { Lifecycle } from 'stdlib/di/lifecycle';
+import { PgTable } from 'packages/naxus-db-orm/pg-table';
+import { QueryRows } from './query-rows.nx';
+import { naxus_string_from_owned_cstr, naxus_pg_close } from 'packages/naxus-db-orm/pg-ffi.nx';
+import { naxus_pg_connect_reader, naxus_pg_count_rows, naxus_pg_read_rows } from './reader-ffi.nx';
+
+@Lifecycle()
+@QueryStore()
+class QueryDb {
+  private handle: native;
+
+  constructor(private settings: QuerySettings) {}
+
+  open(): double {
+    if (this.handle == null) {
+      this.handle = naxus_pg_connect_reader(this.settings.conninfo());
+    }
+    return this.handle == null ? -1.0 : 0.0;
+  }
+
+  close(): double {
+    let result = naxus_pg_close(this.handle);
+    this.handle = null;
+    return result;
+  }
+
+  from<Name, Row>(table: PgTable<Name, Row>): QueryRows<Name, Row> {
+    return new QueryRows<Name, Row> { db: this, table: table, columns: "" };
+  }
+
+  rows(projection: string): string {
+    return naxus_string_from_owned_cstr(naxus_pg_read_rows(this.handle, projection));
+  }
+
+  count(table: string): double {
+    return naxus_pg_count_rows(this.handle, table);
+  }
+}

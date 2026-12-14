@@ -1,0 +1,9 @@
+import { Shared } from './shared.nx';
+
+@decorator()
+class Query {
+  compose(target: ClassRef) {
+    target.exclusive("cqrs.side");
+    target.allowDependencies(Query, Shared);
+  }
+}

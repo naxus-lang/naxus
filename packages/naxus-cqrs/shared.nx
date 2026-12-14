@@ -1,0 +1,7 @@
+@decorator()
+class Shared {
+  compose(target: ClassRef) {
+    target.exclusive("cqrs.side");
+    target.allowDependencies(Shared);
+  }
+}

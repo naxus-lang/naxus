@@ -1,0 +1,9 @@
+import { QueryService } from 'packages/naxus-cqrs/query-service';
+import { ArticleQueryRepository } from './article-query-repository.nx';
+
+@QueryService()
+class ArticleQueryService {
+  constructor(private repository: ArticleQueryRepository) {}
+  firstId(fallback: int): int { return this.repository.firstId(fallback); }
+  count(table: string): double { return this.repository.count(table); }
+}

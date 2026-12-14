@@ -1,5 +1,6 @@
 //! コンパイル時デコレータ基盤（組み込みは `@decorator()` のみ）。
 
+pub(crate) mod class_rules;
 mod compose;
 pub use compose::CallComposition;
 pub mod http;
@@ -69,23 +70,24 @@ pub struct DecoratorArtifacts {
     pub transaction: Option<transactional::TransactionSpec>,
 }
 
-pub fn process_decorators(
+pub(crate) fn process_decorators(
+    definitions: &HashMap<String, DecoratorDefinition>,
+    policies: &class_rules::Policies,
     classes: &HashMap<String, ClassDecl>,
     structs: &HashMap<String, crate::ast::StructDecl>,
 ) -> Result<(DecoratorArtifacts, Vec<Diagnostic>), String> {
-    let definitions = collect_definitions(classes)?;
     let mut warnings = Vec::new();
-    let applications = collect_applications(classes, structs, &definitions, &mut warnings)?;
+    let applications = collect_applications(classes, structs, definitions, &mut warnings)?;
 
     let mut artifacts = DecoratorArtifacts::default();
     registry::run_registered_handlers(
         &applications,
         classes,
         structs,
-        &definitions,
+        definitions,
         &mut artifacts,
     )?;
-    let used = compose::plan(classes, &applications, &definitions, &mut artifacts)?;
+    let used = compose::plan(classes, &applications, definitions, &mut artifacts)?;
     for app in &applications {
         let meta = &definitions[&app.decorator_name].meta;
         if meta.get("interceptor").is_some_and(|s| s == "true")
@@ -119,7 +121,9 @@ pub fn process_decorators(
         let described = definitions
             .get(&app.decorator_name)
             .is_some_and(|def| !def.meta.is_empty());
-        if !registered.contains(app.decorator_name.as_str())
+        let inspected = matches!(&app.site, DecoratorSite::Class{class_name} if policies.used.contains(&(class_name.clone(),app.decorator_name.clone())));
+        if !inspected
+            && !registered.contains(app.decorator_name.as_str())
             && !described
             && !used.contains(&(app.site.clone(), app.decorator_name.clone()))
         {
@@ -139,7 +143,7 @@ pub fn process_decorators(
     Ok((artifacts, warnings))
 }
 
-fn collect_definitions(
+pub(crate) fn collect_definitions(
     classes: &HashMap<String, ClassDecl>,
 ) -> Result<HashMap<String, DecoratorDefinition>, String> {
     let mut defs = HashMap::new();
@@ -207,14 +211,6 @@ fn validate_meta_decorator_class(class: &ClassDecl) -> Result<(), String> {
             "class {}: `@decorator()` に引数は書けません",
             class.name
         ));
-    }
-    for dec in &class.decorators {
-        if !is_meta_decorator(dec) {
-            return Err(format!(
-                "class {}: デコレータ定義 class に `@decorator()` 以外のデコレータは付けられません",
-                class.name
-            ));
-        }
     }
     if class.methods.iter().any(|m| !m.decorators.is_empty()) {
         return Err(format!(

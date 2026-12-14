@@ -1,0 +1,13 @@
+import { CommandService } from 'packages/naxus-cqrs/command-service';
+import { ArticleCommandRepository } from './article-command-repository.nx';
+import { ArticleRejected } from './article-rejected.nx';
+
+@CommandService()
+class ArticleCommandService {
+  constructor(private repository: ArticleCommandRepository) {}
+  add(reject: boolean): double {
+    let count = this.repository.add();
+    if (reject) { throw new ArticleRejected { code: 1 }; }
+    return count;
+  }
+}

@@ -1,0 +1,10 @@
+import { Shared } from './shared.nx';
+import { CommandStore } from './command-store.nx';
+
+@decorator()
+class Command {
+  compose(target: ClassRef) {
+    target.exclusive("cqrs.side");
+    target.allowDependencies(Command, Shared, CommandStore);
+  }
+}

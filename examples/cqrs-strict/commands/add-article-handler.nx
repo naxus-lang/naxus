@@ -1,0 +1,9 @@
+import { CommandHandler } from 'packages/naxus-cqrs/command-handler';
+import { AddArticle } from '../add-article.nx';
+import { ArticleCommandService } from '../article-command-service.nx';
+
+@CommandHandler()
+class AddArticleHandler {
+  constructor(private service: ArticleCommandService) {}
+  handle(command: AddArticle): double { return this.service.add(command.reject); }
+}

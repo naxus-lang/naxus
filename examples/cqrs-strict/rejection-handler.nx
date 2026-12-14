@@ -1,0 +1,10 @@
+import { Interceptor } from 'stdlib/di/interceptor';
+import { ArticleRejected } from './article-rejected.nx';
+
+@Interceptor()
+class RejectionHandler {
+  error(e: ArticleRejected): double {
+    console.log(e.code);
+    return 7.0;
+  }
+}

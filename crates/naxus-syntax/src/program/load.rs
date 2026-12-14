@@ -41,8 +41,10 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
     let mut loaded_files: HashSet<PathBuf> = HashSet::new();
     let mut module_exports: Vec<ModuleExport> = Vec::new();
     let mut imported_module_bindings: HashSet<String> = HashSet::new();
+    let mut direct_imports = HashMap::new();
     load_file(
         &entry,
+        &mut direct_imports,
         &mut classes,
         &mut structs,
         &mut extern_fns,
@@ -85,6 +87,7 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
     items.sort_by(|a, b| top_level_name(a).cmp(top_level_name(b)));
 
     Ok(Program {
+        direct_imports,
         items,
         module_exports,
         imported_module_bindings,
@@ -105,8 +108,24 @@ fn is_ffi_file(path: &Path) -> bool {
         .is_some_and(|stem| stem.ends_with("-ffi"))
 }
 
+fn directory_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
+    let error = |e: std::io::Error| format!("{}: ディレクトリ import: {e}", dir.display());
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).map_err(error)? {
+        let entry = entry.map_err(error)?;
+        if entry.file_type().map_err(error)?.is_file()
+            && entry.path().extension().is_some_and(|e| e == "nx")
+        {
+            files.push(entry.path());
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
 fn load_file(
     path: &Path,
+    direct_imports: &mut HashMap<String, Vec<String>>,
     classes: &mut HashMap<String, ClassDecl>,
     structs: &mut HashMap<String, StructDecl>,
     extern_fns: &mut HashMap<String, FunctionAst>,
@@ -202,43 +221,62 @@ fn load_file(
         }
     }
 
+    let mut edges = Vec::new();
     for import in unit.imports {
-        let resolved = resolve_import_path(&canonical, &import.path)?;
-        load_file(
-            &resolved,
-            classes,
-            structs,
-            extern_fns,
-            class_files,
-            struct_files,
-            module_exports,
-            imported_module_bindings,
-            visiting,
-            loaded_files,
-        )?;
-        for name in &import.names {
-            imports.insert(name.clone());
-            if is_ffi_file(&resolved) {
-                if !extern_fns.contains_key(name) {
-                    return Err(format!(
-                        "{}: import {{ {name} }} は {} に extern 宣言がありません",
-                        path.display(),
-                        resolved.display()
-                    ));
-                }
+        let directory = import.names.is_empty();
+        let resolved = resolve_import_path(&canonical, &import.path, directory)?;
+        let files = if directory {
+            directory_files(&resolved)?
+        } else {
+            vec![resolved]
+        };
+        for resolved in files {
+            let names = if !directory {
+                import.names.clone()
+            } else if is_ffi_file(&resolved) {
+                vec![]
             } else {
-                let expected = expected_type_from_path(&resolved)?;
-                if name != &expected {
-                    return Err(format!(
-                        "{}: import {{ {name} }} は {expected} にしてください",
-                        path.display()
-                    ));
+                vec![expected_type_from_path(&resolved)?]
+            };
+            load_file(
+                &resolved,
+                direct_imports,
+                classes,
+                structs,
+                extern_fns,
+                class_files,
+                struct_files,
+                module_exports,
+                imported_module_bindings,
+                visiting,
+                loaded_files,
+            )?;
+            for name in &names {
+                if imports.insert(name.clone()) {
+                    edges.push(name.clone());
+                }
+                if is_ffi_file(&resolved) {
+                    if !extern_fns.contains_key(name) {
+                        return Err(format!(
+                            "{}: import {{ {name} }} は {} に extern 宣言がありません",
+                            path.display(),
+                            resolved.display()
+                        ));
+                    }
+                } else {
+                    let expected = expected_type_from_path(&resolved)?;
+                    if name != &expected {
+                        return Err(format!(
+                            "{}: import {{ {name} }} は {expected} にしてください",
+                            path.display()
+                        ));
+                    }
                 }
             }
         }
     }
-
     if let FileDecl::Class(c) = &unit.decl {
+        direct_imports.insert(c.name.clone(), edges);
         let class = classes.get_mut(&c.name).unwrap();
         let mut visible = HashSet::new();
         for exp in module_exports.iter() {
@@ -486,7 +524,11 @@ fn find_packages_root(start: &Path) -> Option<PathBuf> {
     find_repo_subdir(start, "packages")
 }
 
-fn resolve_import_path(from_file: &Path, import_path: &str) -> Result<PathBuf, String> {
+fn resolve_import_path(
+    from_file: &Path,
+    import_path: &str,
+    directory: bool,
+) -> Result<PathBuf, String> {
     let canonical_from = from_file.canonicalize().map_err(|_| {
         format!(
             "import の基準ファイルを解決できません: {}",
@@ -505,7 +547,7 @@ fn resolve_import_path(from_file: &Path, import_path: &str) -> Result<PathBuf, S
             )
         })?;
         let mut path = stdlib.join(rest);
-        if path.extension().is_none() {
+        if !directory && path.extension().is_none() {
             path.set_extension("nx");
         }
         path
@@ -517,7 +559,7 @@ fn resolve_import_path(from_file: &Path, import_path: &str) -> Result<PathBuf, S
             )
         })?;
         let mut path = packages.join(rest);
-        if path.extension().is_none() {
+        if !directory && path.extension().is_none() {
             path.set_extension("nx");
         }
         path

@@ -16,15 +16,7 @@ pub(super) fn plan(
     let mut pending = app.clone();
     while let Some(owner) = pending.pop() {
         let class = &classes[&owner];
-        let mut roots = Roots {
-            owner: class,
-            handlers: HashSet::new(),
-            bindings: Vec::new(),
-            by_kind: BTreeMap::new(),
-        };
-        for method in &class.methods {
-            roots.block(&method.body)?;
-        }
+        let roots = Roots::collect(class)?;
         handlers.extend(roots.handlers);
         for (kind, targets) in roots.by_kind {
             if !classes.contains_key(&kind) {
@@ -70,7 +62,14 @@ pub(super) fn plan(
     Ok(children)
 }
 
+pub(super) fn references(
+    owner: &ClassDecl,
+) -> Result<Vec<(String, Option<crate::ast::SourceSpan>)>, String> {
+    Ok(Roots::collect(owner)?.references)
+}
+
 struct Roots<'a> {
+    references: Vec<(String, Option<crate::ast::SourceSpan>)>,
     owner: &'a ClassDecl,
     handlers: HashSet<String>,
     bindings: Vec<(&'a str, &'a str)>,
@@ -78,6 +77,20 @@ struct Roots<'a> {
 }
 
 impl<'a> Roots<'a> {
+    fn collect(owner: &'a ClassDecl) -> Result<Self, String> {
+        let mut roots = Self {
+            owner,
+            references: vec![],
+            handlers: HashSet::new(),
+            bindings: vec![],
+            by_kind: BTreeMap::new(),
+        };
+        for method in &owner.methods {
+            roots.block(&method.body)?;
+        }
+        Ok(roots)
+    }
+
     fn block(&mut self, b: &'a Block) -> Result<(), String> {
         for s in &b.stmts {
             self.stmt(s)?;
@@ -157,7 +170,7 @@ impl<'a> Roots<'a> {
                 method,
                 type_args,
                 args,
-                ..
+                span,
             } => {
                 if let Expr::Variable { name, .. } = receiver.as_ref() {
                     if name == "Http" && method == "serve" {
@@ -180,6 +193,7 @@ impl<'a> Roots<'a> {
                                 "子スコープ `{name}` では resolve<T>() を呼んでください"
                             ));
                         }
+                        self.references.push((target.clone(), *span));
                         self.by_kind.get_mut(*kind).unwrap().insert(target.clone());
                     }
                 }

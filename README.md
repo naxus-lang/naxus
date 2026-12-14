@@ -8,6 +8,10 @@ LLVM 上で動く小さな言語のコンパイラです。**表面構文は Typ
 
 **naxus 本体（Rust）は LLVM にリンクしません。** `.nx` からテキストの LLVM IR（`.ll`）を出し、実行は mise 入りの `lli` / `clang` などに任せます。
 
+## CQRS と DI の制約
+
+[使い方とサンプル](packages/naxus-cqrs/README.md) では、通常の DI、Query・Command の分離、依存する層の順序を検査する構成を比較できます。Handler の登録と Bus の生成規則は `.nx` で定義します。
+
 ## 前提
 
 - [mise](https://mise.jdx.dev/) がインストール済みであること

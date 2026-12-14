@@ -10,6 +10,70 @@ def pg_config(option):
     return Path(check_output(["pg_config", option], text=True).strip())
 
 
+def test_cqrs(project, sock, db, lib):
+    source = Path(project) / "cqrs-strict"
+    copytree("examples/cqrs-strict", source)
+    run([*db, "-c", """
+        CREATE ROLE naxus_reader LOGIN;
+        CREATE ROLE naxus_writer LOGIN;
+        CREATE TABLE articles(id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY);
+        GRANT USAGE ON SCHEMA public TO naxus_reader, naxus_writer;
+        GRANT SELECT ON articles TO naxus_reader;
+        GRANT SELECT, INSERT ON articles TO naxus_writer;
+    """], check=True)
+    for role, name in [("reader", "query-settings"), ("writer", "pg-settings")]:
+        cfg = source / (name + ".nx")
+        cfg.write_text(cfg.read_text().replace('dbname=naxus_cqrs', 'host=' + sock + ' dbname=postgres'))
+    reader = list(db)
+    reader[reader.index("-U") + 1] = "naxus_reader"
+    denied = run([*reader, "-c", "INSERT INTO articles DEFAULT VALUES"], capture_output=True)
+    assert denied.returncode != 0 and b"permission denied" in denied.stderr, denied
+    # Verify isolation: the reader cannot see either uncommitted insert.
+    main = source / "main.nx"
+    original = main.read_text()
+    for mode in ("arena", "stack"):
+        for case in ("success", "throw", "quoted-name", "projection", "wrong-role", "http"):
+            run([*db, "-c", "TRUNCATE articles"], check=True)
+            if case == "projection":
+                run([*db, "-c", "INSERT INTO articles OVERRIDING SYSTEM VALUE VALUES (42)"], check=True)
+            cfg = source / "query-settings.nx"
+            settings = cfg.read_text()
+            if case == "wrong-role":
+                cfg.write_text(settings.replace("naxus_reader", "naxus_writer"))
+            app = original
+            if case == "throw":
+                app = app.replace("let second = new AddArticle { reject: false }",
+                                  "let second = new AddArticle { reject: true }")
+            if case == "quoted-name":
+                app = app.replace('table: "articles"', 'table: "articles; DROP TABLE articles"')
+            main.write_text(app)
+            ir, exe = source / "cqrs.ll", source / "cqrs"
+            args = ["--di-stack"] if mode == "stack" else []
+            entry = source / "http/main.nx" if case == "http" else main
+            extra = ["scripts/cqrs-http-test.c"] if case == "http" else []
+            run(["target/debug/naxus", "compile", entry, "-o", ir, *args], check=True)
+            run(["llvm-as", ir, "-o", "/dev/null"], check=True)
+            run(["xcrun", "clang", "-fsanitize=address", "-Wno-override-module", ir, *extra,
+                 "runtime/naxus_pg.c", "runtime/naxus_json.c", "runtime/naxus_rt.c",
+                 "runtime/naxus_list.c", "runtime/naxus_map.c", "-I", pg_config("--includedir"),
+                 "-L", lib, "-Wl,-rpath,"+str(lib), "-lpq", "-o", exe], check=True)
+            result = run([exe], text=True, capture_output=True)
+            cfg.write_text(settings)
+            if case == "wrong-role":
+                assert result.returncode == 255 and not result.stdout and "lifecycle open failed" in result.stderr, result
+            elif case == "projection":
+                assert result.returncode == 0 and result.stdout.split() == ["42", "1", "2", "3", "1"], result
+            elif case == "throw":
+                assert result.returncode == 7 and result.stdout.split() == ["0", "0", "1", "1"], result
+            elif case == "quoted-name":
+                assert result.returncode == 0 and result.stdout.split() == ["0", "-1", "1", "2", "-1"], result
+            else:
+                assert result.returncode == 0 and result.stdout == (entry.parent / "expected.stdout").read_text(), result
+            actual = check_output([*db, "-c", "SELECT count(*) FROM articles"], text=True).strip()
+            assert actual == {"throw": "0", "wrong-role": "0", "projection": "3"}.get(case, "2"), (mode, case, actual)
+    print("CQRS PostgreSQL: role separation, visibility, CLI/HTTP atomic rollback and quoted names passed")
+
+
 bin_dir = pg_config("--bindir")
 with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
     data = Path(sock) / "data"
@@ -87,6 +151,7 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
             assert check_output([*db, "-c", "SELECT count(*) FROM users"], text=True).strip() == "1"
         run(["cargo", "test", "--locked", "--offline", "--bin", "naxus", "pg_handle_lifecycle",
              "--", "--ignored"], check=True, env={**os.environ, "NAXUS_TEST_PG_SOCKET": sock})
+        test_cqrs(project, sock, db, lib)
         print("PostgreSQL lifecycle, success and rollback passed")
     finally:
         run([*control, "-m", "fast", "stop"], check=True)

@@ -1,0 +1,5 @@
+import * from './commands';
+import { Commands } from 'packages/naxus-cqrs/commands';
+
+@Commands()
+class CommandBus {}

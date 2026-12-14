@@ -1,0 +1,15 @@
+import { Query } from './query.nx';
+
+// The adapter owns access to exactly one underlying driver.
+@decorator()
+class CommandStore {
+  constructor(driver: ClassRef) {}
+
+  compose(target: ClassRef) {
+    target.exclusive("cqrs.side");
+    target.exclusive("cqrs.layer");
+    target.allowDependencies(this.driver);
+    target.forbidDependencies(Query);
+    target.requireDependency(this.driver);
+  }
+}

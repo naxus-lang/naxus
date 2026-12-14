@@ -1,0 +1,42 @@
+import { Controller } from 'stdlib/http/controller';
+import { Get } from 'stdlib/http/get';
+import { Post } from 'stdlib/http/post';
+import { HttpRequest } from 'stdlib/http/http-request';
+import { HttpResponse } from 'stdlib/http/http-response';
+import { Transactional } from 'stdlib/db/transactional';
+import { TransactionInterceptor } from 'stdlib/db/transaction-interceptor';
+import { UseInterceptor } from 'stdlib/di/use-interceptor';
+import { ArticleErrors } from './article-errors.nx';
+import { CountArticlesHandler } from '../queries/count-articles-handler.nx';
+import { CountArticles } from '../count-articles.nx';
+import { CommandBus } from '../command-bus.nx';
+import { AddArticle } from '../add-article.nx';
+
+@Controller("/articles")
+class ArticleController {
+  constructor(private counts: CountArticlesHandler, private commands: CommandBus, private errors: ArticleErrors, private tx: TransactionInterceptor) {}
+
+  @Get("/status")
+  status() {
+    let query = new CountArticles { table: "articles" };
+    let count = this.counts.handle(query);
+    if (count < 0.0) {
+      return new HttpResponse { status: 500.0, body: "read failed", contentType: "" };
+    }
+    if (count == 0.0) {
+      return new HttpResponse { status: 200.0, body: "empty", contentType: "" };
+    }
+    return new HttpResponse { status: 200.0, body: "published", contentType: "" };
+  }
+
+  @Post("/pair")
+  @UseInterceptor(ArticleErrors)
+  @Transactional()
+  addPair(req: HttpRequest) {
+    let first = new AddArticle { reject: false };
+    let second = new AddArticle { reject: req.body == "reject" ? true : false };
+    this.commands.execute(first);
+    this.commands.execute(second);
+    return new HttpResponse { status: 201.0, body: "created", contentType: "" };
+  }
+}

@@ -1,0 +1,1 @@
+struct RemoveUser { id: int; }

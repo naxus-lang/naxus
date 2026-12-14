@@ -1,0 +1,5 @@
+import * from './queries';
+import { Queries } from 'packages/naxus-cqrs/queries';
+
+@Queries()
+class QueryBus {}

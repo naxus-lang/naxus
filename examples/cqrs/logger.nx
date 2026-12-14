@@ -1,0 +1,6 @@
+import { Shared } from 'packages/naxus-cqrs/shared';
+
+@Shared()
+class Logger {
+  log(text: string): void { console.log(text); }
+}

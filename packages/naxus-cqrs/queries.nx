@@ -1,0 +1,15 @@
+import { Query } from './query.nx';
+import { QueryHandler } from './query-handler.nx';
+import { Shared } from './shared.nx';
+
+@decorator()
+@Query()
+class Queries {
+  compose(target: ClassRef) {
+    target.exclusive("cqrs.layer");
+    target.allowDependencies(QueryHandler, Shared);
+    let handlers = target.getImports().withDecorator(QueryHandler);
+    target.inject(handlers);
+    target.forwardOne("execute", handlers.getMethods("handle"));
+  }
+}

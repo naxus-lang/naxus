@@ -214,14 +214,18 @@ impl Parser {
 
     fn parse_import(&mut self) -> Result<ImportDecl, ParseError> {
         self.expect(&Token::Import, "import")?;
-        self.expect(&Token::LBrace, "{")?;
         let mut names = Vec::new();
-        names.push(self.expect_ident("クラス名")?);
-        while self.check(&Token::Comma) {
+        if self.check_op("*") {
             self.advance();
+        } else {
+            self.expect(&Token::LBrace, "{")?;
             names.push(self.expect_ident("クラス名")?);
+            while self.check(&Token::Comma) {
+                self.advance();
+                names.push(self.expect_ident("クラス名")?);
+            }
+            self.expect(&Token::RBrace, "}")?;
         }
-        self.expect(&Token::RBrace, "}")?;
         self.expect(&Token::From, "from")?;
         let path = self.expect_string("import パス")?;
         self.expect(&Token::Semi, ";")?;

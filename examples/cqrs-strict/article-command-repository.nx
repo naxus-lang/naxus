@@ -1,0 +1,11 @@
+import { CommandRepository } from 'packages/naxus-cqrs/command-repository';
+import { CommandDb } from 'packages/naxus-cqrs/pg/command-db';
+
+@CommandRepository()
+class ArticleCommandRepository {
+  constructor(private db: CommandDb) {}
+  add(): double {
+    this.db.scalar("INSERT INTO articles DEFAULT VALUES RETURNING id");
+    return this.db.scalar("SELECT count(*) FROM articles");
+  }
+}

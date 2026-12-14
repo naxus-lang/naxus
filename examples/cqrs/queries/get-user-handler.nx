@@ -1,0 +1,10 @@
+import { QueryHandler } from 'packages/naxus-cqrs/query-handler';
+import { GetUser } from '../messages/get-user.nx';
+
+@QueryHandler()
+class GetUserHandler {
+  handle(query: GetUser): string {
+    if (query.id == 1) { return "alice"; }
+    return "unknown";
+  }
+}

@@ -77,6 +77,13 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
     if classes.contains_key("Error") || structs.contains_key("Error") {
         return Err("Error は送出エラーの借用に使う組み込み型です".into());
     }
+    let definitions = super::decorators::collect_definitions(&classes)?;
+    let policies = super::decorators::class_rules::expand(
+        &mut classes,
+        &structs,
+        &program.direct_imports,
+        &definitions,
+    )?;
     for class in classes.values_mut() {
         super::overload::prepare(class)?;
     }
@@ -103,9 +110,12 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
         ));
     }
     // ClassRef はソースで宣言された型を指し、後から足す合成 class は参照しない。
-    let (mut decorator_artifacts, mut warnings) = process_decorators(&classes, &structs)?;
+    let (mut decorator_artifacts, mut warnings) =
+        process_decorators(&definitions, &policies, &classes, &structs)?;
+    // Include composed dependencies, but exclude the internal HTTP router field.
+    policies.check(&classes, &decorator_artifacts, scopes::references)?;
     crate::sem::decorators::http::bind_routers(&mut classes, &decorator_artifacts)?;
-    validate_scope_dependencies(program, &decorator_artifacts.class_scopes)?;
+    validate_scope_dependencies(&classes, &decorator_artifacts.class_scopes)?;
     if program_uses_builtin_map(&program, &classes) {
         classes.insert(MAP_BUILTIN.to_string(), synthetic_map_class());
         if !structs.contains_key("Point") {
@@ -207,7 +217,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
 
 /// 生成入口からの到達性に関係なく、import された宣言の辺を検査する。
 fn validate_scope_dependencies(
-    program: &Program,
+    classes: &HashMap<String, ClassDecl>,
     scopes: &HashMap<String, String>,
 ) -> Result<(), String> {
     if scopes.is_empty() {
@@ -218,10 +228,7 @@ fn validate_scope_dependencies(
             "class {ENTRY_CLASS} はアプリ共有です。@Scoped({scope}) は指定できません"
         ));
     }
-    for item in &program.items {
-        let TopLevel::Class(class) = item else {
-            continue;
-        };
+    for class in classes.values() {
         if crate::sem::decorators::is_decorator_definition_class(class) {
             continue; // 定義 class の ctor は DI でなくデコレータ引数のスキーマ。
         }

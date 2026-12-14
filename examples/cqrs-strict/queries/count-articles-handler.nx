@@ -1,0 +1,9 @@
+import { QueryHandler } from 'packages/naxus-cqrs/query-handler';
+import { CountArticles } from '../count-articles.nx';
+import { ArticleQueryService } from '../article-query-service.nx';
+
+@QueryHandler()
+class CountArticlesHandler {
+  constructor(private service: ArticleQueryService) {}
+  handle(query: CountArticles): double { return this.service.count(query.table); }
+}

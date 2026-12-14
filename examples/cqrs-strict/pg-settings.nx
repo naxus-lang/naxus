@@ -1,0 +1,3 @@
+class PgSettings {
+  conninfo() { return "dbname=naxus_cqrs user=naxus_writer"; }
+}

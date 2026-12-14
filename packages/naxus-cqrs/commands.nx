@@ -1,0 +1,15 @@
+import { Command } from './command.nx';
+import { CommandHandler } from './command-handler.nx';
+import { Shared } from './shared.nx';
+
+@decorator()
+@Command()
+class Commands {
+  compose(target: ClassRef) {
+    target.exclusive("cqrs.layer");
+    target.allowDependencies(CommandHandler, Shared);
+    let handlers = target.getImports().withDecorator(CommandHandler);
+    target.inject(handlers);
+    target.forwardOne("execute", handlers.getMethods("handle"));
+  }
+}

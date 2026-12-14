@@ -251,3 +251,90 @@ double naxus_pg_ds_end_request_txn(PGconn *conn, double commit_flag) {
     const char *sql = (commit_flag != 0.0) ? "COMMIT" : "ROLLBACK";
     return pg_exec_status(conn, sql);
 }
+
+/* A separate login is required. Table grants are managed by the database owner.
+ * Default all transactions on this connection to read-only, including implicit
+ * transactions. Never fall back to the writer on a connection error. */
+PGconn *naxus_pg_connect_reader(const NaxusString *conninfo) {
+    PGconn *conn = naxus_pg_connect(conninfo);
+    if (!conn) return NULL;
+    const char *superuser = PQparameterStatus(conn, "is_superuser");
+    if (!superuser || strcmp(superuser, "off") != 0 ||
+        pg_exec_status(conn, "SET default_transaction_read_only = on") != 0.0) {
+        PQfinish(conn);
+        return NULL;
+    }
+    // Reject a writer accidentally configured as the reader. Check the schema
+    // served by this adapter, including privileges granted via role membership.
+    const char check[] =
+        "SELECT count(*) FROM pg_catalog.pg_class "
+        "WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r','p','v','m','f') "
+        "AND (pg_catalog.has_table_privilege(oid,'INSERT,UPDATE,DELETE,TRUNCATE') "
+        "OR pg_catalog.has_any_column_privilege(oid,'INSERT,UPDATE'))";
+    NaxusString statement = {check, sizeof(check) - 1};
+    if (naxus_pg_scalar(conn, &statement) != 0.0) {
+        PQfinish(conn);
+        return NULL;
+    }
+    return conn;
+}
+
+/* The caller chooses a table, never a SQL fragment. */
+static char *reader_statement(PGconn *conn, const NaxusString *table, const char *prefix) {
+    if (!conn || !table || !table->data || !table->len ||
+        memchr(table->data, '\0', table->len)) return NULL;
+    char *name = PQescapeIdentifier(conn, table->data, table->len);
+    if (!name) return NULL;
+    size_t size = strlen(prefix) + strlen(name) + 1;
+    char *sql = malloc(size);
+    if (sql) snprintf(sql, size, "%s%s", prefix, name);
+    PQfreemem(name);
+    return sql;
+}
+
+double naxus_pg_count_rows(PGconn *conn, const NaxusString *table) {
+    char *sql = reader_statement(conn, table, "SELECT count(*) FROM public.");
+    if (!sql) return -1.0;
+    NaxusString statement = {sql, strlen(sql)};
+    double count = naxus_pg_scalar(conn, &statement);
+    free(sql);
+    return count;
+}
+
+/* The constant projection is "col1,col2:table". Quote each identifier
+ * independently, even for callers that do not use the typed builder. */
+char *naxus_pg_read_rows(PGconn *conn, const NaxusString *projection) {
+    if (!conn || !projection || !projection->data ||
+        memchr(projection->data, '\0', projection->len)) return NULL;
+    const char *start = projection->data;
+    const char *end = start + projection->len;
+    const char *sep = memchr(start, ':', projection->len);
+    if (!sep || sep == start || sep + 1 == end) return NULL;
+
+    char *prefix = NULL;
+    char *rows = NULL;
+    size_t len = 0, cap = 0;
+    for (;;) {
+        const char *next = memchr(start, ',', sep - start);
+        if (!next) next = sep;
+        if (next == start || !json_append_raw(&prefix, &len, &cap, len ? ", " : "SELECT ")) break;
+        char *name = PQescapeIdentifier(conn, start, next - start);
+        if (!name) break;
+        int ok = json_append_raw(&prefix, &len, &cap, name);
+        PQfreemem(name);
+        if (!ok) break;
+        if (next == sep) {
+            if (!json_append_raw(&prefix, &len, &cap, " FROM public.")) break;
+            NaxusString table = {sep + 1, end - sep - 1};
+            char *sql = reader_statement(conn, &table, prefix);
+            if (!sql) break;
+            NaxusString statement = {sql, strlen(sql)};
+            rows = naxus_pg_ds_query_json(conn, &statement);
+            free(sql);
+            break;
+        }
+        start = next + 1;
+    }
+    free(prefix);
+    return rows;
+}

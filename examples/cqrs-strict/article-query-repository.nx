@@ -1,0 +1,17 @@
+import { Tables } from './tables.nx';
+import { ArticleRow } from './article-row.nx';
+import { QueryRepository } from 'packages/naxus-cqrs/query-repository';
+import { QueryDb } from 'packages/naxus-cqrs/pg/query-db';
+
+@QueryRepository()
+class ArticleQueryRepository {
+  constructor(private db: QueryDb) {}
+  firstId(fallback: int): int {
+    let articles = Tables.articles;
+    let rows: List<ArticleRow> = this.db.from(articles).select(articles.id).many();
+    if (rows.length() == 0) { return fallback; }
+    return rows[0].id;
+  }
+
+  count(table: string): double { return this.db.count(table); }
+}

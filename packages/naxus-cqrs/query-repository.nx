@@ -1,0 +1,9 @@
+import { Query } from './query.nx';
+
+@decorator()
+@Query()
+class QueryRepository {
+  compose(target: ClassRef) {
+    target.exclusive("cqrs.layer");
+  }
+}

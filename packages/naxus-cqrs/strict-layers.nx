@@ -1,0 +1,32 @@
+import { Controller } from 'stdlib/http/controller';
+import { Shared } from './shared.nx';
+import { Queries } from './queries.nx';
+import { QueryHandler } from './query-handler.nx';
+import { QueryService } from './query-service.nx';
+import { QueryRepository } from './query-repository.nx';
+import { QueryStore } from './query-store.nx';
+import { Commands } from './commands.nx';
+import { CommandHandler } from './command-handler.nx';
+import { CommandService } from './command-service.nx';
+import { CommandRepository } from './command-repository.nx';
+import { CommandStore } from './command-store.nx';
+
+@decorator()
+class StrictLayers {
+  compose(target: ClassRef) {
+    target.classesWith(Controller).allowDependenciesWithEntryHooks(Commands, Queries, QueryHandler, CommandHandler, Shared);
+    target.classesWith(QueryHandler).allowDependencies(QueryService, Shared);
+    target.classesWith(QueryHandler).requireDependency(QueryService);
+    target.classesWith(QueryService).allowDependencies(QueryRepository, Shared);
+    target.classesWith(QueryService).requireDependency(QueryRepository);
+    target.classesWith(QueryRepository).allowDependencies(QueryStore, Shared);
+    target.classesWith(QueryRepository).requireDependency(QueryStore);
+    target.classesWith(QueryStore).allowDependencies(Shared);
+    target.classesWith(CommandHandler).allowDependencies(CommandService, Shared);
+    target.classesWith(CommandHandler).requireDependency(CommandService);
+    target.classesWith(CommandService).allowDependencies(CommandRepository, Shared);
+    target.classesWith(CommandService).requireDependency(CommandRepository);
+    target.classesWith(CommandRepository).allowDependencies(CommandStore, Shared);
+    target.classesWith(CommandRepository).requireDependency(CommandStore);
+  }
+}

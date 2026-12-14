@@ -25,6 +25,8 @@ pub struct ModuleExport {
 #[derive(Debug, Clone)]
 pub struct Program {
     pub items: Vec<TopLevel>,
+    /// Import edges before transitive closure, in source / directory order.
+    pub direct_imports: std::collections::HashMap<String, Vec<String>>,
     /// namespace の定数（load が収集）。
     pub module_exports: Vec<ModuleExport>,
     /// import されたモジュール export 名（`Tables.users` など）。
@@ -48,6 +50,7 @@ pub enum FileDecl {
 
 #[derive(Debug, Clone)]
 pub struct ImportDecl {
+    /// Empty only for `import * from` (expanded by the loader).
     pub names: Vec<String>,
     pub path: String,
 }

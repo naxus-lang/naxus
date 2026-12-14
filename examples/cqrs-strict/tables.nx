@@ -1,0 +1,7 @@
+import { Schema } from 'packages/naxus-db-orm/schema';
+
+namespace Tables {
+  const articles = Schema.table("articles", {
+    id: Schema.integer(),
+  });
+}

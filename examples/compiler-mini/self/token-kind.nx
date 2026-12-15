@@ -1,0 +1,34 @@
+enum TokenKind {
+  Identifier;
+  Integer;
+  StringLiteral;
+  Class;
+  If;
+  Else;
+  Let;
+  Return;
+  This;
+  True;
+  False;
+  LParen;
+  RParen;
+  LBrace;
+  RBrace;
+  Semi;
+  Colon;
+  Comma;
+  Dot;
+  Equal;
+  Plus;
+  Minus;
+  Star;
+  Slash;
+  Percent;
+  Lt;
+  Gt;
+  Eq;
+  Ne;
+  Le;
+  Ge;
+  Eof;
+}

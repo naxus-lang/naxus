@@ -101,6 +101,22 @@ mise run bench-split-runtime
 - `--di-stack` は両方式で使用できます。`--incremental` は一括 IR を保存するため直接分割とは併用できません。従来の外部分割と組み合わせる場合は `--external --incremental` を指定します。
 - 既定では `runtime/naxus_rt.c` をリンクします。追加のランタイムが必要な場合は `--link runtime/naxus_rt.c --link runtime/naxus_list.c` のように、必要な入力をすべて指定します。
 
+#### 並列度と配置を指定する
+
+```sh
+mise exec -- python3 -B scripts/split_build.py examples/bench/main.nx --units 4 --jobs 4 --parse-jobs 4 --partition di --cache-runtime --profile -o out/bench
+mise run check-parallel
+mise run bench-parallel
+mise run bench-graphs
+```
+
+- `--jobs` は Clang の同時実行上限、`--parse-jobs` はファイル読込・字句・構文解析の並列度です。既定は各 1、指定は 1〜64 です。複数の Clang が同時にメモリを消費します。直接 `naxus compile` でも `--parse-jobs` を使えます。AST 永続キャッシュと並列解析の併用には未対応です。
+- 直接分割の `--partition hash|di|calls` はクラス名ハッシュ（既定）、DI 依存の深さ優先順、直接呼び出し箇所の多い依存先を優先した深さ優先順を選びます。後二者は試験用です。同じ配置・分割数で並列度だけを変えてもオブジェクトは再利用できます。
+- `--cache-runtime` は runtime 配下の C ファイルをプリプロセスし、展開結果が一致したオブジェクトを再利用します。リンクは毎回実行します。
+- `--profile` は内部工程と Clang time trace を記録します。work_read / work_lex / work_parse と optimizer / codegen は並列処理の累積時間です。経過時間は front / split / objects / link / total を参照してください。ThinLTO のリンク中の処理は link に含まれます。
+
+追加の検証には `mise exec -- python3 -B scripts/bench-parallel.py --scale --opt 0 --sizes 1000`、同スクリプトの `--shared --sizes 1000` と `--large --sizes 10000 --runs 1` を使います。`scripts/bench-runtime-cache.py` は変更なしの比較、`scripts/bench-build-memory.py 5000` は ps が利用できる環境でビルドのプロセスグループの RSS 合計をサンプリングします。
+
 #### 直接分割で ThinLTO を試す
 
 ```sh
@@ -376,3 +392,11 @@ class App {
 ## `.gitignore`
 
 [gitignore.io](https://www.toptal.com/developers/gitignore?templates=windows,macos,linux,visualstudiocode,rust) のテンプレートから生成しています。
+
+### Naxus 製の部分構文解析器
+
+[compiler-mini/self](examples/compiler-mini/self) は実行ディレクトリの input.nx から単一クラスを読み、スカラー値のトークン範囲と、子を ID で参照する構文木を出力します。整数、文字列、真偽値、演算、呼び出し、let、return、if / else、メソッドを扱います。正式な言語検査には従来の naxus check を使います。旧 compiler-mini と file は固定式の回帰用です。
+
+- `mise run check-self-hosting` で実装から抽出したメソッドを含む固定例を Rust と比較します。
+- `mise run check-self-hosting-generated` で固定シードの式と不正入力を 1,000 件追加します。ASan と確保数の検査を行います。
+- `mise run bench-self-hosting` でファイル読み込み後の字句・構文解析を 100 回反復し、トークンの文字列保持方法と List の配置による時間・プロセス最大 RSS の違いを測ります。解放不要な struct は連続配置できるため、対応する runtime/naxus_list.c を使ってください。

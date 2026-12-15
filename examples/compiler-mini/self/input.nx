@@ -1,0 +1,8 @@
+class Calculator {
+  add(a: int, b: int): int { return a + b; }
+  calculate(value: int): int {
+    let base: int = 10;
+    let result = this.add(value, base) * 2;
+    return result;
+  }
+}

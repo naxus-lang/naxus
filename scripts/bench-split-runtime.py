@@ -14,6 +14,9 @@ parser.add_argument("--runs", type=int, default=12)
 parser.add_argument("--sizes", type=int, nargs="*", default=[100, 1000, 5000])
 parser.add_argument("--opt", choices=["0", "2"], nargs="+", default=["0", "2"])
 parser.add_argument("--thinlto", action="store_true", help="compare direct ThinLTO instead of llvm-split")
+parser.add_argument("--graphs",action="store_true")
+parser.add_argument("--jobs",type=int,default=1)
+parser.add_argument("--units",type=int,default=4)
 args = parser.parse_args()
 if args.runs < 1 or any(n < 2 for n in args.sizes):
     parser.error("positive sample count and DI sizes >= 2 required")
@@ -109,13 +112,16 @@ with TemporaryDirectory() as tmp:
     for case, (main, count, expected) in workloads(root):
         for opt in args.opt:
             modes = ["full", "thin" if args.thinlto else "external", "direct"]
+            if args.graphs:
+                modes = ["full","direct","di","calls","thin"]
             rows = {k: [] for k in modes}
             for mode in modes:
-                builder.build(main, root / mode, links, 1 if mode == "full" else 4,
-                              "-O" + opt, direct=mode in ("direct", "thin"), thinlto=mode == "thin")
+                builder.build(main, root / mode, links, 1 if mode == "full" else args.units,
+                              "-O" + opt, direct=mode not in ("full", "external"), thinlto=mode == "thin",
+                              partition=mode if mode in ("di", "calls") else "hash", jobs=args.jobs)
                 sample(root / mode, expected)
             for i in range(args.runs):
-                for mode in modes[i % 3:] + modes[:i % 3]:
+                for mode in modes[i % len(modes):] + modes[:i % len(modes)]:
                     rows[mode].append(sample(root / mode, expected))
             for mode, values in rows.items():
                 ms = median(values)

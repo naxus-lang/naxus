@@ -1,0 +1,20 @@
+enum NodeKind {
+  Class;
+  Method;
+  Signature;
+  Param;
+  Type;
+  Sequence;
+  If;
+  Branches;
+  Block;
+  Let;
+  Return;
+  Statement;
+  Atom;
+  Unary;
+  Binary;
+  Field;
+  Call;
+  Invoke;
+}

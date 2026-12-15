@@ -89,3 +89,57 @@ pub(super) fn finish(header: &str, units: Vec<Unit>) -> Result<Vec<String>, Stri
     }
     Ok(result)
 }
+
+// Experimental bounded grouping. Visit a caller before its dependencies.
+// Keep the largest group within ceil(provider count / non-bootstrap units).
+pub(super) fn group<'a>(
+    di: &'a super::ResolvedDi,
+    count: usize,
+    mode: &str,
+) -> HashMap<&'a str, usize> {
+    use super::Expr;
+    use std::collections::HashSet;
+    let mut owners = HashMap::new();
+    if count < 2 || mode == "hash" {
+        return owners;
+    }
+    let names: Vec<&str> = super::emitted_providers(di)
+        .map(String::as_str)
+        .filter(|name| *name != "Map" && *name != di.entry_class)
+        .collect();
+    let eligible: HashSet<_> = names.iter().copied().collect();
+    let capacity = names.len().div_ceil(count - 1).max(1);
+    let mut stack = names;
+    stack.push(&di.entry_class);
+    while let Some(name) = stack.pop() {
+        if name != di.entry_class {
+            if owners.contains_key(name) {
+                continue;
+            }
+            owners.insert(name, 1 + owners.len() / capacity);
+        }
+        let class = &di.classes[name];
+        let mut weights = HashMap::<String, usize>::new();
+        if mode == "calls" {
+            for method in &class.methods {
+                crate::visit::walk_stmts(&method.body.stmts, &mut |expr| {
+                    if let Expr::MethodCall { receiver, .. } = expr
+                        && let Expr::Field { object, field } = receiver.as_ref()
+                        && matches!(object.as_ref(), Expr::This)
+                    {
+                        *weights.entry(field.clone()).or_default() += 1;
+                    }
+                });
+            }
+        }
+        let mut deps: Vec<_> = class
+            .ctor_params
+            .iter()
+            .filter(|p| eligible.contains(p.type_name.as_str()))
+            .collect();
+        // Stable sort retains constructor order for ties.
+        deps.sort_by_key(|p| std::cmp::Reverse(weights.get(&p.name).copied().unwrap_or(0)));
+        stack.extend(deps.into_iter().rev().map(|p| p.type_name.as_str()));
+    }
+    owners
+}

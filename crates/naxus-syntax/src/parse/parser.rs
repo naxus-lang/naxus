@@ -28,6 +28,7 @@ struct StructInitializer {
 }
 
 pub struct Parser {
+    eof: SourceSpan,
     tokens: Vec<SpannedToken>,
     pos: usize,
     prec: HashMap<String, i32>,
@@ -40,14 +41,19 @@ pub struct Parser {
 #[derive(Debug, Clone)]
 pub struct ParseError {
     pub line: usize,
+    pub column: usize,
     pub message: &'static str,
 }
 
 impl Parser {
     pub fn new(source: &str) -> Result<Self, ParseError> {
-        let tokens = Lexer::new(source)
-            .tokenize()
-            .map_err(|(line, message)| ParseError { line, message })?;
+        let (tokens, eof) = Lexer::new(source)
+            .tokenize_with_end()
+            .map_err(|(span, message)| ParseError {
+                line: span.line,
+                column: span.col,
+                message,
+            })?;
         let mut prec = HashMap::new();
         for op in ["+", "-"] {
             prec.insert(op.to_string(), ADD_PREC);
@@ -62,6 +68,7 @@ impl Parser {
             prec.insert(op.to_string(), CMP_PREC);
         }
         Ok(Self {
+            eof: eof.into(),
             tokens,
             pos: 0,
             prec,
@@ -1394,7 +1401,7 @@ impl Parser {
         self.tokens
             .get(self.pos)
             .map(|t| SourceSpan::from(t.span))
-            .unwrap_or(SourceSpan { line: 1, column: 1 })
+            .unwrap_or(self.eof)
     }
 
     fn expect_string(&mut self, what: &'static str) -> Result<String, ParseError> {
@@ -1411,9 +1418,10 @@ impl Parser {
     }
 
     fn err_here(&self, what: &'static str) -> ParseError {
-        let line = self.tokens.get(self.pos).map(|t| t.span.line).unwrap_or(1);
+        let SourceSpan { line, column } = self.current_span();
         ParseError {
-            line,
+            line: line as usize,
+            column: column as usize,
             message: what,
         }
     }
@@ -1703,5 +1711,19 @@ class Get {
             let src = format!("let x = {expr};");
             assert!(parse_source_file(&src).is_err(), "{src}");
         }
+    }
+}
+
+#[test]
+fn scalar_diagnostics_at_eof_and_after_unicode() {
+    for (src, expected) in [
+        ("class X {\n // 終\n  ", (3, 3)),
+        ("class X {\n a(){return '猫' + ;}}", (2, 19)),
+        ("// 猫\n  @☃", (2, 4)),
+    ] {
+        let e = Parser::new(src)
+            .and_then(|mut p| p.parse_source_file())
+            .unwrap_err();
+        assert_eq!((e.line, e.column), expected);
     }
 }

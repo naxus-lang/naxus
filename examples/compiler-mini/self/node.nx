@@ -1,0 +1,5 @@
+import { NodeKind } from './node-kind.nx';
+
+// Indexes are local to a single parse. Children precede their parent.
+// Sequence(left, right) appends one item to a previous sequence. -1 means absent.
+struct Node { kind: NodeKind; token: int; left: int; right: int; }

@@ -1,5 +1,6 @@
 """Build native code with class-based splitting. Use --external to compare llvm-split."""
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -34,7 +35,7 @@ def identity(tool):
             subprocess.check_output([tool, "--version"], text=True)]
 
 
-def compile_unit(clang, flags, tools, part, obj, directory):
+def compile_unit(clang, flags, tools, part, obj, directory, trace=False):
     """Return True only when both the action and cached object match."""
     action = digest(tools + json.dumps(flags).encode() + part.read_bytes())
     saved = directory / obj.name
@@ -49,8 +50,13 @@ def compile_unit(clang, flags, tools, part, obj, directory):
                 return True
     except FileNotFoundError:
         pass
-    command(clang, *flags, part, "-o", obj)
-    temp = obj.parent / "publish"
+    extra = [f"-ftime-trace={obj.with_suffix('.json')}"] if trace else []
+    result = subprocess.run([clang, *flags, *extra, part, "-o", obj], capture_output=True)
+    if result.returncode:
+        raise subprocess.CalledProcessError(result.returncode, result.args, result.stdout, result.stderr)
+    if result.stderr:
+        obj.with_suffix(".warnings").write_bytes(result.stderr)
+    temp = obj.with_suffix(".publish")
     data = obj.read_bytes()
     temp.write_bytes(data)
     temp.replace(saved)
@@ -71,12 +77,18 @@ class Builder:
         self.tools = json.dumps([identity(self.clang), env]).encode()
         self.split_identity = None
 
-    def build(self, source, output, links, units=4, opt="-O0", stack=False, incremental=False, direct=None, thinlto=False):
+    def build(self, source, output, links, units=4, opt="-O0", stack=False, incremental=False, direct=None, thinlto=False, jobs=1, parse_jobs=1, partition="hash", profile=False, cache_runtime=False):
         """units=1 is an uncached, unsplit reference with the same link inputs."""
+        if not 1 <= jobs <= 64 or not 1 <= parse_jobs <= 64:
+            raise ValueError("jobs and parse-jobs must be in 1..64")
+        if incremental and parse_jobs != 1:
+            raise ValueError("--parse-jobs requires a non-incremental frontend")
         if not 1 <= units <= 64:
             raise ValueError("units must be in 1..64")
         if direct is None:
             direct = units > 1
+        if partition not in ("hash", "di", "calls") or (partition != "hash" and not direct):
+            raise ValueError("graph partitioning requires direct splitting")
         if thinlto and not direct:
             raise ValueError("--thinlto requires direct splitting")
         if direct and (units == 1 or incremental):
@@ -94,6 +106,8 @@ class Builder:
         flags = [opt, "-Wno-override-module", "-c", "-x", "ir"]
         key = digest(json.dumps([str(source), stack, units, opt, direct]).encode())
         directory = self.cache / key
+        if partition != "hash":
+            directory = directory / partition
         link_flags = []
         if thinlto:
             # Cache pre-link bitcode separately. The linker tracks imports and
@@ -117,6 +131,12 @@ class Builder:
             args = [self.compiler, "compile", source, "-o", ir]
             if direct:
                 args.extend(["--emit-units", str(units)])
+            if parse_jobs > 1 or (profile and not incremental):
+                args.extend(["--parse-jobs", str(parse_jobs)])
+            if partition != "hash":
+                args.extend(["--partition", partition])
+            if profile:
+                args.append("--timings")
             if stack:
                 args.append("--di-stack")
             if incremental:
@@ -124,7 +144,10 @@ class Builder:
             start = perf_counter_ns()
             p = subprocess.run(args, stderr=subprocess.PIPE, text=True)
             for line in p.stderr.splitlines():
-                if line != f"wrote {ir}":
+                if profile and line.startswith("timing "):
+                    _, stage, us, _ = line.split()
+                    stats["nx_" + stage] = int(us) * 1000
+                elif line != f"wrote {ir}":
                     print(line, file=sys.stderr)
             p.check_returncode()
             front = perf_counter_ns()
@@ -135,18 +158,55 @@ class Builder:
                 command(self.splitter, "-j", str(units), "-o", work / "part", ir)
                 parts = [work / f"part{i}" for i in range(units)]
             split = perf_counter_ns()
-            objects = []
-            for index, part in enumerate(parts):
-                obj = work / f"{index}.o"
-                objects.append(obj)
+            objects = [work / f"{i}.o" for i in range(len(parts))]
+
+            def compile_one(index):
                 if units == 1:
-                    command(self.clang, *flags, part, "-o", obj)
-                    continue
-                if compile_unit(self.clang, flags, tools, part, obj, directory):
-                    stats["reused"] += 1
+                    extra = [f"-ftime-trace={objects[index].with_suffix('.json')}"] if profile else []
+                    command(self.clang, *flags, *extra, parts[index], "-o", objects[index])
+                    return False
+                return compile_unit(self.clang, flags, tools, parts[index], objects[index], directory, profile)
+
+            # map yields in input order, including failures. Wait before removing work.
+            try:
+                if jobs == 1 or units == 1:
+                    stats["reused"] = sum(map(compile_one, range(units)))
+                else:
+                    with ThreadPoolExecutor(max_workers=min(jobs, units)) as pool:
+                        stats["reused"] = sum(pool.map(compile_one, range(units)))
+            except subprocess.CalledProcessError as exc:
+                if exc.stderr:
+                    sys.stderr.buffer.write(exc.stderr)
+                raise
+            for obj in objects:
+                warnings = obj.with_suffix(".warnings")
+                if warnings.exists():
+                    sys.stderr.buffer.write(warnings.read_bytes())
+            if cache_runtime:
+                # Hash exactly what Clang compiles, including expanded headers.
+                links = list(links)
+                runtime_cache = self.cache / "runtime"
+                runtime_cache.mkdir(parents=True, exist_ok=True)
+                for i, link in enumerate(links):
+                    path = Path(link)
+                    if path.suffix != ".c" or path.resolve().parent != ROOT / "runtime":
+                        continue
+                    part = work / f"runtime{i}.i"
+                    obj = work / (path.stem + ".o")
+                    target = [opt] + (["-flto=thin"] if thinlto else [])
+                    command(self.clang, *target, "-E", path, "-o", part)
+                    compile_unit(self.clang, [*target, "-c", "-x", "cpp-output"], self.tools, part, obj, runtime_cache)
+                    links[i] = obj
             compiled = perf_counter_ns()
             command(self.clang, opt, *link_flags, *objects, *links, "-o", output)
             end = perf_counter_ns()
+            if profile:
+                stats.update(optimizer=0, codegen=0)
+                for trace in work.glob("*.json"):
+                    for event in json.loads(trace.read_text())["traceEvents"]:
+                        key = {"Total Optimizer": "optimizer", "Total CodeGenPasses": "codegen"}.get(event["name"])
+                        if key:
+                            stats[key] += event["dur"] * 1000
         stats.update(front=front-start, split=split-front, objects=compiled-split,
                      link=end-compiled, total=end-start)
         return stats
@@ -158,6 +218,11 @@ if __name__ == "__main__":
     parser.add_argument("-o", required=True, type=Path)
     parser.add_argument("--compiler", default=ROOT / "target/release/naxus")
     parser.add_argument("--cache", default=".naxus/cache/objects-v1")
+    parser.add_argument("--jobs", type=int, default=1)
+    parser.add_argument("--parse-jobs", type=int, default=1)
+    parser.add_argument("--partition", choices=["hash", "di", "calls"], default="hash")
+    parser.add_argument("--cache-runtime", action="store_true")
+    parser.add_argument("--profile", action="store_true")
     parser.add_argument("--units", type=int, default=4, help="1 disables splitting and caching")
     parser.add_argument("-O", choices=["0", "2"], default="0")
     parser.add_argument("--di-stack", action="store_true")
@@ -173,7 +238,8 @@ if __name__ == "__main__":
     builder = Builder(args.compiler, args.cache)
     try:
         stats = builder.build(args.source, args.o, args.link or [ROOT / "runtime/naxus_rt.c"],
-                              args.units, "-O" + args.O, args.di_stack, args.incremental, args.direct, args.thinlto)
+                              args.units, "-O" + args.O, args.di_stack, args.incremental, args.direct, args.thinlto,
+                              args.jobs, args.parse_jobs, args.partition, args.profile, args.cache_runtime)
     except ValueError as error:
         parser.error(str(error))
     except subprocess.CalledProcessError as error:

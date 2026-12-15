@@ -1,0 +1,91 @@
+import { Files } from 'stdlib/io/files';
+import { UseInterceptor } from 'stdlib/di/use-interceptor';
+import { Errors } from './errors.nx';
+import { Lexer } from './lexer.nx';
+import { Parser } from './parser.nx';
+import { TokenKind } from './token-kind.nx';
+import { NodeKind } from './node-kind.nx';
+
+class App {
+  constructor(private files: Files, private lexer: Lexer, private parser: Parser, private errors: Errors) {}
+
+  showTokenKind(kind: TokenKind): string {
+    match (kind) {
+      .Identifier => { return "Identifier"; }
+      .Integer => { return "Integer"; }
+      .StringLiteral => { return "StringLiteral"; }
+      .Class => { return "Class"; }
+      .If => { return "If"; }
+      .Else => { return "Else"; }
+      .Let => { return "Let"; }
+      .Return => { return "Return"; }
+      .This => { return "This"; }
+      .True => { return "True"; }
+      .False => { return "False"; }
+      .LParen => { return "LParen"; }
+      .RParen => { return "RParen"; }
+      .LBrace => { return "LBrace"; }
+      .RBrace => { return "RBrace"; }
+      .Semi => { return "Semi"; }
+      .Colon => { return "Colon"; }
+      .Comma => { return "Comma"; }
+      .Dot => { return "Dot"; }
+      .Equal => { return "Equal"; }
+      .Plus => { return "Plus"; }
+      .Minus => { return "Minus"; }
+      .Star => { return "Star"; }
+      .Slash => { return "Slash"; }
+      .Percent => { return "Percent"; }
+      .Lt => { return "Lt"; }
+      .Gt => { return "Gt"; }
+      .Eq => { return "Eq"; }
+      .Ne => { return "Ne"; }
+      .Le => { return "Le"; }
+      .Ge => { return "Ge"; }
+      .Eof => { return "Eof"; }
+    }
+  }
+
+  showNodeKind(kind: NodeKind): string {
+    match (kind) {
+      .Class => { return "Class"; }
+      .Method => { return "Method"; }
+      .If => { return "If"; }
+      .Branches => { return "Branches"; }
+      .Block => { return "Block"; }
+      .Signature => { return "Signature"; }
+      .Param => { return "Param"; }
+      .Type => { return "Type"; }
+      .Sequence => { return "Sequence"; }
+      .Let => { return "Let"; }
+      .Return => { return "Return"; }
+      .Statement => { return "Statement"; }
+      .Atom => { return "Atom"; }
+      .Unary => { return "Unary"; }
+      .Binary => { return "Binary"; }
+      .Field => { return "Field"; }
+      .Call => { return "Call"; }
+      .Invoke => { return "Invoke"; }
+    }
+  }
+
+  @UseInterceptor(Errors)
+  run() {
+    let source = this.files.readText("input.nx");
+    let tokens = this.lexer.tokenize(source);
+    for (let i = 0; i < tokens.length(); i = i + 1) {
+      console.log(this.showTokenKind(tokens[i].kind));
+      console.log(tokens[i].start);
+      console.log(tokens[i].end);
+    }
+    console.log("AST");
+    let nodes = this.parser.parse(tokens);
+    for (let j = 0; j < nodes.length(); j = j + 1) {
+      console.log(this.showNodeKind(nodes[j].kind));
+      console.log(nodes[j].token);
+      console.log(nodes[j].left);
+      console.log(nodes[j].right);
+    }
+    return 0.0;
+  }
+}

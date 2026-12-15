@@ -1,5 +1,7 @@
 //! `main.nx` エントリから import をたどって `Program` を組み立てる。
 
+mod parallel;
+pub use parallel::{Work, load_parallel};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
@@ -35,6 +37,25 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
 
 /// Hooks see the raw, unbound AST and each import in declaration order.
 pub trait SourceLoader {
+    fn load_source(&mut self, path: &Path) -> Result<crate::ast::SourceFile, String> {
+        let source = self
+            .read(path)
+            .map_err(|_| format!("ファイルを読めません: {}", path.display()))?;
+        self.parse(path, &source).map_err(|(line, msg)| {
+            if line == 0 {
+                format!("{}: {msg}", path.display())
+            } else {
+                format!("{}:{line}: {msg}", path.display())
+            }
+        })
+    }
+    fn prepare_imports(
+        &mut self,
+        _from: &Path,
+        _imports: &[crate::ast::ImportDecl],
+    ) -> Vec<Result<Vec<PathBuf>, String>> {
+        Vec::new()
+    }
     fn read(&mut self, path: &Path) -> std::io::Result<String> {
         std::fs::read_to_string(path)
     }
@@ -208,17 +229,7 @@ fn load_file(
         ));
     }
 
-    let source = loader
-        .read(&canonical)
-        .map_err(|_| format!("ファイルを読めません: {}", path.display()))?;
-    let unit = loader.parse(&canonical, &source).map_err(|(line, msg)| {
-        if line == 0 {
-            format!("{}: {msg}", path.display())
-        } else {
-            format!("{}:{line}: {msg}", path.display())
-        }
-    })?;
-
+    let unit = loader.load_source(&canonical)?;
     let mut imports = HashSet::new();
     match &unit.decl {
         FileDecl::Class(class) => {
@@ -305,9 +316,14 @@ fn load_file(
     }
 
     let mut edges = Vec::new();
+    let mut prepared = loader
+        .prepare_imports(&canonical, &unit.imports)
+        .into_iter();
     for import in unit.imports {
         let directory = import.names.is_empty();
-        let files = import_files(&canonical, &import.path, directory)?;
+        let files = prepared
+            .next()
+            .unwrap_or_else(|| import_files(&canonical, &import.path, directory))?;
         loader.imported(&canonical, &import.path, directory, &files);
         for resolved in files {
             let names = if !directory {

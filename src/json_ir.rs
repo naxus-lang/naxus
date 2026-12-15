@@ -12,146 +12,28 @@ pub fn collect_json_decode_uses(di: &ResolvedDi) -> (BTreeSet<String>, BTreeSet<
     let mut lists = BTreeSet::new();
     for c in di.classes.values() {
         for m in c.methods.iter().filter(|m| m.type_params.is_empty()) {
-            walk_stmts(&m.body.stmts, &mut structs, &mut lists);
+            crate::visit::walk_stmts(&m.body.stmts, &mut |expr| {
+                if let Expr::MethodCall {
+                    receiver,
+                    method,
+                    type_args,
+                    ..
+                } = expr
+                    && method == "decode"
+                    && matches!(receiver.as_ref(),Expr::Variable{name,..} if name=="Json")
+                    && type_args.len() == 1
+                {
+                    if let Some(element) = naxus_syntax::json_list_element(&type_args[0]) {
+                        structs.insert(element.clone());
+                        lists.insert(element);
+                    } else {
+                        structs.insert(type_args[0].clone());
+                    }
+                }
+            });
         }
     }
     (structs, lists)
-}
-
-fn walk_stmts(stmts: &[Stmt], structs: &mut BTreeSet<String>, lists: &mut BTreeSet<String>) {
-    for s in stmts {
-        match s {
-            Stmt::Match { subject, arms } => {
-                walk_expr(subject, structs, lists);
-                for arm in arms {
-                    walk_stmts(&arm.body.stmts, structs, lists);
-                }
-            }
-            Stmt::Let { init: Some(e), .. } => walk_expr(e, structs, lists),
-            Stmt::Let { init: None, .. } => {}
-            Stmt::Throw(e) | Stmt::Return(e) => walk_expr(e, structs, lists),
-            Stmt::SetField { value: e, .. } | Stmt::Expr(e) => walk_expr(e, structs, lists),
-            Stmt::If {
-                cond,
-                then_branch,
-                else_branch,
-            } => {
-                walk_expr(cond, structs, lists);
-                walk_stmts(&then_branch.stmts, structs, lists);
-                if let Some(b) = else_branch {
-                    walk_stmts(&b.stmts, structs, lists);
-                }
-            }
-            Stmt::For {
-                init,
-                cond,
-                step,
-                body,
-                ..
-            } => {
-                if let Some(init) = init {
-                    walk_stmts(std::slice::from_ref(init.as_ref()), structs, lists);
-                }
-                if let Some(c) = cond {
-                    walk_expr(c, structs, lists);
-                }
-                if let Some(s) = step {
-                    walk_expr(s, structs, lists);
-                }
-                walk_stmts(&body.stmts, structs, lists);
-            }
-            Stmt::WithScope { body: b, .. } | Stmt::Block(b) => {
-                walk_stmts(&b.stmts, structs, lists)
-            }
-        }
-    }
-}
-
-fn walk_expr(e: &Expr, structs: &mut BTreeSet<String>, lists: &mut BTreeSet<String>) {
-    match e {
-        Expr::Variant { args: values, .. } => {
-            for arg in values.iter().flatten() {
-                walk_expr(arg, structs, lists);
-            }
-        }
-        Expr::MethodCall {
-            receiver,
-            method,
-            type_args,
-            args,
-            ..
-        } if method == "decode"
-            && matches!(receiver.as_ref(), Expr::Variable { name, .. } if name == "Json")
-            && type_args.len() == 1 =>
-        {
-            if let Some(element) = naxus_syntax::json_list_element(&type_args[0]) {
-                structs.insert(element.clone());
-                lists.insert(element);
-            } else {
-                structs.insert(type_args[0].clone());
-            }
-            for a in args {
-                walk_expr(a, structs, lists);
-            }
-        }
-        Expr::Binary { left, right, .. } => {
-            walk_expr(left, structs, lists);
-            walk_expr(right, structs, lists);
-        }
-        Expr::Ternary {
-            cond,
-            then_expr,
-            else_expr,
-        } => {
-            walk_expr(cond, structs, lists);
-            walk_expr(then_expr, structs, lists);
-            walk_expr(else_expr, structs, lists);
-        }
-        Expr::Call { args, .. } | Expr::MethodCall { args, .. } => {
-            for a in args {
-                walk_expr(a, structs, lists);
-            }
-        }
-        Expr::Field { object, .. } => walk_expr(object, structs, lists),
-        Expr::Index { object, index } => {
-            walk_expr(object, structs, lists);
-            walk_expr(index, structs, lists);
-        }
-        Expr::IndexAssign {
-            object,
-            index,
-            value,
-        } => {
-            walk_expr(object, structs, lists);
-            walk_expr(index, structs, lists);
-            walk_expr(value, structs, lists);
-        }
-        Expr::Assign { value, .. } => walk_expr(value, structs, lists),
-        Expr::StructLit { fields, .. } => {
-            for (_, v) in fields {
-                walk_expr(v, structs, lists);
-            }
-        }
-        Expr::New {
-            entries,
-            struct_fields,
-            ..
-        } => {
-            for (a, b) in entries {
-                walk_expr(a, structs, lists);
-                walk_expr(b, structs, lists);
-            }
-            for (_, v) in struct_fields {
-                walk_expr(v, structs, lists);
-            }
-        }
-        Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
-            for e in elements {
-                walk_expr(e, structs, lists);
-            }
-        }
-        _ => {}
-    }
 }
 
 pub fn collect_pg_list_fill_specs(di: &ResolvedDi) -> BTreeSet<String> {

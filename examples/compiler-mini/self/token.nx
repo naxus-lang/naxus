@@ -1,0 +1,3 @@
+import { TokenKind } from './token-kind.nx';
+
+struct Token { kind: TokenKind; start: int; end: int; }

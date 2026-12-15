@@ -61,7 +61,24 @@ def expect_numeric_trap(expr):
 
 if suite == "compiler-mini":
     copytree("examples/compiler-mini", root, dirs_exist_ok=True)
+    put("row.nx", "struct Row { id: int; }")
     app = main.read_text()
+    ir = execute("""import { Row } from './row.nx';
+    class App {
+      run() {
+        let rows = new List<Row> {};
+        for (let i = 0; i < 64; i = i + 1) { rows.add(new Row { id: i }); }
+        rows.add(rows[1]);
+        rows[0] = new Row { id: 99 };
+        if (rows.remove(new Row { id: 3 }) == false) { return 1.0; }
+        let last = rows.pop();
+        console.log(rows[0].id);
+        console.log(rows[3].id);
+        console.log(last.id);
+        return 0.0;
+      }
+    }""", "99\n4\n1\n")
+    assert "call void @naxus_list_value_push" in ir
     execute(app, "x = 1 + 2\n")
     for expr, output, code in [
         ("let foo7=12+34;", "foo7 = 12 + 34\n", 0),

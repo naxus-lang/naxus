@@ -571,3 +571,39 @@ run = """
 cargo build --release --locked
 python3 -B scripts/check-split.py --thinlto
 """
+
+[tasks.check-self-hosting]
+run = """
+cargo build --locked
+cargo build --locked -p naxus-syntax --example syntax-dump
+python3 -B scripts/check-self-hosting.py
+"""
+
+[tasks.check-self-hosting-generated]
+depends = ["check-self-hosting"]
+run = "python3 -B scripts/check-self-hosting.py --generated 1000"
+
+[tasks.bench-self-hosting]
+run = """
+cargo build --release --locked
+cargo build --locked --release -p naxus-syntax --example syntax-dump
+python3 -B scripts/bench-self-hosting.py
+"""
+
+[tasks.check-parallel]
+run = """
+cargo build --release --locked
+python3 -B scripts/check-parallel.py
+"""
+
+[tasks.bench-parallel]
+run = """
+cargo build --release --locked
+python3 -B scripts/bench-parallel.py
+"""
+
+[tasks.bench-graphs]
+run = """
+cargo build --release --locked
+python3 -B scripts/bench-split-runtime.py --graphs --jobs 4 --opt 2 --runs 9
+"""

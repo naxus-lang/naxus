@@ -1,0 +1,1 @@
+struct SyntaxError { phase: string; offset: int; }

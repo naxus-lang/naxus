@@ -76,12 +76,38 @@ impl<'a> Lexer<'a> {
         }
     }
 
-    pub fn tokenize(mut self) -> Result<Vec<SpannedToken>, (usize, &'static str)> {
+    pub fn tokenize(self) -> Result<Vec<SpannedToken>, (usize, &'static str)> {
+        self.tokenize_with_end()
+            .map(|(tokens, _)| tokens)
+            .map_err(|(span, msg)| (span.line, msg))
+    }
+
+    /// Includes the real EOF after trailing whitespace and comments.
+    pub fn tokenize_with_end(self) -> Result<(Vec<SpannedToken>, Span), (Span, &'static str)> {
+        self.tokenize_observed(|_, _| {})
+    }
+
+    /// Report exclusive UTF-8 end offsets without enlarging every token.
+    pub fn tokenize_observed(
+        mut self,
+        mut observe: impl FnMut(&SpannedToken, usize),
+    ) -> Result<(Vec<SpannedToken>, Span), (Span, &'static str)> {
         let mut out = Vec::new();
-        while let Some(tok) = self.next_token()? {
+        while let Some(tok) = self
+            .next_token()
+            .map_err(|(_, msg)| (self.position(), msg))?
+        {
+            observe(&tok, self.pos);
             out.push(tok);
         }
-        Ok(out)
+        Ok((out, self.position()))
+    }
+
+    fn position(&self) -> Span {
+        Span {
+            line: self.line,
+            col: self.col,
+        }
     }
 
     fn next_token(&mut self) -> Result<Option<SpannedToken>, (usize, &'static str)> {

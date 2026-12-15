@@ -138,6 +138,8 @@ typedef struct NaxusListPtr {
     void **items;
     size_t len;
     size_t cap;
+    size_t stride; /* zero for individually owned rows, including decoded JSON */
+    unsigned char *data;
 } NaxusListPtr;
 
 void *naxus_list_ptr_new(void) {
@@ -147,6 +149,11 @@ void *naxus_list_ptr_new(void) {
 void naxus_list_ptr_free(void *list, void (*drop_fields)(void *)) {
     NaxusListPtr *l = list;
     if (l == NULL) {
+        return;
+    }
+    if (l->stride) {
+        free(l->data);
+        free(l);
         return;
     }
     for (size_t i = 0; i < l->len; i++) {
@@ -163,7 +170,7 @@ void naxus_list_ptr_free(void *list, void (*drop_fields)(void *)) {
 /* Ownership of ptr transfers to the list only on success (1). */
 int naxus_list_ptr_try_push(void *list, void *ptr) {
     NaxusListPtr *l = (NaxusListPtr *)list;
-    if (l == NULL) {
+    if (l == NULL || l->stride) {
         return 0;
     }
     if (l->len == l->cap) {
@@ -181,6 +188,46 @@ void naxus_list_ptr_push(void *list, void *ptr) {
     (void)naxus_list_ptr_try_push(list, ptr);
 }
 
+/* Only for trivially copyable values. Keep the representation of existing
+ * JSON rows. The argument can point into this very list. */
+void naxus_list_value_push(void *list, const void *row, size_t size) {
+    NaxusListPtr *l = list;
+    if (!l || !size) abort();
+#ifndef NAXUS_BOXED_ROWS
+    if (!l->cap) l->stride = size;
+#endif
+    if (!l->stride) {
+        void *copy = malloc(size);
+        if (!copy) abort();
+        memcpy(copy, row, size);
+        if (!naxus_list_ptr_try_push(l, copy)) abort();
+        return;
+    }
+    if (size != l->stride) abort();
+    if (l->len == l->cap) {
+        if (l->cap > SIZE_MAX / size / 2 || size > SIZE_MAX / 8) abort();
+        size_t cap = l->cap ? l->cap * 2 : 8;
+        unsigned char *next = malloc(cap * size);
+        if (!next) abort();
+        if (l->len) memcpy(next, l->data, l->len * size);
+        memcpy(next + l->len * size, row, size);
+        free(l->data);
+        l->cap = cap;
+        l->data = next;
+    } else {
+        memcpy(l->data + l->len * size, row, size);
+    }
+    l->len++;
+}
+
+/* pop, replace and take_at pass ownership to their callers. */
+static void *owned_row(NaxusListPtr *l, size_t i) {
+    if (!l->stride) return l->items[i];
+    void *row = malloc(l->stride);
+    if (!row) abort();
+    return memcpy(row, l->data + i * l->stride, l->stride);
+}
+
 long long naxus_list_ptr_len(void *list) {
     NaxusListPtr *l = (NaxusListPtr *)list;
     if (l == NULL) {
@@ -194,6 +241,7 @@ void *naxus_list_ptr_get(void *list, long long index) {
     if (l == NULL || index < 0 || (size_t)index >= l->len) {
         return NULL;
     }
+    if (l->stride) return l->data + (size_t)index * l->stride;
     return l->items[(size_t)index];
 }
 
@@ -479,7 +527,7 @@ void *naxus_list_ptr_pop(void *list) {
     if (l == NULL || l->len == 0) {
         return NULL;
     }
-    return l->items[--l->len];
+    return owned_row(l, --l->len);
 }
 
 void *naxus_list_ptr_replace(void *list, long long index, void *ptr) {
@@ -488,7 +536,12 @@ void *naxus_list_ptr_replace(void *list, long long index, void *ptr) {
     if (l == NULL || index < 0 || (size_t)index >= l->len) {
         return NULL;
     }
-    old = l->items[(size_t)index];
+    old = owned_row(l, (size_t)index);
+    if (l->stride) {
+        memcpy(l->data + (size_t)index * l->stride, ptr, l->stride);
+        free(ptr);
+        return old;
+    }
     l->items[(size_t)index] = ptr;
     return old;
 }
@@ -504,7 +557,12 @@ void *naxus_list_ptr_take_at(void *list, long long index) {
     if (l == NULL || index < 0 || (size_t)index >= l->len) {
         return NULL;
     }
-    item = l->items[(size_t)index];
+    item = owned_row(l, (size_t)index);
+    if (l->stride) {
+        unsigned char *p = l->data + (size_t)index * l->stride;
+        memmove(p, p + l->stride, (--l->len - (size_t)index) * l->stride);
+        return item;
+    }
     ptr_remove_at(l, (size_t)index);
     return item;
 }
@@ -567,7 +625,8 @@ void *naxus_list_ptr_clone(void *list, void *(*clone)(void *)) {
     NaxusListPtr *dst = naxus_list_ptr_new();
     if (!dst) abort();
     for (size_t i = 0; i < src->len; i++) {
-        naxus_list_ptr_push(dst, clone(src->items[i]));
+        if (src->stride) naxus_list_value_push(dst, src->data + i * src->stride, src->stride);
+        else naxus_list_ptr_push(dst, clone(src->items[i]));
         if (dst->len != i + 1) abort();
     }
     return dst;

@@ -910,6 +910,15 @@ fn add_list(emit: &mut FnEmit, list: &str, val: &str, element: &str) -> Result<(
         "boolean" => emit.emit_line(format!(
             "  call void @naxus_list_bool_push(ptr {list}, i8 {val})"
         )),
+        name if emit
+            .di
+            .is_some_and(|di| di.ownership.fields.get(name).is_some_and(Vec::is_empty)) =>
+        {
+            let size = struct_size(emit, name);
+            emit.emit_line(format!(
+                "  call void @naxus_list_value_push(ptr {list}, ptr {val}, i64 {size})"
+            ));
+        }
         name => {
             let heap = heap_copy(emit, name, val)?;
             emit.emit_line(format!(

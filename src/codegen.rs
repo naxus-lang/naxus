@@ -56,7 +56,7 @@ pub fn emit_checked(
     di: &ResolvedDi,
     storage: DiStorage,
 ) -> Result<String, String> {
-    Ok(emit_units(program, di, storage, 1)?.pop().unwrap())
+    Ok(emit_units(program, di, storage, 1, "hash")?.pop().unwrap())
 }
 
 pub fn emit_units(
@@ -64,6 +64,7 @@ pub fn emit_units(
     di: &ResolvedDi,
     storage: DiStorage,
     count: usize,
+    partition: &str,
 ) -> Result<Vec<String>, String> {
     let di = object::with_object_layouts(di);
     let (mut json_structs, mut list_fills) = crate::json_ir::collect_json_decode_uses(&di);
@@ -152,6 +153,7 @@ pub fn emit_units(
     out.push_str("declare i64 @naxus_json_array_len(ptr)\n");
     out.push_str("declare ptr @naxus_json_array_at(ptr, i64)\n");
     out.push_str("declare ptr @naxus_list_ptr_new()\n");
+    out.push_str("declare void @naxus_list_value_push(ptr, ptr, i64)\n");
     out.push_str("declare void @naxus_list_ptr_push(ptr, ptr)\n");
     out.push_str("declare i64 @naxus_list_ptr_len(ptr)\n");
     out.push_str("declare ptr @naxus_list_ptr_get(ptr, i64)\n");
@@ -230,7 +232,7 @@ pub fn emit_units(
     }
     let mut modules: Vec<_> = (0..count).map(|_| units::Unit::default()).collect();
     modules[0].body = out;
-    emit_class_methods(&mut modules, &di)?;
+    emit_class_methods(&mut modules, &di, partition)?;
     let units::Unit { body, literals } = &mut modules[0];
     object::emit_object_methods(body, &di, literals)?;
     if count == 1 {
@@ -449,7 +451,12 @@ fn program_needs_map_opaque(di: &ResolvedDi) -> bool {
     false
 }
 
-fn emit_class_methods(modules: &mut [units::Unit], di: &ResolvedDi) -> Result<(), String> {
+fn emit_class_methods(
+    modules: &mut [units::Unit],
+    di: &ResolvedDi,
+    partition: &str,
+) -> Result<(), String> {
+    let owners = units::group(di, modules.len(), partition);
     for name in emitted_providers(di) {
         if name == "Map" {
             continue;
@@ -457,7 +464,10 @@ fn emit_class_methods(modules: &mut [units::Unit], di: &ResolvedDi) -> Result<()
         let owner = if name == &di.entry_class {
             0
         } else {
-            units::provider(name, modules.len())
+            owners
+                .get(name.as_str())
+                .copied()
+                .unwrap_or_else(|| units::provider(name, modules.len()))
         };
         let units::Unit {
             body: out,

@@ -3,6 +3,7 @@
 mod codegen;
 mod incremental;
 mod json_ir;
+mod visit;
 
 use std::env;
 use std::fs;
@@ -87,6 +88,8 @@ fn compile_to_ll(
     timing: &mut Timings,
     incremental: bool,
     units: usize,
+    parse_jobs: Option<usize>,
+    partition: &str,
 ) -> Result<(), String> {
     let mut cache =
         incremental.then(|| incremental::Cache::open(input, matches!(storage, DiStorage::Stack)));
@@ -113,6 +116,26 @@ fn compile_to_ll(
             |name| timing.begin(name),
         )
         .map_err(|e| e.to_string())?
+    } else if let Some(jobs) = parse_jobs {
+        timing.begin("load");
+        let mut work = naxus_syntax::load::Work::default();
+        let program = naxus_syntax::load::load_parallel(input, jobs, &mut work)
+            .map_err(|e| naxus_syntax::Diagnostic::from_loader(e).to_string())?;
+        if timing.enabled {
+            for (name, duration) in [
+                ("read", work.read),
+                ("lex", work.lex),
+                ("parse", work.parse),
+            ] {
+                eprintln!("timing work_{name} {} us", duration.as_micros());
+            }
+        }
+        naxus_syntax::diagnostic::analyze_program(
+            program,
+            |warning| eprintln!("{warning}"),
+            |name| timing.begin(name),
+        )
+        .map_err(|e| e.to_string())?
     } else {
         analyze(input, timing)?
     };
@@ -125,7 +148,7 @@ fn compile_to_ll(
 
     timing.begin("emit");
     if units > 1 {
-        let parts = codegen::emit_units(&program, &di, storage, units)?;
+        let parts = codegen::emit_units(&program, &di, storage, units, partition)?;
         timing.begin("write");
         fs::create_dir_all(output).map_err(|e| format!("{}: {e}", output.display()))?;
         for (index, part) in parts.iter().enumerate() {
@@ -217,7 +240,7 @@ naxus — `.nx` から LLVM IR を出力（コンパイラ本体は LLVM にリ�
 
 使い方:
   naxus compile <main.nx> [-o <output.ll>] [--di-stack] [--timings] [--incremental]
-  naxus compile <main.nx> --emit-units <2..64> -o <directory> [--di-stack] [--timings]
+  naxus compile <main.nx> --emit-units <2..64> [--partition hash|di|calls] [--parse-jobs 1..64] -o <directory> [--di-stack] [--timings]
   naxus check <main.nx> [--timings] # IR を生成せずに検査
   naxus graph <main.nx>          # DI グラフと配置見積もり
 
@@ -300,6 +323,33 @@ fn main() -> ExitCode {
             default_output_path(&input)
         };
 
+        let parse_jobs = if let Some(i) = args.iter().position(|a| a == "--parse-jobs") {
+            let Some(n) = args
+                .get(i + 1)
+                .and_then(|a| a.parse::<usize>().ok())
+                .filter(|n| (1..=64).contains(n))
+            else {
+                return report(Err("--parse-jobs には 1〜64 を指定してください".into()));
+            };
+            if incremental {
+                return report(Err("--incremental と --parse-jobs は併用できません".into()));
+            }
+            Some(n)
+        } else {
+            None
+        };
+        let partition = if let Some(i) = args.iter().position(|a| a == "--partition") {
+            match args.get(i + 1).map(String::as_str) {
+                Some(v @ ("hash" | "di" | "calls")) if units > 1 => v,
+                _ => {
+                    return report(Err(
+                        "--partition hash|di|calls には --emit-units が必要です".into(),
+                    ));
+                }
+            }
+        } else {
+            "hash"
+        };
         return report(compile_to_ll(
             &input,
             &output,
@@ -307,6 +357,8 @@ fn main() -> ExitCode {
             &mut timing,
             incremental,
             units,
+            parse_jobs,
+            partition,
         ));
     }
 
@@ -334,6 +386,8 @@ fn main() -> ExitCode {
             &mut timing,
             false,
             1,
+            None,
+            "hash",
         ));
     }
 

@@ -1,0 +1,8 @@
+@decorator()
+class Align {
+  constructor(private bytes: int) {}
+
+  describe() {
+    return new LayoutRole { layout: "alignment" };
+  }
+}

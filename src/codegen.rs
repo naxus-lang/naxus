@@ -45,6 +45,42 @@ pub enum DiStorage {
     Stack,
 }
 
+// LP64 profiles checked against Clang. Keep target selection independent of
+// the partition count and reject unverified runtime ABIs.
+pub(crate) fn target_header() -> Result<&'static str, String> {
+    match (std::env::consts::ARCH, std::env::consts::OS) {
+        ("aarch64", "macos") => Ok(
+            "target datalayout = \"e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-n32:64-S128-Fn32\"\ntarget triple = \"arm64-apple-darwin\"\n",
+        ),
+        ("x86_64", "macos") => Ok(
+            "target datalayout = \"e-m:o-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ntarget triple = \"x86_64-apple-darwin\"\n",
+        ),
+        ("aarch64", "linux") => Ok(
+            "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i8:8:32-i16:16:32-i64:64-i128:128-n32:64-S128-Fn32\"\ntarget triple = \"aarch64-unknown-linux-gnu\"\n",
+        ),
+        ("x86_64", "linux") => Ok(
+            "target datalayout = \"e-m:e-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128\"\ntarget triple = \"x86_64-unknown-linux-gnu\"\n",
+        ),
+        _ => Err("このターゲットのランタイム ABI は未対応です".into()),
+    }
+}
+
+/// Aligned sizes include tail padding. Object layouts are synthesized after
+/// semantic checking and inherit their embedded fields' alignment.
+pub(crate) fn allocate_value(di: &ResolvedDi, name: &str, size: &str) -> String {
+    let aligned = di.layouts.get(name).is_some_and(|l| l.align == 16)
+        || (name.starts_with("obj.")
+            && di.structs[name]
+                .fields
+                .iter()
+                .any(|f| di.layouts.get(&f.type_name).is_some_and(|l| l.align == 16)));
+    if aligned {
+        format!("@aligned_alloc(i64 16, i64 {size})")
+    } else {
+        format!("@malloc(i64 {size})")
+    }
+}
+
 pub fn emit_module(program: &Program, storage: DiStorage) -> Result<String, String> {
     let mut di = resolve(program)?;
     check(&mut di).map_err(|d| d.to_string())?;
@@ -76,7 +112,8 @@ pub fn emit_units(
     json_structs.extend(list_fills.iter().cloned());
 
     let mut out = String::from("; ModuleID = 'naxus'\nsource_filename = \"naxus\"\n\n");
-    out.push_str("declare ptr @malloc(i64)\n");
+    out.push_str(target_header()?);
+    out.push_str("declare ptr @malloc(i64)\ndeclare ptr @aligned_alloc(i64, i64)\n");
     out.push_str("declare void @free(ptr)\n");
     numeric::declarations(&mut out);
     decimal::declarations(&mut out);
@@ -306,16 +343,18 @@ fn llvm_struct_field_type(type_name: &str) -> &'static str {
     }
 }
 
-// Keep inline array counts when computing the space for an enum payload.
+// Native LLVM fields, including nested values and alignment markers.
 enum LayoutSlot {
     Scalar(&'static str),
     Array(&'static str, usize),
+    Nested(String),
 }
 
 impl std::fmt::Display for LayoutSlot {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Scalar(ty) => f.write_str(ty),
+            Self::Nested(name) => write!(f, "%{name}"),
             Self::Array(ty, count) => write!(f, "[{count} x {ty}]"),
         }
     }
@@ -340,32 +379,71 @@ fn llvm_slots_for_field(f: &naxus_syntax::ast::StructField, di: &ResolvedDi) -> 
     if f.nullable && matches!(f.type_name.as_str(), "string" | "decimal") {
         return vec![LayoutSlot::Scalar("ptr")];
     }
+    let mut slots = Vec::new();
     if f.nullable {
-        let mut inner = llvm_slots_for_type_name(&f.type_name, di);
-        inner.insert(0, LayoutSlot::Scalar("i8"));
-        return inner;
+        slots.push(LayoutSlot::Scalar("i8"));
     }
-    llvm_slots_for_type_name(&f.type_name, di)
+    if di
+        .structs
+        .get(&f.type_name)
+        .is_some_and(StructDecl::tag_only)
+    {
+        slots.push(LayoutSlot::Scalar("i64"));
+    } else if di.structs.contains_key(&f.type_name) {
+        slots.push(LayoutSlot::Nested(f.type_name.clone()));
+    } else {
+        slots.push(LayoutSlot::Scalar(llvm_struct_field_type(&f.type_name)));
+    }
+    slots
 }
 
-fn has_inline_array(name: &str, di: &ResolvedDi) -> bool {
-    llvm_slots_for_type_name(name, di)
+fn use_block_copy(name: &str, di: &ResolvedDi) -> bool {
+    let st = &di.structs[name];
+    !st.tag_only()
+        && (st.is_enum()
+            || st.fields.iter().any(|f| {
+                f.type_name == "Array"
+                    || di.structs.get(&f.type_name).is_some_and(|s| !s.tag_only())
+            }))
+}
+
+fn llvm_slots_for_type_name(name: &str, di: &ResolvedDi) -> Vec<LayoutSlot> {
+    let st = &di.structs[name];
+    if st.is_enum() {
+        return enums::layout(st, di);
+    }
+    let mut slots: Vec<_> = st
+        .fields
         .iter()
-        .any(|s| matches!(s, LayoutSlot::Array(..)))
-}
-
-fn llvm_slots_for_type_name(type_name: &str, di: &ResolvedDi) -> Vec<LayoutSlot> {
-    if let Some(st) = di.structs.get(type_name) {
-        if st.is_enum() {
-            return enums::layout(st, di);
+        .flat_map(|f| llvm_slots_for_field(f, di))
+        .collect();
+    if let Some(layout) = di.layouts.get(name) {
+        if layout.needs_byte {
+            slots.push(LayoutSlot::Scalar("i8"))
         }
-        let mut slots = Vec::new();
-        for f in &st.fields {
-            slots.extend(llvm_slots_for_field(f, di));
+        // A zero-length array contributes alignment and tail padding, no data.
+        // Append it so all declared field indices stay unchanged.
+        let base = st.application.as_ref().map_or(&st.name, |app| &app.name);
+        if let Some(a) = di
+            .decorator_artifacts
+            .layouts
+            .get(base)
+            .and_then(|o| o.align)
+        {
+            slots.push(LayoutSlot::Array(
+                match a {
+                    1 => "i8",
+                    2 => "i16",
+                    4 => "i32",
+                    8 => "i64",
+                    16 => "<2 x i64>",
+                    _ => unreachable!(),
+                },
+                0,
+            ))
         }
-        return slots;
     }
-    vec![LayoutSlot::Scalar(llvm_struct_field_type(type_name))]
+    slots
 }
 
 fn struct_field_val_type(
@@ -1891,25 +1969,7 @@ impl<'a> FnEmit<'a> {
             ValType::String | ValType::Decimal => {
                 self.emit_line(format!("  {loaded} = load ptr, ptr {gep}, align 8"));
             }
-            ValType::Struct(name) => {
-                // A flattened field may start at an offset incompatible with
-                // the alignment or trailing padding of its standalone type.
-                let view = self.fresh_tmp();
-                self.entry_allocas
-                    .push(format!("  {view} = alloca %{name}, align 8"));
-                for (i, ty) in llvm_slots_for_type_name(&name, self.di.unwrap())
-                    .iter()
-                    .enumerate()
-                {
-                    let from =
-                        self.struct_field_gep(struct_name, struct_ptr, idx as u32 + i as u32);
-                    let to = self.struct_field_gep(&name, &view, i as u32);
-                    let item = self.fresh_tmp();
-                    self.emit_line(format!("  {item} = load {ty}, ptr {from}"));
-                    self.emit_line(format!("  store {ty} {item}, ptr {to}"));
-                }
-                return Ok((view, ValType::Struct(name)));
-            }
+            ValType::Struct(_) => return Ok((gep, ret_ty)),
             ValType::ListInstance { .. } | ValType::MapInstance { .. } => {
                 self.emit_line(format!("  {loaded} = load ptr, ptr {gep}, align 8"));
             }
@@ -2026,8 +2086,7 @@ impl<'a> FnEmit<'a> {
             ));
         }
         let tmp = self.fresh_tmp();
-        self.entry_allocas
-            .push(format!("  {tmp} = alloca %{inst}, align 8"));
+        self.entry_allocas.push(format!("  {tmp} = alloca %{inst}"));
         let mut offset = 0;
         for (field, (value, ty)) in di.structs[&inst].fields.iter().zip(values) {
             self.store_struct_field_value(&inst, &tmp, offset, field, &value, &ty)?;
@@ -2039,7 +2098,7 @@ impl<'a> FnEmit<'a> {
     }
 
     fn zero_struct(&mut self, name: &str, dst: &str) {
-        if has_inline_array(name, self.di.expect("checked layout")) {
+        if use_block_copy(name, self.di.expect("checked layout")) {
             self.emit_line(format!("  call void @llvm.memset.p0.i64(ptr {dst}, i8 0, i64 ptrtoint (ptr getelementptr (%{name}, ptr null, i32 1) to i64), i1 false)"));
         } else {
             self.emit_line(format!("  store %{name} zeroinitializer, ptr {dst}"));
@@ -2051,8 +2110,7 @@ impl<'a> FnEmit<'a> {
             return "%nx.out".into();
         }
         let tmp = self.fresh_tmp();
-        self.entry_allocas
-            .push(format!("  {tmp} = alloca %{name}, align 8"));
+        self.entry_allocas.push(format!("  {tmp} = alloca %{name}"));
         tmp
     }
 
@@ -2238,7 +2296,7 @@ impl<'a> FnEmit<'a> {
                 } else {
                     let copy = self.fresh_tmp();
                     self.entry_allocas
-                        .push(format!("  {copy} = alloca %{nested_name}, align 8"));
+                        .push(format!("  {copy} = alloca %{nested_name}"));
                     self.emit_copy_struct_all_fields(&copy, v, nested_name)?;
                     self.move_into_field(st_name, base, slot_start, &copy, nested_name);
                 }
@@ -2680,6 +2738,16 @@ impl<'a> FnEmit<'a> {
                 args,
                 span: _,
             } => {
+                if matches!(receiver.as_ref(),Expr::Variable{name,..} if name=="#layout") {
+                    let n = naxus_syntax::layout::query(
+                        self.di.ok_or("型情報がありません")?,
+                        &mut HashMap::new(),
+                        method,
+                        type_args,
+                        args,
+                    )?;
+                    return Ok((n.to_string(), ValType::Int));
+                }
                 if matches!(
                     receiver.as_ref(),
                     Expr::ArrayLit { .. }

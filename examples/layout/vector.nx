@@ -1,0 +1,10 @@
+import { Repr } from 'stdlib/memory/repr';
+import { Align } from 'stdlib/memory/align';
+
+@Repr("C")
+@Align(16)
+struct Vector {
+  x: f32;
+  y: f32;
+  z: f32;
+}

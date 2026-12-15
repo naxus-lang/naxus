@@ -1,39 +1,19 @@
 //! Enum tags start at one. A zeroed aggregate has no active payload, including
 //! when a nested initializer throws. Only the active payload owns resources.
-use super::{Expr, FnEmit, LayoutSlot, ResolvedDi, StructDecl, ValType, llvm_slots_for_type_name};
+use super::{Expr, FnEmit, LayoutSlot, ResolvedDi, StructDecl, ValType};
 use naxus_syntax::{Numeric, ast::MatchArm};
 use std::fmt::Write;
 
-// All current flattened slots have alignment <= 8. Arrays are inline.
-fn payload_words(name: &str, di: &ResolvedDi) -> usize {
-    let mut size = 0usize;
-    for slot in llvm_slots_for_type_name(name, di) {
-        let (count, item) = match slot {
-            LayoutSlot::Scalar(ty) => (1, ty),
-            LayoutSlot::Array(ty, n) => (n, ty),
-        };
-        let width = match item {
-            "i8" => 1,
-            "i16" => 2,
-            "i32" | "float" => 4,
-            "ptr" | "i64" | "double" => 8,
-            _ => unreachable!("invalid enum slot {item}"),
-        };
-        size = size.next_multiple_of(width) + count * width;
-    }
-    size.div_ceil(8).max(1)
-}
-
 pub(super) fn layout(decl: &StructDecl, di: &ResolvedDi) -> Vec<LayoutSlot> {
+    let l = &di.layouts[&decl.name];
     let mut slots = vec![LayoutSlot::Scalar("i64")];
-    if let Some(words) = decl
-        .variants
-        .iter()
-        .filter_map(|v| v.payload.as_deref())
-        .map(|ty| payload_words(ty, di))
-        .max()
-    {
-        slots.push(LayoutSlot::Array("i64", words));
+    if l.payload_size > 0 {
+        let (ty, width) = if l.align == 16 {
+            ("<2 x i64>", 16)
+        } else {
+            ("i64", 8)
+        };
+        slots.push(LayoutSlot::Array(ty, (l.payload_size / width) as usize));
     }
     slots
 }

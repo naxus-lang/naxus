@@ -1,0 +1,34 @@
+import { Row } from './row.nx';
+import { Vector } from './vector.nx';
+import { Box } from './box.nx';
+import { Zero } from './zero.nx';
+
+class App {
+  bytes<T>(value: T): int {
+    return sizeOf<T>();
+  }
+
+  run() {
+    console.log(sizeOf<Row>());
+    console.log(alignOf<Row>());
+    console.log(offsetOf<Row>("position"));
+    console.log(offsetOf<Row>("active"));
+    console.log(sizeOf<Array<u32, 3>>());
+    console.log(sizeOf<Box<Vector>>());
+    console.log(offsetOf<Box<Vector>>("id"));
+    let v = new Vector { x: f32(1), y: f32(2), z: f32(3) };
+    console.log(this.bytes(v));
+    let list = new List<Row> {};
+    for (let i = 0; i < 20; i = i + 1) {
+      list.add(new Row { id: i, position: v, active: u8(1) });
+    }
+    let last = list.pop();
+    console.log(last.id);
+    let pos = last.position;
+    console.log(int(pos.z));
+    let empty = new List<Zero> {};
+    empty.add(new Zero { data: new Array<u8, 0> {} });
+    console.log(empty.length());
+    return 0.0;
+  }
+}

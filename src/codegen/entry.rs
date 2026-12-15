@@ -377,7 +377,8 @@ impl FnEmit<'_> {
         self.emit_line(format!(
             "  {size} = ptrtoint ptr getelementptr (%{ty}, ptr null, i32 1) to i64"
         ));
-        self.emit_line(format!("  {heap} = call ptr @malloc(i64 {size})"));
+        let alloc = super::allocate_value(self.di.unwrap(), ty, &size);
+        self.emit_line(format!("  {heap} = call ptr {alloc}"));
         self.emit_line(format!("  {data} = load %{ty}, ptr {value}"));
         self.emit_line(format!("  store %{ty} {data}, ptr {heap}"));
         self.take_temp(&value);

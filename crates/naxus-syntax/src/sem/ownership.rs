@@ -522,8 +522,8 @@ pub enum Resource {
 
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
-    /// Index in the flattened field list, not a byte offset.
-    pub fields: std::collections::HashMap<String, Vec<(usize, Resource)>>,
+    /// Declaration indices from the root, independent of tags, padding and backend slots.
+    pub fields: std::collections::HashMap<String, Vec<(Vec<usize>, Resource)>>,
     pub methods: std::collections::HashMap<(String, String), MethodPlan>,
 }
 
@@ -544,30 +544,25 @@ impl Plan {
             name: &str,
             structs: &std::collections::HashMap<String, crate::ast::StructDecl>,
             classes: &std::collections::HashMap<String, crate::ast::ClassDecl>,
-            slot: &mut usize,
-            out: &mut Vec<(usize, Resource)>,
+            path: &mut Vec<usize>,
+            out: &mut Vec<(Vec<usize>, Resource)>,
         ) {
             if structs[name].is_enum() {
-                if structs[name].tag_only() {
-                    *slot += 1;
-                } else {
-                    out.push((*slot, Resource::Variant(name.into())));
-                    *slot += 2;
+                if !structs[name].tag_only() {
+                    out.push((path.clone(), Resource::Variant(name.into())));
                 }
                 return;
             }
-            for f in &structs[name].fields {
-                *slot += usize::from(
-                    f.nullable && !matches!(f.type_name.as_str(), "string" | "decimal"),
-                );
+            for (index, f) in structs[name].fields.iter().enumerate() {
+                path.push(index);
                 let op = match f.type_name.as_str() {
                     "NativeHandle" => f.type_args.first().cloned().map(Resource::NativeHandle),
                     "string" | "decimal" => Some(Resource::String),
                     "List" => f.type_args.first().cloned().map(Resource::List),
                     "Map" => f.type_args.last().cloned().map(Resource::Map),
                     inner if structs.contains_key(inner) => {
-                        walk(inner, structs, classes, slot, out);
-                        continue;
+                        walk(inner, structs, classes, path, out);
+                        None
                     }
                     obj if classes
                         .get(obj)
@@ -578,13 +573,13 @@ impl Plan {
                     _ => None,
                 };
                 if let Some(r) = op {
-                    out.push((*slot, r));
+                    out.push((path.clone(), r));
                 }
-                *slot += 1;
+                path.pop();
             }
         }
         let mut fields = Vec::new();
-        walk(name, structs, classes, &mut 0, &mut fields);
+        walk(name, structs, classes, &mut Vec::new(), &mut fields);
         self.fields.insert(name.into(), fields);
     }
 

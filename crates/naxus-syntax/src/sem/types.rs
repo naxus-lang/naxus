@@ -1420,6 +1420,11 @@ fn infer_receiver(
             args,
             span,
         } => {
+            if matches!(receiver.as_ref(),Expr::Variable{name,..} if name=="#layout") {
+                crate::layout::query(ctx.di, ctx.extra_structs, method, type_args, args)
+                    .map_err(|e| span_diag(span, e))?;
+                return Ok(ValType::Int);
+            }
             let string_method = super::string::StringMethod::named(method);
             if (string_method.is_some() || method == "slice")
                 && !matches!(receiver.as_ref(), Expr::This)

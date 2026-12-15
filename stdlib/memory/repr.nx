@@ -1,0 +1,8 @@
+@decorator()
+class Repr {
+  constructor(private format: string) {}
+
+  describe() {
+    return new LayoutRole { layout: "representation" };
+  }
+}

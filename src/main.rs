@@ -242,6 +242,7 @@ naxus — `.nx` から LLVM IR を出力（コンパイラ本体は LLVM にリ�
   naxus compile <main.nx> [-o <output.ll>] [--di-stack] [--timings] [--incremental]
   naxus compile <main.nx> --emit-units <2..64> [--partition hash|di|calls] [--parse-jobs 1..64] -o <directory> [--di-stack] [--timings]
   naxus check <main.nx> [--timings] # IR を生成せずに検査
+  naxus layout <main.nx>         # 具体型のサイズ、境界、フィールド位置（バイト）
   naxus graph <main.nx>          # DI グラフと配置見積もり
 
 DI オブジェクトの既定配置はヒープ・アリーナ。`naxus graph` でスタック候補を確認し、
@@ -271,6 +272,24 @@ fn main() -> ExitCode {
     }
 
     let command = args[1].as_str();
+    if command == "layout" {
+        let [input] = &args[2..] else {
+            return report(Err("naxus layout <main.nx>".into()));
+        };
+        return report(analyze(Path::new(input), &mut timing).map(|(_, di)| {
+            for (name, layout) in &di.layouts {
+                println!(
+                    "{name} size={} align={} stride={}",
+                    layout.size,
+                    layout.align,
+                    layout.stride()
+                );
+                for (field, pos) in di.structs[name].fields.iter().zip(&layout.fields) {
+                    println!("  {} @ {}", field.name, pos.offset);
+                }
+            }
+        }));
+    }
     if command == "check" {
         return report(match &args[2..] {
             [input] => analyze(Path::new(input), &mut timing).map(|_| timing.finish()),

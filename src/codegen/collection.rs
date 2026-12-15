@@ -658,7 +658,7 @@ fn move_struct(emit: &mut FnEmit, name: &str, heap: &str) -> Result<String, Stri
     let dest = emit.fresh_tmp();
     let size = struct_size(emit, name);
     emit.entry_allocas
-        .push(format!("  {dest} = alloca {}, align 8", type_name(name)));
+        .push(format!("  {dest} = alloca {}", type_name(name)));
     emit.emit_line(format!(
         "  call void @llvm.memcpy.p0.p0.i64(ptr {dest}, ptr {heap}, i64 {size}, i1 false)"
     ));
@@ -680,7 +680,8 @@ fn struct_size(emit: &mut FnEmit, name: &str) -> String {
 fn heap_copy(emit: &mut FnEmit, name: &str, src: &str) -> Result<String, String> {
     let size = struct_size(emit, name);
     let heap = emit.fresh_tmp();
-    emit.emit_line(format!("  {heap} = call ptr @malloc(i64 {size})"));
+    let alloc = super::allocate_value(emit.di.unwrap(), name, &size);
+    emit.emit_line(format!("  {heap} = call ptr {alloc}"));
     emit.emit_copy_struct_all_fields(&heap, src, name)?;
     Ok(heap)
 }

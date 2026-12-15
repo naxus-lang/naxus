@@ -10,6 +10,29 @@ LLVM 上で動く小さな言語のコンパイラです。**表面構文は Typ
 
 **naxus 本体（Rust）は LLVM にリンクしません。** `.nx` からテキストの LLVM IR（`.ll`）を出し、実行は mise 入りの `lli` / `clang` などに任せます。
 
+## メモリレイアウト
+
+[examples/layout](examples/layout/main.nx) の `Row` には 16 バイト境界の `Vector` を埋め込んでいます。フィールドを宣言順に置き、子の末尾の余白を含めて確保します。
+
+```nx
+console.log(sizeOf<Row>());                // 48
+console.log(alignOf<Row>());               // 16
+console.log(offsetOf<Row>("position"));    // 16
+console.log(offsetOf<Row>("active"));      // 32
+```
+
+値はコンパイル時に `int` に確定します。フィールド名には直接の文字列リテラルを使います。文字列や List の参照先はサイズに含めません。`stdlib/memory/repr` の `@Repr("C")` は数値、数値の固定長配列、C 互換 struct のメモリ配置に対応します。関数の値渡し ABI は対象外です。`stdlib/memory/align` の `@Align(16)` で整列を指定できます。指定値は自然な境界以上、16 以下の 2 のべき乗です。
+
+```sh
+mise run build
+target/debug/naxus layout examples/layout/main.nx
+mise run check-layout
+mise run check-layout-generated
+mise run bench-layout
+```
+
+[ADR 0063](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0063-value-layout.md) に配置規則と対応範囲をまとめています。変更前の IR とオブジェクトは再生成し、同じ版の C ランタイムをリンクしてください。
+
 ## ファイル I/O と NativeHandle
 
 `import { Files } from 'stdlib/io/files';` で `Files` をコンストラクタに注入できます。`this.files.readText("input.nx")` は UTF-8 を検査し、失敗時に `IoError` を送出します。`writeText` は新規作成、`replaceText` は一時ファイルを使った置き換えです。

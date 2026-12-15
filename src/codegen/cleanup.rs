@@ -1,6 +1,6 @@
 //! Temporary values live through the full expression. A binding either adopts
 //! the temporary or takes the previous binding's ownership on this path.
-use super::{Expr, FnEmit, ResolvedDi, ValType, llvm_slots_for_type_name};
+use super::{Expr, FnEmit, ResolvedDi, ValType};
 use std::fmt::Write;
 
 #[cfg(test)]
@@ -29,14 +29,31 @@ fn list_drop(element: &str, value: &str) -> String {
     }
 }
 
-// The backend flattens embedded structs. Walk the actual slots, not byte
-// offsets inferred from a standalone instance of the nested type.
+// Resolve the ownership plan's declaration path only after type layout.
+fn field_indices(di: &ResolvedDi, root: &str, path: &[usize]) -> String {
+    let mut result = String::new();
+    let mut decl = &di.structs[root];
+    for (depth, &i) in path.iter().enumerate() {
+        let f = &decl.fields[i];
+        let mut index = super::llvm_field_begin_index(decl, &f.name, di).expect("checked field");
+        if f.nullable && !matches!(f.type_name.as_str(), "string" | "decimal") {
+            index += 1
+        }
+        write!(result, ", i32 {index}").unwrap();
+        if depth + 1 < path.len() {
+            decl = &di.structs[&f.type_name]
+        }
+    }
+    result
+}
+
 pub(super) fn emit_field_drops(out: &mut String, di: &ResolvedDi, name: &str, base: &str) {
     use naxus_syntax::ownership::Resource::*;
-    for (slot, resource) in di.ownership.fields[name].iter().rev() {
+    for (slot, (path, resource)) in di.ownership.fields[name].iter().enumerate().rev() {
+        let indices = field_indices(di, name, path);
         writeln!(
             out,
-            "  %field.{slot} = getelementptr %{name}, ptr {base}, i32 0, i32 {slot}"
+            "  %field.{slot} = getelementptr %{name}, ptr {base}, i32 0{indices}"
         )
         .unwrap();
         let val = format!("%value.{slot}");
@@ -91,7 +108,7 @@ fn emit_copy(out: &mut String, di: &ResolvedDi, name: &str) {
     .unwrap();
     // Loading an inline array as an aggregate can expand a single 4 KiB
     // copy into thousands of scalar loads/stores. Keep it a block copy.
-    if super::has_inline_array(name, di) {
+    if super::use_block_copy(name, di) {
         writeln!(
             out,
             r#"  %end = getelementptr %{name}, ptr null, i32 1
@@ -107,10 +124,11 @@ fn emit_copy(out: &mut String, di: &ResolvedDi, name: &str) {
         )
         .unwrap();
     }
-    for (slot, r) in &di.ownership.fields[name] {
+    for (slot, (path, r)) in di.ownership.fields[name].iter().enumerate() {
+        let indices = field_indices(di, name, path);
         let clone = match r {
             Resource::Variant(ty) => {
-                writeln!(out,"  %field{slot} = getelementptr %{name}, ptr %dst, i32 0, i32 {slot}\n  call void @nx.variant.clone.{ty}(ptr %field{slot})").unwrap();
+                writeln!(out,"  %field{slot} = getelementptr %{name}, ptr %dst, i32 0{indices}\n  call void @nx.variant.clone.{ty}(ptr %field{slot})").unwrap();
                 continue;
             }
             Resource::String => format!("@naxus_string_dup(ptr %old{slot})"),
@@ -133,13 +151,14 @@ fn emit_copy(out: &mut String, di: &ResolvedDi, name: &str) {
         };
         writeln!(
             out,
-            r#"  %field{slot} = getelementptr %{name}, ptr %dst, i32 0, i32 {slot}
+            r#"  %field{slot} = getelementptr %{name}, ptr %dst, i32 0{indices}
   %old{slot} = load ptr, ptr %field{slot}, align 1
   %new{slot} = call ptr {clone}
   store ptr %new{slot}, ptr %field{slot}, align 1"#
         )
         .unwrap();
     }
+    let alloc = super::allocate_value(di, name, "%size");
     writeln!(
         out,
         r#"  ret void
@@ -147,7 +166,7 @@ fn emit_copy(out: &mut String, di: &ResolvedDi, name: &str) {
 define internal ptr @nx.clone.{name}(ptr %src) {{
   %end = getelementptr %{name}, ptr null, i32 1
   %size = ptrtoint ptr %end to i64
-  %dst = call ptr @malloc(i64 %size)
+  %dst = call ptr {alloc}
   call void @nx.copy.{name}(ptr %dst, ptr %src)
   ret ptr %dst
 }}"#
@@ -271,14 +290,11 @@ impl FnEmit<'_> {
         src: &str,
         nested: &str,
     ) {
-        let di = self.di.expect("checked struct");
-        for (i, ty) in llvm_slots_for_type_name(nested, di).iter().enumerate() {
-            let from = self.struct_field_gep(nested, src, i as u32);
-            let to = self.struct_field_gep(parent, base, offset + i as u32);
-            let value = self.fresh_tmp();
-            self.emit_line(format!("  {value} = load {ty}, ptr {from}"));
-            self.emit_line(format!("  store {ty} {value}, ptr {to}"));
-        }
+        let to = self.struct_field_gep(parent, base, offset);
+        let bytes = self.di.unwrap().layouts[nested].size;
+        self.emit_line(format!(
+            "  call void @llvm.memcpy.p0.p0.i64(ptr {to}, ptr {src}, i64 {bytes}, i1 false)"
+        ));
     }
 
     pub(super) fn own_temp(&mut self, value: &str, ty: &ValType) {

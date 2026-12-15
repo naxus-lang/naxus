@@ -100,7 +100,7 @@ with TemporaryDirectory() as tmp:
         result = run([*cli, *flags], cwd=root, capture_output=True)
         assert result.returncode == 2 and b"error:" in result.stderr, result
     for opt in ("-O0", "-O2"):
-        for case in ("compiler-mini", "generic-methods", "enums", "cqrs", "io/fallback"):
+        for case in ("layout", "compiler-mini", "generic-methods", "enums", "cqrs", "io/fallback"):
             result = compare(case, opt, expected_hits=0)
             assert result[0] == 0, (case, result)
             if case == "io/fallback":

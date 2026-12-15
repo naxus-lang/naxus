@@ -55,6 +55,7 @@ pub struct DecoratorApplication {
 
 #[derive(Debug, Clone, Default)]
 pub struct DecoratorArtifacts {
+    pub layouts: HashMap<String, crate::layout::Options>,
     /// Throw tags follow sorted struct names for deterministic IR.
     pub errors: std::collections::BTreeSet<String>,
     pub http_handlers: HashSet<String>,
@@ -92,6 +93,31 @@ pub(crate) fn process_decorators(
     let used = compose::plan(classes, &applications, definitions, &mut artifacts)?;
     for app in &applications {
         let meta = &definitions[&app.decorator_name].meta;
+        if let Some(role) = meta.get("layout") {
+            let DecoratorSite::Struct { struct_name } = &app.site else {
+                return Err("配置指定は struct 専用です".into());
+            };
+            if structs[struct_name].is_enum() {
+                return Err("enum への配置指定は未対応です".into());
+            }
+            let options = artifacts.layouts.entry(struct_name.clone()).or_default();
+            match (role.as_str(), app.args.as_slice()) {
+                ("representation", [Expr::String(s)]) if s == "C" && !options.c => options.c = true,
+                ("alignment", [Expr::Int(n)])
+                    if *n > 0
+                        && (*n as u64).is_power_of_two()
+                        && *n <= crate::layout::TARGET.max_align as i64
+                        && options.align.is_none() =>
+                {
+                    options.align = Some(*n as u64)
+                }
+                _ => {
+                    return Err(format!(
+                        "{struct_name}: 配置指定が不正または重複しています。表現は C、境界は 1〜16 の 2 のべき乗です"
+                    ));
+                }
+            }
+        }
         if meta.get("interceptor").is_some_and(|s| s == "true")
             && !matches!(&app.site,DecoratorSite::Class{class_name} if classes[class_name].kind==crate::ast::DeclKind::Class)
         {

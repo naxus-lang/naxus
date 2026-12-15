@@ -79,6 +79,34 @@ impl Parser {
         })
     }
 
+    /// Recognize a partially typed offsetOf argument with the normal type parser.
+    pub fn offset_completion(prefix: &str) -> Option<TypeRef> {
+        let (head, partial) = prefix.rsplit_once('"')?;
+        if !partial.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return None;
+        }
+        let mut parser = Self::new(head).ok()?;
+        let i = parser
+            .tokens
+            .iter()
+            .rposition(|t| matches!(&t.token,Token::Ident(s) if s=="offsetOf"))?;
+        if i > 0 && parser.tokens[i - 1].token == Token::Dot {
+            return None;
+        }
+        parser.pos = i + 1;
+        if !parser.check_op("<") {
+            return None;
+        }
+        parser.advance();
+        let tr = parser.parse_type_ref(false).ok()?;
+        if !parser.check_op(">") {
+            return None;
+        }
+        parser.advance();
+        parser.expect(&Token::LParen, "(").ok()?;
+        parser.at_end().then_some(tr)
+    }
+
     pub fn parse_source_file(&mut self) -> Result<SourceFile, ParseError> {
         let mut imports = Vec::new();
         while self.check(&Token::Import) {
@@ -1101,6 +1129,25 @@ impl Parser {
             Token::Ident(name) => {
                 let span = self.current_span();
                 self.advance();
+                // Use the existing typed call AST so specialization substitutes T.
+                if matches!(name.as_str(), "sizeOf" | "alignOf" | "offsetOf")
+                    && self.at_method_type_args()
+                {
+                    let type_args = self.parse_type_args_after_lt(false)?;
+                    self.expect(&Token::LParen, "(")?;
+                    let args = self.parse_call_args()?;
+                    self.expect(&Token::RParen, ")")?;
+                    return Ok(Expr::MethodCall {
+                        receiver: Box::new(Expr::Variable {
+                            name: "#layout".into(),
+                            span: Some(span),
+                        }),
+                        method: name,
+                        type_args,
+                        args,
+                        span: Some(span),
+                    });
+                }
                 if self.check(&Token::LParen) {
                     self.advance();
                     let args = self.parse_call_args()?;

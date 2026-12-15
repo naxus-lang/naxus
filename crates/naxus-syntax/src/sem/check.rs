@@ -235,6 +235,7 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
         }
     }
     entry_run_return_type(di)?;
+    di.layouts = crate::layout::compute(di, crate::layout::TARGET).map_err(Diagnostic::new)?;
     for (name, decl) in &di.structs {
         if decl.type_params.is_empty() {
             di.ownership.layout(name, &di.structs, &di.classes);

@@ -232,13 +232,13 @@ pub fn emit_json_list_fill_functions(
         out.push_str("declare i32 @naxus_list_ptr_try_push(ptr, ptr)\n\n");
     }
     for name in names {
-        emit_json_list_fill_one(out, name);
+        emit_json_list_fill_one(out, di, name);
         out.push('\n');
     }
     Ok(())
 }
 
-fn emit_json_list_fill_one(out: &mut String, struct_name: &str) {
+fn emit_json_list_fill_one(out: &mut String, di: &ResolvedDi, struct_name: &str) {
     let sym = json_list_fill_symbol_name(struct_name);
     let dec = decode_object_symbol_name(struct_name);
     let drop_fields = format!("@naxus_drop_fields_{struct_name}");
@@ -258,7 +258,8 @@ fn emit_json_list_fill_one(out: &mut String, struct_name: &str) {
         "  %row_sz = getelementptr %{struct_name}, ptr null, i32 1\n"
     ));
     out.push_str("  %row_n = ptrtoint ptr %row_sz to i64\n");
-    out.push_str("  %row = call ptr @malloc(i64 %row_n)\n");
+    let alloc = crate::codegen::allocate_value(di, struct_name, "%row_n");
+    out.push_str(&format!("  %row = call ptr {alloc}\n"));
     out.push_str("  %no_row = icmp eq ptr %row, null\n");
     out.push_str("  br i1 %no_row, label %drop_list, label %decode\n\ndecode:\n");
     out.push_str(&format!("  %err = call i8 @{dec}(ptr %elem, ptr %row)\n"));
@@ -342,7 +343,7 @@ fn emit_decode_object_one(
     ));
     out.push_str("  %has_unk = icmp ne i32 %unk, 0\n");
     out.push_str("  br i1 %has_unk, label %fail, label %fill\n\nfill:\n");
-    emit_fill_object(out, di, struct_name, decl, "%obj", &mut 0, "fail")?;
+    emit_fill_object(out, di, "%out", decl, "%obj", &mut 0, "fail")?;
     out.push_str("  ret i8 0\n\nfail:\n  ret i8 1\n}\n");
     Ok(())
 }
@@ -405,7 +406,7 @@ fn emit_one(out: &mut String, di: &ResolvedDi, struct_name: &str) -> Result<(), 
     ));
     out.push_str("  %has_unk = icmp ne i32 %unk, 0\n");
     out.push_str("  br i1 %has_unk, label %drop_root, label %fill\n\nfill:\n");
-    emit_fill_object(out, di, struct_name, decl, "%root", &mut 0, "drop_root")?;
+    emit_fill_object(out, di, "%out", decl, "%root", &mut 0, "drop_root")?;
     out.push_str("  call void @naxus_json_free(ptr %root)\n");
     out.push_str("  ret i8 0\n\ndrop_root:\n");
     out.push_str("  call void @naxus_json_free(ptr %root)\n");
@@ -449,19 +450,25 @@ fn emit_key_globals(out: &mut String, decl: &StructDecl) {
 fn emit_fill_object(
     out: &mut String,
     di: &ResolvedDi,
-    st_name: &str,
+    dest: &str,
     decl: &StructDecl,
     json_obj: &str,
     slot: &mut u32,
     fail: &str,
 ) -> Result<(), String> {
-    // Embedded structs share the root's flattened layout and drop routine.
-    // Keep the JSON path distinct from the destination slot (a parent and
-    // its first child can start at the same slot).
+    // SSA labels are unique across the decoder. GEP indices are local to each parent.
+    let st_name = &decl.name;
+    let mut next = 0u32;
     for (i, field) in decl.fields.iter().enumerate() {
         let key = format!("@naxus.json.key.{}.{i}", decl.name);
+        let index = next;
+        next += 1 + u32::from(
+            field.nullable && !matches!(field.type_name.as_str(), "string" | "decimal"),
+        );
         let Some(sub) = di.structs.get(&field.type_name) else {
-            emit_field(out, st_name, "%out", *slot, field, json_obj, &key, fail)?;
+            emit_field(
+                out, st_name, dest, index, *slot, field, json_obj, &key, fail,
+            )?;
             *slot += 1 + u32::from(
                 field.nullable && !matches!(field.type_name.as_str(), "string" | "decimal"),
             );
@@ -480,7 +487,7 @@ fn emit_fill_object(
                 "  br i1 %null_{path}, label %done_{path}, label %set_{path}\nset_{path}:\n"
             ));
             out.push_str(&format!(
-                "  %tag_{path} = getelementptr %{st_name}, ptr %out, i32 0, i32 {slot}\n"
+                "  %tag_{path} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {index}\n"
             ));
             out.push_str(&format!("  store i8 1, ptr %tag_{path}, align 1\n"));
             *slot += 1;
@@ -495,7 +502,19 @@ fn emit_fill_object(
         out.push_str(&format!(
             "  br i1 %bad_{path}, label %{fail}, label %fill_{path}\nfill_{path}:\n"
         ));
-        emit_fill_object(out, di, st_name, sub, &format!("%{path}"), slot, fail)?;
+        let value = index + u32::from(field.nullable);
+        out.push_str(&format!(
+            "  %dest_{path} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {value}\n"
+        ));
+        emit_fill_object(
+            out,
+            di,
+            &format!("%dest_{path}"),
+            sub,
+            &format!("%{path}"),
+            slot,
+            fail,
+        )?;
         if field.nullable {
             out.push_str(&format!("  br label %done_{path}\ndone_{path}:\n"));
         }
@@ -507,6 +526,7 @@ fn emit_field(
     out: &mut String,
     st_name: &str,
     dest: &str,
+    index: u32,
     slot_start: u32,
     field: &StructField,
     json_obj: &str,
@@ -533,7 +553,7 @@ fn emit_field(
             "  br i1 %jsonnull_{slot_start}, label %null_{slot_start}, label %set_{slot_start}\n"
         ));
         out.push_str(&format!("null_{slot_start}:\n"));
-        store_null(out, st_name, dest, slot_start, field);
+        store_null(out, st_name, dest, index, slot_start, field);
         out.push_str(&format!("  br label %done_{slot_start}\n"));
         out.push_str(&format!("set_{slot_start}:\n"));
     } else {
@@ -545,24 +565,24 @@ fn emit_field(
         ));
     }
     if field.type_name == "List" {
-        emit_json_list_field(out, st_name, dest, slot_start, field, fail)?;
+        emit_json_list_field(out, st_name, dest, index, slot_start, field, fail)?;
         out.push_str(&format!("done_{slot_start}:\n"));
         return Ok(());
     }
     if field.type_name == "Map" {
-        emit_json_map_field(out, st_name, dest, slot_start, field, fail)?;
+        emit_json_map_field(out, st_name, dest, index, slot_start, field, fail)?;
         out.push_str(&format!("done_{slot_start}:\n"));
         return Ok(());
     }
     match field.type_name.as_str() {
         "decimal" => {
             let i = slot_start;
-            out.push_str(&format!("  %dec_{i} = call ptr @naxus_json_decimal(ptr %atom_{i})\n  %baddec_{i} = icmp eq ptr %dec_{i}, null\n  br i1 %baddec_{i}, label %{fail}, label %decok_{i}\ndecok_{i}:\n  %dslot_{i} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {i}\n  store ptr %dec_{i}, ptr %dslot_{i}\n"));
+            out.push_str(&format!("  %dec_{i} = call ptr @naxus_json_decimal(ptr %atom_{i})\n  %baddec_{i} = icmp eq ptr %dec_{i}, null\n  br i1 %baddec_{i}, label %{fail}, label %decok_{i}\ndecok_{i}:\n  %dslot_{i} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {index}\n  store ptr %dec_{i}, ptr %dslot_{i}\n"));
         }
-        "string" => store_string(out, st_name, dest, slot_start, field.nullable, fail)?,
-        "int" => store_int(out, st_name, dest, slot_start, field.nullable)?,
-        "double" => store_double(out, st_name, dest, slot_start, field.nullable)?,
-        "boolean" => store_bool(out, st_name, dest, slot_start, field.nullable)?,
+        "string" => store_string(out, st_name, dest, index, slot_start, field.nullable, fail)?,
+        "int" => store_int(out, st_name, dest, index, slot_start, field.nullable)?,
+        "double" => store_double(out, st_name, dest, index, slot_start, field.nullable)?,
+        "boolean" => store_bool(out, st_name, dest, index, slot_start, field.nullable)?,
         other => return Err(format!("Json.decode 未対応のフィールド型: {other}")),
     }
     out.push_str(&format!("  br label %done_{slot_start}\n"));
@@ -574,6 +594,7 @@ fn emit_json_list_field(
     out: &mut String,
     st_name: &str,
     dest: &str,
+    index: u32,
     slot_start: u32,
     field: &StructField,
     fail: &str,
@@ -600,12 +621,12 @@ fn emit_json_list_field(
     let storage = if elem == "decimal" { "string" } else { elem };
     let list_slot = if field.nullable {
         out.push_str(&format!(
-            "  %ltag_{slot_start} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot_start}\n"
+            "  %ltag_{slot_start} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {index}\n"
         ));
         out.push_str(&format!("  store i8 1, ptr %ltag_{slot_start}, align 1\n"));
-        slot_start + 1
+        index + 1
     } else {
-        slot_start
+        index
     };
     // Publish the handle first so the owner can drop partially filled collections.
     out.push_str(&format!(
@@ -646,6 +667,7 @@ fn emit_json_map_field(
     out: &mut String,
     st_name: &str,
     dest: &str,
+    index: u32,
     slot_start: u32,
     field: &StructField,
     fail: &str,
@@ -675,12 +697,12 @@ fn emit_json_map_field(
     out.push_str(&format!("mapfill_{slot_start}:\n"));
     let map_slot = if field.nullable {
         out.push_str(&format!(
-            "  %mtag_{slot_start} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot_start}\n"
+            "  %mtag_{slot_start} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {index}\n"
         ));
         out.push_str(&format!("  store i8 1, ptr %mtag_{slot_start}, align 1\n"));
-        slot_start + 1
+        index + 1
     } else {
-        slot_start
+        index
     };
     out.push_str(&format!(
         "  %mmap_{slot_start} = call ptr @naxus_map_new()\n"
@@ -703,17 +725,24 @@ fn emit_json_map_field(
     Ok(())
 }
 
-fn store_null(out: &mut String, st_name: &str, dest: &str, slot: u32, field: &StructField) {
+fn store_null(
+    out: &mut String,
+    st_name: &str,
+    dest: &str,
+    index: u32,
+    slot: u32,
+    field: &StructField,
+) {
     if (field.type_name == "List" || field.type_name == "Map") && field.nullable {
         let tag = format!("%ntag_lm_{slot}");
         out.push_str(&format!(
-            "  {tag} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot}\n"
+            "  {tag} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {index}\n"
         ));
         out.push_str(&format!("  store i8 0, ptr {tag}, align 1\n"));
         let val = format!("%nul_lm_{slot}");
         out.push_str(&format!(
             "  {val} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {}\n",
-            slot + 1
+            index + 1
         ));
         out.push_str(&format!("  store ptr null, ptr {val}, align 8\n"));
         return;
@@ -721,14 +750,14 @@ fn store_null(out: &mut String, st_name: &str, dest: &str, slot: u32, field: &St
     if matches!(field.type_name.as_str(), "string" | "decimal") && field.nullable {
         let gep = format!("%nul_{slot}");
         out.push_str(&format!(
-            "  {gep} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot}\n"
+            "  {gep} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {index}\n"
         ));
         out.push_str(&format!("  store ptr null, ptr {gep}, align 8\n"));
         return;
     }
     let tag = format!("%ntag_{slot}");
     out.push_str(&format!(
-        "  {tag} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot}\n"
+        "  {tag} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {index}\n"
     ));
     out.push_str(&format!("  store i8 0, ptr {tag}, align 1\n"));
 }
@@ -737,6 +766,7 @@ fn store_string(
     out: &mut String,
     st_name: &str,
     dest: &str,
+    index: u32,
     slot: u32,
     nullable: bool,
     fail: &str,
@@ -761,7 +791,7 @@ fn store_string(
         out.push_str(&format!("sstore_{slot}:\n"));
     }
     out.push_str(&format!(
-        "  %sval_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot}\n"
+        "  %sval_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {index}\n"
     ));
     out.push_str(&format!(
         "  %snew_{slot} = call ptr @naxus_string_from_cstr(ptr %scstr_{slot})\n"
@@ -782,6 +812,7 @@ fn store_int(
     out: &mut String,
     st_name: &str,
     dest: &str,
+    index: u32,
     slot: u32,
     nullable: bool,
 ) -> Result<(), String> {
@@ -790,12 +821,12 @@ fn store_int(
     ));
     if nullable {
         out.push_str(&format!(
-            "  %itag_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot}\n"
+            "  %itag_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {index}\n"
         ));
         out.push_str(&format!("  store i8 1, ptr %itag_{slot}, align 1\n"));
         out.push_str(&format!(
             "  %ivalp_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {}\n",
-            slot + 1
+            index + 1
         ));
         out.push_str(&format!(
             "  %i64_{slot} = fptosi double %inum_{slot} to i64\n"
@@ -805,7 +836,7 @@ fn store_int(
         ));
     } else {
         out.push_str(&format!(
-            "  %ivalp_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot}\n"
+            "  %ivalp_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {index}\n"
         ));
         out.push_str(&format!(
             "  %i64_{slot} = fptosi double %inum_{slot} to i64\n"
@@ -821,6 +852,7 @@ fn store_double(
     out: &mut String,
     st_name: &str,
     dest: &str,
+    index: u32,
     slot: u32,
     nullable: bool,
 ) -> Result<(), String> {
@@ -829,16 +861,16 @@ fn store_double(
     ));
     if nullable {
         out.push_str(&format!(
-            "  %dtag_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot}\n"
+            "  %dtag_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {index}\n"
         ));
         out.push_str(&format!("  store i8 1, ptr %dtag_{slot}, align 1\n"));
         out.push_str(&format!(
             "  %dval_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {}\n",
-            slot + 1
+            index + 1
         ));
     } else {
         out.push_str(&format!(
-            "  %dval_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot}\n"
+            "  %dval_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {index}\n"
         ));
     }
     out.push_str(&format!(
@@ -851,6 +883,7 @@ fn store_bool(
     out: &mut String,
     st_name: &str,
     dest: &str,
+    index: u32,
     slot: u32,
     nullable: bool,
 ) -> Result<(), String> {
@@ -860,16 +893,16 @@ fn store_bool(
     out.push_str(&format!("  %bi8_{slot} = trunc i32 %bnum_{slot} to i8\n"));
     if nullable {
         out.push_str(&format!(
-            "  %btag_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot}\n"
+            "  %btag_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {index}\n"
         ));
         out.push_str(&format!("  store i8 1, ptr %btag_{slot}, align 1\n"));
         out.push_str(&format!(
             "  %bval_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {}\n",
-            slot + 1
+            index + 1
         ));
     } else {
         out.push_str(&format!(
-            "  %bval_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {slot}\n"
+            "  %bval_{slot} = getelementptr %{st_name}, ptr {dest}, i32 0, i32 {index}\n"
         ));
     }
     out.push_str(&format!(
@@ -893,6 +926,7 @@ mod tests {
 
     fn test_di(row: StructDecl) -> ResolvedDi {
         ResolvedDi {
+            layouts: Default::default(),
             ownership: Default::default(),
             classes: HashMap::new(),
             structs: HashMap::from([(row.name.clone(), row)]),
@@ -973,7 +1007,7 @@ mod tests {
     }
 
     #[test]
-    fn nested_fields_use_the_same_flat_slots_as_the_drop_callback() {
+    fn nested_destinations_have_local_indices_and_unique_labels() {
         let mut row = collections_row();
         let nested = StructDecl {
             variants: Vec::new(),
@@ -994,13 +1028,19 @@ mod tests {
         di.structs.insert(nested.name.clone(), nested);
         let mut out = String::new();
         emit_json_decode_object_functions(&mut out, &di, &BTreeSet::from(["Row".into()])).unwrap();
-        // Inner = { tag, list, tag, map }; the second Inner adds its own tag.
-        for slot in [1, 3, 6, 8] {
+        // Row = { Inner, present, Inner }. Both children have local slots 1 and 3.
+        for index in [0, 1, 2] {
             assert!(out.contains(&format!(
-                "getelementptr %Row, ptr %out, i32 0, i32 {slot}\n"
+                "getelementptr %Row, ptr %out, i32 0, i32 {index}\n"
             )));
         }
-        assert!(!out.contains("getelementptr %Inner"));
+        for field in [0, 1] {
+            for index in [1, 3] {
+                assert!(out.contains(&format!(
+                    "getelementptr %Inner, ptr %dest_obj_{field}, i32 0, i32 {index}\n"
+                )));
+            }
+        }
         assert_eq!(out.matches("ptr @naxus.json.key.Inner.0)").count(), 2);
     }
 

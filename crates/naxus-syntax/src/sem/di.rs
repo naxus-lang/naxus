@@ -23,6 +23,7 @@ const ENTRY_METHOD: &str = "run";
 
 #[derive(Debug, Clone)]
 pub struct ResolvedDi {
+    pub layouts: crate::layout::Layouts,
     pub native_releases: HashMap<String, String>,
     pub ownership: crate::ownership::Plan,
     pub classes: HashMap<String, ClassDecl>,
@@ -180,6 +181,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
             .insert("PgAdapter".into(), ("open".into(), "close".into()));
     }
     let di = ResolvedDi {
+        layouts: Default::default(),
         native_releases: super::decorators::native_releases(program, &definitions, &classes)?,
         ownership: Default::default(),
         classes,

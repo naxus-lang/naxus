@@ -162,7 +162,8 @@ impl FnEmit<'_> {
         } else {
             size
         };
-        self.emit_line(format!("  {ptr} = call ptr @malloc(i64 {bytes})"));
+        let alloc = super::allocate_value(self.di.unwrap(), &layout, &bytes);
+        self.emit_line(format!("  {ptr} = call ptr {alloc}"));
         self.emit_line(format!("  {failed} = icmp eq ptr {ptr}, null"));
         let oom = self.fresh_label("object.oom");
         let ready = self.fresh_label("object.ready");

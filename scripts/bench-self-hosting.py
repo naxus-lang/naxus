@@ -40,6 +40,15 @@ with TemporaryDirectory(dir="out") as tmp:
     if (getrusage(RUSAGE_SELF, &usage)) abort();
     printf("%ld ", usage.ru_maxrss);"""))
     programs = {}
+    if "--before" in sys.argv:
+        # Compare a previous executable with its matching C storage implementation.
+        before, old_list = sys.argv[sys.argv.index("--before")+1:]
+        ir = root/"before.ll"
+        run([before, "compile", root/"main.nx", "-o", ir], check=True)
+        programs["before"] = root/"before"
+        run([clang_path(), "-O2", "-Wno-override-module", ir, clock, old_list,
+             *[f"runtime/naxus_{n}.c" for n in ("rt","io","json","map")],
+             *(["-liconv"] if sys.platform == "darwin" else []), "-o", programs["before"]], check=True)
     for mode in ("range", "mixed", "text"):
         if mode != "range":
             (root/"token.nx").write_text(token.replace("end: int;", "end: int; text: string;"))
@@ -71,7 +80,8 @@ with TemporaryDirectory(dir="out") as tmp:
         for i in range(8):
             rust.append(int(check_output([Path("target/release/examples/syntax-dump").resolve(), "--bench"],cwd=root))/1e6)
             keys = list(programs)
-            for key in keys[i%4:]+keys[:i%4]:
+            shift = i % len(keys)
+            for key in keys[shift:]+keys[:shift]:
                 rss, ns, count = map(int, check_output([programs[key]],cwd=root).split())
                 totals.add(count)
                 if i:

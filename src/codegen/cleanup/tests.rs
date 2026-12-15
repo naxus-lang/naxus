@@ -112,6 +112,7 @@ fn balanced_allocations_on_move_loop_and_partial_decode() {
         }
         void *tracked_malloc(size_t n);
         void tracked_free(void *p);
+        #define aligned_alloc(a,n) count(aligned_alloc(a,n))
         #define malloc(n) tracked_malloc(n)
         #define calloc(n, s) count(calloc(n, s))
         #define realloc(p, n) resize(p, n)

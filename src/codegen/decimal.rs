@@ -23,7 +23,7 @@ impl FnEmit<'_> {
         self.start_block(fail);
         let payload = self.fresh_tmp();
         self.entry_allocas
-            .push(format!("  {payload} = alloca %DecimalError, align 8"));
+            .push(format!("  {payload} = alloca %DecimalError"));
         let code = if let Some(status) = status {
             let raw = self.fresh_tmp();
             let code = self.fresh_tmp();

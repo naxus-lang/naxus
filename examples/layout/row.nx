@@ -1,0 +1,9 @@
+import { Vector } from './vector.nx';
+import { Repr } from 'stdlib/memory/repr';
+
+@Repr("C")
+struct Row {
+  id: int;
+  position: Vector;
+  active: u8;
+}

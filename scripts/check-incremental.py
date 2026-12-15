@@ -54,6 +54,11 @@ with TemporaryDirectory() as tmp:
     for example in examples:
         compare(example, "cache miss")
         compare(example, "cache hit")
+    before = compare("layout", "cache hit")
+    edit("examples/layout/vector.nx", "@Align(16)", "@Align(8)")
+    after = compare("layout", "parsed=1 ")
+    assert before != after and b"@naxus_console_log_int(i64 32)" in after
+    compare("layout", "cache hit")
     compare("enums", "cache miss", stack=True)
     compare("enums", "cache hit", stack=True)
     compare("enums", "cache hit")

@@ -188,6 +188,14 @@ void naxus_list_ptr_push(void *list, void *ptr) {
     (void)naxus_list_ptr_try_push(list, ptr);
 }
 
+/* The stride includes tail padding. A multiple of 16 can carry an
+ * over-aligned row. Preserve that guarantee through growth, clone and pop
+ * without adding per-element metadata or changing the list ABI. */
+static void *allocate_rows(size_t stride, size_t rows) {
+    size_t bytes = stride * rows; /* checked by the growth path */
+    return stride % 16 == 0 ? aligned_alloc(16, bytes) : malloc(bytes);
+}
+
 /* Only for trivially copyable values. Keep the representation of existing
  * JSON rows. The argument can point into this very list. */
 void naxus_list_value_push(void *list, const void *row, size_t size) {
@@ -197,7 +205,7 @@ void naxus_list_value_push(void *list, const void *row, size_t size) {
     if (!l->cap) l->stride = size;
 #endif
     if (!l->stride) {
-        void *copy = malloc(size);
+        void *copy = allocate_rows(size, 1);
         if (!copy) abort();
         memcpy(copy, row, size);
         if (!naxus_list_ptr_try_push(l, copy)) abort();
@@ -207,7 +215,7 @@ void naxus_list_value_push(void *list, const void *row, size_t size) {
     if (l->len == l->cap) {
         if (l->cap > SIZE_MAX / size / 2 || size > SIZE_MAX / 8) abort();
         size_t cap = l->cap ? l->cap * 2 : 8;
-        unsigned char *next = malloc(cap * size);
+        unsigned char *next = allocate_rows(size, cap);
         if (!next) abort();
         if (l->len) memcpy(next, l->data, l->len * size);
         memcpy(next + l->len * size, row, size);
@@ -223,7 +231,7 @@ void naxus_list_value_push(void *list, const void *row, size_t size) {
 /* pop, replace and take_at pass ownership to their callers. */
 static void *owned_row(NaxusListPtr *l, size_t i) {
     if (!l->stride) return l->items[i];
-    void *row = malloc(l->stride);
+    void *row = allocate_rows(l->stride, 1);
     if (!row) abort();
     return memcpy(row, l->data + i * l->stride, l->stride);
 }

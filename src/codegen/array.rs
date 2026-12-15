@@ -92,7 +92,7 @@ impl FnEmit<'_> {
         self.start_block(fail);
         let payload = self.fresh_tmp();
         self.entry_allocas
-            .push(format!("  {payload} = alloca %BoundsError, align 8"));
+            .push(format!("  {payload} = alloca %BoundsError"));
         self.emit_line(format!("  store i64 {code}, ptr {payload}"));
         self.throw_payload(payload, "BoundsError")?;
         self.start_block(ok);

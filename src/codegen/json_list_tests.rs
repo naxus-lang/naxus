@@ -24,6 +24,7 @@ fn json_list_decode_frees_rows_on_success_and_mid_array_failure() {
         }
         void *tracked_malloc(size_t n);
         void tracked_free(void *p);
+        #define aligned_alloc(a,n) count(aligned_alloc(a,n))
         #define malloc(n) tracked_malloc(n)
         #define calloc(n, s) count(calloc(n, s))
         #define realloc(p, n) resize(p, n)

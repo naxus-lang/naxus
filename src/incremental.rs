@@ -63,6 +63,7 @@ struct Manifest {
 fn action_id(bytes: &[u8]) -> Hash {
     let mut hash = Sha256::new();
     hash.update(env!("NAXUS_BUILD_ID"));
+    hash.update(crate::codegen::target_header().unwrap_or_default());
     hash.update(bytes);
     hash.finalize().into()
 }

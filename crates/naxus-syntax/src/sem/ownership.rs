@@ -11,6 +11,8 @@ use crate::sem::types::{MethodTypes, ValType, infer_expr};
 #[derive(Clone, Default)]
 pub(super) struct Ownership {
     pub moved: HashSet<String>,
+    loans: Vec<super::references::Loan>,
+    without_initializer: HashSet<String>,
     borrowed: HashSet<String>,
     pattern_loans: HashSet<String>,
     // 借用先がスコープを抜けるまで、所有元を短いスコープへ移せない。
@@ -29,6 +31,98 @@ fn is_non_copy_type(ty: &ValType) -> bool {
 }
 
 impl Ownership {
+    pub fn check_access(
+        &mut self,
+        expr: &Expr,
+        types: &mut MethodTypes<'_>,
+    ) -> Result<(), Diagnostic> {
+        let count = self.loans.len();
+        super::references::Access {
+            loans: &mut self.loans,
+            types,
+            without_initializer: &self.without_initializer,
+            borrowed: &self.borrowed,
+            owners: &self.borrowed_owners,
+        }
+        .visit(expr, false)?;
+        self.loans.truncate(count);
+        Ok(())
+    }
+    pub fn has_loans(&self) -> bool {
+        !self.loans.is_empty()
+    }
+    // Loan edges always point to earlier bindings. One reverse pass
+    // retains the complete dependency chain of a returned borrow or view.
+    pub fn expire(&mut self, live: &super::liveness::Live) {
+        if self.loans.is_empty() {
+            return;
+        }
+        let mut needed = self.borrowed_owners.clone();
+        for l in self.loans.iter().rev() {
+            if live.contains(&l.holder) || needed.contains(&l.holder) {
+                needed.insert(l.owner.clone());
+            }
+        }
+        self.loans
+            .retain(|l| live.contains(&l.holder) || needed.contains(&l.holder));
+    }
+    pub fn keep_reference(
+        &mut self,
+        name: &str,
+        init: Option<&Expr>,
+        types: &mut MethodTypes<'_>,
+        ty: &ValType,
+    ) -> Result<(), Diagnostic> {
+        let e = init.ok_or_else(|| Diagnostic::new("参照・view には初期化式が必要です"))?;
+        if matches!(e, Expr::Variable { .. }) && !matches!(ty, ValType::Slice(_))
+            || matches!(ty, ValType::View(_)) && !matches!(e, Expr::New { .. })
+        {
+            return Err(Diagnostic::new(
+                "参照・view の初期化には借用式、参照返却、view の構築が必要です",
+            ));
+        }
+        let mut loans = super::references::sources(e, types, ty)?;
+        for l in &mut loans {
+            l.holder = name.into()
+        }
+        self.loans.extend(loans);
+        Ok(())
+    }
+    pub fn return_reference(
+        &self,
+        e: &Expr,
+        types: &mut MethodTypes<'_>,
+        ty: &ValType,
+    ) -> Result<(), Diagnostic> {
+        let mut roots: HashSet<_> = super::references::sources(e, types, ty)?
+            .into_iter()
+            .map(|l| l.owner)
+            .collect();
+        for l in self.loans.iter().rev() {
+            if roots.contains(&l.holder) {
+                roots.insert(l.owner.clone());
+            }
+        }
+        for n in &roots {
+            if matches!(types.params.get(n), Some(ValType::MutRef(_)))
+                || matches!(types.params.get(n), Some(ValType::Ref(_)))
+                    && matches!(ty, ValType::Ref(_))
+            {
+                continue;
+            }
+            if matches!(
+                types.locals.get(n),
+                Some(ValType::Ref(_) | ValType::MutRef(_))
+            ) && self.loans.iter().any(|l| &l.holder == n)
+            {
+                continue;
+            }
+            return Err(Diagnostic::new(format!(
+                "参照返却の元は明示的な参照引数に限定されます: {n}"
+            )));
+        }
+        Ok(())
+    }
     pub fn match_subject(&mut self, subject: &Expr, binding: Option<&str>) {
         self.borrow_source(subject);
         if let Some(name) = binding {
@@ -266,6 +360,9 @@ impl Ownership {
         params: &HashSet<String>,
         where_at: &str,
     ) -> Result<(), Diagnostic> {
+        if init.is_none() {
+            self.without_initializer.insert(name.into());
+        }
         if matches!(ty, ValType::Slice(_) | ValType::Array { .. }) && init.is_none() {
             return Err(err(where_at, "Array と Slice の宣言には初期化式が必要です"));
         }
@@ -286,6 +383,11 @@ impl Ownership {
                         where_at,
                         "借用したコレクションは所有元のフィールドを通じて参照してください",
                     ));
+                }
+                if super::references::root(expr).is_none()
+                    && !matches!(expr,Expr::Field{object,..} if matches!(object.as_ref(),Expr::This))
+                {
+                    return Err(err(where_at, "一時値のフィールドを借用できません"));
                 }
                 self.borrowed.insert(name.to_owned());
                 if self.pattern_source(expr).is_some() {
@@ -320,13 +422,13 @@ impl Ownership {
         at: &str,
     ) -> Result<(), Diagnostic> {
         match expr {
-            Expr::Variable { name, .. } if extents.named_sequence(name) => {
-                self.borrowed_owners.insert(name.clone());
-                Ok(())
-            }
+            Expr::Variable { name, .. } if extents.named_sequence(name) => Ok(()),
             Expr::MethodCall {
                 receiver, method, ..
             } if method == "slice" => self.borrow_slice(receiver, extents, at),
+            Expr::Field { object, .. } if matches!(object.as_ref(), Expr::Variable { .. }) => {
+                Ok(())
+            }
             Expr::Ternary {
                 then_expr,
                 else_expr,
@@ -406,7 +508,7 @@ impl Ownership {
                 format!("借用した変数 `{name}` の所有権を {operation} で移動できません"),
             ));
         }
-        if self.borrowed_owners.contains(name) {
+        if self.borrowed_owners.contains(name) || self.loans.iter().any(|l| l.owner == name) {
             return Err(err(
                 where_at,
                 format!("変数 `{name}` は借用中のため所有権を移動できません"),
@@ -439,7 +541,10 @@ pub enum Action {
 }
 
 pub fn binding(expr: &Expr, ty: &ValType) -> Action {
-    if matches!(ty, ValType::Slice(_)) {
+    if matches!(
+        ty,
+        ValType::View(_) | ValType::Slice(_) | ValType::Ref(_) | ValType::MutRef(_)
+    ) {
         return Action::Borrow;
     }
     if matches!(ty, ValType::Array { .. })
@@ -477,7 +582,10 @@ pub fn temporary(expr: &Expr, ty: &ValType) -> Option<Action> {
             | ValType::MapInstance { .. }
     );
     match expr {
-        Expr::Call { callee, .. } if *ty == ValType::Decimal && callee != "#decimal" => {
+        Expr::Call { callee, .. }
+            if *ty == ValType::Decimal
+                && !matches!(callee.as_str(), "#decimal" | "#deref" | "#rawRead") =>
+        {
             Some(Action::Drop)
         }
         Expr::Binary { .. } if *ty == ValType::Decimal => Some(Action::Drop),

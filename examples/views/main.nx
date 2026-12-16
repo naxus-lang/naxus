@@ -1,0 +1,36 @@
+import { Position } from './position.nx';
+import { PositionView } from './position-view.nx';
+
+class App {
+  x(p: MutRef<Position>): MutRef<int> {
+    return &mut p.x;
+  }
+
+  choose(a: Ref<Position>, b: Ref<Position>, first: boolean): Ref<Position> {
+    if (first) { return a; }
+    return b;
+  }
+
+  show(v: PositionView): void {
+    console.log(v.title.length());
+    console.log(v.point.x + v.data[0] + v.count);
+  }
+
+  run() {
+    let p = new Position { x: 1, y: 2 };
+    let q = new Position { x: 4, y: 5 };
+    let x = this.x(&mut p);
+    *x = 7;
+    let title = "point";
+    let values = [10, 20, 30];
+    let selected = this.choose(&p, &q, true);
+    let summary = new PositionView {
+      point: selected, title: &title, data: values.slice(0, 2), count: 2
+    };
+    this.show(summary);
+    let next = this.x(&mut p);
+    *next = 8;
+    console.log(p.x);
+    return 0.0;
+  }
+}

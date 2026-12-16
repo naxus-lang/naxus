@@ -27,6 +27,7 @@ pub struct ResolvedDi {
     pub native_releases: HashMap<String, String>,
     pub ownership: crate::ownership::Plan,
     pub classes: HashMap<String, ClassDecl>,
+    pub views: HashMap<String, StructDecl>,
     pub structs: HashMap<String, StructDecl>,
     pub extern_fns: HashMap<String, FunctionAst>,
     pub providers: Vec<String>,
@@ -80,6 +81,9 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
     if classes.contains_key("Error") || structs.contains_key("Error") {
         return Err("Error は送出エラーの借用に使う組み込み型です".into());
     }
+    // Views have no owning representation, including inside a namespace or DI provider.
+    let (views, mut structs): (HashMap<_, _>, HashMap<_, _>) =
+        structs.into_iter().partition(|(_, s)| s.is_view);
     let definitions = super::decorators::collect_definitions(&classes)?;
     let policies = super::decorators::class_rules::expand(
         &mut classes,
@@ -181,6 +185,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
             .insert("PgAdapter".into(), ("open".into(), "close".into()));
     }
     let di = ResolvedDi {
+        views,
         layouts: Default::default(),
         native_releases: super::decorators::native_releases(program, &definitions, &classes)?,
         ownership: Default::default(),

@@ -120,7 +120,7 @@ pub fn load_with(entry: &Path, loader: &mut dyn SourceLoader) -> Result<Program,
             return Err(format!("extern type {name} は既存の型と重複しています"));
         }
     }
-    for name in ["Array", "Slice", "NativeHandle"] {
+    for name in ["Array", "Slice", "NativeHandle", "Ref", "MutRef", "Ptr"] {
         if classes.contains_key(name) || structs.contains_key(name) {
             return Err(format!("{name} は組み込みの型名です"));
         }
@@ -542,7 +542,12 @@ fn validate_all_struct_fields(
         native_releases: Default::default(),
         ownership: Default::default(),
         classes: HashMap::new(),
-        structs: structs.clone(),
+        views: Default::default(),
+        structs: structs
+            .clone()
+            .into_iter()
+            .filter(|(_, s)| !s.is_view)
+            .collect(),
         extern_fns: HashMap::new(),
         providers: vec![],
         scope_providers: Default::default(),
@@ -610,6 +615,13 @@ fn validate_all_struct_fields(
                 ));
             }
         }
+        if st.is_view
+            && (!st.type_params.is_empty() || !st.decorators.is_empty() || st.fields.is_empty())
+        {
+            return Err(format!(
+                "{path}: view にはフィールドが必要です。型引数・デコレータは使えません"
+            ));
+        }
         let mut fields = HashSet::new();
         for field in &mut st.fields {
             if !fields.insert(&field.name) {
@@ -624,6 +636,10 @@ fn validate_all_struct_fields(
                     field.name, d.message
                 )
             };
+            if st.is_view {
+                crate::sem::types::view_field_type(&di, field).map_err(diagnostic)?;
+                continue;
+            }
             validate_struct_field_type(&di.structs[name], field, &di).map_err(diagnostic)?;
             if st.type_params.is_empty()
                 && matches!(field.type_name.as_str(), LIST_BUILTIN | MAP_BUILTIN)

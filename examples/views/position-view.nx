@@ -1,0 +1,8 @@
+import { Position } from './position.nx';
+
+view PositionView {
+  point: Ref<Position>;
+  title: Ref<string>;
+  data: Slice<int>;
+  count: int;
+}

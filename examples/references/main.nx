@@ -1,0 +1,43 @@
+import { Position } from './position.nx';
+
+class App {
+  read(value: Ref<Position>): int {
+    return value.x;
+  }
+
+  move(value: MutRef<Position>): void {
+    value.x = value.x + 1;
+  }
+
+  increment(value: MutRef<int>): void {
+    *value = *value + 1;
+  }
+
+  run() {
+    let p = new Position { x: 1, y: 2 };
+    this.move(&mut p);
+    console.log(this.read(&p));
+    {
+      let x = &mut p.x;
+      let y = &mut p.y;
+      this.increment(x);
+      *y = *x + 1;
+    }
+    let items = new List<Position> {};
+    items.add(p);
+    {
+      let first = &mut items[0];
+      first.x = first.x + 10;
+    }
+    console.log(items[0].x);
+    let a = [1, 2, 3];
+    this.increment(&mut a[1]);
+    unsafe {
+      let ptr = addressOf(&mut a);
+      let second = ptrAdd(ptr, 1);
+      *second = *second + 1;
+    }
+    console.log(a[1]);
+    return 0.0;
+  }
+}

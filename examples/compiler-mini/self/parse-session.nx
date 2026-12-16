@@ -150,6 +150,7 @@ object ParseSession {
     let kind = tokens[at].kind;
     let sign = kind == TokenKind.Minus;
     if (kind == TokenKind.Plus) { sign = true; }
+    if (kind == TokenKind.Star) { sign = true; }
     if (sign) {
       this.pos = at + 1;
       let arg = this.unary(tokens, nodes);

@@ -10,6 +10,35 @@ LLVM 上で動く小さな言語のコンパイラです。**表面構文は Typ
 
 **naxus 本体（Rust）は LLVM にリンクしません。** `.nx` からテキストの LLVM IR（`.ll`）を出し、実行は mise 入りの `lli` / `clang` などに任せます。
 
+## 明示的な参照とポインタ
+
+[実行例](examples/references/main.nx) では参照を使って struct、List の行、配列の要素を更新します。従来の引数渡しと添字の値コピーは維持しています。
+
+```nx
+move(p: MutRef<Position>): void { p.x = p.x + 1; }
+read(p: Ref<Position>): int { return p.x; }
+```
+
+`this.move(&mut position)` で直接更新し、`this.read(&position)` で共有して読み取ります。`let row = &items[i];` で struct の行を借りると、最後に row を使う文まで List の変更や移動はできません。最後の使用後は同じブロック内で更新できます。
+
+```nx
+x(p: MutRef<Position>): MutRef<int> { return &mut p.x; }
+```
+
+```nx
+let n = this.x(&mut p);
+*n = 7;
+console.log(p.x);
+```
+
+明示的な参照引数に由来する参照を返せます。候補が複数あればすべて保護します。[view の実行例](examples/views/main.nx) では `Ref<Position>`、`Ref<string>`、`Slice<int>`、数値をまとめて同期メソッドに渡します。view 自体の返却や所有フィールドへの保存はできません。[ADR 0065](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0065-nll-reference-returns-and-views.md) を参照してください。
+
+生ポインタは `unsafe { let p = addressOf(&mut values); let q = ptrAdd(p, 1); *q = 30; }` のように扱います。この例では初期化済みの int 配列に 2 要素以上必要です。範囲、寿命、整列、アクセス権は実装者が保証します。[ADR 0064](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0064-lexical-references.md) に制約をまとめています。
+
+- `mise run aot-references` は通常の実行・範囲外の例外・生ポインタ・解放と診断を確認します。
+- `mise run check-borrows-generated` は危険なコードの拒否を check と compile で照合します。
+- `mise run bench-references` は ECS 更新、大きな行、文字列付きの行を比較します。`mise run bench-self-hosting` の reference は expect 内でトークンを借ります。
+
 ## メモリレイアウト
 
 [examples/layout](examples/layout/main.nx) の `Row` には 16 バイト境界の `Vector` を埋め込んでいます。フィールドを宣言順に置き、子の末尾の余白を含めて確保します。

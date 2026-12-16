@@ -420,7 +420,7 @@ elif suite == "arrays":
         ("let b: Array<int, 3> = a;", "一致しません"),
         ("let b = [1, false];", "同じ型"),
         ("let b = a[2];", "範囲外"),
-        ("let s = a.slice(0, 2); a[0] = 5;", "借用中"),
+        ("let s = a.slice(0, 2); a[0] = 5; console.log(s[0]);", "借用中"),
     ]:
         reject("class App { run() { let a = [1, 2]; " + stmt + " return 0.0; } }", reason)
 

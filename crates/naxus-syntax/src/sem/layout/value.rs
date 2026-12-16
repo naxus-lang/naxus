@@ -236,7 +236,7 @@ pub fn compute(di: &ResolvedDi, target: TargetLayout) -> Result<Layouts, String>
 /// Field-name completion uses the same generic expansion as a layout query.
 pub fn complete_fields(di: &ResolvedDi, tr: &TypeRef) -> Vec<String> {
     let mut extra = HashMap::new();
-    let Some(decl) = di.structs.get(&tr.name) else {
+    let Some(decl) = di.structs.get(&tr.name).or_else(|| di.views.get(&tr.name)) else {
         return vec![];
     };
     let decl = if !tr.type_args.is_empty() {
@@ -267,7 +267,7 @@ pub fn query(
     let (name, type_args) = split_angle_type(ty).unwrap_or_else(|| (ty.clone(), vec![]));
     let tr = TypeRef { name, type_args };
     let name = match tr.name.as_str() {
-        "Array" | "Slice" | "List" | "Map" => {
+        "Ref" | "MutRef" | "Ptr" | "Array" | "Slice" | "List" | "Map" => {
             resolve_type_ref(di, &tr).map_err(|e| e.message)?;
             tr.name.clone()
         }
@@ -295,7 +295,9 @@ pub fn query(
         active: HashSet::new(),
         done: Layouts::new(),
     };
-    let layout = if matches!(name.as_str(), "Array" | "Slice") {
+    let layout = if matches!(name.as_str(), "Ref" | "MutRef" | "Ptr") {
+        TypeLayout::scalar(TARGET.pointer, TARGET.pointer)
+    } else if matches!(name.as_str(), "Array" | "Slice") {
         TARGET.sequence(&name, &tr.type_args)?
     } else {
         match di.layouts.get(&name) {

@@ -26,6 +26,7 @@ pub(super) fn with_object_layouts(di: &ResolvedDi) -> ResolvedDi {
         out.structs.insert(
             name.clone(),
             StructDecl {
+                is_view: false,
                 variants: Vec::new(),
                 application: None,
                 decorators: Vec::new(),
@@ -242,6 +243,9 @@ impl FnEmit<'_> {
         };
         for ((v, got), p) in values.into_iter().zip(&m.params) {
             match got {
+                ValType::View(_) | ValType::Ref(_) | ValType::MutRef(_) | ValType::Ptr(_) => {
+                    arg_vals.push(format!("ptr {v}"))
+                }
                 ValType::Double => arg_vals.push(format!("double {v}")),
                 ValType::Array { .. }
                 | ValType::Slice(_)

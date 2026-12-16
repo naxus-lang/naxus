@@ -114,6 +114,7 @@ pub struct MatchArm {
 )]
 #[derive(Debug, Clone)]
 pub struct StructDecl {
+    pub is_view: bool,
     pub variants: Vec<EnumVariant>,
     /// Concrete type arguments, independent of the LLVM layout name.
     pub application: Option<TypeRef>,

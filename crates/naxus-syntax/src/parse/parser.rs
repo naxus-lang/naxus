@@ -34,6 +34,7 @@ pub struct Parser {
     prec: HashMap<String, i32>,
     in_constructor: bool,
     in_namespace: bool,
+    unsafe_context: bool,
     constants: Vec<(String, Expr)>,
     in_field_map: bool,
 }
@@ -74,9 +75,106 @@ impl Parser {
             prec,
             in_constructor: false,
             in_namespace: false,
+            unsafe_context: false,
             constants: Vec::new(),
             in_field_map: false,
         })
+    }
+
+    /// Resolve a typed reference parameter/local, or a loan of a named typed
+    /// variable. Only inspect declarations visible at the unfinished dot.
+    pub fn reference_completion(prefix: &str) -> Option<TypeRef> {
+        let mut p = Self::new(prefix).ok()?;
+        let end = p.tokens.iter().rposition(|t| t.token == Token::Dot)?;
+        if !matches!(
+            p.tokens.get(end + 1).map(|t| &t.token),
+            Some(Token::Ident(_)) | None
+        ) || p.tokens.len() > end + 2
+        {
+            return None;
+        }
+        let Token::Ident(receiver) = p.tokens.get(end.checked_sub(1)?)?.token.clone() else {
+            return None;
+        };
+        let mut types = HashMap::new();
+        let mut scopes = Vec::new();
+        for i in 0..end {
+            p.pos = i;
+            match p.token_at(0)? {
+                Token::LBrace => scopes.push(types.clone()),
+                Token::RBrace => {
+                    types = scopes.pop().unwrap_or_default();
+                    if scopes.len() <= 1 {
+                        types.clear()
+                    }
+                }
+                Token::Ident(name) if p.token_at(1) == Some(&Token::Colon) => {
+                    let name = name.clone();
+                    p.pos += 2;
+                    if let Ok(tr) = p.parse_type_ref(false) {
+                        types.insert(name, tr);
+                    }
+                }
+                Token::Let => {
+                    if let Ok(Stmt::Let {
+                        name,
+                        init: Some(init),
+                        ..
+                    }) = p.parse_let_stmt()
+                    {
+                        match init {
+                            Expr::New {
+                                type_name,
+                                type_args,
+                                ..
+                            } => {
+                                types.insert(
+                                    name,
+                                    TypeRef {
+                                        name: type_name,
+                                        type_args,
+                                    },
+                                );
+                            }
+                            Expr::Call { callee, args }
+                                if matches!(callee.as_str(), "#ref" | "#mut") =>
+                            {
+                                let item = match &args[0] {
+                                    Expr::Variable { name, .. } => {
+                                        types.get(name).map(format_type_ref)
+                                    }
+                                    Expr::Index { object, .. } => {
+                                        super::super::sem::references::root(object)
+                                            .and_then(|n| types.get(n))
+                                            .and_then(|t| t.type_args.first().cloned())
+                                    }
+                                    _ => None,
+                                };
+                                if let Some(item) = item {
+                                    types.insert(
+                                        name,
+                                        TypeRef {
+                                            name: "Ref".into(),
+                                            type_args: vec![item],
+                                        },
+                                    );
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        let tr = types.get(&receiver)?;
+        if !matches!(tr.name.as_str(), "Ref" | "MutRef") {
+            return Some(tr.clone());
+        }
+        Self::new(tr.type_args.first()?)
+            .ok()?
+            .parse_type_ref(false)
+            .ok()
     }
 
     /// Recognize a partially typed offsetOf argument with the normal type parser.
@@ -120,7 +218,9 @@ impl Parser {
             Some(Token::Ident(name)) if name == "namespace" => Some(DeclKind::Namespace),
             _ => None,
         };
-        let decl = if self.check(&Token::Struct) {
+        let decl = if self.check(&Token::Struct)
+            || matches!(self.token_at(0),Some(Token::Ident(n)) if n=="view")
+        {
             FileDecl::Struct(self.parse_struct_decl(decorators)?)
         } else if decorators.is_empty()
             && matches!(self.token_at(0),Some(Token::Ident(s)) if s=="enum")
@@ -179,6 +279,7 @@ impl Parser {
         }
         self.expect(&Token::RBrace, "}")?;
         Ok(StructDecl {
+            is_view: false,
             name,
             variants,
             application: None,
@@ -189,7 +290,8 @@ impl Parser {
     }
 
     fn parse_struct_decl(&mut self, decorators: Vec<Decorator>) -> Result<StructDecl, ParseError> {
-        self.expect(&Token::Struct, "struct")?;
+        let is_view = !self.check(&Token::Struct);
+        self.advance();
         let name = self.expect_type_name("struct 名")?;
         let type_params = self.parse_type_params()?;
         let mut fields = Vec::new();
@@ -233,6 +335,7 @@ impl Parser {
             return Err(self.err_here("struct には 1 個以上のフィールドが必要です"));
         }
         Ok(StructDecl {
+            is_view,
             variants: Vec::new(),
             application: None,
             decorators,
@@ -638,6 +741,15 @@ impl Parser {
     }
 
     fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
+        if matches!(self.token_at(0), Some(Token::Ident(n)) if n=="unsafe")
+            && self.token_at(1) == Some(&Token::LBrace)
+        {
+            self.advance();
+            let prev = std::mem::replace(&mut self.unsafe_context, true);
+            let block = self.parse_block()?;
+            self.unsafe_context = prev;
+            return Ok(Stmt::Block(block));
+        }
         if self.starts_match() {
             return self.parse_match();
         }
@@ -872,6 +984,20 @@ impl Parser {
             return Ok(lhs);
         }
         match lhs {
+            Expr::Field { ref object, .. } if !matches!(object.as_ref(), Expr::This) => {
+                self.advance();
+                Ok(Expr::Call {
+                    callee: "#setField".into(),
+                    args: vec![lhs, self.parse_assignment()?],
+                })
+            }
+            Expr::Call { ref callee, .. } if matches!(callee.as_str(), "#deref" | "#rawRead") => {
+                self.advance();
+                Ok(Expr::Call {
+                    callee: "#store".into(),
+                    args: vec![lhs, self.parse_assignment()?],
+                })
+            }
             Expr::Variable { name, .. } => {
                 self.advance();
                 let rhs = self.parse_assignment()?;
@@ -981,6 +1107,26 @@ impl Parser {
     }
 
     fn parse_unary(&mut self) -> Result<Expr, ParseError> {
+        if self.check_op("&") || self.check_op("*") {
+            let deref = self.check_op("*");
+            self.advance();
+            let op = if deref {
+                if self.unsafe_context {
+                    "#rawRead"
+                } else {
+                    "#deref"
+                }
+            } else if matches!(self.token_at(0),Some(Token::Ident(n)) if n=="mut") {
+                self.advance();
+                "#mut"
+            } else {
+                "#ref"
+            };
+            return Ok(Expr::Call {
+                callee: op.into(),
+                args: vec![self.parse_unary()?],
+            });
+        }
         if self.check_op("-") || self.check_op("~") {
             let minus = self.check_op("-");
             self.advance();
@@ -1129,6 +1275,19 @@ impl Parser {
             Token::Ident(name) => {
                 let span = self.current_span();
                 self.advance();
+                if self.unsafe_context && name == "ptrCast" && self.at_method_type_args() {
+                    let ty = self.parse_type_args_after_lt(false)?;
+                    let [dest] = ty.as_slice() else {
+                        return Err(self.err_here("ptrCast には型引数が1個必要です"));
+                    };
+                    self.expect(&Token::LParen, "(")?;
+                    let args = self.parse_call_args()?;
+                    self.expect(&Token::RParen, ")")?;
+                    return Ok(Expr::Call {
+                        callee: format!("#ptrCast:{dest}"),
+                        args,
+                    });
+                }
                 // Use the existing typed call AST so specialization substitutes T.
                 if matches!(name.as_str(), "sizeOf" | "alignOf" | "offsetOf")
                     && self.at_method_type_args()
@@ -1152,7 +1311,15 @@ impl Parser {
                     self.advance();
                     let args = self.parse_call_args()?;
                     self.expect(&Token::RParen, ")")?;
-                    Ok(Expr::Call { callee: name, args })
+                    let callee = if matches!(name.as_str(), "addressOf" | "ptrAdd") {
+                        if !self.unsafe_context {
+                            return Err(self.err_here("ポインタ演算には unsafe が必要です"));
+                        }
+                        format!("#{name}")
+                    } else {
+                        name
+                    };
+                    Ok(Expr::Call { callee, args })
                 } else if self.check(&Token::LBrace) {
                     self.advance();
                     let fields = self.parse_struct_lit_fields(false)?.fields;

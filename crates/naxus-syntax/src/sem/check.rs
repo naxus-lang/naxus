@@ -345,7 +345,10 @@ fn check_method(
         for (name, ty) in &param_types {
             extents.bind(name, ty, None);
         }
+        let live = std::cell::OnceCell::new();
         let mut ctx = MethodCheck {
+            body: &method.body,
+            live: &live,
             uses: &mut uses,
             extents,
             class,
@@ -401,6 +404,8 @@ fn check_method(
 }
 
 struct MethodCheck<'a> {
+    body: &'a Block,
+    live: &'a std::cell::OnceCell<super::liveness::Liveness>,
     uses: &'a mut Uses,
     class: &'a ClassDecl,
     di: &'a mut ResolvedDi,
@@ -437,6 +442,14 @@ fn check_block(
     let mut child = ctx.child();
     let mut returns = false;
     for (index, stmt) in block.stmts.iter().enumerate() {
+        if child.ownership.has_loans()
+            && let Some(live) = child
+                .live
+                .get_or_init(|| super::liveness::Liveness::analyze(child.body))
+                .before(stmt)
+        {
+            child.ownership.expire(live)
+        }
         // return 後の到達不能な文も、従来どおり移動後参照などを診断する。
         if matches!(
             check_stmt(&mut child, stmt, where_at)
@@ -457,6 +470,8 @@ fn check_block(
 impl MethodCheck<'_> {
     fn child(&mut self) -> MethodCheck<'_> {
         MethodCheck {
+            body: self.body,
+            live: self.live,
             uses: self.uses,
             class: self.class,
             di: self.di,
@@ -514,6 +529,9 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
             };
             let inferred = init
                 .as_ref()
+                .filter(|e| {
+                    !(matches!(resolved_ann, Some(ValType::Ptr(_))) && matches!(e, Expr::Null))
+                })
                 .map(|e| check_expr(ctx, e, where_at))
                 .transpose()?;
             if let Some(root) = init.as_ref().and_then(|e| borrowed_chain(ctx, e)) {
@@ -543,6 +561,25 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
             };
             if init.is_none() && matches!(ty, ValType::Tag(_)) {
                 return Err(err(where_at, "enum には初期値が必要です"));
+            }
+            if matches!(
+                ty,
+                ValType::Slice(_) | ValType::View(_) | ValType::Ref(_) | ValType::MutRef(_)
+            ) {
+                let mut types = MethodTypes {
+                    uses: None,
+                    extents: &ctx.extents,
+                    class: ctx.class,
+                    di: ctx.di,
+                    extra_structs: ctx.projection_structs,
+                    params: ctx.param_types.clone(),
+                    locals: ctx.local_types.clone(),
+                };
+                ctx.ownership
+                    .keep_reference(name, init.as_ref(), &mut types, &ty)?;
+            }
+            if matches!(ty, ValType::Ptr(_)) && init.is_none() {
+                return Err(err(where_at, "Ptr の初期化が必要です"));
             }
             ctx.ownership.bind(
                 name,
@@ -620,6 +657,18 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
                 }
             }
             let ty = check_expr(ctx, expr, where_at)?;
+            if matches!(ty, ValType::Ref(_) | ValType::MutRef(_)) {
+                let mut types = MethodTypes {
+                    uses: None,
+                    extents: &ctx.extents,
+                    class: ctx.class,
+                    di: ctx.di,
+                    extra_structs: ctx.projection_structs,
+                    params: ctx.param_types.clone(),
+                    locals: ctx.local_types.clone(),
+                };
+                ctx.ownership.return_reference(expr, &mut types, &ty)?;
+            }
             if matches!(expr, Expr::This)
                 && crate::sem::object::is_runtime_object(ctx.di, ctx.class)
             {
@@ -882,6 +931,7 @@ fn check_expr(
         params: ctx.param_types.clone(),
         locals: ctx.local_types.clone(),
     };
+    ctx.ownership.check_access(expr, &mut types)?;
     ctx.ownership.check_uses(expr, &mut types, where_at)?;
     if let Expr::Assign { name, value } = expr {
         if name == "this" {

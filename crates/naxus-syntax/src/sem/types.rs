@@ -31,6 +31,10 @@ const KV_BUILTIN: &str = "Kv";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ValType {
+    View(String),
+    Ref(Box<ValType>),
+    MutRef(Box<ValType>),
+    Ptr(Box<ValType>),
     /// Opaque, borrowed payload of a thrown struct.
     Error,
     /// Payload-free enum. Enums with payloads use the owned aggregate ABI.
@@ -75,7 +79,35 @@ pub enum ValType {
     Void,
 }
 
+pub fn view_field_type(di: &ResolvedDi, f: &StructField) -> Result<ValType, Diagnostic> {
+    let t = resolve_type_ref(
+        di,
+        &TypeRef {
+            name: f.type_name.clone(),
+            type_args: f.type_args.clone(),
+        },
+    )?;
+    if f.nullable
+        || !matches!(
+            t,
+            ValType::Ref(_)
+                | ValType::Slice(_)
+                | ValType::Bool
+                | ValType::Int
+                | ValType::Number(_)
+                | ValType::Double
+        )
+    {
+        return Err(Diagnostic::new(
+            "view には Ref・Slice・数値・boolean だけを保持できます",
+        ));
+    }
+    Ok(t)
+}
 fn resolve_named_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagnostic> {
+    if di.views.contains_key(type_name) {
+        return Ok(ValType::View(type_name.into()));
+    }
     if let Some(v) = primitive_name_to_val(type_name) {
         if v != ValType::Native {
             return Ok(v);
@@ -97,6 +129,11 @@ fn resolve_named_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagn
 fn resolve_method_return_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagnostic> {
     if let Some((name, type_args)) = split_angle_type(type_name) {
         return resolve_type_ref(di, &TypeRef { name, type_args });
+    }
+    if di.views.contains_key(type_name) {
+        return Err(Diagnostic::new(
+            "view は返却できません。所有する struct を返してください",
+        ));
     }
     let base = type_name.to_owned();
     if let Some(v) = primitive_name_to_val(&base) {
@@ -128,6 +165,16 @@ pub fn method_arg_assignable(expected: &ValType, got: &ValType) -> bool {
 /// `let x: List<UserRow> = …` の注釈型。
 pub fn resolve_type_ref(di: &ResolvedDi, tr: &TypeRef) -> Result<ValType, Diagnostic> {
     match tr.name.as_str() {
+        "Ref" | "MutRef" | "Ptr" => {
+            let [arg] = tr.type_args.as_slice() else {
+                return Err(Diagnostic::new("参照には型引数が1個必要です"));
+            };
+            if tr.name == "Ptr" && arg == "void" {
+                return Ok(ValType::Ptr(Box::new(ValType::Void)));
+            }
+            let inner = resolve_method_param_type(di, arg)?;
+            super::references::reference(&tr.name, inner)
+        }
         "Array" | "Slice" => super::array::sequence_type(&tr.name, &tr.type_args),
         LIST_BUILTIN | MAP_BUILTIN => resolve_field_inner(
             &StructField {
@@ -159,6 +206,10 @@ pub fn resolve_type_ref(di: &ResolvedDi, tr: &TypeRef) -> Result<ValType, Diagno
 /// 診断用の型表示（匿名 struct を `{ id: int, … }` 形式で出す）。
 pub fn format_val_type(ty: &ValType) -> String {
     match ty {
+        ValType::View(n) => n.clone(),
+        ValType::Ref(t) => format!("Ref<{}>", format_val_type(t)),
+        ValType::MutRef(t) => format!("MutRef<{}>", format_val_type(t)),
+        ValType::Ptr(t) => format!("Ptr<{}>", format_val_type(t)),
         ValType::NativeHandle(tag) => format!("NativeHandle<{tag}>"),
         ValType::Array { element, len } => format!("Array<{}, {len}>", element.name()),
         ValType::Slice(element) => format!("Slice<{}>", element.name()),
@@ -243,6 +294,9 @@ fn resolve_field_inner(
     extra: Option<&HashMap<String, StructDecl>>,
 ) -> Result<ValType, Diagnostic> {
     match field.type_name.as_str() {
+        name if di.views.contains_key(name) => {
+            Err(Diagnostic::new("view を所有フィールドに保持できません"))
+        }
         "Slice" => Err(Diagnostic::new(
             "借用した Slice をフィールドに保持できません",
         )),
@@ -608,6 +662,9 @@ fn finish_method_return_ty(
     check_runtime_result: bool,
     where_at: &str,
 ) -> Result<ValType, Diagnostic> {
+    if matches!(ty, ValType::View(_) | ValType::Ptr(_)) {
+        return Err(Diagnostic::new("view・ポインタは返却できません"));
+    }
     if matches!(ty, ValType::Slice(_)) {
         return Err(Diagnostic::new(format!(
             "{where_at}: 借用した Slice は返せません。Array を返してください"
@@ -799,6 +856,9 @@ fn resolve_method_param_type(di: &ResolvedDi, type_name: &str) -> Result<ValType
     } else {
         type_name
     };
+    if nullable && di.views.contains_key(base) {
+        return Err(Diagnostic::new("nullable view は使用できません"));
+    }
     if nullable && di.structs.get(base).is_some_and(StructDecl::is_enum) {
         return Err(Diagnostic::new("nullable enum は未対応です"));
     }
@@ -874,7 +934,9 @@ fn return_type_from_stmt(
         } => {
             let ty = if let Some(tr) = type_ann {
                 let ann = resolve_type_ref(ctx.di, tr)?;
-                if let Some(init) = init {
+                if let Some(init) = init
+                    && !(matches!(ann, ValType::Ptr(_)) && matches!(init, Expr::Null))
+                {
                     let got = infer_expr(ctx, init, where_at)?;
                     if !val_types_assignable(ctx.di, &ann, &got) {
                         return Err(Diagnostic::new(format!(
@@ -996,6 +1058,12 @@ fn infer_anon_struct_lit(
     let mut out = Vec::with_capacity(fields.len());
     for (name, expr) in fields {
         let ty = infer_expr(ctx, expr, where_at)?;
+        if matches!(
+            ty,
+            ValType::View(_) | ValType::Ref(_) | ValType::MutRef(_) | ValType::Slice(_)
+        ) {
+            return Err(err(where_at, "借用値は匿名 struct に保持できません"));
+        }
         out.push((name.clone(), ty));
     }
     Ok(ValType::AnonStruct(out))
@@ -1129,13 +1197,19 @@ fn infer_receiver(
             if matches!(op.as_str(), "==" | "!=") {
                 if matches!(right.as_ref(), Expr::Null) {
                     let lt = infer_expr(ctx, left, where_at)?;
-                    if lt == ValType::Native || nullable_inner(&lt).is_some() {
+                    if matches!(lt, ValType::Ptr(_))
+                        || lt == ValType::Native
+                        || nullable_inner(&lt).is_some()
+                    {
                         return Ok(ValType::Bool);
                     }
                 }
                 if matches!(left.as_ref(), Expr::Null) {
                     let rt = infer_expr(ctx, right, where_at)?;
-                    if rt == ValType::Native || nullable_inner(&rt).is_some() {
+                    if matches!(rt, ValType::Ptr(_))
+                        || rt == ValType::Native
+                        || nullable_inner(&rt).is_some()
+                    {
                         return Ok(ValType::Bool);
                     }
                 }
@@ -1230,6 +1304,9 @@ fn infer_receiver(
                 ));
             }
             let tt = infer_expr(ctx, then_expr, where_at)?;
+            if matches!(tt, ValType::View(_) | ValType::Ref(_) | ValType::MutRef(_)) {
+                return Err(err(where_at, "参照は条件式から取り出せません"));
+            }
             let et = infer_expr(ctx, else_expr, where_at)?;
             if tt != et {
                 return Err(err(where_at, "三項演算子の両分支の型が一致しません"));
@@ -1290,6 +1367,24 @@ fn infer_receiver(
                 return Ok(ValType::ClassInstance(ty_name.to_string()));
             }
             let ot = infer_expr(ctx, object, where_at)?;
+            if let ValType::View(n) = &ot {
+                let f = ctx.di.views[n]
+                    .fields
+                    .iter()
+                    .find(|f| f.name == *field)
+                    .ok_or_else(|| err(where_at, "view にフィールドがありません"))?;
+                return view_field_type(ctx.di, f);
+            }
+            let via_ref = super::references::root(object).is_some_and(|n| {
+                matches!(
+                    ctx.locals.get(n).or_else(|| ctx.params.get(n)),
+                    Some(ValType::Ref(_) | ValType::MutRef(_))
+                )
+            }) || matches!(ot, ValType::Ref(_) | ValType::MutRef(_));
+            let ot = match ot {
+                ValType::Ref(t) | ValType::MutRef(t) => *t,
+                other => other,
+            };
             if let ValType::ClassInstance(class_name) = ot {
                 let nested = ctx.di.classes.get(&class_name).ok_or_else(|| {
                     err(where_at, format!("クラスが見つかりません: {class_name}"))
@@ -1326,7 +1421,21 @@ fn infer_receiver(
                     "フィールドアクセスは struct 変数に対してのみできます（MVP）",
                 ));
             };
-            struct_field_val_type_in_ctx(ctx, &struct_name, field)
+            let t = struct_field_val_type_in_ctx(ctx, &struct_name, field)?;
+            if via_ref
+                && matches!(
+                    t,
+                    ValType::ListInstance { .. }
+                        | ValType::MapInstance { .. }
+                        | ValType::Nullable(_)
+                )
+            {
+                return Err(err(
+                    where_at,
+                    "参照経由でコレクション・nullable は取り出せません",
+                ));
+            }
+            Ok(t)
         }
         Expr::StructLit { type_name, .. } => Err(err(
             where_at,
@@ -1343,6 +1452,40 @@ fn infer_receiver(
             field_map,
             span,
         } => {
+            if let Some(view) = ctx.di.views.get(type_name) {
+                if !type_args.is_empty()
+                    || !entries.is_empty()
+                    || field_map.is_some()
+                    || view.fields.len() != struct_fields.len()
+                {
+                    return Err(err(where_at, "view の全フィールドを指定してください"));
+                }
+                let mut seen = std::collections::HashSet::new();
+                for (n, e) in struct_fields {
+                    let f = view
+                        .fields
+                        .iter()
+                        .find(|f| f.name == *n)
+                        .ok_or_else(|| err(where_at, "未知の view フィールド"))?;
+                    let t = view_field_type(ctx.di, f)?;
+                    if !seen.insert(n) || infer_expr(ctx, e, where_at)? != t {
+                        return Err(err(
+                            where_at,
+                            "view のフィールドが重複しているか型が一致しません",
+                        ));
+                    }
+                    if matches!(t, ValType::Slice(_))
+                        && !matches!(e, Expr::Variable { .. })
+                        && !matches!(e,Expr::MethodCall{receiver,method,..} if method=="slice" && matches!(receiver.as_ref(),Expr::Variable{..}))
+                    {
+                        return Err(err(
+                            where_at,
+                            "view の Slice には名前のある参照元が必要です",
+                        ));
+                    }
+                }
+                return Ok(ValType::View(type_name.clone()));
+            }
             if type_name == "Array" {
                 if !struct_fields.is_empty() || field_map.is_some() || !entries.is_empty() {
                     return Err(err(
@@ -1430,6 +1573,10 @@ fn infer_receiver(
                 && !matches!(receiver.as_ref(), Expr::This)
             {
                 let ty = infer_receiver(ctx, receiver, where_at)?;
+                let ty = match ty {
+                    ValType::Ref(t) | ValType::MutRef(t) => *t,
+                    other => other,
+                };
                 if matches!(ty, ValType::Array { .. } | ValType::Slice(_)) {
                     if !type_args.is_empty() {
                         return Err(span_diag(span, "配列操作に型引数は指定できません"));
@@ -1799,6 +1946,9 @@ fn infer_receiver(
             }
 
             infer_callee_return(ctx.di, recv, m, ctx.extra_structs)
+        }
+        Expr::Call { callee, args } if super::references::operation(callee) => {
+            super::references::infer(ctx, callee, args, where_at)
         }
         Expr::Call { callee, args, .. } => {
             if callee == "#decimal" {
@@ -2387,6 +2537,8 @@ fn infer_index(
     where_at: &str,
 ) -> Result<ValType, Diagnostic> {
     let ot = match infer_expr(ctx, object, where_at)? {
+        ValType::Ref(t) if !write => *t,
+        ValType::MutRef(t) if !write || matches!(*t, ValType::Array { .. }) => *t,
         ValType::Nullable(inner)
             if matches!(
                 inner.as_ref(),
@@ -2402,7 +2554,7 @@ fn infer_index(
         ValType::Slice(_) if write => return Err(err(where_at, "Slice は読み取り専用です")),
         ValType::Array { .. }
             if write
-                && !matches!(object, Expr::Variable { name, .. } if ctx.locals.contains_key(name)) =>
+                && !matches!(object, Expr::Variable { name, .. } if ctx.locals.contains_key(name)||matches!(ctx.params.get(name),Some(ValType::MutRef(_)))) =>
         {
             return Err(err(
                 where_at,
@@ -3022,6 +3174,7 @@ pub(super) fn register_error(
     ctx.extra_structs
         .entry(name.into())
         .or_insert_with(|| StructDecl {
+            is_view: false,
             variants: Vec::new(),
             application: None,
             name: name.into(),

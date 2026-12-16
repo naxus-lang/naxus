@@ -58,6 +58,7 @@ pub(super) fn emit_list_index(
 ) -> Result<(String, ValType), String> {
     let (list, list_ty) = emit.emit_expr(object)?;
     let list_ty = match list_ty {
+        ValType::Ref(t) | ValType::MutRef(t) => *t,
         ValType::Nullable(inner)
             if matches!(
                 inner.as_ref(),
@@ -104,6 +105,10 @@ pub(super) fn emit_index_assign(
 ) -> Result<(), String> {
     let (coll, coll_ty) = emit.emit_expr(object)?;
     let (idx, _) = emit.emit_expr(index)?;
+    let coll_ty = match coll_ty {
+        ValType::MutRef(t) => *t,
+        t => t,
+    };
     if matches!(coll_ty, ValType::Array { .. }) {
         let (ptr, ty) = emit.checked_element(&coll, &coll_ty, &idx)?;
         let (val, _) = emit.emit_expr(value)?;
@@ -129,6 +134,10 @@ pub(super) fn try_indexed_field(
 ) -> Result<(String, ValType), String> {
     let (coll, coll_ty) = emit.emit_expr(object)?;
     let (idx, _) = emit.emit_expr(index)?;
+    let coll_ty = match coll_ty {
+        ValType::Ref(t) | ValType::MutRef(t) => *t,
+        t => t,
+    };
     let (element, struct_name) = match coll_ty {
         ValType::ListInstance { element_type, .. } => {
             let len = list_len(emit, &coll, &element_type);
@@ -352,7 +361,7 @@ fn is_struct(name: &str) -> bool {
     )
 }
 
-fn list_len(emit: &mut FnEmit, list: &str, element: &str) -> String {
+pub(super) fn list_len(emit: &mut FnEmit, list: &str, element: &str) -> String {
     let tmp = emit.fresh_tmp();
     let func = match storage_type(element) {
         "string" => "naxus_list_string_len",
@@ -440,7 +449,7 @@ fn load_list_copy(
     }
 }
 
-fn list_element_ptr(
+pub(super) fn list_element_ptr(
     emit: &mut FnEmit,
     list: &str,
     index: &str,

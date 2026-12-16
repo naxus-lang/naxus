@@ -383,19 +383,19 @@ fn slices_cannot_escape_or_mutate_their_source() {
             "再代入",
         ),
         (
-            "bad(): void { let a=[1]; let s=a.slice(0,1); if(true){ a[0]=0; } }",
+            "bad(): void { let a=[1]; let s=a.slice(0,1); if(true){ a[0]=0; } console.log(s.length()); }",
             "借用中",
         ),
         (
-            "bad(): void { let a=[1]; let s=a.slice(0,1); for(let i=0;i<1;i=i+1){a[i]=2;} }",
+            "bad(): void { let a=[1]; let s=a.slice(0,1); for(let i=0;i<1;i=i+1){a[i]=2;} console.log(s.length()); }",
             "借用中",
         ),
         (
-            "bad(): void { let a=[1]; let b=[2]; let s=true?a.slice(0,1):b.slice(0,1); b[0]=0; }",
+            "bad(): void { let a=[1]; let b=[2]; let s=true?a.slice(0,1):b.slice(0,1); b[0]=0; console.log(s.length()); }",
             "借用中",
         ),
         (
-            "bad(): void { let a=[1]; let s=a.slice(0,1); let t=s.slice(0,0); a[0]=0; }",
+            "bad(): void { let a=[1]; let s=a.slice(0,1); let t=s.slice(0,0); a[0]=0; console.log(t.length()); }",
             "借用中",
         ),
         ("bad(): void { let s = new List<Slice<int>> {}; }", "Slice"),

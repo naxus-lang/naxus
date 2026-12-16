@@ -104,6 +104,10 @@ pub(super) struct Extents(std::collections::HashMap<String, Option<i64>>);
 impl Extents {
     pub(super) fn bind(&mut self, name: &str, ty: &ValType, init: Option<&Expr>) {
         let len = match ty {
+            ValType::Ref(t) | ValType::MutRef(t) => match t.as_ref() {
+                ValType::Array { len, .. } => Some(i64::from(*len)),
+                _ => return,
+            },
             ValType::Array { len, .. } => Some(i64::from(*len)),
             ValType::Slice(_) => init.and_then(|e| self.length(e)),
             _ => return,
@@ -176,7 +180,7 @@ impl Extents {
     }
 }
 
-fn bounds_error(ctx: &mut MethodTypes<'_>) -> Result<(), Diagnostic> {
+pub(super) fn bounds_error(ctx: &mut MethodTypes<'_>) -> Result<(), Diagnostic> {
     super::types::register_error(ctx, "BoundsError", "stdlib/collections/bounds-error")
 }
 

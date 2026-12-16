@@ -40,6 +40,7 @@ pub use sem::numeric::Numeric;
 pub use sem::object::{object_field_type, object_layout_fields, returns_receiver, runtime_object};
 pub use sem::overload::select_method;
 pub use sem::ownership;
+pub use sem::references::operation as reference_operation;
 pub use sem::string::StringMethod;
 pub use sem::tuple::{
     TUPLE_BUILTIN, tuple_field_name, tuple_monomorph_decl, tuple_monomorph_name,
@@ -49,7 +50,7 @@ pub use sem::types::{
     HTTP_HANDLE_METHOD, HTTP_REQUEST_STRUCT, HTTP_RESPONSE_STRUCT, HTTP_SERVE_METHOD, ValType,
     entry_run_return_type, extern_param_types, extern_return_type, infer_method_return,
     json_list_element, method_arg_assignable, method_decl_return_type, method_param_types,
-    method_return_type, nullable_inner, struct_field_decl_type,
+    method_return_type, nullable_inner, resolve_type_ref, struct_field_decl_type, view_field_type,
 };
 
 pub use ast::Program;

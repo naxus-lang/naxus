@@ -213,6 +213,7 @@ fn expand_decl<'a>(
         }
     }
     Ok(StructDecl {
+        is_view: false,
         variants: Vec::new(),
         application: Some(TypeRef {
             name: decl.name.clone(),
@@ -378,6 +379,13 @@ pub(crate) fn concrete_type(
     }
     if let Some((base, mut args)) = split_angle_type(ty) {
         match base.as_str() {
+            "Ref" | "MutRef" | "Ptr" if args.len() == 1 => {
+                if base == "Ptr" && args[0] == "void" {
+                    return Ok("Ptr<void>".into());
+                }
+                let item = concrete_type(map, structs, &args[0], active)?;
+                return Ok(format!("{base}<{item}>"));
+            }
             "Array" | "Slice" => {
                 return super::array::sequence_type(&base, &args)
                     .map(|t| super::types::format_val_type(&t));

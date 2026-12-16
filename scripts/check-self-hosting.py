@@ -101,6 +101,8 @@ def normalize(src, lines):
             output.append("bin " + text)
         elif tag == "Unary":
             visit(l)
+            if text == "*":
+                output.append("call #deref 1")
             if text == "-":
                 if output[-1].startswith("int "):
                     output[-1] = f"int {-int(output[-1][4:])}"
@@ -146,9 +148,9 @@ def cases():
                 "class X {f(){let = 3;}}", "class X {f(){return 1", 'class X {f(){return "猫',
                 "class X {f(){let x = 1 + ;}}", "class X {f(){return 1;}\n//猫", "//😀\n☃"]:
         yield src, False
-    for expr in ["", "1 +", "(a", "f(a,)", "this.", "a b", "a + ☃", '"猫\n', "f((b)", "a + )", "1 + * b"]:
+    for expr in ["", "1 +", "(a", "f(a,)", "this.", "a b", "a + ☃", '"猫\n', "f((b)", "a + )", "1 + * b", "1 + *"]:
         for prefix in ["", "// 日本語\n", "// 結合é😀\r\n", "\n\t"]:
-            yield prefix + wrap(expr), False
+            yield prefix + wrap(expr), expr == "1 + * b"
 
     def expression(depth):
         if not depth or rng.randrange(4) == 0:

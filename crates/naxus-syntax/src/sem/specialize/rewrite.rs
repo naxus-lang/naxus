@@ -56,7 +56,7 @@ impl Rewrite<'_> {
         substitute_type_ref(ty, self.params, self.args)
     }
     fn collection(&mut self, base: &str, args: &mut [String]) -> Result<(), Diagnostic> {
-        if !matches!(base, "List" | "Map") {
+        if !matches!(base, "List" | "Map" | "Ref" | "MutRef" | "Ptr") {
             return Ok(());
         }
         let Some(types) = self.types.as_deref_mut() else {

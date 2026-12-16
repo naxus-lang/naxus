@@ -596,6 +596,7 @@ mod tests {
 
     fn row_decl() -> StructDecl {
         StructDecl {
+            is_view: false,
             variants: Vec::new(),
             application: None,
             decorators: vec![],
@@ -704,6 +705,7 @@ mod tests {
     #[test]
     fn list_empty_is_not_null() {
         let decl = StructDecl {
+            is_view: false,
             variants: Vec::new(),
             application: None,
             decorators: vec![],
@@ -726,6 +728,7 @@ mod tests {
     #[test]
     fn map_empty_is_not_null() {
         let decl = StructDecl {
+            is_view: false,
             variants: Vec::new(),
             application: None,
             decorators: vec![],
@@ -748,6 +751,7 @@ mod tests {
     #[test]
     fn list_string_elements_coerce() {
         let decl = StructDecl {
+            is_view: false,
             variants: Vec::new(),
             application: None,
             decorators: vec![],
@@ -774,6 +778,7 @@ mod tests {
     #[test]
     fn list_int_elements_coerce() {
         let decl = StructDecl {
+            is_view: false,
             variants: Vec::new(),
             application: None,
             decorators: vec![],
@@ -797,6 +802,7 @@ mod tests {
     #[test]
     fn map_int_values_coerce() {
         let decl = StructDecl {
+            is_view: false,
             variants: Vec::new(),
             application: None,
             decorators: vec![],
@@ -820,6 +826,7 @@ mod tests {
     #[test]
     fn map_string_values_coerce() {
         let decl = StructDecl {
+            is_view: false,
             variants: Vec::new(),
             application: None,
             decorators: vec![],

@@ -186,6 +186,13 @@ fn result_type(ctx: &mut MethodTypes<'_>, name: &str) -> Result<ValType, Diagnos
                 key_type: args[0].clone(),
                 value_type: args[1].clone(),
             }),
+            "Ref" | "MutRef" => super::types::resolve_type_ref(
+                ctx.di,
+                &crate::ast::TypeRef {
+                    name: base,
+                    type_args: args,
+                },
+            ),
             _ => super::array::sequence_type(&base, &args),
         };
     }
@@ -288,7 +295,7 @@ fn signature_type(di: &ResolvedDi, params: &[String], ty: &str) -> Result<(), Di
     }
     if let Some((base, args)) = split_angle_type(ty) {
         match (base.as_str(), args.as_slice()) {
-            ("List", [_]) => {}
+            ("List" | "Ref" | "MutRef" | "Ptr", [_]) => {}
             ("Array", [item, _]) | ("Slice", [item]) => {
                 let mut resolved = args.clone();
                 // Check the length even if the actual width is not yet known.
@@ -337,7 +344,16 @@ pub(super) fn validate(
             || is_primitive_type(p)
             || matches!(
                 p.as_str(),
-                "Array" | "Slice" | "Map" | "List" | "void" | "native" | "Error"
+                "Array"
+                    | "Slice"
+                    | "Ref"
+                    | "MutRef"
+                    | "Ptr"
+                    | "Map"
+                    | "List"
+                    | "void"
+                    | "native"
+                    | "Error"
             )
         {
             return Err(Diagnostic::new(format!(

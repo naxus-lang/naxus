@@ -49,8 +49,15 @@ with TemporaryDirectory(dir="out") as tmp:
         run([clang_path(), "-O2", "-Wno-override-module", ir, clock, old_list,
              *[f"runtime/naxus_{n}.c" for n in ("rt","io","json","map")],
              *(["-liconv"] if sys.platform == "darwin" else []), "-o", programs["before"]], check=True)
-    for mode in ("range", "mixed", "text"):
-        if mode != "range":
+    session = root/"parse-session.nx"
+    original = session.read_text()
+    for mode in ("range", "reference", "mixed", "text"):
+        session.write_text(original)
+        if mode == "reference":
+            borrowed = original.replace("if (tokens[at].kind != kind)", "let token = &tokens[at];\n    if (token.kind != kind)").replace("offset: tokens[at].start", "offset: token.start", 1)
+            assert borrowed != original
+            session.write_text(borrowed)
+        if mode in ("mixed", "text"):
             (root/"token.nx").write_text(token.replace("end: int;", "end: int; text: string;"))
             extra = "let text = source.substring(start, i);"
             if mode == "mixed":

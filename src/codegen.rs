@@ -15,6 +15,7 @@ mod generic_factory_tests;
 mod json_list_tests;
 mod numeric;
 mod object;
+mod references;
 use naxus_syntax::Numeric;
 #[cfg(test)]
 mod pg_tests;
@@ -784,9 +785,13 @@ fn emit_method_mode(
                 s.push_str(&format!(", {} %{}", llvm_val_type(ty), p.name))
             }
             ValType::Bool => s.push_str(&format!(", i8 %{}", p.name)),
-            ValType::Struct(_) | ValType::Array { .. } | ValType::Slice(_) => {
-                s.push_str(&format!(", {} %{}", llvm_val_type(ty), p.name))
-            }
+            ValType::Struct(_)
+            | ValType::Array { .. }
+            | ValType::View(_)
+            | ValType::Ref(_)
+            | ValType::MutRef(_)
+            | ValType::Ptr(_)
+            | ValType::Slice(_) => s.push_str(&format!(", {} %{}", llvm_val_type(ty), p.name)),
             ValType::String
             | ValType::Decimal
             | ValType::Error
@@ -986,6 +991,10 @@ fn emit_inits_and_run(
             s.push_str(&format!("  {result} = fadd double 0.0, 0.0\n"));
         }
         ValType::Array { .. }
+        | ValType::View(_)
+        | ValType::Ref(_)
+        | ValType::MutRef(_)
+        | ValType::Ptr(_)
         | ValType::Slice(_)
         | ValType::Decimal
         | ValType::Tag(_)
@@ -1436,7 +1445,11 @@ impl<'a> FnEmit<'a> {
                 self.local_allocas.insert(name.into(), (local, ty));
                 return Ok(());
             }
-            ValType::Slice(_) => {
+            ValType::View(_)
+            | ValType::Ref(_)
+            | ValType::MutRef(_)
+            | ValType::Ptr(_)
+            | ValType::Slice(_) => {
                 self.local_allocas.insert(name.into(), (init_val, ty));
                 return Ok(());
             }
@@ -1516,7 +1529,13 @@ impl<'a> FnEmit<'a> {
                 self.emit_line(format!("  store ptr {dup}, ptr {ptr}, align 8"));
             }
             ValType::Array { element, len } => self.copy_array(ptr, val, element, len),
-            ValType::Slice(_) => return Err("Slice は再代入できません".into()),
+            ValType::View(_)
+            | ValType::Ref(_)
+            | ValType::MutRef(_)
+            | ValType::Ptr(_)
+            | ValType::Slice(_) => {
+                return Err("Slice は再代入できません".into());
+            }
             ValType::Struct(struct_name) => {
                 self.emit_copy_struct_all_fields(ptr, val, &struct_name)?;
             }
@@ -1579,7 +1598,13 @@ impl<'a> FnEmit<'a> {
             | ValType::PgConnectionInstance => {
                 self.emit_line(format!("  {tmp} = load ptr, ptr {ptr}, align 8"));
             }
-            ValType::Struct(_) | ValType::Array { .. } | ValType::Slice(_) => {
+            ValType::Struct(_)
+            | ValType::Array { .. }
+            | ValType::View(_)
+            | ValType::Ref(_)
+            | ValType::MutRef(_)
+            | ValType::Ptr(_)
+            | ValType::Slice(_) => {
                 return ptr.to_string();
             }
             ValType::Nullable(inner)
@@ -1627,9 +1652,18 @@ impl<'a> FnEmit<'a> {
         match stmt {
             Stmt::Let {
                 name,
-                type_ann: _,
+                type_ann,
                 init,
             } => {
+                if let (Some(tr), Some(Expr::Null)) = (type_ann, init)
+                    && tr.name == "Ptr"
+                {
+                    let t =
+                        naxus_syntax::resolve_type_ref(self.di.ok_or("型情報がありません")?, tr)
+                            .map_err(|e| e.to_string())?;
+                    self.local_allocas.insert(name.clone(), ("null".into(), t));
+                    return Ok(None);
+                }
                 self.declare_local(name, init.as_ref())?;
                 Ok(None)
             }
@@ -1953,7 +1987,13 @@ impl<'a> FnEmit<'a> {
         let loaded = self.fresh_tmp();
         match fty {
             ValType::Array { .. } => return Ok((gep, ret_ty)),
-            ValType::Slice(_) => return Err("Slice はフィールドに保持できません".into()),
+            ValType::View(_)
+            | ValType::Ref(_)
+            | ValType::MutRef(_)
+            | ValType::Ptr(_)
+            | ValType::Slice(_) => {
+                return Err("Slice はフィールドに保持できません".into());
+            }
             ValType::Double => {
                 self.emit_line(format!("  {loaded} = load double, ptr {gep}, align 8"));
             }
@@ -2267,7 +2307,13 @@ impl<'a> FnEmit<'a> {
         let gep = self.struct_field_gep(st_name, base, slot_start);
         match val_ty {
             ValType::Array { element, len } => self.copy_array(&gep, v, *element, *len),
-            ValType::Slice(_) => return Err("Slice はフィールドに保持できません".into()),
+            ValType::View(_)
+            | ValType::Ref(_)
+            | ValType::MutRef(_)
+            | ValType::Ptr(_)
+            | ValType::Slice(_) => {
+                return Err("Slice はフィールドに保持できません".into());
+            }
             ValType::Double => {
                 self.emit_line(format!("  store double {v}, ptr {gep}, align 8"));
             }
@@ -2604,6 +2650,10 @@ impl<'a> FnEmit<'a> {
                     if let Some(ty) = self.param_val_types.get(name) {
                         return match ty {
                             ValType::Array { .. }
+                            | ValType::View(_)
+                            | ValType::Ref(_)
+                            | ValType::MutRef(_)
+                            | ValType::Ptr(_)
                             | ValType::Slice(_)
                             | ValType::Struct(_)
                             | ValType::Error
@@ -2647,6 +2697,10 @@ impl<'a> FnEmit<'a> {
                 if let Some((ptr, ty)) = self.local_allocas.get(name).cloned() {
                     match ty {
                         ValType::Array { .. }
+                        | ValType::View(_)
+                        | ValType::Ref(_)
+                        | ValType::MutRef(_)
+                        | ValType::Ptr(_)
                         | ValType::Slice(_)
                         | ValType::Struct(_)
                         | ValType::Object(_)
@@ -2680,6 +2734,13 @@ impl<'a> FnEmit<'a> {
                     return self.emit_object_field(field);
                 }
                 let (obj, obj_ty) = self.emit_expr(object)?;
+                if let ValType::View(n) = &obj_ty {
+                    return self.view_field(&obj, n, field);
+                }
+                let obj_ty = match obj_ty {
+                    ValType::Ref(t) | ValType::MutRef(t) => *t,
+                    t => t,
+                };
                 if let ValType::Struct(struct_name) = obj_ty {
                     return self.emit_struct_field_load(&struct_name, &obj, field);
                 }
@@ -2706,6 +2767,9 @@ impl<'a> FnEmit<'a> {
                 struct_fields,
                 ..
             } => {
+                if self.di.is_some_and(|d| d.views.contains_key(type_name)) {
+                    return self.emit_view(type_name, struct_fields);
+                }
                 if type_name == "Array" {
                     self.zero_array(type_args)
                 } else if type_name == "List" {
@@ -2851,6 +2915,19 @@ impl<'a> FnEmit<'a> {
                         let (p, ty) = self.emit_expr(receiver)?;
                         return self.sequence_method(&p, &ty, method, args);
                     }
+                    if let Some(ValType::Ref(t) | ValType::MutRef(t)) = self
+                        .param_val_types
+                        .get(name)
+                        .or_else(|| self.local_allocas.get(name).map(|(_, t)| t))
+                    {
+                        let t = t.as_ref().clone();
+                        let (p, _) = self.emit_expr(receiver)?;
+                        if t == ValType::String {
+                            let v = self.load_local(&p, &t);
+                            return self.string_method(&v, method, args);
+                        }
+                        return self.sequence_method(&p, &t, method, args);
+                    }
                     if self.param_val_types.get(name) == Some(&ValType::String)
                         || self
                             .local_allocas
@@ -2933,6 +3010,24 @@ impl<'a> FnEmit<'a> {
                         };
                     }
                     let (obj, obj_ty) = self.emit_expr(object)?;
+                    if let ValType::View(n) = &obj_ty {
+                        let (p, t) = self.view_field(&obj, n, field)?;
+                        match t {
+                            ValType::Slice(_) => return self.sequence_method(&p, &t, method, args),
+                            ValType::Ref(t) if *t == ValType::String => {
+                                let s = self.load_local(&p, &t);
+                                return self.string_method(&s, method, args);
+                            }
+                            ValType::Ref(t) if matches!(*t, ValType::Array { .. }) => {
+                                return self.sequence_method(&p, &t, method, args);
+                            }
+                            _ => return Err("view フィールドのメソッドがありません".into()),
+                        }
+                    }
+                    let obj_ty = match obj_ty {
+                        ValType::Ref(t) | ValType::MutRef(t) => *t,
+                        t => t,
+                    };
                     if let ValType::Struct(struct_name) = obj_ty {
                         let (recv, fty) = self.emit_struct_field_load(&struct_name, &obj, field)?;
                         if matches!(fty, ValType::Array { .. } | ValType::Slice(_)) {
@@ -2958,7 +3053,18 @@ impl<'a> FnEmit<'a> {
                             if matches!(ty, ValType::Array { .. } | ValType::Slice(_)) {
                                 return self.sequence_method(&p, &ty, method, args);
                             }
-                            if ty==ValType::String{return self.string_method(&p,method,args);}
+                            if let ValType::Ref(t) | ValType::MutRef(t) = &ty {
+                                if **t == ValType::String {
+                                    let text = self.load_local(&p, t);
+                                    return self.string_method(&text, method, args);
+                                }
+                                if matches!(**t, ValType::Array { .. }) {
+                                    return self.sequence_method(&p, t, method, args);
+                                }
+                            }
+                            if ty == ValType::String {
+                                return self.string_method(&p, method, args);
+                            }
                             if let Some(elem)=list_element_type_name(&ty){return self.emit_user_list_method(p,method,args,&elem);}
                             if let Some(vt)=map_value_type_name(&ty){return self.emit_user_map_method(p,method,args,&vt);}
                             if let ValType::Object(owner) = ty {
@@ -3019,6 +3125,9 @@ impl<'a> FnEmit<'a> {
             {
                 self.numeric_call(callee, &args[0])
             }
+            Expr::Call { callee, args } if naxus_syntax::reference_operation(callee) => {
+                self.reference_op(callee, args)
+            }
             Expr::Call { callee, args } => self.emit_extern_call(callee, args),
             Expr::Assign { name, value } => self.emit_assign(name, value),
         }
@@ -3062,6 +3171,10 @@ impl<'a> FnEmit<'a> {
                 ));
             }
             ValType::Array { .. }
+            | ValType::View(_)
+            | ValType::Ref(_)
+            | ValType::MutRef(_)
+            | ValType::Ptr(_)
             | ValType::Slice(_)
             | ValType::Tag(_)
             | ValType::Int
@@ -3120,6 +3233,9 @@ impl<'a> FnEmit<'a> {
                 return self.emit_nullable_null_compare(op, &tag, &ty);
             }
             let (ptr, ty) = self.emit_expr(value)?;
+            if matches!(ty, ValType::Ptr(_)) {
+                return self.emit_nullable_null_compare(op, &ptr, &ValType::Native);
+            }
             let tag = self.nullable_compare_operand(&ptr, &ty);
             return self.emit_nullable_null_compare(op, &tag, &ty);
         }
@@ -3719,7 +3835,12 @@ fn llvm_val_type(ty: &ValType) -> &'static str {
         | ValType::MapInstance { .. }
         | ValType::ListInstance { .. }
         | ValType::PgConnectionInstance => "ptr",
-        ValType::Struct(_) | ValType::Array { .. } => "ptr",
+        ValType::View(_)
+        | ValType::Ref(_)
+        | ValType::MutRef(_)
+        | ValType::Ptr(_)
+        | ValType::Struct(_)
+        | ValType::Array { .. } => "ptr",
         ValType::Slice(_) => "{ ptr, i64 }",
         ValType::Nullable(inner)
             if matches!(inner.as_ref(), ValType::String | ValType::Decimal) =>

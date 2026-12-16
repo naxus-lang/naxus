@@ -926,6 +926,7 @@ mod tests {
 
     fn test_di(row: StructDecl) -> ResolvedDi {
         ResolvedDi {
+            views: Default::default(),
             layouts: Default::default(),
             ownership: Default::default(),
             classes: HashMap::new(),
@@ -945,6 +946,7 @@ mod tests {
 
     fn collections_row() -> StructDecl {
         StructDecl {
+            is_view: false,
             variants: Vec::new(),
             application: None,
             decorators: vec![],
@@ -1010,6 +1012,7 @@ mod tests {
     fn nested_destinations_have_local_indices_and_unique_labels() {
         let mut row = collections_row();
         let nested = StructDecl {
+            is_view: false,
             variants: Vec::new(),
             application: None,
             name: "Inner".into(),

@@ -1,0 +1,17 @@
+import { NativeResource } from 'stdlib/io/native-resource';
+import { Pair } from './pair.nx';
+
+@NativeResource("demo_free")
+extern type Message;
+
+extern "C" function demo_add(p: Pair): Pair;
+extern "C" function demo_move(p: MutRef<Pair>): void;
+extern "C" function demo_sum(p: Ref<Pair>): CInt;
+extern "C" function demo_new(text: CStr): NativeHandle<Message>?;
+extern "C" function demo_free(handle: NativeHandle<Message>): void;
+@BorrowedFrom("handle")
+extern "C" function demo_text(handle: NativeHandle<Message>): CStr;
+@CountedBy("args", "count")
+extern "C" function demo_argv(count: CInt, args: CStrArray?): CInt;
+extern "C" function strlen(value: CStr): CSize;
+extern "C" function demo_count(): CInt;

@@ -139,17 +139,13 @@ fn projected_layout_depends_on_selected_fields_and_their_order() {
         &PG.replace("from<", "read<")
             .replace("pg: this", "source: this")
             .replace("handle", "socket")
-            .replace("query(sql: string)", "fetch(statement: string)")
-            .replace(
-                "query_json(this.socket, sql)",
-                "query_json(this.socket, statement)",
-            ),
+            .replace("queryRows<", "fetch<"),
     );
     replace_decl(
         &mut p,
         &QUERY
             .replace("private pg:", "private source:")
-            .replace("this.pg.query(", "this.source.fetch(")
+            .replace("this.pg.queryRows<", "this.source.fetch<")
             .replace("select(", "pick(")
             .replace("many()", "rows()"),
     );
@@ -294,11 +290,11 @@ fn folded_executor_must_use_the_unique_owner_handle_and_unmodified_sql() {
             "private handle: native; private handle:",
             "代入",
         ),
-        ("query(sql: string)", "query(sql: double)", "string"),
+        ("query(sql: string)", "query(sql: double)", "C 引数"),
         (
-            "query_json(this.handle, sql)",
-            "query_json(this.settings, sql)",
-            "Native",
+            "PQexec(this.handle, sql)",
+            "PQexec(this.settings, sql)",
+            "C 引数",
         ),
     ] {
         let mut p = example();
@@ -315,15 +311,12 @@ fn folded_executor_must_use_the_unique_owner_handle_and_unmodified_sql() {
 #[test]
 fn query_executor_symbol_comes_from_the_package_extern() {
     let mut p = example();
-    replace_decl(
-        &mut p,
-        &PG.replace("naxus_pg_ds_query_json", "load_rows_json"),
-    );
+    replace_decl(&mut p, &PG.replace("PQexec(", "load_rows("));
     let mut renamed = false;
     for item in &mut p.items {
         if let TopLevel::Function(f) = item {
-            if f.name == "naxus_pg_ds_query_json" {
-                f.name = "load_rows_json".into();
+            if f.name == "PQexec" {
+                f.name = "load_rows".into();
                 renamed = true;
             }
         }
@@ -331,8 +324,8 @@ fn query_executor_symbol_comes_from_the_package_extern() {
     assert!(renamed, "extern が見つかりません");
     let mut di = resolve(&p).unwrap();
     check(&mut di).unwrap();
-    assert!(di.extern_fns.contains_key("load_rows_json"));
-    assert!(!di.extern_fns.contains_key("naxus_pg_ds_query_json"));
+    assert!(di.extern_fns.contains_key("load_rows"));
+    assert!(!di.extern_fns.contains_key("PQexec"));
 }
 
 #[test]
@@ -343,7 +336,7 @@ fn no_query_or_handle_can_escape_to_the_application() {
         ("this.pg.from(users)", ".many()"),
         ("this.pg.from(users).select(users.id)", ".many()"),
         ("this.pg.handle", "private native"),
-        ("naxus_pg_close(this.pg)", "引数"),
+        ("PQfinish(this.pg)", "直接呼び出せません"),
     ] {
         let mut p = program.clone();
         let FileDecl::Class(service) = parse_source_file(&format!(

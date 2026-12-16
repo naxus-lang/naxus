@@ -1,6 +1,5 @@
 import { Files } from 'stdlib/io/files';
 import { StrictLayers } from 'packages/naxus-cqrs/strict-layers';
-import { PgAdapter } from '../pg-adapter.nx';
 import { QuerySettings } from '../query-settings.nx';
 import { QueryBus } from '../query-bus.nx';
 import { ListArticles } from '../list-articles.nx';
@@ -9,7 +8,7 @@ import { Article } from '../article.nx';
 
 @StrictLayers()
 class App {
-  constructor(private adapter: PgAdapter, private queries: QueryBus, private files: Files) {}
+  constructor(private queries: QueryBus, private files: Files) {}
 
   run() {
     let rows = this.queries.execute(new ListArticles { filter: ArticleFilter.All });

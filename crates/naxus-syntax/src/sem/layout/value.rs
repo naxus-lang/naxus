@@ -103,7 +103,7 @@ struct Builder<'a> {
     active: HashSet<String>,
     done: Layouts,
 }
-fn options(di: &ResolvedDi, decl: &StructDecl) -> Options {
+pub(crate) fn options(di: &ResolvedDi, decl: &StructDecl) -> Options {
     let base = decl.application.as_ref().map_or(&decl.name, |a| &a.name);
     di.decorator_artifacts
         .layouts

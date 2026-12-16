@@ -1,0 +1,23 @@
+import { Pair } from './pair.nx';
+import { demo_add, demo_move, demo_sum, demo_new, demo_text, demo_argv, demo_count, strlen } from './demo-ffi.nx';
+
+class App {
+  message(): string {
+    let m = demo_new("hello");
+    if (m == null) { return "failed"; }
+    let borrowed = demo_text(m);
+    if (int(strlen(borrowed)) == 0) { return "empty"; }
+    return cCopy(borrowed);
+  }
+
+  run() {
+    let p = new Pair { x: i32(2), y: i32(3) };
+    let q = demo_add(p);
+    demo_move(&mut q);
+    console.log(int(demo_sum(&q)));
+    console.log(this.message());
+    console.log(int(demo_count()));
+    console.log(int(demo_argv(CInt(3), cStrings("one", null, ""))));
+    return 0.0;
+  }
+}

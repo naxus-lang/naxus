@@ -82,6 +82,23 @@ impl FnEmit<'_> {
         }
         let src = ty.numeric().ok_or("数値型が必要です")?;
         if let Some(dst) = Numeric::named(name) {
+            if matches!(name, "CInt" | "CUInt" | "CSize") {
+                let wide = self.convert_number(&v, src, Numeric::I64);
+                let valid = match (dst, src.signed()) {
+                    (Numeric::I32, true) => {
+                        let plus = self.instruction(format!("add i64 {wide}, 2147483648"));
+                        Some(format!("icmp ule i64 {plus}, 4294967295"))
+                    }
+                    (Numeric::I32, false) => Some(format!("icmp ule i64 {wide}, 2147483647")),
+                    (Numeric::U32, _) => Some(format!("icmp ule i64 {wide}, 4294967295")),
+                    (Numeric::U64, true) => Some(format!("icmp sge i64 {wide}, 0")),
+                    _ => None,
+                };
+                if let Some(test) = valid {
+                    let ok = self.instruction(test);
+                    self.branch_failure(ok, super::entry::C_INTEGER_RANGE)?;
+                }
+            }
             return Ok((self.convert_number(&v, src, dst), dst.ty()));
         }
         let t = llvm(src);

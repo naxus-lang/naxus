@@ -94,6 +94,12 @@ impl Parser {
         let Token::Ident(receiver) = &tokens.get(end.checked_sub(1)?)?.token else {
             return None;
         };
+        if receiver == "Fields" {
+            return Some(&["count", "name", "kind", "map"]);
+        }
+        if receiver == "Field" {
+            return Some(&["index", "name", "kind", "nullable", "value"]);
+        }
         if receiver == "Arena" || receiver == "Pool" {
             return Some(&["with"]);
         }
@@ -535,7 +541,11 @@ impl Parser {
         self.expect(&Token::Private, "private")?;
         let (name, _) = self.expect_member_name_spanned("フィールド名")?;
         self.expect(&Token::Colon, ":")?;
-        let type_name = format_type_ref(&self.parse_type_ref(false)?);
+        let mut type_name = format_type_ref(&self.parse_type_ref(false)?);
+        if type_name.starts_with("NativeHandle<") && self.check(&Token::Question) {
+            self.advance();
+            type_name.push('?');
+        }
         self.expect(&Token::Semi, ";")?;
         Ok(crate::ast::ClassField { name, type_name })
     }
@@ -609,7 +619,7 @@ impl Parser {
         let (name, span) = self.expect_member_name_spanned("メソッド名")?;
         let type_params = self.parse_type_params()?;
         self.expect(&Token::LParen, "(")?;
-        let params = self.parse_param_list()?;
+        let params = self.parse_param_list(false)?;
         self.expect(&Token::RParen, ")")?;
         let return_type_name = if self.check(&Token::Colon) {
             self.advance();
@@ -647,12 +657,31 @@ impl Parser {
             resources.push((name, dec.clone()));
             decorators = self.parse_decorators()?;
         }
-        if !decorators.is_empty() {
-            return Err(self.err_here("extern のデコレータは extern type に指定してください"));
-        }
         let mut fns = Vec::new();
         while self.check(&Token::Extern) {
-            fns.push(self.parse_extern_function()?);
+            let mut f = self.parse_extern_function()?;
+            for d in &decorators {
+                match (f.c_abi, d.name.as_str(), d.args.as_slice()) {
+                    (true, "BorrowedFrom", [Expr::String(name)]) if f.borrowed_from.is_none() => {
+                        f.borrowed_from = Some(name.clone())
+                    }
+                    (true, "CountedBy", [Expr::String(array), Expr::String(count)])
+                        if f.counted_by.is_none() =>
+                    {
+                        f.counted_by = Some((array.clone(), count.clone()))
+                    }
+                    _ => {
+                        return Err(
+                            self.err_here("C 宣言の @BorrowedFrom / @CountedBy の指定が不正です")
+                        );
+                    }
+                }
+            }
+            fns.push(f);
+            decorators = self.parse_decorators()?;
+        }
+        if !decorators.is_empty() {
+            return Err(self.err_here("extern 宣言が必要です"));
         }
         if fns.is_empty() {
             return Err(self.err_here("extern function が 1 個以上必要です"));
@@ -665,19 +694,37 @@ impl Parser {
 
     fn parse_extern_function(&mut self) -> Result<FunctionAst, ParseError> {
         self.expect(&Token::Extern, "extern")?;
+        let c_abi = if let Token::StringLiteral(abi) = self.peek_token() {
+            if abi != "C" {
+                return Err(self.err_here("未対応の ABI です"));
+            }
+            self.advance();
+            true
+        } else {
+            false
+        };
         self.expect(&Token::Function, "function")?;
         let name = self.expect_ident("関数名")?;
         self.expect(&Token::LParen, "(")?;
-        let params = self.parse_param_list()?;
+        let params = self.parse_param_list(c_abi)?;
         self.expect(&Token::RParen, ")")?;
-        let return_type_name = if self.check(&Token::Colon) {
+        let mut return_type_name = if self.check(&Token::Colon) {
             self.advance();
             format_type_ref(&self.parse_type_ref(false)?)
+        } else if c_abi {
+            return Err(self.err_here("C の戻り型を明示してください"));
         } else {
             "double".to_string()
         };
+        if c_abi && self.check(&Token::Question) {
+            self.advance();
+            return_type_name.push('?');
+        }
         self.expect(&Token::Semi, ";")?;
         Ok(FunctionAst {
+            c_abi,
+            borrowed_from: None,
+            counted_by: None,
             name,
             params,
             return_type_name,
@@ -686,7 +733,7 @@ impl Parser {
         })
     }
 
-    fn parse_param_list(&mut self) -> Result<Vec<MethodParam>, ParseError> {
+    fn parse_param_list(&mut self, explicit: bool) -> Result<Vec<MethodParam>, ParseError> {
         let mut params = Vec::new();
         if self.check(&Token::RParen) {
             return Ok(params);
@@ -702,6 +749,8 @@ impl Parser {
             let mut type_name = if self.check(&Token::Colon) {
                 self.advance();
                 format_type_ref(&self.parse_type_ref(false)?)
+            } else if explicit {
+                return Err(self.err_here("C の引数型を明示してください"));
             } else {
                 "double".to_string()
             };
@@ -1529,6 +1578,11 @@ impl Parser {
                     self.advance();
                     let args = self.parse_call_args()?;
                     self.expect(&Token::RParen, ")")?;
+                    if matches!(name.as_str(), "cCopyBytes" | "cCopyOwned" | "cByteAt")
+                        && !self.unsafe_context
+                    {
+                        return Err(self.err_here("C の領域と長さの保証には unsafe が必要です"));
+                    }
                     let callee = if matches!(name.as_str(), "addressOf" | "ptrAdd") {
                         if !self.unsafe_context {
                             return Err(self.err_here("ポインタ演算には unsafe が必要です"));

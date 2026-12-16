@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 
+mod abi;
 mod array;
 mod cleanup;
 mod collection;
@@ -212,9 +213,6 @@ pub fn emit_units(
     out.push_str("declare double @naxus_kv_set(ptr, ptr)\n");
     out.push_str("declare ptr @naxus_kv_get(ptr)\n");
     out.push_str("declare double @naxus_kv_del(ptr)\n");
-    out.push_str("declare ptr @naxus_pg_connection_open(ptr)\n");
-    out.push_str("declare double @naxus_pg_connection_scalar(ptr, ptr)\n");
-    out.push_str("declare double @naxus_pg_connection_close(ptr)\n");
     out.push_str("declare i64 @naxus_json_array_len(ptr)\n");
     out.push_str("declare ptr @naxus_json_array_at(ptr, i64)\n");
     out.push_str("declare ptr @naxus_list_ptr_new()\n");
@@ -258,11 +256,30 @@ pub fn emit_units(
     out.push_str("declare ptr @naxus_string_from_cstr(ptr)\n");
     out.push_str("declare i64 @strlen(ptr)\n");
 
+    if di.extern_fns.values().any(|f| f.c_abi) {
+        out.push_str("declare i32 @naxus_valid_utf8(ptr, i64)\ndeclare ptr @naxus_c_str(ptr)\ndeclare ptr @naxus_c_copy(ptr, i64)\n");
+    }
     const LINKED_IN_RT: &[&str] = &["naxus_string_dup"];
     for item in &program.items {
         if let TopLevel::Function(f) = item {
             if f.is_extern && !LINKED_IN_RT.contains(&f.name.as_str()) {
-                out.push_str(&emit_declare_extern_fn(&di, f)?);
+                let declaration = emit_declare_extern_fn(&di, f)?;
+                if f.c_abi {
+                    let symbol = format!(" @{}(", f.name);
+                    if let Some(previous) = out
+                        .lines()
+                        .find(|line| line.starts_with("declare ") && line.contains(&symbol))
+                    {
+                        if previous == declaration {
+                            continue;
+                        }
+                        return Err(format!(
+                            "{} の C 宣言がランタイムの宣言と一致しません",
+                            f.name
+                        ));
+                    }
+                }
+                out.push_str(&declaration);
                 out.push('\n');
             }
         }
@@ -638,6 +655,7 @@ fn emit_class_init(class: &ClassDecl) -> Result<String, String> {
     for (i, f) in class.instance_fields.iter().enumerate() {
         let zero = match f.type_name.as_str() {
             "native" => "ptr null",
+            t if naxus_syntax::c_handle_slot(t).is_some() => "ptr null",
             "double" => "double 0.0",
             _ => continue,
         };
@@ -825,6 +843,9 @@ fn emit_method_mode(
             | ValType::Decimal
             | ValType::Error
             | ValType::Native
+            | ValType::CStr
+            | ValType::CBytes
+            | ValType::CStrArray
             | ValType::NativeHandle(_)
             | ValType::ClassInstance(_)
             | ValType::Object(_)
@@ -1039,6 +1060,9 @@ fn emit_inits_and_run(
         }
         ValType::Error
         | ValType::Native
+        | ValType::CStr
+        | ValType::CBytes
+        | ValType::CStrArray
         | ValType::NativeHandle(_)
         | ValType::ClassInstance(_)
         | ValType::Object(_)
@@ -1076,6 +1100,27 @@ fn emit_inits_and_run(
         s.push_str(&format!("  br label %close.{i}\n"));
     }
     s.push_str("close.0:\n");
+    // Also reached if open failed after acquiring a handle.
+    for class in order.iter().rev() {
+        for (i, field) in di.classes[class].instance_fields.iter().enumerate().rev() {
+            if let Some(tag) = naxus_syntax::c_handle_slot(&field.type_name) {
+                let inst = &instances[class];
+                let release = &di.native_releases[tag];
+                let id = format!("c.{class}.{i}");
+                s.push_str(&format!(
+                    "  %{id}.slot = getelementptr %{class}, ptr {inst}, i32 0, i32 {i}
+  %{id}.value = load ptr, ptr %{id}.slot
+  %{id}.has = icmp ne ptr %{id}.value, null
+  br i1 %{id}.has, label %{id}.release, label %{id}.done
+{id}.release:
+  call void @{release}(ptr %{id}.value)
+  br label %{id}.done
+{id}.done:
+"
+                ));
+            }
+        }
+    }
     if checked {
         s.push_str("  %error = load i32, ptr %nx.state\n  %success = icmp eq i32 %error, 0\n  br i1 %success, label %app.done, label %app.error\napp.error:\n  %mapped = icmp eq i32 %error, 4\n  br i1 %mapped, label %handled, label %unhandled\nhandled:\n  %exit.slot = getelementptr %Naxus.State, ptr %nx.state, i32 0, i32 3\n  %mapped.exit = load double, ptr %exit.slot\n  store double %mapped.exit, ptr %app.result\n  br label %app.done\nunhandled:\n  call void @nx.drop.error(ptr %nx.state)\n  call void @naxus_report_error(i32 %error)\n  store double 1.0, ptr %app.result\n  br label %app.done\napp.done:\n");
     }
@@ -1138,6 +1183,9 @@ entry:\n\
 }
 
 fn emit_declare_extern_fn(di: &ResolvedDi, func: &FunctionAst) -> Result<String, String> {
+    if func.c_abi {
+        return abi::signature(di, func).map(|s| s.declare(func));
+    }
     let ret_ty = extern_return_type(di, func).map_err(|d| d.to_string())?;
     let param_tys = extern_param_types(di, func).map_err(|d| d.to_string())?;
     let mut params = Vec::new();
@@ -1460,6 +1508,10 @@ impl<'a> FnEmit<'a> {
         } else {
             (String::new(), ValType::Double)
         };
+        if matches!(ty, ValType::NativeHandle(_)) {
+            self.take_temp(&init_val);
+            self.track_owner(name, &init_val, ty.clone());
+        }
         let ptr = self.fresh_tmp();
         match ty {
             ValType::Array { element, len } => {
@@ -1516,12 +1568,18 @@ impl<'a> FnEmit<'a> {
             }
             ValType::Error
             | ValType::Native
+            | ValType::CStr
+            | ValType::CBytes
+            | ValType::CStrArray
             | ValType::NativeHandle(_)
             | ValType::ClassInstance(_) => {
                 self.entry_allocas
                     .push(format!("  {ptr} = alloca ptr, align 8"));
             }
             ValType::PgConnectionInstance => {
+                if self.take_temp(&init_val) {
+                    self.track_owner(name, &init_val, ty.clone());
+                }
                 self.local_allocas.insert(name.into(), (init_val, ty));
                 return Ok(());
             }
@@ -1572,6 +1630,9 @@ impl<'a> FnEmit<'a> {
             }
             ValType::Error
             | ValType::Native
+            | ValType::CStr
+            | ValType::CBytes
+            | ValType::CStrArray
             | ValType::NativeHandle(_)
             | ValType::ClassInstance(_)
             | ValType::Object(_)
@@ -1621,6 +1682,9 @@ impl<'a> FnEmit<'a> {
             | ValType::Decimal
             | ValType::Error
             | ValType::Native
+            | ValType::CStr
+            | ValType::CBytes
+            | ValType::CStrArray
             | ValType::NativeHandle(_)
             | ValType::ClassInstance(_)
             | ValType::Object(_)
@@ -1639,7 +1703,10 @@ impl<'a> FnEmit<'a> {
                 return ptr.to_string();
             }
             ValType::Nullable(inner)
-                if matches!(inner.as_ref(), ValType::String | ValType::Decimal) =>
+                if matches!(
+                    inner.as_ref(),
+                    ValType::String | ValType::Decimal | ValType::NativeHandle(_)
+                ) =>
             {
                 self.emit_line(format!("  {tmp} = load ptr, ptr {ptr}, align 8"));
             }
@@ -1704,6 +1771,20 @@ impl<'a> FnEmit<'a> {
             }
             Stmt::SetField { field, value } => {
                 let (addr, ty) = self.this_field_address(field)?;
+                if let ValType::Nullable(inner) = &ty
+                    && matches!(**inner, ValType::NativeHandle(_))
+                {
+                    let new = if matches!(value, Expr::Null) {
+                        "null".to_owned()
+                    } else {
+                        self.emit_expr(value)?.0
+                    };
+                    let old = self.load_local(&addr, &ty);
+                    self.emit_line(format!("  store ptr {new}, ptr {addr}, align 8"));
+                    self.take_temp(&new);
+                    self.emit_drop(&old, inner);
+                    return Ok(None);
+                }
                 if ty == ValType::Native && matches!(value, Expr::Null) {
                     self.store_val(&addr, ty, "null")?;
                     return Ok(None);
@@ -2046,6 +2127,9 @@ impl<'a> FnEmit<'a> {
             }
             ValType::Error
             | ValType::Native
+            | ValType::CStr
+            | ValType::CBytes
+            | ValType::CStrArray
             | ValType::NativeHandle(_)
             | ValType::ClassInstance(_)
             | ValType::Object(_)
@@ -2190,25 +2274,22 @@ impl<'a> FnEmit<'a> {
         st_name: &str,
         fields: &[(String, Expr)],
     ) -> Result<(String, ValType), String> {
-        let di = (*self
+        let di = self
             .di
-            .as_ref()
-            .ok_or_else(|| "内部エラー: DI がありません".to_string())?)
-        .clone();
-        let field_decls = di
+            .ok_or_else(|| "内部エラー: DI がありません".to_string())?;
+        let field_decls = &di
             .structs
             .get(st_name)
             .ok_or_else(|| format!("struct が見つかりません: {st_name}"))?
-            .fields
-            .clone();
+            .fields;
         let tmp = self.struct_destination(st_name);
         self.zero_struct(st_name, &tmp);
         let ty = ValType::Struct(st_name.to_string());
         self.own_temp(&tmp, &ty);
         let mut slot: u32 = 0;
-        for field_decl in &field_decls {
+        for field_decl in field_decls {
             let slot_start = slot;
-            let slot_count = llvm_slots_for_field(field_decl, &di).len() as u32;
+            let slot_count = llvm_slots_for_field(field_decl, di).len() as u32;
             slot += slot_count;
 
             let entry = fields.iter().find(|(n, _)| n == &field_decl.name);
@@ -2230,6 +2311,28 @@ impl<'a> FnEmit<'a> {
                         ));
                     }
                     true
+                }
+                Some((
+                    _,
+                    Expr::Ternary {
+                        cond,
+                        then_expr,
+                        else_expr,
+                    },
+                )) if field_decl.nullable && matches!(**then_expr, Expr::Null) => {
+                    // The zeroed destination already represents the absent field.
+                    let skip = self.emit_condition_i1(cond)?;
+                    let present = self.fresh_label("field.present");
+                    let done = self.fresh_label("field.done");
+                    self.emit_line(format!("  br i1 {skip}, label %{done}, label %{present}"));
+                    self.start_block(present);
+                    let mark = self.temp_mark();
+                    let (v, t) = self.emit_expr(else_expr)?;
+                    self.store_struct_field_value(st_name, &tmp, slot_start, field_decl, &v, &t)?;
+                    self.finish_temps(mark);
+                    self.emit_line(format!("  br label %{done}"));
+                    self.start_block(done);
+                    false
                 }
                 Some((_, expr)) => {
                     let (v, val_ty) = self.emit_expr(expr)?;
@@ -2383,6 +2486,9 @@ impl<'a> FnEmit<'a> {
             }
             ValType::Error
             | ValType::Native
+            | ValType::CStr
+            | ValType::CBytes
+            | ValType::CStrArray
             | ValType::NativeHandle(_)
             | ValType::ClassInstance(_)
             | ValType::Object(_)
@@ -2446,10 +2552,13 @@ impl<'a> FnEmit<'a> {
         };
         let sql = Expr::String(plan.sql.clone());
         let (body, body_ty) =
-            match self.emit_instance_call(owner, owner_class, plan.call_method, &[sql]) {
+            match self.emit_instance_call(owner, owner_class, &plan.executor(), &[sql]) {
                 Ok(v) => v,
                 Err(e) => return Some(Err(e)),
             };
+        if plan.direct {
+            return Some(Ok((body, body_ty)));
+        }
         if body_ty != ValType::String {
             return Some(Err("クエリの結果は string である必要があります".to_string()));
         }
@@ -2472,15 +2581,13 @@ impl<'a> FnEmit<'a> {
     }
 
     fn emit_pg_connection_open(&mut self, args: &[Expr]) -> Result<(String, ValType), String> {
-        if args.len() != 1 {
-            return Err("PgConnection.open は 1 引数です".to_string());
-        }
-        let (info, _) = self.emit_expr(&args[0])?;
-        let tmp = self.fresh_tmp();
-        self.emit_line(format!(
-            "  {tmp} = call ptr @naxus_pg_connection_open(ptr {info})"
-        ));
-        Ok((tmp, ValType::PgConnectionInstance))
+        let slot = self.fresh_tmp();
+        self.entry_allocas
+            .push(format!("  {slot} = alloca %LegacyPg, align 8"));
+        self.emit_line(format!("  call void @LegacyPg_init(ptr {slot})"));
+        self.own_temp(&slot, &ValType::PgConnectionInstance);
+        self.emit_instance_call(slot.clone(), "LegacyPg".into(), "connect", args)?;
+        Ok((slot, ValType::PgConnectionInstance))
     }
 
     fn emit_user_pg_connection_method(
@@ -2489,31 +2596,16 @@ impl<'a> FnEmit<'a> {
         method: &str,
         args: &[Expr],
     ) -> Result<(String, ValType), String> {
-        let tmp = self.fresh_tmp();
-        match method {
-            "scalar" => {
-                if args.len() != 1 {
-                    return Err("PgConnection.scalar は SQL 1 引数です".to_string());
-                }
-                let (sql, _) = self.emit_expr(&args[0])?;
-                self.emit_line(format!(
-                    "  {tmp} = call double @naxus_pg_connection_scalar(ptr {recv_ptr}, ptr {sql})"
-                ));
-                Ok((tmp, ValType::Double))
-            }
-            "close" => {
-                if !args.is_empty() {
-                    return Err("PgConnection.close に引数は付けられません".to_string());
-                }
-                self.emit_line(format!(
-                    "  {tmp} = call double @naxus_pg_connection_close(ptr {recv_ptr})"
-                ));
-                Ok((tmp, ValType::Double))
-            }
-            _ => Err(format!(
-                "PgConnection ではメソッド {method} は使えません（scalar / close のみ）"
-            )),
-        }
+        self.emit_instance_call(
+            recv_ptr,
+            "LegacyPg".into(),
+            if method == "close" {
+                "disconnect"
+            } else {
+                method
+            },
+            args,
+        )
     }
 
     fn emit_kv_set(&mut self, args: &[Expr]) -> Result<(String, ValType), String> {
@@ -2689,6 +2781,9 @@ impl<'a> FnEmit<'a> {
                             | ValType::Struct(_)
                             | ValType::Error
                             | ValType::Native
+                            | ValType::CStr
+                            | ValType::CBytes
+                            | ValType::CStrArray
                             | ValType::NativeHandle(_)
                             | ValType::ClassInstance(_)
                             | ValType::Object(_) => Ok((format!("%{name}"), ty.clone())),
@@ -3186,6 +3281,20 @@ impl<'a> FnEmit<'a> {
             Expr::Call { callee, args } if naxus_syntax::reference_operation(callee) => {
                 self.reference_op(callee, args)
             }
+            Expr::Call { callee, args } if callee == "cByteAt" => {
+                let (data, _) = self.emit_expr(&args[0])?;
+                let (i, _) = self.emit_expr(&args[1])?;
+                let p = self.fresh_tmp();
+                let byte = self.fresh_tmp();
+                self.emit_line(format!("  {p} = getelementptr i8, ptr {data}, i64 {i}"));
+                self.emit_line(format!("  {byte} = load i8, ptr {p}, align 1"));
+                Ok((byte, Numeric::U8.ty()))
+            }
+            Expr::Call { callee, args }
+                if matches!(callee.as_str(), "cCopy" | "cCopyOwned" | "cCopyBytes") =>
+            {
+                self.c_copy(args)
+            }
             Expr::Call { callee, args } => self.emit_extern_call(callee, args),
             Expr::Assign { name, value } => self.emit_assign(name, value),
         }
@@ -3251,6 +3360,9 @@ impl<'a> FnEmit<'a> {
             | ValType::Decimal
             | ValType::Error
             | ValType::Native
+            | ValType::CStr
+            | ValType::CBytes
+            | ValType::CStrArray
             | ValType::NativeHandle(_)
             | ValType::ClassInstance(_)
             | ValType::Object(_)
@@ -3307,6 +3419,7 @@ impl<'a> FnEmit<'a> {
             self.emit_line(format!(
                 "  {result} = call ptr @naxus_string_concat(ptr {lhs}, ptr {rhs})"
             ));
+            self.require_allocation(&result)?;
             return Ok((result, ValType::String));
         }
         if matches!(op, "==" | "!=") && lt == ValType::String && rt == ValType::String {
@@ -3480,6 +3593,16 @@ impl<'a> FnEmit<'a> {
                     (init.to_string(), ValType::Nullable(Box::new(inner.clone()))),
                 );
             }
+            ValType::NativeHandle(_) | ValType::CStr | ValType::CBytes => {
+                if matches!(inner, ValType::NativeHandle(_)) {
+                    self.take_temp(init);
+                    self.track_owner(name, init, inner.clone());
+                }
+                self.local_allocas.insert(
+                    name.into(),
+                    (init.into(), ValType::Nullable(Box::new(inner.clone()))),
+                );
+            }
             _ => return Err("この nullable 型は let に使えません".to_string()),
         }
         Ok(())
@@ -3488,7 +3611,9 @@ impl<'a> FnEmit<'a> {
     fn load_nullable_local(&mut self, ptr: &str, inner: &ValType) -> String {
         match inner {
             ValType::String | ValType::Decimal => self.load_local(ptr, &ValType::String),
-            ValType::Struct(_) => ptr.to_string(),
+            ValType::Struct(_) | ValType::NativeHandle(_) | ValType::CStr | ValType::CBytes => {
+                ptr.to_string()
+            }
             ValType::Int | ValType::Double | ValType::Number(_) | ValType::Bool => {
                 self.load_optional_payload(ptr, inner)
             }
@@ -3499,7 +3624,9 @@ impl<'a> FnEmit<'a> {
     fn nullable_local_tag(&mut self, ptr: &str, inner: &ValType) -> String {
         match inner {
             ValType::String | ValType::Decimal => self.load_local(ptr, &ValType::String),
-            ValType::Struct(_) => ptr.to_string(),
+            ValType::Struct(_) | ValType::NativeHandle(_) | ValType::CStr | ValType::CBytes => {
+                ptr.to_string()
+            }
             _ => {
                 let field = self.fresh_tmp();
                 let tag = self.fresh_tmp();
@@ -3622,7 +3749,13 @@ impl<'a> FnEmit<'a> {
         let cmp = self.fresh_tmp();
         let pred = if op == "==" { "eq" } else { "ne" };
         match inner {
-            ValType::Decimal | ValType::String | ValType::Native | ValType::Struct(_) => {
+            ValType::Decimal
+            | ValType::String
+            | ValType::Native
+            | ValType::Struct(_)
+            | ValType::NativeHandle(_)
+            | ValType::CStr
+            | ValType::CBytes => {
                 self.emit_line(format!("  {cmp} = icmp {pred} ptr {ptr_v}, null"));
             }
             ValType::Int | ValType::Double | ValType::Number(_) | ValType::Bool => {
@@ -3755,6 +3888,9 @@ impl<'a> FnEmit<'a> {
             .extern_fns
             .get(callee)
             .ok_or_else(|| format!("未定義の extern 関数です: {callee}"))?;
+        if func.c_abi {
+            return self.c_call(func, args);
+        }
         let param_tys = extern_param_types(di, func).map_err(|d| d.to_string())?;
         let ret_ty = extern_return_type(di, func).map_err(|d| d.to_string())?;
         let mut arg_vals = Vec::new();
@@ -3798,6 +3934,9 @@ impl<'a> FnEmit<'a> {
             "  {tmp} = call {ret_llvm} @{callee}({})",
             arg_vals.join(", ")
         ));
+        if ret_ty == ValType::String && callee == "naxus_json_quote" {
+            self.require_allocation(&tmp)?;
+        }
         // A handle-backed string view may be invalidated by the very next
         // argument of an enclosing call. Snapshot it before evaluating that.
         if ret_ty == ValType::String
@@ -3877,6 +4016,9 @@ fn map_value_type_name(ty: &ValType) -> Option<String> {
 }
 
 fn class_field_val_type(ty: &str) -> ValType {
+    if let Some(tag) = naxus_syntax::c_handle_slot(ty) {
+        return ValType::Nullable(Box::new(ValType::NativeHandle(tag.into())));
+    }
     match ty {
         "double" => ValType::Double,
         "native" => ValType::Native,
@@ -3894,6 +4036,9 @@ fn llvm_val_type(ty: &ValType) -> &'static str {
         | ValType::Decimal
         | ValType::Error
         | ValType::Native
+        | ValType::CStr
+        | ValType::CBytes
+        | ValType::CStrArray
         | ValType::NativeHandle(_)
         | ValType::ClassInstance(_)
         | ValType::Object(_)

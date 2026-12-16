@@ -76,3 +76,9 @@ DI 検査は依存の宣言を対象にします。独自のドライバー、�
 ## 検証
 
 リポジトリ直下で `mise run aot-cqrs` と `mise run aot-pg-isolated` を実行します。後者は一時 PostgreSQL 上でテーブルと 2 ロールを作り、テスト用にコピーした設定だけを書き換えます。既存 DB は使いません。
+
+## PostgreSQL の読み書き
+
+CommandDb.returningAs<T> はパラメーターを 1 個バインドし、RETURNING を直接 List<T> にします。QueryDb は読み取り専用の別接続を所有し、スーパーユーザーと public の表または列に書き込み権限を持つロールを拒否します。接続検査に失敗した場合は起動に失敗します。
+
+QueryRows.many()、QueryDb.rowsAs<T>、whereEqualAs<T> は行を直接取得します。動的な識別子は個別に引用し、比較値は $1 にバインドします。既存の rows、whereEqual、returning は JSON 文字列を返します。入力の Json.encode と HTTP 応答の JSON 化は引き続き利用できます。

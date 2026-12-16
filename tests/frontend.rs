@@ -115,7 +115,7 @@ fn qualified_constants_require_a_local_import_and_aliases_are_lexical() {
         String::from_utf8_lossy(&result.stderr)
     );
     let ir = fs::read_to_string(p.0.join("out/main.ll")).unwrap();
-    assert_eq!(ir.matches("call ptr @Pg_query(").count(), 3);
+    assert_eq!(ir.matches("call ptr @Pg_queryRows.generic.").count(), 3);
     assert!(ir.contains(r#"SELECT \22id\22 FROM \22users\22"#));
     assert!(ir.contains(r#"SELECT \22id\22 FROM \22others\22"#));
     assert!(!ir.contains("%Tables"));

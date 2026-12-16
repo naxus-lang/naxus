@@ -39,8 +39,8 @@ fn query_is_folded_from_the_library_body_and_never_crosses_ffi() {
     replace_class(
         &mut p,
         &include_str!("../../stdlib/db/pg-query.nx").replace(
-            "this.table.sqlIdentifier + '\"'",
-            "this.table.sqlIdentifier + '\" LIMIT 2'",
+            "this.table.sqlIdentifier.replaceAll('\"', '\"\"') + '\"'",
+            "this.table.sqlIdentifier.replaceAll('\"', '\"\"') + '\" LIMIT 2'",
         ),
     );
     replace_class(
@@ -54,8 +54,9 @@ fn query_is_folded_from_the_library_body_and_never_crosses_ffi() {
         let ir = emit_module(&p, mode).unwrap();
         assert!(ir.contains(r#"SELECT \22id\22, \22name\22 FROM \22users\22 LIMIT 2"#));
         assert!(ir.contains(r#"SELECT \22name\22 FROM \22users\22 LIMIT 2"#));
-        assert_eq!(ir.matches("call ptr @Pg_query(").count(), 2);
-        assert_eq!(ir.matches("call ptr @naxus_pg_ds_query_json(").count(), 1);
+        assert_eq!(ir.matches("call ptr @Pg_queryRows.generic.").count(), 2);
+        assert!(ir.contains("call ptr @PgRows_read.generic."));
+        assert!(!ir.contains("call ptr @naxus_json_parse("));
         let probe = ir
             .split("define double @PgService_probe(")
             .nth(1)
@@ -69,10 +70,10 @@ fn query_is_folded_from_the_library_body_and_never_crosses_ffi() {
             probe.find("call void @naxus_console_log_string(").unwrap()
                 < probe.rfind("call void @naxus_list_ptr_free(").unwrap()
         );
-        assert!(!probe.contains("@naxus_pg_close"));
-        assert_eq!(ir.matches("declare ptr @naxus_pg_connect(ptr)").count(), 1);
-        assert!(ir.contains("%Pg = type { double, ptr, ptr }"));
-        assert!(!ir.contains("naxus_pg_query_"));
+        assert!(!probe.contains("@PQfinish"));
+        assert_eq!(ir.matches("declare ptr @PQconnectdb(ptr)").count(), 1);
+        assert!(ir.contains("%Pg = type { double, ptr, ptr, ptr }"));
+        assert!(!ir.contains("naxus_pg_"));
         assert!(!ir.contains("%PgQuery"));
         assert!(!ir.contains("@Pg_from("));
         assert!(!ir.contains("naxus_runtime_abort"));
@@ -102,7 +103,7 @@ fn discarded_query_result_drops_before_the_next_expression() {
         .unwrap();
     let drop = probe.rfind("call void @naxus_list_ptr_free(").unwrap();
     assert!(drop < probe.find("call double @Pg_scalar(").unwrap());
-    assert!(!probe.contains("@naxus_pg_close"));
+    assert!(!probe.contains("@PQfinish"));
 }
 
 #[test]
@@ -118,10 +119,11 @@ fn unhandled_query_statements_are_not_silently_erased() {
 }
 
 #[test]
-#[ignore = "requires clang, pg_config and the local PostgreSQL of examples/pg (read only)"]
+#[ignore = "requires the socket supplied by mise run aot-pg-isolated"]
 fn pg_handle_lifecycle() {
     let mut p = example();
-    if let Ok(socket) = std::env::var("NAXUS_TEST_PG_SOCKET") {
+    {
+        let socket = std::env::var("NAXUS_TEST_PG_SOCKET").expect("run via aot-pg-isolated");
         replace_class(
             &mut p,
             &format!(
@@ -188,7 +190,7 @@ fn transaction_belongs_to_the_entry_and_wraps_the_service() {
     assert!(before < body && body < after);
     assert!(entry.contains("call double @TransactionInterceptor_error("));
     assert!(!function_body(&ir, "PgService_probe").contains("Interceptor"));
-    assert!(ir.contains("call double @PgAdapter_close("));
+    assert!(ir.contains("call double @Pg_close("));
 }
 
 fn function_body<'a>(ir: &'a str, name: &str) -> &'a str {
@@ -227,7 +229,6 @@ fn run_asan(p: &Program) -> std::process::Output {
         ])
         .args([
             "runtime/naxus_rt.c",
-            "runtime/naxus_pg.c",
             "runtime/naxus_json.c",
             "runtime/naxus_list.c",
             "runtime/naxus_map.c",

@@ -14,12 +14,29 @@ use crate::sem::types::{json_list_element, private_field_type};
 #[derive(Debug, Clone)]
 pub struct ConstQueryPlan<'a> {
     pub returns_text: bool,
+    pub direct: bool,
+    pub owner_type: String,
     pub sql: String,
     pub row_struct: String,
     pub(super) fields: Vec<StructField>,
     /// The ordinary method that stays at runtime. Its body is not evaluated.
     pub call_receiver: Option<&'a Expr>,
     pub call_method: &'a str,
+}
+
+impl ConstQueryPlan<'_> {
+    pub fn executor(&self) -> String {
+        if self.direct {
+            super::super::specialize::projection(
+                &self.owner_type,
+                self.call_method,
+                &self.row_struct,
+            )
+            .symbol()
+        } else {
+            self.call_method.into()
+        }
+    }
 }
 
 struct Step<'a> {
@@ -361,6 +378,23 @@ fn reduce_terminal<'a>(
         ..
     } = expr
     {
+        if this_field(receiver) == owner_field && owner_field.is_some() && type_args.len() == 1 {
+            return decode_projection(
+                di,
+                builder,
+                method,
+                type_args,
+                std::slice::from_ref(expr),
+                slots,
+                &locals,
+                ident_field,
+                table_field,
+                ident_value,
+                projected,
+                owner_field,
+                true,
+            );
+        }
         if called == "decode"
             && matches!(receiver.as_ref(), Expr::Variable { name, .. } if name == "Json")
         {
@@ -377,6 +411,7 @@ fn reduce_terminal<'a>(
                 ident_value,
                 projected,
                 owner_field,
+                false,
             );
         }
         if let Some(owner) = owner_field {
@@ -404,6 +439,8 @@ fn reduce_terminal<'a>(
         fields: Vec::new(),
         call_receiver: None,
         call_method: "",
+        direct: false,
+        owner_type: String::new(),
     }))
 }
 
@@ -420,13 +457,20 @@ fn decode_projection<'a>(
     ident_value: &str,
     projected: Option<Vec<StructField>>,
     owner_field: Option<&str>,
+    direct: bool,
 ) -> Result<Option<ConstQueryPlan<'a>>, String> {
     let element = type_args
         .first()
-        .and_then(|ty| json_list_element(ty))
+        .and_then(|ty| {
+            if direct {
+                Some(ty.clone())
+            } else {
+                json_list_element(ty)
+            }
+        })
         .ok_or("Json.decode で投影行を返してください")?;
     if !builder.type_params.iter().any(|p| p == &element) {
-        return Err("Json.decode の型引数は object の型パラメータです".into());
+        return Err("投影行には object の型パラメータを指定してください".into());
     }
     let [
         Expr::MethodCall {
@@ -445,7 +489,7 @@ fn decode_projection<'a>(
         ));
     };
     let owner = owner_field.ok_or("クエリの接続所有者がありません")?;
-    if this_field(receiver) != Some(owner) || !type_args.is_empty() {
+    if this_field(receiver) != Some(owner) || (!direct && !type_args.is_empty()) {
         return Err(format!(
             "{}() は this.{owner} に SQL の実行を委譲してください",
             method.name
@@ -461,6 +505,17 @@ fn decode_projection<'a>(
         .iter()
         .find(|m| m.name == *called)
         .ok_or_else(|| format!("{owner_ty}.{called} がありません"))?;
+    if direct
+        && (callee.type_params.len() != 1
+            || callee
+                .return_type_name
+                .as_deref()
+                .and_then(json_list_element)
+                .as_ref()
+                != callee.type_params.first())
+    {
+        return Err(format!("{called}<T> は List<T> を返してください"));
+    }
     let [param] = callee.params.as_slice() else {
         return Err(format!(
             "{called} は string を受け取り投影行を返してください"
@@ -490,6 +545,8 @@ fn decode_projection<'a>(
         row_struct: anonymous_struct_name(&fields),
         fields,
         call_receiver: Some(receiver),
+        direct,
+        owner_type: owner_ty.into(),
         call_method: called,
     }))
 }
@@ -541,6 +598,27 @@ fn fold_text(
                 columns
             )?
         )),
+        Expr::MethodCall {
+            receiver,
+            method,
+            args,
+            type_args,
+            ..
+        } if method == "replaceAll" && type_args.is_empty() => {
+            let [Expr::String(from), Expr::String(to)] = args.as_slice() else {
+                return Err("replaceAll には文字列定数が必要です".into());
+            };
+            Ok(fold_text(
+                receiver,
+                slots,
+                locals,
+                ident_field,
+                table_field,
+                ident_value,
+                columns,
+            )?
+            .replace(from, to))
+        }
         Expr::MethodCall {
             receiver,
             method,

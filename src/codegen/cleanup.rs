@@ -321,6 +321,10 @@ impl FnEmit<'_> {
         self.cleanup.temps.push((value.to_owned(), ty.clone()));
     }
 
+    pub(super) fn owns_temp(&self, value: &str) -> bool {
+        self.cleanup.temps.iter().any(|(p, _)| p == value)
+    }
+
     pub(super) fn take_temp(&mut self, value: &str) -> bool {
         if let Some(i) = self.cleanup.temps.iter().rposition(|(ptr, _)| ptr == value) {
             self.cleanup.temps.remove(i);
@@ -349,8 +353,27 @@ impl FnEmit<'_> {
         });
     }
 
-    fn emit_drop(&mut self, value: &str, ty: &ValType) {
+    pub(super) fn emit_drop(&mut self, value: &str, ty: &ValType) {
         let call = match ty {
+            ValType::PgConnectionInstance => {
+                self.emit_line(format!(
+                    "  call double @LegacyPg_close(ptr {value}, ptr %nx.state)"
+                ));
+                return;
+            }
+            ValType::NativeHandle(tag) => {
+                let release = &self.di.unwrap().native_releases[tag];
+                let has = self.fresh_tmp();
+                let drop = self.fresh_label("c.release");
+                let next = self.fresh_label("c.done");
+                self.emit_line(format!("  {has} = icmp ne ptr {value}, null"));
+                self.emit_line(format!("  br i1 {has}, label %{drop}, label %{next}"));
+                self.start_block(drop);
+                self.emit_line(format!("  call void @{release}(ptr {value})"));
+                self.emit_line(format!("  br label %{next}"));
+                self.start_block(next);
+                return;
+            }
             ValType::Struct(name) => format!("@naxus_drop_fields_{name}(ptr {value})"),
             ValType::Nullable(inner) => match inner.as_ref() {
                 ValType::String | ValType::Decimal => format!("@naxus_string_free(ptr {value})"),

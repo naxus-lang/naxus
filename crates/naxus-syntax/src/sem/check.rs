@@ -567,13 +567,23 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
             } else {
                 inferred.unwrap_or(ValType::Double)
             };
+            if super::ffi::restricted(&ty)
+                && !matches!(init,Some(Expr::Call{callee,..}) if ctx.di.extern_fns.get(callee).is_some_and(|f|f.c_abi))
+            {
+                return Err(err(
+                    where_at,
+                    "C の資源と借用は取得関数から直接初期化してください",
+                ));
+            }
             if init.is_none() && matches!(ty, ValType::Tag(_)) {
                 return Err(err(where_at, "enum には初期値が必要です"));
             }
-            if matches!(
-                ty,
-                ValType::Slice(_) | ValType::View(_) | ValType::Ref(_) | ValType::MutRef(_)
-            ) {
+            if super::ffi::borrowed(&ty)
+                || matches!(
+                    ty,
+                    ValType::Slice(_) | ValType::View(_) | ValType::Ref(_) | ValType::MutRef(_)
+                )
+            {
                 let mut types = MethodTypes {
                     uses: None,
                     extents: &ctx.extents,
@@ -685,6 +695,9 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
                 }
             }
             let ty = check_expr(ctx, expr, where_at)?;
+            if super::ffi::restricted(&ty) {
+                return Err(err(where_at, "外部資源・C の借用を return できません"));
+            }
             if matches!(ty, ValType::Ref(_) | ValType::MutRef(_)) {
                 let mut types = MethodTypes {
                     uses: None,
@@ -745,6 +758,24 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
                 Some("double") => ValType::Double,
                 Some("native") if matches!(value, Expr::Null) => return Ok(Flow::Continues),
                 Some("native") => ValType::Native,
+                Some(s) if super::ffi::slot(s).is_some() => {
+                    if ctx.ownership.borrows_receiver() {
+                        return Err(err(where_at, "借用中の C 資源は変更できません"));
+                    }
+                    if matches!(value, Expr::Null) {
+                        return Ok(Flow::Continues);
+                    }
+                    if !matches!(value,Expr::Call{callee,..} if ctx.di.extern_fns.get(callee).is_some_and(|f|f.c_abi))
+                    {
+                        return Err(err(
+                            where_at,
+                            "NativeHandle は取得用 C 関数から直接初期化してください",
+                        ));
+                    }
+                    ValType::Nullable(Box::new(ValType::NativeHandle(
+                        super::ffi::slot(s).unwrap().into(),
+                    )))
+                }
                 _ => {
                     return Err(err(
                         where_at,

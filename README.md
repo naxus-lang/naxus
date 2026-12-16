@@ -80,7 +80,7 @@ console.log(offsetOf<Row>("position"));    // 16
 console.log(offsetOf<Row>("active"));      // 32
 ```
 
-値はコンパイル時に `int` に確定します。フィールド名には直接の文字列リテラルを使います。文字列や List の参照先はサイズに含めません。`stdlib/memory/repr` の `@Repr("C")` は数値、数値の固定長配列、C 互換 struct のメモリ配置に対応します。関数の値渡し ABI は対象外です。`stdlib/memory/align` の `@Align(16)` で整列を指定できます。指定値は自然な境界以上、64 以下の 2 のべき乗です。
+値はコンパイル時に `int` に確定します。フィールド名には直接の文字列リテラルを使います。文字列や List の参照先はサイズに含めません。`stdlib/memory/repr` の `@Repr("C")` は数値、数値の固定長配列、C 互換 struct のメモリ配置に対応します。関数の値渡しには以下の `extern "C"` を使います。`stdlib/memory/align` の `@Align(16)` で整列を指定できます。指定値は自然な境界以上、64 以下の 2 のべき乗です。
 
 ```sh
 mise run build
@@ -91,6 +91,33 @@ mise run bench-layout
 ```
 
 [ADR 0063](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0063-value-layout.md) に配置規則と対応範囲をまとめています。変更前の IR とオブジェクトは再生成し、同じ版の C ランタイムをリンクしてください。
+
+## C ライブラリを直接呼ぶ
+
+[実行例](examples/ffi/main.nx)と[宣言](examples/ffi/demo-ffi.nx)を参照してください。引数と戻り型を明示します。
+
+```nx
+extern "C" function demo_add(p: Pair): Pair;
+extern "C" function demo_move(p: MutRef<Pair>): void;
+extern "C" function demo_sum(p: Ref<Pair>): CInt;
+```
+
+`@Repr("C")` の struct は値、`&p` は読み取り、`&mut p` は更新用です。値渡しは macOS arm64 で実行検証済みです。Linux x86_64 System V は分類テストまでです。通常の `extern function` は従来のランタイム用で、暗黙の struct 引数・返却は拒否します。Naxus の int は 64 ビットです。CInt・CUInt・CSize への変換は範囲を検査します。
+
+```nx
+let h = demo_new("hello");
+if (h == null) { return "failed"; }
+let s = demo_text(h);
+return cCopy(s);
+```
+
+`demo_new` が返す NativeHandle はスコープ終了時に自動解放されます。@BorrowedFrom で指定した所有者から借りた CStr は、最後の使用まで所有者を保護します。文字列を残すときに cCopy で複製します。CBytes は長さを伴わないポインタです。unsafe 内の cByteAt、cCopyBytes、cCopyOwned は領域の有効性を呼び出し側が保証します。C 側で入力を保持する API は同期借用の対象外です。
+
+`mise run aot-ffi` で ASan・UBSan と解放検査を実行します。`mise run aot-ffi-libpq` は pg_config と libpq を使用し、DB に接続せず [PGresult の列](scripts/ffi/main.nx)を読みます。通常のアプリには libpq は不要です。リンクには生成した LLVM IR、使用する C ライブラリ、対応するランタイムを渡してください。
+
+メソッドの `NativeHandle<T>` 引数は呼び出し中だけ排他的に借用します。非 NULL と確認したローカル変数を渡してください。借用中の列がある場合や、同じハンドルを二重に渡す場合はコンパイルエラーになります。
+
+構造体のコンパイル時展開には `Fields.count<T>()`、`Fields.name<T>(i)`、`Fields.kind<T>(i)`、`Fields.map<T>(式)` を使います。展開式では Field.index、name、kind、nullable を参照でき、Field.value は NULL 判定、string、int、double、decimal、boolean の順の引数から対象の式を選びます。[変換例](packages/naxus-db-orm/pg-rows.nx)を参照してください。
 
 ## ファイル I/O と NativeHandle
 
@@ -393,7 +420,7 @@ let byEmail = this.users.find("alice@example.com");
 - **`console.log(x, …)`** — TypeScript と同様の **組み込み**（`import` 不要）。引数は **1 個以上の数値または `string`**。実体は [`runtime/naxus_rt.c`](runtime/naxus_rt.c)。**実行は `mise run aot`**（`lli` だけではランタイム未リンク）。
 - **`Http.serve(port, this.<field>)`** — 組み込み入口。表層は [`stdlib/http/`](stdlib/http/) の型 + Controller（**`handle(req: HttpRequest)`** → **`HttpResponse`**、`contentType` 含む）；**`Http.parseQuery`** / 同期 **`Http.get`**。床は [`runtime/naxus_http.c`](runtime/naxus_http.c)。POST body の **`Json.decode<Struct>(req.body)`**（`List` / `Map` フィールド MVP 含む）。JSON 配列そのものは **`Json.decode<List<Struct>>(text)`**（[`examples/json-list/`](examples/json-list/)）。スモーク: **`mise run aot-http`**（[0014](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0014-http-request-response-handler.md) / [0017](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0017-http-route-decorators.md)）。
 - **`Kv.set(k, v)` / `Kv.get(k)` / `Kv.del(k)`** — 組み込みのプロセス内 **string → string** KV（のち std `Map` へ移行予定）。`get` は無いキーで空文字。実体は [`runtime/naxus_kv.c`](runtime/naxus_kv.c) + `naxus_rt.c`。スモーク: **`mise run aot-kv`**（[`examples/kv/`](examples/kv/)）。
-- **Postgres** — [`Schema.table`](packages/naxus-db-orm/) でスキーマを定義し、DI で注入する [`Pg`](stdlib/db/pg.nx) から `from` → `select` → `many` を一つの式で呼びます。接続は `Pg` が所有します。現時点の `namespace` はコンパイル時の定数生成に限定しています。ジェネリック `object` の [`PgQuery`](stdlib/db/pg-query.nx) は、同じ式の中で定数として畳み込みます。識別子の引用は `pg-query.nx` の文字列式が行い、コンパイラは定数の連結と列名の結合だけをします。行の JSON は [`pg.nx`](stdlib/db/pg.nx) が extern のバッファを `string` にしてから `Json.decode` します。コンパイラはその関数名を持ちません。[`examples/pg/`](examples/pg/) · [`examples/pg-http/`](examples/pg-http/)
+- **Postgres** — [Pg](stdlib/db/README.md) が libpq を直接呼び出します。`from(table).select(...).many()` は SQL と行型をコンパイル時に確定し、PGresult を [PgRows](packages/naxus-db-orm/pg-rows.nx) で List に変換します。DB アプリには libpq と rt、json、map、list の各ランタイムをリンクします。検証には `mise run aot-pg-isolated` を使います。[CLI](examples/pg/) · [HTTP](examples/pg-http/) · [CQRS](examples/cqrs-strict/)
 - **組み込み `Map` / `List`**（`import` 不要）— `new Map<string, Point> { ("k", { x: 1.0, y: 2.0 }) }`。`Map` は `size` / `set` / `get` / `has` / `delete` と `map[key]`。`List` は `length` / `reserve` / `add` / `remove` / `pop` / `at` と `list[i]`。読み書きはコピーで、既存変数を追加しても元の値は独立して使える。`list.add(new Article { ... })` のような直接生成した一時値は、所有資源が直下の非 nullable な文字列だけなら再複製を省く。`get` と `at` の欠落は `null`、添字の欠落と空の `pop` は停止する。床は [`runtime/naxus_map.c`](runtime/naxus_map.c) と [`runtime/naxus_list.c`](runtime/naxus_list.c)。スモーク: **`mise run aot-map`**（exit **225**）。設計は [adr 0034](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0034-map-list-copy-api.md)。
 
 **よく出るエラー（`!> …`）**

@@ -220,6 +220,18 @@ impl Loan {
         let mut e = e;
         loop {
             match e {
+                Expr::This if !path.is_empty() => {
+                    path.reverse();
+                    return Some(Self {
+                        holder: String::new(),
+                        owner: "this".into(),
+                        path,
+                        write,
+                        origin: None,
+                        explicit: true,
+                        external_list: false,
+                    });
+                }
                 Expr::Variable { name, span } => {
                     path.reverse();
                     return Some(Self {
@@ -285,6 +297,17 @@ pub(super) fn sources(
 ) -> Result<Vec<Loan>, Diagnostic> {
     let mut result = vec![];
     match e {
+        Expr::Call { callee, args } if super::ffi::borrowed(ty) => {
+            if let Some(f) = ctx.di.extern_fns.get(callee)
+                && let Some(i) = f
+                    .params
+                    .iter()
+                    .position(|p| Some(&p.name) == f.borrowed_from.as_ref())
+                && let Some(v) = args.get(i)
+            {
+                result.extend(Loan::place(v, ctx, false))
+            }
+        }
         Expr::Call { callee, args } if matches!(callee.as_str(), "#ref" | "#mut") => {
             result.extend(Loan::place(&args[0], ctx, callee == "#mut"))
         }
@@ -461,6 +484,13 @@ impl Access<'_, '_> {
                 ..
             } => {
                 let count = self.loans.len();
+                if self.loans.iter().any(|l| l.owner == "this")
+                    && !matches!(receiver.as_ref(),Expr::Variable{name,..} if name=="console")
+                {
+                    return Err(Diagnostic::new(
+                        "C の借用中に this の資源を変更する可能性があります",
+                    ));
+                }
                 // Only built-in readers are pure. User methods can have the same spelling.
                 let mutating = match root(receiver).and_then(|n| self.ty(n)) {
                     Some(V::ListInstance { .. } | V::MapInstance { .. }) => {
@@ -478,6 +508,14 @@ impl Access<'_, '_> {
                 };
                 self.visit(receiver, mutating)?;
                 for a in args {
+                    if let Expr::Variable { name, .. } = a
+                        && self
+                            .ty(name)
+                            .is_some_and(|ty| matches!(super::ffi::inner(ty), V::NativeHandle(_)))
+                    {
+                        self.access(a, true, true)?;
+                        continue;
+                    }
                     self.argument(a)?
                 }
                 // A borrowed List parameter may also be reachable through the receiver
@@ -504,12 +542,37 @@ impl Access<'_, '_> {
                     }
                 }
             }
-            Expr::Call { args, .. } => {
+            Expr::Call { callee, args } => {
                 let count = self.loans.len();
-                for a in args {
-                    self.argument(a)?
+                let f = self.types.di.extern_fns.get(callee).filter(|f| f.c_abi);
+                for (i, a) in args.iter().enumerate() {
+                    if f.and_then(|f| f.params.get(i))
+                        .is_some_and(|p| p.type_name.starts_with("NativeHandle<"))
+                    {
+                        self.access(a, true, true)?;
+                    } else if (callee == "cStrings"
+                        || f.and_then(|f| f.params.get(i)).is_some_and(|p| {
+                            matches!(p.type_name.trim_end_matches('?'), "CStr" | "CBytes")
+                        }))
+                        && matches!(a, Expr::Variable { .. } | Expr::Field { .. })
+                    {
+                        self.access(a, false, true)?;
+                    } else {
+                        self.argument(a)?
+                    }
                 }
-                self.loans.truncate(count);
+                if callee != "cStrings" {
+                    self.loans.truncate(count);
+                }
+                if let Some(f) = f
+                    && f.borrowed_from.is_some()
+                {
+                    self.loans.extend(sources(
+                        e,
+                        self.types,
+                        &crate::extern_return_type(self.types.di, f)?,
+                    )?);
+                }
             }
             Expr::Variable { .. } | Expr::Field { .. } | Expr::Index { .. }
                 if root(e).is_some() =>
@@ -555,10 +618,12 @@ impl Access<'_, '_> {
                 self.visit(value, false)?;
             }
             Expr::Assign { name, value } => {
-                if matches!(
-                    self.ty(name),
-                    Some(V::View(_) | V::Ref(_) | V::MutRef(_) | V::Ptr(_))
-                ) {
+                if self.ty(name).is_some_and(super::ffi::restricted)
+                    || matches!(
+                        self.ty(name),
+                        Some(V::View(_) | V::Ref(_) | V::MutRef(_) | V::Ptr(_))
+                    )
+                {
                     return Err(Diagnostic::new("参照の再代入はできません"));
                 }
                 self.visit(

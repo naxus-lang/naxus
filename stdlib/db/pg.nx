@@ -1,27 +1,45 @@
+import { Lifecycle } from 'stdlib/di/lifecycle.nx';
 import { PgQuery } from './pg-query.nx';
 import { PgTable } from 'packages/naxus-db-orm/pg-table.nx';
-import { naxus_pg_bound_rows, naxus_pg_execute, naxus_pg_ds_begin_request_txn, naxus_pg_ds_end_request_txn, naxus_pg_connect, naxus_pg_close, naxus_pg_scalar, naxus_pg_ds_query_json, naxus_string_from_owned_cstr } from 'packages/naxus-db-orm/pg-ffi.nx';
+import { PgRows } from 'packages/naxus-db-orm/pg-rows.nx';
+import { PgError } from 'packages/naxus-db-orm/pg-error.nx';
+import { Conn, PQconnectdb, PQstatus, PQparameterStatus, PQexec, PQexecParams, PQresultStatus, PQtransactionStatus } from 'packages/naxus-db-orm/pg-ffi.nx';
 
+@Lifecycle()
 class Pg {
-  private handle: native;
+  private handle: NativeHandle<Conn>?;
 
-  constructor(private settings: PgSettings) {}
+  constructor(private settings: PgSettings, private codec: PgRows) {}
 
-  connect() {
+  open(): double { return this.connect(); }
+  close(): double { return this.disconnect(); }
+
+  connect(): double {
     if (this.handle == null) {
-      this.handle = naxus_pg_connect(this.settings.conninfo());
+      this.handle = PQconnectdb(this.settings.conninfo());
+      if (this.handle == null) { return -1.0; }
+      if (int(PQstatus(this.handle)) != 0) { this.handle = null; return -1.0; }
+      if (this.utf8() == false) { this.handle = null; return -1.0; }
     }
-    return this.handle == null ? -1.0 : 0.0;
+    return 0.0;
   }
 
-  disconnect() {
-    let result = naxus_pg_close(this.handle);
+  utf8(): boolean {
+    let encoding = PQparameterStatus(this.handle, "client_encoding");
+    if (encoding == null) { return false; }
+    return cCopy(encoding) == "UTF8" ? true : false;
+  }
+
+  disconnect(): double {
     this.handle = null;
-    return result;
+    return 0.0;
   }
 
   scalar(sql: string): double {
-    return naxus_pg_scalar(this.handle, sql);
+    if (this.handle == null) { return -1.0; }
+    let r = PQexec(this.handle, sql);
+    if (r == null) { return -1.0; }
+    return this.codec.scalar(r);
   }
 
   from<Name, Row>(table: PgTable<Name, Row>): PgQuery<Name, Row> {
@@ -29,24 +47,57 @@ class Pg {
   }
 
   query(sql: string): string {
-    return naxus_string_from_owned_cstr(naxus_pg_ds_query_json(this.handle, sql));
+    if (this.handle == null) { return ""; }
+    let r = PQexec(this.handle, sql);
+    if (r == null) { return ""; }
+    return this.codec.json(r);
   }
 
   boundRows(sql: string, param: string): string {
-    return naxus_string_from_owned_cstr(naxus_pg_bound_rows(this.handle, sql, param));
+    if (this.handle == null) { return ""; }
+    let r = PQexecParams(this.handle, sql, i32(1), null, cStrings(param), null, null, i32(0));
+    if (r == null) { return ""; }
+    return this.codec.json(r);
   }
 
-  execute(sql: string): double { return naxus_pg_execute(this.handle, sql); }
+  queryRows<T>(sql: string): List<T> {
+    let r = PQexec(this.handle, sql);
+    if (r == null) { throw new PgError { operation: "query" }; }
+    return this.codec.read<T>(r);
+  }
+
+  boundRowsAs<T>(sql: string, param: string): List<T> {
+    let r = PQexecParams(this.handle, sql, i32(1), null, cStrings(param), null, null, i32(0));
+    if (r == null) { throw new PgError { operation: "returning" }; }
+    return this.codec.read<T>(r);
+  }
+
+  execute(sql: string): double {
+    if (this.handle == null) { return -1.0; }
+    let r = PQexecParams(this.handle, sql, i32(0), null, null, null, null, i32(0));
+    if (r == null) { return -1.0; }
+    return int(PQresultStatus(r)) == 1 ? 0.0 : -1.0;
+  }
 
   begin(): double {
-    return naxus_pg_ds_begin_request_txn(this.handle);
+    if (this.handle == null) { return -1.0; }
+    if (int(PQtransactionStatus(this.handle)) != 0) { return -2.0; }
+    return this.execute("BEGIN");
   }
 
   commit(): double {
-    return naxus_pg_ds_end_request_txn(this.handle, 1.0);
+    if (this.handle == null) { return -1.0; }
+    let status = int(PQtransactionStatus(this.handle));
+    if (status == 3) { this.execute("ROLLBACK"); return -1.0; }
+    if (status != 2) { return -1.0; }
+    return this.execute("COMMIT");
   }
 
   rollback(): double {
-    return naxus_pg_ds_end_request_txn(this.handle, 0.0);
+    if (this.handle == null) { return -1.0; }
+    let status = int(PQtransactionStatus(this.handle));
+    if (status == 3) { return this.execute("ROLLBACK"); }
+    if (status != 2) { return -1.0; }
+    return this.execute("ROLLBACK");
   }
 }

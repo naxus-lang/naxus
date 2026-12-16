@@ -1,11 +1,11 @@
+import { PgSettings } from '../pg-settings.nx';
 import { StrictLayers } from 'packages/naxus-cqrs/strict-layers';
-import { PgAdapter } from '../pg-adapter.nx';
 import { QuerySettings } from '../query-settings.nx';
 import { ArticleController } from './article-controller.nx';
 
 @StrictLayers()
 class App {
-  constructor(private adapter: PgAdapter, private articles: ArticleController) {}
+  constructor(private articles: ArticleController) {}
 
   run() {
     Http.serve(19083.0, this.articles);

@@ -70,6 +70,18 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
                         f.name
                     ));
                 }
+                if matches!(
+                    f.name.as_str(),
+                    "cCopy" | "cCopyOwned" | "cCopyBytes" | "cByteAt" | "cStrings"
+                ) || f.c_abi
+                    && (crate::Numeric::named(&f.name).is_some()
+                        || matches!(
+                            f.name.as_str(),
+                            "main" | "naxus_string_dup" | "naxus_c_copy" | "naxus_c_str"
+                        ))
+                {
+                    return Err(format!("予約済みの extern 名です: {}", f.name));
+                }
                 if extern_fns.contains_key(&f.name) {
                     return Err(format!("extern 関数名が重複しています: {}", f.name));
                 }
@@ -117,7 +129,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
         ));
     }
     // ClassRef はソースで宣言された型を指し、後から足す合成 class は参照しない。
-    let (mut decorator_artifacts, mut warnings) =
+    let (mut decorator_artifacts, warnings) =
         process_decorators(&definitions, &policies, &classes, &structs)?;
     // Include composed dependencies, but exclude the internal HTTP router field.
     policies.check(&classes, &decorator_artifacts, scopes::references)?;
@@ -137,7 +149,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
             PG_CONNECTION_BUILTIN.to_string(),
             synthetic_pg_connection_class(),
         );
-        inject_pg_externs(&mut extern_fns);
+
         inject_runtime_externs(&mut extern_fns);
     }
     if program_uses_builtin_map(&program, &classes) || program_uses_string_eq(&program, &classes) {
@@ -145,6 +157,12 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
     }
 
     let mut providers = closure_from_entry(ENTRY_CLASS, &classes)?;
+    if classes.contains_key(PG_CONNECTION_BUILTIN)
+        && classes.contains_key("LegacyPg")
+        && !providers.iter().any(|n| n == "LegacyPg")
+    {
+        providers.push("LegacyPg".into());
+    }
     let scope_providers = scopes::plan(
         &mut providers,
         &decorator_artifacts.class_scopes,
@@ -174,16 +192,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
     if !decorator_artifacts.http_routes.is_empty() {
         inject_runtime_externs(&mut extern_fns);
     }
-    if providers.iter().any(|n| n == "PgAdapter")
-        && !decorator_artifacts.lifecycle.contains_key("PgAdapter")
-    {
-        warnings.push(crate::Diagnostic::warning(
-            "PgAdapter の自動起動は非推奨です。@Lifecycle() を指定してください",
-        ));
-        decorator_artifacts
-            .lifecycle
-            .insert("PgAdapter".into(), ("open".into(), "close".into()));
-    }
+    decorator_artifacts.allocation_errors |= extern_fns.values().any(|f| f.c_abi);
     let di = ResolvedDi {
         views,
         layouts: Default::default(),
@@ -205,6 +214,25 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
         if let TopLevel::Function(f) = item {
             crate::extern_return_type(&di, f).map_err(|d| format!("{}: {d}", f.name))?;
             crate::extern_param_types(&di, f).map_err(|d| format!("{}: {d}", f.name))?;
+        }
+    }
+    for class in di.classes.values() {
+        for field in &class.instance_fields {
+            if let Some(tag) = super::ffi::slot(&field.type_name) {
+                if !di.decorator_artifacts.lifecycle.contains_key(&class.name)
+                    || !di.providers.contains(&class.name)
+                    || !di
+                        .native_releases
+                        .get(tag)
+                        .and_then(|r| di.extern_fns.get(r))
+                        .is_some_and(|f| f.c_abi)
+                {
+                    return Err(format!(
+                        "{}.{}: nullable NativeHandle には共有 @Lifecycle と C 解放関数が必要です",
+                        class.name, field.name
+                    ));
+                }
+            }
         }
     }
     for (name, (open, close)) in &di.decorator_artifacts.lifecycle {
@@ -390,7 +418,7 @@ pub fn program_uses_pg(program: &Program, classes: &HashMap<String, ClassDecl>) 
     false
 }
 
-fn class_uses_pg(class: &ClassDecl) -> bool {
+pub(crate) fn class_uses_pg(class: &ClassDecl) -> bool {
     for m in &class.methods {
         if m.params
             .iter()
@@ -463,12 +491,7 @@ fn expr_uses_pg(expr: &Expr) -> bool {
             }
             expr_uses_pg(receiver) || args.iter().any(expr_uses_pg)
         }
-        Expr::Call { callee, args, .. } => {
-            if callee.starts_with("naxus_pg_") {
-                return true;
-            }
-            args.iter().any(expr_uses_pg)
-        }
+        Expr::Call { args, .. } => args.iter().any(expr_uses_pg),
         Expr::Binary { left, right, .. } => expr_uses_pg(left) || expr_uses_pg(right),
         Expr::Ternary {
             cond,
@@ -927,6 +950,9 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
         return_type_name: "double".to_string(),
         body: None,
         is_extern: true,
+        c_abi: false,
+        borrowed_from: None,
+        counted_by: None,
     };
     extern_fns.entry(eq.name.clone()).or_insert(eq);
     let route_match_int = FunctionAst {
@@ -946,6 +972,9 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
         return_type_name: "double".to_string(),
         body: None,
         is_extern: true,
+        c_abi: false,
+        borrowed_from: None,
+        counted_by: None,
     };
     extern_fns
         .entry(route_match_int.name.clone())
@@ -967,6 +996,9 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
         return_type_name: "double".to_string(),
         body: None,
         is_extern: true,
+        c_abi: false,
+        borrowed_from: None,
+        counted_by: None,
     };
     extern_fns
         .entry(route_match.name.clone())
@@ -988,6 +1020,9 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
         return_type_name: "int".to_string(),
         body: None,
         is_extern: true,
+        c_abi: false,
+        borrowed_from: None,
+        counted_by: None,
     };
     extern_fns
         .entry(route_int.name.clone())
@@ -1009,6 +1044,9 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
         return_type_name: "string".to_string(),
         body: None,
         is_extern: true,
+        c_abi: false,
+        borrowed_from: None,
+        counted_by: None,
     };
     extern_fns
         .entry(route_string.name.clone())
@@ -1023,6 +1061,9 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
         return_type_name: "native".to_string(),
         body: None,
         is_extern: true,
+        c_abi: false,
+        borrowed_from: None,
+        counted_by: None,
     };
     extern_fns
         .entry(parse_query.name.clone())
@@ -1037,60 +1078,11 @@ fn inject_runtime_externs(extern_fns: &mut std::collections::HashMap<String, Fun
         return_type_name: "string".to_string(),
         body: None,
         is_extern: true,
+        c_abi: false,
+        borrowed_from: None,
+        counted_by: None,
     };
     extern_fns.entry(http_get.name.clone()).or_insert(http_get);
-}
-
-fn inject_pg_externs(extern_fns: &mut std::collections::HashMap<String, FunctionAst>) {
-    let conn_open = FunctionAst {
-        name: "naxus_pg_connection_open".to_string(),
-        params: vec![MethodParam {
-            name: "conninfo".to_string(),
-            type_name: "string".to_string(),
-            is_variadic: false,
-        }],
-        return_type_name: "native".to_string(),
-        body: None,
-        is_extern: true,
-    };
-    extern_fns
-        .entry(conn_open.name.clone())
-        .or_insert(conn_open);
-    let conn_scalar = FunctionAst {
-        name: "naxus_pg_connection_scalar".to_string(),
-        params: vec![
-            MethodParam {
-                name: "conn".to_string(),
-                type_name: "native".to_string(),
-                is_variadic: false,
-            },
-            MethodParam {
-                name: "sql".to_string(),
-                type_name: "string".to_string(),
-                is_variadic: false,
-            },
-        ],
-        return_type_name: "double".to_string(),
-        body: None,
-        is_extern: true,
-    };
-    extern_fns
-        .entry(conn_scalar.name.clone())
-        .or_insert(conn_scalar);
-    let conn_close = FunctionAst {
-        name: "naxus_pg_connection_close".to_string(),
-        params: vec![MethodParam {
-            name: "conn".to_string(),
-            type_name: "native".to_string(),
-            is_variadic: false,
-        }],
-        return_type_name: "double".to_string(),
-        body: None,
-        is_extern: true,
-    };
-    extern_fns
-        .entry(conn_close.name.clone())
-        .or_insert(conn_close);
 }
 
 #[cfg(test)]

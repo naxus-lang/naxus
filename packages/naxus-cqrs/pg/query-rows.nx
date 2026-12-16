@@ -13,6 +13,6 @@ object QueryRows<Name, Row> {
 
   many() {
     let projection = this.columns + ":" + this.table.sqlIdentifier;
-    return Json.decode<List<Row>>(this.db.rows(projection));
+    return this.db.rowsAs<Row>(projection);
   }
 }

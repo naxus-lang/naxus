@@ -52,6 +52,9 @@ impl Ownership {
         self.loans.truncate(count);
         Ok(())
     }
+    pub fn borrows_receiver(&self) -> bool {
+        self.loans.iter().any(|l| l.owner == "this")
+    }
     pub fn has_loans(&self) -> bool {
         !self.loans.is_empty()
     }
@@ -283,7 +286,15 @@ impl Ownership {
                     {
                         continue;
                     }
-                    let vt = infer_expr(types, value, where_at)?;
+                    let present = match value {
+                        Expr::Ternary {
+                            then_expr,
+                            else_expr,
+                            ..
+                        } if matches!(**then_expr, Expr::Null) => else_expr.as_ref(),
+                        _ => value,
+                    };
+                    let vt = infer_expr(types, present, where_at)?;
                     self.check_storage(value, &vt)?;
                     if into_object
                         && matches!(
@@ -400,6 +411,7 @@ impl Ownership {
                 self.borrow_source(expr);
                 Ok(())
             }
+            Some(Expr::Call { .. }) if matches!(ty, ValType::Struct(_)) => Ok(()),
             Some(
                 Expr::Variant { .. }
                 | Expr::New { .. }
@@ -478,6 +490,7 @@ impl Ownership {
         }
         match expr {
             Expr::Variable { name, .. } => self.move_local(name, params, "return", where_at),
+            Expr::Call { .. } if matches!(ty, ValType::Struct(_)) => Ok(()),
             Expr::Variant { .. }
             | Expr::New { .. }
             | Expr::StructLit { .. }
@@ -617,8 +630,12 @@ pub fn temporary(expr: &Expr, ty: &ValType) -> Option<Action> {
             if *ty == ValType::String
                 && matches!(
                     callee.as_str(),
-                    "naxus_string_dup"
+                    "cCopy"
+                        | "cCopyBytes"
+                        | "cCopyOwned"
+                        | "naxus_string_dup"
                         | "naxus_string_from_owned_cstr"
+                        | "naxus_json_quote"
                         | "naxus_http_route_param_string"
                 ) =>
         {

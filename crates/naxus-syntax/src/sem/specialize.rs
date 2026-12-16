@@ -17,8 +17,15 @@ pub(super) struct Instance {
     args: Vec<String>,
 }
 
+pub(super) fn projection(owner: &str, method: &str, row: &str) -> Instance {
+    Instance {
+        owner: owner.into(),
+        method: method.into(),
+        args: vec![row.into()],
+    }
+}
 impl Instance {
-    fn symbol(&self) -> String {
+    pub(super) fn symbol(&self) -> String {
         format!("{}.generic.{}", self.method, encode_args(&self.args))
     }
 
@@ -45,6 +52,7 @@ impl Instance {
 #[derive(Default)]
 pub(super) struct Uses {
     pub allocation_errors: bool,
+    pub projections: Vec<(SourceSpan, Instance)>,
     calls: BTreeMap<(u32, u32), Instance>,
     constructors: BTreeMap<(u32, u32), String>,
 }
@@ -54,6 +62,7 @@ impl Uses {
         self.calls
             .iter()
             .map(|(&(line, column), key)| (SourceSpan { line, column }, key))
+            .chain(self.projections.iter().map(|(span, k)| (*span, k)))
     }
     pub fn constructed(&mut self, span: Option<SourceSpan>, name: &str) {
         if let Some(s) = span {
@@ -255,7 +264,7 @@ pub(super) fn call(
         ))));
     }
     for (p, e) in m.params.iter().zip(args) {
-        let got = infer_expr(ctx, e, at)?;
+        let got = super::types::method_argument(ctx, e, &p.type_name, at)?;
         bindings
             .unify(ctx, &p.type_name, &format_val_type(&got))
             .map_err(located)?;
@@ -296,6 +305,7 @@ fn signature_type(di: &ResolvedDi, params: &[String], ty: &str) -> Result<(), Di
     }
     if let Some((base, args)) = split_angle_type(ty) {
         match (base.as_str(), args.as_slice()) {
+            ("NativeHandle", _) => return super::types::native_handle(di, &args).map(|_| ()),
             ("List" | "Ref" | "MutRef" | "Ptr", [_]) => {}
             ("Array", [item, _]) | ("Slice", [item]) => {
                 let mut resolved = args.clone();

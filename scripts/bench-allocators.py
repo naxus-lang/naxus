@@ -6,6 +6,9 @@ from subprocess import run, check_output
 from tempfile import TemporaryDirectory
 from split_build import clang_path
 import sys
+from time import perf_counter_ns
+
+baseline = sys.argv[sys.argv.index("--baseline")+1] if "--baseline" in sys.argv else None
 
 source = Path("examples/compiler-mini/self")
 Path("out").mkdir(exist_ok=True)
@@ -51,13 +54,13 @@ with TemporaryDirectory(dir="out") as tmp:
         times={m:[] for m in programs}
         rss={m:[] for m in programs}
         totals=set()
-        for i in range(8):
+        for i in range(22 if baseline else 8):
             keys=list(programs)
             off=i%len(keys)
             for m in keys[off:]+keys[:off]:
                 mem,ns,total=map(int,check_output([programs[m]],cwd=root).split())
                 totals.add(total)
-                if i:
+                if i >= (2 if baseline else 1):
                     times[m].append(ns/1e6)
                     rss[m].append(mem if sys.platform=="darwin" else mem*1024)
         assert len(totals)==1 and min(totals)>0
@@ -65,6 +68,28 @@ with TemporaryDirectory(dir="out") as tmp:
             assert totals=={5000050000}
         for m in programs:
             print(name,m,round(median(times[m]),3),"ms",median(rss[m]),"RSS",measurements[m],flush=True)
+
+    def compare(name):
+        compilers = {"before":baseline,"after":"target/release/naxus"}
+        samples = {m:[] for m in compilers}
+        files = {}
+        for i in range(22):
+            keys=list(compilers)
+            for m in (keys if i%2==0 else keys[::-1]):
+                if name=="extern":
+                    abi=' "C"' if m=="after" else ''
+                    (root/"step-ffi.nx").write_text(f"extern{abi} function step(n:int):int;")
+                start=perf_counter_ns()
+                run([compilers[m],"compile",main,"-o",ir],check=True,capture_output=True)
+                if i>=2:
+                    samples[m].append((perf_counter_ns()-start)/1e6)
+                files[m]=ir.read_bytes()
+        print(name, "compile ms", {m: round(median(v),3) for m,v in samples.items()},
+              "identical IR",files["before"]==files["after"], flush=True)
+        for m in compilers:
+            ir.write_bytes(files[m])
+            build(m)
+        measure(name)
 
     for name, header, init, loops, lists, body in [
         ("self", self_app, 'let source = this.files.readText("input.nx");', 100,
@@ -91,9 +116,24 @@ with TemporaryDirectory(dir="out") as tmp:
                 loop="Arena.with(parent => {"+loop+"});"
             main.write_text(imports+header+"run(){"+init+"let total=0; nx_bench_start();"+
                 loop+" nx_bench_int(total); return 0.0; }}")
+            if baseline:
+                compare(name)
+                break
             run(["target/release/naxus","compile",main,"-o",ir],check=True)
             build(mode)
-        measure(name)
+        if not baseline:
+            measure(name)
+
+    if baseline:
+        programs, measurements = {}, {}
+        with clock.open("a") as f:
+            f.write("\nint64_t step(int64_t i) {return i+1;}\n")
+        main.write_text(imports+"""import { step } from './step-ffi.nx';
+class App { run(){let total=0; nx_bench_start();
+for(let i=0;i<10000000;i=i+1){total=step(total);}
+nx_bench_int(total); return 0.0;} }""")
+        compare("extern")
+        sys.exit(0)
 
     # Same number of insert/get/remove operations. The pool has one active
     # entity at a time. List.pop and Pool.get both produce independent copies.

@@ -211,6 +211,9 @@ impl FnEmit<'_> {
                     self.emit_line(format!("  store ptr {v}, ptr {gep}, align 8"));
                 }
                 ValType::NativeHandle(_) | ValType::ClassInstance(_) => {
+                    if matches!(ty, ValType::NativeHandle(_)) {
+                        self.take_temp(&v);
+                    }
                     let gep = self.struct_field_gep(&layout, &ptr, start);
                     self.emit_line(format!("  store ptr {v}, ptr {gep}, align 8"));
                 }
@@ -277,6 +280,9 @@ impl FnEmit<'_> {
                 | ValType::String
                 | ValType::Error
                 | ValType::Native
+                | ValType::CStr
+                | ValType::CBytes
+                | ValType::CStrArray
                 | ValType::NativeHandle(_)
                 | ValType::ClassInstance(_)
                 | ValType::MapInstance { .. }

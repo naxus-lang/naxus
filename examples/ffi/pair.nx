@@ -1,0 +1,7 @@
+import { Repr } from 'stdlib/memory/repr';
+
+@Repr("C")
+struct Pair {
+  x: i32;
+  y: i32;
+}

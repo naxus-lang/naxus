@@ -10,12 +10,6 @@ import { CommandDb } from 'packages/naxus-cqrs/pg/command-db';
 class ArticleCommandRepository {
   constructor(private db: CommandDb) {}
 
-  decodeRows<T>(text: string, operation: string): List<T> {
-    let rows = Json.decode<List<T>>(text);
-    if (Json.peekDecodeOk() == false) { throw new DatabaseError { operation: operation }; }
-    return rows;
-  }
-
   add(): double {
     let id = this.db.scalar("INSERT INTO articles DEFAULT VALUES RETURNING id");
     if (id < 0.0) { throw new DatabaseError { operation: "insert" }; }
@@ -24,14 +18,14 @@ class ArticleCommandRepository {
 
   create(command: CreateArticle): Article {
     let sql = "INSERT INTO articles (slug,title,description,body) VALUES ($1::jsonb->>'slug',$1::jsonb->>'title',$1::jsonb->>'description',$1::jsonb->>'body') RETURNING *";
-    let rows = this.decodeRows<Article>(this.db.returning(sql, Json.encode(command)), "create");
+    let rows = this.db.returningAs<Article>(sql, Json.encode(command));
     if (rows.length() != 1) { throw new DatabaseError { operation: "create" }; }
     return rows[0];
   }
 
   update(command: UpdateArticle): Article {
     let sql = "UPDATE articles SET title=$1::jsonb->>'title', description=$1::jsonb->>'description', body=$1::jsonb->>'body', version=version+1 WHERE slug=$1::jsonb->>'slug' AND version=($1::jsonb->>'version')::int RETURNING *";
-    let rows = this.decodeRows<Article>(this.db.returning(sql, Json.encode(command)), "update");
+    let rows = this.db.returningAs<Article>(sql, Json.encode(command));
     if (rows.length() == 0) { throw new ArticleRejected { code: 409 }; }
     return rows[0];
   }

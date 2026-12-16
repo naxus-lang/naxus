@@ -11,6 +11,14 @@ def pg_config(option):
     return Path(check_output(["pg_config", option], text=True).strip())
 
 
+def instrument(ir):
+    text = ir.read_text()
+    for fn in ("PQconnectdb","PQfinish","PQexec","PQexecParams","PQclear","PQescapeIdentifier","PQfreemem"):
+        text = text.replace("@"+fn+"(", "@check_"+fn+"(")
+    ir.write_text("".join(line.replace("{\n","sanitize_address {\n") if line.startswith("define ") else line
+                          for line in text.splitlines(True)))
+
+
 def test_cqrs(project, sock, db, lib):
     source = Path(project) / "cqrs-strict"
     copytree("examples/cqrs-strict", source)
@@ -82,9 +90,10 @@ import { ListArticles } from './list-articles.nx';
                 entry = source / "export/main.nx"
                 extra = ["runtime/naxus_io.c", "-liconv"]
             run(["target/debug/naxus", "compile", entry, "-o", ir, *args], check=True)
+            instrument(ir)
             run(["llvm-as", ir, "-o", "/dev/null"], check=True)
-            run(["xcrun", "clang", "-fsanitize=address", "-Wno-override-module", ir, *extra,
-                 "runtime/naxus_pg.c", "runtime/naxus_json.c", "runtime/naxus_rt.c",
+            run(["xcrun", "clang", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-Wno-override-module", ir, *extra, "scripts/pg-resources.c",
+                 "runtime/naxus_json.c", "runtime/naxus_rt.c",
                  "runtime/naxus_list.c", "runtime/naxus_map.c", "-I", pg_config("--includedir"),
                  "-L", lib, "-Wl,-rpath,"+str(lib), "-lpq", "-o", exe], check=True)
             result = run([exe.resolve()], cwd=source, text=True, capture_output=True)
@@ -132,6 +141,73 @@ import { ListArticles } from './list-articles.nx';
             actual = check_output([*db, "-c", "SELECT count(*) FROM articles"], text=True).strip()
             assert actual == {"http": "4", "filters": "3", "execute-failure": "0", "bounds": "0", "throw": "0", "wrong-role": "0", "projection": "3"}.get(case, "2"), (mode, case, actual)
     print("CQRS PostgreSQL: role separation, visibility, JSON Lines export, CLI/HTTP atomic rollback and quoted names passed")
+
+
+def test_direct(source, sock, db, lib):
+    (source/"probe-row.nx").write_text("struct ProbeRow { id: int; name: string; }")
+    (source/"optional-row.nx").write_text("struct OptionalRow { id?: int; name?: string; }")
+    (source/"numbers.nx").write_text("struct Numbers { flag: boolean; value: double; }")
+    cases = {
+        "limits": """
+          let rows = this.pg.queryRows<ProbeRow>("SELECT '-9223372036854775808'::bigint AS id, 'min'::text AS name UNION ALL SELECT 9223372036854775807, 'max'");
+          console.log(rows[0].id);
+          console.log(rows[1].id);
+        """,
+        "optional": """
+          let rows = this.pg.queryRows<OptionalRow>("SELECT NULL::int AS id, NULL::text AS name UNION ALL SELECT 2, ''");
+          let first = rows[0];
+          let second = rows[1];
+          if (first.name == null) { console.log(1); }
+          if (first.id == null) { console.log(2); }
+          if (second.name == null) { return 4.0; }
+          console.log(rows.length());
+          console.log(this.pg.query("SELECT NULL::int AS id, ''::text AS name"));
+        """,
+        "legacy": 'let c = PgConnection.open("host=' + sock + ' user=postgres dbname=postgres"); console.log(c.scalar("SELECT 42")); console.log(c.close()); console.log(c.close());',
+        "types": """
+          let rows = this.pg.queryRows<Numbers>("SELECT true AS flag, 1.25::float8 AS value");
+          if (rows[0].flag) { console.log(rows[0].value); }
+          let empty = this.pg.queryRows<ProbeRow>("SELECT id,name FROM users WHERE false");
+          console.log(empty.length());
+          console.log(this.pg.begin());
+        """,
+    }
+    expected = {"limits": ["-9223372036854775808", "9223372036854775807"], "optional": ['1','2','2','[{"id":null,"name":""}]'], "legacy": ["42","0","-1"], "types": ["1.25","0","-2"]}
+    for key, sql in {"partial":"SELECT 1 AS id, 'first'::text AS name UNION ALL SELECT 2, NULL",
+                     "order":"SELECT name,id FROM users WHERE false",
+                     "type":"SELECT name AS id,name FROM users",
+                     "width":"SELECT id FROM users",
+                     "name":"SELECT id, name AS wrong FROM users"}.items():
+        cases[key] = 'this.pg.execute("INSERT INTO users VALUES (2, \'rollback\')"); this.pg.queryRows<ProbeRow>("' + sql + '");'
+    for key, body in cases.items():
+        (source/"pg-service.nx").write_text("""import { Pg } from 'stdlib/db/pg';
+import { ProbeRow } from './probe-row.nx';
+import { OptionalRow } from './optional-row.nx';
+import { Numbers } from './numbers.nx';
+class PgService {
+  constructor(private pg: Pg) {}
+  probe() { """ + body + """ return 0.0; }
+}""")
+        ir, exe = source/"direct.ll", source/"direct"
+        run(["target/debug/naxus", "compile", source/"main.nx", "-o", ir], check=True)
+        run(["llvm-as", ir, "-o", "/dev/null"], check=True)
+        instrument(ir)
+        text = ir.read_text()
+        for fn in ("malloc", "free", "aligned_alloc"):
+            text = text.replace("@"+fn+"(", "@tracked_"+fn+"(")
+        ir.write_text(text)
+        run(["xcrun","clang","-fsanitize=address,undefined","-fno-sanitize-recover=all","-Wno-override-module",ir,
+             "runtime/naxus_json.c","runtime/naxus_rt.c","runtime/naxus_list.c","runtime/naxus_map.c",
+             "-include","scripts/track-alloc.h","-DNX_ALLOC_PROFILE","scripts/track-alloc.c",
+             "scripts/pg-resources.c","-I",pg_config("--includedir"),"-L",lib,"-Wl,-rpath,"+str(lib),"-lpq","-o",exe],check=True)
+        p = run([exe],text=True,capture_output=True)
+        assert p.stderr.endswith("remaining=0 live=0\n"), (key,p)
+        if key in expected:
+            assert p.returncode == 0 and p.stdout.splitlines() == expected[key], (key,p)
+        else:
+            assert p.returncode == 1 and "unhandled error" in p.stderr, (key,p)
+        assert check_output([*db,"-c","SELECT count(*) FROM users"],text=True).strip()=="1"
+    print("Direct rows: nullable, empty, legacy, typed columns, rollback and allocation balance passed")
 
 
 bin_dir = pg_config("--bindir")
@@ -239,8 +315,8 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
             ir, exe = source/"app.ll", source/"app"
             run(["target/debug/naxus", "compile", source/"main.nx", "-o", ir], check=True)
             run(["llvm-as", ir, "-o", "/dev/null"], check=True)
-            run(["xcrun", "clang", "-fsanitize=address", "-Wno-override-module", ir,
-                 "runtime/naxus_pg.c", "runtime/naxus_json.c", "runtime/naxus_rt.c",
+            run(["xcrun", "clang", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-Wno-override-module", ir,
+                 "runtime/naxus_json.c", "runtime/naxus_rt.c",
                  "runtime/naxus_list.c", "runtime/naxus_map.c", "-I", pg_config("--includedir"),
                  "-L", lib, "-Wl,-rpath,"+str(lib), "-lpq", "-o", exe], check=True)
             result = run([exe], text=True, capture_output=True)
@@ -262,7 +338,12 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
         print("PostgreSQL decimal: numeric(36,10) RETURNING, typed projection and rollback passed")
         run(["cargo", "test", "--locked", "--offline", "--bin", "naxus", "pg_handle_lifecycle",
              "--", "--ignored"], check=True, env={**os.environ, "NAXUS_TEST_PG_SOCKET": sock})
+        main.write_text(base_main)
+        test_direct(source, sock, db, lib)
         test_cqrs(project, sock, db, lib)
+        if os.environ.get("NX_PG_BASELINE"):
+            from pg_bench import compare
+            compare(project, os.environ["NX_PG_BASELINE"], sock, db, pg_config("--includedir"), lib)
         print("PostgreSQL lifecycle, UTF-8 article round trip and substring rollback passed")
     finally:
         run([*control, "-m", "fast", "stop"], check=True)

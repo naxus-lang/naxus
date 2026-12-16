@@ -1,0 +1,30 @@
+import { fixture_rows, PQntuples, PQnfields, PQresultStatus, PQfname, PQftype, PQgetvalue, PQgetisnull, PQgetlength } from './pq-ffi.nx';
+
+class App {
+  read(): string {
+    let r = fixture_rows();
+    if (r == null) { return "missing result"; }
+    console.log(int(PQresultStatus(r)));
+    console.log(int(PQntuples(r)));
+    console.log(int(PQnfields(r)));
+    let name = PQfname(r, i32(0));
+    if (name == null) { return "missing field"; }
+    console.log(cCopy(name));
+    console.log(int(PQftype(r, i32(0))));
+    for (let row = 0; row < 3; row = row + 1) {
+      console.log(int(PQgetisnull(r, CInt(row), i32(0))));
+      console.log(int(PQgetlength(r, CInt(row), i32(0))));
+    }
+    let n = PQgetlength(r, i32(2), i32(0));
+    let data = PQgetvalue(r, i32(2), i32(0));
+    unsafe {
+      if (int(n) > 0) { console.log(int(cByteAt(data, 0))); }
+      return cCopyBytes(data, int(n));
+    }
+  }
+
+  run() {
+    console.log(this.read());
+    return 0.0;
+  }
+}

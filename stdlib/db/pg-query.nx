@@ -13,7 +13,7 @@ object PgQuery<Name, Row> {
   }
 
   many() {
-    let sql = 'SELECT "' + this.columns + '" FROM "' + this.table.sqlIdentifier + '"';
-    return Json.decode<List<Row>>(this.pg.query(sql));
+    let sql = 'SELECT "' + this.columns + '" FROM "' + this.table.sqlIdentifier.replaceAll('"', '""') + '"';
+    return this.pg.queryRows<Row>(sql);
   }
 }

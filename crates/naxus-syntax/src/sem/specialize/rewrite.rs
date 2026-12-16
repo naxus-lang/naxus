@@ -4,6 +4,7 @@ use super::*;
 use crate::ast::{Block, Stmt};
 
 struct Rewrite<'a> {
+    field: Option<(usize, crate::ast::StructField)>,
     params: &'a [String],
     args: &'a [String],
     types: Option<&'a mut HashMap<String, StructDecl>>,
@@ -17,6 +18,7 @@ pub(super) fn prepare(
     types: &mut HashMap<String, StructDecl>,
 ) -> Result<(), Diagnostic> {
     let mut pass = Rewrite {
+        field: None,
         params,
         args,
         types: Some(types),
@@ -42,6 +44,7 @@ pub(super) fn apply(m: &mut MethodDecl, uses: &Uses) {
         return;
     }
     let mut pass = Rewrite {
+        field: None,
         params: &[],
         args: &[],
         types: None,
@@ -147,6 +150,9 @@ impl Rewrite<'_> {
         Ok(())
     }
     fn expr(&mut self, e: &mut Expr) -> Result<(), Diagnostic> {
+        if self.types.is_some() && self.expand_fields(e)? {
+            return Ok(());
+        }
         match e {
             Expr::Variant { args, .. } => {
                 for arg in args.iter_mut().flatten() {
@@ -260,5 +266,134 @@ impl Rewrite<'_> {
             | Expr::String(_) => {}
         }
         Ok(())
+    }
+}
+
+// Expand a closed record in declaration order before ordinary type and loan checks.
+// No callback, runtime reflection or backend knowledge of the source format.
+impl Rewrite<'_> {
+    fn expand_fields(&mut self, e: &mut Expr) -> Result<bool, Diagnostic> {
+        if let Some((i, f)) = &self.field {
+            if let Expr::Field { object, field } = e
+                && matches!(&**object,Expr::Variable{name,..} if name=="Field")
+            {
+                *e = match field.as_str() {
+                    "index" => Expr::Int(*i as i64),
+                    "name" => Expr::String(f.name.clone()),
+                    "kind" => Expr::String(f.type_name.clone()),
+                    "nullable" => Expr::Bool(f.nullable),
+                    _ => return Err(Diagnostic::new("未知の Field 属性")),
+                };
+                return Ok(true);
+            }
+            if let Expr::MethodCall {
+                receiver,
+                method,
+                args,
+                ..
+            } = e
+                && matches!(&**receiver,Expr::Variable{name,..} if name=="Field")
+                && method == "value"
+            {
+                let [missing, text, integer, number, decimal, boolean] = args.as_slice() else {
+                    return Err(Diagnostic::new("Field.value の引数は6個です"));
+                };
+                let value = match f.type_name.as_str() {
+                    "string" => text,
+                    "int" => integer,
+                    "double" => number,
+                    "decimal" => decimal,
+                    "boolean" => boolean,
+                    _ => {
+                        return Err(Diagnostic::new(format!(
+                            "Fields.map 未対応の型 {}",
+                            f.type_name
+                        )));
+                    }
+                }
+                .clone();
+                *e = if f.nullable {
+                    Expr::Ternary {
+                        cond: Box::new(missing.clone()),
+                        then_expr: Box::new(Expr::Null),
+                        else_expr: Box::new(value),
+                    }
+                } else {
+                    value
+                };
+                self.expr(e)?;
+                return Ok(true);
+            }
+        }
+        let Expr::MethodCall {
+            receiver,
+            method,
+            type_args,
+            args,
+            span,
+        } = e
+        else {
+            return Ok(false);
+        };
+        if !matches!(&**receiver,Expr::Variable{name,..} if name=="Fields")
+            || !matches!(method.as_str(), "count" | "name" | "kind" | "map")
+        {
+            return Ok(false);
+        }
+        let [ty] = type_args.as_slice() else {
+            return Err(Diagnostic::new("Fields には struct 型が必要です"));
+        };
+        let ty = self.subst(ty)?;
+        let decl = self
+            .types
+            .as_ref()
+            .unwrap()
+            .get(&ty)
+            .filter(|d| !d.is_enum() && d.type_params.is_empty() && !d.fields.is_empty())
+            .ok_or_else(|| Diagnostic::new(format!("Fields は具体的な struct が必要です: {ty}")))?;
+        let fields = decl.fields.clone();
+        *e = match (method.as_str(), args.as_slice()) {
+            ("count", []) => Expr::Int(fields.len() as i64),
+            ("name" | "kind", [index @ Expr::Variable { .. }]) => {
+                let mut out = Expr::String(String::new());
+                for (i, f) in fields.into_iter().enumerate().rev() {
+                    out = Expr::Ternary {
+                        cond: Box::new(Expr::Binary {
+                            op: "==".into(),
+                            left: Box::new(index.clone()),
+                            right: Box::new(Expr::Int(i as i64)),
+                        }),
+                        then_expr: Box::new(Expr::String(if method == "name" {
+                            f.name
+                        } else {
+                            f.type_name
+                        })),
+                        else_expr: Box::new(out),
+                    };
+                }
+                out
+            }
+            ("map", [body]) if self.field.is_none() => {
+                let mut values = Vec::new();
+                for (i, f) in fields.into_iter().enumerate() {
+                    let mut value = body.clone();
+                    self.field = Some((i, f.clone()));
+                    self.expr(&mut value)?;
+                    self.field = None;
+                    values.push((f.name, value));
+                }
+                Expr::New {
+                    region: None,
+                    type_name: ty,
+                    type_args: vec![],
+                    entries: vec![],
+                    struct_fields: values,
+                    field_map: None,
+                    span: *span,
+                }
+            }
+            _ => return Err(Diagnostic::new("Fields の引数が不正です")),
+        };
+        Ok(true)
     }
 }

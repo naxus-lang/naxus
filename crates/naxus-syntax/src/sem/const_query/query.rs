@@ -26,6 +26,21 @@ pub fn try_infer_const_query_return(
     if plan.returns_text {
         return Ok(Some(ValType::String));
     }
+    if plan.direct
+        && let Some(uses) = ctx.uses.as_deref_mut()
+        && let Expr::MethodCall {
+            span: Some(span), ..
+        } = call
+    {
+        uses.projections.push((
+            *span,
+            super::super::specialize::projection(
+                &plan.owner_type,
+                plan.call_method,
+                &plan.row_struct,
+            ),
+        ));
+    }
     let mut fields = Vec::with_capacity(plan.fields.len());
     for f in &plan.fields {
         fields.push((f.name.clone(), struct_field_decl_type(f, ctx.di)?));

@@ -277,7 +277,7 @@ if test -n "${PQ_PREFIX}" && test -d "${PQ_PREFIX}/lib"; then
   fi
 fi
 xcrun clang -Wno-override-module ${PQ_CFLAGS} "$PWD/out/examples/pg/main.ll" \
-  "$PWD/runtime/naxus_rt.c" "$PWD/runtime/naxus_pg.c" "$PWD/runtime/naxus_json.c" \
+  "$PWD/runtime/naxus_rt.c" "$PWD/runtime/naxus_json.c" \
   "$PWD/runtime/naxus_list.c" "$PWD/runtime/naxus_map.c" -o "$BIN" ${PQ_LIBS}
 set +e
 "$BIN"
@@ -645,3 +645,13 @@ run = """
 cargo build --release --locked
 python3 -B scripts/bench-allocators.py
 """
+
+[tasks.aot-ffi]
+description = "C ABI の往復と所有権を ASan・UBSan で検証"
+depends = ["build"]
+run = "python3 -B scripts/test-ffi.py"
+
+[tasks.aot-ffi-libpq]
+description = "DB に接続せず libpq の PGresult を直接読み取る"
+depends = ["build"]
+run = "python3 -B scripts/test-ffi.py --pq"

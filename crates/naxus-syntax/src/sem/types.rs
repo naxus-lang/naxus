@@ -52,6 +52,9 @@ pub enum ValType {
     String,
     Native,
     NativeHandle(String),
+    CStr,
+    CBytes,
+    CStrArray,
     Struct(String),
     /// 組み込み `Map<K,V>` instance（`new Map<K,V> { … }`）。
     MapInstance {
@@ -210,6 +213,9 @@ pub fn format_val_type(ty: &ValType) -> String {
         ValType::Ref(t) => format!("Ref<{}>", format_val_type(t)),
         ValType::MutRef(t) => format!("MutRef<{}>", format_val_type(t)),
         ValType::Ptr(t) => format!("Ptr<{}>", format_val_type(t)),
+        ValType::CStr => "CStr".into(),
+        ValType::CBytes => "CBytes".into(),
+        ValType::CStrArray => "CStrArray".into(),
         ValType::NativeHandle(tag) => format!("NativeHandle<{tag}>"),
         ValType::Array { element, len } => format!("Array<{}, {len}>", element.name()),
         ValType::Slice(element) => format!("Slice<{}>", element.name()),
@@ -452,6 +458,9 @@ pub fn extern_return_type(
     di: &ResolvedDi,
     func: &crate::ast::FunctionAst,
 ) -> Result<ValType, Diagnostic> {
+    if func.c_abi {
+        return super::ffi::result(di, func);
+    }
     if let Some((base, args)) = split_angle_type(&func.return_type_name) {
         if base == "Array" && matches!(args.as_slice(),[item,_] if item=="u8") {
             return super::array::sequence_type(&base, &args);
@@ -466,7 +475,9 @@ pub fn extern_param_types(
 ) -> Result<HashMap<String, ValType>, Diagnostic> {
     let mut m = HashMap::new();
     for p in &func.params {
-        let ty = if p.type_name == "Slice<u8>" {
+        let ty = if func.c_abi {
+            super::ffi::parameter(di, &p.type_name)?
+        } else if p.type_name == "Slice<u8>" {
             super::array::sequence_type("Slice", &["u8".into()])?
         } else {
             resolve_ffi_type(di, &p.type_name)?
@@ -501,8 +512,10 @@ fn resolve_ffi_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagnos
     if let Some(v) = primitive_name_to_val(type_name) {
         return Ok(v);
     }
-    if di.structs.get(type_name).is_some_and(|d| !d.is_enum()) {
-        return Ok(super::enums::named(di, type_name));
+    if di.structs.contains_key(type_name) {
+        return Err(Diagnostic::new(
+            "struct は @Repr と extern \"C\" で明示してください",
+        ));
     }
     Err(Diagnostic::new(format!(
         "extern の未知の型です: {type_name}"
@@ -670,6 +683,9 @@ fn finish_method_return_ty(
             "{where_at}: 借用した Slice は返せません。Array を返してください"
         )));
     }
+    if ty == ValType::PgConnectionInstance {
+        return Err(Diagnostic::new("ローカル PgConnection は返せません"));
+    }
     if ty == ValType::Error {
         return Err(Diagnostic::new(format!(
             "{where_at}: 借用した Error は返せません"
@@ -748,6 +764,21 @@ pub fn validate_method_arg_count(method: &MethodDecl, argc: usize) -> Result<(),
     Ok(())
 }
 
+pub(super) fn method_argument(
+    ctx: &mut MethodTypes<'_>,
+    arg: &Expr,
+    ty: &str,
+    at: &str,
+) -> Result<ValType, Diagnostic> {
+    if ty.starts_with("NativeHandle<") {
+        if !matches!(arg, Expr::Variable { .. }) {
+            return Err(err(at, "NativeHandle の借用はローカル変数だけです"));
+        }
+        return infer_receiver(ctx, arg, at);
+    }
+    infer_expr(ctx, arg, at)
+}
+
 pub fn check_method_call_args(
     ctx: &mut MethodTypes<'_>,
     owner: &str,
@@ -769,7 +800,7 @@ pub fn check_method_call_args(
             var_param
                 .ok_or_else(|| Diagnostic::new("内部エラー: 残余仮引数がありません".to_string()))?
         };
-        let at = infer_expr(ctx, arg, where_at)?;
+        let at = method_argument(ctx, arg, &p.type_name, where_at)?;
         let expected = param_tys
             .get(&p.name)
             .cloned()
@@ -847,6 +878,11 @@ pub(crate) fn split_angle_type(type_name: &str) -> Option<(String, Vec<String>)>
 }
 
 fn resolve_method_param_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagnostic> {
+    if let Some((name, args)) = split_angle_type(type_name)
+        && name == "NativeHandle"
+    {
+        return native_handle(di, &args);
+    }
     if let Some((name, type_args)) = split_angle_type(type_name) {
         return resolve_type_ref(di, &TypeRef { name, type_args });
     }
@@ -966,7 +1002,8 @@ fn return_type_from_stmt(
                     _ => None,
                 });
             let mut found = return_types_from_block(ctx, then_branch, where_at)?;
-            let then_returns = found.is_some();
+            let then_returns =
+                found.is_some() || matches!(then_branch.stmts.last(), Some(Stmt::Throw(_)));
             let saved = narrowed
                 .as_ref()
                 .and_then(|(name, _)| ctx.locals.get(name).cloned());
@@ -1109,7 +1146,9 @@ pub(crate) fn infer_expr(
     where_at: &str,
 ) -> Result<ValType, Diagnostic> {
     let ty = infer_receiver(ctx, expr, where_at)?;
-    if matches!(ty, ValType::NativeHandle(_)) {
+    if matches!(ty, ValType::NativeHandle(_))
+        && !matches!(expr,Expr::Call{callee,..} if ctx.di.extern_fns.get(callee).is_some_and(|f|f.c_abi))
+    {
         return Err(err(
             where_at,
             "NativeHandle は object フィールドの直接初期化と extern 引数への借用だけに使えます",
@@ -1125,7 +1164,7 @@ pub(crate) fn infer_expr(
     Ok(ty)
 }
 
-fn infer_receiver(
+pub(super) fn infer_receiver(
     ctx: &mut MethodTypes<'_>,
     expr: &Expr,
     where_at: &str,
@@ -1342,6 +1381,11 @@ fn infer_receiver(
                 if is_private_double(ctx.class, field) {
                     return Ok(ValType::Double);
                 }
+                if let Some(tag) = super::ffi::slot(ty_name) {
+                    return Ok(ValType::Nullable(Box::new(ValType::NativeHandle(
+                        tag.into(),
+                    ))));
+                }
                 if ty_name == PRIMITIVE_NATIVE {
                     return Ok(ValType::Native);
                 }
@@ -1391,7 +1435,7 @@ fn infer_receiver(
                 })?;
                 let ty_name = field_type(nested, field)
                     .ok_or_else(|| err(where_at, format!("未知のフィールドです: {field}")))?;
-                if ty_name == PRIMITIVE_NATIVE {
+                if ty_name == PRIMITIVE_NATIVE || super::ffi::slot(ty_name).is_some() {
                     return Err(err(
                         where_at,
                         format!(
@@ -2007,6 +2051,14 @@ fn infer_receiver(
                 if callee == "#neg" && ty == ValType::Decimal {
                     return Ok(ty);
                 }
+                if matches!(callee.as_str(), "CInt" | "CUInt" | "CSize") {
+                    if let Some(uses) = ctx.uses.as_deref_mut() {
+                        uses.allocation_errors = true
+                    }
+                    if ty.numeric().is_some_and(|n| n.float()) {
+                        return Err(err(where_at, "C 整数への変換には整数を指定してください"));
+                    }
+                }
                 let n = ty
                     .numeric()
                     .ok_or_else(|| err(where_at, "数値型の引数が必要です"))?;
@@ -2158,6 +2210,21 @@ fn check_literal_fields(
             }
             continue;
         }
+        let lit_expr = if decl.nullable
+            && let Expr::Ternary {
+                cond,
+                then_expr,
+                else_expr,
+            } = lit_expr
+            && matches!(**then_expr, Expr::Null)
+        {
+            if !is_condition_type(&infer_expr(ctx, cond, where_at)?) {
+                return Err(err(where_at, "nullable フィールドの条件が不正です"));
+            }
+            else_expr.as_ref()
+        } else {
+            lit_expr
+        };
         let got = match inferred.remove(&decl.name) {
             Some(ty) => ty,
             None => infer_expr(ctx, lit_expr, where_at)?,
@@ -3105,6 +3172,9 @@ fn infer_extern_call(
     args: &[Expr],
     where_at: &str,
 ) -> Result<ValType, Diagnostic> {
+    if let Some(t) = super::ffi::builtin(ctx, callee, args, where_at)? {
+        return Ok(t);
+    }
     let func = ctx.di.extern_fns.get(callee).ok_or_else(|| {
         err(
             where_at,
@@ -3140,6 +3210,15 @@ fn infer_extern_call(
                 where_at,
                 format!("解放関数 {callee} は直接呼び出せません"),
             ));
+        }
+        if matches!(expected, ValType::NativeHandle(_)) && matches!(arg, Expr::Call { .. }) {
+            return Err(err(
+                where_at,
+                "NativeHandle は所有者に束縛してから使用してください",
+            ));
+        }
+        if func.c_abi && super::ffi::argument(ctx, arg, &expected, where_at)? {
+            continue;
         }
         let at = if matches!(expected, ValType::NativeHandle(_))
             && matches!(arg, Expr::Field { object, .. } if matches!(object.as_ref(), Expr::This))

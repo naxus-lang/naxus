@@ -1,3 +1,4 @@
+import { PgError } from 'packages/naxus-db-orm/pg-error';
 import { ArticleMissing } from '../article-missing.nx';
 import { DatabaseError } from 'packages/naxus-cqrs/pg/database-error.nx';
 import { Interceptor } from 'stdlib/di/interceptor';
@@ -12,6 +13,10 @@ class ArticleErrors {
 
   error(e: ArticleMissing): HttpResponse {
     return new HttpResponse { status: 404.0, body: "missing", contentType: "" };
+  }
+
+  error(e: PgError): HttpResponse {
+    return new HttpResponse { status: 500.0, body: "database error", contentType: "" };
   }
 
   error(e: DatabaseError): HttpResponse {

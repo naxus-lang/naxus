@@ -12,12 +12,6 @@ import { QueryDb } from 'packages/naxus-cqrs/pg/query-db';
 class ArticleQueryRepository {
   constructor(private db: QueryDb) {}
 
-  decodeRows<T>(text: string, operation: string): List<T> {
-    let rows = Json.decode<List<T>>(text);
-    if (Json.peekDecodeOk() == false) { throw new DatabaseError { operation: operation }; }
-    return rows;
-  }
-
   firstId(fallback: int): int {
     let articles = Tables.articles;
     let rows: List<ArticleRow> = this.db.from(articles).select(articles.id).many();
@@ -28,7 +22,7 @@ class ArticleQueryRepository {
   count(table: string): double { return this.db.count(table); }
 
   find(query: FindArticle): Article {
-    let rows = this.decodeRows<Article>(this.db.whereEqual("id,slug,title,description,body,createdAt,updatedAt,version:articles", "slug", query.slug), "find");
+    let rows = this.db.whereEqualAs<Article>("id,slug,title,description,body,createdAt,updatedAt,version:articles", "slug", query.slug);
     if (rows.length() == 0) { throw new ArticleMissing { slug: query.slug }; }
     return rows[0];
   }
@@ -41,7 +35,7 @@ class ArticleQueryRepository {
   }
 
   byTitle(title: string): List<Article> {
-    return this.decodeRows<Article>(this.db.whereEqual("id,slug,title,description,body,createdAt,updatedAt,version:articles", "title", title), "list");
+    return this.db.whereEqualAs<Article>("id,slug,title,description,body,createdAt,updatedAt,version:articles", "title", title);
   }
 
   all(): List<Article> {

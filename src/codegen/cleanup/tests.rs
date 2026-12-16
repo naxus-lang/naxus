@@ -92,7 +92,7 @@ fn early_return_preserves_returned_string_before_drop() {
 // The mock checks that the connection is still usable after every query.
 #[test]
 #[ignore = "requires clang with AddressSanitizer"]
-fn balanced_allocations_on_move_loop_and_partial_decode() {
+fn balanced_allocations_on_move_loop_and_direct_read() {
     let dir = std::env::temp_dir().join(format!("naxus-drops-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let header = dir.join("track.h");
@@ -126,33 +126,58 @@ fn balanced_allocations_on_move_loop_and_partial_decode() {
         int live, calls, connected, baseline;
         void *tracked_malloc(size_t n) { return count(malloc(n)); }
         void tracked_free(void *p) { if (p) --live; free(p); }
-        void *naxus_pg_connect(void *s) { assert(!connected); connected = 1; return &connected; }
-        double naxus_pg_close(void *p) { assert(connected && p == &connected); connected = 0; return 0; }
-        double naxus_pg_ds_begin_request_txn(void *p) { assert(connected && p == &connected); return 0; }
-        double naxus_pg_ds_end_request_txn(void *p, double commit) { assert(connected && p == &connected && commit == 1); return 0; }
-        double naxus_pg_scalar(void *p, void *s) { assert(connected && p == &connected); return 0; }
-        char *naxus_pg_bound_rows(void *p, void *s, void *v) { abort(); }
-        double naxus_pg_execute(void *p, void *s) { abort(); }
-        char *naxus_pg_ds_query_json(void *p, void *s) {
-            assert(connected && p == &connected);
-            if (!calls) baseline = live;
-            if (calls % 4 == 0) assert(live == baseline);
-            switch (calls++ % 4) {
-                case 0:
-                case 3: return count(strdup("[{\"name\":\"ok\",\"id\":1}]"));
-                case 1: return count(strdup("[{\"name\":\"a\",\"id\":1},{\"name\":\"b\",\"id\":false}]"));
-                default: return NULL;
-            }
+        static int result, state, clears, fault, copies;
+        extern void *naxus_c_copy(const char *, long long);
+        void *test_copy(const char *s, long long len) {
+            // Fail while constructing the first row, after both column names were read.
+            if (fault == 1 && ++copies == 4) return NULL;
+            return naxus_c_copy(s, len);
         }
+        void *PQconnectdb(const char *s) { assert(!connected); connected = 1; return &connected; }
+        void PQfinish(void *p) { assert(connected && p == &connected); connected = 0; }
+        unsigned PQstatus(void *p) { return fault == 3; }
+        const char *PQparameterStatus(void *p,const char *s) { return "UTF8"; }
+        unsigned PQtransactionStatus(void *p) { return state; }
+        void *PQexecParams(void *p,const char *s,int n,void *a,void *b,void *c,void *d,int fmt) {
+            assert(!result && connected && p==&connected);
+            state = !strcmp(s,"BEGIN") ? 2 : 0;
+            result = 1;
+            return &result;
+        }
+        void *PQexec(void *p,const char *s) {
+            assert(!result && connected && p==&connected);
+            if (!calls) baseline = live;
+            if (calls % 4 == 0 && calls < 12) assert(live == baseline);
+            ++calls;
+            if (fault == 2) return NULL;
+            result = 2;
+            return &result;
+        }
+        void PQclear(void *r) { assert(r==&result && result); result=0; ++clears; }
+        unsigned PQresultStatus(void *r) { assert(result); return result; }
+        int PQntuples(void *r) { return 1; }
+        int PQnfields(void *r) { return 2; }
+        const char *PQfname(void *r,int i) { return i?"id":"name"; }
+        unsigned PQftype(void *r,int i) { return i?23:25; }
+        int PQgetisnull(void *r,int row,int i) { return 0; }
+        int PQgetlength(void *r,int row,int i) { return calls>12||i?1:2; }
+        const char *PQgetvalue(void *r,int row,int i) { assert(result); return calls>12?"0":i?(fault==4?"x":"1"):"ok"; }
         extern double __naxus_user_main(void);
         int main(void) {
             assert(__naxus_user_main() == 0);
-            assert(!connected && calls == 12 && live == 0);
+            assert(!connected && calls == 13 && clears == 15 && !result && live == 0);
+            for (fault = 1; fault <= 4; ++fault) {
+                clears = calls = copies = 0;
+                assert(__naxus_user_main() != 0);
+                assert(!connected && !result && !state && live == 0);
+                assert(clears == (fault == 2 ? 2 : fault == 3 ? 0 : 3));
+            }
         }
     "#).unwrap();
     for mode in [DiStorage::Arena, DiStorage::Stack] {
         let ir = emit_module(&fixture(), mode)
             .unwrap()
+            .replace("@naxus_c_copy(", "@test_copy(")
             .replace("@main()", "@unused_entry()")
             .replace("@malloc(", "@tracked_malloc(")
             .replace("@free(", "@tracked_free(");
@@ -165,21 +190,26 @@ fn balanced_allocations_on_move_loop_and_partial_decode() {
             Command::new("clang")
         };
         assert!(
-            cc.args(["-fsanitize=address", "-Wno-override-module", "-include"])
-                .arg(&header)
-                .arg(&ll)
-                .arg(&driver)
-                .args([
-                    "runtime/naxus_rt.c",
-                    "runtime/naxus_map.c",
-                    "runtime/naxus_list.c",
-                    "runtime/naxus_json.c"
-                ])
-                .arg("-o")
-                .arg(&bin)
-                .status()
-                .unwrap()
-                .success()
+            cc.args([
+                "-fsanitize=address,undefined",
+                "-fno-sanitize-recover=all",
+                "-Wno-override-module",
+                "-include"
+            ])
+            .arg(&header)
+            .arg(&ll)
+            .arg(&driver)
+            .args([
+                "runtime/naxus_rt.c",
+                "runtime/naxus_map.c",
+                "runtime/naxus_list.c",
+                "runtime/naxus_json.c"
+            ])
+            .arg("-o")
+            .arg(&bin)
+            .status()
+            .unwrap()
+            .success()
         );
         let output = Command::new(&bin).output().unwrap();
         assert!(

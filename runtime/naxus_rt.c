@@ -6,7 +6,9 @@
 #endif
 
 void naxus_report_error(int code) {
-    const char *cause = code == 8 ? "AllocationSizeError" :
+    const char *cause = code == 10 ? "CIntegerRangeError" :
+                        code == 9 ? "InvalidCStringError" :
+                        code == 8 ? "AllocationSizeError" :
                         code == 6 ? "PoolCapacityError" :
                         code == 7 ? "InvalidHandleError" :
                         code == 5 ? "OutOfMemoryError" :
@@ -306,11 +308,11 @@ long long naxus_string_index_of(const NaxusString *s, const NaxusString *needle)
 
 NaxusString *naxus_string_concat(const NaxusString *a, const NaxusString *b) {
     size_t n = a ? a->len : 0, m = b ? b->len : 0;
-    if (n > (size_t)-1 - m) abort();
+    if (n > (size_t)-1 - m) return NULL;
     NX_STRING_COUNT(concats, 1);
     NX_STRING_COUNT(concat_bytes, n + m);
     NaxusString *out = allocate_string(n + m);
-    if (!out) abort();
+    if (!out) return NULL;
     char *buf = (char *)(out + 1);
     if (n) memcpy(buf, a->data, n);
     if (m) memcpy(buf + n, b->data, m);
@@ -318,3 +320,41 @@ NaxusString *naxus_string_concat(const NaxusString *a, const NaxusString *b) {
 }
 
 #include "naxus_decimal.h"
+
+// C ABI conversions. Owned strings and literal storage have a trailing zero.
+const char *naxus_c_str(const NaxusString *s) {
+    if (!s || !s->data || memchr(s->data, 0, s->len)) return NULL;
+    return s->data;
+}
+
+NaxusString *naxus_c_copy(const char *bytes, int64_t len) {
+    if (!bytes || len < 0) return NULL;
+    return copy_string(bytes, (size_t)len);
+}
+
+#include <errno.h>
+#include <math.h>
+
+// Decimal ASCII span. Do not scan beyond the borrowed bytes or allocate a string.
+int naxus_parse_int(const unsigned char *s, int64_t len, int64_t *out) {
+    if (len <= 0) return 0;
+    int negative = s[0] == '-';
+    if (negative && len == 1) return 0;
+    uint64_t limit = (uint64_t)INT64_MAX + negative, n = 0;
+    for (int64_t i = negative; i < len; ++i) {
+        unsigned digit = s[i] - '0';
+        if (digit > 9 || n > (limit - digit) / 10) return 0;
+        n = n * 10 + digit;
+    }
+    *out = n > INT64_MAX ? INT64_MIN : negative ? -(int64_t)n : (int64_t)n;
+    return 1;
+}
+
+int naxus_parse_double(const char *s, double *out) {
+    char *end;
+    errno = 0;
+    double value = strtod(s, &end);
+    if (errno || end == s || *end || !isfinite(value)) return 0;
+    *out = value;
+    return 1;
+}

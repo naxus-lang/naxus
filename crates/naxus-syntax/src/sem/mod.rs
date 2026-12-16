@@ -10,6 +10,7 @@ pub mod decimal;
 pub mod decorators;
 pub mod di;
 mod enums;
+pub(crate) mod ffi;
 pub mod generics;
 pub mod json;
 pub mod layout;

@@ -258,6 +258,9 @@ pub struct FunctionAst {
     pub return_type_name: String,
     pub body: Option<Block>,
     pub is_extern: bool,
+    pub c_abi: bool,
+    pub borrowed_from: Option<String>,
+    pub counted_by: Option<(String, String)>,
 }
 
 #[cfg_attr(

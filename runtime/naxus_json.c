@@ -715,3 +715,14 @@ NaxusString *naxus_json_encode(void *value, int list, const JsonField *fields, s
     write_byte(&w, 0);
     return naxus_string_from_owned_cstr(w.data);
 }
+
+NaxusString *naxus_json_quote(const NaxusString *s) {
+    // At most six output bytes per byte, plus two quotes and the terminator.
+    if (!s || s->len > (SIZE_MAX - 3) / 6) return NULL;
+    size_t capacity = 6 * s->len + 3;
+    JsonWriter w = {malloc(capacity), 0, capacity};
+    if (!w.data) return NULL;
+    write_quoted(&w, s);
+    write_byte(&w, 0);
+    return naxus_string_from_owned_cstr(w.data);
+}

@@ -113,7 +113,7 @@ fn walk_const_query_expr(
     out: &mut BTreeSet<String>,
 ) {
     if let Ok(Some(plan)) = plan_const_query(di, caller, e) {
-        if !plan.row_struct.is_empty() {
+        if !plan.direct && !plan.row_struct.is_empty() {
             out.insert(plan.row_struct);
         }
     }

@@ -17,6 +17,10 @@ class CommandDb {
     return result;
   }
 
+  returningAs<T>(sql: string, param: string): List<T> {
+    return this.pg.boundRowsAs<T>(sql, param);
+  }
+
   scalar(sql: string): double { return this.pg.scalar(sql); }
   query(sql: string): string { return this.pg.query(sql); }
 }

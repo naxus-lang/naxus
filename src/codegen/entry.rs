@@ -356,9 +356,11 @@ pub(super) fn layers<'a>(di: &'a ResolvedDi, class: &str, method: &str) -> &'a [
         .map_or(&[], Vec::as_slice)
 }
 
-// Tags 1..=3 denote status failures, 4 a handled error. User struct tags are
-// assigned in sorted order. Only the currently active entry owns the payload.
-const FIRST_STRUCT: usize = 10;
+// 1..=3 status, 4 handled, 5..=8 allocation/handle, 9..=10 C boundary.
+// Only user errors carry a payload. Keep these tags above all built-in errors.
+pub(super) const INVALID_C_STRING: i32 = 9;
+pub(super) const C_INTEGER_RANGE: i32 = 10;
+const FIRST_STRUCT: usize = C_INTEGER_RANGE as usize + 1;
 pub(super) fn drop_function(out: &mut String, di: &ResolvedDi) {
     out.push_str("define internal void @nx.drop.error(ptr %state) {\nentry:\n  %tag = load i32, ptr %state\n  %slot = getelementptr %Naxus.State, ptr %state, i32 0, i32 2\n  %payload = load ptr, ptr %slot\n  switch i32 %tag, label %done [\n");
     for (i, _) in di.decorator_artifacts.errors.iter().enumerate() {

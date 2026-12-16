@@ -28,6 +28,7 @@ pub use sem::decorators::{
     registered_handler_names,
 };
 pub use sem::di;
+pub use sem::ffi::slot as c_handle_slot;
 pub use sem::generic_factory_value;
 pub use sem::generics::{monomorph_struct_decl, monomorph_struct_name};
 pub use sem::json::{

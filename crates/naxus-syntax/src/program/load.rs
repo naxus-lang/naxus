@@ -108,6 +108,25 @@ pub fn load_with(entry: &Path, loader: &mut dyn SourceLoader) -> Result<Program,
         &mut visiting,
         &mut loaded_files,
     )?;
+    if classes.values().any(crate::di::class_uses_pg) {
+        let path = "stdlib/db/legacy-pg.nx";
+        let file = resolve_import_path(&entry, path, false)?;
+        loader.imported(&entry, path, false, std::slice::from_ref(&file));
+        load_file(
+            loader,
+            &file,
+            &mut direct_imports,
+            &mut classes,
+            &mut structs,
+            &mut ffi,
+            &mut class_files,
+            &mut struct_files,
+            &mut module_exports,
+            &mut imported_module_bindings,
+            &mut visiting,
+            &mut loaded_files,
+        )?;
+    }
     for name in ffi.resources.keys() {
         if classes.contains_key(name)
             || structs.contains_key(name)
@@ -120,7 +139,20 @@ pub fn load_with(entry: &Path, loader: &mut dyn SourceLoader) -> Result<Program,
             return Err(format!("extern type {name} は既存の型と重複しています"));
         }
     }
-    for name in ["Array", "Slice", "NativeHandle", "Ref", "MutRef", "Ptr"] {
+    for name in [
+        "Array",
+        "Slice",
+        "NativeHandle",
+        "Ref",
+        "MutRef",
+        "Ptr",
+        "CStr",
+        "CBytes",
+        "CStrArray",
+        "CInt",
+        "CUInt",
+        "CSize",
+    ] {
         if classes.contains_key(name) || structs.contains_key(name) {
             return Err(format!("{name} は組み込みの型名です"));
         }
@@ -393,7 +425,7 @@ fn load_file(
                 .map(|p| &p.type_name)
                 .chain([&f.return_type_name])
             {
-                if let Some((base, args)) = split_angle_type(ty)
+                if let Some((base, args)) = split_angle_type(ty.trim_end_matches('?'))
                     && base == "NativeHandle"
                     && let [tag] = args.as_slice()
                     && !tags.iter().any(|(t, _)| t == tag)
@@ -405,12 +437,17 @@ fn load_file(
     }
     if let FileDecl::Class(c) = &unit.decl {
         for field in &c.instance_fields {
-            if let Some((base, args)) = split_angle_type(&field.type_name)
+            if let Some((base, args)) = split_angle_type(field.type_name.trim_end_matches('?'))
                 && base == "NativeHandle"
             {
-                if c.kind != DeclKind::Object || !c.type_params.is_empty() {
+                if !c.type_params.is_empty()
+                    || !matches!(
+                        (c.kind.clone(), field.type_name.ends_with('?')),
+                        (DeclKind::Object, false) | (DeclKind::Class, true)
+                    )
+                {
                     return Err(format!(
-                        "{}: NativeHandle は非ジェネリック object の private フィールド専用です",
+                        "{}: NativeHandle は object、nullable は Lifecycle class の private フィールド専用です",
                         path.display()
                     ));
                 }

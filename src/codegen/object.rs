@@ -53,6 +53,15 @@ fn object_decls(di: &ResolvedDi) -> Vec<&naxus_syntax::ast::ClassDecl> {
 pub(super) fn emit_object_drops(out: &mut String, di: &ResolvedDi) {
     for class in object_decls(di) {
         let layout = layout_name(&class.name);
+        if di.decorator_artifacts.regions {
+            writeln!(
+                out,
+                "define internal void @naxus_drop_fields_{layout}(ptr %obj) {{\nentry:"
+            )
+            .unwrap();
+            super::cleanup::emit_field_drops(out, di, &layout, "%obj");
+            out.push_str("  ret void\n}\n");
+        }
 
         writeln!(
             out,
@@ -144,6 +153,7 @@ impl FnEmit<'_> {
         &mut self,
         name: &str,
         fields: &[(String, Expr)],
+        region: Option<String>,
     ) -> Result<(String, ValType), String> {
         let di = self.di.expect("checked object");
         let class = di.classes[name].clone();
@@ -152,7 +162,7 @@ impl FnEmit<'_> {
         let end = self.fresh_tmp();
         let size = self.fresh_tmp();
         let ptr = self.fresh_tmp();
-        let failed = self.fresh_tmp();
+
         self.emit_line(format!(
             "  {end} = getelementptr %{layout}, ptr null, i32 1"
         ));
@@ -163,19 +173,27 @@ impl FnEmit<'_> {
         } else {
             size
         };
-        let alloc = super::allocate_value(self.di.unwrap(), &layout, &bytes);
+        let alloc = if let Some(arena) = &region {
+            let align = decl
+                .fields
+                .iter()
+                .filter_map(|f| di.layouts.get(&f.type_name).map(|l| l.align))
+                .max()
+                .unwrap_or(8)
+                .max(8);
+            format!("@naxus_region_alloc(ptr {arena}, i64 {bytes}, i64 {align})")
+        } else {
+            super::allocate_value(di, &layout, &bytes)
+        };
         self.emit_line(format!("  {ptr} = call ptr {alloc}"));
-        self.emit_line(format!("  {failed} = icmp eq ptr {ptr}, null"));
-        let oom = self.fresh_label("object.oom");
-        let ready = self.fresh_label("object.ready");
-        self.emit_line(format!("  br i1 {failed}, label %{oom}, label %{ready}"));
-        self.start_block(oom);
-        self.emit_line("  call void @llvm.trap()".into());
-        self.emit_line("  unreachable".into());
-        self.start_block(ready);
+        self.require_allocation(&ptr)?;
         self.zero_struct(&layout, &ptr);
         let ty = ValType::Object(name.to_owned());
-        self.own_temp(&ptr, &ty);
+        if region.is_some() {
+            self.own_temp(&ptr, &ValType::Struct(layout.clone()));
+        } else {
+            self.own_temp(&ptr, &ty);
+        }
         let mut slot = 0u32;
         for f in &decl.fields {
             let start = slot;

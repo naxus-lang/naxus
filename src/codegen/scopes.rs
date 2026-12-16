@@ -49,11 +49,83 @@ pub(super) fn emit_app_scope_table(
 pub(super) struct ScopeFrame {
     pub(super) arena: String,
     binding: String,
+    region: bool,
+    pool: Option<String>,
     // Only the child providers are exposed through this callback binding.
     instances: HashMap<String, String>,
 }
 
 impl FnEmit<'_> {
+    pub(super) fn pool_operation(
+        &mut self,
+        receiver: &Expr,
+        method: &str,
+        args: &[Expr],
+    ) -> Result<Option<(String, ValType)>, String> {
+        let Expr::Variable { name, .. } = receiver else {
+            return Ok(None);
+        };
+        let Some((pool, row)) = self
+            .scopes
+            .iter()
+            .rev()
+            .find(|f| f.binding == *name)
+            .and_then(|f| Some((f.arena.clone(), f.pool.clone()?)))
+        else {
+            return Ok(None);
+        };
+        let arg = self.emit_expr(&args[0])?.0;
+        let result = self.fresh_tmp();
+        let status = self.fresh_tmp();
+        let ok = self.fresh_tmp();
+        let ty = match method {
+            "insert" => {
+                self.emit_line(format!(
+                    "  {result} = call i64 @naxus_pool_insert(ptr {pool}, ptr {arg})"
+                ));
+                self.emit_line(format!("  {ok} = icmp ne i64 {result}, 0"));
+                self.branch_failure(ok, 6)?;
+                ValType::Int
+            }
+            "get" => {
+                self.entry_allocas
+                    .push(format!("  {result} = alloca %{row}"));
+                self.emit_line(format!(
+                    "  {status} = call i32 @naxus_pool_get(ptr {pool}, i64 {arg}, ptr {result})"
+                ));
+                self.emit_line(format!("  {ok} = icmp ne i32 {status}, 0"));
+                self.branch_failure(ok, 7)?;
+                ValType::Struct(row)
+            }
+            "remove" | "has" => {
+                self.emit_line(format!(
+                    "  {status} = call i32 @naxus_pool_{method}(ptr {pool}, i64 {arg})"
+                ));
+                self.emit_line(format!("  {result} = trunc i32 {status} to i8"));
+                ValType::Bool
+            }
+            _ => return Err("Pool の操作が不正です".into()),
+        };
+        Ok(Some((result, ty)))
+    }
+
+    pub(super) fn region(&self, binding: &str) -> Result<String, String> {
+        self.scopes
+            .iter()
+            .rev()
+            .find(|f| f.region && f.binding == binding)
+            .map(|f| f.arena.clone())
+            .ok_or_else(|| format!("Arena {binding} の有効範囲外です"))
+    }
+    pub(super) fn close_scope(&mut self, i: usize) {
+        let frame = &self.scopes[i];
+        let release = if frame.region {
+            "naxus_region_close"
+        } else {
+            "free"
+        };
+        self.emit_line(format!("  call void @{release}(ptr {})", frame.arena));
+    }
     pub(super) fn emit_with_scope(
         &mut self,
         field: &str,
@@ -61,6 +133,48 @@ impl FnEmit<'_> {
         binding: &str,
         body: &Block,
     ) -> Result<(), String> {
+        if scope.starts_with('#') {
+            let arena = self.fresh_tmp();
+            let pool = scope.strip_prefix("#pool:").map(str::to_owned);
+            if let Some(row) = &pool {
+                let l = &self.di.unwrap().layouts[row];
+                self.emit_line(format!(
+                    "  {arena} = call ptr @naxus_pool_new(i64 {field}, i64 {}, i64 {})",
+                    l.size, l.align
+                ));
+            } else if scope == "#frame" {
+                let parent = self.region(field)?;
+                self.emit_line(format!(
+                    "  {arena} = call ptr @naxus_frame_new(ptr {parent})"
+                ));
+            } else if let Some(provider) = scope.strip_prefix("#arena:") {
+                self.emit_line(format!(
+                    "  {arena} = call ptr @naxus_region_open_{provider}(i64 {field})"
+                ));
+            } else {
+                self.emit_line(format!(
+                    "  {arena} = call ptr @naxus_arena_new(i64 {field})"
+                ));
+            }
+            self.require_allocation(&arena)?;
+            self.scopes.push(ScopeFrame {
+                arena,
+                pool,
+                region: true,
+                binding: binding.into(),
+                instances: HashMap::new(),
+            });
+            let locals = self.local_allocas.clone();
+            let json = self.last_json_decode_ok.clone();
+            self.emit_block(body, false)?;
+            self.local_allocas = locals;
+            self.last_json_decode_ok = json;
+            if !self.returned {
+                self.close_scope(self.scopes.len() - 1);
+            }
+            self.scopes.pop();
+            return Ok(());
+        }
         let di = self.di.ok_or("withScope の DI 情報がありません")?;
         let order = di
             .scope_providers
@@ -83,21 +197,12 @@ impl FnEmit<'_> {
         ));
 
         let arena = self.fresh_tmp();
-        let failed = self.fresh_tmp();
-        let oom = self.fresh_label("scope.oom");
-        let ready = self.fresh_label("scope.ready");
         // malloc(0) may return null without an allocation failure.
         self.emit_line(format!(
             "  {arena} = call ptr @malloc(i64 {})",
             layout.total_bytes.max(1)
         ));
-        self.emit_line(format!("  {failed} = icmp eq ptr {arena}, null"));
-        self.emit_line(format!("  br i1 {failed}, label %{oom}, label %{ready}"));
-        self.start_block(oom);
-        self.emit_line("  call void @llvm.trap()".to_string());
-        self.emit_line("  unreachable".to_string());
-        self.start_block(ready);
-
+        self.require_allocation(&arena)?;
         let mut instances = HashMap::<String, String>::new();
         let mut parents = HashMap::<String, String>::new();
         for slot in &layout.slots {
@@ -121,6 +226,8 @@ impl FnEmit<'_> {
 
         self.scopes.push(ScopeFrame {
             arena: arena.clone(),
+            region: false,
+            pool: None,
             binding: binding.to_string(),
             instances,
         });

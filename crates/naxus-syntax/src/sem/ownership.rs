@@ -14,6 +14,7 @@ pub(super) struct Ownership {
     loans: Vec<super::references::Loan>,
     without_initializer: HashSet<String>,
     borrowed: HashSet<String>,
+    region_values: HashSet<String>,
     pattern_loans: HashSet<String>,
     // 借用先がスコープを抜けるまで、所有元を短いスコープへ移せない。
     borrowed_owners: HashSet<String>,
@@ -31,6 +32,9 @@ fn is_non_copy_type(ty: &ValType) -> bool {
 }
 
 impl Ownership {
+    pub fn pin_region(&mut self, name: &str) {
+        self.region_values.insert(name.to_owned());
+    }
     pub fn check_access(
         &mut self,
         expr: &Expr,
@@ -500,6 +504,12 @@ impl Ownership {
             return Err(err(
                 where_at,
                 format!("引数 `{name}` 由来の非コピー型の所有権を {operation} で移動できません"),
+            ));
+        }
+        if self.region_values.contains(name) {
+            return Err(err(
+                where_at,
+                format!("Arena の値 `{name}` の所有権を {operation} で移動できません"),
             ));
         }
         if self.borrowed.contains(name) {

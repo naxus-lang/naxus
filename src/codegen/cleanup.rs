@@ -263,7 +263,22 @@ impl FnEmit<'_> {
         if !self.give_away(expr, value) {
             return; // trivial value
         }
-        self.track_owner(name, value, ty.clone());
+        // An object in a region owns its fields, while the region owns the block.
+        if let (
+            Expr::New {
+                region: Some(_), ..
+            },
+            ValType::Object(class),
+        ) = (expr, ty)
+        {
+            self.track_owner(
+                name,
+                value,
+                ValType::Struct(super::object::layout_name(class)),
+            );
+        } else {
+            self.track_owner(name, value, ty.clone());
+        }
     }
 
     /// Transfer the value to a new owner: adopt a temporary or clear the

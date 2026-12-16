@@ -37,6 +37,7 @@ pub struct Parser {
     unsafe_context: bool,
     constants: Vec<(String, Expr)>,
     in_field_map: bool,
+    regions: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -78,7 +79,64 @@ impl Parser {
             unsafe_context: false,
             constants: Vec::new(),
             in_field_map: false,
+            regions: Vec::new(),
         })
+    }
+
+    /// Only synchronous bindings in still-open blocks offer allocation methods.
+    pub fn memory_completion(prefix: &str) -> Option<&'static [&'static str]> {
+        let p = Self::new(prefix).ok()?;
+        let tokens = &p.tokens;
+        let end = tokens.len().checked_sub(1)?;
+        if tokens[end].token != Token::Dot {
+            return None;
+        }
+        let Token::Ident(receiver) = &tokens.get(end.checked_sub(1)?)?.token else {
+            return None;
+        };
+        if receiver == "Arena" || receiver == "Pool" {
+            return Some(&["with"]);
+        }
+        let mut frames = vec![];
+        for (i, t) in tokens.iter().enumerate() {
+            match &t.token {
+                Token::RBrace => {
+                    frames.pop();
+                }
+                Token::LBrace => {
+                    let mut frame = None;
+                    if i >= 6
+                        && matches!(&tokens[i-1].token,Token::Op(op) if op=="=>")
+                        && matches!(&tokens[i-2].token,Token::Ident(n) if n==receiver)
+                    {
+                        let start = tokens[..i]
+                            .iter()
+                            .rposition(|t| {
+                                matches!(t.token, Token::LBrace | Token::RBrace | Token::Semi)
+                            })
+                            .map_or(0, |n| n + 1);
+                        if let [a, b, c, ..] = &tokens[start..i]
+                            && b.token == Token::Dot
+                            && matches!(&c.token,Token::Ident(n) if n=="with"||n=="withFrame")
+                            && let Token::Ident(kind) = &a.token
+                        {
+                            frame = Some(if matches!(&c.token,Token::Ident(n) if n=="withFrame") {
+                                "Arena"
+                            } else {
+                                kind.as_str()
+                            });
+                        }
+                    }
+                    frames.push(frame);
+                }
+                _ => {}
+            }
+        }
+        match frames.into_iter().rev().flatten().next()? {
+            "Arena" => Some(&["list", "map", "object", "withFrame"]),
+            "Pool" => Some(&["insert", "get", "has", "remove"]),
+            _ => None,
+        }
     }
 
     /// Resolve a typed reference parameter/local, or a loan of a named typed
@@ -780,6 +838,110 @@ impl Parser {
             let b = self.parse_block()?;
             return Ok(Stmt::Block(b));
         }
+        if let Token::Ident(owner) = self.peek_token()
+            && self.regions.contains(&owner)
+            && self.token_at(1) == Some(&Token::Dot)
+            && matches!(self.token_at(2),Some(Token::Ident(m)) if m=="withFrame")
+            && self.token_at(3) == Some(&Token::LParen)
+        {
+            self.pos += 4;
+            let binding = self.expect_ident("frame の引数名")?;
+            self.expect(&Token::Op("=>".into()), "withFrame には => が必要です")?;
+            self.regions.push(binding.clone());
+            let body = self.parse_block()?;
+            self.regions.pop();
+            self.expect(&Token::RParen, ")")?;
+            self.expect(&Token::Semi, ";")?;
+            return Ok(Stmt::WithScope {
+                field: owner,
+                scope: "#frame".into(),
+                binding,
+                body,
+            });
+        }
+        if matches!(self.token_at(0), Some(Token::Ident(n)) if n=="Pool")
+            && self.token_at(1) == Some(&Token::Dot)
+            && matches!(self.token_at(2), Some(Token::Ident(n)) if n=="with")
+            && matches!(self.token_at(3),Some(Token::Op(op)) if op=="<")
+            && !self.in_constructor
+            && !self.in_namespace
+        {
+            self.pos += 4;
+            let ty = self.expect_ident("Pool の要素には struct 名が必要です")?;
+            self.expect(&Token::Op(">".into()), ">")?;
+            self.expect(&Token::LParen, "(")?;
+            let Token::Int(n) = self.peek_token() else {
+                return Err(self.err_here("Pool の容量は整数リテラルです"));
+            };
+            if !(1..=16777216).contains(&n) {
+                return Err(self.err_here("Pool の容量は 1〜16777216 です"));
+            }
+            self.advance();
+            self.expect(&Token::Comma, ",")?;
+            let binding = self.expect_ident("Pool の引数名")?;
+            self.expect(&Token::Op("=>".into()), "Pool.with には => が必要です")?;
+            let body = self.parse_block()?;
+            self.expect(&Token::RParen, ")")?;
+            self.expect(&Token::Semi, ";")?;
+            return Ok(Stmt::WithScope {
+                field: n.to_string(),
+                scope: format!("#pool:{ty}"),
+                binding,
+                body,
+            });
+        }
+        if matches!(self.token_at(0), Some(Token::Ident(n)) if n=="Arena")
+            && self.token_at(1) == Some(&Token::Dot)
+            && matches!(self.token_at(2),Some(Token::Ident(n)) if n=="with")
+            && (self.token_at(3) == Some(&Token::LParen)
+                || matches!(self.token_at(3), Some(Token::Op(op)) if op=="<"))
+            && !self.in_constructor
+            && !self.in_namespace
+        {
+            self.pos += 3;
+            let scope = if self.check_op("<") {
+                self.advance();
+                let name = self.expect_ident("アロケータ名")?;
+                if !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_') {
+                    return Err(
+                        self.err_here("外部アロケータの名前には英数字と _ を使用してください")
+                    );
+                }
+                self.expect(&Token::Op(">".into()), ">")?;
+                format!("#arena:{name}")
+            } else {
+                "#arena".into()
+            };
+            self.expect(&Token::LParen, "(")?;
+            let limit = if let Token::Int(n) = self.peek_token() {
+                if n <= 0 {
+                    return Err(self.err_here("固定領域には正のバイト数が必要です"));
+                }
+                self.advance();
+                self.expect(&Token::Comma, ",")?;
+                n
+            } else {
+                0
+            };
+            let scope = if scope == "#arena" && limit > 0 {
+                "#fixed".to_string()
+            } else {
+                scope
+            };
+            let binding = self.expect_ident("Arena の引数名")?;
+            self.expect(&Token::Op("=>".into()), "Arena.with には => が必要です")?;
+            self.regions.push(binding.clone());
+            let body = self.parse_block()?;
+            self.regions.pop();
+            self.expect(&Token::RParen, ")")?;
+            self.expect(&Token::Semi, ";")?;
+            return Ok(Stmt::WithScope {
+                field: limit.to_string(),
+                scope,
+                binding,
+                body,
+            });
+        }
         // A scope callback is a statement, not a first-class function expression.
         if !self.in_namespace
             && self.check(&Token::This)
@@ -887,7 +1049,62 @@ impl Parser {
         };
         let init = if self.check_op("=") {
             self.advance();
-            Some(self.parse_expr()?)
+            if let Token::Ident(owner) = self.peek_token()
+                && self.regions.contains(&owner)
+                && self.token_at(1) == Some(&Token::Dot)
+                && matches!(self.token_at(2), Some(Token::Ident(n)) if n=="list" || n=="map" || n=="object")
+                && matches!(self.token_at(3), Some(Token::Op(op)) if op=="<")
+            {
+                let span = self.current_span();
+                self.pos += 2;
+                let kind = self.expect_ident("list または map")?;
+                let type_args = self.parse_type_args_after_lt(false)?;
+                self.expect(&Token::LParen, "(")?;
+                if kind == "object" {
+                    let [ty] = type_args.as_slice() else {
+                        return Err(self.err_here("object には型引数が 1 個必要です"));
+                    };
+                    self.expect(&Token::LBrace, "{")?;
+                    let fields = if self.check(&Token::RBrace) {
+                        vec![]
+                    } else {
+                        self.parse_struct_lit_fields(false)?.fields
+                    };
+                    self.expect(&Token::RBrace, "}")?;
+                    self.expect(&Token::RParen, ")")?;
+                    Some(Expr::New {
+                        region: Some((owner, 0)),
+                        type_name: ty.clone(),
+                        type_args: vec![],
+                        entries: vec![],
+                        struct_fields: fields,
+                        field_map: None,
+                        span: Some(span),
+                    })
+                } else {
+                    let capacity = if let Token::Int(n) = self.peek_token() {
+                        if n < 0 || kind == "map" {
+                            return Err(self.err_here("容量は List の非負の整数です"));
+                        }
+                        self.advance();
+                        n as u64
+                    } else {
+                        0
+                    };
+                    self.expect(&Token::RParen, ")")?;
+                    Some(Expr::New {
+                        region: Some((owner, capacity)),
+                        type_name: if kind == "list" { "List" } else { "Map" }.into(),
+                        type_args,
+                        entries: vec![],
+                        struct_fields: vec![],
+                        field_map: None,
+                        span: Some(span),
+                    })
+                }
+            } else {
+                Some(self.parse_expr()?)
+            }
         } else {
             None
         };
@@ -1169,6 +1386,7 @@ impl Parser {
         };
         self.expect(&Token::RBrace, "}")?;
         Ok(Expr::New {
+            region: None,
             type_name: ty.name,
             type_args: ty.type_args,
             entries,

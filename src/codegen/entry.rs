@@ -5,7 +5,9 @@ use naxus_syntax::CallComposition;
 
 pub(super) fn enabled(di: &ResolvedDi) -> bool {
     let a = &di.decorator_artifacts;
-    !a.entries.is_empty()
+    a.regions
+        || a.allocation_errors
+        || !a.entries.is_empty()
         || !a.method_hooks.is_empty()
         || a.transaction.is_some()
         || !a.errors.is_empty()
@@ -51,7 +53,27 @@ impl FnEmit<'_> {
         self.branch_failure(ok, code)
     }
 
-    fn branch_failure(&mut self, ok: String, code: i32) -> Result<(), String> {
+    pub(super) fn require_allocation(&mut self, ptr: &str) -> Result<(), String> {
+        let ok = self.fresh_tmp();
+        self.emit_line(format!("  {ok} = icmp ne ptr {ptr}, null"));
+        self.allocation_result(ok)
+    }
+
+    pub(super) fn allocation_result(&mut self, ok: String) -> Result<(), String> {
+        if self.di.is_some_and(enabled) && !self.in_hook {
+            return self.branch_failure(ok, 5);
+        }
+        let failed = self.fresh_label("oom");
+        let next = self.fresh_label("allocated");
+        self.emit_line(format!("  br i1 {ok}, label %{next}, label %{failed}"));
+        self.start_block(failed);
+        self.emit_line("  call void @llvm.trap()".into());
+        self.emit_line("  unreachable".into());
+        self.start_block(next);
+        Ok(())
+    }
+
+    pub(super) fn branch_failure(&mut self, ok: String, code: i32) -> Result<(), String> {
         let failed = self.fresh_label("fail");
         let next = self.fresh_label("continue");
         self.emit_line(format!("  br i1 {ok}, label %{next}, label %{failed}"));
@@ -71,7 +93,7 @@ impl FnEmit<'_> {
         self.emit_drops(0);
         self.cleanup = saved;
         for i in (0..self.scopes.len()).rev() {
-            self.emit_line(format!("  call void @free(ptr {})", self.scopes[i].arena));
+            self.close_scope(i);
         }
         if self.txn_active {
             self.end_transaction(false)?;
@@ -379,6 +401,7 @@ impl FnEmit<'_> {
         ));
         let alloc = super::allocate_value(self.di.unwrap(), ty, &size);
         self.emit_line(format!("  {heap} = call ptr {alloc}"));
+        self.require_allocation(&heap)?;
         self.emit_line(format!("  {data} = load %{ty}, ptr {value}"));
         self.emit_line(format!("  store %{ty} {data}, ptr {heap}"));
         self.take_temp(&value);
@@ -392,7 +415,7 @@ impl FnEmit<'_> {
 
     fn convert_error(&mut self, owner: &str, method: &str, ty: &str) -> Result<(), String> {
         let (predicate, tag) = if ty == "Error" {
-            ("uge", FIRST_STRUCT)
+            ("uge", 5)
         } else if let Some(tag) = self.error_tag(ty) {
             ("eq", tag)
         } else {

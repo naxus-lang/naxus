@@ -69,14 +69,23 @@ pub(crate) fn target_header() -> Result<&'static str, String> {
 /// Aligned sizes include tail padding. Object layouts are synthesized after
 /// semantic checking and inherit their embedded fields' alignment.
 pub(crate) fn allocate_value(di: &ResolvedDi, name: &str, size: &str) -> String {
-    let aligned = di.layouts.get(name).is_some_and(|l| l.align == 16)
-        || (name.starts_with("obj.")
-            && di.structs[name]
-                .fields
-                .iter()
-                .any(|f| di.layouts.get(&f.type_name).is_some_and(|l| l.align == 16)));
-    if aligned {
-        format!("@aligned_alloc(i64 16, i64 {size})")
+    let align = di
+        .layouts
+        .get(name)
+        .map(|l| l.align)
+        .or_else(|| {
+            name.starts_with("obj.").then(|| {
+                di.structs[name]
+                    .fields
+                    .iter()
+                    .filter_map(|f| di.layouts.get(&f.type_name).map(|l| l.align))
+                    .max()
+                    .unwrap_or(1)
+            })
+        })
+        .unwrap_or(1);
+    if align >= 16 {
+        format!("@aligned_alloc(i64 {align}, i64 {size})")
     } else {
         format!("@malloc(i64 {size})")
     }
@@ -114,6 +123,24 @@ pub fn emit_units(
 
     let mut out = String::from("; ModuleID = 'naxus'\nsource_filename = \"naxus\"\n\n");
     out.push_str(target_header()?);
+    if di.decorator_artifacts.regions {
+        out.push_str("declare ptr @naxus_frame_new(ptr)\ndeclare ptr @naxus_region_alloc(ptr, i64, i64)\ndeclare ptr @naxus_arena_new(i64)\ndeclare void @naxus_region_close(ptr)\ndeclare ptr @naxus_map_in(ptr, ptr)\n");
+        out.push_str("declare ptr @naxus_pool_new(i64, i64, i64)\ndeclare i64 @naxus_pool_insert(ptr, ptr)\ndeclare i32 @naxus_pool_has(ptr, i64)\ndeclare i32 @naxus_pool_remove(ptr, i64)\ndeclare i32 @naxus_pool_get(ptr, i64, ptr)\n");
+        for provider in &di.decorator_artifacts.region_factories {
+            out.push_str(&format!("declare ptr @naxus_region_open_{provider}(i64)\n"));
+        }
+        for suffix in ["int", "bool", "f64", "string", "ptr"] {
+            out.push_str(&format!(
+                "declare ptr @naxus_list_{suffix}_in(ptr, i64, i64, i64)\n"
+            ));
+        }
+    }
+    for suffix in ["int", "bool", "f64", "string"] {
+        out.push_str(&format!(
+            "declare i32 @naxus_list_{suffix}_reserve(ptr, i64)\n"
+        ));
+    }
+    out.push_str("declare i32 @naxus_list_ptr_reserve(ptr, i64, i64, i64)\n");
     out.push_str("declare ptr @malloc(i64)\ndeclare ptr @aligned_alloc(i64, i64)\n");
     out.push_str("declare void @free(ptr)\n");
     numeric::declarations(&mut out);
@@ -154,7 +181,7 @@ pub fn emit_units(
     out.push_str("declare ptr @naxus_map_set_ptr(ptr, ptr, ptr)\n");
     out.push_str("declare ptr @naxus_map_get_ptr(ptr, ptr)\n");
     out.push_str("declare ptr @naxus_map_take_ptr(ptr, ptr)\n");
-    out.push_str("declare void @naxus_list_string_push(ptr, ptr)\n");
+    out.push_str("declare i32 @naxus_list_string_push(ptr, ptr)\n");
     out.push_str("declare i32 @naxus_list_string_remove(ptr, ptr)\n");
     out.push_str("declare ptr @naxus_list_string_pop(ptr)\n");
     out.push_str("declare i32 @naxus_list_string_set(ptr, i64, ptr)\n");
@@ -163,7 +190,7 @@ pub fn emit_units(
     out.push_str("declare i32 @naxus_list_int_set(ptr, i64, i64)\n");
     out.push_str("declare ptr @naxus_list_f64_new()\n");
     out.push_str("declare void @naxus_list_f64_free(ptr)\n");
-    out.push_str("declare void @naxus_list_f64_push(ptr, double)\n");
+    out.push_str("declare i32 @naxus_list_f64_push(ptr, double)\n");
     out.push_str("declare i64 @naxus_list_f64_len(ptr)\n");
     out.push_str("declare i32 @naxus_list_f64_get(ptr, i64, ptr)\n");
     out.push_str("declare i32 @naxus_list_f64_set(ptr, i64, double)\n");
@@ -171,7 +198,7 @@ pub fn emit_units(
     out.push_str("declare i32 @naxus_list_f64_pop(ptr, ptr)\n");
     out.push_str("declare ptr @naxus_list_bool_new()\n");
     out.push_str("declare void @naxus_list_bool_free(ptr)\n");
-    out.push_str("declare void @naxus_list_bool_push(ptr, i8)\n");
+    out.push_str("declare i32 @naxus_list_bool_push(ptr, i8)\n");
     out.push_str("declare i64 @naxus_list_bool_len(ptr)\n");
     out.push_str("declare i32 @naxus_list_bool_get(ptr, i64, ptr)\n");
     out.push_str("declare i32 @naxus_list_bool_set(ptr, i64, i8)\n");
@@ -191,8 +218,8 @@ pub fn emit_units(
     out.push_str("declare i64 @naxus_json_array_len(ptr)\n");
     out.push_str("declare ptr @naxus_json_array_at(ptr, i64)\n");
     out.push_str("declare ptr @naxus_list_ptr_new()\n");
-    out.push_str("declare void @naxus_list_value_push(ptr, ptr, i64)\n");
-    out.push_str("declare void @naxus_list_ptr_push(ptr, ptr)\n");
+    out.push_str("declare i32 @naxus_list_value_push(ptr, ptr, i64, i64)\n");
+    out.push_str("declare i32 @naxus_list_ptr_push(ptr, ptr)\n");
     out.push_str("declare i64 @naxus_list_ptr_len(ptr)\n");
     out.push_str("declare ptr @naxus_list_ptr_get(ptr, i64)\n");
 
@@ -222,7 +249,7 @@ pub fn emit_units(
     out.push_str("declare ptr @naxus_list_string_get_cstr(ptr, i64)\n");
     out.push_str("declare ptr @naxus_list_int_new()\n");
     out.push_str("declare i64 @naxus_list_int_len(ptr)\n");
-    out.push_str("declare void @naxus_list_int_push(ptr, i64)\n");
+    out.push_str("declare i32 @naxus_list_int_push(ptr, i64)\n");
     out.push_str("declare i64 @naxus_list_int_get(ptr, i64)\n");
     out.push_str("declare i32 @naxus_json_fill_list_int(ptr, ptr)\n");
     out.push_str("declare i32 @naxus_json_fill_map_int(ptr, ptr)\n");
@@ -438,6 +465,8 @@ fn llvm_slots_for_type_name(name: &str, di: &ResolvedDi) -> Vec<LayoutSlot> {
                     4 => "i32",
                     8 => "i64",
                     16 => "<2 x i64>",
+                    32 => "<4 x i64>",
+                    64 => "<8 x i64>",
                     _ => unreachable!(),
                 },
                 0,
@@ -872,11 +901,13 @@ fn emit_bootstrap_main_arena(out: &mut String, di: &ResolvedDi) -> Result<(), St
     let mut s = String::from("define double @__naxus_user_main() {\nentry:\n");
     s.push_str(&format!(
         "  %arena = call ptr @malloc(i64 {})\n",
-        layout.total_bytes
+        layout.total_bytes.max(1)
     ));
-    if !di.scope_providers.is_empty() {
-        s.push_str("  %arena.failed = icmp eq ptr %arena, null\n  br i1 %arena.failed, label %arena.oom, label %arena.ready\narena.oom:\n  call void @llvm.trap()\n  unreachable\narena.ready:\n");
+    s.push_str("  %arena.failed = icmp eq ptr %arena, null\n  br i1 %arena.failed, label %arena.oom, label %arena.ready\narena.oom:\n");
+    if entry::enabled(di) {
+        s.push_str("  call void @naxus_report_error(i32 5)\n");
     }
+    s.push_str("  ret double 1.0\narena.ready:\n");
 
     let mut instances: HashMap<String, String> = HashMap::new();
     for slot in &layout.slots {
@@ -2761,6 +2792,7 @@ impl<'a> FnEmit<'a> {
                 Err("匿名 struct は単独ではコード生成できません".to_string())
             }
             Expr::New {
+                region,
                 type_name,
                 type_args,
                 entries,
@@ -2776,7 +2808,22 @@ impl<'a> FnEmit<'a> {
                     let element_type = type_args[0].clone();
                     let suffix = cleanup::list_suffix(&element_type);
                     let ptr = self.fresh_tmp();
-                    self.emit_line(format!("  {ptr} = call ptr @naxus_list_{suffix}_new()"));
+                    if let Some((owner, cap)) = region {
+                        let arena = self.region(owner)?;
+                        let di = self.di.unwrap();
+                        let layout = di.layouts.get(&element_type);
+                        let (stride, align) =
+                            if suffix == "ptr" && !di.ownership.needs_drop(&element_type) {
+                                let l = layout.ok_or("List の要素配置がありません")?;
+                                (l.size, l.align)
+                            } else {
+                                (0, 8)
+                            };
+                        self.emit_line(format!("  {ptr} = call ptr @naxus_list_{suffix}_in(ptr {arena}, i64 {cap}, i64 {stride}, i64 {align})"));
+                    } else {
+                        self.emit_line(format!("  {ptr} = call ptr @naxus_list_{suffix}_new()"));
+                    }
+                    self.require_allocation(&ptr)?;
                     let ty = ValType::ListInstance {
                         element_type,
                         anon_element: None,
@@ -2784,12 +2831,20 @@ impl<'a> FnEmit<'a> {
                     self.own_temp(&ptr, &ty);
                     Ok((ptr, ty))
                 } else if type_name == "Map" {
-                    self.emit_new_map(type_args, entries)
+                    self.emit_new_map(
+                        type_args,
+                        entries,
+                        region.as_ref().map(|(n, _)| self.region(n)).transpose()?,
+                    )
                 } else if self
                     .di
                     .is_some_and(|di| naxus_syntax::runtime_object(di, type_name).is_some())
                 {
-                    self.emit_new_object(type_name, struct_fields)
+                    self.emit_new_object(
+                        type_name,
+                        struct_fields,
+                        region.as_ref().map(|(n, _)| self.region(n)).transpose()?,
+                    )
                 } else {
                     let inst = self.resolve_struct_inst_name(type_name, type_args)?;
                     self.emit_struct_lit(&inst, struct_fields)
@@ -2802,6 +2857,9 @@ impl<'a> FnEmit<'a> {
                 args,
                 span: _,
             } => {
+                if let Some(v) = self.pool_operation(receiver, method, args)? {
+                    return Ok(v);
+                }
                 if matches!(receiver.as_ref(),Expr::Variable{name,..} if name=="#layout") {
                     let n = naxus_syntax::layout::query(
                         self.di.ok_or("型情報がありません")?,
@@ -3650,11 +3708,18 @@ impl<'a> FnEmit<'a> {
         &mut self,
         type_args: &[String],
         entries: &[(Expr, Expr)],
+        arena: Option<String>,
     ) -> Result<(String, ValType), String> {
         if type_args.len() != 2 {
             return Err("new Map は型引数 2 個が必要です".to_string());
         }
-        collection::emit_new_map(self, type_args[0].clone(), type_args[1].clone(), entries)
+        collection::emit_new_map(
+            self,
+            type_args[0].clone(),
+            type_args[1].clone(),
+            entries,
+            arena,
+        )
     }
 
     fn emit_user_map_method(

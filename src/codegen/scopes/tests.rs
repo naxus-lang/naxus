@@ -86,7 +86,10 @@ fn scoped_classes_use_one_definition_in_both_storage_modes() {
                     .split_once(" = call ptr @malloc(")
                     .map(|(ptr, _)| ptr)
             }) {
-                assert!(function.contains(&format!("icmp eq ptr {arena}, null")));
+                assert!(
+                    function.contains(&format!("icmp eq ptr {arena}, null"))
+                        || function.contains(&format!("icmp ne ptr {arena}, null"))
+                );
                 assert_eq!(
                     function
                         .matches(&format!("call void @free(ptr {arena})"))

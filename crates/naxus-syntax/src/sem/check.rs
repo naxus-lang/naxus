@@ -241,6 +241,13 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
             di.ownership.layout(name, &di.structs, &di.classes);
         }
     }
+    for row in &di.decorator_artifacts.pool_rows {
+        if di.ownership.needs_drop(row) {
+            return Err(Diagnostic::new(format!(
+                "Pool<{row}> は所有資源を持つ要素を格納できません"
+            )));
+        }
+    }
     Ok(())
 }
 
@@ -368,6 +375,7 @@ fn check_method(
             di.decorator_artifacts.errors.insert(name.into());
         }
     }
+    di.decorator_artifacts.allocation_errors |= uses.allocation_errors;
     di.structs.extend(projection_structs);
     let result =
         infer_method_return(di, class, method).map_err(|d| d.located(class, method.span))?;
@@ -581,6 +589,26 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
             if matches!(ty, ValType::Ptr(_)) && init.is_none() {
                 return Err(err(where_at, "Ptr の初期化が必要です"));
             }
+            if let Some(Expr::New {
+                region: Some((owner, _)),
+                ..
+            }) = init
+            {
+                if !matches!(ctx.local_types.get(&scope_binding_key(owner)), Some(ValType::ClassInstance(s)) if s.starts_with("#arena") || s=="#frame" || s=="#fixed")
+                {
+                    return Err(err(where_at, "Arena の有効範囲外です"));
+                }
+                if !matches!(
+                    ty,
+                    ValType::ListInstance { .. } | ValType::MapInstance { .. } | ValType::Object(_)
+                ) {
+                    return Err(err(
+                        where_at,
+                        "Arena.object には実行時の object 型が必要です",
+                    ));
+                }
+                ctx.ownership.pin_region(name);
+            }
             ctx.ownership.bind(
                 name,
                 &ty,
@@ -739,19 +767,47 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
             binding,
             body,
         } => {
-            if !ctx
-                .class
-                .ctor_params
-                .iter()
-                .any(|p| p.name == *field && p.type_name == "AppScope")
-                || ctx.class.instance_fields.iter().any(|f| f.name == *field)
+            if !scope.starts_with('#')
+                && (!ctx
+                    .class
+                    .ctor_params
+                    .iter()
+                    .any(|p| p.name == *field && p.type_name == "AppScope")
+                    || ctx.class.instance_fields.iter().any(|f| f.name == *field))
             {
                 return Err(err(
                     where_at,
                     format!("this.{field}.withScope の受け手には AppScope を注入してください"),
                 ));
             }
-            if !ctx.di.classes.contains_key(scope)
+            if scope.starts_with('#') {
+                if scope == "#frame"
+                    && !matches!(ctx.local_types.get(&scope_binding_key(field)),Some(ValType::ClassInstance(parent)) if parent=="#arena"||parent=="#frame")
+                {
+                    return Err(err(
+                        where_at,
+                        "withFrame には拡張可能な標準 Arena が必要です",
+                    ));
+                }
+                ctx.di.decorator_artifacts.regions = true;
+                if let Some(provider) = scope.strip_prefix("#arena:") {
+                    ctx.di
+                        .decorator_artifacts
+                        .region_factories
+                        .insert(provider.into());
+                }
+                if let Some(row) = scope.strip_prefix("#pool:") {
+                    if !ctx
+                        .di
+                        .structs
+                        .get(row)
+                        .is_some_and(|s| !s.is_enum() && s.type_params.is_empty())
+                    {
+                        return Err(err(where_at, "Pool には具体的な struct が必要です"));
+                    }
+                    ctx.di.decorator_artifacts.pool_rows.insert(row.into());
+                }
+            } else if !ctx.di.classes.contains_key(scope)
                 || matches!(
                     scope.as_str(),
                     MAP_BUILTIN | LIST_BUILTIN | PG_CONNECTION_BUILTIN

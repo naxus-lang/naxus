@@ -257,10 +257,42 @@ pub(super) fn emit_list_method(
     let storage = storage_type(element_type);
     let elem = element_val(storage)?;
     match method {
+        "reserve" => {
+            let count = emit.emit_expr(&args[0])?.0;
+            let status = emit.fresh_tmp();
+            let ok = emit.fresh_tmp();
+            let valid = emit.fresh_tmp();
+            emit.emit_line(format!("  {valid} = icmp sge i64 {count}, 0"));
+            emit.branch_failure(valid, 8)?;
+            let suffix = super::cleanup::list_suffix(element_type);
+            let extra = if suffix == "ptr" {
+                let di = emit.di.unwrap();
+                let l = &di.layouts[element_type];
+                let stride = if di.ownership.needs_drop(element_type) {
+                    0
+                } else {
+                    l.size
+                };
+                format!(", i64 {stride}, i64 {}", l.align)
+            } else {
+                String::new()
+            };
+            emit.emit_line(format!(
+                "  {status} = call i32 @naxus_list_{suffix}_reserve(ptr {recv}, i64 {count}{extra})"
+            ));
+            let fits = emit.fresh_tmp();
+            emit.emit_line(format!("  {fits} = icmp sge i32 {status}, 0"));
+            emit.branch_failure(fits, 8)?;
+            emit.emit_line(format!("  {ok} = icmp ne i32 {status}, 0"));
+            emit.allocation_result(ok)?;
+            Ok(("0".into(), ValType::Void))
+        }
         "length" => Ok((list_len(emit, recv, element_type), ValType::Int)),
         "add" => {
-            let (val, _) = emit.emit_expr(&args[0])?;
-            add_list(emit, recv, &val, element_type)?;
+            let (val, ty) = emit.emit_expr(&args[0])?;
+            let fresh = matches!(&args[0], Expr::New { region: None, .. })
+                && matches!(ty, ValType::Struct(ref name) if name == element_type);
+            add_list(emit, recv, &val, element_type, fresh)?;
             Ok(("0".into(), ValType::Void))
         }
         "remove" => {
@@ -290,9 +322,15 @@ pub(super) fn emit_new_map(
     key_type: String,
     value_type: String,
     entries: &[(Expr, Expr)],
+    arena: Option<String>,
 ) -> Result<(String, ValType), String> {
     let ptr = emit.fresh_tmp();
-    if is_struct(&value_type) {
+    if let Some(arena) = arena {
+        let drop = drop_fn(emit, &value_type);
+        emit.emit_line(format!(
+            "  {ptr} = call ptr @naxus_map_in(ptr {arena}, ptr {drop})"
+        ));
+    } else if is_struct(&value_type) {
         let drop = drop_fn(emit, &value_type);
         emit.emit_line(format!(
             "  {ptr} = call ptr @naxus_map_new_with_drop(ptr {drop})"
@@ -300,6 +338,7 @@ pub(super) fn emit_new_map(
     } else {
         emit.emit_line(format!("  {ptr} = call ptr @naxus_map_new()"));
     }
+    emit.require_allocation(&ptr)?;
     emit.own_temp(
         &ptr,
         &ValType::MapInstance {
@@ -686,11 +725,17 @@ fn struct_size(emit: &mut FnEmit, name: &str) -> String {
     size
 }
 
-fn heap_copy(emit: &mut FnEmit, name: &str, src: &str) -> Result<String, String> {
+fn allocate_row(emit: &mut FnEmit, name: &str) -> Result<(String, String), String> {
     let size = struct_size(emit, name);
     let heap = emit.fresh_tmp();
     let alloc = super::allocate_value(emit.di.unwrap(), name, &size);
     emit.emit_line(format!("  {heap} = call ptr {alloc}"));
+    emit.require_allocation(&heap)?;
+    Ok((heap, size))
+}
+
+fn heap_copy(emit: &mut FnEmit, name: &str, src: &str) -> Result<String, String> {
+    let (heap, _) = allocate_row(emit, name)?;
     emit.emit_copy_struct_all_fields(&heap, src, name)?;
     Ok(heap)
 }
@@ -704,18 +749,20 @@ fn store_map(
 ) -> Result<(), String> {
     let stored = pack(emit, val, value_type);
     let val = stored.as_str();
+    let status = emit.fresh_tmp();
+    let ok = emit.fresh_tmp();
     match storage_type(value_type) {
         "string" => emit.emit_line(format!(
-            "  call double @naxus_map_set_string(ptr {map}, ptr {key}, ptr {val})"
+            "  {status} = call double @naxus_map_set_string(ptr {map}, ptr {key}, ptr {val})"
         )),
         "int" => emit.emit_line(format!(
-            "  call double @naxus_map_set_int(ptr {map}, ptr {key}, i64 {val})"
+            "  {status} = call double @naxus_map_set_int(ptr {map}, ptr {key}, i64 {val})"
         )),
         "double" => emit.emit_line(format!(
-            "  call double @naxus_map_set_f64(ptr {map}, ptr {key}, double {val})"
+            "  {status} = call double @naxus_map_set_f64(ptr {map}, ptr {key}, double {val})"
         )),
         "boolean" => emit.emit_line(format!(
-            "  call double @naxus_map_set_bool(ptr {map}, ptr {key}, i8 {val})"
+            "  {status} = call double @naxus_map_set_bool(ptr {map}, ptr {key}, i8 {val})"
         )),
         name => {
             let heap = heap_copy(emit, name, val)?;
@@ -723,10 +770,13 @@ fn store_map(
             emit.emit_line(format!(
                 "  {old} = call ptr @naxus_map_set_ptr(ptr {map}, ptr {key}, ptr {heap})"
             ));
+            emit.emit_line(format!("  {ok} = icmp ne ptr {old}, {heap}"));
             release_replaced(emit, name, &old);
+            return emit.allocation_result(ok);
         }
     }
-    Ok(())
+    emit.emit_line(format!("  {ok} = fcmp oeq double {status}, 0.0"));
+    emit.allocation_result(ok)
 }
 
 fn release_replaced(emit: &mut FnEmit, name: &str, old: &str) {
@@ -880,9 +930,15 @@ fn store_list(
     let stored = pack(emit, val, element);
     let val = stored.as_str();
     match storage_type(element) {
-        "string" => emit.emit_line(format!(
-            "  call i32 @naxus_list_string_set(ptr {list}, i64 {index}, ptr {val})"
-        )),
+        "string" => {
+            let status = emit.fresh_tmp();
+            let ok = emit.fresh_tmp();
+            emit.emit_line(format!(
+                "  {status} = call i32 @naxus_list_string_set(ptr {list}, i64 {index}, ptr {val})"
+            ));
+            emit.emit_line(format!("  {ok} = icmp eq i32 {status}, 0"));
+            emit.allocation_result(ok)?;
+        }
         "int" => emit.emit_line(format!(
             "  call i32 @naxus_list_int_set(ptr {list}, i64 {index}, i64 {val})"
         )),
@@ -898,45 +954,98 @@ fn store_list(
             emit.emit_line(format!(
                 "  {old} = call ptr @naxus_list_ptr_replace(ptr {list}, i64 {index}, ptr {heap})"
             ));
+            emit.require_allocation(&old)?;
             release_replaced(emit, name, &old);
         }
     }
     Ok(())
 }
 
-fn add_list(emit: &mut FnEmit, list: &str, val: &str, element: &str) -> Result<(), String> {
+// Only transfer a fresh row whose owned resources are direct, non-null strings.
+// Other layouts and named values retain the existing deep-copy semantics.
+fn list_row(emit: &mut FnEmit, name: &str, src: &str, fresh: bool) -> Result<String, String> {
+    use naxus_syntax::ownership::Resource;
+    let di = emit.di.expect("checked list");
+    let Some(fields) = di.ownership.fields.get(name).filter(|fields| {
+        fresh
+            && !fields.is_empty()
+            && fields.iter().all(|(path, resource)| {
+                matches!(resource, Resource::String) && path.len() == 1 && {
+                    let field = &di.structs[name].fields[path[0]];
+                    field.type_name == "string" && !field.nullable
+                }
+            })
+    }) else {
+        return heap_copy(emit, name, src);
+    };
+    let decl = &di.structs[name];
+    for (path, _) in fields {
+        let slot = super::llvm_field_begin_index(decl, &decl.fields[path[0]].name, di)?;
+        let ptr = emit.struct_field_gep(name, src, slot);
+        let value = emit.load_local(&ptr, &ValType::String);
+        emit.require_allocation(&value)?;
+    }
+    // Keep the source registered through allocation failure. After transfer,
+    // the normal push failure path drops the heap row and all its fields.
+    let (heap, size) = allocate_row(emit, name)?;
+    if emit.take_temp(src) {
+        emit.emit_line(format!(
+            "  call void @llvm.memcpy.p0.p0.i64(ptr {heap}, ptr {src}, i64 {size}, i1 false)"
+        ));
+    } else {
+        emit.emit_copy_struct_all_fields(&heap, src, name)?;
+    }
+    Ok(heap)
+}
+
+fn add_list(
+    emit: &mut FnEmit,
+    list: &str,
+    val: &str,
+    element: &str,
+    fresh: bool,
+) -> Result<(), String> {
     let stored = pack(emit, val, element);
     let val = stored.as_str();
+    let status = emit.fresh_tmp();
+    let ok = emit.fresh_tmp();
     match storage_type(element) {
         "string" => emit.emit_line(format!(
-            "  call void @naxus_list_string_push(ptr {list}, ptr {val})"
+            "  {status} = call i32 @naxus_list_string_push(ptr {list}, ptr {val})"
         )),
         "int" => emit.emit_line(format!(
-            "  call void @naxus_list_int_push(ptr {list}, i64 {val})"
+            "  {status} = call i32 @naxus_list_int_push(ptr {list}, i64 {val})"
         )),
         "double" => emit.emit_line(format!(
-            "  call void @naxus_list_f64_push(ptr {list}, double {val})"
+            "  {status} = call i32 @naxus_list_f64_push(ptr {list}, double {val})"
         )),
         "boolean" => emit.emit_line(format!(
-            "  call void @naxus_list_bool_push(ptr {list}, i8 {val})"
+            "  {status} = call i32 @naxus_list_bool_push(ptr {list}, i8 {val})"
         )),
         name if emit
             .di
             .is_some_and(|di| di.ownership.fields.get(name).is_some_and(Vec::is_empty)) =>
         {
             let size = struct_size(emit, name);
+            let align = emit.di.unwrap().layouts[name].align;
             emit.emit_line(format!(
-                "  call void @naxus_list_value_push(ptr {list}, ptr {val}, i64 {size})"
+                "  {status} = call i32 @naxus_list_value_push(ptr {list}, ptr {val}, i64 {size}, i64 {align})"
             ));
         }
         name => {
-            let heap = heap_copy(emit, name, val)?;
+            let heap = list_row(emit, name, val, fresh)?;
             emit.emit_line(format!(
-                "  call void @naxus_list_ptr_push(ptr {list}, ptr {heap})"
+                "  {status} = call i32 @naxus_list_ptr_push(ptr {list}, ptr {heap})"
             ));
+            emit.emit_line(format!("  {ok} = icmp ne i32 {status}, 0"));
+            let failed = emit.fresh_tmp();
+            emit.emit_line(format!("  {failed} = select i1 {ok}, ptr null, ptr {heap}"));
+            release_replaced(emit, name, &failed);
+            return emit.allocation_result(ok);
         }
     }
-    Ok(())
+    emit.emit_line(format!("  {ok} = icmp ne i32 {status}, 0"));
+    emit.allocation_result(ok)
 }
 
 fn remove_list(
@@ -1009,6 +1118,7 @@ fn remove_struct(
     emit.emit_line(format!(
         "  {taken} = call ptr @naxus_list_ptr_take_at(ptr {list}, i64 {i})"
     ));
+    emit.require_allocation(&taken)?;
     release_replaced(emit, name, &taken);
     emit.emit_line(format!("  store i8 1, ptr {yes}, align 1"));
     emit.emit_line(format!("  br label %{done}"));
@@ -1081,13 +1191,17 @@ fn pop_list(
     element: &str,
     elem: &ValType,
 ) -> Result<(String, ValType), String> {
+    if !matches!(element, "int" | "double" | "boolean") {
+        let len = list_len(emit, list, element);
+        trap_unless_in_range(emit, "0", &len);
+    }
     match element {
         "string" => {
             let tmp = emit.fresh_tmp();
             emit.emit_line(format!(
                 "  {tmp} = call ptr @naxus_list_string_pop(ptr {list})"
             ));
-            trap_if_null(emit, &tmp);
+            emit.require_allocation(&tmp)?;
             Ok((tmp, ValType::String))
         }
         "int" => pop_scalar(emit, "naxus_list_int_pop", "i64", list, ValType::Int),
@@ -1098,7 +1212,7 @@ fn pop_list(
             emit.emit_line(format!(
                 "  {heap} = call ptr @naxus_list_ptr_pop(ptr {list})"
             ));
-            trap_if_null(emit, &heap);
+            emit.require_allocation(&heap)?;
             Ok((move_struct(emit, name, &heap)?, elem.clone()))
         }
     }

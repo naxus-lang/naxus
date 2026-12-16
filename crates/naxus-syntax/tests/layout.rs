@@ -95,7 +95,7 @@ fn layout_roles_validate_operands_and_compatibility() {
         ("@Align(3)", "int"),
         ("@Align(4)", "int"),
         ("@Align(0)", "u8"),
-        ("@Align(32)", "int"),
+        ("@Align(128)", "int"),
         ("@Align(16) @Align(16)", "int"),
         ("@Repr(\"Rust\")", "int"),
         ("@Repr(\"C\")", "string"),

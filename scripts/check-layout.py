@@ -126,7 +126,8 @@ class App {
         over = i % 5 == 0
         if over:
             attrs += use("Align")
-            prefix += "@Align(16)\n"
+            boundary = (16, 32, 64)[(i // 5) % 3]
+            prefix += f"@Align({boundary})\n"
         fields = []
         c_fields = []
         for j in range(rng.randint(1, 8)):
@@ -144,7 +145,7 @@ class App {
             c_fields.append(f"{c_ty} f{j}{suffix};")
         decl(name, " ".join(fields), attrs+prefix)
         imports.append(use(name))
-        align = "__attribute__((aligned(16)))" if over else ""
+        align = f"__attribute__((aligned({boundary})))" if over else ""
         declarations.append("typedef struct "+align+" { "+" ".join(c_fields)+" } "+name+";")
         layouts[name] = len(fields)
     main.write_text("".join(imports)+"class App { run() { return 0.0; } }")

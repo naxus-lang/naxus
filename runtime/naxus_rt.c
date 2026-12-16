@@ -6,7 +6,11 @@
 #endif
 
 void naxus_report_error(int code) {
-    const char *cause = code == 1 ? "before failed" :
+    const char *cause = code == 8 ? "AllocationSizeError" :
+                        code == 6 ? "PoolCapacityError" :
+                        code == 7 ? "InvalidHandleError" :
+                        code == 5 ? "OutOfMemoryError" :
+                        code == 1 ? "before failed" :
                         code == 2 ? "after failed" :
                         code == 3 ? "lifecycle open failed" : "unhandled error";
     fprintf(stderr, "naxus: %s\n", cause);

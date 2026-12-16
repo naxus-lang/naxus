@@ -1,5 +1,6 @@
 #include <ctype.h>
 #include <limits.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -19,8 +20,8 @@ typedef struct NaxusString {
     unsigned long len;
 } NaxusString;
 
-extern void naxus_list_string_push_cstr(void *list, const char *cstr);
-extern void naxus_list_int_push(void *list, long long value);
+extern int naxus_list_string_push_cstr(void *list, const char *cstr);
+extern int naxus_list_int_push(void *list, long long value);
 extern double naxus_map_set_string(void *inst, const NaxusString *key, const NaxusString *val);
 extern double naxus_map_set_int(void *inst, const NaxusString *key, long long val);
 
@@ -205,7 +206,7 @@ static NaxusJsonValue *parse_array(const char **inp) {
         }
         size_t n = arr->as.arr.len;
         NaxusJsonValue **vals =
-            (NaxusJsonValue **)realloc(arr->as.arr.values, (n + 1) * sizeof(NaxusJsonValue *));
+            n < SIZE_MAX / sizeof(NaxusJsonValue *) ? realloc(arr->as.arr.values, (n + 1) * sizeof(NaxusJsonValue *)) : NULL;
         if (vals == NULL) {
             json_free(el);
             json_free(arr);
@@ -265,16 +266,19 @@ static NaxusJsonValue *parse_object(const char **inp) {
             return NULL;
         }
         size_t n = obj->as.obj.len;
-        char **keys = (char **)realloc(obj->as.obj.keys, (n + 1) * sizeof(char *));
+        // Publish each successful resize immediately. The length changes only
+        // once both arrays own their new slot, so cleanup sees a valid prefix.
+        char **keys = n < SIZE_MAX / sizeof(*keys)
+            ? realloc(obj->as.obj.keys, (n + 1) * sizeof(*keys)) : NULL;
+        if (keys) obj->as.obj.keys = keys;
         NaxusJsonValue **vals =
-            (NaxusJsonValue **)realloc(obj->as.obj.values, (n + 1) * sizeof(NaxusJsonValue *));
+            keys ? realloc(obj->as.obj.values, (n + 1) * sizeof(*vals)) : NULL;
         if (keys == NULL || vals == NULL) {
             free(key);
             json_free(val);
             json_free(obj);
             return NULL;
         }
-        obj->as.obj.keys = keys;
         obj->as.obj.values = vals;
         obj->as.obj.keys[n] = key;
         obj->as.obj.values[n] = val;
@@ -473,8 +477,9 @@ int naxus_json_fill_list_decimal(const NaxusJsonValue *arr, void *list) {
     for (size_t i = 0; i < arr->as.arr.len; ++i) {
         NaxusString *val = naxus_json_decimal(arr->as.arr.values[i]);
         if (!val) return -1;
-        naxus_list_string_push_cstr(list,val->data);
+        int ok = naxus_list_string_push_cstr(list,val->data);
         free(val);
+        if (!ok) return -1;
     }
     return 0;
 }
@@ -559,7 +564,7 @@ int naxus_json_fill_list_string(const NaxusJsonValue *arr, void *list) {
         if (s == NULL) {
             return -1;
         }
-        naxus_list_string_push_cstr(list, s);
+        if (!naxus_list_string_push_cstr(list, s)) return -1;
     }
     return 0;
 }
@@ -588,7 +593,7 @@ int naxus_json_fill_list_int(const NaxusJsonValue *arr, void *list) {
         if (!json_number_to_i64(arr->as.arr.values[i], &n)) {
             return -1;
         }
-        naxus_list_int_push(list, n);
+        if (!naxus_list_int_push(list, n)) return -1;
     }
     return 0;
 }

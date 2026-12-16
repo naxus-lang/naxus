@@ -160,6 +160,7 @@ impl Rewrite<'_> {
                 struct_fields,
                 field_map,
                 span,
+                ..
             } => {
                 self.type_ref(type_name, type_args)?;
                 if let (Some(uses), Some(s)) = (self.uses, span)

@@ -1,0 +1,6 @@
+import { Align } from 'stdlib/memory/align';
+
+@Align(64)
+struct Row {
+  id: int;
+}

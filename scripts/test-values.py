@@ -78,7 +78,7 @@ if suite == "compiler-mini":
         return 0.0;
       }
     }""", "99\n4\n1\n")
-    assert "call void @naxus_list_value_push" in ir
+    assert "call i32 @naxus_list_value_push" in ir
     execute(app, "x = 1 + 2\n")
     for expr, output, code in [
         ("let foo7=12+34;", "foo7 = 12 + 34\n", 0),

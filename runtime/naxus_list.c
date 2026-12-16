@@ -1,3 +1,4 @@
+#include "naxus_memory.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -6,37 +7,62 @@ typedef struct NaxusListString {
     char **items;
     size_t len;
     size_t cap;
+    NxRegion *region;
 } NaxusListString;
 
 typedef struct NaxusListInt {
     long long *items;
     size_t len;
     size_t cap;
+    NxRegion *region;
 } NaxusListInt;
 
-static void *grow_items(void *items, size_t *cap, size_t item_size) {
+static void *grow_items(NxRegion *region, void *items, size_t *cap, size_t item_size) {
     if (*cap > SIZE_MAX / item_size / 2) {
         return NULL;
     }
     size_t next = *cap == 0 ? 8 : *cap * 2;
-    void *grown = realloc(items, next * item_size);
+    void *grown;
+    if (region) {
+        grown = nx_storage(region, next * item_size, 8);
+        if (grown && items) memcpy(grown, items, *cap * item_size);
+    } else {
+        grown = realloc(items, next * item_size);
+    }
     if (grown != NULL) {
         *cap = next;
     }
     return grown;
 }
 
-static char *copy_cstr(const char *s) {
+static char *copy_cstr(NxRegion *region, const char *s) {
     if (s == NULL) {
         s = "";
     }
     size_t n = strlen(s);
-    char *p = (char *)malloc(n + 1);
+    char *p = nx_storage(region, n + 1, 1);
     if (p == NULL) {
         return NULL;
     }
     memcpy(p, s, n + 1);
     return p;
+}
+
+void *naxus_list_string_in(NxRegion *region, size_t capacity, size_t stride, size_t align) {
+    NaxusListString *l;
+    size_t width = sizeof(*l->items);
+    if (capacity > SIZE_MAX / width) return NULL;
+    l = nx_zero(region, sizeof(*l));
+    if (!l) return NULL;
+    l->region = region;
+    (void)stride;
+    (void)align;
+    if (capacity) {
+        l->items = nx_storage(region, capacity * width, 8);
+        if (!l->items) { nx_release(region, l); return NULL; }
+    }
+    l->cap = capacity;
+    return l;
 }
 
 void *naxus_list_string_new(void) {
@@ -49,30 +75,31 @@ void naxus_list_string_free(void *list) {
         return;
     }
     for (size_t i = 0; i < l->len; i++) {
-        free(l->items[i]);
+        nx_release(l->region, l->items[i]);
     }
-    free(l->items);
-    free(l);
+    nx_release(l->region, l->items);
+    nx_release(l->region, l);
 }
 
-void naxus_list_string_push_cstr(void *list, const char *cstr) {
+int naxus_list_string_push_cstr(void *list, const char *cstr) {
     NaxusListString *l = (NaxusListString *)list;
     if (l == NULL) {
-        return;
+        return 0;
     }
-    char *owned = copy_cstr(cstr);
+    char *owned = copy_cstr(l->region,cstr);
     if (owned == NULL) {
-        return;
+        return 0;
     }
     if (l->len == l->cap) {
-        char **ni = grow_items(l->items, &l->cap, sizeof(*l->items));
+        char **ni = grow_items(l->region, l->items, &l->cap, sizeof(*l->items));
         if (ni == NULL) {
-            free(owned);
-            return;
+            nx_release(l->region, owned);
+            return 0;
         }
         l->items = ni;
     }
     l->items[l->len++] = owned;
+    return 1;
 }
 
 long long naxus_list_string_len(void *list) {
@@ -91,6 +118,23 @@ const char *naxus_list_string_get_cstr(void *list, long long index) {
     return l->items[(size_t)index];
 }
 
+void *naxus_list_int_in(NxRegion *region, size_t capacity, size_t stride, size_t align) {
+    NaxusListInt *l;
+    size_t width = sizeof(*l->items);
+    if (capacity > SIZE_MAX / width) return NULL;
+    l = nx_zero(region, sizeof(*l));
+    if (!l) return NULL;
+    l->region = region;
+    (void)stride;
+    (void)align;
+    if (capacity) {
+        l->items = nx_storage(region, capacity * width, 8);
+        if (!l->items) { nx_release(region, l); return NULL; }
+    }
+    l->cap = capacity;
+    return l;
+}
+
 void *naxus_list_int_new(void) {
     return calloc(1, sizeof(NaxusListInt));
 }
@@ -98,24 +142,29 @@ void *naxus_list_int_new(void) {
 void naxus_list_int_free(void *list) {
     NaxusListInt *l = list;
     if (l != NULL) {
-        free(l->items);
-        free(l);
+        nx_release(l->region, l->items);
+        nx_release(l->region, l);
     }
 }
 
-void naxus_list_int_push(void *list, long long value) {
-    NaxusListInt *l = (NaxusListInt *)list;
-    if (l == NULL) {
-        return;
-    }
-    if (l->len == l->cap) {
-        long long *ni = grow_items(l->items, &l->cap, sizeof(*l->items));
-        if (ni == NULL) {
-            return;
-        }
-        l->items = ni;
-    }
+// Keep allocation and copying off the common append path.
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static int grow_int_push(NaxusListInt *l, long long value) {
+    long long *items = grow_items(l->region, l->items, &l->cap, sizeof(*items));
+    if (!items) return 0;
+    l->items = items;
+    items[l->len++] = value;
+    return 1;
+}
+
+int naxus_list_int_push(void *list, long long value) {
+    NaxusListInt *l = list;
+    if (!l) return 0;
+    if (l->len == l->cap) return grow_int_push(l, value);
     l->items[l->len++] = value;
+    return 1;
 }
 
 long long naxus_list_int_len(void *list) {
@@ -138,9 +187,35 @@ typedef struct NaxusListPtr {
     void **items;
     size_t len;
     size_t cap;
+    NxRegion *region;
+    size_t alignment;
     size_t stride; /* zero for individually owned rows, including decoded JSON */
     unsigned char *data;
 } NaxusListPtr;
+
+// Validate once when establishing the row layout, then compare both fields.
+static int valid_row_layout(size_t stride, size_t align) {
+    return stride && nx_valid_alignment(align) && !(stride & (align - 1));
+}
+
+void *naxus_list_ptr_in(NxRegion *region, size_t capacity, size_t stride, size_t align) {
+    NaxusListPtr *l;
+    if (stride && !valid_row_layout(stride, align)) return NULL;
+    size_t width = stride ? stride : sizeof(*l->items);
+    if (capacity > SIZE_MAX / width) return NULL;
+    l = nx_zero(region, sizeof(*l));
+    if (!l) return NULL;
+    l->region = region;
+    l->stride = stride;
+    l->alignment = align;
+    if (capacity) {
+        if (stride) l->data = nx_storage(region, capacity * width, align);
+        else l->items = nx_storage(region, capacity * width, 8);
+        if (!l->data && !l->items) { nx_release(region, l); return NULL; }
+    }
+    l->cap = capacity;
+    return l;
+}
 
 void *naxus_list_ptr_new(void) {
     return calloc(1, sizeof(NaxusListPtr));
@@ -152,8 +227,8 @@ void naxus_list_ptr_free(void *list, void (*drop_fields)(void *)) {
         return;
     }
     if (l->stride) {
-        free(l->data);
-        free(l);
+        nx_release(l->region, l->data);
+        nx_release(l->region, l);
         return;
     }
     for (size_t i = 0; i < l->len; i++) {
@@ -163,76 +238,76 @@ void naxus_list_ptr_free(void *list, void (*drop_fields)(void *)) {
         }
         free(row);
     }
-    free(l->items);
-    free(l);
+    nx_release(l->region, l->items);
+    nx_release(l->region, l);
+}
+
+#if defined(__GNUC__) || defined(__clang__)
+__attribute__((noinline))
+#endif
+static int grow_ptr_push(NaxusListPtr *l, void *ptr) {
+    void **items = grow_items(l->region, l->items, &l->cap, sizeof(*items));
+    if (!items) return 0;
+    l->items = items;
+    items[l->len++] = ptr;
+    return 1;
 }
 
 /* Ownership of ptr transfers to the list only on success (1). */
 int naxus_list_ptr_try_push(void *list, void *ptr) {
-    NaxusListPtr *l = (NaxusListPtr *)list;
-    if (l == NULL || l->stride) {
-        return 0;
-    }
-    if (l->len == l->cap) {
-        void **ni = grow_items(l->items, &l->cap, sizeof(*l->items));
-        if (ni == NULL) {
-            return 0;
-        }
-        l->items = ni;
-    }
+    NaxusListPtr *l = list;
+    if (!l || l->stride) return 0;
+    if (l->len == l->cap) return grow_ptr_push(l, ptr);
     l->items[l->len++] = ptr;
     return 1;
 }
 
-void naxus_list_ptr_push(void *list, void *ptr) {
-    (void)naxus_list_ptr_try_push(list, ptr);
+int naxus_list_ptr_push(void *list, void *ptr) {
+    return naxus_list_ptr_try_push(list, ptr);
 }
 
-/* The stride includes tail padding. A multiple of 16 can carry an
- * over-aligned row. Preserve that guarantee through growth, clone and pop
- * without adding per-element metadata or changing the list ABI. */
-static void *allocate_rows(size_t stride, size_t rows) {
-    size_t bytes = stride * rows; /* checked by the growth path */
-    return stride % 16 == 0 ? aligned_alloc(16, bytes) : malloc(bytes);
-}
-
-/* Only for trivially copyable values. Keep the representation of existing
- * JSON rows. The argument can point into this very list. */
-void naxus_list_value_push(void *list, const void *row, size_t size) {
+// Copy the source before retiring any storage: row may be inside l->data.
+int naxus_list_value_push(void *list, const void *row, size_t size, size_t align) {
     NaxusListPtr *l = list;
-    if (!l || !size) abort();
+    if (!l) return 0;
+    if (!l->stride && !valid_row_layout(size, align)) return 0;
 #ifndef NAXUS_BOXED_ROWS
-    if (!l->cap) l->stride = size;
+    if (!l->cap && !l->stride) {
+        l->stride = size;
+        l->alignment = align;
+    }
 #endif
     if (!l->stride) {
-        void *copy = allocate_rows(size, 1);
-        if (!copy) abort();
+        void *copy = nx_storage(NULL, size, align);
+        if (!copy) return 0;
         memcpy(copy, row, size);
-        if (!naxus_list_ptr_try_push(l, copy)) abort();
-        return;
+        if (naxus_list_ptr_try_push(l, copy)) return 1;
+        free(copy);
+        return 0;
     }
-    if (size != l->stride) abort();
+    if (size != l->stride || align != l->alignment) return 0;
     if (l->len == l->cap) {
-        if (l->cap > SIZE_MAX / size / 2 || size > SIZE_MAX / 8) abort();
+        if (l->cap > SIZE_MAX / size / 2 || size > SIZE_MAX / 8) return 0;
         size_t cap = l->cap ? l->cap * 2 : 8;
-        unsigned char *next = allocate_rows(size, cap);
-        if (!next) abort();
+        unsigned char *next = nx_storage(l->region, cap * size, align);
+        if (!next) return 0;
         if (l->len) memcpy(next, l->data, l->len * size);
         memcpy(next + l->len * size, row, size);
-        free(l->data);
+        nx_release(l->region, l->data);
         l->cap = cap;
         l->data = next;
     } else {
         memcpy(l->data + l->len * size, row, size);
     }
-    l->len++;
+    ++l->len;
+    return 1;
 }
 
-/* pop, replace and take_at pass ownership to their callers. */
+// A row taken out of a region must have independent storage.
 static void *owned_row(NaxusListPtr *l, size_t i) {
     if (!l->stride) return l->items[i];
-    void *row = allocate_rows(l->stride, 1);
-    if (!row) abort();
+    void *row = nx_storage(NULL, l->stride, l->alignment);
+    if (!row) return NULL;
     return memcpy(row, l->data + i * l->stride, l->stride);
 }
 
@@ -275,9 +350,9 @@ static int cstr_eq(const char *item, const NaxusString *val) {
     return n == 0 || memcmp(item, val->data, n) == 0;
 }
 
-void naxus_list_string_push(void *list, const NaxusString *val) {
+int naxus_list_string_push(void *list, const NaxusString *val) {
     const char *data = val != NULL && val->data != NULL ? val->data : "";
-    naxus_list_string_push_cstr(list, data);
+    return naxus_list_string_push_cstr(list, data);
 }
 
 int naxus_list_string_remove(void *list, const NaxusString *val) {
@@ -290,7 +365,7 @@ int naxus_list_string_remove(void *list, const NaxusString *val) {
         if (!cstr_eq(l->items[i], val)) {
             continue;
         }
-        free(l->items[i]);
+        nx_release(l->region, l->items[i]);
         memmove(&l->items[i], &l->items[i + 1], (l->len - i - 1) * sizeof(*l->items));
         l->len--;
         return 1;
@@ -305,9 +380,11 @@ void *naxus_list_string_pop(void *list) {
     if (l == NULL || l->len == 0) {
         return NULL;
     }
-    item = l->items[--l->len];
+    item = l->items[l->len-1];
     owned = naxus_string_from_cstr(item);
-    free(item);
+    if (!owned) return NULL;
+    --l->len;
+    nx_release(l->region, item);
     return owned;
 }
 
@@ -319,11 +396,11 @@ int naxus_list_string_set(void *list, long long index, const NaxusString *val) {
         return 1;
     }
     data = val != NULL && val->data != NULL ? val->data : "";
-    owned = copy_cstr(data);
+    owned = copy_cstr(l->region, data);
     if (owned == NULL) {
         return 1;
     }
-    free(l->items[(size_t)index]);
+    nx_release(l->region, l->items[(size_t)index]);
     l->items[(size_t)index] = owned;
     return 0;
 }
@@ -367,7 +444,25 @@ typedef struct NaxusListF64 {
     double *items;
     size_t len;
     size_t cap;
+    NxRegion *region;
 } NaxusListF64;
+
+void *naxus_list_f64_in(NxRegion *region, size_t capacity, size_t stride, size_t align) {
+    NaxusListF64 *l;
+    size_t width = sizeof(*l->items);
+    if (capacity > SIZE_MAX / width) return NULL;
+    l = nx_zero(region, sizeof(*l));
+    if (!l) return NULL;
+    l->region = region;
+    (void)stride;
+    (void)align;
+    if (capacity) {
+        l->items = nx_storage(region, capacity * width, 8);
+        if (!l->items) { nx_release(region, l); return NULL; }
+    }
+    l->cap = capacity;
+    return l;
+}
 
 void *naxus_list_f64_new(void) {
     return calloc(1, sizeof(NaxusListF64));
@@ -376,14 +471,14 @@ void *naxus_list_f64_new(void) {
 void naxus_list_f64_free(void *list) {
     NaxusListF64 *l = list;
     if (l != NULL) {
-        free(l->items);
-        free(l);
+        nx_release(l->region, l->items);
+        nx_release(l->region, l);
     }
 }
 
 static int f64_push(NaxusListF64 *l, double value) {
     if (l->len == l->cap) {
-        double *ni = grow_items(l->items, &l->cap, sizeof(*l->items));
+        double *ni = grow_items(l->region, l->items, &l->cap, sizeof(*l->items));
         if (ni == NULL) {
             return 0;
         }
@@ -393,10 +488,8 @@ static int f64_push(NaxusListF64 *l, double value) {
     return 1;
 }
 
-void naxus_list_f64_push(void *list, double value) {
-    if (list != NULL) {
-        (void)f64_push(list, value);
-    }
+int naxus_list_f64_push(void *list, double value) {
+    return list && f64_push(list, value);
 }
 
 long long naxus_list_f64_len(void *list) {
@@ -452,7 +545,25 @@ typedef struct NaxusListBool {
     char *items;
     size_t len;
     size_t cap;
+    NxRegion *region;
 } NaxusListBool;
+
+void *naxus_list_bool_in(NxRegion *region, size_t capacity, size_t stride, size_t align) {
+    NaxusListBool *l;
+    size_t width = sizeof(*l->items);
+    if (capacity > SIZE_MAX / width) return NULL;
+    l = nx_zero(region, sizeof(*l));
+    if (!l) return NULL;
+    l->region = region;
+    (void)stride;
+    (void)align;
+    if (capacity) {
+        l->items = nx_storage(region, capacity * width, 8);
+        if (!l->items) { nx_release(region, l); return NULL; }
+    }
+    l->cap = capacity;
+    return l;
+}
 
 void *naxus_list_bool_new(void) {
     return calloc(1, sizeof(NaxusListBool));
@@ -461,24 +572,25 @@ void *naxus_list_bool_new(void) {
 void naxus_list_bool_free(void *list) {
     NaxusListBool *l = list;
     if (l != NULL) {
-        free(l->items);
-        free(l);
+        nx_release(l->region, l->items);
+        nx_release(l->region, l);
     }
 }
 
-void naxus_list_bool_push(void *list, char value) {
+int naxus_list_bool_push(void *list, char value) {
     NaxusListBool *l = list;
     if (l == NULL) {
-        return;
+        return 0;
     }
     if (l->len == l->cap) {
-        char *ni = grow_items(l->items, &l->cap, sizeof(*l->items));
+        char *ni = grow_items(l->region, l->items, &l->cap, sizeof(*l->items));
         if (ni == NULL) {
-            return;
+            return 0;
         }
         l->items = ni;
     }
     l->items[l->len++] = value;
+    return 1;
 }
 
 long long naxus_list_bool_len(void *list) {
@@ -535,7 +647,9 @@ void *naxus_list_ptr_pop(void *list) {
     if (l == NULL || l->len == 0) {
         return NULL;
     }
-    return owned_row(l, --l->len);
+    void *row = owned_row(l, l->len - 1);
+    if (row) --l->len;
+    return row;
 }
 
 void *naxus_list_ptr_replace(void *list, long long index, void *ptr) {
@@ -545,6 +659,7 @@ void *naxus_list_ptr_replace(void *list, long long index, void *ptr) {
         return NULL;
     }
     old = owned_row(l, (size_t)index);
+    if (!old) { free(ptr); return NULL; }
     if (l->stride) {
         memcpy(l->data + (size_t)index * l->stride, ptr, l->stride);
         free(ptr);
@@ -566,6 +681,7 @@ void *naxus_list_ptr_take_at(void *list, long long index) {
         return NULL;
     }
     item = owned_row(l, (size_t)index);
+    if (!item) return NULL;
     if (l->stride) {
         unsigned char *p = l->data + (size_t)index * l->stride;
         memmove(p, p + l->stride, (--l->len - (size_t)index) * l->stride);
@@ -633,9 +749,47 @@ void *naxus_list_ptr_clone(void *list, void *(*clone)(void *)) {
     NaxusListPtr *dst = naxus_list_ptr_new();
     if (!dst) abort();
     for (size_t i = 0; i < src->len; i++) {
-        if (src->stride) naxus_list_value_push(dst, src->data + i * src->stride, src->stride);
+        if (src->stride) naxus_list_value_push(dst, src->data + i * src->stride, src->stride, src->alignment);
         else naxus_list_ptr_push(dst, clone(src->items[i]));
         if (dst->len != i + 1) abort();
     }
     return dst;
+}
+
+// reserve is a minimum total capacity. The old storage is published until
+// allocation succeeds. A zero stride selects individually owned rows.
+#define RESERVE_SCALAR(kind, List) \
+int naxus_list_##kind##_reserve(List *l, size_t count) { \
+    if (count <= l->cap) return 1; \
+    if (count > SIZE_MAX / sizeof(*l->items)) return -1; \
+    void *next = nx_storage(l->region, count * sizeof(*l->items), 8); \
+    if (!next) return 0; \
+    if (l->len) memcpy(next, l->items, l->len * sizeof(*l->items)); \
+    nx_release(l->region, l->items); \
+    l->items = next; \
+    l->cap = count; \
+    return 1; \
+}
+RESERVE_SCALAR(string, NaxusListString)
+RESERVE_SCALAR(int, NaxusListInt)
+RESERVE_SCALAR(bool, NaxusListBool)
+RESERVE_SCALAR(f64, NaxusListF64)
+RESERVE_SCALAR(boxed, NaxusListPtr)
+#undef RESERVE_SCALAR
+
+int naxus_list_ptr_reserve(NaxusListPtr *l, size_t count, size_t stride, size_t align) {
+    if (stride && !valid_row_layout(stride, align)) return -1;
+    if (l->stride && (stride != l->stride || align != l->alignment)) return -1;
+    if (count <= l->cap) return 1;
+    if (!stride || (l->cap && !l->stride)) return naxus_list_boxed_reserve(l, count);
+    if (count > SIZE_MAX / stride) return -1;
+    void *next = nx_storage(l->region, count * stride, align);
+    if (!next) return 0;
+    if (l->len) memcpy(next, l->data, l->len * stride);
+    nx_release(l->region, l->data);
+    l->data = next;
+    l->cap = count;
+    l->stride = stride;
+    l->alignment = align;
+    return 1;
 }

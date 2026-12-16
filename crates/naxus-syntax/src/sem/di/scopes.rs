@@ -106,6 +106,9 @@ impl<'a> Roots<'a> {
                 binding,
                 body,
             } => {
+                if scope.starts_with('#') {
+                    return self.block(body);
+                }
                 if !self
                     .owner
                     .ctor_params

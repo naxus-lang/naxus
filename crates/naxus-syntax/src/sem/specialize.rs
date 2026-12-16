@@ -44,6 +44,7 @@ impl Instance {
 // instantiations use the same spans in the source template.
 #[derive(Default)]
 pub(super) struct Uses {
+    pub allocation_errors: bool,
     calls: BTreeMap<(u32, u32), Instance>,
     constructors: BTreeMap<(u32, u32), String>,
 }

@@ -8,7 +8,11 @@ pub(super) fn layout(decl: &StructDecl, di: &ResolvedDi) -> Vec<LayoutSlot> {
     let l = &di.layouts[&decl.name];
     let mut slots = vec![LayoutSlot::Scalar("i64")];
     if l.payload_size > 0 {
-        let (ty, width) = if l.align == 16 {
+        let (ty, width) = if l.align == 64 {
+            ("<8 x i64>", 64)
+        } else if l.align == 32 {
+            ("<4 x i64>", 32)
+        } else if l.align == 16 {
             ("<2 x i64>", 16)
         } else {
             ("i64", 8)

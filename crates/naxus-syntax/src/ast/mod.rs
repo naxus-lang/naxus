@@ -406,6 +406,8 @@ pub enum Expr {
     },
     /// `new Map<string, Point> { ("k", { x: 1.0, y: 2.0 }) }` / `new Point { x: 1.0, y: 2.0 }` など。
     New {
+        /// Only direct lexical bindings can select a region.
+        region: Option<(String, u64)>,
         type_name: String,
         type_args: Vec<String>,
         /// Map 初期化子 `(key, value)` の列（struct の `new` では空）。

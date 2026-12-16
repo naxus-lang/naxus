@@ -55,6 +55,10 @@ pub struct DecoratorApplication {
 
 #[derive(Debug, Clone, Default)]
 pub struct DecoratorArtifacts {
+    pub regions: bool,
+    pub allocation_errors: bool,
+    pub region_factories: std::collections::BTreeSet<String>,
+    pub pool_rows: std::collections::BTreeSet<String>,
     pub layouts: HashMap<String, crate::layout::Options>,
     /// Throw tags follow sorted struct names for deterministic IR.
     pub errors: std::collections::BTreeSet<String>,
@@ -113,7 +117,7 @@ pub(crate) fn process_decorators(
                 }
                 _ => {
                     return Err(format!(
-                        "{struct_name}: 配置指定が不正または重複しています。表現は C、境界は 1〜16 の 2 のべき乗です"
+                        "{struct_name}: 配置指定が不正または重複しています。表現は C、境界は 1〜64 の 2 のべき乗です"
                     ));
                 }
             }

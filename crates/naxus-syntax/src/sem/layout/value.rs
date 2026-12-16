@@ -19,7 +19,7 @@ pub struct TargetLayout {
 pub const LP64: TargetLayout = TargetLayout {
     pointer: 8,
     wide_align: 8,
-    max_align: 16,
+    max_align: 64,
 };
 pub const I686: TargetLayout = TargetLayout {
     pointer: 4,

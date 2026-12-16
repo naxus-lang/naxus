@@ -1451,7 +1451,14 @@ fn infer_receiver(
             struct_fields,
             field_map,
             span,
+            ..
         } => {
+            if (matches!(type_name.as_str(), "List" | "Map")
+                || super::object::runtime_object(ctx.di, type_name).is_some())
+                && let Some(uses) = ctx.uses.as_deref_mut()
+            {
+                uses.allocation_errors = true;
+            }
             if let Some(view) = ctx.di.views.get(type_name) {
                 if !type_args.is_empty()
                     || !entries.is_empty()
@@ -1563,6 +1570,25 @@ fn infer_receiver(
             args,
             span,
         } => {
+            if let Expr::Variable { name, .. } = receiver.as_ref()
+                && let Some(row) = bound_scope(ctx, name)
+                    .and_then(|s| s.strip_prefix("#pool:"))
+                    .map(str::to_owned)
+            {
+                if args.len() != 1 || !type_args.is_empty() {
+                    return Err(span_diag(span, "Pool の操作には引数が 1 個必要です"));
+                }
+                let ty = infer_expr(ctx, &args[0], where_at)?;
+                return match method.as_str() {
+                    "insert" if ty == ValType::Struct(row.clone()) => Ok(ValType::Int),
+                    "get" if ty == ValType::Int => Ok(ValType::Struct(row)),
+                    "has" | "remove" if ty == ValType::Int => Ok(ValType::Bool),
+                    _ => Err(span_diag(
+                        span,
+                        format!("Pool<{row}> の操作または引数の型が不正です"),
+                    )),
+                };
+            }
             if matches!(receiver.as_ref(),Expr::Variable{name,..} if name=="#layout") {
                 crate::layout::query(ctx.di, ctx.extra_structs, method, type_args, args)
                     .map_err(|e| span_diag(span, e))?;
@@ -2599,12 +2625,12 @@ fn infer_list_instance_method(
         collection_element_type(ctx, element_type).map_err(|d| span_diag(span, d.message))?;
     let arity = match method {
         "length" | "pop" => 0,
-        "add" | "remove" | "at" => 1,
+        "add" | "remove" | "at" | "reserve" => 1,
         _ => {
             return Err(span_diag(
                 span,
                 format!(
-                    "List にメソッド {method} がありません（length / add / remove / pop / at）"
+                    "List にメソッド {method} がありません（length / add / remove / pop / at / reserve）"
                 ),
             ));
         }
@@ -2621,6 +2647,15 @@ fn infer_list_instance_method(
     match method {
         "length" => Ok(ValType::Int),
         "pop" => Ok(element),
+        "reserve" => {
+            if let Some(uses) = ctx.uses.as_deref_mut() {
+                uses.allocation_errors = true;
+            }
+            if infer_expr(ctx, &args[0], where_at)? != ValType::Int {
+                return Err(span_diag(span, "reserve の容量は int です"));
+            }
+            Ok(ValType::Void)
+        }
         "add" => {
             let got = infer_expr(ctx, &args[0], where_at)?;
             if got != element {

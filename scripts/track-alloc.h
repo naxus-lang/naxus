@@ -1,12 +1,14 @@
+#pragma once
 #include <stdlib.h>
 #include <string.h>
 extern int live;
-static inline void *count(void *p) { if (p) ++live; return p; }
-static inline void *resize(void *p, size_t n) { return p ? realloc(p, n) : count(malloc(n)); }
 void *tracked_malloc(size_t n);
+void *tracked_calloc(size_t n, size_t width);
+void *tracked_aligned_alloc(size_t align, size_t n);
+void *tracked_realloc(void *p, size_t n);
 void tracked_free(void *p);
-#define aligned_alloc(a,n) count(aligned_alloc(a,n))
+#define aligned_alloc(a,n) tracked_aligned_alloc(a,n)
 #define malloc(n) tracked_malloc(n)
-#define calloc(n,s) count(calloc(n,s))
-#define realloc(p,n) resize(p,n)
+#define calloc(n,s) tracked_calloc(n,s)
+#define realloc(p,n) tracked_realloc(p,n)
 #define free(p) tracked_free(p)

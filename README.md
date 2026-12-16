@@ -10,6 +10,36 @@ LLVM 上で動く小さな言語のコンパイラです。**表面構文は Typ
 
 **naxus 本体（Rust）は LLVM にリンクしません。** `.nx` からテキストの LLVM IR（`.ll`）を出し、実行は mise 入りの `lli` / `clang` などに任せます。
 
+## 確保先を選択する
+
+通常の `new` は既定のまま使えます。容量の見当が付く場合は `rows.reserve(1000);` で合計 1,000 件以上の格納領域を予約できます。[実行例](examples/allocators/main.nx) では外側の List に独立した値を取り出します。
+
+```nx
+let result = new List<Row> {};
+Arena.with(a => {
+  let rows = a.list<Row>(128);
+  this.fill(rows);
+  result.add(rows.pop());
+});
+```
+
+- `a.list<T>()`、`a.map<string, T>()`、`a.object<Counter>({ count: 1.0, label: "old" })` はコールバック内の let 初期化で使えます。領域を選択した値は所有者を移動できません。通常の List 引数として渡せます。領域を閉じる前に所有フィールドを破棄します。
+- `Arena.with(4096, a => { ... });` は領域内の容量をバイト単位で制限します。Map のキー、所有資源付きの行、object の個々の所有フィールドなど、別に確保する値は上限に含みません。
+- 拡張可能な標準 Arena 内で `a.withFrame(f => { ... });` を繰り返すと、前回終了時に返した領域を再利用できます。手動 reset とコールバックからの return はできません。
+- `Pool.with<Row>(128, p => { ... });` では所有資源のない struct を `let id = p.insert(row);` で登録します。`p.get(id)` はコピー、`p.has(id)` と `p.remove(id)` は boolean を返します。削除前の ID は再利用後に無効です。
+- `Arena.with<Buffer>(a => { ... });` は C の `naxus_region_open_Buffer` をリンクします。[実装例](scripts/allocator-provider.c) と [確保契約](runtime/naxus_memory.h) を参照してください。
+
+```sh
+mise run build
+target/debug/naxus compile examples/allocators/main.nx -o out/allocators.ll
+xcrun clang -O2 out/allocators.ll runtime/naxus_{memory,list,map,rt}.c -o out/allocators
+out/allocators
+mise run aot-allocators
+mise run bench-allocators
+```
+
+macOS の出力は順に 199、Naxus、199、199、42 です。領域と Pool を使うプログラムでは `runtime/naxus_memory.c` を追加でリンクします。List の内部呼び出し規約を変更したため、旧 IR や古い C オブジェクトとの混在は避けてください。[ADR 0066](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0066-scoped-allocators.md) に制約とエラー処理をまとめています。
+
 ## 明示的な参照とポインタ
 
 [実行例](examples/references/main.nx) では参照を使って struct、List の行、配列の要素を更新します。従来の引数渡しと添字の値コピーは維持しています。
@@ -50,7 +80,7 @@ console.log(offsetOf<Row>("position"));    // 16
 console.log(offsetOf<Row>("active"));      // 32
 ```
 
-値はコンパイル時に `int` に確定します。フィールド名には直接の文字列リテラルを使います。文字列や List の参照先はサイズに含めません。`stdlib/memory/repr` の `@Repr("C")` は数値、数値の固定長配列、C 互換 struct のメモリ配置に対応します。関数の値渡し ABI は対象外です。`stdlib/memory/align` の `@Align(16)` で整列を指定できます。指定値は自然な境界以上、16 以下の 2 のべき乗です。
+値はコンパイル時に `int` に確定します。フィールド名には直接の文字列リテラルを使います。文字列や List の参照先はサイズに含めません。`stdlib/memory/repr` の `@Repr("C")` は数値、数値の固定長配列、C 互換 struct のメモリ配置に対応します。関数の値渡し ABI は対象外です。`stdlib/memory/align` の `@Align(16)` で整列を指定できます。指定値は自然な境界以上、64 以下の 2 のべき乗です。
 
 ```sh
 mise run build
@@ -364,7 +394,7 @@ let byEmail = this.users.find("alice@example.com");
 - **`Http.serve(port, this.<field>)`** — 組み込み入口。表層は [`stdlib/http/`](stdlib/http/) の型 + Controller（**`handle(req: HttpRequest)`** → **`HttpResponse`**、`contentType` 含む）；**`Http.parseQuery`** / 同期 **`Http.get`**。床は [`runtime/naxus_http.c`](runtime/naxus_http.c)。POST body の **`Json.decode<Struct>(req.body)`**（`List` / `Map` フィールド MVP 含む）。JSON 配列そのものは **`Json.decode<List<Struct>>(text)`**（[`examples/json-list/`](examples/json-list/)）。スモーク: **`mise run aot-http`**（[0014](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0014-http-request-response-handler.md) / [0017](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0017-http-route-decorators.md)）。
 - **`Kv.set(k, v)` / `Kv.get(k)` / `Kv.del(k)`** — 組み込みのプロセス内 **string → string** KV（のち std `Map` へ移行予定）。`get` は無いキーで空文字。実体は [`runtime/naxus_kv.c`](runtime/naxus_kv.c) + `naxus_rt.c`。スモーク: **`mise run aot-kv`**（[`examples/kv/`](examples/kv/)）。
 - **Postgres** — [`Schema.table`](packages/naxus-db-orm/) でスキーマを定義し、DI で注入する [`Pg`](stdlib/db/pg.nx) から `from` → `select` → `many` を一つの式で呼びます。接続は `Pg` が所有します。現時点の `namespace` はコンパイル時の定数生成に限定しています。ジェネリック `object` の [`PgQuery`](stdlib/db/pg-query.nx) は、同じ式の中で定数として畳み込みます。識別子の引用は `pg-query.nx` の文字列式が行い、コンパイラは定数の連結と列名の結合だけをします。行の JSON は [`pg.nx`](stdlib/db/pg.nx) が extern のバッファを `string` にしてから `Json.decode` します。コンパイラはその関数名を持ちません。[`examples/pg/`](examples/pg/) · [`examples/pg-http/`](examples/pg-http/)
-- **組み込み `Map` / `List`**（`import` 不要）— `new Map<string, Point> { ("k", { x: 1.0, y: 2.0 }) }`。`Map` は `size` / `set` / `get` / `has` / `delete` と `map[key]`。`List` は `length` / `add` / `remove` / `pop` / `at` と `list[i]`。読み書きはコピー、`get` と `at` の欠落は `null`、添字の欠落と空の `pop` は停止する。床は [`runtime/naxus_map.c`](runtime/naxus_map.c) と [`runtime/naxus_list.c`](runtime/naxus_list.c)。スモーク: **`mise run aot-map`**（exit **225**）。設計は [adr 0034](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0034-map-list-copy-api.md)。
+- **組み込み `Map` / `List`**（`import` 不要）— `new Map<string, Point> { ("k", { x: 1.0, y: 2.0 }) }`。`Map` は `size` / `set` / `get` / `has` / `delete` と `map[key]`。`List` は `length` / `reserve` / `add` / `remove` / `pop` / `at` と `list[i]`。読み書きはコピーで、既存変数を追加しても元の値は独立して使える。`list.add(new Article { ... })` のような直接生成した一時値は、所有資源が直下の非 nullable な文字列だけなら再複製を省く。`get` と `at` の欠落は `null`、添字の欠落と空の `pop` は停止する。床は [`runtime/naxus_map.c`](runtime/naxus_map.c) と [`runtime/naxus_list.c`](runtime/naxus_list.c)。スモーク: **`mise run aot-map`**（exit **225**）。設計は [adr 0034](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0034-map-list-copy-api.md)。
 
 **よく出るエラー（`!> …`）**
 

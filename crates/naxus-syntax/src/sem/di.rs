@@ -598,6 +598,7 @@ fn expr_uses_list(expr: &Expr) -> bool {
         } => {
             method == "length"
                 || method == "add"
+                || method == "reserve"
                 || method == "remove"
                 || method == "pop"
                 || method == "at"

@@ -1,0 +1,35 @@
+import { Row } from './row.nx';
+
+class App {
+  fill(rows: List<Row>): void {
+    for (let i = 0; i < 200; i = i + 1) {
+      rows.add(new Row { id: i });
+    }
+  }
+
+  run() {
+    let result = new List<Row> {};
+    Arena.with(a => {
+      let rows = a.list<Row>(8);
+      this.fill(rows);
+      let row = &rows[199];
+      console.log(row.id);
+      result.add(rows.pop());
+      let labels = a.map<string, string>();
+      labels.set("name", "Naxus");
+      console.log(labels["name"]);
+    });
+    console.log(result[0].id);
+    Pool.with<Row>(2, pool => {
+      let id = pool.insert(result[0]);
+      let row = pool.get(id);
+      pool.remove(id);
+      let next = pool.insert(new Row { id: 42 });
+      if (pool.has(id)) { console.log(0); }
+      console.log(row.id);
+      let copy = pool.get(next);
+      console.log(copy.id);
+    });
+    return 0.0;
+  }
+}

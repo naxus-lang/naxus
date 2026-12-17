@@ -22,6 +22,9 @@ def runtime_links(parts):
         names.update(re.findall(r"^declare [^@\n]*@([a-zA-Z0-9_]+)\(", part.read_text(), re.M))
     required = set()
     for name in names:
+        if name.startswith("naxus_threads_"):
+            required.add("threads")
+            continue
         if name.startswith("nx_io_"):
             required.update(("io", "core"))
         if not name.startswith("naxus_"):
@@ -42,6 +45,8 @@ def runtime_links(parts):
     paths = [ROOT / "runtime" / f"naxus_{name}.c" for name in sorted(required)]
     if "io" in required and sys.platform == "darwin":
         paths.append("-liconv")
+    if "threads" in required:
+        paths.append("-pthread")
     return paths
 
 

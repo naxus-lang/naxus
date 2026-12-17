@@ -344,6 +344,11 @@ pub struct FieldMap {
 )]
 #[derive(Debug, Clone)]
 pub enum Expr {
+    /// Lexical callback accepted only by a concurrency primitive.
+    Arrow {
+        binding: Option<String>,
+        body: Box<Block>,
+    },
     /// Qualified constructor after import and lexical name resolution.
     Variant {
         name: String,

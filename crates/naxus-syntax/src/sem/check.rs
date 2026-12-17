@@ -15,6 +15,7 @@ use crate::sem::types::{
 
 pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
     di.ownership = Default::default();
+    super::parallel::lower(di)?;
     for class in di.classes.values_mut() {
         if class.kind == DeclKind::Namespace
             || !class.type_params.is_empty()

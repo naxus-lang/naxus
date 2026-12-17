@@ -6,7 +6,7 @@
 #undef free
 #include <stdio.h>
 #include <stdint.h>
-int live;
+LiveCounter live;
 
 // Only test builds opt into the side table. Timed runs use unmodified libc.
 #ifdef NX_ALLOC_PROFILE

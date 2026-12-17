@@ -1,7 +1,15 @@
 #pragma once
 #include <stdlib.h>
 #include <string.h>
-extern int live;
+#ifdef NX_TRACK_THREADS
+#ifdef NX_ALLOC_PROFILE
+#error The allocation size table is single-threaded
+#endif
+typedef _Atomic int LiveCounter;
+#else
+typedef int LiveCounter;
+#endif
+extern LiveCounter live;
 void *tracked_malloc(size_t n);
 void *tracked_calloc(size_t n, size_t width);
 void *tracked_aligned_alloc(size_t align, size_t n);

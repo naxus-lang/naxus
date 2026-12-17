@@ -174,6 +174,7 @@ impl<'a> Roots<'a> {
 
     fn expr(&mut self, e: &Expr) -> Result<(), String> {
         match e {
+            Expr::Arrow { .. } => {}
             Expr::Variant { args, .. } => {
                 for arg in args.iter().flatten() {
                     self.expr(arg)?;

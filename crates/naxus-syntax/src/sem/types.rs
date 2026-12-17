@@ -1170,6 +1170,10 @@ pub(super) fn infer_receiver(
     where_at: &str,
 ) -> Result<ValType, Diagnostic> {
     match expr {
+        Expr::Arrow { .. } => Err(err(
+            where_at,
+            "アロー関数は並行処理 API の引数に限定されます",
+        )),
         Expr::Variant {
             name,
             variant,
@@ -2016,6 +2020,9 @@ pub(super) fn infer_receiver(
             }
 
             infer_callee_return(ctx.di, recv, m, ctx.extra_structs)
+        }
+        Expr::Call { callee, .. } if callee.starts_with("#parallel:") => {
+            Ok(ctx.di.parallel[super::parallel::id(callee)].result.clone())
         }
         Expr::Call { callee, args } if super::references::operation(callee) => {
             super::references::infer(ctx, callee, args, where_at)

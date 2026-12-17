@@ -126,3 +126,9 @@ mise run perf-history
 ## 別リポジトリへの分離
 
 `benchmarks/` を移し、コンパイラの mise 環境で `python3 -B /path/to/benchmarks/perf.py --compiler /path/to/naxus-compiler --quick` を実行できます。出力先は `--out` で変更できます。既存の scripts/di_tree.py、split_build.py、track-alloc.c/.h はコンパイラ側を参照します。分離後の単体テストは環境変数 `NAXUS_COMPILER` でコンパイラのルートを指定します。LSP 計測は含みません。
+
+## M21 のスレッド測定
+
+`mise run perf-threads -- --runs 11` は 1・2・4・8 ワーカーで同じ入力を実行し、中央値、ピーク RSS、実行ファイルサイズと各回の値を `out/perf/threads.json` に記録します。別名で保存するには `--out` を指定します。ビルドは -O2、最初の 1 回は RSS 計測と結果検査に使い、時間集計から除きます。
+
+compute は 65,536 要素を 4 周し、各要素で 256 回の剰余計算を行います。local は要素ごとに 1 回加算し、shared は同じ Atomic に Relaxed で 1 回加算します。1 ワーカーでは呼び出し元で実行します。spawn は指定本数の空に近い子を生成し、暗黙 join します。いずれもプロセス起動と終了を含むため、spawn の差を pthread_create 単体の時間としては扱えません。

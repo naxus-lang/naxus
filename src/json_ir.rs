@@ -926,6 +926,7 @@ mod tests {
 
     fn test_di(row: StructDecl) -> ResolvedDi {
         ResolvedDi {
+            parallel: vec![],
             views: Default::default(),
             layouts: Default::default(),
             ownership: Default::default(),

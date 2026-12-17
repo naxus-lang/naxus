@@ -154,6 +154,11 @@ impl Rewrite<'_> {
             return Ok(());
         }
         match e {
+            Expr::Arrow { .. } => {
+                return Err(Diagnostic::new(
+                    "ジェネリックメソッド内でアロー関数は使えません",
+                ));
+            }
             Expr::Variant { args, .. } => {
                 for arg in args.iter_mut().flatten() {
                     self.expr(arg)?;

@@ -20,6 +20,7 @@ mod object;
 mod references;
 use naxus_syntax::Numeric;
 mod output;
+mod parallel;
 #[cfg(test)]
 mod pg_tests;
 mod scopes;
@@ -141,6 +142,9 @@ pub fn emit_units(
         return Err("host/baremetal の App.run() は double を返してください".into());
     }
     mode.validate(&di)?;
+    if !di.parallel.is_empty() {
+        parallel::declarations(&mut out);
+    }
     if di.decorator_artifacts.regions {
         out.push_str("declare ptr @naxus_frame_new(ptr)\ndeclare ptr @naxus_region_alloc(ptr, i64, i64)\ndeclare ptr @naxus_arena_new(i64)\ndeclare void @naxus_region_close(ptr)\ndeclare ptr @naxus_map_in(ptr, ptr)\n");
         out.push_str("declare ptr @naxus_pool_new(i64, i64, i64)\ndeclare i64 @naxus_pool_insert(ptr, ptr)\ndeclare i32 @naxus_pool_has(ptr, i64)\ndeclare i32 @naxus_pool_remove(ptr, i64)\ndeclare i32 @naxus_pool_get(ptr, i64, ptr)\n");
@@ -340,6 +344,7 @@ pub fn emit_units(
     modules[0].body = out;
     let units::Unit { body, literals } = &mut modules[0];
     object::emit_object_methods(body, &di, literals)?;
+    parallel::callbacks(body, &di, literals)?;
 
     body.push('\n');
     match arena {
@@ -2836,6 +2841,10 @@ impl<'a> FnEmit<'a> {
 
     fn emit_expr_inner(&mut self, expr: &Expr) -> Result<(String, ValType), String> {
         match expr {
+            Expr::Call { callee, args } if callee.starts_with("#parallel:") => {
+                self.parallel_op(callee, args)
+            }
+            Expr::Arrow { .. } => Err("未解決のアロー関数".into()),
             Expr::Number(n) => Ok((format_float(*n), ValType::Double)),
             Expr::Variant {
                 name,

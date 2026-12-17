@@ -23,6 +23,7 @@ const ENTRY_METHOD: &str = "run";
 
 #[derive(Debug, Clone)]
 pub struct ResolvedDi {
+    pub parallel: Vec<super::parallel::Operation>,
     pub layouts: crate::layout::Layouts,
     pub native_releases: HashMap<String, String>,
     pub ownership: crate::ownership::Plan,
@@ -194,6 +195,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
     }
     decorator_artifacts.allocation_errors |= extern_fns.values().any(|f| f.c_abi);
     let di = ResolvedDi {
+        parallel: Vec::new(),
         views,
         layouts: Default::default(),
         native_releases: super::decorators::native_releases(program, &definitions, &classes)?,
@@ -477,6 +479,7 @@ fn stmt_uses_pg(stmt: &Stmt) -> bool {
 
 fn expr_uses_pg(expr: &Expr) -> bool {
     match expr {
+        Expr::Arrow { .. } => false,
         Expr::Variant { args, .. } => args.iter().flatten().any(expr_uses_pg),
         Expr::MethodCall {
             receiver,
@@ -752,6 +755,7 @@ fn stmt_uses_map_init(stmt: &Stmt) -> bool {
 
 fn expr_uses_map(expr: &Expr) -> bool {
     match expr {
+        Expr::Arrow { .. } => false,
         Expr::Variant { args, .. } => args.iter().flatten().any(expr_uses_map),
         Expr::New { type_name, .. } => type_name == MAP_BUILTIN,
         Expr::AnonStructLit { .. } => false,
@@ -872,6 +876,7 @@ fn stmt_uses_string_eq(stmt: &crate::ast::Stmt) -> bool {
 
 fn expr_uses_string_eq(expr: &crate::ast::Expr) -> bool {
     match expr {
+        Expr::Arrow { .. } => false,
         Expr::Variant { args, .. } => args.iter().flatten().any(expr_uses_string_eq),
         crate::ast::Expr::Call { callee, args } => {
             callee == "naxus_string_eq" || args.iter().any(expr_uses_string_eq)

@@ -694,3 +694,13 @@ run = "python3 -B benchmarks/languages.py --mise --all"
 [tasks.perf-stress]
 description = "Naxus と Rust の型展開、マクロ、LTO、依存グラフ別ビルド測定"
 run = "python3 -B benchmarks/stress.py"
+
+[tasks.check-m21]
+description = "Atomic、スレッド、並列操作、Channel と失敗時の解放を検証"
+depends = ["build"]
+run = "python3 -B scripts/check-m21.py"
+
+[tasks.perf-threads]
+description = "固定仕事量で ThreadPool、競合、spawn と join を測定"
+depends = ["build"]
+run = "python3 -B benchmarks/threads.py"

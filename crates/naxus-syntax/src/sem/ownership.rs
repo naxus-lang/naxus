@@ -175,6 +175,9 @@ impl Ownership {
     ) -> Result<(), Diagnostic> {
         let mut check = |e: &Expr| self.check_uses(e, types, where_at);
         match expr {
+            Expr::Arrow { .. } => {
+                return Err(err(where_at, "並行処理 API 以外でアロー関数は使えません"));
+            }
             Expr::Variable { name, span } => {
                 if self.moved.contains(name) {
                     return Err(span_diag(
@@ -411,6 +414,7 @@ impl Ownership {
                 self.borrow_source(expr);
                 Ok(())
             }
+            Some(Expr::Call { callee, .. }) if callee.starts_with("#parallel:") => Ok(()),
             Some(Expr::Call { .. }) if matches!(ty, ValType::Struct(_)) => Ok(()),
             Some(
                 Expr::Variant { .. }
@@ -605,6 +609,9 @@ pub fn temporary(expr: &Expr, ty: &ValType) -> Option<Action> {
             | ValType::MapInstance { .. }
     );
     match expr {
+        Expr::Call { callee, .. } if callee.starts_with("#parallel:") && resource => {
+            Some(Action::Drop)
+        }
         Expr::Call { callee, .. }
             if *ty == ValType::Decimal
                 && !matches!(callee.as_str(), "#decimal" | "#deref" | "#rawRead") =>

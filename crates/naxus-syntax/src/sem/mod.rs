@@ -25,3 +25,4 @@ pub mod tuple;
 pub mod types;
 
 mod effects;
+pub mod parallel;

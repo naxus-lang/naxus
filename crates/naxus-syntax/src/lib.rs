@@ -41,6 +41,7 @@ pub use sem::numeric::Numeric;
 pub use sem::object::{object_field_type, object_layout_fields, returns_receiver, runtime_object};
 pub use sem::overload::select_method;
 pub use sem::ownership;
+pub use sem::parallel;
 pub use sem::references::operation as reference_operation;
 pub use sem::string::StringMethod;
 pub use sem::tuple::{

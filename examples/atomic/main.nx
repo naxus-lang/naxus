@@ -1,0 +1,15 @@
+class App {
+  run() {
+    let value = new Atomic<int>(1);
+    value.fetchAdd(2, MemoryOrder.Relaxed);
+    let old = value.compareExchange(3, 42, MemoryOrder.AcqRel, MemoryOrder.Acquire);
+    let ready = new Atomic<boolean>(false);
+    ready.store(true, MemoryOrder.Release);
+    if (ready.load(MemoryOrder.Acquire)) {
+      if (value.load() == 42) {
+        if (old == 3) { return 42.0; }
+      }
+    }
+    return 0.0;
+  }
+}

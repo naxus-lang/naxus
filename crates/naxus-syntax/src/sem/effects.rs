@@ -45,6 +45,15 @@ fn violation(
             return;
         }
         match e {
+            Expr::Call { callee, .. }
+                if callee.starts_with("#parallel:")
+                    && !matches!(
+                        di.parallel[super::parallel::id(callee)].kind,
+                        super::parallel::Kind::Atomic(..)
+                    ) =>
+            {
+                bad = Some("Thread/Mutex/Parallel/Channel".into())
+            }
             Expr::New {
                 type_name,
                 region: None,

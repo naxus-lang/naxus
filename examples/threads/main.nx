@@ -1,0 +1,24 @@
+class App {
+  run() {
+    let counter = new Atomic<int>(0);
+    let values = [10, 20, 30, 40];
+    let channel = new Channel<int>(1);
+    let total = new Mutex<int>(0);
+    Thread.scope(scope => {
+      let left = scope.spawn(() => {
+        counter.fetchAdd(1);
+        total.withLock(n => { n = n + 10; });
+        channel.send(values[0] + values[1]);
+      });
+      let right = scope.spawn(() => {
+        counter.fetchAdd(1);
+        total.withLock(n => { n = n + 20; });
+        return channel.receive() + values[2] + values[3];
+      });
+      console.log(right.join());
+    });
+    console.log(counter.load());
+    console.log(total.withLock(n => n));
+    return 0.0;
+  }
+}

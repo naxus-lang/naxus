@@ -8,6 +8,7 @@ pub(super) struct Liveness(HashMap<usize, Live>);
 
 fn uses(e: &Expr, s: &mut Live) {
     match e {
+        Expr::Arrow { .. } => {}
         Expr::Variable { name, .. } => {
             s.insert(name.clone());
         }

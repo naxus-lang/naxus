@@ -10,6 +10,30 @@ LLVM 上で動く小さな言語のコンパイラです。**表面構文は Typ
 
 **naxus 本体（Rust）は LLVM にリンクしません。** `.nx` からテキストの LLVM IR（`.ll`）を出し、実行は mise 入りの `lli` / `clang` などに任せます。
 
+## M21 の並列処理
+
+```nx
+let values = [1, 2, 3, 4];
+let sum = values.parallelSum(x => x * x);
+console.log(sum);
+```
+
+- [並列操作](examples/parallel/main.nx)の標準プールはメソッド内で再利用します。ワーカー数を決める場合は `new ThreadPool(4)` と `pool.sum(values, x => x)` を使います。64 要素未満は逐次実行します。
+- [Thread.scope](examples/threads/main.nx) の子は明示的な join またはスコープ終了までに完了します。[排他借用と移動](examples/thread-ownership/main.nx)には spawnMut と spawnOwned を使います。Channel は正の容量を持つ int の FIFO です。
+- [Atomic](examples/atomic/main.nx) は単独で使えます。既定は SeqCst です。compareExchange は比較時の値を返します。対象は int、i32、u32、i64、u64、boolean です。
+- アロー関数はこれらの API に限定します。子に this、DI、外部関数、領域の参照を共有できません。[対応型と制約](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0072-structured-concurrency.md)を参照してください。
+
+```sh
+mise run build
+mise exec -- python3 -B scripts/split_build.py examples/threads/main.nx --compiler target/debug/naxus --units 1 -O2 -o out/threads
+./out/threads
+mise run check-m21
+mise exec -- python3 -B scripts/check-m21.py --tsan
+mise run perf-threads
+```
+
+ホスト側は POSIX threads を使用します。split_build.py が必要な C ファイルとリンクオプションを判定します。check-m21 には AArch64 QEMU と ASan・UBSan が必要です。TSan は別ビルドです。
+
 ## M20 の出力と依存制約
 
 通常の入口は main、DI は Arena です。未使用のメソッドも型検査し、入口から参照されるメソッド・コールバック・解放処理だけを出力します。次の例はリポジトリ直下で実行します。

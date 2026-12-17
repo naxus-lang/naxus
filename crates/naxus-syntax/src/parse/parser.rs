@@ -94,6 +94,51 @@ impl Parser {
         let Token::Ident(receiver) = &tokens.get(end.checked_sub(1)?)?.token else {
             return None;
         };
+        match receiver.as_str() {
+            "Thread" => return Some(&["scope"]),
+            "MemoryOrder" => return Some(&["Relaxed", "Acquire", "Release", "AcqRel", "SeqCst"]),
+            "Parallel" => return Some(&["invoke", "forEach", "map", "filter", "sum", "count"]),
+            _ => {}
+        }
+        let mut depth = 0;
+        for i in (0..end).rev() {
+            match tokens[i].token {
+                Token::RBrace => depth += 1,
+                Token::LBrace if depth > 0 => depth -= 1,
+                Token::Let if depth == 0 => {
+                    if let [_, n, _, new, kind, ..] = &tokens[i..end]
+                        && matches!(&n.token,Token::Ident(n) if n==receiver)
+                        && new.token == Token::New
+                        && let Token::Ident(kind) = &kind.token
+                    {
+                        match kind.as_str() {
+                            "Atomic" => {
+                                return Some(&[
+                                    "load",
+                                    "store",
+                                    "exchange",
+                                    "compareExchange",
+                                    "fetchAdd",
+                                    "fetchSub",
+                                    "fetchAnd",
+                                    "fetchOr",
+                                    "fetchXor",
+                                ]);
+                            }
+                            "Channel" => return Some(&["send", "receive", "close"]),
+                            "Mutex" => return Some(&["withLock"]),
+                            "ThreadPool" => {
+                                return Some(&[
+                                    "invoke", "forEach", "map", "filter", "sum", "count",
+                                ]);
+                            }
+                            _ => break,
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
         if receiver == "Fields" {
             return Some(&["count", "name", "kind", "map"]);
         }
@@ -123,7 +168,7 @@ impl Parser {
                             .map_or(0, |n| n + 1);
                         if let [a, b, c, ..] = &tokens[start..i]
                             && b.token == Token::Dot
-                            && matches!(&c.token,Token::Ident(n) if n=="with"||n=="withFrame")
+                            && matches!(&c.token,Token::Ident(n) if n=="with"||n=="withFrame"||n=="scope")
                             && let Token::Ident(kind) = &a.token
                         {
                             frame = Some(if matches!(&c.token,Token::Ident(n) if n=="withFrame") {
@@ -139,6 +184,7 @@ impl Parser {
             }
         }
         match frames.into_iter().rev().flatten().next()? {
+            "Thread" => Some(&["spawn", "spawnMut", "spawnOwned"]),
             "Arena" => Some(&["list", "map", "object", "withFrame"]),
             "Pool" => Some(&["insert", "get", "has", "remove"]),
             _ => None,
@@ -1425,6 +1471,19 @@ impl Parser {
         let span = self.current_span();
         self.expect(&Token::New, "new")?;
         let ty = self.parse_type_ref(self.in_field_map)?;
+        if matches!(
+            ty.name.as_str(),
+            "Atomic" | "Mutex" | "Channel" | "ThreadPool"
+        ) && self.check(&Token::LParen)
+        {
+            self.advance();
+            let args = self.parse_call_args()?;
+            self.expect(&Token::RParen, ")")?;
+            return Ok(Expr::Call {
+                callee: format!("#new:{}:{}", ty.name, ty.type_args.join(",")),
+                args,
+            });
+        }
         self.expect(&Token::LBrace, "{")?;
         let (entries, init) = if ty.name == "Map" {
             (self.parse_map_init_entries()?, StructInitializer::default())
@@ -1736,7 +1795,36 @@ impl Parser {
             return Ok(args);
         }
         loop {
-            args.push(self.parse_expr()?);
+            let arrow = |i| matches!(self.token_at(i), Some(Token::Op(op)) if op=="=>");
+            let single = matches!(self.token_at(0), Some(Token::Ident(_))) && arrow(1);
+            if single
+                || (self.check(&Token::LParen)
+                    && self.token_at(1) == Some(&Token::RParen)
+                    && arrow(2))
+            {
+                let binding = if single {
+                    Some(self.expect_ident("引数")?)
+                } else {
+                    self.pos += 2;
+                    None
+                };
+                let span = self.current_span();
+                self.advance();
+                let body = if self.check(&Token::LBrace) {
+                    self.parse_block()?
+                } else {
+                    Block {
+                        stmts: vec![Stmt::Return(self.parse_expr()?)],
+                        spans: vec![span],
+                    }
+                };
+                args.push(Expr::Arrow {
+                    binding,
+                    body: Box::new(body),
+                });
+            } else {
+                args.push(self.parse_expr()?);
+            }
             if self.check(&Token::Comma) {
                 self.advance();
                 continue;

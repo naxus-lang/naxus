@@ -357,6 +357,15 @@ impl FnEmit<'_> {
 
     pub(super) fn emit_drop(&mut self, value: &str, ty: &ValType) {
         let call = match ty {
+            ValType::ClassInstance(tag) if tag.starts_with("#thread:") => match tag.as_str() {
+                "#thread:scope" => {
+                    format!("@naxus_threads_leave(ptr {value}, ptr %nx.state, ptr @nx.drop.error)")
+                }
+                "#thread:pool" => format!("@naxus_threads_pool_free(ptr {value})"),
+                "#thread:mutex" => format!("@naxus_threads_unlock_free(ptr {value})"),
+                "#thread:channel" => format!("@naxus_threads_channel_free(ptr {value})"),
+                _ => unreachable!(),
+            },
             ValType::PgConnectionInstance => {
                 self.emit_line(format!(
                     "  call double @LegacyPg_close(ptr {value}, ptr %nx.state)"

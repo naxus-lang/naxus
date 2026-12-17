@@ -575,6 +575,7 @@ fn validate_all_struct_fields(
     struct_files: &HashMap<String, PathBuf>,
 ) -> Result<(), String> {
     let di = ResolvedDi {
+        parallel: vec![],
         layouts: Default::default(),
         native_releases: Default::default(),
         ownership: Default::default(),

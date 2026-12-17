@@ -1,0 +1,27 @@
+import { Point } from './point.nx';
+class App {
+  run() {
+    let point = new Point { x: 3, y: 5 };
+    let rows = new List<int> {};
+    rows.add(10);
+    Thread.scope(scope => {
+      let update = scope.spawnMut(point, p => { p.x = p.x + p.y; });
+      let job = scope.spawnOwned(rows, data => {
+        data.add(20);
+        return data;
+      });
+      update.join();
+      console.log(point.x);
+      let result = job.join();
+      console.log(result.length());
+    });
+    let shared = new Mutex<Point>(point);
+    shared.withLock(p => { p.y = p.y + 1; });
+    console.log(shared.withLock(p => p.y));
+    let points = new List<Point> {};
+    points.add(new Point { x: 2, y: 3 });
+    points.parallelForEach(p => { p.x = p.x + p.y; });
+    console.log(points.parallelSum(p => p.x));
+    return 0.0;
+  }
+}

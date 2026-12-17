@@ -1,0 +1,21 @@
+class App {
+  run() {
+    let values = new List<int> {};
+    for (let i = 0; i < 1000; i = i + 1) {
+      values.add(i);
+    }
+    let pool = new ThreadPool(4);
+    pool.forEach(values, v => { v = v + 1; });
+    let squares = values.parallelMap(x => x * x);
+    let evens = squares.parallelFilter(x => x % 2 == 0);
+    console.log(evens.parallelSum(x => x));
+    console.log(values.parallelCount(x => x > 500));
+    let count = new Atomic<int>(0);
+    Parallel.invoke(
+      () => count.fetchAdd(1),
+      () => count.fetchAdd(2)
+    );
+    console.log(count.load());
+    return 0.0;
+  }
+}

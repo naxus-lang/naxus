@@ -4,7 +4,7 @@
 
 **設計・ADR・用語集**は別リポジトリ [**naxus-docs**](https://github.com/naxus-lang/naxus-docs) が正本です（[`docs/README.md`](docs/README.md)）。
 
-[開発計画と実施結果（M1〜M21）](https://github.com/naxus-lang/naxus-docs/blob/main/design/compiler-next.md) に各段階の対象と検証手順をまとめています。
+[開発計画と実施結果（M1〜M24）](https://github.com/naxus-lang/naxus-docs/blob/main/design/compiler-next.md) に各段階の対象と検証手順をまとめています。
 
 LLVM 上で動く小さな言語のコンパイラです。**表面構文は TypeScript / JavaScript に近い**ほうを目指しています（Kaleidoscope のチュートリアル実装をベースに IR を生成）。
 
@@ -527,3 +527,14 @@ class App {
 - `mise run check-self-hosting` で実装から抽出したメソッドを含む固定例を Rust と比較します。
 - `mise run check-self-hosting-generated` で固定シードの式と不正入力を 1,000 件追加します。ASan と確保数の検査を行います。
 - `mise run bench-self-hosting` でファイル読み込み後の字句・構文解析を 100 回反復し、トークンの文字列保持方法と List の配置による時間・プロセス最大 RSS の違いを測ります。解放不要な struct は連続配置できるため、対応する runtime/naxus_list.c を使ってください。
+
+## 統合性能測定（M20.5・M20.6）
+
+| 用途 | コマンド | 対象 |
+|---|---|---|
+| 日常の回帰確認 | `mise run perf-quick` | Naxus 単体。変更前との比較は `mise run perf-compare -- HEAD --quick` |
+| 通常の言語比較 | `mise run perf-languages` | Naxus、C、C++23、Rust、Go |
+| 全言語比較 | `mise run perf-languages-all` | 通常の 5 言語に TypeScript、C#、Java を加えた 8 言語 |
+| ビルドが重くなる条件 | `mise run perf-stress` | Naxus と Rust。型の種類、derive、LTO、依存関係、変更箇所ごとに比較 |
+
+`mise run perf` は Naxus 単体の全入力を測定します。言語間比較ではソースから実行ファイル完成までを測り、単体で起動して結果を検査します。`mise run perf-history` で履歴を表示できます。[ツールの準備、測定条件、回帰判定](benchmarks/README.md)を参照してください。

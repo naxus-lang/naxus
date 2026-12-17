@@ -1,0 +1,128 @@
+# Naxus の統合性能測定（M20.5・M20.6）
+
+コンパイラのルートから実行します。Rust と LLVM はルートの mise 設定、Python は 3.9 以上の標準ライブラリを使います。macOS では Xcode Command Line Tools の clang と otool も使います。計測はほかのビルドと重ねず、同じ電源条件で行ってください。
+
+日常の回帰確認は Naxus 単体で行います。`mise run perf-quick` は現状値を記録します。変更前との比較には `mise run perf-compare -- HEAD --quick` を使います。ほかの言語のツールは不要です。
+
+```sh
+mise run test-perf
+mise run perf-quick
+mise run perf-calibrate -- --quick --runs 11
+mise run perf-compare 96431cc
+mise run perf
+mise run perf-history
+```
+
+- `perf-quick` は bench と compiler-mini を各 3 回、`perf` は全 8 入力を各 11 回測定します。単独実行は基準値の記録用です。
+- `perf-calibrate` は同一バイナリを独立した作業ディレクトリで交互に測定します。同一条件でも揺れる指標を確認できます。
+- `perf-compare` はローカル Git の指定コミットを一時領域へ展開し、現作業ツリーと両方を release でビルドします。信頼できるリビジョンを指定してください。チェックアウト、作業ツリーの編集、cargo clean は行いません。過去版の Cargo 出力は `out/perf/cargo/<SHA>` に置きます。
+- `out/perf/results/<UTC日時>/report.md` に中央値、`report.json` に生データ、入力のハッシュ、ツールチェーン、実行条件、判定基準、バイナリのハッシュを保存します。出力は Git 管理外です。履歴比較は同条件の過去レポートの target を基準にします。
+
+```sh
+mise run perf -- --against "out/perf/results/<UTC日時>/report.json"
+mise run perf-compare -- 96431cc --quick --runs 11 --strict
+```
+
+過去レポートとの比較では環境、入力、測定コード、回数、規模の一致を検査します。CPU 負荷や温度までは再現できないため、変更の判定には同時期の交互比較を優先します。比較の両側に現在の入力、stdlib、packages を使い、C ランタイムは各リビジョンのものを使います。M20 の CLI、出力 ABI、依存解決スクリプトに対応するリビジョンが対象です。
+
+## 通常 5 言語と全 8 言語の実行ファイル比較（M20.6）
+
+比較対象は 8 言語に固定しています。通常比較（standard）は Naxus、C、C++23、Rust、Go を測ります。全言語比較（all）は TypeScript、C#、Java を加えます。明示的な部分集合（custom）は `perf-languages` の `--languages` で指定します。履歴と JSON の suite で区別できます。
+
+```sh
+# 通常比較
+mise install go@1.26.12
+mise run perf-languages
+mise run perf-languages -- --sizes 100 1000 --runs 3 --keep
+
+# 全言語比較。通常比較のツールに以下を追加
+mise install dotnet@10.0.405 npm:typescript@5.9.3 node@26.15.0 java@graalvm-community-25.0.2
+mise run perf-languages-all
+mise run perf-languages-all -- --sizes 100 --edits
+
+# 個別に確認
+mise run perf-languages -- --languages java --sizes 1000 --runs 3 --keep
+```
+
+mise タスクは選択した言語の追加ツールだけを有効化します。初回の .NET ランタイムパック取得にはネットワーク接続が必要です。macOS での TypeScript には codesign が必要です。必要なツールが PATH にある場合は `python3 -B benchmarks/languages.py --compiler .` で通常比較、`--all` 追加で全言語比較を実行できます。処理が失敗した場合は、その言語を省かずにエラーを返します。
+
+各言語で同じ 4 分木を作り、1 ファイルに 1 ノードを配置します。ノード番号と子の結果を足し、1 から `--steps`（既定 8）までを加算します。ルートでは `(値 × 33 + 17) & 2147483647` を `--rounds`（既定 100 万）回計算します。定数畳み込みやインライン化を許す合成負荷です。Naxus は DI の解決・初期化も含み、他言語の実装は静的な関数呼び出しです。一般的なアプリケーションや同一の DI フレームワークの性能比較には使えません。
+
+| 言語 | 実行ファイル完成までに含める工程 |
+|---|---|
+| Naxus | release 版 naxus の起動、IR 生成、必要な C ランタイムの選択、clang -O2 でのコンパイルとリンク |
+| Rust | 1 crate に include! で取り込み、rustc --edition=2024 -O でコンパイルとリンク |
+| Go | 1 パッケージを go build。全ビルドごとにモジュール名を変え、標準ライブラリのキャッシュは再利用 |
+| C | #include で 1 翻訳単位にまとめ、clang -O2 でコンパイルとリンク |
+| C++（`cpp`） | #include で 1 翻訳単位にまとめ、clang++ -std=c++23 -O2 でコンパイルとリンク |
+| TypeScript | tsc の strict 型検査と JS 出力、Node.js SEA によるランタイム同梱、macOS の署名 |
+| C# | dotnet publish -c Release。対象 OS・CPU の .NET を含む自己完結型の単一ファイル。起動時にネイティブライブラリを展開する場合がある |
+| Java（`java`） | GraalVM Community 25.0.2 の javac で全ソースをクラスに変換し、native-image --no-fallback -O2 で実行ファイルを生成 |
+
+Java は 1 ファイルに 1 クラスとし、ファイル数が多い場合も扱えるよう javac にソース一覧を渡します。計測範囲は javac の起動からネイティブリンク完了までです。JVM 上の JIT 実行と区別してください。変更なしと編集後も両コマンドを実行します。
+
+**測定条件**　入力生成、ツール導入、Naxus コンパイラ自体のビルド、dotnet restore は除外します。各回で新規の一時ディレクトリを使い、測定順を巡回させます。標準は 100 ファイルで、予熱 1 回を除く 3 回の中央値です。大規模な動作確認では `--warmups 0 --runs 1` も選べます。`--edits` は初回から Naxus の差分機能を有効にし、変更なしと末端の初期値を 1 増やした再ビルドも測ります。全言語で同じビルドコマンドを各条件で繰り返し、再利用範囲はツールに委ねます。
+
+単独の実行ファイルを空のディレクトリへコピーし、終了コードと標準出力を Python の計算値と照合します。検証後のプロセス実行時間には起動、計算、出力、終了を含み、別実行で最大 RSS を測ります。TypeScript と C# のサイズにはランタイムが含まれ、実行時には JIT が動作し得ます。初回展開時間や OS の共有ライブラリ容量は比較対象外です。
+
+出力は `out/perf/languages/<UTC日時>/report.md` と `report.json` です。`--keep` は最終計測の full の実行ファイルを同じディレクトリの `<ファイル数>/<言語>/App` に残します。各言語の絶対値を表示し、同一コンパイラ向けの回帰判定は適用しません。
+
+## Naxus 単体で測っている時間とメモリ
+
+| 指標 | 範囲 |
+|---|---|
+| build_ms / build_bytes | CLI 起動から実行ファイル完成までの実時間とサイズ。ランタイムのコンパイル、リンクを含みます |
+| check_ms / full_ms | CLI 起動から意味解析完了 / 一括 IR 出力まで。Rust のビルド時間は含みません |
+| hit_ms / edit_ms | キャッシュ作成後の変更なし / 数値式 1 件の編集後。cache hit、parsed=1、IR の一致・変化を検査します |
+| full.* など | --timings の工程別時間。CLI 起動と LLVM の時間は含みません |
+| object_ms / link_ms | clang -O2 のオブジェクト生成 / 事前コンパイルしたランタイムとのリンク |
+| process_ms / runtime_ms | 通常の実行ファイルの起動から終了まで / 計測用入口で 100 回予熱後の反復処理全体 |
+| compiler_rss_bytes / runtime_rss_bytes | 別の実行で wait4 が取得した単一プロセスの最大 RSS。一括 IR 生成時 / 反復ドライバ実行時 |
+| max_frame_bytes | clang の .su が得られた場合の生成 IR 内の最大単一関数フレーム。呼び出し全体の最大スタックは未計測です |
+| allocations / allocated_bytes / heap_peak_bytes | 別ビルドの track-alloc が捕捉した予熱込みの確保回数、累計、ピーク。終了時の残量も検査します |
+| ir_bytes / object_bytes / binary_bytes | IR、オブジェクト、通常の実行ファイルのサイズ。オブジェクト未定義シンボルと実行ファイルの動的依存も記録します |
+
+bench と compiler-mini は 10,000 回、Article と allocators は 1,000 回反復します。通常の入口の終了コード、ドライバの戻り値と出力を検査します。Article は cqrs-strict の Article 型を使い、メモリ上で 100 件の作成、更新、参照を繰り返す負荷です。合成 DI は生成した実行ファイルの終了コードを検査します。cqrs-strict は pg_config と libpq を使用してリンクし、DB 接続を避けるため実行しません。hit_ms と edit_ms は IR までの工程診断です。変更後の実行ファイル完成時間は言語比較の --edits で確認します。
+
+## 大規模入力
+
+```sh
+mise run perf -- --scale-only --sizes 10000 50000 --runs 3
+mise run perf -- --scale-only --sizes 1000 5000 --steps 64 --shared
+```
+
+既定は 100、1,000、5,000 ファイルの到達可能な 4 分木で、各メソッドは 8 回加算します。末端 1 件を編集します。`--shared` では同じ総ファイル数の中に全末端が参照する Provider を作り、そこを編集します。direct_callers は編集先を直接 import するファイル数です。1 万、5 万、10 万はそれぞれ大規模、超大規模、限界試験の目安です。行数、依存数、編集先の違いも確認してください。1 コマンドのタイムアウトは原則 600 秒です。
+
+## 判定方法
+
+各測定で最初の 2 回を除き、比較時は順序を毎回反転します。RSS は最大 5 標本です。サイズ・確保量・依存は個別に検査します。[thresholds.json](thresholds.json) は順に警告率（%）、要調査率（%）、増加量の下限（ms または bytes）です。`--rules` で別ファイルを指定できます。初期値は調査を始める目安で、速度低下の許容量はまだ確定していません。
+
+- MEASURED は単独計測、OK は検出条件に該当しない結果です。
+- コンパイル時間は絶対差の下限を超え、かつ警告率以上になると調査対象です。実行時間は増加すべてを対象にします。
+- 比較時は 5 標本以上で、ペア差の中央値が下限と中央値絶対偏差の 2 倍をともに超え、8 割以上のペアが増加したときに WARN または REVIEW を出します。履歴比較では両群の中央値絶対偏差の和の 2 倍を使います。標本不足や揺れが大きい場合は RECHECK とし、再測定します。
+- 確保回数・量、各サイズ、未定義シンボルや動的依存の追加は直接 REVIEW とします。`--strict` は比較で REVIEW があればレポート保存後に終了コード 2 を返します。自動判定だけでは原因や統計的有意性を確定できません。
+
+## ビルドが重くなる条件（Naxus・Rust）
+
+```sh
+mise run perf-stress
+mise run perf-stress -- --types 128 --nodes 12 --warmups 1 --runs 5
+mise run perf-history
+```
+
+通常の 8 言語比較から独立して、同じ処理系で条件を変えたときの負荷を測ります。Rust と Cargo、フル LTO が使える clang とリンカが必要です。Cargo はローカル依存だけを使います。入力生成、コンパイラ構築、ロックファイル作成を計測から外し、反復ごとに新しいディレクトリを作って測定順を反転します。既定は予熱 1 回、本測定 3 回です。
+
+| 条件 | 計測する差 |
+|---|---|
+| reuse / many | 同じ数の構造体を定義し、同じ回数だけジェネリックメソッドを呼びます。1 型の再利用と全型の使用を比較します。各呼び出しでは型のサイズを足して 8 回演算します。型の数と実際の機械語の複製数は一致するとは限りません。 |
+| derive | Rust の many に Debug、Clone、Copy、PartialEq、Eq、Hash の自動導出を追加します。外部の手続きマクロや build.rs の時間は含みません。 |
+| lto | many に Rust の fat LTO、または clang の full LTO を指定します。Rust の標準ライブラリと Naxus の C ランタイムでは最適化対象の範囲が異なります。 |
+| fan / chain | 入口以外のノード数を固定し、末端 1 個をほかの全ノードから共有する構造と直列依存を測ります。形状ごとに計算結果を検算します。 |
+
+依存グラフは Naxus の DI、Rust の単一クレート内のモジュール、Rust の Cargo によるノードごとのクレートに分けます。Naxus は `--incremental`、rustc は `-C incremental`、Cargo は release プロファイルで incremental を有効にします。各処理系とも最適化レベル 2 です。full は初回、unchanged は再実行、root は入口だけの変更、bottom はその後に末端だけを変えた結果です。Cargo の変更なしではビルド済みの実行ファイルを再利用できます。Naxus の IR キャッシュがヒットしても clang は毎回実行します。
+
+`out/perf/stress/<UTC日時>/report.md` の倍率は同一処理系内の中央値の比です。実行ファイルは単体で検算し、起動を含む実行時間と実行時ピーク RSS を別々に測ります。`report.json` は各回のコマンド時間（Naxus は IR と clang）、サイズ、検算値、環境と測定コードのハッシュを保存します。分離後は `python3 -B benchmarks/stress.py --compiler /path/to/naxus-compiler --out /path/to/results` で実行できます。
+
+## 別リポジトリへの分離
+
+`benchmarks/` を移し、コンパイラの mise 環境で `python3 -B /path/to/benchmarks/perf.py --compiler /path/to/naxus-compiler --quick` を実行できます。出力先は `--out` で変更できます。既存の scripts/di_tree.py、split_build.py、track-alloc.c/.h はコンパイラ側を参照します。分離後の単体テストは環境変数 `NAXUS_COMPILER` でコンパイラのルートを指定します。LSP 計測は含みません。

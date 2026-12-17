@@ -1,0 +1,19 @@
+import { Article } from './article.nx';
+
+class App {
+  run() {
+    let rows = new List<Article> {};
+    let total = 0;
+    for (let i = 0; i < 100; i = i + 1) {
+      rows.add(new Article {
+        id: i, slug: "post", title: "Title", description: "short",
+        body: "body", createdAt: "2026", updatedAt: "2026", version: 1
+      });
+      let item = &mut rows[i];
+      item.version = 2;
+      total = total + item.version;
+    }
+    if (total == 200) { return 200.0; }
+    return 1.0;
+  }
+}

@@ -660,3 +660,37 @@ run = "python3 -B scripts/test-ffi.py --pq"
 description = "依存制約、ホスト ABI、AArch64 virt の起動を検証"
 depends = ["build"]
 run = "python3 -B scripts/check-m20.py"
+
+[tasks.perf]
+description = "統合性能測定（release、履歴は out/perf）"
+run = "python3 -B benchmarks/perf.py"
+
+[tasks.perf-quick]
+description = "bench と compiler-mini の短縮測定"
+run = "python3 -B benchmarks/perf.py --quick"
+
+[tasks.perf-compare]
+description = "指定したコミットと作業ツリーの性能を交互に測定"
+run = "python3 -B benchmarks/perf.py --compare"
+
+[tasks.perf-calibrate]
+description = "同じバイナリを交互に測り、環境の揺れを確認"
+run = "python3 -B benchmarks/perf.py --calibrate"
+
+[tasks.perf-history]
+run = "python3 -B benchmarks/perf.py --history"
+
+[tasks.test-perf]
+run = "python3 -B benchmarks/test_perf.py"
+
+[tasks.perf-languages]
+description = "通常比較（Naxus、C、C++、Rust、Go）"
+run = "python3 -B benchmarks/languages.py --mise"
+
+[tasks.perf-languages-all]
+description = "全 8 言語の比較（通常比較に TypeScript、C#、Java を追加）"
+run = "python3 -B benchmarks/languages.py --mise --all"
+
+[tasks.perf-stress]
+description = "Naxus と Rust の型展開、マクロ、LTO、依存グラフ別ビルド測定"
+run = "python3 -B benchmarks/stress.py"

@@ -1,0 +1,7 @@
+import { nx_uart_write } from './board-ffi.nx';
+
+class Uart {
+  write(text: string): void {
+    nx_uart_write(text);
+  }
+}

@@ -61,3 +61,5 @@ pub use diagnostic::Diagnostic;
 pub use layout::{format_di_graph, storage_report};
 pub use load::load_program;
 pub use parse::parse_source_file;
+
+pub mod visit;

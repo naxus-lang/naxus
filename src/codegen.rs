@@ -18,11 +18,13 @@ mod numeric;
 mod object;
 mod references;
 use naxus_syntax::Numeric;
+mod output;
 #[cfg(test)]
 mod pg_tests;
 mod scopes;
 mod string;
 mod units;
+pub use output::Output;
 use scopes::{APP_SCOPE, ScopeFrame, emitted_providers};
 
 use naxus_syntax::ast::{Block, ClassDecl, Expr, FunctionAst, Program, Stmt, StructDecl, TopLevel};
@@ -103,7 +105,11 @@ pub fn emit_checked(
     di: &ResolvedDi,
     storage: DiStorage,
 ) -> Result<String, String> {
-    Ok(emit_units(program, di, storage, 1, "hash")?.pop().unwrap())
+    Ok(
+        emit_units(program, di, storage, 1, "hash", Default::default())?
+            .pop()
+            .unwrap(),
+    )
 }
 
 pub fn emit_units(
@@ -112,6 +118,7 @@ pub fn emit_units(
     storage: DiStorage,
     count: usize,
     partition: &str,
+    mode: Output,
 ) -> Result<Vec<String>, String> {
     let di = object::with_object_layouts(di);
     let (mut json_structs, mut list_fills) = crate::json_ir::collect_json_decode_uses(&di);
@@ -123,7 +130,16 @@ pub fn emit_units(
     json_structs.extend(list_fills.iter().cloned());
 
     let mut out = String::from("; ModuleID = 'naxus'\nsource_filename = \"naxus\"\n\n");
-    out.push_str(target_header()?);
+    out.push_str(mode.header()?);
+    if mode.host()
+        && !matches!(
+            method_return_type(&di, &di.entry_class, &di.entry_method).map_err(|e| e.to_string())?,
+            ValType::Double
+        )
+    {
+        return Err("host/baremetal の App.run() は double を返してください".into());
+    }
+    mode.validate(&di)?;
     if di.decorator_artifacts.regions {
         out.push_str("declare ptr @naxus_frame_new(ptr)\ndeclare ptr @naxus_region_alloc(ptr, i64, i64)\ndeclare ptr @naxus_arena_new(i64)\ndeclare void @naxus_region_close(ptr)\ndeclare ptr @naxus_map_in(ptr, ptr)\n");
         out.push_str("declare ptr @naxus_pool_new(i64, i64, i64)\ndeclare i64 @naxus_pool_insert(ptr, ptr)\ndeclare i32 @naxus_pool_has(ptr, i64)\ndeclare i32 @naxus_pool_remove(ptr, i64)\ndeclare i32 @naxus_pool_get(ptr, i64, ptr)\n");
@@ -291,11 +307,8 @@ pub fn emit_units(
     }
     emit_class_types(&mut out, &di)?;
     emit_struct_types(&mut out, &di)?;
-    let header = if count > 1 {
-        std::mem::take(&mut out)
-    } else {
-        String::new()
-    };
+    cleanup::declare_clones(&mut out);
+    let header = std::mem::take(&mut out);
     cleanup::emit_drop_functions(&mut out, &di);
     object::emit_object_drops(&mut out, &di);
     if !json_structs.is_empty() {
@@ -314,23 +327,20 @@ pub fn emit_units(
     }
     let mut modules: Vec<_> = (0..count).map(|_| units::Unit::default()).collect();
     modules[0].body = out;
-    emit_class_methods(&mut modules, &di, partition)?;
     let units::Unit { body, literals } = &mut modules[0];
     object::emit_object_methods(body, &di, literals)?;
-    if count == 1 {
-        emit_string_literals(body, literals);
-    }
+
     body.push('\n');
     match storage {
-        DiStorage::Arena => emit_bootstrap_main_arena(body, &di)?,
-        DiStorage::Stack => emit_bootstrap_main_stack(body, &di)?,
+        DiStorage::Arena => emit_bootstrap_main_arena(body, &di, mode)?,
+        DiStorage::Stack => emit_bootstrap_main_stack(body, &di, mode)?,
     }
     body.push('\n');
-    body.push_str(emit_lli_exit_wrapper());
-    if count == 1 {
-        return Ok(vec![std::mem::take(body)]);
+    if !mode.host() {
+        body.push_str(emit_lli_exit_wrapper());
     }
-    units::finish(&header, modules)
+    emit_class_methods(&mut modules, &di, partition)?;
+    mode.finish(&di, &header, modules)
 }
 
 fn optional_payload(ty: &ValType) -> &'static str {
@@ -582,6 +592,10 @@ fn emit_class_methods(
     partition: &str,
 ) -> Result<(), String> {
     let owners = units::group(di, modules.len(), partition);
+    // Materialize concrete methods on demand. Generated callbacks, object
+    // methods and bootstrap code are already present and seed the worklist.
+    let mut pending = HashMap::new();
+    let mut queue = std::collections::VecDeque::new();
     for name in emitted_providers(di) {
         if name == "Map" {
             continue;
@@ -605,13 +619,29 @@ fn emit_class_methods(
             if !method.type_params.is_empty() {
                 continue;
             }
-            out.push_str(&emit_class_method(di, class, method, string_literals)?);
+            let symbol = method_symbol(name, &method.name);
+            if class
+                .decorators
+                .iter()
+                .chain(&method.decorators)
+                .any(|d| di.decorator_artifacts.restrictions.contains_key(&d.name))
+            {
+                // Contracts also apply to unused decorated methods.
+                queue.push_back(symbol.clone());
+            }
+            if pending
+                .insert(symbol.clone(), (owner, class, method, false))
+                .is_some()
+            {
+                return Err(format!("関数定義が衝突しています: {symbol}"));
+            }
             if !entry::layers(di, name, &method.name).is_empty()
                 && !(name == &di.entry_class && !di.decorator_artifacts.http_handlers.is_empty())
             {
-                out.push_str(&emit_method_mode(di, class, method, string_literals, true)?);
+                let wrapper = entry::symbol(di, name, &method.name);
+                queue.push_back(wrapper.clone());
+                pending.insert(wrapper, (owner, class, method, true));
             }
-            out.push('\n');
         }
         if entry::enabled(di) && di.decorator_artifacts.http_handlers.contains(name) {
             out.push_str(&entry::callback(di, name, string_literals)?);
@@ -637,6 +667,27 @@ fn emit_class_methods(
             out.push_str(&emit_class_method(di, map_class, method, string_literals)?);
             out.push('\n');
         }
+    }
+    for unit in modules.iter() {
+        queue.extend(
+            units::symbols(&unit.body)
+                .filter(|s| pending.contains_key(*s))
+                .map(str::to_owned),
+        );
+    }
+    while let Some(symbol) = queue.pop_front() {
+        let Some((owner, class, method, dispatch)) = pending.remove(&symbol) else {
+            continue;
+        };
+        let unit = &mut modules[owner];
+        let code = emit_method_mode(di, class, method, &mut unit.literals, dispatch)?;
+        queue.extend(
+            units::symbols(&code)
+                .filter(|s| pending.contains_key(*s))
+                .map(str::to_owned),
+        );
+        unit.body.push_str(&code);
+        unit.body.push('\n');
     }
     Ok(())
 }
@@ -916,19 +967,27 @@ fn emit_method_mode(
     Ok(format!("define {ret_llvm} @{symbol}({s}) {{\n{body}}}\n"))
 }
 
-fn emit_bootstrap_main_arena(out: &mut String, di: &ResolvedDi) -> Result<(), String> {
+fn emit_bootstrap_main_arena(
+    out: &mut String,
+    di: &ResolvedDi,
+    mode: Output,
+) -> Result<(), String> {
     let order = provider_order(&di.providers, &di.classes)?;
     let layout = arena_layout(di)?;
-    let mut s = String::from("define double @__naxus_user_main() {\nentry:\n");
+    let mut s = mode.prologue();
     s.push_str(&format!(
         "  %arena = call ptr @malloc(i64 {})\n",
         layout.total_bytes.max(1)
     ));
     s.push_str("  %arena.failed = icmp eq ptr %arena, null\n  br i1 %arena.failed, label %arena.oom, label %arena.ready\narena.oom:\n");
-    if entry::enabled(di) {
-        s.push_str("  call void @naxus_report_error(i32 5)\n");
+    if mode.host() {
+        s.push_str("  ret i32 5\narena.ready:\n");
+    } else {
+        if entry::enabled(di) {
+            s.push_str("  call void @naxus_report_error(i32 5)\n");
+        }
+        s.push_str("  ret double 1.0\narena.ready:\n");
     }
-    s.push_str("  ret double 1.0\narena.ready:\n");
 
     let mut instances: HashMap<String, String> = HashMap::new();
     for slot in &layout.slots {
@@ -939,17 +998,21 @@ fn emit_bootstrap_main_arena(out: &mut String, di: &ResolvedDi) -> Result<(), St
         ));
         instances.insert(slot.name.clone(), inst);
     }
-    emit_inits_and_run(&mut s, &order, di, &instances)?;
+    emit_inits_and_run(&mut s, &order, di, &instances, mode)?;
 
     s.push_str("  call void @free(ptr %arena)\n");
-    s.push_str("  ret double %ret\n}\n");
+    s.push_str(mode.epilogue());
     out.push_str(&s);
     Ok(())
 }
 
-fn emit_bootstrap_main_stack(out: &mut String, di: &ResolvedDi) -> Result<(), String> {
+fn emit_bootstrap_main_stack(
+    out: &mut String,
+    di: &ResolvedDi,
+    mode: Output,
+) -> Result<(), String> {
     let order = provider_order(&di.providers, &di.classes)?;
-    let mut s = String::from("define double @__naxus_user_main() {\nentry:\n");
+    let mut s = mode.prologue();
     let mut instances: HashMap<String, String> = HashMap::new();
 
     for class_name in &order {
@@ -961,8 +1024,8 @@ fn emit_bootstrap_main_stack(out: &mut String, di: &ResolvedDi) -> Result<(), St
         instances.insert(class_name.clone(), inst);
     }
 
-    emit_inits_and_run(&mut s, &order, di, &instances)?;
-    s.push_str("  ret double %ret\n}\n");
+    emit_inits_and_run(&mut s, &order, di, &instances, mode)?;
+    s.push_str(mode.epilogue());
     out.push_str(&s);
     Ok(())
 }
@@ -972,6 +1035,7 @@ fn emit_inits_and_run(
     order: &[String],
     di: &ResolvedDi,
     instances: &HashMap<String, String>,
+    mode: Output,
 ) -> Result<(), String> {
     for class_name in order {
         let class = di.classes.get(class_name).expect("validated");
@@ -1007,7 +1071,12 @@ fn emit_inits_and_run(
         let has_result =
             emit_lifecycle_method_call(s, di, class, open, &instances[class], &status)?;
         if has_result {
-            s.push_str(&format!("  %opened.{i} = fcmp oeq double {status}, 0.0\n  br i1 %opened.{i}, label %started.{i}, label %open.failed.{i}\nopen.failed.{i}:\n  call void @naxus_report_error(i32 3)\n  store double {status}, ptr %app.result\n  br label %close.{i}\nstarted.{i}:\n"));
+            let report = if mode.host() {
+                "  store i32 3, ptr %status\n"
+            } else {
+                "  call void @naxus_report_error(i32 3)\n"
+            };
+            s.push_str(&format!("  %opened.{i} = fcmp oeq double {status}, 0.0\n  br i1 %opened.{i}, label %started.{i}, label %open.failed.{i}\nopen.failed.{i}:\n{report}  store double {status}, ptr %app.result\n  br label %close.{i}\nstarted.{i}:\n"));
         }
         if checked {
             s.push_str(&format!("  %open.error.{i} = load i32, ptr %nx.state\n  %open.ok.{i} = icmp eq i32 %open.error.{i}, 0\n  br i1 %open.ok.{i}, label %ready.{i}, label %close.{i}\nready.{i}:\n"));
@@ -1091,8 +1160,16 @@ fn emit_inits_and_run(
             ));
         }
         let status = format!("%close.status.{i}");
-        if emit_lifecycle_method_call(s, di, class, close, &instances[class], &status)? {
+        let close_has_result =
+            emit_lifecycle_method_call(s, di, class, close, &instances[class], &status)?;
+        if close_has_result {
             s.push_str(&format!("  %closed.{i} = fcmp oeq double {status}, 0.0\n  %prev.{i} = load double, ptr %app.result\n  %next.{i} = select i1 %closed.{i}, double %prev.{i}, double 1.0\n  store double %next.{i}, ptr %app.result\n"));
+        }
+        if mode.host() && checked {
+            s.push_str(&format!("  %close.tag.{i} = load i32, ptr %nx.state\n  %close.clean.{i} = icmp eq i32 %close.tag.{i}, 0\n  %before.close.{i} = load i32, ptr %status\n  %after.close.{i} = select i1 %close.clean.{i}, i32 %before.close.{i}, i32 6\n  store i32 %after.close.{i}, ptr %status\n"));
+        }
+        if mode.host() && close_has_result {
+            s.push_str(&format!("  %prior.{i} = load i32, ptr %status\n  %post.{i} = select i1 %closed.{i}, i32 %prior.{i}, i32 6\n  store i32 %post.{i}, ptr %status\n"));
         }
         if checked {
             s.push_str(&format!("  call void @nx.drop.error(ptr %nx.state)\n  store %Naxus.State %saved.{i}, ptr %nx.state\n"));
@@ -1122,7 +1199,13 @@ fn emit_inits_and_run(
         }
     }
     if checked {
-        s.push_str("  %error = load i32, ptr %nx.state\n  %success = icmp eq i32 %error, 0\n  br i1 %success, label %app.done, label %app.error\napp.error:\n  %mapped = icmp eq i32 %error, 4\n  br i1 %mapped, label %handled, label %unhandled\nhandled:\n  %exit.slot = getelementptr %Naxus.State, ptr %nx.state, i32 0, i32 3\n  %mapped.exit = load double, ptr %exit.slot\n  store double %mapped.exit, ptr %app.result\n  br label %app.done\nunhandled:\n  call void @nx.drop.error(ptr %nx.state)\n  call void @naxus_report_error(i32 %error)\n  store double 1.0, ptr %app.result\n  br label %app.done\napp.done:\n");
+        s.push_str("  %error = load i32, ptr %nx.state\n  %success = icmp eq i32 %error, 0\n  br i1 %success, label %app.done, label %app.error\napp.error:\n  %mapped = icmp eq i32 %error, 4\n  br i1 %mapped, label %handled, label %unhandled\nhandled:\n  %exit.slot = getelementptr %Naxus.State, ptr %nx.state, i32 0, i32 3\n  %mapped.exit = load double, ptr %exit.slot\n  store double %mapped.exit, ptr %app.result\n  br label %app.done\nunhandled:\n  call void @nx.drop.error(ptr %nx.state)\n");
+        s.push_str(if mode.host() {
+            "  store i32 %error, ptr %status\n"
+        } else {
+            "  call void @naxus_report_error(i32 %error)\n"
+        });
+        s.push_str("  store double 1.0, ptr %app.result\n  br label %app.done\napp.done:\n");
     }
     s.push_str("  %ret = load double, ptr %app.result\n");
     Ok(())
@@ -4083,8 +4166,15 @@ fn intern_string_literal(pool: &mut Vec<String>, s: &str) -> usize {
     pool.len() - 1
 }
 
-fn emit_string_literals(out: &mut String, literals: &[String]) {
+fn emit_string_literals(
+    out: &mut String,
+    literals: &[String],
+    live: &std::collections::HashSet<&str>,
+) {
     for (i, lit) in literals.iter().enumerate() {
+        if !live.contains(format!("naxus.str.{i}").as_str()) {
+            continue;
+        }
         let escaped = llvm_escape_c_string(lit);
         let n = lit.len();
         let buf = n + 1;

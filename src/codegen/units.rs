@@ -21,7 +21,7 @@ pub(super) fn provider(name: &str, count: usize) -> usize {
 
 // Naxus emits unquoted function symbols and single-line definition headers.
 // Carry the exact ABI (including hidden state and return slots) across units.
-fn symbols(body: &str) -> impl Iterator<Item = &str> {
+pub(super) fn symbols(body: &str) -> impl Iterator<Item = &str> {
     body.split('@').skip(1).map(|part| {
         part.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.' | '$' | '-')))
             .next()
@@ -66,7 +66,13 @@ pub(super) fn finish(header: &str, units: Vec<Unit>) -> Result<Vec<String>, Stri
     let mut result = Vec::with_capacity(units.len());
     for (unit, declarations) in units.iter().zip(imports) {
         let mut out = String::with_capacity(header.len() + unit.body.len());
-        out.push_str(header);
+        let referenced: std::collections::HashSet<_> = symbols(&unit.body).collect();
+        for line in header.lines() {
+            if !line.starts_with("declare ") || symbols(line).any(|s| referenced.contains(s)) {
+                out.push_str(line);
+                out.push('\n');
+            }
+        }
         for signature in declarations {
             out.push_str("declare ");
             out.push_str(signature.strip_prefix("internal ").unwrap_or(signature));
@@ -84,7 +90,7 @@ pub(super) fn finish(header: &str, units: Vec<Unit>) -> Result<Vec<String>, Stri
                 out.push_str(line);
             }
         }
-        super::emit_string_literals(&mut out, &unit.literals);
+
         result.push(out);
     }
     Ok(result)

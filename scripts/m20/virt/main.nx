@@ -1,0 +1,16 @@
+import { NoHeap } from 'stdlib/effects/no-heap.nx';
+import { NoOs } from 'stdlib/effects/no-os.nx';
+import { NoRuntime } from 'stdlib/effects/no-runtime.nx';
+import { Uart } from './uart.nx';
+
+@NoHeap()
+@NoOs()
+@NoRuntime()
+class App {
+  constructor(private uart: Uart) {}
+
+  run() {
+    this.uart.write("Hello Naxus");
+    return 42.0;
+  }
+}

@@ -1,0 +1,6 @@
+@decorator()
+class NoHeap {
+  describe() {
+    return new EffectRole { forbid: "heap" };
+  }
+}

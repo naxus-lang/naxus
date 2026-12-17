@@ -85,8 +85,9 @@ fn a_user_defined_class_rule_can_select_standard_http_routes() {
         r#"@Audit() class HealthController {
             constructor(private recorder: Recorder) {}
             @Get("/health")
-            checkHealth() { return new HttpResponse { status: 200.0, body: "ok", contentType: "" }; }
+            checkHealth() { this.helper(); return new HttpResponse { status: 200.0, body: "ok", contentType: "" }; }
             helper(): void {}
+            unused(): void {}
         }"#,
     ] {
         let FileDecl::Class(c) = parse_source_file(src).unwrap().decl else {
@@ -98,6 +99,7 @@ fn a_user_defined_class_rule_can_select_standard_http_routes() {
     let check = body(&ir, "define ptr @HealthController_checkHealth(");
     assert_eq!(check.matches("@Recorder_record(").count(), 1);
     assert_eq!(check.matches("@Recorder_finish(").count(), 1);
+    assert!(!ir.contains("@HealthController_unused("));
     assert!(!body(&ir, "define void @HealthController_helper(").contains("@Recorder_"));
     assert!(ir.contains("call ptr @HealthController_checkHealth("));
 }

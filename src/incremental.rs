@@ -31,6 +31,7 @@ struct Import {
 struct Inputs {
     entry: PathBuf,
     stack: bool,
+    output_mode: u8,
     sources: BTreeMap<PathBuf, Hash>,
     imports: Vec<Import>,
 }
@@ -144,7 +145,7 @@ pub struct Cache {
 }
 
 impl Cache {
-    pub fn open(entry: &Path, stack: bool) -> Self {
+    pub fn open(entry: &Path, stack: bool, mode_id: u8) -> Self {
         let Ok(entry) = entry.canonicalize() else {
             return Self::default();
         };
@@ -158,6 +159,7 @@ impl Cache {
         };
         cache.next.inputs.entry = entry;
         cache.next.inputs.stack = stack;
+        cache.next.inputs.output_mode = mode_id;
         cache
     }
 
@@ -166,7 +168,9 @@ impl Cache {
             return None;
         }
         let old = Manifest::read(&self.path)?;
-        if old.inputs.entry != self.next.inputs.entry || old.inputs.stack != self.next.inputs.stack
+        if old.inputs.output_mode != self.next.inputs.output_mode
+            || old.inputs.entry != self.next.inputs.entry
+            || old.inputs.stack != self.next.inputs.stack
         {
             return None;
         }

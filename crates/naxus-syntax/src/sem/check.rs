@@ -248,7 +248,7 @@ pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
             )));
         }
     }
-    Ok(())
+    super::effects::check(di)
 }
 
 type Pending = std::collections::VecDeque<(Instance, Vec<Instance>, Diagnostic)>;

@@ -90,9 +90,10 @@ fn compile_to_ll(
     units: usize,
     parse_jobs: Option<usize>,
     partition: &str,
+    mode: codegen::Output,
 ) -> Result<(), String> {
-    let mut cache =
-        incremental.then(|| incremental::Cache::open(input, matches!(storage, DiStorage::Stack)));
+    let mut cache = incremental
+        .then(|| incremental::Cache::open(input, matches!(storage, DiStorage::Stack), mode.key()));
     let (program, di) = if let Some(cache) = cache.as_mut() {
         timing.begin("lookup");
         if let Some(ir) = cache.lookup() {
@@ -147,8 +148,8 @@ fn compile_to_ll(
     }
 
     timing.begin("emit");
+    let mut parts = codegen::emit_units(&program, &di, storage, units, partition, mode)?;
     if units > 1 {
-        let parts = codegen::emit_units(&program, &di, storage, units, partition)?;
         timing.begin("write");
         fs::create_dir_all(output).map_err(|e| format!("{}: {e}", output.display()))?;
         for (index, part) in parts.iter().enumerate() {
@@ -159,7 +160,7 @@ fn compile_to_ll(
         eprintln!("wrote {}", output.display());
         return Ok(());
     }
-    let ir = codegen::emit_checked(&program, &di, storage)?;
+    let ir = parts.pop().unwrap();
     write_ir(output, &ir, timing)?;
     if let Some(cache) = cache {
         timing.begin("cache_store");
@@ -239,7 +240,7 @@ fn print_usage() {
 naxus — `.nx` から LLVM IR を出力（コンパイラ本体は LLVM にリンクしない）
 
 使い方:
-  naxus compile <main.nx> [-o <output.ll>] [--di-stack] [--timings] [--incremental]
+  naxus compile <main.nx> [-o <output.ll>] [--di-stack] [--timings] [--incremental]\n    [--entry main|host|baremetal] [--runtime auto|none] [--no-extern]
   naxus compile <main.nx> --emit-units <2..64> [--partition hash|di|calls] [--parse-jobs 1..64] -o <directory> [--di-stack] [--timings]
   naxus check <main.nx> [--timings] # IR を生成せずに検査
   naxus layout <main.nx>         # 具体型のサイズ、境界、フィールド位置（バイト）
@@ -304,7 +305,11 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         };
-        let di_stack = args.iter().any(|a| a == "--di-stack");
+        let mode = match codegen::Output::parse(&args[3..]) {
+            Ok(v) => v,
+            Err(e) => return report(Err(e)),
+        };
+        let di_stack = mode.stack() || args.iter().any(|a| a == "--di-stack");
         let storage = if di_stack {
             DiStorage::Stack
         } else {
@@ -378,6 +383,7 @@ fn main() -> ExitCode {
             units,
             parse_jobs,
             partition,
+            mode,
         ));
     }
 
@@ -407,6 +413,7 @@ fn main() -> ExitCode {
             1,
             None,
             "hash",
+            Default::default(),
         ));
     }
 

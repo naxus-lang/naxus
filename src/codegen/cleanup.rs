@@ -174,7 +174,7 @@ define internal ptr @nx.clone.{name}(ptr %src) {{
     .unwrap();
 }
 
-pub(super) fn emit_drop_functions(out: &mut String, di: &ResolvedDi) {
+pub(super) fn declare_clones(out: &mut String) {
     for kind in [
         "map",
         "list_int",
@@ -185,6 +185,8 @@ pub(super) fn emit_drop_functions(out: &mut String, di: &ResolvedDi) {
     ] {
         writeln!(out, "declare ptr @naxus_{kind}_clone(ptr, ptr)").unwrap();
     }
+}
+pub(super) fn emit_drop_functions(out: &mut String, di: &ResolvedDi) {
     let mut names: Vec<_> = di.structs.keys().collect();
     names.sort();
     for name in names {

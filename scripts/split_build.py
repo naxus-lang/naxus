@@ -6,12 +6,43 @@ import json
 import os
 from pathlib import Path
 import shutil
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def runtime_links(parts):
+    """Resolve direct IR dependencies plus references between C objects."""
+    names = set()
+    for part in parts:
+        names.update(re.findall(r"^declare [^@\n]*@([a-zA-Z0-9_]+)\(", part.read_text(), re.M))
+    required = set()
+    for name in names:
+        if name.startswith("nx_io_"):
+            required.update(("io", "core"))
+        if not name.startswith("naxus_"):
+            continue
+        family = name[6:].split("_", 1)[0]
+        required.update({
+            "json": ("json","list","map","rt"),
+            "http": ("http","map","core"),
+            "list": ("list","core"),
+            "map": ("map",), "kv": ("kv",),
+            "pool": ("memory",), "arena": ("memory",),
+            "region": ("memory",), "frame": ("memory",),
+            "decimal": ("rt",),
+            "print": ("console",), "console": ("console",), "report": ("console",)
+        }.get(family, ("core",)))
+    if "rt" in required:
+        required.difference_update(("core", "console"))
+    paths = [ROOT / "runtime" / f"naxus_{name}.c" for name in sorted(required)]
+    if "io" in required and sys.platform == "darwin":
+        paths.append("-liconv")
+    return paths
 
 
 def digest(data):
@@ -77,7 +108,7 @@ class Builder:
         self.tools = json.dumps([identity(self.clang), env]).encode()
         self.split_identity = None
 
-    def build(self, source, output, links, units=4, opt="-O0", stack=False, incremental=False, direct=None, thinlto=False, jobs=1, parse_jobs=1, partition="hash", profile=False, cache_runtime=False):
+    def build(self, source, output, links, units=4, opt="-O0", stack=False, incremental=False, direct=None, thinlto=False, jobs=1, parse_jobs=1, partition="hash", profile=False, cache_runtime=False, no_extern=False):
         """units=1 is an uncached, unsplit reference with the same link inputs."""
         if not 1 <= jobs <= 64 or not 1 <= parse_jobs <= 64:
             raise ValueError("jobs and parse-jobs must be in 1..64")
@@ -137,6 +168,8 @@ class Builder:
                 args.extend(["--partition", partition])
             if profile:
                 args.append("--timings")
+            if no_extern:
+                args.append("--no-extern")
             if stack:
                 args.append("--di-stack")
             if incremental:
@@ -182,6 +215,21 @@ class Builder:
                 warnings = obj.with_suffix(".warnings")
                 if warnings.exists():
                     sys.stderr.buffer.write(warnings.read_bytes())
+            if no_extern:
+                if thinlto:
+                    raise ValueError("--no-extern requires native objects")
+                # Resolve unit-local imports before checking backend helpers.
+                combined = work / "combined.o"
+                command("ld", "-r", *objects, "-o", combined)
+                undefined = subprocess.check_output(["nm", "-u", combined], text=True)
+                if undefined.strip():
+                    raise ValueError("禁止された機械語の外部参照: " + undefined)
+            if links is None:
+                links = runtime_links(parts if direct else [ir])
+                if sys.platform == "darwin":
+                    link_flags.append("-Wl,-dead_strip")
+                else:
+                    link_flags.append("-Wl,--gc-sections")
             if cache_runtime:
                 # Hash exactly what Clang compiles, including expanded headers.
                 links = list(links)
@@ -193,7 +241,7 @@ class Builder:
                         continue
                     part = work / f"runtime{i}.i"
                     obj = work / (path.stem + ".o")
-                    target = [opt] + (["-flto=thin"] if thinlto else [])
+                    target = [opt, "-ffunction-sections", "-fdata-sections"] + (["-flto=thin"] if thinlto else [])
                     command(self.clang, *target, "-E", path, "-o", part)
                     compile_unit(self.clang, [*target, "-c", "-x", "cpp-output"], self.tools, part, obj, runtime_cache)
                     links[i] = obj
@@ -226,20 +274,21 @@ if __name__ == "__main__":
     parser.add_argument("--units", type=int, default=4, help="1 disables splitting and caching")
     parser.add_argument("-O", choices=["0", "2"], default="0")
     parser.add_argument("--di-stack", action="store_true")
+    parser.add_argument("--no-extern", action="store_true")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--direct", action="store_true", default=None, help="split by class (default for 2..64 units)")
     mode.add_argument("--external", action="store_false", dest="direct", help="compare llvm-split instead")
     parser.add_argument("--thinlto", action="store_true", help="use ThinLTO with --direct")
     parser.add_argument("--incremental", action="store_true")
-    parser.add_argument("--link", type=Path, action="append", help="link input, repeatable (default naxus_rt.c)")
+    parser.add_argument("--link", type=Path, action="append", help="link input, repeatable (default: automatic runtime)")
     args = parser.parse_args()
     if args.direct is False and args.units == 1:
         parser.error("--external requires 2..64 units")
     builder = Builder(args.compiler, args.cache)
     try:
-        stats = builder.build(args.source, args.o, args.link or [ROOT / "runtime/naxus_rt.c"],
+        stats = builder.build(args.source, args.o, args.link,
                               args.units, "-O" + args.O, args.di_stack, args.incremental, args.direct, args.thinlto,
-                              args.jobs, args.parse_jobs, args.partition, args.profile, args.cache_runtime)
+                              args.jobs, args.parse_jobs, args.partition, args.profile, args.cache_runtime or args.link is None, args.no_extern)
     except ValueError as error:
         parser.error(str(error))
     except subprocess.CalledProcessError as error:

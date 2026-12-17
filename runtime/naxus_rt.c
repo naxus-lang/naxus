@@ -5,22 +5,15 @@
 #define NX_STRING_COUNT(field, amount) ((void)0)
 #endif
 
-void naxus_report_error(int code) {
-    const char *cause = code == 10 ? "CIntegerRangeError" :
-                        code == 9 ? "InvalidCStringError" :
-                        code == 8 ? "AllocationSizeError" :
-                        code == 6 ? "PoolCapacityError" :
-                        code == 7 ? "InvalidHandleError" :
-                        code == 5 ? "OutOfMemoryError" :
-                        code == 1 ? "before failed" :
-                        code == 2 ? "after failed" :
-                        code == 3 ? "lifecycle open failed" : "unhandled error";
-    fprintf(stderr, "naxus: %s\n", cause);
-}
 #include <stdlib.h>
 #include <string.h>
 
 #include "naxus_string.h"
+
+// Keep the original single-source link contract for manual clang users.
+#ifndef NX_CORE_ONLY
+#include "naxus_console.c"
+#endif
 
 // Owned strings have one allocation, including the empty string. Literal and
 // borrowed views have the same ABI but are never passed to naxus_string_free.
@@ -64,36 +57,6 @@ void naxus_string_free(NaxusString *s) {
     free(s);
 }
 
-void naxus_print_string(const NaxusString *s) {
-    if (s == NULL || s->data == NULL) {
-        putchar('\n');
-        return;
-    }
-    fwrite(s->data, 1, s->len, stdout);
-    putchar('\n');
-}
-
-void naxus_console_log_u64(unsigned long long x) {
-    printf("%llu\n", x);
-}
-
-void naxus_console_log(double x) {
-    printf("%g\n", x);
-}
-
-void naxus_console_log_int(long long x) {
-    printf("%lld\n", x);
-}
-
-void naxus_console_log_string(const NaxusString *s) {
-    if (s == NULL || s->data == NULL) {
-        putchar('\n');
-        return;
-    }
-    fwrite(s->data, 1, s->len, stdout);
-    putchar('\n');
-}
-
 double naxus_string_eq(const NaxusString *a, const NaxusString *b) {
     if (a == NULL || b == NULL) {
         return 0.0;
@@ -110,15 +73,6 @@ double naxus_string_eq(const NaxusString *a, const NaxusString *b) {
     return memcmp(a->data, b->data, a->len) == 0 ? 1.0 : 0.0;
 }
 
-void naxus_console_log_many(int n, double *xs) {
-    for (int i = 0; i < n; i++) {
-        if (i > 0) {
-            printf(" ");
-        }
-        printf("%g", xs[i]);
-    }
-    printf("\n");
-}
 // Three words of caller storage: cached length + 1, scalar index, byte offset.
 // Invalid input consumes one byte and yields the replacement character.
 static size_t scalar_width(const unsigned char *s, size_t n) {
@@ -319,7 +273,9 @@ NaxusString *naxus_string_concat(const NaxusString *a, const NaxusString *b) {
     return out;
 }
 
+#ifndef NX_CORE_ONLY
 #include "naxus_decimal.h"
+#endif
 
 // C ABI conversions. Owned strings and literal storage have a trailing zero.
 const char *naxus_c_str(const NaxusString *s) {

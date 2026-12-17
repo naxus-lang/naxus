@@ -10,6 +10,24 @@ LLVM 上で動く小さな言語のコンパイラです。**表面構文は Typ
 
 **naxus 本体（Rust）は LLVM にリンクしません。** `.nx` からテキストの LLVM IR（`.ll`）を出し、実行は mise 入りの `lli` / `clang` などに任せます。
 
+## M20 の出力と依存制約
+
+通常の入口は main、DI は Arena です。未使用のメソッドも型検査し、入口から参照されるメソッド・コールバック・解放処理だけを出力します。次の例はリポジトリ直下で実行します。
+
+```sh
+mise run build
+python3 -B scripts/split_build.py examples/decimal/main.nx --compiler target/debug/naxus --units 1 -O2 -o out/decimal
+python3 -B scripts/standalone.py examples/bench/main.nx --entry host --no-extern -o out/bench.o
+python3 -B scripts/standalone.py scripts/m20/virt/main.nx --entry baremetal -o out/virt.elf
+qemu-system-aarch64 -M virt -cpu cortex-a53 -nographic -monitor none -kernel out/virt.elf
+```
+
+- `--entry host` は `int32_t naxus_run(double *out)` を公開します。正常時は 0 を返し、書き込み可能な out に結果を格納します。NULL は -1、その他の失敗は非ゼロです。呼び出しごとに DI を初期化・解放します。ホストが提供する外部関数の動作はホストの責任です。
+- `--entry baremetal` は QEMU virt の AArch64 ELF 用です。DI は Stack です。サンプルは UART に Hello Naxus を出力し、42 が返れば ! を加えて待機します。手動起動時は別の端末からプロセスを終了してください。`mise run check-m20` は QEMU を自動終了します。
+- `compile` は IR まで生成します。`--runtime none` は Naxus ランタイムへの呼び出しを拒否します。`--no-extern` は Stack DI を選び、外部参照を拒否します。機械語の検査には standalone.py または split_build.py を使います。システムの通常起動処理は別です。
+- `import { NoHeap } from 'stdlib/effects/no-heap.nx';` の後、class またはメソッドに `@NoHeap()` を付けます。同じディレクトリの no-os.nx と no-runtime.nx には `@NoOs()` と `@NoRuntime()` があります。検査対象はメソッドとその推移呼び出しです。DI 配置はビルド設定で指定します。未確認の外部操作を保守的に拒否します。
+- [ADR 0069](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0069-runtime-and-entry.md) に対象範囲と制限をまとめています。
+
 ## 確保先を選択する
 
 通常の `new` は既定のまま使えます。容量の見当が付く場合は `rows.reserve(1000);` で合計 1,000 件以上の格納領域を予約できます。[実行例](examples/allocators/main.nx) では外側の List に独立した値を取り出します。
@@ -208,7 +226,7 @@ mise run bench-split-runtime
 - 開発用の既定は直接分割（`--units 4 -O0`）です。実行速度を優先する場合は一括ビルド（`--units 1 -O2`）を推奨します。分割時のオブジェクトは `.naxus/cache/objects-v1/` に保存します。
 - 直接分割（`--direct`）では Naxus がクラスを振り分けて `unit0.ll` から順に生成します。比較用の `--external` を指定すると一括出力に `llvm-split` を適用します。どちらも全体の意味解析を行い、最後に毎回リンクします。
 - `--di-stack` は両方式で使用できます。`--incremental` は一括 IR を保存するため直接分割とは併用できません。従来の外部分割と組み合わせる場合は `--external --incremental` を指定します。
-- 既定では `runtime/naxus_rt.c` をリンクします。追加のランタイムが必要な場合は `--link runtime/naxus_rt.c --link runtime/naxus_list.c` のように、必要な入力をすべて指定します。
+- 既定では使用した機能と C オブジェクト間の参照からランタイムを選び、前処理後の内容でキャッシュします。追加のランタイムが必要な場合は `--link runtime/naxus_rt.c --link runtime/naxus_list.c` のように、必要な入力をすべて指定します。
 
 #### 並列度と配置を指定する
 

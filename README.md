@@ -31,8 +31,39 @@ async run() {
 - 組み込み Tuple とタプル式を廃止しました。[分割代入](examples/destructure/main.nx)と名前付きのフィールドを使用してください。
 - ファイル先頭の `type Op = (n: int) => int;` とローカルの `let f: Op = n => n + offset;` を使用できます。関数の実体は呼び出し時に静的に展開します。末尾で関数を返すファクトリにも対応します。スカラーを返す同期関数は `let op: Op = flag ? add : sub;` のように実行時に選択できます。コレクションへの格納には未対応です。
 - Future は最初の駆動まで本体を実行しません。同期入口からは `Task.run(this.load(1))`、async 内では `await this.load(1)` を使います。Future の未消費と二重取得を診断します。
-- `Task.spawn` は同じブロックの子を登録します。指定した子の完了を待ち、残る子はブロックを抜ける前に回収します。件数が実行時に決まる場合は `let results = await Task.all(xs.map(x => this.work(x)));` で結果を List として取得できます。単一のスカラー引数、明示したスカラー結果型、メソッド直下の yield に対応します。固定個数のグループは単一スレッドの FIFO と親のスタックを使用します。子の明示的な `await Task.yield()` で順番を譲ります。処理を切り替えられる範囲や制約は [ADR 0073](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0073-lexical-functions-and-async.md) を参照してください。
+- `Task.spawn` は同じブロックの子を登録します。指定した子の完了を待ち、残る子はブロックを抜ける前に回収します。件数が実行時に決まる場合は `let results = await Task.all(xs.map(x => this.work(x)));` で結果を List として取得できます。引数は 1 個で、戻り値の型を明示します。分岐やループ内で子ごとに異なる回数だけ中断できます。この経路の引数・結果・ローカルには int、double、boolean が使えます。[例](examples/async-state/main.nx) を参照してください。固定個数の Task.all と Task.spawn は入れ子にも対応します。固定個数のグループは単一スレッドの FIFO と親のスタックを使用します。子の明示的な `await Task.yield()` で順番を譲ります。処理を切り替えられる範囲や制約は [ADR 0073](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0073-lexical-functions-and-async.md) を参照してください。
 - `mise run check-m22` は LLVM、ASan・UBSan、確保失敗、直接分割、ThinLTO、AArch64 QEMU を検証します。`mise run perf-async` は非同期専用の測定です。
+
+## M22.5 の待機とキャンセル
+
+[動作例](examples/async-events/main.nx) と [時計の差し替え](examples/async-clock/main.nx) を用意しています。
+
+```nx
+let controller = new AbortController();
+let task = Task.spawn(Task.sleep(1000, controller.signal));
+await Task.yield();
+controller.abort();
+await task;
+```
+
+最後の await は AbortError になります。個別の処理には `task.cancel()`、期限には `await this.load(id).timeout(3000)` を使います。時間の単位はミリ秒です。要求後も、実行中のファイル操作がバッファの使用を終えるまで回収を待ちます。
+
+- `Task.readTextAsync(path)`、`Task.writeTextAsync(path, text)`、`Task.readLinesAsync(path)` は UTF-8 を扱います。書き込みは上書きです。DI では `import { AsyncFiles } from 'stdlib/io/async-files';` を使います。
+- `for await (let line of lines)` は 1 行ごとに処理し、break と return で終了できます。自作の列には `async *numbers(): AsyncStream<int>` と `yield` を使います。
+- `Task.readSocketAsync(fd)` は接続済みの POSIX ソケットから最大 4,096 バイトを UTF-8 文字列として読み、EOF で空文字を返します。受信単位が不正な UTF-8 の場合は失敗します。`Task.writeSocketAsync(fd, text)` は部分送信を処理します。元の記述子は呼び出し側が管理します。
+- TCP は `await Task.listenAsync("127.0.0.1", 0)` で待ち受け、`Task.socketPort(listener)` でポート番号を取得できます。`await Task.connectAsync(host, port)` と `await Task.acceptAsync(listener)` が返す int は実行スレッド内の管理番号です。作成元の呼び出しが終了するまでに使い、`Task.closeSocket(socket)` で閉じます。閉じ忘れた場合は呼び出し終了時に回収します。
+- `await Task.writeBytesAsync(socket, bytes)` は List<int> の各値を 0〜255 に限定します。`await Task.readBytesAsync(socket)` は最大 4,096 バイトの List<int> を返し、EOF は空リストです。テキストとバイナリの読み書きは管理番号と接続済みの POSIX 記述子の両方を受け付けます。
+- TLS は `connectTlsAsync(host, port)` と `acceptTlsAsync(listener, certPath, keyPath)` を await します。クライアントは信頼チェーンとホスト名または IP アドレスを検証します。サーバーは PEM 形式の証明書チェーンと秘密鍵を読みます。TLS の同一接続では読み書きを一つずつ await してください。
+- `Task.race([this.a(), this.b()])` は同じ結果型の最初の完了を採用します。`let {a, b} = await Task.allSettled({a: this.a(), b: this.b()});` では `if (a.ok)` の内側で a.value、else 内で a.error を取得できます。スカラーのほか、所有する文字列、List、Map、構造体も扱えます。
+- クロージャは配列リテラルまたは `new List<(x: int) => int>{}` に登録して `for (let handler of handlers)` で列挙できます。型付き List では分岐やループ内の add、同じクラスのメソッドへの引数・戻り値に対応します。登録時の int、double、boolean、string の値をコピーします。捕捉値の変更、this、借用の保持はできません。
+
+ファイル操作と名前解決では、最初の依頼で実行スレッドごとにワーカーを 1 本起動し、同時に処理する依頼が増えた場合だけ最大 4 本まで増やします。メソッドをまたいで再利用し、通常は `main` または `naxus_run` の終了時に回収します。同期処理やタイマーだけのときは起動しません。
+
+C ホストが複数の `naxus_run` で再利用する場合は、[runtime/naxus_async.h](runtime/naxus_async.h) の `nx_async_runtime_enter()` を最初の呼び出し前に、`nx_async_runtime_leave()` を最後の呼び出し後に実行します。同じスレッドで対にし、エラー時にも必ず終了してください。対象はファイル操作または名前解決用のワーカーを含むビルドです。ホスト入口の並行呼び出しの安全性は保証しません。
+
+通常は `scripts/split_build.py` の runtime_links が必要なランタイムを選びます。生成 IR に含まれる操作に応じてファイル、行の列挙、ソケットの未使用経路を除外します。手動リンクではイベントを使う場合に runtime/naxus_async.c、core、console、-pthread と -DNX_ASYNC_EVENTS を追加してください。TCP、バイナリ操作には追加で list と -DNX_ASYNC_NET、TLS には -DNX_ASYNC_TLS と OpenSSL 3 の -lssl -lcrypto が必要です。独自のインストール先は OPENSSL_DIR で指定できます。組み込みでは `--entry baremetal --async-driver clock` と [時計用ヘッダ](runtime/naxus_clock.h) を使用できます。外部依存を一切許可しない --no-extern とは併用できません。
+
+`mise run check-m225` で LLVM 検証、ASan・UBSan、失敗時の解放、タイマーの分布、ソケットの部分転送、ループバック TCP と TLS、ファイル、DI、QEMU（仮想時計と AArch64 カウンタ） を確認します。詳細は [ADR 0074](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0074-async-io-and-cancellation.md) に記載しています。
 
 ## M21 の並列処理
 
@@ -582,6 +613,8 @@ class App {
 |---|---|---|
 | 日常の回帰確認 | `mise run perf-quick` | Naxus 単体。変更前との比較は `mise run perf-compare -- HEAD --quick` |
 | 通常の言語比較 | `mise run perf-languages` | Naxus、C、C++23、Rust、Go |
+| 非同期ランタイムの比較 | `mise run perf-async-runtime` | タイマー、ファイル、ソケット、中止、行の列挙、大量登録の反復時間とサイズ |
+| 非同期処理の言語比較 | `mise run perf-async-languages` | Naxus、C++、Rust、Go、TypeScript、C# |
 | 全言語比較 | `mise run perf-languages-all` | 通常の 5 言語に TypeScript、C#、Java を加えた 8 言語 |
 | ビルドが重くなる条件 | `mise run perf-stress` | Naxus と Rust。型の種類、derive、LTO、依存関係、変更箇所ごとに比較 |
 

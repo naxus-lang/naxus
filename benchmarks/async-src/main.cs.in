@@ -1,0 +1,49 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+
+// Keep continuations on one thread, just like the other executors.
+sealed class Loop : SynchronizationContext {
+    readonly Queue<(SendOrPostCallback, object)> ready = new();
+    public override void Post(SendOrPostCallback f, object state) => ready.Enqueue((f, state));
+
+    static readonly long[] Expected = { @EXPECTED@ };
+    static async Task<long> Child(long n) {
+        long v = n;
+        for (long i=0; i<@LIMIT@; i++) {
+            v = (v*33+i+17) & 2147483647;
+            await Task.Yield();
+        }
+        return v;
+    }
+    static async Task<long> Batch() {
+        var jobs = new Task<long>[@WIDTH@];
+        for (int i=0; i<jobs.Length; i++) jobs[i] = Child(i+1);
+        var values = await Task.WhenAll(jobs);
+        long sum = 0;
+        for (int i=0; i<values.Length; i++) {
+            if (values[i] != Expected[i]) throw new Exception("result");
+            sum += values[i];
+        }
+        return sum;
+    }
+    static async Task Run() {
+        for (int i=0; i<@WARMUP@; i++) if (await Batch() != @ANSWER@) throw new Exception("warmup");
+        var start = Stopwatch.GetTimestamp();
+        long sum = 0;
+        for (int i=0; i<@ROUNDS@; i++) sum += await Batch();
+        Console.WriteLine($"{sum} {(long)Stopwatch.GetElapsedTime(start).TotalNanoseconds}");
+    }
+    static void Main() {
+        var loop = new Loop();
+        SetSynchronizationContext(loop);
+        var task = Run();
+        while (!task.IsCompleted) {
+            var (f, state) = loop.ready.Dequeue();
+            f(state);
+        }
+        task.GetAwaiter().GetResult();
+    }
+}

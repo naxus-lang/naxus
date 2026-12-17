@@ -240,7 +240,7 @@ fn print_usage() {
 naxus — `.nx` から LLVM IR を出力（コンパイラ本体は LLVM にリンクしない）
 
 使い方:
-  naxus compile <main.nx> [-o <output.ll>] [--di-stack] [--timings] [--incremental]\n    [--entry main|host|baremetal] [--runtime auto|none] [--no-extern]
+  naxus compile <main.nx> [-o <output.ll>] [--di-stack] [--timings] [--incremental]\n    [--entry main|host|baremetal] [--runtime auto|none] [--no-extern] [--async-driver clock]
   naxus compile <main.nx> --emit-units <2..64> [--partition hash|di|calls] [--parse-jobs 1..64] -o <directory> [--di-stack] [--timings]
   naxus check <main.nx> [--timings] # IR を生成せずに検査
   naxus layout <main.nx>         # 具体型のサイズ、境界、フィールド位置（バイト）

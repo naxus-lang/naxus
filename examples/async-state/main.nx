@@ -1,0 +1,22 @@
+class App {
+  async work(n: int): Future<int> {
+    let value = n;
+    for (let i = 0; i < n; i = i + 1) {
+      value = value + 1;
+      await Task.yield();
+    }
+    return value;
+  }
+
+  async run() {
+    let inputs = new List<int>{};
+    inputs.add(3);
+    inputs.add(1);
+    inputs.add(2);
+    let results = await Task.all(inputs.map(n => this.work(n)));
+    for (let i = 0; i < results.length(); i = i + 1) {
+      console.log(results[i]);
+    }
+    return 0.0;
+  }
+}

@@ -18,6 +18,7 @@ pub struct Output {
     entry: Entry,
     none: bool,
     strict: bool,
+    clock: bool,
 }
 impl Output {
     pub fn parse(args: &[String]) -> Result<Self, String> {
@@ -44,6 +45,7 @@ impl Output {
                         _ => return Err("--runtime auto|none".into()),
                     }
                 }
+                "--async-driver" if args.next().is_some_and(|v| v == "clock") => out.clock = true,
                 "--no-extern" => out.strict = true,
                 "--emit-units" | "--partition" | "--parse-jobs" | "-o" | "--output" => {
                     args.next().ok_or_else(|| format!("{a} に値が必要です"))?;
@@ -52,13 +54,22 @@ impl Output {
                 _ => return Err(format!("不明なオプション: {a}")),
             }
         }
+        if out.clock && (out.strict || out.entry == Entry::Main) {
+            return Err(
+                "--async-driver clock は外部時計を提供する host / baremetal で使ってください"
+                    .into(),
+            );
+        }
         if out.entry == Entry::Bare {
             out.none = true;
         }
         Ok(out)
     }
     pub fn key(self) -> u8 {
-        self.entry as u8 | (self.none as u8) << 2 | (self.strict as u8) << 3
+        self.entry as u8
+            | (self.none as u8) << 2
+            | (self.strict as u8) << 3
+            | (self.clock as u8) << 4
     }
     pub fn stack(self) -> bool {
         self.strict || self.entry == Entry::Bare
@@ -88,7 +99,12 @@ impl Output {
             }
             if matches!(
                 name.as_str(),
-                "main" | "__naxus_user_main" | "naxus_run" | "_start"
+                "main"
+                    | "__naxus_user_main"
+                    | "naxus_run"
+                    | "_start"
+                    | "nx_async_runtime_enter"
+                    | "nx_async_runtime_leave"
             ) {
                 return Err(format!("予約された入口と外部シンボルが衝突します: {name}"));
             }
@@ -202,6 +218,13 @@ impl Output {
             self.check_contracts(di, &graph)?;
         }
         let live = trace(&graph, root, |sym| {
+            if self.clock && matches!(sym, "nx_async_net" | "nx_async_tls") {
+                return Err("時計ドライバでは非同期 I/O を利用できません".into());
+            }
+            if self.clock && matches!(sym, "nx_async_cmd" | "nx_async_wake") {
+                return Ok(());
+            }
+
             if self.strict
                 || (self.none && runtime_symbol(sym))
                 || (self.entry == Entry::Bare && sym != "nx_uart_write")
@@ -227,6 +250,17 @@ impl Output {
             }
             Ok(())
         })?;
+        // Only reachable file and resolver calls need a worker lifetime.
+        // Keep it outside method cleanup, including on early/error returns.
+        let workers = live.contains("nx_async_net")
+            || live.contains("nx_async_tls")
+            || (live.contains("nx_async_cmd")
+                && !self.clock
+                && live.iter().filter_map(|name| graph.get(name)).any(|body| {
+                    body.lines()
+                        .filter_map(async_opcode)
+                        .any(|op| matches!(op, "2" | "3" | "4"))
+                }));
         let mut kept = Vec::with_capacity(modules.len());
         for (unit, functions) in modules.iter().zip(defs) {
             let mut body = String::with_capacity(unit.body.len());
@@ -242,6 +276,39 @@ impl Output {
                     continue;
                 }
                 if !live.contains(name) {
+                    continue;
+                }
+                if self.clock {
+                    for op in func.lines().filter_map(async_opcode) {
+                        if !matches!(
+                            op,
+                            "1" | "7"
+                                | "8"
+                                | "9"
+                                | "10"
+                                | "11"
+                                | "12"
+                                | "16"
+                                | "17"
+                                | "18"
+                                | "21"
+                                | "99"
+                        ) {
+                            return Err("時計ドライバでは非同期 I/O を利用できません".into());
+                        }
+                    }
+                }
+                if workers && name == root {
+                    for line in func.lines() {
+                        if line.trim_start().starts_with("ret i32 ") {
+                            body.push_str("  call void @nx_async_runtime_leave()\n");
+                        }
+                        body.push_str(line);
+                        body.push('\n');
+                        if line == "entry:" {
+                            body.push_str("  call void @nx_async_runtime_enter()\n");
+                        }
+                    }
                     continue;
                 }
                 if self.host() && name != root && !func.starts_with("define internal ") {
@@ -263,6 +330,11 @@ impl Output {
             h.push_str(line);
             h.push('\n');
         }
+        if workers {
+            h.push_str(
+                "declare void @nx_async_runtime_enter()\ndeclare void @nx_async_runtime_leave()\n",
+            );
+        }
         for (u, b) in modules.iter_mut().zip(kept) {
             u.body = b;
         }
@@ -275,8 +347,14 @@ impl Output {
     }
 }
 
+fn async_opcode(line: &str) -> Option<&str> {
+    let (_, args) = line.split_once("@nx_async_cmd(")?;
+    let (_, args) = args.split_once(", i32 ")?;
+    Some(args.split_once(',')?.0)
+}
+
 fn runtime_symbol(name: &str) -> bool {
-    name.starts_with("naxus_") || name.starts_with("nx_io_")
+    name.starts_with("naxus_") || name.starts_with("nx_io_") || name.starts_with("nx_async_")
 }
 
 fn functions(body: &str) -> Result<Vec<(&str, &str)>, String> {

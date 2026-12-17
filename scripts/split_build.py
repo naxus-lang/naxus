@@ -18,10 +18,22 @@ ROOT = Path(__file__).resolve().parents[1]
 def runtime_links(parts):
     """Resolve direct IR dependencies plus references between C objects."""
     names = set()
+    operations = set()
     for part in parts:
-        names.update(re.findall(r"^declare [^@\n]*@([a-zA-Z0-9_]+)\(", part.read_text(), re.M))
+        text = part.read_text()
+        names.update(re.findall(r"^declare [^@\n]*@([a-zA-Z0-9_]+)\(", text, re.M))
+        if "@nx_async_cmd(" in text:
+            # Keep all drivers for a non-constant opcode or an unknown ABI.
+            for line in text.splitlines():
+                if "@nx_async_cmd(" not in line or line.startswith("declare "):
+                    continue
+                op = re.search(r"@nx_async_cmd\([^,]+, i32 (\d+),", line)
+                operations.add(int(op[1]) if op else None)
     required = set()
     for name in names:
+        if name.startswith("nx_async_"):
+            required.update(("async", "core"))
+            continue
         if name.startswith("naxus_threads_"):
             required.add("threads")
             continue
@@ -40,12 +52,35 @@ def runtime_links(parts):
             "decimal": ("rt",),
             "print": ("console",), "console": ("console",), "report": ("console",)
         }.get(family, ("core",)))
+    network = bool(names & {"nx_async_net", "nx_async_tls"})
+    if network:
+        required.add("list")
     if "rt" in required:
         required.difference_update(("core", "console"))
     paths = [ROOT / "runtime" / f"naxus_{name}.c" for name in sorted(required)]
     if "io" in required and sys.platform == "darwin":
         paths.append("-liconv")
-    if "threads" in required:
+    if "async" in required:
+        paths.append("-DNX_ASYNC_EVENTS")
+        if operations and operations <= set(range(1,22)) | {99}:
+            if 4 not in operations:
+                paths.append("-DNX_ASYNC_LINES=0")
+            if not network and not operations.intersection((2,3,4)):
+                paths.append("-DNX_ASYNC_FILES=0")
+            if not network and not operations.intersection((5,6)):
+                paths.append("-DNX_ASYNC_SOCKETS=0")
+    if network:
+        paths.append("-DNX_ASYNC_NET")
+    if "nx_async_tls" in names:
+        paths.append("-DNX_ASYNC_TLS")
+        prefix = os.environ.get("OPENSSL_DIR")
+        if not prefix and sys.platform == "darwin":
+            prefix = next((p for p in ("/opt/homebrew/opt/openssl@3", "/usr/local/opt/openssl@3")
+                           if Path(p).is_dir()), None)
+        if prefix:
+            paths.extend(["-I"+prefix+"/include", "-L"+prefix+"/lib"])
+        paths.extend(["-lssl", "-lcrypto"])
+    if "threads" in required or "async" in required:
         paths.append("-pthread")
     return paths
 
@@ -247,6 +282,7 @@ class Builder:
                     part = work / f"runtime{i}.i"
                     obj = work / (path.stem + ".o")
                     target = [opt, "-ffunction-sections", "-fdata-sections"] + (["-flto=thin"] if thinlto else [])
+                    target.extend(flag for flag in links if isinstance(flag,str) and flag.startswith(("-DNX_ASYNC_", "-I")))
                     command(self.clang, *target, "-E", path, "-o", part)
                     compile_unit(self.clang, [*target, "-c", "-x", "cpp-output"], self.tools, part, obj, runtime_cache)
                     links[i] = obj

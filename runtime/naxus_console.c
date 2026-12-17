@@ -2,6 +2,15 @@
 #include "naxus_string.h"
 
 void naxus_report_error(int code) {
+#ifdef NX_ASYNC_EVENTS
+    if (code < 0) {
+        const char *cause = code == -11 ? "TimeoutError" :
+                            code == -12 ? "AbortError" :
+                            code == -5 ? "OutOfMemoryError" : "AsyncIoError";
+        fprintf(stderr, "naxus: %s\n", cause);
+        return;
+    }
+#endif
     const char *cause = code == 10 ? "CIntegerRangeError" :
                         code == 9 ? "InvalidCStringError" :
                         code == 8 ? "AllocationSizeError" :

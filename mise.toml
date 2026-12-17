@@ -713,3 +713,18 @@ run = "python3 -B scripts/check-m22.py"
 [tasks.perf-async]
 description = "即時完了、中断再開、64 件の待機、失敗時の破棄を個別に測定"
 run = "python3 -B benchmarks/perf.py --async-only"
+
+[tasks.perf-async-languages]
+description = "非同期処理の言語比較（Naxus、C++、Rust、Go、TypeScript、C#）"
+run = "python3 -B benchmarks/async_languages.py --mise"
+
+[tasks.check-m225]
+description = "イベント待機、期限、キャンセル、I/O、非同期列挙と仮想時計の検証"
+depends = ["build"]
+run = "python3 -B scripts/check-m225.py"
+
+[tasks.perf-async-runtime]
+description = "同じ IR でイベント処理、行の列挙、大量の待機登録を交互に比較"
+run = """
+cargo build --release --locked && python3 -B benchmarks/async_runtime.py
+"""

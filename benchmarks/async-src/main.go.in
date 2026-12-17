@@ -1,0 +1,41 @@
+package main
+
+import (
+    "fmt"
+    "runtime"
+    "sync"
+    "time"
+)
+
+func child(n int64) int64 {
+    v := n
+    for i := int64(0); i < @LIMIT@; i++ {
+        v = (v*33+i+17) & 2147483647
+        runtime.Gosched()
+    }
+    return v
+}
+
+func batch() int64 {
+    var jobs sync.WaitGroup
+    var results [@WIDTH@]int64
+    for i := range results {
+        jobs.Go(func() { results[i] = child(int64(i+1)) })
+    }
+    jobs.Wait()
+    var sum int64
+    for i, expected := range [...]int64{@EXPECTED@} {
+        if results[i] != expected { panic("result") }
+        sum += results[i]
+    }
+    return sum
+}
+
+func main() {
+    runtime.GOMAXPROCS(1)
+    for i := 0; i < @WARMUP@; i++ { if batch() != @ANSWER@ { panic("warmup") } }
+    start := time.Now()
+    var sum int64
+    for i := 0; i < @ROUNDS@; i++ { sum += batch() }
+    fmt.Println(sum, time.Since(start).Nanoseconds())
+}

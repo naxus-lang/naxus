@@ -1,0 +1,10 @@
+class App {
+  async child(n: int): Future<int> {
+@BODY@  }
+
+  async run() {
+    @START@
+    @CHECKS@
+    return double(@SUM@);
+  }
+}

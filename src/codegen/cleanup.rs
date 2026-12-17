@@ -419,6 +419,7 @@ impl FnEmit<'_> {
     // The normal lexical unwind only knows about bindings emitted so far.
     pub(super) fn finish_group(&mut self) -> Result<(), String> {
         let plan = self.group.take().ok_or("missing task group")?;
+        self.group = plan.parent;
         let prelude = &mut self.blocks[plan.prelude].insts;
         let branch = prelude.pop().ok_or("missing task dispatch")?;
         for owner in &self.cleanup.locals[plan.first..] {
@@ -435,6 +436,10 @@ impl FnEmit<'_> {
         prelude.push(branch);
         let saved = self.cur_block;
         for (block, pos, mark) in plan.failures.into_iter().rev() {
+            if let Some(parent) = &mut self.group {
+                // This failure also needs the drops for later outer siblings.
+                parent.failures.push((block, pos, usize::MAX));
+            }
             self.cur_block = block;
             let tail = self.blocks[block].insts.split_off(pos);
             self.emit_drops(mark);

@@ -1,0 +1,6 @@
+    let v = n;
+    for (let i=0; i<@LIMIT@; i=i+1) {
+      v = (v*33+i+17) & 2147483647;
+      await Task.yield();
+    }
+    return v;

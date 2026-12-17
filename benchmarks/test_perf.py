@@ -4,6 +4,7 @@ from pathlib import Path
 import unittest
 from tempfile import TemporaryDirectory
 
+from async_languages import CASES, LANGUAGES, parse, render, workload
 from adapter import HERE, fingerprint, inputs
 from measure import paired
 from programs import EXT, expected, filename, generate, source
@@ -16,6 +17,39 @@ from report import compare, markdown, verdict
 
 class Regression(unittest.TestCase):
     rules = json.loads((HERE / "thresholds.json").read_text())
+
+    def test_async_workloads(self):
+        self.assertEqual(workload("immediate", 2)["expected"], [1, 2])
+        self.assertEqual(workload("staggered", 2)["expected"], [50, 2757])
+        self.assertEqual(workload("staggered", 64)["yields"], 2080)
+        self.assertEqual(workload("yield", 64)["yields"], 512)
+        self.assertEqual(workload("mapped", 64)["expected"], workload("staggered", 64)["expected"])
+        self.assertIn("inputs.map", render("main.nx", workload("mapped", 4), 1, 0))
+        for case in CASES:
+            spec = workload(case, 4)
+            for lang in LANGUAGES:
+                text = render(filename(lang, 0), spec, 100, 10)
+                self.assertNotIn("@", text)
+                self.assertIn(str(spec["expected"][-1]), text)
+            self.assertNotIn("@", render("host.c", spec, 100, 10))
+        self.assertNotIn("yield", render("main.nx", workload("immediate", 2), 10, 1))
+
+    def test_async_cpp(self):
+        self.assertIn("cpp", LANGUAGES)
+        for case in CASES:
+            spec = workload(case, 2)
+            spec["descriptors"] = [7, 11, 13, 19]
+            text = render("main.cpp", spec, 12, 3)
+            self.assertIn(f"#define CASE_{case.upper()} 1", text)
+            self.assertIn(f"i < {spec['limit']};", text)
+            if case == "socket":
+                self.assertIn("fds[] = {7, 11, 13, 19}", text)
+
+    def test_async_output(self):
+        self.assertEqual(parse("42 1234567\n", 42), 1.234567)
+        for text in ("42", "42 -1", "41 5", "42 5 junk"):
+            with self.assertRaises(RuntimeError):
+                parse(text, 42)
 
     def test_absolute_floor(self):
         self.assertEqual(verdict("full_ms", [1]*11, [1.2]*11, self.rules), "OK")

@@ -101,7 +101,31 @@ impl Parser {
             return None;
         };
         match receiver.as_str() {
-            "Task" => return Some(&["all", "spawn", "run", "yield"]),
+            "Task" => {
+                return Some(&[
+                    "all",
+                    "spawn",
+                    "run",
+                    "yield",
+                    "sleep",
+                    "race",
+                    "allSettled",
+                    "readTextAsync",
+                    "writeTextAsync",
+                    "readLinesAsync",
+                    "readSocketAsync",
+                    "writeSocketAsync",
+                    "listenAsync",
+                    "connectAsync",
+                    "acceptAsync",
+                    "connectTlsAsync",
+                    "readBytesAsync",
+                    "writeBytesAsync",
+                    "acceptTlsAsync",
+                    "socketPort",
+                    "closeSocket",
+                ]);
+            }
             "Thread" => return Some(&["scope"]),
             "MemoryOrder" => return Some(&["Relaxed", "Acquire", "Release", "AcqRel", "SeqCst"]),
             "Parallel" => return Some(&["invoke", "forEach", "map", "filter", "sum", "count"]),
@@ -680,8 +704,14 @@ impl Parser {
 
     fn parse_method(&mut self) -> Result<MethodDecl, ParseError> {
         let decorators = self.parse_decorators()?;
-        let is_async = self.word("async") && matches!(self.token_at(1), Some(Token::Ident(_)));
+        let generator =
+            self.word("async") && matches!(self.token_at(1), Some(Token::Op(op)) if op=="*");
+        let is_async =
+            generator || self.word("async") && matches!(self.token_at(1), Some(Token::Ident(_)));
         if is_async {
+            self.advance();
+        }
+        if generator {
             self.advance();
         }
         self.flow = is_async;
@@ -697,6 +727,13 @@ impl Parser {
             None
         };
         let body = self.parse_block()?;
+        if generator
+            != return_type_name
+                .as_deref()
+                .is_some_and(|s| s.starts_with("AsyncStream<"))
+        {
+            return Err(self.err_here("async * と AsyncStream<T> を一緒に指定してください"));
+        }
         Ok(MethodDecl {
             is_async,
             flow: self.flow,
@@ -919,6 +956,25 @@ impl Parser {
     }
 
     fn parse_stmt(&mut self) -> Result<Stmt, ParseError> {
+        if self.word("break") && self.token_at(1) == Some(&Token::Semi) {
+            self.advance();
+            self.advance();
+            return Ok(Stmt::Expr(Expr::Call {
+                callee: "#stream.break".into(),
+                args: vec![],
+            }));
+        }
+
+        if self.word("yield") && self.token_at(1) != Some(&Token::LParen) {
+            self.advance();
+            let value = self.parse_expr()?;
+            self.expect(&Token::Semi, ";")?;
+            return Ok(Stmt::Expr(Expr::Call {
+                callee: "#produce".into(),
+                args: vec![value],
+            }));
+        }
+
         if matches!(self.token_at(0), Some(Token::Ident(n)) if n=="unsafe")
             && self.token_at(1) == Some(&Token::LBrace)
         {
@@ -1318,6 +1374,41 @@ impl Parser {
 
     fn parse_for_stmt(&mut self) -> Result<Stmt, ParseError> {
         self.advance();
+        let stream = self.word("await");
+        if stream {
+            self.advance();
+        }
+        if stream || matches!(self.token_at(3),Some(Token::Ident(w)) if w=="of") {
+            self.flow = true;
+            self.expect(&Token::LParen, "(")?;
+            self.expect(&Token::Let, "let")?;
+            let name = self.expect_ident("要素名")?;
+            if !self.word("of") {
+                return Err(self.err_here("of が必要です"));
+            }
+            self.advance();
+            let source = self.parse_expr()?;
+            self.expect(&Token::RParen, ")")?;
+            let body = self.parse_block()?;
+            return Ok(Stmt::For {
+                init: Some(Box::new(Stmt::Let {
+                    name,
+                    type_ann: None,
+                    init: Some(Expr::Call {
+                        callee: if stream {
+                            "#stream".into()
+                        } else {
+                            "#each".into()
+                        },
+                        args: vec![source],
+                    }),
+                })),
+                cond: None,
+                step: None,
+                body,
+            });
+        }
+
         self.expect(&Token::LParen, "(")?;
         let init = if self.check(&Token::Semi) {
             self.advance();
@@ -1649,6 +1740,15 @@ impl Parser {
         let span = self.current_span();
         self.expect(&Token::New, "new")?;
         let ty = self.parse_type_ref(self.in_field_map)?;
+        if ty.name == "AbortController" && self.check(&Token::LParen) {
+            self.flow = true;
+            self.advance();
+            self.expect(&Token::RParen, ")")?;
+            return Ok(Expr::Call {
+                callee: "#controller".into(),
+                args: vec![],
+            });
+        }
         if matches!(
             ty.name.as_str(),
             "Atomic" | "Mutex" | "Channel" | "ThreadPool"

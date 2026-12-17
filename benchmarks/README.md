@@ -138,3 +138,71 @@ compute は 65,536 要素を 4 周し、各要素で 256 回の剰余計算を�
 `mise run perf-async -- --runs 5` は同じ測定基盤で即時完了、2 件が各 8 回中断、64 件が各 2 回中断、64 件が 1〜64 回ずつ中断、所有値を持つ子の失敗を分けて測ります。前二者は 1 万回、残りは 1,000 回を反復します。成功時は各結果と合計を検算し、失敗時は終了値 1 を確認します。失敗の測定にはエラー報告も含みます。別ビルドで未解放の確保がないことを確認します。同じ回数の空の中断は除去できるため、回数の異なる staggered も測ります。最適化で定数化できる例のため、実 I/O の待ち時間を表す数値ではありません。
 
 非同期未使用時は `mise run perf-compare -- 144049f --sizes 100 --runs 11` で比較します。旧版で新しい構文は解析できないため、非同期の負荷はこの比較に含めません。
+
+## 非同期処理の言語別測定
+
+```sh
+mise run perf-async-languages
+mise run perf-async-languages -- --languages naxus rust go --cases staggered --sizes 2 64 --rounds 1000 --runs 5
+mise run perf-history
+```
+
+M22.5 の比較元となる M22 の協調実行を測ります。既定は Naxus、C++、Rust、Go、TypeScript、C# の 6 言語で、各 2 件・64 件の子を一括で起動し、全件を回収します。immediate は中断なし、yield は全員が 8 回、staggered と mapped は子ごとに 1〜件数回だけ中断します。mapped では Naxus の入力 List の作成、可変長の Task.all、結果 List の読み出しも計測します。他の 5 言語は staggered と同じ実装を再測定します。各回で同じ整数演算を行い、各子の結果を入力順に検算し、反復全体の合計も Python 側で照合します。Naxus では複数の子が中断する場合に、生成 IR に再開用の分岐があることも確認します。
+
+| 言語 | 実行方式 |
+|---|---|
+| Naxus | 全ケースで通常の CLI の __naxus_user_main を直接呼ぶ（List を使えるよう M22.5.1 で変更）、clang -O2、Task.all と Task.yield |
+| C++（`cpp`） | clang++ -std=c++23 -O2 -pthread、標準コルーチン、単一スレッド上の FIFO で再開 |
+| Rust | Cargo release、Tokio 1.54.1 の current_thread、spawn と yield_now |
+| Go | GOMAXPROCS=1、goroutine と WaitGroup、Gosched |
+| TypeScript | tsc と Node.js SEA、Promise.all とマイクロタスク |
+| C# | .NET Release 自己完結型、単一スレッドの FIFO 同期コンテキスト、Task.WhenAll と Task.Yield |
+
+Go、TypeScript、Node.js、.NET は既存の言語比較と同じ mise のバージョンを使います。Rust の依存は同梱の Cargo.lock で固定し、初回に取得します。NuGet 復元、依存取得、入力生成と Naxus コンパイラの構築は計測から除きます。各条件で実行ファイルを 1 回作り、単独で起動できることを検証します。ビルド時間は参考値で Rust は Tokio のコンパイルも含みます。スレッド数の指定はアプリケーションの実行並列度を対象とし、GC やランタイムの補助スレッドは含みません。
+
+各プロセスで 100 回予熱し、1,000 回反復します。既定では 6 標本で開始順を回し、6 言語が 1 回ずつ先頭になります。予熱後の反復時間と起動・予熱・出力を含む全体時間を分けます。ピーク RSS は別プロセスで計測します。`--sizes` は 1〜256、`--warmup` は 0 以上、`--rounds` と `--runs` は正の整数です。中央値と生データを `out/perf/async-languages/<測定ID>/report.md` と `report.json` に保存します。
+
+定数の最適化、JIT、タスクの生成・回収方法、実行基盤の違いを含むため、切り替え 1 回のコストや実 I/O の速度には換算できません。Naxus 固有の失敗時解放や確保量の検証には引き続き `mise run perf-async` を使用します。
+
+### M22.5 のイベント処理
+
+```sh
+mise run perf-async-languages -- --cases timer file socket cancel --sizes 8 --warmup 5 --rounds 50 --runs 6
+```
+
+通常の比較は immediate、yield、staggered、mapped です。上記の 4 条件は明示して実行します。子ごとに処理後の値とバッチ合計を照合します。
+
+- timer は 1 ms の待機です。OS とランタイムのタイマー分解能を含みます。
+- file は用意した ASCII ファイルを毎回開いて 4,096 バイト読み、長さを確認します。ページキャッシュの影響を含みます。
+- socket は事前に接続した Unix socketpair を子ごとに継承し、片端から 1 バイト書いて反対側で値を確認します。接続の作成やネットワーク往復は含みません。C++ はファイルと同じ方式のワーカー、Rust は spawn_blocking、Go は syscall、Node は fs、C# は Socket を使用します。
+- cancel は C++ の std::stop_source とトークンの確認、Naxus・TypeScript・C# の要求と状態確認、Go の Context の終了確認、Rust の pending タスクの中止と回収です。各処理の費用が違うため、実行中の I/O の回収時間とは区別してください。
+
+C++ の比較実装は外部ライブラリを使いません。timer は各子の起動時に単調時計で期限を設定し、期限順に sleep_until で待ちます。file と socket は最初の依頼時に子の数と 4 の小さい方の本数だけワーカーを起動し、全反復で再利用します。ファイルはバイナリで開き、ASCII の長さと EOF を検査します。UTF-8 の妥当性は検査しません。最後のワーカー終了待ちも反復時間に含めます。C++ だけを測る例は `mise run perf-async-languages -- --languages cpp --cases file --sizes 8 --warmup 5 --rounds 50 --runs 18` です。
+
+Naxus の測定ホストは、生成した CLI の入口を置き換えて反復します。ワーカーを使うプログラムでは、予熱の前に実行範囲を開始し、全反復後にワーカーの終了を待ってから時計を止めます。予熱 0 回の場合は初回のワーカー生成も反復時間に含みます。以前のランタイムとの比較では、実行範囲の API がない版は従来どおり各呼び出しで回収します。
+
+`mise run check-m225` では別に 101 回のタイマー超過時間、CPU 時間、1,024 件の登録領域、早着・遅着・重複通知を確認できます。
+
+### 非同期ランタイムの変更前後を比較する
+
+`mise run perf-async-runtime` は現在の Naxus の結果を測ります。変更前後を比較するときは、同じイベント ABI を持つ変更前の runtime ディレクトリを保存してから実装を変更してください。
+
+```sh
+baseline=$(mktemp -d)
+cp -R runtime "$baseline/"
+# ランタイムを変更した後に実行
+mise run perf-async-runtime -- --baseline "$baseline/runtime" --runs 21
+```
+
+同じコンパイラが生成した IR を両方のランタイムにリンクします。2 回予熱し、標本ごとに実行順を入れ替えます。プロセス起動とビルドは反復時間に含みません。中央値を表示し、全標本、実行ファイルのサイズと入力のハッシュを `out/perf/async-runtime/<測定ID>/report.json` に保存します。個別に実行する場合は `--cases lines park` のように指定できます。
+
+| 条件 | 1 回の処理 | 標本あたりの反復数 |
+|---|---|---:|
+| timer | 8 件の 1 ms 待機 | 50 |
+| file | 8 件の 4,096 バイト読み込み | 100 |
+| socket | 8 組の socketpair で 1 バイトずつ送受信 | 500 |
+| cancel | 8 件の中止要求と状態確認 | 5,000 |
+| lines | 32 KiB の通常ファイルから 2,048 行を列挙し、各行の内容を検算 | 3 |
+| park | 1,024 件のタイマーを順次登録し、各登録で実行キューを確認してから全件を中止・回収 | 10 |
+
+park のみ C からランタイムを直接呼びます。実行可能な子を一つ残しておくため、期限を待つ時間は含みません。各子がちょうど一度だけキューに戻ることを検査します。異なる条件間の時間は直接比較できません。

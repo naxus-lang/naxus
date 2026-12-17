@@ -2018,7 +2018,75 @@ pub(super) fn infer_receiver(
 
             infer_callee_return(ctx.di, recv, m, ctx.extra_structs)
         }
-        Expr::Call { callee, .. } if callee == "#resume:load" => Ok(ValType::Int),
+        Expr::Call { callee, args } if callee == "#guard:pick" => {
+            let first = infer_expr(ctx, &args[1], where_at)?;
+            if !matches!(
+                first,
+                ValType::Int
+                    | ValType::Double
+                    | ValType::Number(_)
+                    | ValType::Bool
+                    | ValType::Tag(_)
+                    | ValType::String
+                    | ValType::Decimal
+                    | ValType::Struct(_)
+                    | ValType::ListInstance { .. }
+                    | ValType::MapInstance { .. }
+                    | ValType::Object(_)
+            ) {
+                return Err(err(where_at, "race は所有可能な結果型を指定してください"));
+            }
+            for arg in &args[2..] {
+                if infer_expr(ctx, arg, where_at)? != first {
+                    return Err(err(where_at, "race の結果型が一致しません"));
+                }
+            }
+            Ok(first)
+        }
+        Expr::Call { callee, .. } if callee.starts_with("#guard:") => {
+            if let Some(uses) = ctx.uses.as_deref_mut() {
+                uses.allocation_errors = true;
+            }
+            Ok(ValType::Void)
+        }
+        Expr::Call { callee, args } if callee.starts_with("#event:") => {
+            if let Some(uses) = ctx.uses.as_deref_mut() {
+                uses.allocation_errors = true;
+            }
+            let op = &callee[7..];
+            for (i, arg) in args.iter().enumerate() {
+                let want = if op == "27" && i == 3 {
+                    ValType::ListInstance {
+                        element_type: "int".into(),
+                        anon_element: None,
+                    }
+                } else if i >= 3 {
+                    ValType::String
+                } else {
+                    ValType::Int
+                };
+                if infer_expr(ctx, arg, where_at)? != want {
+                    return Err(err(
+                        where_at,
+                        format!("非同期操作の引数 {} は {:?} が必要です", i + 1, want),
+                    ));
+                }
+            }
+            Ok(match op {
+                "10" | "11" | "14" => ValType::Bool,
+                "15" => ValType::String,
+                "29" => ValType::ListInstance {
+                    element_type: "int".into(),
+                    anon_element: None,
+                },
+                "30" => ValType::Void,
+                "9" | "12" | "16" | "17" | "18" | "19" => ValType::Void,
+                _ => ValType::Int,
+            })
+        }
+        Expr::Call { callee, .. } if callee == "#resume:load" || callee == "#resume:lane" => {
+            Ok(ValType::Int)
+        }
         Expr::Call { callee, .. } if callee.starts_with("#resume:") => Ok(ValType::Void),
         Expr::Call { callee, .. } if callee.starts_with("#parallel:") => {
             Ok(ctx.di.parallel[super::parallel::id(callee)].result.clone())

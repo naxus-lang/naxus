@@ -1,0 +1,29 @@
+class App {
+  async delay(ms: int): Future<int> {
+    await Task.sleep(ms);
+    return ms;
+  }
+
+  async *numbers(n: int): AsyncStream<int> {
+    for (let i = 0; i < n; i = i + 1) {
+      await Task.yield();
+      yield i;
+    }
+  }
+
+  async run() {
+    let first = await Task.race([this.delay(20), this.delay(1)]);
+    console.log(first);
+    let { fast, slow } = await Task.allSettled({ fast: this.delay(1), slow: this.delay(5) });
+    if (fast.ok) {
+      console.log(fast.value);
+    }
+    if (slow.ok) {
+      console.log(slow.value);
+    }
+    for await (let n of this.numbers(3)) {
+      console.log(n);
+    }
+    return 0.0;
+  }
+}

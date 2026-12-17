@@ -414,7 +414,12 @@ impl Ownership {
                 self.borrow_source(expr);
                 Ok(())
             }
-            Some(Expr::Call { callee, .. }) if callee.starts_with("#parallel:") => Ok(()),
+            Some(Expr::Call { callee, .. })
+                if matches!(callee.as_str(), "#guard:pick" | "#event:29")
+                    || callee.starts_with("#parallel:") =>
+            {
+                Ok(())
+            }
             Some(Expr::Call { .. }) if matches!(ty, ValType::Struct(_)) => Ok(()),
             Some(Expr::Variant { .. } | Expr::New { .. } | Expr::MethodCall { .. }) => Ok(()),
             None => Err(err(

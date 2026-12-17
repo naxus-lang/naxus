@@ -82,7 +82,14 @@ fn provider_access_through_helpers() {
 fn task_phase_boundaries() {
     let fx = TempNx::new("async-phases");
     let file=fx.write("main.nx", "class App { async item(n:int):Future<int>{let v=n+1;await Task.yield();return v;} async run(){let v=0;let xs=new List<int>{};let r=await Task.all(xs.map(x=>this.item(x)));return 0.0;} }");
-    assert_check_err(&file, &["yield", "ローカル"]);
+    assert_check_ok(&file);
     let file=fx.write("main.nx", "class App { async item(n:int):Future<int>{for(let i=0;i<n;i=i+1){await Task.yield();return i;}return n;} async run(){await Task.all([this.item(2),this.item(3)]);return 0.0;} }");
-    assert_check_err(&file, &["中断位置"]);
+    assert_check_ok(&file);
+}
+
+#[test]
+fn dynamic_suspend_rejects_owned_slot() {
+    let fx = TempNx::new("dynamic-owned");
+    let file=fx.write("main.nx","class App { async item(n:int):Future<int>{let data=new List<int>{};data.add(n);await Task.yield();return data[0];} async run(){let xs=new List<int>{};let values=await Task.all(xs.map(n=>this.item(n)));return 0.0;} }");
+    assert_check_err(&file, &["可変長 Task", "ローカル"]);
 }

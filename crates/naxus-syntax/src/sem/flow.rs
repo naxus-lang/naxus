@@ -3,6 +3,10 @@
 use crate::{Diagnostic, ast::*, di::ResolvedDi};
 use std::collections::{HashMap, HashSet};
 type Result<T> = std::result::Result<T, Diagnostic>;
+mod events;
+mod handlers;
+use events::*;
+use handlers::HandlerList;
 fn err(s: impl Into<String>) -> Diagnostic {
     Diagnostic::new(s)
 }
@@ -56,7 +60,12 @@ fn marker(tag: &str, nums: &[usize]) -> Stmt {
     })
 }
 fn template(m: &MethodDecl) -> bool {
-    m.params.iter().any(|p| p.type_name.starts_with("#fn:"))
+    m.return_type_name
+        .as_deref()
+        .is_some_and(|t| t.starts_with("AsyncStream<") || t.starts_with("List<#fn:"))
+        || m.params
+            .iter()
+            .any(|p| p.type_name.starts_with("#fn:") || p.type_name.starts_with("List<#fn:"))
         || matches!(m.body.stmts.last(), Some(Stmt::Return(Expr::Arrow { .. })))
 }
 pub(super) fn lower(di: &mut ResolvedDi) -> Result<()> {
@@ -119,6 +128,11 @@ pub(super) fn lower(di: &mut ResolvedDi) -> Result<()> {
                 }
             }
             let mut pass = Lower {
+                columns: HashMap::new(),
+                combine: None,
+                limit: None,
+                signal: None,
+                dynamic: false,
                 group: false,
                 di,
                 class: c,
@@ -129,6 +143,13 @@ pub(super) fn lower(di: &mut ResolvedDi) -> Result<()> {
             };
             let mut body = m.body.clone();
             let mut env = Env::default();
+            for p in &m.params {
+                env.hints.insert(p.name.clone(), p.type_name.clone());
+                if p.type_name == "AbortSignal" {
+                    env.signals.insert(p.name.clone(), var(&p.name));
+                }
+            }
+
             if m.is_async
                 && (m
                     .decorators
@@ -167,6 +188,12 @@ pub(super) fn lower(di: &mut ResolvedDi) -> Result<()> {
     for (class, i, body, result) in changed {
         let m = &mut di.classes.get_mut(&class).unwrap().methods[i];
         m.body = body;
+        for p in &mut m.params {
+            if p.type_name == "AbortSignal" {
+                p.type_name = "int".into();
+            }
+        }
+
         m.return_type_name = result;
         m.flow = false;
         m.is_async = false;
@@ -178,6 +205,16 @@ pub(super) fn lower(di: &mut ResolvedDi) -> Result<()> {
 }
 #[derive(Clone, Default)]
 struct Env {
+    cancellable: HashSet<String>,
+    controllers: HashSet<String>,
+    settled: HashMap<String, (Expr, Expr, Option<bool>)>,
+    errors: HashMap<String, Expr>,
+    handlers: HashMap<String, Vec<Closure>>,
+    lists: HashMap<String, HandlerList>,
+    hints: HashMap<String, String>,
+    consumer: Option<(String, String, Block)>,
+    signals: HashMap<String, Expr>,
+    streams: HashMap<String, Expr>,
     renames: HashMap<String, String>,
     fields: HashMap<String, HashMap<String, String>>,
     functions: HashMap<String, Closure>,
@@ -267,18 +304,27 @@ impl Env {
     }
 }
 struct Lower<'a> {
+    columns: HashMap<String, Vec<Stmt>>,
+    combine: Option<Combine>,
+    limit: Option<Expr>,
+    signal: Option<Expr>,
     di: &'a ResolvedDi,
     class: &'a ClassDecl,
     serial: usize,
     depth: usize,
     asynchronous: bool,
     inline: bool,
+    dynamic: bool,
     group: bool,
 }
 impl Lower<'_> {
     fn fresh(&mut self) -> String {
         self.serial += 1;
-        format!("flow.{}", self.serial)
+        if self.dynamic {
+            format!("lane.{}", self.serial)
+        } else {
+            format!("flow.{}", self.serial)
+        }
     }
     fn save(&mut self, out: &mut Vec<Stmt>, v: Expr, t: Option<TypeRef>) -> Expr {
         let n = self.fresh();
@@ -306,6 +352,18 @@ impl Lower<'_> {
         let mut stmts = vec![];
         let mut spans = vec![];
         let start = env.pending.len();
+        let existing = env.signals.keys().cloned().collect::<HashSet<_>>();
+        for stmt in &b.stmts {
+            if let Stmt::Expr(Expr::MethodCall {
+                receiver, method, ..
+            }) = stmt
+                && method == "cancel"
+                && let Expr::Variable { name, .. } = &**receiver
+            {
+                env.cancellable.insert(name.clone());
+            }
+        }
+
         for (i, stmt) in std::mem::take(&mut b.stmts).into_iter().enumerate() {
             let span = b.spans.get(i).copied().unwrap_or_default();
             self.stmt(stmt, env, &mut stmts)
@@ -320,7 +378,32 @@ impl Lower<'_> {
             spans.resize(stmts.len(), b.spans.last().copied().unwrap_or_default());
         }
         Self::finish_parent(env, &mut stmts);
+        if !matches!(stmts.last(), Some(Stmt::Return(_) | Stmt::Throw(_))) {
+            let mut release = env
+                .signals
+                .iter()
+                .filter(|(key, _)| {
+                    !existing.contains(*key)
+                        && (env.controllers.contains(*key) || env.cancellable.contains(*key))
+                })
+                .collect::<Vec<_>>();
+            release.sort_by_key(|(k, _)| *k);
+            for (_, id) in release {
+                stmts.push(Stmt::Expr(event(16, vec![id.clone()])));
+            }
+        }
+
         spans.resize(stmts.len(), b.spans.last().copied().unwrap_or_default());
+        if !self.columns.is_empty() {
+            for i in (0..stmts.len()).rev() {
+                if let Stmt::Let { name, .. } = &stmts[i]
+                    && let Some(fields) = self.columns.remove(name)
+                {
+                    spans.splice(i..i, std::iter::repeat_n(spans[i], fields.len()));
+                    stmts.splice(i..i, fields);
+                }
+            }
+        }
         b.stmts = stmts;
         b.spans = spans;
         Ok(())
@@ -356,12 +439,151 @@ impl Lower<'_> {
                 Self::finish_parent(env, out);
             }
         }
+        if let Stmt::Expr(Expr::MethodCall {
+            receiver,
+            method,
+            args,
+            ..
+        }) = &stmt
+            && method == "add"
+            && let Expr::Variable { name, .. } = &**receiver
+            && let Some(list) = env.lists.get(name)
+        {
+            let [handler] = args.as_slice() else {
+                return Err(err("関数を一つ指定してください"));
+            };
+            return self.register(list, env.closure(handler, &list.signature)?, env, out);
+        }
+        if let Stmt::For {
+            init: Some(init),
+            body,
+            ..
+        } = &stmt
+            && let Stmt::Let {
+                name,
+                init: Some(Expr::Call { callee, args }),
+                ..
+            } = &**init
+            && matches!(callee.as_str(), "#stream" | "#each")
+        {
+            let stream = callee == "#stream";
+            let mut early = false;
+            crate::visit::walk_stmts(&body.stmts, &mut |e| {
+                early |= matches!(e,Expr::Call{callee,..} if callee=="#stream.break")
+            });
+            if stream && early {
+                let active = self.fresh();
+                let mut expanded = vec![];
+                self.enumerate(name, &args[0], body, env, &mut expanded, true)?;
+                let close = if matches!(expanded.last(),Some(Stmt::Expr(Expr::Call{callee,..})) if callee=="#event:19")
+                {
+                    expanded.pop()
+                } else {
+                    None
+                };
+                let mut lowered = block(expanded);
+                guard_returns(&mut lowered, "", &active)?;
+                out.push(bind(active, Expr::Bool(true), None));
+                out.extend(lowered.stmts);
+                out.extend(close);
+                return Ok(());
+            }
+            return self.enumerate(name, &args[0], body, env, out, stream);
+        }
+        if let Stmt::Expr(Expr::Call { callee, args }) = &stmt
+            && callee == "#produce"
+        {
+            let (name, t, mut body) = env
+                .consumer
+                .clone()
+                .ok_or_else(|| err("yield は async * 内だけで使用できます"))?;
+            let mut sub = env.clone();
+            sub.consumer = None;
+            let v = self.expr(args[0].clone(), env, out, false)?;
+            let id = self.fresh();
+            sub.renames.insert(name, id.clone());
+            self.block(&mut body, &mut sub)?;
+            body.stmts.insert(0, bind(id, v, ty(&t)));
+            body.spans.insert(0, Default::default());
+            out.push(Stmt::Block(body));
+            return Ok(());
+        }
         let s = match stmt {
             Stmt::Let {
                 name,
                 type_ann,
                 init: Some(v),
             } => {
+                if let Expr::New {
+                    type_name,
+                    type_args,
+                    ..
+                } = &v
+                    && type_name == "List"
+                    && let [sig] = type_args.as_slice()
+                    && sig.starts_with("#fn:")
+                {
+                    let list = self.new_handlers(sig, out);
+                    env.lists.insert(name, list);
+                    return Ok(());
+                }
+                if let Some(m) = self.method(&v)
+                    && let Some(result) = &m.return_type_name
+                    && result.starts_with("List<#fn:")
+                {
+                    let Expr::MethodCall { args, receiver, .. } = v else {
+                        unreachable!()
+                    };
+                    if !matches!(*receiver, Expr::This) {
+                        return Err(err("関数リストは同じクラス内で生成してください"));
+                    }
+                    let mut scope = self.arguments(&m.params, args, env, out)?;
+                    let mut b = m.body;
+                    let Some(Stmt::Return(Expr::Variable { name: key, .. })) = b.stmts.pop() else {
+                        return Err(err("関数リストを末尾で返してください"));
+                    };
+                    self.inline_block(&mut b, &mut scope, out)?;
+                    let list = scope
+                        .lists
+                        .remove(&key)
+                        .ok_or_else(|| err("関数リストが必要です"))?;
+                    if result != &format!("List<{}>", list.signature) {
+                        return Err(err("関数リストの戻り型が一致しません"));
+                    }
+                    env.lists.insert(name, list);
+                    return Ok(());
+                }
+                if let Expr::ArrayLit { elements } = &v
+                    && !elements.is_empty() && elements.iter().all(|v| {
+                    matches!(v, Expr::Arrow { .. })
+                        || matches!(v,Expr::Variable{name,..} if env.functions.contains_key(name))
+                }) {
+                    env.handlers.insert(
+                        name,
+                        elements
+                            .iter()
+                            .map(|e| env.closure(e, ""))
+                            .collect::<Result<Vec<_>>>()?,
+                    );
+                    return Ok(());
+                }
+                if matches!(&v,Expr::Call{callee,..} if callee=="#controller") {
+                    let id = self.save(out, event(7, vec![]), None);
+                    env.controllers.insert(name.clone());
+                    env.signals.insert(name, id);
+                    return Ok(());
+                }
+                if let Expr::Field { object, field } = &v
+                    && field == "signal"
+                    && let Some(id) = signal_id(object, env)
+                {
+                    env.signals.insert(name, id);
+                    return Ok(());
+                }
+                if matches!(task(&v), Some(("readLinesAsync", _))) || self.generator(&v).is_some() {
+                    env.streams.insert(name, v);
+                    return Ok(());
+                }
                 let ann = type_ann.as_ref().map_or("", |t| t.name.as_str());
                 if env.consumed.contains(&name)
                     || env.functions.contains_key(&name)
@@ -481,7 +703,45 @@ impl Lower<'_> {
                         return Err(err("Task.spawn には Future が必要です"));
                     }
                     let job = self.prepare(job, env, out)?;
+                    if spawn && env.cancellable.contains(&name) {
+                        let id = self.save(out, event(7, vec![]), None);
+                        env.signals.insert(name.clone(), id);
+                    }
                     env.pending.push((name, job, spawn));
+                    return Ok(());
+                }
+                if let Some(a) = await_arg(&v)
+                    && let Some(("allSettled", [group])) = task(a)
+                {
+                    self.require_async()?;
+                    self.combine = Some(Combine::Settled);
+                    let parts = self.all(group.clone(), env, out)?;
+                    let keys = type_ann
+                        .filter(|t| t.name == "#pattern")
+                        .ok_or_else(|| err("allSettled は分割代入してください"))?
+                        .type_args;
+                    if keys.len() != parts.len() {
+                        return Err(err("allSettled の要素数が一致しません"));
+                    }
+                    for (i, key) in keys.into_iter().enumerate() {
+                        let field = if name == "#array" {
+                            i.to_string()
+                        } else {
+                            key.clone()
+                        };
+                        let (_, value) = parts
+                            .iter()
+                            .find(|(k, _)| k == &field)
+                            .ok_or_else(|| err("allSettled の結果名が不正です"))?;
+                        let Expr::Variable { name: id, .. } = value else {
+                            return Err(err("結果が必要です"));
+                        };
+                        let code = env
+                            .errors
+                            .remove(id)
+                            .ok_or_else(|| err("結果がありません"))?;
+                        env.settled.insert(key, (value.clone(), code, None));
+                    }
                     return Ok(());
                 }
                 if let Some(a) = await_arg(&v)
@@ -572,6 +832,13 @@ impl Lower<'_> {
                     }
                     return self.unpack(name, type_ann, evaluated, env, out);
                 }
+                if let Some(hint) = type_ann
+                    .as_ref()
+                    .map(|t| t.name.clone())
+                    .or_else(|| self.capture_type(env, &v))
+                {
+                    env.hints.insert(name.clone(), hint);
+                }
                 let val = self.expr(v, env, out, false)?;
                 let target = if self.inline {
                     let t = self.fresh();
@@ -619,10 +886,28 @@ impl Lower<'_> {
                 mut then_branch,
                 mut else_branch,
             } => {
+                let narrow = if let Expr::Field { object, field } = &cond
+                    && field == "ok"
+                    && let Expr::Variable { name, .. } = &**object
+                    && env.settled.contains_key(name)
+                {
+                    Some(name.clone())
+                } else {
+                    None
+                };
                 let cond = self.expr(cond, env, out, false)?;
+                let old = narrow
+                    .as_ref()
+                    .and_then(|n| env.settled.get_mut(n).unwrap().2.replace(true));
                 self.child(&mut then_branch, env)?;
                 if let Some(b) = &mut else_branch {
-                    self.child(b, env)?
+                    if let Some(n) = &narrow {
+                        env.settled.get_mut(n).unwrap().2 = Some(false);
+                    }
+                    self.child(b, env)?;
+                }
+                if let Some(n) = narrow {
+                    env.settled.get_mut(&n).unwrap().2 = old;
                 }
                 Stmt::If {
                     cond,
@@ -636,6 +921,34 @@ impl Lower<'_> {
                 step,
                 mut body,
             } => {
+                let mut loop_env = env.clone();
+                if let Some(init) = init.as_deref()
+                    && let Stmt::Let {
+                        name,
+                        init: Some(v),
+                        ..
+                    } = init
+                    && let Some(h) = self.capture_type(env, v)
+                {
+                    loop_env.hints.insert(name.clone(), h);
+                }
+                let env = if self.inline || !env.lists.is_empty() {
+                    &mut loop_env
+                } else {
+                    env
+                };
+                let init = if self.inline
+                    && let Some(initial) = init
+                {
+                    let mut before = vec![];
+                    self.stmt(*initial, env, &mut before)?;
+                    if before.len() != 1 {
+                        return Err(err("複雑なループ初期化は直前の let に分けてください"));
+                    }
+                    Some(Box::new(before.pop().unwrap()))
+                } else {
+                    init
+                };
                 self.child(&mut body, env)?;
                 let mut local = vec![];
                 let cond = cond
@@ -738,9 +1051,30 @@ impl Lower<'_> {
         }
     }
     fn future(&self, e: &Expr, env: &Env) -> bool {
-        self.method(e).is_some_and(|m| m.is_async)
+        matches!(e, Expr::MethodCall{method,receiver,..} if method=="timeout" && self.future(receiver,env))
+            || self.method(e).is_some_and(|m| m.is_async)
             || matches!(e,Expr::Call{callee,..} if env.functions.get(callee).is_some_and(|f|f.is_async))
-            || matches!(task(e), Some(("yield" | "all", _)))
+            || matches!(
+                task(e),
+                Some((
+                    "yield"
+                        | "all"
+                        | "sleep"
+                        | "readTextAsync"
+                        | "writeTextAsync"
+                        | "readSocketAsync"
+                        | "writeSocketAsync"
+                        | "listenAsync"
+                        | "connectAsync"
+                        | "acceptAsync"
+                        | "connectTlsAsync"
+                        | "readBytesAsync"
+                        | "writeBytesAsync"
+                        | "acceptTlsAsync"
+                        | "race",
+                    _
+                ))
+            )
     }
     fn prepare(&mut self, mut job: Expr, env: &mut Env, out: &mut Vec<Stmt>) -> Result<Expr> {
         let params = self.method(&job).map(|m| m.params).or_else(|| {
@@ -752,6 +1086,14 @@ impl Lower<'_> {
         });
         if let Expr::MethodCall { args, .. } | Expr::Call { args, .. } = &mut job {
             for (i, arg) in args.iter_mut().enumerate() {
+                if params
+                    .as_ref()
+                    .and_then(|p| p.get(i))
+                    .is_some_and(|p| p.type_name == "AbortSignal")
+                    || signal_id(arg, env).is_some()
+                {
+                    continue;
+                }
                 let scalar = params.as_ref().and_then(|ps| ps.get(i)).is_some_and(|p| {
                     matches!(
                         p.type_name.as_str(),
@@ -784,6 +1126,28 @@ impl Lower<'_> {
         }
         let mut next = Env::default();
         for (p, arg) in params.iter().zip(args) {
+            if p.type_name.starts_with("List<#fn:") {
+                let Expr::Variable { name, .. } = arg else {
+                    return Err(err("関数リストが必要です"));
+                };
+                let list = env
+                    .lists
+                    .get(&name)
+                    .ok_or_else(|| err("関数リストが必要です"))?;
+                if p.type_name != format!("List<{}>", list.signature) {
+                    return Err(err("関数リストの引数型が一致しません"));
+                }
+                next.lists.insert(p.name.clone(), list.clone());
+                continue;
+            }
+            next.hints.insert(p.name.clone(), p.type_name.clone());
+            if p.type_name == "AbortSignal" {
+                next.signals.insert(
+                    p.name.clone(),
+                    signal_id(&arg, env).ok_or_else(|| err("AbortSignal が必要です"))?,
+                );
+                continue;
+            }
             if p.type_name.starts_with("#fn:") {
                 next.functions
                     .insert(p.name.clone(), env.closure(&arg, &p.type_name)?);
@@ -857,7 +1221,17 @@ impl Lower<'_> {
                     ));
                 }
             };
-            lower_returns(&mut b, &slot)?;
+            let mut simple = b.clone();
+            if lower_returns(&mut simple, &slot).is_ok() {
+                b = simple;
+            } else {
+                if !matches!(b.stmts.last(), Some(Stmt::Return(_))) {
+                    return Err(err("すべての分岐を return で終了してください"));
+                }
+                let running = self.fresh();
+                out.push(bind(running.clone(), Expr::Bool(true), None));
+                guard_returns(&mut b, &slot, &running)?;
+            }
             out.push(bind(slot.clone(), init, ty(&f.result)));
             self.inline_block(&mut b, &mut sub, out)?;
             self.asynchronous = prev;
@@ -887,6 +1261,19 @@ impl Lower<'_> {
         Ok(result)
     }
     fn expr(&mut self, e: Expr, env: &mut Env, out: &mut Vec<Stmt>, drive: bool) -> Result<Expr> {
+        if let Expr::MethodCall { args, .. } = &e
+            && let Some(m) = self.method(&e)
+            && m.params.iter().any(|p| p.type_name == "AbortSignal")
+        {
+            for (p, arg) in m.params.iter().zip(args) {
+                if p.type_name == "AbortSignal" && signal_id(arg, env).is_none() {
+                    return Err(err("AbortSignal が必要です"));
+                }
+            }
+        }
+        if let Some(v) = self.event_expr(&e, env, out, drive)? {
+            return Ok(v);
+        }
         if let Some(arg) = await_arg(&e) {
             self.require_async()?;
             return self.expr(arg.clone(), env, out, true);
@@ -897,6 +1284,13 @@ impl Lower<'_> {
                     self.expr(v.clone(), env, out, true)
                 }
                 ("yield", []) if drive => {
+                    if let Some(id) = &self.signal {
+                        out.push(Stmt::Expr(event(17, vec![id.clone()])));
+                    }
+                    if let Some(limit) = &self.limit {
+                        out.push(Stmt::Expr(event(18, vec![limit.clone()])));
+                    }
+
                     if env.pending.iter().any(|p| p.2) {
                         self.join(env, out)?;
                         if env.parent.is_some() {
@@ -967,7 +1361,7 @@ impl Lower<'_> {
             && self.group
             && let Some(m) = self.method(&e)
             && let Expr::MethodCall { receiver, args, .. } = &e
-            && matches!(**receiver, Expr::This)
+            && (matches!(**receiver, Expr::This) || stateless(&m))
             && m.decorators.is_empty()
             && self.class.decorators.is_empty()
             && (m.body.stmts.iter().all(safe_inline) || can_branch(&m))
@@ -1023,6 +1417,26 @@ impl Lower<'_> {
                 .get(field)
                 .map(|n| var(n))
                 .ok_or_else(|| err(format!("フィールド {field} がありません")));
+        }
+        if let Expr::MethodCall { args, .. } = &e
+            && let Some(m) = self.method(&e)
+            && m.params.iter().any(|p| p.type_name == "AbortSignal")
+        {
+            let mut fixed = vec![];
+            for (p, v) in m.params.iter().zip(args) {
+                fixed.push(if p.type_name == "AbortSignal" {
+                    signal_id(v, env).ok_or_else(|| err("AbortSignal が必要です"))?
+                } else {
+                    self.expr(v.clone(), env, out, false)?
+                });
+            }
+            if args.len() != m.params.len() {
+                return Err(err("引数の数が一致しません"));
+            }
+            if let Expr::MethodCall { args, .. } = &mut e {
+                *args = fixed;
+            }
+            return Ok(e);
         }
         let mut rewrite = |v: &mut Expr| -> Result<()> {
             *v = self.expr(std::mem::replace(v, Expr::Null), env, out, false)?;
@@ -1217,10 +1631,6 @@ impl Lower<'_> {
         if access.values().any(|write| *write) {
             return Err(err("変更可能な DI Provider が競合しています"));
         }
-        let mut stmts = m.body.stmts.clone();
-        let Some(Stmt::Return(value)) = stmts.pop() else {
-            return Err(bad());
-        };
         let list = self.expr(*receiver.clone(), env, out, false)?;
         let length = self.save(out, method_call(list.clone(), "length", vec![]), None);
         let output = self.save(
@@ -1236,13 +1646,15 @@ impl Lower<'_> {
             },
             None,
         );
-        let mut prior = HashSet::new();
-        let mut phases = stmts
-            .split(|s| match s {
-                Stmt::Expr(e) => matches!(await_arg(e).and_then(task), Some(("yield", []))),
-                _ => false,
-            })
-            .peekable();
+        if needs_frames(&m.body) {
+            self.dynamic_group(&m, list, length, output.clone(), out)?;
+            return Ok(Some(output));
+        }
+        let mut stmts = m.body.stmts.clone();
+        let Some(Stmt::Return(value)) = stmts.pop() else {
+            return Err(bad());
+        };
+        let mut phases = stmts.split(is_yield).peekable();
         while let Some(phase) = phases.next() {
             let last = phases.peek().is_none();
             if phase.is_empty() && !last {
@@ -1255,31 +1667,6 @@ impl Lower<'_> {
                     "add",
                     vec![value.clone()],
                 )));
-            }
-            let mut invalid = false;
-            let mut crosses = false;
-            crate::visit::walk_stmts(&raw, &mut |e| {
-                crosses |= matches!(e,Expr::Assign{name,..}|Expr::Variable{name,..} if prior.contains(name));
-                invalid |= await_arg(e).is_some()
-                    || task(e).is_some()
-                    || matches!(e,Expr::Assign{name,..} if name==&input.name)
-            });
-            if crosses {
-                return Err(err("可変長 Task のローカルは yield を越えて使用できません"));
-            }
-            prior.extend(raw.iter().filter_map(|s| {
-                if let Stmt::Let { name, .. } = s {
-                    Some(name.clone())
-                } else {
-                    None
-                }
-            }));
-            if invalid
-                || raw
-                    .iter()
-                    .any(|s| !matches!(s, Stmt::Expr(_) | Stmt::Let { .. }))
-            {
-                return Err(err("可変長 Task の yield はメソッド直下に置いてください"));
             }
             let index = self.fresh();
             let mut lane = vec![];
@@ -1308,6 +1695,92 @@ impl Lower<'_> {
             });
         }
         Ok(Some(output))
+    }
+    fn dynamic_group(
+        &mut self,
+        m: &MethodDecl,
+        list: Expr,
+        length: Expr,
+        output: Expr,
+        out: &mut Vec<Stmt>,
+    ) -> Result<()> {
+        if !(m.body.stmts.iter().all(safe_inline) || can_branch(m)) {
+            return Err(err("可変長 Task の中断位置を展開できません"));
+        }
+        let zero = match async_result(m) {
+            "int" => Expr::Int(0),
+            "boolean" => Expr::Bool(false),
+            "double" => Expr::Number(0.0),
+            _ => return Err(err("可変長 Task の結果型が必要です")),
+        };
+        // Reserve result positions in input order. Completion order can differ.
+        let i = self.fresh();
+        out.push(Stmt::For {
+            init: Some(Box::new(bind(i.clone(), Expr::Int(0), None))),
+            cond: Some(Expr::Binary {
+                op: "<".into(),
+                left: Box::new(var(&i)),
+                right: Box::new(length.clone()),
+            }),
+            step: Some(Expr::Assign {
+                name: i.clone(),
+                value: Box::new(Expr::Binary {
+                    op: "+".into(),
+                    left: Box::new(var(&i)),
+                    right: Box::new(Expr::Int(1)),
+                }),
+            }),
+            body: block(vec![Stmt::Expr(method_call(
+                output.clone(),
+                "add",
+                vec![zero],
+            ))]),
+        });
+        self.serial += 1;
+        let id = self.serial;
+        let lane = Expr::Call {
+            callee: "#resume:lane".into(),
+            args: vec![Expr::Int(id as i64)],
+        };
+        let arg = Expr::Index {
+            object: Box::new(list),
+            index: Box::new(lane.clone()),
+        };
+        let mut body = vec![];
+        let f = Closure {
+            params: m.params.clone(),
+            body: m.body.clone(),
+            captures: HashMap::new(),
+            result: async_result(m).into(),
+            is_async: true,
+        };
+        self.group = true;
+        self.dynamic = true;
+        let value = self.invoke(f, vec![arg], &mut Env::default(), &mut body)?;
+        self.dynamic = false;
+        self.group = false;
+        body.push(Stmt::Expr(Expr::IndexAssign {
+            object: Box::new(output),
+            index: Box::new(lane),
+            value: Box::new(value),
+        }));
+        let mut body = block(body);
+        let mut pc = 0;
+        checkpoints(&mut body.stmts, id, 0, &mut pc);
+        let mut slots = std::collections::BTreeSet::new();
+        let live = super::liveness::Liveness::analyze(&body);
+        collect_slots(&body, &live, &mut slots);
+        let mut args = vec![Expr::Int(id as i64), length];
+        args.extend(slots.into_iter().map(Expr::String));
+        out.push(Stmt::Expr(Expr::Call {
+            callee: "#resume:dynamic".into(),
+            args,
+        }));
+        out.push(marker("task", &[id, 0, pc]));
+        out.append(&mut body.stmts);
+        out.push(marker("complete", &[id, 0]));
+        out.push(marker("join", &[id, 0]));
+        Ok(())
     }
     fn all(
         &mut self,
@@ -1464,10 +1937,10 @@ impl Lower<'_> {
         if jobs.is_empty() {
             return Err(err("空の Task.all は使用できません"));
         }
-        if self.group {
-            return Err(err("Task.all / spawn のグループは入れ子にできません"));
+        if self.dynamic {
+            return Err(err("可変長 Task の中にはグループを作れません"));
         }
-        self.group = true;
+        let nested = std::mem::replace(&mut self.group, true);
         if self.depth > 24 || self.serial > 50000 {
             return Err(err("非同期の再帰展開には対応していません"));
         }
@@ -1478,8 +1951,11 @@ impl Lower<'_> {
         // Every lane takes the same finite number of empty turns before
         // its first observable action. FIFO order is unchanged by removing
         // those rounds. A waiting parent would make the turns observable.
-        let compact = !spawned && uniform_prefix(self, &jobs);
-        if !spawned
+        let combine = self.combine.take();
+        let compact = combine.is_none() && !nested && !spawned && uniform_prefix(self, &jobs);
+        if combine.is_none()
+            && !nested
+            && !spawned
             && !compact
             && (4..=8192).contains(&jobs.len())
             && let Some(m) = self.batch_method(&jobs)
@@ -1546,6 +2022,31 @@ impl Lower<'_> {
                 }
             }
             let mut body = vec![];
+            let prior_signal = self.signal.clone();
+            if spawned
+                && env.cancellable.contains(&key)
+                && let Some(id) = env.signals.get(&key)
+            {
+                self.signal = Some(id.clone());
+                body.push(Stmt::Expr(event(17, vec![id.clone()])));
+            }
+            let slot = if let Some(mode) = &combine {
+                let (flag, race) = match mode {
+                    Combine::Race(flag) => (flag.clone(), true),
+                    Combine::Settled => (self.save(out, Expr::Int(0), None), false),
+                };
+                body.push(Stmt::Expr(Expr::Call {
+                    callee: if race {
+                        "#guard:race".into()
+                    } else {
+                        "#guard:settle".into()
+                    },
+                    args: vec![flag.clone()],
+                }));
+                Some((flag, race))
+            } else {
+                None
+            };
             let value = if let Some(m) = self.method(&job)
                 && let Expr::MethodCall { receiver, args, .. } = &job
             {
@@ -1639,13 +2140,35 @@ impl Lower<'_> {
                 }
             } else {
                 let v = self.expr(job, env, &mut body, true)?;
-                if matches!(&v,Expr::Call{callee,..} if callee=="#resume:yield") {
+                if matches!(&v,Expr::Call{callee,..} if callee=="#resume:yield" || callee=="#event:16")
+                {
                     body.push(Stmt::Expr(v));
                     Expr::Int(0)
                 } else {
                     v
                 }
             };
+            let value = if let Some((flag, race)) = slot {
+                // Materialize each lane before publishing its completion. A failed or
+                // cancelled lane may never initialize its result.
+                let value = if matches!(&value,Expr::Variable{name,..} if name.starts_with("flow."))
+                {
+                    value
+                } else {
+                    self.save(&mut body, value, None)
+                };
+                if !race && let Expr::Variable { name, .. } = &value {
+                    env.errors.insert(name.clone(), flag);
+                }
+                body.push(Stmt::Expr(Expr::Call {
+                    callee: "#guard:end".into(),
+                    args: vec![Expr::Int((tasks.len() + 1) as i64)],
+                }));
+                value
+            } else {
+                value
+            };
+            self.signal = prior_signal;
             results.push((key, value));
             tasks.push(body);
         }
@@ -1654,15 +2177,25 @@ impl Lower<'_> {
         self.serial = id;
         let mut total = 0;
         let mut scheduled = vec![];
+        let mut has_inner = false;
         for (i, mut body) in tasks.into_iter().enumerate() {
             let mut pc = 0;
             checkpoints(&mut body, id, i, &mut pc);
+            if count == 1 {
+                crate::visit::walk_stmts(&body, &mut |e| {
+                    has_inner |= matches!(e,Expr::Call{callee,..} if callee=="#resume:nested")
+                });
+            }
             total += pc;
             scheduled.push((body, pc));
         }
-        let scheduled_group = spawned || (total != 0 && count > 1);
+        let scheduled_group =
+            combine.is_some() || spawned || (total != 0 && (count > 1 || nested || has_inner));
         if scheduled_group {
-            out.push(marker("group", &[id, count + usize::from(spawned)]));
+            out.push(marker(
+                "group",
+                &[id, count + usize::from(spawned), usize::from(spawned)],
+            ));
         }
         for (i, (mut body, pc)) in scheduled.into_iter().enumerate() {
             if scheduled_group {
@@ -1672,7 +2205,11 @@ impl Lower<'_> {
             }
             out.append(&mut body);
             if scheduled_group {
-                out.push(marker(if spawned { "notify" } else { "done" }, &[id, i]));
+                out.push(if spawned {
+                    marker("notify", &[id, i, count])
+                } else {
+                    marker("done", &[id, i])
+                });
             }
         }
         if let Some(loans) = parent_loans {
@@ -1691,7 +2228,7 @@ impl Lower<'_> {
         } else if scheduled_group {
             out.push(marker("join", &[id, count]));
         }
-        self.group = false;
+        self.group = nested;
         Ok(results)
     }
 }
@@ -1721,7 +2258,16 @@ fn safe_inline(s: &Stmt) -> bool {
 fn checkpoints(stmts: &mut [Stmt], id: usize, index: usize, pc: &mut usize) {
     for s in stmts {
         match s {
-            Stmt::Expr(Expr::Call { callee, args }) if callee == "#resume:wait" => {
+            // Link the inner queue to this continuation only once. A
+            // grandparent must not take ownership of a child's checkpoints.
+            Stmt::Expr(Expr::Call { callee, args }) if callee == "#resume:group" => {
+                *pc += 1;
+                *callee = "#resume:nested".into();
+                args.extend([id, index, *pc].map(|i| Expr::Int(i as i64)));
+            }
+            Stmt::Expr(Expr::Call { callee, args })
+                if callee == "#resume:wait" && args.len() == 1 =>
+            {
                 let Expr::Int(target) = args[0] else {
                     unreachable!()
                 };
@@ -1990,7 +2536,9 @@ fn terminal_only(b: &Block) -> bool {
 fn can_branch(m: &MethodDecl) -> bool {
     matches!(async_result(m), "int" | "boolean" | "double")
         && !terminal_only(&m.body)
-        && lower_returns(&mut m.body.clone(), "").is_ok()
+        && (lower_returns(&mut m.body.clone(), "").is_ok()
+            || (matches!(m.body.stmts.last(), Some(Stmt::Return(_)))
+                && guard_returns(&mut m.body.clone(), "", "").is_ok()))
 }
 // Convert a returning if/else (including a guard followed by a tail)
 // to an assignment on each path. Never let a child return from its parent.
@@ -2046,4 +2594,155 @@ fn method_call(receiver: Expr, name: &str, args: Vec<Expr>) -> Expr {
         type_args: vec![],
         span: None,
     }
+}
+
+fn is_yield(s: &Stmt) -> bool {
+    matches!(s,Stmt::Expr(e) if matches!(await_arg(e).and_then(task),Some(("yield",[]))))
+}
+// Retain the allocation-free phase traversal if no child carries local
+// state into the next phase and all yields are unconditional.
+fn needs_frames(b: &Block) -> bool {
+    let mut prior = HashSet::new();
+    for part in b.stmts.split(is_yield) {
+        if part
+            .iter()
+            .any(|s| !matches!(s, Stmt::Expr(_) | Stmt::Let { .. } | Stmt::Return(_)))
+        {
+            return true;
+        }
+        let mut needs = false;
+        crate::visit::walk_stmts(part, &mut |e| {
+            needs |= await_arg(e).is_some()
+                || task(e).is_some()
+                || matches!(e,Expr::Assign{name,..}|Expr::Variable{name,..} if prior.contains(name));
+        });
+        if needs {
+            return true;
+        }
+        for stmt in part {
+            if let Stmt::Let { name, .. } = stmt {
+                prior.insert(name.clone());
+            }
+        }
+    }
+    false
+}
+fn collect_slots(
+    b: &Block,
+    live: &super::liveness::Liveness,
+    slots: &mut std::collections::BTreeSet<String>,
+) {
+    for s in &b.stmts {
+        match s {
+            Stmt::Expr(Expr::Call { callee, .. }) if callee == "#resume:pause" => {
+                if let Some(names) = live.before(s) {
+                    slots.extend(names.iter().filter(|n| n.starts_with("lane.")).cloned());
+                }
+            }
+            Stmt::Block(b) | Stmt::For { body: b, .. } => collect_slots(b, live, slots),
+            Stmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                collect_slots(then_branch, live, slots);
+                if let Some(b) = else_branch {
+                    collect_slots(b, live, slots);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+// A return inside a loop terminates only this child. Guard the remainder of
+// the enclosing block, including the loop step and next condition.
+fn guard_returns(b: &mut Block, slot: &str, running: &str) -> Result<bool> {
+    fn guard(flag: &str, then_branch: Block) -> Stmt {
+        Stmt::If {
+            cond: var(flag),
+            then_branch,
+            else_branch: None,
+        }
+    }
+    for i in 0..b.stmts.len() {
+        let exits = match &mut b.stmts[i] {
+            Stmt::Expr(Expr::Call { callee, .. })
+                if slot.is_empty() && callee == "#stream.break" =>
+            {
+                b.stmts[i] = Stmt::Expr(Expr::Assign {
+                    name: running.into(),
+                    value: Box::new(Expr::Bool(false)),
+                });
+                true
+            }
+            Stmt::Return(_) if slot.is_empty() => false,
+
+            Stmt::Return(value) => {
+                let value = std::mem::replace(value, Expr::Null);
+                b.stmts[i] = Stmt::Block(block(vec![
+                    Stmt::Expr(Expr::Assign {
+                        name: slot.into(),
+                        value: Box::new(value),
+                    }),
+                    Stmt::Expr(Expr::Assign {
+                        name: running.into(),
+                        value: Box::new(Expr::Bool(false)),
+                    }),
+                ]));
+                true
+            }
+            Stmt::If {
+                then_branch,
+                else_branch,
+                ..
+            } => {
+                let yes = guard_returns(then_branch, slot, running)?;
+                let no = if let Some(other) = else_branch {
+                    guard_returns(other, slot, running)?
+                } else {
+                    false
+                };
+                yes || no
+            }
+            Stmt::For {
+                cond, step, body, ..
+            } => {
+                let exits = guard_returns(body, slot, running)?;
+                if exits {
+                    *cond = Some(Expr::Ternary {
+                        cond: Box::new(var(running)),
+                        then_expr: Box::new(Expr::Ternary {
+                            cond: Box::new(cond.take().unwrap_or(Expr::Bool(true))),
+                            then_expr: Box::new(Expr::Bool(true)),
+                            else_expr: Box::new(Expr::Bool(false)),
+                        }),
+                        else_expr: Box::new(Expr::Bool(false)),
+                    });
+                    if let Some(step) = step.take() {
+                        body.stmts
+                            .push(guard(running, block(vec![Stmt::Expr(step)])));
+                        body.spans.push(Default::default());
+                    }
+                }
+                exits
+            }
+            Stmt::Block(body) => guard_returns(body, slot, running)?,
+            Stmt::Match { .. } | Stmt::WithScope { .. } | Stmt::SetField { .. } => {
+                return Err(err("この制御構造では途中の return を展開できません"));
+            }
+            _ => false,
+        };
+        if exits {
+            if i + 1 < b.stmts.len() {
+                let mut tail = block(b.stmts.split_off(i + 1));
+                b.spans.truncate(i + 1);
+                guard_returns(&mut tail, slot, running)?;
+                b.stmts.push(guard(running, tail));
+                b.spans.push(Default::default());
+            }
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

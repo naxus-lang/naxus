@@ -1,0 +1,16 @@
+// UTF-8 operations use the event driver only when referenced.
+class AsyncFiles {
+  async readTextAsync(path: string): Future<string> {
+    return await Task.readTextAsync(path);
+  }
+
+  async writeTextAsync(path: string, text: string): Future<void> {
+    await Task.writeTextAsync(path, text);
+  }
+
+  async *readLinesAsync(path: string): AsyncStream<string> {
+    for await (let line of Task.readLinesAsync(path)) {
+      yield line;
+    }
+  }
+}

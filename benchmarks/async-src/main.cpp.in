@@ -1,0 +1,218 @@
+// One workload per executable. Only the launching thread resumes coroutines.
+#define CASE_@CASE@ 1
+#include <array>
+#include <chrono>
+#include <coroutine>
+#include <cstdio>
+#include <cstdlib>
+#include <deque>
+#include <thread>
+#ifdef CASE_CANCEL
+#include <stop_token>
+#endif
+#if defined(CASE_FILE) || defined(CASE_SOCKET)
+#include <condition_variable>
+#include <mutex>
+#include <string>
+#include <unistd.h>
+#include <vector>
+#endif
+
+using Clock = std::chrono::steady_clock;
+using Value = unsigned long long;
+constexpr int width = @WIDTH@;
+constexpr Value expected[] = {@EXPECTED@};
+static_assert(std::size(expected) == width);
+
+struct Task {
+    struct promise_type;
+    using Handle = std::coroutine_handle<promise_type>;
+    struct promise_type {
+        Value result;
+        Task get_return_object() { return {Handle::from_promise(*this)}; }
+        std::suspend_never initial_suspend() noexcept { return {}; }
+        std::suspend_always final_suspend() noexcept { return {}; }
+        void return_value(Value v) { result = v; }
+        void unhandled_exception() { std::abort(); }
+    };
+    Handle handle;
+};
+using Handle = Task::Handle;
+
+#if defined(CASE_FILE) || defined(CASE_SOCKET)
+// An awaiter lives in its coroutine frame until the completion is consumed.
+struct Pool;
+struct IO {
+    Pool& pool;
+    Value n;
+    Handle handle{};
+#ifdef CASE_FILE
+    std::string text{};
+#endif
+    void run() {
+#ifdef CASE_FILE
+        auto* file = std::fopen("input.txt", "rb");
+        if (!file) std::abort();
+        // Read one byte past the expected size to reject longer files.
+        text.resize(4097);
+        auto count = std::fread(text.data(), 1, text.size(), file);
+        bool ok = std::feof(file) && !std::ferror(file);
+        if (std::fclose(file) || !ok) std::abort();
+        text.resize(count);
+#else
+        static constexpr int fds[] = {@PORTS@};
+        static_assert(std::size(fds) == 2 * width);
+        auto k = (n - 1) * 2;
+        char byte = 0;
+        if (write(fds[k], "x", 1) != 1 || read(fds[k + 1], &byte, 1) != 1 ||
+            byte != 'x') std::abort();
+#endif
+    }
+    bool await_ready() const noexcept { return false; }
+    void await_suspend(Handle h);
+    void await_resume() const {
+#ifdef CASE_FILE
+        if (text.size() != 4096) std::abort();
+#endif
+    }
+};
+
+struct Pool {
+    std::mutex mutex;
+    std::condition_variable work, completed;
+    std::deque<IO*> pending;
+    std::deque<Handle> ready;
+    std::vector<std::thread> workers;
+    bool stopping = false;
+
+    void worker() {
+        std::unique_lock lock(mutex);
+        for (;;) {
+            work.wait(lock, [&] { return stopping || !pending.empty(); });
+            if (pending.empty()) return;
+            auto* io = pending.front();
+            pending.pop_front();
+            lock.unlock();
+            io->run();
+            lock.lock();
+            ready.push_back(io->handle);
+            completed.notify_one();
+        }
+    }
+    Handle next() {
+        std::unique_lock lock(mutex);
+        completed.wait(lock, [&] { return !ready.empty(); });
+        Handle h = ready.front();
+        ready.pop_front();
+        return h;
+    }
+    ~Pool() {
+        {
+            std::lock_guard lock(mutex);
+            stopping = true;
+        }
+        work.notify_all();
+        for (auto& t : workers) t.join();
+    }
+};
+
+void IO::await_suspend(Handle h) {
+    handle = h;
+    if (pool.workers.empty()) {
+        for (int i = 0; i < width && i < 4; ++i)
+            pool.workers.emplace_back([p = &pool] { p->worker(); });
+    }
+    std::lock_guard lock(pool.mutex);
+    pool.pending.push_back(this);
+    pool.work.notify_one();
+}
+#elif defined(CASE_TIMER)
+// Equal delays give FIFO deadline order. Never sleep during child launch.
+struct Pool {
+    std::deque<std::pair<Clock::time_point, Handle>> timers;
+    Handle next() {
+        auto [due, h] = timers.front();
+        timers.pop_front();
+        std::this_thread::sleep_until(due);
+        return h;
+    }
+};
+struct Delay {
+    Pool& pool;
+    bool await_ready() const noexcept { return false; }
+    void await_suspend(Handle h) {
+        pool.timers.emplace_back(Clock::now() + std::chrono::milliseconds(1), h);
+    }
+    void await_resume() const noexcept {}
+};
+#else
+struct Pool {
+    std::deque<Handle> ready;
+    Handle next() {
+        Handle h = ready.front();
+        ready.pop_front();
+        return h;
+    }
+};
+struct Yield {
+    Pool& pool;
+    bool await_ready() const noexcept { return false; }
+    void await_suspend(Handle h) { pool.ready.push_back(h); }
+    void await_resume() const noexcept {}
+};
+#endif
+
+Task child([[maybe_unused]] Pool& pool, Value n) {
+    Value v = n;
+    for (Value i = 0; i < @LIMIT@; ++i) {
+        v = (v * 33 + i + 17) & 2147483647;
+#if defined(CASE_FILE) || defined(CASE_SOCKET)
+        co_await IO{pool, n};
+#elif defined(CASE_TIMER)
+        co_await Delay{pool};
+#elif defined(CASE_CANCEL)
+        std::stop_source source;
+        auto token = source.get_token();
+        if (!source.request_stop() || !token.stop_requested()) std::abort();
+#else
+        co_await Yield{pool};
+#endif
+    }
+    co_return v;
+}
+
+Value batch(Pool& pool) {
+    std::array<Handle, width> jobs;
+    int remaining = 0;
+    for (int i = 0; i < width; ++i) {
+        jobs[i] = child(pool, i + 1).handle;
+        remaining += !jobs[i].done();
+    }
+    while (remaining) {
+        Handle h = pool.next();
+        h.resume();
+        remaining -= h.done();
+    }
+    Value sum = 0;
+    for (int i = 0; i < width; ++i) {
+        Value result = jobs[i].promise().result;
+        jobs[i].destroy();
+        if (result != expected[i]) std::abort();
+        sum += result;
+    }
+    return sum;
+}
+
+int main() {
+    Value sum = 0;
+    Clock::time_point start;
+    {
+        Pool pool;
+        for (int i = 0; i < @WARMUP@; ++i)
+            if (batch(pool) != @ANSWER@) std::abort();
+        start = Clock::now();
+        for (int i = 0; i < @ROUNDS@; ++i) sum += batch(pool);
+    }
+    auto ns = std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start);
+    std::printf("%llu %lld\n", sum, static_cast<long long>(ns.count()));
+}

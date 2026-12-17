@@ -3,11 +3,19 @@
 //! has a statically known target, so no function pointer escapes the frame.
 use super::*;
 pub(super) struct Group {
+    pub width: String,
+    pub event_group: (i64, bool),
+    pub parent: Option<Box<Group>>,
     // Group, lane count and dispatch block for a shared task body.
     pub batch: Option<(i64, i64, usize)>,
+    pub dynamic: Option<Dynamic>,
     pub prelude: usize,
     pub first: usize,
     pub failures: Vec<(usize, usize, usize)>,
+}
+pub(super) struct Dynamic {
+    pub storage: String,
+    pub slots: std::collections::HashMap<String, String>,
 }
 impl FnEmit<'_> {
     pub(super) fn resume_pointer(&mut self, ptr: String) -> String {
@@ -23,6 +31,13 @@ impl FnEmit<'_> {
         op: &str,
         args: &[Expr],
     ) -> Result<(String, ValType), String> {
+        if op == "#resume:dynamic" {
+            self.dynamic_start(args)?;
+            return Ok((String::new(), ValType::Void));
+        }
+        if let ("#resume:lane", [Expr::Int(id)]) = (op, args) {
+            return Ok((format!("%async.{id}.index"), ValType::Int));
+        }
         if op == "#resume:yield" || op == "#resume:boundary" {
             return Ok((String::new(), ValType::Void));
         }
@@ -78,20 +93,30 @@ impl FnEmit<'_> {
         let g = format!("async.{group}");
         let t = format!("{g}.{task}");
         match op {
-            "#resume:group" | "#resume:batch" => {
+            "#resume:group" | "#resume:batch" | "#resume:nested" => {
                 let batch = op == "#resume:batch";
                 // A runnable lane occurs exactly once. Encode its continuation
                 // in the queue item as pc * width + lane. Initial pc is zero.
+                if !batch && ids[2] != 0 {
+                    self.entry_allocas
+                        .push(format!("  %{g}.waiting = alloca i32, align 4"));
+                    self.emit_line(format!("  store i32 -1, ptr %{g}.waiting"));
+                }
                 let states = if batch { (ids[2] + 1) * task } else { 0 };
                 if states > i64::from(u32::MAX) {
                     return Err("Task の中断位置が多すぎます".into());
                 }
                 let small = batch && states <= 256;
                 let item = if small { "i8" } else { "i32" };
-                if self.group.is_some() {
-                    return Err("入れ子の中断グループには対応していません".into());
+                if self.group.is_some() != (op == "#resume:nested") {
+                    return Err("中断グループの階層が一致しません".into());
                 }
+                let parent = self.group.take();
                 self.group = Some(Box::new(Group {
+                    width: task.to_string(),
+                    event_group: (*group, !batch && ids[2] != 0),
+                    parent,
+                    dynamic: None,
                     batch: None,
                     prelude: self.cur_block,
                     first: self.local_mark(),
@@ -180,6 +205,11 @@ impl FnEmit<'_> {
                 self.emit_line(format!("  %{g}.plus = add i32 %{g}.back, 1"));
                 self.emit_line(format!("  %{g}.end = urem i32 %{g}.plus, {task}"));
                 self.emit_line(format!("  store i32 %{g}.end, ptr %{g}.tail"));
+                if let [_, _, _, outer, lane, pc] = ids.as_slice() {
+                    self.emit_line(format!("  store i32 {pc}, ptr %async.{outer}.{lane}.pc"));
+                    self.emit_line(format!("  br label %async.{outer}.push"));
+                    self.start_block(format!("async.{outer}.{lane}.resume.{pc}"));
+                }
                 self.emit_line(format!("  br label %{g}.poll"));
             }
             "#resume:task" => {
@@ -196,15 +226,20 @@ impl FnEmit<'_> {
             }
             "#resume:pause" => {
                 self.emit_line(format!("  store i32 {}, ptr %{t}.pc", ids[2]));
-                self.emit_line(format!("  br label %{g}.push"));
+                let target = if std::mem::take(&mut self.park_next) {
+                    "poll"
+                } else {
+                    "push"
+                };
+                self.emit_line(format!("  br label %{g}.{target}"));
                 self.start_block(format!("{t}.resume.{}", ids[2]));
+                self.check_winner();
             }
             "#resume:wait" => {
                 let pc = ids[2];
                 let target = ids[3];
-                self.emit_line(format!("  br label %{t}.resume.{pc}"));
-                self.start_block(format!("{t}.resume.{pc}"));
-                self.emit_line(format!("  store i32 {pc}, ptr %{t}.pc"));
+                // The executor is single-threaded. Registration and the
+                // completion check cannot race with another child.
                 self.emit_line(format!(
                     "  %{t}.check.{pc} = load i32, ptr %{g}.{target}.pc"
                 ));
@@ -212,15 +247,38 @@ impl FnEmit<'_> {
                     "  %{t}.ready.{pc} = icmp eq i32 %{t}.check.{pc}, -1"
                 ));
                 self.emit_line(format!(
-                    "  br i1 %{t}.ready.{pc}, label %{t}.continue.{pc}, label %{g}.push"
+                    "  br i1 %{t}.ready.{pc}, label %{t}.resume.{pc}, label %{t}.park.{pc}"
                 ));
-                self.start_block(format!("{t}.continue.{pc}"));
+                self.start_block(format!("{t}.park.{pc}"));
+                self.emit_line(format!("  store i32 {pc}, ptr %{t}.pc"));
+                self.emit_line(format!("  store i32 {target}, ptr %{g}.waiting"));
+                self.emit_line(format!("  br label %{g}.poll"));
+                self.start_block(format!("{t}.resume.{pc}"));
             }
             "#resume:done" | "#resume:notify" => {
                 // Only an individually awaited child has a reader for its
                 // completed state. Task.all needs just the remaining count.
                 if op == "#resume:notify" {
                     self.emit_line(format!("  store i32 -1, ptr %{t}.pc"));
+                    let parent = ids[2];
+                    let width = parent + 1;
+                    self.emit_line(format!("  %{t}.waiting = load i32, ptr %{g}.waiting"));
+                    self.emit_line(format!("  %{t}.match = icmp eq i32 %{t}.waiting, {task}"));
+                    self.emit_line(format!(
+                        "  br i1 %{t}.match, label %{t}.wake, label %{t}.complete"
+                    ));
+                    self.start_block(format!("{t}.wake"));
+                    self.emit_line(format!("  store i32 -1, ptr %{g}.waiting"));
+                    self.emit_line(format!("  %{t}.tail = load i32, ptr %{g}.tail"));
+                    self.emit_line(format!(
+                        "  %{t}.dest = getelementptr i32, ptr %{g}.queue, i32 %{t}.tail"
+                    ));
+                    self.emit_line(format!("  store i32 {parent}, ptr %{t}.dest"));
+                    self.emit_line(format!("  %{t}.next = add i32 %{t}.tail, 1"));
+                    self.emit_line(format!("  %{t}.wrap = urem i32 %{t}.next, {width}"));
+                    self.emit_line(format!("  store i32 %{t}.wrap, ptr %{g}.tail"));
+                    self.emit_line(format!("  br label %{t}.complete"));
+                    self.start_block(format!("{t}.complete"));
                 }
                 let end = self.local_mark();
                 let plan = self.group.as_mut().unwrap();
@@ -236,12 +294,150 @@ impl FnEmit<'_> {
                 self.emit_line(format!("  store i32 %{t}.left, ptr %{g}.live"));
                 self.emit_line(format!("  br label %{g}.poll"));
             }
+            "#resume:complete" => {
+                self.emit_line(format!("  %{g}.left = sub i64 %{g}.remaining, 1"));
+                self.emit_line(format!("  store i64 %{g}.left, ptr %{g}.live"));
+                self.emit_line(format!("  br label %{g}.poll"));
+            }
             "#resume:join" => {
+                let dynamic = self.group.as_ref().is_some_and(|p| p.dynamic.is_some());
                 self.finish_group()?;
                 self.start_block(format!("{g}.exit"));
+                if dynamic {
+                    self.emit_line(format!("  call void @free(ptr %{g}.storage)"));
+                    self.emit_line(format!("  br label %{g}.end"));
+                    self.start_block(format!("{g}.end"));
+                }
             }
             _ => return Err("invalid resume operation".into()),
         }
         Ok((String::new(), ValType::Void))
+    }
+}
+
+impl FnEmit<'_> {
+    // One allocation holds the queue followed by per-child records. The
+    // first word of each record is the pc. Remaining words are live scalars.
+    fn dynamic_start(&mut self, args: &[Expr]) -> Result<(), String> {
+        let [Expr::Int(id), length, names @ ..] = args else {
+            return Err("invalid dynamic group".into());
+        };
+        if self.group.is_some() {
+            return Err("入れ子の可変長グループには対応していません".into());
+        }
+        let (n, ty) = self.emit_expr(length)?;
+        if ty != ValType::Int {
+            return Err("Task の件数は int が必要です".into());
+        }
+        let g = format!("async.{id}");
+        let stride = names.len() + 1;
+        let bytes = (stride + 1) * 8;
+        self.emit_line(format!("  %{g}.empty = icmp eq i64 {n}, 0"));
+        self.emit_line(format!(
+            "  br i1 %{g}.empty, label %{g}.end, label %{g}.alloc"
+        ));
+        self.start_block(format!("{g}.alloc"));
+        self.emit_line(format!(
+            "  %{g}.fits = icmp ule i64 {n}, {}",
+            i64::MAX / (bytes as i64)
+        ));
+        self.allocation_result(format!("%{g}.fits"))?;
+        self.emit_line(format!("  %{g}.size = mul i64 {n}, {bytes}"));
+        self.emit_line(format!("  %{g}.storage = call ptr @malloc(i64 %{g}.size)"));
+        self.require_allocation(&format!("%{g}.storage"))?;
+        self.emit_line(format!(
+            "  %{g}.records = getelementptr i64, ptr %{g}.storage, i64 {n}"
+        ));
+        for (name, v) in [
+            ("live", n.as_str()),
+            ("head", "0"),
+            ("tail", "0"),
+            ("next", "0"),
+        ] {
+            self.entry_allocas
+                .push(format!("  %{g}.{name} = alloca i64, align 8"));
+            self.emit_line(format!("  store i64 {v}, ptr %{g}.{name}"));
+        }
+        self.emit_line(format!("  br label %{g}.init"));
+        self.start_block(format!("{g}.init"));
+        self.emit_line(format!("  %{g}.i = load i64, ptr %{g}.next"));
+        self.emit_line(format!(
+            "  %{g}.dest = getelementptr i64, ptr %{g}.storage, i64 %{g}.i"
+        ));
+        self.emit_line(format!("  store i64 %{g}.i, ptr %{g}.dest"));
+        self.emit_line(format!("  %{g}.offset = mul i64 %{g}.i, {stride}"));
+        self.emit_line(format!(
+            "  %{g}.initial = getelementptr i64, ptr %{g}.records, i64 %{g}.offset"
+        ));
+        self.emit_line(format!("  store i32 0, ptr %{g}.initial"));
+        self.emit_line(format!("  %{g}.inc = add i64 %{g}.i, 1"));
+        self.emit_line(format!("  store i64 %{g}.inc, ptr %{g}.next"));
+        self.emit_line(format!("  %{g}.more = icmp ult i64 %{g}.inc, {n}"));
+        self.emit_line(format!(
+            "  br i1 %{g}.more, label %{g}.init, label %{g}.poll"
+        ));
+        let prelude = self.cur_block;
+        self.start_block(format!("{g}.poll"));
+        self.emit_line(format!("  %{g}.remaining = load i64, ptr %{g}.live"));
+        self.emit_line(format!("  %{g}.done = icmp eq i64 %{g}.remaining, 0"));
+        self.emit_line(format!(
+            "  br i1 %{g}.done, label %{g}.exit, label %{g}.pop"
+        ));
+        self.start_block(format!("{g}.pop"));
+        self.emit_line(format!("  %{g}.h = load i64, ptr %{g}.head"));
+        self.emit_line(format!(
+            "  %{g}.q = getelementptr i64, ptr %{g}.storage, i64 %{g}.h"
+        ));
+        self.emit_line(format!("  %{g}.index = load i64, ptr %{g}.q"));
+        self.advance(&g, "head", "h", &n);
+        self.emit_line(format!("  %{g}.row = mul i64 %{g}.index, {stride}"));
+        self.emit_line(format!(
+            "  %{g}.0.pc = getelementptr i64, ptr %{g}.records, i64 %{g}.row"
+        ));
+        let mut slots = std::collections::HashMap::new();
+        for (i, name) in names.iter().enumerate() {
+            let Expr::String(name) = name else {
+                return Err("invalid frame slot".into());
+            };
+            let ptr = format!("%{g}.slot.{i}");
+            self.emit_line(format!(
+                "  {ptr} = getelementptr i64, ptr %{g}.0.pc, i64 {}",
+                i + 1
+            ));
+            slots.insert(name.clone(), ptr);
+        }
+        self.emit_line(format!("  br label %{g}.0.poll"));
+        self.start_block(format!("{g}.push"));
+        self.emit_line(format!("  %{g}.back = load i64, ptr %{g}.tail"));
+        self.emit_line(format!(
+            "  %{g}.tailptr = getelementptr i64, ptr %{g}.storage, i64 %{g}.back"
+        ));
+        self.emit_line(format!("  store i64 %{g}.index, ptr %{g}.tailptr"));
+        self.advance(&g, "tail", "back", &n);
+        self.emit_line(format!("  br label %{g}.poll"));
+        self.group = Some(Box::new(Group {
+            width: n.clone(),
+            event_group: (*id, false),
+            parent: None,
+            dynamic: Some(Dynamic {
+                storage: format!("%{g}.storage"),
+                slots,
+            }),
+            batch: None,
+            prelude,
+            first: self.local_mark(),
+            failures: vec![],
+        }));
+        Ok(())
+    }
+    fn advance(&mut self, g: &str, slot: &str, old: &str, n: &str) {
+        self.emit_line(format!("  %{g}.{slot}.inc = add i64 %{g}.{old}, 1"));
+        self.emit_line(format!(
+            "  %{g}.{slot}.wrap = icmp eq i64 %{g}.{slot}.inc, {n}"
+        ));
+        self.emit_line(format!(
+            "  %{g}.{slot}.next = select i1 %{g}.{slot}.wrap, i64 0, i64 %{g}.{slot}.inc"
+        ));
+        self.emit_line(format!("  store i64 %{g}.{slot}.next, ptr %{g}.{slot}"));
     }
 }

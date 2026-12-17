@@ -126,6 +126,10 @@ def main():
         for path in sorted((out / "languages").glob("*/report.json")):
             data = json.loads(path.read_text())
             print(data["id"], data.get("suite", "languages"), ",".join(data["versions"]), ",".join(data["cases"]))
+        for path in sorted((out / "async-languages").glob("*/report.json")):
+            data = json.loads(path.read_text())
+            cases = [f"{c['case']}/{c['width']}" for c in data["cases"]]
+            print(data["id"], "async-languages", ",".join(data["versions"]), ",".join(cases))
         for path in sorted((out / "stress").glob("*/report.json")):
             data = json.loads(path.read_text())
             print(data["id"], "stress", data["compiler"]["commit"][:10], data["types"], data["nodes"])

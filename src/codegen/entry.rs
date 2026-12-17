@@ -90,7 +90,22 @@ impl FnEmit<'_> {
         // Keep the normal branch's ownership bookkeeping intact.
         let saved = self.cleanup.clone();
         self.finish_temps(0);
-        if let Some(plan) = &mut self.group {
+        if let Some((false, ptr, end)) = self.guard.clone() {
+            let code = self.fresh_tmp();
+            let wide = self.fresh_tmp();
+            self.emit_line(format!("  {code} = load i32, ptr %nx.state"));
+            self.emit_line(format!("  {wide} = sext i32 {code} to i64"));
+            self.emit_line(format!("  store i64 {wide}, ptr {ptr}"));
+            self.emit_line("  call void @nx.drop.error(ptr %nx.state)".into());
+            self.emit_line("  store i32 0, ptr %nx.state".into());
+            self.emit_line(format!("  br label %{end}"));
+            self.cleanup = saved;
+            return Ok(());
+        }
+
+        if let Some(frame) = self.group.as_ref().and_then(|g| g.dynamic.as_ref()) {
+            self.emit_line(format!("  call void @free(ptr {})", frame.storage));
+        } else if let Some(plan) = &mut self.group {
             plan.failures.push((
                 self.cur_block,
                 self.blocks[self.cur_block].insts.len(),

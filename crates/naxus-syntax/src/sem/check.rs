@@ -498,6 +498,18 @@ fn check_block(
         ) {
             returns = true;
         }
+        if let Stmt::Let { name, .. } = stmt
+            && name.starts_with("lane.")
+            && !matches!(
+                child.local_types.get(name),
+                Some(ValType::Int | ValType::Double | ValType::Bool)
+            )
+        {
+            return Err(err(
+                where_at,
+                "可変長 Task の中断を含む本体ではローカルに int / double / boolean を指定してください",
+            ));
+        }
     }
     if returns {
         return Ok(None);

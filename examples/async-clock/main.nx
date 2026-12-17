@@ -1,0 +1,11 @@
+class App {
+  async delay(n: int): Future<int> {
+    await Task.sleep(n);
+    return n;
+  }
+
+  async run() {
+    let [slow, fast] = await Task.all([this.delay(40), this.delay(2)]);
+    return double(slow + fast);
+  }
+}

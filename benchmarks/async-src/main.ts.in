@@ -1,0 +1,33 @@
+declare const process: { hrtime: { bigint(): bigint }; exitCode: number };
+const expected = [@EXPECTED@];
+
+async function child(n: number): Promise<number> {
+    let v = n;
+    for (let i=0; i<@LIMIT@; i++) {
+        v = (v*33+i+17) & 2147483647;
+        await Promise.resolve();
+    }
+    return v;
+}
+
+async function batch(): Promise<number> {
+    const values = await Promise.all(expected.map((_, i) => child(i+1)));
+    let sum = 0;
+    for (let i=0; i<values.length; i++) {
+        if (values[i] !== expected[i]) throw Error("result");
+        sum += values[i];
+    }
+    return sum;
+}
+
+async function main() {
+    for (let i=0; i<@WARMUP@; i++) {
+        if (await batch() !== @ANSWER@) throw Error("warmup");
+    }
+    const start = process.hrtime.bigint();
+    let sum = 0;
+    for (let i=0; i<@ROUNDS@; i++) sum += await batch();
+    console.log(sum, String(process.hrtime.bigint() - start));
+}
+
+main().catch(e => { console.error(e); process.exitCode = 1; });

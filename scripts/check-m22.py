@@ -45,6 +45,69 @@ def check_case(folder, name, body, expected, code=0, *, track=False):
 
 with TemporaryDirectory(dir=ROOT / "target") as tmp:
     d = Path(tmp)
+    check_case(d, "dynamic frame", """class App {
+      async work(n:int): Future<int>{
+        let v=n;
+        for(let i=0;i<n;i=i+1){
+          console.log(v); v=v+10;
+          if(i==0){await Task.yield();}else{await Task.yield();await Task.yield();}
+        }
+        return v;
+      }
+      async run(){let xs=new List<int>{};
+        let empty=await Task.all(xs.map(x=>this.work(x)));
+        console.log(empty.length());
+        xs.add(3);xs.add(1);xs.add(2);xs.add(0);
+        let results=await Task.all(xs.map(x=>this.work(x)));
+        console.log(results[0]);console.log(results[1]);console.log(results[2]);console.log(results[3]);return 0.0;}
+    }""","0 3 1 2 13 12 23 33 11 22 0",track=True)
+    check_case(d,"nested queues", """class App {
+      async leaf(n:int):Future<int>{console.log(n);await Task.yield();console.log(n+10);return n;}
+      async pair(n:int):Future<int>{
+        let [x,y]=await Task.all([this.leaf(n),this.leaf(n+1)]);
+        return x+y;
+      }
+      async run(){let [a,b]=await Task.all([this.pair(1),this.pair(3)]);console.log(a);console.log(b);return 0.0;}
+    }""","1 3 2 4 11 12 13 14 3 7")
+    check_case(d,"nested spawn", """class App{
+      async leaf(n:int):Future<int>{console.log(n);await Task.yield();return n;}
+      async pair(n:int):Future<int>{let x=Task.spawn(this.leaf(n));let y=Task.spawn(this.leaf(n+1));let a=await x;let b=await y;return a+b;}
+      async run(){let [a,b]=await Task.all([this.pair(1),this.pair(3)]);console.log(a+b);return 0.0;}
+    }""","1 3 2 4 10")
+    check_case(d,"dynamic scalars", """class App{
+      async child(n:int):Future<double>{let v=double(n);let ok=n==2;await Task.yield();if(ok){return v+1.0;}return v+2.0;}
+      async run(){let xs=new List<int>{};xs.add(2);xs.add(5);let values=await Task.all(xs.map(x=>this.child(x)));return values[0]+values[1];}
+    }""","",10,track=True)
+    (d/"failed.nx").write_text("struct Failed { id:int; }")
+    check_case(d,"nested failure", """import { Failed } from './failed.nx';
+    class App{
+      fail(n:int){if(n==1){throw new Failed{id:n};}return n;}
+      async leaf(n:int):Future<int>{let xs=new List<int>{};xs.add(n);await Task.yield();return this.fail(xs[0]);}
+      async pair(n:int):Future<int>{let [x,y]=await Task.all([this.leaf(n),this.leaf(n+1)]);return x+y;}
+      async run(){let [a,b]=await Task.all([this.pair(1),this.pair(3)]);return double(a+b);}
+    }""","",1,track=True)
+    check_case(d,"dynamic failure", """import { Failed } from './failed.nx';
+    class App{
+      fail(n:int){if(n==1){throw new Failed{id:n};}return n;}
+      async leaf(n:int):Future<int>{let v=n;await Task.yield();return this.fail(v);}
+      async run(){let xs=new List<int>{};xs.add(1);xs.add(2);let values=await Task.all(xs.map(x=>this.leaf(x)));return 0.0;}
+    }""","",1,track=True)
+    check_case(d,"loop exit", """class App{
+      async child(n:int):Future<int>{
+        for(let i=0;i<n;i=i+1){await Task.yield();if(i==1){return n+10;}console.log(n);}
+        return n;
+      }
+      async run(){let xs=new List<int>{};xs.add(1);xs.add(3);
+        let values=await Task.all(xs.map(x=>this.child(x)));
+        let [a,b]=await Task.all([this.child(3),this.child(1)]);
+        console.log(values[0]);console.log(values[1]);console.log(a);console.log(b);return 0.0;}
+    }""","1 3 3 1 1 13 13 1",track=True)
+    check_case(d,"parked parent", """class App{
+      async child(n:int):Future<int>{for(let i=0;i<n;i=i+1){await Task.yield();}console.log(n);return n;}
+      async run(){let a=Task.spawn(this.child(2));let b=Task.spawn(this.child(5));let c=Task.spawn(this.child(1));
+        let x=await a;console.log(x+10);let y=await b;let z=await c;console.log(y+z);return 0.0;}
+    }""","1 2 12 5 6")
+    assert ".park." in (d/"async.ll").read_text() and ".wake:" in (d/"async.ll").read_text()
     check_case(d, "shared task body", """class App {
       async work(n:int):Future<int> {
         let v=n;
@@ -152,7 +215,8 @@ with TemporaryDirectory(dir=ROOT / "target") as tmp:
     }""", "", 1, track=True)
     bare = """class App {
       async add(n:int) { let x=n+1; await Task.yield(); return x; }
-      async sum() { let [a,b]=await Task.all([this.add(10),this.add(30)]);
+      async pair(n:int):Future<int> { let [x,y]=await Task.all([this.add(n),this.add(n)]); return x+y; }
+      async sum() { let [a,b]=await Task.all([this.pair(9),this.pair(10)]);
         return double(a+b); }
       run() { return Task.run(this.sum()); }
     }"""

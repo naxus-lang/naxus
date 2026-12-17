@@ -19,6 +19,7 @@ mod numeric;
 mod object;
 mod references;
 use naxus_syntax::Numeric;
+mod events;
 mod output;
 mod parallel;
 #[cfg(test)]
@@ -166,6 +167,10 @@ pub fn emit_units(
     out.push_str("declare i32 @naxus_list_ptr_reserve(ptr, i64, i64, i64)\n");
     out.push_str("declare ptr @malloc(i64)\ndeclare ptr @aligned_alloc(i64, i64)\n");
     out.push_str("declare void @free(ptr)\n");
+    out.push_str("declare i64 @nx_async_cmd(ptr, i32, i64, i64, i64, ptr, ptr)\n");
+    out.push_str("declare i64 @nx_async_net(ptr, i32, i64, i64, i64, ptr, ptr)\n");
+    out.push_str("declare i64 @nx_async_tls(ptr, i32, i64, i64, i64, ptr, ptr)\n");
+    out.push_str("declare void @nx_async_wake(ptr, ptr, ptr, ptr, i64, i32)\n");
     numeric::declarations(&mut out);
     decimal::declarations(&mut out);
     out.push_str("declare void @llvm.trap()\n");
@@ -1353,6 +1358,9 @@ struct FnEmit<'a> {
     param_val_types: HashMap<String, ValType>,
     local_allocas: HashMap<String, (String, ValType)>,
     cleanup: cleanup::Cleanup,
+    guard: Option<(bool, String, String)>,
+    park_next: bool,
+    events: bool,
     group: Option<Box<resume::Group>>,
     scopes: Vec<ScopeFrame>,
     entry_allocas: Vec<String>,
@@ -1529,6 +1537,9 @@ impl<'a> FnEmit<'a> {
             param_val_types,
             local_allocas: HashMap::new(),
             cleanup: cleanup::Cleanup::default(),
+            guard: None,
+            park_next: false,
+            events: false,
             group: None,
             scopes: Vec::new(),
             entry_allocas: Vec::new(),
@@ -1598,6 +1609,9 @@ impl<'a> FnEmit<'a> {
                 }
             }
             for inst in &block.insts {
+                if self.events && inst.trim_start().starts_with("ret ") {
+                    out.push_str("  call i64 @nx_async_cmd(ptr %nx.events, i32 99, i64 0, i64 0, i64 0, ptr null, ptr null)\n");
+                }
                 out.push_str(inst);
                 out.push('\n');
             }
@@ -1611,6 +1625,25 @@ impl<'a> FnEmit<'a> {
         } else {
             (String::new(), ValType::Double)
         };
+        if name.starts_with("flow.")
+            && ty == ValType::String
+            && matches!(init, Some(Expr::Index { .. }))
+        {
+            self.require_allocation(&init_val)?;
+        }
+        if let Some(frame) = self.group.as_ref().and_then(|g| g.dynamic.as_ref()) {
+            if !matches!(ty, ValType::Int | ValType::Bool | ValType::Double) {
+                return Err("可変長 Task のローカルはスカラーにしてください".into());
+            }
+            if let Some(slot) = frame.slots.get(name).cloned() {
+                self.local_allocas
+                    .insert(name.into(), (slot.clone(), ty.clone()));
+                if init.is_some() {
+                    self.store_val(&slot, ty, &init_val)?;
+                }
+                return Ok(());
+            }
+        }
         if matches!(ty, ValType::NativeHandle(_)) {
             self.take_temp(&init_val);
             self.track_owner(name, &init_val, ty.clone());
@@ -1697,6 +1730,9 @@ impl<'a> FnEmit<'a> {
                 self.entry_allocas
                     .push(format!("  {ptr} = alloca ptr, align 8"));
                 let owned = self.owned_string(&init_val);
+                if (self.events || name.starts_with("flow.")) && owned != init_val {
+                    self.require_allocation(&owned)?;
+                }
                 self.emit_line(format!("  store ptr {owned}, ptr {ptr}, align 8"));
                 self.own_string_slot(name, &ptr);
                 self.local_allocas.insert(name.into(), (ptr, ty));
@@ -2853,6 +2889,12 @@ impl<'a> FnEmit<'a> {
 
     fn emit_expr_inner(&mut self, expr: &Expr) -> Result<(String, ValType), String> {
         match expr {
+            Expr::Call { callee, args } if callee.starts_with("#guard:") => {
+                self.guard_op(callee, args)
+            }
+            Expr::Call { callee, args } if callee.starts_with("#event:") => {
+                self.event_op(callee, args)
+            }
             Expr::Call { callee, args } if callee.starts_with("#resume:") => {
                 self.resume_op(callee, args)
             }

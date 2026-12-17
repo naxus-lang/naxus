@@ -8,6 +8,7 @@ mod cleanup;
 mod collection;
 #[cfg(test)]
 mod compose_tests;
+mod constants;
 mod decimal;
 mod enums;
 #[cfg(test)]
@@ -120,7 +121,7 @@ pub fn emit_units(
     partition: &str,
     mode: Output,
 ) -> Result<Vec<String>, String> {
-    let di = object::with_object_layouts(di);
+    let mut di = object::with_object_layouts(di);
     let (mut json_structs, mut list_fills) = crate::json_ir::collect_json_decode_uses(&di);
     // A generic `Json.decode<List<Row>>` is instantiated at the call. The
     // parameter name is not a struct.
@@ -305,6 +306,16 @@ pub fn emit_units(
     if entry::enabled(&di) {
         out.push_str("%Naxus.State = type { i32, ptr, ptr, double, ptr }\n");
     }
+    let mut arena = match storage {
+        DiStorage::Arena => Some(arena_layout(&di)?),
+        DiStorage::Stack => None,
+    };
+    if count == 1
+        && !mode.host()
+        && let Some(layout) = &mut arena
+    {
+        constants::fold(&mut di, layout);
+    }
     emit_class_types(&mut out, &di)?;
     emit_struct_types(&mut out, &di)?;
     cleanup::declare_clones(&mut out);
@@ -331,9 +342,9 @@ pub fn emit_units(
     object::emit_object_methods(body, &di, literals)?;
 
     body.push('\n');
-    match storage {
-        DiStorage::Arena => emit_bootstrap_main_arena(body, &di, mode)?,
-        DiStorage::Stack => emit_bootstrap_main_stack(body, &di, mode)?,
+    match arena {
+        Some(layout) => emit_bootstrap_main_arena(body, &di, mode, layout)?,
+        None => emit_bootstrap_main_stack(body, &di, mode)?,
     }
     body.push('\n');
     if !mode.host() {
@@ -971,9 +982,8 @@ fn emit_bootstrap_main_arena(
     out: &mut String,
     di: &ResolvedDi,
     mode: Output,
+    layout: naxus_syntax::layout::ArenaLayout,
 ) -> Result<(), String> {
-    let order = provider_order(&di.providers, &di.classes)?;
-    let layout = arena_layout(di)?;
     let mut s = mode.prologue();
     s.push_str(&format!(
         "  %arena = call ptr @malloc(i64 {})\n",
@@ -990,13 +1000,15 @@ fn emit_bootstrap_main_arena(
     }
 
     let mut instances: HashMap<String, String> = HashMap::new();
-    for slot in &layout.slots {
+    let mut order = Vec::with_capacity(layout.slots.len());
+    for slot in layout.slots {
         let inst = format!("%{}_inst", slot.name);
         s.push_str(&format!(
             "  {inst} = getelementptr i8, ptr %arena, i64 {}\n",
             slot.offset
         ));
         instances.insert(slot.name.clone(), inst);
+        order.push(slot.name);
     }
     emit_inits_and_run(&mut s, &order, di, &instances, mode)?;
 

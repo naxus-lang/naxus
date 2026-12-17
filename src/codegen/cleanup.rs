@@ -415,6 +415,35 @@ impl FnEmit<'_> {
         self.cleanup.locals.len()
     }
 
+    // A later sibling can own a value before an earlier task resumes and fails.
+    // The normal lexical unwind only knows about bindings emitted so far.
+    pub(super) fn finish_group(&mut self) -> Result<(), String> {
+        let plan = self.group.take().ok_or("missing task group")?;
+        let prelude = &mut self.blocks[plan.prelude].insts;
+        let branch = prelude.pop().ok_or("missing task dispatch")?;
+        for owner in &self.cleanup.locals[plan.first..] {
+            if matches!(
+                owner.ty,
+                ValType::NativeHandle(_)
+                    | ValType::PgConnectionInstance
+                    | ValType::ClassInstance(_)
+            ) {
+                return Err("Task で外部資源を保持できません".into());
+            }
+            prelude.push(format!("  store ptr null, ptr {}, align 8", owner.slot));
+        }
+        prelude.push(branch);
+        let saved = self.cur_block;
+        for (block, pos, mark) in plan.failures.into_iter().rev() {
+            self.cur_block = block;
+            let tail = self.blocks[block].insts.split_off(pos);
+            self.emit_drops(mark);
+            self.blocks[block].insts.extend(tail);
+        }
+        self.cur_block = saved;
+        Ok(())
+    }
+
     pub(super) fn emit_drops(&mut self, mark: usize) {
         for i in (mark..self.cleanup.locals.len()).rev() {
             let ptr = self.fresh_tmp();

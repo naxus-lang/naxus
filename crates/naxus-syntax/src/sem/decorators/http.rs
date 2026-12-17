@@ -534,6 +534,8 @@ pub fn synthetic_http_handle_method(routes: &[HttpRoute]) -> MethodDecl {
     stmts.push(Stmt::Return(router_call("fallback", vec![request()])));
 
     MethodDecl {
+        is_async: false,
+        flow: false,
         span: None,
         name: HTTP_HANDLE_METHOD.to_string(),
         type_params: vec![],

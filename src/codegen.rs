@@ -23,6 +23,7 @@ mod output;
 mod parallel;
 #[cfg(test)]
 mod pg_tests;
+mod resume;
 mod scopes;
 mod string;
 mod units;
@@ -34,9 +35,9 @@ use naxus_syntax::di::{ResolvedDi, provider_order, resolve};
 use naxus_syntax::layout::arena_layout;
 use naxus_syntax::synthetic_http_handle_method;
 use naxus_syntax::{
-    TUPLE_BUILTIN, ValType, check, extern_param_types, extern_return_type, is_transactional_method,
+    ValType, check, extern_param_types, extern_return_type, is_transactional_method,
     method_arg_assignable, method_param_types, method_return_type, monomorph_struct_name,
-    plan_const_query, struct_field_decl_type, tuple_monomorph_name, tuple_type_name_for_val,
+    plan_const_query, struct_field_decl_type,
 };
 
 mod entry;
@@ -1352,6 +1353,7 @@ struct FnEmit<'a> {
     param_val_types: HashMap<String, ValType>,
     local_allocas: HashMap<String, (String, ValType)>,
     cleanup: cleanup::Cleanup,
+    group: Option<Box<resume::Group>>,
     scopes: Vec<ScopeFrame>,
     entry_allocas: Vec<String>,
     blocks: Vec<EmittedBlock>,
@@ -1527,6 +1529,7 @@ impl<'a> FnEmit<'a> {
             param_val_types,
             local_allocas: HashMap::new(),
             cleanup: cleanup::Cleanup::default(),
+            group: None,
             scopes: Vec::new(),
             entry_allocas: Vec::new(),
             blocks: vec![EmittedBlock {
@@ -1613,6 +1616,48 @@ impl<'a> FnEmit<'a> {
             self.track_owner(name, &init_val, ty.clone());
         }
         let ptr = self.fresh_tmp();
+        if let Some((id, count, dispatch)) = self.group.as_ref().and_then(|g| g.batch) {
+            let scalar = match ty {
+                ValType::Int => "i64",
+                ValType::Bool => "i8",
+                _ => return Err("共有する Task のローカルには int / boolean が必要です".into()),
+            };
+            // The input slot belongs to this lane until completion.
+            // Its parameter can use the same storage, even across yields.
+            let input = match init {
+                Some(Expr::Call { callee, args }) if callee == "#resume:load" => {
+                    let Some(Expr::Variable { name, .. }) = args.first() else {
+                        return Err("invalid lane input".into());
+                    };
+                    Some(
+                        self.local_allocas
+                            .get(name)
+                            .ok_or("missing lane input")?
+                            .0
+                            .clone(),
+                    )
+                }
+                _ => None,
+            };
+            let storage = input.clone().unwrap_or_else(|| {
+                self.entry_allocas.push(format!(
+                    "  {ptr}.lanes = alloca [{count} x {scalar}], align 8"
+                ));
+                format!("{ptr}.lanes")
+            });
+            // Reload the lane address on every dispatch, including resumes.
+            let insts = &mut self.blocks[dispatch].insts;
+            insts.insert(
+                insts.len() - 1,
+                format!("  {ptr} = getelementptr {scalar}, ptr {storage}, i64 %async.{id}.index"),
+            );
+            self.local_allocas
+                .insert(name.into(), (ptr.clone(), ty.clone()));
+            if init.is_some() && input.is_none() {
+                self.store_val(&ptr, ty, &init_val)?;
+            }
+            return Ok(());
+        }
         match ty {
             ValType::Array { element, len } => {
                 let local = if init.is_some_and(|expr| {
@@ -1663,7 +1708,18 @@ impl<'a> FnEmit<'a> {
             | ValType::ListInstance { .. } => {
                 let expr = init.ok_or("所有値には初期化式が必要です")?;
                 self.bind_aggregate(name, expr, &init_val, &ty);
-                self.local_allocas.insert(name.into(), (init_val, ty));
+                let saved = if self.group.is_some() && !matches!(ty, ValType::Struct(_)) {
+                    // A suspended task can be reached directly from the dispatch block.
+                    // Keep the pointer in the parent frame instead of an SSA register.
+                    let slot = format!("%async.saved.{}", self.tmp);
+                    self.entry_allocas
+                        .push(format!("  {slot} = alloca ptr, align 8"));
+                    self.emit_line(format!("  store ptr {init_val}, ptr {slot}, align 8"));
+                    slot
+                } else {
+                    init_val
+                };
+                self.local_allocas.insert(name.into(), (saved, ty));
                 return Ok(());
             }
             ValType::Error
@@ -2281,18 +2337,6 @@ impl<'a> FnEmit<'a> {
             .di
             .as_ref()
             .ok_or_else(|| "内部エラー: DI がありません".to_string())?;
-        if type_name == TUPLE_BUILTIN {
-            if type_args.len() < 2 {
-                return Err("Tuple の型引数は 2 個以上です".to_string());
-            }
-            let inst = tuple_monomorph_name(type_args);
-            if !di.structs.contains_key(&inst) {
-                return Err(format!(
-                    "単態化 Tuple `{inst}` が DI にありません（check を通してください）"
-                ));
-            }
-            return Ok(inst);
-        }
         let decl = di
             .structs
             .get(type_name)
@@ -2318,38 +2362,6 @@ impl<'a> FnEmit<'a> {
             }
             Ok(inst)
         }
-    }
-
-    fn emit_tuple_lit(&mut self, elements: &[Expr]) -> Result<(String, ValType), String> {
-        if elements.len() < 2 {
-            return Err("タプルは 2 要素以上です".to_string());
-        }
-        let mut type_args = Vec::with_capacity(elements.len());
-        let mut values = Vec::with_capacity(elements.len());
-        for e in elements {
-            let (value, ty) = self.emit_expr(e)?;
-            type_args.push(tuple_type_name_for_val(&ty).map_err(|d| d.message)?);
-            values.push((value, ty));
-        }
-        let inst = tuple_monomorph_name(&type_args);
-        let di = self
-            .di
-            .ok_or_else(|| "内部エラー: DI がありません".to_string())?;
-        if !di.structs.contains_key(&inst) {
-            return Err(format!(
-                "タプル `{inst}` が DI にありません（check を通してください）"
-            ));
-        }
-        let tmp = self.fresh_tmp();
-        self.entry_allocas.push(format!("  {tmp} = alloca %{inst}"));
-        let mut offset = 0;
-        for (field, (value, ty)) in di.structs[&inst].fields.iter().zip(values) {
-            self.store_struct_field_value(&inst, &tmp, offset, field, &value, &ty)?;
-            offset += llvm_slots_for_field(field, di).len() as u32;
-        }
-        let ty = ValType::Struct(inst);
-        self.own_temp(&tmp, &ty);
-        Ok((tmp, ty))
     }
 
     fn zero_struct(&mut self, name: &str, dst: &str) {
@@ -2841,6 +2853,9 @@ impl<'a> FnEmit<'a> {
 
     fn emit_expr_inner(&mut self, expr: &Expr) -> Result<(String, ValType), String> {
         match expr {
+            Expr::Call { callee, args } if callee.starts_with("#resume:") => {
+                self.resume_op(callee, args)
+            }
             Expr::Call { callee, args } if callee.starts_with("#parallel:") => {
                 self.parallel_op(callee, args)
             }
@@ -2868,7 +2883,6 @@ impl<'a> FnEmit<'a> {
                     .map_or(ValType::Native, ValType::Object),
             )),
             Expr::ArrayLit { elements } => self.array_literal(elements),
-            Expr::TupleLit { elements } => self.emit_tuple_lit(elements),
             Expr::Variable { name, span: _ } => {
                 if self.param_names.contains_key(name) {
                     if name == "this" {
@@ -2925,6 +2939,7 @@ impl<'a> FnEmit<'a> {
                     return Ok((format!("%{name}"), ValType::Double));
                 }
                 if let Some((ptr, ty)) = self.local_allocas.get(name).cloned() {
+                    let ptr = self.resume_pointer(ptr);
                     match ty {
                         ValType::Array { .. }
                         | ValType::View(_)
@@ -3215,11 +3230,13 @@ impl<'a> FnEmit<'a> {
                     if let Some((recv_ptr, ValType::MapInstance { value_type, .. })) =
                         self.local_allocas.get(name).cloned()
                     {
+                        let recv_ptr = self.resume_pointer(recv_ptr);
                         return self.emit_user_map_method(recv_ptr, method, args, &value_type);
                     }
                     if let Some((recv_ptr, ValType::ListInstance { element_type, .. })) =
                         self.local_allocas.get(name).cloned()
                     {
+                        let recv_ptr = self.resume_pointer(recv_ptr);
                         return self.emit_user_list_method(recv_ptr, method, args, &element_type);
                     }
                     if let Some((recv_ptr, ValType::PgConnectionInstance)) =
@@ -3240,6 +3257,7 @@ impl<'a> FnEmit<'a> {
                     if let Some((recv, ValType::Object(owner))) =
                         self.local_allocas.get(name).cloned()
                     {
+                        let recv = self.resume_pointer(recv);
                         return self.emit_instance_call(recv, owner, method, args);
                     }
                     return Err(format!("未定義の変数です: {name}"));

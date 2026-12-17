@@ -36,6 +36,8 @@ pub fn synthetic_point_struct() -> StructDecl {
 
 pub fn synthetic_map_class() -> ClassDecl {
     let stub = |name: &str, params: Vec<(&str, &str)>, ret_stmt: Stmt| MethodDecl {
+        is_async: false,
+        flow: false,
         span: None,
         name: name.to_string(),
         type_params: vec![],
@@ -94,6 +96,8 @@ pub fn synthetic_map_class() -> ClassDecl {
 
 pub fn synthetic_list_class() -> ClassDecl {
     let stub = |name: &str, params: Vec<(&str, &str)>, ret_stmt: Stmt| MethodDecl {
+        is_async: false,
+        flow: false,
         span: None,
         name: name.to_string(),
         type_params: vec![],
@@ -139,6 +143,8 @@ pub fn synthetic_list_class() -> ClassDecl {
 /// 組み込み Postgres 接続（`PgConnection.open` とインスタンスメソッドは codegen / ランタイム）。
 pub fn synthetic_pg_connection_class() -> ClassDecl {
     let stub = |name: &str, params: Vec<(&str, &str)>, ret_stmt: Stmt| MethodDecl {
+        is_async: false,
+        flow: false,
         span: None,
         name: name.to_string(),
         type_params: vec![],

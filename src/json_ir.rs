@@ -194,7 +194,7 @@ fn walk_const_query_subexprs(
                 walk_const_query_expr(v, di, caller, out);
             }
         }
-        Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
+        Expr::ArrayLit { elements } => {
             for el in elements {
                 walk_const_query_expr(el, di, caller, out);
             }

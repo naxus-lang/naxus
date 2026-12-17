@@ -10,6 +10,30 @@ LLVM 上で動く小さな言語のコンパイラです。**表面構文は Typ
 
 **naxus 本体（Rust）は LLVM にリンクしません。** `.nx` からテキストの LLVM IR（`.ll`）を出し、実行は mise 入りの `lli` / `clang` などに任せます。
 
+## M21.7〜M22 の分割代入・関数型・非同期処理
+
+[動作例](examples/async/main.nx) では、型エイリアス、外側の値を読むアロー関数、複数の非同期結果を組み合わせています。
+
+```nx
+async load(id: int): Future<int> {
+  await Task.yield();
+  return id * 10;
+}
+
+async run() {
+  let [a, b] = await Task.all([this.load(1), this.load(2)]);
+  let { left, right } = await Task.all({ left: this.load(3), right: this.load(4) });
+  console.log(a + b + left + right);
+  return 0.0;
+}
+```
+
+- 組み込み Tuple とタプル式を廃止しました。[分割代入](examples/destructure/main.nx)と名前付きのフィールドを使用してください。
+- ファイル先頭の `type Op = (n: int) => int;` とローカルの `let f: Op = n => n + offset;` を使用できます。関数の実体は呼び出し時に静的に展開します。末尾で関数を返すファクトリにも対応します。スカラーを返す同期関数は `let op: Op = flag ? add : sub;` のように実行時に選択できます。コレクションへの格納には未対応です。
+- Future は最初の駆動まで本体を実行しません。同期入口からは `Task.run(this.load(1))`、async 内では `await this.load(1)` を使います。Future の未消費と二重取得を診断します。
+- `Task.spawn` は同じブロックの子を登録します。指定した子の完了を待ち、残る子はブロックを抜ける前に回収します。件数が実行時に決まる場合は `let results = await Task.all(xs.map(x => this.work(x)));` で結果を List として取得できます。単一のスカラー引数、明示したスカラー結果型、メソッド直下の yield に対応します。固定個数のグループは単一スレッドの FIFO と親のスタックを使用します。子の明示的な `await Task.yield()` で順番を譲ります。処理を切り替えられる範囲や制約は [ADR 0073](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0073-lexical-functions-and-async.md) を参照してください。
+- `mise run check-m22` は LLVM、ASan・UBSan、確保失敗、直接分割、ThinLTO、AArch64 QEMU を検証します。`mise run perf-async` は非同期専用の測定です。
+
 ## M21 の並列処理
 
 ```nx
@@ -21,7 +45,7 @@ console.log(sum);
 - [並列操作](examples/parallel/main.nx)の標準プールはメソッド内で再利用します。ワーカー数を決める場合は `new ThreadPool(4)` と `pool.sum(values, x => x)` を使います。64 要素未満は逐次実行します。
 - [Thread.scope](examples/threads/main.nx) の子は明示的な join またはスコープ終了までに完了します。[排他借用と移動](examples/thread-ownership/main.nx)には spawnMut と spawnOwned を使います。Channel は正の容量を持つ int の FIFO です。
 - [Atomic](examples/atomic/main.nx) は単独で使えます。既定は SeqCst です。compareExchange は比較時の値を返します。対象は int、i32、u32、i64、u64、boolean です。
-- アロー関数はこれらの API に限定します。子に this、DI、外部関数、領域の参照を共有できません。[対応型と制約](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0072-structured-concurrency.md)を参照してください。
+- M21 のワーカー内には従来の制限があります。子に this、DI、外部関数、領域の参照を共有できません。[対応型と制約](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0072-structured-concurrency.md)を参照してください。
 
 ```sh
 mise run build
@@ -521,7 +545,7 @@ class App {
 | `mise run aot-pg` | `127.0.0.1:5432` のテスト用 Postgres で [`examples/pg/main.nx`](examples/pg/main.nx) を実行（`pg-init` が `users` のデータを初期化）。コンパイルだけなら `mise run nx-pg` |
 | `mise run aot-struct` | [`examples/struct/main.nx`](examples/struct/main.nx) — `Point` を **`GeometryService.lengthSq(p: Point)`** に参照渡し（exit **25**） |
 | `mise run aot-generics` | [`examples/generics/main.nx`](examples/generics/main.nx) — **`new Box<Point>`** 経由で `lengthSq`（exit **25**） |
-| `mise run aot-tuple` | [`examples/tuple/main.nx`](examples/tuple/main.nx) — **`Tuple<double,double>`**（exit **25**） |
+| `mise run aot-destructure` | [`examples/destructure/main.nx`](examples/destructure/main.nx) — **`分割代入`**（exit **25**） |
 | `mise run aot-map` | [`examples/map/main.nx`](examples/map/main.nx) — 組み込み **`Map`** + Point/`lengthSq`（exit **225** = 200+25） |
 | `mise run aot-object` | [`examples/object/main.nx`](examples/object/main.nx) — `object` のチェーン・ムーブ・入れ子の解放（stdout **`final`**、exit **15**） |
 

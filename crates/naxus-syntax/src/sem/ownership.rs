@@ -325,7 +325,7 @@ impl Ownership {
                     }
                 }
             }
-            Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
+            Expr::ArrayLit { elements } => {
                 elements.iter().try_for_each(check)?;
             }
             Expr::Number(_)
@@ -416,12 +416,7 @@ impl Ownership {
             }
             Some(Expr::Call { callee, .. }) if callee.starts_with("#parallel:") => Ok(()),
             Some(Expr::Call { .. }) if matches!(ty, ValType::Struct(_)) => Ok(()),
-            Some(
-                Expr::Variant { .. }
-                | Expr::New { .. }
-                | Expr::TupleLit { .. }
-                | Expr::MethodCall { .. },
-            ) => Ok(()),
+            Some(Expr::Variant { .. } | Expr::New { .. } | Expr::MethodCall { .. }) => Ok(()),
             None => Err(err(
                 where_at,
                 format!("非コピー型の変数 `{name}` には初期化式が必要です"),

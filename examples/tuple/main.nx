@@ -1,6 +1,0 @@
-class App {
-  run() {
-    let t = new Tuple<double, double> { _0: 3.0, _1: 4.0 };
-    return t._0 * t._0 + t._1 * t._1;
-  }
-}

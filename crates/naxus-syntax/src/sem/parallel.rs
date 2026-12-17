@@ -381,9 +381,19 @@ impl Pass<'_> {
         mutable: bool,
         locked: bool,
     ) -> Result<Callback> {
-        let Expr::Arrow { binding, body } = arrow else {
+        let Expr::Arrow {
+            params,
+            body,
+            is_async: false,
+        } = arrow
+        else {
             return Err(err("アロー関数が必要です"));
         };
+        if params.len() > 1 || params.iter().any(|p| !p.type_name.is_empty()) {
+            return Err(err("並行処理の引数は型注釈なしで最大 1 個です"));
+        }
+        let binding = &params.first().map(|p| p.name.clone());
+
         if binding.is_some() != input.is_some() {
             return Err(err("コールバックの引数個数が不正です"));
         }
@@ -868,13 +878,18 @@ impl Pass<'_> {
                 }
                 let [
                     Expr::Arrow {
-                        binding: Some(n),
+                        params,
+                        is_async: false,
                         body,
                     },
                 ] = args.as_mut_slice()
                 else {
                     return Err(err("Thread.scope(scope => { ... }) を指定してください"));
                 };
+                let [p] = params.as_slice() else {
+                    return Err(err("Thread.scope には引数が 1 つ必要です"));
+                };
+                let n = &p.name;
                 let saved = (
                     self.locals.clone(),
                     self.special.clone(),

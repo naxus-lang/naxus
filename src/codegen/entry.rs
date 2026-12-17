@@ -90,6 +90,13 @@ impl FnEmit<'_> {
         // Keep the normal branch's ownership bookkeeping intact.
         let saved = self.cleanup.clone();
         self.finish_temps(0);
+        if let Some(plan) = &mut self.group {
+            plan.failures.push((
+                self.cur_block,
+                self.blocks[self.cur_block].insts.len(),
+                usize::MAX,
+            ));
+        }
         self.emit_drops(0);
         self.cleanup = saved;
         for i in (0..self.scopes.len()).rev() {

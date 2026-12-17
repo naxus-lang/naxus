@@ -9,7 +9,9 @@ from time import perf_counter_ns
 from adapter import HERE, digest, native_links, run
 
 # Iterations per timed batch, expected return value of the generated function.
-NATIVE = {"bench": (10000, 50005000), "compiler-mini": (10000, 0),
+NATIVE = {"async-immediate": (10000, 42), "async-yield": (10000, 42),
+          "async-staggered": (1000, 42), "async-waiting": (1000, 42), "async-discard": (1000, 1),
+          "bench": (10000, 50005000), "compiler-mini": (10000, 0),
           "article": (1000, 200), "allocators": (1000, 0)}
 
 

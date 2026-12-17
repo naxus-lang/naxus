@@ -676,7 +676,7 @@ impl Access<'_, '_> {
                     self.visit(v, false)?
                 }
             }
-            Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
+            Expr::ArrayLit { elements } => {
                 for v in elements {
                     self.visit(v, false)?
                 }

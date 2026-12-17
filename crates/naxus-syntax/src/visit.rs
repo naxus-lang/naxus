@@ -112,7 +112,7 @@ fn walk_expr(e: &Expr, visit: &mut impl FnMut(&Expr)) {
                 walk_expr(v, visit);
             }
         }
-        Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
+        Expr::ArrayLit { elements } => {
             for e in elements {
                 walk_expr(e, visit);
             }

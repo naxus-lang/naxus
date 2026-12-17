@@ -223,6 +223,8 @@ pub struct CtorParam {
 )]
 #[derive(Debug, Clone)]
 pub struct MethodDecl {
+    pub is_async: bool,
+    pub flow: bool,
     pub span: Option<SourceSpan>,
     pub name: String,
     pub type_params: Vec<String>,
@@ -344,9 +346,10 @@ pub struct FieldMap {
 )]
 #[derive(Debug, Clone)]
 pub enum Expr {
-    /// Lexical callback accepted only by a concurrency primitive.
+    /// Lexical arrow. Arguments without annotations use contextual inference.
     Arrow {
-        binding: Option<String>,
+        params: Vec<MethodParam>,
+        is_async: bool,
         body: Box<Block>,
     },
     /// Qualified constructor after import and lexical name resolution.
@@ -431,10 +434,6 @@ pub enum Expr {
     },
     /// `[ a, b, … ]`（DB `select([…])` など）。
     ArrayLit {
-        elements: Vec<Expr>,
-    },
-    /// `( a, b, … )` タプル式（列ブランド `(users.id, users.name)` など）。
-    TupleLit {
         elements: Vec<Expr>,
     },
 }

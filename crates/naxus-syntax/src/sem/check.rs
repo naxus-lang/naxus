@@ -15,6 +15,7 @@ use crate::sem::types::{
 
 pub fn check(di: &mut ResolvedDi) -> Result<(), Diagnostic> {
     di.ownership = Default::default();
+    super::flow::lower(di)?;
     super::parallel::lower(di)?;
     for class in di.classes.values_mut() {
         if class.kind == DeclKind::Namespace
@@ -458,6 +459,36 @@ fn check_block(
                 .before(stmt)
         {
             child.ownership.expire(live)
+        }
+        if matches!(stmt,Stmt::Expr(Expr::Call{callee,..}) if callee=="#resume:boundary" || callee=="#resume:wait" || callee=="#resume:pause" || callee=="#resume:yield")
+        {
+            let live = child
+                .live
+                .get_or_init(|| super::liveness::Liveness::analyze(child.body))
+                .before(stmt);
+            for (name, t) in &child.local_types {
+                if live.is_some_and(|s| s.contains(name))
+                    && matches!(
+                        t,
+                        ValType::Ptr(_)
+                            | ValType::NativeHandle(_)
+                            | ValType::CStr
+                            | ValType::CBytes
+                            | ValType::CStrArray
+                            | ValType::PgConnectionInstance
+                            | ValType::View(_)
+                            | ValType::Slice(_)
+                            | ValType::Ref(_)
+                            | ValType::MutRef(_)
+                    )
+                {
+                    return Err(err(
+                        where_at,
+                        format!("中断をまたいで {name} の借用・外部資源を保持できません"),
+                    )
+                    .located(child.class, block.spans.get(index).copied()));
+                }
+            }
         }
         // return 後の到達不能な文も、従来どおり移動後参照などを診断する。
         if matches!(

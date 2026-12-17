@@ -244,9 +244,7 @@ impl<'a> Roots<'a> {
                 self.expr(else_expr)?;
             }
             Expr::Field { object, .. } | Expr::Assign { value: object, .. } => self.expr(object)?,
-            Expr::Call { args, .. }
-            | Expr::ArrayLit { elements: args }
-            | Expr::TupleLit { elements: args } => {
+            Expr::Call { args, .. } | Expr::ArrayLit { elements: args } => {
                 for a in args {
                     self.expr(a)?;
                 }

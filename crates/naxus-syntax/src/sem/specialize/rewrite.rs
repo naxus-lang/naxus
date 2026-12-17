@@ -221,7 +221,7 @@ impl Rewrite<'_> {
                     self.expr(arg)?;
                 }
             }
-            Expr::TupleLit { elements } | Expr::ArrayLit { elements } => {
+            Expr::ArrayLit { elements } => {
                 for v in elements {
                     self.expr(v)?;
                 }

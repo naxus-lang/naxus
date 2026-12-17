@@ -319,31 +319,31 @@ test "${code}" -eq 0
 echo "aot-kv: Kv probe => ${out}"
 """
 
-[tasks.nx-tuple]
-description = "examples/tuple/main.nx → out/examples/tuple/main.ll（組み込み Tuple）"
+[tasks.nx-destructure]
+description = "examples/destructure/main.nx → out/examples/destructure/main.ll（分割代入）"
 run = """
 set -eu
 if ! test -x target/debug/naxus; then cargo build -q; fi
-mkdir -p out/examples/tuple
-target/debug/naxus compile examples/tuple/main.nx
+mkdir -p out/examples/destructure
+target/debug/naxus compile examples/destructure/main.nx
 """
 
-[tasks.aot-tuple]
-description = "Tuple<double,double> — 3²+4²=25（exit 25）"
-depends = ["nx-tuple"]
+[tasks.aot-destructure]
+description = "分割代入 — 3²+4²=25（exit 25）"
+depends = ["nx-destructure"]
 run = """
 set -eu
-BIN=out/examples/tuple/main
-mkdir -p out/examples/tuple
-xcrun clang -Wno-override-module "$PWD/out/examples/tuple/main.ll" \
+BIN=out/examples/destructure/main
+mkdir -p out/examples/destructure
+xcrun clang -Wno-override-module "$PWD/out/examples/destructure/main.ll" \
   "$PWD/runtime/naxus_rt.c" -o "$BIN"
 set +e
 "$BIN"
 code=$?
 set -e
-echo "aot-tuple exit code: ${code}"
+echo "aot-destructure exit code: ${code}"
 test "${code}" -eq 25
-echo "aot-tuple: Tuple<double,double> (3,4) => 25"
+echo "aot-destructure: 分割代入 (3,4) => 25"
 """
 
 [tasks.nx-generics]
@@ -704,3 +704,12 @@ run = "python3 -B scripts/check-m21.py"
 description = "固定仕事量で ThreadPool、競合、spawn と join を測定"
 depends = ["build"]
 run = "python3 -B benchmarks/threads.py"
+
+[tasks.check-m22]
+description = "クロージャ、Future、Task、資源解放、AArch64 virt を検証"
+depends = ["build"]
+run = "python3 -B scripts/check-m22.py"
+
+[tasks.perf-async]
+description = "即時完了、中断再開、64 件の待機、失敗時の破棄を個別に測定"
+run = "python3 -B benchmarks/perf.py --async-only"

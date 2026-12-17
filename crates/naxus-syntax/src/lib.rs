@@ -44,10 +44,7 @@ pub use sem::ownership;
 pub use sem::parallel;
 pub use sem::references::operation as reference_operation;
 pub use sem::string::StringMethod;
-pub use sem::tuple::{
-    TUPLE_BUILTIN, tuple_field_name, tuple_monomorph_decl, tuple_monomorph_name,
-    tuple_type_name_for_val,
-};
+
 pub use sem::types::{
     HTTP_HANDLE_METHOD, HTTP_REQUEST_STRUCT, HTTP_RESPONSE_STRUCT, HTTP_SERVE_METHOD, ValType,
     entry_run_return_type, extern_param_types, extern_return_type, infer_method_return,

@@ -521,7 +521,7 @@ fn expr_uses_pg(expr: &Expr) -> bool {
         }
         Expr::AnonStructLit { fields } => fields.iter().any(|(_, e)| expr_uses_pg(e)),
         Expr::StructLit { fields, .. } => fields.iter().any(|(_, e)| expr_uses_pg(e)),
-        Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
+        Expr::ArrayLit { elements } => {
             elements.iter().any(expr_uses_pg)
         }
         Expr::Variable { .. }
@@ -788,7 +788,7 @@ fn expr_uses_map(expr: &Expr) -> bool {
         } => expr_uses_map(object) || expr_uses_map(index) || expr_uses_map(value),
         Expr::Assign { value, .. } => expr_uses_map(value),
         Expr::StructLit { fields, .. } => fields.iter().any(|(_, e)| expr_uses_map(e)),
-        Expr::ArrayLit { elements } | Expr::TupleLit { elements } => {
+        Expr::ArrayLit { elements } => {
             elements.iter().any(expr_uses_map)
         }
         Expr::Variable { .. }
@@ -924,7 +924,7 @@ fn expr_uses_string_eq(expr: &crate::ast::Expr) -> bool {
         crate::ast::Expr::AnonStructLit { fields } => {
             fields.iter().any(|(_, e)| expr_uses_string_eq(e))
         }
-        crate::ast::Expr::ArrayLit { elements } | crate::ast::Expr::TupleLit { elements } => {
+        crate::ast::Expr::ArrayLit { elements } => {
             elements.iter().any(expr_uses_string_eq)
         }
         crate::ast::Expr::Variable { .. }

@@ -224,9 +224,7 @@ impl Bindings<'_> {
                     };
                 }
             }
-            Expr::Call { args, .. }
-            | Expr::ArrayLit { elements: args }
-            | Expr::TupleLit { elements: args } => {
+            Expr::Call { args, .. } | Expr::ArrayLit { elements: args } => {
                 for a in args {
                     self.expr(a)?;
                 }

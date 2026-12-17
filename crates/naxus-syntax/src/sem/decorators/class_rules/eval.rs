@@ -296,6 +296,8 @@ impl Context<'_> {
                     Stmt::Return(call)
                 };
                 self.target.methods.push(MethodDecl {
+                    is_async: false,
+                    flow: false,
                     span: self.span,
                     name: name.into(),
                     type_params: vec![],

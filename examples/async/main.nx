@@ -1,0 +1,25 @@
+type Calculator = (x: int, y: int) => int;
+
+class App {
+  apply(a: int, b: int, f: Calculator) {
+    return f(a, b);
+  }
+
+  async load(id: int): Future<int> {
+    console.log(id);
+    let value = id * 10;
+    await Task.yield();
+    console.log(value);
+    return value;
+  }
+
+  async run() {
+    let offset = 2;
+    let sum: Calculator = (a, b) => a + b + offset;
+    let [a, b] = await Task.all([this.load(1), this.load(2)]);
+    let { left, right } = await Task.all({ left: this.load(3), right: this.load(4) });
+    console.log(this.apply(a, b, sum));
+    console.log(left + right);
+    return 0.0;
+  }
+}

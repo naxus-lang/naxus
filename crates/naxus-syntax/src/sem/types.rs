@@ -1585,8 +1585,6 @@ pub(super) fn infer_receiver(
                     span,
                     where_at,
                 )
-            } else if type_name == crate::sem::tuple::TUPLE_BUILTIN {
-                infer_new_tuple(ctx, type_args, entries, struct_fields, span, where_at)
             } else if crate::sem::object::runtime_object(ctx.di, type_name).is_some() {
                 infer_new_object(
                     ctx,
@@ -1610,7 +1608,6 @@ pub(super) fn infer_receiver(
             }
         }
         Expr::ArrayLit { elements } => super::array::literal(ctx, elements, where_at),
-        Expr::TupleLit { elements } => infer_tuple_lit(ctx, elements, where_at),
         Expr::MethodCall {
             receiver,
             method,
@@ -2021,6 +2018,8 @@ pub(super) fn infer_receiver(
 
             infer_callee_return(ctx.di, recv, m, ctx.extra_structs)
         }
+        Expr::Call { callee, .. } if callee == "#resume:load" => Ok(ValType::Int),
+        Expr::Call { callee, .. } if callee.starts_with("#resume:") => Ok(ValType::Void),
         Expr::Call { callee, .. } if callee.starts_with("#parallel:") => {
             Ok(ctx.di.parallel[super::parallel::id(callee)].result.clone())
         }
@@ -2273,87 +2272,6 @@ fn lookup_struct_decl<'a>(
         .structs
         .get(name)
         .or_else(|| ctx.extra_structs.get(name))
-}
-
-fn infer_tuple_lit(
-    ctx: &mut MethodTypes<'_>,
-    elements: &[Expr],
-    where_at: &str,
-) -> Result<ValType, Diagnostic> {
-    if elements.len() < 2 {
-        return Err(err(
-            where_at,
-            "タプルは 2 要素以上必要です（例: `(users.id, users.name)`）",
-        ));
-    }
-    let mut type_args = Vec::with_capacity(elements.len());
-    let mut elem_types = Vec::with_capacity(elements.len());
-    for e in elements {
-        let ty = infer_expr(ctx, e, where_at)?;
-        type_args.push(
-            crate::sem::tuple::tuple_type_name_for_val(&ty)
-                .map_err(|d| err(where_at, d.message))?,
-        );
-        elem_types.push(ty);
-    }
-    let inst = crate::sem::tuple::ensure_tuple_monomorph(ctx.extra_structs, &type_args)
-        .map_err(|d| err(where_at, d.message))?;
-    let st = lookup_struct_decl(ctx, &inst).ok_or_else(|| {
-        err(
-            where_at,
-            format!("内部エラー: タプル `{inst}` がありません"),
-        )
-    })?;
-    for (i, (e, field)) in elements.iter().zip(st.fields.iter()).enumerate() {
-        let got = &elem_types[i];
-        let expected = field_type_in_ctx(ctx, field)?;
-        if got != &expected {
-            return Err(err(
-                where_at,
-                format!("タプル要素 {i} の型が一致しません（期待 {expected:?}、いま {got:?}）"),
-            ));
-        }
-        let _ = e;
-    }
-    Ok(ValType::Struct(inst))
-}
-
-fn validate_tuple_element_type_name(di: &ResolvedDi, name: &str) -> Result<(), Diagnostic> {
-    if is_primitive_type(name) || di.structs.contains_key(name) {
-        return Ok(());
-    }
-    Err(Diagnostic::new(format!(
-        "Tuple の型引数 `{name}` は未知です（プリミティブ・struct）"
-    )))
-}
-
-fn infer_new_tuple(
-    ctx: &mut MethodTypes<'_>,
-    type_args: &[String],
-    entries: &[(Expr, Expr)],
-    struct_fields: &[(String, Expr)],
-    span: &Option<crate::ast::SourceSpan>,
-    where_at: &str,
-) -> Result<ValType, Diagnostic> {
-    if !entries.is_empty() {
-        return Err(span_diag(
-            span,
-            "Tuple の初期化は `new Tuple<int, string> { _0: …, _1: … }` 形式です",
-        ));
-    }
-    if type_args.len() < 2 {
-        return Err(span_diag(
-            span,
-            "Tuple の型引数は 2 個以上必要です（例: Tuple<int, string>）",
-        ));
-    }
-    for arg in type_args {
-        validate_tuple_element_type_name(ctx.di, arg).map_err(|d| span_diag(span, d.message))?;
-    }
-    let inst = crate::sem::tuple::ensure_tuple_monomorph(ctx.extra_structs, type_args)
-        .map_err(|d| span_diag(span, d.message))?;
-    check_struct_literal(ctx, &inst, struct_fields, where_at)?;
-    Ok(ValType::Struct(inst))
 }
 
 fn infer_new_object(

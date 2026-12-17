@@ -17,7 +17,6 @@ fn uses(e: &Expr, s: &mut Live) {
             uses(value, s)
         }
         Expr::Call { args, .. }
-        | Expr::TupleLit { elements: args }
         | Expr::ArrayLit { elements: args } => {
             for a in args {
                 uses(a, s)

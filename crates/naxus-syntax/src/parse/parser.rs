@@ -38,6 +38,9 @@ pub struct Parser {
     constants: Vec<(String, Expr)>,
     in_field_map: bool,
     regions: Vec<String>,
+    aliases: HashMap<String, TypeRef>,
+    flow: bool,
+    arrows: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -80,6 +83,9 @@ impl Parser {
             constants: Vec::new(),
             in_field_map: false,
             regions: Vec::new(),
+            aliases: HashMap::new(),
+            flow: false,
+            arrows: source.contains("=>"),
         })
     }
 
@@ -95,6 +101,7 @@ impl Parser {
             return None;
         };
         match receiver.as_str() {
+            "Task" => return Some(&["all", "spawn", "run", "yield"]),
             "Thread" => return Some(&["scope"]),
             "MemoryOrder" => return Some(&["Relaxed", "Acquire", "Release", "AcqRel", "SeqCst"]),
             "Parallel" => return Some(&["invoke", "forEach", "map", "filter", "sum", "count"]),
@@ -319,6 +326,17 @@ impl Parser {
         let mut imports = Vec::new();
         while self.check(&Token::Import) {
             imports.push(self.parse_import()?);
+        }
+        while self.word("type") {
+            self.advance();
+            let name = self.expect_ident("型エイリアス名")?;
+            self.expect(&Token::Op("=".into()), "=")?;
+            let signature = self.parse_type_ref(false)?;
+            if !signature.name.starts_with("#fn:") || self.aliases.insert(name, signature).is_some()
+            {
+                return Err(self.err_here("一意な関数型エイリアスを指定してください"));
+            }
+            self.expect(&Token::Semi, ";")?;
         }
         let decorators = self.parse_decorators()?;
         // `object` / `namespace` は宣言の先頭でのみキーワードとして扱う。
@@ -662,6 +680,11 @@ impl Parser {
 
     fn parse_method(&mut self) -> Result<MethodDecl, ParseError> {
         let decorators = self.parse_decorators()?;
+        let is_async = self.word("async") && matches!(self.token_at(1), Some(Token::Ident(_)));
+        if is_async {
+            self.advance();
+        }
+        self.flow = is_async;
         let (name, span) = self.expect_member_name_spanned("メソッド名")?;
         let type_params = self.parse_type_params()?;
         self.expect(&Token::LParen, "(")?;
@@ -675,6 +698,8 @@ impl Parser {
         };
         let body = self.parse_block()?;
         Ok(MethodDecl {
+            is_async,
+            flow: self.flow,
             span: Some(span),
             name,
             type_params,
@@ -1100,6 +1125,23 @@ impl Parser {
     }
 
     fn parse_type_ref(&mut self, allow_placeholder: bool) -> Result<TypeRef, ParseError> {
+        if self.check(&Token::LParen) {
+            self.flow = true;
+            self.advance();
+            let params = self.parse_param_list(true)?;
+            self.expect(&Token::RParen, ")")?;
+            self.expect(&Token::Op("=>".into()), "関数型の =>")?;
+            let ret = format_type_ref(&self.parse_type_ref(false)?);
+            let args = params
+                .into_iter()
+                .map(|p| p.type_name)
+                .collect::<Vec<_>>()
+                .join("|");
+            return Ok(TypeRef {
+                name: format!("#fn:{args}->{ret}"),
+                type_args: vec![],
+            });
+        }
         if allow_placeholder && matches!(self.token_at(0), Some(Token::Ident(name)) if name == "_")
         {
             self.advance();
@@ -1109,6 +1151,10 @@ impl Parser {
             });
         }
         let mut name = self.expect_type_name("型名")?;
+        if let Some(sig) = self.aliases.get(&name) {
+            self.flow = true;
+            return Ok(sig.clone());
+        }
         if name == "i64" {
             name = "int".into();
         }
@@ -1135,6 +1181,43 @@ impl Parser {
 
     fn parse_let_stmt(&mut self) -> Result<Stmt, ParseError> {
         self.advance();
+        if self.check(&Token::LBracket) || self.check(&Token::LBrace) {
+            self.flow = true;
+            let array = self.check(&Token::LBracket);
+            let end = if array {
+                Token::RBracket
+            } else {
+                Token::RBrace
+            };
+            self.advance();
+            let mut names = vec![];
+            loop {
+                let n = self.expect_ident("分割代入の変数名")?;
+                if names.contains(&n) {
+                    return Err(self.err_here("分割代入の名前が重複しています"));
+                }
+                names.push(n);
+                if !self.check(&Token::Comma) {
+                    break;
+                }
+                self.advance();
+                if self.check(&end) {
+                    break;
+                }
+            }
+            self.expect(&end, "分割代入の閉じ括弧")?;
+            self.expect(&Token::Op("=".into()), "=")?;
+            let init = self.parse_expr()?;
+            self.expect(&Token::Semi, ";")?;
+            return Ok(Stmt::Let {
+                name: if array { "#array" } else { "#fields" }.into(),
+                type_ann: Some(TypeRef {
+                    name: "#pattern".into(),
+                    type_args: names,
+                }),
+                init: Some(init),
+            });
+        }
         let name = self.expect_ident("変数名")?;
         let type_ann = if self.check(&Token::Colon) {
             self.advance();
@@ -1270,7 +1353,89 @@ impl Parser {
         })
     }
 
+    fn word(&self, word: &str) -> bool {
+        matches!(self.token_at(0),Some(Token::Ident(n)) if n==word)
+    }
+
+    fn arrow_at(&self, offset: usize) -> bool {
+        let mut i = offset;
+        match self.token_at(i) {
+            Some(Token::Ident(_)) => i += 1,
+            Some(Token::LParen) => {
+                i += 1;
+                while matches!(
+                    self.token_at(i),
+                    Some(Token::Ident(_) | Token::Colon | Token::Comma | Token::Op(_))
+                ) {
+                    i += 1;
+                }
+                if self.token_at(i) != Some(&Token::RParen) {
+                    return false;
+                }
+                i += 1;
+            }
+            _ => return false,
+        }
+        matches!(self.token_at(i),Some(Token::Op(s)) if s=="=>")
+    }
+
     fn parse_expr(&mut self) -> Result<Expr, ParseError> {
+        if !self.arrows {
+            return self.parse_ternary();
+        }
+        let is_async = self.word("async") && self.arrow_at(1);
+        if is_async || self.arrow_at(0) {
+            self.flow = true;
+            if is_async {
+                self.advance();
+            }
+            let parens = self.check(&Token::LParen);
+            if parens {
+                self.advance();
+            }
+            let mut params = Vec::<MethodParam>::new();
+            if !self.check(&Token::RParen) {
+                loop {
+                    let name = self.expect_ident("アロー関数の引数")?;
+                    if params.iter().any(|p| p.name == name) {
+                        return Err(self.err_here("引数が重複しています"));
+                    }
+                    let type_name = if self.check(&Token::Colon) {
+                        self.advance();
+                        format_type_ref(&self.parse_type_ref(false)?)
+                    } else {
+                        String::new()
+                    };
+                    params.push(MethodParam {
+                        name,
+                        type_name,
+                        is_variadic: false,
+                    });
+                    if !self.check(&Token::Comma) {
+                        break;
+                    }
+                    self.advance();
+                }
+            }
+            if parens {
+                self.expect(&Token::RParen, ")")?;
+            }
+            self.expect(&Token::Op("=>".into()), "=>")?;
+            let span = self.current_span();
+            let body = if self.check(&Token::LBrace) {
+                self.parse_block()?
+            } else {
+                Block {
+                    stmts: vec![Stmt::Return(self.parse_expr()?)],
+                    spans: vec![span],
+                }
+            };
+            return Ok(Expr::Arrow {
+                params,
+                is_async,
+                body: Box::new(body),
+            });
+        }
         self.parse_ternary()
     }
 
@@ -1419,6 +1584,19 @@ impl Parser {
     }
 
     fn parse_unary(&mut self) -> Result<Expr, ParseError> {
+        if self.word("await")
+            && !matches!(
+                self.token_at(1),
+                Some(Token::Semi | Token::Dot | Token::Comma | Token::RParen)
+            )
+        {
+            self.flow = true;
+            self.advance();
+            return Ok(Expr::Call {
+                callee: "#await".into(),
+                args: vec![self.parse_unary()?],
+            });
+        }
         if self.check_op("&") || self.check_op("*") {
             let deref = self.check_op("*");
             self.advance();
@@ -1599,6 +1777,9 @@ impl Parser {
                 Ok(Expr::String(s))
             }
             Token::Ident(name) => {
+                if name == "Task" {
+                    self.flow = true;
+                }
                 let span = self.current_span();
                 self.advance();
                 if self.unsafe_context && name == "ptrCast" && self.at_method_type_args() {
@@ -1698,21 +1879,6 @@ impl Parser {
             return Err(self.err_here("空の `()` は使えません"));
         }
         let first = self.parse_expr()?;
-        if self.check(&Token::Comma) {
-            let mut elements = vec![first];
-            while self.check(&Token::Comma) {
-                self.advance();
-                if self.check(&Token::RParen) {
-                    return Err(self.err_here("タプルは `,` のあとに式が必要です"));
-                }
-                elements.push(self.parse_expr()?);
-            }
-            self.expect(&Token::RParen, ")")?;
-            if elements.len() < 2 {
-                return Err(self.err_here("タプルは 2 要素以上必要です（`(` 式 `,` 式 `)`）"));
-            }
-            return Ok(Expr::TupleLit { elements });
-        }
         self.expect(&Token::RParen, ")")?;
         Ok(first)
     }
@@ -1736,8 +1902,15 @@ impl Parser {
                 init.field_map = Some(Box::new(self.parse_field_map()?));
             } else {
                 let (name, _) = self.expect_member_name_spanned("フィールド名")?;
-                self.expect(&Token::Colon, ":")?;
-                let value = self.parse_expr()?;
+                let value = if self.check(&Token::Colon) {
+                    self.advance();
+                    self.parse_expr()?
+                } else {
+                    Expr::Variable {
+                        name: name.clone(),
+                        span: None,
+                    }
+                };
                 init.fields.push((name, value));
             }
             if !self.check(&Token::Comma) {
@@ -1795,36 +1968,7 @@ impl Parser {
             return Ok(args);
         }
         loop {
-            let arrow = |i| matches!(self.token_at(i), Some(Token::Op(op)) if op=="=>");
-            let single = matches!(self.token_at(0), Some(Token::Ident(_))) && arrow(1);
-            if single
-                || (self.check(&Token::LParen)
-                    && self.token_at(1) == Some(&Token::RParen)
-                    && arrow(2))
-            {
-                let binding = if single {
-                    Some(self.expect_ident("引数")?)
-                } else {
-                    self.pos += 2;
-                    None
-                };
-                let span = self.current_span();
-                self.advance();
-                let body = if self.check(&Token::LBrace) {
-                    self.parse_block()?
-                } else {
-                    Block {
-                        stmts: vec![Stmt::Return(self.parse_expr()?)],
-                        spans: vec![span],
-                    }
-                };
-                args.push(Expr::Arrow {
-                    binding,
-                    body: Box::new(body),
-                });
-            } else {
-                args.push(self.parse_expr()?);
-            }
+            args.push(self.parse_expr()?);
             if self.check(&Token::Comma) {
                 self.advance();
                 continue;

@@ -46,6 +46,8 @@ def execute(args, out):
     if args.calibrate:
         mode = "calibration"
     harness = [HERE / f for f in ("driver.c", "rss.c", "measure.py", "adapter.py", "perf.py")]
+    if args.async_only:
+        harness.append(HERE / "async_cases.py")
     harness += [repo / "scripts" / f for f in ("track-alloc.c", "track-alloc.h", "di_tree.py")]
     data = {"schema": 1, "id": label, "mode": mode, "paired": bool(args.compare or args.calibrate),
             "quick": args.quick, "sizes": sizes, "steps": args.steps, "shared": args.shared, "runs": runs,
@@ -54,7 +56,11 @@ def execute(args, out):
     out.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory() as tmp:
         temp = Path(tmp).resolve()
-        cases = inputs(repo, temp, args.quick, sizes, args.steps, args.shared, args.scale_only)
+        if args.async_only:
+            from async_cases import inputs as async_inputs
+            cases = async_inputs(temp)
+        else:
+            cases = inputs(repo, temp, args.quick, sizes, args.steps, args.shared, args.scale_only)
         data["inputs"] = fingerprint(temp, cases)
         builds = {}
         if args.against:
@@ -88,6 +94,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--compiler", type=Path, default=HERE.parent)
     p.add_argument("--out", type=Path)
+    p.add_argument("--async-only", action="store_true", help="measure bounded Future and Task cases")
     p.add_argument("--quick", action="store_true")
     p.add_argument("--runs", type=int)
     p.add_argument("--sizes", nargs="+", type=int)

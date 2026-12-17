@@ -1,0 +1,7 @@
+class App {
+  run() {
+    let [x, y] = [3.0, 4.0];
+    let { a, b } = { a: x, b: y };
+    return a * a + b * b;
+  }
+}

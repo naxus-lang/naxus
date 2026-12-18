@@ -8,7 +8,7 @@
 mise run test-perf
 mise run perf-quick
 mise run perf-calibrate -- --quick --runs 11
-mise run perf-compare 96431cc
+mise run perf-compare HEAD
 mise run perf
 mise run perf-history
 ```
@@ -20,7 +20,7 @@ mise run perf-history
 
 ```sh
 mise run perf -- --against "out/perf/results/<UTC日時>/report.json"
-mise run perf-compare -- 96431cc --quick --runs 11 --strict
+mise run perf-compare -- HEAD --quick --runs 11 --strict
 ```
 
 過去レポートとの比較では環境、入力、測定コード、回数、規模の一致を検査します。CPU 負荷や温度までは再現できないため、変更の判定には同時期の交互比較を優先します。比較の両側に現在の入力、stdlib、packages を使い、C ランタイムは各リビジョンのものを使います。M20 の CLI、出力 ABI、依存解決スクリプトに対応するリビジョンが対象です。

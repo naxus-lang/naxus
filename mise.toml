@@ -1,4 +1,4 @@
-# naxus — LLVM 言語開発用ツールチェーン（Rust + inkwell）
+# naxus — LLVM 言語開発用ツールチェーン（Rust + LLVM IR）
 #
 # クイックスタート:
 #   mise trust    # 初回のみ
@@ -22,7 +22,7 @@ checksum = "sha256:a9a22f450d35f1f73cd61ab6a17c6f27d8f6051d56197395c1eb397f0c9bb
 # LLVM は lli / clang 用。naxus コンパイラの Rust ビルドでは不要。
 
 [tasks.doctor]
-description = "ピン留めした Rust / LLVM / llvm-sys 環境を検証"
+description = "ピン留めした Rust / LLVM 環境を検証"
 run = """
 set -eu
 rustc --version | grep -q '1.88.0'
@@ -38,7 +38,7 @@ run = "mise env"
 
 [tasks.build]
 description = "naxus コンパイラ（Cargo）をビルド"
-run = "cargo build"
+run = "cargo build --locked"
 
 [tasks.check]
 description = "構文クレートだけチェック（LLVM リンクなし・最速）"

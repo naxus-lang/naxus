@@ -67,3 +67,27 @@ class App {
     );
     assert_check_ok(&fx.main_path());
 }
+
+#[test]
+fn nullable_reassignment_in_statement_and_expression() {
+    let fx = TempNx::new("nullable-reassignment");
+    fx.write("row.nx", "struct Row { score?: int; }");
+    for assignment in ["v = b.score;", "let x = v = b.score;"] {
+        fx.write(
+            "main.nx",
+            &format!(
+                r#"
+import {{ Row }} from './row.nx';
+class App {{
+  run() {{
+    let b = new Row {{ score: null }};
+    let v = b.score;
+    {assignment}
+    return 0.0;
+  }}
+}}"#
+            ),
+        );
+        support::assert_check_err(&fx.main_path(), &["nullable 変数への再代入には未対応です"]);
+    }
+}

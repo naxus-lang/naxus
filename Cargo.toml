@@ -6,6 +6,7 @@ resolver = "2"
 name = "naxus"
 version = "0.1.0"
 edition = "2024"
+license = "Apache-2.0"
 
 [dependencies]
 naxus-syntax = { path = "crates/naxus-syntax", features = ["serialization"] }

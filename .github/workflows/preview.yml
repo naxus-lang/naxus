@@ -1,0 +1,31 @@
+name: Developer Preview
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  apple-silicon:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install prerequisites
+        run: |
+          test "$(uname -m)" = arm64
+          brew install mise openssl@3
+          mise trust
+          mise install
+          mise run doctor
+      - name: Compiler and diagnostics
+        run: |
+          mise exec -- cargo build --locked
+          mise exec -- cargo test --workspace --locked
+          mise run check-examples
+      - name: Source preview
+        run: |
+          mise run aot | tee "$RUNNER_TEMP/di.log"
+          grep -Fx naxus "$RUNNER_TEMP/di.log"
+          python3 -B scripts/build-web.py examples/web/main.nx -o out/web/app
+          python3 -B scripts/preview-health.py out/web/app
+          python3 -B scripts/check-preview.py

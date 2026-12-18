@@ -36,7 +36,7 @@ let rows: List<Invoice> = this.pg.from(Tables.invoices).select(Tables.invoices.a
 
 `Pg.scalar()` の戻り値は `double` です。十進の桁を保持するには上記の行取得 API を使います。`mise run aot-pg-isolated` で `numeric(36,10)` の往復と除算エラー時の rollback を確認できます。
 
-[`tables.nx`](../../examples/pg/schema/tables.nx) · [ADR 0030](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0030-class-struct-object-namespace.md)
+[`tables.nx`](../../examples/pg/schema/tables.nx) · ADR 0030
 
 ## 型付き取得と libpq
 

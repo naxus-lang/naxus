@@ -1066,7 +1066,7 @@ fn check_expr(
     };
     ctx.ownership.check_access(expr, &mut types)?;
     ctx.ownership.check_uses(expr, &mut types, where_at)?;
-    if let Expr::Assign { name, value } = expr {
+    if let Expr::Assign { name, .. } = expr {
         if name == "this" {
             return Err(err(where_at, "this への代入はできません"));
         }
@@ -1079,14 +1079,6 @@ fn check_expr(
                 format!("代入先の変数がありません（先に let {name} = … で宣言してください）"),
             ));
         }
-        let vt = infer_expr(&mut types, value, where_at)?;
-        if ctx.local_types.get(name) != Some(&vt) {
-            return Err(err(
-                where_at,
-                format!("変数 {name} への代入の型が一致しません"),
-            ));
-        }
-        return Ok(vt);
     }
     infer_expr(&mut types, expr, where_at)
 }

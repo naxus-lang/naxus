@@ -1,0 +1,10 @@
+import { Row } from './row.nx';
+class App {
+  run() {
+    let a = new Row { note: null };
+    let b = new Row { note: "next" };
+    let v = a.note;
+    v = b.note;
+    return 0.0;
+  }
+}

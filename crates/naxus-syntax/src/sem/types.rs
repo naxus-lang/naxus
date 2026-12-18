@@ -2214,6 +2214,9 @@ pub(super) fn infer_receiver(
                     format!("変数 {name} への代入の型が一致しません"),
                 ));
             }
+            if matches!(local, ValType::Nullable(_)) {
+                return Err(err(where_at, "nullable 変数への再代入には未対応です"));
+            }
             Ok(vt)
         }
     }

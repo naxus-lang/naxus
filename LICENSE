@@ -1,0 +1,16 @@
+Naxus licensing
+
+The compiler, naxus-syntax, build tools, tests, benchmarks and documentation
+are licensed under the Apache License, Version 2.0 (see LICENSE-APACHE).
+
+The runtime/, stdlib/, packages/ and examples/ trees are licensed under
+the MIT License (see LICENSE-MIT). This includes Naxus runtime code linked
+into an application. Include the MIT copyright and permission notice with
+distributions containing that code.
+
+You may choose the license for your own application code. Third-party
+components retain their own terms. See THIRD_PARTY.md.
+
+The project name may be used to identify the source of a derivative.
+Do not present an independent distribution as an official Naxus release.
+No trademark license beyond applicable license terms is granted here.

@@ -19,4 +19,4 @@ LSP 着手前の安定 API スナップショット。
 ### 互換
 
 - `MethodCall` / `Variable` に任意 `SourceSpan`（LSP 向け・段階導入）
-- 破壊的変更は次タグの minor 以上で示す（[adr/common/0003](https://github.com/naxus-lang/naxus-docs/blob/main/adr/common/0003-naxus-syntax-release-policy.md)）
+- 破壊的変更は次タグの minor 以上で示す（adr/common/0003）

@@ -203,3 +203,17 @@ import { Handler } from './handler.nx';
     p.write("handler.nx", &handler.replace("return 7.0;", "return e;"));
     p.reject("Error は返せません");
 }
+
+#[test]
+fn nullable_assignment_diagnostics() {
+    let p = Project::new("nullable-assignment");
+    p.write(
+        "row.nx",
+        include_str!("fixtures/nullable-assignment/row.nx"),
+    );
+    p.write(
+        "main.nx",
+        include_str!("fixtures/nullable-assignment/main.nx"),
+    );
+    p.reject("nullable 変数への再代入には未対応です");
+}

@@ -1,0 +1,7 @@
+import { nx_web_tls } from './tls-ffi.nx';
+
+class HttpsOptions {
+  tls(chain: string, key: string): void {
+    nx_web_tls(chain, key);
+  }
+}

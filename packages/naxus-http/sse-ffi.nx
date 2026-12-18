@@ -1,0 +1,3 @@
+extern function nx_sse_start(): int;
+extern function nx_sse_emit(value: string): int;
+extern function nx_sse_event(id: string, event: string, value: string, retry: int): int;

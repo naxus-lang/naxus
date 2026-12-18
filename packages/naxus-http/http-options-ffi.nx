@@ -1,0 +1,2 @@
+extern function nx_web_limits(workers: int, connections: int, requests: int, timeoutMs: int): void;
+extern function nx_web_bind(address: string): void;

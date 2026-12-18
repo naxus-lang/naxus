@@ -1,0 +1,58 @@
+import { PgPoolSettings } from './pg-pool-settings.nx';
+import { Lifecycle } from 'stdlib/di/lifecycle';
+import { PgRows } from 'packages/naxus-db-orm/pg-rows';
+import { PgError } from 'packages/naxus-db-orm/pg-error';
+import { ProvidePostgres } from './provide-postgres.nx';
+import { nxpq_open, nxpq_close, nxpq_run, nxpq_begin, nxpq_commit, nxpq_rollback } from './pool-ffi.nx';
+
+@Lifecycle()
+class Pg {
+  constructor(private settings: PgPoolSettings, private codec: PgRows) {}
+
+  open(): double {
+    return nxpq_open(this.settings.conninfo(), this.settings.limit(),
+      this.settings.pending(), this.settings.timeout());
+  }
+
+  close(): double { return nxpq_close(); }
+  begin(): double { return nxpq_begin(); }
+  commit(): double { return nxpq_commit(); }
+  rollback(): double { return nxpq_rollback(); }
+
+  async scalar(sql: string): Future<double> {
+    return this.readScalar(sql);
+  }
+
+  readScalar(sql: string): double {
+    let r = nxpq_run(sql, "", 0);
+    if (r == null) { throw new PgError { operation: "scalar" }; }
+    return this.codec.scalar(r);
+  }
+
+  async execute(sql: string): Future<void> {
+    this.runCommand(sql, "", 0);
+  }
+
+  async bound(sql: string, param: string): Future<void> {
+    this.runCommand(sql, param, 1);
+  }
+
+  runCommand(sql: string, param: string, bind: int): void {
+    let r = nxpq_run(sql, param, bind);
+    if (r == null) { throw new PgError { operation: "execute" }; }
+  }
+
+  async query<T>(sql: string): Future<List<T>> {
+    return this.read<T>(sql, "", 0);
+  }
+
+  async queryBound<T>(sql: string, param: string): Future<List<T>> {
+    return this.read<T>(sql, param, 1);
+  }
+
+  read<T>(sql: string, param: string, bind: int): List<T> {
+    let r = nxpq_run(sql, param, bind);
+    if (r == null) { throw new PgError { operation: "read" }; }
+    return this.codec.read<T>(r);
+  }
+}

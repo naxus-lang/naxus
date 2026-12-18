@@ -191,6 +191,9 @@ pub fn emit_units(
     out.push_str("declare void @naxus_list_string_free(ptr)\n");
     out.push_str("declare void @naxus_list_int_free(ptr)\n");
     out.push_str("declare void @naxus_list_ptr_free(ptr, ptr)\n");
+    if di.decorator_artifacts.server.is_some() {
+        out.push_str("declare double @nx_web_serve(double, ptr, ptr)\n");
+    }
     out.push_str("declare double @naxus_http_serve(double, ptr, ptr)\n");
     out.push_str("declare i64 @naxus_http_route_param_int(ptr, ptr)\n");
     out.push_str("declare double @naxus_http_route_param_match(ptr, ptr)\n");
@@ -2271,8 +2274,16 @@ impl<'a> FnEmit<'a> {
             (inst_ptr, method_symbol(&handler_class, "handle"))
         };
         let tmp = self.fresh_tmp();
+        let serve = if self
+            .di
+            .is_some_and(|di| di.decorator_artifacts.server.as_ref() == Some(&handler_class))
+        {
+            "nx_web_serve"
+        } else {
+            "naxus_http_serve"
+        };
         self.emit_line(format!(
-            "  {tmp} = call double @naxus_http_serve(double {port}, ptr {inst_ptr}, ptr @{handle_sym})"
+            "  {tmp} = call double @{serve}(double {port}, ptr {inst_ptr}, ptr @{handle_sym})"
         ));
         Ok((tmp, ValType::Double))
     }
@@ -4116,6 +4127,10 @@ impl<'a> FnEmit<'a> {
             "  {tmp} = call {ret_llvm} @{callee}({})",
             arg_vals.join(", ")
         ));
+        if matches!(ret_ty, ValType::ListInstance { .. }) {
+            self.require_allocation(&tmp)?;
+            self.own_temp(&tmp, &ret_ty);
+        }
         if ret_ty == ValType::String && callee == "naxus_json_quote" {
             self.require_allocation(&tmp)?;
         }

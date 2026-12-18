@@ -34,6 +34,75 @@ async run() {
 - `Task.spawn` は同じブロックの子を登録します。指定した子の完了を待ち、残る子はブロックを抜ける前に回収します。件数が実行時に決まる場合は `let results = await Task.all(xs.map(x => this.work(x)));` で結果を List として取得できます。引数は 1 個で、戻り値の型を明示します。分岐やループ内で子ごとに異なる回数だけ中断できます。この経路の引数・結果・ローカルには int、double、boolean が使えます。[例](examples/async-state/main.nx) を参照してください。固定個数の Task.all と Task.spawn は入れ子にも対応します。固定個数のグループは単一スレッドの FIFO と親のスタックを使用します。子の明示的な `await Task.yield()` で順番を譲ります。処理を切り替えられる範囲や制約は [ADR 0073](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0073-lexical-functions-and-async.md) を参照してください。
 - `mise run check-m22` は LLVM、ASan・UBSan、確保失敗、直接分割、ThinLTO、AArch64 QEMU を検証します。`mise run perf-async` は非同期専用の測定です。
 
+## M24 の HTTP サーバー
+
+[web](examples/web/main.nx) は単独の Controller と、設定だけの [WebModule](examples/web/web-module.nx) を同時に取り込みます。構成はコンパイル時に解決します。既存の `Http.serve` は従来の同期経路を使います。
+
+```ts
+@Application({ imports: [WebModule, ApiController, FeedController] })
+class App {
+  constructor(private server: HttpServer) {}
+
+  run() {
+    return this.server.listen(19084);
+  }
+}
+```
+
+[ApiController](examples/web/api-controller.nx) の `@Scoped(HttpRequestScope)` は Keep-Alive でも毎回新しい状態を作ります。指定がない場合は共有です。共有する class に可変フィールドを置くと診断します。[FeedController](examples/web/feed-controller.nx) に SSE のイベント ID と再接続、容量付きの Observable からの取り出し、WebSocket の受信と返信があります。
+
+```ts
+@WebSocket("/echo")
+async echo(socket: WebSocketConnection) {
+  for await (let message of socket.messages()) {
+    await socket.send(message);
+  }
+}
+```
+
+[web-pg](examples/web-pg/main.nx) は `providers: [providePostgres(DatabaseConfig)]` で一つのプールを設定します。web-pg では同じ providers に provideHttp(HttpConfig) も指定し、短い SQL の比較用にワーカー1本と接続2本を使用します。単発の SQL は完了時に返却し、`@Transactional()` はハンドラーの終了まで接続を固定します。[DbController](examples/web-pg/db-controller.nx) の `await this.pg.queryBound<ProbeRow>(sql, value)` は型付きの行を返します。SQL の値にはバインド引数を使用します。
+
+| コマンド | 内容 |
+|---|---|
+| `mise run check-m24` | コンパイル時の診断、並行 HTTP、配信、切断、過負荷、停止 |
+| `mise run check-m24-linux` | ローカルにある alpine:3.22 の arm64 イメージで HTTP、TLS、配信、一時 PostgreSQL を検証。コンテナで apk の通信が必要です |
+| `mise run aot-web-pg-isolated` | 一時 PostgreSQL だけを使用したプール・キャンセル・トランザクション試験 |
+| `mise run perf-http-languages` | 6言語の HTTP 比較 |
+| `mise run perf-web-workloads` | SSE、WebSocket、単発 SQL、トランザクションを個別に測定 |
+| `out/web/app` | check-m24 で生成したサーバーを起動。例は `http://127.0.0.1:19084/api/health` |
+
+任意の入口は `mise run build` の後に `python3 -B scripts/build-web.py examples/web/main.nx -o out/web/app` でビルドします。サニタイザを有効にするときは `--sanitize` を追加します。WebSocket には OpenSSL の libcrypto、DB には pg_config と libpq が必要です。DB サーバー側での実行中断には libpq 17 以上を使用します。TLS は OpenSSL の libssl と libcrypto を使います。サーバーは AArch64 と x86-64 System V 向けです。
+
+バイナリ専用の WebSocket では、受信した WebSocketBinary の bytes を List<int> として読み書きできます。各要素は 0〜255、1メッセージは最大 1 MiB です。
+
+```ts
+@WebSocket("/binary")
+async binary(socket: WebSocketConnection) {
+  for await (let message of socket.binaryMessages()) {
+    await socket.sendBytes(message.bytes);
+  }
+}
+```
+
+待ち受けの既定値は 127.0.0.1 です。IPv4 または IPv6 を指定できます。次の設定は `provideHttp(HttpConfig)` を使い、IPv6 ループバックで HTTPS、WSS、SSE を提供します。証明書チェーンと秘密鍵は実行環境で用意します。平文 HTTP の例は [HttpConfig](examples/web/http-config.nx) にあります。
+
+```ts
+import { HttpOptions } from 'packages/naxus-http/http-options';
+import { HttpsOptions } from 'packages/naxus-http/https-options';
+
+class HttpConfig {
+  constructor(private http: HttpOptions, private https: HttpsOptions) {}
+
+  configure(): void {
+    this.http.bind("::1");
+    this.http.limits(4, 4096, 512, 30000);
+    this.https.tls("cert-chain.pem", "private-key.pem");
+  }
+}
+```
+
+HTTP/1.1 の本文は Content-Length または chunked で受け付け、復号後の上限は 1 MiB です。両方を指定した要求は拒否します。WebSocket 拡張と SSE の履歴保存は含みません。[ADR 0076](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0076-web-application.md) に所有権、停止順序、使用上の制約を記載しています。
+
 ## M23・M23.5 のイベント配信
 
 ```ts

@@ -30,6 +30,17 @@ def runtime_links(parts):
                 op = re.search(r"@nx_async_cmd\([^,]+, i32 (\d+),", line)
                 operations.add(int(op[1]) if op else None)
     required = set()
+    web = "nx_web_serve" in names
+    if any(n.startswith("nx_sse_") for n in names):
+        required.add("sse")
+    ws = any(n.startswith("nx_ws_") for n in names)
+    if ws:
+        required.add("ws")
+    binary = "nx_ws_bytes" in names or "nx_ws_send_bytes" in names
+    if binary:
+        required.add("list")
+    if web:
+        required.update(("web", "map", "core"))
     for name in names:
         if name in ("nx_rx_step","nx_rx_reset"):
             required.add("rx_pool")
@@ -79,17 +90,35 @@ def runtime_links(parts):
                 paths.append("-DNX_ASYNC_SOCKETS=0")
     if network:
         paths.append("-DNX_ASYNC_NET")
-    if "nx_async_tls" in names:
-        paths.append("-DNX_ASYNC_TLS")
+    server_tls = "nx_web_tls" in names
+    if server_tls:
+        paths.append("-DNX_WEB_TLS")
+    if "nx_async_tls" in names or ws or server_tls:
+        if "nx_async_tls" in names:
+            paths.append("-DNX_ASYNC_TLS")
         prefix = os.environ.get("OPENSSL_DIR")
         if not prefix and sys.platform == "darwin":
             prefix = next((p for p in ("/opt/homebrew/opt/openssl@3", "/usr/local/opt/openssl@3")
                            if Path(p).is_dir()), None)
         if prefix:
             paths.extend(["-I"+prefix+"/include", "-L"+prefix+"/lib"])
-        paths.extend(["-lssl", "-lcrypto"])
-    if "threads" in required or "async" in required:
+        if "nx_async_tls" in names or server_tls:
+            paths.append("-lssl")
+        paths.append("-lcrypto")
+    if binary:
+        paths.append("-DNX_WS_BINARY")
+    if web:
+        paths.append("-DNX_WEB")
+        paths.append(ROOT / "runtime/naxus_switch.S")
+    if web or "threads" in required or "async" in required:
         paths.append("-pthread")
+    if any(n.startswith("nxpq_") for n in names):
+        if not web:
+            raise ValueError("The asynchronous PostgreSQL package needs a web request context")
+        def pg_config(option):
+            return subprocess.check_output(["pg_config", option], text=True).strip()
+        paths.extend(["-DNX_WEB_POOL", ROOT / "packages/naxus-db-orm/async/pool.c",
+                      "-I" + pg_config("--includedir"), "-L" + pg_config("--libdir"), "-lpq"])
     return paths
 
 
@@ -290,7 +319,7 @@ class Builder:
                     part = work / f"runtime{i}.i"
                     obj = work / (path.stem + ".o")
                     target = [opt, "-ffunction-sections", "-fdata-sections"] + (["-flto=thin"] if thinlto else [])
-                    target.extend(flag for flag in links if isinstance(flag,str) and flag.startswith(("-DNX_ASYNC_", "-I")))
+                    target.extend(flag for flag in links if isinstance(flag,str) and flag.startswith(("-DNX_", "-I")))
                     command(self.clang, *target, "-E", path, "-o", part)
                     compile_unit(self.clang, [*target, "-c", "-x", "cpp-output"], self.tools, part, obj, runtime_cache)
                     links[i] = obj

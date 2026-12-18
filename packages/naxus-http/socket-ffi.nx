@@ -1,0 +1,8 @@
+extern function nx_ws_start(): int;
+extern function nx_ws_next(): int;
+extern function nx_ws_text(): string;
+extern function nx_ws_send(value: string): int;
+extern function nx_ws_close(): void;
+extern function nx_ws_next_binary(): int;
+extern function nx_ws_bytes(): List<int>;
+extern function nx_ws_send_bytes(value: List<int>): int;

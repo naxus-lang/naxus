@@ -1,0 +1,6 @@
+@decorator()
+class Application {
+  describe() {
+    return new CompositionRole { configuration: "root" };
+  }
+}

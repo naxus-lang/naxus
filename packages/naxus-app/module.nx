@@ -1,0 +1,6 @@
+@decorator()
+class Module {
+  describe() {
+    return new CompositionRole { configuration: "module" };
+  }
+}

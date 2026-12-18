@@ -482,6 +482,15 @@ pub fn validate_routes(
                     route.handler_method
                 ));
             }
+            if di.decorator_artifacts.server.is_some()
+                && di.classes[owner].methods.iter().any(|m| {
+                    m.name == route.handler_method
+                        && m.is_async
+                        && m.return_type_name.as_deref() == Some("Future<HttpResponse>")
+                })
+            {
+                continue;
+            }
             let ret =
                 method_return_type(di, owner, &route.handler_method).map_err(|d| d.to_string())?;
             if ret != ValType::Struct(HTTP_RESPONSE_STRUCT.to_string()) {

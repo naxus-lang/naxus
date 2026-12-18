@@ -101,6 +101,18 @@ impl Parser {
             return None;
         };
         match receiver.as_str() {
+            "Http" => {
+                return Some(&[
+                    "serve",
+                    "ok",
+                    "created",
+                    "json",
+                    "noContent",
+                    "badRequest",
+                    "notFound",
+                ]);
+            }
+            "Sse" => return Some(&["event"]),
             "Task" => {
                 return Some(&[
                     "all",
@@ -133,6 +145,26 @@ impl Parser {
             "MemoryOrder" => return Some(&["Relaxed", "Acquire", "Release", "AcqRel", "SeqCst"]),
             "Parallel" => return Some(&["invoke", "forEach", "map", "filter", "sum", "count"]),
             _ => {}
+        }
+        for types in tokens[..end].windows(3).rev() {
+            if matches!(&types[0].token,Token::Ident(name) if name==receiver)
+                && types[1].token == Token::Colon
+                && let Token::Ident(ty) = &types[2].token
+            {
+                match ty.as_str() {
+                    "HttpOptions" => return Some(&["bind", "limits"]),
+                    "HttpsOptions" => return Some(&["tls"]),
+                    "WebSocketBinary" => return Some(&["bytes"]),
+                    "HttpServer" => return Some(&["listen"]),
+                    "WebSocketConnection" => {
+                        return Some(&["messages", "send", "binaryMessages", "sendBytes"]);
+                    }
+                    "HttpRequest" => {
+                        return Some(&["method", "path", "query", "headers", "body", "signal"]);
+                    }
+                    _ => break,
+                }
+            }
         }
         let mut depth = 0;
         for i in (0..end).rev() {

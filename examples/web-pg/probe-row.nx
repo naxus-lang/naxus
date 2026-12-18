@@ -1,0 +1,3 @@
+struct ProbeRow {
+  id: int;
+}

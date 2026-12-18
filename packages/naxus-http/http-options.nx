@@ -1,0 +1,11 @@
+import { nx_web_bind, nx_web_limits } from './http-options-ffi.nx';
+
+class HttpOptions {
+  bind(address: string): void {
+    nx_web_bind(address);
+  }
+
+  limits(workers: int, connections: int, requests: int, timeoutMs: int): void {
+    nx_web_limits(workers, connections, requests, timeoutMs);
+  }
+}

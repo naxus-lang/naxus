@@ -1,0 +1,7 @@
+class DatabaseConfig {
+  // libpq reads PGHOST, PGDATABASE and PGUSER at startup.
+  conninfo() { return "application_name=naxus_m24"; }
+  limit() { return 2; }
+  pending() { return 8; }
+  timeout() { return 1000; }
+}

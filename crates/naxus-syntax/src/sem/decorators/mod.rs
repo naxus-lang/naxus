@@ -55,6 +55,7 @@ pub struct DecoratorApplication {
 
 #[derive(Debug, Clone, Default)]
 pub struct DecoratorArtifacts {
+    pub server: Option<String>,
     pub restrictions: HashMap<String, String>,
     pub regions: bool,
     pub allocation_errors: bool,

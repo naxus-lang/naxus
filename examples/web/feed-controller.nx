@@ -1,0 +1,50 @@
+import { HttpRequest } from 'stdlib/http/http-request';
+import { Controller } from 'stdlib/http/controller';
+import { Sse } from 'packages/naxus-http/sse';
+import { WebSocket } from 'packages/naxus-http/web-socket';
+import { Scoped } from 'stdlib/di/scoped';
+import { HttpConnectionScope } from 'packages/naxus-http/http-connection-scope';
+
+@Scoped(HttpConnectionScope)
+@Controller("/feed")
+class FeedController {
+  @Sse("/events")
+  async *events(): AsyncStream<string> {
+    yield "connected";
+    for (let i = 0; i < 10; i = i + 1) {
+      await Task.sleep(100);
+      yield "tick";
+    }
+  }
+
+  @Sse("/updates")
+  async *updates(req: HttpRequest): AsyncStream<string> {
+    let last = req.headers.get("last-event-id");
+    if (last == null) {
+      yield Sse.event("1", "ready", "connected", 2000);
+    }
+    let changes = new Subject<int>();
+    let stream = changes.asObservable().toAsyncStream({ capacity: 2, overflow: Overflow.DropOldest });
+    changes.next(1);
+    changes.next(2);
+    changes.complete();
+    for await (let change of stream) {
+      if (change == 1) { yield "one"; }
+      if (change == 2) { yield "two"; }
+    }
+  }
+
+  @WebSocket("/binary")
+  async binary(socket: WebSocketConnection) {
+    for await (let message of socket.binaryMessages()) {
+      await socket.sendBytes(message.bytes);
+    }
+  }
+
+  @WebSocket("/echo")
+  async echo(socket: WebSocketConnection) {
+    for await (let message of socket.messages()) {
+      await socket.send(message);
+    }
+  }
+}

@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 from async_languages import CASES, LANGUAGES, parse, render, workload
 from adapter import HERE, fingerprint, inputs
 from measure import paired
+from http_languages import paired_summary, target_summary
 from programs import EXT, expected, filename, generate, source
 from languages import ALL, STANDARD, FORMATS, commands, display, mise_tools, selection, verify
 from stress import cases, reference
@@ -17,6 +18,25 @@ from report import compare, markdown, verdict
 
 class Regression(unittest.TestCase):
     rules = json.loads((HERE / "thresholds.json").read_text())
+
+    def test_http_joint_targets(self):
+        exact = dict(language='Naxus', route='health', clients='128', errors='0',
+                     p99_us='1200', req_s='200000', cpu_pct='300')
+        rows = [exact, dict(exact, p99_us='1200.1'), dict(exact, req_s='199999'),
+                dict(exact, cpu_pct='300.1'), dict(exact, errors='1'), dict(exact, clients='32')]
+        result = target_summary(rows, (1.2, 200000, 300))
+        self.assertEqual(result[('Naxus', 'health', 128)], (1, 5))
+        self.assertEqual(result[('Naxus', 'health', 32)], (1, 1))
+
+    def test_http_pairs(self):
+        rows = [dict(route='health', clients='128', language=label, run=i,
+                     errors=0, p99_us=value)
+                for label, i, value in [('baseline', 1, 2000), ('Naxus', 1, 1500),
+                                        ('Naxus', 2, 2400), ('baseline', 2, 2300)]]
+        self.assertEqual(list(paired_summary(rows, 2)), [('health', 128, 2150, 1950, 1)])
+        for invalid in (rows[:-1], rows + [rows[0]], [dict(rows[0], errors=1), *rows[1:]]):
+            with self.assertRaises(ValueError):
+                list(paired_summary(invalid, 2))
 
     def test_async_workloads(self):
         self.assertEqual(workload("immediate", 2)["expected"], [1, 2])

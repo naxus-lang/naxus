@@ -22,7 +22,14 @@ pub(super) fn event(op: i32, args: Vec<Expr>) -> Expr {
 pub(super) fn signal_id(e: &Expr, env: &Env) -> Option<Expr> {
     match e {
         Expr::Variable { name, .. } => env.signals.get(name).cloned(),
-        Expr::Field { object, field } if field == "signal" => signal_id(object, env),
+        Expr::Field { object, field } if field == "signal" => {
+            if let Expr::Variable { name, .. } = &**object
+                && let Some(id) = env.signals.get(&format!("{name}.signal"))
+            {
+                return Some(id.clone());
+            }
+            signal_id(object, env)
+        }
         _ => None,
     }
 }

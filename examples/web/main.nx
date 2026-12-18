@@ -1,0 +1,14 @@
+import { FeedController } from "./feed-controller.nx";
+import { Application } from 'packages/naxus-app/application';
+import { HttpServer } from 'packages/naxus-http/http-server';
+import { WebModule } from './web-module.nx';
+import { ApiController } from './api-controller.nx';
+
+@Application({ imports: [WebModule, ApiController, FeedController] })
+class App {
+  constructor(private server: HttpServer) {}
+
+  run() {
+    return this.server.listen(19084);
+  }
+}

@@ -1,0 +1,1 @@
+extern function nx_web_tls(chain: string, key: string): void;

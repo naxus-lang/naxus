@@ -1,0 +1,6 @@
+@decorator()
+class ProvidePostgres {
+  describe() {
+    return new CompositionRole { factory: "providePostgres", binding: "PgPoolSettings" };
+  }
+}

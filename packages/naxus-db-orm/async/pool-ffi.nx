@@ -1,0 +1,8 @@
+import { Result } from 'packages/naxus-db-orm/pg-ffi';
+
+extern "C" function nxpq_open(settings: CStr, limit: int, pending: int, timeout: int): double;
+extern "C" function nxpq_close(): double;
+extern "C" function nxpq_run(sql: CStr, param: CStr, bind: int): NativeHandle<Result>?;
+extern "C" function nxpq_begin(): double;
+extern "C" function nxpq_commit(): double;
+extern "C" function nxpq_rollback(): double;

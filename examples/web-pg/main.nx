@@ -1,0 +1,19 @@
+import { ProvideHttp } from 'packages/naxus-http/provide-http';
+import { HttpConfig } from './http-config.nx';
+import { Application } from 'packages/naxus-app/application';
+import { HttpServer } from 'packages/naxus-http/http-server';
+import { ProvidePostgres } from 'packages/naxus-db-orm/async/provide-postgres';
+import { DatabaseConfig } from './database-config.nx';
+import { DbController } from './db-controller.nx';
+
+@Application({
+  imports: [DbController],
+  providers: [provideHttp(HttpConfig), providePostgres(DatabaseConfig)]
+})
+class App {
+  constructor(private server: HttpServer) {}
+
+  run() {
+    return this.server.listen(19085);
+  }
+}

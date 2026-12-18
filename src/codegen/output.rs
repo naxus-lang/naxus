@@ -241,6 +241,9 @@ impl Output {
                     "naxus_map_",
                     "naxus_json_",
                     "naxus_http_",
+                    "nx_web_",
+                    "nx_ws_",
+                    "nx_sse_",
                     "nx_io_",
                 ]
                 .iter()
@@ -355,7 +358,10 @@ fn async_opcode(line: &str) -> Option<&str> {
 }
 
 fn runtime_symbol(name: &str) -> bool {
-    name.starts_with("nx_rx_")
+    name.starts_with("nx_web_")
+        || name.starts_with("nx_ws_")
+        || name.starts_with("nx_sse_")
+        || name.starts_with("nx_rx_")
         || name.starts_with("naxus_")
         || name.starts_with("nx_io_")
         || name.starts_with("nx_async_")

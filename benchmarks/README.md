@@ -212,3 +212,55 @@ park のみ C からランタイムを直接呼びます。実行可能な子を
 - `mise run perf-reactive-languages` は direct と fanout を 0・1・8・64 購読者で比較します。1 反復は 256 回の発行です。動的な登録表や RxJS は使いません。Naxus はローカル Subject と直接のメソッド呼び出し、ほかの言語は静的な関数・クロージャと直接計算です。順序依存のチェックサムを検算します。Naxus の累積値は private int に保持し、ホストへの返却時に一度だけ double に変換します。各言語で最適化・配布形式は異なります。特に 0 件ではループ全体が消える場合があります。
 - `mise run perf-reactive-ab` は同じ開発用コンパイラで private double と private int を使った 64 件の購読例をコンパイルします。各 100 回予熱後に 1,000 回反復して検算し、実行順を入れ替えながら 16 組の中央値を比較します。命令数は ARM64 のアセンブリに含まれる静的な出現数です。
 - `mise run perf-reactive` は動的な Provider 用 C 実装を直接呼び、emit、登録と解除、再入の拒否、8 件の登録から終了までを各 10 万回測ります。順序・件数・総和を検算し、別実行で残存確保を調べます。chain256 は Naxus で filter → map → take(64)、slow256 は容量 8 で 256 回発行後に残った 8 件を Task.yield を含む購読者に配信します。後者 2 件は各 1 万反復、単位は 256 件まとめて ns です。実 I/O の遅延は含みません。出力は out/perf/reactive 以下に保存します。
+
+## M24 の HTTP と配信
+
+`mise run perf-http-languages` は 127.0.0.1 の 19084 番を使い、結果を `out/perf/http/samples.csv` に保存します。`--clients 1 32 128 --ms 1000 --runs 3` が既定値です。`--only-naxus --naxus /path/to/app` で保存済みの実行ファイルを比較できます。使用する言語のバージョンは mise.toml を参照してください。
+
+- `mise run perf-http-languages -- --only-naxus --workers 2 --clients 128 --out out/perf/http-w2` は一時コピーでワーカー数だけを変更します。1〜64 を指定できます。既存バイナリを使う `--naxus` とは併用できません。
+- 負荷生成器は共通の Go プログラムです。HTTP/1.1 Keep-Alive、各接続の未完了要求は最大1件、パイプラインなし。接続直後の1往復と条件ごとの予熱を集計から外します。GET /api/health と 10 ms 待機する GET /api/wait を分けます。200、Content-Length、本文 `ok` を検査し、異常時は測定を失敗させます。エラー列は完走した測定だけが 0 になります。
+- 表示は各試行の成功件数、件/秒、p50・p95・p99（µs）、サーバー CPU（1コアを100%）、RSS（MiB）の中央値です。CPU は ps の累積時間差と試行の実時間から計算します。RSS は約50 ms ごとの標本最大です。接続確立と集計の一部も CPU 測定区間に含まれます。同じマシンで負荷を生成するため、CPU 競合や負荷生成側の上限を含みます。
+- Naxus は examples/web、C++ と Rust は固定リクエスト専用の TCP サーバーで接続ごとに1スレッド、Go は net/http、C# は Kestrel、TypeScript は Node.js の http を使います。HTTP 実装の機能範囲やヘッダー、タイマー精度が異なります。各言語の一般的な速度を示す値としては使えません。
+- `mise run perf-web-workloads` は Naxus 専用です。Python asyncio のクライアントで SSE の受信間隔と WebSocket の echo を各32接続、隔離 DB の SELECT 1 と2回の INSERT の間に5 ms 待つトランザクションを各8接続で測ります。DB 接続は最大2本です。予熱後3回の中央値を表示します。時間の単位は ms、RSS は開始時と終了時の大きい方です。PostgreSQL 自体の使用量は含みません。
+
+### 128・256接続での即時応答を6言語で比較する
+
+```sh
+mise run perf-http-languages -- --clients 128 256 --routes health --stagger \
+  --ms 1000 --runs 3 --out out/perf/http-m24/steady
+```
+
+`--stagger` は初期接続を32本ずつ5 ms間隔で開始します。全接続の最初の1往復が成功してから同時に計測を開始します。接続済みの要求処理性能を調べる指定です。一斉接続も検査する場合はこのオプションを外します。言語ごとにサーバーを1つ起動し、接続数ごとに500 ms予熱した後、1秒の計測を3回行います。CPU 使用率の集計区間には接続準備と集計時間も含みます。
+
+### HTTP の p99 を変更前後で比較する
+
+同じサンプルの変更前と変更後のバイナリを別名で保存します。既定の4ワーカーと同じビルド条件を使い、計測中は他のビルドや負荷試験を止めます。
+
+```sh
+mise run perf-http-languages -- --baseline out/web/before --naxus out/web/after \
+  --clients 128 32 1 --routes health --runs 6 --out out/perf/http-paired
+```
+
+`--baseline` の指定時は Naxus の2本だけを起動し、試行ごとに実行順を交互に入れ替えます。各プロセスで接続数ごとに予熱し、同じ組の測定には CSV の run 列で同じ番号を付けます。最終行に各試行の p99 の中央値（ms）と、変更後の p99 が短かった組数を表示します。CSV の時間は µs です。`--routes wait` で非同期待機のみを測定できます。指定しなければ health と wait の両方を測ります。
+
+### HTTP の複数の性能目標を同時に確認する
+
+```sh
+mise run perf-http-languages -- --only-naxus --routes health --clients 128 \
+  --runs 8 --target 1.2 200000 300 --out out/perf/http-target
+```
+
+`--target` には順に p99 の上限（ms）、毎秒の成功件数の下限、サーバー CPU 使用率の上限（%）を指定します。単一試行ですべての条件を満たし、エラーが0件だった回数を実装・経路・接続数別に表示します。各指標の中央値とは別に集計します。未達時にも CSV を残し、試行のばらつきを確認できます。上記に `--baseline out/web/before` を追加すると、交互測定の各実装について達成回数を比較できます。連続負荷の測定には `--ms 5000 --runs 3` を使います。
+
+### PostgreSQL での比較
+
+追加の Node.js パッケージはビルド出力用ディレクトリだけに導入します。DB の生成と破棄には `pg_config` が示す initdb、pg_ctl、psql を使用します。Prisma のクライアント生成は初回にエンジン取得を必要とする場合があります。
+
+```sh
+mkdir -p out/perf/orm
+cp benchmarks/orm-src/package.json out/perf/orm/
+mise exec node@26.15.0 -- npm install --prefix out/perf/orm --ignore-scripts --no-audit --no-fund
+mise run perf-web-orm
+```
+
+`out/perf/orm/samples.csv` に保存します。3実装とも Unix ソケットだけで受け付ける一時クラスタに接続し、プール上限は2本、HTTP は1接続と8接続です。web-pg サンプルは1ワーカーを使用します。`GET /db/probe` で `SELECT 1 AS value` を実行し、値を確認してから `ok` を返します。Naxus は scalar、NestJS は Express と Prisma の $queryRaw（pg アダプタ）、または Drizzle の execute（node-postgres）を使用します。Naxus は単発文の後も DISCARD ALL を行います。各言語の HTTP 処理、DB ドライバ、行変換、セッション管理を含みます。複数行の読み出し、更新、トランザクションや ORM の機能全般はこの比較の対象外です。

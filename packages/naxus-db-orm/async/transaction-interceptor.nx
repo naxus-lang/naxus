@@ -1,0 +1,11 @@
+import { Interceptor } from 'stdlib/di/interceptor.nx';
+import { Pg } from './pg.nx';
+
+@Interceptor()
+class TransactionInterceptor {
+  constructor(private pg: Pg) {}
+
+  before(): double { return this.pg.begin(); }
+  after(): double { return this.pg.commit(); }
+  error(): double { return this.pg.rollback(); }
+}

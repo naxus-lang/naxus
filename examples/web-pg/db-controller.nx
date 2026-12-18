@@ -1,0 +1,50 @@
+import { ProbeRow } from './probe-row.nx';
+import { Pg } from 'packages/naxus-db-orm/async/pg';
+import { TransactionInterceptor } from 'packages/naxus-db-orm/async/transaction-interceptor';
+import { Transactional } from 'packages/naxus-db-orm/async/transactional';
+import { Controller } from 'stdlib/http/controller';
+import { Get } from 'stdlib/http/get';
+import { Post } from 'stdlib/http/post';
+import { HttpRequest } from 'stdlib/http/http-request';
+import { HttpResponse } from 'stdlib/http/http-response';
+
+@Controller("/db")
+class DbController {
+  constructor(private pg: Pg, private tx: TransactionInterceptor) {}
+
+  @Get("/probe")
+  async probe() {
+    let value = await this.pg.scalar("SELECT 1 AS value");
+    if (value == 1.0) { return Http.ok("ok"); }
+    return Http.badRequest("unexpected result");
+  }
+
+  @Get("/session")
+  async session() {
+    await this.pg.execute("SELECT set_config('naxus.marker', 'dirty', false)");
+    let clean = await this.pg.scalar("SELECT CASE WHEN current_setting('naxus.marker', true) = 'dirty' THEN 0 ELSE 1 END");
+    if (clean == 1.0) { return Http.ok("ok"); }
+    return Http.badRequest("session leaked");
+  }
+
+  @Get("/rows")
+  async rows() {
+    let values = await this.pg.queryBound<ProbeRow>("SELECT $1::int AS id", "42");
+    return Http.json(values);
+  }
+
+  @Transactional()
+  @Post("/pair")
+  async pair(req: HttpRequest) {
+    await this.pg.bound("INSERT INTO m24 VALUES ($1, pg_backend_pid())", req.body);
+    await Task.sleep(5);
+    await this.pg.bound("INSERT INTO m24 VALUES ($1, pg_backend_pid())", req.body);
+    if (req.body == "reject") {
+      await this.pg.execute("SELECT 1/0");
+    }
+    if (req.body == "slow") {
+      await this.pg.execute("SELECT pg_sleep(5)");
+    }
+    return Http.ok("ok");
+  }
+}

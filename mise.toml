@@ -745,3 +745,55 @@ run = "python3 -B scripts/check-m23.py"
 [tasks.perf-reactive]
 description = "Provider の動的購読・解除と同期配信を分けて測定"
 run = ["cargo build", "python3 -B benchmarks/reactive_runtime.py"]
+
+[tasks.check-m24]
+description = "HTTP 構成、並列実行、購読、切断、WebSocket とリンク依存を検証"
+depends = ["build"]
+run = """
+set -eu
+python3 -B scripts/check-m24.py
+python3 -B scripts/build-web.py examples/web/main.nx -o out/web/app
+cc=clang
+if [ "$(uname -s)" = Darwin ]; then
+  export SDKROOT="$(xcrun --show-sdk-path)"
+  cc="$(xcrun --find clang)"
+fi
+"$cc" -O2 -Iruntime scripts/test-web-stack.c runtime/naxus_switch.S -lm -o out/web/stack-test
+out/web/stack-test
+python3 -B scripts/test-web.py out/web/app --limits
+python3 -B scripts/test-web-tls.py
+"""
+
+[tasks.aot-web-pg-isolated]
+description = "隔離した PostgreSQL で非同期プールと HTTP トランザクションを検証"
+depends = ["build"]
+run = """
+set -eu
+python3 -B scripts/build-web.py examples/web-pg/main.nx -o out/web/pg
+python3 -B scripts/test-web-pg.py out/web/pg --multi
+"""
+
+[tasks.perf-http-languages]
+description = "HTTP Keep-Alive と非同期待機を6言語で比較"
+depends = ["build"]
+run = "mise exec go@1.26.12 dotnet@10.0.405 npm:typescript@5.9.3 node@26.15.0 -- python3 -B benchmarks/http_languages.py"
+
+[tasks.perf-web-workloads]
+description = "Naxus の SSE、WebSocket、隔離 DB とトランザクションを個別に測定"
+depends = ["build"]
+run = """
+set -eu
+python3 -B scripts/build-web.py examples/web/main.nx -o out/web/app
+python3 -B scripts/build-web.py examples/web-pg/main.nx -o out/web/pg
+python3 -B benchmarks/web_workloads.py
+"""
+
+[tasks.perf-web-orm]
+description = "一時 DB で NestJS と Prisma・Drizzle の SELECT 1 を比較（準備は benchmarks/README.md）"
+depends = ["build"]
+run = "mise exec go@1.26.12 node@26.15.0 -- python3 -B benchmarks/orm_languages.py"
+
+[tasks.check-m24-linux]
+description = "Docker の一時 Alpine Linux AArch64 環境で HTTP と隔離 PostgreSQL を検証"
+depends = ["build"]
+run = "python3 -B scripts/test-web-linux.py"

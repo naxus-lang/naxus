@@ -283,7 +283,7 @@ double naxus_http_route_param_match_int(const NaxusString *pattern, const NaxusS
 }
 
 NaxusString *naxus_http_route_param_string(const NaxusString *pattern, const NaxusString *path) {
-    static char buf[512];
+    char buf[512];
     if (pattern == NULL || path == NULL || pattern->data == NULL || path->data == NULL) {
         return naxus_string_from_cstr("");
     }
@@ -417,7 +417,7 @@ NaxusString *naxus_http_get(const NaxusString *url) {
         close(sock);
         return naxus_string_from_cstr("");
     }
-    static char resp[4096];
+    char resp[4096];
     ssize_t n = recv(sock, resp, sizeof(resp) - 1, 0);
     close(sock);
     if (n <= 0) {

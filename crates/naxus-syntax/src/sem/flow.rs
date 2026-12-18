@@ -149,17 +149,27 @@ pub(super) fn lower(di: &mut ResolvedDi) -> Result<()> {
             let mut env = Env::default();
             for p in &m.params {
                 env.hints.insert(p.name.clone(), p.type_name.clone());
+                if p.type_name == "HttpRequest" && di.decorator_artifacts.server.is_some() {
+                    // Zero is the implicit, read-only signal of the current request.
+                    env.signals
+                        .insert(format!("{}.signal", p.name), Expr::Int(0));
+                }
                 if p.type_name == "AbortSignal" {
                     env.signals.insert(p.name.clone(), var(&p.name));
                 }
             }
 
             if m.is_async
-                && (m
-                    .decorators
-                    .iter()
-                    .chain(&c.decorators)
-                    .any(|d| d.name == "Transactional")
+                && ((di.decorator_artifacts.server.is_none()
+                    || !di
+                        .decorator_artifacts
+                        .http_routes
+                        .get(&c.name)
+                        .is_some_and(|routes| routes.iter().any(|r| r.handler_method == m.name)))
+                    && m.decorators
+                        .iter()
+                        .chain(&c.decorators)
+                        .any(|d| d.name == "Transactional")
                     || matches!(m.name.as_str(), "open" | "close")
                         && c.decorators.iter().any(|d| d.name == "Lifecycle"))
             {
@@ -597,9 +607,9 @@ impl Lower<'_> {
                     env.signals.insert(name, id);
                     return Ok(());
                 }
-                if let Expr::Field { object, field } = &v
+                if let Expr::Field { field, .. } = &v
                     && field == "signal"
-                    && let Some(id) = signal_id(object, env)
+                    && let Some(id) = signal_id(&v, env)
                 {
                     env.signals.insert(name, id);
                     return Ok(());

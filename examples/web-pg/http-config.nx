@@ -1,0 +1,9 @@
+import { HttpOptions } from 'packages/naxus-http/http-options';
+
+class HttpConfig {
+  constructor(private http: HttpOptions) {}
+
+  configure(): void {
+    this.http.limits(1, 4096, 512, 30000);
+  }
+}

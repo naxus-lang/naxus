@@ -1,5 +1,6 @@
 //! コンパイル時 DI 解決（`App` エントリ・ctor の推移閉包）。
 
+mod application;
 mod scopes;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -98,6 +99,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
     let (views, mut structs): (HashMap<_, _>, HashMap<_, _>) =
         structs.into_iter().partition(|(_, s)| s.is_view);
     let definitions = super::decorators::collect_definitions(&classes)?;
+    let server = application::expand(&mut classes, &definitions, program)?;
     let policies = super::decorators::class_rules::expand(
         &mut classes,
         &structs,
@@ -135,7 +137,54 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
     // Include composed dependencies, but exclude the internal HTTP router field.
     policies.check(&classes, &decorator_artifacts, scopes::references)?;
     crate::sem::decorators::http::bind_routers(&mut classes, &decorator_artifacts)?;
-    validate_scope_dependencies(&classes, &decorator_artifacts.class_scopes)?;
+    if let Some(name) = &server {
+        decorator_artifacts.allocation_errors = true;
+        decorator_artifacts.server = server.clone();
+        let mut routes = HashSet::new();
+        let table = decorator_artifacts
+            .http_routes
+            .get(name)
+            .ok_or("HTTP ルートが見つかりません")?;
+        for r in table {
+            if !routes.insert((&r.http_method, &r.path)) {
+                return Err(format!(
+                    "ルートが重複しています: {} {}",
+                    r.http_method, r.path
+                ));
+            }
+        }
+        for dep in closure_from_entry("App", &classes)? {
+            let c = &classes[&dep];
+            let scoped = decorator_artifacts.class_scopes.contains_key(&dep);
+            if scoped && decorator_artifacts.lifecycle.contains_key(&dep) {
+                return Err(format!(
+                    "{dep}: HTTP の子スコープに共有 Lifecycle は指定できません"
+                ));
+            }
+            for m in &c.methods {
+                let mut kv = false;
+                crate::visit::walk_stmts(&m.body.stmts, &mut |e| {
+                    kv |= matches!(e,Expr::Variable{name,..} if name=="Kv");
+                });
+                if kv {
+                    return Err(format!("{dep}: 並列 HTTP から共有 Kv を操作できません"));
+                }
+            }
+            if c.instance_fields
+                .iter()
+                .any(|p| !scoped || !matches!(p.type_name.as_str(), "int" | "double" | "boolean"))
+            {
+                return Err(format!(
+                    "{dep}: 並列 HTTP で共有できない可変フィールドです。要求ごとのスコープを使用してください"
+                ));
+            }
+        }
+    }
+    validate_scope_dependencies(
+        &classes,
+        &decorator_artifacts.class_scopes,
+        server.as_deref(),
+    )?;
     if program_uses_builtin_map(&program, &classes) {
         classes.insert(MAP_BUILTIN.to_string(), synthetic_map_class());
         if !structs.contains_key("Point") {
@@ -266,6 +315,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
 fn validate_scope_dependencies(
     classes: &HashMap<String, ClassDecl>,
     scopes: &HashMap<String, String>,
+    server: Option<&str>,
 ) -> Result<(), String> {
     if scopes.is_empty() {
         return Ok(());
@@ -284,6 +334,14 @@ fn validate_scope_dependencies(
             let Some(dep_scope) = scopes.get(&param.type_name) else {
                 continue;
             };
+            if server == Some(class.name.as_str())
+                && matches!(
+                    dep_scope.as_str(),
+                    "HttpRequestScope" | "HttpConnectionScope"
+                )
+            {
+                continue;
+            }
             if owner_scope != Some(dep_scope) {
                 let owner_scope = owner_scope.map(String::as_str).unwrap_or("アプリ共有");
                 return Err(class.locate(param.span,format!(
@@ -521,9 +579,7 @@ fn expr_uses_pg(expr: &Expr) -> bool {
         }
         Expr::AnonStructLit { fields } => fields.iter().any(|(_, e)| expr_uses_pg(e)),
         Expr::StructLit { fields, .. } => fields.iter().any(|(_, e)| expr_uses_pg(e)),
-        Expr::ArrayLit { elements } => {
-            elements.iter().any(expr_uses_pg)
-        }
+        Expr::ArrayLit { elements } => elements.iter().any(expr_uses_pg),
         Expr::Variable { .. }
         | Expr::This
         | Expr::Number(_)
@@ -788,9 +844,7 @@ fn expr_uses_map(expr: &Expr) -> bool {
         } => expr_uses_map(object) || expr_uses_map(index) || expr_uses_map(value),
         Expr::Assign { value, .. } => expr_uses_map(value),
         Expr::StructLit { fields, .. } => fields.iter().any(|(_, e)| expr_uses_map(e)),
-        Expr::ArrayLit { elements } => {
-            elements.iter().any(expr_uses_map)
-        }
+        Expr::ArrayLit { elements } => elements.iter().any(expr_uses_map),
         Expr::Variable { .. }
         | Expr::This
         | Expr::Number(_)
@@ -924,9 +978,7 @@ fn expr_uses_string_eq(expr: &crate::ast::Expr) -> bool {
         crate::ast::Expr::AnonStructLit { fields } => {
             fields.iter().any(|(_, e)| expr_uses_string_eq(e))
         }
-        crate::ast::Expr::ArrayLit { elements } => {
-            elements.iter().any(expr_uses_string_eq)
-        }
+        crate::ast::Expr::ArrayLit { elements } => elements.iter().any(expr_uses_string_eq),
         crate::ast::Expr::Variable { .. }
         | crate::ast::Expr::This
         | crate::ast::Expr::Number(_)

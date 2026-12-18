@@ -504,6 +504,14 @@ pub(super) fn native_handle(di: &ResolvedDi, args: &[String]) -> Result<ValType,
 }
 
 fn resolve_ffi_type(di: &ResolvedDi, type_name: &str) -> Result<ValType, Diagnostic> {
+    // The Naxus runtime ABI passes integer lists by borrow and returns
+    // freshly owned lists, as in Task.readBytesAsync. C ABI rules are separate.
+    if type_name == "List<int>" {
+        return Ok(ValType::ListInstance {
+            element_type: "int".into(),
+            anon_element: None,
+        });
+    }
     if let Some((base, args)) = split_angle_type(type_name) {
         if base == "NativeHandle" {
             return native_handle(di, &args);

@@ -1,0 +1,35 @@
+import { Controller } from 'stdlib/http/controller';
+import { Get } from 'stdlib/http/get';
+import { Post } from 'stdlib/http/post';
+import { HttpRequest } from 'stdlib/http/http-request';
+import { HttpResponse } from 'stdlib/http/http-response';
+import { Scoped } from 'stdlib/di/scoped';
+import { HttpRequestScope } from 'packages/naxus-http/http-request-scope';
+
+@Scoped(HttpRequestScope)
+@Controller("/api")
+class ApiController {
+  private visits: int;
+
+  @Get("/health")
+  health() {
+    return Http.ok("ok");
+  }
+
+  @Get("/wait")
+  async wait() {
+    await Task.sleep(10);
+    return Http.ok("ok");
+  }
+
+  @Post("/echo")
+  async echo(req: HttpRequest) {
+    req.signal.throwIfAborted();
+    this.visits = this.visits + 1;
+    await Task.sleep(10);
+    if (this.visits != 1) {
+      return Http.ok("scope error");
+    }
+    return Http.ok(req.body);
+  }
+}

@@ -3,6 +3,9 @@
 // A release/acquire handoff publishes worker results. Mixed waits use a pipe.
 #define _POSIX_C_SOURCE 200809L
 #include "naxus_async.h"
+#ifdef NX_WEB
+#include "naxus_web.h"
+#endif
 #include "naxus_string.h"
 #include <errno.h>
 #include <fcntl.h>
@@ -602,6 +605,10 @@ static int wait_workers(Job *self, const void *queue, int mixed) {
 }
 static int pending(Job *self, const void *queue, int64_t live) {
   for (;;) {
+#ifdef NX_WEB
+    int cancelled = nx_web_cancelled();
+    if (cancelled) return -cancelled;
+#endif
     int count = 0, ready = 0, io = 0, workers = 0;
     int64_t t = now(), next = INT64_MAX;
     for (Job *j = loop.list; j; j = j->next) {
@@ -683,6 +690,15 @@ static int pending(Job *self, const void *queue, int64_t live) {
     int64_t ns = next == INT64_MAX ? INT64_MAX : next - now();
     if (ns <= 0)
       continue;
+#ifdef NX_WEB
+    if (nx_web_active()) {
+      // Give the HTTP loop ownership of sleeping and disconnect detection.
+      // Pending worker jobs publish completion on the next tick.
+      int64_t ms = (io || workers) ? 1 : ns / 1000000 + (ns % 1000000 != 0);
+      nx_web_wait(-1,0,nx_web_now()+ms);
+      continue;
+    }
+#endif
     if (NX_ASYNC_FILES && workers) {
       int armed = wait_workers(self, queue, io || ns != INT64_MAX);
       if (armed < 0)
@@ -878,6 +894,12 @@ int64_t nx_async_cmd(void *scope, int op, int64_t x, int64_t y, int64_t z,
       }
     return 0;
   }
+#ifdef NX_WEB
+  if (!x && (op == 10 || op == 17) && nx_web_active()) {
+    int cancelled = nx_web_peer_closed();
+    return op == 10 ? cancelled != 0 : -cancelled;
+  }
+#endif
   Job *j = find(x);
   if (!j)
     return -13;

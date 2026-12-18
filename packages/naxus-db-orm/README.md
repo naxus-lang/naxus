@@ -53,3 +53,13 @@ let rows: List<Invoice> = this.pg.from(Tables.invoices).select(Tables.invoices.a
 列名、順序、型、列数は空の結果でも検査します。SQL の NULL を許すには `name?: string` と宣言します。必須列の NULL や一致しない列は PgError になります。文字列は UTF-8 を検査して所有化し、整数は借用した範囲から読み取ります。decimal は十進文字列から変換します。
 
 `Fields.map<T>` は構造体の宣言順に変換式を展開します。型ごとの処理と OID の対応は PgRows にあります。アプリは結果のハンドルを保持せず、取得した List を通常の所有値として使用できます。
+
+## HTTP 用の非同期 Pg
+
+[web-pg](../../examples/web-pg/main.nx) は `async/pg` と `async/transactional` を使用します。従来の同期 Pg は既存プログラム用に残ります。同じアプリケーションで両方の Pg を import すると class 名が衝突します。
+
+- `providePostgres(DatabaseConfig)` は設定クラスを PgPoolSettings の位置に注入します。設定は conninfo、limit、pending、timeout（接続取得の期限、ms）を提供します。
+- `await this.pg.queryBound<ProbeRow>("SELECT $1::int AS id", "42")` で1個の値をバインドできます。結果は PgRows が列名と型を確認します。SQL は1文ずつ実行し、BEGIN、COMMIT、ROLLBACK は Transactional のフックに任せます。
+- `@Transactional()` を付ける Controller には `async/transaction-interceptor` の TransactionInterceptor を注入します。単一のプールを共有し、処理中の同じ接続を別の要求には貸し出しません。取得待ちは先着順です。返却時に DISCARD ALL を送信し、次の SQL の前に必ず初期化の成功を確認します。確定中の通信障害では DB 側で確定したかを判断できないため、自動で再実行しません。
+
+`mise run aot-web-pg-isolated` は1 ワーカーと 4 ワーカーについて専用の一時クラスタを起動し、接続の固定、失敗時のロールバック、飽和、切断時のキャンセル、停止後の接続数を確認します。

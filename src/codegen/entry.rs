@@ -320,6 +320,47 @@ impl FnEmit<'_> {
     }
 }
 
+// The app graph supplies immutable constructor edges. Rebind only the
+// scoped portion on the callback stack, once per type and request. The
+// suspended callback owns this stack until the last continuation returns.
+fn request_instance(
+    di: &ResolvedDi,
+    emit: &mut FnEmit<'_>,
+    name: &str,
+    template: String,
+    slots: &mut HashMap<String, String>,
+) -> String {
+    if let Some(slot) = slots.get(name) {
+        return slot.clone();
+    }
+    let a = &di.decorator_artifacts;
+    if !a.class_scopes.contains_key(name) && a.server.as_deref() != Some(name) {
+        return template;
+    }
+    let c = &di.classes[name];
+    let local = emit.fresh_tmp();
+    let ty = type_name(name);
+    emit.emit_line(format!("  {local} = alloca {ty}, align 8"));
+    emit.emit_line(format!("  store {ty} zeroinitializer, ptr {local}"));
+    slots.insert(name.to_owned(), local.clone());
+    for (index, p) in c.ctor_params.iter().enumerate() {
+        let i = index + c.instance_fields.len();
+        let src = emit.fresh_tmp();
+        let dep = emit.fresh_tmp();
+        let dst = emit.fresh_tmp();
+        emit.emit_line(format!(
+            "  {src} = getelementptr {ty}, ptr {template}, i32 0, i32 {i}"
+        ));
+        emit.emit_line(format!("  {dep} = load ptr, ptr {src}"));
+        let dep = request_instance(di, emit, &p.type_name, dep, slots);
+        emit.emit_line(format!(
+            "  {dst} = getelementptr {ty}, ptr {local}, i32 0, i32 {i}"
+        ));
+        emit.emit_line(format!("  store ptr {dep}, ptr {dst}"));
+    }
+    local
+}
+
 pub(super) fn callback(
     di: &ResolvedDi,
     handler: &str,
@@ -359,8 +400,19 @@ pub(super) fn callback(
     emit.emit_line("  store ptr %nx.out, ptr %http.out".into());
     emit.start_layers()?;
     let target = symbol(di, handler, "handle");
+    let instance = if di.decorator_artifacts.server.as_deref() == Some(handler) {
+        request_instance(
+            di,
+            &mut emit,
+            handler,
+            "%handler".into(),
+            &mut HashMap::new(),
+        )
+    } else {
+        "%handler".into()
+    };
     emit.emit_line(format!(
-        "  %response = call ptr @{target}(ptr %handler, ptr %nx.out, ptr %req, ptr %nx.state)"
+        "  %response = call ptr @{target}(ptr {instance}, ptr %nx.out, ptr %req, ptr %nx.state)"
     ));
     emit.guard()?;
     emit.own_temp("%nx.out", &ValType::Struct(HTTP_RESPONSE_STRUCT.into()));

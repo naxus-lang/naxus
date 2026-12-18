@@ -1,0 +1,6 @@
+@decorator()
+class ProvideHttp {
+  describe() {
+    return new CompositionRole { factory: "provideHttp", setup: "configure" };
+  }
+}

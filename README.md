@@ -34,6 +34,29 @@ async run() {
 - `Task.spawn` は同じブロックの子を登録します。指定した子の完了を待ち、残る子はブロックを抜ける前に回収します。件数が実行時に決まる場合は `let results = await Task.all(xs.map(x => this.work(x)));` で結果を List として取得できます。引数は 1 個で、戻り値の型を明示します。分岐やループ内で子ごとに異なる回数だけ中断できます。この経路の引数・結果・ローカルには int、double、boolean が使えます。[例](examples/async-state/main.nx) を参照してください。固定個数の Task.all と Task.spawn は入れ子にも対応します。固定個数のグループは単一スレッドの FIFO と親のスタックを使用します。子の明示的な `await Task.yield()` で順番を譲ります。処理を切り替えられる範囲や制約は [ADR 0073](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0073-lexical-functions-and-async.md) を参照してください。
 - `mise run check-m22` は LLVM、ASan・UBSan、確保失敗、直接分割、ThinLTO、AArch64 QEMU を検証します。`mise run perf-async` は非同期専用の測定です。
 
+## M23・M23.5 のイベント配信
+
+```ts
+let updates = new Subject<int>();
+let values: Observable<int> = updates;
+let first = values.subscribe(x => console.log(x));
+values.map(x => x * 10).take(2).subscribe(x => console.log(x));
+updates.next(1);
+first.unsubscribe();
+updates.next(2);
+updates.complete();
+```
+
+[同期配信](examples/reactive/main.nx)の出力は 1、10、20 です。戻り値を保持しない購読もブロックの終了まで有効です。[非同期の例](examples/reactive-async/main.nx)は for await と concatMap、[DI の例](examples/reactive-di/main.nx)はアプリと子スコープでの自動解除を示します。[並行実行の例](examples/reactive-window/main.nx)は mergeMap と switchMap を使います。
+
+- `mergeMap(x => this.load(x), 2)` は最大 2 件を同時に進め、空いた枠から次を開始します。`switchMap` は直前の未完了処理を取り消します。完了を待つには `await sub.join()` または `s.complete()` を使います。
+- `debounce(ms)` は末尾、`throttle(ms)` は先頭を選びます。時間判定は発行・join・完了時に行います。
+- `let xs = s.toAsyncStream({capacity: 8, overflow: Overflow.DropOldest})` は for await で現在の待ち行列を読み出します。別スレッドからは Channel に送り、所有スレッドで `s.nextFrom(channel)` を呼びます。
+- 共有 Provider は int、double、boolean、string に対応します。`private s = new Subject<string>({arena: 32});` と書くと 32 件分をアリーナに確保します。`subscribeAsync(this, x => this.save(x))` の保存先は所有者の async メソッドで、発行はハンドラーの終了まで待ちます。
+- 整数を累積する場合は `private total: int;` が使えます。初期値は 0 です。
+
+`mise run check-m23` で診断、配信順、解除、失敗時の解放、分割ビルドと QEMU を確認します。[測定手順](benchmarks/README.md#m23-のイベント配信)と [ADR 0075](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0075-reactive-subscriptions.md) に制約を記載しています。
+
 ## M22.5 の待機とキャンセル
 
 [動作例](examples/async-events/main.nx) と [時計の差し替え](examples/async-clock/main.nx) を用意しています。

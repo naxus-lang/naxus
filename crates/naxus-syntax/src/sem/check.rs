@@ -729,6 +729,7 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
                 if matches!(object.as_ref(), Expr::This)
                     && !copied
                     && !is_private_double(ctx.class, field)
+                    && super::types::private_field_type(ctx.class, field) != Some("int")
                 {
                     return Err(err(
                         where_at,
@@ -800,6 +801,7 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
         Stmt::SetField { field, value } => {
             let expected = match crate::sem::types::private_field_type(ctx.class, field) {
                 Some("double") => ValType::Double,
+                Some("int") => ValType::Int,
                 Some("native") if matches!(value, Expr::Null) => return Ok(Flow::Continues),
                 Some("native") => ValType::Native,
                 Some(s) if super::ffi::slot(s).is_some() => {
@@ -824,7 +826,7 @@ fn check_stmt(ctx: &mut MethodCheck<'_>, stmt: &Stmt, where_at: &str) -> Result<
                     return Err(err(
                         where_at,
                         format!(
-                            "this.{field} への代入は private double / native フィールドのみです（コンストラクタ依存は変更できません）"
+                            "this.{field} への代入は private double / int / native フィールドのみです（コンストラクタ依存は変更できません）"
                         ),
                     ));
                 }

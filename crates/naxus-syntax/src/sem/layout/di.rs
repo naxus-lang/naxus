@@ -34,7 +34,9 @@ fn class_layout(class: &ClassDecl, target: TargetLayout) -> Result<(u64, u64), S
         .instance_fields
         .iter()
         .map(|f| {
-            if f.type_name == "double" {
+            if f.type_name == "int" {
+                "int"
+            } else if f.type_name == "double" {
                 "double"
             } else {
                 "ptr"

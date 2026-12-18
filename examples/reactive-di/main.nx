@@ -1,0 +1,24 @@
+import { AppScope } from 'stdlib/di/app-scope';
+import { RequestScope } from './request-scope.nx';
+import { Events } from './events.nx';
+import { Logger } from './logger.nx';
+import { Listener } from './listener.nx';
+
+class App {
+  constructor(private appScope: AppScope, private events: Events, private logger: Logger) {}
+
+  run() {
+    this.events.send(1);
+    this.appScope.withScope<RequestScope>(a => {
+      a.resolve<Listener>().listen();
+      this.events.send(2);
+      this.appScope.withScope<RequestScope>(b => {
+        b.resolve<Listener>().listen();
+        this.events.send(3);
+      });
+      this.events.send(4);
+    });
+    this.events.send(5);
+    return 0.0;
+  }
+}

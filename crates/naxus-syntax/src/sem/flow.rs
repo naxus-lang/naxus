@@ -3,8 +3,11 @@
 use crate::{Diagnostic, ast::*, di::ResolvedDi};
 use std::collections::{HashMap, HashSet};
 type Result<T> = std::result::Result<T, Diagnostic>;
+mod buffer;
 mod events;
 mod handlers;
+mod provider;
+mod reactive;
 use events::*;
 use handlers::HandlerList;
 fn err(s: impl Into<String>) -> Diagnostic {
@@ -69,6 +72,7 @@ fn template(m: &MethodDecl) -> bool {
         || matches!(m.body.stmts.last(), Some(Stmt::Return(Expr::Arrow { .. })))
 }
 pub(super) fn lower(di: &mut ResolvedDi) -> Result<()> {
+    provider::prepare(di)?;
     if !di
         .classes
         .values()
@@ -205,6 +209,7 @@ pub(super) fn lower(di: &mut ResolvedDi) -> Result<()> {
 }
 #[derive(Clone, Default)]
 struct Env {
+    reactive: Option<Box<reactive::Scope>>,
     cancellable: HashSet<String>,
     controllers: HashSet<String>,
     settled: HashMap<String, (Expr, Expr, Option<bool>)>,
@@ -212,7 +217,7 @@ struct Env {
     handlers: HashMap<String, Vec<Closure>>,
     lists: HashMap<String, HandlerList>,
     hints: HashMap<String, String>,
-    consumer: Option<(String, String, Block)>,
+    consumer: Option<(String, String, Block, Option<Box<reactive::Scope>>)>,
     signals: HashMap<String, Expr>,
     streams: HashMap<String, Expr>,
     renames: HashMap<String, String>,
@@ -352,6 +357,7 @@ impl Lower<'_> {
         let mut stmts = vec![];
         let mut spans = vec![];
         let start = env.pending.len();
+        let first_site = self.serial;
         let existing = env.signals.keys().cloned().collect::<HashSet<_>>();
         for stmt in &b.stmts {
             if let Stmt::Expr(Expr::MethodCall {
@@ -379,6 +385,9 @@ impl Lower<'_> {
         }
         Self::finish_parent(env, &mut stmts);
         if !matches!(stmts.last(), Some(Stmt::Return(_) | Stmt::Throw(_))) {
+            if let Some(r) = &env.reactive {
+                r.cancel_since(first_site, &mut stmts);
+            }
             let mut release = env
                 .signals
                 .iter()
@@ -414,6 +423,9 @@ impl Lower<'_> {
         }
         let mut sub = env.clone();
         self.block(b, &mut sub)?;
+        if reactive::moved_outer(env.reactive.as_deref(), &sub) {
+            return Err(err("外側の Subscription を子ブロックで移動できません"));
+        }
         if sub.ready.len() != env.ready.len() {
             return Err(err("分岐内で外側の Task は消費できません"));
         }
@@ -438,6 +450,9 @@ impl Lower<'_> {
             if flush {
                 Self::finish_parent(env, out);
             }
+        }
+        if self.reactive_stmt(&stmt, env, out)? {
+            return Ok(());
         }
         if let Stmt::Expr(Expr::MethodCall {
             receiver,
@@ -467,6 +482,9 @@ impl Lower<'_> {
             && matches!(callee.as_str(), "#stream" | "#each")
         {
             let stream = callee == "#stream";
+            if stream && self.consume_events(name, &args[0], body, env, out)? {
+                return Ok(());
+            }
             let mut early = false;
             crate::visit::walk_stmts(&body.stmts, &mut |e| {
                 early |= matches!(e,Expr::Call{callee,..} if callee=="#stream.break")
@@ -493,16 +511,22 @@ impl Lower<'_> {
         if let Stmt::Expr(Expr::Call { callee, args }) = &stmt
             && callee == "#produce"
         {
-            let (name, t, mut body) = env
+            let (name, t, mut body, subscriptions) = env
                 .consumer
                 .clone()
                 .ok_or_else(|| err("yield は async * 内だけで使用できます"))?;
             let mut sub = env.clone();
             sub.consumer = None;
+            sub.reactive = subscriptions;
             let v = self.expr(args[0].clone(), env, out, false)?;
             let id = self.fresh();
+            sub.hints.insert(name.clone(), t.clone());
             sub.renames.insert(name, id.clone());
             self.block(&mut body, &mut sub)?;
+            let parent = env.consumer.as_ref().and_then(|c| c.3.as_deref());
+            if reactive::moved_outer(parent, &sub) {
+                return Err(err("外側の Subscription を子ブロックで移動できません"));
+            }
             body.stmts.insert(0, bind(id, v, ty(&t)));
             body.spans.insert(0, Default::default());
             out.push(Stmt::Block(body));
@@ -932,7 +956,7 @@ impl Lower<'_> {
                 {
                     loop_env.hints.insert(name.clone(), h);
                 }
-                let env = if self.inline || !env.lists.is_empty() {
+                let env = if self.inline || !env.lists.is_empty() || env.reactive.is_some() {
                     &mut loop_env
                 } else {
                     env
@@ -1647,7 +1671,7 @@ impl Lower<'_> {
             None,
         );
         if needs_frames(&m.body) {
-            self.dynamic_group(&m, list, length, output.clone(), out)?;
+            self.dynamic_group(&m, list, length, Some(output.clone()), None, out)?;
             return Ok(Some(output));
         }
         let mut stmts = m.body.stmts.clone();
@@ -1701,50 +1725,61 @@ impl Lower<'_> {
         m: &MethodDecl,
         list: Expr,
         length: Expr,
-        output: Expr,
+        output: Option<Expr>,
+        receiver: Option<(&reactive::Site, bool)>,
         out: &mut Vec<Stmt>,
     ) -> Result<()> {
         if !(m.body.stmts.iter().all(safe_inline) || can_branch(m)) {
             return Err(err("可変長 Task の中断位置を展開できません"));
         }
-        let zero = match async_result(m) {
-            "int" => Expr::Int(0),
-            "boolean" => Expr::Bool(false),
-            "double" => Expr::Number(0.0),
-            _ => return Err(err("可変長 Task の結果型が必要です")),
-        };
-        // Reserve result positions in input order. Completion order can differ.
-        let i = self.fresh();
-        out.push(Stmt::For {
-            init: Some(Box::new(bind(i.clone(), Expr::Int(0), None))),
-            cond: Some(Expr::Binary {
-                op: "<".into(),
-                left: Box::new(var(&i)),
-                right: Box::new(length.clone()),
-            }),
-            step: Some(Expr::Assign {
-                name: i.clone(),
-                value: Box::new(Expr::Binary {
-                    op: "+".into(),
+        if let Some(output) = &output {
+            let zero = match async_result(m) {
+                "int" => Expr::Int(0),
+                "boolean" => Expr::Bool(false),
+                "double" => Expr::Number(0.0),
+                _ => return Err(err("可変長 Task の結果型が必要です")),
+            };
+            // Reserve result positions in input order. Completion order can differ.
+            let i = self.fresh();
+            out.push(Stmt::For {
+                init: Some(Box::new(bind(i.clone(), Expr::Int(0), None))),
+                cond: Some(Expr::Binary {
+                    op: "<".into(),
                     left: Box::new(var(&i)),
-                    right: Box::new(Expr::Int(1)),
+                    right: Box::new(length.clone()),
                 }),
-            }),
-            body: block(vec![Stmt::Expr(method_call(
-                output.clone(),
-                "add",
-                vec![zero],
-            ))]),
-        });
+                step: Some(Expr::Assign {
+                    name: i.clone(),
+                    value: Box::new(Expr::Binary {
+                        op: "+".into(),
+                        left: Box::new(var(&i)),
+                        right: Box::new(Expr::Int(1)),
+                    }),
+                }),
+                body: block(vec![Stmt::Expr(method_call(
+                    output.clone(),
+                    "add",
+                    vec![zero],
+                ))]),
+            });
+        }
         self.serial += 1;
         let id = self.serial;
         let lane = Expr::Call {
             callee: "#resume:lane".into(),
             args: vec![Expr::Int(id as i64)],
         };
-        let arg = Expr::Index {
-            object: Box::new(list),
-            index: Box::new(lane.clone()),
+        let pool = receiver;
+        let arg = if pool.is_some() {
+            Expr::Call {
+                callee: "#resume:input".into(),
+                args: vec![Expr::Int(id as i64)],
+            }
+        } else {
+            Expr::Index {
+                object: Box::new(list.clone()),
+                index: Box::new(lane.clone()),
+            }
         };
         let mut body = vec![];
         let f = Closure {
@@ -1757,13 +1792,17 @@ impl Lower<'_> {
         self.group = true;
         self.dynamic = true;
         let value = self.invoke(f, vec![arg], &mut Env::default(), &mut body)?;
+        if let Some((site, true)) = receiver {
+            body.push(self.deliver(site, value, &mut Env::default())?);
+        } else if let Some(output) = output {
+            body.push(Stmt::Expr(Expr::IndexAssign {
+                object: Box::new(output),
+                index: Box::new(lane),
+                value: Box::new(value),
+            }));
+        }
         self.dynamic = false;
         self.group = false;
-        body.push(Stmt::Expr(Expr::IndexAssign {
-            object: Box::new(output),
-            index: Box::new(lane),
-            value: Box::new(value),
-        }));
         let mut body = block(body);
         let mut pc = 0;
         checkpoints(&mut body.stmts, id, 0, &mut pc);
@@ -1771,14 +1810,40 @@ impl Lower<'_> {
         let live = super::liveness::Liveness::analyze(&body);
         collect_slots(&body, &live, &mut slots);
         let mut args = vec![Expr::Int(id as i64), length];
+        let mut slots = slots.into_iter().collect::<Vec<_>>();
+        slots.sort_by_key(|s| s[5..].parse::<usize>().unwrap());
+        if let Some((site, _)) = pool {
+            let Expr::ArrayLit { elements } = list else {
+                unreachable!()
+            };
+            args.push(Expr::String(site.queue.as_ref().unwrap().array.clone()));
+            args.extend(elements);
+            let mut events = false;
+            crate::visit::walk_stmts(&body.stmts, &mut |e| {
+                events |= matches!(e,Expr::Call{callee,..} if callee=="#event:11")
+            });
+            args.push(Expr::Bool(events));
+        }
         args.extend(slots.into_iter().map(Expr::String));
         out.push(Stmt::Expr(Expr::Call {
-            callee: "#resume:dynamic".into(),
+            callee: if pool.is_some() {
+                "#resume:pool"
+            } else {
+                "#resume:dynamic"
+            }
+            .into(),
             args,
         }));
         out.push(marker("task", &[id, 0, pc]));
         out.append(&mut body.stmts);
-        out.push(marker("complete", &[id, 0]));
+        if let Some((site, _)) = pool {
+            out.push(Stmt::Expr(Expr::Call {
+                callee: "#resume:pool_done".into(),
+                args: vec![Expr::Int(id as i64), var(&site.active)],
+            }));
+        } else {
+            out.push(marker("complete", &[id, 0]));
+        }
         out.push(marker("join", &[id, 0]));
         Ok(())
     }

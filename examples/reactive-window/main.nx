@@ -1,0 +1,28 @@
+class App {
+  private total: int;
+
+  async load(x: int): Future<int> {
+    for (let i = 0; i < x; i = i + 1) {
+      await Task.yield();
+    }
+    return x * 10;
+  }
+
+  record(x: int): void {
+    this.total = this.total + x;
+  }
+
+  async run() {
+    let ids = new Subject<int>();
+    let results = ids.mergeMap(id => this.load(id), 2);
+    results.subscribe(x => this.record(x));
+    ids.switchMap(id => this.load(id)).subscribe(x => console.log(x));
+
+    await ids.nextAsync(5);
+    await ids.nextAsync(1);
+    await ids.nextAsync(2);
+    ids.complete();
+    console.log(this.total);
+    return 0.0;
+  }
+}

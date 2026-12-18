@@ -104,7 +104,9 @@ impl FnEmit<'_> {
         }
 
         if let Some(frame) = self.group.as_ref().and_then(|g| g.dynamic.as_ref()) {
-            self.emit_line(format!("  call void @free(ptr {})", frame.storage));
+            if self.pool_storage().is_none() {
+                self.emit_line(format!("  call void @free(ptr {})", frame.storage));
+            }
         } else if let Some(plan) = &mut self.group {
             plan.failures.push((
                 self.cur_block,

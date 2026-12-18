@@ -46,6 +46,9 @@ struct Job {
   Job *next, *work;
   void *scope;
   const void *queue;
+#ifndef NX_NO_REACTIVE
+  const void *subscription;
+#endif
   int64_t lane;
   size_t heap_slot;
   int64_t deadline, finished;
@@ -704,6 +707,9 @@ int64_t nx_async_cmd(void *scope, int op, int64_t x, int64_t y, int64_t z,
   if ((!NX_ASYNC_FILES && op >= 2 && op <= 4) || (!NX_ASYNC_LINES && op == 4) ||
       (!NX_ASYNC_SOCKETS && (op == 5 || op == 6)))
     return -13;
+#ifndef NX_NO_REACTIVE
+  if (op == 35) return now();
+#endif
   if (op == 99) {
     Job *next;
     for (Job *j = loop.list; j; j = next) {
@@ -852,6 +858,17 @@ int64_t nx_async_cmd(void *scope, int op, int64_t x, int64_t y, int64_t z,
     }
     return j->id;
   }
+#ifndef NX_NO_REACTIVE
+  if (op == 34) {
+    Job *next;
+    for (Job *job = loop.list; job; job = next) {
+      next = job->next;
+      if (job->scope == scope && job->subscription == a)
+        remove_job(job);
+    }
+    return 0;
+  }
+#endif
   if (op == 21) {
     for (Job *j = loop.list; j; j = j->next)
       if (j->queue && j->queue == a) {
@@ -887,6 +904,9 @@ int64_t nx_async_cmd(void *scope, int op, int64_t x, int64_t y, int64_t z,
     }
     j->lane = y;
     j->queue = a;
+#ifndef NX_NO_REACTIVE
+    j->subscription = b;
+#endif
     return 1;
   }
   if (op == 12) {

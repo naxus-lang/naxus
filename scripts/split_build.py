@@ -31,6 +31,12 @@ def runtime_links(parts):
                 operations.add(int(op[1]) if op else None)
     required = set()
     for name in names:
+        if name in ("nx_rx_step","nx_rx_reset"):
+            required.add("rx_pool")
+            continue
+        if name.startswith("nx_rx_"):
+            required.add("reactive")
+            continue
         if name.startswith("nx_async_"):
             required.update(("async", "core"))
             continue
@@ -62,7 +68,9 @@ def runtime_links(parts):
         paths.append("-liconv")
     if "async" in required:
         paths.append("-DNX_ASYNC_EVENTS")
-        if operations and operations <= set(range(1,22)) | {99}:
+        if operations and None not in operations and not operations.intersection((34,35)):
+            paths.append("-DNX_NO_REACTIVE")
+        if operations and operations <= set(range(1,22)) | {34,35,99}:
             if 4 not in operations:
                 paths.append("-DNX_ASYNC_LINES=0")
             if not network and not operations.intersection((2,3,4)):

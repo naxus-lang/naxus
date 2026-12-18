@@ -118,6 +118,24 @@ impl FnEmit<'_> {
             .ok_or_else(|| format!("Arena {binding} の有効範囲外です"))
     }
     pub(super) fn close_scope(&mut self, i: usize) {
+        let mut detach = Vec::new();
+        for (name, instance) in &self.scopes[i].instances {
+            if let Some(slot) = self.di.unwrap().classes[name]
+                .instance_fields
+                .iter()
+                .position(|f| f.name == "#tickets")
+            {
+                detach.push((name.clone(), instance.clone(), slot));
+            }
+        }
+        detach.sort();
+        for (name, instance, slot) in detach {
+            let address = self.fresh_tmp();
+            self.emit_line(format!(
+                "  {address} = getelementptr %{name}, ptr {instance}, i32 0, i32 {slot}"
+            ));
+            self.emit_line(format!("  call void @nx_rx_detach(ptr {address})"));
+        }
         let frame = &self.scopes[i];
         let release = if frame.region {
             "naxus_region_close"
@@ -236,10 +254,10 @@ impl FnEmit<'_> {
         self.emit_block(body, false)?;
         self.local_allocas = outer_locals;
         self.last_json_decode_ok = outer_json;
-        self.scopes.pop();
         if !self.returned {
-            self.emit_line(format!("  call void @free(ptr {arena})"));
+            self.close_scope(self.scopes.len() - 1);
         }
+        self.scopes.pop();
         Ok(())
     }
 

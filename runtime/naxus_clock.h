@@ -40,11 +40,12 @@ static int64_t next_alarm(NxAlarm *a) {
 int64_t nx_async_cmd(void *scope, int op, int64_t x, int64_t y, int64_t z,
                      const void *p, const void *q) {
   (void)q;
-  if (op == 99 || op == 21) {
+  if (op == 35) return nx_clock_ms()*1000000;
+  if (op == 99 || op == 21 || op == 34) {
     for (int i = 0; i < NX_CLOCK_CAPACITY; i++) {
       NxAlarm *a = &alarms[i];
       if (a->id && a->scope == scope) {
-        if (op == 99)
+        if (op == 99 || (op==34 && a->queue==p))
           a->id = 0;
         else if (a->queue == p)
           a->discard = 1;

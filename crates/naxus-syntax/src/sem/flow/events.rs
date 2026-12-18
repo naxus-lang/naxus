@@ -34,7 +34,7 @@ impl Lower<'_> {
                 .is_some_and(|t| t.starts_with("AsyncStream<"))
         })
     }
-    fn submit(
+    pub(super) fn submit(
         &mut self,
         op: i32,
         x: Expr,
@@ -274,6 +274,7 @@ impl Lower<'_> {
                 name.into(),
                 result[12..result.len() - 1].into(),
                 body.clone(),
+                env.reactive.clone(),
             ));
             let mut b = m.body;
             self.depth += 1;

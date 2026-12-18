@@ -58,6 +58,7 @@ pub struct DecoratorArtifacts {
     pub restrictions: HashMap<String, String>,
     pub regions: bool,
     pub allocation_errors: bool,
+    pub provider_subscriptions: bool,
     pub region_factories: std::collections::BTreeSet<String>,
     pub pool_rows: std::collections::BTreeSet<String>,
     pub layouts: HashMap<String, crate::layout::Options>,

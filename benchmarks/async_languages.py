@@ -166,13 +166,16 @@ def event_case(name, text, spec):
 def prepare(folder, lang, spec, args, cc, compiler):
     folder.mkdir()
     repo = args.compiler
+    renderer = render
+    if args.reactive:
+        from reactive import render as renderer
     generate(folder, lang, 1, 1, 0)
     name = filename(lang, 0)
-    (folder/name).write_text(render(name, spec, args.rounds, args.warmup))
+    (folder/name).write_text(renderer(name, spec, args.rounds, args.warmup))
     exe = folder / "App"
     if lang == "go":
         (folder/"go.mod").write_text(f"module example.org/{folder.parent.name}\n\ngo 1.26\n")
-    if lang == "rust":
+    if lang == "rust" and not args.reactive:
         for f in ("Cargo.toml", "Cargo.lock"):
             shutil.copyfile(SOURCES/(f+".in"), folder/f)
         call(folder, "cargo", "fetch", "--locked")
@@ -181,9 +184,9 @@ def prepare(folder, lang, spec, args, cc, compiler):
         call(folder, "dotnet", "restore", "App.csproj", "-r", rid())
         exe = folder/"dist/App"
     if lang == "naxus":
-        (folder/"host.c").write_text(render("host.c", spec, args.rounds, args.warmup))
+        (folder/"host.c").write_text(renderer("host.c", spec, args.rounds, args.warmup))
     start = perf_counter_ns()
-    if lang == "rust":
+    if lang == "rust" and not args.reactive:
         call(folder, "cargo", "build", "--frozen", "--release", "--target-dir", "target")
     elif lang == "naxus":
         ir = folder/"app.ll"
@@ -248,6 +251,12 @@ def markdown(data):
             rows.append(f"| {spec['case']} | {spec['width']} | {display(lang)} | {elapsed} | "
                         f"{mid('process_ms'):.3f} | {mid('rss_bytes')/1048576:.2f} | "
                         f"{case['build_ms']:.2f} | {case['bytes']:,} |")
+    if data.get("reactive"):
+        rows[0] = "# 静的な同期イベント配信"
+        rows[5] = rows[5].replace("子の数", "購読数")
+        rows += ["", "各反復で256件を発行し、登録順を含む累積値を検算。direct は直接計算、fanout は Naxus の静的購読と他言語の静的コールバック。動的登録、Rx ライブラリや I/O は含まない。定数化やインライン展開の影響を含む。RSS は別プロセスで計測。", ""]
+        rows += [f"- {display(k)} / {v}" for k, v in data["versions"].items()]
+        return "\n".join(rows)+"\n"
     rows += ["", "## 実行条件", "", "各子の中断回数は immediate が 0、yield が 8、staggered と mapped が 1 から子の数まで。mapped は Naxus のみ入力 List の生成と可変長実行を含む。"
              "計算結果を子ごとに検査し、全反復の合計を照合した。timer は 1 ms、file は 4096 バイトのローカルファイル読取、socket は子ごとに事前接続した Unix socketpair で 1 バイト送受信、cancel は各言語の中止要求と状態確認。中止機構とタスク生成の費用は異なる。",
              "RSS は別プロセスで取得。ビルドは各条件で 1 回の参考値。復元を除き、Rust は Tokio のビルドも含む。"
@@ -261,18 +270,25 @@ def main():
     parser.add_argument("--compiler", type=Path, default=HERE.parent)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--languages", nargs="+", choices=LANGUAGES, default=LANGUAGES)
-    parser.add_argument("--cases", nargs="+", choices=CASES, default=COOPERATIVE)
+    reactive = "--reactive" in sys.argv
+    parser.add_argument("--reactive", action="store_true")
+    available, defaults, make = CASES, COOPERATIVE, workload
+    if reactive:
+        import reactive as suite
+        available = defaults = suite.CASES
+        make = suite.workload
+    parser.add_argument("--cases", nargs="+", choices=available, default=defaults)
     parser.add_argument("--sizes", type=int, nargs="+", default=[2, 64])
     parser.add_argument("--runs", type=int, default=len(LANGUAGES))
     parser.add_argument("--rounds", type=int, default=1000)
     parser.add_argument("--warmup", type=int, default=100)
     parser.add_argument("--mise", action="store_true")
     args = parser.parse_args()
-    if not 1 <= min(args.sizes) <= max(args.sizes) <= 256 or args.runs < 1 or args.rounds < 1 or args.warmup < 0:
-        parser.error("sizes 1..256, positive runs/rounds and nonnegative warmup required")
+    if not (0 if reactive else 1) <= min(args.sizes) <= max(args.sizes) <= 256 or args.runs < 1 or args.rounds < 1 or args.warmup < 0:
+        parser.error("sizes 1..256 (reactive 0..256), positive runs/rounds and nonnegative warmup required")
     if any(len(set(s)) != len(s) for s in (args.sizes, args.cases, args.languages)):
         parser.error("duplicate inputs")
-    specs = [workload(case, width) for width in args.sizes for case in args.cases]
+    specs = [make(case, width) for width in args.sizes for case in args.cases]
     if args.warmup >= 2**31 or args.rounds >= 2**31 or any(s["answer"]*args.rounds >= 2**53 for s in specs):
         parser.error("counter or checksum exceeds the shared integer range")
     tools = mise_tools(args.languages)
@@ -282,15 +298,17 @@ def main():
     args.compiler = args.compiler.resolve()
     out = (args.out or args.compiler/"out/perf").resolve()
     label = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S.%fZ")
-    dest = out/"async-languages"/label
+    dest = out/("reactive-languages" if reactive else "async-languages")/label
     dest.mkdir(parents=True)
     os.environ.update(DOTNET_CLI_TELEMETRY_OPTOUT="1", DOTNET_NOLOGO="1",
                       DOTNET_GENERATE_ASPNET_CERTIFICATE="false", GOWORK="off")
     cc = script(args.compiler, "split_build").clang_path()
     data = dict(id=label, system=platform.platform(), cpu=platform.machine(), cases=[], versions={},
-                runs=args.runs, rounds=args.rounds, warmup=args.warmup, backends=BACKEND,
+                runs=args.runs, rounds=args.rounds, warmup=args.warmup, backends=suite.BACKEND if reactive else BACKEND, reactive=reactive,
                 harness={f.name:digest(f) for f in [*SOURCES.glob("*.in"), Path(__file__),
                          HERE/"languages.py", HERE/"rss.c", HERE/"App.csproj", HERE/"programs.py"]})
+    if reactive:
+        data["harness"]["reactive.py"] = digest(HERE/"reactive.py")
     with TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         rss = root/"rss"

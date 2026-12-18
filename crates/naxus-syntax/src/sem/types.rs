@@ -1382,6 +1382,9 @@ pub(super) fn infer_receiver(
             if matches!(object.as_ref(), Expr::This) {
                 let ty_name = field_type(ctx.class, field)
                     .ok_or_else(|| err(where_at, format!("未知のフィールドです: {field}")))?;
+                if private_field_type(ctx.class, field) == Some("int") {
+                    return Ok(ValType::Int);
+                }
                 if is_private_double(ctx.class, field) {
                     return Ok(ValType::Double);
                 }
@@ -2049,6 +2052,36 @@ pub(super) fn infer_receiver(
             }
             Ok(ValType::Void)
         }
+        Expr::Call { callee, .. } if callee == "#rx:check" => Ok(ValType::Bool),
+        Expr::Call { callee, args }
+            if callee.starts_with("#rx:sample:") || callee.starts_with("#rx:borrow:") =>
+        {
+            let t = &callee["#rx:sample:".len()..];
+            let (name, type_args) = split_angle_type(t).unwrap_or((t.to_owned(), vec![]));
+            let expected = resolve_type_ref(ctx.di, &TypeRef { name, type_args })?;
+            if let Some(value) = args.first() {
+                if infer_expr(ctx, value, where_at)? != expected {
+                    return Err(err(where_at, "Subject の通知型が一致しません"));
+                }
+                Ok(ValType::Void)
+            } else {
+                Ok(expected)
+            }
+        }
+        Expr::Call { callee, args } if callee.starts_with("#rx:") => {
+            let expected = match callee.rsplit(':').next() {
+                Some("double") => ValType::Double,
+                Some("string") => ValType::String,
+                Some("boolean") => ValType::Bool,
+                _ => ValType::Int,
+            };
+            for arg in args {
+                if infer_expr(ctx, arg, where_at)? != expected {
+                    return Err(err(where_at, "Subject の通知型が一致しません"));
+                }
+            }
+            Ok(ValType::Void)
+        }
         Expr::Call { callee, args } if callee.starts_with("#event:") => {
             if let Some(uses) = ctx.uses.as_deref_mut() {
                 uses.allocation_errors = true;
@@ -2084,7 +2117,11 @@ pub(super) fn infer_receiver(
                 _ => ValType::Int,
             })
         }
-        Expr::Call { callee, .. } if callee == "#resume:load" || callee == "#resume:lane" => {
+        Expr::Call { callee, .. }
+            if callee == "#resume:load"
+                || callee == "#resume:lane"
+                || callee == "#resume:input" =>
+        {
             Ok(ValType::Int)
         }
         Expr::Call { callee, .. } if callee.starts_with("#resume:") => Ok(ValType::Void),

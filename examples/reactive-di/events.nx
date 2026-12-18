@@ -1,0 +1,11 @@
+class Events {
+  private updates = new Subject<int>();
+
+  updated(): Observable<int> {
+    return this.updates;
+  }
+
+  send(x: int): void {
+    this.updates.next(x);
+  }
+}

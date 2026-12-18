@@ -292,6 +292,7 @@ impl Output {
                                 | "17"
                                 | "18"
                                 | "21"
+                                | "35"
                                 | "99"
                         ) {
                             return Err("時計ドライバでは非同期 I/O を利用できません".into());
@@ -354,7 +355,10 @@ fn async_opcode(line: &str) -> Option<&str> {
 }
 
 fn runtime_symbol(name: &str) -> bool {
-    name.starts_with("naxus_") || name.starts_with("nx_io_") || name.starts_with("nx_async_")
+    name.starts_with("nx_rx_")
+        || name.starts_with("naxus_")
+        || name.starts_with("nx_io_")
+        || name.starts_with("nx_async_")
 }
 
 fn functions(body: &str) -> Result<Vec<(&str, &str)>, String> {

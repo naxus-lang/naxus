@@ -1,0 +1,19 @@
+import { Lifecycle } from 'stdlib/di/lifecycle';
+import { Events } from './events.nx';
+
+@Lifecycle()
+class Logger {
+  constructor(private events: Events) {}
+
+  open(): void {
+    this.events.updated().subscribe(this, x => this.record(x));
+  }
+
+  record(x: int): void {
+    console.log(x);
+  }
+
+  close(): void {
+    this.events.send(99);
+  }
+}

@@ -24,6 +24,7 @@ mod output;
 mod parallel;
 #[cfg(test)]
 mod pg_tests;
+mod reactive;
 mod resume;
 mod scopes;
 mod string;
@@ -167,6 +168,10 @@ pub fn emit_units(
     out.push_str("declare i32 @naxus_list_ptr_reserve(ptr, i64, i64, i64)\n");
     out.push_str("declare ptr @malloc(i64)\ndeclare ptr @aligned_alloc(i64, i64)\n");
     out.push_str("declare void @free(ptr)\n");
+    if di.decorator_artifacts.provider_subscriptions {
+        out.push_str("declare i32 @nx_rx_bind(ptr,ptr,ptr,ptr)\ndeclare i32 @nx_rx_bind_ex(ptr,ptr,ptr,ptr,i32,i64,ptr)\ndeclare i32 @nx_rx_emit(ptr,i64,ptr)\ndeclare void @nx_rx_detach(ptr)\ndeclare void @nx_rx_close(ptr)\n");
+    }
+    out.push_str("declare i64 @nx_rx_step(ptr,i64,i64,i32,i64,i64,ptr)\ndeclare void @nx_rx_reset(ptr,i64,i64)\n");
     out.push_str("declare i64 @nx_async_cmd(ptr, i32, i64, i64, i64, ptr, ptr)\n");
     out.push_str("declare i64 @nx_async_net(ptr, i32, i64, i64, i64, ptr, ptr)\n");
     out.push_str("declare i64 @nx_async_tls(ptr, i32, i64, i64, i64, ptr, ptr)\n");
@@ -564,7 +569,9 @@ fn emit_class_types(out: &mut String, di: &ResolvedDi) -> Result<(), String> {
             .instance_fields
             .iter()
             .map(|f| {
-                if f.type_name == "double" {
+                if f.type_name == "int" {
+                    "i64"
+                } else if f.type_name == "double" {
                     "double"
                 } else {
                     "ptr"
@@ -730,6 +737,7 @@ fn emit_class_init(class: &ClassDecl) -> Result<String, String> {
             "native" => "ptr null",
             t if naxus_syntax::c_handle_slot(t).is_some() => "ptr null",
             "double" => "double 0.0",
+            "int" => "i64 0",
             _ => continue,
         };
         s.push_str(&format!(
@@ -1177,6 +1185,7 @@ fn emit_inits_and_run(
     s.push_str(&format!("  br label %close.{}\n", started.len()));
     for (i, (class, close)) in started.into_iter().enumerate().rev() {
         s.push_str(&format!("close.{}:\n", i + 1));
+        reactive::shutdown(s, di, order, instances, i + 1);
         if checked {
             s.push_str(&format!(
                 "  %saved.{i} = load %Naxus.State, ptr %nx.state\n  store i32 0, ptr %nx.state\n"
@@ -1200,6 +1209,7 @@ fn emit_inits_and_run(
         s.push_str(&format!("  br label %close.{i}\n"));
     }
     s.push_str("close.0:\n");
+    reactive::shutdown(s, di, order, instances, 0);
     // Also reached if open failed after acquiring a handle.
     for class in order.iter().rev() {
         for (i, field) in di.classes[class].instance_fields.iter().enumerate().rev() {
@@ -1982,7 +1992,8 @@ impl<'a> FnEmit<'a> {
                     return Ok(None);
                 }
                 let (v, value_ty) = self.emit_expr(value)?;
-                if !matches!(ty, ValType::Double | ValType::Native) || value_ty != ty {
+                if !matches!(ty, ValType::Int | ValType::Double | ValType::Native) || value_ty != ty
+                {
                     return Err(format!("this.{field} への代入の型が一致しません"));
                 }
                 self.store_val(&addr, ty, &v)?;
@@ -2059,6 +2070,9 @@ impl<'a> FnEmit<'a> {
             Stmt::Expr(expr) => Ok(Some(self.emit_expr(expr)?.0)),
             Stmt::Match { subject, arms } => {
                 self.emit_match(subject, arms)?;
+                Ok(None)
+            }
+            Stmt::If { cond, .. } if matches!(cond,Expr::Call{callee,..} if callee=="#rx:check") => {
                 Ok(None)
             }
             Stmt::If {
@@ -2892,6 +2906,10 @@ impl<'a> FnEmit<'a> {
             Expr::Call { callee, args } if callee.starts_with("#guard:") => {
                 self.guard_op(callee, args)
             }
+            Expr::Call { callee, .. } if callee.starts_with("#rx:borrow:") => {
+                Ok((String::new(), ValType::Void))
+            }
+            Expr::Call { callee, args } if callee.starts_with("#rx:") => self.rx_op(callee, args),
             Expr::Call { callee, args } if callee.starts_with("#event:") => {
                 self.event_op(callee, args)
             }
@@ -4185,6 +4203,7 @@ fn class_field_val_type(ty: &str) -> ValType {
     }
     match ty {
         "double" => ValType::Double,
+        "int" => ValType::Int,
         "native" => ValType::Native,
         _ => ValType::ClassInstance(ty.to_string()),
     }

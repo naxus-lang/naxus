@@ -1,0 +1,14 @@
+class App {
+  run() {
+    let updates = new Subject<int>();
+    let values: Observable<int> = updates;
+    let first = values.subscribe(x => console.log(x));
+    values.map(x => x * 10).take(2).subscribe(x => console.log(x));
+
+    updates.next(1);
+    first.unsubscribe();
+    updates.next(2);
+    updates.complete();
+    return 0.0;
+  }
+}

@@ -31,22 +31,28 @@ impl FnEmit<'_> {
             } else {
                 "null".to_string()
             };
-            let poll = self
-                .blocks
-                .iter_mut()
-                .find(|b| b.label == format!("{g}.poll"))
-                .ok_or("missing event dispatcher")?;
-            if !poll.insts[0].contains("@nx_async_wake") {
-                poll.insts.insert(0,format!("  call void @nx_async_wake(ptr {queue}, ptr %{g}.tail, ptr %{g}.live, ptr {wait}, i64 {}, i32 {})",group.width,i32::from(dynamic)));
-            }
-            a[1] = if dynamic {
-                format!("%{g}.index")
+            if let Some(frame) = self.pool_storage() {
+                a[3] = frame.clone();
+                a[4] = frame;
+                a[1] = format!("%{g}.index");
             } else {
-                let lane = self.fresh_tmp();
-                self.emit_line(format!("  {lane} = zext i32 %{g}.id to i64"));
-                lane
-            };
-            a[3] = queue;
+                let poll = self
+                    .blocks
+                    .iter_mut()
+                    .find(|b| b.label == format!("{g}.poll"))
+                    .ok_or("missing event dispatcher")?;
+                if !poll.insts[0].contains("@nx_async_wake") {
+                    poll.insts.insert(0,format!("  call void @nx_async_wake(ptr {queue}, ptr %{g}.tail, ptr %{g}.live, ptr {wait}, i64 {}, i32 {})",group.width,i32::from(dynamic)));
+                }
+                a[1] = if dynamic {
+                    format!("%{g}.index")
+                } else {
+                    let lane = self.fresh_tmp();
+                    self.emit_line(format!("  {lane} = zext i32 %{g}.id to i64"));
+                    lane
+                };
+                a[3] = queue;
+            }
             self.park_next = true;
         }
         let v = self.fresh_tmp();

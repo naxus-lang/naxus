@@ -416,6 +416,7 @@ impl Ownership {
             }
             Some(Expr::Call { callee, .. })
                 if matches!(callee.as_str(), "#guard:pick" | "#event:29")
+                    || callee.starts_with("#rx:sample:")
                     || callee.starts_with("#parallel:") =>
             {
                 Ok(())

@@ -728,3 +728,20 @@ description = "同じ IR でイベント処理、行の列挙、大量の待機�
 run = """
 cargo build --release --locked && python3 -B benchmarks/async_runtime.py
 """
+
+[tasks.perf-reactive-ab]
+description = "同一コンパイラで整数と浮動小数点の累積処理を交互に比較"
+run = ["cargo build", "python3 -B benchmarks/reactive_ab.py"]
+
+[tasks.perf-reactive-languages]
+description = "静的な同期イベント配信と直接計算の6言語比較"
+run = "python3 -B benchmarks/async_languages.py --mise --reactive --sizes 0 1 8 64 --runs 18"
+
+[tasks.check-m23]
+description = "同期イベント配信、解除、演算子、診断とランタイム制約を検証"
+depends = ["build"]
+run = "python3 -B scripts/check-m23.py"
+
+[tasks.perf-reactive]
+description = "Provider の動的購読・解除と同期配信を分けて測定"
+run = ["cargo build", "python3 -B benchmarks/reactive_runtime.py"]

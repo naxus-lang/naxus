@@ -126,6 +126,9 @@ impl Parser {
                     "closeSocket",
                 ]);
             }
+            "Overflow" => return Some(&["DropOldest", "DropNewest", "Latest", "Wait", "Error"]),
+            "Subject" => return Some(&["fixed"]),
+            "Observable" => return Some(&["merge", "combineLatest"]),
             "Thread" => return Some(&["scope"]),
             "MemoryOrder" => return Some(&["Relaxed", "Acquire", "Release", "AcqRel", "SeqCst"]),
             "Parallel" => return Some(&["invoke", "forEach", "map", "filter", "sum", "count"]),
@@ -137,6 +140,67 @@ impl Parser {
                 Token::RBrace => depth += 1,
                 Token::LBrace if depth > 0 => depth -= 1,
                 Token::Let if depth == 0 => {
+                    if let [_, n, _, tail @ ..] = &tokens[i..end]
+                        && matches!(&n.token,Token::Ident(n) if n==receiver)
+                    {
+                        let mut names = tail
+                            .iter()
+                            .take_while(|t| t.token != Token::Semi)
+                            .filter_map(|t| {
+                                if let Token::Ident(name) = &t.token {
+                                    Some(name.as_str())
+                                } else {
+                                    None
+                                }
+                            });
+                        let first = names.next();
+                        if first == Some("Subscription")
+                            || names
+                                .clone()
+                                .any(|n| matches!(n, "subscribe" | "subscribeAsync"))
+                        {
+                            return Some(&["unsubscribe", "unsubscribeAsync", "join"]);
+                        }
+                        if first == Some("Observable") || names.clone().any(|n| n == "asObservable")
+                        {
+                            return Some(&[
+                                "subscribe",
+                                "subscribeAsync",
+                                "filter",
+                                "map",
+                                "take",
+                                "distinctUntilChanged",
+                                "concatMap",
+                                "mergeMap",
+                                "switchMap",
+                                "debounce",
+                                "throttle",
+                                "toAsyncStream",
+                            ]);
+                        }
+                        if first == Some("Subject") {
+                            return Some(&[
+                                "asObservable",
+                                "subscribe",
+                                "subscribeAsync",
+                                "next",
+                                "nextAsync",
+                                "nextFrom",
+                                "error",
+                                "complete",
+                                "map",
+                                "filter",
+                                "take",
+                                "distinctUntilChanged",
+                                "concatMap",
+                                "mergeMap",
+                                "switchMap",
+                                "debounce",
+                                "throttle",
+                                "toAsyncStream",
+                            ]);
+                        }
+                    }
                     if let [_, n, _, new, kind, ..] = &tokens[i..end]
                         && matches!(&n.token,Token::Ident(n) if n==receiver)
                         && new.token == Token::New
@@ -628,6 +692,26 @@ impl Parser {
     fn parse_instance_field(&mut self) -> Result<crate::ast::ClassField, ParseError> {
         self.expect(&Token::Private, "private")?;
         let (name, _) = self.expect_member_name_spanned("フィールド名")?;
+        if self.check_op("=") {
+            self.advance();
+            let value = self.parse_new_expr()?;
+            let Expr::Call { callee, args } = value else {
+                return Err(self.err_here("フィールド初期化には new Subject<T>() が必要です"));
+            };
+            let Some(item) = callee.strip_prefix("#subject:") else {
+                return Err(self.err_here("Subject が必要です"));
+            };
+            let capacity = match args.as_slice() {
+                [] => String::new(),
+                [Expr::Int(n)] if (1..=65536).contains(n) => format!("@{n}"),
+                _ => return Err(self.err_here("アリーナの購読容量は 1〜65536 件です")),
+            };
+            self.expect(&Token::Semi, ";")?;
+            return Ok(crate::ast::ClassField {
+                name,
+                type_name: format!("Subject<{item}>{capacity}"),
+            });
+        }
         self.expect(&Token::Colon, ":")?;
         let mut type_name = format_type_ref(&self.parse_type_ref(false)?);
         if type_name.starts_with("NativeHandle<") && self.check(&Token::Question) {
@@ -1456,7 +1540,16 @@ impl Parser {
                 i += 1;
                 while matches!(
                     self.token_at(i),
-                    Some(Token::Ident(_) | Token::Colon | Token::Comma | Token::Op(_))
+                    Some(
+                        Token::Ident(_)
+                            | Token::Colon
+                            | Token::Comma
+                            | Token::Op(_)
+                            | Token::LBrace
+                            | Token::RBrace
+                            | Token::LBracket
+                            | Token::RBracket
+                    )
                 ) {
                     i += 1;
                 }
@@ -1485,7 +1578,45 @@ impl Parser {
                 self.advance();
             }
             let mut params = Vec::<MethodParam>::new();
-            if !self.check(&Token::RParen) {
+            let mut pattern = None;
+            if parens && (self.check(&Token::LBrace) || self.check(&Token::LBracket)) {
+                let array = self.check(&Token::LBracket);
+                let end = if array {
+                    Token::RBracket
+                } else {
+                    Token::RBrace
+                };
+                self.advance();
+                let mut keys = vec![];
+                loop {
+                    let n = self.expect_ident("分割代入の変数名")?;
+                    if keys.contains(&n) {
+                        return Err(self.err_here("分割代入の名前が重複しています"));
+                    }
+                    keys.push(n);
+                    if !self.check(&Token::Comma) {
+                        break;
+                    }
+                    self.advance();
+                }
+                self.expect(&end, "分割代入の閉じ括弧")?;
+                params.push(MethodParam {
+                    name: "#argument".into(),
+                    type_name: String::new(),
+                    is_variadic: false,
+                });
+                pattern = Some(Stmt::Let {
+                    name: if array { "#array" } else { "#fields" }.into(),
+                    type_ann: Some(TypeRef {
+                        name: "#pattern".into(),
+                        type_args: keys,
+                    }),
+                    init: Some(Expr::Variable {
+                        name: "#argument".into(),
+                        span: None,
+                    }),
+                });
+            } else if !self.check(&Token::RParen) {
                 loop {
                     let name = self.expect_ident("アロー関数の引数")?;
                     if params.iter().any(|p| p.name == name) {
@@ -1521,6 +1652,11 @@ impl Parser {
                     spans: vec![span],
                 }
             };
+            let mut body = body;
+            if let Some(binding) = pattern {
+                body.stmts.insert(0, binding);
+                body.spans.insert(0, span);
+            }
             return Ok(Expr::Arrow {
                 params,
                 is_async,
@@ -1740,6 +1876,32 @@ impl Parser {
         let span = self.current_span();
         self.expect(&Token::New, "new")?;
         let ty = self.parse_type_ref(self.in_field_map)?;
+        if ty.name == "Subject" && self.check(&Token::LParen) {
+            self.flow = true;
+            self.advance();
+            let mut args = vec![];
+            if !self.check(&Token::RParen) {
+                let option = self.parse_expr()?;
+                let Expr::AnonStructLit { fields } = option else {
+                    return Err(self.err_here("{ arena: 件数 } を指定してください"));
+                };
+                let [(key, value)] = fields.as_slice() else {
+                    return Err(self.err_here("arena を指定してください"));
+                };
+                if key != "arena" {
+                    return Err(self.err_here("arena を指定してください"));
+                }
+                args.push(value.clone());
+            }
+            self.expect(&Token::RParen, ")")?;
+            let [item] = ty.type_args.as_slice() else {
+                return Err(self.err_here("Subject<T> には型引数が一つ必要です"));
+            };
+            return Ok(Expr::Call {
+                callee: format!("#subject:{item}"),
+                args,
+            });
+        }
         if ty.name == "AbortController" && self.check(&Token::LParen) {
             self.flow = true;
             self.advance();
@@ -1877,7 +2039,7 @@ impl Parser {
                 Ok(Expr::String(s))
             }
             Token::Ident(name) => {
-                if name == "Task" {
+                if matches!(name.as_str(), "Task" | "Subject") {
                     self.flow = true;
                 }
                 let span = self.current_span();

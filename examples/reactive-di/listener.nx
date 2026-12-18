@@ -1,0 +1,16 @@
+import { Scoped } from 'stdlib/di/scoped';
+import { RequestScope } from './request-scope.nx';
+import { Events } from './events.nx';
+
+@Scoped(RequestScope)
+class Listener {
+  constructor(private events: Events) {}
+
+  listen(): void {
+    this.events.updated().subscribe(this, x => this.record(x));
+  }
+
+  record(x: int): void {
+    console.log(x * 10);
+  }
+}

@@ -1,0 +1,28 @@
+class App {
+  async load(x: int): Future<int> {
+    await Task.yield();
+    return x * 2;
+  }
+
+  async save(x: int): Future<int> {
+    await Task.yield();
+    console.log(x);
+    return x;
+  }
+
+  async *ids(): AsyncStream<int> {
+    yield 4;
+    yield 5;
+  }
+
+  async run() {
+    let updates = new Subject<int>();
+    updates.concatMap(x => this.load(x))
+      .subscribeAsync(x => this.save(x));
+    for await (let id of this.ids()) {
+      await updates.nextAsync(id);
+    }
+    updates.complete();
+    return 0.0;
+  }
+}

@@ -45,6 +45,11 @@ fn violation(
             return;
         }
         match e {
+            Expr::Call { callee, .. }
+                if callee.starts_with("#rx:bind:") || callee.starts_with("#rx:emit:") =>
+            {
+                bad = Some("Provider の購読".into())
+            }
             Expr::Call { callee, .. } if callee.starts_with("#event:") => {
                 bad = Some("非同期イベント".into())
             }

@@ -23,6 +23,8 @@ with TemporaryDirectory() as tmp:
                               for line in ir.read_text().splitlines(True)))
     flags = ['-O1', '-g', '-fsanitize=address,undefined'] if args.sanitize else ['-O2']
     cc = os.environ.get('CC')
+    # xcrun sets SDKROOT for clang. Resolving only the binary misses Xcode's SDK.
+    compiler = [cc or 'clang']
     if not cc and sys.platform == 'darwin':
-        cc = subprocess.check_output(['xcrun', '--find', 'clang'], text=True).strip()
-    subprocess.run([cc or 'clang', *flags, ir, *runtime_links([ir]), '-o', args.o], check=True)
+        compiler = ['xcrun', '--sdk', 'macosx', 'clang']
+    subprocess.run([*compiler, *flags, ir, *runtime_links([ir]), '-o', args.o], check=True)

@@ -1,0 +1,9 @@
+import { Spec, Expect, TestApp } from '@naxus/test';
+
+class GreetingSpec {
+  @Spec("prints a greeting")
+  greeting() {
+    Expect.equal(TestApp.stdout(), "Hello, Naxus!");
+    Expect.equal(TestApp.exitCode(), 0);
+  }
+}

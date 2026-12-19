@@ -1,6 +1,6 @@
-import { Files } from 'stdlib/io/files';
-import { TextEncoding } from 'stdlib/io/text-encoding';
-import { UseInterceptor } from 'stdlib/di/use-interceptor';
+import { Files } from '@naxus/io/files';
+import { TextEncoding } from '@naxus/io/text-encoding';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
 import { Errors } from './errors.nx';
 import { Pair } from './pair.nx';
 import { test_case, test_new } from './test-ffi.nx';

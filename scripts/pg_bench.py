@@ -14,8 +14,9 @@ def compare(project, baseline, sock, db, include, lib):
         old = name == "before"
         folder = Path(project).resolve() / name
         folder.mkdir()
-        for part in ("stdlib", "packages"):
-            copytree(root / part, folder / part)
+        copytree(root / "packages", folder / "packages")
+        if old and (root / "stdlib").is_dir():
+            copytree(root / "stdlib", folder / "stdlib")
         src = folder / "pg"
         copytree(root / ("pg" if old else "examples/pg"), src)
         (src / "pg-settings.nx").write_text('class PgSettings { conninfo() { return "host=' + sock +

@@ -1,0 +1,32 @@
+name: Verify Naxus SDK
+description: Build and test the source preview and the exact macOS archive for mise
+runs:
+  using: composite
+  steps:
+    - name: Install prerequisites
+      shell: bash
+      run: |
+        test "$(uname -m)" = arm64
+        brew install mise openssl@3 zstd
+        mise trust
+        mise install
+        mise run doctor
+    - name: Compiler and diagnostics
+      shell: bash
+      run: |
+        mise exec -- cargo build --locked
+        mise exec -- cargo test --workspace --locked
+        mise run check-examples
+    - name: Source preview
+      shell: bash
+      run: |
+        mise run aot | tee "$RUNNER_TEMP/di.log"
+        grep -Fx naxus "$RUNNER_TEMP/di.log"
+        python3 -B scripts/build-web.py examples/web/main.nx -o out/web/app
+        python3 -B scripts/preview-health.py out/web/app
+        python3 -B scripts/check-preview.py
+    - name: Install the packaged SDK with isolated mise and test project commands
+      shell: bash
+      run: |
+        rustup component add rust-docs --toolchain 1.88.0
+        mise run check-release

@@ -25,8 +25,8 @@ fn program(classes: &[&str]) -> Program {
 
 fn nested_scopes() -> Program {
     program(&[
-        include_str!("../../../stdlib/di/scoped.nx"),
-        include_str!("../../../stdlib/di/app-scope.nx"),
+        include_str!("../../../packages/@naxus/di/scoped.nx"),
+        include_str!("../../../packages/@naxus/di/app-scope.nx"),
         "class Kind {}",
         "class Empty {}",
         "class Shared { private total: double;

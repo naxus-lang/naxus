@@ -76,12 +76,12 @@ class App {
     """+end)
         execute("42\n42\n5\n5\n1\n1\n42\n")
 
-        (root/"errors.nx").write_text("""import { Interceptor } from 'stdlib/di/interceptor';
-import { BoundsError } from 'stdlib/collections/bounds-error';
+        (root/"errors.nx").write_text("""import { Interceptor } from '@naxus/di/interceptor';
+import { BoundsError } from '@naxus/collections/bounds-error';
 @Interceptor() class Errors {
   error(e: BoundsError): double { console.log(e.code); return 7.0; }
 }""")
-        main.write_text("""import { UseInterceptor } from 'stdlib/di/use-interceptor';
+        main.write_text("""import { UseInterceptor } from '@naxus/di/use-interceptor';
 import { Errors } from './errors.nx';
 import { Position } from './position.nx';
 import { Row } from './row.nx';

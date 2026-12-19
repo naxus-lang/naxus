@@ -1,7 +1,7 @@
 import { UpdateArticle } from './update-article.nx';
 import { CreateArticle } from './create-article.nx';
 import { Article } from './article.nx';
-import { CommandService } from 'packages/naxus-cqrs/command-service';
+import { CommandService } from '@naxus/cqrs/command-service';
 import { ArticleCommandRepository } from './article-command-repository.nx';
 import { ArticleRejected } from './article-rejected.nx';
 

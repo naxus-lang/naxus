@@ -25,7 +25,7 @@ def build(out, nx, only, workers=None):
             entry = ROOT / 'examples/web/main.nx'
             if workers is not None:
                 root = Path(tmp)
-                for folder in ('packages', 'stdlib', 'examples/web'):
+                for folder in ('packages', 'examples/web'):
                     shutil.copytree(ROOT / folder, root / folder)
                 config = root / 'examples/web/http-config.nx'
                 text = config.read_text()

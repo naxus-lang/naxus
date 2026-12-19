@@ -152,6 +152,9 @@ impl Cache {
         let key = Sha256::digest(entry.as_os_str().as_encoded_bytes());
         let mode = if stack { "stack" } else { "arena" };
         let path = Path::new(".naxus/cache/v2").join(format!("{key:x}-{mode}"));
+        if path.is_symlink() {
+            return Self::default();
+        }
         let mut cache = Self {
             path,
             enabled: true,
@@ -161,6 +164,32 @@ impl Cache {
         cache.next.inputs.stack = stack;
         cache.next.inputs.output_mode = mode_id;
         cache
+    }
+
+    /// Remove only artifacts identified by this entry's valid cache manifest.
+    pub fn clean_entry(entry: &Path) -> io::Result<()> {
+        let cache = Self::open(entry, false, 0);
+        if !cache.enabled {
+            return Ok(());
+        }
+        let dir = &cache.path;
+        let Some(old) = Manifest::read(dir) else {
+            return Ok(());
+        };
+        if old.inputs.entry != cache.next.inputs.entry {
+            return Ok(());
+        }
+        for (path, hash) in old
+            .packs
+            .iter()
+            .map(|h| (pack_path(dir, h), h))
+            .chain([(dir.join("module.ll"), &old.content_id)])
+        {
+            if checked_read(&path, hash).is_some() {
+                fs::remove_file(path)?;
+            }
+        }
+        fs::remove_file(dir.join("manifest"))
     }
 
     pub fn lookup(&mut self) -> Option<String> {

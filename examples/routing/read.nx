@@ -1,4 +1,4 @@
-import { HttpRouter } from 'stdlib/http/http-router';
+import { HttpRouter } from '@naxus/http/http-router';
 
 @decorator()
 class Read {

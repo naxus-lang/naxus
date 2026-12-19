@@ -1,6 +1,6 @@
-import { NoHeap } from 'stdlib/effects/no-heap.nx';
-import { NoOs } from 'stdlib/effects/no-os.nx';
-import { NoRuntime } from 'stdlib/effects/no-runtime.nx';
+import { NoHeap } from '@naxus/effects/no-heap.nx';
+import { NoOs } from '@naxus/effects/no-os.nx';
+import { NoRuntime } from '@naxus/effects/no-runtime.nx';
 import { Uart } from './uart.nx';
 
 @NoHeap()

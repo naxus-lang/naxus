@@ -1,8 +1,8 @@
-import { PgError } from 'packages/naxus-db-orm/pg-error';
+import { PgError } from '@naxus/orm/pg-error';
 import { ArticleMissing } from '../article-missing.nx';
-import { DatabaseError } from 'packages/naxus-cqrs/pg/database-error.nx';
-import { Interceptor } from 'stdlib/di/interceptor';
-import { HttpResponse } from 'stdlib/http/http-response';
+import { DatabaseError } from '@naxus/cqrs/pg/database-error.nx';
+import { Interceptor } from '@naxus/di/interceptor';
+import { HttpResponse } from '@naxus/http/http-response';
 import { ArticleRejected } from '../article-rejected.nx';
 
 @Interceptor()

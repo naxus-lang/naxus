@@ -1,4 +1,4 @@
-import { Files } from 'stdlib/io/files';
+import { Files } from '@naxus/io/files';
 
 class App {
   constructor(private files: Files) {}

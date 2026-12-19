@@ -1,0 +1,103 @@
+import { Lifecycle } from '@naxus/di/lifecycle.nx';
+import { PgQuery } from './pg-query.nx';
+import { PgTable } from '@naxus/orm/pg-table.nx';
+import { PgRows } from '@naxus/orm/pg-rows.nx';
+import { PgError } from '@naxus/orm/pg-error.nx';
+import { Conn, PQconnectdb, PQstatus, PQparameterStatus, PQexec, PQexecParams, PQresultStatus, PQtransactionStatus } from '@naxus/orm/pg-ffi.nx';
+
+@Lifecycle()
+class Pg {
+  private handle: NativeHandle<Conn>?;
+
+  constructor(private settings: PgSettings, private codec: PgRows) {}
+
+  open(): double { return this.connect(); }
+  close(): double { return this.disconnect(); }
+
+  connect(): double {
+    if (this.handle == null) {
+      this.handle = PQconnectdb(this.settings.conninfo());
+      if (this.handle == null) { return -1.0; }
+      if (int(PQstatus(this.handle)) != 0) { this.handle = null; return -1.0; }
+      if (this.utf8() == false) { this.handle = null; return -1.0; }
+    }
+    return 0.0;
+  }
+
+  utf8(): boolean {
+    let encoding = PQparameterStatus(this.handle, "client_encoding");
+    if (encoding == null) { return false; }
+    return cCopy(encoding) == "UTF8" ? true : false;
+  }
+
+  disconnect(): double {
+    this.handle = null;
+    return 0.0;
+  }
+
+  scalar(sql: string): double {
+    if (this.handle == null) { return -1.0; }
+    let r = PQexec(this.handle, sql);
+    if (r == null) { return -1.0; }
+    return this.codec.scalar(r);
+  }
+
+  from<Name, Row>(table: PgTable<Name, Row>): PgQuery<Name, Row> {
+    return new PgQuery<Name, Row> { pg: this, table: table, columns: "" };
+  }
+
+  query(sql: string): string {
+    if (this.handle == null) { return ""; }
+    let r = PQexec(this.handle, sql);
+    if (r == null) { return ""; }
+    return this.codec.json(r);
+  }
+
+  boundRows(sql: string, param: string): string {
+    if (this.handle == null) { return ""; }
+    let r = PQexecParams(this.handle, sql, i32(1), null, cStrings(param), null, null, i32(0));
+    if (r == null) { return ""; }
+    return this.codec.json(r);
+  }
+
+  queryRows<T>(sql: string): List<T> {
+    let r = PQexec(this.handle, sql);
+    if (r == null) { throw new PgError { operation: "query" }; }
+    return this.codec.read<T>(r);
+  }
+
+  boundRowsAs<T>(sql: string, param: string): List<T> {
+    let r = PQexecParams(this.handle, sql, i32(1), null, cStrings(param), null, null, i32(0));
+    if (r == null) { throw new PgError { operation: "returning" }; }
+    return this.codec.read<T>(r);
+  }
+
+  execute(sql: string): double {
+    if (this.handle == null) { return -1.0; }
+    let r = PQexecParams(this.handle, sql, i32(0), null, null, null, null, i32(0));
+    if (r == null) { return -1.0; }
+    return int(PQresultStatus(r)) == 1 ? 0.0 : -1.0;
+  }
+
+  begin(): double {
+    if (this.handle == null) { return -1.0; }
+    if (int(PQtransactionStatus(this.handle)) != 0) { return -2.0; }
+    return this.execute("BEGIN");
+  }
+
+  commit(): double {
+    if (this.handle == null) { return -1.0; }
+    let status = int(PQtransactionStatus(this.handle));
+    if (status == 3) { this.execute("ROLLBACK"); return -1.0; }
+    if (status != 2) { return -1.0; }
+    return this.execute("COMMIT");
+  }
+
+  rollback(): double {
+    if (this.handle == null) { return -1.0; }
+    let status = int(PQtransactionStatus(this.handle));
+    if (status == 3) { return this.execute("ROLLBACK"); }
+    if (status != 2) { return -1.0; }
+    return this.execute("ROLLBACK");
+  }
+}

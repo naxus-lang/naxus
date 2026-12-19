@@ -71,7 +71,7 @@ with TemporaryDirectory() as temp:
     from shutil import copyfile
     rng = Random(16)
     for attr in ("repr", "align"):
-        copyfile(f"stdlib/memory/{attr}.nx", root/f"{attr}.nx")
+        copyfile(f"packages/@naxus/memory/{attr}.nx", root/f"{attr}.nx")
     c_types = {"u8":"unsigned char", "u32":"unsigned int", "u64":"unsigned long long",
                "i32":"int", "int":"long long", "f32":"float", "double":"double"}
     # Independent heap allocations and copies of nested, nullable JSON and enum data.

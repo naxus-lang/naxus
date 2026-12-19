@@ -6,10 +6,177 @@ Naxus は TypeScript に近い構文でネイティブアプリを開発する�
 [最初の例](examples/main.nx)では、コンパイラがコンストラクタの引数から
 [GreetingService](examples/greeting-service.nx) を解決します。
 
-## macOS Apple Silicon で試す
+## 公式パッケージ
+
+SDK の `packages/@naxus/` に含まれる公式パッケージは、依存の宣言なしで利用できます。
+名前を指定すると、対応するファイルとその依存先だけを読み込みます。
+
+```nx
+import { Controller, Get, HttpOptions } from '@naxus/http';
+import { Scoped } from '@naxus/di';
+```
+
+ファイルを直接指定する `import { Get } from '@naxus/http/get';` も使えます。
+旧形式の `stdlib/http/get` は `@naxus/http/get`、
+`packages/naxus-http/http-options` は `@naxus/http/http-options`、
+`packages/naxus-db-orm/schema` は `@naxus/orm/schema` に変更してください。
+旧形式はエラーになります。相対パスの書き方は変わりません。
+
+## mise で CLI を導入する（M25.2）
+
+公式の導入経路は mise に統一しています。現在はローカル配布試験の段階で、GitHub Releases には未掲載です。
+対象は macOS Apple Silicon です。[mise](https://mise.jdx.dev/) をシェルで有効化し、Xcode Command Line Tools を用意します。
+配布物にはランタイムとライブラリが付属します。利用者による Rust、Cargo、Python、LLVM の個別導入は不要です。
+
+配布物を作る場合は下記のソースビルド環境を用意し、Rust の権利表示がなければ
+`rustup component add rust-docs --toolchain 1.88.0` を実行します。
+`mise run package-mise` で配布物を作成できます。グローバル設定を変更せず試す場合は
+`mise run check-m25` で一時環境へのインストールと実行を検証できます。
+配布担当者は `mise run check-release` で同じ検証に加えて下書き作成の模擬試験とリリースノートの確認ができます。
+[タグ用ワークフロー](.github/workflows/release.yml) は下書きまでを作成します。初回のバイナリ公開は M25.4 完了後の予定です。
+
+信頼できる配布物と SHA-256 ファイルのあるディレクトリ（ローカルビルドでは `out/dist`）で次を実行すると、
+ユーザーの mise グローバル設定に追加されます。再インストール用に配布物と検証ファイルを保存してください。
+
+```sh
+version=0.1.0-preview.1
+archive="$PWD/naxus-$version-macos-arm64.tar.gz"
+digest=$(cut -d' ' -f1 "$archive.sha256")
+mise use -g "http:naxus[url=file://$archive,bin_path=bin,checksum=sha256:$digest]@$version"
+```
+
+リポジトリの外に移動して次を実行します。`naxus run` と生成した実行ファイルの両方が `Hello, Naxus!` を出力します。
+
+```sh
+naxus --version
+naxus doctor
+naxus new hello
+cd hello
+naxus check
+naxus test --all
+naxus run
+naxus build --release
+./out/release/hello
+```
+
+### naxus.toml
+
+現在位置から親に向かって最も近い `naxus.toml` を使います。以前の `[project]` は削除し、`name` と `version` を先頭に置いてください。
+`src/main.nx` と `main.nx` のどちらかを自動検出します。両方ある場合は最初のテーブルより前に `entry = "src/main.nx"` などと指定します。
+`naxus check main.nx` と `naxus compile main.nx` は設定ファイルなしでも利用できます。
+
+```toml
+name = "hello"
+version = "0.1.0"
+
+[paths]
+"@app" = "./src"
+
+[build]
+output = "out"
+
+[build.debug]
+optimization = 0
+
+[build.release]
+optimization = 2
+```
+
+- 必須なのは先頭の 2 行です。`[paths]` は設定ファイルからの相対ディレクトリです。例の `@app/order` は `src/order.nx` を指します。公式の `@naxus` は予約名です。
+- `[dependencies]` と `[dev-dependencies]` は外部依存の名前とバージョン文字列を宣言します。外部取得とロックファイルは未対応で、import 時に診断します。開発用依存は通常コードから debug でも使用できません。
+- ビルド設定は例が既定値です。各モードで指定したキーだけ共通設定を上書きし、`optimization` は 0〜3 を受け付けます。テストも debug と release を共用します。`[build.test]` はありません。
+- `build` と `run` は SDK の LLVM 20.1.8 で差分 IR を検証・最適化し、arm64 オブジェクトを生成します。通常は `out/debug` に `-O0`（C は `-g` 付き）、
+  `--release` は `out/release` に `-O2` で生成します。
+- `run --release -- arg` は引数を渡し、実行したプログラムの終了コードを返します。
+  `--link demo.c` は C ソース、オブジェクト、静的ライブラリを追加します。複数回指定できます。
+- `naxus clean` は現在のプロジェクトの検証済み実行ファイルと現在の IR キャッシュを削除します。
+  他のファイルは保持し、実行ファイルが手動で変更されていれば停止します。
+- WebSocket では OpenSSL 3、PostgreSQL では libpq と `pg_config` を使用します。生成直後の例ではどちらも不要です。
+
+## テスト基盤
+
+`naxus new hello` で [単体テスト](src/templates/greeting-service.test.nx) と [仕様テスト](src/templates/greeting.spec.nx) が生成されます。
+クラス名はファイル名に対応させます。例えば `order-service.test.nx` は `OrderServiceTest`、`order.spec.nx` は `OrderSpec` です。
+
+| コマンド | 動作 |
+|---|---|
+| `naxus test` | `src/**/*.test.nx` の `@Test()` を実行します。 |
+| `naxus spec` | `spec/**/*.spec.nx` の `@Spec()` ごとにアプリを起動します。 |
+| `naxus test --all` | 単体テストの後に仕様テストを実行します。 |
+| `naxus test --coverage` | 単体テストによる行・メソッド・文・分岐の網羅率と未実行行を標準エラーに表示します。 |
+| `naxus test --list` | ケースを実行せずに列挙します。 |
+| `naxus test --jobs 2 greeting` | ファイル名・メソッド名・説明などに greeting を含むケースを絞り込み、同じファイル内で最大 2 件を同時実行します。 |
+
+- `--release`、`--list`、部分一致フィルター、`--json` または `--junit` を両コマンドで使えます。実行結果は標準出力、ビルド診断は標準エラーに出ます。失敗や対象なしは終了コード 1 です。
+- `@naxus/test` から必要な名前を import します。引数なしのメソッドに `@Test("説明")` や `@Spec("説明")` を付けます。`async`、`@BeforeEach()`、`@AfterEach()`、`@Skip()`、`@Timeout(1000)` に対応します。既定の制限は単体 5 秒、仕様 30 秒で、アプリ起動時間を含みます。
+- `Expect` は `equal`、`notEqual`、`isTrue`、`isFalse`、`isNull`、`isNotNull`、`greaterThan`、`lessThan` を提供します。テストでも通常のアクセス規則を適用します。
+
+### カバレッジの読み方
+
+`--all --coverage` でも、単体テストが実行したコードだけを集計します。`src` の未実行メソッドと `main.nx` を分母に含め、テスト、モックの代替実装、SDK は除きます。
+
+| 列 | 集計方法 |
+|---|---|
+| Lines | その行から始まる実行文が 1 文でも実行された行の割合です。 |
+| Funcs | 呼び出されたメソッドの割合です。 |
+| Stmts | 実行された文の割合です（C0）。同じ行にある文も個別に数えます。 |
+| Branches | if の真偽と match の各分岐のうち、実行された経路の割合です（C1 相当）。 |
+| Uncovered Lines | どの文も実行されなかった行番号です。連続する行は `5-7` のようにまとめます。 |
+
+例えば `if (id > 0) { return 1; } return 0;` を 1 行に書き、`id = 0` だけでテストすると、Lines は 100%、Stmts は 66.7%、Branches は 50% です。複合条件の各要素の真偽（C2）は計測しません。
+
+`All files` は全件の合算から求めた割合、`Covered` は実行件数と対象件数です。対象がない列は `-` です。端末では 80% 以上を緑、50% 以上 80% 未満を黄、50% 未満を赤で表示します。出力をファイルにリダイレクトするか、`NO_COLOR=1` を設定すると色を付けません。
+
+### DB を起動しない単体テスト
+
+次の例では `UserRepository.find(id)` が `UserStore.find(id)` を呼ぶと仮定します。
+テストケースごとに新しいプロセスと DI グラフを使います。
+
+```typescript
+import { Test, Mock, Expect } from '@naxus/test';
+import { UserRepository } from '@app/user-repository';
+import { UserStore } from '@app/user-store';
+
+class UserRepositoryTest {
+  constructor(private repo: UserRepository, @Mock() private store: UserStore) {}
+
+  @Test("指定した ID で検索する")
+  findUser() {
+    Mock.when(this.store.find(1)).thenReturn(42);
+    Expect.equal(this.repo.find(1), 42);
+    Mock.verify(this.store.find(1)).times(1);
+  }
+}
+```
+
+`Mock.when` はケースまたは `@BeforeEach()` の直下で宣言し、コンパイル時にケースごとの規則に変換します。
+引数はスカラーリテラルで一致判定します。`thenReturn` にはリテラルや構造体の値、`thenThrow` にはエラー値を指定します。
+一致しない呼び出しは失敗します。SQL の解釈や PostgreSQL の起動は行いません。型引数を伴う DB 操作や同じ引数数のオーバーロードには、型が確定したメソッドを持つクラスを挟んでください。
+
+### 外部仕様のテスト
+
+spec はアプリの実装を直接 import せず、直列に実行します。CLI では `Expect` の引数に `TestApp.stdout()`（末尾の改行を除去）や `TestApp.exitCode()` を指定します。
+HTTP ではアプリが待ち受けるポートを指定します。起動後にループバックのポート接続を確認し、ケース終了時にプロセスを停止します。GET を使う場合はシステムの libcurl をリンクします。
+
+```typescript
+import { Spec, Expect, TestApp, Server } from '@naxus/test';
+
+@Server(19084)
+class HealthSpec {
+  @Spec("ヘルスチェック")
+  health() {
+    Expect.equal(TestApp.get("/api/health"), "ok");
+    Expect.equal(TestApp.status(), 200);
+  }
+}
+```
+
+`TestApp.status()` は直前の GET のステータスです。アプリには `NAXUS_ENV=spec` を渡します。DB 接続先を自動で切り替える機能はありません。DB を使う場合は隔離したテスト用接続先とデータを用意してください。
+
+## ソースからビルドする
 
 Xcode Command Line Tools（未導入なら `xcode-select --install`）と
-[Homebrew](https://brew.sh/) を用意し、`brew install mise python openssl@3` を実行します。
+[Homebrew](https://brew.sh/) を用意し、`brew install mise python openssl@3 zstd` を実行します。
 Rust 1.88.0 と LLVM 20.1.8 は mise が導入します。初回はネットワーク接続が必要です。
 信頼を許可する前に [mise.toml](mise.toml) を確認してください。
 
@@ -42,14 +209,17 @@ out/web/app
 
 仕様と API は変更される可能性があります。本番運用や他の OS での導入は未検証です。
 nullable 変数の再代入には未対応です。macOS で256接続を一斉に開くと接続がリセットされる場合があります。
-CLI の単体配布、パッケージ管理、エディタ拡張の配布は今後の予定です。
+ローカル依存の解決とエディタ拡張の配布は今後の予定です。
 [Issues](https://github.com/naxus-lang/naxus-compiler/issues) に、秘密情報を除いた最小の再現例、版、環境、期待値、実際の出力をお寄せください。
 
 Naxus は AI を活用して開発しています。言語設計、アーキテクチャ、開発方針は開発者自身が決定しています。
 
 ## 開発リファレンス
 
-**naxus 本体（Rust）は LLVM にリンクしません。** `.nx` からテキストの LLVM IR（`.ll`）を出し、実行は mise 入りの `lli` / `clang` などに任せます。
+Apple Silicon では `mise run build` が固定版 LLVM から共有ライブラリを作成します。初回のリンクには時間がかかります。
+`naxus doctor` は実際に読み込んだ LLVM の版を確認します。欠落や不一致の場合は SDK を再導入するか、ソース環境で `mise run build` を実行してください。
+Apple clang は C・アセンブリのコンパイルと最終リンクを担当し、`CC` で変更できます。生成したアプリに LLVM の導入は不要です。
+`naxus compile` は従来どおりテキスト IR を出力します。開発用の個別ベンチマークには外部 clang を使うものがあります。
 
 ## M21.7〜M22 の分割代入・関数型・非同期処理
 
@@ -128,8 +298,8 @@ async binary(socket: WebSocketConnection) {
 待ち受けの既定値は 127.0.0.1 です。IPv4 または IPv6 を指定できます。次の設定は `provideHttp(HttpConfig)` を使い、IPv6 ループバックで HTTPS、WSS、SSE を提供します。証明書チェーンと秘密鍵は実行環境で用意します。平文 HTTP の例は [HttpConfig](examples/web/http-config.nx) にあります。
 
 ```ts
-import { HttpOptions } from 'packages/naxus-http/http-options';
-import { HttpsOptions } from 'packages/naxus-http/https-options';
+import { HttpOptions } from '@naxus/http/http-options';
+import { HttpsOptions } from '@naxus/http/https-options';
 
 class HttpConfig {
   constructor(private http: HttpOptions, private https: HttpsOptions) {}
@@ -181,7 +351,7 @@ await task;
 
 最後の await は AbortError になります。個別の処理には `task.cancel()`、期限には `await this.load(id).timeout(3000)` を使います。時間の単位はミリ秒です。要求後も、実行中のファイル操作がバッファの使用を終えるまで回収を待ちます。
 
-- `Task.readTextAsync(path)`、`Task.writeTextAsync(path, text)`、`Task.readLinesAsync(path)` は UTF-8 を扱います。書き込みは上書きです。DI では `import { AsyncFiles } from 'stdlib/io/async-files';` を使います。
+- `Task.readTextAsync(path)`、`Task.writeTextAsync(path, text)`、`Task.readLinesAsync(path)` は UTF-8 を扱います。書き込みは上書きです。DI では `import { AsyncFiles } from '@naxus/io/async-files';` を使います。
 - `for await (let line of lines)` は 1 行ごとに処理し、break と return で終了できます。自作の列には `async *numbers(): AsyncStream<int>` と `yield` を使います。
 - `Task.readSocketAsync(fd)` は接続済みの POSIX ソケットから最大 4,096 バイトを UTF-8 文字列として読み、EOF で空文字を返します。受信単位が不正な UTF-8 の場合は失敗します。`Task.writeSocketAsync(fd, text)` は部分送信を処理します。元の記述子は呼び出し側が管理します。
 - TCP は `await Task.listenAsync("127.0.0.1", 0)` で待ち受け、`Task.socketPort(listener)` でポート番号を取得できます。`await Task.connectAsync(host, port)` と `await Task.acceptAsync(listener)` が返す int は実行スレッド内の管理番号です。作成元の呼び出しが終了するまでに使い、`Task.closeSocket(socket)` で閉じます。閉じ忘れた場合は呼び出し終了時に回収します。
@@ -237,7 +407,7 @@ qemu-system-aarch64 -M virt -cpu cortex-a53 -nographic -monitor none -kernel out
 - `--entry host` は `int32_t naxus_run(double *out)` を公開します。正常時は 0 を返し、書き込み可能な out に結果を格納します。NULL は -1、その他の失敗は非ゼロです。呼び出しごとに DI を初期化・解放します。ホストが提供する外部関数の動作はホストの責任です。
 - `--entry baremetal` は QEMU virt の AArch64 ELF 用です。DI は Stack です。サンプルは UART に Hello Naxus を出力し、42 が返れば ! を加えて待機します。手動起動時は別の端末からプロセスを終了してください。`mise run check-m20` は QEMU を自動終了します。
 - `compile` は IR まで生成します。`--runtime none` は Naxus ランタイムへの呼び出しを拒否します。`--no-extern` は Stack DI を選び、外部参照を拒否します。機械語の検査には standalone.py または split_build.py を使います。システムの通常起動処理は別です。
-- `import { NoHeap } from 'stdlib/effects/no-heap.nx';` の後、class またはメソッドに `@NoHeap()` を付けます。同じディレクトリの no-os.nx と no-runtime.nx には `@NoOs()` と `@NoRuntime()` があります。検査対象はメソッドとその推移呼び出しです。DI 配置はビルド設定で指定します。未確認の外部操作を保守的に拒否します。
+- `import { NoHeap } from '@naxus/effects/no-heap.nx';` の後、class またはメソッドに `@NoHeap()` を付けます。同じディレクトリの no-os.nx と no-runtime.nx には `@NoOs()` と `@NoRuntime()` があります。検査対象はメソッドとその推移呼び出しです。DI 配置はビルド設定で指定します。未確認の外部操作を保守的に拒否します。
 - ADR 0069 に対象範囲と制限をまとめています。
 
 ## 確保先を選択する
@@ -310,7 +480,7 @@ console.log(offsetOf<Row>("position"));    // 16
 console.log(offsetOf<Row>("active"));      // 32
 ```
 
-値はコンパイル時に `int` に確定します。フィールド名には直接の文字列リテラルを使います。文字列や List の参照先はサイズに含めません。`stdlib/memory/repr` の `@Repr("C")` は数値、数値の固定長配列、C 互換 struct のメモリ配置に対応します。関数の値渡しには以下の `extern "C"` を使います。`stdlib/memory/align` の `@Align(16)` で整列を指定できます。指定値は自然な境界以上、64 以下の 2 のべき乗です。
+値はコンパイル時に `int` に確定します。フィールド名には直接の文字列リテラルを使います。文字列や List の参照先はサイズに含めません。`@naxus/memory/repr` の `@Repr("C")` は数値、数値の固定長配列、C 互換 struct のメモリ配置に対応します。関数の値渡しには以下の `extern "C"` を使います。`@naxus/memory/align` の `@Align(16)` で整列を指定できます。指定値は自然な境界以上、64 以下の 2 のべき乗です。
 
 ```sh
 mise run build
@@ -347,13 +517,13 @@ return cCopy(s);
 
 メソッドの `NativeHandle<T>` 引数は呼び出し中だけ排他的に借用します。非 NULL と確認したローカル変数を渡してください。借用中の列がある場合や、同じハンドルを二重に渡す場合はコンパイルエラーになります。
 
-構造体のコンパイル時展開には `Fields.count<T>()`、`Fields.name<T>(i)`、`Fields.kind<T>(i)`、`Fields.map<T>(式)` を使います。展開式では Field.index、name、kind、nullable を参照でき、Field.value は NULL 判定、string、int、double、decimal、boolean の順の引数から対象の式を選びます。[変換例](packages/naxus-db-orm/pg-rows.nx)を参照してください。
+構造体のコンパイル時展開には `Fields.count<T>()`、`Fields.name<T>(i)`、`Fields.kind<T>(i)`、`Fields.map<T>(式)` を使います。展開式では Field.index、name、kind、nullable を参照でき、Field.value は NULL 判定、string、int、double、decimal、boolean の順の引数から対象の式を選びます。[変換例](packages/@naxus/orm/pg-rows.nx)を参照してください。
 
 ## ファイル I/O と NativeHandle
 
-`import { Files } from 'stdlib/io/files';` で `Files` をコンストラクタに注入できます。`this.files.readText("input.nx")` は UTF-8 を検査し、失敗時に `IoError` を送出します。`writeText` は新規作成、`replaceText` は一時ファイルを使った置き換えです。
+`import { Files } from '@naxus/io/files';` で `Files` をコンストラクタに注入できます。`this.files.readText("input.nx")` は UTF-8 を検査し、失敗時に `IoError` を送出します。`writeText` は新規作成、`replaceText` は一時ファイルを使った置き換えです。
 
-[ファイル入力版の字句・構文解析器](examples/compiler-mini/file/main.nx)、[バイナリコピー](examples/io/main.nx)、[記事の JSON Lines 出力](examples/cqrs-strict/export/main.nx) で使い方を確認できます。[stdlib/io](stdlib/io/README.md) にリンク方法と `NativeHandle<T>` の取得・借用・解放規約をまとめています。
+[ファイル入力版の字句・構文解析器](examples/compiler-mini/file/main.nx)、[バイナリコピー](examples/io/main.nx)、[記事の JSON Lines 出力](examples/cqrs-strict/export/main.nx) で使い方を確認できます。[packages/@naxus/io](packages/@naxus/io/README.md) にリンク方法と `NativeHandle<T>` の取得・借用・解放規約をまとめています。
 
 ## 任意精度の十進数
 
@@ -366,13 +536,13 @@ console.log(1m / 8m); // 0.125
 console.log(1m.divide(3m, 2, RoundingMode.HalfEven)); // 0.33
 ```
 
-`1m / 3m` など商が有限小数にならない場合とゼロ除算では [DecimalError](stdlib/math/decimal-error.nx) を送出します。[計算例](examples/decimal/main.nx) と [Interceptor](examples/decimal/errors.nx) は `mise run aot-decimal` で検証できます。
+`1m / 3m` など商が有限小数にならない場合とゼロ除算では [DecimalError](packages/@naxus/math/decimal-error.nx) を送出します。[計算例](examples/decimal/main.nx) と [Interceptor](examples/decimal/errors.nx) は `mise run aot-decimal` で検証できます。
 
-`Json.encode` は decimal フィールドを十進文字列で出力します。`Json.decode` は指数を使わない十進文字列と JSON 数値を受け付けます。小数部の末尾のゼロは保持しません。PostgreSQL の連携例は [naxus-db-orm](packages/naxus-db-orm/README.md) にあります。
+`Json.encode` は decimal フィールドを十進文字列で出力します。`Json.decode` は指数を使わない十進文字列と JSON 数値を受け付けます。小数部の末尾のゼロは保持しません。PostgreSQL の連携例は [@naxus/orm](packages/@naxus/orm/README.md) にあります。
 
 ## CQRS と DI の制約
 
-[使い方とサンプル](packages/naxus-cqrs/README.md) では、通常の DI、Query・Command の分離、依存する層の順序を検査する構成を比較できます。Handler の登録と Bus の生成規則は `.nx` で定義します。
+[使い方とサンプル](packages/@naxus/cqrs/README.md) では、通常の DI、Query・Command の分離、依存する層の順序を検査する構成を比較できます。Handler の登録と Bus の生成規則は `.nx` で定義します。
 
 ## enum と match
 
@@ -499,7 +669,7 @@ console.log(tail[0]); // 129
 
 `Array<T, N>` は独立した値です。`new Array<u8, 256> {}` は全要素をゼロで初期化します。要素は固定幅の数値または `boolean` で、配列 1 個の上限は 64 KiB です。引数は読み取り専用で、配列を返したり struct に格納したりできます。
 
-`slice(start, end)` は終了位置を含まず、要素をコピーしません。スライスを変数に束縛した場合はブロック末尾まで、引数に直接渡した場合は呼び出し終了まで、元の配列を変更できません。スライスはローカル変数と引数に使えます。範囲外は静的に判定できればコンパイルエラーになり、実行時は [BoundsError](stdlib/collections/bounds-error.nx) を送出します。
+`slice(start, end)` は終了位置を含まず、要素をコピーしません。スライスを変数に束縛した場合はブロック末尾まで、引数に直接渡した場合は呼び出し終了まで、元の配列を変更できません。スライスはローカル変数と引数に使えます。範囲外は静的に判定できればコンパイルエラーになり、実行時は [BoundsError](packages/@naxus/collections/bounds-error.nx) を送出します。
 
 ## 所有する値の戻りと文字列
 
@@ -604,7 +774,7 @@ cargo test -p naxus-syntax --test errors   # 診断メッセージの回帰（te
 
 [App](examples/interceptors/main.nx) の `@UseInterceptor(AccessLog)` はリクエストごとに動きます。[Controller](examples/interceptors/user-controller.nx) の `@UseInterceptor(Audit)` はそのクラスのルートにだけ適用します。`/users/detail` では [Service](examples/interceptors/user-service.nx) が送出した `UserNotFound` を [NotFound.error](examples/interceptors/not-found.nx) が 404 に変換します。前処理は App → Controller → メソッド、正常時の `after()` と失敗時の `error()` は逆順です。
 
-標準の [UseInterceptor](stdlib/di/use-interceptor.nx) は `scope: "interceptor"` を宣言しています。通常の DI クラス全体や個別のメソッドにも指定できます。App・HTTP のクラス全体に付けた場合は従来どおり入口でだけ実行します。`@Transactional()` は引き続き入口専用です。
+標準の [UseInterceptor](packages/@naxus/di/use-interceptor.nx) は `scope: "interceptor"` を宣言しています。通常の DI クラス全体や個別のメソッドにも指定できます。App・HTTP のクラス全体に付けた場合は従来どおり入口でだけ実行します。`@Transactional()` は引き続き入口専用です。
 
 [FileService.read](examples/io/fallback/file-service.nx) は [FileFallback.error](examples/io/fallback/file-fallback.nx) でファイルがない場合だけ既定ファイルを読みます。変換結果の型は対象メソッドと一致する必要があります。[呼び出し元](examples/io/fallback/main.nx) は戻り値を受け取って次の行に進みます。変換に失敗すると呼び出し元に例外が伝わります。ロールバックが必要な失敗は入口まで伝えてください。
 
@@ -627,7 +797,7 @@ let byEmail = this.users.find("alice@example.com");
 
 ### HTTP のルーティングを変更する
 
-[Get](stdlib/http/get.nx) と [Post](stdlib/http/post.nx) は `describe()` で HTTP メソッド、パス引数、引数の渡し方を指定します。[HttpRouter](stdlib/http/http-router.nx) の `matches` がリクエストと各候補を比較し、どれにも一致しなければ `fallback` が応答を作ります。
+[Get](packages/@naxus/http/get.nx) と [Post](packages/@naxus/http/post.nx) は `describe()` で HTTP メソッド、パス引数、引数の渡し方を指定します。[HttpRouter](packages/@naxus/http/http-router.nx) の `matches` がリクエストと各候補を比較し、どれにも一致しなければ `fallback` が応答を作ります。
 
 [ReportController](examples/routing/report-controller.nx) に付けた `@UseRouter(ReportRouter)` は、既存の `@Get("/list")` と独自の [Read](examples/routing/read.nx) の両方に適用されます。[ReportRouter](examples/routing/report-router.nx) は `GET /export` を `GET /list` の別名として扱い、未一致時は 410 を返します。複数の Controller をまとめる場合は `@HttpCompose()` と同じクラスに `@UseRouter(T)` を指定して全ルートに適用できます。
 
@@ -648,9 +818,9 @@ let byEmail = this.users.find("alice@example.com");
 - **DI スコープ**: 無指定はアプリ共有です。`@Scoped(HttpRequestScope)` のクラスには、同じスコープまたはアプリ共有の依存を注入できます。逆向き・兄弟間の直接注入は[ビルドエラー](examples/di-scopes/invalid/main.nx)です。`AppScope` を注入し、`this.appScope.withScope<HttpRequestScope>(s => { ... });` 内で `s.resolve<RequestHandler>().method()` と呼びます。`mise run aot-di-scopes` で[同時に開いた2つの子](examples/di-scopes/main.nx)の共有・分離・解放後の振る舞いを確認できます。
 - **DI の配置（既定）**: アプリ共有分は 1 個のアリーナに載せ、`App.run()` 後に解放します。子は境界を開くたびに別のアリーナを確保し、同期ブロック末尾でその子だけを解放します。`naxus graph <main.nx>` は親と子を分けて表示します。`compile --di-stack` はスタック候補の親だけをスタックに載せます。
 - **`console.log(x, …)`** — TypeScript と同様の **組み込み**（`import` 不要）。引数は **1 個以上の数値または `string`**。実体は [`runtime/naxus_rt.c`](runtime/naxus_rt.c)。**実行は `mise run aot`**（`lli` だけではランタイム未リンク）。
-- **`Http.serve(port, this.<field>)`** — 組み込み入口。表層は [`stdlib/http/`](stdlib/http/) の型 + Controller（**`handle(req: HttpRequest)`** → **`HttpResponse`**、`contentType` 含む）；**`Http.parseQuery`** / 同期 **`Http.get`**。床は [`runtime/naxus_http.c`](runtime/naxus_http.c)。POST body の **`Json.decode<Struct>(req.body)`**（`List` / `Map` フィールド MVP 含む）。JSON 配列そのものは **`Json.decode<List<Struct>>(text)`**（[`examples/json-list/`](examples/json-list/)）。スモーク: **`mise run aot-http`**（0014 / 0017）。
+- **`Http.serve(port, this.<field>)`** — 組み込み入口。表層は [`packages/@naxus/http/`](packages/@naxus/http/) の型 + Controller（**`handle(req: HttpRequest)`** → **`HttpResponse`**、`contentType` 含む）；**`Http.parseQuery`** / 同期 **`Http.get`**。床は [`runtime/naxus_http.c`](runtime/naxus_http.c)。POST body の **`Json.decode<Struct>(req.body)`**（`List` / `Map` フィールド MVP 含む）。JSON 配列そのものは **`Json.decode<List<Struct>>(text)`**（[`examples/json-list/`](examples/json-list/)）。スモーク: **`mise run aot-http`**（0014 / 0017）。
 - **`Kv.set(k, v)` / `Kv.get(k)` / `Kv.del(k)`** — 組み込みのプロセス内 **string → string** KV（のち std `Map` へ移行予定）。`get` は無いキーで空文字。実体は [`runtime/naxus_kv.c`](runtime/naxus_kv.c) + `naxus_rt.c`。スモーク: **`mise run aot-kv`**（[`examples/kv/`](examples/kv/)）。
-- **Postgres** — [Pg](stdlib/db/README.md) が libpq を直接呼び出します。`from(table).select(...).many()` は SQL と行型をコンパイル時に確定し、PGresult を [PgRows](packages/naxus-db-orm/pg-rows.nx) で List に変換します。DB アプリには libpq と rt、json、map、list の各ランタイムをリンクします。検証には `mise run aot-pg-isolated` を使います。[CLI](examples/pg/) · [HTTP](examples/pg-http/) · [CQRS](examples/cqrs-strict/)
+- **Postgres** — [Pg](packages/@naxus/db/README.md) が libpq を直接呼び出します。`from(table).select(...).many()` は SQL と行型をコンパイル時に確定し、PGresult を [PgRows](packages/@naxus/orm/pg-rows.nx) で List に変換します。DB アプリには libpq と rt、json、map、list の各ランタイムをリンクします。検証には `mise run aot-pg-isolated` を使います。[CLI](examples/pg/) · [HTTP](examples/pg-http/) · [CQRS](examples/cqrs-strict/)
 - **組み込み `Map` / `List`**（`import` 不要）— `new Map<string, Point> { ("k", { x: 1.0, y: 2.0 }) }`。`Map` は `size` / `set` / `get` / `has` / `delete` と `map[key]`。`List` は `length` / `reserve` / `add` / `remove` / `pop` / `at` と `list[i]`。読み書きはコピーで、既存変数を追加しても元の値は独立して使える。`list.add(new Article { ... })` のような直接生成した一時値は、所有資源が直下の非 nullable な文字列だけなら再複製を省く。`get` と `at` の欠落は `null`、添字の欠落と空の `pop` は停止する。床は [`runtime/naxus_map.c`](runtime/naxus_map.c) と [`runtime/naxus_list.c`](runtime/naxus_list.c)。スモーク: **`mise run aot-map`**（exit **225**）。設計は adr 0034。
 
 **よく出るエラー（`!> …`）**

@@ -1,7 +1,7 @@
 import { ListArticles } from './list-articles.nx';
 import { FindArticle } from './find-article.nx';
 import { Article } from './article.nx';
-import { QueryService } from 'packages/naxus-cqrs/query-service';
+import { QueryService } from '@naxus/cqrs/query-service';
 import { ArticleQueryRepository } from './article-query-repository.nx';
 
 @QueryService()

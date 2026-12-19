@@ -8,7 +8,7 @@ for name in ("LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY.md",
              "README.md", "README.ja.md", "Cargo.lock", "mise.lock"):
     if not Path(name).is_file():
         errors.append(name)
-for name in ("README.md", "README.ja.md", "THIRD_PARTY.md", "packages/naxus-db-orm/README.md"):
+for name in ("README.md", "README.ja.md", "THIRD_PARTY.md", *Path("packages/@naxus").rglob("README.md")):
     path = Path(name)
     for url in re.findall(r'\]\(([^) ]+)\)', path.read_text()):
         if re.search(r'github.com/naxus-lang/naxus-(docs|lsp|kickstart)', url):
@@ -30,7 +30,7 @@ sensitive = re.compile(
     rb"github_pat_[A-Za-z0-9_]{40,}|AKIA[A-Z0-9]{16}|sk-[A-Za-z0-9_-]{32,}|"
     rb"/(?:Users|home)/[^/\s]+/|://[^/\s:@]+:[^@/\s]+@"
 )
-for root in (".github", "src", "crates", "stdlib", "packages", "scripts",
+for root in (".github", "backend", "src", "crates", "packages", "scripts",
              "runtime", "examples", "benchmarks", "tests"):
     for path in Path(root).rglob("*"):
         if "__pycache__" in path.parts:

@@ -1,0 +1,35 @@
+import { NativeResource } from '@naxus/io/native-resource';
+
+@NativeResource("PQfinish")
+extern type Conn;
+@NativeResource("PQclear")
+extern type Result;
+@NativeResource("PQfreemem")
+extern type Quoted;
+
+extern "C" function PQconnectdb(s: CStr): NativeHandle<Conn>?;
+extern "C" function PQstatus(c: NativeHandle<Conn>): CUInt;
+extern "C" function PQfinish(c: NativeHandle<Conn>): void;
+extern "C" function PQexec(c: NativeHandle<Conn>, sql: CStr): NativeHandle<Result>?;
+@CountedBy("values", "n")
+extern "C" function PQexecParams(c: NativeHandle<Conn>, sql: CStr, n: CInt, types: Ptr<u32>, values: CStrArray?, lengths: Ptr<i32>, formats: Ptr<i32>, format: CInt): NativeHandle<Result>?;
+extern "C" function PQresultStatus(r: NativeHandle<Result>): CUInt;
+extern "C" function PQclear(r: NativeHandle<Result>): void;
+extern "C" function PQntuples(r: NativeHandle<Result>): CInt;
+extern "C" function PQnfields(r: NativeHandle<Result>): CInt;
+@BorrowedFrom("r")
+extern "C" function PQfname(r: NativeHandle<Result>, col: CInt): CStr?;
+extern "C" function PQftype(r: NativeHandle<Result>, col: CInt): CUInt;
+@BorrowedFrom("r")
+extern "C" function PQgetvalue(r: NativeHandle<Result>, row: CInt, col: CInt): CBytes;
+extern "C" function PQgetisnull(r: NativeHandle<Result>, row: CInt, col: CInt): CInt;
+extern "C" function PQgetlength(r: NativeHandle<Result>, row: CInt, col: CInt): CInt;
+extern "C" function PQtransactionStatus(c: NativeHandle<Conn>): CUInt;
+@BorrowedFrom("c")
+extern "C" function PQparameterStatus(c: NativeHandle<Conn>, key: CStr): CStr?;
+extern "C" function PQescapeIdentifier(c: NativeHandle<Conn>, s: CBytes, len: CSize): NativeHandle<Quoted>?;
+extern "C" function PQfreemem(p: NativeHandle<Quoted>): void;
+
+extern "C" function naxus_parse_int(s: CBytes, len: int, out: MutRef<int>): CInt;
+extern "C" function naxus_parse_double(s: CStr, out: MutRef<double>): CInt;
+extern function naxus_json_quote(s: string): string;

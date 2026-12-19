@@ -1,0 +1,19 @@
+import { Column } from '@naxus/orm/column.nx';
+import { PgTable } from '@naxus/orm/pg-table.nx';
+
+object PgQuery<Name, Row> {
+  // many() まで Pg を借りる。接続ハンドルは Pg だけが保持する。
+  private pg: Pg;
+  private table: PgTable<Name, Row>;
+  private columns: string;
+
+  select(...columns: Column<Name, ?>): PgQuery<Name, Row> {
+    this.columns = columns.join('", "');
+    return this;
+  }
+
+  many() {
+    let sql = 'SELECT "' + this.columns + '" FROM "' + this.table.sqlIdentifier.replaceAll('"', '""') + '"';
+    return this.pg.queryRows<Row>(sql);
+  }
+}

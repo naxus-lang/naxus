@@ -1,6 +1,6 @@
 import { HealthController } from './health-controller.nx';
 import { StatsController } from './stats-controller.nx';
-import { HttpCompose } from 'stdlib/http/http-compose';
+import { HttpCompose } from '@naxus/http/http-compose';
 
 @HttpCompose()
 class HttpGateway {

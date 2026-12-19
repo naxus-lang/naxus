@@ -83,5 +83,5 @@ pub(super) fn method(
 }
 
 pub(super) fn register_error(ctx: &mut MethodTypes<'_>) -> Result<(), Diagnostic> {
-    super::types::register_error(ctx, "DecimalError", "stdlib/math/decimal-error")
+    super::types::register_error(ctx, "DecimalError", "@naxus/math/decimal-error")
 }

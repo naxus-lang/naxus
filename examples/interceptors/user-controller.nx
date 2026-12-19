@@ -1,7 +1,7 @@
-import { UseInterceptor } from 'stdlib/di/use-interceptor';
-import { Controller } from 'stdlib/http/controller';
-import { Get } from 'stdlib/http/get';
-import { HttpResponse } from 'stdlib/http/http-response';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { Controller } from '@naxus/http/controller';
+import { Get } from '@naxus/http/get';
+import { HttpResponse } from '@naxus/http/http-response';
 import { Audit } from './audit.nx';
 import { NotFound } from './not-found.nx';
 import { UserService } from './user-service.nx';

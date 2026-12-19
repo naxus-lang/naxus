@@ -1,4 +1,4 @@
-import { HttpOptions } from 'packages/naxus-http/http-options';
+import { HttpOptions } from '@naxus/http/http-options';
 
 class HttpConfig {
   constructor(private http: HttpOptions) {}

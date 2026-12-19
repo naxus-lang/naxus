@@ -1,5 +1,5 @@
 import { Picker } from './picker.nx';
-import { PgTable } from 'packages/naxus-db-orm/pg-table.nx';
+import { PgTable } from '@naxus/orm/pg-table.nx';
 
 class Maker {
   open<Name, Row>(table: PgTable<Name, Row>): Picker<Name, Row> {

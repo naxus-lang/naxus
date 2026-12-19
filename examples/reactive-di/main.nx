@@ -1,4 +1,4 @@
-import { AppScope } from 'stdlib/di/app-scope';
+import { AppScope } from '@naxus/di/app-scope';
 import { RequestScope } from './request-scope.nx';
 import { Events } from './events.nx';
 import { Logger } from './logger.nx';

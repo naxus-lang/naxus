@@ -1,4 +1,4 @@
-import { Align } from 'stdlib/memory/align';
+import { Align } from '@naxus/memory/align';
 
 @Align(64)
 struct Row {

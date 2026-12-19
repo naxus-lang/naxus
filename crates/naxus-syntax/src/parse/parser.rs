@@ -665,7 +665,7 @@ impl Parser {
     fn parse_class_decl(
         &mut self,
         kind: DeclKind,
-        decorators: Vec<Decorator>,
+        mut decorators: Vec<Decorator>,
     ) -> Result<ClassDecl, ParseError> {
         self.advance(); // class / object / namespace
         let name = self.expect_type_name("宣言名")?;
@@ -698,7 +698,7 @@ impl Parser {
                 if !ctor_params.is_empty() {
                     return Err(self.err_here("constructor は1つだけです"));
                 }
-                ctor_params = self.parse_constructor()?;
+                ctor_params = self.parse_constructor(&mut decorators)?;
             } else if self.check(&Token::Private) {
                 if self.in_namespace {
                     return Err(self.err_here("namespace にフィールドは書けません"));
@@ -787,18 +787,38 @@ impl Parser {
         Ok(decorators)
     }
 
-    fn parse_constructor(&mut self) -> Result<Vec<CtorParam>, ParseError> {
+    fn parse_constructor(
+        &mut self,
+        decorators: &mut Vec<Decorator>,
+    ) -> Result<Vec<CtorParam>, ParseError> {
         self.advance();
         self.expect(&Token::LParen, "(")?;
         let mut params = Vec::new();
         if !self.check(&Token::RParen) {
             loop {
+                let attributes = self.parse_decorators()?;
                 if self.check(&Token::Private) {
                     self.advance();
                 }
                 let (name, span) = self.expect_ident_spanned("引数名")?;
                 self.expect(&Token::Colon, ":")?;
                 let type_name = self.expect_ident("型名")?;
+                if !attributes.is_empty() {
+                    if attributes.len() != 1
+                        || attributes[0].name != "Mock"
+                        || !attributes[0].args.is_empty()
+                    {
+                        return Err(
+                            self.err_here("コンストラクタ引数には @Mock() のみ使用できます")
+                        );
+                    }
+                    decorators.push(Decorator {
+                        name: "#Mock".into(),
+                        paren: true,
+                        span: Some(span),
+                        args: vec![Expr::String(name.clone())],
+                    });
+                }
                 params.push(CtorParam {
                     name,
                     type_name,

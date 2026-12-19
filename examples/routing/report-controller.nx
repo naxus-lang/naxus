@@ -1,8 +1,8 @@
-import { Get } from 'stdlib/http/get';
-import { UseRouter } from 'stdlib/http/use-router';
+import { Get } from '@naxus/http/get';
+import { UseRouter } from '@naxus/http/use-router';
 import { ReportRouter } from './report-router.nx';
 import { Read } from './read.nx';
-import { HttpResponse } from 'stdlib/http/http-response';
+import { HttpResponse } from '@naxus/http/http-response';
 
 @UseRouter(ReportRouter)
 class ReportController {

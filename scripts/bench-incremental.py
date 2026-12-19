@@ -10,7 +10,7 @@ print("Median of 11 runs after one warmup (us, including cache I/O)")
 print("example mode lookup load resolve check emit write cache_store total")
 with TemporaryDirectory() as root:
     root = Path(root)
-    for folder in ("examples", "stdlib", "packages"):
+    for folder in ("examples", "packages",):
         copytree(folder, root / folder)
     for example in ("compiler-mini", "interceptors", "cqrs-strict"):
         source = root / "examples" / example / "main.nx"

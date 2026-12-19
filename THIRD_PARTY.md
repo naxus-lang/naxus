@@ -15,7 +15,10 @@ from their package manifests.
 | [digest](https://crates.io/crates/digest/0.10.7) | 0.10.7 | MIT OR Apache-2.0 |
 | [embedded-io](https://crates.io/crates/embedded-io/0.4.0) | 0.4.0 | MIT OR Apache-2.0 |
 | [embedded-io](https://crates.io/crates/embedded-io/0.6.1) | 0.6.1 | MIT OR Apache-2.0 |
+| [equivalent](https://crates.io/crates/equivalent/1.0.3) | 1.0.3 | Apache-2.0 OR MIT |
 | [generic-array](https://crates.io/crates/generic-array/0.14.7) | 0.14.7 | MIT |
+| [hashbrown](https://crates.io/crates/hashbrown/0.17.2) | 0.17.2 | MIT OR Apache-2.0 |
+| [indexmap](https://crates.io/crates/indexmap/2.15.0) | 2.15.0 | Apache-2.0 OR MIT |
 | [libc](https://crates.io/crates/libc/0.2.191) | 0.2.191 | MIT OR Apache-2.0 |
 | [postcard](https://crates.io/crates/postcard/1.2.0) | 1.2.0 | MIT OR Apache-2.0 |
 | [proc-macro2](https://crates.io/crates/proc-macro2/1.0.107) | 1.0.107 | MIT OR Apache-2.0 |
@@ -23,19 +26,28 @@ from their package manifests.
 | [serde](https://crates.io/crates/serde/1.0.230) | 1.0.230 | MIT OR Apache-2.0 |
 | [serde_core](https://crates.io/crates/serde_core/1.0.230) | 1.0.230 | MIT OR Apache-2.0 |
 | [serde_derive](https://crates.io/crates/serde_derive/1.0.230) | 1.0.230 | MIT OR Apache-2.0 |
+| [serde_spanned](https://crates.io/crates/serde_spanned/1.1.3) | 1.1.3 | MIT OR Apache-2.0 |
 | [sha2](https://crates.io/crates/sha2/0.10.9) | 0.10.9 | MIT OR Apache-2.0 |
 | [syn](https://crates.io/crates/syn/3.0.10) | 3.0.10 | MIT OR Apache-2.0 |
 | [thiserror](https://crates.io/crates/thiserror/2.0.21) | 2.0.21 | MIT OR Apache-2.0 |
 | [thiserror-impl](https://crates.io/crates/thiserror-impl/2.0.21) | 2.0.21 | MIT OR Apache-2.0 |
+| [toml](https://crates.io/crates/toml/0.9.12+spec-1.1.0) | 0.9.12+spec-1.1.0 | MIT OR Apache-2.0 |
+| [toml_datetime](https://crates.io/crates/toml_datetime/0.7.5+spec-1.1.0) | 0.7.5+spec-1.1.0 | MIT OR Apache-2.0 |
+| [toml_parser](https://crates.io/crates/toml_parser/1.1.7+spec-1.1.0) | 1.1.7+spec-1.1.0 | MIT OR Apache-2.0 |
+| [toml_writer](https://crates.io/crates/toml_writer/1.2.0+spec-1.1.0) | 1.2.0+spec-1.1.0 | MIT OR Apache-2.0 |
 | [typenum](https://crates.io/crates/typenum/1.20.1) | 1.20.1 | MIT OR Apache-2.0 |
 | [unicode-ident](https://crates.io/crates/unicode-ident/1.0.27) | 1.0.27 | (MIT OR Apache-2.0) AND Unicode-3.0 |
 | [version_check](https://crates.io/crates/version_check/0.9.5) | 0.9.5 | MIT/Apache-2.0 |
+| [winnow](https://crates.io/crates/winnow/0.7.15) | 0.7.15 | MIT |
+| [winnow](https://crates.io/crates/winnow/1.0.5) | 1.0.5 | MIT |
 
 ## Building and redistributing
 
-- The Rust compiler emits textual LLVM IR. The LLVM Kaleidoscope tutorial
-  informed the original design. LLVM tools run separately. See the
-  [LLVM license](https://llvm.org/LICENSE.txt).
+- The macOS arm64 SDK bundles a private backend built from LLVM 20.1.8
+  (Apache-2.0 WITH LLVM-exception, see [LLVM notices](backend/LICENSE-LLVM.txt)).
+  The backend links the Homebrew zstd static library (BSD-3-Clause).
+  The binary archive includes both notices under `licenses/`, with the
+  zstd notice from the installation used to build the backend.
 - WebSocket uses OpenSSL libcrypto. TLS also uses libssl.
   See the [OpenSSL license](https://openssl-library.org/source/license/).
 - PostgreSQL examples require libpq. See the

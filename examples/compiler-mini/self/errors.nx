@@ -1,5 +1,5 @@
-import { IoError } from 'stdlib/io/io-error';
-import { Interceptor } from 'stdlib/di/interceptor';
+import { IoError } from '@naxus/io/io-error';
+import { Interceptor } from '@naxus/di/interceptor';
 import { SyntaxError } from './syntax-error.nx';
 
 @Interceptor()

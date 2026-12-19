@@ -424,7 +424,7 @@ impl Lower<'_> {
                     ("error", [value]) => {
                         let Some((failed, code)) = &source.failure else {
                             return Err(err(
-                                "stdlib/reactive/reactive-error から ReactiveError を import してください",
+                                "@naxus/reactive/reactive-error から ReactiveError を import してください",
                             ));
                         };
                         let value = self.expr(value.clone(), env, out, false)?;

@@ -49,14 +49,14 @@ pub(super) fn plan(
     if !children.is_empty() {
         let factory = classes
             .get("AppScope")
-            .ok_or("withScope には stdlib/di/app-scope の AppScope を注入してください")?;
+            .ok_or("withScope には @naxus/di/app-scope の AppScope を注入してください")?;
         if !factory.ctor_params.is_empty()
             || !factory.instance_fields.is_empty()
             || !factory.methods.is_empty()
             || !factory.decorators.is_empty()
             || !factory.type_params.is_empty()
         {
-            return Err("withScope の AppScope は状態を持たない共有の境界ファクトリです（stdlib/di/app-scope）".into());
+            return Err("withScope の AppScope は状態を持たない共有の境界ファクトリです（@naxus/di/app-scope）".into());
         }
     }
     Ok(children)

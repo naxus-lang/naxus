@@ -46,7 +46,7 @@ def edit(path, before, after):
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
-    for folder in ("examples", "stdlib", "packages"):
+    for folder in ("examples", "packages",):
         copytree(folder, root / folder)
     examples = sorted(p.parent.relative_to(root / "examples")
                       for p in (root / "examples").rglob("main.nx")
@@ -75,16 +75,36 @@ with TemporaryDirectory() as tmp:
     edit(service, "private files: Files", "private files: Files, private fallback: FileFallback")
     edit("examples/io/fallback/file-fallback.nx", "default.txt", "another.txt")
     compare("io/fallback", "parsed=1 ")
-    edit("stdlib/di/use-interceptor.nx", '"interceptor"', '"entry"')
+    edit("packages/@naxus/di/use-interceptor.nx", '"interceptor"', '"entry"')
     compare("io/fallback", "parsed=1 ", success=False)
-    edit("stdlib/di/use-interceptor.nx", '"entry"', '"interceptor"')
-    # A nearer stdlib directory shadows the original even without a source edit.
-    shadow = root / "examples/io/fallback/stdlib"
-    shadow.mkdir()
+    edit("packages/@naxus/di/use-interceptor.nx", '"entry"', '"interceptor"')
+    # A nearer official package directory shadows the original even without a source edit.
+    shadow = root / "examples/io/fallback/packages/@naxus"
+    shadow.mkdir(parents=True)
     compare("io/fallback", "timing load ", success=False)
     shadow.rmdir()
     compare("io/fallback", "cache hit")
 
+    # A changed alias must invalidate even when all old inputs still exist.
+    demo = root / "examples/alias"
+    demo.mkdir()
+    (demo / "main.nx").write_text("import { Greeting } from '@app/greeting'; class App { constructor(private g: Greeting) {} run(){return this.g.text();} }")
+    for folder in ("one", "two"):
+        (demo / folder).mkdir()
+        (demo / folder / "greeting.nx").write_text('class Greeting { text(){return "'+folder+'";} }')
+    settings = demo / "naxus.toml"
+    settings.write_text("name='demo'\nversion='1'\n[paths]\n'@app'='one'")
+    first = compare("alias", "cache miss")
+    compare("alias", "cache hit")
+    settings.write_text(settings.read_text().replace("one", "two"))
+    assert compare("alias", "timing load ") != first
+    compare("alias", "cache hit")
+    settings.write_text(settings.read_text().replace("two", "missing"))
+    compare("alias", "timing load ", success=False)
+    test = root / "examples/cqrs/queries/extra.test.nx"
+    test.write_text("malformed test excluded from application imports")
+    compare("cqrs", "cache hit")
+    test.unlink()
     extra = root / "examples/cqrs/queries/extra.nx"
     extra.write_text("class Extra {}")
     compare("cqrs", "parsed=1 ")
@@ -92,7 +112,7 @@ with TemporaryDirectory() as tmp:
     compare("cqrs", "timing load ", success=False)
     extra.with_name("wrong.nx").unlink()
     compare("cqrs", "parsed=0 ")
-    edit("packages/naxus-cqrs/queries.nx", "@decorator()", "@decorator()\n")
+    edit("packages/@naxus/cqrs/queries.nx", "@decorator()", "@decorator()\n")
     compare("cqrs", "parsed=1 ")
     old = compare("compiler-mini", "cache hit")
     main = root / "examples/compiler-mini/main.nx"

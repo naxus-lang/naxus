@@ -1,12 +1,12 @@
-import { DatabaseError } from 'packages/naxus-cqrs/pg/database-error';
+import { DatabaseError } from '@naxus/cqrs/pg/database-error';
 import { Article } from './article.nx';
 import { FindArticle } from './find-article.nx';
 import { ListArticles } from './list-articles.nx';
 import { ArticleMissing } from './article-missing.nx';
 import { Tables } from './tables.nx';
 import { ArticleRow } from './article-row.nx';
-import { QueryRepository } from 'packages/naxus-cqrs/query-repository';
-import { QueryDb } from 'packages/naxus-cqrs/pg/query-db';
+import { QueryRepository } from '@naxus/cqrs/query-repository';
+import { QueryDb } from '@naxus/cqrs/pg/query-db';
 
 @QueryRepository()
 class ArticleQueryRepository {

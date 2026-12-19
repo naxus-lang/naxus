@@ -1,0 +1,122 @@
+import { Shared } from '@naxus/cqrs/shared';
+import { Result, PQntuples, PQnfields, PQresultStatus, PQfname, PQftype, PQgetisnull, PQgetvalue, PQgetlength, naxus_parse_int, naxus_parse_double, naxus_json_quote } from './pg-ffi.nx';
+import { PgError } from './pg-error.nx';
+
+@Shared()
+class PgRows {
+  text(r: NativeHandle<Result>, row: int, col: int): string {
+    let n = PQgetlength(r, CInt(row), CInt(col));
+    let data = PQgetvalue(r, CInt(row), CInt(col));
+    unsafe { return cCopyBytes(data, int(n)); }
+  }
+
+  scalar(r: NativeHandle<Result>): double {
+    if (int(PQresultStatus(r)) != 2) { return -1.0; }
+    if (int(PQntuples(r)) == 0) { return -1.0; }
+    if (int(PQnfields(r)) == 0) { return -1.0; }
+    if (int(PQgetisnull(r, i32(0), i32(0))) != 0) { return -1.0; }
+    let result = 0.0;
+    if (int(naxus_parse_double(this.text(r, 0, 0), &mut result)) == 0) { return -1.0; }
+    return result;
+  }
+
+  integer(r: NativeHandle<Result>, row: int, col: int): int {
+    if (int(PQgetisnull(r, CInt(row), CInt(col))) != 0) { throw new PgError { operation: "NULL" }; }
+    let n = PQgetlength(r, CInt(row), CInt(col));
+    let data = PQgetvalue(r, CInt(row), CInt(col));
+    let result = 0;
+    if (int(naxus_parse_int(data, int(n), &mut result)) == 0) { throw new PgError { operation: "integer" }; }
+    return result;
+  }
+
+  number(text: string): double {
+    let result = 0.0;
+    if (int(naxus_parse_double(text, &mut result)) == 0) { throw new PgError { operation: "double" }; }
+    return result;
+  }
+
+  integerType(oid: int): boolean {
+    if (oid == 20) { return true; }
+    if (oid == 21) { return true; }
+    return (oid == 23) ? true : false;
+  }
+
+  compatible(kind: string, oid: int): boolean {
+    if (kind == "int") { return this.integerType(oid); }
+    if (kind == "decimal") { return oid == 1700; }
+    if (kind == "boolean") { return oid == 16; }
+    if (kind == "double") {
+      if (oid == 700) { return true; }
+      return (oid == 701) ? true : false;
+    }
+    if (kind == "string") {
+      if (oid == 25) { return true; }
+      if (oid == 1043) { return true; }
+      if (oid == 1042) { return true; }
+      if (oid == 1114) { return true; }
+      return (oid == 1184) ? true : false;
+    }
+    return false;
+  }
+
+  required(r: NativeHandle<Result>, row: int, col: int): string {
+    if (int(PQgetisnull(r, CInt(row), CInt(col))) != 0) { throw new PgError { operation: "NULL" }; }
+    return this.text(r, row, col);
+  }
+
+  read<T>(r: NativeHandle<Result>): List<T> {
+    if (int(PQresultStatus(r)) != 2) { throw new PgError { operation: "query" }; }
+    let width = int(PQnfields(r));
+    if (width != Fields.count<T>()) { throw new PgError { operation: "column count" }; }
+    for (let col = 0; col < width; col = col + 1) {
+      let name = PQfname(r, CInt(col));
+      if (name == null) { throw new PgError { operation: "column" }; }
+      if (cCopy(name) != Fields.name<T>(col)) { throw new PgError { operation: "column name" }; }
+      if (this.compatible(Fields.kind<T>(col), int(PQftype(r, CInt(col)))) == false) {
+        throw new PgError { operation: "column type" };
+      }
+    }
+    let rows = new List<T> {};
+    let count = int(PQntuples(r));
+    for (let row = 0; row < count; row = row + 1) {
+      rows.add(Fields.map<T>(Field.value(
+        int(PQgetisnull(r, CInt(row), CInt(Field.index))) != 0,
+        this.required(r, row, Field.index),
+        this.integer(r, row, Field.index),
+        this.number(this.required(r, row, Field.index)),
+        decimal(this.required(r, row, Field.index)),
+        this.required(r, row, Field.index) == "t" ? true : false
+      )));
+    }
+    return rows;
+  }
+
+  json(r: NativeHandle<Result>): string {
+    if (int(PQresultStatus(r)) != 2) { return ""; }
+    let output = "[";
+    let count = int(PQntuples(r));
+    let width = int(PQnfields(r));
+    for (let row = 0; row < count; row = row + 1) {
+      if (row != 0) { output = output + ","; }
+      output = output + "{";
+      for (let col = 0; col < width; col = col + 1) {
+        if (col != 0) { output = output + ","; }
+        let name = PQfname(r, CInt(col));
+        if (name == null) { return ""; }
+        output = output + naxus_json_quote(cCopy(name)) + ":";
+        if (int(PQgetisnull(r, CInt(row), CInt(col))) != 0) {
+          output = output + "null";
+        } else {
+          let value = this.text(r, row, col);
+          if (this.integerType(int(PQftype(r, CInt(col))))) {
+            output = output + value;
+          } else {
+            output = output + naxus_json_quote(value);
+          }
+        }
+      }
+      output = output + "}";
+    }
+    return output + "]";
+  }
+}

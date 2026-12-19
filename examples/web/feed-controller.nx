@@ -1,9 +1,9 @@
-import { HttpRequest } from 'stdlib/http/http-request';
-import { Controller } from 'stdlib/http/controller';
-import { Sse } from 'packages/naxus-http/sse';
-import { WebSocket } from 'packages/naxus-http/web-socket';
-import { Scoped } from 'stdlib/di/scoped';
-import { HttpConnectionScope } from 'packages/naxus-http/http-connection-scope';
+import { HttpRequest } from '@naxus/http/http-request';
+import { Controller } from '@naxus/http/controller';
+import { Sse } from '@naxus/http/sse';
+import { WebSocket } from '@naxus/http/web-socket';
+import { Scoped } from '@naxus/di/scoped';
+import { HttpConnectionScope } from '@naxus/http/http-connection-scope';
 
 @Scoped(HttpConnectionScope)
 @Controller("/feed")

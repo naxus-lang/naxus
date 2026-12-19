@@ -117,7 +117,7 @@ def runtime_links(parts):
             raise ValueError("The asynchronous PostgreSQL package needs a web request context")
         def pg_config(option):
             return subprocess.check_output(["pg_config", option], text=True).strip()
-        paths.extend(["-DNX_WEB_POOL", ROOT / "packages/naxus-db-orm/async/pool.c",
+        paths.extend(["-DNX_WEB_POOL", ROOT / "packages/@naxus/orm/async/pool.c",
                       "-I" + pg_config("--includedir"), "-L" + pg_config("--libdir"), "-lpq"])
     return paths
 

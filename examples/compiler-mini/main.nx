@@ -1,4 +1,4 @@
-import { UseInterceptor } from 'stdlib/di/use-interceptor';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
 import { Errors } from './errors.nx';
 import { Lexer } from './lexer.nx';
 import { Parser } from './parser.nx';

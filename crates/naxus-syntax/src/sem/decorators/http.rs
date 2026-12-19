@@ -1,4 +1,4 @@
-//! HTTP 用 compile-time decorator handler（stdlib の `Get` / `Controller`）。
+//! HTTP 用 compile-time decorator handler（@naxus/http の `Get` / `Controller`）。
 
 use std::collections::HashMap;
 
@@ -363,7 +363,7 @@ pub(crate) fn bind_routers(
         // Earlier RouteRole definitions did not import the default router.
         if router == "HttpRouter" && !classes.contains_key(router) {
             let file =
-                crate::parse_source_file(include_str!("../../../../../stdlib/http/http-router.nx"))
+                crate::parse_source_file(include_str!("../../../../../packages/@naxus/http/http-router.nx"))
                     .map_err(|(_, msg)| msg.to_string())?;
             let crate::ast::FileDecl::Class(standard) = file.decl else {
                 unreachable!()

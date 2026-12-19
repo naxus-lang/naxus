@@ -1,4 +1,4 @@
-import { Shared } from 'packages/naxus-cqrs/shared';
+import { Shared } from '@naxus/cqrs/shared';
 
 @Shared()
 class Logger {

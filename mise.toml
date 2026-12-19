@@ -19,7 +19,7 @@ bump = false
 asset_pattern = "LLVM-20.1.8-macOS-ARM64.tar.xz"
 checksum = "sha256:a9a22f450d35f1f73cd61ab6a17c6f27d8f6051d56197395c1eb397f0c9bbec4"
 
-# LLVM は lli / clang 用。naxus コンパイラの Rust ビルドでは不要。
+# macOS arm64 の SDK バックエンドと開発用ツールに同じ LLVM を使う。
 
 [tasks.doctor]
 description = "ピン留めした Rust / LLVM 環境を検証"
@@ -38,7 +38,10 @@ run = "mise env"
 
 [tasks.build]
 description = "naxus コンパイラ（Cargo）をビルド"
-run = "cargo build --locked"
+run = """
+if [ "$(uname -sm)" = "Darwin arm64" ]; then python3 -B scripts/build-llvm.py; fi
+cargo build --locked
+"""
 
 [tasks.check]
 description = "構文クレートだけチェック（LLVM リンクなし・最速）"
@@ -797,3 +800,20 @@ run = "mise exec go@1.26.12 node@26.15.0 -- python3 -B benchmarks/orm_languages.
 description = "Docker の一時 Alpine Linux AArch64 環境で HTTP と隔離 PostgreSQL を検証"
 depends = ["build"]
 run = "python3 -B scripts/test-web-linux.py"
+
+[tasks.package-mise]
+description = "macOS arm64 用の mise 配布物と SHA-256 を生成"
+run = "python3 -B scripts/package-mise.py"
+
+[tasks.check-m25]
+description = "隔離した mise で SDK を導入し、CLI と HTTP をリポジトリ外で検証"
+depends = ["package-mise"]
+run = "python3 -B scripts/test-m25.py"
+
+[tasks.check-release]
+description = "mise 配布試験後に公開条件を模擬検証し、リリースノートを表示"
+depends = ["check-m25"]
+run = """
+python3 -B scripts/test-release.py
+python3 -B scripts/release.py
+"""

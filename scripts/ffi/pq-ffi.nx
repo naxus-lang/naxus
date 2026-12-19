@@ -1,4 +1,4 @@
-import { NativeResource } from 'stdlib/io/native-resource';
+import { NativeResource } from '@naxus/io/native-resource';
 
 @NativeResource("PQfinish")
 extern type Conn;

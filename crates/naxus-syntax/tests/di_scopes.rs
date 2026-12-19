@@ -43,15 +43,15 @@ fn shared_service_cannot_retain_request_cache() {
 fn project() -> TempNx {
     let tmp = TempNx::new("di-scopes");
     tmp.write(
-        "stdlib/di/scoped.nx",
-        include_str!("../../../stdlib/di/scoped.nx"),
+        "packages/@naxus/di/scoped.nx",
+        include_str!("../../../packages/@naxus/di/scoped.nx"),
     );
     tmp.write("world-scope.nx", "class WorldScope {}");
     tmp.write("scene-scope.nx", "class SceneScope {}");
     tmp.write("config.nx", "class Config {}");
     tmp.write(
         "cache.nx",
-        "import { Scoped } from 'stdlib/di/scoped';
+        "import { Scoped } from '@naxus/di/scoped';
         import { WorldScope } from './world-scope.nx';
         @Scoped(WorldScope) class Cache {}",
     );
@@ -71,7 +71,7 @@ fn service(tmp: &TempNx, decl: &str) {
         import {{ Config }} from './config.nx';
         import {{ SceneScope }} from './scene-scope.nx';
         import {{ WorldScope }} from './world-scope.nx';
-        import {{ Scoped }} from 'stdlib/di/scoped';
+        import {{ Scoped }} from '@naxus/di/scoped';
         {decl}"
         ),
     );
@@ -169,13 +169,13 @@ fn app_cannot_declare_itself_request_scoped_to_bypass_the_lifetime_check() {
 fn boundary_project(body: &str) -> TempNx {
     let tmp = project();
     tmp.write(
-        "stdlib/di/app-scope.nx",
-        include_str!("../../../stdlib/di/app-scope.nx"),
+        "packages/@naxus/di/app-scope.nx",
+        include_str!("../../../packages/@naxus/di/app-scope.nx"),
     );
     tmp.write(
         "service.nx",
         "import { WorldScope } from './world-scope.nx';
-        import { Scoped } from 'stdlib/di/scoped'; import { Config } from './config.nx';
+        import { Scoped } from '@naxus/di/scoped'; import { Config } from './config.nx';
         @Scoped(WorldScope) class Service { constructor(config: Config) {}
           read(): double { return 1.0; }
         }",
@@ -185,7 +185,7 @@ fn boundary_project(body: &str) -> TempNx {
         &format!(
             "import {{ Service }} from './service.nx';
         import {{ SceneScope }} from './scene-scope.nx';
-        import {{ AppScope }} from 'stdlib/di/app-scope';
+        import {{ AppScope }} from '@naxus/di/app-scope';
         class App {{ constructor(private factory: AppScope) {{}} run() {{ {body} return 0.0; }} }}"
         ),
     );
@@ -211,14 +211,14 @@ fn child_method_can_open_a_sibling_from_the_same_parent() {
     tmp.write(
         "scene.nx",
         "import { SceneScope } from './scene-scope.nx';
-        import { Scoped } from 'stdlib/di/scoped'; @Scoped(SceneScope) class Scene {
+        import { Scoped } from '@naxus/di/scoped'; @Scoped(SceneScope) class Scene {
           read(): double { return 1.0; }
         }",
     );
     tmp.write(
         "service.nx",
-        "import { AppScope } from 'stdlib/di/app-scope';
-        import { WorldScope } from './world-scope.nx'; import { Scoped } from 'stdlib/di/scoped';
+        "import { AppScope } from '@naxus/di/app-scope';
+        import { WorldScope } from './world-scope.nx'; import { Scoped } from '@naxus/di/scoped';
         import { Scene } from './scene.nx'; @Scoped(WorldScope) class Service {
           constructor(private parent: AppScope) {}
           run(): void { this.parent.withScope<SceneScope>(s => { s.resolve<Scene>().read(); }); }

@@ -1,5 +1,5 @@
-import { Files } from 'stdlib/io/files';
-import { StrictLayers } from 'packages/naxus-cqrs/strict-layers';
+import { Files } from '@naxus/io/files';
+import { StrictLayers } from '@naxus/cqrs/strict-layers';
 import { QuerySettings } from '../query-settings.nx';
 import { QueryBus } from '../query-bus.nx';
 import { ListArticles } from '../list-articles.nx';

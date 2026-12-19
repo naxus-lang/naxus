@@ -1,9 +1,9 @@
 import { UserService } from './user-service.nx';
-import { Controller } from '../../stdlib/http/controller.nx';
-import { Get } from '../../stdlib/http/get.nx';
-import { Post } from '../../stdlib/http/post.nx';
-import { HttpRequest } from '../../stdlib/http/http-request.nx';
-import { HttpResponse } from '../../stdlib/http/http-response.nx';
+import { Controller } from '@naxus/http/controller.nx';
+import { Get } from '@naxus/http/get.nx';
+import { Post } from '@naxus/http/post.nx';
+import { HttpRequest } from '@naxus/http/http-request.nx';
+import { HttpResponse } from '@naxus/http/http-response.nx';
 
 @Controller("/api")
 class UserController {

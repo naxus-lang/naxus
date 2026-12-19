@@ -1,0 +1,116 @@
+import { DatabaseError } from './database-error.nx';
+import { QueryStore } from '../query-store.nx';
+import { Lifecycle } from '@naxus/di/lifecycle';
+import { PgTable } from '@naxus/orm/pg-table';
+import { PgRows } from '@naxus/orm/pg-rows';
+import { QueryRows } from './query-rows.nx';
+import { Conn, PQconnectdb, PQstatus, PQparameterStatus, PQexec, PQexecParams, PQresultStatus, PQescapeIdentifier } from '@naxus/orm/pg-ffi';
+
+@Lifecycle()
+@QueryStore()
+class QueryDb {
+  private handle: NativeHandle<Conn>?;
+
+  constructor(private settings: QuerySettings, private codec: PgRows) {}
+
+  open(): double {
+    if (this.handle == null) {
+      this.handle = PQconnectdb(this.settings.conninfo());
+      if (this.handle == null) { return -1.0; }
+      if (this.readerAllowed() == false) { this.handle = null; return -1.0; }
+    }
+    return 0.0;
+  }
+
+  readerAllowed(): boolean {
+    if (int(PQstatus(this.handle)) != 0) { return false; }
+    let encoding = PQparameterStatus(this.handle, "client_encoding");
+    if (encoding == null) { return false; }
+    if (cCopy(encoding) != "UTF8") { return false; }
+    let role = PQparameterStatus(this.handle, "is_superuser");
+    if (role == null) { return false; }
+    if (cCopy(role) != "off") { return false; }
+    let setup = PQexec(this.handle, "SET default_transaction_read_only = on");
+    if (setup == null) { return false; }
+    if (int(PQresultStatus(setup)) != 1) { return false; }
+    let check = PQexec(this.handle, "SELECT count(*) FROM pg_catalog.pg_class WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r','p','v','m','f') AND (pg_catalog.has_table_privilege(oid,'INSERT,UPDATE,DELETE,TRUNCATE') OR pg_catalog.has_any_column_privilege(oid,'INSERT,UPDATE'))");
+    if (check == null) { return false; }
+    return this.codec.scalar(check) == 0.0 ? true : false;
+  }
+
+  close(): double {
+    this.handle = null;
+    return 0.0;
+  }
+
+  from<Name, Row>(table: PgTable<Name, Row>): QueryRows<Name, Row> {
+    return new QueryRows<Name, Row> { db: this, table: table, columns: "" };
+  }
+
+  quote(name: string): string {
+    if (name == "") { throw new DatabaseError { operation: "identifier" }; }
+    for (let i = 0; i < name.length(); i = i + 1) {
+      if (name.codePointAt(i) == 0) { throw new DatabaseError { operation: "identifier" }; }
+    }
+    let bytes = CSize(name.byteLength());
+    let quoted = PQescapeIdentifier(this.handle, name, bytes);
+    if (quoted == null) { throw new DatabaseError { operation: "identifier" }; }
+    unsafe { return cCopyOwned(quoted); }
+  }
+
+  selectSql(projection: string): string {
+    let sep = projection.indexOf(":");
+    if (sep < 1) { throw new DatabaseError { operation: "projection" }; }
+    let table = projection.substring(sep + 1, projection.length());
+    let sql = "SELECT ";
+    let start = 0;
+    for (let i = 0; i < sep; i = i + 1) {
+      if (projection.charAt(i) == ",") {
+        sql = sql + this.quote(projection.substring(start, i)) + ",";
+        start = i + 1;
+      }
+    }
+    return sql + this.quote(projection.substring(start, sep)) + " FROM " + this.quote(table);
+  }
+
+  rows(projection: string): string {
+    let sql = this.selectSql(projection);
+    let r = PQexec(this.handle, sql);
+    if (r == null) { throw new DatabaseError { operation: "read" }; }
+    let result = this.codec.json(r);
+    if (result == "") { throw new DatabaseError { operation: "read" }; }
+    return result;
+  }
+
+  rowsAs<T>(projection: string): List<T> {
+    let sql = this.selectSql(projection);
+    let r = PQexec(this.handle, sql);
+    if (r == null) { throw new DatabaseError { operation: "read" }; }
+    return this.codec.read<T>(r);
+  }
+
+  whereEqual(projection: string, field: string, value: string): string {
+    let sql = this.selectSql(projection) + " WHERE " + this.quote(field) + " = $1";
+    let r = PQexecParams(this.handle, sql, i32(1), null, cStrings(value), null, null, i32(0));
+    if (r == null) { throw new DatabaseError { operation: "read" }; }
+    let result = this.codec.json(r);
+    if (result == "") { throw new DatabaseError { operation: "read" }; }
+    return result;
+  }
+
+  whereEqualAs<T>(projection: string, field: string, value: string): List<T> {
+    let sql = this.selectSql(projection) + " WHERE " + this.quote(field) + " = $1";
+    let r = PQexecParams(this.handle, sql, i32(1), null, cStrings(value), null, null, i32(0));
+    if (r == null) { throw new DatabaseError { operation: "read" }; }
+    return this.codec.read<T>(r);
+  }
+
+  count(table: string): double {
+    if (this.handle == null) { return -1.0; }
+    if (table == "") { return -1.0; }
+    let sql = "SELECT count(*) FROM " + this.quote(table);
+    let r = PQexec(this.handle, sql);
+    if (r == null) { return -1.0; }
+    return this.codec.scalar(r);
+  }
+}

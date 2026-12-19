@@ -48,11 +48,11 @@ def aggregates():
     for name,nx,fields,member,init in cases:
         use=f"import {{ {name} }} from './{name.lower()}.nx';\n"
         imports+=use
-        head="import { Repr } from 'stdlib/memory/repr';\n"
+        head="import { Repr } from '@naxus/memory/repr';\n"
         if name=='Nested':
             head+="import { Pair } from './pair.nx';\n"
         if name=='Wide':
-            head+="import { Align } from 'stdlib/memory/align';\n@Align(32)\n"
+            head+="import { Align } from '@naxus/memory/align';\n@Align(32)\n"
         (root/(name.lower()+'.nx')).write_text(head+f'@Repr("C") struct {name} {{ {nx} }}')
         c+=f'''typedef struct {{ {fields} }} {name};
 {name} make{name}(void) {{ return ({name}){init}; }}
@@ -127,7 +127,7 @@ if (second==null) {throw new Failure { code:1 };}
 return 0.0; }}''')
     build(main,[c])
     verify('',1,{'EXPECT':'1'},'unhandled error')
-    (root/'store.nx').write_text("""import { Lifecycle } from 'stdlib/di/lifecycle';
+    (root/'store.nx').write_text("""import { Lifecycle } from '@naxus/di/lifecycle';
 import { Message, demo_new, demo_text } from './demo-ffi.nx';
 @Lifecycle()
 class Store {

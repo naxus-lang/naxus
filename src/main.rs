@@ -3,6 +3,11 @@
 mod codegen;
 mod incremental;
 mod json_ir;
+#[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+mod llvm;
+mod native;
+mod project;
+mod runner;
 mod visit;
 
 use std::env;
@@ -102,7 +107,6 @@ fn compile_to_ll(
             }
             write_ir(output, &ir, timing)?;
             timing.finish();
-            eprintln!("wrote {}", output.display());
             return Ok(());
         }
         timing.begin("load");
@@ -157,7 +161,6 @@ fn compile_to_ll(
             fs::write(&path, part).map_err(|e| format!("{}: {e}", path.display()))?;
         }
         timing.finish();
-        eprintln!("wrote {}", output.display());
         return Ok(());
     }
     let ir = parts.pop().unwrap();
@@ -169,7 +172,6 @@ fn compile_to_ll(
         }
     }
     timing.finish();
-    eprintln!("wrote {}", output.display());
     Ok(())
 }
 
@@ -237,19 +239,26 @@ fn graph_main(input: &Path) -> Result<(), ()> {
 fn print_usage() {
     eprintln!(
         "\
-naxus — `.nx` から LLVM IR を出力（コンパイラ本体は LLVM にリンクしない）
+naxus — `.nx` から LLVM IR を出力
 
 使い方:
+  naxus --version | doctor
+  naxus new <name>
+  naxus check [main.nx] [--timings]
+  naxus build [--release] [--link <file>]
+  naxus run [--release] [--link <file>] [-- <args>...]
+  naxus test [--all] [--jobs N] [--coverage] [--release] [--list] [--json|--junit] [filter]
+  naxus spec [--release] [--list] [--json|--junit] [filter]
+  naxus clean
   naxus compile <main.nx> [-o <output.ll>] [--di-stack] [--timings] [--incremental]\n    [--entry main|host|baremetal] [--runtime auto|none] [--no-extern] [--async-driver clock]
   naxus compile <main.nx> --emit-units <2..64> [--partition hash|di|calls] [--parse-jobs 1..64] -o <directory> [--di-stack] [--timings]
-  naxus check <main.nx> [--timings] # IR を生成せずに検査
   naxus layout <main.nx>         # 具体型のサイズ、境界、フィールド位置（バイト）
   naxus graph <main.nx>          # DI グラフと配置見積もり
 
 DI オブジェクトの既定配置はヒープ・アリーナ。`naxus graph` でスタック候補を確認し、
 候補のときだけ `compile --di-stack` を指定できます。
 
-実行は LLVM ツール側（例: `mise run lli`）。"
+macOS arm64 の build / run は SDK の LLVM で機械語を生成し、clang でリンクします。"
     );
 }
 
@@ -267,12 +276,24 @@ fn main() -> ExitCode {
         });
     }
 
-    if args.len() <= 1 || args.iter().any(|a| a == "-h" || a == "--help") {
+    if args.len() <= 1
+        || args
+            .iter()
+            .take_while(|a| a.as_str() != "--")
+            .any(|a| a == "-h" || a == "--help")
+    {
         print_usage();
         return ExitCode::SUCCESS;
     }
 
     let command = args[1].as_str();
+    if matches!(
+        command,
+        "test" | "spec" | "--version" | "-V" | "doctor" | "new" | "build" | "run" | "clean"
+    ) || (command == "check" && args.len() == 2)
+    {
+        return project::execute(&args[1..], &mut timing).unwrap_or_else(|e| report(Err(e)));
+    }
     if command == "layout" {
         let [input] = &args[2..] else {
             return report(Err("naxus layout <main.nx>".into()));
@@ -374,17 +395,20 @@ fn main() -> ExitCode {
         } else {
             "hash"
         };
-        return report(compile_to_ll(
-            &input,
-            &output,
-            storage,
-            &mut timing,
-            incremental,
-            units,
-            parse_jobs,
-            partition,
-            mode,
-        ));
+        return report(
+            compile_to_ll(
+                &input,
+                &output,
+                storage,
+                &mut timing,
+                incremental,
+                units,
+                parse_jobs,
+                partition,
+                mode,
+            )
+            .inspect(|_| eprintln!("wrote {}", output.display())),
+        );
     }
 
     if command == "graph" {
@@ -404,17 +428,20 @@ fn main() -> ExitCode {
     if command.ends_with(".nx") || Path::new(command).extension().is_some_and(|e| e == "nx") {
         let input = PathBuf::from(command);
         let output = default_output_path(&input);
-        return report(compile_to_ll(
-            &input,
-            &output,
-            DiStorage::Arena,
-            &mut timing,
-            false,
-            1,
-            None,
-            "hash",
-            Default::default(),
-        ));
+        return report(
+            compile_to_ll(
+                &input,
+                &output,
+                DiStorage::Arena,
+                &mut timing,
+                false,
+                1,
+                None,
+                "hash",
+                Default::default(),
+            )
+            .inspect(|_| eprintln!("wrote {}", output.display())),
+        );
     }
 
     if command == "repl" {

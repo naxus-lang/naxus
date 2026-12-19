@@ -1,5 +1,5 @@
-import { Files } from 'stdlib/io/files';
-import { UseInterceptor } from 'stdlib/di/use-interceptor';
+import { Files } from '@naxus/io/files';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
 import { Errors } from './errors.nx';
 import { Lexer } from './lexer.nx';
 import { Parser } from './parser.nx';

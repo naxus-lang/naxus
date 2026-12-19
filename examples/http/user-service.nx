@@ -1,6 +1,6 @@
 import { CreateUser } from './create-user.nx';
-import { HttpRequest } from '../../stdlib/http/http-request.nx';
-import { HttpResponse } from '../../stdlib/http/http-response.nx';
+import { HttpRequest } from '@naxus/http/http-request.nx';
+import { HttpResponse } from '@naxus/http/http-response.nx';
 
 class UserService {
   createFromRequest(req: HttpRequest) {

@@ -1,8 +1,0 @@
-import { HttpRouter } from 'stdlib/http/http-router';
-
-@decorator()
-class Routes {
-  describe() {
-    return new RouteRole { compose: "ctor", listen: "listen" };
-  }
-}

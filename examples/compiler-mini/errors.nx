@@ -1,4 +1,4 @@
-import { Interceptor } from 'stdlib/di/interceptor';
+import { Interceptor } from '@naxus/di/interceptor';
 import { SyntaxError } from './syntax-error.nx';
 
 @Interceptor()

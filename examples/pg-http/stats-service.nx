@@ -1,4 +1,4 @@
-import { Pg } from 'stdlib/db/pg.nx';
+import { Pg } from '@naxus/db/pg.nx';
 
 class StatsService {
   constructor(private pg: Pg) {}

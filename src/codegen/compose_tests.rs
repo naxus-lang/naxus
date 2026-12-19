@@ -113,7 +113,7 @@ fn void_fallthrough_and_http_response_cleanup() {
         |item| !matches!(item, TopLevel::Class(c) if c.name == "App" || c.name == "Logger"),
     );
     for src in [
-        include_str!("../../stdlib/http/http-response.nx"),
+        include_str!("../../packages/@naxus/http/http-response.nx"),
         r#"class Logger {
             open(): void {}
             close() { return new HttpResponse { status: 201.0, body: "discard", contentType: "" }; }

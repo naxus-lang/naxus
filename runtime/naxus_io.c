@@ -1,4 +1,4 @@
-// Synchronous POSIX implementation of stdlib/io/io-ffi.nx. Each operation
+// Synchronous POSIX implementation of packages/@naxus/io/io-ffi.nx. Each operation
 // owns its error, path and buffers. String results are borrowed until the
 // next operation; the compiler snapshots them at the extern boundary.
 #include "naxus_string.h"

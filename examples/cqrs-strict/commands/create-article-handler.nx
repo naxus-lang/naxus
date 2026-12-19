@@ -1,4 +1,4 @@
-import { CommandHandler } from 'packages/naxus-cqrs/command-handler.nx';
+import { CommandHandler } from '@naxus/cqrs/command-handler.nx';
 import { ArticleCommandService } from '../article-command-service.nx';
 import { CreateArticle } from '../create-article.nx';
 import { Article } from '../article.nx';

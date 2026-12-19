@@ -166,10 +166,10 @@ class App { run() {
           let two = p.insert(new Row {id: 2});
         });""",opt)
         check(error="PoolCapacityError")
-    (root/"fallback.nx").write_text("""import { Interceptor } from 'stdlib/di/interceptor';
+    (root/"fallback.nx").write_text("""import { Interceptor } from '@naxus/di/interceptor';
 @Interceptor()
 class Fallback { error(e: Error): int { return 42; } }""")
-    head = """import { UseInterceptor } from 'stdlib/di/use-interceptor';
+    head = """import { UseInterceptor } from '@naxus/di/use-interceptor';
 import { Fallback } from './fallback.nx';
 class App {
   constructor(private fallback: Fallback) {}

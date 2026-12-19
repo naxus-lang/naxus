@@ -78,7 +78,7 @@ reject(ordinary.replace("this.choose()", "this.choose(1, 2, 3)"), "一致する�
 put("first-error.nx", "struct FirstError { code: double; }")
 put("second-error.nx", "struct SecondError { code: double; }")
 put("third-error.nx", "struct ThirdError { code: double; }")
-put("handler.nx", """import { Interceptor } from 'stdlib/di/interceptor';
+put("handler.nx", """import { Interceptor } from '@naxus/di/interceptor';
 import { FirstError } from './first-error.nx';
 import { SecondError } from './second-error.nx';
 @Interceptor() class Handler {
@@ -87,7 +87,7 @@ import { SecondError } from './second-error.nx';
   error(): void {console.log("cleanup");}
   error(e: SecondError) {console.log("second"); return e.code;}
 }""")
-overloaded = """import { UseInterceptor } from 'stdlib/di/use-interceptor';
+overloaded = """import { UseInterceptor } from '@naxus/di/use-interceptor';
 import { Handler } from './handler.nx';
 import { FirstError } from './first-error.nx';
 import { SecondError } from './second-error.nx';
@@ -141,7 +141,7 @@ for stack in (False, True):
     for fail in (False, True):
         for name, dep in [("First", ""), ("Second", "private f: First")]:
             status = "1.0" if fail and name == "Second" else "0.0"
-            put(name.lower()+".nx", f"""import {{ Lifecycle }} from 'stdlib/di/lifecycle';
+            put(name.lower()+".nx", f"""import {{ Lifecycle }} from '@naxus/di/lifecycle';
             @Lifecycle() class {name} {{
               constructor({dep}) {{}}
               open() {{console.log("+{name}"); return {status};}}
@@ -180,18 +180,18 @@ double naxus_http_serve(double port, void *ctx, const Res *(*cb)(void*,Res*,cons
 ''')
 for name in ("Global", "Audit", "Limit", "Fail"):
     status = "-1.0" if name=="Fail" else "0.0"
-    put(name.lower()+".nx", f"""import {{ Interceptor }} from 'stdlib/di/interceptor';
+    put(name.lower()+".nx", f"""import {{ Interceptor }} from '@naxus/di/interceptor';
     @Interceptor() class {name} {{
       before() {{console.log("+{name}"); return {status};}}
       after(): void {{console.log("-{name}");}}
       error(): void {{console.log("!{name}");}}
     }}""")
-put("gateway.nx", """import { HttpCompose } from 'stdlib/http/http-compose';
+put("gateway.nx", """import { HttpCompose } from '@naxus/http/http-compose';
 import { Users } from './users.nx';
 @HttpCompose() class Gateway { constructor(private u: Users) {} }""")
-controller = """import { UseInterceptor } from 'stdlib/di/use-interceptor';
-import { Get } from 'stdlib/http/get';
-import { HttpResponse } from 'stdlib/http/http-response';
+controller = """import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { Get } from '@naxus/http/get';
+import { HttpResponse } from '@naxus/http/http-response';
 import { Audit } from './audit.nx';
 import { Fail } from './fail.nx';
 import { Limit } from './limit.nx';
@@ -206,9 +206,9 @@ class Users {
   fail() { return this.list(); }
 }"""
 put("users.nx", controller)
-app = """import { UseInterceptor } from 'stdlib/di/use-interceptor';
+app = """import { UseInterceptor } from '@naxus/di/use-interceptor';
 import { Global } from './global.nx';
-import { HttpRequest } from 'stdlib/http/http-request';
+import { HttpRequest } from '@naxus/http/http-request';
 import { Gateway } from './gateway.nx';
 @UseInterceptor(Global) class App {
   constructor(private g: Global, private http: Gateway) {}
@@ -232,9 +232,9 @@ execute(app.replace("Gateway","Users").replace("gateway.nx","users.nx"), expecte
 reject(app.replace("private g: Global, ", ""), "直接注入")
 put("users.nx",controller.replace("@UseInterceptor(Limit)", "@UseInterceptor(Audit)"))
 reject(app,"重複")
-manual = """import { UseInterceptor } from 'stdlib/di/use-interceptor';
-import { HttpRequest } from 'stdlib/http/http-request';
-import { HttpResponse } from 'stdlib/http/http-response';
+manual = """import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { HttpRequest } from '@naxus/http/http-request';
+import { HttpResponse } from '@naxus/http/http-response';
 import { Audit } from './audit.nx';
 class Users {
   constructor(private a: Audit) {}
@@ -257,9 +257,9 @@ class Lookup {
     throw new Missing { message: msg };
   }
 }""")
-put("convert.nx", """import { Interceptor } from 'stdlib/di/interceptor';
+put("convert.nx", """import { Interceptor } from '@naxus/di/interceptor';
 import { Missing } from './missing.nx';
-import { HttpResponse } from 'stdlib/http/http-response';
+import { HttpResponse } from '@naxus/http/http-response';
 @Interceptor() class Convert {
   error(e: Missing): HttpResponse {
     console.log(e.message);
@@ -274,12 +274,12 @@ put("users.nx", typed)
 execute(app, expected.replace("+Fail !Audit !Global 500", "missing !Audit !Global 404"), http=True)
 put("users.nx", typed.replace("@UseInterceptor(Convert)", ""))
 execute(app, expected.replace("+Fail ", ""), http=True)
-put("exit-status.nx", """import { Interceptor } from 'stdlib/di/interceptor';
+put("exit-status.nx", """import { Interceptor } from '@naxus/di/interceptor';
 import { Missing } from './missing.nx';
 @Interceptor() class ExitStatus {
   error(e: Missing) {console.log(e.message); return 7.0;}
 }""")
-execute("""import { UseInterceptor } from 'stdlib/di/use-interceptor';
+execute("""import { UseInterceptor } from '@naxus/di/use-interceptor';
 import { ExitStatus } from './exit-status.nx';
 import { Lookup } from './lookup.nx';
 @UseInterceptor(ExitStatus)
@@ -291,14 +291,14 @@ print("typed errors passed")
 
 # The outer scope and its owned local must survive normal calls and unwind on throw.
 put("request.nx", "class Request {}")
-put("task.nx", """import { Scoped } from 'stdlib/di/scoped';
+put("task.nx", """import { Scoped } from '@naxus/di/scoped';
 import { Request } from './request.nx';
 import { Missing } from './missing.nx';
 @Scoped(Request) class Task {
   fail(): void {throw new Missing { message: "scoped" };}
 }""")
-scoped = """import { UseInterceptor } from 'stdlib/di/use-interceptor';
-import { AppScope } from 'stdlib/di/app-scope';
+scoped = """import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { AppScope } from '@naxus/di/app-scope';
 import { ExitStatus } from './exit-status.nx';
 import { Request } from './request.nx';
 import { Task } from './task.nx';
@@ -362,8 +362,8 @@ print("scope cleanup, reverse error order and mapper priority passed")
 
 # A gateway may override the routing policy without changing any route.
 put("users.nx", controller)
-put("custom.nx", """import { HttpRequest } from 'stdlib/http/http-request';
-import { HttpResponse } from 'stdlib/http/http-response';
+put("custom.nx", """import { HttpRequest } from '@naxus/http/http-request';
+import { HttpResponse } from '@naxus/http/http-response';
 class Custom {
   matches(req: HttpRequest, method: string, path: string, parameter: string): double {
     return 0.0;
@@ -373,7 +373,7 @@ class Custom {
   }
 }""")
 gateway = root / "gateway.nx"
-gateway.write_text("import { UseRouter } from 'stdlib/http/use-router';\n"
+gateway.write_text("import { UseRouter } from '@naxus/http/use-router';\n"
                    "import { Custom } from './custom.nx';\n" +
                    gateway.read_text().replace("@HttpCompose()", "@HttpCompose() @UseRouter(Custom)"))
 execute(app, "+Global -Global 410 " * 5, http=True)
@@ -401,7 +401,7 @@ request users done success 200 alice""", http=True)
 # Ordinary DI calls recover locally, including handle() on a non-HTTP service.
 put("broken.nx", "struct Broken { message: string; }")
 put("report.nx", "struct Report { value: string; }")
-imports = """import { Interceptor } from 'stdlib/di/interceptor';
+imports = """import { Interceptor } from '@naxus/di/interceptor';
 import { Broken } from './broken.nx';
 import { SecondError } from './second-error.nx';
 import { Report } from './report.nx';
@@ -421,7 +421,7 @@ recover = imports + """@Interceptor() class Recover {
   error(e: Broken): string { return e.message; }
 }"""
 put("recover.nx", recover)
-service = """import { UseInterceptor } from 'stdlib/di/use-interceptor';
+service = """import { UseInterceptor } from '@naxus/di/use-interceptor';
 import { Trace } from './trace.nx';
 import { Recover } from './recover.nx';
 import { Broken } from './broken.nx';
@@ -455,7 +455,7 @@ put("recover.nx", recover.replace('console.log("inner");', 'throw new Broken {me
 execute(calls, "outer cleanup outer-exact " * 3)
 put("recover.nx", recover.replace('console.log("after");', 'throw new Broken {message: "late"};'))
 execute(calls, failure + "late " + failure + "recovered " + failure + "late ")
-outer = """import { UseInterceptor } from 'stdlib/di/use-interceptor';
+outer = """import { UseInterceptor } from '@naxus/di/use-interceptor';
 import { Handler } from './handler.nx';
 """ + calls.replace("class App", "@UseInterceptor(Handler) class App").replace(
     "private worker: Worker", "private worker: Worker, private h: Handler")
@@ -470,7 +470,7 @@ put("recover.nx", recover)
 put("worker.nx", service.replace("@UseInterceptor(Recover)", "@UseInterceptor(Trace)"))
 reject(calls, "重複")
 put("pg-settings.nx", 'class PgSettings { conninfo() { return ""; } }')
-put("worker.nx", "import { PgSettings } from './pg-settings.nx';\nimport { Transactional } from 'stdlib/db/transactional';\n" +
+put("worker.nx", "import { PgSettings } from './pg-settings.nx';\nimport { Transactional } from '@naxus/db/transactional';\n" +
     service.replace("@UseInterceptor(Recover)", "@Transactional()"))
 reject(calls, "HTTP の入口")
 put("worker.nx", service.replace("@UseInterceptor(Trace)", "").replace("): string", "): Report")

@@ -1,0 +1,12 @@
+extern function nx_test_id(): int;
+extern function nx_test_status(): double;
+extern function nx_test_fail(message: string): void;
+extern function nx_test_stdout(): string;
+extern function nx_test_exit(): int;
+extern function nx_test_port(): int;
+extern function nx_test_hit(id: int): void;
+extern function nx_test_hits(id: int): int;
+extern function nx_test_unstubbed(message: string): void;
+extern function nx_test_cover(id: int): void;
+extern function nx_test_get(path: string): string;
+extern function nx_test_http_status(): int;

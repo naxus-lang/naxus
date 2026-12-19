@@ -111,7 +111,7 @@ if __name__ == '__main__':
     if '--multi' in sys.argv:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for folder in ('packages', 'stdlib', 'examples/web-pg'):
+            for folder in ('packages', 'examples/web-pg'):
                 copytree(folder, root/folder)
             config = root/'examples/web-pg/http-config.nx'
             base = config.read_text()

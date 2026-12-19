@@ -9,8 +9,8 @@ use naxus_syntax::{
 };
 use support::{TempNx, assert_check_err, assert_check_ok};
 
-const PG: &str = include_str!("../../../stdlib/db/pg.nx");
-const QUERY: &str = include_str!("../../../stdlib/db/pg-query.nx");
+const PG: &str = include_str!("../../../packages/@naxus/db/pg.nx");
+const QUERY: &str = include_str!("../../../packages/@naxus/db/pg-query.nx");
 
 #[test]
 fn check_examples_pg_main() {
@@ -72,7 +72,7 @@ fn repeated_projection_keeps_only_the_last_columns() {
 #[test]
 fn column_types_come_from_the_namespace_declarations_and_name_literal() {
     let mut p = example();
-    let schema = include_str!("../../../packages/naxus-db-orm/schema.nx")
+    let schema = include_str!("../../../packages/@naxus/orm/schema.nx")
         .replace("integer()", "number()")
         .replace("text()", "label()")
         .replace("table<", "define<");
@@ -204,7 +204,7 @@ fn invalid_field_maps_and_ambiguous_schema_fields_fail_before_codegen() {
         let err = resolve(&p).unwrap_err();
         assert!(err.contains(msg), "{definitions}: {err}");
     }
-    let schema = include_str!("../../../packages/naxus-db-orm/schema.nx");
+    let schema = include_str!("../../../packages/@naxus/orm/schema.nx");
     for (from, to, msg) in [
         ("new Column<Name, _>", "new Column<Row, _>", "mapFields"),
         ("_brand: index", "_brand: key", "int"),

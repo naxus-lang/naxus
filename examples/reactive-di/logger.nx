@@ -1,4 +1,4 @@
-import { Lifecycle } from 'stdlib/di/lifecycle';
+import { Lifecycle } from '@naxus/di/lifecycle';
 import { Events } from './events.nx';
 
 @Lifecycle()

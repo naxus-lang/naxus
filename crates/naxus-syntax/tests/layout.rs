@@ -85,8 +85,8 @@ fn invalid_queries_are_diagnosed_before_ir() {
 #[test]
 fn layout_roles_validate_operands_and_compatibility() {
     let t = TempNx::new("roles");
-    t.write("align.nx", include_str!("../../../stdlib/memory/align.nx"));
-    t.write("repr.nx", include_str!("../../../stdlib/memory/repr.nx"));
+    t.write("align.nx", include_str!("../../../packages/@naxus/memory/align.nx"));
+    t.write("repr.nx", include_str!("../../../packages/@naxus/memory/repr.nx"));
     let main = t.write(
         "main.nx",
         "import { Row } from './row.nx'; class App { run(){return 0.0;} }",

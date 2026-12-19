@@ -1,12 +1,12 @@
 import { ProbeRow } from './probe-row.nx';
-import { Pg } from 'packages/naxus-db-orm/async/pg';
-import { TransactionInterceptor } from 'packages/naxus-db-orm/async/transaction-interceptor';
-import { Transactional } from 'packages/naxus-db-orm/async/transactional';
-import { Controller } from 'stdlib/http/controller';
-import { Get } from 'stdlib/http/get';
-import { Post } from 'stdlib/http/post';
-import { HttpRequest } from 'stdlib/http/http-request';
-import { HttpResponse } from 'stdlib/http/http-response';
+import { Pg } from '@naxus/orm/async/pg';
+import { TransactionInterceptor } from '@naxus/orm/async/transaction-interceptor';
+import { Transactional } from '@naxus/orm/async/transactional';
+import { Controller } from '@naxus/http/controller';
+import { Get } from '@naxus/http/get';
+import { Post } from '@naxus/http/post';
+import { HttpRequest } from '@naxus/http/http-request';
+import { HttpResponse } from '@naxus/http/http-response';
 
 @Controller("/db")
 class DbController {

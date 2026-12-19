@@ -1,8 +1,8 @@
-import { UseInterceptor } from 'stdlib/di/use-interceptor';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
 import { RejectionHandler } from './rejection-handler.nx';
-import { StrictLayers } from 'packages/naxus-cqrs/strict-layers';
-import { Transactional } from 'stdlib/db/transactional';
-import { TransactionInterceptor } from 'stdlib/db/transaction-interceptor';
+import { StrictLayers } from '@naxus/cqrs/strict-layers';
+import { Transactional } from '@naxus/db/transactional';
+import { TransactionInterceptor } from '@naxus/db/transaction-interceptor';
 import { PgSettings } from './pg-settings.nx';
 import { QuerySettings } from './query-settings.nx';
 import { QueryBus } from './query-bus.nx';

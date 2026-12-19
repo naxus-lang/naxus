@@ -1,0 +1,11 @@
+import { Test, Expect } from '@naxus/test';
+import { GreetingService } from './greeting-service.nx';
+
+class GreetingServiceTest {
+  constructor(private greeting: GreetingService) {}
+
+  @Test("returns a greeting")
+  greetingText() {
+    Expect.equal(this.greeting.text(), "Hello, Naxus!");
+  }
+}

@@ -1,4 +1,4 @@
-import { Repr } from 'stdlib/memory/repr';
+import { Repr } from '@naxus/memory/repr';
 
 @Repr("C")
 struct Pair {

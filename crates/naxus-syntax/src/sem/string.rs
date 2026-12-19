@@ -86,7 +86,7 @@ impl StringMethod {
                     "substring の開始位置は終了位置以下にしてください",
                 ));
             }
-            register_error(ctx, "BoundsError", "stdlib/collections/bounds-error")?;
+            register_error(ctx, "BoundsError", "@naxus/collections/bounds-error")?;
         }
         Ok(result)
     }

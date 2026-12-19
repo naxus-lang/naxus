@@ -21,7 +21,7 @@ fn helper_method_does_not_block_a_folded_projection() {
 
 #[test]
 fn mixed_tables_and_duplicate_columns_are_rejected() {
-    let tags = r#"import { Schema } from 'packages/naxus-db-orm/schema.nx';
+    let tags = r#"import { Schema } from '@naxus/orm/schema.nx';
 namespace Tables { const tags = Schema.table("tags", { label: Schema.text() }); }
 "#;
     for (select, message) in [

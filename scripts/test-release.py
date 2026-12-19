@@ -1,0 +1,79 @@
+"""Offline release checks against the SDK built by package-mise."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import Mock
+
+import release
+
+os.chdir(release.ROOT)
+EXE = Path('out/sdk-target/release/naxus')
+VERSION = subprocess.check_output([EXE, '--version'], text=True).split()[1]
+ARCHIVE = Path('out/dist') / f'naxus-{VERSION}-macos-arm64.tar.gz'
+TAG = 'v' + VERSION
+SHA = 'a' * 40
+
+
+class ReleaseTests(unittest.TestCase):
+    def setUp(self):
+        self.files, self.notes = release.prepare(TAG, SHA, ARCHIVE, EXE)
+        self.env = dict(GITHUB_ACTIONS='true', GITHUB_EVENT_NAME='push',
+                        GITHUB_REPOSITORY=release.REPO, GITHUB_SHA=SHA,
+                        GITHUB_REF='refs/tags/' + TAG, GH_TOKEN='mock')
+        self.item = dict(tag_name=TAG, draft=True, prerelease=True, html_url='mock',
+                         assets=[dict(name=f.name, id=i) for i, f in enumerate(self.files)])
+
+    def simulate(self, *responses):
+        run = Mock(side_effect=responses)
+        release.draft(TAG, SHA, self.files, self.notes, self.env, run)
+        return run
+
+    def test_draft(self):
+        run = self.simulate(b'[[]]', json.dumps(dict(sha=SHA)), b'',
+                            json.dumps([[], [self.item]]), *(f.read_bytes() for f in self.files))
+        create = run.call_args_list[2]
+        self.assertEqual(create.args[:5], ('release', 'create', TAG, *map(str, self.files)))
+        for option in ['--draft', '--prerelease', '--latest=false', '--verify-tag']:
+            self.assertIn(option, create.args)
+        self.assertEqual(create.kwargs['input'], self.notes.encode())
+        self.assertIn('checksum=sha256:' + self.files[1].read_text().split()[0], self.notes)
+        self.assertIn('asset_pattern=' + ARCHIVE.name, self.notes)
+
+    def test_tag(self):
+        for tag in ['v0.1.0', 'v0.1.0-beta.1', TAG + 'x', 'v01.0.0-alpha.1', TAG + '0']:
+            with self.assertRaises(SystemExit):
+                release.prepare(tag, SHA, ARCHIVE, EXE)
+        for tag in ['v0.1.0-preview.1', 'v0.1.0-alpha.1']:
+            self.assertRegex(tag, '^' + release.TAG + '$')
+
+    def test_checksum(self):
+        with tempfile.TemporaryDirectory() as folder:
+            copy = Path(folder) / ARCHIVE.name
+            copy.write_bytes(b'changed')
+            copy.with_suffix('.gz.sha256').write_bytes(self.files[1].read_bytes())
+            with self.assertRaisesRegex(SystemExit, 'SHA-256'):
+                release.prepare(TAG, SHA, copy, EXE)
+
+    def test_context(self):
+        for key in self.env:
+            with self.subTest(key=key), self.assertRaises(SystemExit):
+                release.draft(TAG, SHA, self.files, self.notes, dict(self.env, **{key: ''}), Mock(side_effect=[]))
+
+    def test_existing_or_moved(self):
+        with self.assertRaisesRegex(SystemExit, 'already exists'):
+            self.simulate(json.dumps([[], [self.item]]))
+        with self.assertRaisesRegex(SystemExit, 'moved'):
+            self.simulate(b'[[]]', b'{"sha":"other"}')
+
+    def test_bad_upload(self):
+        for change in [dict(draft=False), dict(prerelease=False), dict(assets=[]), {}]:
+            with self.subTest(change=change), self.assertRaises(SystemExit):
+                self.simulate(b'[[]]', json.dumps(dict(sha=SHA)), b'',
+                              json.dumps([[dict(self.item, **change)]]), b'changed')
+
+
+if __name__ == '__main__':
+    unittest.main()

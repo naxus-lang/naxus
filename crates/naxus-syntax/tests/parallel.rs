@@ -50,14 +50,15 @@ fn worker_capture_restrictions() {
 fn atomic_only_needs_no_effects() {
     let fx = TempNx::new("thread-effects");
     for effect in ["NoOs", "NoHeap", "NoRuntime"] {
-        let path = format!("stdlib/effects/no-{}.nx", effect[2..].to_lowercase());
+        let import = format!("@naxus/effects/no-{}.nx", effect[2..].to_lowercase());
+        let path = format!("packages/{import}");
         fx.write(
             &path,
             &std::fs::read_to_string(format!("{}/../../{path}", env!("CARGO_MANIFEST_DIR")))
                 .unwrap(),
         );
         let src = |body: &str| {
-            fx.write("main.nx",&format!("import {{ {effect} }} from '{path}'; @{effect}() class App {{ run() {{ {body} return 0.0; }} }}"))
+            fx.write("main.nx",&format!("import {{ {effect} }} from '{import}'; @{effect}() class App {{ run() {{ {body} return 0.0; }} }}"))
         };
         assert_check_ok(&src("let x=new Atomic<int>(1); x.fetchAdd(1);"));
         assert_check_err(&src("Thread.scope(s => { s.spawn(() => 1); });"), &[effect]);

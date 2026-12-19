@@ -1,6 +1,6 @@
-import { HttpRouter } from 'stdlib/http/http-router';
-import { HttpRequest } from 'stdlib/http/http-request';
-import { HttpResponse } from 'stdlib/http/http-response';
+import { HttpRouter } from '@naxus/http/http-router';
+import { HttpRequest } from '@naxus/http/http-request';
+import { HttpResponse } from '@naxus/http/http-response';
 
 class ReportRouter {
   constructor(private standard: HttpRouter) {}

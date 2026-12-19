@@ -100,7 +100,7 @@ with TemporaryDirectory(dir=ROOT/"target") as tmp:
     assert "nx_async_" not in ir.read_text()
     for name in ("NoHeap","NoOs","NoRuntime"):
         path = {"NoHeap":"no-heap","NoOs":"no-os","NoRuntime":"no-runtime"}[name]
-        compile_case(f"import {{ {name} }} from 'stdlib/effects/{path}.nx';"+
+        compile_case(f"import {{ {name} }} from '@naxus/effects/{path}.nx';"+
                      app("await Task.sleep(1);").replace("async run",f"@{name}() async run"),reject=name)
     compile_case(app('await Task.writeTextAsync("input","a");'),"--entry","baremetal","--async-driver","clock",reject="時計ドライバ")
     compile_case("""class App {
@@ -222,15 +222,15 @@ fs.add((n:int)=>n*offset);
 for(let f of fs){console.log(f(2));}
 return 0.0;}}
 ""","6 8")
-    (d/"fallback.nx").write_text("""import { Interceptor } from 'stdlib/di/interceptor';
+    (d/"fallback.nx").write_text("""import { Interceptor } from '@naxus/di/interceptor';
 @Interceptor()
 class Fallback {
   error(e: Error): string { return "fallback"; }
 }
 """)
     (d/"input").write_text("alpha\nbeta")
-    check("DI and recovery", """import { AsyncFiles } from 'stdlib/io/async-files';
-import { UseInterceptor } from 'stdlib/di/use-interceptor';
+    check("DI and recovery", """import { AsyncFiles } from '@naxus/io/async-files';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
 import { Fallback } from './fallback.nx';
 
 class App {

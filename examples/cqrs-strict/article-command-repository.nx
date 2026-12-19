@@ -2,9 +2,9 @@ import { Article } from './article.nx';
 import { CreateArticle } from './create-article.nx';
 import { UpdateArticle } from './update-article.nx';
 import { ArticleRejected } from './article-rejected.nx';
-import { DatabaseError } from 'packages/naxus-cqrs/pg/database-error.nx';
-import { CommandRepository } from 'packages/naxus-cqrs/command-repository';
-import { CommandDb } from 'packages/naxus-cqrs/pg/command-db';
+import { DatabaseError } from '@naxus/cqrs/pg/database-error.nx';
+import { CommandRepository } from '@naxus/cqrs/command-repository';
+import { CommandDb } from '@naxus/cqrs/pg/command-db';
 
 @CommandRepository()
 class ArticleCommandRepository {

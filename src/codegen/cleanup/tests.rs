@@ -6,7 +6,7 @@ use std::{fs, path::Path, process::Command};
 fn fixture() -> Program {
     let mut p = load_program(Path::new("examples/pg/main.nx")).unwrap();
     let FileDecl::Struct(response) =
-        parse_source_file(include_str!("../../../stdlib/http/http-response.nx"))
+        parse_source_file(include_str!("../../../packages/@naxus/http/http-response.nx"))
             .unwrap()
             .decl
     else {

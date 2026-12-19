@@ -91,7 +91,7 @@ class App {
  return 0.0;
 }}
 """, "1 2 12 3 3 32 5 34 7")
-    case("""import { ReactiveError } from 'stdlib/reactive/reactive-error';
+    case("""import { ReactiveError } from '@naxus/reactive/reactive-error';
 class App { run(){
 let s=new Subject<int>();
 s.subscribe({next:x=>console.log(x),error:e=>console.log(e.code),complete:()=>console.log(100)});

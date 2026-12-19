@@ -37,6 +37,9 @@ pub fn load_program(entry: &Path) -> Result<Program, String> {
 
 /// Hooks see the raw, unbound AST and each import in declaration order.
 pub trait SourceLoader {
+    fn test_entry(&self) -> Option<&Path> {
+        None
+    }
     fn load_source(&mut self, path: &Path) -> Result<crate::ast::SourceFile, String> {
         let source = self
             .read(path)
@@ -77,7 +80,9 @@ pub fn load_with(entry: &Path, loader: &mut dyn SourceLoader) -> Result<Program,
     let entry = entry
         .canonicalize()
         .map_err(|_| format!("入力を解決できません: {}", entry.display()))?;
-    if entry.file_name().and_then(|s| s.to_str()) != Some(ENTRY_FILE) {
+    if entry.file_name().and_then(|s| s.to_str()) != Some(ENTRY_FILE)
+        && loader.test_entry() != Some(entry.as_path())
+    {
         return Err(format!(
             "エントリは {ENTRY_FILE} にしてください（指定: {}）",
             entry.display()
@@ -109,7 +114,7 @@ pub fn load_with(entry: &Path, loader: &mut dyn SourceLoader) -> Result<Program,
         &mut loaded_files,
     )?;
     if classes.values().any(crate::di::class_uses_pg) {
-        let path = "stdlib/db/legacy-pg.nx";
+        let path = "@naxus/db/legacy-pg.nx";
         let file = resolve_import_path(&entry, path, false)?;
         loader.imported(&entry, path, false, std::slice::from_ref(&file));
         load_file(
@@ -225,7 +230,9 @@ fn directory_files(dir: &Path) -> Result<Vec<PathBuf>, String> {
         if entry.file_type().map_err(error)?.is_file()
             && entry.path().extension().is_some_and(|e| e == "nx")
         {
-            files.push(entry.path());
+            if !crate::manifest::test_path(&entry.path()) {
+                files.push(entry.path());
+            }
         }
     }
     files.sort();
@@ -265,7 +272,12 @@ fn load_file(
     let mut imports = HashSet::new();
     match &unit.decl {
         FileDecl::Class(class) => {
-            validate_type_name_for_file(&canonical, &class.name)?;
+            if class.decorators.iter().any(|d| d.name == "#Mock") {
+                return Err(format!("{}: @Mock() はテスト専用です", path.display()));
+            }
+            if loader.test_entry() != Some(canonical.as_path()) {
+                validate_type_name_for_file(&canonical, &class.name)?;
+            }
             if classes.contains_key(&class.name) {
                 return Err(format!("クラス名が重複しています: {}", class.name));
             }
@@ -348,14 +360,16 @@ fn load_file(
     }
 
     let mut edges = Vec::new();
+    let declarations = expand_official(unit.imports);
     let mut prepared = loader
-        .prepare_imports(&canonical, &unit.imports)
+        .prepare_imports(&canonical, &declarations)
         .into_iter();
-    for import in unit.imports {
+    for import in declarations {
         let directory = import.names.is_empty();
         let files = prepared
             .next()
-            .unwrap_or_else(|| import_files(&canonical, &import.path, directory))?;
+            .unwrap_or_else(|| import_files(&canonical, &import.path, directory))
+            .map_err(|e| import_error(&canonical, &import.path, e))?;
         loader.imported(&canonical, &import.path, directory, &files);
         for resolved in files {
             let names = if !directory {
@@ -795,6 +809,22 @@ fn expected_type_from_path(path: &Path) -> Result<String, String> {
     Ok(kebab_stem_to_class(stem))
 }
 
+/// The SDK is relocatable. Never infer a runtime location from the caller's cwd.
+pub fn sdk_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let bin = exe.parent()?;
+    let root = if bin.ends_with("bin") {
+        bin.parent()?
+    } else if bin.ends_with("target/debug") || bin.ends_with("target/release") {
+        bin.parent()?.parent()?
+    } else {
+        return None;
+    };
+    root.join("runtime/naxus_rt.c")
+        .is_file()
+        .then(|| root.to_owned())
+}
+
 fn find_repo_subdir(start: &Path, name: &str) -> Option<PathBuf> {
     let mut dir = start.to_path_buf();
     loop {
@@ -803,22 +833,79 @@ fn find_repo_subdir(start: &Path, name: &str) -> Option<PathBuf> {
             return Some(sub);
         }
         if !dir.pop() {
-            return None;
+            return sdk_root()
+                .or_else(|| {
+                    // The language server may run outside the SDK.
+                    let path = std::env::var_os("PATH")?;
+                    std::env::split_paths(&path)
+                        .filter(|d| d.is_absolute())
+                        .find_map(|d| {
+                            let exe = d.join("naxus").canonicalize().ok()?;
+                            let root = exe.parent()?.parent()?;
+                            root.join("runtime/naxus_rt.c")
+                                .is_file()
+                                .then(|| root.to_owned())
+                        })
+                })
+                .map(|root| root.join(name))
+                .filter(|p| p.is_dir());
         }
     }
 }
 
-fn find_stdlib_root(start: &Path) -> Option<PathBuf> {
-    find_repo_subdir(start, "stdlib")
+pub(crate) fn is_official_source(from: &Path, path: &Path) -> bool {
+    from.parent()
+        .and_then(|parent| find_repo_subdir(parent, "packages/@naxus"))
+        .and_then(|root| root.canonicalize().ok())
+        .is_some_and(|root| path.starts_with(root))
 }
 
-fn find_packages_root(start: &Path) -> Option<PathBuf> {
-    find_repo_subdir(start, "packages")
+// Expand named package imports before parallel loading and cache tracking so
+// only the selected declarations and their transitive imports are read.
+fn expand_official(imports: Vec<crate::ast::ImportDecl>) -> Vec<crate::ast::ImportDecl> {
+    use crate::ast::ImportDecl;
+    let grouped = |i: &ImportDecl| {
+        !i.names.is_empty()
+            && i.path
+                .strip_prefix("@naxus/")
+                .is_some_and(|p| !p.contains('/'))
+    };
+    if !imports.iter().any(grouped) {
+        return imports;
+    }
+    let mut expanded = Vec::with_capacity(imports.len());
+    for i in imports {
+        if grouped(&i) {
+            for name in i.names {
+                expanded.push(ImportDecl {
+                    path: format!("{}/{}", i.path, class_to_kebab_stem(&name)),
+                    names: vec![name],
+                });
+            }
+        } else {
+            expanded.push(i);
+        }
+    }
+    expanded
 }
 
-/// Repeat the same search and directory expansion when validating a cached build.
+fn import_error(from: &Path, import: &str, error: String) -> String {
+    use crate::lexer::{Lexer, Token};
+    if let Ok(source)=std::fs::read_to_string(from)
+        && let Ok(tokens)=Lexer::new(&source).tokenize()
+        && let Some(pair)=tokens.windows(2).find(|pair|matches!((&pair[0].token,&pair[1].token),(Token::From,Token::StringLiteral(p)) if p==import || (p.starts_with("@naxus/") && import.starts_with(&format!("{p}/"))))){
+        let pos=pair[1].span;
+        let prefix=format!("{}: ",from.display());
+        return format!("{}:{}:{}: {}",from.display(),pos.line,pos.col,error.strip_prefix(&prefix).unwrap_or(&error))
+    }
+    error
+}
+
 pub fn import_files(from: &Path, path: &str, directory: bool) -> Result<Vec<PathBuf>, String> {
     let resolved = resolve_import_path(from, path, directory)?;
+    if crate::manifest::test_path(&resolved) {
+        return Err(format!("テストファイルは import できません: {path}"));
+    }
     if directory {
         directory_files(&resolved)
     } else {
@@ -835,26 +922,56 @@ fn resolve_import_path(
         .parent()
         .ok_or_else(|| "import の基準ディレクトリがありません".to_string())?;
 
-    let candidate = if let Some(rest) = import_path.strip_prefix("stdlib/") {
-        let stdlib = find_stdlib_root(parent).ok_or_else(|| {
-            format!(
-                "{}: import 'stdlib/…' を解決できません（リポジトリ直下の stdlib/ が見つかりません）",
-                from_file.display()
-            )
-        })?;
-        let mut path = stdlib.join(rest);
-        if !directory && path.extension().is_none() {
-            path.set_extension("nx");
+    if import_path == "@naxus/test" || import_path.starts_with("@naxus/test/") {
+        return Err("@naxus/test はテスト専用です".into());
+    }
+    if !import_path.starts_with(['.', '/'])
+        && !import_path.starts_with("@naxus/")
+        && !import_path.starts_with("stdlib/")
+        && !import_path.starts_with("packages/")
+    {
+        if let Some(p) = crate::manifest::Project::discover(parent)?
+            && let Some(file) = p.resolve(from_file, import_path, directory)?
+        {
+            return Ok(file);
         }
-        path
-    } else if let Some(rest) = import_path.strip_prefix("packages/") {
-        let packages = find_packages_root(parent).ok_or_else(|| {
-            format!(
-                "{}: import 'packages/…' を解決できません（リポジトリ直下の packages/ が見つかりません）",
+        if import_path.starts_with('@') {
+            return Err(format!("未定義の別名または依存: {import_path}"));
+        }
+    }
+    let obsolete = import_path
+        .strip_prefix("stdlib/")
+        .or_else(|| import_path.strip_prefix("packages/naxus-"));
+    if let Some(old) = obsolete {
+        let new = old
+            .strip_prefix("db-orm/")
+            .map(|p| format!("orm/{p}"))
+            .unwrap_or_else(|| old.to_owned());
+        return Err(format!(
+            "{}: import '{import_path}' は廃止されました。'@naxus/{new}' を使用してください",
+            from_file.display()
+        ));
+    }
+    if import_path.starts_with("packages/") {
+        return Err(format!(
+            "{}: import '{import_path}' は廃止されました。公式パッケージは '@naxus/…' を使用してください",
+            from_file.display()
+        ));
+    }
+    let candidate = if let Some(rest) = import_path.strip_prefix("@naxus/") {
+        if rest
+            .split('/')
+            .any(|part| matches!(part, "" | "." | "..") || part.contains('\\'))
+        {
+            return Err(format!(
+                "{}: 不正な公式 import '{import_path}'",
                 from_file.display()
-            )
+            ));
+        }
+        let root = find_repo_subdir(parent, "packages/@naxus").ok_or_else(|| {
+            format!("{}: import '{import_path}' を解決できません（SDK の packages/@naxus が見つかりません）", from_file.display())
         })?;
-        let mut path = packages.join(rest);
+        let mut path = root.join(rest);
         if !directory && path.extension().is_none() {
             path.set_extension("nx");
         }
@@ -865,7 +982,7 @@ fn resolve_import_path(
 
     candidate.canonicalize().map_err(|_| {
         format!(
-            "{}: import を解決できません: '{import_path}'（{} が見つかりません。`stdlib/…` / `packages/…` / `./foo.nx` を確認してください）",
+            "{}: import を解決できません: '{import_path}'（{} が見つかりません。`@naxus/…` / `./foo.nx` を確認してください）",
             from_file.display(),
             candidate.display()
         )

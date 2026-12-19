@@ -44,7 +44,6 @@ def instrument(main, prefix, body, count, expected, floating=False):
 
 
 def workloads(root):
-    copytree(ROOT / "stdlib", root / "stdlib")
     copytree(ROOT / "packages", root / "packages")
     for name in ("compiler-mini", "cqrs", "bench"):
         copytree(ROOT / "examples" / name, root / name)

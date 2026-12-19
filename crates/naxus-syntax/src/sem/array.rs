@@ -181,7 +181,7 @@ impl Extents {
 }
 
 pub(super) fn bounds_error(ctx: &mut MethodTypes<'_>) -> Result<(), Diagnostic> {
-    super::types::register_error(ctx, "BoundsError", "stdlib/collections/bounds-error")
+    super::types::register_error(ctx, "BoundsError", "@naxus/collections/bounds-error")
 }
 
 pub(super) fn check_index(

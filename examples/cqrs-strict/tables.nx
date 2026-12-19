@@ -1,4 +1,4 @@
-import { Schema } from 'packages/naxus-db-orm/schema';
+import { Schema } from '@naxus/orm/schema';
 
 namespace Tables {
   const articles = Schema.table("articles", {

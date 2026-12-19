@@ -1,4 +1,4 @@
-import { QueryHandler } from 'packages/naxus-cqrs/query-handler';
+import { QueryHandler } from '@naxus/cqrs/query-handler';
 import { GetUser } from '../messages/get-user.nx';
 
 @QueryHandler()

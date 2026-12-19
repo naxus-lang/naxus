@@ -39,7 +39,7 @@ def compare(example, opt, stack=False, expected_hits=None):
 
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
-    for folder in ("examples", "stdlib", "packages"):
+    for folder in ("examples", "packages",):
         copytree(ROOT / folder, root / folder)
     builder = Builder(ROOT / "target/release/naxus", root / "objects")
     links = []

@@ -1,5 +1,5 @@
-import { UseInterceptor } from 'stdlib/di/use-interceptor';
-import { HttpRequest } from 'stdlib/http/http-request';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { HttpRequest } from '@naxus/http/http-request';
 import { AccessLog } from './access-log.nx';
 import { UserController } from './user-controller.nx';
 

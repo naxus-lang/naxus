@@ -1,5 +1,5 @@
-import { Interceptor } from 'stdlib/di/interceptor';
-import { DecimalError } from 'stdlib/math/decimal-error';
+import { Interceptor } from '@naxus/di/interceptor';
+import { DecimalError } from '@naxus/math/decimal-error';
 
 @Interceptor()
 class Errors {

@@ -1,4 +1,4 @@
-import { AppScope } from 'stdlib/di/app-scope';
+import { AppScope } from '@naxus/di/app-scope';
 import { HttpRequestScope } from './http-request-scope.nx';
 import { AppConfig } from './app-config.nx';
 import { CacheReader } from './cache-reader.nx';

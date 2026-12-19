@@ -1,4 +1,4 @@
-import { QueryHandler } from 'packages/naxus-cqrs/query-handler.nx';
+import { QueryHandler } from '@naxus/cqrs/query-handler.nx';
 import { ArticleQueryService } from '../article-query-service.nx';
 import { FindArticle } from '../find-article.nx';
 import { Article } from '../article.nx';

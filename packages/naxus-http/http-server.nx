@@ -1,7 +1,0 @@
-import { Routes } from './routes.nx';
-import { HttpRequest } from 'stdlib/http/http-request';
-import { HttpResponse } from 'stdlib/http/http-response';
-import { ProvideHttp } from './provide-http.nx';
-
-@Routes()
-class HttpServer {}

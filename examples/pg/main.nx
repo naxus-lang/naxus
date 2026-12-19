@@ -1,6 +1,6 @@
 import { PgSettings } from './pg-settings.nx';
-import { Transactional } from 'stdlib/db/transactional.nx';
-import { TransactionInterceptor } from 'stdlib/db/transaction-interceptor.nx';
+import { Transactional } from '@naxus/db/transactional.nx';
+import { TransactionInterceptor } from '@naxus/db/transaction-interceptor.nx';
 import { PgService } from './pg-service.nx';
 
 class App {

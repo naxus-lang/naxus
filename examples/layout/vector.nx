@@ -1,5 +1,5 @@
-import { Repr } from 'stdlib/memory/repr';
-import { Align } from 'stdlib/memory/align';
+import { Repr } from '@naxus/memory/repr';
+import { Align } from '@naxus/memory/align';
 
 @Repr("C")
 @Align(16)

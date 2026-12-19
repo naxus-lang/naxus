@@ -23,7 +23,9 @@ fn main() {
     let mut hash = Sha256::new();
     for path in [
         "src",
-        "stdlib/http/http-router.nx",
+        "backend/VERSION",
+        "backend/llvm.c",
+        "packages/@naxus/http/http-router.nx",
         "crates/naxus-syntax/src",
         "Cargo.toml",
         "Cargo.lock",

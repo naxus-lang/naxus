@@ -12,6 +12,7 @@ mod sem;
 
 pub mod ast;
 pub mod diagnostic;
+pub mod manifest;
 
 pub use diagnostic::DiagnosticSeverity;
 pub use lex::lexer;
@@ -60,4 +61,5 @@ pub use layout::{format_di_graph, storage_report};
 pub use load::load_program;
 pub use parse::parse_source_file;
 
+pub mod testing;
 pub mod visit;

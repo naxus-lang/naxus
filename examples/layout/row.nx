@@ -1,5 +1,5 @@
 import { Vector } from './vector.nx';
-import { Repr } from 'stdlib/memory/repr';
+import { Repr } from '@naxus/memory/repr';
 
 @Repr("C")
 struct Row {

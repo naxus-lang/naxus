@@ -9,7 +9,8 @@ name = "naxus_syntax"
 path = "src/lib.rs"
 
 [features]
-serialization = ["dep:serde"]
+serialization = []
 
 [dependencies]
-serde = { version = "1", features = ["derive"], optional = true }
+serde = { version = "1", features = ["derive"] }
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }

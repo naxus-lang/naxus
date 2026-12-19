@@ -32,7 +32,7 @@ fn fixture() -> TempNx {
     ] {
         let class = naxus_syntax::naming::kebab_stem_to_class(name);
         imports.push_str(&format!(
-            "import {{ {class} }} from '{}/packages/naxus-cqrs/{name}.nx';\n",
+            "import {{ {class} }} from '{}/packages/@naxus/cqrs/{name}.nx';\n",
             root.display()
         ));
     }
@@ -46,7 +46,7 @@ fn fixture() -> TempNx {
         ("UseInterceptor", "di/use-interceptor"),
     ] {
         imports.push_str(&format!(
-            "import {{ {name} }} from '{}/stdlib/{path}.nx';\n",
+            "import {{ {name} }} from '{}/packages/@naxus/{path}.nx';\n",
             root.display()
         ));
     }

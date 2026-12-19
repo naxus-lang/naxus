@@ -64,11 +64,11 @@ def test(app, cert):
 
 
 def prepare(root, cert, key):
-    for folder in ('packages', 'stdlib', 'examples/web'):
+    for folder in ('packages', 'examples/web'):
         copytree(folder, root/folder)
     config = root/'examples/web/http-config.nx'
-    config.write_text(f"""import {{ HttpOptions }} from 'packages/naxus-http/http-options';
-import {{ HttpsOptions }} from 'packages/naxus-http/https-options';
+    config.write_text(f"""import {{ HttpOptions }} from '@naxus/http/http-options';
+import {{ HttpsOptions }} from '@naxus/http/https-options';
 class HttpConfig {{
   constructor(private http: HttpOptions, private https: HttpsOptions) {{}}
   configure(): void {{

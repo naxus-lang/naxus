@@ -1,0 +1,10 @@
+import { HttpRouter } from '@naxus/http/http-router';
+import { nx_sse_start, nx_sse_emit, nx_sse_event } from './sse-ffi.nx';
+
+@decorator()
+class Sse {
+  constructor(path: string) {}
+  describe() {
+    return new RouteRole { method: "GET", path: "path", stream: "sse", router: "HttpRouter" };
+  }
+}

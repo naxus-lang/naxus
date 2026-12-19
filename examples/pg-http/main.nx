@@ -1,7 +1,7 @@
 import { PgSettings } from '../pg/pg-settings.nx';
 import { HttpGateway } from './http-gateway.nx';
-import { HttpRequest } from 'stdlib/http/http-request';
-import { HttpResponse } from 'stdlib/http/http-response';
+import { HttpRequest } from '@naxus/http/http-request';
+import { HttpResponse } from '@naxus/http/http-response';
 
 class App {
   constructor(private http: HttpGateway) {}

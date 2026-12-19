@@ -1,4 +1,4 @@
-import { Scoped } from 'stdlib/di/scoped';
+import { Scoped } from '@naxus/di/scoped';
 import { RequestScope } from './request-scope.nx';
 import { Events } from './events.nx';
 

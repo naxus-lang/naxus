@@ -53,7 +53,7 @@ def build(repo, temp, out, ref=None):
 
 
 def inputs(repo, root, quick, sizes, steps, shared, scale_only):
-    for folder in ("stdlib", "packages"):
+    for folder in ("packages",):
         shutil.copytree(repo / folder, root / folder)
     cases = {}
     names = ["bench", "compiler-mini"]

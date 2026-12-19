@@ -145,7 +145,7 @@ elif suite == "generic-methods":
 
     for name in ("article", "article-row"):
         put(name + ".nx", Path("examples/cqrs-strict", name + ".nx").read_text())
-    put("database-error.nx", Path("packages/naxus-cqrs/pg/database-error.nx").read_text())
+    put("database-error.nx", Path("packages/@naxus/cqrs/pg/database-error.nx").read_text())
     repository = Path("examples/cqrs-strict/article-query-repository.nx").read_text()
     decoder = repository[repository.index("  decodeRows<"):repository.index("  firstId(")]
     app = """import { Article } from './article.nx';
@@ -165,13 +165,13 @@ elif suite == "generic-methods":
     }"""
     ir = execute(app, "27\n0\n")
     assert definitions(ir, "App_decodeRows") == 2
-    put("decode-errors.nx", """import { Interceptor } from 'stdlib/di/interceptor';
+    put("decode-errors.nx", """import { Interceptor } from '@naxus/di/interceptor';
     import { DatabaseError } from './database-error.nx';
     @Interceptor()
     class DecodeErrors {
       error(e: DatabaseError): double { console.log(e.operation); return 1.0; }
     }""")
-    invalid = app.replace("class App {", """import { UseInterceptor } from 'stdlib/di/use-interceptor';
+    invalid = app.replace("class App {", """import { UseInterceptor } from '@naxus/di/use-interceptor';
     import { DecodeErrors } from './decode-errors.nx';
     class App {
       constructor(private errors: DecodeErrors) {}""")
@@ -305,13 +305,13 @@ elif suite == "enums":
     assert "@naxus_json_decode_list_Record(" in ir
     assert ir.count("call i64 @App_marker(") == 1
     put("failure.nx", "struct Failure { reason: string; }")
-    put("errors.nx", """import { Interceptor } from 'stdlib/di/interceptor';
+    put("errors.nx", """import { Interceptor } from '@naxus/di/interceptor';
     import { Failure } from './failure.nx';
     @Interceptor() class Errors {
       error(e: Failure): double { console.log(e.reason); return 1.0; }
     }""")
     app = """import { ArticleFilter } from './article-filter.nx';
-    import { UseInterceptor } from 'stdlib/di/use-interceptor';
+    import { UseInterceptor } from '@naxus/di/use-interceptor';
     import { Failure } from './failure.nx';
     import { Errors } from './errors.nx';
     class App {
@@ -389,8 +389,8 @@ elif suite == "arrays":
       }
     }""", "9\n1\n1\n1\nframe\n1\n3\n0\n0\n3\n0\n8\n1.25\n")
     assert "[3 x i8]" in ir and "call void @llvm.memcpy" in ir
-    put("errors.nx", """import { Interceptor } from 'stdlib/di/interceptor';
-    import { BoundsError } from 'stdlib/collections/bounds-error';
+    put("errors.nx", """import { Interceptor } from '@naxus/di/interceptor';
+    import { BoundsError } from '@naxus/collections/bounds-error';
     @Interceptor()
     class Errors {
       error(e: BoundsError): double { console.log(e.code); return 9.0; }
@@ -402,7 +402,7 @@ elif suite == "arrays":
         ("a.slice(i, 0).length()", 2), ("a.slice(1, i + 1).length()", 2),
         ("this.write(-i)", 1),
     ]:
-        execute("""import { UseInterceptor } from 'stdlib/di/use-interceptor';
+        execute("""import { UseInterceptor } from '@naxus/di/use-interceptor';
         import { Errors } from './errors.nx';
         import { Partial } from './partial.nx';
         class App {
@@ -690,13 +690,13 @@ elif suite == "strings":
       }
     }""", "0\n0\n65\n1\n1\n233\n3\n2\n26085\n6\n3\n66560\n10\n4\n-1\n"
           "-1\n-1\n-1\n-1\n-1\n\n\n0\n1\n𐐀\n日𐐀\n66560\n-1\n1\n2\n0\n-1\n1\n")
-    put("errors.nx", """import { Interceptor } from 'stdlib/di/interceptor';
-        import { BoundsError } from 'stdlib/collections/bounds-error';
+    put("errors.nx", """import { Interceptor } from '@naxus/di/interceptor';
+        import { BoundsError } from '@naxus/collections/bounds-error';
         @Interceptor() class Errors {
           error(e: BoundsError): double { console.log(e.code); return 7.0; }
         }""")
     put("pair.nx", "struct Pair { first: string; second: string; }")
-    app = """import { UseInterceptor } from 'stdlib/di/use-interceptor';
+    app = """import { UseInterceptor } from '@naxus/di/use-interceptor';
     import { Pair } from './pair.nx';
     import { Errors } from './errors.nx';
     class App {

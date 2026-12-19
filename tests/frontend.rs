@@ -90,7 +90,7 @@ fn qualified_constants_require_a_local_import_and_aliases_are_lexical() {
             "main.nx",
             &format!(
                 r#"
-        import {{ Pg }} from 'stdlib/db/pg.nx';
+        import {{ Pg }} from '@naxus/db/pg.nx';
         import {{ PgSettings }} from './pg-settings.nx';
         import {{ Other }} from './other.nx';
         import {{ Bridge }} from './bridge.nx';
@@ -184,14 +184,14 @@ fn overloaded_error_handlers_require_distinct_borrowed_structs_or_error() {
     let p = Project::new("handlers");
     p.write(
         "main.nx",
-        r#"import { UseInterceptor } from 'stdlib/di/use-interceptor';
+        r#"import { UseInterceptor } from '@naxus/di/use-interceptor';
 import { Handler } from './handler.nx';
 @UseInterceptor(Handler) class App {
   constructor(private handler: Handler) {}
   run() {return 0.0;}
 }"#,
     );
-    let handler = r#"import { Interceptor } from 'stdlib/di/interceptor';
+    let handler = r#"import { Interceptor } from '@naxus/di/interceptor';
 @Interceptor() class Handler {
   error(): void {}
   error(e: Error) {return 7.0;}

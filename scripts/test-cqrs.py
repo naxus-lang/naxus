@@ -27,7 +27,7 @@ with TemporaryDirectory(dir='out') as tmp:
     # Adding a file extends the bus without editing the bus class.
     project = copytree('examples/cqrs', root / 'extended')
     (project / 'queries/count-handler.nx').write_text("""
-import { QueryHandler } from 'packages/naxus-cqrs/query-handler';
+import { QueryHandler } from '@naxus/cqrs/query-handler';
 import { CreateUser } from '../messages/create-user.nx';
 @QueryHandler() class CountHandler {
   handle(query: CreateUser): int { return 10; }
@@ -40,7 +40,7 @@ import { CreateUser } from '../messages/create-user.nx';
     execute(project, (project / 'expected.stdout').read_text() + '10\n')
     main.write_text(original)
     (project / 'queries/count-handler.nx').write_text("""
-import { QueryHandler } from 'packages/naxus-cqrs/query-handler';
+import { QueryHandler } from '@naxus/cqrs/query-handler';
 import { GetUser } from '../messages/get-user.nx';
 @QueryHandler() class CountHandler {
   handle(query: GetUser): int { return 10; }

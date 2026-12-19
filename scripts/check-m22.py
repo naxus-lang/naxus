@@ -139,11 +139,11 @@ with TemporaryDirectory(dir=ROOT / "target") as tmp:
         let values=await Task.all(xs.map(x=>this.work(x)));
         console.log(values[0]+values[1]);return 0.0;}
     }""","0 1 2 3 4 30",track=True)
-    (d/"trace.nx").write_text("""import { Interceptor } from 'stdlib/di/interceptor';
+    (d/"trace.nx").write_text("""import { Interceptor } from '@naxus/di/interceptor';
     @Interceptor() class Trace {
       before():void{console.log(0);} after():void{console.log(9);}
     }""")
-    check_case(d, "interceptor", """import { UseInterceptor } from 'stdlib/di/use-interceptor';
+    check_case(d, "interceptor", """import { UseInterceptor } from '@naxus/di/use-interceptor';
     import { Trace } from './trace.nx';
     class App {
       constructor(private trace:Trace){}

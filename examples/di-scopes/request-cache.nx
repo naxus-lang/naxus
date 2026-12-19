@@ -1,4 +1,4 @@
-import { Scoped } from 'stdlib/di/scoped';
+import { Scoped } from '@naxus/di/scoped';
 import { HttpRequestScope } from './http-request-scope.nx';
 
 @Scoped(HttpRequestScope)

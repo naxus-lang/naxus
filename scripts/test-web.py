@@ -215,7 +215,7 @@ if __name__ == '__main__':
     if '--limits' in sys.argv:
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for folder in ('packages', 'stdlib', 'examples/web'):
+            for folder in ('packages', 'examples/web'):
                 copytree(folder, root/folder)
             config = root/'examples/web/http-config.nx'
             feed = root/'examples/web/feed-controller.nx'

@@ -1,5 +1,5 @@
 import { PgSettings } from '../pg-settings.nx';
-import { StrictLayers } from 'packages/naxus-cqrs/strict-layers';
+import { StrictLayers } from '@naxus/cqrs/strict-layers';
 import { QuerySettings } from '../query-settings.nx';
 import { ArticleController } from './article-controller.nx';
 

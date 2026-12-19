@@ -11,7 +11,7 @@ fn example() -> Program {
     // A nonzero offset catches accidental reliance on the first word of a class.
     replace_class(
         &mut program,
-        &include_str!("../../stdlib/db/pg.nx").replace(
+        &include_str!("../../packages/@naxus/db/pg.nx").replace(
             "private handle:",
             "private counter: double; private handle:",
         ),
@@ -38,7 +38,7 @@ fn query_is_folded_from_the_library_body_and_never_crosses_ffi() {
     let mut p = example();
     replace_class(
         &mut p,
-        &include_str!("../../stdlib/db/pg-query.nx").replace(
+        &include_str!("../../packages/@naxus/db/pg-query.nx").replace(
             "this.table.sqlIdentifier.replaceAll('\"', '\"\"') + '\"'",
             "this.table.sqlIdentifier.replaceAll('\"', '\"\"') + '\" LIMIT 2'",
         ),
@@ -111,7 +111,7 @@ fn unhandled_query_statements_are_not_silently_erased() {
     let mut p = example();
     replace_class(
         &mut p,
-        &include_str!("../../stdlib/db/pg-query.nx")
+        &include_str!("../../packages/@naxus/db/pg-query.nx")
             .replace("return this;", "console.log(1.0); return this;"),
     );
     let err = emit_module(&p, DiStorage::Arena).unwrap_err();

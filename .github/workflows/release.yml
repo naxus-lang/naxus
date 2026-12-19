@@ -1,0 +1,31 @@
+name: Prepare Naxus prerelease draft
+on:
+  push:
+    tags:
+      - 'v[0-9]*.[0-9]*.[0-9]*-preview.[0-9]*'
+      - 'v[0-9]*.[0-9]*.[0-9]*-alpha.[0-9]*'
+permissions: {}
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  draft:
+    if: github.repository == 'naxus-lang/naxus-compiler' && !github.event.deleted && github.event.created
+    permissions:
+      contents: write
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Require a tagged main commit
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - uses: ./.github/actions/verify-sdk
+      - name: Create a draft only and verify its uploaded files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B scripts/release.py --draft

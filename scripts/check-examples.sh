@@ -19,3 +19,6 @@ while IFS= read -r -d '' file; do
 done < <(find examples -name main.nx -type f -print0)
 test "$count" -gt 0
 echo "$count examples passed"
+if [[ "$(uname -sm)" == "Darwin arm64" ]]; then
+  python3 -B scripts/check-llvm.py
+fi

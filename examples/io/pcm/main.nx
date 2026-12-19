@@ -1,4 +1,4 @@
-import { Files } from 'stdlib/io/files';
+import { Files } from '@naxus/io/files';
 import { TruncatedSample } from './truncated-sample.nx';
 
 // Signed 16-bit little-endian mono PCM. A read may stop between two bytes

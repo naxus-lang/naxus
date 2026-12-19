@@ -6,7 +6,7 @@ fn fixture() -> TempNx {
     let fx = TempNx::new("c-abi");
     fx.write(
         "native-resource.nx",
-        include_str!("../../../stdlib/io/native-resource.nx"),
+        include_str!("../../../packages/@naxus/io/native-resource.nx"),
     );
     fx.write(
         "probe-ffi.nx",

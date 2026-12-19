@@ -8,7 +8,7 @@ from split_build import runtime_links
 compiler = 'target/debug/naxus'
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
-    for folder in ('packages', 'stdlib'):
+    for folder in ('packages',):
         copytree(folder, root/folder)
     ir = root/'test.ll'
     for project in ('web', 'web-pg'):

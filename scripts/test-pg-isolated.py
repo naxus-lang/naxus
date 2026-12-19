@@ -180,7 +180,7 @@ def test_direct(source, sock, db, lib):
                      "name":"SELECT id, name AS wrong FROM users"}.items():
         cases[key] = 'this.pg.execute("INSERT INTO users VALUES (2, \'rollback\')"); this.pg.queryRows<ProbeRow>("' + sql + '");'
     for key, body in cases.items():
-        (source/"pg-service.nx").write_text("""import { Pg } from 'stdlib/db/pg';
+        (source/"pg-service.nx").write_text("""import { Pg } from '@naxus/db/pg';
 import { ProbeRow } from './probe-row.nx';
 import { OptionalRow } from './optional-row.nx';
 import { Numbers } from './numbers.nx';
@@ -237,11 +237,11 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
             main.write_text(base_main)
             if case in ("decimal", "decimal-rollback"):
                 (source / "invoice.nx").write_text("struct Invoice { amount: decimal; }")
-                (source / "schema/tables.nx").write_text("""import { Schema } from 'packages/naxus-db-orm/schema';
+                (source / "schema/tables.nx").write_text("""import { Schema } from '@naxus/orm/schema';
                 namespace Tables {
                   const invoices = Schema.table("invoices", { amount: Schema.decimal() });
                 }""")
-                service = """import { Pg } from 'stdlib/db/pg';
+                service = """import { Pg } from '@naxus/db/pg';
                 import { Invoice } from './invoice.nx';
                 import { Tables } from './schema/tables.nx';
                 class PgService {
@@ -263,7 +263,7 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
                     service = service.replace("return 0.0;", "console.log(amount / 0m); return 0.0;")
                 (source / "pg-service.nx").write_text(service)
             if case == "sql-error":
-                (source/"pg-service.nx").write_text("""import { Pg } from 'stdlib/db/pg';
+                (source/"pg-service.nx").write_text("""import { Pg } from '@naxus/db/pg';
                 class PgService {
                   constructor(private pg: Pg) {}
                   probe() {
@@ -276,7 +276,7 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
                 # Query on the very same connection inside the mapper. Without
                 # rollback it would still see the newly inserted second row.
                 if case == "substring":
-                    error_type, module = "BoundsError", "stdlib/collections/bounds-error"
+                    error_type, module = "BoundsError", "@naxus/collections/bounds-error"
                     exit_code = "double(e.code)"
                     trigger = """let end = int(this.pg.scalar("SELECT count(*) FROM users"));
                     console.log("日".substring(0, end));
@@ -287,8 +287,8 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
                     exit_code = "e.code"
                     trigger = "throw new Rejected { code: 7.0 };"
                 error_import = f"import {{ {error_type} }} from '{module}';"
-                (source/"convert.nx").write_text(f"""import {{ Pg }} from 'stdlib/db/pg';
-                import {{ Interceptor }} from 'stdlib/di/interceptor';
+                (source/"convert.nx").write_text(f"""import {{ Pg }} from '@naxus/db/pg';
+                import {{ Interceptor }} from '@naxus/di/interceptor';
                 {error_import}
                 @Interceptor() class Convert {{
                   constructor(private pg: Pg) {{}}
@@ -298,7 +298,7 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
                     return {exit_code};
                   }}
                 }}""")
-                (source/"pg-service.nx").write_text(f"""import {{ Pg }} from 'stdlib/db/pg';
+                (source/"pg-service.nx").write_text(f"""import {{ Pg }} from '@naxus/db/pg';
                 {error_import}
                 class PgService {{
                   constructor(private pg: Pg) {{}}
@@ -308,7 +308,7 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
                     {trigger}
                   }}
                 }}""")
-                main.write_text("import { UseInterceptor } from 'stdlib/di/use-interceptor';\n"
+                main.write_text("import { UseInterceptor } from '@naxus/di/use-interceptor';\n"
                                 "import { Convert } from './convert.nx';\n" +
                                 main.read_text().replace("private tx:", "private mapper: Convert, private tx:")
                                 .replace("@Transactional()", "@UseInterceptor(Convert) @Transactional()"))

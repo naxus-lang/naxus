@@ -14,7 +14,7 @@ cc = check_output(["xcrun","--find","clang"],text=True).strip() if sys.platform=
 board = Path("scripts/m20/virt")
 with TemporaryDirectory() as tmp:
     d = Path(tmp)
-    shutil.copytree("stdlib", d/"stdlib")
+    shutil.copytree("packages", d/"packages")
     app = d/"main.nx"
     ir = d/"app.ll"
     def compile_app(*flags, source=app):
@@ -56,12 +56,12 @@ int main(void){
     reject("naxus_console_log","--runtime","none")
     for name in ["NoHeap","NoRuntime","NoOs"]:
         (d/"worker.nx").write_text("class Worker { work() {console.log(1); return 0.0;} }")
-        app.write_text("import { Worker } from './worker.nx';\nimport { "+name+" } from 'stdlib/effects/no-"+name[2:].lower()+".nx';\nclass App { constructor(private worker: Worker) {} @"+name+"() run(){return this.worker.work();} }")
+        app.write_text("import { Worker } from './worker.nx';\nimport { "+name+" } from '@naxus/effects/no-"+name[2:].lower()+".nx';\nclass App { constructor(private worker: Worker) {} @"+name+"() run(){return this.worker.work();} }")
         reject("@"+name)
-    app.write_text("import { NoHeap } from 'stdlib/effects/no-heap.nx';\n@NoHeap() class App { run(){let a = new List<int> {}; return 0.0;} }")
+    app.write_text("import { NoHeap } from '@naxus/effects/no-heap.nx';\n@NoHeap() class App { run(){let a = new List<int> {}; return 0.0;} }")
     reject("@NoHeap")
     (d/"status-ffi.nx").write_text("extern function nx_open(): double; extern function nx_close(): double;")
-    (d/"service.nx").write_text("""import { Lifecycle } from 'stdlib/di/lifecycle.nx';
+    (d/"service.nx").write_text("""import { Lifecycle } from '@naxus/di/lifecycle.nx';
 import { nx_open, nx_close } from './status-ffi.nx';
 @Lifecycle() class Service { open(){return nx_open();} close(){return nx_close();} }""")
     app.write_text("import { Service } from './service.nx'; class App {constructor(private service: Service) {} run(){return 1.0;} }")
@@ -82,9 +82,9 @@ int main(void){
         compile_app("--entry","host",*storage)
         command(cc,"-fsanitize=address,undefined",ir,host,"-o",d/"host")
         command(d/"host")
-    app.write_text("import { NoHeap } from 'stdlib/effects/no-heap.nx'; class App { @NoHeap() size(text: string): int {return text.length();} run(){return 0.0;} }")
+    app.write_text("import { NoHeap } from '@naxus/effects/no-heap.nx'; class App { @NoHeap() size(text: string): int {return text.length();} run(){return 0.0;} }")
     compile_app()
-    app.write_text("import { NoHeap } from 'stdlib/effects/no-heap.nx'; class App { @NoHeap() join(text: string): string {return text + text;} run(){return 0.0;} }")
+    app.write_text("import { NoHeap } from '@naxus/effects/no-heap.nx'; class App { @NoHeap() join(text: string): string {return text + text;} run(){return 0.0;} }")
     reject("naxus_string_concat")
     app.write_text("class App { run(){return 42.0;} }")
     command(sys.executable,"-B","scripts/split_build.py",app,"--compiler",compiler,"--cache",d/"objects","--no-extern","-o",d/"minimal")

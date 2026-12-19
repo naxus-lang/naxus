@@ -1,0 +1,18 @@
+import { Column } from '@naxus/orm/column';
+import { PgTable } from '@naxus/orm/pg-table';
+
+object QueryRows<Name, Row> {
+  private db: QueryDb;
+  private table: PgTable<Name, Row>;
+  private columns: string;
+
+  select(...columns: Column<Name, ?>): QueryRows<Name, Row> {
+    this.columns = columns.join(",");
+    return this;
+  }
+
+  many() {
+    let projection = this.columns + ":" + this.table.sqlIdentifier;
+    return this.db.rowsAs<Row>(projection);
+  }
+}

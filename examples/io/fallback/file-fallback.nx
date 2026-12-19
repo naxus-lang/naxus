@@ -1,7 +1,7 @@
-import { Interceptor } from 'stdlib/di/interceptor';
-import { Files } from 'stdlib/io/files';
-import { IoError } from 'stdlib/io/io-error';
-import { IoErrorKind } from 'stdlib/io/io-error-kind';
+import { Interceptor } from '@naxus/di/interceptor';
+import { Files } from '@naxus/io/files';
+import { IoError } from '@naxus/io/io-error';
+import { IoErrorKind } from '@naxus/io/io-error-kind';
 
 @Interceptor()
 class FileFallback {

@@ -1,10 +1,6 @@
-import { Controller } from 'stdlib/http/controller';
-import { Get } from 'stdlib/http/get';
-import { Post } from 'stdlib/http/post';
-import { HttpRequest } from 'stdlib/http/http-request';
-import { HttpResponse } from 'stdlib/http/http-response';
-import { Scoped } from 'stdlib/di/scoped';
-import { HttpRequestScope } from 'packages/naxus-http/http-request-scope';
+import { Controller, Get, Post, HttpRequest, HttpResponse } from '@naxus/http';
+import { Scoped } from '@naxus/di/scoped';
+import { HttpRequestScope } from '@naxus/http/http-request-scope';
 
 @Scoped(HttpRequestScope)
 @Controller("/api")

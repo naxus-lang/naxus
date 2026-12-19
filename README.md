@@ -20,11 +20,15 @@ class App {
 
 ## Install the SDK with mise
 
-The official installation path is mise on Apple Silicon macOS. This preview
-is a local distribution test. GitHub Releases assets have not been published.
+The official installation path is mise on Apple Silicon macOS. Use the versioned, checksum-pinned mise command in the
+[GitHub prerelease notes](https://github.com/naxus-lang/naxus-compiler/releases)
+once the SDK is published. If there is no release for your platform, use the
+source build instructions below.
 Use [mise](https://mise.jdx.dev/) with shell activation and Xcode Command
 Line Tools. The SDK includes the CLI, language server, LLVM backend, runtime and official packages. Users do
 not need Rust, Cargo, Python or a separate LLVM installation.
+
+### Building and testing a local SDK (contributors)
 
 To build the SDK, clone [naxus-lsp](https://github.com/naxus-lang/naxus-lsp)
 next to this repository. Use the LSP revision pinned in
@@ -36,14 +40,14 @@ For the VSIX and release checks, use Node.js 24 and run
 `npm --prefix ../naxus-lsp/editors/vscode ci --ignore-scripts --no-audit --no-fund`
 in this directory first. Then run `mise run check-release` to verify the SDK,
 build the VSIX and preview the release notes. The [tag workflow](.github/workflows/release.yml)
-creates a draft only. The first binary preview is planned after M25.4.
+creates a draft only.
 
 To install globally from a trusted local archive, start in the directory
 containing the archive and its SHA-256 file (`out/dist` for a local build).
 This writes the user's global mise configuration. Keep both files for future installs.
 
 ```sh
-version=0.1.0-preview.1
+version=0.0.1-preview.1
 archive="$PWD/naxus-$version-macos-arm64.tar.gz"
 digest=$(cut -d' ' -f1 "$archive.sha256")
 mise use -g "http:naxus[url=file://$archive,bin_path=bin,checksum=sha256:$digest]@$version"

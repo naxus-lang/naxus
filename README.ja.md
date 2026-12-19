@@ -24,9 +24,11 @@ import { Scoped } from '@naxus/di';
 
 ## mise で SDK を導入する
 
-公式の導入経路は mise に統一しています。現在はローカル配布試験の段階で、GitHub Releases には未掲載です。
+公式の導入経路は mise に統一しています。[GitHub Releases](https://github.com/naxus-lang/naxus-compiler/releases) の対象版に記載した、バージョンと SHA-256 を指定する mise コマンドを使用します。配布前の環境では下記のソースビルド手順を参照してください。
 対象は macOS Apple Silicon です。[mise](https://mise.jdx.dev/) をシェルで有効化し、Xcode Command Line Tools を用意します。
 SDK には CLI、言語サーバー、LLVM バックエンド、ランタイム、公式パッケージを同梱します。利用者による Rust、Cargo、Python、LLVM の個別導入は不要です。
+
+### 開発者向けのローカル SDK 作成・試験
 
 配布物を作る場合は [naxus-lsp](https://github.com/naxus-lang/naxus-lsp) を本リポジトリと同じ親ディレクトリに clone し、[verify-sdk](.github/actions/verify-sdk/action.yml) の ref に合わせます。
 下記のソースビルド環境を用意し、Rust の権利表示がなければ
@@ -36,13 +38,13 @@ SDK には CLI、言語サーバー、LLVM バックエンド、ランタイム�
 VSIX の作成には開発用の Node.js 24 を使用します。コンパイラのルートで
 `npm --prefix ../naxus-lsp/editors/vscode ci --ignore-scripts --no-audit --no-fund`
 を実行してから `mise run check-release` を実行すると、配布物の作成に加えて下書き作成の模擬試験とリリースノートの確認ができます。
-[タグ用ワークフロー](.github/workflows/release.yml) は下書きまでを作成します。初回のバイナリ公開は M25.4 完了後の予定です。
+[タグ用ワークフロー](.github/workflows/release.yml) は下書きまでを作成します。
 
 信頼できる配布物と SHA-256 ファイルのあるディレクトリ（ローカルビルドでは `out/dist`）で次を実行すると、
 ユーザーの mise グローバル設定に追加されます。再インストール用に配布物と検証ファイルを保存してください。
 
 ```sh
-version=0.1.0-preview.1
+version=0.0.1-preview.1
 archive="$PWD/naxus-$version-macos-arm64.tar.gz"
 digest=$(cut -d' ' -f1 "$archive.sha256")
 mise use -g "http:naxus[url=file://$archive,bin_path=bin,checksum=sha256:$digest]@$version"

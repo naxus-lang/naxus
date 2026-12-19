@@ -60,7 +60,7 @@ class ReleaseTests(unittest.TestCase):
         for tag in ['v0.1.0', 'v0.1.0-beta.1', TAG + 'x', 'v01.0.0-alpha.1', TAG + '0']:
             with self.assertRaises(SystemExit):
                 release.prepare(tag, SHA, ARCHIVE, EXE)
-        for tag in ['v0.1.0-preview.1', 'v0.1.0-alpha.1']:
+        for tag in ['v0.0.1-preview.1', 'v0.1.0-alpha.1']:
             self.assertRegex(tag, '^' + release.TAG + '$')
 
     def test_checksum(self):

@@ -35,12 +35,26 @@ class ReleaseTests(unittest.TestCase):
         run = self.simulate(b'[[]]', json.dumps(dict(sha=SHA)), b'',
                             json.dumps([[], [self.item]]), *(f.read_bytes() for f in self.files))
         create = run.call_args_list[2]
-        self.assertEqual(create.args[:5], ('release', 'create', TAG, *map(str, self.files)))
+        self.assertEqual(create.args[:3 + len(self.files)], ('release', 'create', TAG, *map(str, self.files)))
         for option in ['--draft', '--prerelease', '--latest=false', '--verify-tag']:
             self.assertIn(option, create.args)
         self.assertEqual(create.kwargs['input'], self.notes.encode())
         self.assertIn('checksum=sha256:' + self.files[1].read_text().split()[0], self.notes)
         self.assertIn('asset_pattern=' + ARCHIVE.name, self.notes)
+
+        self.assertEqual(len(self.files), 4)
+        self.assertIn(self.files[2].name, self.notes)
+        self.assertIn(self.files[3].read_text().split()[0], self.notes)
+
+    def test_modified_vsix(self):
+        with tempfile.TemporaryDirectory() as folder:
+            for file in self.files:
+                if file.suffix == '.vsix':
+                    (Path(folder)/file.name).write_bytes(b'changed')
+                else:
+                    (Path(folder)/file.name).symlink_to(file.resolve())
+            with self.assertRaisesRegex(SystemExit, 'VSIX SHA-256'):
+                release.prepare(TAG, SHA, Path(folder)/ARCHIVE.name, EXE)
 
     def test_tag(self):
         for tag in ['v0.1.0', 'v0.1.0-beta.1', TAG + 'x', 'v01.0.0-alpha.1', TAG + '0']:

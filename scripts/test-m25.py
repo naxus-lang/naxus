@@ -47,6 +47,11 @@ with TemporaryDirectory() as temp:
     for name in ('http/controller.nx', 'http/http-options.nx', 'orm/async/pool.c'):
         assert (sdk/'packages/@naxus'/name).is_file(), name
     assert run(mise,'exec','--','naxus','--version') == f'naxus {version}'
+    server = Path(run(mise,'which','naxus-lsp'))
+    assert server.resolve() == sdk/'bin/naxus-lsp'
+    assert run(server, '--version') == f'naxus-lsp {version}'
+    assert (sdk/'licenses/naxus-lsp/LICENSE').is_file()
+    print(run(sys.executable, '-B', root.parent/'naxus-lsp/scripts/test-lsp.py', server), flush=True)
     print('mise install OK',version, flush=True)
     llvm = (root/'backend/VERSION').read_text().strip()
     doctor = run(nx, 'doctor')

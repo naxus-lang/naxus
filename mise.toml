@@ -806,13 +806,20 @@ description = "macOS arm64 用の mise 配布物と SHA-256 を生成"
 run = "python3 -B scripts/package-mise.py"
 
 [tasks.check-m25]
-description = "隔離した mise で SDK を導入し、CLI と HTTP をリポジトリ外で検証"
+description = "隔離した mise で SDK を導入し、CLI、LSP と HTTP をリポジトリ外で検証"
 depends = ["package-mise"]
 run = "python3 -B scripts/test-m25.py"
 
+[tasks.package-vsix]
+description = "VS Code・Cursor 用 VSIX を検証し、配布用の SHA-256 を生成"
+run = """
+npm --prefix ../naxus-lsp/editors/vscode run package
+python3 -B ../naxus-lsp/scripts/check-vsix.py out/dist
+"""
+
 [tasks.check-release]
 description = "mise 配布試験後に公開条件を模擬検証し、リリースノートを表示"
-depends = ["check-m25"]
+depends = ["check-m25", "package-vsix"]
 run = """
 python3 -B scripts/test-release.py
 python3 -B scripts/release.py

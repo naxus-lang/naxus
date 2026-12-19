@@ -11,7 +11,7 @@ for name in ("LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY.md",
 for name in ("README.md", "README.ja.md", "THIRD_PARTY.md", *Path("packages/@naxus").rglob("README.md")):
     path = Path(name)
     for url in re.findall(r'\]\(([^) ]+)\)', path.read_text()):
-        if re.search(r'github.com/naxus-lang/naxus-(docs|lsp|kickstart)', url):
+        if re.search(r'github.com/naxus-lang/naxus-(docs|kickstart)', url):
             errors.append(f"{name} links to a private repository")
         elif not url.startswith(("https://", "http://", "#")):
             if not (path.parent / url.split("#")[0]).exists():

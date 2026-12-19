@@ -27,6 +27,17 @@ def prepare(tag, sha, archive, exe):
     require(checksum.read_bytes() == f'{digest}  {archive.name}\n'.encode(), 'Invalid SHA-256')
     with tarfile.open(archive, 'r:gz') as sdk:
         require(sdk.extractfile('bin/naxus').read() == exe.read_bytes(), 'Unexpected SDK binary')
+        server = exe.with_name('naxus-lsp')
+        require(sdk.extractfile('bin/naxus-lsp').read() == server.read_bytes(), 'Unexpected LSP binary')
+        require(subprocess.check_output([server, '--version'], text=True).strip() == f'naxus-lsp {version}',
+                'LSP version mismatch')
+    editor = ROOT.parent / 'naxus-lsp/editors/vscode'
+    extension_version = json.loads((editor/'package.json').read_text())['version']
+    vsix = archive.parent / f'naxus-{extension_version}.vsix'
+    vsix_sum = vsix.with_suffix('.vsix.sha256')
+    vsix_digest = hashlib.sha256(vsix.read_bytes()).hexdigest()
+    require(vsix_sum.read_bytes() == f'{vsix_digest}  {vsix.name}\n'.encode(), 'Invalid VSIX SHA-256')
+    require(vsix.read_bytes() == (editor/vsix.name).read_bytes(), 'Unexpected VSIX')
     notes = f"""Naxus {version} for Apple Silicon macOS (prerelease).
 
 Use an activated mise shell with Xcode Command Line Tools. The first command
@@ -35,6 +46,7 @@ sets the global version. Run in a fresh working directory.
 ```sh
 mise use -g "github:{REPO}[bin_path=bin,prerelease=true,asset_pattern={archive.name},checksum=sha256:{digest}]@{version}"
 naxus --version
+naxus-lsp --version
 naxus doctor
 naxus new hello
 cd hello
@@ -42,13 +54,18 @@ naxus check
 naxus run
 ```
 
+In VS Code or Cursor, use **Extensions → Install from VSIX…** and select
+`{vsix.name}` from this release. Open the trusted project folder and a
+`.nx` file. The extension uses the language server in the mise SDK.
+
 SHA-256 of `{archive.name}` is `{digest}`.
+SHA-256 of `{vsix.name}` is `{vsix_digest}`.
 
 See the [README at this commit](https://github.com/{REPO}/blob/{sha}/README.md)
 for optional dependencies and limitations. Bursts of 256 simultaneous HTTP
 connections may fail intermittently.
 """
-    return [archive, checksum], notes
+    return [archive, checksum, vsix, vsix_sum], notes
 
 
 def gh(*args, **options):

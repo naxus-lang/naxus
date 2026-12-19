@@ -10,25 +10,49 @@ import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
 os.chdir(ROOT)
+lsp = ROOT.parent / 'naxus-lsp'
+if not (lsp/'Cargo.toml').is_file():
+    raise SystemExit('Check out naxus-lang/naxus-lsp next to naxus-compiler to build the SDK.')
 if platform.system() != 'Darwin' or platform.machine() != 'arm64':
-    raise SystemExit('M25.2 targets macOS arm64')
+    raise SystemExit('The preview SDK targets macOS arm64')
 subprocess.run(['python3', '-B', 'scripts/build-llvm.py'], check=True)
-meta = json.loads(subprocess.check_output(['cargo', 'metadata', '--locked', '--format-version', '1']))
+
+
+def metadata(directory):
+    return json.loads(subprocess.check_output(
+        ['cargo', 'metadata', '--locked', '--format-version', '1',
+         '--filter-platform', 'aarch64-apple-darwin'], cwd=directory))
+
+
+meta = metadata(ROOT)
+server_meta = metadata(lsp)
+for graph in (meta, server_meta):
+    syntax = [Path(p['manifest_path']).resolve() for p in graph['packages'] if p['name'] == 'naxus-syntax']
+    if syntax != [ROOT/'crates/naxus-syntax/Cargo.toml']:
+        raise SystemExit('CLI and LSP must use the same syntax crate')
 version = next(p['version'] for p in meta['packages'] if p['name'] == 'naxus')
 dist = ROOT / 'out/dist'
 dist.mkdir(parents=True, exist_ok=True)
 archive = dist / f'naxus-{version}-macos-arm64.tar.gz'
 env = os.environ.copy()
+env['NAXUS_SDK_VERSION'] = version
 env['CARGO_TARGET_DIR'] = str(ROOT / 'out/sdk-target')
 env['CARGO_ENCODED_RUSTFLAGS'] = '\x1f'.join([
     f'--remap-path-prefix={Path.home()}=/builder',
     f'--remap-path-prefix={ROOT}=/src/naxus',
+    f'--remap-path-prefix={lsp}=/src/naxus-lsp',
     '-Cstrip=symbols',
 ])
 subprocess.run(['cargo', 'build', '--release', '--locked', '--bin', 'naxus'], env=env, check=True)
 exe = Path(env['CARGO_TARGET_DIR']) / 'release/naxus'
 assert subprocess.check_output([exe, '--version'], text=True).strip() == f'naxus {version}'
+subprocess.run(['cargo', 'build', '--release', '--locked', '--bin', 'naxus-lsp'],
+               cwd=lsp, env=env, check=True)
+server = exe.with_name('naxus-lsp')
+assert subprocess.check_output([server, '--version'], text=True).strip() == f'naxus-lsp {version}'
 files = {
+    'bin/naxus-lsp': server,
+    'licenses/naxus-lsp/LICENSE': lsp/'LICENSE',
     'bin/naxus': exe,
     'lib/libnaxus_llvm.dylib': Path('target/backend/libnaxus_llvm.dylib'),
     'licenses/LICENSE-LLVM.txt': Path('backend/LICENSE-LLVM.txt'),
@@ -41,11 +65,16 @@ for name in subprocess.check_output(['git', 'ls-files', 'runtime', 'packages/@na
         files[name] = Path(name)
 for name in ('LICENSE', 'LICENSE-APACHE', 'LICENSE-MIT', 'THIRD_PARTY.md'):
     files['licenses/' + name] = Path(name)
-for package in meta['packages']:
+for package in meta['packages'] + server_meta['packages']:
     if not package['source']:
         continue
     base = Path(package['manifest_path']).parent
     licenses = list(base.glob('LICENSE*'))
+    # The proc-macro subcrate ships without the workspace's license files.
+    if not licenses and package['name'] == 'tower-lsp-macros':
+        parent = next(p for p in server_meta['packages'] if p['name'] == 'tower-lsp')
+        if (parent['repository'], parent['license']) == (package['repository'], package['license']):
+            licenses = list(Path(parent['manifest_path']).parent.glob('LICENSE*'))
     if not licenses:
         raise SystemExit(f'Missing license for {package["name"]}')
     for path in licenses:
@@ -62,10 +91,10 @@ with archive.with_suffix('.tmp').open('wb') as raw:
                 if source.is_symlink() or not source.is_file():
                     raise SystemExit(f'Unexpected archive input: {name}')
                 data = source.read_bytes()
-                if str(Path.home()).encode() in data or str(ROOT).encode() in data:
+                if str(Path.home()).encode() in data or str(ROOT).encode() in data or str(lsp).encode() in data:
                     raise SystemExit(f'Local path in {name}')
                 info = tarfile.TarInfo(name)
-                info.mode = 0o755 if name == 'bin/naxus' else 0o644
+                info.mode = 0o755 if name.startswith('bin/') else 0o644
                 info.size = len(data)
                 with source.open('rb') as stream:
                     tar.addfile(info, stream)

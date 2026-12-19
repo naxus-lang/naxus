@@ -3,7 +3,23 @@ description: Build and test the source preview and the exact macOS archive for m
 runs:
   using: composite
   steps:
+    - name: Check out the matching language server and extension
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      with:
+        repository: naxus-lang/naxus-lsp
+        ref: f296930c4f4d636db2194768a6b56fff58d19eb8
+        path: naxus-lsp
+        persist-credentials: false
+    - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      with:
+        node-version: '24'
+        package-manager-cache: false
+    - name: Install locked extension dependencies
+      shell: bash
+      working-directory: naxus-lsp/editors/vscode
+      run: npm ci --ignore-scripts --no-audit --no-fund
     - name: Install prerequisites
+      working-directory: naxus-compiler
       shell: bash
       run: |
         test "$(uname -m)" = arm64
@@ -12,12 +28,14 @@ runs:
         mise install
         mise run doctor
     - name: Compiler and diagnostics
+      working-directory: naxus-compiler
       shell: bash
       run: |
         mise exec -- cargo build --locked
         mise exec -- cargo test --workspace --locked
         mise run check-examples
     - name: Source preview
+      working-directory: naxus-compiler
       shell: bash
       run: |
         mise run aot | tee "$RUNNER_TEMP/di.log"
@@ -26,6 +44,7 @@ runs:
         python3 -B scripts/preview-health.py out/web/app
         python3 -B scripts/check-preview.py
     - name: Install the packaged SDK with isolated mise and test project commands
+      working-directory: naxus-compiler
       shell: bash
       run: |
         rustup component add rust-docs --toolchain 1.88.0

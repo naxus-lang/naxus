@@ -22,17 +22,20 @@ import { Scoped } from '@naxus/di';
 `packages/naxus-db-orm/schema` は `@naxus/orm/schema` に変更してください。
 旧形式はエラーになります。相対パスの書き方は変わりません。
 
-## mise で CLI を導入する（M25.2）
+## mise で SDK を導入する
 
 公式の導入経路は mise に統一しています。現在はローカル配布試験の段階で、GitHub Releases には未掲載です。
 対象は macOS Apple Silicon です。[mise](https://mise.jdx.dev/) をシェルで有効化し、Xcode Command Line Tools を用意します。
-配布物にはランタイムとライブラリが付属します。利用者による Rust、Cargo、Python、LLVM の個別導入は不要です。
+SDK には CLI、言語サーバー、LLVM バックエンド、ランタイム、公式パッケージを同梱します。利用者による Rust、Cargo、Python、LLVM の個別導入は不要です。
 
-配布物を作る場合は下記のソースビルド環境を用意し、Rust の権利表示がなければ
+配布物を作る場合は [naxus-lsp](https://github.com/naxus-lang/naxus-lsp) を本リポジトリと同じ親ディレクトリに clone し、[verify-sdk](.github/actions/verify-sdk/action.yml) の ref に合わせます。
+下記のソースビルド環境を用意し、Rust の権利表示がなければ
 `rustup component add rust-docs --toolchain 1.88.0` を実行します。
 `mise run package-mise` で配布物を作成できます。グローバル設定を変更せず試す場合は
 `mise run check-m25` で一時環境へのインストールと実行を検証できます。
-配布担当者は `mise run check-release` で同じ検証に加えて下書き作成の模擬試験とリリースノートの確認ができます。
+VSIX の作成には開発用の Node.js 24 を使用します。コンパイラのルートで
+`npm --prefix ../naxus-lsp/editors/vscode ci --ignore-scripts --no-audit --no-fund`
+を実行してから `mise run check-release` を実行すると、配布物の作成に加えて下書き作成の模擬試験とリリースノートの確認ができます。
 [タグ用ワークフロー](.github/workflows/release.yml) は下書きまでを作成します。初回のバイナリ公開は M25.4 完了後の予定です。
 
 信頼できる配布物と SHA-256 ファイルのあるディレクトリ（ローカルビルドでは `out/dist`）で次を実行すると、
@@ -58,6 +61,14 @@ naxus run
 naxus build --release
 ./out/release/hello
 ```
+
+### VS Code・Cursor で使う
+
+1. プロジェクトで `mise which naxus-lsp` と `naxus-lsp --version` を実行します。言語サーバーの版は CLI と一致します。
+2. 拡張機能の「VSIX からインストール…」で同じリリースの `naxus-0.1.0.vsix` を選択します。ローカルでは `mise run check-release` で `out/dist/` に生成されます。
+3. 信頼できるプロジェクトをフォルダーで開き、`.nx` ファイルを開きます。補完、定義へ移動、ホバー、引数ヒントが使えます。保存するとプロジェクトやテストの意味解析まで実行します。
+
+拡張は mise が選択した CLI の隣から言語サーバーを起動します。CLI が見つからない場合は PATH を検索します。`naxus.languageServerPath` に絶対パスを設定するとその指定を優先します。制限モードではサーバーは起動しません。詳細は [エディタの導入と検証](https://github.com/naxus-lang/naxus-lsp) を参照してください。
 
 ### naxus.toml
 
@@ -209,7 +220,7 @@ out/web/app
 
 仕様と API は変更される可能性があります。本番運用や他の OS での導入は未検証です。
 nullable 変数の再代入には未対応です。macOS で256接続を一斉に開くと接続がリセットされる場合があります。
-ローカル依存の解決とエディタ拡張の配布は今後の予定です。
+外部パッケージの自動取得とエディタからのテスト実行は未対応です。
 [Issues](https://github.com/naxus-lang/naxus-compiler/issues) に、秘密情報を除いた最小の再現例、版、環境、期待値、実際の出力をお寄せください。
 
 Naxus は AI を活用して開発しています。言語設計、アーキテクチャ、開発方針は開発者自身が決定しています。

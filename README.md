@@ -18,20 +18,24 @@ class App {
 }
 ```
 
-## Install the CLI with mise (M25.2)
+## Install the SDK with mise
 
 The official installation path is mise on Apple Silicon macOS. This preview
 is a local distribution test. GitHub Releases assets have not been published.
 Use [mise](https://mise.jdx.dev/) with shell activation and Xcode Command
-Line Tools. The packaged SDK includes the runtime and libraries. Users do
+Line Tools. The SDK includes the CLI, language server, LLVM backend, runtime and official packages. Users do
 not need Rust, Cargo, Python or a separate LLVM installation.
 
-To produce the archive from source, follow the contributor setup below,
+To build the SDK, clone [naxus-lsp](https://github.com/naxus-lang/naxus-lsp)
+next to this repository. Use the LSP revision pinned in
+[verify-sdk](.github/actions/verify-sdk/action.yml). Follow the contributor setup below,
 install the Rust library notices with `rustup component add rust-docs --toolchain 1.88.0`
 if missing, then run `mise run package-mise`. For an isolated install test
 with no global configuration changes, use `mise run check-m25`.
-Maintainers can run `mise run check-release` to include offline release checks
-and preview the notes. The [tag workflow](.github/workflows/release.yml)
+For the VSIX and release checks, use Node.js 24 and run
+`npm --prefix ../naxus-lsp/editors/vscode ci --ignore-scripts --no-audit --no-fund`
+in this directory first. Then run `mise run check-release` to verify the SDK,
+build the VSIX and preview the release notes. The [tag workflow](.github/workflows/release.yml)
 creates a draft only. The first binary preview is planned after M25.4.
 
 To install globally from a trusted local archive, start in the directory
@@ -103,6 +107,21 @@ is pending. Application imports of development dependencies are rejected even in
   current IR cache. It preserves unrelated files and rejects modified binaries.
 - WebSocket needs OpenSSL 3. PostgreSQL needs libpq and `pg_config`.
   Neither is needed for the generated example.
+
+## VS Code and Cursor
+
+Run `mise which naxus-lsp` and `naxus-lsp --version` in the project folder.
+The server ships with the CLI and uses the same SDK version. In the editor's
+Extensions view, select **Install from VSIX…** and choose `naxus-0.1.0.vsix`
+from the same release (locally, `out/dist` after `mise run check-release`).
+Open the trusted project folder and a `.nx` file.
+
+The extension uses the SDK selected by mise and falls back to PATH if the
+CLI cannot be found. The absolute setting `naxus.languageServerPath`
+overrides discovery. For troubleshooting see **Output → Naxus** and
+**Naxus: Restart Language Server**. See the [editor guide](https://github.com/naxus-lang/naxus-lsp)
+for completion, hover, signature help and Go to Definition. Save for
+project diagnostics. In restricted mode the server stays off.
 
 ## Testing an application
 
@@ -184,8 +203,7 @@ Expect `ok`. Stop the server with Ctrl+C in the first terminal.
   source installation. Production deployment has not been validated.
 - Reassigning a nullable local is unsupported. Bind a new local instead.
 - Opening 256 simultaneous connections on macOS can cause connection resets.
-- Local dependency resolution and editor distribution
-  are planned for later milestones.
+- External package downloads and in-editor test execution are unavailable.
 
 [Report bugs](https://github.com/naxus-lang/naxus-compiler/issues) with the
 revision, platform, smallest reproducer, expected result and actual output.

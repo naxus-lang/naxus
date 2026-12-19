@@ -59,6 +59,14 @@ For binary distributions, inventory the actual linked and bundled versions
 and include their applicable licenses and notices, including Unicode data
 notices where required. This source inventory alone is not a binary notice bundle.
 
+## Editor distribution
+
+The SDK also ships naxus-lsp. Its dependencies are locked separately in
+[naxus-lsp](https://github.com/naxus-lang/naxus-lsp) at the revision in
+[verify-sdk](.github/actions/verify-sdk/action.yml). SDK packaging collects
+license files from both Cargo graphs in `licenses/`. The standalone VSIX
+includes `LICENSE.txt` and the bundled JavaScript notices in `out/THIRD_PARTY.txt`.
+
 ## Optional benchmarks
 
 The [async Rust comparison](benchmarks/async-src/Cargo.lock.in) additionally

@@ -12,6 +12,19 @@ use std::{
     path::{Path, PathBuf},
 };
 mod mocks;
+
+pub(crate) const API_NAMES: &[&str] = &[
+    "Test",
+    "Spec",
+    "Expect",
+    "BeforeEach",
+    "AfterEach",
+    "Skip",
+    "Timeout",
+    "TestApp",
+    "Mock",
+    "Server",
+];
 type Result<T> = std::result::Result<T, String>;
 
 #[derive(Clone, Debug)]
@@ -182,19 +195,7 @@ impl Suite {
                     return Err("@naxus/test は名前指定で import してください".into());
                 }
                 for n in &import.names {
-                    if !matches!(
-                        n.as_str(),
-                        "Test"
-                            | "Spec"
-                            | "Expect"
-                            | "BeforeEach"
-                            | "AfterEach"
-                            | "Skip"
-                            | "Timeout"
-                            | "TestApp"
-                            | "Mock"
-                            | "Server"
-                    ) {
+                    if !API_NAMES.contains(&n.as_str()) {
                         return Err(format!("未知のテスト API: {n}"));
                     }
                     imports.insert(n.clone());

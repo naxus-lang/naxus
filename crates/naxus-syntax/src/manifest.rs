@@ -32,7 +32,7 @@ pub struct Project {
     #[serde(default, deserialize_with = "parse_entry")]
     pub entry: PathBuf,
     #[serde(default)]
-    paths: BTreeMap<String, PathBuf>,
+    pub(crate) paths: BTreeMap<String, PathBuf>,
     #[serde(default)]
     dependencies: BTreeMap<String, String>,
     #[serde(default)]

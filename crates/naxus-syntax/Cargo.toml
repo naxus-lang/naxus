@@ -10,6 +10,7 @@ path = "src/lib.rs"
 
 [features]
 serialization = []
+editor = []
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

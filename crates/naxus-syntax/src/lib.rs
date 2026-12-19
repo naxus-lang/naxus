@@ -12,6 +12,8 @@ mod sem;
 
 pub mod ast;
 pub mod diagnostic;
+#[cfg(feature = "editor")]
+pub mod editor;
 pub mod manifest;
 
 pub use diagnostic::DiagnosticSeverity;

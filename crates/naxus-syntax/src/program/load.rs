@@ -825,7 +825,7 @@ pub fn sdk_root() -> Option<PathBuf> {
         .then(|| root.to_owned())
 }
 
-fn find_repo_subdir(start: &Path, name: &str) -> Option<PathBuf> {
+pub(crate) fn find_repo_subdir(start: &Path, name: &str) -> Option<PathBuf> {
     let mut dir = start.to_path_buf();
     loop {
         let sub = dir.join(name);
@@ -862,7 +862,7 @@ pub(crate) fn is_official_source(from: &Path, path: &Path) -> bool {
 
 // Expand named package imports before parallel loading and cache tracking so
 // only the selected declarations and their transitive imports are read.
-fn expand_official(imports: Vec<crate::ast::ImportDecl>) -> Vec<crate::ast::ImportDecl> {
+pub(crate) fn expand_official(imports: Vec<crate::ast::ImportDecl>) -> Vec<crate::ast::ImportDecl> {
     use crate::ast::ImportDecl;
     let grouped = |i: &ImportDecl| {
         !i.names.is_empty()

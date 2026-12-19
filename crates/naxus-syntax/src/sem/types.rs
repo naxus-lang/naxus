@@ -3344,3 +3344,32 @@ pub(super) fn register_error(
         });
     Ok(())
 }
+
+/// Reuse the compiler's binding rules for editor queries, including inferred
+/// struct and method results. An incomplete binding must not hide earlier ones.
+#[cfg(feature = "editor")]
+pub(crate) fn editor_locals(
+    di: &ResolvedDi,
+    class: &ClassDecl,
+    method: &MethodDecl,
+    active: &[&Stmt],
+) -> HashMap<String, String> {
+    let mut ctx = MethodTypes {
+        uses: None,
+        extents: &Default::default(),
+        class,
+        di,
+        extra_structs: &mut HashMap::new(),
+        params: method_param_set(di, method).unwrap_or_default(),
+        locals: HashMap::new(),
+    };
+    for stmt in active {
+        if matches!(stmt, Stmt::Let { .. }) {
+            let _ = return_type_from_stmt(&mut ctx, stmt, "editor");
+        }
+    }
+    ctx.locals
+        .into_iter()
+        .map(|(k, v)| (k, format_val_type(&v)))
+        .collect()
+}

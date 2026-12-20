@@ -46,6 +46,13 @@ with TemporaryDirectory() as temp:
     assert {p.name for p in (sdk/'packages').iterdir()} == {'@naxus'}
     for name in ('http/controller.nx', 'http/http-options.nx', 'orm/async/pool.c'):
         assert (sdk/'packages/@naxus'/name).is_file(), name
+    # The ORM moved one directory deeper in M25.3. Verify its relative
+    # includes inside the installed SDK even when libpq is not available.
+    pool = sdk/'packages/@naxus/orm/async/pool.c'
+    for line in pool.read_text().splitlines():
+        if line.startswith('#include "'):
+            header = (pool.parent/line.split('"')[1]).resolve()
+            assert header.is_file() and sdk in header.parents, header
     assert run(mise,'exec','--','naxus','--version') == f'naxus {version}'
     server = Path(run(mise,'which','naxus-lsp'))
     assert server.resolve() == sdk/'bin/naxus-lsp'
@@ -57,6 +64,11 @@ with TemporaryDirectory() as temp:
     doctor = run(nx, 'doctor')
     assert 'doctor: OK' in doctor and f'LLVM {llvm} (Naxus SDK' in doctor, doctor
     backend = sdk/'lib/libnaxus_llvm.dylib'
+    for binary in (nx, server, backend):
+        run('codesign', '--verify', '--strict', binary)
+        details = subprocess.check_output(['codesign', '-dv', binary], env=env,
+                                          text=True, stderr=subprocess.STDOUT)
+        assert 'Signature=adhoc' in details and 'Authority=' not in details, binary.name
     for notice in ('LICENSE-LLVM.txt', 'LICENSE-zstd.txt'):
         assert (sdk/'licenses'/notice).is_file()
     # The CC override must only receive native objects and C/assembly inputs.

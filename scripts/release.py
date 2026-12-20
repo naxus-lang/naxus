@@ -7,6 +7,8 @@ import re
 import subprocess
 import tarfile
 
+import release_privacy
+
 REPO = 'naxus-lang/naxus-compiler'
 ROOT = Path(__file__).resolve().parents[1]
 NUMBER = r'(?:0|[1-9][0-9]*)'
@@ -116,6 +118,10 @@ def main():
     tag = ref[10:] if ref.startswith('refs/tags/') else 'v' + version
     archive = Path('out/dist') / f'naxus-{version}-macos-arm64.tar.gz'
     files, notes = prepare(tag, sha, archive, exe)
+    release_privacy.check_history(ROOT)
+    release_privacy.check_history(ROOT.parent / 'naxus-lsp')
+    release_privacy.check_assets(files[0], files[2])
+    release_privacy.check_data(notes.encode(), 'release notes')
     if args.draft:
         draft(tag, sha, files, notes, os.environ)
     else:

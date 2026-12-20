@@ -5,9 +5,11 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
+import zipfile
 
 import release
+import release_privacy
 
 os.chdir(release.ROOT)
 EXE = Path('out/sdk-target/release/naxus')
@@ -15,6 +17,34 @@ VERSION = subprocess.check_output([EXE, '--version'], text=True).split()[1]
 ARCHIVE = Path('out/dist') / f'naxus-{VERSION}-macos-arm64.tar.gz'
 TAG = 'v' + VERSION
 SHA = 'a' * 40
+
+
+class PrivacyTests(unittest.TestCase):
+    def test_author_and_committer(self):
+        private = b'user@example.com'
+        public = b'42+sample@users.noreply.github.com'
+        for author, committer in ((public, private), (private, public)):
+            record = b'\0'.join([SHA.encode(), author, committer, b'message', b''])
+            with patch('subprocess.check_output', return_value=record):
+                with self.assertRaisesRegex(SystemExit, 'attribution') as error:
+                    release_privacy.check_history(release.ROOT)
+            self.assertNotIn('example.com', str(error.exception))
+
+    def test_paths_and_email(self):
+        address = b'example@' + b'gmail.com'
+        for data in (address, b'/Users' + b'/example/src', b'C:\\Users\\example\\src'):
+            with self.assertRaises(SystemExit) as error:
+                release_privacy.check_data(data, 'archive')
+            self.assertNotIn('example', str(error.exception))
+        release_privacy.check_data(address, 'license', attribution=True)
+
+    def test_packed_extension(self):
+        with tempfile.TemporaryDirectory() as folder:
+            vsix = Path(folder) / 'extension.vsix'
+            with zipfile.ZipFile(vsix, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr('extension/out/extension.js', b'/home' + b'/example/src')
+            with self.assertRaisesRegex(SystemExit, 'path in VSIX'):
+                release_privacy.check_assets(ARCHIVE, vsix)
 
 
 class ReleaseTests(unittest.TestCase):

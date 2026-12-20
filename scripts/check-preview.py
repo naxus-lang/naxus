@@ -3,6 +3,8 @@ from pathlib import Path
 import re
 import sys
 
+from release_privacy import check_data
+
 errors = []
 for name in ("LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY.md",
              "README.md", "README.ja.md", "Cargo.lock", "mise.lock"):
@@ -35,5 +37,10 @@ for root in (".github", "backend", "src", "crates", "packages", "scripts",
     for path in Path(root).rglob("*"):
         if "__pycache__" in path.parts:
             continue
-        if path.is_symlink() or (path.is_file() and sensitive.search(path.read_bytes())):
-            sys.exit(f"Review sensitive data or symlink in {path}")
+        if path.is_symlink():
+            sys.exit("Review symlink in preview sources")
+        if path.is_file():
+            data = path.read_bytes()
+            check_data(data, 'preview sources')
+            if sensitive.search(data):
+                sys.exit("Review sensitive data in preview sources")

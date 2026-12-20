@@ -36,7 +36,7 @@ mise run perf-languages
 mise run perf-languages -- --sizes 100 1000 --runs 3 --keep
 
 # 全言語比較。通常比較のツールに以下を追加
-mise install dotnet@10.0.405 npm:typescript@5.9.3 node@26.15.0 java@graalvm-community-25.0.2
+mise install dotnet@10.0.405 npm:typescript@5.9.3 node@26.15.1 java@graalvm-community-25.0.2
 mise run perf-languages-all
 mise run perf-languages-all -- --sizes 100 --edits
 
@@ -259,7 +259,7 @@ mise run perf-http-languages -- --only-naxus --routes health --clients 128 \
 ```sh
 mkdir -p out/perf/orm
 cp benchmarks/orm-src/package.json out/perf/orm/
-mise exec node@26.15.0 -- npm install --prefix out/perf/orm --ignore-scripts --no-audit --no-fund
+mise exec node@26.15.1 -- npm install --prefix out/perf/orm --ignore-scripts --no-audit --no-fund
 mise run perf-web-orm
 ```
 

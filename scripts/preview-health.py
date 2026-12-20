@@ -4,13 +4,14 @@ import subprocess
 import sys
 import time
 
+port = int(sys.argv[2]) if len(sys.argv) > 2 else 19084
 with subprocess.Popen([sys.argv[1]]) as server:
     try:
         deadline = time.monotonic() + 10
         while True:
             if server.poll() is not None:
                 raise SystemExit("Server exited before startup")
-            client = http.client.HTTPConnection("127.0.0.1", 19084, timeout=3)
+            client = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
             try:
                 client.request("GET", "/api/health")
                 response = client.getresponse()

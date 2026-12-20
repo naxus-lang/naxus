@@ -53,8 +53,17 @@ naxus doctor
 naxus new hello
 cd hello
 naxus check
+naxus test --all
 naxus run
+cd ..
+naxus new my-api --template http
+cd my-api
+naxus test --all
 ```
+
+To try the HTTP API, start `naxus run` inside `my-api`, then request
+`curl -fsS http://127.0.0.1:8080/api/health` in another terminal. Expect
+`ok`. Press Ctrl+C to stop the server.
 
 In VS Code or Cursor, use **Extensions → Install from VSIX…** and select
 `{vsix.name}` from this release. Open the trusted project folder and a

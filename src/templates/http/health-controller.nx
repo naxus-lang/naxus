@@ -1,0 +1,12 @@
+import { Controller, Get } from '@naxus/http';
+import { HealthService } from './health-service.nx';
+
+@Controller("/api")
+class HealthController {
+  constructor(private service: HealthService) {}
+
+  @Get("/health")
+  health() {
+    return Http.ok(this.service.status());
+  }
+}

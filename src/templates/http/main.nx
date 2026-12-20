@@ -1,0 +1,16 @@
+import { Application } from '@naxus/app';
+import { HttpServer, ProvideHttp } from '@naxus/http';
+import { HttpConfig } from './http-config.nx';
+import { HealthController } from './health-controller.nx';
+
+@Application({
+  imports: [HealthController],
+  providers: [provideHttp(HttpConfig)]
+})
+class App {
+  constructor(private server: HttpServer) {}
+
+  run() {
+    return this.server.listen(8080);
+  }
+}

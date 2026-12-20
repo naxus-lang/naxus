@@ -1,0 +1,10 @@
+import { HttpOptions } from '@naxus/http';
+
+class HttpConfig {
+  constructor(private http: HttpOptions) {}
+
+  configure(): void {
+    this.http.bind("127.0.0.1");
+    this.http.limits(4, 4096, 512, 30000);
+  }
+}

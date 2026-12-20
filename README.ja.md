@@ -1,4 +1,4 @@
-# Naxus 開発者プレビュー
+# Naxus Alpha
 
 [English](README.md) · [ライセンス](LICENSE) · [第三者の依存](THIRD_PARTY.md)
 
@@ -24,7 +24,7 @@ import { Scoped } from '@naxus/di';
 
 ## mise で SDK を導入する
 
-公式の導入経路は mise に統一しています。[GitHub Releases](https://github.com/naxus-lang/naxus-compiler/releases) の対象版に記載した、バージョンと SHA-256 を指定する mise コマンドを使用します。配布前の環境では下記のソースビルド手順を参照してください。
+[公式サイトの導入手順](https://naxus-lang.org/ja/docs/start) に従い、mise で SDK を導入します。[GitHub Releases](https://github.com/naxus-lang/naxus-compiler/releases) にも、対象のバージョンと SHA-256 を指定した mise コマンドがあります。
 対象は macOS Apple Silicon です。[mise](https://mise.jdx.dev/) をシェルで有効化し、Xcode Command Line Tools を用意します。
 SDK には CLI、言語サーバー、LLVM バックエンド、ランタイム、公式パッケージを同梱します。利用者による Rust、Cargo、Python、LLVM の個別導入は不要です。
 
@@ -39,12 +39,13 @@ VSIX の作成には開発用の Node.js 24 を使用します。コンパイラ
 `npm --prefix ../naxus-lsp/editors/vscode ci --ignore-scripts --no-audit --no-fund`
 を実行してから `mise run check-release` を実行すると、配布物の作成に加えて下書き作成の模擬試験とリリースノートの確認ができます。
 [タグ用ワークフロー](.github/workflows/release.yml) は下書きまでを作成します。
+取得済みの履歴からコミットの作成者と確定者のメールアドレスを確認し、SDK・VSIX・リリースノートにホームパスや個人用メールが混入していないか検査します。macOS のバイナリ3点はアドホック署名を検証します。Developer ID 署名・Apple の公証は行いません。
 
 信頼できる配布物と SHA-256 ファイルのあるディレクトリ（ローカルビルドでは `out/dist`）で次を実行すると、
 ユーザーの mise グローバル設定に追加されます。再インストール用に配布物と検証ファイルを保存してください。
 
 ```sh
-version=0.0.1-preview.1
+version=0.1.0-alpha.1
 archive="$PWD/naxus-$version-macos-arm64.tar.gz"
 digest=$(cut -d' ' -f1 "$archive.sha256")
 mise use -g "http:naxus[url=file://$archive,bin_path=bin,checksum=sha256:$digest]@$version"
@@ -205,7 +206,19 @@ mise run aot
 
 `naxus` と `aot exit code: 0` が表示されれば成功です。
 
-## HTTP API
+## SDK から HTTP API を作成する
+
+```sh
+naxus new my-api --template http
+cd my-api
+naxus test --all
+naxus run
+```
+
+単体テストと HTTP 仕様テストを同梱します。待ち受けはループバックに限定しています。
+別のターミナルで `curl -fsS http://127.0.0.1:8080/api/health` を実行し、HTTP 200 と本文 `ok` を確認します。Ctrl+C で終了します。
+
+## ソースから HTTP API を実行する
 
 [Web の例](examples/web/main.nx)は WebSocket も含むため libcrypto が必要です。
 どちらの例も DB や他の Naxus リポジトリを使いません。
@@ -900,7 +913,7 @@ class App {
 
 ## 次のステップ
 
-- M25 初回公開計画では、ソース公開後に CLI・パッケージ・エディタの導入を整え、Alpha 版を配布する予定です。
+- Alpha 公開後の M25.6 では、生成コードと実行性能を比較しながらコンパイラの内部構造を整理します。
 - M26 以降の計画では、Naxus Frontend（仮）から M24 の HTTP API を通じて PostgreSQL を使うアプリを開発します。
 
 ## `.gitignore`

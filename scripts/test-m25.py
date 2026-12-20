@@ -200,6 +200,13 @@ class ServiceTest {
     cli('build',code=1)
     assert (project/'out/debug/hello').read_text() == 'mine'
     print('project, incremental edit, exit status and clean OK', flush=True)
+    run(nx, 'new', 'my-api', '--template', 'http')
+    api = workspace/'my-api'
+    run(nx, 'check', cwd=api)
+    run(nx, 'build', '--release', cwd=api)
+    assert '2 passed' in run(nx, 'test', '--all', cwd=api)
+    run(sys.executable, '-B', root/'scripts/preview-health.py', api/'out/release/my-api', '8080', cwd=api)
+    print('HTTP template and /api/health on loopback OK', flush=True)
     web=workspace/'server'
     shutil.copytree(root/'examples/web',web)
     (web/'naxus.toml').write_text('name = "server"\nversion = "0.1.0"\n')

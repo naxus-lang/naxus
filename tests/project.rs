@@ -158,3 +158,32 @@ fn test_code_is_isolated_from_application_imports() {
     fs::rename(src.join("item.test.nx"), src.join("item.spec.nx")).unwrap();
     w.reject(&["test"], "spec/**/*");
 }
+
+#[test]
+fn http_template_has_a_service_and_both_test_kinds() {
+    let w = Workspace::new("http");
+    w.reject(&["new", "bad", "--template", "unknown"], "--template http");
+    assert!(!w.0.join("bad").exists());
+    let args = ["new", "my-api", "--template", "http"];
+    assert!(w.cli(&args).status.success());
+    let root = w.0.join("my-api");
+    for name in [
+        "naxus.toml",
+        "src/main.nx",
+        "src/health-service.test.nx",
+        "spec/health.spec.nx",
+    ] {
+        assert!(root.join(name).is_file());
+    }
+    assert!(
+        fs::read_to_string(root.join("src/http-config.nx"))
+            .unwrap()
+            .contains("127.0.0.1")
+    );
+    fs::write(root.join("src/main.nx"), "keep").unwrap();
+    assert!(!w.cli(&args).status.success());
+    assert_eq!(
+        fs::read_to_string(root.join("src/main.nx")).unwrap(),
+        "keep"
+    );
+}

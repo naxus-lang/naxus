@@ -1,4 +1,4 @@
-# Naxus Developer Preview
+# Naxus Alpha
 
 [日本語・開発リファレンス](README.ja.md) · [License](LICENSE) · [Third-party components](THIRD_PARTY.md)
 
@@ -20,10 +20,9 @@ class App {
 
 ## Install the SDK with mise
 
-The official installation path is mise on Apple Silicon macOS. Use the versioned, checksum-pinned mise command in the
-[GitHub prerelease notes](https://github.com/naxus-lang/naxus-compiler/releases)
-once the SDK is published. If there is no release for your platform, use the
-source build instructions below.
+On an Apple Silicon Mac, follow [Get started](https://naxus-lang.org/docs/start).
+The [GitHub prerelease notes](https://github.com/naxus-lang/naxus-compiler/releases)
+also include a mise command with the exact version and SHA-256 digest.
 Use [mise](https://mise.jdx.dev/) with shell activation and Xcode Command
 Line Tools. The SDK includes the CLI, language server, LLVM backend, runtime and official packages. Users do
 not need Rust, Cargo, Python or a separate LLVM installation.
@@ -40,14 +39,17 @@ For the VSIX and release checks, use Node.js 24 and run
 `npm --prefix ../naxus-lsp/editors/vscode ci --ignore-scripts --no-audit --no-fund`
 in this directory first. Then run `mise run check-release` to verify the SDK,
 build the VSIX and preview the release notes. The [tag workflow](.github/workflows/release.yml)
-creates a draft only.
+creates a draft only. The checks inspect the available Git history for author
+and committer email addresses, scan the SDK, VSIX and release notes for local
+paths and personal email addresses, and verify ad hoc signatures on the three
+macOS binaries. These builds have no Developer ID signature or Apple notarization.
 
 To install globally from a trusted local archive, start in the directory
 containing the archive and its SHA-256 file (`out/dist` for a local build).
 This writes the user's global mise configuration. Keep both files for future installs.
 
 ```sh
-version=0.0.1-preview.1
+version=0.1.0-alpha.1
 archive="$PWD/naxus-$version-macos-arm64.tar.gz"
 digest=$(cut -d' ' -f1 "$archive.sha256")
 mise use -g "http:naxus[url=file://$archive,bin_path=bin,checksum=sha256:$digest]@$version"
@@ -95,7 +97,7 @@ Each mode overrides individual keys in `[build]`. Optimization accepts 0 through
 Tests use the same debug and release settings. There is no `[build.test]`.
 `@app/order` resolves to `src/order.nx` relative to the manifest. The SDK reserves
 `@naxus`. Use `[dependencies]` and `[dev-dependencies]` only for external version
-declarations. The preview diagnoses imports of these packages because fetching
+declarations. The compiler diagnoses imports of these packages because fetching
 is pending. Application imports of development dependencies are rejected even in debug.
 
 - On Apple Silicon, `build` and `run` load the SDK's LLVM 20.1.8 backend to
@@ -188,7 +190,22 @@ mise run aot
 
 Look for `naxus` followed by `aot exit code: 0`.
 
-## Run the HTTP API
+## Start an HTTP project with the SDK
+
+Run in an empty working directory. The generated service binds to
+127.0.0.1 and includes a unit test and a live HTTP spec.
+
+```sh
+naxus new my-api --template http
+cd my-api
+naxus test --all
+naxus run
+```
+
+In a second terminal use `curl -fsS http://127.0.0.1:8080/api/health`.
+Expect HTTP 200 and `ok`. Press Ctrl+C to stop the server.
+
+## Run the HTTP API from source
 
 The [web example](examples/web/main.nx) includes WebSocket support and links
 OpenSSL libcrypto. Neither example needs a database or another Naxus checkout.
@@ -201,7 +218,7 @@ out/web/app
 From a second terminal, run `curl -fsS http://127.0.0.1:19084/api/health`.
 Expect `ok`. Stop the server with Ctrl+C in the first terminal.
 
-## Preview limitations
+## Alpha limitations
 
 - Syntax and APIs may change. Only Apple Silicon macOS is targeted for
   source installation. Production deployment has not been validated.

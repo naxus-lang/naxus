@@ -779,7 +779,7 @@ python3 -B scripts/test-web-pg.py out/web/pg --multi
 [tasks.perf-http-languages]
 description = "HTTP Keep-Alive と非同期待機を6言語で比較"
 depends = ["build"]
-run = "mise exec go@1.26.12 dotnet@10.0.405 npm:typescript@5.9.3 node@26.15.0 -- python3 -B benchmarks/http_languages.py"
+run = "mise exec go@1.26.12 dotnet@10.0.405 npm:typescript@5.9.3 node@26.15.1 -- python3 -B benchmarks/http_languages.py"
 
 [tasks.perf-web-workloads]
 description = "Naxus の SSE、WebSocket、隔離 DB とトランザクションを個別に測定"
@@ -794,7 +794,7 @@ python3 -B benchmarks/web_workloads.py
 [tasks.perf-web-orm]
 description = "一時 DB で NestJS と Prisma・Drizzle の SELECT 1 を比較（準備は benchmarks/README.md）"
 depends = ["build"]
-run = "mise exec go@1.26.12 node@26.15.0 -- python3 -B benchmarks/orm_languages.py"
+run = "mise exec go@1.26.12 node@26.15.1 -- python3 -B benchmarks/orm_languages.py"
 
 [tasks.check-m24-linux]
 description = "Docker の一時 Alpine Linux AArch64 環境で HTTP と隔離 PostgreSQL を検証"

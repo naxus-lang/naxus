@@ -1,0 +1,11 @@
+import { Test, Expect } from '@naxus/test';
+import { HealthService } from './health-service.nx';
+
+class HealthServiceTest {
+  constructor(private service: HealthService) {}
+
+  @Test("reports readiness")
+  ready() {
+    Expect.equal(this.service.status(), "ok");
+  }
+}

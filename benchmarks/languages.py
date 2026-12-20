@@ -18,7 +18,7 @@ from programs import expected, filename, generate, source
 
 STANDARD = ("naxus", "c", "cpp", "rust", "go")
 ALL = STANDARD + ("typescript", "csharp", "java")
-TOOLS = {"go": ("go@1.26.12",), "typescript": ("npm:typescript@5.9.3", "node@26.15.0"),
+TOOLS = {"go": ("go@1.26.12",), "typescript": ("npm:typescript@5.9.3", "node@26.15.1"),
          "csharp": ("dotnet@10.0.405",), "java": ("java@graalvm-community-25.0.2",)}
 
 FORMATS = {"naxus": "LLVM + clang -O2", "rust": "rustc -O", "go": "go build",

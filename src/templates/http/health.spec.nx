@@ -1,0 +1,10 @@
+import { Spec, Expect, TestApp, Server } from '@naxus/test';
+
+@Server(8080)
+class HealthSpec {
+  @Spec("GET /api/health returns ok")
+  listens() {
+    Expect.equal(TestApp.get("/api/health"), "ok");
+    Expect.equal(TestApp.status(), 200);
+  }
+}

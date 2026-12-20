@@ -243,7 +243,7 @@ naxus — `.nx` から LLVM IR を出力
 
 使い方:
   naxus --version | doctor
-  naxus new <name>
+  naxus new <name> [--template http]
   naxus check [main.nx] [--timings]
   naxus build [--release] [--link <file>]
   naxus run [--release] [--link <file>] [-- <args>...]

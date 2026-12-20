@@ -1,0 +1,5 @@
+class HealthService {
+  status(): string {
+    return "ok";
+  }
+}

@@ -1,0 +1,78 @@
+import { Declaration } from './declaration.nx';
+import { ImportEdge } from './import-edge.nx';
+
+object SourceGraph {
+  private paths: List<string>;
+  private sources: List<string>;
+  private complete: List<int>;
+  private declarations: List<Declaration>;
+  private edges: List<ImportEdge>;
+
+  find(path: string): int {
+    for (let i = 0; i < this.paths.length(); i = i + 1) {
+      if (this.paths[i] == path) { return i; }
+    }
+    return -1;
+  }
+
+  begin(path: string, source: string): int {
+    let id = this.paths.length();
+    this.paths.add(path);
+    this.sources.add(source);
+    return id;
+  }
+
+  finish(id: int): void { this.complete.add(id); }
+
+  loaded(id: int): boolean {
+    for (let i = 0; i < this.complete.length(); i = i + 1) {
+      if (this.complete[i] == id) { return true; }
+    }
+    return false;
+  }
+
+  path(id: int): string { return this.paths[id]; }
+  source(id: int): string { return this.sources[id]; }
+  size(): int { return this.paths.length(); }
+  count(): int { return this.edges.length(); }
+  edge(index: int): ImportEdge { return this.edges[index]; }
+
+  declaration(index: int): Declaration { return this.declarations[index]; }
+
+  references(target: int): List<ImportEdge> {
+    let result = new List<ImportEdge> {};
+    for (let i = 0; i < this.edges.length(); i = i + 1) {
+      if (this.edges[i].target == target) { result.add(this.edges[i]); }
+    }
+    return result;
+  }
+
+  declare(item: Declaration): boolean {
+    for (let i = 0; i < this.declarations.length(); i = i + 1) {
+      if (this.declarations[i].name == item.name) {
+        console.log("duplicate", item.name, this.paths[this.declarations[i].file], this.paths[item.file]);
+        return false;
+      }
+    }
+    this.declarations.add(item);
+    return true;
+  }
+
+  connect(origin: int, target: int, path: string, name: string, start: int, end: int): boolean {
+    for (let i = 0; i < this.declarations.length(); i = i + 1) {
+      let item = this.declarations[i];
+      if (item.file == target) {
+        if (name == "*") {
+          this.edges.add(new ImportEdge { origin: origin, target: target, path: path, name: name, start: start, end: end, declaration: i });
+          return true;
+        }
+        if (item.name == name) {
+          this.edges.add(new ImportEdge { origin: origin, target: target, path: path, name: name, start: start, end: end, declaration: i });
+          return true;
+        }
+      }
+    }
+    console.log("unresolved", this.paths[origin], start, path, name);
+    return false;
+  }
+}

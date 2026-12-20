@@ -1,0 +1,6 @@
+// Method and entry instructions share one ordered stream. Arithmetic uses
+// earlier operand indices, field and variant instructions use declaration
+// positions, and control-flow boundaries refer back to their opening index.
+// Negative operands mark missing children. The LLVM emitter allocates slots
+// before emitting instructions, including locals declared inside a loop.
+struct CheckedValue { typeName: string; op: string; left: int; right: int; }

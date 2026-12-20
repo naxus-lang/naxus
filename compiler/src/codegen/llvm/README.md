@@ -1,0 +1,7 @@
+## llvm
+
+Emit LLVM for typed values, control flow and receiver methods, including resource cleanup. The transfer instruction clears the local owner slot. `dropObject` releases initialized file fields before freeing the object.
+
+- [Entry result](emitter.nx), [Slots, branches, error propagation and cleanup](body-emitter.nx), [Owned record copies](record-emitter.nx), [String bytes](literals.nx), [Typed input](../../frontend/check/checked-value.nx)
+- [Entry and DI](../../../../scripts/bootstrap/test-codegen.py), [Collections and recursion](../../../../scripts/bootstrap/test-values.py), [Native reads and exceptions](../../../../scripts/bootstrap/test-effects.py), [SourceGraph and allocation failures](../../../../scripts/bootstrap/test-records.py)
+- [ADR 0084](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0084-compiler-bootstrap.md), [ADR 0032](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0032-lexical-ownership-and-cleanup.md)

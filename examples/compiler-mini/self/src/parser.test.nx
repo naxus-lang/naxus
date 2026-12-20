@@ -51,4 +51,33 @@ class ParserTest {
     Expect.equal(nodes[nodes[assignment].left].kind, NodeKind.Index);
     Expect.equal(nodes[nodes[assignment].right].kind, NodeKind.New);
   }
+
+  @Test("extern declarations keep their order, attributes and array length")
+  externalDeclarations() {
+    let tokens = this.lexer.tokenize("@A extern type T; extern function read(): Array<u8, 16>;");
+    let nodes = this.parser.parse(tokens);
+    let root = nodes.length() - 1;
+    Expect.equal(nodes[root].kind, NodeKind.ExternBlock);
+    let functions = nodes[root].left;
+    let resource = nodes[nodes[functions].left].right;
+    Expect.equal(nodes[resource].kind, NodeKind.ExternType);
+    Expect.equal(nodes[nodes[nodes[resource].left].right].kind, NodeKind.Decorator);
+    let fn = nodes[functions].right;
+    Expect.equal(nodes[fn].kind, NodeKind.ExternFunction);
+    let result = nodes[nodes[fn].left].right;
+    let size = nodes[nodes[result].left].right;
+    Expect.equal(nodes[size].kind, NodeKind.Length);
+    Expect.equal(nodes[size].token, 16);
+  }
+
+  @Test("a trailing comma does not create an empty field")
+  trailingComma() {
+    let tokens = this.lexer.tokenize("class A { f() { return new Box { x: 1, }; } }");
+    let nodes = this.parser.parse(tokens);
+    let count = 0;
+    for (let i = 0; i < nodes.length(); i = i + 1) {
+      if (nodes[i].kind == NodeKind.Initializer) { count = count + 1; }
+    }
+    Expect.equal(count, 1);
+  }
 }

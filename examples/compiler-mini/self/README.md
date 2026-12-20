@@ -30,6 +30,8 @@ mise run check-self-hosting
 mise run check-self-hosting-generated
 ```
 
+The comparison discovers imports from this example and the [compiler](../../../compiler/README.md)
+with `syntax-dump --sources`. Every reachable file is a separate parser input.
 The last command also reads the ten original files from Git commit `1991c10`
 and adds 1,000 generated inputs with seed 1500. It requires that commit locally.
 To build both project profiles with a separate SDK, run
@@ -39,6 +41,7 @@ This uses the current Rust reference and skips the separately instrumented runti
 The supported subset includes ASCII identifiers, signed-range decimal integers,
 floating-point literals, quoted strings, imports, simple enum and struct declarations,
 classes and objects, decorators, empty constructor bodies, named types with type
-arguments, loops, matches, assignments, indexing and named initializers.
+arguments, fixed array lengths, loops, matches, assignments, indexing, named initializers
+with optional trailing commas, and resource types and functions in native extern blocks.
 Full language coverage, name resolution, type checking and bootstrapping the whole
 compiler remain outside this parser. Unsupported reference output is a test failure.

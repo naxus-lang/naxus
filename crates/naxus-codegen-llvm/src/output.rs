@@ -175,6 +175,8 @@ impl Output {
                     "nx_ws_",
                     "nx_sse_",
                     "nx_io_",
+                    "nx_path_",
+                    "nx_process_",
                 ]
                 .iter()
                 .any(|p| sym.starts_with(p)))
@@ -294,6 +296,8 @@ fn runtime_symbol(name: &str) -> bool {
         || name.starts_with("nx_rx_")
         || name.starts_with("naxus_")
         || name.starts_with("nx_io_")
+        || name.starts_with("nx_path_")
+        || name.starts_with("nx_process_")
         || name.starts_with("nx_async_")
 }
 

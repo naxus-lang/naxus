@@ -69,7 +69,9 @@ pub fn emit_units(
     }
     body.push('\n');
     if !mode.host() {
-        body.push_str(emit_lli_exit_wrapper());
+        let argv = di.extern_fns.contains_key("nx_process_arg")
+            || di.extern_fns.contains_key("nx_process_count");
+        body.push_str(&emit_lli_exit_wrapper(argv));
     }
     emitter.finish(&di, partition, checked)
 }

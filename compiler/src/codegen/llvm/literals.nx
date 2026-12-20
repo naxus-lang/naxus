@@ -1,0 +1,19 @@
+import { Numbers } from './numbers.nx';
+
+class Literals {
+  constructor(private numbers: Numbers) {}
+
+  literal(symbol: string, text: string): string {
+    let size = this.numbers.decimal(text.byteOffset(text.length()) + 1);
+    let bytes = "";
+    for (let i = 0; i < text.length(); i = i + 1) {
+      let cp = text.codePointAt(i);
+      if (cp == 34) { bytes = bytes + "\22"; }
+      else {
+        if (cp == 92) { bytes = bytes + "\5C"; }
+        else { bytes = bytes + text.substring(i, i + 1); }
+      }
+    }
+    return symbol + ' = private constant [' + size + ' x i8] c"' + bytes + '\00" ';
+  }
+}

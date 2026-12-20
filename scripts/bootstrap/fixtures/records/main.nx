@@ -1,0 +1,23 @@
+import { Declaration } from './declaration.nx';
+import { ImportEdge } from './import-edge.nx';
+class App {
+  run() {
+    let names = new List<string> {};
+    names.add("最初");
+    names.add("最後");
+    let records = new List<Declaration> {};
+    for (let i = 0; i < 21; i = i + 1) {
+      let k = 0;
+      if (i == 20) { k = 1; }
+      records.add(new Declaration { name: names[k], start: i, file: 7, end: i + 1 });
+    }
+    let copy = records[0];
+    records.add(copy);
+    let edges = new List<ImportEdge> {};
+    edges.add(new ImportEdge { origin: 0, target: 7, path: "./日本語.nx", name: records[20].name, start: 1, end: 4, declaration: 20 });
+    console.log(records[21].name);
+    console.log(edges[0].path);
+    console.log(edges[0].name);
+    return double(records.length() + edges[0].declaration);
+  }
+}

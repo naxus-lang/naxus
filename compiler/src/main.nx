@@ -1,0 +1,81 @@
+import { NativeBuild } from './native/native-build.nx';
+import { Files } from '@naxus/io/files';
+import { Checker } from './frontend/check/checker.nx';
+import { CheckedValue } from './frontend/check/checked-value.nx';
+import { Emitter } from './codegen/llvm/emitter.nx';
+import { Process } from '@naxus/process/process';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { Errors } from '../../examples/compiler-mini/self/src/errors.nx';
+import { Loader } from './frontend/load/loader.nx';
+import { SourceGraph } from './frontend/load/source-graph.nx';
+import { Declaration } from './frontend/load/declaration.nx';
+import { ImportEdge } from './frontend/load/import-edge.nx';
+
+class App {
+  constructor(private native: NativeBuild, private process: Process, private loader: Loader, private errors: Errors, private checker: Checker, private emitter: Emitter, private files: Files) {}
+
+  @UseInterceptor(Errors)
+  run() {
+    let args = this.process.args();
+    if (args.length() < 3) { console.log("sources|imports|check|compile <entry> <packages> [output.ll] or build <entry> <sdk> <new-dir> [--release]"); return 2.0; }
+    let command = args[0];
+    let packages = args[2];
+    let level = 0;
+    if (command == "build") {
+      if (args.length() == 5) {
+        if (args[4] != "--release") { return 2.0; }
+        level = 2;
+      } else { if (args.length() != 4) { return 2.0; } }
+      packages = args[2] + "/packages";
+    } else {
+      if (command == "compile") {
+        if (args.length() != 4) { return 2.0; }
+      } else {
+        if (args.length() != 3) { return 2.0; }
+        if (command != "sources") {
+          if (command != "imports") {
+            if (command != "check") { return 2.0; }
+          }
+        }
+      }
+    }
+    let graph = new SourceGraph {
+      paths: new List<string> {}, sources: new List<string> {}, complete: new List<int> {},
+      declarations: new List<Declaration> {}, edges: new List<ImportEdge> {}
+    };
+    if (this.loader.visit(graph, args[1], packages, 0) < 0) { return 1.0; }
+    if (command != "sources") {
+      if (command != "imports") {
+        let values = new List<CheckedValue> {};
+        let result = this.checker.method(graph, 0, "run", values);
+        if (result < 0) { return 1.0; }
+        if (command == "build") {
+          return double(this.native.build(args[2], args[3], level, this.emitter.emit(values, result), values));
+        }
+        if (command == "compile") { this.files.writeText(args[3], this.emitter.emit(values, result)); }
+        return 0.0;
+      }
+    }
+    for (let i = 0; i < graph.size(); i = i + 1) {
+      if (args[0] == "sources") {
+        console.log(graph.path(i));
+      } else {
+        let refs = graph.references(i);
+        for (let j = 0; j < refs.length(); j = j + 1) {
+          let edge = refs[j];
+          let decl = graph.declaration(edge.declaration);
+          console.log(graph.path(edge.origin));
+          console.log(edge.path);
+          console.log(edge.name);
+          console.log(edge.start);
+          console.log(edge.end);
+          console.log(graph.path(i));
+          console.log(decl.name);
+          console.log(decl.start);
+          console.log(decl.end);
+        }
+      }
+    }
+    return 0.0;
+  }
+}

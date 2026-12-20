@@ -67,7 +67,7 @@ def main():
                         "-o", probe], check=True)
         for names in ("", "naxus_json_decode naxus_print_int naxus_string_length",
                       "naxus_http_send nx_io_read", "naxus_arena_alloc naxus_threads_start",
-                      "nx_rx_step nx_rx_reset", "nx_rx_new", "nx_web_serve nx_web_tls",
+                      "nx_path_canonical", "nx_process_arg", "nx_bootstrap_emit nx_bootstrap_link", "nx_rx_step nx_rx_reset", "nx_rx_new", "nx_web_serve nx_web_tls",
                       "nx_web_serve nx_ws_bytes nx_sse_send", "nx_web_serve nxpq_start",
                       "naxus_list_get naxus_map_get naxus_kv_set", "nx_async_net nx_async_tls"):
             check(probe, work, names)

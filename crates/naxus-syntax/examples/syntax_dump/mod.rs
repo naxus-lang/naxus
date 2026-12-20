@@ -80,7 +80,25 @@ pub fn file(file: &SourceFile) -> Supported {
                 println!("end");
             }
         }
-        FileDecl::Extern { .. } => return Err("extern"),
+        FileDecl::Extern {
+            resources,
+            functions,
+        } => {
+            for (name, attr) in resources {
+                decorators(std::slice::from_ref(attr))?;
+                println!("extern type {name}");
+            }
+            for f in functions {
+                if f.c_abi || f.params.iter().any(|p| p.is_variadic) {
+                    return Err("C ABI or variadic extern");
+                }
+                println!("extern function {}", f.name);
+                for p in &f.params {
+                    println!("param {} {}", p.name, p.type_name);
+                }
+                println!("result {}", f.return_type_name);
+            }
+        }
     }
     Ok(())
 }

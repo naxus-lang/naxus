@@ -23,6 +23,8 @@ class Lexer {
   }
 
   keyword(text: string): TokenKind {
+    if (text == "Array") { return TokenKind.ArrayWord; }
+    if (text == "type") { return TokenKind.TypeWord; }
     if (text == "class") { return TokenKind.Class; }
     if (text == "if") { return TokenKind.If; }
     if (text == "else") { return TokenKind.Else; }

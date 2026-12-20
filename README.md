@@ -252,7 +252,11 @@ Use `mise run check-architecture` to check dependencies and test discovery,
 The [self-hosting check](examples/compiler-mini/self/README.md) runs the Naxus parser on
 its own source files and compares tokens, AST structure and diagnostic positions against Rust.
 Run `mise run check-self-hosting` for the current project or `mise run check-self-hosting-generated`
-for the fixed Alpha files and 1,000 additional cases.
+for the fixed Alpha files and 1,000 additional cases. Both cover reachable dependencies
+of the parser and the [Naxus compiler](compiler/README.md). Use `mise run check-bootstrap`
+to compare import graphs, diagnostics and native results from the generated LLVM IR.
+On macOS arm64, `mise run check-bootstrap-stages` builds the next two generations
+with the SDK backend and compares their IR, objects and executables in both profiles.
 Run `mise run check-frontend` to compare diagnostics and IR for incomplete, deeply nested, cyclic and generated inputs across loading modes.
 For a byte comparison with an extracted Alpha SDK, run `mise run compare-alpha -- /path/to/bin/naxus`.
 

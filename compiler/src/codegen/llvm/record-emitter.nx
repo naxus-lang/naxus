@@ -1,0 +1,59 @@
+import { Numbers } from './numbers.nx';
+
+// Local rows and boxed list elements each own
+// a separate copy of every string, including when the source is in that list.
+class RecordEmitter {
+  constructor(private numbers: Numbers) {}
+
+  owns(rows: List<string>, name: string): boolean {
+    let marker = "owned:" + name;
+    for (let i = 0; i < rows.length(); i = i + 1) {
+      if (rows[i] == marker) { return true; }
+    }
+    return false;
+  }
+
+  definition(name: string, fields: string): string {
+    let ty = "%row." + name;
+    let types = "";
+    let drop = "";
+    let copy = "";
+    let index = 0;
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let id = this.numbers.decimal(index);
+      index = index + 1;
+      if (i > 0) { types = types + ", "; }
+      let address = "%slot" + id + " = getelementptr " + ty + ", ptr %row, i32 0, i32 " + id + " ";
+      copy = copy + address + "%src" + id + " = extractvalue " + ty + " %source, " + id + " ";
+      if (fields.codePointAt(i) == 115) {
+        types = types + "ptr";
+        drop = drop + address + "%old" + id + " = load ptr, ptr %slot" + id + " call void @naxus_string_free(ptr %old" + id + ") ";
+        copy = copy + "%dup" + id + " = call ptr @naxus_string_dup(ptr %src" + id + ") store ptr %dup" + id + ", ptr %slot" + id + " ";
+        copy = copy + "%ok" + id + " = icmp ne ptr %dup" + id + ", null br i1 %ok" + id + ", label %next" + id + ", label %rollback next" + id + ": ";
+      } else {
+        let field = "i64";
+        if (fields.codePointAt(i) == 98) { field = "i1"; }
+        if (fields.codePointAt(i) == 97) {
+          let start = i + 1;
+          for (; fields.codePointAt(i) != 59; i = i + 1) {}
+          field = "[" + fields.substring(start, i) + " x i8]";
+        }
+        types = types + field;
+        copy = copy + "store " + field + " %src" + id + ", ptr %slot" + id + " ";
+      }
+    }
+    let result = ty + " = type { " + types + " } ";
+    if (fields.contains("s") == false) { return result; }
+    result = result + "define internal void @drop." + name + "(ptr %row) { " + drop + "ret void } ";
+    // Clear all fields first so rollback can use the normal drop operation.
+    result = result + "define internal ptr @copy." + name + "(" + ty + " %source) { ";
+    result = result + "%row = call ptr @malloc(i64 ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64)) ";
+    result = result + "%allocated = icmp ne ptr %row, null br i1 %allocated, label %copy, label %failed copy: store " + ty + " zeroinitializer, ptr %row ";
+    result = result + copy + "ret ptr %row rollback: call void @drop." + name + "(ptr %row) call void @free(ptr %row) br label %failed failed: ret ptr null } ";
+    result = result + "define internal i1 @push." + name + "(ptr %list, " + ty + " %source) { ";
+    result = result + "%row = call ptr @copy." + name + "(" + ty + " %source) %valid = icmp ne ptr %row, null br i1 %valid, label %append, label %failed append: ";
+    result = result + "%added = call i32 @naxus_list_ptr_push(ptr %list, ptr %row) %ok = icmp ne i32 %added, 0 ";
+    result = result + "br i1 %ok, label %done, label %rollback rollback: call void @drop." + name + "(ptr %row) call void @free(ptr %row) ";
+    return result + "br label %failed failed: ret i1 false done: ret i1 true } ";
+  }
+}

@@ -1,0 +1,13 @@
+import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { Errors } from './errors.nx';
+import { Cursor } from './cursor.nx';
+
+class App {
+  constructor(private errors: Errors) {}
+
+  @UseInterceptor(Errors)
+  run() {
+    let session = new Cursor { pos: 3 };
+    return double(session.advance(161));
+  }
+}

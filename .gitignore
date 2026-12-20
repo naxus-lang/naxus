@@ -120,3 +120,5 @@ mise.local.toml
 /target
 /.naxus/
 /scripts/__pycache__/
+/compiler/.naxus/
+/compiler/out/

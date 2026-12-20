@@ -66,6 +66,12 @@ def runtime_links(parts):
         if name.startswith("naxus_threads_"):
             required.add("threads")
             continue
+        if name.startswith("nx_bootstrap_"):
+            required.add("bootstrap")
+        if name.startswith("nx_path_"):
+            required.update(("path", "core"))
+        if name.startswith("nx_process_"):
+            required.update(("process", "core"))
         if name.startswith("nx_io_"):
             required.update(("io", "core"))
         if not name.startswith("naxus_"):

@@ -49,6 +49,12 @@ def legacy(generated, baseline):
 
 def extensions():
     valid = [
+        "struct Packet { data: Array<u8, 0>; }",
+        "struct Nested { data: List<Array<u8, 32>>; }",
+        "class A { type(Array: int) { return Array; } }",
+        "extern function f(a);",
+        "@A extern type X; @B extern type Y; extern function go(): void;",
+        wrap("new Box { x: 1, }"),
         "import * from './all.nx'; enum E { Item(List<int>); Done; }",
         "import { X } from './x.nx'; class App { run(){ return 1; } }",
         "struct Group { items: List<List<Item>>; other: Map<string, int>; }",
@@ -64,6 +70,12 @@ def extensions():
         wrap("a = b = 1"), wrap("null"), wrap("obj.value = 1"),
     ]
     invalid = [
+        "struct S { data: Array<u8>; }", "struct S { data: Array<u8, N>; }",
+        "struct S { data: Array<u8, -1>; }", "struct S { data: List<1>; }",
+        "struct S { data: Array<u8, 1, 2>; }",
+        "extern type X; extern function go();", "@A extern type X;",
+        "extern function f(a: int): int", "extern function f(); extern type X;",
+        wrap("new Box { x: 1,, }"), wrap("new Box { x: , }"),
         "import {} from 'x'; class X {}",
         "import { A } 'x'; class X {}",
         "import { A } from ; class X {}",

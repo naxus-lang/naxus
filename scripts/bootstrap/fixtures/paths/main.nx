@@ -1,0 +1,7 @@
+import { Paths } from './paths.nx';
+class App {
+  run() {
+    let paths = new Paths { entries: new List<string> {} };
+    return double(paths.append(10));
+  }
+}

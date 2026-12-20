@@ -1,0 +1,19 @@
+import { Test, Expect } from '@naxus/test';
+import { Loader } from './loader.nx';
+
+class LoaderTest {
+  constructor(private loader: Loader) {}
+
+  @Test("official files and directories use the selected package root")
+  officialPaths() {
+    Expect.equal(this.loader.resolve("/a/main.nx", "@naxus/io/files", "/sdk/packages", false), "/sdk/packages/@naxus/io/files.nx");
+    Expect.equal(this.loader.resolve("/a/main.nx", "@naxus/io", "/sdk/packages", true), "/sdk/packages/@naxus/io");
+    Expect.equal(this.loader.resolve("/a/main.nx", "@naxus/../other", "/sdk/packages", false), "");
+  }
+
+  @Test("ordinary declaration names follow the file stem")
+  names() {
+    Expect.equal(this.loader.expected("/a/main.nx"), "App");
+    Expect.equal(this.loader.expected("/a/byte-chunk.nx"), "ByteChunk");
+  }
+}

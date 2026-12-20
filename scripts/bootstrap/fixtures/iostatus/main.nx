@@ -1,0 +1,13 @@
+import { IoStatus } from '@naxus/io/io-status';
+import { TextEncoding } from '@naxus/io/text-encoding';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { Errors } from './errors.nx';
+class App {
+  constructor(private status: IoStatus, private errors: Errors) {}
+  @UseInterceptor(Errors)
+  run() {
+    let code = this.status.encoding(TextEncoding.Cp932);
+    if (code == 3) { this.status.fail("read", "日本語.nx", 1, 2); }
+    return double(code);
+  }
+}

@@ -1,0 +1,13 @@
+import { Process } from '@naxus/process/process';
+class Counter {
+  constructor(private cli: Process) {}
+  count(): int {
+    let args = this.cli.args();
+    return args.length();
+  }
+  count(extra: int): int { return this.count() + extra; }
+  count(label: string): int {
+    console.log(label);
+    return this.count(4);
+  }
+}

@@ -1,0 +1,8 @@
+import { Reader } from './reader.nx';
+import { IoFile, nx_io_open_text } from '@naxus/io/io-ffi';
+class App {
+  run() {
+    let reader = new Reader { handle: nx_io_open_text("input.txt", 0) };
+    return double(reader.read(0));
+  }
+}

@@ -1,7 +1,7 @@
 """Read Naxus arena edges, independent of Rust AST storage and node numbers."""
 import struct
 
-NAMES = {"Identifier", "Object", "Enum", "Match", "Throw"}
+NAMES = {"Identifier", "ArrayWord", "TypeWord", "Object", "Enum", "Match", "Throw"}
 
 
 def tokens(source, lines):
@@ -85,6 +85,11 @@ class Tree:
     def typ(self, idx, default="-"):
         if idx == -1:
             return default
+        if self.nodes[idx][0] == "Length":
+            _, token, _, _ = self.read(idx, "Length")
+            if token < 0 or self.words[token][0] != "Integer":
+                raise ValueError("invalid array length")
+            return str(int(self.words[token][1]))
         _, token, args, _ = self.read(idx, "Type")
         name = self.words[token][1]
         if args != -1:
@@ -129,6 +134,16 @@ class Tree:
             for item in self.sequence(left):
                 _, key, ty, _ = self.read(item, "Param")
                 emit(f"ctor {self.words[key][1]} {self.typ(ty)}")
+        elif tag == "ExternBlock":
+            self.visit_all(left)
+        elif tag == "ExternType":
+            self.visit_all(left)
+            emit("extern type " + text)
+        elif tag == "ExternFunction":
+            emit("extern function " + text)
+            _, _, params, result = self.read(left, "Signature")
+            self.visit_all(params)
+            emit("result " + self.typ(result, "double"))
         elif tag == "Method":
             emit("method " + text)
             _, _, params, result = self.read(left, "Signature")

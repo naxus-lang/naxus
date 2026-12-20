@@ -39,4 +39,8 @@ enum NodeKind {
   New;
   Initializer;
   Arguments;
+  Length;
+  ExternBlock;
+  ExternType;
+  ExternFunction;
 }

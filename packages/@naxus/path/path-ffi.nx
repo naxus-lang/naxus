@@ -1,0 +1,1 @@
+extern function nx_path_canonical(path: string): string;

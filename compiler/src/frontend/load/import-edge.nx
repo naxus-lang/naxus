@@ -1,0 +1,9 @@
+struct ImportEdge {
+  origin: int;
+  target: int;
+  path: string;
+  name: string;
+  start: int;
+  end: int;
+  declaration: int;
+}

@@ -1,0 +1,9 @@
+import { Spec, Expect, TestApp } from '@naxus/test';
+
+class ArgumentsSpec {
+  @Spec("no arguments reports usage")
+  usage() {
+    Expect.equal(TestApp.exitCode(), 2);
+    Expect.notEqual(TestApp.stdout(), "");
+  }
+}

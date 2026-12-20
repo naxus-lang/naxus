@@ -945,8 +945,10 @@ class App {
 
 - `mise run check-parser-project` で隣接する単体テストと `spec/` の外部仕様テストを Debug・Release で実行します。
 - `mise run check-self-hosting -- --tokens-only` で構文木に依存せず EOF までの種類と範囲を検査します。
-- `mise run check-self-hosting` で現在の実装ソースと固定例を Rust 版に照合します。Debug・Release に加え、AddressSanitizer と確保数の検査を行います。
+- `mise run check-self-hosting` でパーサーと Naxus 製コンパイラの入口から到達する全ソースと固定例を Rust 版に照合します。Debug・Release に加え、AddressSanitizer と確保数の検査を行います。
 - `mise run check-self-hosting-generated` で Git の Alpha 固定入力 10 ファイルと固定シードの生成例 1,000 件を追加します。
+- `mise run check-bootstrap` で [Naxus 製コンパイラ](compiler/README.md) の依存解決、診断と生成 IR の実行結果を確認します。
+- macOS arm64 で `mise run check-bootstrap-stages` を実行し、隔離した SDK を使って Stage 2・3 の IR、オブジェクト、実行ファイルと共通例を比較します。
 - [`bench-self-hosting`](#性能測定) でファイル読み込み後の字句・構文解析を 100 回反復し、トークンの文字列保持方法と List の配置による時間・プロセス最大 RSS の違いを測ります。解放不要な struct は連続配置できるため、対応する runtime/naxus_list.c を使ってください。
 
 ## 性能測定

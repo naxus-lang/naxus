@@ -1,0 +1,12 @@
+import { Process } from '@naxus/process/process';
+class App {
+  constructor(private process: Process) {}
+
+  run() {
+    let args = this.process.args();
+    if (args.length() < 2) { return 2.0; }
+    if (args[0] != "show") { return 3.0; }
+    for (let i = 1; i < args.length(); i = i + 1) { console.log(args[i]); }
+    return double(args.length());
+  }
+}

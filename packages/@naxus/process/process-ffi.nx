@@ -1,0 +1,2 @@
+extern function nx_process_count(): int;
+extern function nx_process_arg(index: int): string;

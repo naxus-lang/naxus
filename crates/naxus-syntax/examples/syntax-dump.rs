@@ -10,8 +10,15 @@ use naxus_syntax::{
 use std::fmt::Write;
 
 fn main() -> std::io::Result<()> {
-    let src = std::fs::read_to_string("input.nx")?;
     let mode = std::env::args().nth(1);
+    if matches!(mode.as_deref(), Some("--sources" | "--imports")) {
+        let entry = std::env::args_os().nth(2).expect("missing entry");
+        return sources(
+            std::path::PathBuf::from(entry),
+            mode.as_deref() == Some("--imports"),
+        );
+    }
+    let src = std::fs::read_to_string("input.nx")?;
     if mode.as_deref() == Some("--bench") {
         let start = std::time::Instant::now();
         for _ in 0..100 {
@@ -25,6 +32,50 @@ fn main() -> std::io::Result<()> {
     if let Err(feature) = compare(&src, mode.as_deref() == Some("--tokens-only")) {
         eprintln!("unsupported: {feature}");
         std::process::exit(2);
+    }
+    Ok(())
+}
+
+fn sources(entry: std::path::PathBuf, bindings: bool) -> std::io::Result<()> {
+    use std::io::Error;
+    let mut seen = std::collections::BTreeSet::new();
+    let mut pending = vec![entry];
+    while let Some(path) = pending.pop() {
+        let path = path.canonicalize()?;
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let src = std::fs::read_to_string(&path)?;
+        let file = naxus_syntax::parse_source_file(&src)
+            .map_err(|e| Error::other(format!("{}: {e:?}", path.display())))?;
+        for import in file.imports {
+            let directory = import.names.is_empty();
+            let targets = naxus_syntax::load::import_files(&path, &import.path, directory)
+                .map_err(Error::other)?;
+            if bindings {
+                let names = if directory {
+                    vec!["*".to_owned()]
+                } else {
+                    import.names
+                };
+                for target in &targets {
+                    for name in &names {
+                        println!(
+                            "{}\n{}\n{name}\n{}",
+                            path.display(),
+                            import.path,
+                            target.display()
+                        );
+                    }
+                }
+            }
+            pending.extend(targets);
+        }
+    }
+    if !bindings {
+        for path in seen {
+            println!("{}", path.display());
+        }
     }
     Ok(())
 }
@@ -76,6 +127,8 @@ fn token_name(tok: &Token) -> Result<String, &'static str> {
     Ok(match tok {
         // Preserve contextual keywords as distinct spellings in this projection.
         Token::Ident(word) => match word.as_str() {
+            "Array" => "ArrayWord",
+            "type" => "TypeWord",
             "enum" => "Enum",
             "object" => "Object",
             "match" => "Match",

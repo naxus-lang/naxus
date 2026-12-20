@@ -13,11 +13,24 @@ ORACLE = Path("target/debug/examples/syntax-dump").resolve()
 ALPHA = "1991c10e61e7031d3039a9dbe5b4239864167009"
 
 
-def sources():
-    files = sorted(p for p in (PROJECT / "src").rglob("*.nx") if not p.name.endswith(".test.nx"))
+def reachable(entry):
+    listing = subprocess.check_output([ORACLE, "--sources", entry], text=True)
+    files = [Path(line) for line in listing.splitlines()]
     if not files:
-        raise ValueError("no parser implementation files")
-    return {str(p.relative_to(PROJECT)): p.read_bytes().decode() for p in files}
+        raise ValueError("no reachable parser sources")
+    return set(files)
+
+
+def sources():
+    parser = reachable(PROJECT / "src/main.nx")
+    for relative in ("src/main.nx", "src/parser.nx", "src/lexer.nx"):
+        if PROJECT / relative not in parser:
+            raise ValueError(f"missing parser input {relative}")
+    files = sorted(parser | reachable(Path("compiler/src/main.nx").resolve()))
+    root = Path.cwd()
+    print(f"parser closure: {len(parser)}, combined: {len(files)}", flush=True)
+    return {str(p.relative_to(PROJECT if PROJECT in p.parents else root)): p.read_bytes().decode()
+            for p in files}
 
 
 def alpha_sources():
@@ -125,3 +138,27 @@ def check_imports(base, exe):
         for altered in (a, b + a, a.replace("X, Y", "Y, X") + b, a.replace("x.nx", "y.nx") + b):
             expect_difference(original, ast(altered + decl), "import name, path, order or omission")
         expect_difference(ast(a + decl), ast(decl), "missing entire import list")
+
+
+def check_declarations(base, exe):
+    # Strip the token stream: dropping an AST operand must be detectable on its own.
+    def ast(src):
+        (base / "input.nx").write_text(src)
+        ref = reference(base)
+        out = normalize(src, actual(exe, base, True))
+        compare(ref, out, "declaration control")
+        return out[out.index("AST")+1:]
+
+    resource = '@NativeResource("release") extern type Handle; '
+    first = "extern function foo(data: Array<u8, 4096>): int; "
+    second = "extern function bar(h: NativeHandle<Handle>): void;"
+    original = ast(resource + first + second)
+    for altered in (first + second, resource + first, resource + second + first,
+                    resource.replace("release", "close") + first + second,
+                    resource + first.replace("4096", "16") + second,
+                    resource + first.replace("data", "buf") + second,
+                    resource + first.replace(": int;", ": void;") + second):
+        expect_difference(original, ast(altered), "extern declaration order or contents")
+    expr = "class X { f() { return new Box { a: 1, b: 2, }; } }"
+    compare(ast(expr), ast(expr.replace("2,", "2")), "trailing comma")
+    expect_difference(ast(expr), ast(expr.replace("b: 2,", "")), "missing initializer")

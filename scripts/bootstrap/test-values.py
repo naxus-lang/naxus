@@ -1,0 +1,159 @@
+"""Check value layouts, control flow and cleanup against independent Rust output."""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+from instrument import instrument
+
+ROOT = Path(__file__).resolve().parents[2]
+STAGE0 = ROOT / "target/debug/naxus"
+RUNTIME = ["runtime/naxus_rt.c", "runtime/naxus_list.c"]
+TYPES = ROOT / "examples/compiler-mini/self/src"
+TOKENS = """import { Token } from './token.nx';
+import { TokenKind } from './token-kind.nx';
+class App {
+  run() {
+    let tokens = new List<Token> {};
+    let offsets = new Array<int, 12> {};
+    for (let i = 0; i < offsets.length(); i = i + 1) {
+      offsets[i] = i + 1;
+      tokens.add(new Token { kind: TokenKind.Integer, start: i, end: offsets[i] });
+    }
+    let sum = 0;
+    for (let j = 0; j < tokens.length(); j = j + 1) {
+      if (tokens[j].kind == TokenKind.Integer) { sum = sum + tokens[j].end; }
+    }
+    return double(sum);
+  }
+}"""
+NODES = """import { Node } from './node.nx';
+import { NodeKind } from './node-kind.nx';
+class App {
+  run() {
+    let nodes = new List<Node> {};
+    nodes.add(new Node { right: 3, token: 7, kind: NodeKind.Binary, left: -1 });
+    nodes.add(new Node { right: 8, token: 5, kind: NodeKind.Atom, left: 2 });
+    let total = 0;
+    for (let i = 0; i < nodes.length(); i = i + 1) {
+      let item = nodes[i];
+      if (item.kind == NodeKind.Binary) { total = total + item.right; }
+      else { total = total + item.token; }
+    }
+    return double(total);
+  }
+}"""
+
+
+CURSOR = """import { SyntaxError } from './syntax-error.nx';
+object Cursor {
+  private pos: int;
+
+  advance(count: int): int {
+    if (count > 160) { throw new SyntaxError { phase: "parse", offset: this.pos }; }
+    let next = this.pos;
+    if (count != 0) {
+      this.pos = this.pos + 1;
+      next = this.advance(count - 1);
+    }
+    return next;
+  }
+}"""
+OBJECT = """import { Cursor } from './cursor.nx';
+class App {
+  run() {
+    let session = new Cursor { pos: 3 };
+    let first = session.advance(10);
+    return double(first + session.advance(2));
+  }
+}"""
+
+
+def run(*args, status=0):
+    p = subprocess.run(args, capture_output=True, timeout=30, text=True)
+    assert p.returncode == status, (args, p.returncode, p.stdout, p.stderr)
+    return p.stdout, p.stderr
+
+
+def generate(binary, entry, ir, ok):
+    output = ["-o", ir] if binary == STAGE0 else [ROOT / "packages", ir]
+    run(binary, "compile", entry, *output, status=0 if ok else 1)
+    assert ir.exists() == ok
+    if ok:
+        run("llvm-as", ir, "-o", "/dev/null")
+
+
+def verify(tmp, source, status, case):
+    entry = tmp / "main.nx"
+    entry.write_text(source)
+    for profile in ("rust", "debug", "release"):
+        binary = STAGE0 if profile == "rust" else ROOT / "compiler/out" / profile / "naxus"
+        ir = tmp / f"{case}-{profile}.ll"
+        generate(binary, entry, ir, status is not None)
+        if status is None:
+            continue
+        if profile != "rust" and source == TOKENS:
+            for fragment in ("br label %test", "icmp ult", "insertvalue", "extractvalue",
+                             "call i32 @naxus_list_value_push", "call void @naxus_list_ptr_free"):
+                assert fragment in ir.read_text(), fragment
+        program = ir.with_suffix("")
+        expected = "naxus: unhandled error\n" if status == 1 else ""
+        level = "-O2" if profile == "release" else "-O0"
+        run("clang", "-Wno-override-module", level, ir, *RUNTIME, "-o", program)
+        assert run(program, status=status) == ("", expected)
+        if profile == "debug":
+            clang = ["xcrun", "clang"] if sys.platform == "darwin" else ["clang"]
+            # Track both the LLVM allocation sites and calls from the C runtime.
+            instrument(ir)
+            run(*clang, "-Wno-override-module", "-O1", "-fsanitize=address", "-include",
+                "scripts/track-alloc.h", ir, *RUNTIME, "scripts/track-alloc.c", "-o", program)
+            assert run(program, status=status) == ("", expected + "live=0\n")
+
+
+def check(tmp):
+    for name in ("token", "token-kind", "node", "node-kind"):
+        shutil.copy(TYPES / (name + ".nx"), tmp)
+    cases = [
+        (TOKENS, 78),
+        (NODES, 8),
+        ("class App { run() { let a = new Array<u8, 4096> {}; a[7] = u8(298); return double(int(a[7])); } }", 42),
+        ("class App { run() { let a = new Array<u8, 4096> {}; a[7] = 42; return 0.0; } }", None),
+        ("class App { run() { let a = new List<int> {}; a.add(17); return double(a[0]); } }", 17),
+        (TOKENS.replace("sum + tokens[j].end", "sum * 2 + tokens[j].start"), 243),
+        (TOKENS.replace("offsets[i] = ", "offsets[i + 1] = "), 1),
+        (TOKENS.replace("offsets[i] = ", "offsets[12] = "), None),
+        (TOKENS.replace("i + 1;\n      tokens", "2.0;\n      tokens"), None),
+        (TOKENS.replace("List<Token>", "List<int>"), None),
+        (TOKENS.replace("List<Token>", "List<Token, int>"), None),
+        (TOKENS.replace("TokenKind.Integer", "TokenKind.Absent"), None),
+        (TOKENS.replace("start: i", "start: 2.0"), None),
+        (TOKENS.replace("end: offsets[i]", "start: offsets[i]"), None),
+        (TOKENS.replace("double(sum)", "double(j)"), None),
+    ]
+    shutil.copy(TYPES / "syntax-error.nx", tmp)
+    (tmp / "cursor.nx").write_text(CURSOR)
+    moved = OBJECT.replace("let first", "let moved = session; let first")
+    cases.extend([
+        (OBJECT, 28),
+        (OBJECT.replace("advance(10)", "advance(160)"), 72),
+        (OBJECT.replace("advance(10)", "advance(161)"), 1),
+        (moved.replace("session.advance", "moved.advance"), 28),
+        (moved, None),
+        (OBJECT.replace("session.advance(10)", "session.pos"), None),
+        (OBJECT.replace("advance(10)", "advance(10.0)"), None),
+    ])
+    for case, (source, status) in enumerate(cases):
+        verify(tmp, source, status, case)
+    (tmp / "main.nx").write_text(moved)
+    lines, _ = run(ROOT / "compiler/out/debug/naxus", "check", tmp / "main.nx", ROOT / "packages", status=1)
+    assert lines.endswith("use after move session\n"), lines
+    # Propagate a throw through the recursive caller, after the first successful allocation.
+    (tmp / "cursor.nx").write_text(CURSOR.replace("count > 160", "count == 2"))
+    verify(tmp, OBJECT, 1, "recursive-error")
+    print(f"{len(cases)+1} value and control-flow cases passed, including ASan and allocation checks")
+
+
+if __name__ == "__main__":
+    with TemporaryDirectory() as tmp:
+        check(Path(tmp))

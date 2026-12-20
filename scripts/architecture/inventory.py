@@ -84,4 +84,14 @@ def collect(graph):
         }
         for feature, entry in guides(source):
             features.setdefault(feature, []).append({"package": name, **entry})
+    source = ROOT / "compiler/src"
+    files = sorted(source.rglob("*.nx"))
+    packages["naxus-self"] = {
+        "root": "compiler", "dependencies": [],
+        "directories": dict(Counter(relative(p.parent) for p in files if not p.name.endswith(".test.nx"))),
+        "unit_files": [relative(p) for p in files if p.name.endswith(".test.nx")],
+        "specs": {relative(p): relative(p) for p in sorted((source.parent / "spec").rglob("*.spec.nx"))},
+    }
+    for feature, entry in guides(source):
+        features.setdefault(feature, []).append({"package": "naxus-self", **entry})
     return {"packages": packages, "features": dict(sorted(features.items()))}

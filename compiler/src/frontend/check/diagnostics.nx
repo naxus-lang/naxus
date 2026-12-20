@@ -1,0 +1,17 @@
+import { SourceGraph } from '../load/source-graph.nx';
+
+class Diagnostics {
+  error(graph: SourceGraph, file: int, start: int, message: string): int {
+    let source = graph.source(file);
+    let line = 1;
+    let column = 1;
+    for (let i = 0; i < start; i = i + 1) {
+      if (source.codePointAt(i) == 10) {
+        line = line + 1;
+        column = 1;
+      } else { column = column + 1; }
+    }
+    console.log(graph.path(file), line, column, message);
+    return -1;
+  }
+}

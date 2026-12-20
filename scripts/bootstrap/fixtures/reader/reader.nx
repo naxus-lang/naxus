@@ -1,0 +1,12 @@
+import { IoFile, nx_io_error, nx_io_text, nx_io_close } from '@naxus/io/io-ffi';
+object Reader {
+  private handle: NativeHandle<IoFile>;
+
+  read(mode: int): int {
+    let text = nx_io_text(this.handle, false);
+    let status = nx_io_error(this.handle);
+    nx_io_close(this.handle);
+    console.log(text);
+    return status;
+  }
+}

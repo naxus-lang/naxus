@@ -74,6 +74,12 @@ pub(super) fn select(ir: &str, test: bool) -> Result<Vec<Input>, String> {
             units.extend(deps.iter().copied());
         } else if name.starts_with("nx_async_") {
             units.extend(["async", "core"]);
+        } else if name.starts_with("nx_bootstrap_") {
+            units.insert("bootstrap");
+        } else if name.starts_with("nx_path_") {
+            units.extend(["path", "core"]);
+        } else if name.starts_with("nx_process_") {
+            units.extend(["process", "core"]);
         } else if name.starts_with("nx_io_") {
             units.extend(["io", "core"]);
         } else if name.starts_with("nx_rx_") {

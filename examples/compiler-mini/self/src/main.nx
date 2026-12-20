@@ -12,6 +12,8 @@ class App {
   showTokenKind(kind: TokenKind): string {
     match (kind) {
       .Identifier => { return "Identifier"; }
+      .ArrayWord => { return "ArrayWord"; }
+      .TypeWord => { return "TypeWord"; }
       .Integer => { return "Integer"; }
       .StringLiteral => { return "StringLiteral"; }
       .Class => { return "Class"; }
@@ -107,6 +109,10 @@ class App {
       .New => { return "New"; }
       .Initializer => { return "Initializer"; }
       .Arguments => { return "Arguments"; }
+      .Length => { return "Length"; }
+      .ExternBlock => { return "ExternBlock"; }
+      .ExternType => { return "ExternType"; }
+      .ExternFunction => { return "ExternFunction"; }
     }
   }
 

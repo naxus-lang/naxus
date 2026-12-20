@@ -1,0 +1,13 @@
+import { Files } from '@naxus/io/files';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { Errors } from './errors.nx';
+
+class App {
+  constructor(private files: Files, private errors: Errors) {}
+  @UseInterceptor(Errors)
+  run() {
+    let reader = this.files.openRead("input.txt");
+    reader.close();
+    return 0.0;
+  }
+}

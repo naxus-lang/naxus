@@ -291,12 +291,13 @@ pub(super) fn init_call(
     ))
 }
 
-pub(super) fn emit_lli_exit_wrapper() -> &'static str {
-    "\n; lli 実行用\n\
-define i32 @main() {\n\
-entry:\n\
-  %naxus_ret = call double @__naxus_user_main()\n\
-  %exit = fptosi double %naxus_ret to i32\n\
-  ret i32 %exit\n\
-}\n"
+pub(super) fn emit_lli_exit_wrapper(argv: bool) -> String {
+    let entry = if argv {
+        "declare void @nx_process_init(i32, ptr)\ndefine i32 @main(i32 %argc, ptr %argv) {\nentry:\n  call void @nx_process_init(i32 %argc, ptr %argv)"
+    } else {
+        "define i32 @main() {\nentry:"
+    };
+    format!(
+        "\n; lli 実行用\n{entry}\n  %naxus_ret = call double @__naxus_user_main()\n  %exit = fptosi double %naxus_ret to i32\n  ret i32 %exit\n}}\n"
+    )
 }

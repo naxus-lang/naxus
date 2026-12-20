@@ -50,4 +50,6 @@ enum TokenKind {
   RBracket;
   Arrow;
   Number;
+  ArrayWord;
+  TypeWord;
 }

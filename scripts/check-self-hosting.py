@@ -5,24 +5,40 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from bootstrap.instrument import instrument
+
 from self_hosting.cases import extensions, legacy, wrap
 from self_hosting.compare import (
-    PROJECT, actual, alpha_sources, build, check_imports, check_tokens, compare, reference, sources,
+    PROJECT, actual, alpha_sources, build, check_declarations, check_imports,
+    check_tokens, compare, reference, sources,
 )
 from self_hosting.tree import normalize
 
 
-def instrumented(base):
+def instrumented(base, project=PROJECT, extra=()):
     ir, exe = base / "self.ll", base / "self-asan"
-    subprocess.run(["target/debug/naxus", "compile", PROJECT / "src/main.nx", "-o", ir], check=True)
+    subprocess.run(["target/debug/naxus", "compile", project / "src/main.nx", "-o", ir], check=True)
     subprocess.run(["llvm-as", ir, "-o", "/dev/null"], check=True)
-    ir.write_text(ir.read_text().replace("@malloc(", "@tracked_malloc(").replace("@free(", "@tracked_free("))
+    instrument(ir)
     clang = ["xcrun", "clang", "-liconv"] if sys.platform == "darwin" else ["clang"]
     subprocess.run([*clang, "-O2", "-Wno-override-module", "-fsanitize=address",
                     "-include", "scripts/track-alloc.h", ir, "scripts/track-alloc.c",
-                    *[f"runtime/naxus_{name}.c" for name in ("rt", "io", "map", "list", "json")],
+                    *[f"runtime/naxus_{name}.c" for name in ("rt", "io", "map", "list", "json", *extra)],
                     "-o", exe], check=True)
     return exe
+
+
+def check_driver_memory(base):
+    entry = Path("compiler/src/main.nx")
+    exe = instrumented(base, Path("compiler"), ("path", "process", "bootstrap"))
+    for command, source, status in (("imports", entry, 0), ("check", Path("examples/main.nx"), 0),
+                                    ("check", base / "invalid.nx", 1)):
+        if status:
+            source.write_text("class Invalid { run() { return unknown; } }")
+        p = subprocess.run([exe, command, source, "packages"], capture_output=True, text=True, timeout=30)
+        if p.returncode != status or p.stderr != "live=0\n":
+            raise RuntimeError(f"driver {command}: exit={p.returncode} {p.stderr[:500]}")
+    print("driver: imports, DI and failed check passed under ASan, live=0")
 
 
 def check_case(base, programs, label, src, valid, diagnostic=None):
@@ -80,12 +96,14 @@ def main():
             return
         programs = {p: build(compiler, base, p) for p in ("debug", "release")}
         if not args.project_only:
+            check_driver_memory(base)
             programs["asan"] = instrumented(base)
         for profile in ("debug", "release"):
             check_imports(base, programs[profile])
+            check_declarations(base, programs[profile])
         for name, source in files.items():
             check_case(base, programs, name, source, True)
-        print(f"{', '.join(programs)}: {len(files)} implementation files, import controls passed", flush=True)
+        print(f"{', '.join(programs)}: {len(files)} sources, import and declaration controls passed", flush=True)
         # Fixed offsets independent of both implementations, including Unicode.
         check_case(base, programs, "unterminated string", "'猫𠮷", False, "lex 3")
         prefix = "// 猫𠮷\r\nclass X { run() { return "

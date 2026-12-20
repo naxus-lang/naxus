@@ -1,0 +1,1 @@
+struct Declaration { file: int; name: string; start: int; end: int; }

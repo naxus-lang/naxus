@@ -98,8 +98,14 @@ class StructureTests(unittest.TestCase):
         for key in ("async_flow", "numeric", "overload", "di", "layout", "diagnostic"):
             scope = select(data, key, None)
             consumer = "naxus" if key == "diagnostic" else "naxus-codegen-llvm"
-            self.assertEqual({e["package"] for e in scope["entries"]},
-                             {"naxus-syntax", consumer})
+            expected = {"naxus-syntax", consumer}
+            if key == "di":
+                expected.add("naxus-self")
+            self.assertEqual({e["package"] for e in scope["entries"]}, expected)
+        for key in ("load", "di", "values", "ownership", "llvm", "bootstrap"):
+            entry, = select(data, key, "naxus-self")["entries"]
+            self.assertTrue(any(p.startswith("compiler/src/") for p in entry["implementation"]))
+            self.assertTrue(any(p.startswith("scripts/bootstrap/") for p in entry["tests"]))
         for key in ("parse_jobs", "native", "runtime", "project", "test", "artifact", "load"):
             self.assertIn(key, data["features"])
         cli = select(data, None, "naxus")

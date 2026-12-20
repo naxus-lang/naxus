@@ -1,0 +1,13 @@
+object Paths {
+  private entries: List<string>;
+
+  append(count: int): int {
+    for (let i = 0; i < count; i = i + 1) {
+      this.entries.add("日本語");
+    }
+    this.entries.add("last");
+    console.log(this.entries[0]);
+    console.log(this.entries[count]);
+    return this.entries.length();
+  }
+}

@@ -1,0 +1,12 @@
+import { nx_process_count, nx_process_arg } from './process-ffi.nx';
+
+class Process {
+  args(): List<string> {
+    let result = new List<string> {};
+    let count = nx_process_count();
+    for (let i = 0; i < count; i = i + 1) {
+      result.add(nx_process_arg(i));
+    }
+    return result;
+  }
+}

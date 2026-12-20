@@ -1,0 +1,44 @@
+import { Files } from '@naxus/io/files';
+import { Path } from '@naxus/path/path';
+import { CheckedValue } from '../frontend/check/checked-value.nx';
+import { nx_bootstrap_emit, nx_bootstrap_link } from './bootstrap-ffi.nx';
+
+// The bootstrap CLI takes a relocated SDK root and a fresh destination.
+// Keep the loaded library, runtime sources and official packages together.
+class NativeBuild {
+  constructor(private files: Files, private paths: Path) {}
+
+  build(sdk: string, destination: string, level: int, ir: string, values: List<CheckedValue>): int {
+    let root = this.paths.canonical(sdk);
+    if (root == "") { console.log("missing SDK"); return 1; }
+    this.files.createDirectory(destination);
+    let dir = this.paths.canonical(destination);
+    if (dir == "") { console.log("invalid destination"); return 1; }
+    let input = dir + "/main.ll";
+    let objectPath = dir + "/main.o";
+    this.files.writeText(input, ir);
+    let library = root + "/lib/libnaxus_llvm.dylib";
+    let status = nx_bootstrap_emit(library, "20.1.8", input, objectPath, level);
+    if (status != 0) { return status; }
+    let runtime = root + "/runtime/naxus_";
+    let list = "";
+    let io = "";
+    let process = "";
+    let path = "";
+    let backend = "";
+    let iconv = "";
+    for (let i = 0; i < values.length(); i = i + 1) {
+      let op = values[i].op;
+      if (op == "argc") { process = runtime + "process.c"; }
+      if (op == "argv") { process = runtime + "process.c"; }
+      if (op == "native:nx_path_canonical") { path = runtime + "path.c"; }
+      if (op.startsWith("native:nx_bootstrap_")) { backend = runtime + "bootstrap.c"; }
+      if (op == "file field") { io = runtime + "io.c"; }
+      if (op.startsWith("native:nx_io_")) { io = runtime + "io.c"; }
+      if (op.startsWith("layout:")) { list = runtime + "list.c"; }
+      if (values[i].typeName.startsWith("List:")) { list = runtime + "list.c"; }
+    }
+    if (io != "") { iconv = "-liconv"; }
+    return nx_bootstrap_link(objectPath, dir + "/naxus", level, runtime + "rt.c", list, io, process, path, backend, iconv);
+  }
+}

@@ -1,0 +1,14 @@
+class Numbers {
+  decimal(value: int): string {
+    let digits = "0123456789";
+    let n = value;
+    let result = "";
+    for (let more = true; more; ) {
+      let digit = n % 10;
+      result = digits.substring(digit, digit + 1) + result;
+      n = n / 10;
+      more = n > 0;
+    }
+    return result;
+  }
+}

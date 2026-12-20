@@ -259,7 +259,7 @@ generated units in `.naxus-units`. Reusing the directory with fewer units remove
 obsolete files whose contents still match. Choose an empty directory if you have
 edited units or have outputs from a version without an inventory.
 
-See [benchmarks](benchmarks/README.md) for performance measurements.
+Run performance measurements in [naxus-benchmarks](https://github.com/naxus-lang/naxus-benchmarks) alongside this checkout. Compiler builds and tests work without it.
 For revision comparisons, use commits available in your checkout.
 
 Naxus is developed with AI assistance. Its creator directs language design,

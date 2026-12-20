@@ -52,8 +52,6 @@ from their package manifests.
   See the [OpenSSL license](https://openssl-library.org/source/license/).
 - PostgreSQL examples require libpq. See the
   [PostgreSQL license](https://www.postgresql.org/about/licence/).
-- Benchmark implementations may download separate tools and packages
-  when explicitly run. They are not required for the quick start.
 
 For binary distributions, inventory the actual linked and bundled versions
 and include their applicable licenses and notices, including Unicode data
@@ -66,11 +64,3 @@ The SDK also ships naxus-lsp. Its dependencies are locked separately in
 [verify-sdk](.github/actions/verify-sdk/action.yml). SDK packaging collects
 license files from both Cargo graphs in `licenses/`. The standalone VSIX
 includes `LICENSE.txt` and the bundled JavaScript notices in `out/THIRD_PARTY.txt`.
-
-## Optional benchmarks
-
-The [async Rust comparison](benchmarks/async-src/Cargo.lock.in) additionally
-fetches tokio 1.54.1 (MIT) and pin-project-lite 0.2.19 (Apache-2.0 OR MIT).
-The [ORM comparison manifest](benchmarks/orm-src/package.json) lists the
-direct Node packages. No node_modules tree is included. Resolve and review
-the complete dependency graph before redistributing benchmark binaries.

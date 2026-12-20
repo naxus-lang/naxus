@@ -33,7 +33,7 @@ sensitive = re.compile(
     rb"/(?:Users|home)/[^/\s]+/|://[^/\s:@]+:[^@/\s]+@"
 )
 for root in (".github", "backend", "src", "crates", "packages", "scripts",
-             "runtime", "examples", "benchmarks", "spec"):
+             "runtime", "examples", "spec"):
     for path in Path(root).rglob("*"):
         if "__pycache__" in path.parts:
             continue

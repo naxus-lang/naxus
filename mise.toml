@@ -516,20 +516,6 @@ run = "python3 scripts/test-values.py decimal"
 depends = ["build"]
 run = "python3 scripts/test-values.py enums"
 
-[tasks.bench-lexer]
-description = "長い識別子と短いトークン列の UTF-8 走査・コピー量を検証"
-run = """
-cargo build --release --locked
-python3 scripts/bench-lexer.py
-"""
-
-[tasks.bench-compile]
-description = "リリース版の工程ごとの中央値を計測"
-run = """
-cargo build --release --locked
-python3 scripts/bench-compile.py
-"""
-
 [tasks.check-determinism]
 depends = ["build"]
 run = "python3 scripts/check-determinism.py"
@@ -564,47 +550,11 @@ description = "差分ビルドと全体ビルドの IR・診断を比較"
 depends = ["build"]
 run = "python3 scripts/check-incremental.py"
 
-[tasks.bench-incremental]
-description = "全体・初回・変更なし・1 ファイル変更の中央値を比較"
-run = """
-cargo build --release --locked
-python3 scripts/bench-incremental.py
-"""
-
-[tasks.bench-incremental-scale]
-description = "100〜5000 ファイルの DI ツリーで通常・編集・変更なしを比較"
-run = """
-cargo build --release --locked
-python3 scripts/bench-incremental-scale.py
-"""
-
-[tasks.bench-split]
-description = "LLVM 分割とオブジェクト再利用をリンク完了まで比較"
-run = """
-cargo build --release --locked
-python3 -B scripts/bench-split.py
-"""
-
 [tasks.check-split]
 description = "分割 AOT と通常 AOT の実行結果とキャッシュの無効化を検証"
 run = """
 cargo build --release --locked
 python3 -B scripts/check-split.py
-"""
-
-[tasks.bench-split-runtime]
-description = "一括・外部分割・直接分割で生成したプログラム内の処理時間を比較"
-run = """
-cargo build --release --locked
-python3 -B scripts/bench-split-runtime.py
-"""
-
-[tasks.bench-thinlto]
-description = "一括・直接分割・直接分割＋ThinLTO のビルド時間と実行時間を比較"
-run = """
-cargo build --release --locked
-python3 -B scripts/bench-split.py --opt 2 --thinlto
-python3 -B scripts/bench-split-runtime.py --opt 2 --thinlto
 """
 
 [tasks.check-thinlto]
@@ -628,29 +578,10 @@ description = "実装全件と固定例に seed 1500 の生成例を 1,000 件�
 depends = ["build-self-hosting"]
 run = "python3 -B scripts/check-self-hosting.py --alpha-inputs --generated 1000"
 
-[tasks.bench-self-hosting]
-run = """
-cargo build --release --locked
-cargo build --locked --release -p naxus-syntax --example syntax-dump
-python3 -B scripts/bench-self-hosting.py
-"""
-
 [tasks.check-parallel]
 run = """
 cargo build --release --locked
 python3 -B scripts/check-parallel.py
-"""
-
-[tasks.bench-parallel]
-run = """
-cargo build --release --locked
-python3 -B scripts/bench-parallel.py
-"""
-
-[tasks.bench-graphs]
-run = """
-cargo build --release --locked
-python3 -B scripts/bench-split-runtime.py --graphs --jobs 4 --opt 2 --runs 9
 """
 
 [tasks.check-layout]
@@ -661,12 +592,6 @@ run = "python3 -B scripts/check-layout.py"
 depends = ["build"]
 run = "python3 -B scripts/check-layout.py --generated"
 
-[tasks.bench-layout]
-run = """
-cargo build --release --locked
-python3 -B scripts/bench-layout.py
-"""
-
 [tasks.aot-references]
 depends = ["build"]
 run = "python3 -B scripts/test-references.py"
@@ -675,21 +600,9 @@ run = "python3 -B scripts/test-references.py"
 depends = ["build"]
 run = "python3 -B scripts/test-references.py --reject"
 
-[tasks.bench-references]
-run = """
-cargo build --release --locked
-python3 -B scripts/bench-references.py
-"""
-
 [tasks.aot-allocators]
 depends = ["build"]
 run = "python3 -B scripts/test-allocators.py"
-
-[tasks.bench-allocators]
-run = """
-cargo build --release --locked
-python3 -B scripts/bench-allocators.py
-"""
 
 [tasks.aot-ffi]
 description = "C ABI の往復と所有権を ASan・UBSan で検証"
@@ -706,90 +619,25 @@ description = "依存制約、ホスト ABI、AArch64 virt の起動を検証"
 depends = ["build"]
 run = "python3 -B scripts/check-m20.py"
 
-[tasks.perf]
-description = "統合性能測定（release、履歴は out/perf）"
-run = "python3 -B benchmarks/perf.py"
-
-[tasks.perf-quick]
-description = "bench と compiler-mini の短縮測定"
-run = "python3 -B benchmarks/perf.py --quick"
-
-[tasks.perf-compare]
-description = "指定したコミットと作業ツリーの性能を交互に測定"
-run = "python3 -B benchmarks/perf.py --compare"
-
-[tasks.perf-calibrate]
-description = "同じバイナリを交互に測り、環境の揺れを確認"
-run = "python3 -B benchmarks/perf.py --calibrate"
-
-[tasks.perf-history]
-run = "python3 -B benchmarks/perf.py --history"
-
-[tasks.test-perf]
-run = "python3 -B benchmarks/test_perf.py"
-
-[tasks.perf-languages]
-description = "通常比較（Naxus、C、C++、Rust、Go）"
-run = "python3 -B benchmarks/languages.py --mise"
-
-[tasks.perf-languages-all]
-description = "全 8 言語の比較（通常比較に TypeScript、C#、Java を追加）"
-run = "python3 -B benchmarks/languages.py --mise --all"
-
-[tasks.perf-stress]
-description = "Naxus と Rust の型展開、マクロ、LTO、依存グラフ別ビルド測定"
-run = "python3 -B benchmarks/stress.py"
-
 [tasks.check-m21]
 description = "Atomic、スレッド、並列操作、Channel と失敗時の解放を検証"
 depends = ["build"]
 run = "python3 -B scripts/check-m21.py"
-
-[tasks.perf-threads]
-description = "固定仕事量で ThreadPool、競合、spawn と join を測定"
-depends = ["build"]
-run = "python3 -B benchmarks/threads.py"
 
 [tasks.check-m22]
 description = "クロージャ、Future、Task、資源解放、AArch64 virt を検証"
 depends = ["build"]
 run = "python3 -B scripts/check-m22.py"
 
-[tasks.perf-async]
-description = "即時完了、中断再開、64 件の待機、失敗時の破棄を個別に測定"
-run = "python3 -B benchmarks/perf.py --async-only"
-
-[tasks.perf-async-languages]
-description = "非同期処理の言語比較（Naxus、C++、Rust、Go、TypeScript、C#）"
-run = "python3 -B benchmarks/async_languages.py --mise"
-
 [tasks.check-m225]
 description = "イベント待機、期限、キャンセル、I/O、非同期列挙と仮想時計の検証"
 depends = ["build"]
 run = "python3 -B scripts/check-m225.py"
 
-[tasks.perf-async-runtime]
-description = "同じ IR でイベント処理、行の列挙、大量の待機登録を交互に比較"
-run = """
-cargo build --release --locked && python3 -B benchmarks/async_runtime.py
-"""
-
-[tasks.perf-reactive-ab]
-description = "同一コンパイラで整数と浮動小数点の累積処理を交互に比較"
-run = ["cargo build", "python3 -B benchmarks/reactive_ab.py"]
-
-[tasks.perf-reactive-languages]
-description = "静的な同期イベント配信と直接計算の6言語比較"
-run = "python3 -B benchmarks/async_languages.py --mise --reactive --sizes 0 1 8 64 --runs 18"
-
 [tasks.check-m23]
 description = "同期イベント配信、解除、演算子、診断とランタイム制約を検証"
 depends = ["build"]
 run = "python3 -B scripts/check-m23.py"
-
-[tasks.perf-reactive]
-description = "Provider の動的購読・解除と同期配信を分けて測定"
-run = ["cargo build", "python3 -B benchmarks/reactive_runtime.py"]
 
 [tasks.check-m24]
 description = "HTTP 構成、並列実行、購読、切断、WebSocket とリンク依存を検証"
@@ -817,26 +665,6 @@ set -eu
 python3 -B scripts/build-web.py examples/web-pg/main.nx -o out/web/pg
 python3 -B scripts/test-web-pg.py out/web/pg --multi
 """
-
-[tasks.perf-http-languages]
-description = "HTTP Keep-Alive と非同期待機を6言語で比較"
-depends = ["build"]
-run = "mise exec go@1.26.12 dotnet@10.0.405 npm:typescript@5.9.3 node@26.15.1 -- python3 -B benchmarks/http_languages.py"
-
-[tasks.perf-web-workloads]
-description = "Naxus の SSE、WebSocket、隔離 DB とトランザクションを個別に測定"
-depends = ["build"]
-run = """
-set -eu
-python3 -B scripts/build-web.py examples/web/main.nx -o out/web/app
-python3 -B scripts/build-web.py examples/web-pg/main.nx -o out/web/pg
-python3 -B benchmarks/web_workloads.py
-"""
-
-[tasks.perf-web-orm]
-description = "一時 DB で NestJS と Prisma・Drizzle の SELECT 1 を比較（準備は benchmarks/README.md）"
-depends = ["build"]
-run = "mise exec go@1.26.12 node@26.15.1 -- python3 -B benchmarks/orm_languages.py"
 
 [tasks.check-m24-linux]
 description = "Docker の一時 Alpine Linux AArch64 環境で HTTP と隔離 PostgreSQL を検証"

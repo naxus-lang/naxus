@@ -341,9 +341,6 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
         main.write_text(base_main)
         test_direct(source, sock, db, lib)
         test_cqrs(project, sock, db, lib)
-        if os.environ.get("NX_PG_BASELINE"):
-            from pg_bench import compare
-            compare(project, os.environ["NX_PG_BASELINE"], sock, db, pg_config("--includedir"), lib)
         print("PostgreSQL lifecycle, UTF-8 article round trip and substring rollback passed")
     finally:
         run([*control, "-m", "fast", "stop"], check=True)

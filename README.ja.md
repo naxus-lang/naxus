@@ -289,7 +289,7 @@ async run() {
 - ファイル先頭の `type Op = (n: int) => int;` とローカルの `let f: Op = n => n + offset;` を使用できます。関数の実体は呼び出し時に静的に展開します。末尾で関数を返すファクトリにも対応します。スカラーを返す同期関数は `let op: Op = flag ? add : sub;` のように実行時に選択できます。コレクションへの格納には未対応です。
 - Future は最初の駆動まで本体を実行しません。同期入口からは `Task.run(this.load(1))`、async 内では `await this.load(1)` を使います。Future の未消費と二重取得を診断します。
 - `Task.spawn` は同じブロックの子を登録します。指定した子の完了を待ち、残る子はブロックを抜ける前に回収します。件数が実行時に決まる場合は `let results = await Task.all(xs.map(x => this.work(x)));` で結果を List として取得できます。引数は 1 個で、戻り値の型を明示します。分岐やループ内で子ごとに異なる回数だけ中断できます。この経路の引数・結果・ローカルには int、double、boolean が使えます。[例](examples/async-state/main.nx) を参照してください。固定個数の Task.all と Task.spawn は入れ子にも対応します。固定個数のグループは単一スレッドの FIFO と親のスタックを使用します。子の明示的な `await Task.yield()` で順番を譲ります。処理を切り替えられる範囲や制約は ADR 0073 を参照してください。
-- `mise run check-m22` は LLVM、ASan・UBSan、確保失敗、直接分割、ThinLTO、AArch64 QEMU を検証します。`mise run perf-async` は非同期専用の測定です。
+- `mise run check-m22` は LLVM、ASan・UBSan、確保失敗、直接分割、ThinLTO、AArch64 QEMU を検証します。非同期の[性能測定](#性能測定)は別リポジトリで実行します。
 
 ## M24 の HTTP サーバー
 
@@ -324,8 +324,6 @@ async echo(socket: WebSocketConnection) {
 | `mise run check-m24` | コンパイル時の診断、並行 HTTP、配信、切断、過負荷、停止 |
 | `mise run check-m24-linux` | ローカルにある alpine:3.22 の arm64 イメージで HTTP、TLS、配信、一時 PostgreSQL を検証。コンテナで apk の通信が必要です |
 | `mise run aot-web-pg-isolated` | 一時 PostgreSQL だけを使用したプール・キャンセル・トランザクション試験 |
-| `mise run perf-http-languages` | 6言語の HTTP 比較 |
-| `mise run perf-web-workloads` | SSE、WebSocket、単発 SQL、トランザクションを個別に測定 |
 | `out/web/app` | check-m24 で生成したサーバーを起動。例は `http://127.0.0.1:19084/api/health` |
 
 任意の入口は `mise run build` の後に `python3 -B scripts/build-web.py examples/web/main.nx -o out/web/app` でビルドします。サニタイザを有効にするときは `--sanitize` を追加します。WebSocket には OpenSSL の libcrypto、DB には pg_config と libpq が必要です。DB サーバー側での実行中断には libpq 17 以上を使用します。TLS は OpenSSL の libssl と libcrypto を使います。サーバーは AArch64 と x86-64 System V 向けです。
@@ -381,7 +379,7 @@ updates.complete();
 - 共有 Provider は int、double、boolean、string に対応します。`private s = new Subject<string>({arena: 32});` と書くと 32 件分をアリーナに確保します。`subscribeAsync(this, x => this.save(x))` の保存先は所有者の async メソッドで、発行はハンドラーの終了まで待ちます。
 - 整数を累積する場合は `private total: int;` が使えます。初期値は 0 です。
 
-`mise run check-m23` で診断、配信順、解除、失敗時の解放、分割ビルドと QEMU を確認します。[測定手順](benchmarks/README.md#m23-のイベント配信)と ADR 0075 に制約を記載しています。
+`mise run check-m23` で診断、配信順、解除、失敗時の解放、分割ビルドと QEMU を確認します。[測定手順](https://github.com/naxus-lang/naxus-benchmarks#m23-のイベント配信)と ADR 0075 に制約を記載しています。
 
 ## M22.5 の待機とキャンセル
 
@@ -433,7 +431,7 @@ mise exec -- python3 -B scripts/split_build.py examples/threads/main.nx --compil
 ./out/threads
 mise run check-m21
 mise exec -- python3 -B scripts/check-m21.py --tsan
-mise run perf-threads
+(cd ../naxus-benchmarks && mise run perf-threads)
 ```
 
 ホスト側は POSIX threads を使用します。split_build.py が必要な C ファイルとリンクオプションを判定します。check-m21 には AArch64 QEMU と ASan・UBSan が必要です。TSan は別ビルドです。
@@ -481,7 +479,7 @@ target/debug/naxus compile examples/allocators/main.nx -o out/allocators.ll
 xcrun clang -O2 out/allocators.ll runtime/naxus_{memory,list,map,rt}.c -o out/allocators
 out/allocators
 mise run aot-allocators
-mise run bench-allocators
+(cd ../naxus-benchmarks && mise run bench-allocators)
 ```
 
 macOS の出力は順に 199、Naxus、199、199、42 です。領域と Pool を使うプログラムでは `runtime/naxus_memory.c` を追加でリンクします。List の内部呼び出し規約を変更したため、旧 IR や古い C オブジェクトとの混在は避けてください。ADR 0066 に制約とエラー処理をまとめています。
@@ -513,7 +511,7 @@ console.log(p.x);
 
 - `mise run aot-references` は通常の実行・範囲外の例外・生ポインタ・解放と診断を確認します。
 - `mise run check-borrows-generated` は危険なコードの拒否を check と compile で照合します。
-- `mise run bench-references` は ECS 更新、大きな行、文字列付きの行を比較します。`mise run bench-self-hosting` の reference は expect 内でトークンを借ります。
+- [性能測定](#性能測定)の `bench-references` は ECS 更新、大きな行、文字列付きの行を比較します。[`bench-self-hosting`](#性能測定) の reference は expect 内でトークンを借ります。
 
 ## メモリレイアウト
 
@@ -533,7 +531,7 @@ mise run build
 target/debug/naxus layout examples/layout/main.nx
 mise run check-layout
 mise run check-layout-generated
-mise run bench-layout
+(cd ../naxus-benchmarks && mise run bench-layout)
 ```
 
 ADR 0063 に配置規則と対応範囲をまとめています。変更前の IR とオブジェクトは再生成し、同じ版の C ランタイムをリンクしてください。
@@ -611,7 +609,7 @@ match (query.filter) {
 mise run build
 target/debug/naxus check examples/compiler-mini/main.nx --timings
 target/debug/naxus compile examples/cqrs-strict/main.nx --timings -o out/cqrs.ll
-mise run bench-compile
+(cd ../naxus-benchmarks && mise run bench-compile)
 ```
 
 `--timings` を付けると、読み込みと構文解析、依存解決、意味解析、IR 生成、書き出しの所要時間と合計をマイクロ秒単位で標準エラーに表示します。`check` は意味解析までです。`bench-compile` はリリース版で予備実行後の 11 回の中央値を表示します。プロセス起動や外部ツールでの最適化・リンクは含みません。各回に全体をビルドします。
@@ -625,11 +623,11 @@ mise run bench-compile
 ```sh
 target/debug/naxus compile examples/compiler-mini/main.nx --incremental --timings
 mise run check-incremental
-mise run bench-incremental
-mise run bench-incremental-scale
+(cd ../naxus-benchmarks && mise run bench-incremental)
+(cd ../naxus-benchmarks && mise run bench-incremental-scale)
 ```
 
-`bench-incremental-scale` は 100・500・1,000・5,000 ファイルの DI ツリーを一時生成し、末端の 1 ファイルを編集して、通常・差分・変更なしの各 IR を比較します。リリース版のビルド後に `python3 scripts/bench-incremental-scale.py --steps 64` で各メソッドの加算を 8 回から 64 回に変更できます。
+`bench-incremental-scale` は 100・500・1,000・5,000 ファイルの DI ツリーを一時生成し、末端の 1 ファイルを編集して、通常・差分・変更なしの各 IR を比較します。リリース版のビルド後に `(cd ../naxus-benchmarks && mise run bench-incremental-scale -- --steps 64)` で各メソッドの加算を 8 回から 64 回に変更できます。
 
 `--incremental` を付けると作業ディレクトリの `.naxus/cache/v2/` に、エントリと DI 配置ごとの成功結果を保存します。変更なしのときは保存済み IR を出力し、編集時は内容が同じファイルの AST を復元してプログラム全体を検査します。依存情報・IR・AST を別々に保存し、再利用した AST は書き直しません。旧形式の v1 は読み込みません。キャッシュは削除しても再生成できます。`check` はキャッシュを作りません。
 
@@ -643,8 +641,8 @@ target/release/naxus compile examples/bench/main.nx --emit-units 4 -o out/units
 mise exec -- python3 scripts/split_build.py examples/bench/main.nx -o out/bench
 mise exec -- python3 scripts/split_build.py examples/bench/main.nx --units 1 -O2 -o out/bench-release
 mise run check-split
-mise run bench-split
-mise run bench-split-runtime
+(cd ../naxus-benchmarks && mise run bench-split)
+(cd ../naxus-benchmarks && mise run bench-split-runtime)
 ```
 
 `bench-split` はコンパイラ起動からリンク完了まで、`bench-split-runtime` は生成したアプリの処理時間を比較します。後者は一時コピーで計測し、各実行の集計値を照合します。表示は中央値（ms）、中央絶対偏差（ms）、一括版に対する所要時間の増減率です。正の値ほど時間がかかります。
@@ -661,8 +659,8 @@ mise run bench-split-runtime
 ```sh
 mise exec -- python3 -B scripts/split_build.py examples/bench/main.nx --units 4 --jobs 4 --parse-jobs 4 --partition di --cache-runtime --profile -o out/bench
 mise run check-parallel
-mise run bench-parallel
-mise run bench-graphs
+(cd ../naxus-benchmarks && mise run bench-parallel)
+(cd ../naxus-benchmarks && mise run bench-graphs)
 ```
 
 - `--jobs` は Clang の同時実行上限、`--parse-jobs` はファイル読込・字句・構文解析の並列度です。既定は各 1、指定は 1〜64 です。複数の Clang が同時にメモリを消費します。直接 `naxus compile` でも `--parse-jobs` を使えます。AST 永続キャッシュと並列解析の併用には未対応です。
@@ -670,14 +668,14 @@ mise run bench-graphs
 - `--cache-runtime` は runtime 配下の C ファイルをプリプロセスし、展開結果が一致したオブジェクトを再利用します。リンクは毎回実行します。
 - `--profile` は内部工程と Clang time trace を記録します。work_read / work_lex / work_parse と optimizer / codegen は並列処理の累積時間です。経過時間は front / split / objects / link / total を参照してください。ThinLTO のリンク中の処理は link に含まれます。
 
-追加の検証には `mise exec -- python3 -B scripts/bench-parallel.py --scale --opt 0 --sizes 1000`、同スクリプトの `--shared --sizes 1000` と `--large --sizes 10000 --runs 1` を使います。`scripts/bench-runtime-cache.py` は変更なしの比較、`scripts/bench-build-memory.py 5000` は ps が利用できる環境でビルドのプロセスグループの RSS 合計をサンプリングします。
+追加の[性能測定](#性能測定)では `bench-parallel` で並列度、`bench-runtime-cache` で変更なしのビルド、`bench-build-memory` でビルド中のプロセスグループの合計 RSS を確認できます。
 
 #### 直接分割で ThinLTO を試す
 
 ```sh
 mise exec -- python3 scripts/split_build.py examples/bench/main.nx --direct --thinlto -O2 -o out/bench
 mise run check-thinlto
-mise run bench-thinlto
+(cd ../naxus-benchmarks && mise run bench-thinlto)
 ```
 
 `--thinlto` は直接分割専用です。`--direct` は省略できます。コンパイル時に各単位の LLVM ビットコードを保存し、リンク時に単位をまたぐ最適化と機械語生成を行います。`bitcode reused=3/4` はリンク前の再利用数です。リンカー側の機械語キャッシュは別途管理されます。macOS では Apple のリンカーを使います。ほかの環境向けの LLD 経路は未検証です。
@@ -749,7 +747,6 @@ let part = text.substring(i, 3);  // "日𐐀"
 | `mise run aot-arrays` | 配列の独立性、借用、範囲外の例外、最適化前後のメモリ検査 |
 | `mise run aot-io` | ファイル、ディレクトリ、文字コード、ハンドルの解放、短い読み書きと障害時のテスト |
 | `mise run aot-strings` | UTF-8 の文字境界、検索、部分文字列、範囲違反と解放 |
-| `mise run bench-lexer` | 長い識別子と短い語の反復で、文字の走査回数とコピー量を比較 |
 | `mise run aot-compiler-mini` | 字句解析、構文解析、エラー位置 |
 | `mise run aot-pg-isolated` | 専用の一時 DB で記事の作成、更新、取得、ロールバック |
 
@@ -948,17 +945,17 @@ class App {
 - `mise run check-self-hosting -- --tokens-only` で構文木に依存せず EOF までの種類と範囲を検査します。
 - `mise run check-self-hosting` で現在の実装ソースと固定例を Rust 版に照合します。Debug・Release に加え、AddressSanitizer と確保数の検査を行います。
 - `mise run check-self-hosting-generated` で Git の Alpha 固定入力 10 ファイルと固定シードの生成例 1,000 件を追加します。
-- `mise run bench-self-hosting` でファイル読み込み後の字句・構文解析を 100 回反復し、トークンの文字列保持方法と List の配置による時間・プロセス最大 RSS の違いを測ります。解放不要な struct は連続配置できるため、対応する runtime/naxus_list.c を使ってください。
+- [`bench-self-hosting`](#性能測定) でファイル読み込み後の字句・構文解析を 100 回反復し、トークンの文字列保持方法と List の配置による時間・プロセス最大 RSS の違いを測ります。解放不要な struct は連続配置できるため、対応する runtime/naxus_list.c を使ってください。
 
-## 統合性能測定（M20.5・M20.6）
+## 性能測定
 
-| 用途 | コマンド | 対象 |
-|---|---|---|
-| 日常の回帰確認 | `mise run perf-quick` | Naxus 単体。変更前との比較は `mise run perf-compare -- HEAD --quick` |
-| 通常の言語比較 | `mise run perf-languages` | Naxus、C、C++23、Rust、Go |
-| 非同期ランタイムの比較 | `mise run perf-async-runtime` | タイマー、ファイル、ソケット、中止、行の列挙、大量登録の反復時間とサイズ |
-| 非同期処理の言語比較 | `mise run perf-async-languages` | Naxus、C++、Rust、Go、TypeScript、C# |
-| 全言語比較 | `mise run perf-languages-all` | 通常の 5 言語に TypeScript、C#、Java を加えた 8 言語 |
-| ビルドが重くなる条件 | `mise run perf-stress` | Naxus と Rust。型の種類、derive、LTO、依存関係、変更箇所ごとに比較 |
+[測定用リポジトリ](https://github.com/naxus-lang/naxus-benchmarks)をこのコンパイラと同じ階層にクローンします。`perf`、`perf-*`、`bench-*`、`test-perf` は `naxus-benchmarks` 直下で実行します。コンパイラの通常のビルドとテストにこのリポジトリは不要です。
 
-`mise run perf` は Naxus 単体の全入力を測定します。言語間比較ではソースから実行ファイル完成までを測り、単体で起動して結果を検査します。`mise run perf-history` で履歴を表示できます。[ツールの準備、測定条件、回帰判定](benchmarks/README.md)を参照してください。
+```sh
+cd ../naxus-benchmarks
+mise trust
+mise install
+mise run test-perf
+mise run perf-quick
+mise run perf-compare -- HEAD --quick
+```

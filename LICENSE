@@ -1,6 +1,6 @@
 Naxus licensing
 
-The compiler, naxus-syntax, build tools, tests, benchmarks and documentation
+The compiler, naxus-syntax, build tools, tests and documentation
 are licensed under the Apache License, Version 2.0 (see LICENSE-APACHE).
 
 The runtime/, packages/ and examples/ trees are licensed under

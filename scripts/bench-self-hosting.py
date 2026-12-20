@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from split_build import clang_path
 import sys
 
-source = Path("examples/compiler-mini/self")
+source = Path("examples/compiler-mini/self/src")
 Path("out").mkdir(exist_ok=True)
 with TemporaryDirectory(dir="out") as tmp:
     root = Path(tmp).resolve()
@@ -75,7 +75,7 @@ with TemporaryDirectory(dir="out") as tmp:
             run([clang_path(), "-O2", "-Wno-override-module", *(["-DNAXUS_BOXED_ROWS"] if boxed else []),
                  ir, clock, *[f"runtime/naxus_{n}.c" for n in ("rt","io","json","map","list")],
                  *(["-liconv"] if sys.platform == "darwin" else []), "-o", programs[label]], check=True)
-    for label, body in [("short", (source/"input.nx").read_text()),
+    for label, body in [("short", (source.parent/"input.nx").read_text()),
                         ("long", "class X {f(){let " + "x"*4096 + "=1;}}"),
                         ("deep", "class X {f(){return " + "("*64+"1"+")"*64+";}}"),
                         ("many", "class X {"+ "".join(f"f{i}(a:int){{let y = a * 2 + 3;return y;}}" for i in range(100)) + "}")]:

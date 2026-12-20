@@ -10,7 +10,7 @@ from time import perf_counter_ns
 
 baseline = sys.argv[sys.argv.index("--baseline")+1] if "--baseline" in sys.argv else None
 
-source = Path("examples/compiler-mini/self")
+source = Path("examples/compiler-mini/self/src")
 Path("out").mkdir(exist_ok=True)
 with TemporaryDirectory(dir="out") as tmp:
     root = Path(tmp).resolve()

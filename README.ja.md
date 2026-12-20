@@ -206,6 +206,26 @@ mise run aot
 
 `naxus` と `aot exit code: 0` が表示されれば成功です。
 
+### コンパイラの変更と検証
+
+`mise run structure` で crate の依存と機能名を確認できます。`mise run structure -- async_flow` は解析と LLVM の両側の実装・試験・ADR に絞ります。`mise run structure -- --package naxus-syntax --json` はディレクトリ、単体テストファイル、Cargo 登録済みの仕様テストを返します。[案内の書式](scripts/architecture/README.md)も参照してください。
+
+引数の解釈は [CLI](src/cli/commands)、コンパイル手順・キャッシュ・生成物の管理は [driver](src/driver) にあります。
+[共有解析器](crates/naxus-syntax/README.md) が検査済みの入力を [LLVM バックエンド](crates/naxus-codegen-llvm/src) に渡します。LSP は共有解析器だけで動作します。
+Rust の外部仕様テストは各パッケージの `spec/**/*.spec.rs` を `Cargo.toml` に登録します。
+[Naxus 製パーサー](examples/compiler-mini/self) の単体テストは `src/**/*.test.nx`、外部仕様テストは `spec/**/*.spec.nx` に置きます。
+
+| 確認する内容 | コマンド |
+|---|---|
+| Rust の全パッケージとサンプル | `mise exec -- cargo test --workspace --locked`、`mise run check-examples` |
+| 依存方向、ビルド対象、テスト登録、案内のリンク、並列数とリンク対象の整合 | `mise run check-architecture` |
+| 未完成の構文・深い式・循環依存・生成した入力の診断と IR | `mise run check-frontend` |
+| LLVM 側の変更による増分キャッシュの失効 | `mise run check-build-id` |
+| Naxus 製パーサーの Debug・Release テスト | `mise run check-parser-project` |
+| 展開済み Alpha SDK との IR・診断・終了コードの比較 | `mise run compare-alpha -- /path/to/bin/naxus` |
+
+`compile --emit-units` の出力先は入力ごとに分けます。分割数を減らすと、前回の `.naxus-units` の記録と内容が一致する余分な IR だけが削除されます。変更済みのファイルや、記録のない旧版の IR がある場合は、空の出力先を指定してください。
+
 ## SDK から HTTP API を作成する
 
 ```sh
@@ -783,7 +803,7 @@ mise run aot            # nx + clang + runtime → ./out/examples/main（exit 0�
 mise run check          # 構文クレートのみ（秒未満）
 mise run check-all      # コンパイラ全体（LLVM リンクなし）
 mise run build          # naxus 実行ファイル
-cargo test -p naxus-syntax --test errors   # 診断メッセージの回帰（tests/errors.rs）
+cargo test -p naxus-syntax --test errors   # 診断メッセージの回帰（spec/errors.spec.rs）
 ```
 
 **`cargo clean` は通常不要**です。字句・構文だけ触るときは `mise run check` で十分速いです。
@@ -922,10 +942,12 @@ class App {
 
 ### Naxus 製の部分構文解析器
 
-[compiler-mini/self](examples/compiler-mini/self) は実行ディレクトリの input.nx から単一クラスを読み、スカラー値のトークン範囲と、子を ID で参照する構文木を出力します。整数、文字列、真偽値、演算、呼び出し、let、return、if / else、メソッドを扱います。正式な言語検査には従来の naxus check を使います。旧 compiler-mini と file は固定式の回帰用です。
+[compiler-mini/self](examples/compiler-mini/self/README.md) は実行ディレクトリの `input.nx` を読み、Unicode スカラー値で数えたトークン範囲と子を ID で参照する構文木を出力します。自身の実装全件を解析できます。import、enum、struct、class、object、デコレータ、型引数、生成式、添字、代入、for、throw、match などを扱います。正式な言語検査には引き続き `naxus check` を使います。
 
-- `mise run check-self-hosting` で実装から抽出したメソッドを含む固定例を Rust と比較します。
-- `mise run check-self-hosting-generated` で固定シードの式と不正入力を 1,000 件追加します。ASan と確保数の検査を行います。
+- `mise run check-parser-project` で隣接する単体テストと `spec/` の外部仕様テストを Debug・Release で実行します。
+- `mise run check-self-hosting -- --tokens-only` で構文木に依存せず EOF までの種類と範囲を検査します。
+- `mise run check-self-hosting` で現在の実装ソースと固定例を Rust 版に照合します。Debug・Release に加え、AddressSanitizer と確保数の検査を行います。
+- `mise run check-self-hosting-generated` で Git の Alpha 固定入力 10 ファイルと固定シードの生成例 1,000 件を追加します。
 - `mise run bench-self-hosting` でファイル読み込み後の字句・構文解析を 100 回反復し、トークンの文字列保持方法と List の配置による時間・プロセス最大 RSS の違いを測ります。解放不要な struct は連続配置できるため、対応する runtime/naxus_list.c を使ってください。
 
 ## 統合性能測定（M20.5・M20.6）

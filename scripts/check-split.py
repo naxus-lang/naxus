@@ -60,7 +60,7 @@ with TemporaryDirectory() as tmp:
         command(builder.splitter, "-j", "4", "-o", root / "chunk", ir)
         for i in range(4):
             command("opt", "-passes=verify", "-disable-output", root / f"chunk{i}")
-        destination = root / "direct"
+        destination = root / f"direct-{count}"
         command(builder.compiler, "compile", source, "--emit-units", "4", "-o", destination)
         parts = [destination / f"unit{i}.ll" for i in range(4)]
         for part in parts:

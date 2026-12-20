@@ -10,12 +10,14 @@ mod parse;
 mod program;
 mod sem;
 
+pub mod analysis;
 pub mod ast;
 pub mod diagnostic;
 #[cfg(feature = "editor")]
 pub mod editor;
 pub mod manifest;
 
+pub use analysis::CheckedProgram;
 pub use diagnostic::DiagnosticSeverity;
 pub use lex::lexer;
 pub use parse::parser;
@@ -46,6 +48,7 @@ pub use sem::overload::select_method;
 pub use sem::ownership;
 pub use sem::parallel;
 pub use sem::references::operation as reference_operation;
+pub use sem::resume;
 pub use sem::string::StringMethod;
 
 pub use sem::types::{

@@ -437,3 +437,14 @@ pub enum Expr {
         elements: Vec<Expr>,
     },
 }
+
+/// The named base of a field or index chain, independent of its inferred type.
+pub(crate) fn root_name(mut expr: &Expr) -> Option<&str> {
+    while let Expr::Field { object, .. } | Expr::Index { object, .. } = expr {
+        expr = object;
+    }
+    match expr {
+        Expr::Variable { name, .. } => Some(name),
+        _ => None,
+    }
+}

@@ -7,7 +7,7 @@ runs:
       uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
       with:
         repository: naxus-lang/naxus-lsp
-        ref: f296930c4f4d636db2194768a6b56fff58d19eb8
+        ref: 3a3c605715ad7f22694c9512eb4fdeda7ff54f55
         path: naxus-lsp
         persist-credentials: false
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
@@ -33,7 +33,12 @@ runs:
       run: |
         mise exec -- cargo build --locked
         mise exec -- cargo test --workspace --locked
+        mise run check-architecture
+        mise run check-frontend
+        mise run check-build-id
         mise run check-examples
+        mise run check-parser-project
+        mise run check-self-hosting
     - name: Source preview
       working-directory: naxus-compiler
       shell: bash

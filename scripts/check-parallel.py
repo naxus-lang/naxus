@@ -33,9 +33,9 @@ with TemporaryDirectory() as tmp:
     builder = Builder(ROOT/"target/release/naxus",root/"cache")
     dest, exe = root/"units", root/"app"
     sources = sorted((ROOT/"examples").rglob("main.nx"))
-    for src in sources:
+    for index, src in enumerate(sources):
         for mode in (None,"hash","di","calls"):
-            out = dest if mode else root/"app.ll"
+            out = root/f"units-{index}" if mode else root/"app.ll"
             expected = compile_result(src,out,mode,0)
             assert expected[0] == int(src.parent.name=="invalid"), (src,expected[:3])
             for jobs in (2,4):
@@ -94,6 +94,7 @@ with TemporaryDirectory() as tmp:
     # A nested failure must win over a sibling failure even if the sibling is faster.
     (tree/"service00005.nx").write_text("class Service00005 {\n// end\n")
     (tree/"service00002.nx").write_text("!")
+    dest = root/"generated-units"
     expected = compile_result(source,dest,"hash",0)
     assert expected[0]==1 and b"service00005.nx:3" in expected[2],expected[:3]
     for jobs in (1,2,4,8):
@@ -107,7 +108,7 @@ with TemporaryDirectory() as tmp:
         links.append("-liconv")
     (root/"input.nx").write_bytes((ROOT/"examples/compiler-mini/self/input.nx").read_bytes())
     (root/"default.txt").write_text("fallback")
-    for example in ("cqrs","io/fallback","compiler-mini/self","generic-methods","enums","compose"):
+    for example in ("cqrs","io/fallback","compiler-mini/self/src","generic-methods","enums","compose"):
         src=ROOT/"examples"/example/"main.nx"
         builder.build(src,exe,links,1,"-O2")
         reference=execute()

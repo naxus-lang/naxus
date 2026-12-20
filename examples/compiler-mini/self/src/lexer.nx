@@ -1,0 +1,151 @@
+import { TokenKind } from './token-kind.nx';
+import { Token } from './token.nx';
+import { SyntaxError } from './syntax-error.nx';
+
+class Lexer {
+  isDigit(cp: int): boolean {
+    if (cp < 48) { return false; }
+    return cp <= 57;
+  }
+
+  isIdentifierStart(cp: int): boolean {
+    // ASCII A-Z, underscore, a-z. The end sentinel is -1.
+    if (cp < 65) { return false; }
+    if (cp <= 90) { return true; }
+    if (cp == 95) { return true; }
+    if (cp < 97) { return false; }
+    return cp <= 122;
+  }
+
+  isIdentifierPart(cp: int): boolean {
+    if (this.isDigit(cp)) { return true; }
+    return this.isIdentifierStart(cp);
+  }
+
+  keyword(text: string): TokenKind {
+    if (text == "class") { return TokenKind.Class; }
+    if (text == "if") { return TokenKind.If; }
+    if (text == "else") { return TokenKind.Else; }
+    if (text == "let") { return TokenKind.Let; }
+    if (text == "return") { return TokenKind.Return; }
+    if (text == "this") { return TokenKind.This; }
+    if (text == "true") { return TokenKind.True; }
+    if (text == "false") { return TokenKind.False; }
+    if (text == "import") { return TokenKind.Import; }
+    if (text == "from") { return TokenKind.From; }
+    if (text == "function") { return TokenKind.Function; }
+    if (text == "extern") { return TokenKind.Extern; }
+    if (text == "new") { return TokenKind.New; }
+    if (text == "for") { return TokenKind.For; }
+    if (text == "struct") { return TokenKind.Struct; }
+    if (text == "constructor") { return TokenKind.Constructor; }
+    if (text == "private") { return TokenKind.Private; }
+    if (text == "null") { return TokenKind.Null; }
+    if (text == "enum") { return TokenKind.Enum; }
+    if (text == "object") { return TokenKind.Object; }
+    if (text == "throw") { return TokenKind.Throw; }
+    if (text == "match") { return TokenKind.Match; }
+    return TokenKind.Identifier;
+  }
+
+  symbol(cp: int, start: int): TokenKind {
+    if (cp == 64) { return TokenKind.At; }
+    if (cp == 91) { return TokenKind.LBracket; }
+    if (cp == 93) { return TokenKind.RBracket; }
+    if (cp == 40) { return TokenKind.LParen; }
+    if (cp == 41) { return TokenKind.RParen; }
+    if (cp == 123) { return TokenKind.LBrace; }
+    if (cp == 125) { return TokenKind.RBrace; }
+    if (cp == 59) { return TokenKind.Semi; }
+    if (cp == 58) { return TokenKind.Colon; }
+    if (cp == 44) { return TokenKind.Comma; }
+    if (cp == 46) { return TokenKind.Dot; }
+    if (cp == 61) { return TokenKind.Equal; }
+    if (cp == 43) { return TokenKind.Plus; }
+    if (cp == 45) { return TokenKind.Minus; }
+    if (cp == 42) { return TokenKind.Star; }
+    if (cp == 47) { return TokenKind.Slash; }
+    if (cp == 37) { return TokenKind.Percent; }
+    if (cp == 60) { return TokenKind.Lt; }
+    if (cp == 62) { return TokenKind.Gt; }
+    throw new SyntaxError { phase: "lex", offset: start };
+  }
+
+  tokenize(source: string): List<Token> {
+    let tokens = new List<Token> {};
+    let size = source.length();
+    let i = 0;
+    for (; i < size; ) {
+      let start = i;
+      let cp = source.codePointAt(i);
+      i = i + 1;
+      let next = source.codePointAt(i);
+      let skip = cp == 32;
+      if (cp == 9) { skip = true; }
+      if (cp == 10) { skip = true; }
+      if (cp == 13) { skip = true; }
+      if (cp == 47) {
+        if (next == 47) {
+          skip = true;
+          for (; this.commentChar(source.codePointAt(i)); i = i + 1) {}
+        }
+      }
+      if (skip == false) {
+        let kind = TokenKind.Identifier;
+        let quote = cp == 39;
+        if (cp == 34) { quote = true; }
+        if (this.isIdentifierStart(cp)) {
+          for (; this.isIdentifierPart(source.codePointAt(i)); i = i + 1) {}
+          if (this.mayBeKeyword(start, i)) { kind = this.keyword(source.substring(start, i)); }
+        } else {
+          if (this.isDigit(cp)) {
+            for (; this.isDigit(source.codePointAt(i)); i = i + 1) {}
+            kind = TokenKind.Integer;
+            if (source.codePointAt(i) == 46) {
+              i = i + 1;
+              for (; this.isDigit(source.codePointAt(i)); i = i + 1) {}
+              kind = TokenKind.Number;
+            }
+          } else {
+            if (quote) {
+              for (; source.codePointAt(i) != cp; i = i + 1) {
+                if (this.commentChar(source.codePointAt(i)) == false) {
+                  throw new SyntaxError { phase: "lex", offset: i };
+                }
+              }
+              i = i + 1;
+              kind = TokenKind.StringLiteral;
+            } else {
+              if (cp == 61) {
+                if (next == 62) { kind = TokenKind.Arrow; }
+              }
+              if (next == 61) {
+                if (cp == 61) { kind = TokenKind.Eq; }
+                if (cp == 33) { kind = TokenKind.Ne; }
+                if (cp == 60) { kind = TokenKind.Le; }
+                if (cp == 62) { kind = TokenKind.Ge; }
+              }
+              if (kind == TokenKind.Identifier) {
+                kind = this.symbol(cp, start);
+              } else { i = i + 1; }
+            }
+          }
+        }
+        tokens.add(new Token { kind: kind, start: start, end: i });
+      }
+    }
+    tokens.add(new Token { kind: TokenKind.Eof, start: size, end: size });
+    return tokens;
+  }
+
+  mayBeKeyword(start: int, end: int): boolean {
+    let width = end - start;
+    if (width < 2) { return false; }
+    return width <= 11;
+  }
+
+  commentChar(cp: int): boolean {
+    if (cp < 0) { return false; }
+    return cp != 10;
+  }
+}

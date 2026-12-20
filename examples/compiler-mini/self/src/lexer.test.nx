@@ -1,0 +1,45 @@
+import { Test, Expect } from '@naxus/test';
+import { Lexer } from './lexer.nx';
+import { TokenKind } from './token-kind.nx';
+
+class LexerTest {
+  constructor(private lexer: Lexer) {}
+
+  @Test("reports Unicode scalar offsets through the end of input")
+  tokenRanges() {
+    let tokens = this.lexer.tokenize("'猫𠮷' // end");
+    Expect.equal(tokens.length(), 2);
+    Expect.equal(tokens[0].kind, TokenKind.StringLiteral);
+    Expect.equal(tokens[0].start, 0);
+    Expect.equal(tokens[0].end, 4);
+    Expect.equal(tokens[1].kind, TokenKind.Eof);
+    Expect.equal(tokens[1].start, 11);
+    Expect.equal(tokens[1].end, 11);
+  }
+
+  @Test("keeps arrows, equality and assignment distinct after a decorator")
+  punctuation() {
+    let tokens = this.lexer.tokenize("@X [1.25] => a == b = c");
+    Expect.equal(tokens[0].kind, TokenKind.At);
+    Expect.equal(tokens[2].kind, TokenKind.LBracket);
+    Expect.equal(tokens[3].kind, TokenKind.Number);
+    Expect.equal(tokens[3].start, 4);
+    Expect.equal(tokens[3].end, 8);
+    Expect.equal(tokens[4].kind, TokenKind.RBracket);
+    Expect.equal(tokens[5].kind, TokenKind.Arrow);
+    Expect.equal(tokens[7].kind, TokenKind.Eq);
+    Expect.equal(tokens[9].kind, TokenKind.Equal);
+  }
+
+  @Test("distinguishes whole keywords from longer names")
+  keywords() {
+    let tokens = this.lexer.tokenize("constructor constructorX private for format import from");
+    Expect.equal(tokens[0].kind, TokenKind.Constructor);
+    Expect.equal(tokens[1].kind, TokenKind.Identifier);
+    Expect.equal(tokens[2].kind, TokenKind.Private);
+    Expect.equal(tokens[3].kind, TokenKind.For);
+    Expect.equal(tokens[4].kind, TokenKind.Identifier);
+    Expect.equal(tokens[5].kind, TokenKind.Import);
+    Expect.equal(tokens[6].kind, TokenKind.From);
+  }
+}

@@ -1,5 +1,6 @@
 //! Explicit references are non-owning. No implicit conversion from values or raw pointers.
 use super::types::{MethodTypes, ValType as V, infer_expr};
+use crate::ast::root_name as root;
 use crate::{ast::Expr, diagnostic::Diagnostic};
 fn scalar(t: &V) -> bool {
     matches!(t, V::Int | V::Double | V::Number(_) | V::Bool)
@@ -40,13 +41,6 @@ pub fn operation(op: &str) -> bool {
                 | "#addressOf"
                 | "#ptrAdd"
         )
-}
-pub(crate) fn root(expr: &Expr) -> Option<&str> {
-    match expr {
-        Expr::Variable { name, .. } => Some(name),
-        Expr::Field { object, .. } | Expr::Index { object, .. } => root(object),
-        _ => None,
-    }
 }
 pub(super) fn infer(
     ctx: &mut MethodTypes<'_>,

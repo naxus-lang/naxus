@@ -47,6 +47,45 @@ cargo build --locked
 description = "構文クレートだけチェック（LLVM リンクなし・最速）"
 run = "cargo check -p naxus-syntax"
 
+[tasks.structure]
+description = "機能名または --package で実装と試験を検索（--json 対応）"
+run = 'python3 -B scripts/architecture/structure.py "$@"'
+
+[tasks.check-architecture]
+description = "依存方向、ビルド識別対象、Rust と Naxus のテスト登録を確認"
+run = """
+set -eu
+cargo build --locked
+python3 -B scripts/architecture/check.py
+python3 -B scripts/architecture/test-inventory.py
+python3 -B scripts/architecture/test-runtime.py
+python3 -B scripts/architecture/test-jobs.py
+"""
+
+[tasks.check-frontend]
+description = "未完成・深い入力、循環、生成例を別プロセスで検査"
+run = """
+cargo build --locked
+python3 -B scripts/architecture/test-frontend.py "$@"
+"""
+
+[tasks.check-build-id]
+description = "LLVM のソースだけを変更し、増分キャッシュの失効を隔離コピーで検査"
+depends = ["build"]
+run = "python3 -B scripts/architecture/check-build-id.py"
+
+[tasks.compare-alpha]
+description = "指定した Alpha SDK の bin/naxus と同じ入力で IR と診断を比較"
+run = """
+cargo build --release --locked
+python3 -B scripts/compare-alpha.py "$@"
+"""
+
+[tasks.check-parser-project]
+description = "Naxus 製パーサーの単体テストと外部仕様テストを両モードで実行"
+depends = ["build"]
+run = "python3 -B scripts/architecture/test-parser.py"
+
 [tasks.check-examples]
 description = "全サンプルを型検査し、LLVM IR と失敗例の診断を検証"
 depends = ["build"]
@@ -575,16 +614,19 @@ cargo build --release --locked
 python3 -B scripts/check-split.py --thinlto
 """
 
+[tasks.build-self-hosting]
+depends = ["build"]
+run = "cargo build --locked -p naxus-syntax --example syntax-dump"
+
 [tasks.check-self-hosting]
-run = """
-cargo build --locked
-cargo build --locked -p naxus-syntax --example syntax-dump
-python3 -B scripts/check-self-hosting.py
-"""
+description = "部分構文解析器の実装全件を Rust と Debug・Release・ASan で照合"
+depends = ["build-self-hosting"]
+run = 'python3 -B scripts/check-self-hosting.py "$@"'
 
 [tasks.check-self-hosting-generated]
-depends = ["check-self-hosting"]
-run = "python3 -B scripts/check-self-hosting.py --generated 1000"
+description = "実装全件と固定例に seed 1500 の生成例を 1,000 件追加して照合"
+depends = ["build-self-hosting"]
+run = "python3 -B scripts/check-self-hosting.py --alpha-inputs --generated 1000"
 
 [tasks.bench-self-hosting]
 run = """

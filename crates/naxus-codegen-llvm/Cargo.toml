@@ -1,0 +1,13 @@
+[package]
+name = "naxus-codegen-llvm"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+naxus-syntax = { path = "../naxus-syntax" }
+
+[[test]]
+name = "numeric"
+path = "spec/numeric.spec.rs"

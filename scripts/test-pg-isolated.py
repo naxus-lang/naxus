@@ -336,7 +336,7 @@ with TemporaryDirectory() as sock, TemporaryDirectory(dir="out") as project:
                 assert result.returncode == 0 and result.stdout.split() == ["1", "alice"], result
             assert check_output([*db, "-c", "SELECT count(*) FROM users"], text=True).strip() == "1"
         print("PostgreSQL decimal: numeric(36,10) RETURNING, typed projection and rollback passed")
-        run(["cargo", "test", "--locked", "--offline", "--bin", "naxus", "pg_handle_lifecycle",
+        run(["cargo", "test", "--locked", "--offline", "-p", "naxus-codegen-llvm", "pg_handle_lifecycle",
              "--", "--ignored"], check=True, env={**os.environ, "NAXUS_TEST_PG_SOCKET": sock})
         main.write_text(base_main)
         test_direct(source, sock, db, lib)

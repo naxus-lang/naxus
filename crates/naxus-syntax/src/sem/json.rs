@@ -241,13 +241,13 @@ fn coerce_primitive_or_struct(
             let (JsonAtom::String(s) | JsonAtom::NumberText(s)) = atom else {
                 return Err(type_mismatch(field, type_name, atom));
             };
-            super::decimal::canonical(s)
+            crate::lex::decimal::canonical(s)
                 .map(CoercedField::Decimal)
                 .ok_or_else(|| type_mismatch(field, type_name, atom))
         }
         PRIMITIVE_INT => {
             let n = match atom {
-                JsonAtom::NumberText(s) => super::decimal::canonical(s)
+                JsonAtom::NumberText(s) => crate::lex::decimal::canonical(s)
                     .and_then(|v| v.parse().ok())
                     .ok_or_else(|| type_mismatch(field, type_name, atom))?,
                 JsonAtom::Number(n)

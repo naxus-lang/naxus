@@ -197,6 +197,7 @@ impl Pass<'_> {
         let mut extra = HashMap::new();
         let mut ctx = MethodTypes {
             uses: None,
+            calls: None,
             extents: &Default::default(),
             class: self.class,
             di: self.di,

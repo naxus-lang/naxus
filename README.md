@@ -232,7 +232,33 @@ Remove sensitive information before posting.
 
 ## Development
 
+Start with [CLI commands](src/cli/commands), [compilation and caching](src/driver),
+[shared analysis](crates/naxus-syntax/README.md) or [LLVM IR generation](crates/naxus-codegen-llvm/src).
+The language server depends on the shared analysis crate. Only the compiler needs the LLVM backend.
+Rust integration tests live under each package's `spec/` and are registered in `Cargo.toml`.
+The [Naxus parser project](examples/compiler-mini/self) uses `src/**/*.test.nx` and `spec/**/*.spec.nx`.
+
+Run `mise run structure` to see workspace dependencies and feature names.
+Use `mise run structure -- async_flow` to find the lowering and LLVM entry points,
+their tests and ADRs. Use `mise run structure -- --package naxus-syntax --json`
+for directories, unit test files and registered specs. See [the guide format](scripts/architecture/README.md).
+
 Run `mise exec -- cargo test --workspace --locked` and `mise run check-examples`.
+Use `mise run check-architecture` to check dependencies and test discovery,
+`mise run check-build-id` to test cache invalidation after an LLVM change, and
+`mise run check-parser-project` to run both parser test profiles.
+The [self-hosting check](examples/compiler-mini/self/README.md) runs the Naxus parser on
+its own source files and compares tokens, AST structure and diagnostic positions against Rust.
+Run `mise run check-self-hosting` for the current project or `mise run check-self-hosting-generated`
+for the fixed Alpha files and 1,000 additional cases.
+Run `mise run check-frontend` to compare diagnostics and IR for incomplete, deeply nested, cyclic and generated inputs across loading modes.
+For a byte comparison with an extracted Alpha SDK, run `mise run compare-alpha -- /path/to/bin/naxus`.
+
+Give each `compile --emit-units` input its own output directory. The compiler records
+generated units in `.naxus-units`. Reusing the directory with fewer units removes
+obsolete files whose contents still match. Choose an empty directory if you have
+edited units or have outputs from a version without an inventory.
+
 See [benchmarks](benchmarks/README.md) for performance measurements.
 For revision comparisons, use commits available in your checkout.
 

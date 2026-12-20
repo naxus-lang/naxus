@@ -402,7 +402,7 @@ impl Ownership {
                         "借用したコレクションは所有元のフィールドを通じて参照してください",
                     ));
                 }
-                if super::references::root(expr).is_none()
+                if crate::ast::root_name(expr).is_none()
                     && !matches!(expr,Expr::Field{object,..} if matches!(object.as_ref(),Expr::This))
                 {
                     return Err(err(where_at, "一時値のフィールドを借用できません"));

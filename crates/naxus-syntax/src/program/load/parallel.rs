@@ -1,11 +1,14 @@
 //! Prefetch unbound files. Registration, diagnostics and traversal stay on the caller.
-use super::{SourceLoader, import_files, load_with};
+use super::{LoadError, SourceLoader, import_files, load_with_detailed};
 use crate::ast::{ImportDecl, Program, SourceFile};
 use crate::parser::Parser;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
+
+/// Upper bound shared by the public loader and CLI. Includes the calling thread.
+pub const MAX_PARSE_JOBS: usize = 64;
 
 #[derive(Default)]
 pub struct Work {
@@ -14,7 +17,7 @@ pub struct Work {
     pub parse: Duration,
 }
 
-type Parsed = Result<SourceFile, String>;
+type Parsed = Result<SourceFile, LoadError>;
 type Task = (PathBuf, mpsc::Sender<(Parsed, Work)>);
 
 fn process(path: &Path) -> (Parsed, Work) {
@@ -25,8 +28,7 @@ fn process(path: &Path) -> (Parsed, Work) {
             .map_err(|_| format!("ファイルを読めません: {}", path.display()))?;
         work.read = start.elapsed();
         let start = Instant::now();
-        let message =
-            |e: crate::parser::ParseError| format!("{}:{}: {}", path.display(), e.line, e.message);
+        let message = |e| LoadError::Parse(path.to_owned(), e);
         let mut parser = Parser::new(&source).map_err(message)?;
         work.lex = start.elapsed();
         let start = Instant::now();
@@ -46,10 +48,12 @@ struct Pool<'a> {
 }
 
 impl SourceLoader for Pool<'_> {
-    fn load_source(&mut self, path: &Path) -> Parsed {
+    fn load_source_detailed(&mut self, path: &Path) -> Parsed {
         self.seen.insert(path.to_owned());
         let (result, work) = match self.pending.remove(path) {
-            Some(rx) => rx.recv().map_err(|_| "解析ワーカーが停止しました")?,
+            Some(rx) => rx
+                .recv()
+                .map_err(|_| "解析ワーカーが停止しました".to_owned())?,
             None => process(path),
         };
         self.work.read += work.read;
@@ -93,8 +97,18 @@ impl SourceLoader for Pool<'_> {
 }
 
 pub fn load_parallel(entry: &Path, jobs: usize, work: &mut Work) -> Result<Program, String> {
-    if !(1..=64).contains(&jobs) {
-        return Err("解析並列度は 1〜64 です".into());
+    load_parallel_detailed(entry, jobs, work).map_err(LoadError::legacy)
+}
+
+pub fn load_parallel_detailed(
+    entry: &Path,
+    jobs: usize,
+    work: &mut Work,
+) -> Result<Program, LoadError> {
+    if !(1..=MAX_PARSE_JOBS).contains(&jobs) {
+        return Err(LoadError::Message(format!(
+            "解析並列度は 1〜{MAX_PARSE_JOBS} です"
+        )));
     }
     let (send, recv) = mpsc::channel::<Task>();
     let recv = Mutex::new(recv);
@@ -119,6 +133,6 @@ pub fn load_parallel(entry: &Path, jobs: usize, work: &mut Work) -> Result<Progr
             limit: if jobs == 1 { 0 } else { jobs * 8 },
             work,
         };
-        load_with(entry, &mut pool)
+        load_with_detailed(entry, &mut pool)
     })
 }

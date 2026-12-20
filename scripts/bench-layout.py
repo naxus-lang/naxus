@@ -33,7 +33,7 @@ def compile_times(main, ir):
 with TemporaryDirectory() as tmp:
     root = Path(tmp)
     ir = root/"app.ll"
-    for case in ("compiler-mini/self", "cqrs-strict"):
+    for case in ("compiler-mini/self/src", "cqrs-strict"):
         compile_times(Path("examples")/case/"main.nx", ir)
     tree = root/"di5000"
     tree.mkdir()

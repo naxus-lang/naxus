@@ -10,7 +10,10 @@ fn hash_tree(path: &Path, hash: &mut Sha256) {
             .collect();
         paths.sort();
         for child in paths {
-            hash_tree(&child, hash);
+            // Navigation guides change independently of the compiler.
+            if child.file_name().is_none_or(|name| name != "README.md") {
+                hash_tree(&child, hash);
+            }
         }
     } else {
         hash.update(path.as_os_str().as_encoded_bytes());
@@ -27,6 +30,8 @@ fn main() {
         "backend/llvm.c",
         "packages/@naxus/http/http-router.nx",
         "crates/naxus-syntax/src",
+        "crates/naxus-codegen-llvm/Cargo.toml",
+        "crates/naxus-codegen-llvm/src",
         "Cargo.toml",
         "Cargo.lock",
         "crates/naxus-syntax/Cargo.toml",

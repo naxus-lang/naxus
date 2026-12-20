@@ -82,7 +82,7 @@ class Case:
         start = perf_counter_ns()
         run([self.compiler, "compile", self.main, "-o", self.ir], self.work)
         links = native_links(self.root, self.ir)
-        if name == "cqrs-strict":
+        if name == "cqrs-strict" and "-lpq" not in links:
             links += ["-L" + run(["pg_config", "--libdir"]).stdout.strip(), "-lpq"]
         run([cc, "-Wno-override-module", "-O2", self.ir, *links, "-o", self.exe], self.work)
         elapsed = (perf_counter_ns() - start) / 1e6

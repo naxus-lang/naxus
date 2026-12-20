@@ -15,6 +15,18 @@ from time import perf_counter_ns
 ROOT = Path(__file__).resolve().parents[1]
 
 
+# The split helper also works with installed SDKs, without the Rust sources.
+# scripts/architecture/test-jobs.py checks this bound against the compiled CLI.
+MAX_PARSE_JOBS = 64
+
+
+def validate_jobs(jobs, parse_jobs):
+    if not 1 <= jobs <= 64:
+        raise ValueError("jobs must be in 1..64")
+    if not 1 <= parse_jobs <= MAX_PARSE_JOBS:
+        raise ValueError(f"parse-jobs must be in 1..{MAX_PARSE_JOBS}")
+
+
 def runtime_links(parts):
     """Resolve direct IR dependencies plus references between C objects."""
     names = set()
@@ -79,9 +91,9 @@ def runtime_links(parts):
         paths.append("-liconv")
     if "async" in required:
         paths.append("-DNX_ASYNC_EVENTS")
-        if operations and None not in operations and not operations.intersection((34,35)):
-            paths.append("-DNX_NO_REACTIVE")
         if operations and operations <= set(range(1,22)) | {34,35,99}:
+            if not operations.intersection((34,35)):
+                paths.append("-DNX_NO_REACTIVE")
             if 4 not in operations:
                 paths.append("-DNX_ASYNC_LINES=0")
             if not network and not operations.intersection((2,3,4)):
@@ -112,13 +124,15 @@ def runtime_links(parts):
         paths.append(ROOT / "runtime/naxus_switch.S")
     if web or "threads" in required or "async" in required:
         paths.append("-pthread")
-    if any(n.startswith("nxpq_") for n in names):
+    pool = any(n.startswith("nxpq_") for n in names)
+    if pool:
         if not web:
             raise ValueError("The asynchronous PostgreSQL package needs a web request context")
+        paths.extend(["-DNX_WEB_POOL", ROOT / "packages/@naxus/orm/async/pool.c"])
+    if pool or any(n.startswith("PQ") for n in names):
         def pg_config(option):
             return subprocess.check_output(["pg_config", option], text=True).strip()
-        paths.extend(["-DNX_WEB_POOL", ROOT / "packages/@naxus/orm/async/pool.c",
-                      "-I" + pg_config("--includedir"), "-L" + pg_config("--libdir"), "-lpq"])
+        paths.extend(["-I" + pg_config("--includedir"), "-L" + pg_config("--libdir"), "-lpq"])
     return paths
 
 
@@ -187,8 +201,7 @@ class Builder:
 
     def build(self, source, output, links, units=4, opt="-O0", stack=False, incremental=False, direct=None, thinlto=False, jobs=1, parse_jobs=1, partition="hash", profile=False, cache_runtime=False, no_extern=False):
         """units=1 is an uncached, unsplit reference with the same link inputs."""
-        if not 1 <= jobs <= 64 or not 1 <= parse_jobs <= 64:
-            raise ValueError("jobs and parse-jobs must be in 1..64")
+        validate_jobs(jobs, parse_jobs)
         if incremental and parse_jobs != 1:
             raise ValueError("--parse-jobs requires a non-incremental frontend")
         if not 1 <= units <= 64:

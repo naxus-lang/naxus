@@ -1,0 +1,9 @@
+import { Spec, Expect, TestApp } from '@naxus/test';
+
+class ParseSpec {
+  @Spec("exits successfully and prints output for input.nx")
+  parsesFile() {
+    Expect.equal(TestApp.exitCode(), 0);
+    Expect.notEqual(TestApp.stdout(), "");
+  }
+}

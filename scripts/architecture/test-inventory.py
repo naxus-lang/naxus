@@ -1,12 +1,17 @@
 """Exercise forbidden graph changes without editing a developer's checkout."""
+from contextlib import redirect_stdout
 from copy import deepcopy
+from io import StringIO
+import json
+import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 from check import check_crates, check_unit_files
 from inventory import ROOT, collect, guide_links, metadata
-from structure import select
+from structure import display, select
 
 
 class StructureTests(unittest.TestCase):
@@ -38,6 +43,55 @@ class StructureTests(unittest.TestCase):
     def test_stale_reference(self):
         with self.assertRaisesRegex(ValueError, "missing native.rs"):
             guide_links(ROOT / "src/README.md", "[old link](native.rs)")
+
+    def test_empty_role(self):
+        with self.assertRaisesRegex(ValueError, "missing role"):
+            guide_links(ROOT / "src/README.md", "[](driver/compile.rs)")
+
+    def test_roles_match_paths_and_guide_order(self):
+        data = collect(self.graph)
+        for entries in data["features"].values():
+            for entry in entries:
+                for key in ("implementation", "tests", "adr"):
+                    self.assertEqual(len(entry[key]), len(entry["roles"][key]))
+                    self.assertTrue(all(entry["roles"][key]))
+        scope = select(data, "numeric", "naxus-syntax")
+        self.assertEqual(len(scope["entries"]), 1)
+        output = StringIO()
+        with redirect_stdout(output):
+            display(scope)
+        self.assertIn("shift diagnostics: crates/naxus-syntax/src/sem/types/binary.rs",
+                      output.getvalue())
+        self.assertNotIn("naxus-codegen-llvm", output.getvalue())
+
+    def test_feature_filters_preserve_inventory(self):
+        data = collect(self.graph)
+        original = deepcopy(data)
+        for key in ("implementation", "tests", "adr"):
+            scope = select(data, "async_flow", None, key)
+            self.assertEqual(len(scope["entries"]), 2)
+            for entry in scope["entries"]:
+                self.assertEqual(set(entry), {"package", "guide", "purpose", key, "roles"})
+                self.assertEqual(list(entry["roles"]), [key])
+        self.assertEqual(data, original)
+
+    def test_cli_json_and_errors(self):
+        def query(*args):
+            return subprocess.run([sys.executable, "-B", str(ROOT / "scripts/architecture/structure.py"),
+                                   *args], capture_output=True, text=True)
+
+        result = query("parse_jobs", "--package", "naxus", "--adr", "--json")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        entry, = json.loads(result.stdout)["entries"]
+        self.assertEqual([url.split("/")[-1][:4] for url in entry["adr"]], ["0061", "0082"])
+        self.assertEqual(entry["roles"]["adr"][0], "Parallel compilation")
+        self.assertNotIn("implementation", entry)
+        for args in (("--tests",), ("numeric", "--package", "naxus"),
+                     ("numeric", "--tests", "--implementation"), ("unknown_feature",)):
+            with self.subTest(args=args):
+                result = query(*args)
+                self.assertEqual(result.returncode, 2)
+                self.assertNotIn("Traceback", result.stderr)
 
     def test_scoped_results(self):
         data = collect(self.graph)

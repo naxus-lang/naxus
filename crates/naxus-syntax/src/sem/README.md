@@ -4,8 +4,8 @@
 
 Check integer widths and shift diagnostics for both the CLI and editor.
 
-- Implementation · [Widths](numeric.rs), [Operators](types/binary.rs)
-- Tests · [Primitives](../../spec/primitives.spec.rs)
+- Implementation · [Integer widths](numeric.rs), [Binary operators and shift diagnostics](types/binary.rs)
+- Tests · [Primitive boundaries](../../spec/primitives.spec.rs)
 - [ADR 0048](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0048-fixed-width-numbers.md)
 
 ## overload

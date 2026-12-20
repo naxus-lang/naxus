@@ -21,13 +21,17 @@ def relative(path):
 
 def guide_links(guide, text):
     links = {"implementation": [], "tests": [], "adr": []}
-    for target in re.findall(r"\[[^\]]+\]\(([^)]+)\)", text):
+    roles = {kind: [] for kind in links}
+    for role, target in re.findall(r"\[([^\]]*)\]\(([^)]+)\)", text):
+        if not role.strip():
+            raise ValueError(f"{guide}: missing role for {target}")
         if target.startswith(ADR):
             name = target[len(ADR):]
             docs = ROOT.parent / "naxus-docs"
             if (not re.fullmatch(r"\d{4}-[\w-]+\.md", name)
                     or docs.is_dir() and not (docs / "adr/compiler" / name).is_file()):
                 raise ValueError(f"{guide}: invalid ADR {name}")
+            roles["adr"].append(role.strip())
             links["adr"].append(target)
             continue
         path = (guide.parent / target).resolve()
@@ -35,11 +39,13 @@ def guide_links(guide, text):
             raise ValueError(f"{guide}: missing {target}")
         test = (path.name.endswith((".test.rs", ".spec.rs", ".test.nx", ".spec.nx"))
                 or path.name.startswith(("check-", "test-")))
-        links["tests" if test else "implementation"].append(relative(path))
+        kind = "tests" if test else "implementation"
+        links[kind].append(relative(path))
+        roles[kind].append(role.strip())
     for kind, paths in links.items():
         if not paths:
             raise ValueError(f"{guide}: missing {kind} link")
-    return links
+    return {**links, "roles": roles}
 
 
 def guides(root):

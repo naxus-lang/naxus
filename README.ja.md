@@ -208,7 +208,9 @@ mise run aot
 
 ### コンパイラの変更と検証
 
-`mise run structure` で crate の依存と機能名を確認できます。`mise run structure -- async_flow` は解析と LLVM の両側の実装・試験・ADR に絞ります。`mise run structure -- --package naxus-syntax --json` はディレクトリ、単体テストファイル、Cargo 登録済みの仕様テストを返します。[案内の書式](scripts/architecture/README.md)も参照してください。
+`mise run structure` で crate の依存と機能名を確認できます。`mise run structure -- async_flow` は解析と LLVM の両側の実装・試験・ADR に絞ります。`mise run structure -- --package naxus-syntax --json` はディレクトリ、単体テストファイル、Cargo 登録済みの仕様テストを返します。
+
+`mise run structure -- numeric --package naxus-syntax --tests` は共有解析器の数値試験を役割付きで返します。実装だけなら `--implementation`、設計判断だけなら `--adr` を使います。[案内の書式](scripts/architecture/README.md)も参照してください。
 
 引数の解釈は [CLI](src/cli/commands)、コンパイル手順・キャッシュ・生成物の管理は [driver](src/driver) にあります。
 [共有解析器](crates/naxus-syntax/README.md) が検査済みの入力を [LLVM バックエンド](crates/naxus-codegen-llvm/src) に渡します。LSP は共有解析器だけで動作します。

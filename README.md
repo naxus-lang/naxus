@@ -241,7 +241,9 @@ The [Naxus parser project](examples/compiler-mini/self) uses `src/**/*.test.nx` 
 Run `mise run structure` to see workspace dependencies and feature names.
 Use `mise run structure -- async_flow` to find the lowering and LLVM entry points,
 their tests and ADRs. Use `mise run structure -- --package naxus-syntax --json`
-for directories, unit test files and registered specs. See [the guide format](scripts/architecture/README.md).
+for directories, unit test files and registered specs.
+Combine filters with `mise run structure -- numeric --package naxus-syntax --tests`.
+Use `--implementation` or `--adr` for other link types. See [the guide format](scripts/architecture/README.md).
 
 Run `mise exec -- cargo test --workspace --locked` and `mise run check-examples`.
 Use `mise run check-architecture` to check dependencies and test discovery,

@@ -1,0 +1,117 @@
+import { Diagnostic } from '../diagnostic/diagnostic.nx';
+import { Token } from '../syntax/lexer/token.nx';
+import { Node } from '../syntax/ast/node.nx';
+import { Declaration } from './declaration.nx';
+import { ImportEdge } from './import-edge.nx';
+
+object SourceGraph {
+  private paths: List<string>;
+  private sources: List<string>;
+  private complete: List<int>;
+  private declarations: List<Declaration>;
+  private edges: List<ImportEdge>;
+
+  // File-local indices in Node remain unchanged. Each syntax tree occupies
+  // one contiguous range, recorded before visiting its imports.
+  private allTokens: List<Token>;
+  private allNodes: List<Node>;
+  private tokenStarts: List<int>;
+  private nodeStarts: List<int>;
+
+  private errors: List<Diagnostic>;
+
+  report(issue: Diagnostic): void { this.errors.add(issue); }
+  errorCount(): int { return this.errors.length(); }
+  diagnostic(index: int): Diagnostic { return this.errors[index]; }
+
+  remember(tokens: List<Token>, nodes: List<Node>): void {
+    this.tokenStarts.add(this.allTokens.length());
+    this.nodeStarts.add(this.allNodes.length());
+    for (let i = 0; i < tokens.length(); i = i + 1) { this.allTokens.add(tokens[i]); }
+    for (let j = 0; j < nodes.length(); j = j + 1) { this.allNodes.add(nodes[j]); }
+  }
+
+  tokens(file: int): List<Token> {
+    let end = this.allTokens.length();
+    if (file + 1 < this.tokenStarts.length()) { end = this.tokenStarts[file + 1]; }
+    let result = new List<Token> {};
+    for (let i = this.tokenStarts[file]; i < end; i = i + 1) { result.add(this.allTokens[i]); }
+    return result;
+  }
+
+  nodes(file: int): List<Node> {
+    let end = this.allNodes.length();
+    if (file + 1 < this.nodeStarts.length()) { end = this.nodeStarts[file + 1]; }
+    let result = new List<Node> {};
+    for (let i = this.nodeStarts[file]; i < end; i = i + 1) { result.add(this.allNodes[i]); }
+    return result;
+  }
+
+  find(path: string): int {
+    for (let i = 0; i < this.paths.length(); i = i + 1) {
+      if (this.paths[i] == path) { return i; }
+    }
+    return -1;
+  }
+
+  begin(path: string, source: string): int {
+    let id = this.paths.length();
+    this.paths.add(path);
+    this.sources.add(source);
+    return id;
+  }
+
+  finish(id: int): void { this.complete.add(id); }
+
+  loaded(id: int): boolean {
+    for (let i = 0; i < this.complete.length(); i = i + 1) {
+      if (this.complete[i] == id) { return true; }
+    }
+    return false;
+  }
+
+  path(id: int): string { return this.paths[id]; }
+  source(id: int): string { return this.sources[id]; }
+  size(): int { return this.paths.length(); }
+  count(): int { return this.edges.length(); }
+  edge(index: int): ImportEdge { return this.edges[index]; }
+
+  declaration(index: int): Declaration { return this.declarations[index]; }
+
+  references(target: int): List<ImportEdge> {
+    let result = new List<ImportEdge> {};
+    for (let i = 0; i < this.edges.length(); i = i + 1) {
+      if (this.edges[i].target == target) { result.add(this.edges[i]); }
+    }
+    return result;
+  }
+
+  declare(item: Declaration): boolean {
+    for (let i = 0; i < this.declarations.length(); i = i + 1) {
+      if (this.declarations[i].name == item.name) {
+        console.log("duplicate", item.name, this.paths[this.declarations[i].file], this.paths[item.file]);
+        return false;
+      }
+    }
+    this.declarations.add(item);
+    return true;
+  }
+
+  connect(origin: int, target: int, path: string, name: string, start: int, end: int): boolean {
+    for (let i = 0; i < this.declarations.length(); i = i + 1) {
+      let item = this.declarations[i];
+      if (item.file == target) {
+        if (name == "*") {
+          this.edges.add(new ImportEdge { origin: origin, target: target, path: path, name: name, start: start, end: end, declaration: i });
+          return true;
+        }
+        if (item.name == name) {
+          this.edges.add(new ImportEdge { origin: origin, target: target, path: path, name: name, start: start, end: end, declaration: i });
+          return true;
+        }
+      }
+    }
+    console.log("unresolved", this.paths[origin], start, path, name);
+    return false;
+  }
+}

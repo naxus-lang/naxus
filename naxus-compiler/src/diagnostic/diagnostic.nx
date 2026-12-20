@@ -1,0 +1,2 @@
+// File and Unicode scalar offset refer to this compilation's SourceGraph.
+struct Diagnostic { file: int; start: int; message: string; }

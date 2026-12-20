@@ -6,7 +6,7 @@ import tempfile
 
 backend = ctypes.CDLL(str(Path('target/backend/libnaxus_llvm.dylib').resolve()))
 backend.nx_llvm_version_v1.restype = ctypes.c_char_p
-assert backend.nx_llvm_version_v1().decode() == Path('backend/VERSION').read_text().strip()
+assert backend.nx_llvm_version_v1().decode() == Path('backend/llvm/VERSION').read_text().strip()
 emit = backend.nx_llvm_emit_v2
 emit.argtypes = [ctypes.c_char_p, ctypes.c_char_p, ctypes.c_int]
 emit.restype = ctypes.c_int

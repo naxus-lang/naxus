@@ -60,7 +60,7 @@ with TemporaryDirectory() as temp:
     assert (sdk/'licenses/naxus-lsp/LICENSE').is_file()
     print(run(sys.executable, '-B', root.parent/'naxus-lsp/scripts/test-lsp.py', server), flush=True)
     print('mise install OK',version, flush=True)
-    llvm = (root/'backend/VERSION').read_text().strip()
+    llvm = (root/'backend/llvm/VERSION').read_text().strip()
     doctor = run(nx, 'doctor')
     assert 'doctor: OK' in doctor and f'LLVM {llvm} (Naxus SDK' in doctor, doctor
     backend = sdk/'lib/libnaxus_llvm.dylib'

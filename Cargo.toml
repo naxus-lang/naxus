@@ -1,27 +1,3 @@
 [workspace]
-members = [".", "crates/naxus-syntax", "crates/naxus-codegen-llvm"]
+members = ["rust-compiler", "rust-compiler/crates/naxus-syntax", "rust-compiler/crates/naxus-codegen-llvm"]
 resolver = "2"
-
-[package]
-name = "naxus"
-version = "0.1.0-alpha.1"
-edition = "2024"
-license = "Apache-2.0"
-
-[dependencies]
-naxus-codegen-llvm = { path = "crates/naxus-codegen-llvm" }
-naxus-syntax = { path = "crates/naxus-syntax", features = ["serialization"] }
-postcard = { version = "1", default-features = false, features = ["alloc"] }
-serde = { version = "1", features = ["derive"] }
-sha2 = "0.10"
-
-[build-dependencies]
-sha2 = "0.10"
-
-[[test]]
-name = "frontend"
-path = "spec/frontend.spec.rs"
-
-[[test]]
-name = "project"
-path = "spec/project.spec.rs"

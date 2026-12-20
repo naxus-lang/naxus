@@ -1,0 +1,244 @@
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { RecordEmitter } from './record-emitter.nx';
+import { LlvmFormat } from './llvm-format.nx';
+import { CleanupEmitter } from './cleanup-emitter.nx';
+import { CallEmitter } from './call-emitter.nx';
+
+class InstructionEmitter {
+  constructor(private records: RecordEmitter, private format: LlvmFormat, private cleanup: CleanupEmitter, private calls: CallEmitter) {}
+
+  instruction(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>): string {
+    let v = values[index];
+    let op = v.op;
+    let id = this.format.id(index);
+    let name = operands[index];
+    let assign = name + " = ";
+    if (op == "argc") { return assign + "call i64 @nx_process_count() "; }
+    if (op == "argv") { return assign + "call ptr @nx_process_arg(i64 " + operands[v.left] + ") "; }
+    if (op == "loop") { return this.control(v, id, operands); }
+    if (v.left < 0) { return ""; }
+    if (op == "transfer") { return "store ptr null, ptr %owned" + this.format.id(v.left) + " "; }
+    if (op == "argument") { return ""; }
+    if (op.startsWith("native:")) { return this.calls.nativeCall(v, values, operands, rows, name, id); }
+    if (op == "range") { return ""; }
+    if (op == "variant") {
+      let ty = this.format.typeName(v.typeName, rows);
+      if (ty.startsWith("%row.")) { return assign + "insertvalue " + ty + " zeroinitializer, i64 " + this.format.id(v.left) + ", 0 "; }
+      return "";
+    }
+    if (op == "field slot") { return ""; }
+    if (op == "row") { return ""; }
+    if (op == "object") {
+      let old = "%old" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(values, v.typeName, "%old" + id);
+      return old + assign + "call ptr @malloc(i64 " + this.format.id(v.left * 8) + ") store ptr " + name + ", ptr %owned" + id + " %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom") + "store [" + this.format.id(v.left) + " x i64] zeroinitializer, ptr " + name + " ";
+    }
+    if (op == "list") {
+      let create = "@naxus_list_ptr_new";
+      if (v.typeName == "List:string") { create = "@naxus_list_string_new"; }
+      let release = "null";
+      let element = v.typeName.substring(5, v.typeName.length());
+      if (this.records.owns(rows, element)) { release = "@drop." + element; }
+      let previous = this.cleanup.dropList(element, release, id, "old");
+      return previous + assign + "call ptr " + create + "() store ptr " + name + ", ptr %owned" + id + " %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom");
+    }
+    if (op == "array") { return "store " + this.format.arrayType(v.typeName) + " zeroinitializer, ptr " + name + " "; }
+    let a = operands[v.left];
+    let kind = this.format.typeName(v.typeName, rows);
+    let source = values[v.left].typeName;
+    if (op == "pack") {
+      return "%tag" + id + " = insertvalue " + kind + " zeroinitializer, i64 " + this.format.id(v.right) + ", 0 " + assign + "insertvalue " + kind + " %tag" + id + ", " + this.format.typeName(source, rows) + " " + a + ", 1 ";
+    }
+    if (op == "slice") {
+      let start = operands[values[v.right].left];
+      let end = operands[values[v.right].right];
+      let check = "%order" + id + " = icmp ule i64 " + start + ", " + end + " %limit" + id + " = icmp ule i64 " + end + ", " + this.format.arrayLength(source) + " %ok" + id + " = and i1 %order" + id + ", %limit" + id + this.cleanup.guard(id, "bounds");
+      let view = "%first" + id + " = getelementptr i8, ptr " + a + ", i64 " + start + " %count" + id + " = sub i64 " + end + ", " + start + " ";
+      return check + view + "%ptr" + id + " = insertvalue { ptr, i64 } zeroinitializer, ptr %first" + id + ", 0 " + assign + "insertvalue { ptr, i64 } %ptr" + id + ", i64 %count" + id + ", 1 ";
+    }
+    if (op == "file path") { return assign + "call ptr @nx_io_path(ptr " + a + ") "; }
+    if (op == "file code") { return assign + "call i64 @nx_io_code(ptr " + a + ") "; }
+    if (op == "read") {
+      let flag = "%line" + id + " = zext i1 " + operands[v.right] + " to i8 ";
+      let view = "%view" + id + " = call ptr @nx_io_text(ptr " + a + ", i8 %line" + id + ") ";
+      let copy = assign + "call ptr @naxus_string_dup(ptr %view" + id + ") store ptr " + name + ", ptr %text" + id + " ";
+      return flag + view + copy + "%ok" + id + " = icmp ne ptr " + name + ", null br i1 %ok" + id + ", label %next" + id + ", label %oom next" + id + ": ";
+    }
+    if (op == "status") { return assign + "call i64 @nx_io_error(ptr " + a + ") "; }
+    if (op == "close") { return "call void @nx_io_close(ptr " + a + ") "; }
+    if (op == "log") {
+      if (source == "int") { return "call void @naxus_console_log_int(i64 " + a + ") "; }
+      return "call void @naxus_console_log_string(ptr " + a + ") ";
+    }
+    if (op == "return") { return "store " + kind + " " + a + ", ptr %answer br label %return dead" + id + ": "; }
+    if (op == "truth") {
+      if (source == "int") { return assign + "icmp ne i64 " + a + ", 0 "; }
+      return assign + "fcmp one double " + a + ", 0.0 ";
+    }
+    if (op == "same") { return assign + "call double @naxus_string_eq(ptr " + a + ", ptr " + operands[v.right] + ") "; }
+    if (op == "different") { return "%same" + id + " = call double @naxus_string_eq(ptr " + a + ", ptr " + operands[v.right] + ") " + assign + "fsub double 1.0, %same" + id + " "; }
+    if (op == "object address") { return assign + "getelementptr i64, ptr " + a + ", i64 " + this.format.id(v.right) + " "; }
+    if (op.startsWith("invoke:")) {
+      let method = op.substring(7, op.length());
+      let arguments = "";
+      for (let i = v.right; i >= 0; i = values[i].right) {
+        let arg = values[i];
+        arguments = ", " + this.format.typeName(arg.typeName, rows) + " " + operands[arg.left] + arguments;
+      }
+      let lhs = assign;
+      if (kind == "void") { lhs = ""; }
+      let call = lhs + "call " + kind + " @" + this.format.symbol(method) + "(ptr " + a + arguments + ", ptr %failed) %threw" + id + " = load i1, ptr %failed br i1 %threw" + id + ", label %propagate, label %next" + id + " next" + id + ": ";
+      if (this.format.stringVariant(rows, v.typeName)) {
+        call = call + "%line" + id + " = extractvalue " + kind + " " + name + ", 1 %previous" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %previous" + id + ") store ptr %line" + id + ", ptr %saved" + id + " ";
+      }
+      if (v.typeName == "string") {
+        call = call + "%previous" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %previous" + id + ") store ptr " + name + ", ptr %saved" + id + " ";
+      }
+      if (v.typeName.startsWith("Object:")) {
+        call = call + "%old" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(values, v.typeName, "%old" + id);
+        call = call + "store ptr " + name + ", ptr %owned" + id + " ";
+      }
+      if (v.typeName.startsWith("List:")) {
+        call = call + "%old" + id + " = load ptr, ptr %owned" + id + " ";
+        let element = v.typeName.substring(5, v.typeName.length());
+        if (element == "string") { call = call + "call void @naxus_list_string_free(ptr %old" + id + ") "; }
+        else {
+          let release = "null";
+          if (this.records.owns(rows, element)) { release = "@drop." + element; }
+          call = call + "call void @naxus_list_ptr_free(ptr %old" + id + ", ptr " + release + ") ";
+        }
+        call = call + "store ptr " + name + ", ptr %owned" + id + " ";
+      }
+      return call;
+    }
+    if (op == "raise") {
+      let handler = 0;
+      for (let k = 0; k < index; k = k + 1) {
+        if (values[k].op == "catch:IoError") { handler = k + 1; }
+      }
+      let msg = "%error" + id + " = call ptr @copy.IoError(%row.IoError " + a + ") %ok" + id + " = icmp ne ptr %error" + id + ", null" + this.cleanup.guard(id, "oom");
+      msg = msg + "%message" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 1 store ptr %error" + id + ", ptr %message" + id + " ";
+      msg = msg + "%owned" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 4 store i1 true, ptr %owned" + id + " ";
+      msg = msg + "%tag" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 " + this.format.id(handler) + ", ptr %tag" + id + " ";
+      return msg + "store i1 true, ptr %failed br label %propagate dead" + id + ": ";
+    }
+    if (op.startsWith("throw:")) {
+      let tag = 0;
+      for (let i = 0; i < index; i = i + 1) {
+        if (values[i].op == "catch:" + v.typeName) { tag = i + 1; }
+      }
+      let payload = "%phase" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 1 store ptr @view" + id + ", ptr %phase" + id + " ";
+      payload = payload + "%offset" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 2 store i64 " + a + ", ptr %offset" + id + " ";
+      payload = payload + "%tag" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 " + this.format.id(tag) + ", ptr %tag" + id + " ";
+      return payload + "store i1 true, ptr %failed br label %propagate unreachable" + id + ": ";
+    }
+    if (op.startsWith("text:")) { return this.calls.textCall(v, values, operands, name, id); }
+    if (op == "local") {
+      if (this.records.owns(rows, v.typeName)) { return this.cleanup.storeRecord(name, a, id, v.typeName); }
+      if (v.typeName == "string") { return "store [3 x i64] zeroinitializer, ptr %cursor" + id + " " + this.cleanup.storeString(name, a, id); }
+      return "store " + kind + " " + a + ", ptr " + name + " "; }
+    if (op == "load") { return assign + "load " + kind + ", ptr " + a + " "; }
+    if (op == "extract") {
+      let extract = "extractvalue " + this.format.typeName(source, rows) + " " + a + ", " + this.format.id(v.right) + " ";
+      if (v.typeName.startsWith("Array:")) {
+        return "%field" + id + " = " + extract + "store " + this.format.arrayType(v.typeName) + " %field" + id + ", ptr " + name + " ";
+      }
+      return assign + extract;
+    }
+    if (op == "extend") { return assign + "zext i8 " + a + " to i64 "; }
+    if (op == "truncate") { return assign + "trunc i64 " + a + " to i8 "; }
+    if (op == "convert") { return assign + "sitofp i64 " + a + " to double "; }
+    if (op == "length") {
+      if (source.startsWith("Array:")) { return ""; }
+      if (source == "List:string") { return assign + "call i64 @naxus_list_string_len(ptr " + a + ") "; }
+      return assign + "call i64 @naxus_list_ptr_len(ptr " + a + ") ";
+    }
+    if (v.typeName == "void") {
+      if (op != "push") { return this.control(v, id, operands); }
+    }
+    let b = operands[v.right];
+    if (op == "store") {
+      if (this.records.owns(rows, v.typeName)) { return this.cleanup.storeRecord(a, b, id, v.typeName); }
+      if (v.typeName == "string") {
+        let reset = "";
+        if (values[v.left].op == "local") { reset = "store [3 x i64] zeroinitializer, ptr %cursor" + this.format.id(v.left) + " "; }
+        return reset + this.cleanup.storeString(a, b, id);
+      }
+      return "store " + kind + " " + b + ", ptr " + a + " "; }
+    if (op == "insert") {
+      let field = values[v.left];
+      let ty = values[v.right].typeName;
+      if (ty.startsWith("Array:")) {
+        let array = this.format.arrayType(ty);
+        return "%field" + id + " = load " + array + ", ptr " + b + " " + assign + "insertvalue " + kind + " " + operands[field.left] + ", " + array + " %field" + id + ", " + this.format.id(field.right) + " ";
+      }
+      return assign + "insertvalue " + kind + " " + operands[field.left] + ", " + this.format.typeName(values[v.right].typeName, rows) + " " + b + ", " + this.format.id(field.right) + " ";
+    }
+    if (op == "address") {
+      if (source.startsWith("Array:")) {
+        let bound = this.format.arrayLength(source);
+        return "%ok" + id + " = icmp ult i64 " + b + ", " + bound + this.cleanup.guard(id, "bounds") + assign + "getelementptr " + kind + ", ptr " + a + ", i64 " + b + " ";
+      }
+      if (source == "List:string") {
+        let bounds = "%len" + id + " = call i64 @naxus_list_string_len(ptr " + a + ") %ok" + id + " = icmp ult i64 " + b + ", %len" + id + this.cleanup.guard(id, "trap");
+        let data = "%data" + id + " = call ptr @naxus_list_string_get_cstr(ptr " + a + ", i64 " + b + ") %size" + id + " = call i64 @strlen(ptr %data" + id + ") ";
+        let view = "store ptr %data" + id + ", ptr %string" + id + " %length" + id + " = getelementptr { ptr, i64 }, ptr %string" + id + ", i32 0, i32 1 store i64 %size" + id + ", ptr %length" + id + " ";
+        return bounds + data + view + "store ptr %string" + id + ", ptr " + name + " ";
+      }
+      return assign + "call ptr @naxus_list_ptr_get(ptr " + a + ", i64 " + b + ") %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "trap");
+    }
+    if (op == "push") {
+      if (source == "List:string") {
+        return "%added" + id + " = call i32 @naxus_list_string_push(ptr " + a + ", ptr " + b + ") %ok" + id + " = icmp ne i32 %added" + id + ", 0" + this.cleanup.guard(id, "oom");
+      }
+      let element = this.format.typeName(values[v.right].typeName, rows);
+      if (this.records.owns(rows, values[v.right].typeName)) {
+        return "%ok" + id + " = call i1 @push." + values[v.right].typeName + "(ptr " + a + ", " + element + " " + b + ")" + this.cleanup.guard(id, "oom");
+      }
+      let stride = "ptrtoint (ptr getelementptr (" + element + ", ptr null, i32 1) to i64)";
+      return "store " + element + " " + b + ", ptr %tmp" + id + " %added" + id + " = call i32 @naxus_list_value_push(ptr " + a + ", ptr %tmp" + id + ", i64 " + stride + ", i64 8) %ok" + id + " = icmp ne i32 %added" + id + ", 0" + this.cleanup.guard(id, "oom");
+    }
+    let divide = false;
+    if (v.binary == BinaryOp.Divide) { if (source == "int") { divide = true; } }
+    if (v.binary == BinaryOp.Remainder) { divide = true; }
+    if (divide) {
+      let check = "%nonzero" + id + " = icmp ne i64 " + b + ", 0 %safeL" + id + " = icmp ne i64 " + a + ", -9223372036854775808 %safeR" + id + " = icmp ne i64 " + b + ", -1 ";
+      check = check + "%safe" + id + " = or i1 %safeL" + id + ", %safeR" + id + " %ok" + id + " = and i1 %safe" + id + ", %nonzero" + id + this.cleanup.guard(id, "trap");
+      let instruction = "sdiv";
+      if (v.binary == BinaryOp.Remainder) { instruction = "srem"; }
+      return check + assign + instruction + " i64 " + a + ", " + b + " ";
+    }
+    let opcode = "add";
+    if (source == "double") {
+      if (v.binary == BinaryOp.Add) { return assign + "fadd double " + a + ", " + b + " "; }
+      if (v.binary == BinaryOp.Subtract) { return assign + "fsub double " + a + ", " + b + " "; }
+      if (v.binary == BinaryOp.Multiply) { return assign + "fmul double " + a + ", " + b + " "; }
+      if (v.binary == BinaryOp.Divide) { return assign + "fdiv double " + a + ", " + b + " "; }
+      let predicate = "oeq";
+      if (v.binary == BinaryOp.Less) { predicate = "olt"; }
+      if (v.binary == BinaryOp.LessEqual) { predicate = "ole"; }
+      if (v.binary == BinaryOp.Greater) { predicate = "ogt"; }
+      if (v.binary == BinaryOp.GreaterEqual) { predicate = "oge"; }
+      if (v.binary == BinaryOp.Equal) { predicate = "oeq"; }
+      if (v.binary == BinaryOp.NotEqual) { predicate = "one"; }
+      return "%cmp" + id + " = fcmp " + predicate + " double " + a + ", " + b + " " + assign + "uitofp i1 %cmp" + id + " to double ";
+    }
+    if (v.binary == BinaryOp.Subtract) { opcode = "sub"; }
+    if (v.binary == BinaryOp.Multiply) { opcode = "mul"; }
+    if (v.binary == BinaryOp.LessEqual) { opcode = "icmp sle"; }
+    if (v.binary == BinaryOp.Less) { opcode = "icmp slt"; }
+    if (v.binary == BinaryOp.Equal) { opcode = "icmp eq"; }
+    if (v.binary == BinaryOp.NotEqual) { opcode = "icmp ne"; }
+    return assign + opcode + " " + this.format.typeName(source, rows) + " " + a + ", " + b + " ";
+  }
+
+  control(v: CheckedValue, id: string, operands: List<string>): string {
+    if (v.op == "loop") { return "br label %test" + id + " test" + id + ": "; }
+    if (v.op == "if") { return "br i1 " + operands[v.left] + ", label %yes" + id + ", label %no" + id + " yes" + id + ": "; }
+    let target = this.format.id(v.left);
+    if (v.op == "test") { return "br i1 " + operands[v.right] + ", label %body" + target + ", label %done" + target + " body" + target + ": "; }
+    if (v.op == "repeat") { return "br label %test" + target + " done" + target + ": "; }
+    if (v.op == "else") { return "br label %join" + target + " no" + target + ": "; }
+    return "br label %join" + target + " join" + target + ": ";
+  }
+}

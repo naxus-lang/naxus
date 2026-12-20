@@ -1,5 +1,5 @@
 //! Inspect the actual link selector without loading LLVM or probing a local SDK.
-#[path = "../../src/native/runtime/plan.rs"]
+#[path = "../../rust-compiler/src/native/runtime/plan.rs"]
 mod plan;
 use plan::Input;
 use std::io::Read;

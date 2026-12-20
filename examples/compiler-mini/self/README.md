@@ -2,17 +2,17 @@
 
 The parser reads one `input.nx` in its working directory. It can read every implementation
 file in [src](src), including the parser itself. It parses import declarations without
-loading dependencies. The compiler and the language server still use the Rust parser.
+loading dependencies. The SDK and LSP still use the Rust parser. This example shares the Naxus compiler’s syntax implementation.
 
 ## Where to change a rule
 
 | Rule | Implementation | Check |
 |---|---|---|
-| Keywords, literals, scalar offsets | [lexer.nx](src/lexer.nx), [token-kind.nx](src/token-kind.nx) | [lexer.test.nx](src/lexer.test.nx) |
-| Imports, declarations, types | [parse-session.nx](src/parse-session.nx) from `sourceFile` through `method` | [parser.test.nx](src/parser.test.nx) |
+| Keywords, literals, scalar offsets | [lexer.nx](../../../naxus-compiler/src/syntax/lexer/lexer.nx), [token-kind.nx](../../../naxus-compiler/src/syntax/lexer/token-kind.nx) | [lexer.test.nx](../../../naxus-compiler/src/syntax/lexer/lexer.test.nx) |
+| Imports, declarations, types | [parse-session.nx](../../../naxus-compiler/src/syntax/parser/parse-session.nx) from `sourceFile` through `method` | [parser.test.nx](../../../naxus-compiler/src/syntax/parser/parser.test.nx) |
 | Control flow, expressions | `statement`, `expression`, `binary` and `primary` in the same session | [grammar cases](../../../scripts/self_hosting/cases.py) |
-| Node edges and printed tags | [node.nx](src/node.nx), [node-kind.nx](src/node-kind.nx), [main.nx](src/main.nx) | [decoder](../../../scripts/self_hosting/tree.py), [CLI spec](spec/cli/parse.spec.nx) |
-| Reference output | [tokens](../../../crates/naxus-syntax/examples/syntax-dump.rs), [declarations](../../../crates/naxus-syntax/examples/syntax_dump/mod.rs), [statements and expressions](../../../crates/naxus-syntax/examples/syntax_dump/body.rs) | [comparison runner](../../../scripts/check-self-hosting.py) |
+| Node edges and printed tags | [node.nx](../../../naxus-compiler/src/syntax/ast/node.nx), [node-kind.nx](../../../naxus-compiler/src/syntax/ast/node-kind.nx), [main.nx](src/main.nx) | [decoder](../../../scripts/self_hosting/tree.py), [CLI spec](spec/cli/parse.spec.nx) |
+| Reference output | [tokens](../../../rust-compiler/crates/naxus-syntax/examples/syntax-dump.rs), [declarations](../../../rust-compiler/crates/naxus-syntax/examples/syntax_dump/mod.rs), [statements and expressions](../../../rust-compiler/crates/naxus-syntax/examples/syntax_dump/body.rs) | [comparison runner](../../../scripts/check-self-hosting.py) |
 
 Tokens use half-open Unicode scalar ranges. Each parse has a fresh session.
 Child indices precede their parent. The last node is the root. A `File` pairs an
@@ -30,7 +30,7 @@ mise run check-self-hosting
 mise run check-self-hosting-generated
 ```
 
-The comparison discovers imports from this example and the [compiler](../../../compiler/README.md)
+The comparison discovers imports from this example and the [compiler](../../../naxus-compiler/README.md)
 with `syntax-dump --sources`. Every reachable file is a separate parser input.
 The last command also reads the ten original files from Git commit `1991c10`
 and adds 1,000 generated inputs with seed 1500. It requires that commit locally.

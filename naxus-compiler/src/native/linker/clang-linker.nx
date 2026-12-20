@@ -1,0 +1,27 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { nx_bootstrap_link } from '../bootstrap-ffi.nx';
+
+class ClangLinker {
+  link(root: string, objectPath: string, dir: string, level: int, values: List<CheckedValue>): int {
+    let runtime = root + "/runtime/naxus_";
+    let list = "";
+    let io = "";
+    let process = "";
+    let path = "";
+    let backend = "";
+    let iconv = "";
+    for (let i = 0; i < values.length(); i = i + 1) {
+      let op = values[i].op;
+      if (op == "argc") { process = runtime + "process.c"; }
+      if (op == "argv") { process = runtime + "process.c"; }
+      if (op == "native:nx_path_canonical") { path = runtime + "path.c"; }
+      if (op.startsWith("native:nx_bootstrap_")) { backend = runtime + "bootstrap.c"; }
+      if (op == "file field") { io = runtime + "io.c"; }
+      if (op.startsWith("native:nx_io_")) { io = runtime + "io.c"; }
+      if (op.startsWith("layout:")) { list = runtime + "list.c"; }
+      if (values[i].typeName.startsWith("List:")) { list = runtime + "list.c"; }
+    }
+    if (io != "") { iconv = "-liconv"; }
+    return nx_bootstrap_link(objectPath, dir + "/naxus", level, runtime + "rt.c", list, io, process, path, backend, iconv);
+  }
+}

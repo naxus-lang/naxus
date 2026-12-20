@@ -10,13 +10,13 @@ ROOT = Path(__file__).resolve().parents[2]
 def check(work):
     # Edit an isolated copy. Use a separate target so a developer's binary
     # and incremental cache cannot be replaced by this test.
-    for path in ("Cargo.toml", "Cargo.lock", "build.rs", "backend/VERSION",
-                 "backend/llvm.c", "examples/main.nx", "packages/@naxus/test/test-ffi.nx",
+    for path in ("Cargo.toml", "Cargo.lock", "backend/llvm/VERSION",
+                 "backend/llvm/src/llvm.c", "backend/llvm/include/naxus_llvm.h", "examples/main.nx", "packages/@naxus/test/test-ffi.nx",
                  "packages/@naxus/http/http-router.nx"):
         target = work / path
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(ROOT / path, target)
-    for directory in ("src", "crates", "spec"):
+    for directory in ("rust-compiler",):
         shutil.copytree(ROOT / directory, work / directory)
     compiler = work / "target/debug/naxus"
     source = work / "main.nx"
@@ -40,13 +40,13 @@ def check(work):
     before = emit(False)
     if not before or emit(True) != before:
         raise AssertionError("initial cache hit returned different IR")
-    guide = work / "crates/naxus-codegen-llvm/src/README.md"
+    guide = work / "rust-compiler/crates/naxus-codegen-llvm/src/README.md"
     with guide.open("a") as file:
         file.write("\nGuide-only edit\n")
     build()
     if emit(True) != before:
         raise AssertionError("guide change invalidated the cached IR")
-    with (work / "crates/naxus-codegen-llvm/src/module/symbols.rs").open("a") as file:
+    with (work / "rust-compiler/crates/naxus-codegen-llvm/src/module/symbols.rs").open("a") as file:
         file.write("\n// Invalidate the build ID without changing program semantics.\n")
     build()
     after = emit(False)

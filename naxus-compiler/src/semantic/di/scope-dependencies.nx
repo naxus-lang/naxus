@@ -1,0 +1,73 @@
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+import { Handlers } from './handlers.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+
+// A constructor retains its dependencies even when run() never reads the field.
+class ScopeDependencies {
+  constructor(private handlers: Handlers, private diagnostics: Diagnostics) {}
+
+  scope(graph: SourceGraph, file: int): string {
+    if (this.handlers.target(graph, file, "Scoped") < 0) { return ""; }
+    let source = graph.source(file);
+    let tokens = graph.tokens(file);
+    let nodes = graph.nodes(file);
+    let root = nodes.length() - 1;
+    if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
+    if (nodes[root].kind != NodeKind.Decorated) { return ""; }
+    for (let a = nodes[root].left; a >= 0; a = nodes[a].left) {
+      let attr = nodes[nodes[a].right];
+      if (this.handlers.word(source, tokens, attr) == "Scoped") {
+        if (attr.left < 0) { return ""; }
+        let args = nodes[attr.left].left;
+        if (args < 0) { return ""; }
+        return this.handlers.word(source, tokens, nodes[nodes[args].right]);
+      }
+    }
+    return "";
+  }
+
+  check(graph: SourceGraph): boolean {
+    let scopes = new List<string> {};
+    let found = false;
+    for (let i = 0; i < graph.size(); i = i + 1) {
+      let kind = this.scope(graph, i);
+      if (kind != "") { found = true; }
+      scopes.add(kind);
+    }
+    if (found == false) { return true; }
+    for (let file = 0; file < graph.size(); file = file + 1) {
+      let source = graph.source(file);
+      let tokens = graph.tokens(file);
+      let nodes = graph.nodes(file);
+      let root = nodes.length() - 1;
+      if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
+      if (nodes[root].kind == NodeKind.Decorated) { root = nodes[root].right; }
+      if (nodes[root].kind == NodeKind.Class) {
+        for (let i = 0; i < nodes.length(); i = i + 1) {
+          if (nodes[i].kind == NodeKind.Constructor) {
+            for (let p = nodes[i].left; p >= 0; p = nodes[p].left) {
+              let param = nodes[nodes[p].right];
+              let name = this.handlers.word(source, tokens, nodes[param.left]);
+              let target = this.handlers.target(graph, file, name);
+              if (target >= 0) {
+                if (scopes[target] != "") {
+                  if (scopes[target] != scopes[file]) {
+                    let owner = this.handlers.word(source, tokens, nodes[root]);
+                    let kind = scopes[file];
+                    if (kind == "") { kind = "アプリ共有"; }
+                    let key = this.handlers.word(source, tokens, param);
+                    let message = "DI スコープ違反: " + owner + " (" + kind + ") → " + name + " (" + scopes[target] + ")。コンストラクタ引数 `" + key + "` は同じスコープまたは親のインスタンスだけを保持できます";
+                    this.diagnostics.error(graph, file, tokens[param.token].start, message);
+                    return false;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+}

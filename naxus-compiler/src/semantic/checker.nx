@@ -1,0 +1,188 @@
+import { BinaryOp } from '../ir/binary-op.nx';
+import { ScopeDependencies } from './di/scope-dependencies.nx';
+import { Diagnostics } from '../diagnostic/diagnostics.nx';
+import { Handlers } from './di/handlers.nx';
+import { ObjectMethods } from './body/object-methods.nx';
+import { Member } from './body/member.nx';
+import { Local } from './body/local.nx';
+import { Layouts } from './body/layouts.nx';
+import { MethodBody } from './body/method-body.nx';
+import { Token } from '../syntax/lexer/token.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+import { Node } from '../syntax/ast/node.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { CheckedValue } from '../ir/checked-value.nx';
+
+class Checker {
+  constructor(private scopes: ScopeDependencies, private diagnostics: Diagnostics, private handlers: Handlers, private objects: ObjectMethods, private layouts: Layouts) {}
+
+  word(source: string, token: Token): string { return source.substring(token.start, token.end); }
+
+  injected(graph: SourceGraph, file: int, tokens: List<Token>, nodes: List<Node>, members: int, field: string): int {
+    let source = graph.source(file);
+    for (let m = members; m >= 0; m = nodes[m].left) {
+      let item = nodes[nodes[m].right];
+      if (item.kind == NodeKind.Constructor) {
+        for (let p = item.left; p >= 0; p = nodes[p].left) {
+          let param = nodes[nodes[p].right];
+          if (this.word(source, tokens[param.token]) == field) {
+            let name = this.word(source, tokens[nodes[param.left].token]);
+            for (let i = 0; i < graph.count(); i = i + 1) {
+              let edge = graph.edge(i);
+              if (edge.origin == file) {
+                if (graph.declaration(edge.declaration).name == name) { return edge.target; }
+              }
+            }
+          }
+        }
+      }
+    }
+    return -1;
+  }
+
+  expression(graph: SourceGraph, file: int, tokens: List<Token>, nodes: List<Node>, members: int, index: int, values: List<CheckedValue>): int {
+    let source = graph.source(file);
+    let node = nodes[index];
+    if (node.token < 0) { return this.diagnostics.error(graph, file, 0, "unsupported expression"); }
+    let token = tokens[node.token];
+    let text = this.word(source, token);
+    if (node.kind == NodeKind.Atom) {
+      if (token.kind == TokenKind.Number) {
+        values.add(new CheckedValue { binary: BinaryOp.None, typeName: "double", op: text, left: -1, right: -1 });
+        return values.length() - 1;
+      }
+      if (token.kind == TokenKind.StringLiteral) {
+        values.add(new CheckedValue { binary: BinaryOp.None, typeName: "string", op: text.substring(1, text.length() - 1), left: -1, right: -1 });
+        return values.length() - 1;
+      }
+      if (token.kind == TokenKind.Identifier) {
+        if (file == 0) { return this.diagnostics.error(graph, file, token.start, "未定義の変数です: " + text + "（class App.run()）"); }
+        return this.diagnostics.error(graph, file, token.start, "undefined variable " + text);
+      }
+    }
+    if (node.kind == NodeKind.Binary) {
+      let binary = BinaryOp.None;
+      if (text == "+") { binary = BinaryOp.Add; }
+      if (text == "-") { binary = BinaryOp.Subtract; }
+      if (text == "*") { binary = BinaryOp.Multiply; }
+      if (text == "/") { binary = BinaryOp.Divide; }
+      if (text == "<") { binary = BinaryOp.Less; }
+      if (text == "<=") { binary = BinaryOp.LessEqual; }
+      if (text == ">") { binary = BinaryOp.Greater; }
+      if (text == ">=") { binary = BinaryOp.GreaterEqual; }
+      if (text == "==") { binary = BinaryOp.Equal; }
+      if (text == "!=") { binary = BinaryOp.NotEqual; }
+      if (binary != BinaryOp.None) {
+        let left = this.expression(graph, file, tokens, nodes, members, node.left, values);
+        if (left < 0) { return -1; }
+        let right = this.expression(graph, file, tokens, nodes, members, node.right, values);
+        if (right < 0) { return -1; }
+        if (values[left].typeName != "double") { return this.diagnostics.error(graph, file, token.start, "expected double"); }
+        if (values[right].typeName != "double") { return this.diagnostics.error(graph, file, token.start, "expected double"); }
+        values.add(new CheckedValue { binary: binary, typeName: "double", op: "binary", left: left, right: right });
+        return values.length() - 1;
+      }
+    }
+    if (node.kind == NodeKind.Invoke) {
+      let receiver = nodes[node.left];
+      if (node.right >= 0) { return this.diagnostics.error(graph, file, token.start, "unsupported arguments"); }
+      if (receiver.kind == NodeKind.Field) {
+        let owner = nodes[receiver.left];
+        if (owner.kind == NodeKind.Atom) {
+          if (tokens[owner.token].kind == TokenKind.This) {
+            let field = this.word(source, tokens[receiver.token]);
+            let target = this.injected(graph, file, tokens, nodes, members, field);
+            if (target < 0) { return this.diagnostics.error(graph, file, tokens[receiver.token].start, "unknown injection " + field); }
+            return this.method(graph, target, text, values);
+          }
+        }
+      }
+    }
+    return this.diagnostics.error(graph, file, token.start, "unsupported expression " + text);
+  }
+
+  method(graph: SourceGraph, file: int, name: string, values: List<CheckedValue>): int {
+    if (file == 0) { if (this.scopes.check(graph) == false) { return -1; } }
+    let source = graph.source(file);
+    let tokens = graph.tokens(file);
+    let nodes = graph.nodes(file);
+    let root = nodes.length() - 1;
+    if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
+    if (nodes[root].kind != NodeKind.Class) { return this.diagnostics.error(graph, file, 0, "expected class"); }
+    let members = nodes[root].left;
+    let selected = -1;
+    for (let i = members; i >= 0; i = nodes[i].left) {
+      let index = nodes[i].right;
+      if (nodes[index].kind == NodeKind.Decorated) {
+        let attrs = nodes[index].left;
+        let attribute = tokens[nodes[nodes[attrs].right].token];
+        if (file != 0) { return this.diagnostics.error(graph, file, attribute.start, "unsupported service decorator"); }
+        if (this.handlers.resolve(graph, tokens, nodes, members, attrs, values) == false) {
+          return this.diagnostics.error(graph, file, attribute.start, "unsupported method decorator " + this.word(source, attribute));
+        }
+        index = nodes[index].right;
+      }
+      let item = nodes[index];
+      if (item.kind == NodeKind.Method) {
+        if (this.word(source, tokens[item.token]) != name) { return this.diagnostics.error(graph, file, tokens[item.token].start, "unsupported additional method"); }
+        if (selected >= 0) { return this.diagnostics.error(graph, file, tokens[item.token].start, "duplicate method"); }
+        selected = index;
+      } else {
+        if (item.kind != NodeKind.Constructor) { return this.diagnostics.error(graph, file, 0, "unsupported member"); }
+      }
+    }
+    if (selected < 0) { return this.diagnostics.error(graph, file, 0, "missing method " + name); }
+    let method = nodes[selected];
+    let signature = nodes[method.left];
+    let offset = tokens[method.token].start;
+    if (signature.left >= 0) { return this.diagnostics.error(graph, file, offset, "expected zero parameters"); }
+    let body = nodes[method.right].left;
+    if (body < 0) { return this.diagnostics.error(graph, file, offset, "empty method"); }
+    let useBody = nodes[body].left >= 0;
+    let first = nodes[nodes[body].right];
+    if (first.kind == NodeKind.Return) {
+      if (first.left >= 0) {
+        if (nodes[first.left].kind == NodeKind.Call) { useBody = true; }
+      }
+    }
+    if (useBody) {
+      if (file != 0) { return this.diagnostics.error(graph, file, offset, "unsupported service body"); }
+      if (signature.right >= 0) {
+        if (this.word(source, tokens[nodes[signature.right].token]) != "double") { return this.diagnostics.error(graph, file, offset, "expected double"); }
+      }
+      let fields = new List<Member> {};
+      if (this.layouts.collect(graph, file, fields) == false) { return -1; }
+      this.layouts.describe(fields, values);
+      for (let m = members; m >= 0; m = nodes[m].left) {
+        let ctor = nodes[nodes[m].right];
+        if (ctor.kind == NodeKind.Constructor) {
+          for (let k = ctor.left; k >= 0; k = nodes[k].left) {
+            let param = nodes[nodes[k].right];
+            let key = this.word(source, tokens[param.token]);
+            let service = this.word(source, tokens[nodes[param.left].token]);
+            if (this.handlers.target(graph, file, service) < 0) { return this.diagnostics.error(graph, file, tokens[param.token].start, "unknown injected class " + service); }
+            fields.add(new Member { owner: "injected", name: key, typeName: "Object:" + service, position: k });
+          }
+        }
+      }
+      if (this.objects.collect(graph, file, fields, values) == false) { return -1; }
+      let session = new MethodBody {
+        source: source, tokens: tokens, nodes: nodes, members: fields, owner: "", resultType: "double",
+        locals: new List<Local> {}, active: 0, reason: "", offset: offset
+      };
+      let value = session.check(body, values);
+      if (value < 0) { return this.diagnostics.error(graph, file, session.location(), session.message()); }
+      return value;
+    }
+    let stmt = nodes[nodes[body].right];
+    if (stmt.kind != NodeKind.Return) { return this.diagnostics.error(graph, file, offset, "expected return"); }
+    let result = this.expression(graph, file, tokens, nodes, members, stmt.left, values);
+    if (result < 0) { return -1; }
+    if (signature.right >= 0) {
+      let expected = this.word(source, tokens[nodes[signature.right].token]);
+      if (expected != values[result].typeName) { return this.diagnostics.error(graph, file, offset, "return type mismatch"); }
+    }
+    return result;
+  }
+}

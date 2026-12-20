@@ -1,0 +1,13 @@
+import { Path } from '@naxus/path/path';
+
+class SdkResolver {
+  constructor(private paths: Path) {}
+
+  resolve(sdk: string): string {
+    return this.paths.canonical(sdk);
+  }
+
+  llvmLibrary(root: string): string {
+    return root + "/lib/libnaxus_llvm.dylib";
+  }
+}

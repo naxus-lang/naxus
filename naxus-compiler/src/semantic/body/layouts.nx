@@ -1,0 +1,171 @@
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { NativeBindings } from './native-bindings.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { Member } from './member.nx';
+
+// Index fields and variants by declaration order, independent of initializer order.
+class Layouts {
+  constructor(private bindings: NativeBindings, private diagnostics: Diagnostics) {}
+
+  // Emit one description per aggregate with a non-scalar layout, before any method
+  // can use it. The field order follows the declaration, not the initializer.
+  describe(members: List<Member>, values: List<CheckedValue>): void {
+    for (let i = 0; i < members.length(); i = i + 1) {
+      let field = members[i];
+      if (field.position == 0) {
+        if (field.owner.contains(":") == false) {
+          let layout = "";
+          let payload = "";
+          let inline = false;
+          if (field.typeName != "") {
+            if (field.typeName.startsWith("payload:") == false) { inline = true; }
+          }
+          for (let j = i; j < members.length(); j = j + 1) {
+            if (members[j].owner == field.owner) {
+              let kind = members[j].typeName;
+              if (kind.startsWith("payload:")) { payload = kind; }
+              if (kind.startsWith("Array:u8:")) {
+                inline = true;
+                layout = layout + "a" + kind.substring(9, kind.length()) + ";";
+              } else {
+                if (kind == "string") { layout = layout + "s"; }
+                else {
+                  if (kind == "boolean") { layout = layout + "b"; }
+                  else { layout = layout + "i"; }
+                }
+              }
+            }
+          }
+          let description = payload;
+          if (layout.contains("b")) { inline = true; }
+          if (inline) { description = "inline:" + layout; }
+          if (layout.contains("s")) { description = "layout:" + layout; }
+          if (description != "") {
+            let seen = false;
+            for (let k = 0; k < values.length(); k = k + 1) {
+              if (values[k].typeName == field.owner) {
+                if (values[k].op == description) { seen = true; }
+              }
+            }
+            if (seen == false) {
+              values.add(new CheckedValue { binary: BinaryOp.None, typeName: field.owner, op: description, left: -1, right: -1 });
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // A struct can contain a scalar enum whose variants are only in scope
+  // in the defining file. Keep the tag layout without importing its names.
+  scalarTags(graph: SourceGraph, file: int, members: List<Member>, start: int): void {
+    let limit = members.length();
+    for (let j = 0; j < graph.count(); j = j + 1) {
+      let edge = graph.edge(j);
+      if (edge.origin == file) {
+        let used = false;
+        for (let k = start; k < limit; k = k + 1) {
+          if (members[k].typeName == edge.name) { used = true; }
+        }
+        if (used) {
+          let tokens = graph.tokens(edge.target);
+          let nodes = graph.nodes(edge.target);
+          let root = nodes.length() - 1;
+          if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
+          if (nodes[root].kind == NodeKind.Enum) {
+            let scalar = true;
+            for (let i = 0; i < root; i = i + 1) {
+              if (nodes[i].kind == NodeKind.Variant) {
+                if (nodes[i].left >= 0) { scalar = false; }
+              }
+            }
+            if (scalar) { members.add(new Member { owner: "layout:tag", name: edge.name, typeName: "", position: 0 }); }
+          }
+        }
+      }
+    }
+  }
+
+  collect(graph: SourceGraph, file: int, members: List<Member>): boolean {
+    for (let edge = 0; edge < graph.count(); edge = edge + 1) {
+      let binding = graph.edge(edge);
+      if (binding.origin == file) {
+        let source = graph.source(binding.target);
+        let tokens = graph.tokens(binding.target);
+        let nodes = graph.nodes(binding.target);
+        let root = nodes.length() - 1;
+        if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
+        if (nodes[root].kind == NodeKind.Object) {
+          let name = graph.declaration(binding.declaration).name;
+          members.add(new Member { owner: "import:object", name: name, typeName: "Object:" + name, position: binding.target });
+        }
+        let aggregate = nodes[root].kind == NodeKind.Struct;
+        if (nodes[root].kind == NodeKind.Enum) { aggregate = true; }
+        if (aggregate) {
+          let owner = graph.declaration(binding.declaration).name;
+          let seen = false;
+          for (let prior = 0; prior < members.length(); prior = prior + 1) {
+            if (members[prior].owner == owner) { seen = true; }
+          }
+          if (seen == false) {
+            let position = 0;
+            let payload = "";
+            for (let i = 0; i < root; i = i + 1) {
+              let item = nodes[i];
+              let field = item.kind == NodeKind.Property;
+              if (item.kind == NodeKind.Variant) { field = true; }
+              if (field) {
+                let key = tokens[item.token];
+                let name = source.substring(key.start, key.end);
+                let kind = "";
+                if (item.kind == NodeKind.Variant) {
+                  if (item.left >= 0) {
+                    let ty = this.bindings.typeName(source, tokens, nodes, item.left);
+                    if (ty != "string") {
+                      if (ty != "ByteChunk") {
+                        this.diagnostics.error(graph, binding.target, key.start, "unsupported enum payload " + owner + "." + name);
+                        return false;
+                      }
+                    }
+                    if (payload != "") {
+                      this.diagnostics.error(graph, binding.target, key.start, "multiple payload variants " + owner);
+                      return false;
+                    }
+                    payload = "payload:" + ty;
+                    kind = payload;
+                  }
+                } else {
+                  kind = this.bindings.typeName(source, tokens, nodes, item.left);
+                  let invalid = false;
+                  if (kind == "") { invalid = true; }
+                  if (nodes[item.left].left >= 0) {
+                    if (kind.startsWith("Array:u8:") == false) { invalid = true; }
+                  }
+                  if (invalid) {
+                    this.diagnostics.error(graph, binding.target, key.start, "unsupported field type " + owner + "." + name);
+                    return false;
+                  }
+                }
+                for (let j = members.length() - position; j < members.length(); j = j + 1) {
+                  if (members[j].name == name) {
+                    this.diagnostics.error(graph, binding.target, key.start, "duplicate member " + owner + "." + name);
+                    return false;
+                  }
+                }
+                members.add(new Member { owner: owner, name: name, typeName: kind, position: position });
+                position = position + 1;
+              }
+            }
+            if (nodes[root].kind == NodeKind.Struct) {
+              this.scalarTags(graph, binding.target, members, members.length() - position);
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+}

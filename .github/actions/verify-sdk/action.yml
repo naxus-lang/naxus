@@ -10,6 +10,12 @@ runs:
         ref: 3a3c605715ad7f22694c9512eb4fdeda7ff54f55
         path: naxus-lsp
         persist-credentials: false
+    - name: Point the pinned pre-migration LSP at this workspace
+      shell: bash
+      working-directory: naxus-lsp
+      run: |
+        sed 's|../naxus-compiler/crates/naxus-syntax|../naxus-compiler/rust-compiler/crates/naxus-syntax|' Cargo.toml > Cargo.toml.new
+        mv Cargo.toml.new Cargo.toml
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with:
         node-version: '24'

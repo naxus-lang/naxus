@@ -1,0 +1,130 @@
+[package]
+autotests = false
+name = "naxus-syntax"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+
+[lib]
+name = "naxus_syntax"
+path = "src/lib.rs"
+
+[features]
+serialization = []
+editor = []
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+toml = { version = "0.9", default-features = false, features = ["parse", "serde", "std"] }
+
+[[test]]
+name = "c_abi"
+path = "tests/c_abi.spec.rs"
+
+[[test]]
+name = "class_rules"
+path = "tests/class_rules.spec.rs"
+
+[[test]]
+name = "column_brand"
+path = "tests/column_brand.spec.rs"
+
+[[test]]
+name = "compose"
+path = "tests/compose.spec.rs"
+
+[[test]]
+name = "decorators"
+path = "tests/decorators.spec.rs"
+
+[[test]]
+name = "di_scopes"
+path = "tests/di_scopes.spec.rs"
+
+[[test]]
+name = "enums"
+path = "tests/enums.spec.rs"
+
+[[test]]
+name = "errors"
+path = "tests/errors.spec.rs"
+
+[[test]]
+name = "flow"
+path = "tests/flow.spec.rs"
+
+[[test]]
+name = "generic_factory"
+path = "tests/generic_factory.spec.rs"
+
+[[test]]
+name = "generic_methods"
+path = "tests/generic_methods.spec.rs"
+
+[[test]]
+name = "generics_struct"
+path = "tests/generics_struct.spec.rs"
+
+[[test]]
+name = "json_decode_check"
+path = "tests/json_decode_check.spec.rs"
+
+[[test]]
+name = "json_struct"
+path = "tests/json_struct.spec.rs"
+
+[[test]]
+name = "layout"
+path = "tests/layout.spec.rs"
+
+[[test]]
+name = "native_handles"
+path = "tests/native_handles.spec.rs"
+
+[[test]]
+name = "nullable"
+path = "tests/nullable.spec.rs"
+
+[[test]]
+name = "object"
+path = "tests/object.spec.rs"
+
+[[test]]
+name = "official_imports"
+path = "tests/official_imports.spec.rs"
+
+[[test]]
+name = "ownership"
+path = "tests/ownership.spec.rs"
+
+[[test]]
+name = "parallel"
+path = "tests/parallel.spec.rs"
+
+[[test]]
+name = "pg_connection"
+path = "tests/pg_connection.spec.rs"
+
+[[test]]
+name = "primitives"
+path = "tests/primitives.spec.rs"
+
+[[test]]
+name = "projection"
+path = "tests/projection.spec.rs"
+
+[[test]]
+name = "references"
+path = "tests/references.spec.rs"
+
+[[test]]
+name = "strings"
+path = "tests/strings.spec.rs"
+
+[[test]]
+name = "transactional"
+path = "tests/transactional.spec.rs"
+
+[[test]]
+name = "analysis"
+path = "tests/analysis.spec.rs"

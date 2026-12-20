@@ -1,0 +1,31 @@
+import { CompilerDriver } from '../driver/compiler-driver.nx';
+
+class Cli {
+  constructor(private driver: CompilerDriver) {}
+
+  run(args: List<string>): int {
+    if (args.length() < 3) { console.log("sources|imports|check|compile <entry> <packages> [output.ll] or build <entry> <sdk> <new-dir> [--release]"); return 2; }
+    let command = args[0];
+    let packages = args[2];
+    let level = 0;
+    if (command == "build") {
+      if (args.length() == 5) {
+        if (args[4] != "--release") { return 2; }
+        level = 2;
+      } else { if (args.length() != 4) { return 2; } }
+      packages = args[2] + "/packages";
+    } else {
+      if (command == "compile") {
+        if (args.length() != 4) { return 2; }
+      } else {
+        if (args.length() != 3) { return 2; }
+        if (command != "sources") {
+          if (command != "imports") {
+            if (command != "check") { return 2; }
+          }
+        }
+      }
+    }
+    return this.driver.execute(args, packages, level);
+  }
+}

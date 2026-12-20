@@ -42,11 +42,11 @@ class StructureTests(unittest.TestCase):
 
     def test_stale_reference(self):
         with self.assertRaisesRegex(ValueError, "missing native.rs"):
-            guide_links(ROOT / "src/README.md", "[old link](native.rs)")
+            guide_links(ROOT / "rust-compiler/src/README.md", "[old link](native.rs)")
 
     def test_empty_role(self):
         with self.assertRaisesRegex(ValueError, "missing role"):
-            guide_links(ROOT / "src/README.md", "[](driver/compile.rs)")
+            guide_links(ROOT / "rust-compiler/src/README.md", "[](driver/compile.rs)")
 
     def test_roles_match_paths_and_guide_order(self):
         data = collect(self.graph)
@@ -60,7 +60,7 @@ class StructureTests(unittest.TestCase):
         output = StringIO()
         with redirect_stdout(output):
             display(scope)
-        self.assertIn("shift diagnostics: crates/naxus-syntax/src/sem/types/binary.rs",
+        self.assertIn("shift diagnostics: rust-compiler/crates/naxus-syntax/src/sem/types/binary.rs",
                       output.getvalue())
         self.assertNotIn("naxus-codegen-llvm", output.getvalue())
 
@@ -102,15 +102,18 @@ class StructureTests(unittest.TestCase):
             if key == "di":
                 expected.add("naxus-self")
             self.assertEqual({e["package"] for e in scope["entries"]}, expected)
+        syntax, = select(data, "syntax", "naxus-self")["entries"]
+        self.assertIn("naxus-compiler/src/syntax/parser/parse-session.nx", syntax["implementation"])
+        self.assertIn("naxus-compiler/src/syntax/parser/parser.test.nx", syntax["tests"])
         for key in ("load", "di", "values", "ownership", "llvm", "bootstrap"):
             entry, = select(data, key, "naxus-self")["entries"]
-            self.assertTrue(any(p.startswith("compiler/src/") for p in entry["implementation"]))
+            self.assertTrue(any(p.startswith("naxus-compiler/src/") for p in entry["implementation"]))
             self.assertTrue(any(p.startswith("scripts/bootstrap/") for p in entry["tests"]))
         for key in ("parse_jobs", "native", "runtime", "project", "test", "artifact", "load"):
             self.assertIn(key, data["features"])
         cli = select(data, None, "naxus")
-        self.assertEqual(cli["specs"]["project"], "spec/project.spec.rs")
-        self.assertIn("src/native/runtime", cli["directories"])
+        self.assertEqual(cli["specs"]["project"], "rust-compiler/tests/project.spec.rs")
+        self.assertIn("rust-compiler/src/native/runtime", cli["directories"])
 
 
 if __name__ == "__main__":

@@ -1,0 +1,18 @@
+import { IoError } from '@naxus/io/io-error';
+import { Interceptor } from '@naxus/di/interceptor';
+import { SyntaxError } from '../syntax/parser/syntax-error.nx';
+
+@Interceptor()
+class Errors {
+  error(e: IoError): double {
+    console.log(e.operation);
+    console.log(e.path);
+    return 2.0;
+  }
+
+  error(e: SyntaxError): double {
+    console.log(e.phase);
+    console.log(e.offset);
+    return 1.0;
+  }
+}

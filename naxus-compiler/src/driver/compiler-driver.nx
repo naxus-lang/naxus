@@ -1,0 +1,61 @@
+import { Diagnostic } from '../diagnostic/diagnostic.nx';
+import { Node } from '../syntax/ast/node.nx';
+import { Token } from '../syntax/lexer/token.nx';
+import { NativeBuild } from '../native/native-build.nx';
+import { Files } from '@naxus/io/files';
+import { Analysis } from '../analysis/analysis.nx';
+import { CheckedValue } from '../ir/checked-value.nx';
+import { Emitter } from '../codegen/llvm/emitter.nx';
+import { DiagnosticRenderer } from '../cli/diagnostic-renderer.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { Declaration } from '../source/declaration.nx';
+import { ImportEdge } from '../source/import-edge.nx';
+
+class CompilerDriver {
+  constructor(private native: NativeBuild, private analysis: Analysis, private renderer: DiagnosticRenderer, private emitter: Emitter, private files: Files) {}
+
+  execute(args: List<string>, packages: string, level: int): int {
+    let command = args[0];
+    let graph = new SourceGraph {
+      errors: new List<Diagnostic> {},
+      allTokens: new List<Token> {}, allNodes: new List<Node> {},
+      tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
+      paths: new List<string> {}, sources: new List<string> {}, complete: new List<int> {},
+      declarations: new List<Declaration> {}, edges: new List<ImportEdge> {}
+    };
+    if (this.analysis.load(graph, args[1], packages) < 0) { return 1; }
+    if (command != "sources") {
+      if (command != "imports") {
+        let values = new List<CheckedValue> {};
+        let result = this.analysis.check(graph, values);
+        if (result < 0) { this.renderer.render(graph); return 1; }
+        if (command == "build") {
+          return this.native.build(args[2], args[3], level, this.emitter.emit(values, result), values);
+        }
+        if (command == "compile") { this.files.writeText(args[3], this.emitter.emit(values, result)); }
+        return 0;
+      }
+    }
+    for (let i = 0; i < graph.size(); i = i + 1) {
+      if (args[0] == "sources") {
+        console.log(graph.path(i));
+      } else {
+        let refs = graph.references(i);
+        for (let j = 0; j < refs.length(); j = j + 1) {
+          let edge = refs[j];
+          let decl = graph.declaration(edge.declaration);
+          console.log(graph.path(edge.origin));
+          console.log(edge.path);
+          console.log(edge.name);
+          console.log(edge.start);
+          console.log(edge.end);
+          console.log(graph.path(i));
+          console.log(decl.name);
+          console.log(decl.start);
+          console.log(decl.end);
+        }
+      }
+    }
+    return 0;
+  }
+}

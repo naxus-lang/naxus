@@ -1,0 +1,14 @@
+import { Process } from '@naxus/process/process';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { Errors } from './diagnostic/errors.nx';
+import { Cli } from './cli/cli.nx';
+
+class App {
+  constructor(private process: Process, private errors: Errors, private cli: Cli) {}
+
+  @UseInterceptor(Errors)
+  run() {
+    let args = this.process.args();
+    return double(this.cli.run(args));
+  }
+}

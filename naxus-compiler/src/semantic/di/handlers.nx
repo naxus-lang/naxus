@@ -1,0 +1,130 @@
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { Node } from '../../syntax/ast/node.nx';
+import { Token } from '../../syntax/lexer/token.nx';
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+
+// Resolve @UseInterceptor through the entry constructor, then index error
+// overloads by their parameter declaration. Unrecognized bodies fail closed.
+class Handlers {
+
+  word(source: string, tokens: List<Token>, node: Node): string {
+    if (node.token < 0) { return ""; }
+    let token = tokens[node.token];
+    return source.substring(token.start, token.end);
+  }
+
+  target(graph: SourceGraph, origin: int, name: string): int {
+    for (let i = 0; i < graph.count(); i = i + 1) {
+      let edge = graph.edge(i);
+      if (edge.origin == origin) {
+        if (graph.declaration(edge.declaration).name == name) { return edge.target; }
+      }
+    }
+    return -1;
+  }
+
+  resolve(graph: SourceGraph, tokens: List<Token>, nodes: List<Node>, members: int, attrs: int, out: List<CheckedValue>): boolean {
+    if (nodes[attrs].left >= 0) { return false; }
+    let source = graph.source(0);
+    let attr = nodes[nodes[attrs].right];
+    if (this.word(source, tokens, attr) != "UseInterceptor") { return false; }
+    if (this.target(graph, 0, "UseInterceptor") < 0) { return false; }
+    if (attr.left < 0) { return false; }
+    let args = nodes[attr.left].left;
+    if (args < 0) { return false; }
+    if (nodes[args].left >= 0) { return false; }
+    let argument = nodes[nodes[args].right];
+    if (argument.kind != NodeKind.Atom) { return false; }
+    let name = this.word(source, tokens, argument);
+    let file = this.target(graph, 0, name);
+    if (file < 0) { return false; }
+    for (let i = members; i >= 0; i = nodes[i].left) {
+      let item = nodes[nodes[i].right];
+      if (item.kind == NodeKind.Constructor) {
+        for (let j = item.left; j >= 0; j = nodes[j].left) {
+          let param = nodes[nodes[j].right];
+          if (this.word(source, tokens, nodes[param.left]) == name) { return this.read(graph, file, out); }
+        }
+      }
+    }
+    return false;
+  }
+
+  logged(source: string, tokens: List<Token>, nodes: List<Node>, statement: int, param: string): string {
+    let stmt = nodes[statement];
+    if (stmt.kind != NodeKind.Statement) { return ""; }
+    let call = nodes[stmt.left];
+    if (call.kind != NodeKind.Invoke) { return ""; }
+    if (this.word(source, tokens, call) != "log") { return ""; }
+    if (nodes[call.left].kind != NodeKind.Atom) { return ""; }
+    if (this.word(source, tokens, nodes[call.left]) != "console") { return ""; }
+    if (call.right < 0) { return ""; }
+    if (nodes[call.right].left >= 0) { return ""; }
+    let field = nodes[nodes[call.right].right];
+    if (field.kind != NodeKind.Field) { return ""; }
+    if (nodes[field.left].kind != NodeKind.Atom) { return ""; }
+    if (this.word(source, tokens, nodes[field.left]) != param) { return ""; }
+    return this.word(source, tokens, field);
+  }
+
+  read(graph: SourceGraph, id: int, out: List<CheckedValue>): boolean {
+    let source = graph.source(id);
+    let tokens = graph.tokens(id);
+    let nodes = graph.nodes(id);
+    let root = nodes.length() - 1;
+    if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
+    if (nodes[root].kind != NodeKind.Decorated) { return false; }
+    let attrs = nodes[nodes[root].left];
+    if (attrs.left >= 0) { return false; }
+    let attr = nodes[attrs.right];
+    if (this.word(source, tokens, attr) != "Interceptor") { return false; }
+    if (this.target(graph, id, "Interceptor") < 0) { return false; }
+    if (attr.left < 0) { return false; }
+    if (nodes[attr.left].left >= 0) { return false; }
+    let decl = nodes[nodes[root].right];
+    if (decl.kind != NodeKind.Class) { return false; }
+    for (let i = decl.left; i >= 0; i = nodes[i].left) {
+      let method = nodes[nodes[i].right];
+      if (method.kind != NodeKind.Method) { return false; }
+      if (this.word(source, tokens, method) != "error") { return false; }
+      let sig = nodes[method.left];
+      if (sig.left < 0) { return false; }
+      if (nodes[sig.left].left >= 0) { return false; }
+      if (sig.right < 0) { return false; }
+      if (this.word(source, tokens, nodes[sig.right]) != "double") { return false; }
+      let param = nodes[nodes[sig.left].right];
+      if (param.left < 0) { return false; }
+      let name = this.word(source, tokens, param);
+      let kind = this.word(source, tokens, nodes[param.left]);
+      if (this.target(graph, id, kind) < 0) { return false; }
+      let body = nodes[method.right].left;
+      if (body < 0) { return false; }
+      let result = nodes[nodes[body].right];
+      if (result.kind != NodeKind.Return) { return false; }
+      let number = nodes[result.left];
+      if (number.kind != NodeKind.Atom) { return false; }
+      if (tokens[number.token].kind != TokenKind.Number) { return false; }
+      let second = nodes[body].left;
+      if (second < 0) { return false; }
+      let first = nodes[second].left;
+      if (first < 0) { return false; }
+      if (nodes[first].left >= 0) { return false; }
+      let a = this.logged(source, tokens, nodes, nodes[first].right, name);
+      let b = this.logged(source, tokens, nodes, nodes[second].right, name);
+      let pair = a + ":" + b;
+      if (kind == "IoError") {
+        if (pair != "operation:path") { return false; }
+      } else {
+        if (pair != "phase:offset") { return false; }
+      }
+      for (let j = 0; j < out.length(); j = j + 1) {
+        if (out[j].op == "catch:" + kind) { return false; }
+      }
+      out.add(new CheckedValue { binary: BinaryOp.None, typeName: this.word(source, tokens, number), op: "catch:" + kind, left: -1, right: -1 });
+    }
+    return out.length() > 0;
+  }
+}

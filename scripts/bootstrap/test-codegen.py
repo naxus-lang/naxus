@@ -5,7 +5,7 @@ from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[2]
 STAGE0 = ROOT / "target/debug/naxus"
-PROJECT = ROOT / "compiler"
+PROJECT = ROOT / "naxus-compiler"
 
 
 def run(*args, status=0):
@@ -27,6 +27,31 @@ def execute(binary, entry, tmp, name, status, stdout):
     return ir.read_text()
 
 
+def check_scopes(tmp):
+    from scripts.compatibility.compat import survey
+
+    def prefix(scope):
+        if not scope:
+            return ""
+        return ("import { Scoped } from '@naxus/di/scoped'; "
+                f"import {{ {scope} }} from './{scope.lower()}.nx';\n@Scoped({scope})\n")
+
+    for owner, dependency, expected in [("", "One", "reject-match"), ("Two", "One", "reject-match"),
+                                        ("One", "One", "compile-match"), ("One", "", "compile-match")]:
+        folder = tmp / (owner + "-" + dependency)
+        folder.mkdir()
+        main = folder / "main.nx"
+        main.write_text("import { Service } from './service.nx'; class App { run(){return 0.0;} }")
+        for kind in ("One", "Two"):
+            (folder / (kind.lower() + ".nx")).write_text("class " + kind + " {}")
+        (folder / "dependency.nx").write_text(prefix(dependency) + "class Dependency {}")
+        (folder / "service.nx").write_text(
+            "import { Dependency } from './dependency.nx'; " + prefix(owner)
+            + "class Service { constructor(private dep: Dependency) {} }")
+        result = survey("scope", main, folder)
+        assert set(result["status"].values()) == {expected}, result
+
+
 def check(binary, tmp):
     main = tmp / "main.nx"
     for index, (expr, code) in enumerate([("7.0", 7), ("2.0 + 3.0", 5), ("2.0 + (1.0 + 9.0)", 12)]):
@@ -46,7 +71,7 @@ def check(binary, tmp):
         output = [ir] if command == "compile" else []
         run(STAGE0, command, main, *(["-o", ir] if output else []), status=1)
         result = run(binary, command, main, ROOT / "packages", *output, status=1)
-        assert result.splitlines() == [str(main), "1", "28", "undefined variable unknown"]
+        assert result.splitlines() == [str(main), "1", "28", "未定義の変数です: unknown（class App.run()）"]
         assert not ir.exists()
     for source in ['class App { run() { return 1.0 + "x"; } }',
                    'class App { run(): double { return "x"; } }',
@@ -57,6 +82,8 @@ def check(binary, tmp):
 
 
 if __name__ == "__main__":
+    with TemporaryDirectory() as tmp:
+        check_scopes(Path(tmp).resolve())
     for profile in ("debug", "release"):
         with TemporaryDirectory() as tmp:
             check(PROJECT / "out" / profile / "naxus", Path(tmp).resolve())

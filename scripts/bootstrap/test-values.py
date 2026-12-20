@@ -10,7 +10,7 @@ from instrument import instrument
 ROOT = Path(__file__).resolve().parents[2]
 STAGE0 = ROOT / "target/debug/naxus"
 RUNTIME = ["runtime/naxus_rt.c", "runtime/naxus_list.c"]
-TYPES = ROOT / "examples/compiler-mini/self/src"
+TYPES = ROOT / "naxus-compiler/src"
 TOKENS = """import { Token } from './token.nx';
 import { TokenKind } from './token-kind.nx';
 class App {
@@ -88,7 +88,7 @@ def verify(tmp, source, status, case):
     entry = tmp / "main.nx"
     entry.write_text(source)
     for profile in ("rust", "debug", "release"):
-        binary = STAGE0 if profile == "rust" else ROOT / "compiler/out" / profile / "naxus"
+        binary = STAGE0 if profile == "rust" else ROOT / "naxus-compiler/out" / profile / "naxus"
         ir = tmp / f"{case}-{profile}.ll"
         generate(binary, entry, ir, status is not None)
         if status is None:
@@ -113,7 +113,7 @@ def verify(tmp, source, status, case):
 
 def check(tmp):
     for name in ("token", "token-kind", "node", "node-kind"):
-        shutil.copy(TYPES / (name + ".nx"), tmp)
+        shutil.copy(next(TYPES.rglob(name + ".nx")), tmp)
     cases = [
         (TOKENS, 78),
         (NODES, 8),
@@ -131,7 +131,7 @@ def check(tmp):
         (TOKENS.replace("end: offsets[i]", "start: offsets[i]"), None),
         (TOKENS.replace("double(sum)", "double(j)"), None),
     ]
-    shutil.copy(TYPES / "syntax-error.nx", tmp)
+    shutil.copy(TYPES / "syntax/parser/syntax-error.nx", tmp)
     (tmp / "cursor.nx").write_text(CURSOR)
     moved = OBJECT.replace("let first", "let moved = session; let first")
     cases.extend([
@@ -146,7 +146,7 @@ def check(tmp):
     for case, (source, status) in enumerate(cases):
         verify(tmp, source, status, case)
     (tmp / "main.nx").write_text(moved)
-    lines, _ = run(ROOT / "compiler/out/debug/naxus", "check", tmp / "main.nx", ROOT / "packages", status=1)
+    lines, _ = run(ROOT / "naxus-compiler/out/debug/naxus", "check", tmp / "main.nx", ROOT / "packages", status=1)
     assert lines.endswith("use after move session\n"), lines
     # Propagate a throw through the recursive caller, after the first successful allocation.
     (tmp / "cursor.nx").write_text(CURSOR.replace("count > 160", "count == 2"))

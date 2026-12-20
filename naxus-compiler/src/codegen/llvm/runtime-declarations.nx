@@ -1,0 +1,22 @@
+class RuntimeDeclarations {
+  listRuntime(): string {
+    return "declare ptr @naxus_list_ptr_new() declare void @naxus_list_ptr_free(ptr, ptr) declare ptr @naxus_list_ptr_get(ptr, i64) declare i32 @naxus_list_value_push(ptr, ptr, i64, i64) declare i64 @naxus_list_ptr_len(ptr) ";
+  }
+
+  ioRuntime(): string {
+    let native = "declare ptr @nx_io_open_read(ptr) declare ptr @nx_io_path(ptr) declare i64 @nx_io_code(ptr) declare ptr @nx_io_open_text(ptr, i64) declare void @nx_io_release(ptr) declare i64 @nx_io_error(ptr) declare ptr @nx_io_text(ptr, i8) declare void @nx_io_close(ptr) ";
+    native = native + "declare void @nx_io_read(ptr, i64, ptr) declare i64 @nx_io_size(ptr) declare ptr @nx_io_open_write(ptr) declare void @nx_io_write(ptr, ptr, i64) declare void @nx_io_write_line(ptr, ptr) ";
+    native = native + "declare ptr @nx_io_write_text(ptr, ptr, i64, i8) declare ptr @nx_io_list(ptr) declare ptr @nx_io_mkdir(ptr) declare ptr @nx_io_entry_name(ptr, i64) declare i64 @nx_io_entry_kind(ptr, i64) ";
+    let strings = "declare ptr @naxus_string_dup(ptr) declare void @naxus_string_free(ptr) ";
+    let drop = "define internal void @drop.file(ptr %owner, i64 %index) { %absent = icmp eq ptr %owner, null br i1 %absent, label %done, label %check check: %slot = getelementptr i64, ptr %owner, i64 %index %file = load ptr, ptr %slot %empty = icmp eq ptr %file, null br i1 %empty, label %done, label %release release: call void @nx_io_release(ptr %file) br label %done done: ret void } ";
+    return native + strings + drop;
+  }
+
+  textRuntime(): string {
+    let s = "declare i64 @naxus_string_length(ptr, ptr) declare i64 @naxus_string_code_point_at(ptr, i64, ptr) declare i64 @naxus_string_byte_offset(ptr, i64, ptr) declare i64 @naxus_string_scalar_index(ptr, i64, ptr) ";
+    s = s + "declare ptr @naxus_string_substring(ptr, i64, i64, ptr) declare ptr @naxus_string_concat(ptr, ptr) declare i64 @naxus_string_index_of(ptr, ptr) declare i64 @naxus_string_starts_with(ptr, ptr) declare i64 @naxus_string_ends_with(ptr, ptr) ";
+    return s + "define internal void @drop.string(ptr %owner, i64 %index) { %absent = icmp eq ptr %owner, null br i1 %absent, label %done, label %release release: %slot = getelementptr i64, ptr %owner, i64 %index %value = load ptr, ptr %slot call void @naxus_string_free(ptr %value) br label %done done: ret void } ";
+  }
+
+  // Acquire before releasing so a self-assignment keeps the source alive.
+}

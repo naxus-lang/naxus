@@ -28,7 +28,7 @@ meta = metadata(ROOT)
 server_meta = metadata(lsp)
 for graph in (meta, server_meta):
     syntax = [Path(p['manifest_path']).resolve() for p in graph['packages'] if p['name'] == 'naxus-syntax']
-    if syntax != [ROOT/'crates/naxus-syntax/Cargo.toml']:
+    if syntax != [ROOT/'rust-compiler/crates/naxus-syntax/Cargo.toml']:
         raise SystemExit('CLI and LSP must use the same syntax crate')
 version = next(p['version'] for p in meta['packages'] if p['name'] == 'naxus')
 dist = ROOT / 'out/dist'
@@ -55,7 +55,7 @@ files = {
     'licenses/naxus-lsp/LICENSE': lsp/'LICENSE',
     'bin/naxus': exe,
     'lib/libnaxus_llvm.dylib': Path('target/backend/libnaxus_llvm.dylib'),
-    'licenses/LICENSE-LLVM.txt': Path('backend/LICENSE-LLVM.txt'),
+    'licenses/LICENSE-LLVM.txt': Path('backend/llvm/LICENSE-LLVM.txt'),
     'licenses/LICENSE-zstd.txt': Path(subprocess.check_output(
         ['brew', '--prefix', 'zstd'], text=True).strip())/'LICENSE',
 }

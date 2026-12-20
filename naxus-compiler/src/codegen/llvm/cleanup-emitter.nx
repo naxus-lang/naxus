@@ -1,0 +1,42 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { LlvmFormat } from './llvm-format.nx';
+
+class CleanupEmitter {
+  constructor(private format: LlvmFormat) {}
+
+  guard(id: string, failure: string): string {
+    return " br i1 %ok" + id + ", label %next" + id + ", label %" + failure + " next" + id + ": ";
+  }
+
+  dropList(element: string, release: string, id: string, prefix: string): string {
+    let name = "%" + prefix + id;
+    let load = name + " = load ptr, ptr %owned" + id + " ";
+    if (element == "string") { return load + "call void @naxus_list_string_free(ptr " + name + ") "; }
+    return load + "call void @naxus_list_ptr_free(ptr " + name + ", ptr " + release + ") ";
+  }
+
+  storeRecord(slot: string, source: string, id: string, kind: string): string {
+    let ty = "%row." + kind;
+    let copy = "%copy" + id + " = call ptr @copy." + kind + "(" + ty + " " + source + ") %ok" + id + " = icmp ne ptr %copy" + id + ", null" + this.guard(id, "oom");
+    let move = "%data" + id + " = load " + ty + ", ptr %copy" + id + " call void @free(ptr %copy" + id + ") ";
+    return copy + move + "call void @drop." + kind + "(ptr " + slot + ") store " + ty + " %data" + id + ", ptr " + slot + " ";
+  }
+
+  storeString(slot: string, source: string, id: string): string {
+    let copy = "%copy" + id + " = call ptr @naxus_string_dup(ptr " + source + ") %ok" + id + " = icmp ne ptr %copy" + id + ", null" + this.guard(id, "oom");
+    return copy + "%prior" + id + " = load ptr, ptr " + slot + " call void @naxus_string_free(ptr %prior" + id + ") store ptr %copy" + id + ", ptr " + slot + " ";
+  }
+
+  dropObject(values: List<CheckedValue>, kind: string, name: string): string {
+    let code = "";
+    for (let j = 0; j < values.length(); j = j + 1) {
+      let field = values[j];
+      if (field.op == "file field") {
+        if (field.typeName == kind) {
+          code = code + "call void @drop.file(ptr " + name + ", i64 " + this.format.id(field.right) + ") ";
+        }
+      }
+    }
+    return code + "call void @free(ptr " + name + ") ";
+  }
+}

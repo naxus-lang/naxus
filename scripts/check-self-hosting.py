@@ -29,8 +29,8 @@ def instrumented(base, project=PROJECT, extra=()):
 
 
 def check_driver_memory(base):
-    entry = Path("compiler/src/main.nx")
-    exe = instrumented(base, Path("compiler"), ("path", "process", "bootstrap"))
+    entry = Path("naxus-compiler/src/main.nx")
+    exe = instrumented(base, Path("naxus-compiler"), ("path", "process", "bootstrap"))
     for command, source, status in (("imports", entry, 0), ("check", Path("examples/main.nx"), 0),
                                     ("check", base / "invalid.nx", 1)):
         if status:

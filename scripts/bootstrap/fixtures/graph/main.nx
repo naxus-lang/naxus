@@ -1,9 +1,15 @@
+import { Diagnostic } from './diagnostic.nx';
+import { Node } from './node.nx';
+import { Token } from './token.nx';
 import { SourceGraph } from './source-graph.nx';
 import { Declaration } from './declaration.nx';
 import { ImportEdge } from './import-edge.nx';
 class App {
   run() {
     let graph = new SourceGraph {
+      errors: new List<Diagnostic> {},
+      allTokens: new List<Token> {}, allNodes: new List<Node> {},
+      tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
       paths: new List<string> {}, sources: new List<string> {}, complete: new List<int> {},
       declarations: new List<Declaration> {}, edges: new List<ImportEdge> {}
     };

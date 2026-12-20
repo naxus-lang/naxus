@@ -109,7 +109,7 @@ optimization = 2
 
 ## テスト基盤
 
-`naxus new hello` で [単体テスト](src/templates/greeting-service.test.nx) と [仕様テスト](src/templates/greeting.spec.nx) が生成されます。
+`naxus new hello` で [単体テスト](rust-compiler/src/templates/greeting-service.test.nx) と [仕様テスト](rust-compiler/src/templates/greeting.spec.nx) が生成されます。
 クラス名はファイル名に対応させます。例えば `order-service.test.nx` は `OrderServiceTest`、`order.spec.nx` は `OrderSpec` です。
 
 | コマンド | 動作 |
@@ -212,10 +212,10 @@ mise run aot
 
 `mise run structure -- numeric --package naxus-syntax --tests` は共有解析器の数値試験を役割付きで返します。実装だけなら `--implementation`、設計判断だけなら `--adr` を使います。[案内の書式](scripts/architecture/README.md)も参照してください。
 
-引数の解釈は [CLI](src/cli/commands)、コンパイル手順・キャッシュ・生成物の管理は [driver](src/driver) にあります。
-[共有解析器](crates/naxus-syntax/README.md) が検査済みの入力を [LLVM バックエンド](crates/naxus-codegen-llvm/src) に渡します。LSP は共有解析器だけで動作します。
-Rust の外部仕様テストは各パッケージの `spec/**/*.spec.rs` を `Cargo.toml` に登録します。
-[Naxus 製パーサー](examples/compiler-mini/self) の単体テストは `src/**/*.test.nx`、外部仕様テストは `spec/**/*.spec.nx` に置きます。
+引数の解釈は [CLI](rust-compiler/src/cli/commands)、コンパイル手順・キャッシュ・生成物の管理は [driver](rust-compiler/src/driver) にあります。
+[共有解析器](rust-compiler/crates/naxus-syntax/README.md) が検査済みの入力を [LLVM バックエンド](rust-compiler/crates/naxus-codegen-llvm/src) に渡します。LSP は共有解析器だけで動作します。
+Rust の外部仕様テストは各パッケージの `tests/**/*.spec.rs` を `Cargo.toml` に登録します。
+[Naxus 製コンパイラ](naxus-compiler) の単体テストは `src/**/*.test.nx`、外部仕様テストは `spec/**/*.spec.nx` に置きます。
 
 | 確認する内容 | コマンド |
 |---|---|
@@ -263,6 +263,8 @@ nullable 変数の再代入には未対応です。macOS で256接続を一斉�
 Naxus は AI を活用して開発しています。言語設計、アーキテクチャ、開発方針は開発者自身が決定しています。
 
 ## 開発リファレンス
+
+[Rust 製コンパイラと SDK](rust-compiler/README.md) ・ [Naxus 製コンパイラ](naxus-compiler/README.md) ・ [共通 LLVM バックエンド](backend/llvm/README.md)
 
 Apple Silicon では `mise run build` が固定版 LLVM から共有ライブラリを作成します。初回のリンクには時間がかかります。
 `naxus doctor` は実際に読み込んだ LLVM の版を確認します。欠落や不一致の場合は SDK を再導入するか、ソース環境で `mise run build` を実行してください。
@@ -802,7 +804,7 @@ mise run aot            # nx + clang + runtime → ./out/examples/main（exit 0�
 mise run check          # 構文クレートのみ（秒未満）
 mise run check-all      # コンパイラ全体（LLVM リンクなし）
 mise run build          # naxus 実行ファイル
-cargo test -p naxus-syntax --test errors   # 診断メッセージの回帰（spec/errors.spec.rs）
+cargo test -p naxus-syntax --test errors   # 診断メッセージの回帰（tests/errors.spec.rs）
 ```
 
 **`cargo clean` は通常不要**です。字句・構文だけ触るときは `mise run check` で十分速いです。
@@ -947,7 +949,7 @@ class App {
 - `mise run check-self-hosting -- --tokens-only` で構文木に依存せず EOF までの種類と範囲を検査します。
 - `mise run check-self-hosting` でパーサーと Naxus 製コンパイラの入口から到達する全ソースと固定例を Rust 版に照合します。Debug・Release に加え、AddressSanitizer と確保数の検査を行います。
 - `mise run check-self-hosting-generated` で Git の Alpha 固定入力 10 ファイルと固定シードの生成例 1,000 件を追加します。
-- `mise run check-bootstrap` で [Naxus 製コンパイラ](compiler/README.md) の依存解決、診断と生成 IR の実行結果を確認します。
+- `mise run check-bootstrap` で [Naxus 製コンパイラ](naxus-compiler/README.md) の依存解決、診断と生成 IR の実行結果を確認します。
 - macOS arm64 で `mise run check-bootstrap-stages` を実行し、隔離した SDK を使って Stage 2・3 の IR、オブジェクト、実行ファイルと共通例を比較します。
 - [`bench-self-hosting`](#性能測定) でファイル読み込み後の字句・構文解析を 100 回反復し、トークンの文字列保持方法と List の配置による時間・プロセス最大 RSS の違いを測ります。解放不要な struct は連続配置できるため、対応する runtime/naxus_list.c を使ってください。
 

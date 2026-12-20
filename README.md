@@ -131,8 +131,8 @@ project diagnostics. In restricted mode the server stays off.
 
 ## Testing an application
 
-`naxus new` creates [a unit test](src/templates/greeting-service.test.nx) and
-[a CLI spec](src/templates/greeting.spec.nx). Run the following in the project.
+`naxus new` creates [a unit test](rust-compiler/src/templates/greeting-service.test.nx) and
+[a CLI spec](rust-compiler/src/templates/greeting.spec.nx). Run the following in the project.
 
 ```sh
 naxus test                    # src/**/*.test.nx
@@ -232,11 +232,13 @@ Remove sensitive information before posting.
 
 ## Development
 
-Start with [CLI commands](src/cli/commands), [compilation and caching](src/driver),
-[shared analysis](crates/naxus-syntax/README.md) or [LLVM IR generation](crates/naxus-codegen-llvm/src).
+[Rust compiler and SDK](rust-compiler/README.md) · [Self-hosted compiler](naxus-compiler/README.md) · [Shared LLVM backend](backend/llvm/README.md)
+
+Start with [CLI commands](rust-compiler/src/cli/commands), [compilation and caching](rust-compiler/src/driver),
+[shared analysis](rust-compiler/crates/naxus-syntax/README.md) or [LLVM IR generation](rust-compiler/crates/naxus-codegen-llvm/src).
 The language server depends on the shared analysis crate. Only the compiler needs the LLVM backend.
-Rust integration tests live under each package's `spec/` and are registered in `Cargo.toml`.
-The [Naxus parser project](examples/compiler-mini/self) uses `src/**/*.test.nx` and `spec/**/*.spec.nx`.
+Rust integration tests live under each package's `tests/` and are registered in `Cargo.toml`.
+The [Naxus compiler project](naxus-compiler) uses `src/**/*.test.nx` and `spec/**/*.spec.nx`.
 
 Run `mise run structure` to see workspace dependencies and feature names.
 Use `mise run structure -- async_flow` to find the lowering and LLVM entry points,
@@ -253,7 +255,7 @@ The [self-hosting check](examples/compiler-mini/self/README.md) runs the Naxus p
 its own source files and compares tokens, AST structure and diagnostic positions against Rust.
 Run `mise run check-self-hosting` for the current project or `mise run check-self-hosting-generated`
 for the fixed Alpha files and 1,000 additional cases. Both cover reachable dependencies
-of the parser and the [Naxus compiler](compiler/README.md). Use `mise run check-bootstrap`
+of the parser and the [Naxus compiler](naxus-compiler/README.md). Use `mise run check-bootstrap`
 to compare import graphs, diagnostics and native results from the generated LLVM IR.
 On macOS arm64, `mise run check-bootstrap-stages` builds the next two generations
 with the SDK backend and compares their IR, objects and executables in both profiles.

@@ -8,9 +8,10 @@ import sys
 from tempfile import TemporaryDirectory
 
 from instrument import instrument
+from fixtures_support import copy_graph
 
 ROOT = Path(__file__).resolve().parents[2]
-LOAD = ROOT / "compiler/src/frontend/load"
+LOAD = ROOT / "naxus-compiler/src/source"
 CLANG = ["xcrun", "clang"] if sys.platform == "darwin" else ["clang"]
 
 
@@ -34,10 +35,10 @@ def check(folder, fixture, expected):
     for name in ("declaration.nx", "import-edge.nx"):
         shutil.copy(LOAD / name, folder)
     if fixture == "graph":
-        shutil.copy(LOAD / "source-graph.nx", folder)
+        copy_graph(LOAD.parent, folder)
     for profile in ("rust", "debug", "release"):
         ir = folder / (profile + ".ll")
-        compiler = ROOT / "compiler/out" / profile / "naxus"
+        compiler = ROOT / "naxus-compiler/out" / profile / "naxus"
         command = ([ROOT / "target/debug/naxus", "compile", entry, "-o", ir] if profile == "rust"
                    else [compiler, "compile", entry, ROOT / "packages", ir])
         subprocess.run(command, check=True, timeout=30)
@@ -72,7 +73,7 @@ def check(folder, fixture, expected):
             entry.write_text(invalid)
             for profile in ("rust", "debug", "release"):
                 command = ([ROOT / "target/debug/naxus", "check", entry] if profile == "rust" else
-                           [ROOT / "compiler/out" / profile / "naxus", "check", entry, ROOT / "packages"])
+                           [ROOT / "naxus-compiler/out" / profile / "naxus", "check", entry, ROOT / "packages"])
                 p = subprocess.run(command, capture_output=True, timeout=30)
                 assert p.returncode == 1, p
 

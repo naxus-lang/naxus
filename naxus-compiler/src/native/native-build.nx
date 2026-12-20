@@ -1,0 +1,24 @@
+import { Files } from '@naxus/io/files';
+import { Path } from '@naxus/path/path';
+import { CheckedValue } from '../ir/checked-value.nx';
+import { LlvmBackend } from './llvm/llvm-backend.nx';
+import { ClangLinker } from './linker/clang-linker.nx';
+import { SdkResolver } from './sdk/sdk-resolver.nx';
+
+class NativeBuild {
+  constructor(private files: Files, private paths: Path, private sdkResolver: SdkResolver, private llvm: LlvmBackend, private linker: ClangLinker) {}
+
+  build(sdk: string, destination: string, level: int, ir: string, values: List<CheckedValue>): int {
+    let root = this.sdkResolver.resolve(sdk);
+    if (root == "") { console.log("missing SDK"); return 1; }
+    this.files.createDirectory(destination);
+    let dir = this.paths.canonical(destination);
+    if (dir == "") { console.log("invalid destination"); return 1; }
+    let input = dir + "/main.ll";
+    let objectPath = dir + "/main.o";
+    this.files.writeText(input, ir);
+    let status = this.llvm.emit(root, input, objectPath, level);
+    if (status != 0) { return status; }
+    return this.linker.link(root, objectPath, dir, level, values);
+  }
+}

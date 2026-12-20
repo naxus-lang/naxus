@@ -1,0 +1,9 @@
+import { Diagnostic } from './diagnostic.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+
+class Diagnostics {
+  error(graph: SourceGraph, file: int, start: int, message: string): int {
+    graph.report(new Diagnostic { file: file, start: start, message: message });
+    return -1;
+  }
+}

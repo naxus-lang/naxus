@@ -26,18 +26,18 @@ def check_unit_files(directory):
 def check_crates(metadata):
     packages = {p["id"]: p for p in metadata["packages"]}
     edges = {n["id"]: n["dependencies"] for n in metadata["resolve"]["nodes"]}
-    build = (ROOT / "build.rs").read_text()
+    build = (ROOT / "rust-compiler/build.rs").read_text()
     for package_id in metadata["workspace_members"]:
         package = packages[package_id]
         name = package["name"]
         root = Path(package["manifest_path"]).parent
         check_unit_files(root / "src")
-        specs = set((root / "spec").rglob("*.spec.rs"))
+        specs = set((root / "tests").rglob("*.spec.rs"))
         targets = Counter(Path(t["src_path"]) for t in package["targets"] if "test" in t["kind"])
         require(targets == Counter(specs),
                 f"{name}: check [[test]] registrations: {Counter(specs) - targets}, {targets - Counter(specs)}")
         for file in ("Cargo.toml", "src"):
-            path = (root / file).relative_to(ROOT).as_posix()
+            path = (root / file).relative_to(ROOT / "rust-compiler").as_posix()
             require(f'"{path}"' in build, f"{path} missing from build.rs inputs")
 
         if name != "naxus-syntax" and not name.startswith("naxus-codegen-"):
@@ -68,16 +68,42 @@ def check_grammar():
         ], cwd=ROOT, check=True)
 
 
+def check_self_dependencies():
+    source = ROOT / "naxus-compiler/src"
+    for file in source.rglob("*.nx"):
+        layer = file.relative_to(source).parts[0]
+        for target in re.findall(r"^import .*? from ['\"]([^'\"]+)", file.read_text(), re.M):
+            if target.startswith("@naxus/"):
+                continue
+            path = (file.parent / target).resolve()
+            require(path.is_relative_to(source) and path.is_file(), f"{file}: external source {target}")
+            dep = path.relative_to(source).parts[0]
+            if layer in ("syntax", "source", "semantic", "analysis", "ir", "diagnostic"):
+                require(dep not in ("cli", "driver", "codegen", "native"),
+                        f"{file}: analysis depends on {dep}")
+            if layer == "semantic":
+                require(path.name not in ("parser.nx", "lexer.nx"),
+                        f"{file}: reuse the syntax tree owned by SourceGraph")
+    backend = (source / "native/llvm/llvm-backend.nx").read_text()
+    version = (ROOT / "backend/llvm/VERSION").read_text().strip()
+    require(f'"{version}"' in backend, "Naxus SDK LLVM version mismatch")
+
+
 def check_parser():
-    project = ROOT / "examples/compiler-mini/self"
+    project = ROOT / "naxus-compiler"
+    example = ROOT / "examples/compiler-mini/self"
     compiler = ROOT / "target/debug/naxus"
-    for command, directory, suffix in [("test", "src", ".test.nx"), ("spec", "spec", ".spec.nx")]:
+    for project_root, command, directory, suffix in [
+        (project, "test", "src", ".test.nx"),
+        (project, "spec", "spec", ".spec.nx"),
+        (example, "spec", "spec", ".spec.nx"),
+    ]:
         cases = json.loads(subprocess.check_output(
-            [compiler, command, "--list", "--json"], cwd=project
+            [compiler, command, "--list", "--json"], cwd=project_root
         ))
         listed = {case["name"].split(":", 1)[0] for case in cases}
-        files = {p.relative_to(project).as_posix() for p in (project / directory).rglob("*" + suffix)}
-        require(files and listed == files, f"{command}: check discovery: {files ^ listed}")
+        files = {p.relative_to(project_root).as_posix() for p in (project_root / directory).rglob("*" + suffix)}
+        require(files and listed == files, f"{project_root} {command}: check discovery: {files ^ listed}")
 
 
 if __name__ == "__main__":
@@ -86,5 +112,6 @@ if __name__ == "__main__":
     inventory = collect(graph)
     print(f"{len(inventory['features'])} feature guides verified")
     check_grammar()
+    check_self_dependencies()
     check_parser()
     print("Grammar isolation, compiler dependencies, build inputs and test discovery passed")

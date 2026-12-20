@@ -1,10 +1,10 @@
 import { Files } from '@naxus/io/files';
 import { UseInterceptor } from '@naxus/di/use-interceptor';
-import { Errors } from './errors.nx';
-import { Lexer } from './lexer.nx';
-import { Parser } from './parser.nx';
-import { TokenKind } from './token-kind.nx';
-import { NodeKind } from './node-kind.nx';
+import { Errors } from '../../../../naxus-compiler/src/diagnostic/errors.nx';
+import { Lexer } from '../../../../naxus-compiler/src/syntax/lexer/lexer.nx';
+import { Parser } from '../../../../naxus-compiler/src/syntax/parser/parser.nx';
+import { TokenKind } from '../../../../naxus-compiler/src/syntax/lexer/token-kind.nx';
+import { NodeKind } from '../../../../naxus-compiler/src/syntax/ast/node-kind.nx';
 
 class App {
   constructor(private files: Files, private lexer: Lexer, private parser: Parser, private errors: Errors) {}

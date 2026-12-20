@@ -16,7 +16,7 @@ def legacy(generated, baseline):
                "isIdentifierPart", "keyword", "commentChar")]
     for file, method in methods + [("parse-session", "rightMinimum"), ("parse-session", "precedence")]:
         filename = file + ".nx"
-        source = baseline[filename] if baseline else (PROJECT / "src" / filename).read_text()
+        source = baseline[filename] if baseline else (PROJECT.parents[2] / "naxus-compiler/src/syntax" / ("lexer" if file == "lexer" else "parser") / filename).read_text()
         body = re.search(r"  " + method + r"\(.*?\n  }", source, re.S)[0]
         yield "class X {\n" + body + "\n}", True
     yield "class X {f(){if (true) {if (false) {return 1;} else {}} else {return 0;}}}", True

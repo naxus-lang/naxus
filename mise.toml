@@ -699,8 +699,9 @@ python3 -B scripts/release.py
 description = "Naxus 版の依存解決・型検査・LLVM 実行・資源解放を Rust 版と照合"
 depends = ["build-self-hosting"]
 run = """
+python3 -B -m scripts.compatibility.test-compat
 python3 -B scripts/bootstrap/test-project.py
-python3 -B scripts/bootstrap/test-codegen.py
+python3 -B -m scripts.bootstrap.test-codegen
 python3 -B scripts/bootstrap/test-values.py
 python3 -B scripts/bootstrap/test-effects.py
 python3 -B scripts/bootstrap/test-records.py
@@ -710,3 +711,11 @@ python3 -B scripts/bootstrap/test-records.py
 description = "SDK を隔離して Stage 2・3 の生成物と実行結果を Debug・Release で比較"
 depends = ["build"]
 run = "python3 -B scripts/bootstrap/test-stages.py"
+
+[tasks.survey-compat]
+description = "Rust と Naxus Debug・Release の受理、診断、IR 検証、実行結果を JSON に記録"
+depends = ["build"]
+run = """
+(cd naxus-compiler && ../target/debug/naxus build && ../target/debug/naxus build --release)
+python3 -B -m scripts.compatibility.compat "$@"
+"""

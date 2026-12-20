@@ -1,0 +1,72 @@
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+
+object ArrayBounds {
+  private limit: int;
+
+  lengthOf(kind: string): int {
+    if (kind.startsWith("Array:u8:")) { return this.bounded(kind.substring(9, kind.length())); }
+    return this.bounded(kind.substring(10, kind.length()));
+  }
+
+  // Lengths in this subset are limited to 65536, so a larger sentinel suffices.
+  bounded(text: string): int {
+    let n = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      n = n * 10 + text.codePointAt(i) - 48;
+      if (n > this.limit) { return this.limit + 1; }
+    }
+    return n;
+  }
+
+  // Compute only statically known integer positions. Keep dynamic indices and
+  // trapping arithmetic for the runtime guards.
+  position(index: int, out: List<CheckedValue>, constants: List<int>): boolean {
+    let value = out[index];
+    let op = value.op;
+    if (value.left < 0) {
+      if (op.length() == 0) { return false; }
+      let n = 0;
+      for (let i = 0; i < op.length(); i = i + 1) {
+        let digit = op.codePointAt(i) - 48;
+        if (digit < 0) { return false; }
+        if (digit > 9) { return false; }
+        n = n * 10 + digit;
+      }
+      constants.add(n);
+      return true;
+    }
+    if (op == "length") {
+      let kind = out[value.left].typeName;
+      if (kind.startsWith("Array:")) { constants.add(this.lengthOf(kind)); return true; }
+      return false;
+    }
+    let arithmetic = false;
+    if (value.binary == BinaryOp.Add) { arithmetic = true; }
+    if (value.binary == BinaryOp.Subtract) { arithmetic = true; }
+    if (value.binary == BinaryOp.Multiply) { arithmetic = true; }
+    if (value.binary == BinaryOp.Divide) { arithmetic = true; }
+    if (value.binary == BinaryOp.Remainder) { arithmetic = true; }
+    if (arithmetic == false) { return false; }
+    if (this.position(value.left, out, constants) == false) { return false; }
+    let a = constants[constants.length() - 1];
+    if (this.position(value.right, out, constants) == false) { return false; }
+    let b = constants[constants.length() - 1];
+    if (value.binary == BinaryOp.Add) { constants.add(a + b); return true; }
+    if (value.binary == BinaryOp.Subtract) { constants.add(a - b); return true; }
+    if (value.binary == BinaryOp.Multiply) { constants.add(a * b); return true; }
+    if (b == 0) { return false; }
+    if (b == -1) { if (a == -9223372036854775807 - 1) { return false; } }
+    if (value.binary == BinaryOp.Divide) { constants.add(a / b); }
+    else { constants.add(a % b); }
+    return true;
+  }
+
+  outside(kind: string, index: int, values: List<CheckedValue>): boolean {
+    let constants = new List<int> {};
+    if (this.position(index, values, constants) == false) { return false; }
+    let position = constants[constants.length() - 1];
+    if (position < 0) { return true; }
+    return position >= this.lengthOf(kind);
+  }
+}

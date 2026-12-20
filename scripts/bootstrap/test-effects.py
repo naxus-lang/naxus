@@ -7,10 +7,11 @@ import sys
 from tempfile import TemporaryDirectory
 
 from instrument import instrument
+from fixtures_support import copy_diagnostic
 
 ROOT = Path(__file__).resolve().parents[2]
 STAGE0 = ROOT / "target/debug/naxus"
-PARSER = ROOT / "examples/compiler-mini/self/src"
+PARSER = ROOT / "naxus-compiler/src"
 FIXTURES = Path(__file__).parent / "fixtures"
 CLANG = ["xcrun", "clang"] if sys.platform == "darwin" else ["clang"]
 
@@ -19,7 +20,7 @@ def build(folder, profile, io):
     ir = folder / (profile + ".ll")
     ir.unlink(missing_ok=True)
     entry = folder / "main.nx"
-    compiler = ROOT / "compiler/out" / profile / "naxus"
+    compiler = ROOT / "naxus-compiler/out" / profile / "naxus"
     command = ([STAGE0, "compile", entry, "-o", ir] if profile == "rust"
                else [compiler, "compile", entry, ROOT / "packages", ir])
     subprocess.run(command, check=True, timeout=30, stdout=subprocess.DEVNULL)
@@ -76,7 +77,7 @@ def check_argv(folder):
 def check_returned(tmp):
     folder = fixture(tmp, "returned")
     for name in ("syntax-error.nx", "errors.nx"):
-        shutil.copy(PARSER / name, folder)
+        copy_diagnostic(PARSER, name, folder)
     check(folder, [(b"ok", "", 0, ""), (None, "", 2, "openRead\ninput.txt\n"),
                    (b"ok", "denied", 2, "openRead\ninput.txt\n"),
                    (b"ok", "close", 2, "close\ninput.txt\n")], io=True)
@@ -104,7 +105,7 @@ def check_returned(tmp):
 def check_directory(tmp):
     folder = fixture(tmp, "returned")
     for name in ("syntax-error.nx", "errors.nx"):
-        shutil.copy(PARSER / name, folder)
+        copy_diagnostic(PARSER, name, folder)
     entry = folder / "main.nx"
     source = entry.read_text()
     entry.write_text(source[:source.index("    let reader")] + """    this.files.createDirectory("dir");
@@ -146,7 +147,7 @@ def check_copy(tmp):
 
 
 def reject(folder):
-    for binary in (STAGE0, ROOT / "compiler/out/debug/naxus", ROOT / "compiler/out/release/naxus"):
+    for binary in (STAGE0, ROOT / "naxus-compiler/out/debug/naxus", ROOT / "naxus-compiler/out/release/naxus"):
         args = [] if binary == STAGE0 else [ROOT / "packages"]
         result = subprocess.run([binary, "check", folder / "main.nx", *args],
                                 capture_output=True, text=True, timeout=30)
@@ -172,14 +173,14 @@ if __name__ == "__main__":
         reject(nested)
         status = fixture(Path(tmp), "iostatus")
         for name in ("syntax-error.nx", "errors.nx"):
-            shutil.copy(PARSER / name, status)
+            copy_diagnostic(PARSER, name, status)
         check(status, [(None, "", 2, "read\n日本語.nx\n")])
         entry = status / "main.nx"
         entry.write_text(entry.read_text().replace("Cp932", "Utf16Be"))
         check(status, [(None, "", 2, "")])
         folder = fixture(Path(tmp), "interceptor")
         for name in ("syntax-error.nx", "errors.nx"):
-            shutil.copy(PARSER / name, folder)
+            copy_diagnostic(PARSER, name, folder)
         check(folder, [(None, "", 1, "parse\n3\n")])
         error = folder / "errors.nx"
         error.write_text(error.read_text().replace("return 1.0;", "return 7.0;"))

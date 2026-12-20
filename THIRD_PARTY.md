@@ -44,7 +44,7 @@ from their package manifests.
 ## Building and redistributing
 
 - The macOS arm64 SDK bundles a private backend built from LLVM 20.1.8
-  (Apache-2.0 WITH LLVM-exception, see [LLVM notices](backend/LICENSE-LLVM.txt)).
+  (Apache-2.0 WITH LLVM-exception, see [LLVM notices](backend/llvm/LICENSE-LLVM.txt)).
   The backend links the Homebrew zstd static library (BSD-3-Clause).
   The binary archive includes both notices under `licenses/`, with the
   zstd notice from the installation used to build the backend.

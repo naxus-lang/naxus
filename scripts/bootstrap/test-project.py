@@ -6,7 +6,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[2]
 STAGE0 = ROOT / "target/debug/naxus"
 ORACLE = ROOT / "target/debug/examples/syntax-dump"
-PROJECT = ROOT / "compiler"
+PROJECT = ROOT / "naxus-compiler"
 ENTRY = PROJECT / "src/main.nx"
 
 

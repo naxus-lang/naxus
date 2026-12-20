@@ -1,0 +1,68 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { LlvmFormat } from './llvm-format.nx';
+import { CleanupEmitter } from './cleanup-emitter.nx';
+
+class CallEmitter {
+  constructor(private format: LlvmFormat, private cleanup: CleanupEmitter) {}
+
+  textCall(v: CheckedValue, values: List<CheckedValue>, operands: List<string>, name: string, id: string): string {
+    let method = v.op.substring(5, v.op.length());
+    let args = "ptr " + operands[v.left];
+    let cursor = "null";
+    if (values[v.left].op == "load") {
+      let slot = values[v.left].left;
+      if (values[slot].op == "local") { cursor = "%cursor" + this.format.id(slot); }
+    }
+    if (method == "length") { args = args + ", ptr " + cursor; }
+    else {
+      if (method == "substring") {
+        let pair = values[v.right];
+        args = args + ", i64 " + operands[pair.left] + ", i64 " + operands[pair.right] + ", ptr " + cursor;
+      } else {
+        if (values[v.right].typeName == "int") { args = args + ", i64 " + operands[v.right] + ", ptr " + cursor; }
+        else { args = args + ", ptr " + operands[v.right]; }
+      }
+    }
+    let call = " @naxus_string_" + method + "(" + args + ") ";
+    if (v.typeName == "boolean") {
+      let check = "ne i64 %scalar" + id + ", 0 ";
+      if (method == "index_of") { check = "sge i64 %scalar" + id + ", 0 "; }
+      return "%scalar" + id + " = call i64" + call + name + " = icmp " + check;
+    }
+    if (v.typeName == "int") { return name + " = call i64" + call; }
+    let error = "oom";
+    if (method == "substring") { error = "bounds"; }
+    let value = name + " = call ptr" + call + "%ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, error);
+    return value + "%old" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %old" + id + ") store ptr " + name + ", ptr %saved" + id + " ";
+  }
+
+  nativeCall(v: CheckedValue, values: List<CheckedValue>, operands: List<string>, rows: List<string>, name: string, id: string): string {
+    let args = "";
+    let before = "";
+    for (let k = v.left; k >= 0; k = values[k].right) {
+      let arg = values[k];
+      let value = operands[arg.left];
+      let text = this.format.typeName(arg.typeName, rows) + " " + value;
+      if (arg.typeName == "boolean") {
+        before = before + "%flag" + id + " = zext i1 " + value + " to i8 ";
+        text = "i8 %flag" + id;
+      }
+      if (arg.typeName == "SliceU8") {
+        before = before + "%addr" + id + " = extractvalue { ptr, i64 } " + value + ", 0 %size" + id + " = extractvalue { ptr, i64 } " + value + ", 1 ";
+        text = "ptr %addr" + id + ", i64 %size" + id;
+      }
+      if (args != "") { text = text + ", "; }
+      args = text + args;
+    }
+    if (v.op == "native:nx_io_read") {
+      return "store [4096 x i8] zeroinitializer, ptr " + name + " call void @nx_io_read(ptr " + name + ", i64 4096, " + args + ") ";
+    }
+    let lhs = name + " = ";
+    if (v.typeName == "void") { lhs = ""; }
+    let code = before + lhs + "call " + this.format.typeName(v.typeName, rows) + " @" + v.op.substring(7, v.op.length()) + "(" + args + ") ";
+    if (v.typeName == "handle:IoFile") {
+      code = code + "%ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom");
+    }
+    return code;
+  }
+}

@@ -1,0 +1,13 @@
+import { nx_bootstrap_emit } from '../bootstrap-ffi.nx';
+import { SdkResolver } from '../sdk/sdk-resolver.nx';
+
+// The host validates the ABI and the SDK version before calling LLVM.
+class LlvmBackend {
+  constructor(private sdk: SdkResolver) {}
+
+  emit(root: string, input: string, output: string, level: int): int {
+    if (level < 0) { return 1; }
+    if (level > 3) { return 1; }
+    return nx_bootstrap_emit(this.sdk.llvmLibrary(root), "20.1.8", input, output, level);
+  }
+}

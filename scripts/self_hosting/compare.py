@@ -23,10 +23,10 @@ def reachable(entry):
 
 def sources():
     parser = reachable(PROJECT / "src/main.nx")
-    for relative in ("src/main.nx", "src/parser.nx", "src/lexer.nx"):
-        if PROJECT / relative not in parser:
+    for relative in ("src/main.nx", "../../../naxus-compiler/src/syntax/parser/parser.nx", "../../../naxus-compiler/src/syntax/lexer/lexer.nx"):
+        if (PROJECT / relative).resolve() not in parser:
             raise ValueError(f"missing parser input {relative}")
-    files = sorted(parser | reachable(Path("compiler/src/main.nx").resolve()))
+    files = sorted(parser | reachable(Path("naxus-compiler/src/main.nx").resolve()))
     root = Path.cwd()
     print(f"parser closure: {len(parser)}, combined: {len(files)}", flush=True)
     return {str(p.relative_to(PROJECT if PROJECT in p.parents else root)): p.read_bytes().decode()
@@ -44,8 +44,10 @@ def alpha_sources():
 
 
 def build(compiler, base, profile, tokens_only=False):
-    project = base / ("lexer" if tokens_only else "project")
+    sandbox = base / ("lexer" if tokens_only else "project")
+    project = sandbox / "examples/compiler-mini/self"
     if not project.exists():
+        shutil.copytree("naxus-compiler/src", sandbox / "naxus-compiler/src")
         shutil.copytree(PROJECT, project, ignore=shutil.ignore_patterns("out", ".naxus"))
     if tokens_only:
         # The example has no argv API. End the temporary entry point after its

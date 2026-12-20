@@ -33,8 +33,8 @@ ADR. Use the same heading in multiple crates to connect their entries.
 Choose labels that distinguish the responsibility of each path, such as
 integer widths versus shift diagnostics. Link the ADR defining a limit as
 well as the ADR describing the layer that enforces it.
-See the [async lowering guide](../../crates/naxus-syntax/src/sem/async_flow/README.md)
-and the [LLVM guide](../../crates/naxus-codegen-llvm/src/async_flow/README.md).
+See the [async lowering guide](../../rust-compiler/crates/naxus-syntax/src/sem/async_flow/README.md)
+and the [LLVM guide](../../rust-compiler/crates/naxus-codegen-llvm/src/async_flow/README.md).
 
 `mise run check-architecture` validates local file links, checks ADR filenames
 against a sibling `naxus-docs` checkout when available and checks the URL form

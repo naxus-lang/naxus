@@ -23,12 +23,12 @@ def output(*args):
 
 
 def snapshot(work):
-    for name in ("compiler/src", "examples/compiler-mini/self/src", "examples/io"):
+    for name in ("naxus-compiler/src", "examples/io"):
         for source in (ROOT / name).rglob("*.nx"):
             target = work / source.relative_to(ROOT)
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(source, target)
-    shutil.copyfile(ROOT / "compiler/naxus.toml", work / "compiler/naxus.toml")
+    shutil.copyfile(ROOT / "naxus-compiler/naxus.toml", work / "naxus-compiler/naxus.toml")
     for name in ("main.nx", "greeting-service.nx"):
         shutil.copyfile(ROOT / "examples" / name, work / "examples" / name)
     sdk = work / "SDK 日本"
@@ -48,7 +48,7 @@ def main():
     work = Path(tempfile.mkdtemp(prefix="naxus-bootstrap-")).resolve()
     print(f"Evidence: {work}", flush=True)
     sdk = snapshot(work)
-    entry = work / "compiler/src/main.nx"
+    entry = work / "naxus-compiler/src/main.nx"
     invalid = work / "bad/main.nx"
     invalid.parent.mkdir()
     invalid.write_text("class App { run() { return unknown; } }")
@@ -66,7 +66,7 @@ def main():
               "clang": output("/usr/bin/clang", "--version"), "ld":
               subprocess.run(["xcrun", "ld", "-v"], capture_output=True, text=True).stderr,
               "sdk": output("xcrun", "--show-sdk-path"), "sdk_version": output("xcrun", "--show-sdk-version"),
-              "llvm": (ROOT / "backend/VERSION").read_text().strip(), "input": files, "profile": profile,
+              "llvm": (ROOT / "backend/llvm/VERSION").read_text().strip(), "input": files, "profile": profile,
               "commands": [], "products": {}}
 
     def save():
@@ -89,8 +89,8 @@ def main():
     run(SEED, "check", invalid, isolated=False, status=1)
     for sample in ("examples/main.nx", "examples/io/main.nx"):
         run(SEED, "check", work / sample, isolated=False)
-    run(SEED, "build", "--release", cwd=work / "compiler", isolated=False)
-    seed = work / "compiler/out/release/naxus"
+    run(SEED, "build", "--release", cwd=work / "naxus-compiler", isolated=False)
+    seed = work / "naxus-compiler/out/release/naxus"
     report["stage1"] = digest(seed)
     for mode in ("debug", "release"):
         flags = ["--release"] if mode == "release" else []
@@ -117,7 +117,7 @@ def main():
             print(name, report["products"][name], flush=True)
             bad = work / (name + "-bad")
             p = run(driver, "build", invalid, sdk, bad, *flags, status=1)
-            assert not bad.exists() and p.stdout.splitlines() == [str(invalid), "1", "28", "undefined variable unknown"]
+            assert not bad.exists() and p.stdout.splitlines() == [str(invalid), "1", "28", "未定義の変数です: unknown（class App.run()）"]
             hello = work / (name + "-hello")
             p = run(driver, "build", work / "examples/main.nx", sdk, hello, *flags)
             assert "naxus_io.c" not in p.stderr and "naxus_bootstrap.c" not in p.stderr

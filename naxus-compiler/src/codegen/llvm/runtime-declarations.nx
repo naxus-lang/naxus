@@ -1,4 +1,35 @@
 class RuntimeDeclarations {
+  // Avoid printf for single digits. The borrowed stack view is copied
+  // through the same string ABI as a literal, never returned directly.
+  decimalInteger(): string {
+    let code = "define internal ptr @nx.decimal.integer(i64 %n) { entry: %digit = icmp ult i64 %n, 10 br i1 %digit, label %small, label %other ";
+    code = code + "small: %buf = alloca i8 %byte = trunc i64 %n to i8 %ascii = add i8 %byte, 48 store i8 %ascii, ptr %buf ";
+    code = code + "%view = alloca { ptr, i64 } store ptr %buf, ptr %view %len = getelementptr { ptr, i64 }, ptr %view, i32 0, i32 1 store i64 1, ptr %len ";
+    return code + "%copy = call ptr @naxus_string_dup(ptr %view) ret ptr %copy other: %out = call ptr @naxus_decimal_from_int(i64 %n, i32 1) ret ptr %out } ";
+  }
+
+  // Decimal values have canonical ASCII spelling. For HalfUp with a
+  // positive precision and divisor one, the first discarded digit decides
+  // rounding, including for negative values. Preserve the full runtime
+  // path when a carry or removal of trailing zeros would be necessary.
+  decimalHalfUp(): string {
+    let code = "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg) ";
+    code = code + "define internal ptr @nx.decimal.halfup(ptr %input, ptr %one, i64 %places, ptr %status) { entry: ";
+    code = code + "%size = getelementptr { ptr, i64 }, ptr %input, i32 0, i32 1 %len = load i64, ptr %size %data = load ptr, ptr %input ";
+    code = code + "%positive = icmp sgt i64 %places, 0 %short = icmp ule i64 %len, 64 %eligible = and i1 %positive, %short br i1 %eligible, label %scan, label %slow ";
+    code = code + "scan: %i = phi i64 [ 0, %entry ], [ %next, %read ] %end = icmp eq i64 %i, %len br i1 %end, label %same, label %read ";
+    code = code + "read: %addr = getelementptr i8, ptr %data, i64 %i %c = load i8, ptr %addr %dot = icmp eq i8 %c, 46 %next = add i64 %i, 1 br i1 %dot, label %fraction, label %scan ";
+    code = code + "fraction: %scale = sub i64 %len, %next %keep = icmp uge i64 %places, %scale br i1 %keep, label %same, label %round ";
+    code = code + "same: %dup = call ptr @naxus_string_dup(ptr %input) ret ptr %dup ";
+    code = code + "round: %cut = add i64 %next, %places %last = sub i64 %cut, 1 %at = getelementptr i8, ptr %data, i64 %cut %first = load i8, ptr %at %up = icmp uge i8 %first, 53 ";
+    code = code + "%tail = getelementptr i8, ptr %data, i64 %last %digit = load i8, ptr %tail %inc = zext i1 %up to i8 %new = add i8 %digit, %inc ";
+    code = code + "%zero = icmp eq i8 %new, 48 %carry = icmp ugt i8 %new, 57 %fallback = or i1 %zero, %carry br i1 %fallback, label %slow, label %copy ";
+    code = code + "copy: %buf = alloca [64 x i8] call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr %data, i64 %last, i1 false) %slot = getelementptr i8, ptr %buf, i64 %last store i8 %new, ptr %slot ";
+    code = code + "%view = alloca { ptr, i64 } store ptr %buf, ptr %view %width = getelementptr { ptr, i64 }, ptr %view, i32 0, i32 1 store i64 %cut, ptr %width ";
+    code = code + "%result = call ptr @naxus_string_dup(ptr %view) ret ptr %result ";
+    return code + "slow: %out = call ptr @naxus_decimal_calc(i32 47, ptr %input, ptr %one, i64 %places, i32 1, ptr %status) ret ptr %out } ";
+  }
+
   listRuntime(): string {
     return "declare ptr @naxus_list_ptr_pop(ptr) declare ptr @naxus_list_ptr_new() declare void @naxus_list_ptr_free(ptr, ptr) declare ptr @naxus_list_ptr_get(ptr, i64) declare i32 @naxus_list_value_push(ptr, ptr, i64, i64) declare i64 @naxus_list_ptr_len(ptr) ";
   }

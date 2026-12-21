@@ -69,15 +69,13 @@ class InstructionEmitter {
     return setup + dest + " = atomicrmw " + op + " " + address + ", i64 " + value + order + finish;
   }
 
-  // A scope without field accesses only needs a distinct owner address.
+  // Field offsets are dense across all scoped services. The last
+  // declaration determines the size. Empty scopes still need an identity.
   scopeWidth(values: List<CheckedValue>): string {
-    if (values.length() <= 512) {
-      for (let n = 0; n < values.length(); n = n + 1) {
-        if (values[n].op == "object address") { return this.format.id(values.length()); }
-      }
-      return "1";
+    for (let n = values.length() - 1; n >= 0; n = n - 1) {
+      if (values[n].op.startsWith("scoped:")) { return this.format.id(values[n].right + 1); }
     }
-    return this.format.id(values.length());
+    return "1";
   }
 
   instruction(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>): string {
@@ -376,7 +374,7 @@ class InstructionEmitter {
     if (op.startsWith("dec:")) {
       let call = "";
       if (op == "dec:parse") { call = "store i32 3, ptr %status" + id + " " + assign + "call ptr @naxus_decimal_parse(ptr " + a + ") "; }
-      if (op == "dec:int") { call = "store i32 4, ptr %status" + id + " " + assign + "call ptr @naxus_decimal_from_int(i64 " + a + ", i32 1) "; }
+      if (op == "dec:int") { call = "store i32 4, ptr %status" + id + " " + assign + "call ptr @nx.decimal.integer(i64 " + a + ") "; }
       if (call == "") {
         let code = op.substring(4, op.length());
         let divisor = operands[v.right];
@@ -389,6 +387,11 @@ class InstructionEmitter {
           digits = operands[values[v.right].right];
         }
         call = "store i32 4, ptr %status" + id + " " + assign + "call ptr @naxus_decimal_calc(i32 " + code + ", ptr " + a + ", ptr " + divisor + ", i64 " + digits + ", i32 " + mode + ", ptr %status" + id + ") ";
+        if (op == "dec:round1") {
+          if (values[values[v.right].left].op == "literal:1") {
+            call = "store i32 4, ptr %status" + id + " " + assign + "call ptr @nx.decimal.halfup(ptr " + a + ", ptr " + divisor + ", i64 " + digits + ", ptr %status" + id + ") ";
+          }
+        }
       }
       let tag = 0;
       for (let j = 0; j < index; j = j + 1) {

@@ -219,6 +219,8 @@ class BodyEmitter {
   generate(values: List<CheckedValue>, root: int, coverage: boolean, split: boolean, parts: List<string>, hosted: boolean): string {
     // Decimal uses the immutable string ABI after overload resolution.
     let decimalRuntime = false;
+    let smallInteger = false;
+    let halfUp = false;
     for (let j = 0; j < values.length(); j = j + 1) {
       if (values[j].typeName == "decimal") {
         let v = values[j];
@@ -629,6 +631,10 @@ class BodyEmitter {
           }
         }
         if (op.startsWith("dec:")) {
+          if (op == "dec:int") { smallInteger = true; }
+          if (op == "dec:round1") {
+            if (values[values[value.right].left].op == "literal:1") { halfUp = true; }
+          }
           producesText = true;
           let status = "%status" + id + " = alloca i32 ";
           if (methodStart >= 0) { slotParts.add(status); }
@@ -1012,6 +1018,8 @@ class BodyEmitter {
     if (backend) {
       header = header + "declare i64 @nx_bootstrap_emit(ptr, ptr, ptr, ptr, i64) declare i64 @nx_bootstrap_link(ptr, ptr, i64, ptr) declare ptr @nx_bootstrap_info(ptr, ptr, ptr) declare i64 @nx_bootstrap_fs(ptr, ptr, ptr, i64) ";
     }
+    if (smallInteger) { definitions = definitions + this.runtime.decimalInteger(); }
+    if (halfUp) { definitions = definitions + this.runtime.decimalHalfUp(); }
     if (decimalRuntime) {
       header = header + "declare i32 @naxus_decimal_cmp(ptr, ptr) declare ptr @naxus_decimal_calc(i32, ptr, ptr, i64, i32, ptr) declare ptr @naxus_decimal_from_int(i64, i32) declare ptr @naxus_decimal_parse(ptr) ";
     }
@@ -1046,6 +1054,10 @@ class BodyEmitter {
     if (split) { parts.add(header + definitions); }
     // A generated entry can itself have thousands of calls. Use the same
     // balanced assembly as a method instead of copying the prefix per call.
+    let exact = false;
+    if (hosted == false) {
+      if (split == false) { exact = this.loops.exactSum(values, entry); }
+    }
     let entryParts = new List<string> {};
     entryParts.add(main + "%answer = alloca double " + slots);
     for (let j = entry; j < values.length(); j = j + 1) {
@@ -1062,6 +1074,13 @@ class BodyEmitter {
             else { chunk = this.localEvent(values, j, operands); }
           }
           else { chunk = this.instructions.instruction(values, j, operands, rows, dropFields); }
+          if (exact) {
+            if (values[j].op == "binary") {
+              if (values[j].typeName == "double") {
+                chunk = operands[j] + " = fadd reassoc double " + operands[values[j].left] + ", " + operands[values[j].right] + " ";
+              }
+            }
+          }
           if (chunk != "") { entryParts.add(chunk); }
         }
     }

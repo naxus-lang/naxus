@@ -299,6 +299,102 @@ def check_app_lowering(binary, tmp):
     assert "call ptr @naxus_decimal_parse" not in ir
 
 
+def check_value_lowering(binary, tmp):
+    runtime = ROOT / "runtime"
+    rt = runtime / "naxus_rt.c"
+    main = tmp / "main.nx"
+    scope = ROOT / "examples/di-scopes"
+    for src in scope.glob("*.nx"):
+        if src.name != "main.nx":
+            (tmp / src.name).write_text(src.read_text())
+    app = (scope / "main.nx").read_text()
+    start = app[:app.index("    this.config.publish")]
+    body = """    let total = 0.0;
+    this.config.publish(7.0);
+    for (let i = 0; i < 1025; i = i + 1) {
+      this.appScope.withScope<HttpRequestScope>(outer => {
+        outer.resolve<RequestHandler>().write(double(i % 7));
+        this.appScope.withScope<HttpRequestScope>(inner => {
+          total = total + inner.resolve<CacheReader>().read();
+          inner.resolve<RequestHandler>().write(3.0);
+          total = total + inner.resolve<CacheReader>().read();
+        });
+        total = total + outer.resolve<CacheReader>().read();
+        total = total + outer.resolve<RequestHandler>().configRevision();
+      });
+    }
+    console.log(total);
+    return 0.0;
+  }
+}"""
+    expected = sum(10 + i % 7 for i in range(1025))
+    main.write_text(start + body)
+    ir = execute(binary, main, tmp, "exact", 0, f"{expected}\n", rt)
+    assert ir.count("fadd reassoc double") == 4
+    assert ir.count("alloca [1 x i64]") == 2
+    main.write_text(start + body.replace("publish(7.0)", "publish(7.5)"))
+    ir = execute(binary, main, tmp, "fraction", 0, f"{expected + 512.5}\n", rt)
+    assert "reassoc" not in ir
+    main.write_text(start + body.replace("let total = 0.0;", "let total = 1.0;"))
+    ir = execute(binary, main, tmp, "initial", 0, f"{expected + 1}\n", rt)
+    assert "reassoc" not in ir
+
+    feedback = body.replace("7.0", "0.0").replace("write(3.0)", "write(total)")
+    main.write_text(start + feedback.replace("double(i % 7)", "double(i % 1)"))
+    ir = execute(binary, main, tmp, "feedback", 0, "0\n", rt)
+    assert "reassoc" not in ir
+
+    cache = tmp / "request-cache.nx"
+    cache.write_text(cache.read_text()
+                     .replace("private value: double;", "private extra: double; private value: double;")
+                     .replace("this.value = value;", "this.value = value; this.extra = 2.0;")
+                     .replace("return this.value;", "return this.value + this.extra;"))
+    main.write_text(start + body)
+    ir = execute(binary, main, tmp, "scope-fields", 0, f"{expected + 4 * 1025}\n", rt)
+    assert ir.count("alloca [2 x i64]") == 2 and "reassoc" not in ir
+
+    (tmp / "entry.nx").write_text("struct Entry { name: string; n: int; }")
+    source = """import { Entry } from './entry.nx';
+class App { run() {
+  let rows = Json.decode<List<Entry>>(' [ { "name": "日", "n": -7 }, {"name":"","n":0} ] ');
+  if (Json.peekDecodeOk() == false) { return 1.0; }
+  console.log(rows[0].name);
+  console.log(rows[0].n);
+  console.log(rows.length());
+  return 0.0;
+} }"""
+    main.write_text(source)
+    libs = (rt, runtime / "naxus_list.c", runtime / "naxus_json.c", runtime / "naxus_map.c")
+    ir = execute(binary, main, tmp, "constant-rows", 0, "日\n-7\n2\n", *libs)
+    assert "call ptr @naxus_json_parse_value" not in ir
+    main.write_text(source.replace('"name": "日", "n": -7', '"n": -7, "name": "日"'))
+    ir = execute(binary, main, tmp, "reordered", 0, "日\n-7\n2\n", *libs)
+    assert "call ptr @naxus_json_parse_value" in ir
+    main.write_text(source.replace('"n":0', '"unknown":0'))
+    ir = execute(binary, main, tmp, "invalid-row", 1, "", *libs)
+    assert "call ptr @naxus_json_parse_value" in ir
+
+    example = ROOT / "examples/decimal"
+    (tmp / "errors.nx").write_text((example / "errors.nx").read_text())
+    source = (example / "main.nx").read_text()
+    prefix = source[:source.index("    console.log(")]
+    main.write_text(prefix + """    console.log((1.234m).round(2, RoundingMode.HalfUp));
+    console.log((-1.235m).round(2, RoundingMode.HalfUp));
+    console.log((9.995m).round(2, RoundingMode.HalfUp));
+    console.log((-0.004m).round(2, RoundingMode.HalfUp));
+    console.log((1.25m).round(1, RoundingMode.HalfEven));
+    console.log((3m).divide(2m, 1, RoundingMode.HalfUp));
+    console.log(decimal(0));
+    console.log(decimal(9));
+    console.log(decimal(10));
+    console.log(decimal(-3));
+    return 0.0;
+  }
+}""")
+    ir = execute(binary, main, tmp, "half-up", 0, "1.23\n-1.24\n10\n0\n1.2\n1.5\n0\n9\n10\n-3\n", rt)
+    assert "call ptr @nx.decimal.halfup" in ir and "call ptr @nx.decimal.integer" in ir
+
+
 def check_decimal_indices(binary, tmp):
     # Cover every digit pair, zero padding and transitions across powers of ten.
     (tmp / "numbers.nx").write_bytes((PROJECT / "src/codegen/llvm/numbers.nx").read_bytes())
@@ -496,6 +592,7 @@ if __name__ == "__main__":
             check_loop_lowering(binary, Path(tmp).resolve())
             check_app_lowering(binary, Path(tmp).resolve())
             check_async_lowering(binary, Path(tmp).resolve())
+            check_value_lowering(binary, Path(tmp).resolve())
             check_decimal_indices(binary, Path(tmp).resolve())
             check_signatures(binary, Path(tmp).resolve())
             check_service_templates(binary, Path(tmp).resolve())

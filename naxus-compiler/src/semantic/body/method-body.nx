@@ -2240,7 +2240,7 @@ object MethodBody {
     if (shared >= 0) {
       let state = this.members[shared];
       if (out[state.position].op.startsWith("static:")) { return state.position; }
-      return this.emit(out, state.typeName, "object address", base, state.position);
+      return this.emit(out, state.typeName, "object address", base, out[state.position].right);
     }
     let field = this.member(this.owner, this.word(index));
     if (field < 0) { return this.fail(index, "unknown object field"); }

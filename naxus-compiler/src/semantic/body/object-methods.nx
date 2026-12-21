@@ -418,13 +418,20 @@ class ObjectMethods {
           let key = this.bindings.word(source, tokens, item);
           let marker = "static:" + owner + "." + key;
           if (requestScope != "") { marker = "scoped:" + owner + "." + key; }
+          // The checked instruction index identifies the declaration. Only
+          // scoped declarations occupy words in each request's storage.
           let slot = -1;
+          let offset = -1;
+          if (requestScope != "") { offset = 0; }
           for (let n = 0; n < values.length(); n = n + 1) {
             if (values[n].op == marker) { slot = n; }
+            if (offset >= 0) {
+              if (values[n].op.startsWith("scoped:")) { offset = offset + 1; }
+            }
           }
           if (slot < 0) {
             slot = values.length();
-            values.add(new CheckedValue { binary: BinaryOp.None, typeName: kind, op: marker, left: -1, right: -1 });
+            values.add(new CheckedValue { binary: BinaryOp.None, typeName: kind, op: marker, left: -1, right: offset });
           }
           let state = new Member { owner: "state:" + owner, name: key, typeName: kind, position: slot };
           fields.add(state);

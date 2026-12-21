@@ -11,10 +11,132 @@ class JsonDecoder {
     return "declare ptr @naxus_json_parse_value(ptr) declare void @naxus_json_free(ptr) declare i32 @naxus_json_value_kind(ptr) declare i64 @naxus_json_array_len(ptr) declare ptr @naxus_json_array_at(ptr, i64) declare ptr @naxus_json_object_field(ptr, ptr) declare i32 @naxus_json_object_unknown_key(ptr, ptr, i64) declare ptr @naxus_json_value_as_cstr(ptr) declare double @naxus_json_value_as_number(ptr) ";
   }
 
+  // Recognize a bounded subset only. A miss (including valid alternate
+  // spellings) keeps the ordinary decoder and its error reporting.
+  spaces(text: string, start: int): int {
+    for (let i = start; i < text.length(); i = i + 1) {
+      let c = text.codePointAt(i);
+      if (c != 32) { if (c != 9) { if (c != 10) { if (c != 13) { return i; } } } }
+    }
+    return text.length();
+  }
+
+  consume(text: string, start: int, token: string): int {
+    let pos = this.spaces(text, start);
+    let end = pos + token.length();
+    if (end > text.length()) { return -1; }
+    if (text.substring(pos, end) != token) { return -1; }
+    return this.spaces(text, end);
+  }
+
+  // The runtime converts via double. Up to 15 decimal digits are exact.
+  integerEnd(text: string, pos: int): int {
+    let start = pos;
+    if (text.codePointAt(start) == 45) { start = start + 1; }
+    if (start >= text.length()) { return -1; }
+    let end = start;
+    for (let more = true; more;) {
+      if (end == text.length()) { more = false; }
+      else {
+        let c = text.codePointAt(end);
+        if (c < 48) { more = false; }
+        if (c > 57) { more = false; }
+        if (more) { end = end + 1; }
+      }
+    }
+    if (end == start) { return -1; }
+    if (end - start > 15) { return -1; }
+    if (end - start > 1) { if (text.codePointAt(start) == 48) { return -1; } }
+    return end;
+  }
+
+  quotedEnd(text: string, pos: int): int {
+    if (text.codePointAt(pos) != 34) { return -1; }
+    for (let n = pos + 1; n < text.length(); n = n + 1) {
+      let c = text.codePointAt(n);
+      if (c == 34) { return n; }
+      if (c == 92) { return -1; }
+      if (c < 32) { return -1; }
+    }
+    return -1;
+  }
+
+  constantRows(values: List<CheckedValue>, index: int, row: string, id: string): string {
+    let source = values[values[index].left].op;
+    if (source.startsWith("literal:") == false) { return ""; }
+    if (source.length() > 2056) { return ""; }
+    let text = source.substring(8, source.length());
+    let pos = this.consume(text, 0, "[");
+    if (pos < 0) { return ""; }
+    let constants = "";
+    let body = "";
+    let count = 0;
+    let fields = 0;
+    for (; pos < text.length();) {
+      if (text.codePointAt(pos) == 93) {
+        if (this.spaces(text, pos + 1) != text.length()) { return ""; }
+        let code = "define internal ptr @decode." + id + "(ptr %text) { entry: %list = call ptr @naxus_list_ptr_new() ";
+        if (count == 0) { return code + "ret ptr %list } "; }
+        code = code + "%ok = icmp ne ptr %list, null br i1 %ok, label %add0, label %invalid ";
+        return constants + code + body + "add" + this.format.id(count) + ": ret ptr %list fail: call void @naxus_list_ptr_free(ptr %list, ptr @drop." + row + ") br label %invalid invalid: ret ptr null } ";
+      }
+      if (count >= 16) { return ""; }
+      if (count > 0) {
+        pos = this.consume(text, pos, ",");
+        if (pos < 0) { return ""; }
+      }
+      pos = this.consume(text, pos, "{");
+      if (pos < 0) { return ""; }
+      let init = "";
+      for (let j = values[index].right; j >= 0; j = values[j].right) {
+        if (fields >= 64) { return ""; }
+        if (init != "") {
+          pos = this.consume(text, pos, ",");
+          if (pos < 0) { return ""; }
+          init = init + ", ";
+        }
+        let field = values[j];
+        let key = field.op.substring(9, field.op.length());
+        pos = this.consume(text, pos, '"' + key + '"');
+        if (pos < 0) { return ""; }
+        pos = this.consume(text, pos, ":");
+        if (pos < 0) { return ""; }
+        if (pos >= text.length()) { return ""; }
+        if (field.typeName == "int") {
+          let end = this.integerEnd(text, pos);
+          if (end < 0) { return ""; }
+          init = init + "i64 " + text.substring(pos, end);
+          pos = end;
+        } else {
+          if (field.typeName != "string") { return ""; }
+          let end = this.quotedEnd(text, pos);
+          if (end < 0) { return ""; }
+          let word = text.substring(pos + 1, end);
+          let symbol = "@json." + id + "." + this.format.id(fields);
+          constants = constants + this.literals.literal(symbol, word);
+          constants = constants + symbol + ".view = private unnamed_addr constant { ptr, i64 } { ptr " + symbol + ", i64 " + this.format.id(word.byteOffset(word.length())) + " } ";
+          init = init + "ptr " + symbol + ".view";
+          pos = end + 1;
+        }
+        fields = fields + 1;
+      }
+      pos = this.consume(text, pos, "}");
+      if (pos < 0) { return ""; }
+      // Each call still constructs an independent list. push duplicates
+      // strings and rolls back partially initialized records on failure.
+      let n = this.format.id(count);
+      count = count + 1;
+      body = body + "add" + n + ": %added" + n + " = call i1 @push." + row + "(ptr %list, %row." + row + " { " + init + " }) br i1 %added" + n + ", label %add" + this.format.id(count) + ", label %fail ";
+    }
+    return "";
+  }
+
   definition(values: List<CheckedValue>, index: int): string {
     let id = this.format.id(index);
     let kind = values[index].typeName;
     let row = kind.substring(5, kind.length());
+    let fixed = this.constantRows(values, index, row, id);
+    if (fixed != "") { return fixed; }
     let ty = "%row." + row;
     let constants = "";
     let keys = "";

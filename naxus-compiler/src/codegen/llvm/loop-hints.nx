@@ -50,38 +50,162 @@ class LoopHints {
     return false;
   }
 
-  hint(v: List<CheckedValue>, end: int): string {
+  counted(v: List<CheckedValue>, end: int): boolean {
     let i = v[end].left;
-    if (i < 2) { return ""; }
-    if (end - i < 10) { return ""; }
-    if (end - i > 64) { return ""; }
+    if (i < 2) { return false; }
+    if (end - i < 10) { return false; }
+    if (end - i > 64) { return false; }
     // Canonical zero-based loop, exclusive literal bound >= 1000.
-    if (v[i - 2].op != "0") { return ""; }
-    if (v[i - 1].op != "local") { return ""; }
-    if (v[i - 1].left != i - 2) { return ""; }
-    if (v[i + 1].op != "load") { return ""; }
-    if (v[i + 1].left != i - 1) { return ""; }
+    if (v[i - 2].op != "0") { return false; }
+    if (v[i - 1].op != "local") { return false; }
+    if (v[i - 1].left != i - 2) { return false; }
+    if (v[i + 1].op != "load") { return false; }
+    if (v[i + 1].left != i - 1) { return false; }
     let bound = v[i + 2];
-    if (bound.typeName != "int") { return ""; }
-    if (bound.left >= 0) { return ""; }
-    if (bound.op.length() < 4) { return ""; }
-    if (bound.op.codePointAt(0) < 49) { return ""; }
-    if (bound.op.codePointAt(0) > 57) { return ""; }
+    if (bound.typeName != "int") { return false; }
+    if (bound.left >= 0) { return false; }
+    if (bound.op.length() < 4) { return false; }
+    if (bound.op.codePointAt(0) < 49) { return false; }
+    if (bound.op.codePointAt(0) > 57) { return false; }
     let cmp = v[i + 3];
-    if (cmp.binary != BinaryOp.Less) { return ""; }
-    if (cmp.left != i + 1) { return ""; }
-    if (cmp.right != i + 2) { return ""; }
-    if (v[i + 4].op != "test") { return ""; }
-    if (v[i + 4].right != i + 3) { return ""; }
-    if (v[end - 4].op != "load") { return ""; }
-    if (v[end - 4].left != i - 1) { return ""; }
-    if (v[end - 3].op != "1") { return ""; }
-    if (v[end - 2].binary != BinaryOp.Add) { return ""; }
-    if (v[end - 2].left != end - 4) { return ""; }
-    if (v[end - 2].right != end - 3) { return ""; }
-    if (v[end - 1].right != end - 2) { return ""; }
-    if (v[end - 1].op != "store") { return ""; }
-    if (v[end - 1].left != i - 1) { return ""; }
+    if (cmp.binary != BinaryOp.Less) { return false; }
+    if (cmp.left != i + 1) { return false; }
+    if (cmp.right != i + 2) { return false; }
+    if (v[i + 4].op != "test") { return false; }
+    if (v[i + 4].right != i + 3) { return false; }
+    if (v[end - 4].op != "load") { return false; }
+    if (v[end - 4].left != i - 1) { return false; }
+    if (v[end - 3].op != "1") { return false; }
+    if (v[end - 2].binary != BinaryOp.Add) { return false; }
+    if (v[end - 2].left != end - 4) { return false; }
+    if (v[end - 2].right != end - 3) { return false; }
+    if (v[end - 1].right != end - 2) { return false; }
+    if (v[end - 1].op != "store") { return false; }
+    if (v[end - 1].left != i - 1) { return false; }
+    return true;
+  }
+
+  digits(text: string): boolean {
+    if (text.length() < 1) { return false; }
+    if (text.length() > 6) { return false; }
+    for (let i = 0; i < text.length(); i = i + 1) {
+      let c = text.codePointAt(i);
+      if (c < 48) { return false; }
+      if (c > 57) { return false; }
+    }
+    return true;
+  }
+
+  // Restrict the whole closed program to integer-valued inputs and
+  // transfers, apart from one sum. Service methods can only copy values.
+  transfer(v: List<CheckedValue>, j: int): boolean {
+    let a = v[j];
+    let op = a.op;
+    if (op == "pointer") { if (v[a.left].op == "scope") { return true; } return false; }
+    if (op == "scope") { return true; }
+    if (op == "scope end") { return true; }
+    if (op == "object address") { return true; }
+    if (op == "parameter") { return true; }
+    if (op == "finish") { return true; }
+    if (op == "service") { return true; }
+    if (op == "self") { return true; }
+    if (op == "argument") { return true; }
+    if (op == "log") { return true; }
+    if (op.startsWith("method:")) { return a.left < 0; }
+    if (op.startsWith("invoke:")) { return true; }
+    if (op.startsWith("static:")) { return true; }
+    if (op.startsWith("scoped:")) { return true; }
+    if (op == "local") { return true; }
+    if (op == "load") { return true; }
+    if (op == "store") { return true; }
+    if (op == "cast") {
+      if (a.typeName != "double") { return false; }
+      let source = v[a.left];
+      if (source.typeName != "int") { return false; }
+      if (source.binary != BinaryOp.Remainder) { return false; }
+      return this.digits(v[source.right].op);
+    }
+    if (a.typeName == "double") {
+      if (op.endsWith(".0") == false) { return false; }
+      return this.digits(op.substring(0, op.length() - 2));
+    }
+    if (a.typeName == "int") {
+      if (op == "binary") { return true; }
+      return this.digits(op);
+    }
+    return false;
+  }
+
+  // At most 64 additions per iteration, each below 10^6 in magnitude,
+  // for fewer than 10^6 iterations. Even the sum of absolute values is
+  // below 2^53. No rounding changes when regrouping these exact additions.
+  exactSum(v: List<CheckedValue>, entry: int): boolean {
+    if (v.length() > 512) { return false; }
+    let end = -1;
+    for (let j = 0; j < v.length(); j = j + 1) {
+      if (v[j].op == "repeat") {
+        if (end >= 0) { return false; }
+        end = j;
+      }
+    }
+    if (end < 0) { return false; }
+    if (this.counted(v, end) == false) { return false; }
+    let start = v[end].left;
+    if (start < entry) { return false; }
+    if (this.digits(v[start + 2].op) == false) { return false; }
+    let sum = -1;
+    for (let n = 0; n < v.length(); n = n + 1) {
+      let a = v[n];
+      if (a.op == "binary") {
+        if (a.typeName == "double") {
+          if (a.binary != BinaryOp.Add) { return false; }
+          if (n <= start) { return false; }
+          if (n >= end) { return false; }
+          if (v[a.left].op != "load") { return false; }
+          if (sum < 0) { sum = v[a.left].left; }
+          if (v[a.left].left != sum) { return false; }
+          if (v[n + 1].op != "store") { return false; }
+          if (v[n + 1].left != sum) { return false; }
+          if (v[n + 1].right != n) { return false; }
+        }
+      }
+    }
+    if (sum < entry) { return false; }
+    if (sum >= start) { return false; }
+    if (v[sum].op != "local") { return false; }
+    if (v[v[sum].left].op != "0.0") { return false; }
+    for (let k = 0; k < v.length(); k = k + 1) {
+      let x = v[k];
+      let known = false;
+      if (k == start) { known = true; }
+      if (k == start + 3) { known = true; }
+      if (k == start + 4) { known = true; }
+      if (k == end) { known = true; }
+      if (x.op == "binary") { if (x.typeName == "double") { known = true; } }
+      if (known == false) { if (this.transfer(v, k) == false) { return false; } }
+      if (x.op == "store") {
+        if (x.left == start - 1) { if (k != end - 1) { return false; } }
+        if (x.left == sum) { if (v[x.right].binary != BinaryOp.Add) { return false; } }
+      }
+      // An accumulator read may only flow into the left side of its
+      // update or a final log. Never feed a partial sum back into a service.
+      if (x.op == "load") {
+        if (x.left == sum) {
+          for (let m = k + 1; m < v.length(); m = m + 1) {
+            if (v[m].right == k) { return false; }
+            if (v[m].left == k) {
+              if (v[m].op != "log") { if (v[m].binary != BinaryOp.Add) { return false; } }
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  hint(v: List<CheckedValue>, end: int): string {
+    if (this.counted(v, end) == false) { return ""; }
+    let i = v[end].left;
     let narrow = false;
     let array = false;
     let leaf = false;

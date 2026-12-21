@@ -39,7 +39,21 @@ class Application {
       let method = this.decl.find(g, config, this.decl.body(g, config), "configure");
       if (method < 0) { return -1; }
       let body = g.nodeAt(config, g.nodeAt(config, method).right).left;
-      let stmt = this.decl.single(g, config, body);
+      if (body < 0) { return -1; }
+      let before = g.nodeAt(config, body).left;
+      if (before >= 0) {
+        let firstStmt = this.decl.single(g, config, before);
+        if (firstStmt < 0) { return -1; }
+        let bindCall = g.nodeAt(config, firstStmt).left;
+        if (g.wordAt(config, bindCall) != "bind") { return -1; }
+        let ip = this.decl.single(g, config, g.nodeAt(config, bindCall).right);
+        if (ip < 0) { return -1; }
+        let host = this.decl.literal(g.wordAt(config, ip));
+        if (host == "") { return -1; }
+        let address = this.ir.text(out, host);
+        this.ir.emit(out, "void", "bind", address, -1);
+      }
+      let stmt = g.nodeAt(config, body).right;
       if (stmt < 0) { return -1; }
       let limits = g.nodeAt(config, stmt).left;
       if (g.wordAt(config, limits) != "limits") { return -1; }

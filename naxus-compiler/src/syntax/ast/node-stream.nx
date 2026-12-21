@@ -1,0 +1,120 @@
+import { NodeKind } from './node-kind.nx';
+import { Node } from './node.nx';
+
+// The worker and reader run the same executable. The table avoids assuming
+// an ABI for enums. Zero denotes a missing child after offsetting by one.
+class NodeStream {
+  tags(): List<Node> {
+    let tags = new List<Node> {};
+    tags.add(new Node { kind: NodeKind.Class, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Method, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Signature, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Param, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Type, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Sequence, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.If, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Branches, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Block, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Let, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Return, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Statement, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Atom, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Unary, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Binary, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Field, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Call, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Invoke, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.File, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Import, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Name, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Enum, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Variant, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Struct, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Property, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Object, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Decorator, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Decorated, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Constructor, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.For, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Header, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.TestStep, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Throw, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Match, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Arm, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Assign, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Index, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.New, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Initializer, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Arguments, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Length, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.ExternBlock, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.ExternType, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.ExternFunction, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Shift, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.ArrayLiteral, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Pattern, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Anonymous, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.GenericInvoke, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Lambda, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Await, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Yield, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.AsyncMethod, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Generator, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.ForAwait, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Unsafe, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Borrow, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.BorrowMut, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Conditional, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Nullable, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.View, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Namespace, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Const, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Alias, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Optional, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.NewCall, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.GenericCall, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.TypeParams, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.Spread, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.MapEntry, token: -1, left: -1, right: -1 });
+    return tags;
+  }
+
+  send(nodes: List<Node>): int {
+    let tags = this.tags();
+    for (let i = 0; i < nodes.length(); i = i + 1) {
+      let n = nodes[i];
+      let tag = -1;
+      for (let j = 0; j < tags.length(); j = j + 1) {
+        if (tags[j].kind == n.kind) { tag = j; j = tags.length(); }
+      }
+      if (tag < 0) { return 1; }
+      console.log(tag, n.token + 1, n.left + 1, n.right + 1);
+    }
+    return 0;
+  }
+
+  read(data: string, count: int, result: List<Node>): boolean {
+    let tags = this.tags();
+    let values = new List<int> {};
+    let value = 0;
+    for (let i = 0; i < data.length(); i = i + 1) {
+      let digit = data.codePointAt(i);
+      if (digit == 10) { values.add(value); value = 0; }
+      else {
+        if (digit < 48) { return false; }
+        if (digit > 57) { return false; }
+        value = value * 10 + digit - 48;
+        if (value > 2147483647) { return false; }
+      }
+    }
+    if (values.length() % 4 != 0) { return false; }
+    for (let i = 0; i < values.length(); i = i + 4) {
+      if (values[i] >= tags.length()) { return false; }
+      if (values[i + 1] > count) { return false; }
+      if (values[i + 2] > result.length()) { return false; }
+      if (values[i + 3] > result.length()) { return false; }
+      result.add(new Node { kind: tags[values[i]].kind, token: values[i + 1] - 1, left: values[i + 2] - 1, right: values[i + 3] - 1 });
+    }
+    return result.length() > 0;
+  }
+}

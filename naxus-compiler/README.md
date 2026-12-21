@@ -62,6 +62,54 @@ The current subset expects literal ports, supported provider configurations
 and known field layouts. General async, borrow checking, native library
 discovery and arbitrary application graphs still have gaps.
 
+### Development SDK
+
+The distribution still ships the Rust CLI. To exercise the self-hosted project
+driver locally on macOS arm64, keep the evidence directories printed by
+`mise run check-bootstrap-stages` from revision `8ce4ef1` and the current
+checkout. In a separate folder place the original .tar.gz archives from
+[Alpha](https://github.com/naxus-lang/naxus-compiler/releases/tag/v0.1.0-alpha.1)
+and [Preview](https://github.com/naxus-lang/naxus-compiler/releases/tag/v0.0.1-preview.1).
+From the repository root use absolute paths and a new SDK destination.
+
+```sh
+mise run check-bootstrap-sdk -- "$previous" "$stages" "$archives" "$sdk"
+# Compare with the extracted Alpha SDK on an identical, temporary project.
+python3 -B -m scripts.compatibility.suite "$alpha/bin/naxus" "$sdk/bin/naxus"
+mise run survey-compat -- "$report" --strict
+mise exec -- python3 -B -m scripts.compatibility.compat "$comparison" --strict --stages "$stages" --compare-cases "$report"
+"$sdk/bin/naxus" new demo
+(cd demo && "$sdk/bin/naxus" test --all --jobs 2 --coverage && "$sdk/bin/naxus" run)
+```
+
+The offline installation test uses a temporary home and private mise directories.
+The development SDK contains the Release Stage 3 executable, SDK runtime inputs,
+precompiled common runtime objects for -O2, templates and a matching LSP server.
+The `lib/naxus-editor-v1` marker selects the compiler beside that server.
+The test checks the CLI digest against both generations and the installed copy.
+Use this bundle only for local validation. The public packaging task is unchanged.
+
+- [Project commands](src/cli/project-cli.nx) read a subset of `naxus.toml`, including
+  the entry, aliases, output directory and profile-specific optimization.
+- [Project builds](src/driver/project-build.nx) verify ownership before replacing
+  executables or cleaning them. `--incremental` reuses IR after checking the source graph.
+  `--parse-jobs` sends concrete imports to isolated copies of the same parser.
+- [Split output](src/driver/split-build.nx) partitions method definitions into LLVM
+  modules. A new inventory is published with the units in one directory exchange.
+- [Test discovery](src/testing/suite-source.nx) uses the parser's method and
+  decorator nodes. [The runner](src/testing/test-runner.nx) builds one virtual
+  entry per selected case, executes it in a separate process and supports
+  lifecycle hooks, async cases, skip, timeouts, console and HTTP specs.
+- [Mock providers](src/testing/test-doubles.nx) replace the class in the test
+  graph. An unmatched call fails the test. The checked examples cover scalar
+  arguments and results. [Coverage](src/testing/instrumentation.nx) counts
+  original statements, lines, methods and branches, including unused classes.
+  Mock code contributes no hits to the original source. The summary goes to
+  stderr. `.naxus/coverage/methods.txt` retains the per-case method trace.
+- [SDK regression cases](../scripts/bootstrap/test-suites.py) exercise successful
+  and failing tests, including XML output and a child that exceeds its timeout.
+- The bootstrap commands below remain available with explicit package and SDK paths.
+
 ### Driver arguments
 
 The third argument selects the directory containing `@naxus`. Use a fresh output filename.

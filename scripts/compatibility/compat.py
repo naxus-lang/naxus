@@ -247,15 +247,17 @@ def execute(ir, name, profile):
     return {"exit": p.returncode, "stdout": p.stdout.hex(), "stderr": err.hex(), "files": files}
 
 
-def compiler(profile):
+def compiler(profile, stages=None):
+    if stages and profile != "rust":
+        return stages / f"{profile}-3" / "naxus"
     return ROOT / ("target/debug/naxus" if profile == "rust" else f"naxus-compiler/out/{profile}/naxus")
 
 
-def measure(entry, profile, folder):
+def measure(entry, profile, folder, stages=None):
     folder.mkdir()
     ir = folder / "program.ll"
     rust = profile == "rust"
-    binary = compiler(profile)
+    binary = compiler(profile, stages)
     p = run([binary, "compile", entry, "-o" if rust else ROOT / "packages", ir])
     diag = diagnostics(p.stdout + p.stderr, entry)
     if p.returncode not in (0, 1) or ir.exists() != (p.returncode == 0):
@@ -284,12 +286,12 @@ def compare(ref, actual):
     return "run-match" if ref == actual else "runtime-diff"
 
 
-def survey(name, entry, folder):
+def survey(name, entry, folder, stages=None):
     results = {}
     for profile in PROFILES:
         dest = folder / profile
         try:
-            result = measure(entry, profile, dest)
+            result = measure(entry, profile, dest, stages)
             if name in RUN and result.get("accepted") and (
                     profile == "rust" or results["rust"].get("accepted")):
                 runtime = execute(dest / "program.ll", name, profile)
@@ -332,17 +334,27 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("report", type=Path)
     parser.add_argument("--filter", default="")
+    parser.add_argument("--stages", type=Path, help="use the verified Stage 3 compilers from check-bootstrap-stages")
+    parser.add_argument("--compare-cases", type=Path, help="require the same case results as an earlier report")
     parser.add_argument("--strict", action="store_true", help="fail on all differences")
     args = parser.parse_args()
     if args.report.exists():
         parser.error("use a fresh report path")
+    if args.stages:
+        args.stages = args.stages.resolve()
+        evidence = json.loads((args.stages / "report.json").read_text())
+        for profile in PROFILES[1:]:
+            actual = sha256(compiler(profile, args.stages).read_bytes()).hexdigest()
+            for stage in (2, 3):
+                if actual != evidence["products"][f"{profile}-{stage}"]["naxus"]:
+                    parser.error(f"{profile} Stage 3 executable failed verification")
     rows = {}
     with TemporaryDirectory() as d:
         for name, entry in cases(Path(d).resolve()):
             if args.filter not in name:
                 continue
             with TemporaryDirectory() as out:
-                rows[name] = survey(name, entry, Path(out).resolve())
+                rows[name] = survey(name, entry, Path(out).resolve(), args.stages)
     if not rows:
         parser.error("no matching cases")
     counts = {p: Counter(row["status"][p] for row in rows.values()) for p in PROFILES[1:]}
@@ -358,12 +370,19 @@ def main():
                 regressions.append([name, profile, status])
     report = {"revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
               "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)),
-              "binaries": {p: sha256(compiler(p).read_bytes()).hexdigest() for p in PROFILES},
+              "binaries": {p: sha256(compiler(p, args.stages).read_bytes()).hexdigest() for p in PROFILES},
               "counts": counts, "features": groups, "regressions": regressions, "cases": rows}
     with args.report.open("x", encoding="utf-8") as output:
         json.dump(report, output, ensure_ascii=False, indent=2)
         output.write("\n")
     print(len(rows), counts)
+    if args.compare_cases:
+        previous = json.loads(args.compare_cases.read_text())["cases"]
+        changed = sorted(k for k in rows.keys() | previous.keys() if previous.get(k) != rows.get(k))
+        if changed:
+            print("case results changed:", changed)
+            return 1
+        print("all case results matched the supplied report")
     allowed = {"run-match", "compile-match", "reject-match"}
     if not args.strict:
         allowed.update(("diagnostic-diff", "over-reject"))

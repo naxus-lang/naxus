@@ -11,6 +11,10 @@ class Analysis {
     return this.loader.visit(graph, entry, packages, 0);
   }
 
+  configured(graph: SourceGraph, entry: string, packages: string, options: List<string>): int {
+    return this.loader.configured(graph, entry, packages, 0, options);
+  }
+
   check(graph: SourceGraph, values: List<CheckedValue>): int {
     return this.checker.method(graph, 0, "run", values);
   }

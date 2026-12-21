@@ -103,6 +103,10 @@ class ApplicationEmitter {
           header = header + "declare i64 @nx_app_" + op.substring(4, op.length()) + "(ptr" + args + ") ";
         }
       }
+      if (op == "bind") {
+        header = header + "declare void @nx_web_bind(ptr) ";
+        setup = setup + "call void @nx_web_bind(ptr inttoptr (i64 " + names[v.left] + " to ptr)) ";
+      }
       if (op == "limits") {
         header = header + "declare void @nx_web_limits(i64, i64, i64, i64) ";
         setup = setup + "call void @nx_web_limits(i64 " + names[v.left] + ", i64 " + names[v.left + 1] + ", i64 " + names[v.left + 2] + ", i64 " + names[v.left + 3] + ") ";

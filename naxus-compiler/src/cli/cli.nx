@@ -1,9 +1,25 @@
 import { CompilerDriver } from '../driver/compiler-driver.nx';
 
+import { ProjectCli } from './project-cli.nx';
+
 class Cli {
-  constructor(private driver: CompilerDriver) {}
+  constructor(private project: ProjectCli, private driver: CompilerDriver) {}
 
   run(args: List<string>): int {
+    if (args.length() > 0) {
+      let cmd = args[0];
+      let legacy = false;
+      if (args.length() >= 3) {
+        if (args[2].startsWith("-") == false) {
+          if (cmd == "sources") { legacy = true; }
+          if (cmd == "imports") { legacy = true; }
+          if (cmd == "check") { if (args.length() == 3) { legacy = true; } }
+          if (cmd == "compile") { if (args.length() == 4) { legacy = true; } }
+          if (cmd == "build") { if (args[1].endsWith(".nx")) { legacy = true; } }
+        }
+      }
+      if (legacy == false) { return this.project.execute(args); }
+    }
     if (args.length() < 3) { console.log("sources|imports|check|compile <entry> <packages> [output.ll] or build <entry> <sdk> <new-dir> [--release]"); return 2; }
     let command = args[0];
     let packages = args[2];

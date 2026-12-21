@@ -1,0 +1,9 @@
+// Token ranges in the virtual test entry. Arguments must be scalar literals.
+struct MockRule {
+  owner: string;
+  method: string;
+  start: int;
+  stop: int;
+  action: string;
+  value: string;
+}

@@ -1,0 +1,164 @@
+import { Token } from '../syntax/lexer/token.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+import { Node } from '../syntax/ast/node.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { SuiteSyntax } from './suite-syntax.nx';
+import { MockRule } from './mock-rule.nx';
+import { Numbers } from '../codegen/llvm/numbers.nx';
+
+class TestDoubles {
+  constructor(private syn: SuiteSyntax, private numbers: Numbers) {}
+
+  literal(kind: TokenKind): boolean {
+    if (kind == TokenKind.Integer) { return true; }
+    if (kind == TokenKind.Number) { return true; }
+    if (kind == TokenKind.True) { return true; }
+    if (kind == TokenKind.False) { return true; }
+    if (kind == TokenKind.Null) { return true; }
+    return kind == TokenKind.StringLiteral;
+  }
+
+  // Remove mock declarations from the synthetic constructor. The real
+  // provider will be replaced in every import of this type, including DI.
+  prepare(text: string, ts: List<Token>, targets: List<string>, rules: List<MockRule>): string {
+    let result = "";
+    let start = 0;
+    for (let i = 0; i < ts.length(); i = i + 1) {
+      let word = this.syn.at(text, ts, i);
+      if (word == "@") {
+        if (this.syn.at(text, ts, i + 1) != "Mock") { return ""; }
+        let field = i + 4;
+        if (this.syn.at(text, ts, field) == "private") { field = field + 1; }
+        let key = this.syn.at(text, ts, field);
+        let ty = this.syn.at(text, ts, field + 2);
+        if (ty == "") { return ""; }
+        if (this.syn.at(text, ts, field + 1) != ":") { return ""; }
+        for (let j = 0; j < targets.length(); j = j + 2) {
+          if (targets[j] == key) { return ""; }
+          if (targets[j + 1] == ty) { return ""; }
+        }
+        targets.add(key);
+        targets.add(ty);
+        result = result + text.substring(start, ts[i].start);
+        start = ts[i + 3].end;
+        i = field + 2;
+      }
+      if (word == "Mock") {
+        if (this.syn.at(text, ts, i + 1) != ".") { return ""; }
+        let verb = this.syn.at(text, ts, i + 2);
+        if (this.syn.at(text, ts, i + 3) != "(") { return ""; }
+        if (this.syn.at(text, ts, i + 4) != "this") { return ""; }
+        if (this.syn.at(text, ts, i + 5) != ".") { return ""; }
+        let field = this.syn.at(text, ts, i + 6);
+        let owner = "";
+        for (let j = 0; j < targets.length(); j = j + 2) {
+          if (targets[j] == field) { owner = targets[j + 1]; }
+        }
+        if (owner == "") { return ""; }
+        if (this.syn.at(text, ts, i + 7) != ".") { return ""; }
+        let method = this.syn.at(text, ts, i + 8);
+        if (this.syn.at(text, ts, i + 9) != "(") { return ""; }
+        let stop = this.syn.close(text, ts, i + 10, ")");
+        if (stop < 0) { return ""; }
+        if (this.syn.at(text, ts, stop + 1) != ")") { return ""; }
+        if (this.syn.at(text, ts, stop + 2) != ".") { return ""; }
+        let action = this.syn.at(text, ts, stop + 3);
+        if (this.syn.at(text, ts, stop + 4) != "(") { return ""; }
+        let end = this.syn.close(text, ts, stop + 5, ")");
+        if (end <= stop + 5) { return ""; }
+        if (this.syn.at(text, ts, end + 1) != ";") { return ""; }
+        let value = text.substring(ts[stop + 5].start, ts[end].start);
+        result = result + text.substring(start, ts[i].start);
+        if (verb == "verify") {
+          if (action != "times") { return ""; }
+          if (end != stop + 6) { return ""; }
+          if (ts[stop + 5].kind != TokenKind.Integer) { return ""; }
+          result = result + " if (nx_test_hits(" + this.numbers.decimal(rules.length()) + ") != " + value + ") { nx_test_fail('Mock.verify'); } ";
+        } else {
+          if (verb != "when") { return ""; }
+          if (action != "thenReturn") { if (action != "thenThrow") { return ""; } }
+          // Do not run arbitrary expressions in the replacement provider.
+          if (end != stop + 6) { return ""; }
+          if (this.literal(ts[stop + 5].kind) == false) { return ""; }
+        }
+        if (rules.length() >= 4096) { return ""; }
+        rules.add(new MockRule { owner: owner, method: method, start: i + 10, stop: stop, action: action, value: value });
+        start = ts[end + 1].end;
+        i = end + 1;
+      }
+    }
+    return result + text.substring(start, text.length());
+  }
+
+  provider(api: string, ty: string, text: string, ts: List<Token>, nodes: List<Node>, entry: string, input: List<Token>, rules: List<MockRule>): string {
+    let result = "import { nx_test_hit, nx_test_unstubbed } from '" + api + "'; class " + ty + " { ";
+    let used = 0;
+    for (let k = 0; k < nodes.length(); k = k + 1) {
+      let n = nodes[k];
+      let callable = n.kind == NodeKind.Method;
+      if (n.kind == NodeKind.AsyncMethod) { callable = true; }
+      if (callable) {
+        let name = this.syn.at(text, ts, n.token);
+        let open = this.syn.close(text, ts, n.token, "{");
+        if (open < 0) { return ""; }
+        let sig = nodes[n.left];
+        let params = new List<string> {};
+        for (let p = sig.left; p >= 0; p = nodes[p].left) {
+          params.add(this.syn.at(text, ts, nodes[nodes[p].right].token));
+        }
+        let hits = "";
+        let values = "";
+        for (let i = 0; i < rules.length(); i = i + 1) {
+          let rule = rules[i];
+          if (rule.owner == ty) {
+            if (rule.method == name) {
+              let count = 0;
+              let close = "";
+              let matchCode = "";
+              for (let a = rule.start; a < rule.stop; a = a + 2) {
+                if (this.literal(input[a].kind) == false) { return ""; }
+                if (a > rule.start) { if (this.syn.at(entry, input, a - 1) != ",") { return ""; } }
+                if (count < params.length()) {
+                  matchCode = matchCode + "if (" + params[params.length() - 1 - count] + " == " + this.syn.at(entry, input, a) + ") { ";
+                  close = close + "} ";
+                }
+                count = count + 1;
+              }
+              if (count == params.length()) {
+                used = used + 1;
+                if (rule.action == "times") {
+                  hits = hits + matchCode + "nx_test_hit(" + this.numbers.decimal(i) + "); " + close;
+                } else {
+                  let action = "return ";
+                  if (rule.action == "thenThrow") { action = "throw "; }
+                  values = matchCode + action + rule.value + "; " + close + values;
+                }
+              }
+            }
+          }
+        }
+        if (n.kind == NodeKind.AsyncMethod) { result = result + "async "; }
+        result = result + text.substring(ts[n.token].start, ts[open].end) + hits + values;
+        if (params.length() > 0) { values = ""; }
+        if (values == "") {
+          result = result + "nx_test_unstubbed('" + ty + "." + name + "'); ";
+          if (sig.right >= 0) {
+            let returned = this.syn.at(text, ts, nodes[sig.right].token);
+            let zero = "";
+            if (returned == "int") { zero = "0"; }
+            if (returned == "double") { zero = "0.0"; }
+            if (returned == "string") { zero = "''"; }
+            if (returned == "boolean") { zero = "false"; }
+            if (zero != "") { result = result + "return " + zero + "; "; }
+          }
+        }
+        result = result + "} ";
+      }
+    }
+    for (let i = 0; i < rules.length(); i = i + 1) {
+      if (rules[i].owner == ty) { used = used - 1; }
+    }
+    if (used != 0) { return ""; }
+    return result + "}";
+  }
+}

@@ -1,0 +1,21 @@
+import { Test, Mock, Expect, Skip, BeforeEach, AfterEach } from '@naxus/test';
+import { Store } from '@app/store';
+import { Service } from '@app/service';
+class ServiceTest {
+  constructor(private service: Service, @Mock() private store: Store) {}
+  private n: int;
+  @BeforeEach() setup() { this.n = 2; }
+  @AfterEach() teardown() { Expect.equal(this.n, 2); }
+  @Test() one() {
+    Mock.when(this.store.find(1)).thenReturn(12);
+    Expect.equal(this.service.find(1), 12);
+    Mock.verify(this.store.find(1)).times(1);
+  }
+  @Test() async two() {
+    await Task.yield();
+    Mock.when(this.store.find(1)).thenReturn(21);
+    Expect.equal(this.service.find(1), 21);
+    Mock.verify(this.store.find(1)).times(1);
+  }
+  @Test() @Skip() pending() { Expect.isTrue(false); }
+}

@@ -1,0 +1,3 @@
+// Probe identities follow the original source order, including unreachable
+// files. A test replacement cannot contribute hits to its original class.
+struct Probe { path: string; kind: int; line: int; }

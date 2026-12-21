@@ -1,0 +1,49 @@
+import { Files } from '@naxus/io/files';
+import { Manifest } from './manifest.nx';
+import { Host } from '../native/host.nx';
+
+class Scaffold {
+  constructor(private files: Files, private manifest: Manifest, private host: Host) {}
+
+  create(args: List<string>, sdk: string): int {
+    if (args.length() < 2) { return 2; }
+    let name = args[1];
+    if (this.manifest.validName(name) == false) { return 2; }
+    let source = sdk + "/templates/";
+    let files = new List<string> {};
+    if (args.length() == 2) {
+      files.add("main.nx");
+      files.add("greeting-service.nx");
+      files.add("greeting-service.test.nx");
+      files.add("greeting.spec.nx");
+    } else {
+      if (args.length() != 4) { return 2; }
+      if (args[2] != "--template") { return 2; }
+      if (args[3] != "http") { return 2; }
+      source = source + "http/";
+      files.add("main.nx");
+      files.add("http-config.nx");
+      files.add("health-controller.nx");
+      files.add("health-service.nx");
+      files.add("health-service.test.nx");
+      files.add("health.spec.nx");
+    }
+    for (let i = 0; i < files.length(); i = i + 1) {
+      if (this.host.exists(source + files[i]) == false) { console.log("missing template", files[i]); return 1; }
+    }
+    this.files.createDirectory(name);
+    this.files.createDirectory(name + "/src");
+    this.files.createDirectory(name + "/spec");
+    let lf = this.host.line();
+    let config = 'name = "' + name + '"' + lf + 'version = "0.1.0"' + lf + lf + "[paths]" + lf + '"@app" = "./src"' + lf;
+    this.files.writeText(name + "/naxus.toml", config);
+    this.files.writeText(name + "/.gitignore", "/out/" + lf + "/.naxus/" + lf);
+    for (let j = 0; j < files.length(); j = j + 1) {
+      let path = name + "/src/";
+      if (files[j].endsWith(".spec.nx")) { path = name + "/spec/"; }
+      this.files.writeText(path + files[j], this.files.readText(source + files[j]));
+    }
+    console.log("cd " + name, "naxus run");
+    return 0;
+  }
+}

@@ -1,8 +1,11 @@
+import { Host } from '../host.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { nx_bootstrap_link } from '../bootstrap-ffi.nx';
 
 class ClangLinker {
-  link(root: string, objectPath: string, dir: string, level: int, values: List<CheckedValue>): int {
+  constructor(private host: Host) {}
+
+  link(root: string, objectPath: string, dir: string, level: int, values: List<CheckedValue>, extra: string): int {
     let runtime = root + "/runtime/naxus_";
     let list = "";
     let io = "";
@@ -78,12 +81,24 @@ class ClangLinker {
     }
     // The bridge accepts only absolute inputs and fixed SDK options.
     if (root.contains("|")) { return 1; }
-    let inputs = runtime + "rt.c|" + list + "|" + io + "|" + process + "|" + path + "|" + backend;
+    // The development SDK can carry the four common -O2 runtime objects.
+    // Other optimization levels and source-only SDKs keep their original plan.
+    let core = runtime + "rt.c";
+    if (level == 2) {
+      let archive = root + "/lib/libnaxus_core.a";
+      if (this.host.exists(archive)) {
+        core = archive;
+        list = "";
+        mapUnit = "";
+        jsonUnit = "";
+      }
+    }
+    let inputs = core + "|" + list + "|" + io + "|" + process + "|" + path + "|" + backend;
     inputs = inputs + "|" + kv + "|" + mapUnit + "|" + jsonUnit + "|" + tasks + "|" + stack;
     inputs = inputs + "|" + threads + "|" + memory + "|" + reactive + "|" + observers;
     inputs = inputs + "|" + application + "|" + http + "|" + web + "|" + streams;
     inputs = inputs + "|" + postgres + "|" + pool + "|" + files;
     if (io != "") { inputs = inputs + "|-liconv"; }
-    return nx_bootstrap_link(objectPath, dir + "/naxus", level, inputs);
+    return nx_bootstrap_link(objectPath, dir + "/naxus", level, inputs + extra);
   }
 }

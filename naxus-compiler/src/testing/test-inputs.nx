@@ -1,0 +1,81 @@
+import { Instrumentation } from './instrumentation.nx';
+import { Probe } from './probe.nx';
+import { Files } from '@naxus/io/files';
+import { Lexer } from '../syntax/lexer/lexer.nx';
+import { Parser } from '../syntax/parser/parser.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { TestDoubles } from './test-doubles.nx';
+import { MockRule } from './mock-rule.nx';
+import { SuiteSyntax } from './suite-syntax.nx';
+
+class TestInputs {
+  constructor(private instrumentation: Instrumentation, private files: Files, private lexer: Lexer, private parser: Parser, private doubles: TestDoubles, private syntax: SuiteSyntax) {}
+
+  collect(dir: string, paths: List<string>, depth: int): boolean {
+    if (depth > 64) { return false; }
+    let rows = this.files.list(dir);
+    for (let i = 0; i < rows.length(); i = i + 1) {
+      let row = rows[i];
+      if (row.isSymlink == false) {
+        let path = dir + "/" + row.name;
+        if (row.isDirectory) { if (this.collect(path, paths, depth + 1) == false) { return false; } }
+        if (row.isFile) {
+          let app = row.name.endsWith(".nx");
+          if (row.name.endsWith(".test.nx")) { app = false; }
+          if (row.name.endsWith(".spec.nx")) { app = false; }
+          if (app) { paths.add(path); }
+        }
+      }
+    }
+    return true;
+  }
+
+  prepare(root: string, api: string, entry: string, options: List<string>, coverage: boolean, probes: List<Probe>): string {
+    let raw = this.lexer.tokenize(entry);
+    let targets = new List<string> {};
+    let rules = new List<MockRule> {};
+    let source = this.doubles.prepare(entry, raw, targets, rules);
+    if (source == "") { return ""; }
+    if (coverage == false) { if (targets.length() == 0) { return source; } }
+    let paths = new List<string> {};
+    if (this.collect(root + "/src", paths, 0) == false) { return ""; }
+    if (api.contains("'")) { return ""; }
+    let replaced = new List<string> {};
+    for (let i = 0; i < paths.length(); i = i + 1) {
+      let path = paths[i];
+      let text = this.files.readText(path);
+      let ts = this.lexer.tokenize(text);
+      let nodes = this.parser.parse(ts);
+      let top = nodes.length() - 1;
+      if (nodes[top].kind == NodeKind.File) { top = nodes[top].right; }
+      if (nodes[top].kind == NodeKind.Decorated) { top = nodes[top].right; }
+      if (nodes[top].kind == NodeKind.Class) {
+        let ty = this.syntax.at(text, ts, nodes[top].token);
+        let virtual = "";
+        for (let j = 1; j < targets.length(); j = j + 2) {
+          if (targets[j] == ty) {
+            for (let prior = 0; prior < replaced.length(); prior = prior + 1) {
+              if (replaced[prior] == ty) { return ""; }
+            }
+            virtual = this.doubles.provider(api, ty, text, ts, nodes, entry, raw, rules);
+            if (virtual == "") { return ""; }
+            options.add("provider/" + ty);
+            options.add(path);
+            replaced.add(ty);
+          }
+        }
+        if (coverage) {
+          let instrumented = this.instrumentation.instrument(api, path.substring(root.length() + 1, path.length()), text, ts, nodes, probes);
+          if (instrumented == "") { return ""; }
+          if (virtual == "") { virtual = instrumented; }
+        }
+        if (virtual != "") {
+          options.add("source/" + path);
+          options.add(virtual);
+        }
+      }
+    }
+    if (replaced.length() * 2 != targets.length()) { return ""; }
+    return source;
+  }
+}

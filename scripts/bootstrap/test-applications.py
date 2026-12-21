@@ -47,10 +47,17 @@ def websocket(port, path, opcode, msg):
 
 def test(work, env, sql, driver, flags):
     sdk = work / "sdk"
-    (sdk / "lib").mkdir(parents=True)
-    shutil.copyfile(ROOT / "target/backend/libnaxus_llvm.dylib", sdk / "lib/libnaxus_llvm.dylib")
-    for folder in ("runtime", "packages"):
-        shutil.copytree(ROOT / folder, sdk / folder)
+    if "--installed" in flags:
+        flags = [f for f in flags if f != "--installed"]
+        root = driver.parents[1]
+        for folder in ("lib", "runtime", "packages"):
+            shutil.copytree(root / folder, sdk / folder)
+        assert (sdk / "lib/libnaxus_core.a").is_file()
+    else:
+        (sdk / "lib").mkdir(parents=True)
+        shutil.copyfile(ROOT / "target/backend/libnaxus_llvm.dylib", sdk / "lib/libnaxus_llvm.dylib")
+        for folder in ("runtime", "packages"):
+            shutil.copytree(ROOT / folder, sdk / folder)
     http = sdk / "runtime/naxus_http.c"
     assert "htonl(INADDR_ANY)" in http.read_text()
     http.write_text(http.read_text().replace("htonl(INADDR_ANY)", "htonl(INADDR_LOOPBACK)"))

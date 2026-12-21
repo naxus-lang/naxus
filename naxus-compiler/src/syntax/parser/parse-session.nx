@@ -8,6 +8,7 @@ object ParseSession {
   private pos: int;
   private depth: int;
   private height: int;
+  private suite: int;
 
   // Count nested grammar rules and the height built by iterative operators.
   // Sibling subtrees share a maximum, so long lists do not consume the budget.
@@ -341,11 +342,13 @@ object ParseSession {
     let params = -1;
     let more = tokens[this.pos].kind != TokenKind.RParen;
     for (; more; ) {
+      let attrs = -1;
+      if (this.suite == 1) { attrs = this.decorators(tokens, nodes); }
       if (tokens[this.pos].kind == TokenKind.Private) { this.pos = this.pos + 1; }
       let key = this.name(tokens);
       this.expect(tokens, TokenKind.Colon);
       let typeId = this.typeRef(tokens, nodes);
-      let param = this.append(nodes, NodeKind.Param, key, typeId, -1);
+      let param = this.append(nodes, NodeKind.Param, key, typeId, attrs);
       params = this.append(nodes, NodeKind.Sequence, -1, params, param);
       more = tokens[this.pos].kind == TokenKind.Comma;
       if (more) { this.pos = this.pos + 1; }

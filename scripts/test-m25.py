@@ -112,37 +112,11 @@ exec /usr/bin/xcrun --sdk macosx clang "$@"
     assert (sdk/'packages/@naxus/test/test-ffi.nx').is_file()
     assert '2 passed' in cli('test','--all')
     assert '1 passed' in cli('spec','--release')
-    (sub/'store.nx').write_text("class Store { find(id: int): int { return 0; } }")
-    (sub/'service.nx').write_text("""import { Store } from './store.nx';
-class Service {
-  constructor(private store: Store) {}
-  find(id: int): int {
-    if (id > 0) { return this.store.find(id); }
-    return 0;
-  }
-}""")
-    suite = sub/'service.test.nx'
-    source = """import { Test, Mock, Expect, Skip, BeforeEach, AfterEach } from '@naxus/test';
-import { Store } from '@app/store';
-import { Service } from '@app/service';
-class ServiceTest {
-  constructor(private service: Service, @Mock() private store: Store) {}
-  private n: int;
-  @BeforeEach() setup() { this.n = 2; }
-  @AfterEach() teardown() { Expect.equal(this.n, 2); }
-  @Test() one() {
-    Mock.when(this.store.find(1)).thenReturn(12);
-    Expect.equal(this.service.find(1), 12);
-    Mock.verify(this.store.find(1)).times(1);
-  }
-  @Test() async two() {
-    await Task.yield();
-    Mock.when(this.store.find(1)).thenReturn(21);
-    Expect.equal(this.service.find(1), 21);
-    Mock.verify(this.store.find(1)).times(1);
-  }
-  @Test() @Skip() pending() { Expect.isTrue(false); }
-}"""
+    fixtures = root / 'scripts/compatibility/suites'
+    for name in ('store.nx', 'service.nx'):
+        shutil.copyfile(fixtures / name, sub / name)
+    suite = sub / 'service.test.nx'
+    source = (fixtures / suite.name).read_text()
     suite.write_text(source)
     cov = subprocess.run([nx,'test','--coverage','--all','--jobs','2','--json'],
                          cwd=sub,env=env,text=True,capture_output=True,check=True)

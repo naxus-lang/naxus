@@ -1,0 +1,51 @@
+import { Token } from '../syntax/lexer/token.nx';
+import { Node } from '../syntax/ast/node.nx';
+import { Parser } from '../syntax/parser/parser.nx';
+
+class SuiteSyntax {
+  constructor(private parser: Parser) {}
+
+  at(text: string, ts: List<Token>, i: int): string {
+    if (i < 0) { return ""; }
+    if (i >= ts.length()) { return ""; }
+    return text.substring(ts[i].start, ts[i].end);
+  }
+
+  close(text: string, ts: List<Token>, start: int, stop: string): int {
+    let level = 0;
+    for (let i = start; i < ts.length(); i = i + 1) {
+      let word = this.at(text, ts, i);
+      if (level == 0) { if (word == stop) { return i; } }
+      if (word == "(") { level = level + 1; }
+      if (word == "[") { level = level + 1; }
+      if (word == "{") { level = level + 1; }
+      if (word == ")") { level = level - 1; }
+      if (word == "]") { level = level - 1; }
+      if (word == "}") { level = level - 1; }
+      if (level < 0) { return -1; }
+    }
+    return -1;
+  }
+
+  parse(text: string, ts: List<Token>): List<Node> {
+    let nodes = new List<Node> {};
+    this.parser.suiteInto(text, ts, nodes);
+    return nodes;
+  }
+
+  attr(text: string, ts: List<Token>, nodes: List<Node>, attrs: int, name: string): int {
+    for (let a = attrs; a >= 0; a = nodes[a].left) {
+      let tag = nodes[nodes[a].right].token;
+      if (this.at(text, ts, tag) == name) { return tag; }
+    }
+    return -1;
+  }
+
+  body(text: string, ts: List<Token>, key: int): string {
+    let open = this.close(text, ts, key + 1, "{");
+    if (open < 0) { return ""; }
+    let end = this.close(text, ts, open + 1, "}");
+    if (end < 0) { return ""; }
+    return text.substring(ts[open].end, ts[end].start);
+  }
+}

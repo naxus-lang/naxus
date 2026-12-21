@@ -1,0 +1,8 @@
+import { Store } from './store.nx';
+class Service {
+  constructor(private store: Store) {}
+  find(id: int): int {
+    if (id > 0) { return this.store.find(id); }
+    return 0;
+  }
+}

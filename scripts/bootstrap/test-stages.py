@@ -76,7 +76,7 @@ def main():
         argv = list(map(str, args))
         start = time.monotonic()
         p = subprocess.run((sandbox if isolated else []) + argv, cwd=cwd, env=env if isolated else None,
-                           capture_output=True, text=True, timeout=240)
+                           capture_output=True, text=True, timeout=600 if "--release" in argv else 240)
         report["commands"].append(dict(argv=argv, cwd=str(cwd), isolated=isolated, elapsed=time.monotonic()-start,
                                        code=p.returncode, stdout=p.stdout, stderr=p.stderr))
         save()

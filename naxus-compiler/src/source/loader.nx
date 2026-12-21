@@ -1,3 +1,5 @@
+import { NodeStream } from '../syntax/ast/node-stream.nx';
+import { Node } from '../syntax/ast/node.nx';
 import { Path } from '@naxus/path/path';
 import { Files } from '@naxus/io/files';
 import { Lexer } from '../syntax/lexer/lexer.nx';
@@ -8,7 +10,7 @@ import { Declaration } from './declaration.nx';
 import { SourceGraph } from './source-graph.nx';
 
 class Loader {
-  constructor(private files: Files, private paths: Path, private lexer: Lexer, private parser: Parser) {}
+  constructor(private stream: NodeStream, private files: Files, private paths: Path, private lexer: Lexer, private parser: Parser) {}
 
   declare(graph: SourceGraph, id: int, source: string, token: Token): boolean {
     let name = source.substring(token.start, token.end);
@@ -65,8 +67,29 @@ class Loader {
   }
 
   visit(graph: SourceGraph, input: string, packages: string, depth: int): int {
+    let options = new List<string> {};
+    return this.configured(graph, input, packages, depth, options);
+  }
+
+  tree(options: List<string>, path: string, source: string, tokens: List<Token>, nodes: List<Node>): boolean {
+    for (let j = 0; j < options.length(); j = j + 2) {
+      if (options[j] == "tree/" + path) {
+        if (options[j + 1] == source) {
+          return this.stream.read(options[j + 3], tokens.length(), nodes);
+        }
+      }
+    }
+    this.parser.parseInto(tokens, nodes);
+    return true;
+  }
+
+  configured(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>): int {
     let path = this.paths.canonical(input);
-    if (this.allowed(path) == false) { console.log("missing", input); return -1; }
+    let suite = false;
+    for (let k = 0; k < options.length(); k = k + 2) {
+      if (options[k] == "/suite") { if (options[k + 1] == path) { suite = true; } }
+    }
+    if (suite == false) { if (this.allowed(path) == false) { console.log("missing", input); return -1; } }
     let known = graph.find(path);
     if (known >= 0) {
       if (graph.loaded(known)) { return known; }
@@ -74,10 +97,38 @@ class Loader {
       return -1;
     }
     if (depth > 128) { console.log("import depth", path); return -1; }
-    let source = this.files.readText(path);
+    let sourcePath = path;
+    let cursor = 0;
+    for (let j = 0; j < options.length(); j = j + 2) {
+      if (options[j] == "complete/" + path) {
+        let offset = options[j + 1];
+        for (let n = 0; n < offset.length(); n = n + 1) { cursor = cursor * 10 + offset.codePointAt(n) - 48; }
+      }
+      if (options[j] == "/diagnostics") { console.log("source", path); }
+      if (options[j] == "buffer/" + path) { sourcePath = options[j + 1]; }
+    }
+    let source = this.files.readText(sourcePath);
+    for (let k = 0; k < options.length(); k = k + 2) {
+      if (options[k].startsWith("source/")) {
+        if (options[k] == "source/" + path) { source = options[k + 1]; }
+      }
+    }
+    // Repair only an unfinished member in a completion request. The original
+    // buffer and the separate diagnostics request always retain the real text.
+    if (cursor > 0) {
+      if (cursor <= source.length()) {
+        if (source.codePointAt(cursor - 1) == 46) {
+          let insert = true;
+          if (cursor < source.length()) { if (this.lexer.isIdentifierStart(source.codePointAt(cursor))) { insert = false; } }
+          if (insert) { source = source.substring(0, cursor) + "__completion" + source.substring(cursor, source.length()); }
+        }
+      }
+    }
     let id = graph.begin(path, source);
     let tokens = this.lexer.tokenize(source);
-    let nodes = this.parser.parse(tokens);
+    let nodes = new List<Node> {};
+    if (suite) { this.parser.suiteInto(source, tokens, nodes); }
+    else { if (this.tree(options, path, source, tokens, nodes) == false) { return -1; } }
     graph.remember(tokens, nodes);
     let root = nodes.length() - 1;
     if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
@@ -89,9 +140,28 @@ class Loader {
       }
     } else {
       let identifier = tokens[nodes[root].token];
-      if (source.substring(identifier.start, identifier.end) != this.expected(path)) {
-        console.log("expected", path, this.expected(path));
-        return -1;
+      if (suite) {
+        for (let k = 0; k < nodes.length(); k = k + 1) {
+          if (nodes[k].kind == NodeKind.Invoke) {
+            if (graph.wordAt(id, k) == "equal") {
+              let count = 0;
+              for (let p = nodes[k].right; p >= 0; p = nodes[p].left) { count = count + 1; }
+              if (count != 2) { console.log("parse", tokens[nodes[k].token].start); return -1; }
+            }
+          }
+        }
+      } else {
+        if (source.substring(identifier.start, identifier.end) != this.expected(path)) {
+          console.log("expected", path, this.expected(path));
+          return -1;
+        }
+      }
+      for (let k = 0; k < options.length(); k = k + 2) {
+        if (options[k].startsWith("provider/")) {
+          if (options[k] == "provider/" + source.substring(identifier.start, identifier.end)) {
+            if (options[k + 1] != path) { console.log("ambiguous test provider", path); return -1; }
+          }
+        }
       }
       if (this.declare(graph, id, source, identifier) == false) { return -1; }
     }
@@ -99,42 +169,75 @@ class Loader {
       if (nodes[i].kind == NodeKind.Import) {
         let token = tokens[nodes[i].token];
         let spec = source.substring(token.start + 1, token.end - 1);
-        let names = nodes[i].left;
-        let file = this.resolve(path, spec, packages, names < 0);
-        if (file == "") { console.log("invalid", path, spec); return -1; }
-        if (names < 0) {
-          let entries = this.files.list(file);
-          for (let k = 0; k < entries.length(); k = k + 1) {
-            let entry = entries[k];
-            if (entry.isFile) {
-              if (this.allowed(entry.name)) {
-                let child = this.visit(graph, file + "/" + entry.name, packages, depth + 1);
-                if (child < 0) { return -1; }
-                if (graph.connect(id, child, spec, "*", token.start, token.end) == false) { return -1; }
+        let builtin = false;
+        if (suite) { if (spec == "@naxus/test") { builtin = true; } }
+        if (builtin == false) {
+          let names = nodes[i].left;
+          let file = this.resolve(path, spec, packages, names < 0);
+          if (file == "") {
+            let base = "";
+            for (let j = 0; j < options.length(); j = j + 2) {
+              if (options[j] == "/root") { base = options[j + 1]; }
+            }
+            for (let k = 0; k < options.length(); k = k + 2) {
+              let key = options[k];
+              if (key.startsWith("paths/")) {
+                let alias = key.substring(6, key.length());
+                if (("/" + spec + "/").contains("/../") == false) {
+                  if ((spec + "/").startsWith(alias + "/")) {
+                    file = base + "/" + options[k + 1] + spec.substring(alias.length(), spec.length());
+                    if (names >= 0) { if (file.endsWith(".nx") == false) { file = file + ".nx"; } }
+                  }
+                }
               }
             }
+            if (file == "") { console.log("invalid", path, spec); return -1; }
           }
-        } else {
-          let target = -1;
-          if (spec != "@naxus/http") {
-            target = this.visit(graph, file, packages, depth + 1);
-            if (target < 0) { return -1; }
-          }
-          for (let n = names; n >= 0; n = nodes[n].left) {
-            let key = tokens[nodes[nodes[n].right].token];
-            let name = source.substring(key.start, key.end);
-            if (spec == "@naxus/http") {
-              let unit = "";
-              if (name == "Controller") { unit = "controller"; }
-              if (name == "Get") { unit = "get"; }
-              if (name == "Post") { unit = "post"; }
-              if (name == "HttpRequest") { unit = "http-request"; }
-              if (name == "HttpResponse") { unit = "http-response"; }
-              if (unit == "") { console.log("unknown export", spec, name); return -1; }
-              target = this.visit(graph, packages + "/" + spec + "/" + unit + ".nx", packages, depth + 1);
+          if (names < 0) {
+            let entries = this.files.list(file);
+            for (let k = 0; k < entries.length(); k = k + 1) {
+              let entry = entries[k];
+              if (entry.isFile) {
+                if (this.allowed(entry.name)) {
+                  let child = this.configured(graph, file + "/" + entry.name, packages, depth + 1, options);
+                  if (child < 0) { return -1; }
+                  if (graph.connect(id, child, spec, "*", token.start, token.end) == false) { return -1; }
+                }
+              }
+            }
+          } else {
+            let target = -1;
+            let barrel = false;
+            if (spec == "@naxus/http") { barrel = true; }
+            if (spec == "@naxus/app") { barrel = true; }
+            if (barrel == false) {
+              target = this.configured(graph, file, packages, depth + 1, options);
               if (target < 0) { return -1; }
             }
-            if (graph.connect(id, target, spec, name, key.start, key.end) == false) { return -1; }
+            for (let n = names; n >= 0; n = nodes[n].left) {
+              let key = tokens[nodes[nodes[n].right].token];
+              let name = source.substring(key.start, key.end);
+              if (barrel) {
+                let unit = "";
+                if (spec == "@naxus/app") {
+                  if (name == "Application") { unit = "application"; }
+                  if (name == "Module") { unit = "module"; }
+                } else {
+                  if (name == "HttpServer") { unit = "http-server"; }
+                  if (name == "ProvideHttp") { unit = "provide-http"; }
+                  if (name == "HttpOptions") { unit = "http-options"; }
+                  if (name == "Controller") { unit = "controller"; }
+                  if (name == "Get") { unit = "get"; }
+                  if (name == "Post") { unit = "post"; }
+                  if (name == "HttpRequest") { unit = "http-request"; }
+                  if (name == "HttpResponse") { unit = "http-response"; }
+                }
+                if (unit == "") { console.log("unknown export", spec, name); return -1; }
+                target = this.configured(graph, packages + "/" + spec + "/" + unit + ".nx", packages, depth + 1, options);
+                if (target < 0) { return -1; }
+              }
+              if (graph.connect(id, target, spec, name, key.start, key.end) == false) { return -1; }
+            }
           }
         }
       }

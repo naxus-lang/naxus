@@ -1,12 +1,60 @@
+import { NodeKind } from '../ast/node-kind.nx';
+import { SyntaxError } from './syntax-error.nx';
 import { ParseSession } from './parse-session.nx';
 import { Token } from '../lexer/token.nx';
 import { Node } from '../ast/node.nx';
 
 class Parser {
   parse(tokens: List<Token>): List<Node> {
-    let session = new ParseSession { pos: 0, depth: 0, height: 0 };
     let nodes = new List<Node> {};
-    session.sourceFile(tokens, nodes);
+    this.parseInto(tokens, nodes);
     return nodes;
+  }
+
+  parseInto(tokens: List<Token>, nodes: List<Node>): void {
+    let session = new ParseSession { pos: 0, depth: 0, height: 0, suite: 0 };
+    session.sourceFile(tokens, nodes);
+  }
+
+  // Only test source files admit @Mock() constructor parameters. Preserve the
+  // original tokens and offsets for editor operations and suite discovery.
+  suiteInto(text: string, tokens: List<Token>, nodes: List<Node>): void {
+    let session = new ParseSession { pos: 0, depth: 0, height: 0, suite: 1 };
+    session.sourceFile(tokens, nodes);
+    let mock = false;
+    let deadline = false;
+    for (let i = 0; i < nodes.length(); i = i + 1) {
+      let n = nodes[i];
+      if (n.kind == NodeKind.Import) {
+        let path = tokens[n.token];
+        if (text.substring(path.start + 1, path.end - 1) == "@naxus/test") {
+          for (let j = n.left; j >= 0; j = nodes[j].left) {
+            let key = tokens[nodes[nodes[j].right].token];
+            let name = text.substring(key.start, key.end);
+            if (name == "Mock") { mock = true; }
+            if (name == "Timeout") { deadline = true; }
+          }
+        }
+      }
+      if (n.kind == NodeKind.Decorator) {
+        let key = tokens[n.token];
+        if (text.substring(key.start, key.end) == "Timeout") {
+          if (deadline == false) { throw new SyntaxError { phase: "parse", offset: key.start }; }
+        }
+      }
+      if (n.kind == NodeKind.Param) {
+        if (n.right >= 0) {
+          let attrs = nodes[n.right];
+          let tag = nodes[attrs.right];
+          let key = tokens[tag.token];
+          let valid = mock;
+          if (attrs.left >= 0) { valid = false; }
+          if (text.substring(key.start, key.end) != "Mock") { valid = false; }
+          if (tag.left < 0) { valid = false; }
+          else { if (nodes[tag.left].left >= 0) { valid = false; } }
+          if (valid == false) { throw new SyntaxError { phase: "parse", offset: key.start }; }
+        }
+      }
+    }
   }
 }

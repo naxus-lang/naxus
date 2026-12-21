@@ -21,11 +21,13 @@ static int argument(char *dest, const NaxusString *s) {
     return 1;
 }
 
+#include "naxus_driver.h"
+
 int64_t nx_bootstrap_emit(const NaxusString *library, const NaxusString *version,
                           const NaxusString *input, const NaxusString *output, int64_t level) {
     char path[PATH_MAX], expected[PATH_MAX], src[PATH_MAX], dst[PATH_MAX];
     if (!argument(path, library) || !argument(expected, version) ||
-        !argument(src, input) || !argument(dst, output) || (level != 0 && level != 2))
+        !argument(src, input) || !argument(dst, output) || (level < 0 || level > 3))
         return 1;
     void *handle = dlopen(path, RTLD_NOW | RTLD_LOCAL);
     if (!handle) {
@@ -48,11 +50,12 @@ int64_t nx_bootstrap_link(const NaxusString *input, const NaxusString *output,
                           int64_t level, const NaxusString *inputs) {
     char src[PATH_MAX], dest[PATH_MAX], plan[PATH_MAX * 32];
     if (!argument(src, input) || src[0] != '/' || !argument(dest, output) ||
-        dest[0] != '/' || (level != 0 && level != 2) || !inputs ||
+        dest[0] != '/' || (level < 0 || level > 3) || !inputs ||
         inputs->len >= sizeof plan || memchr(inputs->data, 0, inputs->len)) return 1;
     memcpy(plan, inputs->data, inputs->len);
     plan[inputs->len] = 0;
-    char *args[64] = {"/usr/bin/clang", level ? "-O2" : "-O0", "-Wl,-reproducible", src};
+    char *levels[] = {"-O0", "-O1", "-O2", "-O3"};
+    char *args[64] = {"/usr/bin/clang", levels[level], "-Wl,-reproducible", src};
     int n = 4;
     char *next = plan, *arg;
     while ((arg = strsep(&next, "|"))) {

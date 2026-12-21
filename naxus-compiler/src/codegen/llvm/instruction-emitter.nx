@@ -80,11 +80,11 @@ class InstructionEmitter {
     if (op == "argc") { return assign + "call i64 @nx_process_count() "; }
     if (op == "argv") { return assign + "call ptr @nx_process_arg(i64 " + operands[v.left] + ") "; }
     if (op == "loop") { return this.control(v, id, operands); }
+    if (op.startsWith("native:")) { return this.calls.nativeCall(v, values, operands, rows, name, id); }
     if (v.left < 0) { return ""; }
     if (op.startsWith("c:")) { return this.foreign.call(values, index, operands, rows); }
     if (op == "transfer") { return "store ptr null, ptr %owned" + this.format.id(v.left) + " "; }
     if (op == "argument") { return ""; }
-    if (op.startsWith("native:")) { return this.calls.nativeCall(v, values, operands, rows, name, id); }
     if (op == "range") { return ""; }
     if (op == "variant") {
       let ty = this.format.typeName(v.typeName, rows);

@@ -42,6 +42,15 @@ class BodyEmitter {
   }
 
   emit(values: List<CheckedValue>, root: int): string {
+    return this.instrumented(values, root, false);
+  }
+
+  instrumented(values: List<CheckedValue>, root: int, coverage: boolean): string {
+    let parts = new List<string> {};
+    return this.generate(values, root, coverage, false, parts, false);
+  }
+
+  generate(values: List<CheckedValue>, root: int, coverage: boolean, split: boolean, parts: List<string>, hosted: boolean): string {
     // Decimal uses the immutable string ABI after overload resolution.
     let decimalRuntime = false;
     for (let j = 0; j < values.length(); j = j + 1) {
@@ -73,6 +82,8 @@ class BodyEmitter {
     }
     let operands = new List<string> {};
     let header = "";
+    let tests = false;
+    if (coverage) { header = "declare void @nx_test_cover(i64) "; }
     let slots = "";
     let cleanup = "";
     let trapCleanup = "";
@@ -121,7 +132,7 @@ class BodyEmitter {
       let value = values[i];
       let id = this.format.id(i);
       let name = "%v" + id;
-      if (value.left < 0) { name = value.op; }
+      if (value.left < 0) { if (value.op.startsWith("native:") == false) { name = value.op; } }
       if (value.op.startsWith("threads:")) { threads = true; fallible = true; }
       if (value.op == "threads:spawn") { slots = slots + "%frame" + id + " = alloca [" + this.format.id(values.length()) + " x ptr] "; }
       if (value.op == "threads:batch") {
@@ -320,6 +331,7 @@ class BodyEmitter {
       }
       if (value.op == "native:nx_path_canonical") { path = true; }
       if (value.op.startsWith("native:nx_io_")) { io = true; }
+      if (value.op.startsWith("native:nx_test_")) { tests = true; }
       if (value.op.startsWith("native:nx_bootstrap_")) { backend = true; }
       if (value.op == "file field") { io = true; }
       if (value.op == "read") {
@@ -377,6 +389,7 @@ class BodyEmitter {
         if (this.records.owns(rows, value.typeName)) { parameters = parameters + ", ptr %recordOut"; }
         if (value.typeName.startsWith("Array:")) { parameters = parameters + ", ptr %output"; }
         let piece = "define internal " + ty + " @" + this.format.symbol(symbol.substring(7, symbol.length())) + "(ptr %self" + parameters + ", ptr %failed) { entry: " + methodSlots;
+        if (coverage) { piece = piece + "call void @nx_test_cover(i64 " + this.format.id(methodStart) + ") "; }
         if (ty != "void") { piece = piece + "%answer = alloca " + ty + " "; }
         for (let k = methodStart + 1; k < i; k = k + 1) {
           if (values[k].op == "threads:begin") { k = this.workerEnd(values, k); }
@@ -418,7 +431,12 @@ class BodyEmitter {
           piece = piece + "ret " + ty + " zeroinitializer ";
         }
         piece = piece + "oom: %cause = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 -1, ptr %cause store i1 true, ptr %failed br label %propagate bounds: store i1 true, ptr %failed br label %propagate trap: call void @llvm.trap() unreachable } ";
-        methods = methods + piece;
+        if (split) {
+          let splitName = this.format.symbol(symbol.substring(7, symbol.length()));
+          parts.add(splitName);
+          parts.add("declare " + ty + " @" + splitName + "(ptr %self" + parameters + ", ptr %failed) ");
+          parts.add("define " + piece.substring(16, piece.length()));
+        } else { methods = methods + piece; }
         methodStart = -1;
         entry = i + 1;
       }
@@ -633,8 +651,12 @@ class BodyEmitter {
       cleanup = cleanup + "dispose: %payload = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 1 %record = load ptr, ptr %payload call void @drop.IoError(ptr %record) call void @free(ptr %record) br label %done done: ";
     }
     let main = "define i32 @main() { entry: ";
+    if (tests) {
+      header = header + "declare void @nx_test_hit(i64) declare i64 @nx_test_hits(i64) declare void @nx_test_fail(ptr) declare void @nx_test_unstubbed(ptr) declare double @nx_test_status() ";
+      if (coverage == false) { header = header + "declare void @nx_test_cover(i64) "; }
+    }
     if (backend) {
-      header = header + "declare i64 @nx_bootstrap_emit(ptr, ptr, ptr, ptr, i64) declare i64 @nx_bootstrap_link(ptr, ptr, i64, ptr) ";
+      header = header + "declare i64 @nx_bootstrap_emit(ptr, ptr, ptr, ptr, i64) declare i64 @nx_bootstrap_link(ptr, ptr, i64, ptr) declare ptr @nx_bootstrap_info(ptr, ptr, ptr) declare i64 @nx_bootstrap_fs(ptr, ptr, ptr, i64) ";
     }
     if (decimalRuntime) {
       header = header + "declare i32 @naxus_decimal_cmp(ptr, ptr) declare ptr @naxus_decimal_calc(i32, ptr, ptr, i64, i32, ptr) declare ptr @naxus_decimal_from_int(i64, i32) declare ptr @naxus_decimal_parse(ptr) ";
@@ -655,6 +677,11 @@ class BodyEmitter {
       header = header + "declare void @nx_process_init(i32, ptr) declare i64 @nx_process_count() declare ptr @nx_process_arg(i64) ";
       main = "define i32 @main(i32 %argc, ptr %argv) { entry: call void @nx_process_init(i32 %argc, ptr %argv) ";
     }
+    if (hosted) {
+      if (process) { return ""; }
+      main = "define i32 @naxus_run(ptr %out) { entry: %invalid = icmp eq ptr %out, null br i1 %invalid, label %reject, label %start reject: ret i32 -1 start: ";
+    }
+    if (split) { parts.add(header + definitions); }
     let ir = header + definitions + methods + main + "%answer = alloca double " + slots;
     for (let j = entry; j < values.length(); j = j + 1) {
       if (values[j].op == "threads:begin") { j = this.workerEnd(values, j); }
@@ -662,7 +689,9 @@ class BodyEmitter {
           for (; values[j].op != "rx:callback"; j = j + 1) {}
         } else { ir = ir + this.instructions.instruction(values, j, operands, rows); }
     }
-    ir = ir + "store double " + operands[root] + ", ptr %answer br label %return return: %value = load double, ptr %answer %exit = fptosi double %value to i32 ";
+    ir = ir + "store double " + operands[root] + ", ptr %answer br label %return return: %value = load double, ptr %answer ";
+    if (hosted) { ir = ir + "store double %value, ptr %out %exit = add i32 0, 0 "; }
+    else { ir = ir + "%exit = fptosi double %value to i32 "; }
     if (fallible) {
       ir = ir + "br label %success success: br label %cleanup ";
       let traps = lists;

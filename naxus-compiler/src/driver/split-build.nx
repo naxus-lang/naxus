@@ -1,0 +1,103 @@
+import { Host } from '../native/host.nx';
+import { Numbers } from '../codegen/llvm/numbers.nx';
+import { Emitter } from '../codegen/llvm/emitter.nx';
+import { BodyEmitter } from '../codegen/llvm/body-emitter.nx';
+import { CheckedValue } from '../ir/checked-value.nx';
+import { Path } from '@naxus/path/path';
+import { Files } from '@naxus/io/files';
+
+class SplitBuild {
+  constructor(private host: Host, private numbers: Numbers, private files: Files, private paths: Path, private emitter: Emitter, private body: BodyEmitter) {}
+
+  slot(parts: List<string>, offset: int, count: int, policy: string): int {
+    let name = parts[offset];
+    if (policy == "di") {
+      let dot = name.indexOf(".");
+      if (dot > 0) { name = name.substring(0, dot); }
+    }
+    if (policy == "calls") {
+      for (let i = 0; i < offset; i = i + 3) {
+        if (parts[offset + 2].contains("@" + parts[i] + "(")) { name = parts[i]; i = offset; }
+      }
+    }
+    let hash = 0;
+    for (let j = 0; j < name.length(); j = j + 1) { hash = (hash * 31 + name.codePointAt(j)) % count; }
+    return hash;
+  }
+
+  inventory(directory: string, stage: string, header: string): boolean {
+    let entries = this.files.list(directory);
+    let stamp = directory + "/.naxus-units";
+    let count = 0;
+    if (this.host.perform("absent", stamp, "", 0) != 0) {
+      if (this.host.perform("regular", stamp, "", 0) != 0) { return false; }
+      let expected = this.files.readText(stamp);
+      if (expected.startsWith(header) == false) { return false; }
+      count = (expected.length() - header.length()) / 65;
+      if (count < 2) { return false; }
+      if (count > 64) { return false; }
+      let text = header;
+      for (let i = 0; i < count; i = i + 1) {
+        let file = directory + "/unit" + this.numbers.decimal(i) + ".ll";
+        if (this.host.perform("regular", file, "", 0) != 0) { return false; }
+        let hash = this.host.info("hash", file);
+        if (hash == "") { return false; }
+        text = text + hash + this.host.line();
+      }
+      if (text != expected) { return false; }
+    }
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let entry = entries[i];
+      if (entry.isSymlink) { return false; }
+      if (entry.isFile == false) { return false; }
+      let owned = false;
+      if (entry.name == ".naxus-units") { owned = true; }
+      for (let j = 0; j < count; j = j + 1) {
+        if (entry.name == "unit" + this.numbers.decimal(j) + ".ll") { owned = true; }
+      }
+      // Link unrelated files into the new directory. A name collision with
+      // a newly requested unit fails before the directory swap.
+      if (owned == false) {
+        if (this.host.perform("retain", directory + "/" + entry.name, stage + "/" + entry.name, 0) != 0) { return false; }
+      }
+    }
+    return true;
+  }
+
+  write(entry: string, dest: string, count: int, policy: string, values: List<CheckedValue>, root: int): int {
+    let parent = this.paths.canonical(this.paths.parent(dest));
+    if (parent == "") { return 1; }
+    let header = "naxus-units-v1 " + this.host.info("digest", this.paths.canonical(entry)) + this.host.line();
+    let manifest = header;
+    let stage = this.host.info("stage", parent);
+    if (stage == "") { return 1; }
+    let parts = new List<string> {};
+    let main = "";
+    let ordinary = true;
+    if (values[root].op == "application") { ordinary = false; }
+    if (values[root].typeName == "string") { ordinary = false; }
+    if (ordinary) { main = this.body.generate(values, root, false, true, parts, false); }
+    else { main = this.emitter.emit(values, root); parts.add(""); }
+    let slots = new List<int> {};
+    for (let i = 0; i < parts.length() - 1; i = i + 3) { slots.add(this.slot(parts, i, count, policy)); }
+    for (let unit = 0; unit < count; unit = unit + 1) {
+      let ir = parts[parts.length() - 1];
+      if (unit == 0) { ir = main; }
+      for (let j = 0; j < slots.length(); j = j + 1) {
+        let part = j * 3 + 1;
+        if (slots[j] == unit) { part = part + 1; }
+        ir = ir + " " + parts[part];
+      }
+      this.files.writeText(stage + "/unit" + this.numbers.decimal(unit) + ".ll", ir);
+      manifest = manifest + this.host.info("digest", ir) + this.host.line();
+    }
+    this.files.writeText(stage + "/.naxus-units", manifest);
+    let replace = 0;
+    if (this.host.perform("absent", dest, "", 0) != 0) {
+      if (this.host.perform("directory", dest, "", 0) != 0) { return 1; }
+      if (this.inventory(dest, stage, header) == false) { console.log("unmanaged output", dest); return 1; }
+      replace = 1;
+    }
+    return this.host.perform("swap", stage, dest, replace);
+  }
+}

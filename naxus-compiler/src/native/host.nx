@@ -1,0 +1,13 @@
+import { nx_bootstrap_info, nx_bootstrap_fs } from './bootstrap-ffi.nx';
+
+// The platform returns a borrowed view. Copy it at this method boundary.
+class Host {
+  info(op: string, value: string): string { return nx_bootstrap_info(op, value, ""); }
+  perform(op: string, file: string, argument: string, mode: int): int {
+    return nx_bootstrap_fs(op, file, argument, mode);
+  }
+  exists(path: string): boolean {
+    return nx_bootstrap_fs("file", path, "", 0) == 0;
+  }
+  line(): string { return nx_bootstrap_info("newline", "", ""); }
+}

@@ -1,0 +1,7 @@
+struct TestCase {
+  name: string;
+  kind: string;
+  source: string;
+  server: string;
+  timeout: int;
+}

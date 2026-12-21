@@ -728,3 +728,7 @@ run = """
 (cd naxus-compiler && ../target/debug/naxus build && ../target/debug/naxus build --release)
 python3 -B -m scripts.compatibility.compat "$@"
 """
+
+[tasks.check-bootstrap-sdk]
+description = "隔離した mise に開発 SDK と公開 2 版を導入し、復旧と CLI の互換性を検査"
+run = "python3 -B scripts/bootstrap/check-sdk.py"

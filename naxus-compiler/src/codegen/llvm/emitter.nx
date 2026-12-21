@@ -11,6 +11,16 @@ class Emitter {
     return data + "declare i32 @puts(ptr) define i32 @main() { call i32 @puts(ptr @text) ret i32 0 }";
   }
 
+  hosted(values: List<CheckedValue>, root: int): string {
+    if (values[root].typeName != "double") { return ""; }
+    let parts = new List<string> {};
+    return this.body.generate(values, root, false, false, parts, true);
+  }
+
+  covered(values: List<CheckedValue>, root: int): string {
+    return this.body.instrumented(values, root, true);
+  }
+
   emit(values: List<CheckedValue>, root: int): string {
     if (values[root].op == "application") { return this.application.emit(values); }
     if (values[root].typeName == "string") { return this.stringMain(values[root].op); }

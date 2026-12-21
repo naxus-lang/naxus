@@ -1,0 +1,149 @@
+import { Probe } from './probe.nx';
+import { Host } from '../native/host.nx';
+import { Numbers } from '../codegen/llvm/numbers.nx';
+import { Manifest } from '../project/manifest.nx';
+
+class CoverageReport {
+  constructor(private host: Host, private numbers: Numbers, private manifest: Manifest) {}
+
+  encode(items: List<Probe>): string {
+    let out = "";
+    let last = "";
+    let lf = this.host.line();
+    for (let i = 0; i < items.length(); i = i + 1) {
+      let item = items[i];
+      if (last != item.path) {
+        if (item.path.contains(lf)) { return ""; }
+        out = out + "/" + item.path + lf;
+        last = item.path;
+      }
+      out = out + this.numbers.decimal(item.kind) + this.numbers.decimal(item.line) + lf;
+    }
+    return out;
+  }
+
+  decode(text: string, items: List<Probe>, hits: List<int>): boolean {
+    let start = 0;
+    let path = "";
+    for (let i = 0; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) == 10) {
+        if (i <= start + 1) { return false; }
+        let kind = text.codePointAt(start) - 48;
+        let value = text.substring(start + 1, i);
+        if (kind == -1) { path = value; }
+        else {
+          if (kind < 1) { return false; }
+          if (kind > 3) { return false; }
+          if (path == "") { return false; }
+          let line = this.manifest.number(value, 100000000);
+          if (line < 1) { return false; }
+          items.add(new Probe { path: path, kind: kind, line: line });
+          hits.add(0);
+        }
+        start = i + 1;
+      }
+    }
+    return start == text.length();
+  }
+
+  merge(text: string, hits: List<int>): boolean {
+    let first = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) == 10) {
+        let id = this.manifest.number(text.substring(first, i), 100000000);
+        if (id < 0) { return false; }
+        if (id >= 1000000) {
+          let index = id - 1000000;
+          if (index >= hits.length()) { return false; }
+          hits[index] = 1;
+        }
+        first = i + 1;
+      }
+    }
+    return first == text.length();
+  }
+
+  cell(n: int, total: int, ratio: boolean): string {
+    if (total == 0) { return "-"; }
+    if (ratio) { return this.numbers.decimal(n) + "/" + this.numbers.decimal(total); }
+    if (n == 0) { return "0%"; }
+    if (n == total) { return "100%"; }
+    let value = (n * 1000 + total / 2) / total;
+    if (value >= 1000) { return ">99.9%"; }
+    if (value == 0) { return "<0.1%"; }
+    let s = this.numbers.decimal(value / 10);
+    if (value % 10 != 0) { s = s + "." + this.numbers.decimal(value % 10); }
+    return s + "%";
+  }
+
+  blank(): List<int> {
+    let counts = new List<int> {};
+    for (let i = 0; i < 8; i = i + 1) { counts.add(0); }
+    return counts;
+  }
+
+  record(counts: List<int>, kind: int, hit: int): void {
+    counts[kind] = counts[kind] + hit;
+    counts[kind + 4] = counts[kind + 4] + 1;
+  }
+
+  row(label: string, counts: List<int>, missed: string, ratio: boolean): string {
+    let result = label;
+    for (let j = 0; j < 4; j = j + 1) {
+      result = result + " │ " + this.cell(counts[j], counts[j + 4], ratio);
+    }
+    return result + " │ " + missed + this.host.line();
+  }
+
+  adjacent(lines: List<int>, i: int): boolean {
+    if (i + 1 >= lines.length()) { return false; }
+    return lines[i + 1] == lines[i] + 1;
+  }
+
+  same(items: List<Probe>, i: int, path: string, line: int): boolean {
+    if (i >= items.length()) { return false; }
+    if (items[i].path != path) { return false; }
+    if (line < 0) { return true; }
+    return items[i].line == line;
+  }
+
+  uncovered(lines: List<int>): string {
+    let result = "";
+    for (let i = 0; i < lines.length(); i = i + 1) {
+      if (result != "") { result = result + ", "; }
+      let first = lines[i];
+      result = result + this.numbers.decimal(first);
+      for (; this.adjacent(lines, i); ) {
+        i = i + 1;
+      }
+      if (lines[i] != first) { result = result + "-" + this.numbers.decimal(lines[i]); }
+    }
+    return result;
+  }
+
+  render(items: List<Probe>, hits: List<int>): string {
+    let result = "File │ Lines │ Funcs │ Stmts │ Branches │ Uncovered Lines" + this.host.line();
+    let total = this.blank();
+    let i = 0;
+    for (; i < items.length(); ) {
+      let path = items[i].path;
+      let counts = this.blank();
+      let missed = new List<int> {};
+      for (; this.same(items, i, path, -1); ) {
+        let line = items[i].line;
+        let reached = -1;
+        for (; this.same(items, i, path, line); ) {
+          let k = items[i].kind;
+          this.record(counts, k, hits[i]);
+          if (k == 2) { if (hits[i] > reached) { reached = hits[i]; } }
+          i = i + 1;
+        }
+        if (reached >= 0) { this.record(counts, 0, reached); }
+        if (reached == 0) { missed.add(line); }
+      }
+      result = result + this.row(path, counts, this.uncovered(missed), false);
+      for (let j = 0; j < 8; j = j + 1) { total[j] = total[j] + counts[j]; }
+    }
+    return result + this.row("All files", total, "", false) + this.row("Covered", total, "", true);
+  }
+}

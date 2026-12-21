@@ -1,0 +1,140 @@
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { Layouts } from '../semantic/body/layouts.nx';
+import { Member } from '../semantic/body/member.nx';
+import { Declarations } from '../semantic/application/declarations.nx';
+import { Manifest } from '../project/manifest.nx';
+import { Numbers } from '../codegen/llvm/numbers.nx';
+import { Host } from '../native/host.nx';
+
+class Inspection {
+  constructor(private decl: Declarations, private layouts: Layouts, private config: Manifest, private numbers: Numbers, private host: Host) {}
+
+  constructorNode(g: SourceGraph, f: int): int {
+    for (let p = this.decl.body(g, f); p >= 0; p = g.nodeAt(f, p).left) {
+      let item = g.nodeAt(f, p).right;
+      if (g.nodeAt(f, item).kind == NodeKind.Constructor) { return item; }
+    }
+    return -1;
+  }
+
+  visit(g: SourceGraph, f: int, order: List<int>, active: string): boolean {
+    if (f < 0) { return false; }
+    for (let j = 0; j < order.length(); j = j + 1) { if (order[j] == f) { return true; } }
+    let name = g.wordAt(f, this.decl.inner(g, f, this.decl.root(g, f)));
+    if (active.contains("|" + name + "|")) { return false; }
+    let ctor = this.constructorNode(g, f);
+    let fields = new List<string> {};
+    if (ctor >= 0) {
+      for (let p = g.nodeAt(f, ctor).left; p >= 0; p = g.nodeAt(f, p).left) {
+        let arg = g.nodeAt(f, p).right;
+        fields.add(g.wordAt(f, g.nodeAt(f, arg).left));
+      }
+    }
+    for (let i = fields.length() - 1; i >= 0; i = i - 1) {
+      if (this.visit(g, g.named(fields[i]), order, active + name + "|") == false) { return false; }
+    }
+    order.add(f);
+    console.log("  " + name);
+    for (let i = fields.length() - 1; i >= 0; i = i - 1) { console.log("    └─ ctor → " + fields[i]); }
+    return true;
+  }
+
+  graph(g: SourceGraph): int {
+    let order = new List<int> {};
+    console.log("DI グラフ（App から ctor 閉包）");
+    if (this.visit(g, 0, order, "|") == false) { return 1; }
+    console.log(this.host.line() + "アリーナ配置");
+    let total = 0;
+    for (let i = 0; i < order.length(); i = i + 1) {
+      let f = order[i];
+      let name = g.wordAt(f, this.decl.inner(g, f, this.decl.root(g, f)));
+      let ctor = this.constructorNode(g, f);
+      let size = 0;
+      if (ctor >= 0) {
+        for (let p = g.nodeAt(f, ctor).left; p >= 0; p = g.nodeAt(f, p).left) { size = size + 8; }
+      }
+      if (size == 0) { size = 8; }
+      console.log("  " + name + " @ offset " + this.numbers.decimal(total) + " size " + this.numbers.decimal(size) + " bytes");
+      total = total + size;
+    }
+    console.log(this.host.line() + "合計: " + this.numbers.decimal(total) + " bytes");
+    return 0;
+  }
+
+  round(size: int, alignment: int): int { return (size + alignment - 1) / alignment * alignment; }
+
+  measure(fields: List<Member>, owner: string, depth: int, positions: List<string>, dimensions: List<int>): boolean {
+    if (depth > 64) { return false; }
+    let size = 0;
+    let align = 1;
+    let count = 0;
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let field = fields[i];
+      if (field.owner == "layout:align") {
+        if (field.name == owner) {
+          let value = this.config.number(field.typeName, 65536);
+          if (value > align) { align = value; }
+        }
+      }
+      if (field.owner == owner) {
+        count = count + 1;
+        let kind = field.typeName;
+        let width = 8;
+        let bound = 8;
+        if (kind == "boolean") { width = 1; bound = 1; }
+        if (kind == "u8") { width = 1; bound = 1; }
+        if (kind == "i32") { width = 4; bound = 4; }
+        if (kind == "u32") { width = 4; bound = 4; }
+        if (kind == "f32") { width = 4; bound = 4; }
+        if (kind.startsWith("Array:u8:")) {
+          width = this.config.number(kind.substring(9, kind.length()), 2147483647);
+          if (width < 0) { return false; }
+          bound = 1;
+        } else {
+          if (this.layouts.plain(kind) == false) {
+            if (kind != "string") {
+              let dims = new List<int> {};
+              let nested = new List<string> {};
+              if (this.measure(fields, kind, depth + 1, nested, dims) == false) { return false; }
+              width = dims[0];
+              bound = dims[1];
+            }
+          }
+        }
+        if (bound > align) { align = bound; }
+        size = this.round(size, bound);
+        positions.add("  " + field.name + " @ " + this.numbers.decimal(size));
+        size = size + width;
+      }
+    }
+    if (count == 0) { return false; }
+    if (size == 0) { size = 1; }
+    dimensions.add(this.round(size, align));
+    dimensions.add(align);
+    return true;
+  }
+
+  layout(g: SourceGraph): int {
+    let fields = new List<Member> {};
+    if (this.layouts.collect(g, 0, fields) == false) { return 1; }
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let field = fields[i];
+      let owner = field.owner;
+      if (field.position == 0) {
+        if (owner.contains(":") == false) {
+          let name = owner;
+          let dollar = owner.indexOf("$");
+          if (dollar >= 0) { name = owner.substring(0, dollar) + "_" + owner.substring(dollar + 1, owner.length()); }
+          let dims = new List<int> {};
+          let lines = new List<string> {};
+          if (this.measure(fields, owner, 0, lines, dims) == false) { return 1; }
+          let size = this.numbers.decimal(dims[0]);
+          console.log(name + " size=" + size + " align=" + this.numbers.decimal(dims[1]) + " stride=" + size);
+          for (let j = 0; j < lines.length(); j = j + 1) { console.log(lines[j]); }
+        }
+      }
+    }
+    return 0;
+  }
+}

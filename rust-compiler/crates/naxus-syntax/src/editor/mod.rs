@@ -31,7 +31,7 @@ pub struct Symbol {
     ty: String,
 }
 impl Symbol {
-    fn new(name: &str, kind: Kind, detail: &str) -> Self {
+    pub fn new(name: &str, kind: Kind, detail: &str) -> Self {
         Self {
             name: name.into(),
             detail: detail.into(),

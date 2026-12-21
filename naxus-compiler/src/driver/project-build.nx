@@ -1,0 +1,118 @@
+import { Files } from '@naxus/io/files';
+import { Host } from '../native/host.nx';
+import { Manifest } from '../project/manifest.nx';
+import { NativeBuild } from '../native/native-build.nx';
+import { Emitter } from '../codegen/llvm/emitter.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { CheckedValue } from '../ir/checked-value.nx';
+
+class ProjectBuild {
+  constructor(private host: Host, private manifest: Manifest, private files: Files, private emitter: Emitter, private native: NativeBuild) {}
+
+  profile(options: List<string>, mode: string): string {
+    let base = this.manifest.get(options, "build/output", "out");
+    return this.manifest.get(options, "build." + mode + "/output", base) + "/" + mode;
+  }
+
+  tree(root: string, dir: string, create: int): boolean {
+    if (this.host.perform("tree", root, dir, create) != 0) { console.log("unsafe output directory", dir); return false; }
+    return true;
+  }
+
+  clean(root: string, options: List<string>): int {
+    let targets = new List<string> {};
+    let name = this.manifest.get(options, "/name", "");
+    for (let i = 0; i < 2; i = i + 1) {
+      let mode = "debug";
+      if (i == 1) { mode = "release"; }
+      let dir = this.profile(options, mode);
+      if (this.tree(root, dir, 0) == false) { return 1; }
+      targets.add(root + "/" + dir + "/" + name);
+    }
+    if (this.tree(root, ".naxus/cache/self", 0) == false) { return 1; }
+    targets.add(root + "/.naxus/cache/self/main.ll");
+    targets.add(root + "/.naxus/cache/self/key");
+    if (this.tree(root, ".naxus/coverage", 0) == false) { return 1; }
+    targets.add(root + "/.naxus/coverage/methods.txt");
+    for (let j = 0; j < targets.length(); j = j + 1) {
+      if (this.host.perform("owned", targets[j], "", 0) != 0) { console.log("unmanaged output", targets[j]); return 1; }
+    }
+    for (let j = 0; j < targets.length(); j = j + 1) {
+      if (this.host.perform("clean", targets[j], "", 0) != 0) { return 1; }
+    }
+    return 0;
+  }
+
+  fingerprint(graph: SourceGraph, options: List<string>): string {
+    let key = this.host.info("hash", this.host.info("self", ""));
+    if (key == "") { return ""; }
+    for (let k = 0; k < options.length(); k = k + 2) {
+      if (options[k].startsWith("/") == false) {
+        key = this.host.info("digest", key + options[k]);
+        key = this.host.info("digest", key + options[k + 1]);
+      }
+    }
+    for (let j = 0; j < graph.size(); j = j + 1) {
+      key = this.host.info("digest", key + graph.path(j));
+      key = this.host.info("digest", key + graph.source(j));
+    }
+    return key;
+  }
+
+  compile(graph: SourceGraph, options: List<string>, values: List<CheckedValue>, result: int): string {
+    let root = this.manifest.get(options, "/root", "");
+    if (this.manifest.get(options, "/entry-mode", "main") != "main") { return this.emitter.hosted(values, result); }
+    if (this.manifest.get(options, "/cache", "") == "") { return this.emitter.emit(values, result); }
+    let cache = ".naxus/cache/self";
+    if (this.tree(root, cache, 1) == false) { return ""; }
+    let dir = root + "/" + cache;
+    let ir = dir + "/main.ll";
+    let stamp = dir + "/key";
+    if (this.host.perform("owned", ir, "", 0) != 0) { return ""; }
+    if (this.host.perform("owned", stamp, "", 0) != 0) { return ""; }
+    let key = this.fingerprint(graph, options);
+    if (key == "") { return ""; }
+    if (this.host.exists(ir)) {
+      if (this.host.exists(stamp)) {
+        if (this.files.readText(stamp) == key + this.host.info("hash", ir)) {
+          if (this.manifest.get(options, "/timings", "") != "") { console.log("IR cache hit"); }
+          return this.files.readText(ir);
+        }
+      }
+    }
+    if (this.manifest.get(options, "/timings", "") != "") { console.log("IR cache miss"); }
+    let source = this.emitter.emit(values, result);
+    let stage = this.host.info("stage", dir);
+    if (stage == "") { return ""; }
+    this.files.writeText(stage + "/main.ll", source);
+    this.files.writeText(stage + "/naxus", key + this.host.info("digest", source));
+    if (this.host.perform("publish", ir, stage, 1) != 0) { return ""; }
+    if (this.host.perform("publish", stamp, stage, 0) != 0) { return ""; }
+    return source;
+  }
+
+  build(args: List<string>, graph: SourceGraph, level: int, values: List<CheckedValue>, result: int, options: List<string>): int {
+    let root = this.manifest.get(options, "/root", "");
+    let mode = this.manifest.get(options, "/mode", "debug");
+    let dir = this.profile(options, mode);
+    let target = dir + "/" + this.manifest.get(options, "/name", "");
+    let exe = root + "/" + target;
+    if (this.tree(root, dir, 1) == false) { return 1; }
+    if (this.host.perform("owned", exe, "", 0) != 0) { console.log("unmanaged output", exe); return 1; }
+    let ir = this.compile(graph, options, values, result);
+    if (ir == "") { return 1; }
+    let stage = this.host.info("stage", root + "/" + dir);
+    if (stage == "") { return 1; }
+    let extra = this.manifest.get(options, "/links", "");
+    let status = this.native.generate(args[2], stage, level, ir, values, extra);
+    if (status != 0) { return status; }
+    if (this.tree(root, dir, 0) == false) { return 1; }
+    if (this.host.perform("publish", exe, stage, 0) != 0) { return 1; }
+    if (args[3] == "run") {
+      let offset = this.manifest.number(this.manifest.get(options, "/arguments", "0"), 65535);
+      return this.host.perform("run", exe, root, offset);
+    }
+    console.log(target);
+    return 0;
+  }
+}

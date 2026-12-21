@@ -1,0 +1,194 @@
+import { Files } from '@naxus/io/files';
+import { Declarations } from '../semantic/application/declarations.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { Token } from '../syntax/lexer/token.nx';
+
+// Positions use Unicode scalar indices. The client handles UTF-16 conversion.
+class Editor {
+  constructor(private files: Files, private decl: Declarations) {}
+
+  word(source: string, tokens: List<Token>, k: int): string {
+    if (k < 0) { return ""; }
+    if (k >= tokens.length()) { return ""; }
+    return source.substring(tokens[k].start, tokens[k].end);
+  }
+
+  symbol(g: SourceGraph, f: int, index: int, kind: string, key: string): int {
+    if (index < 0) { return 0; }
+    let name = g.wordAt(f, index);
+    if (name == "") { return 0; }
+    if (key != "") { if (name != key) { return 0; } }
+    let node = g.nodeAt(f, index);
+    let detail = name;
+    let params = new List<string> {};
+    if (kind == "method") {
+      let signature = g.nodeAt(f, node.left);
+      for (let p = signature.left; p >= 0; p = g.nodeAt(f, p).left) {
+        let param = g.nodeAt(f, p).right;
+        params.add(g.wordAt(f, param) + ": " + g.wordAt(f, g.nodeAt(f, param).left));
+      }
+      detail = g.wordAt(f, this.decl.inner(g, f, this.decl.root(g, f))) + "." + name + "(";
+      for (let i = params.length() - 1; i >= 0; i = i - 1) {
+        if (i < params.length() - 1) { detail = detail + ", "; }
+        detail = detail + params[i];
+      }
+      detail = detail + ")";
+      if (signature.right >= 0) { detail = detail + ": " + g.wordAt(f, signature.right); }
+    }
+    if (kind == "variable") {
+      let ty = g.wordAt(f, node.left);
+      if (ty == "") { ty = this.typeName(g, f, node.right); }
+      if (ty != "") { detail = name + ": " + ty; }
+    }
+    if (kind == "field") { detail = name + ": " + g.wordAt(f, node.left); }
+    let tokens = g.tokens(f);
+    console.log("symbol", kind, name, detail, g.path(f), tokens[node.token].start, params.length());
+    for (let i = params.length() - 1; i >= 0; i = i - 1) { console.log(params[i]); }
+    return 0;
+  }
+
+  members(g: SourceGraph, f: int, key: string, local: boolean): int {
+    if (f < 0) { return 0; }
+    for (let p = this.decl.body(g, f); p >= 0; p = g.nodeAt(f, p).left) {
+      let id = this.decl.inner(g, f, g.nodeAt(f, p).right);
+      let node = g.nodeAt(f, id);
+      if (node.kind == NodeKind.Constructor) {
+        if (local) {
+          for (let k = node.left; k >= 0; k = g.nodeAt(f, k).left) {
+            this.symbol(g, f, g.nodeAt(f, k).right, "field", key);
+          }
+        }
+      }
+      if (node.kind == NodeKind.Property) { this.symbol(g, f, id, "field", key); }
+      if (node.kind == NodeKind.Method) { this.symbol(g, f, id, "method", key); }
+    }
+    return 0;
+  }
+
+  typeName(g: SourceGraph, f: int, index: int): string {
+    if (index < 0) { return ""; }
+    let value = g.nodeAt(f, index);
+    if (value.kind == NodeKind.Invoke) {
+      let owner = this.decl.dependency(g, f, g.wordAt(f, value.left));
+      let target = g.named(owner);
+      if (target < 0) { return ""; }
+      let method = this.decl.find(g, target, this.decl.body(g, target), g.wordAt(f, index));
+      if (method < 0) { return ""; }
+      let fn = g.nodeAt(target, method);
+      let signature = g.nodeAt(target, fn.left);
+      if (signature.right >= 0) { return g.wordAt(target, signature.right); }
+      let ret = this.decl.single(g, target, g.nodeAt(target, fn.right).left);
+      if (ret >= 0) {
+        let expr = g.nodeAt(target, ret).left;
+        if (this.decl.literal(g.wordAt(target, expr)) != "") { return "string"; }
+      }
+    }
+    if (this.decl.literal(g.wordAt(f, index)) != "") { return "string"; }
+    return "";
+  }
+
+  hint(kind: string, name: string): void {
+    console.log("symbol", kind, name, name, "-", 0, 0);
+  }
+
+  query(g: SourceGraph, file: string, cursor: int, mode: string, packages: string): int {
+    let f = g.find(file);
+    if (f < 0) { return 1; }
+    let source = g.source(f);
+    let tokens = g.tokens(f);
+    let pos = -1;
+    for (let j = 0; j < tokens.length(); j = j + 1) {
+      if (tokens[j].start < cursor) { pos = j; }
+      if (mode == "inspect") { if (tokens[j].start == cursor) { pos = j; } }
+    }
+    if (mode == "call") {
+      let level = 0;
+      let argument = 0;
+      let open = -1;
+      for (let i = pos; i >= 0; i = i - 1) {
+        let token = this.word(source, tokens, i);
+        if (token == ")") { level = level + 1; }
+        if (token == "(") {
+          if (level == 0) { open = i; i = -1; }
+          level = level - 1;
+        }
+        if (token == ",") { if (level == 0) { argument = argument + 1; } }
+      }
+      if (open <= 0) { return 0; }
+      console.log("argument", argument);
+      pos = open - 1;
+    }
+    let key = this.word(source, tokens, pos);
+    let raw = this.decl.literal(key);
+    if (raw != "") {
+      if (mode == "complete") {
+        if (raw.startsWith("@naxus/")) {
+          let entries = this.files.list(packages + "/@naxus");
+          for (let k = 0; k < entries.length(); k = k + 1) {
+            if (entries[k].isDirectory) {
+              if (entries[k].name != "test") { this.hint("path", entries[k].name); }
+            }
+          }
+        }
+      }
+      for (let k = 0; k < g.count(); k = k + 1) {
+        let edge = g.edge(k);
+        if (edge.origin == f) {
+          if (edge.path == raw) {
+            if (mode == "complete") {
+              let start = 0;
+              for (let j = 0; j < raw.length(); j = j + 1) {
+                if (raw.codePointAt(j) == 47) { start = j + 1; }
+              }
+              console.log("replace", cursor - tokens[pos].start - 1 - start);
+              this.hint("path", raw.substring(start, raw.length()));
+            } else {
+              this.symbol(g, edge.target, this.decl.inner(g, edge.target, this.decl.root(g, edge.target)), "type", edge.name);
+            }
+          }
+        }
+      }
+      return 0;
+    }
+    let suite = false;
+    if (file.endsWith(".test.nx")) { suite = true; }
+    if (file.endsWith(".spec.nx")) { suite = true; }
+    if (suite) {
+      if (mode == "complete") {
+        if (key == "@") { this.hint("decorator", "Test"); }
+        if (key == ".") {
+          if (this.word(source, tokens, pos - 1) == "Expect") { this.hint("method", "equal"); }
+        } else {
+          this.hint("type", "Expect");
+          this.hint("type", "Test");
+          if (file.endsWith(".spec.nx")) { this.hint("type", "TestApp"); this.hint("type", "Spec"); }
+        }
+      }
+    }
+    if (mode == "complete") {
+      if (key == ".") { pos = pos + 1; }
+      key = "";
+    } else { if (key == "") { return 0; } }
+    if (this.word(source, tokens, pos - 1) == ".") {
+      let base = this.word(source, tokens, pos - 2);
+      if (base == "this") { this.members(g, f, key, true); return 0; }
+      let owner = this.decl.dependency(g, f, base);
+      if (owner == "") { owner = base; }
+      this.members(g, g.named(owner), key, false);
+      return 0;
+    }
+    let nodes = g.nodes(f);
+    for (let n = nodes.length() - 1; n >= 0; n = n - 1) {
+      let node = nodes[n];
+      if (node.kind == NodeKind.Let) {
+        if (tokens[node.token].start <= cursor) { this.symbol(g, f, n, "variable", key); }
+      }
+    }
+    this.members(g, f, key, true);
+    for (let i = 0; i < g.size(); i = i + 1) {
+      this.symbol(g, i, this.decl.inner(g, i, this.decl.root(g, i)), "type", key);
+    }
+    return 0;
+  }
+}

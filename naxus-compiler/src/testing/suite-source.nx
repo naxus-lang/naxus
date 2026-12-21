@@ -1,0 +1,193 @@
+import { TestCase } from './test-case.nx';
+import { Manifest } from '../project/manifest.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { Lexer } from '../syntax/lexer/lexer.nx';
+import { SuiteSyntax } from './suite-syntax.nx';
+import { Token } from '../syntax/lexer/token.nx';
+import { Declarations } from '../semantic/application/declarations.nx';
+import { Path } from '@naxus/path/path';
+import { Numbers } from '../codegen/llvm/numbers.nx';
+
+// Lower a single case into an ordinary entry, retaining the suite constructor
+// and its imports. Unsupported assertions fail compilation.
+class SuiteSource {
+  constructor(private manifest: Manifest, private syntax: SuiteSyntax, private lexer: Lexer, private decl: Declarations, private paths: Path, private numbers: Numbers) {}
+
+  prelude(path: string, text: string, ts: List<Token>): string {
+    let result = "";
+    for (let i = 0; i < ts.length(); i = i + 1) {
+      let word = this.syntax.at(text, ts, i);
+      if (word == "import") {
+        let end = this.syntax.close(text, ts, i, ";");
+        if (end <= i + 1) { return ""; }
+        let spec = this.decl.literal(this.syntax.at(text, ts, end - 1));
+        if (spec != "@naxus/test") {
+          if (spec.startsWith(".")) { spec = this.paths.parent(path) + "/" + spec; }
+          if (spec.contains("'")) { return ""; }
+          result = result + text.substring(ts[i].start, ts[end - 1].start) + "'" + spec + "'; ";
+        }
+        i = end;
+      }
+      if (word == "class") { result = result + "class App { "; }
+      if (word == "constructor") {
+        let body = this.syntax.close(text, ts, i, "{");
+        if (body < 0) { return ""; }
+        let end = this.syntax.close(text, ts, body + 1, "}");
+        if (end < 0) { return ""; }
+        result = result + text.substring(ts[i].start, ts[end].end);
+      }
+    }
+    return result;
+  }
+
+  // Suite fields become locals shared by the setup, case and teardown.
+  state(body: string, names: List<string>): string {
+    let ts = this.lexer.tokenize(body);
+    let result = "";
+    let start = 0;
+    for (let i = 0; i < ts.length() - 2; i = i + 1) {
+      if (this.syntax.at(body, ts, i) == "this") {
+        if (this.syntax.at(body, ts, i + 1) == ".") {
+          let key = this.syntax.at(body, ts, i + 2);
+          for (let j = 0; j < names.length(); j = j + 1) {
+            if (names[j] == key) {
+              result = result + body.substring(start, ts[i].start) + "__suite_" + key;
+              start = ts[i + 2].end;
+            }
+          }
+        }
+      }
+    }
+    return result + body.substring(start, body.length());
+  }
+
+  assertions(text: string): string {
+    let ts = this.lexer.tokenize(text);
+    let result = "";
+    let start = 0;
+    for (let i = 0; i < ts.length(); i = i + 1) {
+      if (this.syntax.at(text, ts, i) == "Expect") {
+        if (this.syntax.at(text, ts, i + 1) != ".") { return ""; }
+        let method = this.syntax.at(text, ts, i + 2);
+        if (this.syntax.at(text, ts, i + 3) != "(") { return ""; }
+        let stop = this.syntax.close(text, ts, i + 4, ")");
+        if (stop < 0) { return ""; }
+        if (this.syntax.at(text, ts, stop + 1) != ";") { return ""; }
+        let check = "";
+        let comma = this.syntax.close(text, ts, i + 4, ",");
+        if (comma < 0) {
+          let arg = text.substring(ts[i + 3].end, ts[stop].start);
+          if (method == "isTrue") { check = "(" + arg + ") == false"; }
+          if (method == "isFalse") { check = "(" + arg + ") == true"; }
+        } else {
+          let op = "";
+          if (method == "equal") { op = " != "; }
+          if (method == "notEqual") { op = " == "; }
+          if (op == "") { return ""; }
+          check = "(" + text.substring(ts[i + 3].end, ts[comma].start) + ")" + op + "(" + text.substring(ts[comma].end, ts[stop].start) + ")";
+        }
+        if (check == "") { return ""; }
+        result = result + text.substring(start, ts[i].start) + "if (" + check + ") { nx_test_fail('" + method + "'); } ";
+        start = ts[stop + 1].end;
+        i = stop + 1;
+      }
+    }
+    return result + text.substring(start, text.length());
+  }
+
+  cases(path: string, display: string, text: string, ts: List<Token>, filter: string, plan: List<TestCase>): boolean {
+    let nodes = this.syntax.parse(text, ts);
+    let spec = path.endsWith(".spec.nx");
+    let tag = "Test";
+    if (spec) { tag = "Spec"; }
+    let prefix = this.prelude(path, text, ts);
+    if (prefix == "") { return false; }
+    let server = "";
+    let before = "";
+    let after = "";
+    let variables = "";
+    let names = new List<string> {};
+    let asyncHook = false;
+    for (let i = 0; i < nodes.length(); i = i + 1) {
+      let n = nodes[i];
+      if (n.kind == NodeKind.Property) {
+        let key = this.syntax.at(text, ts, n.token);
+        let value = "";
+        if (n.left >= 0) {
+          let ty = this.syntax.at(text, ts, nodes[n.left].token);
+          if (ty == "int") { value = "0"; }
+          if (ty == "boolean") { value = "false"; }
+          if (ty == "double") { value = "0.0"; }
+          if (ty == "string") { value = "''"; }
+        }
+        if (n.right >= 0) {
+          let equal = this.syntax.close(text, ts, n.token, "=");
+          if (equal < 0) { return false; }
+          let semi = this.syntax.close(text, ts, equal + 1, ";");
+          if (semi < 0) { return false; }
+          value = text.substring(ts[equal].end, ts[semi].start);
+        }
+        if (value == "") { return false; }
+        names.add(key);
+        variables = variables + "let __suite_" + key + " = " + value + "; ";
+      }
+      if (n.kind == NodeKind.Decorated) {
+        let port = this.syntax.attr(text, ts, nodes, n.left, "Server");
+        if (port >= 0) { server = this.syntax.at(text, ts, port + 2); }
+        let method = nodes[n.right];
+        if (this.syntax.attr(text, ts, nodes, n.left, "BeforeEach") >= 0) {
+          before = before + " " + this.syntax.body(text, ts, method.token);
+          if (method.kind == NodeKind.AsyncMethod) { asyncHook = true; }
+        }
+        if (this.syntax.attr(text, ts, nodes, n.left, "AfterEach") >= 0) {
+          after = after + " " + this.syntax.body(text, ts, method.token);
+          if (method.kind == NodeKind.AsyncMethod) { asyncHook = true; }
+        }
+      }
+    }
+    for (let i = 0; i < nodes.length(); i = i + 1) {
+      if (nodes[i].kind == NodeKind.Decorated) {
+        let attrs = nodes[i].left;
+        let attr = this.syntax.attr(text, ts, nodes, attrs, tag);
+        if (attr >= 0) {
+          let method = nodes[nodes[i].right];
+          let key = method.token;
+          let line = 1;
+          for (let j = 0; j < ts[key].start; j = j + 1) {
+            if (text.codePointAt(j) == 10) { line = line + 1; }
+          }
+          let title = this.decl.literal(this.syntax.at(text, ts, attr + 2));
+          if (title == "") { title = this.syntax.at(text, ts, key); }
+          let name = display + ":" + this.numbers.decimal(line) + " " + this.syntax.at(text, ts, key) + " — " + title;
+          if (name.contains(filter)) {
+            let timeout = 5000;
+            if (spec) { timeout = 30000; }
+            let deadline = this.syntax.attr(text, ts, nodes, attrs, "Timeout");
+            if (deadline >= 0) {
+              timeout = this.manifest.number(this.syntax.at(text, ts, deadline + 2), 2147483647);
+              if (timeout <= 0) { return false; }
+              if (this.syntax.at(text, ts, deadline + 3) != ")") { return false; }
+            }
+            let body = this.syntax.body(text, ts, key);
+            if (this.syntax.attr(text, ts, nodes, attrs, "Skip") >= 0) {
+              plan.add(new TestCase { name: name, kind: "skip", source: "", server: "", timeout: timeout });
+            } else {
+              if (spec) {
+                plan.add(new TestCase { name: name, kind: "spec", source: body, server: server, timeout: timeout });
+              } else {
+                let signature = " run() { ";
+                if (asyncHook) { signature = " async run() { "; }
+                if (method.kind == NodeKind.AsyncMethod) { signature = " async run() { "; }
+                let code = this.assertions(this.state(before + " " + body + " " + after + " ", names));
+                if (code == "") { return false; }
+                let entry = prefix + signature + variables + code + "return nx_test_status(); } }";
+                plan.add(new TestCase { name: name, kind: "unit", source: entry, server: "", timeout: timeout });
+              }
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+}

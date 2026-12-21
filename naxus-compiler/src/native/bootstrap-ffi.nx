@@ -1,2 +1,4 @@
 extern function nx_bootstrap_emit(library: string, version: string, input: string, output: string, level: int): int;
 extern function nx_bootstrap_link(input: string, output: string, level: int, inputs: string): int;
+extern function nx_bootstrap_info(op: string, value: string, more: string): string;
+extern function nx_bootstrap_fs(op: string, file: string, more: string, index: int): int;

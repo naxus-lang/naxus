@@ -410,7 +410,9 @@ object MethodBody {
 
   external(index: int, expected: string, result: string, out: List<CheckedValue>): int {
     let name = this.word(index);
-    if (this.native(name, expected + "/" + result) == false) { return this.fail(index, "invalid extern signature " + name); }
+    let signature = result;
+    if (expected != "") { signature = expected + "/" + result; }
+    if (this.native(name, signature) == false) { return this.fail(index, "invalid extern signature " + name); }
     let args = new List<int> {};
     for (let p = this.nodes[index].left; p >= 0; p = this.nodes[p].left) { args.add(this.nodes[p].right); }
     let actual = "";
@@ -1862,6 +1864,10 @@ object MethodBody {
         return this.emit(out, "double", "same", a, b);
       }
       if (text == "nx_bootstrap_emit") { return this.external(index, "string/string/string/string/int", "int", out); }
+      if (text == "nx_test_hits") { return this.external(index, "int", "int", out); }
+      if (text == "nx_test_status") { return this.external(index, "", "double", out); }
+      if (text == "nx_bootstrap_info") { return this.external(index, "string/string/string", "string", out); }
+      if (text == "nx_bootstrap_fs") { return this.external(index, "string/string/string/int", "int", out); }
       if (text == "nx_bootstrap_link") { return this.external(index, "string/string/int/string", "int", out); }
       if (text == "nx_path_canonical") { return this.external(index, "string", "string", out); }
       if (text == "nx_io_size") { return this.external(index, "handle:IoFile", "int", out); }
@@ -2261,6 +2267,10 @@ object MethodBody {
     if (node.kind == NodeKind.Await) { return this.waitFor(node.left, out); }
     if (node.kind == NodeKind.Call) {
       if (this.member("c:func", this.word(index)) >= 0) { return this.expr(index, out); }
+      if (this.word(index) == "nx_test_hit") { return this.external(index, "int", "void", out); }
+      if (this.word(index) == "nx_test_cover") { return this.external(index, "int", "void", out); }
+      if (this.word(index) == "nx_test_fail") { return this.external(index, "string", "void", out); }
+      if (this.word(index) == "nx_test_unstubbed") { return this.external(index, "string", "void", out); }
       if (this.word(index) == "nx_io_write") { return this.external(index, "handle:IoFile/SliceU8", "void", out); }
       if (this.word(index) == "nx_io_write_line") { return this.external(index, "handle:IoFile/string", "void", out); }
       if (this.word(index) == "nx_io_close") { return this.ioCall(index, out); }

@@ -1,0 +1,1 @@
+class Store { find(id: int): int { return 0; } }

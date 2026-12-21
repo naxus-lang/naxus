@@ -1,0 +1,71 @@
+import { Path } from '@naxus/path/path';
+import { Files } from '@naxus/io/files';
+import { Lexer } from '../syntax/lexer/lexer.nx';
+import { Parser } from '../syntax/parser/parser.nx';
+import { NodeStream } from '../syntax/ast/node-stream.nx';
+import { Loader } from '../source/loader.nx';
+import { Host } from '../native/host.nx';
+
+class ParseWorkers {
+  constructor(private paths: Path, private files: Files, private lexer: Lexer, private parser: Parser, private stream: NodeStream, private loader: Loader, private host: Host) {}
+
+  worker(dir: string): int {
+    let tokens = this.lexer.tokenize(this.files.readText(dir + "/main.nx"));
+    return this.stream.send(this.parser.parse(tokens));
+  }
+
+  // Only enqueue concrete imports. Wildcards, package barrels and aliases
+  // remain under Loader's normal resolution and diagnostic ordering.
+  scan(file: string, source: string, packages: string, queue: List<string>): void {
+    let tokens = this.lexer.tokenize(source);
+    for (let i = 0; i < tokens.length() - 1; i = i + 1) {
+      if (source.substring(tokens[i].start, tokens[i].end) == "from") {
+        let name = tokens[i + 1];
+        if (name.end > name.start + 2) {
+          let spec = source.substring(name.start + 1, name.end - 1);
+          let path = this.loader.resolve(file, spec, packages, false);
+          if (path.endsWith(".nx")) {
+            let target = this.paths.canonical(path);
+            if (this.loader.allowed(target)) {
+              let add = true;
+              for (let k = 0; k < queue.length(); k = k + 1) { if (queue[k] == target) { add = false; } }
+              if (add) { queue.add(target); }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  prepare(entry: string, packages: string, options: List<string>, jobs: int): boolean {
+    let queue = new List<string> {};
+    queue.add(this.paths.canonical(entry));
+    for (let start = 0; start < queue.length(); ) {
+      let dirs = new List<string> {};
+      let sources = new List<string> {};
+      let total = queue.length() - start;
+      if (total > jobs) { total = jobs; }
+      for (let j = 0; j < total; j = j + 1) {
+        let dir = this.host.info("stage", "");
+        if (dir == "") { return false; }
+        let source = this.files.readText(queue[start + j]);
+        sources.add(source);
+        dirs.add(dir);
+        this.files.writeText(dir + "/main.nx", source);
+        if (this.host.perform("parse", dir, "", j) != 0) { return false; }
+      }
+      for (let j = 0; j < total; j = j + 1) {
+        let file = queue[start + j];
+        if (this.host.perform("wait", "", "", j) == 0) {
+          options.add("tree/" + file);
+          options.add(sources[j]);
+          options.add("/nodes");
+          options.add(this.files.readText(dirs[j] + "/stdout"));
+          this.scan(file, sources[j], packages, queue);
+        }
+      }
+      start = start + total;
+    }
+    return true;
+  }
+}

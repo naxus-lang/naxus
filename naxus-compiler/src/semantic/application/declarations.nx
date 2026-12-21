@@ -56,14 +56,8 @@ class Declarations {
   }
 
   dependency(g: SourceGraph, f: int, field: string): string {
-    for (let p = this.body(g, f); p >= 0; p = g.nodeAt(f, p).left) {
-      let member = g.nodeAt(f, g.nodeAt(f, p).right);
-      if (member.kind == NodeKind.Constructor) {
-        let param = this.find(g, f, member.left, field);
-        if (param >= 0) { return g.wordAt(f, g.nodeAt(f, param).left); }
-      }
-    }
-    return "";
+    if (f < 0) { return ""; }
+    return g.constructorType(f, field);
   }
 
   literal(raw: string): string {

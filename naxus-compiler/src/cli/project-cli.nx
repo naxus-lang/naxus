@@ -45,6 +45,10 @@ class ProjectCli {
       options.add("buffer/" + this.paths.canonical(args[i]));
       options.add(args[i + 1]);
     }
+    if (mode == "inspect") {
+      options.add("inspect/" + file);
+      options.add(args[3]);
+    }
     if (mode == "complete") {
       options.add("complete/" + file);
       options.add(args[3]);
@@ -232,8 +236,10 @@ class ProjectCli {
       if (incremental) { return 2; }
       if (policy == "") { policy = "hash"; }
     }
-    let root = this.config.discover(".");
-    if (entry != "") { root = this.config.discover(this.paths.parent(entry)); }
+    // An explicit entry determines the project even when cwd has its own manifest.
+    let startDir = ".";
+    if (entry != "") { startDir = this.paths.parent(entry); }
+    let root = this.config.discover(startDir);
     if (root != "") {
       if (this.config.read(root, options) == false) { console.log("invalid naxus.toml", root); return 1; }
     } else {

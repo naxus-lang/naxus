@@ -1,3 +1,4 @@
+import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { Diagnostic } from '../diagnostic/diagnostic.nx';
 import { Token } from '../syntax/lexer/token.nx';
 import { Node } from '../syntax/ast/node.nx';
@@ -62,6 +63,22 @@ object SourceGraph {
     let end = this.allNodes.length();
     if (file + 1 < this.nodeStarts.length()) { end = this.nodeStarts[file + 1]; }
     return end - this.nodeStarts[file] - 1;
+  }
+
+  constructorType(file: int, field: string): string {
+    let root = this.lastNode(file);
+    if (this.nodeAt(file, root).kind == NodeKind.File) { root = this.nodeAt(file, root).right; }
+    if (this.nodeAt(file, root).kind == NodeKind.Decorated) { root = this.nodeAt(file, root).right; }
+    for (let p = this.nodeAt(file, root).left; p >= 0; p = this.nodeAt(file, p).left) {
+      let member = this.nodeAt(file, this.nodeAt(file, p).right);
+      if (member.kind == NodeKind.Constructor) {
+        for (let arg = member.left; arg >= 0; arg = this.nodeAt(file, arg).left) {
+          let param = this.nodeAt(file, arg).right;
+          if (this.wordAt(file, param) == field) { return this.wordAt(file, this.nodeAt(file, param).left); }
+        }
+      }
+    }
+    return "";
   }
 
   named(name: string): int {

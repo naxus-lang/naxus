@@ -84,6 +84,47 @@ class Loader {
   }
 
   configured(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>): int {
+    return this.load(graph, input, packages, depth, options, false);
+  }
+
+  // A member of an explicitly injected receiver is declared by the named
+  // import. Navigation needs that class, not the other service bodies.
+  // Ambiguity, wildcards and general queries retain the full graph.
+  memberImport(g: SourceGraph, id: int, tokens: List<Token>, nodes: List<Node>, cursor: int): int {
+    let owner = "";
+    for (let i = nodes.length() - 1; i >= 0; i = i - 1) {
+      let node = nodes[i];
+      let access = node.kind == NodeKind.Invoke;
+      if (node.kind == NodeKind.Field) { access = true; }
+      if (access) {
+        let token = tokens[node.token];
+        if (cursor >= token.start) {
+          if (cursor < token.end) {
+            if (nodes[node.left].kind != NodeKind.Field) { return -1; }
+            if (g.wordAt(id, nodes[node.left].left) != "this") { return -1; }
+            owner = g.constructorType(id, g.wordAt(id, node.left));
+            i = -1;
+          }
+        }
+      }
+    }
+    if (owner == "") { return -1; }
+    let selected = -1;
+    for (let i = 0; i < nodes.length(); i = i + 1) {
+      if (nodes[i].kind == NodeKind.Import) {
+        if (nodes[i].left < 0) { return -1; }
+        for (let n = nodes[i].left; n >= 0; n = nodes[n].left) {
+          if (g.wordAt(id, nodes[n].right) == owner) {
+            if (selected >= 0) { return -1; }
+            selected = i;
+          }
+        }
+      }
+    }
+    return selected;
+  }
+
+  load(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, declarationOnly: boolean): int {
     let path = this.paths.canonical(input);
     let suite = false;
     for (let k = 0; k < options.length(); k = k + 2) {
@@ -99,10 +140,18 @@ class Loader {
     if (depth > 128) { console.log("import depth", path); return -1; }
     let sourcePath = path;
     let cursor = 0;
+    let inspect = -1;
     for (let j = 0; j < options.length(); j = j + 2) {
       if (options[j] == "complete/" + path) {
         let offset = options[j + 1];
         for (let n = 0; n < offset.length(); n = n + 1) { cursor = cursor * 10 + offset.codePointAt(n) - 48; }
+      }
+      if (depth == 0) {
+        if (options[j] == "inspect/" + path) {
+          let offset = options[j + 1];
+          inspect = 0;
+          for (let k = 0; k < offset.length(); k = k + 1) { inspect = inspect * 10 + offset.codePointAt(k) - 48; }
+        }
       }
       if (options[j] == "/diagnostics") { console.log("source", path); }
       if (options[j] == "buffer/" + path) { sourcePath = options[j + 1]; }
@@ -165,8 +214,13 @@ class Loader {
       }
       if (this.declare(graph, id, source, identifier) == false) { return -1; }
     }
+    if (declarationOnly) { graph.finish(id); return id; }
+    let selected = -1;
+    if (inspect >= 0) { selected = this.memberImport(graph, id, tokens, nodes, inspect); }
     for (let i = 0; i < nodes.length(); i = i + 1) {
-      if (nodes[i].kind == NodeKind.Import) {
+      let visit = nodes[i].kind == NodeKind.Import;
+      if (selected >= 0) { visit = selected == i; }
+      if (visit) {
         let token = tokens[nodes[i].token];
         let spec = source.substring(token.start + 1, token.end - 1);
         let builtin = false;
@@ -211,7 +265,7 @@ class Loader {
             if (spec == "@naxus/http") { barrel = true; }
             if (spec == "@naxus/app") { barrel = true; }
             if (barrel == false) {
-              target = this.configured(graph, file, packages, depth + 1, options);
+              target = this.load(graph, file, packages, depth + 1, options, selected >= 0);
               if (target < 0) { return -1; }
             }
             for (let n = names; n >= 0; n = nodes[n].left) {

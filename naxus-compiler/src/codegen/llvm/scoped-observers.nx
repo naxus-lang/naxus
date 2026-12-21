@@ -63,7 +63,8 @@ class ScopedObservers {
     let code = "%binding = type { ptr, ptr } @bindings = internal global [" + this.format.id(count) + " x %binding] zeroinitializer @used = internal global i64 0 @sending = internal global i1 false ";
     code = code + "define internal ptr @nx_observe(ptr %src, ptr %owner, ptr %map, ptr %sink, i64 %take, i64 %width) alwaysinline { %i = load i64, ptr @used %space = icmp ult i64 %i, " + this.format.id(count) + " br i1 %space, label %add, label %full full: ret ptr null add: %p = getelementptr %binding, ptr @bindings, i64 %i %q = getelementptr %binding, ptr %p, i32 0, i32 1 store ptr %owner, ptr %p store ptr %sink, ptr %q %n = add i64 %i, 1 store i64 %n, ptr @used ret ptr %p } ";
     let detach = "define internal void @nx_unbind_owner(ptr %owner) alwaysinline { ";
-    let send = "define internal i32 @nx_rx_emit(ptr %src, i64 %x, ptr %failed) alwaysinline { %busy = load i1, ptr @sending br i1 %busy, label %nested, label %start nested: ret i32 -1 start: store i1 true, ptr @sending ";
+    // Share the bounded scan across emits, including lifecycle callbacks.
+    let send = "define internal i32 @nx_rx_emit(ptr %src, i64 %x, ptr %failed) noinline { %busy = load i1, ptr @sending br i1 %busy, label %nested, label %start nested: ret i32 -1 start: store i1 true, ptr @sending ";
     for (let i = 0; i < count; i = i + 1) {
       let id = this.format.id(i);
       let load = "%p" + id + " = getelementptr %binding, ptr @bindings, i64 " + id + " %q" + id + " = getelementptr %binding, ptr %p" + id + ", i32 0, i32 1 %o" + id + " = load ptr, ptr %p" + id + " %s" + id + " = load ptr, ptr %q" + id + " ";

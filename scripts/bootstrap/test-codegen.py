@@ -27,6 +27,228 @@ def execute(binary, entry, tmp, name, status, stdout, *runtime):
     return ir.read_text()
 
 
+def check_local_values(binary, tmp):
+    main = tmp / "main.nx"
+    runtime = ROOT / "runtime"
+    rt = runtime / "naxus_rt.c"
+    main.write_text("""class App { run() {
+      let low = -9223372036854775807 - 1;
+      console.log(low);
+      console.log(u64(-1));
+      console.log(0);
+      console.log(0.0);
+      console.log(0.0 / (0.0 - 1.0));
+      console.log(999999.0);
+      console.log(1000000.0);
+      console.log(0.0 - 1.25);
+      console.log(1.5);
+      return 0.0;
+    } }""")
+    execute(binary, main, tmp, "lines", 0,
+            "-9223372036854775808\n18446744073709551615\n0\n0\n-0\n999999\n1e+06\n-1.25\n1.5\n", rt)
+
+    main.write_text("""class App {
+      label(b: boolean): string { if (b) { return "日"; } return "x"; }
+      run() {
+        let text = "A日𐐀";
+        let start = text.indexOf("日");
+        console.log(text.codePointAt(start));
+        console.log(text.byteOffset(start + 1));
+        console.log(text.scalarIndex(2));
+        let suffix = text.substring(start, text.length());
+        if (suffix.endsWith("𐐀")) { console.log(suffix); }
+        console.log(this.label(true));
+        let name = this.label(false);
+        name = "changed";
+        console.log(name);
+        return 0.0;
+      }
+    }""")
+    ir = execute(binary, main, tmp, "unicode-fold", 0, "26085\n4\n-1\n日𐐀\n日\nchanged\n", rt)
+    assert "call ptr @naxus_string_substring" not in ir
+    assert "call i64 @naxus_string_index_of" not in ir
+
+    (tmp / "label.nx").write_text("""object Label {
+      private text: string;
+      read(): string { return this.text; }
+      rename(next: string): Label { this.text = next; return this; }
+    }""")
+    source = """import { Label } from './label.nx';
+    class App { run() {
+      let item = new Label { text: "before" };
+      console.log(item.read());
+      item.rename("after");
+      console.log(item.read());
+      return 0.0;
+    } }"""
+    main.write_text(source)
+    ir = execute(binary, main, tmp, "logged-getter", 0, "before\nafter\n", rt)
+    assert "%present = icmp ne ptr %value" in ir
+    main.write_text(source.replace("console.log(item.read());", "let saved = item.read();", 1)
+                    .replace('item.rename("after");', 'item.rename("after"); console.log(saved);'))
+    ir = execute(binary, main, tmp, "saved-getter", 0, "before\nafter\n", rt)
+    assert "call ptr @naxus_string_dup(ptr %value)" in ir
+
+    main.write_text("""class App { run() {
+      let n = new Atomic<int>(7);
+      console.log(n.fetchAdd(2));
+      console.log(n.compareExchange(7, 0));
+      console.log(n.exchange(3));
+      console.log(n.load());
+      let ready = new Atomic<boolean>(false);
+      ready.compareExchange(false, true);
+      if (ready.load()) { console.log(1); }
+      return 0.0;
+    } }""")
+    ir = execute(binary, main, tmp, "private-atomic", 0, "7\n9\n9\n3\n1\n", rt)
+    assert "atomicrmw" not in ir and "cmpxchg" not in ir
+    ir = execute(binary, ROOT / "examples/threads/main.nx", tmp, "shared-atomic", 0,
+                 "100\n2\n30\n", rt, runtime / "naxus_list.c", runtime / "naxus_threads.c")
+    assert "atomicrmw add" in ir
+
+    main.write_text("""class App { run() {
+      let xs = new List<int> {};
+      xs.add(4);
+      xs.add(5);
+      console.log(xs.length());
+      console.log(xs[1]);
+      let m = new Map<string, int> {};
+      m.set("k", 7);
+      m.set("k", 9);
+      console.log(m["k"]);
+      return 0.0;
+    } }""")
+    ir = execute(binary, main, tmp, "fixed-storage", 0, "2\n5\n9\n", rt)
+    assert "call ptr @naxus_list_ptr_new" not in ir and "call i64 @naxus_map_get_int" not in ir
+    main.write_text(main.read_text().replace('m.set("k", 9);', 'let key = "k"; m.set(key, 9);')
+                    .replace("xs.add(5);", "if (xs.length() == 1) { xs.add(5); }"))
+    ir = execute(binary, main, tmp, "variable-storage", 0, "2\n5\n9\n", rt,
+                 runtime / "naxus_list.c", runtime / "naxus_map.c")
+    assert "call ptr @naxus_list_ptr_new" in ir and "call i64 @naxus_map_get_int" in ir
+
+
+def check_closed_loops(binary, tmp):
+    rt = ROOT / "runtime/naxus_rt.c"
+    main = tmp / "main.nx"
+    main.write_text("""class App { run() {
+      let sum = 5.0;
+      for (let i = 3.0; i < 12.0; i = i + 1.0) { sum = sum + i; }
+      console.log(sum);
+      let total = 1;
+      for (let k = 2; k < 12; k = k + 1) { total = total + k; }
+      console.log(total);
+      return 0.0;
+    } }""")
+    ir = execute(binary, main, tmp, "closed-sums", 0, "68\n66\n", rt)
+    assert "br label %test" not in ir
+    main.write_text(main.read_text().replace("3.0;", "3.5;").replace("k + 1)", "k + 2)"))
+    ir = execute(binary, main, tmp, "open-sums", 0, "72.5\n31\n", rt)
+    assert ir.count("br label %test") == 4
+
+    for mask, first, limit, folded in [(31, 2, 27, True), (29, 2, 27, False), (7, 9, 9, False)]:
+        main.write_text(f"""class App {{ run() {{
+          let x = 53;
+          for (let i = {first}; i < {limit}; i = i + 1) {{ x = (x * 9 + 7) & {mask}; }}
+          console.log(x);
+          return 0.0;
+        }} }}""")
+        x = 53
+        for _ in range(first, limit):
+            x = (x * 9 + 7) & mask
+        ir = execute(binary, main, tmp, f"masked-{mask}", 0, f"{x}\n", rt)
+        assert ("br label %test" not in ir) == folded
+
+    (tmp / "cell.nx").write_text("struct Cell { value: int; }")
+    source = """import { Cell } from './cell.nx';
+    class App { run() {
+      let cells = new List<Cell> {};
+      for (let i = 2; i < 9; i = i + 1) { cells.add(new Cell { value: i }); }
+      let last = cells.pop();
+      console.log(last.value);
+      return 0.0;
+    } }"""
+    main.write_text(source)
+    ir = execute(binary, main, tmp, "last-cell", 0, "8\n", rt)
+    assert "call ptr @naxus_list_ptr_pop" not in ir
+    main.write_text(source.replace("console.log(last.value);", "console.log(last.value + cells.length());"))
+    ir = execute(binary, main, tmp, "retained-cells", 0, "14\n", rt, ROOT / "runtime/naxus_list.c")
+    assert "call ptr @naxus_list_ptr_pop" in ir
+
+    main.write_text("""class App {
+      label(x: string, plain: boolean): string {
+        if (plain) { return x; }
+        return "value=" + x;
+      }
+      run() {
+        let s = this.label("a", false);
+        console.log(this.label("b", true));
+        console.log(s);
+        return 0.0;
+      }
+    }""")
+    ir = execute(binary, main, tmp, "mixed-owners", 0, "b\nvalue=a\n", rt)
+    assert "%merged = phi ptr" in ir
+
+
+def check_compact_ir(binary, tmp):
+    runtime = ROOT / "runtime"
+    rt = runtime / "naxus_rt.c"
+    main = tmp / "main.nx"
+    main.write_text("""class App { run() {
+      let values = new Subject<int>();
+      values.subscribe(x => console.log(x));
+      values.next(0);
+      values.next(9);
+      values.next(10);
+      values.next(99);
+      values.next(100);
+      values.next(-1);
+      values.complete();
+      return 0.0;
+    } }""")
+    ir = execute(binary, main, tmp, "event-digits", 0, "0\n9\n10\n99\n100\n-1\n", rt)
+    assert "@nx.tens" in ir and "@nx.long.line" in ir
+
+    source = """class App { run() {
+      Arena.with(a => {
+        let labels = a.map<string, string>();
+        labels.set("key", "first");
+        labels.set("key", "last");
+        console.log(labels["key"]);
+      });
+      return 0.0;
+    } }"""
+    main.write_text(source)
+    arena = (rt, runtime / "naxus_memory.c", runtime / "naxus_map.c")
+    ir = execute(binary, main, tmp, "arena-constant", 0, "last\n", *arena)
+    assert "call ptr @naxus_map_in" not in ir and "call void @naxus_map_free" not in ir
+    assert "call void @naxus_region_close" in ir
+    main.write_text(source.replace('labels.set("key", "last");', 'let k = "key"; labels.set(k, "last");'))
+    ir = execute(binary, main, tmp, "arena-variable", 0, "last\n", *arena)
+    assert "call ptr @naxus_map_in" in ir and "call void @naxus_map_free" in ir
+
+    example = ROOT / "examples/allocators"
+    (tmp / "row.nx").write_text((example / "row.nx").read_text())
+    fill = (example / "main.nx").read_text()
+    for name, program, capacity, last in (
+        ("reserve", fill, 200, 199),
+        ("reserve-larger", fill.replace("list<Row>(8)", "list<Row>(300)"), 300, 199),
+        ("reserve-stride", fill.replace("i < 200", "i < 400").replace("i + 1", "i + 2"), 8, 398),
+        ("reserve-offset", fill.replace("i = 0", "i = 10").replace("i < 200", "i < 210"), 200, 209),
+    ):
+        main.write_text(program)
+        ir = execute(binary, main, tmp, name, 0, f"{last}\nNaxus\n{last}\n{last}\n42\n",
+                     *arena, runtime / "naxus_list.c")
+        args = ir.split("call ptr @naxus_list_ptr_in(", 1)[1].split(")", 1)[0]
+        assert f", i64 {capacity}," in args, args
+
+    # An owned capture starts with a populated list in the worker. Only
+    # the first append on the constructor's straight-line path is known empty.
+    ir = execute(binary, ROOT / "examples/thread-ownership/main.nx", tmp, "worker-append", 0,
+                 "8\n2\n6\n5\n", rt, runtime / "naxus_list.c", runtime / "naxus_threads.c")
+    assert ir.count(" = icmp ult i64 %len") == 1
+
+
 def check_loop_lowering(binary, tmp):
     rt = ROOT / "runtime/naxus_rt.c"
     main = tmp / "main.nx"
@@ -205,6 +427,7 @@ def check_async_lowering(binary, tmp):
     entry = ROOT / "examples/reactive-di/main.nx"
     ir = execute(binary, entry, tmp, "scoped", 0, "1\n2\n20\n3\n30\n30\n4\n40\n5\n", rt)
     assert "@bindings" in ir
+    assert "define internal i32 @nx_rx_emit(ptr %src, i64 %x, ptr %failed) noinline" in ir
 
 
 def check_app_lowering(binary, tmp):
@@ -589,6 +812,9 @@ if __name__ == "__main__":
         with TemporaryDirectory() as tmp:
             binary = PROJECT / "out" / profile / "naxus"
             check(binary, Path(tmp).resolve())
+            check_local_values(binary, Path(tmp).resolve())
+            check_closed_loops(binary, Path(tmp).resolve())
+            check_compact_ir(binary, Path(tmp).resolve())
             check_loop_lowering(binary, Path(tmp).resolve())
             check_app_lowering(binary, Path(tmp).resolve())
             check_async_lowering(binary, Path(tmp).resolve())

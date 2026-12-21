@@ -1,0 +1,102 @@
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { Numbers } from './numbers.nx';
+
+class LiteralQueries {
+  constructor(private numbers: Numbers) {}
+
+  // Do not specialize a shared body using its first instantiation's literal.
+  eligible(values: List<CheckedValue>): boolean {
+    if (values.length() > 256) { return false; }
+    for (let i = 0; i < values.length(); i = i + 1) {
+      let v = values[i];
+      if (v.op.startsWith("method:")) {
+        if (v.left >= 0) { return false; }
+        if (v.right >= 0) { return false; }
+      }
+    }
+    return true;
+  }
+
+  source(values: List<CheckedValue>, index: int): int {
+    if (values[index].op != "load") { return index; }
+    let slot = values[index].left;
+    if (values[slot].op != "local") { return index; }
+    for (let i = slot + 1; i < values.length(); i = i + 1) {
+      let use = values[i];
+      if (use.left == slot) { if (use.op != "load") { return index; } }
+      if (use.right == slot) { return index; }
+    }
+    return values[slot].left;
+  }
+
+  bound(values: List<CheckedValue>, index: int, depth: int): int {
+    if (depth > 3) { return -1; }
+    let v = values[this.source(values, index)];
+    if (v.op == "binary") {
+      if (v.binary != BinaryOp.Add) { return -1; }
+      let a = this.bound(values, v.left, depth + 1);
+      let b = this.bound(values, v.right, depth + 1);
+      if (a < 0) { return -1; }
+      if (b < 0) { return -1; }
+      return a + b;
+    }
+    if (v.op.length() > 6) { return -1; }
+    let n = 0;
+    for (let i = 0; i < v.op.length(); i = i + 1) {
+      let digit = v.op.codePointAt(i) - 48;
+      if (digit < 0) { return -1; }
+      if (digit > 9) { return -1; }
+      n = n * 10 + digit;
+    }
+    return n;
+  }
+
+  number(n: int): string {
+    if (n < 0) { return "-1"; }
+    return this.numbers.decimal(n);
+  }
+
+  truth(flag: boolean): string {
+    if (flag) { return "true"; }
+    return "false";
+  }
+
+  query(values: List<CheckedValue>, v: CheckedValue): string {
+    let raw = values[this.source(values, v.left)].op;
+    if (raw.startsWith("literal:") == false) { return ""; }
+    if (raw.length() > 4104) { return ""; }
+    let text = raw.substring(8, raw.length());
+    if (v.op == "text:length") { return this.number(text.length()); }
+    if (v.right < 0) { return ""; }
+    let arg = values[v.right];
+    if (v.op == "text:substring") {
+      let start = this.bound(values, arg.left, 0);
+      let end = this.bound(values, arg.right, 0);
+      if (start < 0) { return ""; }
+      if (end < start) { return ""; }
+      if (end > text.length()) { return ""; }
+      return "literal:" + text.substring(start, end);
+    }
+    if (arg.typeName == "int") {
+      let n = this.bound(values, v.right, 0);
+      if (n < 0) { return ""; }
+      if (v.op == "text:scalar_index") { return this.number(text.scalarIndex(n)); }
+      if (n > text.length()) { return ""; }
+      if (v.op == "text:byte_offset") { return this.number(text.byteOffset(n)); }
+      if (n == text.length()) { return ""; }
+      if (v.op == "text:code_point_at") { return this.number(text.codePointAt(n)); }
+      return "";
+    }
+    let pattern = values[this.source(values, v.right)].op;
+    if (pattern.startsWith("literal:") == false) { return ""; }
+    let key = pattern.substring(8, pattern.length());
+    if (v.op == "text:starts_with") { return this.truth(text.startsWith(key)); }
+    if (v.op == "text:ends_with") { return this.truth(text.endsWith(key)); }
+    if (v.op == "text:index_of") {
+      if (v.typeName == "boolean") { return this.truth(text.contains(key)); }
+      return this.number(text.indexOf(key));
+    }
+    return "";
+  }
+}

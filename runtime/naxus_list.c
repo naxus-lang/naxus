@@ -194,11 +194,12 @@ typedef struct NaxusListPtr {
 } NaxusListPtr;
 
 #if UINTPTR_MAX == UINT64_MAX
-// The self-hosted LLVM emitter uses these offsets for List<int>.
+// The self-hosted LLVM emitter uses these offsets for packed value lists.
 _Static_assert(offsetof(NaxusListPtr, len) == 8 &&
                offsetof(NaxusListPtr, cap) == 16 &&
+               offsetof(NaxusListPtr, alignment) == 32 &&
                offsetof(NaxusListPtr, stride) == 40 &&
-               offsetof(NaxusListPtr, data) == 48, "List<int> ABI");
+               offsetof(NaxusListPtr, data) == 48, "value list ABI");
 #endif
 
 // Validate once when establishing the row layout, then compare both fields.

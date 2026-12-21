@@ -1,3 +1,4 @@
+import { LocalValues } from './local-values.nx';
 import { ForeignEmitter } from './foreign-emitter.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
@@ -8,7 +9,7 @@ import { WorkerEmitter } from './worker-emitter.nx';
 import { CallEmitter } from './call-emitter.nx';
 
 class InstructionEmitter {
-  constructor(private foreign: ForeignEmitter, private workers: WorkerEmitter, private records: RecordEmitter, private format: LlvmFormat, private cleanup: CleanupEmitter, private calls: CallEmitter) {}
+  constructor(private locals: LocalValues, private foreign: ForeignEmitter, private workers: WorkerEmitter, private records: RecordEmitter, private format: LlvmFormat, private cleanup: CleanupEmitter, private calls: CallEmitter) {}
 
   threadRuntime(batch: boolean): string { return this.workers.runtime(batch); }
 
@@ -48,6 +49,9 @@ class InstructionEmitter {
       dest = "%old" + id;
       finish = name + " = trunc i64 " + dest + " to i1 ";
     }
+    let isolated = values[v.left].right == -2;
+    let read = dest + " = load i64, " + address + ", align 8 ";
+    if (isolated) { if (op == "load") { return read + finish; } }
     if (op == "load") { return dest + " = load atomic i64, " + address + order + finish; }
     let arg = values[v.right];
     let value = operands[arg.left];
@@ -55,6 +59,23 @@ class InstructionEmitter {
     if (flag) {
       setup = "%arg" + id + " = zext i1 " + value + " to i64 ";
       value = "%arg" + id;
+    }
+    if (isolated) {
+      let write = ", " + address + ", align 8 ";
+      if (op == "store") { return setup + "store i64 " + value + write; }
+      let next = "%new" + id;
+      let update = next + " = " + op + " i64 " + dest + ", " + value + " ";
+      if (op == "xchg") { update = ""; next = value; }
+      if (op == "cmpxchg") {
+        let expected = operands[values[arg.right].left];
+        if (flag) {
+          setup = setup + "%expected" + id + " = zext i1 " + expected + " to i64 ";
+          expected = "%expected" + id;
+        }
+        update = "%match" + id + " = icmp eq i64 " + dest + ", " + expected + " ";
+        update = update + next + " = select i1 %match" + id + ", i64 " + value + ", i64 " + dest + " ";
+      }
+      return setup + read + update + "store i64 " + next + write + finish;
     }
     if (op == "store") { return setup + "store atomic i64 " + value + ", " + address + order; }
     if (op == "cmpxchg") {
@@ -83,6 +104,14 @@ class InstructionEmitter {
     // chains and loads. These are frequent and need no scratch owners.
     let op = values[index].op;
     if (op == "load") { return operands[index] + " = load " + this.format.typeName(values[index].typeName, rows) + ", ptr " + operands[values[index].left] + " "; }
+    if (op == "forward") { return ""; }
+    if (op == "fixed list") { return ""; }
+    if (op.startsWith("place:")) {
+      let item = values[index];
+      let ty = this.format.typeName(values[item.right].typeName, rows);
+      let addr = operands[index] + " = getelementptr " + ty + ", ptr " + operands[item.left] + ", i64 " + op.substring(6, op.length()) + " ";
+      return addr + "store " + ty + " " + operands[item.right] + ", ptr " + operands[index] + " ";
+    }
     if (op == "argument") { return ""; }
     if (op == "range") { return ""; }
     if (op == "field slot") { return ""; }
@@ -175,7 +204,12 @@ class InstructionEmitter {
       if (this.records.owns(rows, v.typeName)) { return this.cleanup.storeRecord(name, a, id, v.typeName); }
       if (v.typeName == "string") {
         let reset = "store [3 x i64] zeroinitializer, ptr %cursor" + id + " ";
-        if (v.right == -2) { return reset + "store ptr " + a + ", ptr " + name + " "; }
+        if (v.right == -2) {
+          if (values[v.left].op == "extract") {
+            reset = reset + "%ok" + id + " = icmp ne ptr " + a + ", null" + this.cleanup.guard(id, "oom");
+          }
+          return reset + "store ptr " + a + ", ptr " + name + " ";
+        }
         return reset + this.assignText(values, index, v.left, name, a, id);
       }
       return "store " + kind + " " + a + ", ptr " + name + " ";
@@ -202,6 +236,35 @@ class InstructionEmitter {
       if (rows[i] == key) { return true; }
     }
     return false;
+  }
+
+  // A new list has no backing storage. If the receiver is the first
+  // load of its binding and no intervening operation can grow it, the
+  // initial append must use the runtime, regardless of element layout.
+  firstAppend(values: List<CheckedValue>, index: int): boolean {
+    let read = values[index].left;
+    if (read < 2) { return false; }
+    if (index - read > 32) { return false; }
+    if (values[read].op != "load") { return false; }
+    if (values[read].left != read - 1) { return false; }
+    if (values[read - 1].op != "local") { return false; }
+    if (values[read - 1].left != read - 2) { return false; }
+    if (values[read - 2].op != "list") { return false; }
+    for (let j = read + 1; j < index; j = j + 1) {
+      let op = values[j].op;
+      let simple = false;
+      if (op == "load") { simple = true; }
+      if (op == "row") { simple = true; }
+      if (op == "field slot") { simple = true; }
+      if (op == "insert") { simple = true; }
+      if (op == "cast") { simple = true; }
+      if (simple == false) {
+        let first = op.codePointAt(0);
+        if (first < 48) { return false; }
+        if (first > 57) { return false; }
+      }
+    }
+    return true;
   }
 
   packedLayout(a: string, id: string, stride: string): string {
@@ -310,7 +373,12 @@ class InstructionEmitter {
       let ty = this.format.typeName(v.typeName.substring(5, v.typeName.length()), rows);
       let width = "ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64)";
       let align = "ptrtoint (ptr getelementptr ({ i8, " + ty + " }, ptr null, i32 0, i32 1) to i64)";
-      return assign + "call ptr @naxus_list_ptr_in(ptr " + a + ", i64 " + operands[v.right] + ", i64 " + width + ", i64 " + align + ") %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom");
+      let capacity = operands[v.right];
+      if (capacity == values[v.right].op) {
+        let reserve = this.locals.reservation(values, index);
+        if (reserve > 0) { capacity = this.format.id(reserve); }
+      }
+      return assign + "call ptr @naxus_list_ptr_in(ptr " + a + ", i64 " + capacity + ", i64 " + width + ", i64 " + align + ") %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom");
     }
     if (op == "region:insert") {
       let ty = this.format.typeName(values[v.right].typeName, rows);
@@ -454,10 +522,19 @@ class InstructionEmitter {
     }
     if (op == "status") { return assign + "call i64 @nx_io_error(ptr " + a + ") "; }
     if (op == "close") { return "call void @nx_io_close(ptr " + a + ") "; }
-    if (op == "log") {
+    if (op == "runtime log") {
       if (source == "double") { return "call void @naxus_console_log(double " + a + ") "; }
       if (source == "u64") { return "call void @naxus_console_log_u64(i64 " + a + ") "; }
       if (source == "int") { return "call void @naxus_console_log_int(i64 " + a + ") "; }
+      return "call void @naxus_console_log_string(ptr " + a + ") ";
+    }
+    if (op == "literal log") {
+      return "%line" + id + " = load ptr, ptr " + a + " call i32 @puts(ptr %line" + id + ") ";
+    }
+    if (op == "log") {
+      if (source == "double") { return "call void @nx.line.double(double " + a + ") "; }
+      if (source == "u64") { return "call void @nx.line(i64 " + a + ", i1 false) "; }
+      if (source == "int") { return "call void @nx.line(i64 " + a + ", i1 true) "; }
       return "call void @naxus_console_log_string(ptr " + a + ") ";
     }
     if (op == "pointer") { return assign + "getelementptr i8, ptr " + a + ", i64 0 "; }
@@ -512,6 +589,10 @@ class InstructionEmitter {
       let bound = "%len" + id + " = extractvalue { ptr, i64 } " + a + ", 1 %ok" + id + " = icmp ult i64 " + b + ", %len" + id;
       return bound + this.cleanup.guard(id, "bounds") + "%base" + id + " = extractvalue { ptr, i64 } " + a + ", 0 " + assign + "getelementptr " + kind + ", ptr %base" + id + ", i64 " + b + " ";
     }
+    if (op.startsWith("fixed:")) {
+      let limit = op.substring(6, op.length());
+      return "%ok" + id + " = icmp ult i64 " + b + ", " + limit + this.cleanup.guard(id, "trap") + assign + "getelementptr " + kind + ", ptr " + a + ", i64 " + b + " ";
+    }
     if (op == "address") {
       if (source.startsWith("Array:")) {
         let bound = this.format.arrayLength(source);
@@ -546,7 +627,17 @@ class InstructionEmitter {
       let align = "ptrtoint (ptr getelementptr ({ i8, " + element + " }, ptr null, i32 0, i32 1) to i64)";
       let size = "%empty" + id + " = icmp eq i64 " + stride + ", 0 %stride" + id + " = select i1 %empty" + id + ", i64 1, i64 " + stride + " ";
       let slow = "store " + element + " " + b + ", ptr %tmp" + id + " %added" + id + " = call i32 @naxus_list_value_push(ptr " + a + ", ptr %tmp" + id + ", i64 %stride" + id + ", i64 " + align + ") %ok" + id + " = icmp ne i32 %added" + id + ", 0" + this.cleanup.guard(id, "oom");
-      if (this.directList(rows, values[v.right].typeName) == false) { return size + slow; }
+      if (this.firstAppend(values, index)) { return size + slow; }
+      if (this.directList(rows, values[v.right].typeName) == false) {
+        let aligned = false;
+        let marker = "aligned:" + values[v.right].typeName;
+        for (let r = 0; r < rows.length(); r = r + 1) {
+          if (rows[r] == marker) { aligned = true; }
+        }
+        if (aligned == false) { return size + slow; }
+        size = size + "%alignPtr" + id + " = getelementptr i64, ptr " + a + ", i64 4 %alignment" + id + " = load i64, ptr %alignPtr" + id + " ";
+        size = size + "%aligned" + id + " = icmp eq i64 %alignment" + id + ", " + align + " br i1 %aligned" + id + ", label %layout" + id + ", label %slow" + id + " layout" + id + ": ";
+      }
       let room = "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 %len" + id + " = load i64, ptr %lenPtr" + id + " %capPtr" + id + " = getelementptr i64, ptr " + a + ", i64 2 %cap" + id + " = load i64, ptr %capPtr" + id + " %room" + id + " = icmp ult i64 %len" + id + ", %cap" + id + " br i1 %room" + id + ", label %append" + id + ", label %slow" + id + " append" + id + ": ";
       let append = "%dataPtr" + id + " = getelementptr i64, ptr " + a + ", i64 6 %data" + id + " = load ptr, ptr %dataPtr" + id + " %item" + id + " = getelementptr " + element + ", ptr %data" + id + ", i64 %len" + id + " store " + element + " " + b + ", ptr %item" + id + " %inc" + id + " = add i64 %len" + id + ", 1 store i64 %inc" + id + ", ptr %lenPtr" + id + " br label %next" + id + " ";
       return size + this.packedLayout(a, id, "%stride" + id) + room + append + "slow" + id + ": " + slow;
@@ -649,10 +740,10 @@ class InstructionEmitter {
     if (this.format.stringVariant(rows, v.typeName)) {
       call = call + "%line" + id + " = extractvalue " + kind + " " + name + ", 1 " + this.cleanup.replaceString("%saved" + id, "%line" + id);
     }
+    if (op.startsWith("borrow:")) { return call; }
     if (v.typeName == "string") {
       call = call + this.cleanup.replaceString("%saved" + id, name);
     }
-    if (op.startsWith("borrow:")) { return call; }
     if (v.typeName.startsWith("Object:")) {
       call = call + "%old" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(dropFields, v.typeName, "%old" + id);
       call = call + "store ptr " + name + ", ptr %owned" + id + " ";

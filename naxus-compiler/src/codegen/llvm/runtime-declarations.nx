@@ -1,4 +1,37 @@
 class RuntimeDeclarations {
+  // A single stdio call keeps a complete integer line together. Unsigned
+  // magnitude also handles INT64_MIN without overflowing signed arithmetic.
+  integerLine(share: boolean, small: boolean): string {
+    // Workers and scoped callbacks normally receive dynamic values.
+    let hint = "alwaysinline";
+    if (share) { hint = "noinline"; }
+    let s = "";
+    if (small) {
+      s = "define internal void @nx.line(i64 %n, i1 %signed) alwaysinline { %short = icmp ult i64 %n, 100 br i1 %short, label %quick, label %general ";
+      s = s + "quick: %tens = udiv i64 %n, 10 %digit = urem i64 %n, 10 %slot = getelementptr ptr, ptr @nx.tens, i64 %tens %base = load ptr, ptr %slot ";
+      s = s + "%text = getelementptr [3 x i8], ptr %base, i64 %digit call i32 @puts(ptr %text) ret void general: call void @nx.long.line(i64 %n, i1 %signed) ret void } ";
+      s = s + "define internal void @nx.long.line(i64 %n, i1 %signed) noinline { entry: ";
+    } else {
+      s = "define internal void @nx.line(i64 %n, i1 %signed) " + hint + " { entry: ";
+    }
+    s = s + "%buf = alloca [22 x i8] %last = getelementptr i8, ptr %buf, i64 21 store i8 0, ptr %last ";
+    s = s + "%minus = icmp slt i64 %n, 0 %neg = and i1 %minus, %signed %abs = sub i64 0, %n %val = select i1 %neg, i64 %abs, i64 %n br label %loop ";
+    s = s + "loop: %i = phi i64 [ %val, %entry ], [ %q, %loop ] %p = phi ptr [ %last, %entry ], [ %digit, %loop ] ";
+    s = s + "%q = udiv i64 %i, 10 %r = urem i64 %i, 10 %ascii = trunc i64 %r to i8 %c = add i8 %ascii, 48 ";
+    s = s + "%digit = getelementptr i8, ptr %p, i64 -1 store i8 %c, ptr %digit %more = icmp uge i64 %i, 10 br i1 %more, label %loop, label %out ";
+    s = s + "out: %sign = getelementptr i8, ptr %digit, i64 -1 store i8 45, ptr %sign %first = select i1 %neg, ptr %sign, ptr %digit ";
+    return s + "call i32 @puts(ptr %first) ret void } ";
+  }
+
+  // %g prints nonnegative integral values below 1e6 in fixed form.
+  // Use the runtime for signed zero, fractions, exponents and non-finite values.
+  doubleLine(): string {
+    let s = "define internal void @nx.line.double(double %x) alwaysinline { entry: ";
+    s = s + "%bits = bitcast double %x to i64 %inrange = icmp ult i64 %bits, bitcast (double 1.000000e+06 to i64) br i1 %inrange, label %check, label %general ";
+    s = s + "check: %n = fptoui double %x to i64 %back = uitofp i64 %n to double %whole = fcmp oeq double %x, %back br i1 %whole, label %integer, label %general ";
+    return s + "integer: call void @nx.line(i64 %n, i1 false) ret void general: call void @naxus_console_log(double %x) ret void } ";
+  }
+
   // Avoid printf for single digits. The borrowed stack view is copied
   // through the same string ABI as a literal, never returned directly.
   decimalInteger(): string {

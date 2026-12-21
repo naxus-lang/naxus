@@ -1,0 +1,121 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { Numbers } from './numbers.nx';
+
+// Fold only closed loops whose complete body and induction update are
+// accounted for. The caller excludes shared bodies with replaceable literals.
+class ConstantLoops {
+  constructor(private numbers: Numbers) {}
+
+  literal(v: CheckedValue, kind: string): int {
+    if (v.typeName != kind) { return -1; }
+    if (v.left >= 0) { return -1; }
+    let size = v.op.length();
+    if (kind == "double") {
+      if (v.op.endsWith(".0") == false) { return -1; }
+      size = size - 2;
+    }
+    if (size < 1) { return -1; }
+    if (size > 9) { return -1; }
+    let result = 0;
+    for (let i = 0; i < size; i = i + 1) {
+      let digit = v.op.codePointAt(i) - 48;
+      if (digit < 0) { return -1; }
+      if (digit > 9) { return -1; }
+      result = result * 10 + digit;
+    }
+    return result;
+  }
+
+  edge(v: CheckedValue, op: string, left: int, right: int): boolean {
+    if (v.op != op) { return false; }
+    if (v.left != left) { return false; }
+    return v.right == right;
+  }
+
+  // Compose x -> a*x+b for each set bit of the trip count. A contiguous
+  // low mask preserves exactly the low bits through both operations.
+  // Nine-digit operands keep even the unmasked products within i64.
+  affine(v: List<CheckedValue>, body: int, seed: int, count: int): int {
+    let a = this.literal(v[body + 1], "int");
+    let b = this.literal(v[body + 3], "int");
+    let mask = this.literal(v[body + 5], "int");
+    if (a < 0) { return -1; }
+    if (b < 0) { return -1; }
+    if (mask < 0) { return -1; }
+    if ((mask & (mask + 1)) != 0) { return -1; }
+    if (v[body + 2].binary != BinaryOp.Multiply) { return -1; }
+    if (v[body + 4].binary != BinaryOp.Add) { return -1; }
+    if (v[body + 6].binary != BinaryOp.BitAnd) { return -1; }
+    for (let i = 2; i <= 6; i = i + 2) {
+      if (this.edge(v[body + i], "binary", body + i - 2, body + i - 1) == false) { return -1; }
+    }
+    let x = seed;
+    for (let n = count; n > 0; n = n / 2) {
+      if ((n & 1) != 0) { x = (a * x + b) & mask; }
+      b = (a * b + b) & mask;
+      a = (a * a) & mask;
+    }
+    return x;
+  }
+
+  fold(v: List<CheckedValue>, end: int): boolean {
+    let start = v[end].left;
+    if (start < 4) { return false; }
+    if (end - start < 13) { return false; }
+    if (v[start].op != "loop") { return false; }
+    let counter = start - 1;
+    let target = start - 3;
+    let kind = v[counter].typeName;
+    if (kind != "int") { if (kind != "double") { return false; } }
+    if (v[target].typeName != kind) { return false; }
+    if (this.edge(v[target], "local", target - 1, -1) == false) { return false; }
+    if (this.edge(v[counter], "local", counter - 1, -1) == false) { return false; }
+    let seed = this.literal(v[target - 1], kind);
+    let first = this.literal(v[counter - 1], kind);
+    let limit = this.literal(v[start + 2], kind);
+    if (seed < 0) { return false; }
+    if (first < 0) { return false; }
+    if (limit <= first) { return false; }
+    if (this.edge(v[start + 1], "load", counter, -1) == false) { return false; }
+    if (this.edge(v[start + 3], "binary", start + 1, start + 2) == false) { return false; }
+    if (v[start + 3].binary != BinaryOp.Less) { return false; }
+    let test = start + 4;
+    if (kind == "double") {
+      if (this.edge(v[test], "truth", test - 1, -1) == false) { return false; }
+      test = test + 1;
+    }
+    if (this.edge(v[test], "test", start, test - 1) == false) { return false; }
+    if (this.edge(v[end - 4], "load", counter, -1) == false) { return false; }
+    if (this.literal(v[end - 3], kind) != 1) { return false; }
+    if (this.edge(v[end - 2], "binary", end - 4, end - 3) == false) { return false; }
+    if (v[end - 2].binary != BinaryOp.Add) { return false; }
+    if (this.edge(v[end - 1], "store", counter, end - 2) == false) { return false; }
+    let body = test + 1;
+    if (this.edge(v[body], "load", target, -1) == false) { return false; }
+    if (this.edge(v[end - 5], "store", target, end - 6) == false) { return false; }
+    let count = limit - first;
+    let result = -1;
+    if (end - body == 8) {
+      if (this.edge(v[body + 1], "load", counter, -1) == false) { return false; }
+      if (this.edge(v[body + 2], "binary", body, body + 1) == false) { return false; }
+      if (v[body + 2].binary != BinaryOp.Add) { return false; }
+      // All additions are nonnegative. The last sum bounds every partial sum.
+      result = seed + (first + limit - 1) * count / 2;
+      if (kind == "double") { if (result > 9007199254740992) { return false; } }
+    }
+    if (end - body == 12) {
+      if (kind != "int") { return false; }
+      result = this.affine(v, body, seed, count);
+    }
+    if (result < 0) { return false; }
+    let suffix = "";
+    if (kind == "double") { suffix = ".0"; }
+    v[target - 1] = new CheckedValue { binary: BinaryOp.None, op: this.numbers.decimal(result) + suffix, typeName: kind, left: -1, right: -1 };
+    v[counter - 1] = v[start + 2];
+    for (let j = start; j <= end; j = j + 1) {
+      v[j] = new CheckedValue { binary: BinaryOp.None, op: "0", typeName: "int", left: -1, right: -1 };
+    }
+    return true;
+  }
+}

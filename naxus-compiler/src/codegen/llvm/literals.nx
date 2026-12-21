@@ -3,6 +3,37 @@ import { Numbers } from './numbers.nx';
 class Literals {
   constructor(private numbers: Numbers) {}
 
+  // Ten independent blocks let LLVM discard unused decades after it
+  // propagates event values through a statically scheduled pipeline.
+  smallLines(): string {
+    let pairs = this.numbers.pairs();
+    let blocks = "";
+    let table = "@nx.tens = private unnamed_addr constant [10 x ptr] [";
+    for (let i = 0; i < 10; i = i + 1) {
+      let name = "@nx.digits." + this.numbers.decimal(i);
+      let bytes = "";
+      for (let j = 0; j < 10; j = j + 1) {
+        let at = (i * 10 + j) * 2;
+        if (i == 0) { bytes = bytes + pairs.substring(at + 1, at + 2) + "\00\00"; }
+        else { bytes = bytes + pairs.substring(at, at + 2) + "\00"; }
+      }
+      blocks = blocks + name + ' = private unnamed_addr constant [30 x i8] c"' + bytes + '" ';
+      if (i > 0) { table = table + ", "; }
+      table = table + "ptr " + name;
+    }
+    return blocks + table + "] ";
+  }
+
+  // puts stops at the first NUL. Keep length-delimited output for any
+  // embedded zero and avoid walking large literals one scalar at a time.
+  terminated(op: string): boolean {
+    if (op.length() > 264) { return false; }
+    for (let i = 8; i < op.length(); i = i + 1) {
+      if (op.codePointAt(i) == 0) { return false; }
+    }
+    return true;
+  }
+
   literal(symbol: string, text: string): string {
     let size = this.numbers.decimal(text.byteOffset(text.length()) + 1);
     let bytes = text;

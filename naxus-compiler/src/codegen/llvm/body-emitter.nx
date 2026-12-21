@@ -1,3 +1,6 @@
+import { ConstantLoops } from './constant-loops.nx';
+import { LiteralQueries } from './literal-queries.nx';
+import { LocalValues } from './local-values.nx';
 import { LoopHints } from './loop-hints.nx';
 import { FixedObservers } from './fixed-observers.nx';
 import { ScopedObservers } from './scoped-observers.nx';
@@ -13,7 +16,7 @@ import { CleanupEmitter } from './cleanup-emitter.nx';
 import { InstructionEmitter } from './instruction-emitter.nx';
 
 class BodyEmitter {
-  constructor(private loops: LoopHints, private fixed: FixedObservers, private scoped: ScopedObservers, private foreign: ForeignEmitter, private json: JsonDecoder, private records: RecordEmitter, private literals: Literals, private format: LlvmFormat, private runtime: RuntimeDeclarations, private cleanup: CleanupEmitter, private instructions: InstructionEmitter) {}
+  constructor(private constants: ConstantLoops, private queries: LiteralQueries, private locals: LocalValues, private loops: LoopHints, private fixed: FixedObservers, private scoped: ScopedObservers, private foreign: ForeignEmitter, private json: JsonDecoder, private records: RecordEmitter, private literals: Literals, private format: LlvmFormat, private runtime: RuntimeDeclarations, private cleanup: CleanupEmitter, private instructions: InstructionEmitter) {}
 
   workerEnd(values: List<CheckedValue>, start: int): int {
     for (let n = start + 1; n < values.length(); n = n + 1) {
@@ -105,6 +108,7 @@ class BodyEmitter {
     if (op == "field slot") { return true; }
     if (op == "test") { return true; }
     if (op == "repeat") { return true; }
+    if (op == "-1") { return true; }
     return false;
   }
 
@@ -185,8 +189,12 @@ class BodyEmitter {
   // Bound the scan for large bodies and reject address escapes.
   borrowedText(values: List<CheckedValue>, slot: int): boolean {
     let source = values[values[slot].left].op;
-    let parameter = source == "parameter";
-    if (source != "parameter") {
+    let parameter = false;
+    if (source == "parameter") { parameter = true; }
+    // A payload extracted into a straight-line leaf has no intervening
+    // owner mutation. Reject stores, calls and escaping addresses below.
+    if (source == "extract") { parameter = true; }
+    if (parameter == false) {
       if (source.startsWith("literal:") == false) { return false; }
     }
     for (let n = slot + 1; n < values.length(); n = n + 1) {
@@ -203,6 +211,7 @@ class BodyEmitter {
   }
 
   leafTextStep(op: string): boolean {
+    if (op == "text:concat") { return true; }
     if (op == "range") { return true; }
     if (op == "parameter") { return true; }
     if (op == "local") { return true; }
@@ -217,11 +226,41 @@ class BodyEmitter {
   }
 
   generate(values: List<CheckedValue>, root: int, coverage: boolean, split: boolean, parts: List<string>, hosted: boolean): string {
+    let queries = this.queries.eligible(values);
+    let borrowedReturns = new List<int> {};
+    for (let pos = 0; pos < values.length(); pos = pos + 1) {
+      let item = values[pos];
+      if (queries) {
+        if (item.op == "repeat") { this.constants.fold(values, pos); }
+        if (item.op == "finish") {
+          if (split == false) {
+            if (this.locals.borrowResult(values, pos)) { borrowedReturns.add(pos); }
+          }
+        }
+        if (item.op.startsWith("text:")) {
+          let folded = this.queries.query(values, item);
+          if (folded != "") {
+            values[pos] = new CheckedValue { binary: BinaryOp.None, typeName: item.typeName, op: folded, left: -1, right: -1 };
+          }
+        }
+      }
+      if (item.op == "map:new") { this.locals.map(values, pos); }
+      if (item.op == "region:map") { this.locals.map(values, pos); }
+      if (item.op == "atomic slot") {
+        if (this.locals.privateSlot(values, pos)) {
+          values[pos] = new CheckedValue { binary: item.binary, typeName: item.typeName, op: item.op, left: item.left, right: -2 };
+        }
+      }
+    }
     // Decimal uses the immutable string ABI after overload resolution.
     let decimalRuntime = false;
+    // An extern declaration may bind puts with a custom ABI.
+    let external = false;
     let smallInteger = false;
     let halfUp = false;
     for (let j = 0; j < values.length(); j = j + 1) {
+      if (values[j].op.startsWith("c:")) { external = true; }
+      if (values[j].op.startsWith("native:")) { external = true; }
       if (values[j].typeName == "decimal") {
         let v = values[j];
         decimalRuntime = true;
@@ -244,8 +283,9 @@ class BodyEmitter {
         definitions = definitions + "%row." + layout.typeName + " = type { i64, " + payload + " } ";
       }
       if (values[r].op.startsWith("inline:")) {
-        // Leave over-aligned and owned records on the runtime path.
+        // Over-aligned rows require an additional runtime alignment check.
         if (values[r].op.contains("z") == false) { rows.add("packed:" + values[r].typeName); }
+        else { rows.add("aligned:" + values[r].typeName); }
         let layout = values[r];
         rows.add(layout.typeName);
         definitions = definitions + this.records.definition(layout.typeName, layout.op.substring(7, layout.op.length()));
@@ -312,7 +352,6 @@ class BodyEmitter {
     let observers = false;
     let localRx = false;
     let initialState = "";
-    let external = false;
     let plan = new List<int> {};
     let scheduled = false;
     let capacity = 0;
@@ -334,6 +373,9 @@ class BodyEmitter {
     let regions = false;
     let tasks = false;
     let logsDouble = false;
+    let numberLines = false;
+    let fieldLines = 0;
+    let usesPuts = false;
     let logsUnsigned = false;
     let floatInt = false;
     let entry = 0;
@@ -433,6 +475,7 @@ class BodyEmitter {
           globals.add(header);
           header = "";
         }
+        if (op == "forward") { name = operands[values[i].left]; general = false; }
         if (op == "local") {
           let value = values[i];
           general = false;
@@ -530,6 +573,20 @@ class BodyEmitter {
         if (op == "argc") { process = true; name = "%v" + id; }
         if (op == "argv") { process = true; }
         if (op == "log") {
+          if (external == false) {
+            if (values[value.left].typeName != "string") {
+              numberLines = true;
+              if (values[value.left].op == "extract") { fieldLines = fieldLines + 1; }
+            }
+            if (values[value.left].op.startsWith("literal:")) {
+              if (this.literals.terminated(values[value.left].op)) {
+                usesPuts = true;
+                values[i] = new CheckedValue { binary: value.binary, typeName: value.typeName, op: "literal log", left: value.left, right: value.right };
+              }
+            }
+          } else {
+            values[i] = new CheckedValue { binary: value.binary, typeName: value.typeName, op: "runtime log", left: value.left, right: value.right };
+          }
           if (values[value.left].typeName == "int") { logsInt = true; }
           if (values[value.left].typeName == "string") { console = true; }
           if (values[value.left].typeName == "double") { logsDouble = true; }
@@ -537,8 +594,6 @@ class BodyEmitter {
         }
         if (op == "string field") { textRuntime = true; textFields = true; }
         let producesText = false;
-        if (op.startsWith("c:")) { external = true; }
-        if (op.startsWith("native:")) { external = true; }
         if (op == "c:copy") {
           producesText = true;
           header = header + this.foreign.declare(values, i);
@@ -739,8 +794,14 @@ class BodyEmitter {
           let piece = "";
           if (ty != "void") { piece = piece + "%answer = alloca " + ty + " "; }
           let directResult = false;
+          let freshText = false;
           if (value.typeName == "string") {
-            if (value.right == i - 1) { directResult = values[value.right].op.startsWith("dec:"); }
+            if (value.right == i - 1) {
+              let last = values[value.right].op;
+              directResult = last.startsWith("dec:");
+              if (last == "text:concat") { freshText = true; }
+              if (last == "text:substring") { freshText = true; }
+            }
           }
           let chunks = new List<string> {};
           for (let k = methodStart + 1; k < i; k = k + 1) {
@@ -758,7 +819,13 @@ class BodyEmitter {
           if (ty == "void") {
             piece = piece + methodCleanup + "ret void propagate: " + methodUnwind + "ret void ";
           } else {
-            piece = piece + "store " + ty + " " + operands[value.right] + ", ptr %answer br label %return return: %value = load " + ty + ", ptr %answer ";
+            if (freshText) {
+              // The fallthrough owns the final expression. Earlier returns
+              // enter %return and must still duplicate their borrowed values.
+              piece = piece + "store ptr null, ptr %saved" + this.format.id(value.right) + " br label %move move: br label %mergeText return: %value = load ptr, ptr %answer ";
+            } else {
+              piece = piece + "store " + ty + " " + operands[value.right] + ", ptr %answer br label %return return: %value = load " + ty + ", ptr %answer ";
+            }
             let result = "%value";
             if (this.records.owns(rows, value.typeName)) {
               piece = piece + this.cleanup.storeRecord("%recordOut", "%value", "result" + id, value.typeName);
@@ -770,13 +837,25 @@ class BodyEmitter {
               piece = piece + "%copy = load " + array + ", ptr %value store " + array + " %copy, ptr %output ";
               result = "%output";
             }
+            let borrowedResult = false;
+            for (let t = 0; t < borrowedReturns.length(); t = t + 1) {
+              if (borrowedReturns[t] == i) { borrowedResult = true; }
+            }
             if (value.typeName == "string") {
-              if (directResult) {
-                // The only normal return owns the last decimal temporary.
-                piece = piece + "store ptr null, ptr %saved" + this.format.id(value.right) + " ";
+              if (borrowedResult) {
+                piece = piece + "%present = icmp ne ptr %value, null br i1 %present, label %borrowed, label %oom borrowed: ";
               } else {
-                piece = piece + "%copy = call ptr @naxus_string_dup(ptr %value) %copied = icmp ne ptr %copy, null br i1 %copied, label %copiedok, label %oom copiedok: ";
-                result = "%copy";
+                if (directResult) {
+                  // The only normal return owns the last decimal temporary.
+                  piece = piece + "store ptr null, ptr %saved" + this.format.id(value.right) + " ";
+                } else {
+                  piece = piece + "%copy = call ptr @naxus_string_dup(ptr %value) %copied = icmp ne ptr %copy, null br i1 %copied, label %copiedok, label %oom copiedok: ";
+                  result = "%copy";
+                  if (freshText) {
+                    piece = piece + "br label %mergeText mergeText: %merged = phi ptr [ " + operands[value.right] + ", %move ], [ %copy, %copiedok ] ";
+                    result = "%merged";
+                  }
+                }
               }
             }
             if (this.format.stringVariant(rows, value.typeName)) {
@@ -842,7 +921,22 @@ class BodyEmitter {
           name = "zeroinitializer";
         }
         let list = false;
-        if (op == "list") { list = true; }
+        if (op == "list") {
+          let element = value.typeName.substring(5, value.typeName.length());
+          list = true;
+          if (this.instructions.directList(rows, element)) {
+            if (value.left <= 8) {
+              if (this.locals.fixedList(values, i)) {
+                list = false;
+                integerTrap = true;
+                fallible = true;
+                let storage = name + " = alloca [" + this.format.id(values[i].right) + " x " + this.format.typeName(element, rows) + "] ";
+                if (methodStart >= 0) { slotParts.add(storage); }
+                else { slots = slots + storage; }
+              }
+            }
+          }
+        }
         if (op == "json:decode") {
           list = true;
           decoding = true;
@@ -964,6 +1058,20 @@ class BodyEmitter {
     }
     if (comparison) { header = header + "declare double @naxus_string_eq(ptr, ptr) "; }
     if (io) { header = header + this.runtime.ioRuntime(); }
+    if (numberLines) { usesPuts = true; }
+    if (usesPuts) { header = header + "declare i32 @puts(ptr) "; }
+    if (numberLines) {
+      let share = threads;
+      if (capacity > 0) { share = true; }
+      // Repeated field output from arena and pool storage usually needs
+      // the full variable-length conversion at every call site.
+      if (regions) { if (fieldLines > 1) { share = true; } }
+      let small = localRx;
+      if (scheduled) { small = true; }
+      if (small) { definitions = definitions + this.literals.smallLines(); }
+      definitions = definitions + this.runtime.integerLine(share, small);
+      if (logsDouble) { definitions = definitions + this.runtime.doubleLine(); }
+    }
     if (logsDouble) { header = header + "declare void @naxus_console_log(double) "; }
     if (logsUnsigned) { header = header + "declare void @naxus_console_log_u64(i64) "; }
     if (logsInt) { header = header + "declare void @naxus_console_log_int(i64) "; }
@@ -983,7 +1091,9 @@ class BodyEmitter {
       returnedText = true;
     }
     if (returnedText) {
-      definitions = definitions + this.cleanup.replaceHelper();
+      let compact = frames;
+      if (values.length() > 256) { compact = true; }
+      definitions = definitions + this.cleanup.replaceHelper(compact);
       if (io == false) { header = header + "declare ptr @naxus_string_dup(ptr) declare void @naxus_string_free(ptr) "; }
     }
     if (textFields) {

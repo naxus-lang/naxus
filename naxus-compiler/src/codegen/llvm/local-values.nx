@@ -1,0 +1,350 @@
+import { ConstantLoops } from './constant-loops.nx';
+import { Numbers } from './numbers.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+
+class LocalValues {
+  constructor(private numbers: Numbers, private loops: ConstantLoops) {}
+
+  // Only grow the initial allocation when a fresh arena list is passed
+  // directly to a single-parameter fill method with a known append count.
+  reservation(v: List<CheckedValue>, at: int): int {
+    if (at + 5 >= v.length()) { return -1; }
+    let region = v[v[at].left];
+    if (region.op != "region:open") { return -1; }
+    if (region.typeName != "Arena") { return -1; }
+    let capacity = this.loops.literal(v[v[at].right], "int");
+    if (capacity < 0) { return -1; }
+    if (this.loops.edge(v[at + 1], "local", at, -1) == false) { return -1; }
+    if (v[at + 2].op != "service") { return -1; }
+    if (this.loops.edge(v[at + 3], "load", at + 1, -1) == false) { return -1; }
+    if (this.loops.edge(v[at + 4], "argument", at + 3, -1) == false) { return -1; }
+    let call = v[at + 5];
+    if (call.op.startsWith("invoke:") == false) { return -1; }
+    if (call.left != at + 2) { return -1; }
+    if (call.right != at + 4) { return -1; }
+    let target = "method:" + call.op.substring(7, call.op.length());
+    for (let m = 0; m + 16 < at; m = m + 1) {
+      if (this.loops.edge(v[m], target, -1, -1)) {
+        if (v[m + 1].op != "parameter") { return -1; }
+        if (this.loops.edge(v[m + 2], "local", m + 1, -1) == false) { return -1; }
+        let loop = m + 5;
+        if (this.loops.edge(v[loop + 5], "load", m + 2, -1) == false) { return -1; }
+        for (let j = loop + 6; j + 5 < at; j = j + 1) {
+          if (v[j].op == "finish") { return -1; }
+          if (v[j].op == "push") {
+            if (v[j].left != loop + 5) { return -1; }
+            if (this.countedAppend(v, loop, j) == false) { return -1; }
+            let count = this.loops.literal(v[loop + 2], "int") - this.loops.literal(v[loop - 2], "int");
+            if (count <= capacity) { return -1; }
+            if (count > 65536) { return -1; }
+            return count;
+          }
+        }
+        return -1;
+      }
+    }
+    return -1;
+  }
+
+  countedAppend(v: List<CheckedValue>, loop: int, push: int): boolean {
+    if (this.loops.edge(v[loop - 1], "local", loop - 2, -1) == false) { return false; }
+    let first = this.loops.literal(v[loop - 2], "int");
+    if (first < 0) { return false; }
+    if (this.loops.literal(v[loop + 2], "int") <= first) { return false; }
+    if (v[loop].op != "loop") { return false; }
+    if (this.loops.edge(v[loop + 1], "load", loop - 1, -1) == false) { return false; }
+    if (this.loops.edge(v[loop + 3], "binary", loop + 1, loop + 2) == false) { return false; }
+    if (v[loop + 3].binary != BinaryOp.Less) { return false; }
+    if (this.loops.edge(v[loop + 4], "test", loop, loop + 3) == false) { return false; }
+    for (let i = loop + 5; i < push; i = i + 1) {
+      if (v[i].op != "cast") { if (this.initializer(v[i].op) == false) { return false; } }
+    }
+    if (this.loops.edge(v[push + 1], "load", loop - 1, -1) == false) { return false; }
+    if (v[push + 2].op != "1") { return false; }
+    if (this.loops.edge(v[push + 3], "binary", push + 1, push + 2) == false) { return false; }
+    if (v[push + 3].binary != BinaryOp.Add) { return false; }
+    if (this.loops.edge(v[push + 4], "store", loop - 1, push + 3) == false) { return false; }
+    if (v[push + 5].op != "repeat") { return false; }
+    if (v[push + 5].left != loop) { return false; }
+    return true;
+  }
+
+  // A positive trip count and an unconditional append in the first
+  // iteration prove that a pop immediately after the loop cannot underflow.
+  // Retain all iterations and computations, but only the last stored value.
+  lastOnly(v: List<CheckedValue>, start: int, push: int): boolean {
+    let loop = start + 4;
+    if (push <= loop + 5) { return false; }
+    if (push + 7 >= v.length()) { return false; }
+    if (this.loops.edge(v[start + 1], "local", start, -1) == false) { return false; }
+    if (this.countedAppend(v, loop, push) == false) { return false; }
+    if (this.loops.edge(v[push + 6], "load", start + 1, -1) == false) { return false; }
+    return this.loops.edge(v[push + 7], "pop", push + 6, -1);
+  }
+
+  // A straight-line prefix initializes each element exactly once. Later
+  // branches and loops may access elements, but cannot grow or export the list.
+  fixedList(values: List<CheckedValue>, start: int): boolean {
+    let list = values[start];
+    let uses = new List<int> {};
+    let sizes = new List<int> {};
+    let count = 0;
+    let pop = -1;
+    let slot = -1;
+    let straight = true;
+    for (let i = start + 1; i < values.length(); i = i + 1) {
+      if (i - start > 128) { return false; }
+      let v = values[i];
+      // Record widths and field numbers share the operand representation
+      // with references. They never designate the list or its binding.
+      let left = v.left;
+      let right = v.right;
+      if (v.op == "row") { left = -1; }
+      if (v.op == "field slot") { right = -1; }
+      if (right == start) { return false; }
+      if (slot >= 0) {
+        if (right == slot) { return false; }
+        if (left == slot) { if (v.op != "load") { return false; } }
+      }
+      let receiver = left == start;
+      if (slot >= 0) {
+        if (left > slot) {
+          if (left >= values.length()) { return false; }
+          if (values[left].op == "load") { if (values[left].left == slot) { receiver = true; } }
+        }
+        if (right > slot) {
+          if (right >= values.length()) { return false; }
+          if (values[right].op == "load") { if (values[right].left == slot) { return false; } }
+        }
+      }
+      if (receiver) {
+        if (v.op == "local") {
+          if (slot >= 0) { return false; }
+          slot = i;
+        } else {
+          uses.add(i);
+          sizes.add(count);
+          if (v.op == "push") {
+            if (straight == false) {
+              if (uses.length() != 1) { return false; }
+              if (this.lastOnly(values, start, i) == false) { return false; }
+              pop = i + 7;
+            }
+            count = count + 1;
+            if (count > 16) { return false; }
+          } else {
+            if (pop >= 0) {
+              if (i != pop) { return false; }
+            } else {
+              if (v.op != "length") { if (v.op != "address") { return false; } }
+            }
+          }
+        }
+      } else {
+        if (v.op != "array") {
+          if (this.initializer(v.op) == false) { straight = false; }
+        }
+      }
+      if (v.op == "finish") { i = values.length(); }
+    }
+    if (count == 0) { return false; }
+    values[start] = new CheckedValue { binary: BinaryOp.None, op: "fixed list", typeName: list.typeName, left: list.left, right: count };
+    for (let j = 0; j < uses.length(); j = j + 1) {
+      let use = values[uses[j]];
+      let n = this.numbers.decimal(sizes[j]);
+      if (use.op == "length") {
+        values[uses[j]] = new CheckedValue { binary: BinaryOp.None, op: n, typeName: "int", left: -1, right: -1 };
+      } else {
+        let op = "fixed:" + n;
+        if (use.op == "push") { op = "place:" + n; }
+        if (use.op == "pop") { op = "load"; }
+        values[uses[j]] = new CheckedValue { binary: BinaryOp.None, op: op, typeName: use.typeName, left: use.left, right: use.right };
+      }
+    }
+    return true;
+  }
+
+  // A direct field getter borrows from its receiver. Only let that pointer
+  // survive until the immediately following log, with no other consumers.
+  loggedGetter(values: List<CheckedValue>, end: int, target: string): boolean {
+    let start = values[end].left;
+    if (end - start != 4) { return false; }
+    if (values[start + 1].op != "self") { return false; }
+    let field = values[start + 2];
+    if (field.op != "object address") { return false; }
+    if (field.left != start + 1) { return false; }
+    if (values[end - 1].op != "load") { return false; }
+    if (values[end - 1].left != start + 2) { return false; }
+    if (values[end].right != end - 1) { return false; }
+    let found = false;
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].op == target) {
+        if (i + 1 >= values.length()) { return false; }
+        if (values[i + 1].op != "log") { return false; }
+        if (values[i + 1].left != i) { return false; }
+        for (let j = i + 2; j < values.length(); j = j + 1) {
+          if (values[j].left == i) { return false; }
+          if (values[j].right == i) { return false; }
+        }
+        found = true;
+      }
+    }
+    return found;
+  }
+
+  // Preserve calls, hooks and failure edges. Apart from logged getters,
+  // every normal exit must return a pointer to static storage.
+  borrowResult(values: List<CheckedValue>, end: int): boolean {
+    let finish = values[end];
+    if (finish.typeName != "string") { return false; }
+    if (finish.right < 0) { return false; }
+    let symbol = values[finish.left].op;
+    let method = symbol.substring(7, symbol.length());
+    let target = "invoke:" + method;
+    if (values[finish.right].op.startsWith("literal:") == false) {
+      if (this.loggedGetter(values, end, target) == false) { return false; }
+    }
+    for (let i = finish.left + 1; i < end; i = i + 1) {
+      let v = values[i];
+      if (v.op == "return") {
+        if (v.left < 0) { return false; }
+        if (values[v.left].op.startsWith("literal:") == false) { return false; }
+      }
+    }
+    for (let j = 0; j < values.length(); j = j + 1) {
+      let call = values[j];
+      if (call.op == target) {
+        values[j] = new CheckedValue { binary: call.binary, typeName: call.typeName, op: "borrow:" + method, left: call.left, right: call.right };
+      }
+    }
+    return true;
+  }
+
+  // All operands are indices into the same stream. Leave positions intact.
+  unused(): CheckedValue {
+    return new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "0", left: -1, right: -1 };
+  }
+
+  // Track the constructor, its one immutable binding and direct reads.
+  // A set has a status result, so an observed set must stay in the runtime.
+  map(values: List<CheckedValue>, start: int): boolean {
+    let handles = new List<int> {};
+    handles.add(start);
+    let drop = -1;
+    let sets = new List<int> {};
+    let gets = new List<int> {};
+    let sources = new List<int> {};
+    let slot = -1;
+    let straight = true;
+    for (let i = start + 1; i < values.length(); i = i + 1) {
+      if (i - start > 96) { return false; }
+      let v = values[i];
+      let op = v.op;
+      // A list constructor's left operand is a width, not a reference.
+      let left = v.left;
+      if (op == "list") { left = -1; straight = false; }
+      for (let s = 0; s < sets.length(); s = s + 1) {
+        if (left == sets[s]) { return false; }
+        if (v.right == sets[s]) { return false; }
+      }
+      let receiver = false;
+      for (let h = 0; h < handles.length(); h = h + 1) {
+        if (v.right == handles[h]) { return false; }
+        if (left == handles[h]) { receiver = true; }
+      }
+      // Arena cleanup is a use of the constructor, not an escape. Remove
+      // it only when the whole map and all of its accesses disappear.
+      if (op == "region:drop") {
+        if (left == start) {
+          if (drop >= 0) { return false; }
+          drop = i;
+          receiver = false;
+        }
+      }
+      if (receiver) {
+        let valid = false;
+        if (straight == false) { return false; }
+        if (op == "local") {
+          if (slot >= 0) { return false; }
+          if (v.left != start) { return false; }
+          slot = i;
+          handles.add(i);
+          valid = true;
+        }
+        if (op == "load") {
+          if (v.left != slot) { return false; }
+          handles.add(i);
+          valid = true;
+        }
+        if (op == "map:set") {
+          let pair = values[v.right];
+          if (values[pair.left].op.startsWith("literal:") == false) { return false; }
+          if (values[pair.right].typeName == "string") {
+            if (values[pair.right].op.startsWith("literal:") == false) { return false; }
+          }
+          sets.add(i);
+          valid = true;
+        }
+        if (op == "map:get") {
+          let key = values[v.right].op;
+          let source = -1;
+          for (let n = 0; n < sets.length(); n = n + 1) {
+            let pair = values[values[sets[n]].right];
+            if (values[pair.left].op == key) { source = pair.right; }
+          }
+          if (source < 0) { return false; }
+          gets.add(i);
+          sources.add(source);
+          valid = true;
+        }
+        if (valid == false) { return false; }
+      } else {
+        if (this.initializer(op) == false) { straight = false; }
+      }
+      if (op == "finish") { i = values.length(); }
+    }
+    if (gets.length() == 0) { return false; }
+    if (values[start].op == "region:map") {
+      if (drop < 0) { return false; }
+      values[drop] = this.unused();
+    }
+    for (let a = 0; a < handles.length(); a = a + 1) { values[handles[a]] = this.unused(); }
+    for (let b = 0; b < sets.length(); b = b + 1) { values[sets[b]] = this.unused(); }
+    for (let c = 0; c < gets.length(); c = c + 1) {
+      let src = sources[c];
+      let kind = values[src].typeName;
+      if (kind == "string") { values[gets[c]] = values[src]; }
+      else { values[gets[c]] = new CheckedValue { binary: BinaryOp.None, typeName: kind, op: "forward", left: src, right: -1 }; }
+    }
+    return true;
+  }
+
+  initializer(op: string): boolean {
+    if (op.startsWith("literal:")) { return true; }
+    if (op == "range") { return true; }
+    if (op == "row") { return true; }
+    if (op == "field slot") { return true; }
+    if (op == "insert") { return true; }
+    if (op == "load") { return true; }
+    if (op == "local") { return true; }
+    let first = op.codePointAt(0);
+    if (first < 48) { return false; }
+    return first <= 57;
+  }
+
+  // Reject shared bindings, captures and unknown uses. Bound the scan and
+  // keep the original ordering for bodies with workers or foreign calls.
+  privateSlot(values: List<CheckedValue>, slot: int): boolean {
+    if (values.length() > 256) { return false; }
+    for (let i = 0; i < values.length(); i = i + 1) {
+      let v = values[i];
+      if (v.op.startsWith("threads:")) { return false; }
+      if (v.op.startsWith("native:")) { return false; }
+      if (v.op.startsWith("c:")) { return false; }
+      if (v.right == slot) { return false; }
+      if (v.left == slot) { if (v.op.startsWith("atomic:") == false) { return false; } }
+    }
+    return true;
+  }
+}

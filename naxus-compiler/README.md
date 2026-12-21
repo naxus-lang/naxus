@@ -3,8 +3,16 @@
 The [driver](src/driver/compiler-driver.nx) calls [analysis](src/analysis/analysis.nx)
 before LLVM generation. The [parser example](../examples/compiler-mini/self/README.md)
 imports this compiler’s [syntax implementation](src/syntax/).
-The source graph owns token and node ranges for one compilation. Semantic passes
-read file-local copies without parsing again. The [CLI renderer](src/cli/diagnostic-renderer.nx)
+The [source graph](src/source/source-graph.nx) owns token and node ranges for
+one compilation. It indexes paths, declarations and imports. A repeated input
+path can reuse a completed load. A new spelling still goes through canonical
+path resolution, including symlinks. The loader checks unfinished dependencies
+for cycles. The import chains preserve source order independently of lookup.
+
+Semantic passes read file-local copies without parsing again. Small service
+files extract token text on demand. Large member tables use an additional
+index for point lookups by owner and name. All lookup chains compare full
+keys and preserve declaration precedence. The [CLI renderer](src/cli/diagnostic-renderer.nx)
 formats semantic diagnostics in the original order.
 The [signature index](src/semantic/body/signature-index.nx) belongs to one
 semantic pass. It preserves overload order and retains inferred fields already

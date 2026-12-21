@@ -43,6 +43,8 @@ class CompilerDriver {
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
       paths: new List<string> {}, sources: new List<string> {}, complete: new List<int> {},
       declarations: new List<Declaration> {}, edges: new List<ImportEdge> {},
+      inputs: new List<string> {}, inputIndex: new List<int> {},
+      pathIndex: new List<int> {}, declarationIndex: new List<int> {}, importIndex: new List<int> {},
       firstImports: new List<int> {}, lastImports: new List<int> {}, nextImports: new List<int> {}
     };
     if (this.analysis.configured(graph, args[1], packages, options) < 0) { return 1; }

@@ -13,12 +13,14 @@ import { Local } from './local.nx';
 object MethodBody {
   private owner: string;
   private resultType: string;
+  private source: string;
   private words: List<string>;
   private tokens: List<Token>;
   private nodes: List<Node>;
   private members: List<Member>;
   private buckets: List<int>;
   private links: List<int>;
+  private memberIndex: List<int>;
   private locals: List<Local>;
   private active: int;
   private asynchronous: int;
@@ -29,10 +31,17 @@ object MethodBody {
   private methodIndex: int;
   private reason: string;
 
-  word(index: int): string {
-    let key = this.nodes[index].token;
+  // Small services only request a few spellings. Larger units cache them
+  // in token order so random access does not rescan the source.
+  tokenWord(key: int): string {
     if (key < 0) { return ""; }
-    return this.words[key];
+    if (key < this.words.length()) { return this.words[key]; }
+    let token = this.tokens[key];
+    return this.source.substring(token.start, token.end);
+  }
+
+  word(index: int): string {
+    return this.tokenWord(this.nodes[index].token);
   }
 
   fail(index: int, reason: string): int {
@@ -94,22 +103,74 @@ object MethodBody {
   // Link members by owner, retaining the first declaration on a match.
   // Only inferred return types can change once checking starts.
   bucket(owner: string): int {
+    if (this.buckets.length() == 1) { return 0; }
     let count = owner.length();
     if (count == 0) { return 0; }
     return (count * 31 + owner.codePointAt(count - 1)) % 128;
   }
 
+  // Large receivers can have hundreds of members with the same owner.
+  // Narrow point queries by both names, keeping the owner chains above
+  // for methods that enumerate a whole layout or overload group.
+  memberKey(owner: string, name: string): int {
+    let count = owner.length();
+    let key = (count * 127 + name.length()) % 1024;
+    let ownerStart = count - 8;
+    if (ownerStart < 0) { ownerStart = 0; }
+    for (let j = ownerStart; j < count; j = j + 1) {
+      key = (key * 37 + owner.codePointAt(j)) % 1024;
+    }
+    let start = name.length() - 3;
+    if (start < 0) { start = 0; }
+    for (let i = start; i < name.length(); i = i + 1) {
+      key = (key * 37 + name.codePointAt(i)) % 1024;
+    }
+    return key % 1024;
+  }
+
   indexMembers(): void {
-    for (let k = 0; k < 128; k = k + 1) { this.buckets.add(-1); }
-    for (let j = 0; j < this.members.length(); j = j + 1) { this.links.add(-1); }
-    for (let i = this.members.length() - 1; i >= 0; i = i - 1) {
+    let count = this.members.length();
+    let size = 128;
+    if (count < 16) { size = 1; }
+    for (let k = 0; k < size; k = k + 1) { this.buckets.add(-1); }
+    for (let j = 0; j < count; j = j + 1) { this.links.add(-1); }
+    // Building a second set of chains only pays off for large tables.
+    // The first 1024 slots are heads, followed by one link per member.
+    // The owner chains suffice for most files. Large constructors put all
+    // dependencies under the same owner and benefit from a name index.
+    let indexed = false;
+    if (count >= 128) {
+      let injections = 0;
+      for (let j = 0; j < count; j = j + 1) {
+        if (this.members[j].owner == "injected") { injections = injections + 1; }
+      }
+      if (injections >= 32) { indexed = true; }
+    }
+    if (indexed) {
+      for (let n = 0; n < 1024 + count; n = n + 1) { this.memberIndex.add(-1); }
+    }
+    for (let i = count - 1; i >= 0; i = i - 1) {
       let key = this.bucket(this.members[i].owner);
       this.links[i] = this.buckets[key];
       this.buckets[key] = i;
+      if (indexed) {
+        let slot = this.memberKey(this.members[i].owner, this.members[i].name);
+        this.memberIndex[1024 + i] = this.memberIndex[slot];
+        this.memberIndex[slot] = i;
+      }
     }
   }
 
   member(owner: string, name: string): int {
+    if (this.memberIndex.length() > 0) {
+      let key = this.memberKey(owner, name);
+      for (let j = this.memberIndex[key]; j >= 0; j = this.memberIndex[1024 + j]) {
+        if (this.members[j].owner == owner) {
+          if (this.members[j].name == name) { return j; }
+        }
+      }
+      return -1;
+    }
     for (let i = this.buckets[this.bucket(owner)]; i >= 0; i = this.links[i]) {
       if (this.members[i].owner == owner) {
         if (this.members[i].name == name) { return i; }
@@ -699,7 +760,7 @@ object MethodBody {
         if (token.kind == TokenKind.For) { return true; }
       } else {
         if (token.kind == TokenKind.Identifier) {
-          if (this.words[n] == name) { return true; }
+          if (this.tokenWord(n) == name) { return true; }
         }
       }
     }
@@ -1316,14 +1377,15 @@ object MethodBody {
       return this.emit(out, out[address].typeName, "load", address, -1);
     }
     if (node.kind == NodeKind.Atom) { return this.atom(index, node, out); }
-    if (node.kind == NodeKind.Field) { return this.field(index, node, this.word(index), out); }
-    if (node.kind == NodeKind.Binary) { return this.operation(index, node, this.word(index), out); }
-    if (node.kind == NodeKind.Shift) { return this.operation(index, node, this.word(index), out); }
-    return this.compound(index, node, this.word(index), out);
+    if (node.kind == NodeKind.Field) { return this.field(index, node, this.tokenWord(node.token), out); }
+    if (node.kind == NodeKind.Binary) { return this.operation(index, node, this.tokenWord(node.token), out); }
+    if (node.kind == NodeKind.Shift) { return this.operation(index, node, this.tokenWord(node.token), out); }
+    if (node.kind == NodeKind.Invoke) { return this.invoke(index, node, this.tokenWord(node.token), out); }
+    return this.compound(index, node, this.tokenWord(node.token), out);
   }
 
   atom(index: int, node: Node, out: List<CheckedValue>): int {
-    let text = this.word(index);
+    let text = this.tokenWord(node.token);
     let tag = this.tokens[node.token].kind;
     if (tag == TokenKind.This) {
       if (this.owner == "") { return this.fail(index, "expected object method"); }
@@ -1414,9 +1476,9 @@ object MethodBody {
   operation(index: int, node: Node, text: string, out: List<CheckedValue>): int {
     let a = this.expr(node.left, out);
     if (a < 0) { return -1; }
-    if (this.word(node.right) == "null") {
+    if (text == "==") {
       if (out[a].typeName.startsWith("C:handle:")) {
-        if (text == "==") { return this.emit(out, "boolean", "c:null", a, -1); }
+        if (this.word(node.right) == "null") { return this.emit(out, "boolean", "c:null", a, -1); }
       }
     }
     let b = this.expr(node.right, out);
@@ -1502,6 +1564,280 @@ object MethodBody {
       if (text == "!=") { return this.binary(out, "boolean", BinaryOp.NotEqual, a, b); }
     }
     return this.fail(index, "unsupported expression " + text);
+  }
+
+  // Only atoms and chained calls need the built-in and factory rules.
+  // Ordinary receivers enter overload resolution with an evaluated target.
+  invoke(index: int, node: Node, text: string, out: List<CheckedValue>): int {
+    let receiver = this.nodes[node.left];
+    if (receiver.kind == NodeKind.Atom) { return this.specialCall(index, node, text, out); }
+    if (receiver.kind == NodeKind.Invoke) { return this.specialCall(index, node, text, out); }
+    return this.receiverCall(index, node, text, this.expr(node.left, out), out);
+  }
+
+  specialCall(index: int, node: Node, text: string, out: List<CheckedValue>): int {
+    if (this.nodes[node.left].kind == NodeKind.Atom) {
+      let owner = this.word(node.left);
+      if (owner == "Json") {
+        if (text != "peekDecodeOk") { return this.fail(index, "unknown JSON operation"); }
+        if (node.right >= 0) { return this.fail(index, "expected no arguments"); }
+        let previous = out.length() - 1;
+        if (previous >= 0) {
+          if (out[previous].op == "local") { previous = out[previous].left; }
+          if (previous >= 0) {
+            if (out[previous].op == "json:decode") { return this.emit(out, "boolean", "json:ok", previous, -1); }
+          }
+        }
+        return this.fail(index, "expected preceding decode");
+      }
+      let local = this.lookup(owner);
+      if (local >= 0) {
+        if (out[local].op == "region:open") {
+          let pool = out[local].typeName;
+          let row = pool.substring(5, pool.length());
+          let arg = this.single(node.right);
+          if (arg < 0) { return this.fail(index, "expected pool argument"); }
+          let actual = this.expr(arg, out);
+          if (actual < 0) { return -1; }
+          if (text == "insert") {
+            if (out[actual].typeName != row) { return this.fail(index, "pool element mismatch"); }
+            return this.emit(out, "PoolId$" + row, "region:insert", local, actual);
+          }
+          if (out[actual].typeName != "PoolId$" + row) { return this.fail(index, "invalid handle"); }
+          if (text == "get") { return this.emit(out, row, "region:get", local, actual); }
+          if (text == "has") { return this.emit(out, "boolean", "region:has", local, actual); }
+          if (text == "remove") { return this.emit(out, "boolean", "region:remove", local, actual); }
+          return this.fail(index, "unknown pool operation");
+        }
+        if (out[local].op == "threads:atomic") { return this.atomicCall(index, local, out); }
+        if (out[local].op == "threads:scope") { return this.spawn(index, local, out); }
+        if (out[local].op == "threads:spawn") {
+          if (text != "join") { return this.fail(index, "expected join"); }
+          if (node.right >= 0) { return this.fail(index, "unexpected arguments"); }
+          let worker = out[local].right;
+          let start = out[worker].left;
+          if (out[start].typeName == "mut") {
+            let input = out[start].left;
+            for (let m = 0; m < this.active; m = m + 1) {
+              if (this.locals[m].slot == 0 - input - 3) {
+                this.locals[m] = new Local { name: this.locals[m].name, slot: input };
+              }
+            }
+          }
+          for (let m = 0; m < this.active; m = m + 1) {
+            if (this.locals[m].slot == local) { this.locals[m] = new Local { name: this.locals[m].name, slot: -2 }; }
+          }
+          return this.emit(out, out[worker].typeName, "threads:join", local, -1);
+        }
+        if (out[local].op == "atomic slot") { return this.atomicCall(index, local, out); }
+      }
+      if (owner == "Kv") {
+        if (this.lookup(owner) == -1) {
+          let diagnostic = this.builtinError(index);
+          if (diagnostic != "") { return this.fail(index, diagnostic); }
+          return this.kvCall(index, out);
+        }
+      }
+      if (this.isEnum(owner)) {
+        let item = this.member(owner, text);
+        if (item < 0) { return this.fail(index, "unknown variant"); }
+        if (node.right < 0) { return this.fail(index, "missing payload"); }
+        if (this.nodes[node.right].left >= 0) { return this.fail(index, "expected one payload"); }
+        let data = this.expr(this.nodes[node.right].right, out);
+        if (data < 0) { return -1; }
+        if (this.members[item].typeName != "payload:" + out[data].typeName) { return this.fail(index, "wrong payload type"); }
+        return this.emit(out, owner, "pack", data, this.members[item].position);
+      }
+    }
+    let issue = this.builtinError(index);
+    if (issue != "") { return this.fail(index, issue); }
+    let target = -1;
+    if (this.owner == "") {
+      if (this.nodes[node.left].kind == NodeKind.Atom) {
+        if (this.tokens[this.nodes[node.left].token].kind == TokenKind.This) {
+          target = this.emit(out, "Object:App", "service", -1, -1);
+        }
+      }
+    }
+    let receiver = this.nodes[node.left];
+    if (receiver.kind == NodeKind.Invoke) {
+      let field = this.nodes[receiver.left];
+      if (field.kind == NodeKind.Field) {
+        if (this.word(field.left) == "this") {
+          let injection = this.member("injected", this.word(receiver.left));
+          if (injection >= 0) {
+            let factory = this.member(this.members[injection].typeName, this.word(node.left));
+            if (factory >= 0) {
+              if (this.members[factory].typeName == "factory") { return this.projectFactory(index, node.left, factory, out); }
+            }
+          }
+        }
+      }
+    }
+    if (target < 0) { target = this.expr(node.left, out); }
+    return this.receiverCall(index, node, text, target, out);
+  }
+
+  receiverCall(index: int, node: Node, text: string, target: int, out: List<CheckedValue>): int {
+    if (target < 0) { return -1; }
+    let kind = out[target].typeName;
+    if (kind.startsWith("Object:")) { return this.objectCall(index, node, text, target, kind, out); }
+    if (kind == "Channel:int") {
+      if (text == "receive") {
+        if (node.right >= 0) { return this.fail(index, "unexpected arguments"); }
+        return this.emit(out, "int", "threads:transfer", target, -1);
+      }
+      if (text != "send") { return this.fail(index, "expected send"); }
+      let arg = this.single(node.right);
+      if (arg < 0) { return this.fail(index, "missing channel value"); }
+      let value = this.expr(arg, out);
+      if (value < 0) { return -1; }
+      if (out[value].typeName != "int") { return this.fail(index, "expected int"); }
+      return this.emit(out, "void", "threads:transfer", target, value);
+    }
+    if (kind.startsWith("Mutex:")) {
+      if (text != "withLock") { return this.fail(index, "expected withLock"); }
+      let arg = this.single(node.right);
+      if (arg < 0) { return this.fail(index, "expected lock callback"); }
+      let worker = this.worker(arg, "lock", target, -1, out);
+      if (worker < 0) { return -1; }
+      return this.emit(out, out[worker].typeName, "threads:lock", target, worker);
+    }
+    if (kind == "Pool:threads") {
+      if (text != "forEach") { return this.fail(index, "expected forEach"); }
+      if (node.right < 0) { return this.fail(index, "missing arguments"); }
+      let arg = this.single(this.nodes[node.right].left);
+      if (arg < 0) { return this.fail(index, "missing list"); }
+      let list = this.expr(arg, out);
+      if (list < 0) { return -1; }
+      if (out[list].typeName.startsWith("List:") == false) { return this.fail(index, "expected list"); }
+      return this.parallel(index, target, list, this.nodes[node.right].right, "parallelForEach", out);
+    }
+    if (kind.startsWith("List:")) {
+      if (text.startsWith("parallel")) {
+        let zero = this.emit(out, "int", "0", -1, -1);
+        let pool = this.emit(out, "Pool:threads", "threads:pool", zero, -1);
+        return this.parallel(index, pool, target, this.single(node.right), text, out);
+      }
+    }
+    if (kind == "Observable:int") { return this.observe(index, target, out); }
+    if (kind == "Subscription:int") { return this.observe(index, target, out); }
+    if (kind.startsWith("Map:")) {
+      if (text != "set") { return this.fail(index, "unsupported map operation"); }
+      if (node.right < 0) { return this.fail(index, "missing map arguments"); }
+      let key = this.nodes[node.right].left;
+      if (key < 0) { return this.fail(index, "missing map value"); }
+      if (this.nodes[key].left >= 0) { return this.fail(index, "extra map arguments"); }
+      return this.mapSet(target, this.nodes[key].right, this.nodes[node.right].right, out);
+    }
+    if (kind == "decimal") { return this.decimalCall(index, target, out); }
+    if (kind == "Ref:string") { return this.stringCall(index, this.emit(out, "string", "load", target, -1), out); }
+    if (kind == "string") { return this.stringCall(index, target, out); }
+    if (text == "pop") {
+      if (this.borrowedElement(index, target, out)) { return this.fail(index, "borrowed list element"); }
+      if (kind.startsWith("List:") == false) { return this.fail(index, "expected list"); }
+      if (node.right >= 0) { return this.fail(index, "unexpected arguments"); }
+      let element = kind.substring(5, kind.length());
+      if (element == "string") { return this.fail(index, "expected value list"); }
+      for (let j = 0; j < this.members.length(); j = j + 1) {
+        if (this.members[j].owner == element) {
+          if (this.members[j].typeName == "string") { return this.fail(index, "unsupported owned pop"); }
+        }
+      }
+      return this.emit(out, element, "pop", target, -1);
+    }
+    if (text == "slice") {
+      let view = "SliceU8";
+      if (kind.startsWith("Array:int:")) { view = "SliceInt"; }
+      else { if (kind.startsWith("Array:u8:") == false) { return this.fail(index, "expected array"); } }
+      let last = node.right;
+      if (last < 0) { return this.fail(index, "expected slice bounds"); }
+      let first = this.nodes[last].left;
+      if (first < 0) { return this.fail(index, "expected slice bounds"); }
+      if (this.nodes[first].left >= 0) { return this.fail(index, "expected two bounds"); }
+      let start = this.expr(this.nodes[first].right, out);
+      if (start < 0) { return -1; }
+      let end = this.expr(this.nodes[last].right, out);
+      if (end < 0) { return -1; }
+      if (out[start].typeName != "int") { return this.fail(index, "expected integer start"); }
+      if (out[end].typeName != "int") { return this.fail(index, "expected integer end"); }
+      let bounds = this.emit(out, "void", "range", start, end);
+      return this.emit(out, view, "slice", target, bounds);
+    }
+    if (text == "length") {
+      if (node.right >= 0) { return this.fail(index, "length takes no arguments"); }
+      if (kind == "SliceU8") { return this.emit(out, "int", "slice size", target, -1); }
+      if (kind == "SliceInt") { return this.emit(out, "int", "slice size", target, -1); }
+      if (kind.startsWith("Array:")) { return this.emit(out, "int", "length", target, -1); }
+      if (kind.startsWith("List:")) { return this.emit(out, "int", "length", target, -1); }
+    }
+    return this.fail(index, "unsupported expression " + text);
+  }
+
+  objectCall(index: int, node: Node, text: string, target: int, kind: string, out: List<CheckedValue>): int {
+    let method = this.member(kind, text);
+    if (method < 0) { return this.fail(index, "unresolved method " + kind.substring(7, kind.length()) + "." + text); }
+    if (this.members[method].typeName == "dispatch") {
+      if (node.right < 0) { return this.fail(index, "missing message"); }
+      if (this.nodes[node.right].left >= 0) { return this.fail(index, "expected one message"); }
+      let request = this.expr(this.nodes[node.right].right, out);
+      if (request < 0) { return -1; }
+      let message = out[request].typeName;
+      let dispatch = this.member("dispatch:" + kind, message);
+      if (dispatch < 0) { return this.fail(index, "unknown message " + message); }
+      let handler = this.members[dispatch];
+      let handlerTarget = this.emit(out, handler.typeName, "service", -1, -1);
+      let param = this.emit(out, message, "argument", request, -1);
+      let call = handler.typeName.substring(7, handler.typeName.length()) + ".handle$." + message;
+      return this.emit(out, this.members[handler.position].typeName, "invoke:" + call, handlerTarget, param);
+    }
+    if (this.members[method].typeName == "callback") { return this.forward(index, this.members[method].position, out); }
+    if (this.members[method].typeName == "generic") {
+      if (this.owner != "") { return this.fail(index, "unsupported generic caller"); }
+      return this.genericCall(index, this.members[method].position, out);
+    }
+    if (this.members[method].typeName != "method") { return this.fail(index, "expected method"); }
+    let scope = kind + "." + text;
+    let suffix = "$";
+    let count = 0;
+    let chain = -1;
+    if (node.right >= 0) {
+      if (this.nodes[node.right].left < 0) {
+        let value = this.expr(this.nodes[node.right].right, out);
+        if (value < 0) { return -1; }
+        count = 1;
+        suffix = "$." + out[value].typeName;
+        chain = this.emit(out, out[value].typeName, "argument", value, -1);
+      } else {
+        let args = new List<int> {};
+        for (let p = node.right; p >= 0; p = this.nodes[p].left) { args.add(this.nodes[p].right); }
+        count = args.length();
+        for (let k = count - 1; k >= 0; k = k - 1) {
+          let value = this.expr(args[k], out);
+          if (value < 0) { return -1; }
+          suffix = suffix + "." + out[value].typeName;
+          chain = this.emit(out, out[value].typeName, "argument", value, chain);
+        }
+      }
+    }
+    let result = this.member(scope, suffix);
+    if (result < 0) {
+      let problem = new CallDiagnostics { method: text };
+      return this.fail(index, problem.arguments(scope, count, chain, this.members, out));
+    }
+    if (this.members[result].typeName == "") {
+      if (this.methodIndex >= 0) {
+        if (this.members[result + 1].position == this.methodIndex) {
+          if (kind == this.owner) {
+            return this.fail(this.methodIndex, "再帰する " + scope.substring(7, scope.length()) + " は戻り型を指定してください");
+          }
+        }
+      }
+      return this.fail(index, "method requires an explicit return type " + text);
+    }
+    let operation = "invoke:";
+    if (this.members[result].typeName == kind) { operation = "borrow:"; }
+    return this.emit(out, this.members[result].typeName, operation + scope.substring(7, scope.length()) + suffix, target, chain);
   }
 
   compound(index: int, node: Node, nameOfNode: string, out: List<CheckedValue>): int {
@@ -1679,253 +2015,6 @@ object MethodBody {
       if (template < 0) { return this.fail(index, "unknown generic method"); }
       if (this.members[template].typeName != "generic") { return this.fail(index, "expected generic method"); }
       return this.genericCall(index, this.members[template].position, out);
-    }
-    if (node.kind == NodeKind.Invoke) {
-      if (this.nodes[node.left].kind == NodeKind.Atom) {
-        let owner = this.word(node.left);
-        if (owner == "Json") {
-          if (text != "peekDecodeOk") { return this.fail(index, "unknown JSON operation"); }
-          if (node.right >= 0) { return this.fail(index, "expected no arguments"); }
-          let previous = out.length() - 1;
-          if (previous >= 0) {
-            if (out[previous].op == "local") { previous = out[previous].left; }
-            if (previous >= 0) {
-              if (out[previous].op == "json:decode") { return this.emit(out, "boolean", "json:ok", previous, -1); }
-            }
-          }
-          return this.fail(index, "expected preceding decode");
-        }
-        let local = this.lookup(owner);
-        if (local >= 0) {
-          if (out[local].op == "region:open") {
-            let pool = out[local].typeName;
-            let row = pool.substring(5, pool.length());
-            let arg = this.single(node.right);
-            if (arg < 0) { return this.fail(index, "expected pool argument"); }
-            let actual = this.expr(arg, out);
-            if (actual < 0) { return -1; }
-            if (text == "insert") {
-              if (out[actual].typeName != row) { return this.fail(index, "pool element mismatch"); }
-              return this.emit(out, "PoolId$" + row, "region:insert", local, actual);
-            }
-            if (out[actual].typeName != "PoolId$" + row) { return this.fail(index, "invalid handle"); }
-            if (text == "get") { return this.emit(out, row, "region:get", local, actual); }
-            if (text == "has") { return this.emit(out, "boolean", "region:has", local, actual); }
-            if (text == "remove") { return this.emit(out, "boolean", "region:remove", local, actual); }
-            return this.fail(index, "unknown pool operation");
-          }
-          if (out[local].op == "threads:atomic") { return this.atomicCall(index, local, out); }
-          if (out[local].op == "threads:scope") { return this.spawn(index, local, out); }
-          if (out[local].op == "threads:spawn") {
-            if (text != "join") { return this.fail(index, "expected join"); }
-            if (node.right >= 0) { return this.fail(index, "unexpected arguments"); }
-            let worker = out[local].right;
-            let start = out[worker].left;
-            if (out[start].typeName == "mut") {
-              let input = out[start].left;
-              for (let m = 0; m < this.active; m = m + 1) {
-                if (this.locals[m].slot == 0 - input - 3) {
-                  this.locals[m] = new Local { name: this.locals[m].name, slot: input };
-                }
-              }
-            }
-            for (let m = 0; m < this.active; m = m + 1) {
-              if (this.locals[m].slot == local) { this.locals[m] = new Local { name: this.locals[m].name, slot: -2 }; }
-            }
-            return this.emit(out, out[worker].typeName, "threads:join", local, -1);
-          }
-          if (out[local].op == "atomic slot") { return this.atomicCall(index, local, out); }
-        }
-        if (owner == "Kv") {
-          if (this.lookup(owner) == -1) {
-            let diagnostic = this.builtinError(index);
-            if (diagnostic != "") { return this.fail(index, diagnostic); }
-            return this.kvCall(index, out);
-          }
-        }
-        if (this.isEnum(owner)) {
-          let item = this.member(owner, text);
-          if (item < 0) { return this.fail(index, "unknown variant"); }
-          if (node.right < 0) { return this.fail(index, "missing payload"); }
-          if (this.nodes[node.right].left >= 0) { return this.fail(index, "expected one payload"); }
-          let data = this.expr(this.nodes[node.right].right, out);
-          if (data < 0) { return -1; }
-          if (this.members[item].typeName != "payload:" + out[data].typeName) { return this.fail(index, "wrong payload type"); }
-          return this.emit(out, owner, "pack", data, this.members[item].position);
-        }
-      }
-      let issue = this.builtinError(index);
-      if (issue != "") { return this.fail(index, issue); }
-      let target = -1;
-      if (this.owner == "") {
-        if (this.nodes[node.left].kind == NodeKind.Atom) {
-          if (this.tokens[this.nodes[node.left].token].kind == TokenKind.This) {
-            target = this.emit(out, "Object:App", "service", -1, -1);
-          }
-        }
-      }
-      let receiver = this.nodes[node.left];
-      if (receiver.kind == NodeKind.Invoke) {
-        let field = this.nodes[receiver.left];
-        if (field.kind == NodeKind.Field) {
-          if (this.word(field.left) == "this") {
-            let injection = this.member("injected", this.word(receiver.left));
-            if (injection >= 0) {
-              let factory = this.member(this.members[injection].typeName, this.word(node.left));
-              if (factory >= 0) {
-                if (this.members[factory].typeName == "factory") { return this.projectFactory(index, node.left, factory, out); }
-              }
-            }
-          }
-        }
-      }
-      if (target < 0) { target = this.expr(node.left, out); }
-      if (target < 0) { return -1; }
-      let kind = out[target].typeName;
-      if (kind == "Channel:int") {
-        if (text == "receive") {
-          if (node.right >= 0) { return this.fail(index, "unexpected arguments"); }
-          return this.emit(out, "int", "threads:transfer", target, -1);
-        }
-        if (text != "send") { return this.fail(index, "expected send"); }
-        let arg = this.single(node.right);
-        if (arg < 0) { return this.fail(index, "missing channel value"); }
-        let value = this.expr(arg, out);
-        if (value < 0) { return -1; }
-        if (out[value].typeName != "int") { return this.fail(index, "expected int"); }
-        return this.emit(out, "void", "threads:transfer", target, value);
-      }
-      if (kind.startsWith("Mutex:")) {
-        if (text != "withLock") { return this.fail(index, "expected withLock"); }
-        let arg = this.single(node.right);
-        if (arg < 0) { return this.fail(index, "expected lock callback"); }
-        let worker = this.worker(arg, "lock", target, -1, out);
-        if (worker < 0) { return -1; }
-        return this.emit(out, out[worker].typeName, "threads:lock", target, worker);
-      }
-      if (kind == "Pool:threads") {
-        if (text != "forEach") { return this.fail(index, "expected forEach"); }
-        if (node.right < 0) { return this.fail(index, "missing arguments"); }
-        let arg = this.single(this.nodes[node.right].left);
-        if (arg < 0) { return this.fail(index, "missing list"); }
-        let list = this.expr(arg, out);
-        if (list < 0) { return -1; }
-        if (out[list].typeName.startsWith("List:") == false) { return this.fail(index, "expected list"); }
-        return this.parallel(index, target, list, this.nodes[node.right].right, "parallelForEach", out);
-      }
-      if (kind.startsWith("List:")) {
-        if (text.startsWith("parallel")) {
-          let zero = this.emit(out, "int", "0", -1, -1);
-          let pool = this.emit(out, "Pool:threads", "threads:pool", zero, -1);
-          return this.parallel(index, pool, target, this.single(node.right), text, out);
-        }
-      }
-      if (kind == "Observable:int") { return this.observe(index, target, out); }
-      if (kind == "Subscription:int") { return this.observe(index, target, out); }
-      if (kind.startsWith("Object:")) {
-        let method = this.member(kind, text);
-        if (method < 0) { return this.fail(index, "unresolved method " + kind.substring(7, kind.length()) + "." + text); }
-        if (this.members[method].typeName == "dispatch") {
-          if (node.right < 0) { return this.fail(index, "missing message"); }
-          if (this.nodes[node.right].left >= 0) { return this.fail(index, "expected one message"); }
-          let request = this.expr(this.nodes[node.right].right, out);
-          if (request < 0) { return -1; }
-          let message = out[request].typeName;
-          let dispatch = this.member("dispatch:" + kind, message);
-          if (dispatch < 0) { return this.fail(index, "unknown message " + message); }
-          let handler = this.members[dispatch];
-          let handlerTarget = this.emit(out, handler.typeName, "service", -1, -1);
-          let param = this.emit(out, message, "argument", request, -1);
-          let call = handler.typeName.substring(7, handler.typeName.length()) + ".handle$." + message;
-          return this.emit(out, this.members[handler.position].typeName, "invoke:" + call, handlerTarget, param);
-        }
-        if (this.members[method].typeName == "callback") { return this.forward(index, this.members[method].position, out); }
-        if (this.members[method].typeName == "generic") {
-          if (this.owner != "") { return this.fail(index, "unsupported generic caller"); }
-          return this.genericCall(index, this.members[method].position, out);
-        }
-        if (this.members[method].typeName != "method") { return this.fail(index, "expected method"); }
-        let scope = kind + "." + text;
-        let suffix = "$";
-        let args = new List<int> {};
-        for (let p = node.right; p >= 0; p = this.nodes[p].left) { args.add(this.nodes[p].right); }
-        let count = args.length();
-        let chain = -1;
-        for (let k = 0; k < count; k = k + 1) {
-          let arg = args[count - k - 1];
-          let value = this.expr(arg, out);
-          if (value < 0) { return -1; }
-          suffix = suffix + "." + out[value].typeName;
-          chain = this.emit(out, out[value].typeName, "argument", value, chain);
-        }
-        let result = this.member(scope, suffix);
-        if (result < 0) {
-          let problem = new CallDiagnostics { method: text };
-          return this.fail(index, problem.arguments(scope, count, chain, this.members, out));
-        }
-        if (this.members[result].typeName == "") {
-          if (this.methodIndex >= 0) {
-            if (this.members[result + 1].position == this.methodIndex) {
-              if (kind == this.owner) {
-                return this.fail(this.methodIndex, "再帰する " + scope.substring(7, scope.length()) + " は戻り型を指定してください");
-              }
-            }
-          }
-          return this.fail(index, "method requires an explicit return type " + text);
-        }
-        let operation = "invoke:";
-        if (this.members[result].typeName == kind) { operation = "borrow:"; }
-        return this.emit(out, this.members[result].typeName, operation + scope.substring(7, scope.length()) + suffix, target, chain);
-      }
-      if (kind.startsWith("Map:")) {
-        if (text != "set") { return this.fail(index, "unsupported map operation"); }
-        if (node.right < 0) { return this.fail(index, "missing map arguments"); }
-        let key = this.nodes[node.right].left;
-        if (key < 0) { return this.fail(index, "missing map value"); }
-        if (this.nodes[key].left >= 0) { return this.fail(index, "extra map arguments"); }
-        return this.mapSet(target, this.nodes[key].right, this.nodes[node.right].right, out);
-      }
-      if (kind == "decimal") { return this.decimalCall(index, target, out); }
-      if (kind == "Ref:string") { return this.stringCall(index, this.emit(out, "string", "load", target, -1), out); }
-      if (kind == "string") { return this.stringCall(index, target, out); }
-      if (text == "pop") {
-        if (this.borrowedElement(index, target, out)) { return this.fail(index, "borrowed list element"); }
-        if (kind.startsWith("List:") == false) { return this.fail(index, "expected list"); }
-        if (node.right >= 0) { return this.fail(index, "unexpected arguments"); }
-        let element = kind.substring(5, kind.length());
-        if (element == "string") { return this.fail(index, "expected value list"); }
-        for (let j = 0; j < this.members.length(); j = j + 1) {
-          if (this.members[j].owner == element) {
-            if (this.members[j].typeName == "string") { return this.fail(index, "unsupported owned pop"); }
-          }
-        }
-        return this.emit(out, element, "pop", target, -1);
-      }
-      if (text == "slice") {
-        let view = "SliceU8";
-        if (kind.startsWith("Array:int:")) { view = "SliceInt"; }
-        else { if (kind.startsWith("Array:u8:") == false) { return this.fail(index, "expected array"); } }
-        let last = node.right;
-        if (last < 0) { return this.fail(index, "expected slice bounds"); }
-        let first = this.nodes[last].left;
-        if (first < 0) { return this.fail(index, "expected slice bounds"); }
-        if (this.nodes[first].left >= 0) { return this.fail(index, "expected two bounds"); }
-        let start = this.expr(this.nodes[first].right, out);
-        if (start < 0) { return -1; }
-        let end = this.expr(this.nodes[last].right, out);
-        if (end < 0) { return -1; }
-        if (out[start].typeName != "int") { return this.fail(index, "expected integer start"); }
-        if (out[end].typeName != "int") { return this.fail(index, "expected integer end"); }
-        let bounds = this.emit(out, "void", "range", start, end);
-        return this.emit(out, view, "slice", target, bounds);
-      }
-      if (text == "length") {
-        if (node.right >= 0) { return this.fail(index, "length takes no arguments"); }
-        if (kind == "SliceU8") { return this.emit(out, "int", "slice size", target, -1); }
-        if (kind == "SliceInt") { return this.emit(out, "int", "slice size", target, -1); }
-        if (kind.startsWith("Array:")) { return this.emit(out, "int", "length", target, -1); }
-        if (kind.startsWith("List:")) { return this.emit(out, "int", "length", target, -1); }
-      }
     }
     if (node.kind == NodeKind.Call) {
       let foreign = this.member("c:func", text);

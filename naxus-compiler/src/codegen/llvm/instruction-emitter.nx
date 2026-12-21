@@ -91,6 +91,9 @@ class InstructionEmitter {
     if (op.startsWith("native:")) { return this.calls.nativeCall(values[index], values, operands, rows, operands[index], this.format.id(index)); }
     let left = values[index].left;
     if (left < 0) { return ""; }
+    if (op == "binary") { return this.arithmetic(values, index, operands, rows); }
+    if (op.startsWith("invoke:")) { return this.invoke(values, index, operands, rows, dropFields); }
+    if (op.startsWith("borrow:")) { return this.invoke(values, index, operands, rows, dropFields); }
     if (op.startsWith("text:")) {
       let name = operands[index];
       return this.calls.textCall(values[index], values, operands, name, name.substring(2, name.length()));
@@ -393,44 +396,6 @@ class InstructionEmitter {
     if (op.startsWith("fieldptr:")) {
       return assign + "getelementptr %row." + op.substring(9, op.length()) + ", ptr " + a + ", i32 0, i32 " + this.format.id(v.right) + " ";
     }
-    let invoke = op.startsWith("invoke:");
-    if (op.startsWith("borrow:")) { invoke = true; }
-    if (invoke) {
-      let method = op.substring(7, op.length());
-      let arguments = "";
-      for (let i = v.right; i >= 0; i = values[i].right) {
-        let arg = values[i];
-        arguments = ", " + this.format.typeName(arg.typeName, rows) + " " + operands[arg.left] + arguments;
-      }
-      if (this.records.owns(rows, v.typeName)) { arguments = arguments + ", ptr %resultRow" + id; }
-      if (v.typeName.startsWith("Array:")) { arguments = arguments + ", ptr %output" + id; }
-      let lhs = assign;
-      if (kind == "void") { lhs = ""; }
-      let call = lhs + "call " + kind + " @" + this.format.symbol(method) + "(ptr " + a + arguments + ", ptr %failed) %threw" + id + " = load i1, ptr %failed br i1 %threw" + id + ", label %propagate, label %next" + id + " next" + id + ": ";
-      if (this.format.stringVariant(rows, v.typeName)) {
-        call = call + "%line" + id + " = extractvalue " + kind + " " + name + ", 1 " + this.cleanup.replaceString("%saved" + id, "%line" + id);
-      }
-      if (v.typeName == "string") {
-        call = call + this.cleanup.replaceString("%saved" + id, name);
-      }
-      if (op.startsWith("borrow:")) { return call; }
-      if (v.typeName.startsWith("Object:")) {
-        call = call + "%old" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(dropFields, v.typeName, "%old" + id);
-        call = call + "store ptr " + name + ", ptr %owned" + id + " ";
-      }
-      if (v.typeName.startsWith("List:")) {
-        call = call + "%old" + id + " = load ptr, ptr %owned" + id + " ";
-        let element = v.typeName.substring(5, v.typeName.length());
-        if (element == "string") { call = call + "call void @naxus_list_string_free(ptr %old" + id + ") "; }
-        else {
-          let release = "null";
-          if (this.records.owns(rows, element)) { release = "@drop." + element; }
-          call = call + "call void @naxus_list_ptr_free(ptr %old" + id + ", ptr " + release + ") ";
-        }
-        call = call + "store ptr " + name + ", ptr %owned" + id + " ";
-      }
-      return call;
-    }
     if (op == "raise") {
       let handler = 0;
       for (let k = 0; k < index; k = k + 1) {
@@ -503,6 +468,20 @@ class InstructionEmitter {
       let size = "%empty" + id + " = icmp eq i64 " + stride + ", 0 %stride" + id + " = select i1 %empty" + id + ", i64 1, i64 " + stride + " ";
       return size + "store " + element + " " + b + ", ptr %tmp" + id + " %added" + id + " = call i32 @naxus_list_value_push(ptr " + a + ", ptr %tmp" + id + ", i64 %stride" + id + ", i64 " + align + ") %ok" + id + " = icmp ne i32 %added" + id + ", 0" + this.cleanup.guard(id, "oom");
     }
+    return this.arithmetic(values, index, operands, rows);
+  }
+
+  arithmetic(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>): string {
+    let v = values[index];
+    let name = operands[index];
+    let id = "";
+    if (name.startsWith("%v")) { id = name.substring(2, name.length()); }
+    else { id = this.format.id(index); }
+    let assign = name + " = ";
+    let a = operands[v.left];
+    let b = operands[v.right];
+    let kind = this.format.typeName(v.typeName, rows);
+    let source = values[v.left].typeName;
     let divide = false;
     if (v.binary == BinaryOp.Divide) { if (source == "int") { divide = true; } }
     if (v.binary == BinaryOp.Remainder) { divide = true; }
@@ -563,6 +542,50 @@ class InstructionEmitter {
     if (v.binary == BinaryOp.Equal) { opcode = "icmp eq"; }
     if (v.binary == BinaryOp.NotEqual) { opcode = "icmp ne"; }
     return assign + opcode + " " + this.format.typeName(source, rows) + " " + a + ", " + b + " ";
+  }
+
+  invoke(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>): string {
+    let v = values[index];
+    let op = v.op;
+    let name = operands[index];
+    let id = name.substring(2, name.length());
+    let assign = name + " = ";
+    let a = operands[v.left];
+    let kind = this.format.typeName(v.typeName, rows);
+    let method = op.substring(7, op.length());
+    let arguments = "";
+    for (let i = v.right; i >= 0; i = values[i].right) {
+      let arg = values[i];
+      arguments = ", " + this.format.typeName(arg.typeName, rows) + " " + operands[arg.left] + arguments;
+    }
+    if (this.records.owns(rows, v.typeName)) { arguments = arguments + ", ptr %resultRow" + id; }
+    if (v.typeName.startsWith("Array:")) { arguments = arguments + ", ptr %output" + id; }
+    let lhs = assign;
+    if (kind == "void") { lhs = ""; }
+    let call = lhs + "call " + kind + " @" + this.format.symbol(method) + "(ptr " + a + arguments + ", ptr %failed) %threw" + id + " = load i1, ptr %failed br i1 %threw" + id + ", label %propagate, label %next" + id + " next" + id + ": ";
+    if (this.format.stringVariant(rows, v.typeName)) {
+      call = call + "%line" + id + " = extractvalue " + kind + " " + name + ", 1 " + this.cleanup.replaceString("%saved" + id, "%line" + id);
+    }
+    if (v.typeName == "string") {
+      call = call + this.cleanup.replaceString("%saved" + id, name);
+    }
+    if (op.startsWith("borrow:")) { return call; }
+    if (v.typeName.startsWith("Object:")) {
+      call = call + "%old" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(dropFields, v.typeName, "%old" + id);
+      call = call + "store ptr " + name + ", ptr %owned" + id + " ";
+    }
+    if (v.typeName.startsWith("List:")) {
+      call = call + "%old" + id + " = load ptr, ptr %owned" + id + " ";
+      let element = v.typeName.substring(5, v.typeName.length());
+      if (element == "string") { call = call + "call void @naxus_list_string_free(ptr %old" + id + ") "; }
+      else {
+        let release = "null";
+        if (this.records.owns(rows, element)) { release = "@drop." + element; }
+        call = call + "call void @naxus_list_ptr_free(ptr %old" + id + ", ptr " + release + ") ";
+      }
+      call = call + "store ptr " + name + ", ptr %owned" + id + " ";
+    }
+    return call;
   }
 
   control(v: CheckedValue, id: string, operands: List<string>): string {

@@ -162,11 +162,14 @@ class NativeBindings {
       if (graph.nodeAt(edge.target, index).kind == NodeKind.ExternBlock) {
         if (this.foreign(graph, edge.target, edge.name, members) == false) { return false; }
       }
-      if (graph.path(edge.target).endsWith("/@naxus/test/test-ffi.nx")) { tests = edge.target; }
-      if (graph.path(edge.target).endsWith("/native/bootstrap-ffi.nx")) { backend = edge.target; }
-      if (graph.path(edge.target).endsWith("/@naxus/path/path-ffi.nx")) { path = edge.target; }
-      if (graph.path(edge.target).endsWith("/@naxus/process/process-ffi.nx")) { process = edge.target; }
-      if (graph.path(edge.target).endsWith("/@naxus/io/io-ffi.nx")) { target = edge.target; }
+      let sourcePath = graph.path(edge.target);
+      if (sourcePath.endsWith("-ffi.nx")) {
+        if (sourcePath.endsWith("/@naxus/test/test-ffi.nx")) { tests = edge.target; }
+        if (sourcePath.endsWith("/native/bootstrap-ffi.nx")) { backend = edge.target; }
+        if (sourcePath.endsWith("/@naxus/path/path-ffi.nx")) { path = edge.target; }
+        if (sourcePath.endsWith("/@naxus/process/process-ffi.nx")) { process = edge.target; }
+        if (sourcePath.endsWith("/@naxus/io/io-ffi.nx")) { target = edge.target; }
+      }
     }
     if (tests >= 0) {
       if (this.inspect(graph, file, tests, members, false) == false) { return false; }

@@ -11,6 +11,11 @@ object SourceGraph {
   private complete: List<int>;
   private declarations: List<Declaration>;
   private edges: List<ImportEdge>;
+  private pathIndex: List<int>;
+  private inputs: List<string>;
+  private inputIndex: List<int>;
+  private declarationIndex: List<int>;
+  private importIndex: List<int>;
   // Imports from nested loads interleave in edges. The per-file chain retains
   // their original order without copying paths and names for unrelated files.
   private firstImports: List<int>;
@@ -47,10 +52,12 @@ object SourceGraph {
 
   // A method visits tokens out of order, often more than once. Slice in
   // source order while the local string's Unicode cursor can advance.
-  tokenWords(file: int): List<string> {
+  tokenWords(file: int, minimum: int): List<string> {
     let words = new List<string> {};
     let source = this.sources[file];
-    let end = this.tokenStarts[file] + this.tokenCount(file);
+    let count = this.tokenCount(file);
+    if (count < minimum) { count = 0; }
+    let end = this.tokenStarts[file] + count;
     for (let i = this.tokenStarts[file]; i < end; i = i + 1) {
       let token = this.allTokens[i];
       words.add(source.substring(token.start, token.end));
@@ -112,36 +119,84 @@ object SourceGraph {
     return "";
   }
 
-  named(name: string): int {
-    for (let k = 0; k < this.declarations.length(); k = k + 1) {
-      if (this.declarations[k].name == name) { return this.declarations[k].file; }
+  // Each index starts with 1024 bucket heads, then one previous link per
+  // entry in its source list. The key only narrows the search. Always check
+  // the full name and, for an import, the requesting file as well.
+  bucket(text: string, file: int): int {
+    let count = text.length();
+    let key = (file * 127 + count) % 1024;
+    let start = count - 7;
+    if (start < 0) { start = 0; }
+    for (let i = start; i < count; i = i + 1) {
+      key = (key * 37 + text.codePointAt(i)) % 1024;
+    }
+    return key;
+  }
+
+  rememberKey(index: List<int>, key: int, position: int): void {
+    if (index.length() == 0) {
+      for (let i = 0; i < 1024; i = i + 1) { index.add(-1); }
+    }
+    index.add(index[key]);
+    index[key] = position;
+  }
+
+  declarationId(name: string): int {
+    if (this.declarations.length() == 0) { return -1; }
+    let bucket = this.bucket(name, 0);
+    for (let k = this.declarationIndex[bucket]; k >= 0; k = this.declarationIndex[1024 + k]) {
+      if (this.declarations[k].name == name) { return k; }
     }
     return -1;
   }
 
+  named(name: string): int {
+    let id = this.declarationId(name);
+    if (id < 0) { return -1; }
+    return this.declarations[id].file;
+  }
+
   find(path: string): int {
-    for (let i = 0; i < this.paths.length(); i = i + 1) {
+    if (this.paths.length() == 0) { return -1; }
+    let bucket = this.bucket(path, 0);
+    for (let i = this.pathIndex[bucket]; i >= 0; i = this.pathIndex[1024 + i]) {
       if (this.paths[i] == path) { return i; }
     }
     return -1;
   }
 
-  begin(path: string, source: string): int {
+  // A repeated spelling can reuse a completed load. New spellings still
+  // pass through canonicalization to resolve symlinks and detect cycles.
+  completedInput(input: string): int {
+    if (this.inputs.length() == 0) { return -1; }
+    let key = this.bucket(input, 0);
+    for (let i = this.inputIndex[key]; i >= 0; i = this.inputIndex[1024 + i]) {
+      if (this.inputs[i] == input) {
+        if (this.loaded(i)) { return i; }
+      }
+    }
+    return -1;
+  }
+
+  begin(input: string, path: string, source: string): int {
     let id = this.paths.length();
     this.firstImports.add(-1);
     this.lastImports.add(-1);
+    this.rememberKey(this.pathIndex, this.bucket(path, 0), id);
+    this.complete.add(0);
+    this.rememberKey(this.inputIndex, this.bucket(input, 0), id);
+    this.inputs.add(input);
     this.paths.add(path);
     this.sources.add(source);
     return id;
   }
 
-  finish(id: int): void { this.complete.add(id); }
+  finish(id: int): void { this.complete[id] = 1; }
 
   loaded(id: int): boolean {
-    for (let i = 0; i < this.complete.length(); i = i + 1) {
-      if (this.complete[i] == id) { return true; }
-    }
-    return false;
+    if (id < 0) { return false; }
+    if (id >= this.complete.length()) { return false; }
+    return this.complete[id] == 1;
   }
 
   path(id: int): string { return this.paths[id]; }
@@ -151,9 +206,17 @@ object SourceGraph {
   nextImport(edge: int): int { return this.nextImports[edge]; }
 
   importedFile(file: int, name: string): int {
-    for (let i = this.firstImport(file); i >= 0; i = this.nextImport(i)) {
-      let declaration = this.edges[i].declaration;
-      if (this.declarations[declaration].name == name) { return this.edges[i].target; }
+    let first = this.firstImports[file];
+    if (first < 0) { return -1; }
+    if (first == this.lastImports[file]) {
+      if (this.declarations[this.edges[first].declaration].name == name) { return this.edges[first].target; }
+      return -1;
+    }
+    let bucket = this.bucket(name, file);
+    for (let i = this.importIndex[bucket]; i >= 0; i = this.importIndex[1024 + i]) {
+      if (this.edges[i].origin == file) {
+        if (this.declarations[this.edges[i].declaration].name == name) { return this.edges[i].target; }
+      }
     }
     return -1;
   }
@@ -172,35 +235,41 @@ object SourceGraph {
   }
 
   declare(item: Declaration): boolean {
-    for (let i = 0; i < this.declarations.length(); i = i + 1) {
-      if (this.declarations[i].name == item.name) {
-        console.log("duplicate", item.name, this.paths[this.declarations[i].file], this.paths[item.file]);
-        return false;
-      }
+    let existing = this.declarationId(item.name);
+    if (existing >= 0) {
+      console.log("duplicate", item.name, this.paths[this.declarations[existing].file], this.paths[item.file]);
+      return false;
     }
+    this.rememberKey(this.declarationIndex, this.bucket(item.name, 0), this.declarations.length());
     this.declarations.add(item);
     return true;
   }
 
   connect(origin: int, target: int, path: string, name: string, start: int, end: int): boolean {
-    for (let i = 0; i < this.declarations.length(); i = i + 1) {
-      if (this.declarations[i].file == target) {
-        let selected = false;
-        if (name == "*") { selected = true; }
-        if (this.declarations[i].name == name) { selected = true; }
-        if (selected) {
-          let index = this.edges.length();
-          let previous = this.lastImports[origin];
-          this.edges.add(new ImportEdge { origin: origin, target: target, path: path, name: name, start: start, end: end, declaration: i });
-          this.nextImports.add(-1);
-          if (previous < 0) { this.firstImports[origin] = index; }
-          else { this.nextImports[previous] = index; }
-          this.lastImports[origin] = index;
-          return true;
-        }
+    let selected = -1;
+    if (name == "*") {
+      // Wildcards retain the first declaration of the target in source order.
+      for (let i = 0; i < this.declarations.length(); i = i + 1) {
+        if (this.declarations[i].file == target) { selected = i; i = this.declarations.length(); }
+      }
+    } else {
+      selected = this.declarationId(name);
+      if (selected >= 0) {
+        if (this.declarations[selected].file != target) { selected = -1; }
       }
     }
-    console.log("unresolved", this.paths[origin], start, path, name);
-    return false;
+    if (selected < 0) {
+      console.log("unresolved", this.paths[origin], start, path, name);
+      return false;
+    }
+    let index = this.edges.length();
+    let previous = this.lastImports[origin];
+    this.rememberKey(this.importIndex, this.bucket(this.declarations[selected].name, origin), index);
+    this.edges.add(new ImportEdge { origin: origin, target: target, path: path, name: name, start: start, end: end, declaration: selected });
+    this.nextImports.add(-1);
+    if (previous < 0) { this.firstImports[origin] = index; }
+    else { this.nextImports[previous] = index; }
+    this.lastImports[origin] = index;
+    return true;
   }
 }

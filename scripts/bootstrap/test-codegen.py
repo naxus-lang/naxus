@@ -101,6 +101,29 @@ class App {
     run(binary, "check", main, ROOT / "packages", status=1)
 
 
+def check_index_collisions(binary, tmp):
+    # Both ends of each lookup chain have identical lengths and suffixes.
+    # Four entries per receiver also exercise the large member table.
+    imports, params = [], []
+    for i in range(100, 236):
+        name = f"Item{i}sharedname"
+        path = name.lower() + ".nx"
+        imports.append(f"import {{ {name} }} from './{path}';")
+        params.append(f"private f{i}key: {name}")
+        (tmp / path).write_text(
+            f"class {name} {{ value(x: int): int {{ return x + {i - 100}; }} }}")
+    main = tmp / "main.nx"
+    program = ("\n".join(imports) + "\nclass App { constructor(" + ", ".join(params)
+               + ") {} run() { return double(this.f100key.value(1) + this.f235key.value(1)); } }")
+    main.write_text(program)
+    execute(binary, main, tmp, "collisions", 137, "", ROOT / "runtime/naxus_rt.c")
+    for invalid in (program.replace("this.f100key", "this.f999key"),
+                    program.replace("item100sharedname.nx", "item235sharedname.nx")):
+        main.write_text(invalid)
+        run(STAGE0, "check", main, status=1)
+        run(binary, "check", main, ROOT / "packages", status=1)
+
+
 def check(binary, tmp):
     main = tmp / "main.nx"
     for index, (expr, code) in enumerate([("7.0", 7), ("2.0 + 3.0", 5), ("2.0 + (1.0 + 9.0)", 12)]):
@@ -139,4 +162,5 @@ if __name__ == "__main__":
             check(binary, Path(tmp).resolve())
             check_decimal_indices(binary, Path(tmp).resolve())
             check_signatures(binary, Path(tmp).resolve())
+            check_index_collisions(binary, Path(tmp).resolve())
         print(f"{profile}: llvm-as, native O0/O2, DI, diagnostics and no IR on failure passed")

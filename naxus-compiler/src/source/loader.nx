@@ -42,7 +42,7 @@ class Loader {
     return result;
   }
 
-  resolve(parent: string, path: string, packages: string, directory: boolean): string {
+  resolveIn(directoryPath: string, path: string, packages: string, directory: boolean): string {
     if (path.startsWith("@naxus/")) {
       let rest = path.substring(7, path.length());
       let parts = "/" + rest + "/";
@@ -56,7 +56,7 @@ class Loader {
       return packages + "/" + path;
     }
     if (path.startsWith("/")) { return path; }
-    if (path.startsWith(".")) { return this.paths.parent(parent) + "/" + path; }
+    if (path.startsWith(".")) { return directoryPath + "/" + path; }
     return "";
   }
 
@@ -125,6 +125,8 @@ class Loader {
   }
 
   load(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, declarationOnly: boolean): int {
+    let previous = graph.completedInput(input);
+    if (previous >= 0) { return previous; }
     let path = this.paths.canonical(input);
     let suite = false;
     for (let k = 0; k < options.length(); k = k + 2) {
@@ -173,7 +175,7 @@ class Loader {
         }
       }
     }
-    let id = graph.begin(path, source);
+    let id = graph.begin(input, path, source);
     let tokens = this.lexer.tokenize(source);
     let nodes = new List<Node> {};
     if (suite) { this.parser.suiteInto(source, tokens, nodes); }
@@ -215,6 +217,7 @@ class Loader {
       if (this.declare(graph, id, source, identifier) == false) { return -1; }
     }
     if (declarationOnly) { graph.finish(id); return id; }
+    let directory = this.paths.parent(path);
     let selected = -1;
     if (inspect >= 0) { selected = this.memberImport(graph, id, tokens, nodes, inspect); }
     for (let i = 0; i < nodes.length(); i = i + 1) {
@@ -227,7 +230,7 @@ class Loader {
         if (suite) { if (spec == "@naxus/test") { builtin = true; } }
         if (builtin == false) {
           let names = nodes[i].left;
-          let file = this.resolve(path, spec, packages, names < 0);
+          let file = this.resolveIn(directory, spec, packages, names < 0);
           if (file == "") {
             let base = "";
             for (let j = 0; j < options.length(); j = j + 2) {

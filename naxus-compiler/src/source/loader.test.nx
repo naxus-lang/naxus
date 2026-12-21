@@ -6,9 +6,10 @@ class LoaderTest {
 
   @Test("official files and directories use the selected package root")
   officialPaths() {
-    Expect.equal(this.loader.resolve("/a/main.nx", "@naxus/io/files", "/sdk/packages", false), "/sdk/packages/@naxus/io/files.nx");
-    Expect.equal(this.loader.resolve("/a/main.nx", "@naxus/io", "/sdk/packages", true), "/sdk/packages/@naxus/io");
-    Expect.equal(this.loader.resolve("/a/main.nx", "@naxus/../other", "/sdk/packages", false), "");
+    Expect.equal(this.loader.resolveIn("/a", "./unit.nx", "/sdk/packages", false), "/a/./unit.nx");
+    Expect.equal(this.loader.resolveIn("/a", "@naxus/io/files", "/sdk/packages", false), "/sdk/packages/@naxus/io/files.nx");
+    Expect.equal(this.loader.resolveIn("/a", "@naxus/io", "/sdk/packages", true), "/sdk/packages/@naxus/io");
+    Expect.equal(this.loader.resolveIn("/a", "@naxus/../other", "/sdk/packages", false), "");
   }
 
   @Test("ordinary declaration names follow the file stem")

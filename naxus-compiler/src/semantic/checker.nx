@@ -222,13 +222,14 @@ class Checker {
       let fields = new List<Member> {};
       if (this.layouts.collect(graph, file, fields) == false) { return -1; }
       this.layouts.describe(fields, values);
+      let tokenWords = graph.tokenWords(file, 0);
       for (let m = members; m >= 0; m = nodes[m].left) {
         let ctor = nodes[nodes[m].right];
         if (ctor.kind == NodeKind.Constructor) {
           for (let k = ctor.left; k >= 0; k = nodes[k].left) {
             let param = nodes[nodes[k].right];
-            let key = this.word(source, tokens[param.token]);
-            let service = this.word(source, tokens[nodes[param.left].token]);
+            let key = tokenWords[param.token];
+            let service = tokenWords[nodes[param.left].token];
             let target = this.handlers.target(graph, file, service);
             if (target < 0) { return this.diagnostics.error(graph, file, tokens[param.token].start, "unknown injected class " + service); }
             fields.add(new Member { owner: "injected", name: key, typeName: "Object:" + service, position: target });
@@ -244,9 +245,8 @@ class Checker {
       }
       let isAsync = 0;
       if (nodes[selected].kind == NodeKind.AsyncMethod) { isAsync = 1; }
-      let tokenWords = graph.tokenWords(file);
       let session = new MethodBody {
-        words: tokenWords, tokens: tokens, nodes: nodes, members: fields, buckets: new List<int> {}, links: new List<int> {}, owner: "", resultType: entryType,
+        source: source, words: tokenWords, tokens: tokens, nodes: nodes, members: fields, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {}, owner: "", resultType: entryType,
         locals: new List<Local> {}, asynchronous: isAsync, active: 0, unsafeDepth: 0, genericBase: -1, statementStart: 0, methodIndex: -1, reason: "", offset: offset
       };
       session.indexMembers();

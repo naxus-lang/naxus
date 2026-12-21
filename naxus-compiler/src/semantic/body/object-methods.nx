@@ -369,11 +369,7 @@ class ObjectMethods {
           let key = source.substring(token.start, token.end);
           let ty = tokens[nodes[param.left].token];
           let dependency = source.substring(ty.start, ty.end);
-          let target = -1;
-          for (let k = graph.firstImport(id); k >= 0; k = graph.nextImport(k)) {
-            let edge = graph.edge(k);
-            if (graph.declaration(edge.declaration).name == dependency) { target = edge.target; }
-          }
+          let target = graph.importedFile(id, dependency);
           if (target < 0) { return this.reject(graph, id, ty.start, "unknown injected class " + dependency); }
           for (let j = 0; j < fields.length(); j = j + 1) {
             if (fields[j].owner == "injected") {
@@ -733,9 +729,9 @@ class ObjectMethods {
       }
     }
     if (this.bindings.collect(graph, id, fields) == false) { return this.reject(graph, id, 0, "invalid native bindings"); }
-    let tokenWords = graph.tokenWords(id);
+    let tokenWords = graph.tokenWords(id, 96);
     let session = new MethodBody {
-      words: tokenWords, tokens: tokens, nodes: nodes, members: fields, buckets: new List<int> {}, links: new List<int> {}, owner: owner, resultType: "",
+      source: source, words: tokenWords, tokens: tokens, nodes: nodes, members: fields, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {}, owner: owner, resultType: "",
       locals: new List<Local> {}, asynchronous: 0, active: 0, unsafeDepth: 0, genericBase: -1, statementStart: 0, methodIndex: -1, reason: "", offset: 0
     };
     let beforeMethods = values.length();

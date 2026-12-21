@@ -78,7 +78,7 @@ def check(folder, fixture, expected):
 
     if fixture == "graph":
         good = entry.read_text()
-        for invalid in (good.replace('begin("main.nx", "class App {}")', 'begin("main.nx")'),
+        for invalid in (good.replace('begin("./main.nx", "main.nx", "class App {}")', 'begin("main.nx")'),
                         good.replace('graph.finish(second)', 'graph.finish("second")'),
                         good.replace('graph.path(graph.find("語.nx"))', 'graph.path(0, 1)')):
             assert invalid != good

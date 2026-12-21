@@ -12,11 +12,17 @@ class App {
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
       paths: new List<string> {}, sources: new List<string> {}, complete: new List<int> {},
       declarations: new List<Declaration> {}, edges: new List<ImportEdge> {},
+      inputs: new List<string> {}, inputIndex: new List<int> {},
+      pathIndex: new List<int> {}, declarationIndex: new List<int> {}, importIndex: new List<int> {},
       firstImports: new List<int> {}, lastImports: new List<int> {}, nextImports: new List<int> {}
     };
-    let first = graph.begin("main.nx", "class App {}");
-    let second = graph.begin("語.nx", "class Value {}");
+    let first = graph.begin("./main.nx", "main.nx", "class App {}");
+    let second = graph.begin("./語.nx", "語.nx", "class Value {}");
+    if (graph.completedInput("./語.nx") != -1) { return 11.0; }
     graph.finish(second);
+    if (graph.completedInput("./語.nx") != second) { return 12.0; }
+    if (graph.completedInput("語.nx") != -1) { return 14.0; }
+    if (graph.completedInput("./main.nx") != -1) { return 15.0; }
     let declared = graph.declare(new Declaration { file: second, name: "Value", start: 6, end: 11 });
     let linked = graph.connect(first, second, "./語.nx", "Value", 10, 15);
     let refs = graph.references(second);

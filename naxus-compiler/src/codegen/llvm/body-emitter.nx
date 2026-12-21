@@ -200,6 +200,31 @@ class BodyEmitter {
         }
         if (op == "self") { name = "%self"; general = false; }
         if (op == "service") { name = "null"; general = false; }
+        if (op.startsWith("method:")) {
+          general = false;
+          methodStart = i;
+          methodSaved = 0;
+          slotStart = slotParts.length();
+          methodCleanup = "";
+          methodUnwind = "";
+          parameters = "";
+          if (values[i].typeName == "string") { returnedText = true; }
+        }
+        if (op == "parameter") {
+          general = false;
+          name = "%arg" + id;
+          parameters = parameters + ", " + this.format.typeName(values[i].typeName, rows) + " " + name;
+        }
+        // A scalar return has no slot or drop action. The caller still
+        // needs the shared failure flag and propagation path.
+        if (op.startsWith("invoke:")) {
+          if (values[i].typeName == "int") { general = false; }
+          if (values[i].typeName == "double") { general = false; }
+          if (values[i].typeName == "boolean") { general = false; }
+          if (values[i].typeName == "void") { general = false; }
+          objects = true;
+          fallible = true;
+        }
         if (op == "binary") {
           general = false;
           let value = values[i];
@@ -494,19 +519,6 @@ class BodyEmitter {
             handlers = handlers + "call void @naxus_console_log_int(i64 %offset) ";
             handlers = handlers + "%result" + id + " = fptosi double " + value.typeName + " to i32 store i32 %result" + id + ", ptr %code br label %handled ";
           }
-        }
-        if (op.startsWith("method:")) {
-          methodStart = i;
-          methodSaved = 0;
-          slotStart = slotParts.length();
-          methodCleanup = "";
-          methodUnwind = "";
-          parameters = "";
-          if (value.typeName == "string") { returnedText = true; }
-        }
-        if (op == "parameter") {
-          name = "%arg" + id;
-          parameters = parameters + ", " + this.format.typeName(value.typeName, rows) + " " + name;
         }
         if (op == "finish") {
           let methodSlots = this.joinPieces(slotParts, slotStart, slotParts.length());

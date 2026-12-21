@@ -69,6 +69,32 @@ def check(exe, root):
     assert json.loads(call("test", "--release", "--json", "two").stdout)[0]["status"] == "passed"
     print("hooks, async, skip, timeout, JUnit, branch coverage and mock failures passed")
 
+    if "self-hosted" in call("--version").stdout:
+        # Two identical method bodies still have separate coverage counters
+        # and externally visible definitions in split compilation.
+        for name in ("Left", "Right"):
+            (project / "src" / (name.lower() + ".nx")).write_text(
+                "class " + name + " { calc(n: int): int { return n + 5; } }")
+        imports = "import { Left } from './left.nx';\nimport { Right } from './right.nx';\n"
+        ctor = "  constructor(private a: Left, private b: Right) {}\n"
+        (project / "src/left.test.nx").write_text(
+            "import { Test, Expect } from '@naxus/test';\n" + imports + "class LeftTest {\n" + ctor
+            + '  @Test("second receiver")\n  distinct() { Expect.equal(this.b.calc(4), 9); }\n}\n')
+        result = call("test", "distinct", "--coverage", "--json")
+        assert [case["status"] for case in json.loads(result.stdout)] == ["passed"]
+        for name, expected in (("left", "0%"), ("right", "100%")):
+            row = next(line for line in result.stderr.splitlines() if f"src/{name}.nx" in line)
+            assert row.split("│")[1].strip() == expected, row
+        (project / "src/main.nx").write_text(
+            imports + "class App {\n" + ctor
+            + "  run() { return double(this.a.calc(3) + this.b.calc(4)); }\n}\n")
+        directory = project / "units"
+        call("compile", "src/main.nx", "--emit-units", "2", "--partition", "calls", "-o", directory)
+        ir = " ".join(path.read_text() for path in directory.glob("*.ll"))
+        for name in ("Left", "Right"):
+            assert ir.count(f"define i64 @{name}.calc") == 1
+        print("identical service bodies retained independent coverage and split symbols")
+
 
 if __name__ == "__main__":
     with TemporaryDirectory(prefix="naxus-suites-") as folder:

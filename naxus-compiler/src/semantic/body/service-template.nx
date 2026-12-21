@@ -1,0 +1,184 @@
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { Declaration } from '../../source/declaration.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { Member } from './member.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+
+// A single, pass-local entry for adjacent stateless services. Keep each
+// receiver's symbol and coverage probe. Parameter names come from the
+// identical declaration. No references survive beyond this member list.
+object ServiceTemplate {
+  private file: int;
+  private prefix: string;
+  private body: string;
+  private method: int;
+  private start: int;
+  private next: int;
+  // Optional substitution. The index in the checked stream and the token
+  // index are different. A match must account for every other character.
+  private literal: int;
+  private number: int;
+  private offset: int;
+  private suffix: string;
+  private replacement: string;
+  private leading: string;
+
+  matches(graph: SourceGraph, item: Declaration, position: int): boolean {
+    if (this.file < 0) { return false; }
+    if (this.next != position) { return false; }
+    let text = graph.source(item.file);
+    if (item.start != this.prefix.length()) { return false; }
+    if (text.startsWith(this.prefix) == false) { return false; }
+    let body = text.substring(item.end, text.length());
+    this.replacement = "";
+    if (body != this.body) {
+      if (this.number < 0) { return false; }
+      if (graph.tokenCount(item.file) <= this.number) { return false; }
+      let token = graph.tokenAt(item.file, this.number);
+      if (token.kind != TokenKind.Integer) { return false; }
+      if (token.start != item.end + this.offset) { return false; }
+      if (body.startsWith(this.leading) == false) { return false; }
+      if (body.length() != this.offset + (token.end - token.start) + this.suffix.length()) { return false; }
+      if (body.endsWith(this.suffix) == false) { return false; }
+      this.replacement = body.substring(this.offset, token.end - item.end);
+      if (this.replacement.startsWith("0x")) { return false; }
+      if (this.replacement.startsWith("0b")) { return false; }
+    }
+    if (body.contains(item.name)) { return false; }
+    // Relative paths can resolve differently in another directory.
+    let prior = graph.firstImport(this.file);
+    for (let i = graph.firstImport(item.file); i >= 0; i = graph.nextImport(i)) {
+      if (prior < 0) { return false; }
+      if (graph.edge(prior).declaration != graph.edge(i).declaration) { return false; }
+      prior = graph.nextImport(prior);
+    }
+    return prior < 0;
+  }
+
+  // Only one decimal integer may vary. Require an unambiguous one-to-one
+  // mapping between a checked operand and the original spelling. For radix
+  // literals, multiple tokens or synthesized values, retain exact matching.
+  integerToken(graph: SourceGraph, item: Declaration, start: int, text: string, spelling: string): int {
+    let index = -1;
+    let limit = graph.tokenCount(item.file);
+    for (let j = start + 1; j < limit; j = j + 1) {
+      let token = graph.tokenAt(item.file, j);
+      if (token.kind == TokenKind.Integer) {
+        if (index >= 0) { return -1; }
+        if (text.substring(token.start, token.end) != spelling) { return -1; }
+        index = j;
+        this.offset = token.start - item.end;
+        this.leading = text.substring(item.end, token.start);
+        this.suffix = text.substring(token.end, text.length());
+      }
+    }
+    return index;
+  }
+
+  remember(graph: SourceGraph, item: Declaration, root: int, members: List<Member>, first: int, values: List<CheckedValue>, before: int): boolean {
+    this.file = -1;
+    let method = members.length() - 1;
+    if (method < first + 1) { return false; }
+    if (members[method].typeName != "method") { return false; }
+    if (graph.nodeAt(item.file, members[method].position).kind != NodeKind.Method) { return false; }
+    if (members[method - 1].position != method - first - 1) { return false; }
+    let owner = "Object:" + item.name;
+    if (members[method].owner != owner) { return false; }
+    let scope = owner + "." + members[method].name;
+    for (let i = first; i < method; i = i + 1) {
+      if (members[i].owner != scope) { return false; }
+      if (members[i].typeName != "int") {
+        if (members[i].typeName != "double") { return false; }
+      }
+    }
+    for (let seq = graph.nodeAt(item.file, root).left; seq >= 0; seq = graph.nodeAt(item.file, seq).left) {
+      let node = graph.nodeAt(item.file, seq).right;
+      if (node != members[method].position) {
+        if (graph.nodeAt(item.file, node).kind != NodeKind.Constructor) { return false; }
+      }
+    }
+    for (let e = graph.firstImport(item.file); e >= 0; e = graph.nextImport(e)) {
+      let target = graph.edge(e).target;
+      if (graph.nodeAt(target, graph.declarationRoot(target)).kind != NodeKind.Class) { return false; }
+    }
+    let end = values.length() - 1;
+    if (end < before) { return false; }
+    if (values[end].op != "finish") { return false; }
+    let start = values[end].left;
+    if (start < before) { return false; }
+    if (values[start].op != "method:" + item.name + "." + members[method].name + members[method - 1].name) { return false; }
+    // Restrict reuse to scalar expressions over parameters, literals and
+    // the same injected services. Reject state, self calls and control flow.
+    this.literal = -1;
+    for (let j = start + 1; j < end; j = j + 1) {
+      let v = values[j];
+      if (v.op != "service") {
+        if (v.typeName != "int") { if (v.typeName != "double") { return false; } }
+      }
+      let valid = false;
+      if (v.left < 0) {
+        if (v.op == "service") { valid = true; }
+        if (v.op == "parameter") { valid = true; }
+        if (valid == false) {
+          let digit = v.op.codePointAt(0);
+          if (digit < 48) { return false; }
+          if (digit > 57) { return false; }
+          valid = true;
+          if (v.typeName == "int") {
+            if (this.literal == -1) { this.literal = j; }
+            else { this.literal = -2; }
+          }
+        }
+      } else {
+        if (v.left <= start) { return false; }
+        if (v.op == "load") { valid = true; }
+        if (v.op == "local") { valid = true; }
+        if (v.op == "binary") { valid = true; }
+        if (v.op == "argument") { valid = true; }
+        if (v.op.startsWith("invoke:")) {
+          if (values[v.left].op != "service") { return false; }
+          valid = true;
+        }
+      }
+      if (valid == false) { return false; }
+      if (v.right >= 0) { if (v.right < start) { return false; } }
+    }
+    let text = graph.source(item.file);
+    this.prefix = text.substring(0, item.start);
+    this.body = text.substring(item.end, text.length());
+    if (this.body.contains(item.name)) { return false; }
+    this.number = -1;
+    if (this.literal > start) {
+      this.number = this.integerToken(graph, item, graph.nodeAt(item.file, root).token, text, values[this.literal].op);
+    }
+    this.method = method;
+    this.start = start;
+    this.next = end + 1;
+    this.file = item.file;
+    return true;
+  }
+
+  copy(name: string, owner: string, members: List<Member>, values: List<CheckedValue>): void {
+    let method = members[this.method];
+    // A negative position refers to the original method marker in this
+    // caller. Its sole signature immediately precedes that marker.
+    members.add(new Member { owner: owner, name: method.name, typeName: "method", position: 0 - this.method });
+    let header = values[this.start];
+    let symbol = "method:" + name + "." + method.name + members[this.method - 1].name;
+    if (this.replacement == "") {
+      values.add(new CheckedValue { binary: header.binary, typeName: header.typeName, op: symbol, left: this.start, right: -1 });
+    } else {
+      // Record a binding only after the first variation. Earlier copies
+      // still use the original operand. Each new literal belongs to its
+      // receiver and is emitted immediately after the reference.
+      if (header.right < 0) {
+        values[this.start] = new CheckedValue { binary: header.binary, typeName: header.typeName, op: header.op, left: -1, right: this.literal };
+      }
+      let binding = values.length() + 1;
+      values.add(new CheckedValue { binary: header.binary, typeName: header.typeName, op: symbol, left: this.start, right: binding });
+      values.add(new CheckedValue { binary: header.binary, typeName: "int", op: this.replacement, left: -1, right: -1 });
+    }
+    this.next = values.length();
+  }
+}

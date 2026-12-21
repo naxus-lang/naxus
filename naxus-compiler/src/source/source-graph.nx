@@ -50,13 +50,14 @@ object SourceGraph {
     return end - this.tokenStarts[file];
   }
 
-  // A method visits tokens out of order, often more than once. Slice in
-  // source order while the local string's Unicode cursor can advance.
+  // Large Unicode inputs benefit from slicing in order with a local
+  // cursor. ASCII spellings can be read on demand without scanning UTF-8.
   tokenWords(file: int, minimum: int): List<string> {
     let words = new List<string> {};
     let source = this.sources[file];
     let count = this.tokenCount(file);
     if (count < minimum) { count = 0; }
+    else { if (source.byteOffset(source.length()) == source.length()) { count = 0; } }
     let end = this.tokenStarts[file] + count;
     for (let i = this.tokenStarts[file]; i < end; i = i + 1) {
       let token = this.allTokens[i];

@@ -9,7 +9,7 @@ class Literals {
     if (text.contains('"')) { bytes = this.escape(text); }
     else { if (text.contains("\")) { bytes = this.escape(text); } }
 
-    return symbol + ' = private constant [' + size + ' x i8] c"' + bytes + '\00" ';
+    return symbol + ' = private unnamed_addr constant [' + size + ' x i8] c"' + bytes + '\00" ';
   }
 
   escape(text: string): string {

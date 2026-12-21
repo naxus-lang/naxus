@@ -57,7 +57,7 @@ object SignatureIndex {
     return true;
   }
 
-  save(id: int, owner: string, inferred: List<Member>, members: List<Member>, start: int, reusable: boolean): void {
+  mark(id: int, owner: string, fields: int): void {
     for (; this.starts.length() <= id; ) {
       this.starts.add(-1);
       this.ends.add(-1);
@@ -65,9 +65,13 @@ object SignatureIndex {
     // Header stores the receiver and number of inferred fields. The
     // remaining entries are overloads and parameters in declaration order.
     this.starts[id] = this.entries.length();
-    this.entries.add(new Member { owner: owner, name: "", typeName: "", position: inferred.length() });
+    this.entries.add(new Member { owner: owner, name: "", typeName: "", position: fields });
     // A negative end records only that the body was emitted.
     this.ends[id] = -1;
+  }
+
+  save(id: int, owner: string, inferred: List<Member>, members: List<Member>, start: int, reusable: boolean): void {
+    this.mark(id, owner, inferred.length());
     if (reusable) {
       for (let j = 0; j < inferred.length(); j = j + 1) { this.entries.add(inferred[j]); }
       for (let i = start; i < members.length(); i = i + 1) { this.entries.add(members[i]); }

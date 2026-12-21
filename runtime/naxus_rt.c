@@ -35,6 +35,10 @@ typedef struct {
 typedef struct {
     NxLargeText large[NX_TEXT_LARGE];
     NxSharedText *bins[19];
+    // One extra reference per populated slot, released with the arena.
+    NxSharedText *small[256];
+    const NaxusString *indexed;
+    size_t ascii;
     size_t used;
     unsigned char data[];
 } NxTextScratch;
@@ -141,6 +145,26 @@ NaxusString *naxus_string_dup(const NaxusString *s) {
         item->refs++;
         return &item->value;
     }
+    // A borrowed view may expire immediately. Keep only owned copies of
+    // short, recurring spellings, and always compare the complete bytes.
+    if (!item && scratch && s->data && s->len <= 31) {
+        unsigned key = s->len * 37;
+        if (s->len) key += (unsigned char)s->data[0] * 11 + (unsigned char)s->data[s->len-1];
+        NxSharedText **slot = &scratch->small[key % 256];
+        NxSharedText *hit = *slot;
+        if (hit && hit->value.len == s->len && hit->refs < SIZE_MAX &&
+            !memcmp(hit->value.data, s->data, s->len)) {
+            hit->refs++;
+            return &hit->value;
+        }
+        NaxusString *copy = copy_string(s->data, s->len);
+        NxSharedText *owned = copy ? shared_text(copy) : NULL;
+        if (!hit && owned) {
+            owned->refs++;
+            *slot = owned;
+        }
+        return copy;
+    }
 #endif
     return copy_string(s->data, s->data ? s->len : 0);
 }
@@ -158,6 +182,7 @@ void naxus_string_free(NaxusString *s) {
     }
     if (item) {
         if (--item->refs == 0) {
+            if (scratch->indexed == s) scratch->indexed = NULL;
             unsigned bin = text_bin(s->len);
             s->data = (const char *)scratch->bins[bin];
             scratch->bins[bin] = item;
@@ -261,6 +286,17 @@ static unsigned next_scalar(const NaxusString *s, size_t *offset) {
 static long long seek_boundary(const NaxusString *s, long long target, int bytes, size_t *cursor) {
     if (!s || target < 0 || (size_t)target > s->len) return -1;
     size_t i = 0, off = 0, goal = (size_t)target;
+#ifdef __APPLE__
+    // Method fields have no local cursor. Remember one immutable source
+    // buffer's ASCII prefix only until its last reference is released.
+    if (!cursor && goal >= 128 && shared_text(s)) {
+        if (scratch->indexed != s) {
+            scratch->indexed = s;
+            scratch->ascii = ascii_run(s->data, s->len);
+        }
+        if (goal <= scratch->ascii) return target;
+    }
+#endif
     if (cursor && cursor[bytes ? 2 : 1] <= goal) {
         i = cursor[1];
         off = cursor[2];
@@ -324,7 +360,15 @@ NaxusString *naxus_string_substring(const NaxusString *s, long long start, long 
     long long pos = seek_boundary(s, start, 0, cursor);
     if (pos < 0) return NULL;
     size_t first = (size_t)pos, off = first, invalid = 0;
-    for (long long i = start; i < end; i++) {
+    long long i = start;
+    if (end - start >= 8) {
+        size_t n = (size_t)(end - start);
+        if (n > s->len - off) return NULL;
+        size_t prefix = ascii_run(s->data + off, n);
+        i += (long long)prefix;
+        off += prefix;
+    }
+    for (; i < end; i++) {
         if (off == s->len) return NULL;
         size_t w = scalar_width((const unsigned char *)s->data + off, s->len - off);
         if (!w) invalid++;

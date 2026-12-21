@@ -31,8 +31,8 @@ object MethodBody {
   private methodIndex: int;
   private reason: string;
 
-  // Small services only request a few spellings. Larger units cache them
-  // in token order so random access does not rescan the source.
+  // Large Unicode inputs cache spellings in token order. Small services
+  // and ASCII inputs request only the spellings they actually use.
   tokenWord(key: int): string {
     if (key < 0) { return ""; }
     if (key < this.words.length()) { return this.words[key]; }
@@ -115,11 +115,16 @@ object MethodBody {
   memberKey(owner: string, name: string): int {
     let count = owner.length();
     let key = (count * 127 + name.length()) % 1024;
-    let ownerStart = count - 8;
+    // A common owner is already identified by the field name. Receiver
+    // names tend to differ near the end, while overload scopes end in a
+    // repeated method name. All candidates still use full equality.
+    if (owner == "injected") { count = 0; }
+    let ownerStart = count - 3;
     if (ownerStart < 0) { ownerStart = 0; }
     for (let j = ownerStart; j < count; j = j + 1) {
       key = (key * 37 + owner.codePointAt(j)) % 1024;
     }
+    if (count >= 8) { key = (key * 37 + owner.codePointAt(count - 7)) % 1024; }
     let start = name.length() - 3;
     if (start < 0) { start = 0; }
     for (let i = start; i < name.length(); i = i + 1) {
@@ -1820,10 +1825,20 @@ object MethodBody {
         }
       }
     }
-    let result = this.member(scope, suffix);
+    let result = -1;
+    let lookup = scope;
+    if (this.members[method].position < 0) {
+      // A shared scalar method has one signature. The invocation and all
+      // diagnostics at the call site keep the requested receiver.
+      let signature = 0 - this.members[method].position - 1;
+      lookup = this.members[signature].owner;
+      if (this.members[signature].name == suffix) { result = signature; }
+    } else {
+      result = this.member(scope, suffix);
+    }
     if (result < 0) {
       let problem = new CallDiagnostics { method: text };
-      return this.fail(index, problem.arguments(scope, count, chain, this.members, out));
+      return this.fail(index, problem.arguments(lookup, count, chain, this.members, out));
     }
     if (this.members[result].typeName == "") {
       if (this.methodIndex >= 0) {

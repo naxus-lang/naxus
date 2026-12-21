@@ -61,6 +61,31 @@ class BodyEmitter {
     return this.joinPieces(pieces, start, middle) + this.joinPieces(pieces, middle, end);
   }
 
+  // Fold the preamble into the leftmost piece. Prepending it after joining
+  // the functions would retain two complete modules at the same time.
+  module(header: string, methods: List<string>, end: int): string {
+    if (end == 1) { return header + methods[0]; }
+    let middle = end / 2;
+    return this.module(header, methods, middle) + this.joinPieces(methods, middle, end);
+  }
+
+  // Local SSA names are scoped to a function. A checked body can be printed
+  // again with an independent symbol, coverage probe and split declaration.
+  writeMethod(methods: List<string>, parts: List<string>, split: boolean, coverage: boolean, index: int, symbol: string, ty: string, parameters: string, slots: string, body: string): void {
+    let name = this.format.symbol(symbol.substring(7, symbol.length()));
+    let signature = ty + " @" + name + "(ptr %self" + parameters + ", ptr %failed) ";
+    let prefix = "define internal ";
+    if (split) {
+      parts.add(name);
+      parts.add("declare " + signature);
+      prefix = "define ";
+    }
+    let start = prefix + signature + "{ entry: " + slots;
+    if (coverage) { start = start + "call void @nx_test_cover(i64 " + this.format.id(index) + ") "; }
+    if (split) { parts.add(start + body); }
+    else { methods.add(start + body); }
+  }
+
   // These values need an operand but no storage, declarations or cleanup.
   simple(op: string): boolean {
     if (op == "load") { return true; }
@@ -151,6 +176,13 @@ class BodyEmitter {
     // Keep small functions scalar so LLVM can remove unused slots.
     let scalarSlots = 8;
     let methodStart = -1;
+    let sharedBody = "";
+    let sharedSlots = "";
+    let sharedType = "";
+    // A varying decimal integer gets its own SSA name in each function.
+    // freeze of a defined integer constant preserves the exact value.
+    let boundLiteral = -1;
+    let originalBinding = "";
     let process = false;
     let path = false;
     let backend = false;
@@ -202,13 +234,24 @@ class BodyEmitter {
         if (op == "service") { name = "null"; general = false; }
         if (op.startsWith("method:")) {
           general = false;
-          methodStart = i;
-          methodSaved = 0;
-          slotStart = slotParts.length();
-          methodCleanup = "";
-          methodUnwind = "";
-          parameters = "";
-          if (values[i].typeName == "string") { returnedText = true; }
+          if (values[i].left >= 0) {
+            let binding = originalBinding;
+            entry = i + 1;
+            if (values[i].right >= 0) {
+              binding = "%constant = freeze i64 " + values[values[i].right].op + " ";
+              entry = entry + 1;
+            }
+            this.writeMethod(methods, parts, split, coverage, i, op, sharedType, parameters, sharedSlots + binding, sharedBody);
+          } else {
+            methodStart = i;
+            boundLiteral = values[i].right;
+            methodSaved = 0;
+            slotStart = slotParts.length();
+            methodCleanup = "";
+            methodUnwind = "";
+            parameters = "";
+            if (values[i].typeName == "string") { returnedText = true; }
+          }
         }
         if (op == "parameter") {
           general = false;
@@ -240,7 +283,7 @@ class BodyEmitter {
           let text = op.substring(8, op.length());
           header = header + this.literals.literal("@str" + id, text);
           name = "@literal" + id;
-          header = header + name + " = private constant { ptr, i64 } { ptr @str" + id + ", i64 " + this.format.id(text.byteOffset(text.length())) + " } ";
+          header = header + name + " = private unnamed_addr constant { ptr, i64 } { ptr @str" + id + ", i64 " + this.format.id(text.byteOffset(text.length())) + " } ";
           globals.add(header);
           header = "";
         }
@@ -502,7 +545,7 @@ class BodyEmitter {
             }
           }
           header = header + this.literals.literal("@phase" + id, phase);
-          header = header + "@view" + id + " = private constant { ptr, i64 } { ptr @phase" + id + ", i64 " + this.format.id(phase.byteOffset(phase.length())) + " } ";
+          header = header + "@view" + id + " = private unnamed_addr constant { ptr, i64 } { ptr @phase" + id + ", i64 " + this.format.id(phase.byteOffset(phase.length())) + " } ";
         }
         if (op.startsWith("catch:")) {
           if (op == "catch:IoError") {
@@ -532,8 +575,7 @@ class BodyEmitter {
           let ty = this.format.typeName(value.typeName, rows);
           if (this.records.owns(rows, value.typeName)) { parameters = parameters + ", ptr %recordOut"; }
           if (value.typeName.startsWith("Array:")) { parameters = parameters + ", ptr %output"; }
-          let piece = "define internal " + ty + " @" + this.format.symbol(symbol.substring(7, symbol.length())) + "(ptr %self" + parameters + ", ptr %failed) { entry: " + methodSlots;
-          if (coverage) { piece = piece + "call void @nx_test_cover(i64 " + this.format.id(methodStart) + ") "; }
+          let piece = "";
           if (ty != "void") { piece = piece + "%answer = alloca " + ty + " "; }
           let chunks = new List<string> {};
           for (let k = methodStart + 1; k < i; k = k + 1) {
@@ -580,12 +622,21 @@ class BodyEmitter {
             piece = piece + "ret " + ty + " zeroinitializer ";
           }
           piece = piece + "oom: %cause = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 -1, ptr %cause store i1 true, ptr %failed br label %propagate bounds: store i1 true, ptr %failed br label %propagate trap: call void @llvm.trap() unreachable } ";
-          if (split) {
-            let splitName = this.format.symbol(symbol.substring(7, symbol.length()));
-            parts.add(splitName);
-            parts.add("declare " + ty + " @" + splitName + "(ptr %self" + parameters + ", ptr %failed) ");
-            parts.add("define " + piece.substring(16, piece.length()));
-          } else { methods.add(piece); }
+          originalBinding = "";
+          let slotsForBody = methodSlots;
+          if (boundLiteral >= 0) {
+            originalBinding = "%constant = freeze i64 " + values[boundLiteral].op + " ";
+            slotsForBody = methodSlots + originalBinding;
+            boundLiteral = -1;
+          }
+          this.writeMethod(methods, parts, split, coverage, methodStart, symbol, ty, parameters, slotsForBody, piece);
+          if (i + 1 < values.length()) {
+            if (values[i + 1].left == methodStart) {
+              sharedBody = piece;
+              sharedSlots = methodSlots;
+              sharedType = ty;
+            }
+          }
           methodStart = -1;
           entry = i + 1;
         }
@@ -711,6 +762,7 @@ class BodyEmitter {
           if (collection.startsWith("Array:")) { name = this.format.arrayLength(collection); }
         }
       }
+      if (i == boundLiteral) { name = "%constant"; }
       operands.add(name);
     }
     if (textRuntime) { returnedText = true; header = header + this.runtime.textRuntime(); }
@@ -849,6 +901,6 @@ class BodyEmitter {
     // Include the entry in the balanced join to avoid retaining a second
     // complete module just to append its final function.
     methods.add(ir);
-    return header + definitions + this.joinPieces(methods, 0, methods.length());
+    return this.module(header + definitions, methods, methods.length());
   }
 }

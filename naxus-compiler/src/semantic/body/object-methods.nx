@@ -1,3 +1,4 @@
+import { ServiceTemplate } from './service-template.nx';
 import { SignatureIndex } from './signature-index.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { Diagnostics } from '../../diagnostic/diagnostics.nx';
@@ -25,6 +26,10 @@ class ObjectMethods {
     // The entry has already resolved each injected service to a unique file.
     // Only ordinary classes use this shortcut. Objects and decorated services
     // still need field visibility, scopes and interceptor checks.
+    let shared = new ServiceTemplate {
+      file: -1, prefix: "", body: "", method: 0, start: 0, next: 0,
+      literal: -1, number: -1, offset: 0, leading: "", suffix: "", replacement: ""
+    };
     let requested = new List<int> {};
     for (let j = 0; j < graph.size(); j = j + 1) { requested.add(0); }
     for (let m = 0; m < members.length(); m = m + 1) {
@@ -32,12 +37,27 @@ class ObjectMethods {
     }
     for (let i = graph.firstImport(file); i >= 0; i = graph.nextImport(i)) {
       let edge = graph.edge(i);
-      let owner = "Object:" + graph.declaration(edge.declaration).name;
+      let item = graph.declaration(edge.declaration);
+      let owner = "Object:" + item.name;
       let root = graph.declarationRoot(edge.target);
       if (graph.nodeAt(edge.target, root).kind == NodeKind.Class) {
         if (requested[edge.target] == 1) {
           requested[edge.target] = 0;
-          if (this.readMethods(graph, signatures, edge.target, owner, members, values, -1, true) == false) { return false; }
+          let first = members.length();
+          let before = values.length();
+          let reused = false;
+          if (signatures.emitted(edge.target, owner) == false) {
+            if (shared.matches(graph, item, before)) {
+              shared.copy(item.name, owner, members, values);
+              // Other callers reconstruct ordinary, receiver-local signatures.
+              signatures.mark(edge.target, owner, 0);
+              reused = true;
+            }
+          }
+          if (reused == false) {
+            if (this.readMethods(graph, signatures, edge.target, owner, members, values, -1, true) == false) { return false; }
+            shared.remember(graph, item, root, members, first, values, before);
+          }
         }
       } else {
         let known = false;

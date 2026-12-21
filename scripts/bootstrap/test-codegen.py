@@ -101,6 +101,67 @@ class App {
     run(binary, "check", main, ROOT / "packages", status=1)
 
 
+def check_service_templates(binary, tmp):
+    (tmp / "leaf.nx").write_text("class Leaf { add(x: int): int { return x + 1; } }")
+    body = ("import { Leaf } from './leaf.nx'; class NAME { constructor(private leaf: Leaf) {} "
+            "value(n: int): int { return this.leaf.add(n) + 2; } }")
+    for name in ("Left", "Right", "Last"):
+        (tmp / (name.lower() + ".nx")).write_text(body.replace("NAME", name))
+    # The subsequent caller sees a normal signature for the reused receiver.
+    (tmp / "other.nx").write_text(
+        "import { Right } from './right.nx'; class Other { constructor(private right: Right) {} "
+        "take(): int { return this.right.value(3); } }")
+    main = tmp / "main.nx"
+    program = """
+import { Left } from './left.nx';
+import { Right } from './right.nx';
+import { Last } from './last.nx';
+import { Other } from './other.nx';
+class App {
+  constructor(private left: Left, private right: Right, private last: Last, private other: Other) {}
+  run() { return double(this.left.value(1) + this.right.value(2) + this.last.value(3) + this.other.take()); }
+}
+"""
+    main.write_text(program)
+    rt = ROOT / "runtime/naxus_rt.c"
+    ir = execute(binary, main, tmp, "reused", 21, "", rt)
+    for name in ("Left", "Right", "Last"):
+        assert ir.count(f"define internal i64 @{name}.value") == 1
+        assert f"call i64 @{name}.value" in ir
+    main.write_text(program.replace("this.right.value(2)", "this.right.value(true)"))
+    run(STAGE0, "check", main, status=1)
+    assert "引数 `n`" in run(binary, "check", main, ROOT / "packages", status=1)
+    main.write_text(program)
+    right = tmp / "right.nx"
+    right.write_text(body.replace("NAME", "Right").replace("+ 2", "+ 4"))
+    changed = execute(binary, main, tmp, "changed", 25, "", rt)
+    assert changed.count("freeze i64 2 ") == 2
+    assert changed.count("freeze i64 4 ") == 1
+    right.write_text(body.replace("NAME", "Right").replace("+ 2", "+ 0x04"))
+    radix = execute(binary, main, tmp, "radix", 25, "", rt)
+    assert "freeze i64" not in radix
+    right.write_text(body.replace("NAME", "Right").replace("+ 2", "+ 2 + 2"))
+    multiple = execute(binary, main, tmp, "multiple", 25, "", rt)
+    assert "freeze i64" not in multiple
+    right.write_text("class Right {}")
+    run(binary, "check", main, ROOT / "packages", status=1)
+    right.write_text(body.replace("NAME", "Right").replace("add(n)", "add(true)"))
+    assert str(right) in run(binary, "check", main, ROOT / "packages", status=1)
+
+    # Class-specific service state must remain independent.
+    for name in ("Left", "Right"):
+        (tmp / (name.lower() + ".nx")).write_text(
+            "class " + name + " { private count: int; next(): int { this.count = this.count + 1; return this.count; } }")
+    main.write_text("import { Left } from './left.nx'; import { Right } from './right.nx'; "
+                    "class App { constructor(private a: Left, private b: Right) {} "
+                    "run() { return double(this.a.next() + this.b.next()); } }")
+    execute(binary, main, tmp, "state", 2, "", rt)
+
+    main.write_text('class App { run() { console.log("再利用"); console.log("再利用"); return 0.0; } }')
+    ir = execute(binary, main, tmp, "literals", 0, "再利用\n再利用\n", rt)
+    assert "private unnamed_addr constant" in ir
+
+
 def check_index_collisions(binary, tmp):
     # Both ends of each lookup chain have identical lengths and suffixes.
     # Four entries per receiver also exercise the large member table.
@@ -162,5 +223,6 @@ if __name__ == "__main__":
             check(binary, Path(tmp).resolve())
             check_decimal_indices(binary, Path(tmp).resolve())
             check_signatures(binary, Path(tmp).resolve())
+            check_service_templates(binary, Path(tmp).resolve())
             check_index_collisions(binary, Path(tmp).resolve())
         print(f"{profile}: llvm-as, native O0/O2, DI, diagnostics and no IR on failure passed")

@@ -82,7 +82,7 @@ class ApplicationEmitter {
       if (op.startsWith("text:")) {
         let literal = op.substring(5, op.length());
         header = header + this.literals.literal("@bytes" + id, literal);
-        header = header + "@text" + id + " = private constant {ptr, i64} {ptr @bytes" + id + ", i64 " + this.id(literal.byteOffset(literal.length())) + "} ";
+        header = header + "@text" + id + " = private unnamed_addr constant {ptr, i64} {ptr @bytes" + id + ", i64 " + this.id(literal.byteOffset(literal.length())) + "} ";
         name = "ptrtoint (ptr @text" + id + " to i64)";
       }
       if (op == "schema") {

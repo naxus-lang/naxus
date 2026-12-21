@@ -228,8 +228,17 @@ class Checker {
         if (ctor.kind == NodeKind.Constructor) {
           for (let k = ctor.left; k >= 0; k = nodes[k].left) {
             let param = nodes[nodes[k].right];
-            let key = tokenWords[param.token];
-            let service = tokenWords[nodes[param.left].token];
+            let key = "";
+            let service = "";
+            if (tokenWords.length() > 0) {
+              key = tokenWords[param.token];
+              service = tokenWords[nodes[param.left].token];
+            } else {
+              let field = tokens[param.token];
+              let typeToken = tokens[nodes[param.left].token];
+              key = source.substring(field.start, field.end);
+              service = source.substring(typeToken.start, typeToken.end);
+            }
             let target = this.handlers.target(graph, file, service);
             if (target < 0) { return this.diagnostics.error(graph, file, tokens[param.token].start, "unknown injected class " + service); }
             fields.add(new Member { owner: "injected", name: key, typeName: "Object:" + service, position: target });

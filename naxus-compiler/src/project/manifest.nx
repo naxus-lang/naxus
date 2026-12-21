@@ -7,7 +7,11 @@ class Manifest {
   constructor(private files: Files, private paths: Path, private host: Host) {}
 
   discover(start: string): string {
-    let dir = this.paths.canonical(start);
+    return this.discoverCanonical(this.paths.canonical(start));
+  }
+
+  discoverCanonical(start: string): string {
+    let dir = start;
     for (; dir != ""; ) {
       if (this.host.exists(dir + "/naxus.toml")) { return dir; }
       if (dir == "/") { return ""; }

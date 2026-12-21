@@ -30,12 +30,8 @@ class Checker {
           let param = nodes[nodes[p].right];
           if (this.word(source, tokens[param.token]) == field) {
             let name = this.word(source, tokens[nodes[param.left].token]);
-            for (let i = 0; i < graph.count(); i = i + 1) {
-              let edge = graph.edge(i);
-              if (edge.origin == file) {
-                if (graph.declaration(edge.declaration).name == name) { return edge.target; }
-              }
-            }
+            let target = graph.importedFile(file, name);
+            if (target >= 0) { return target; }
           }
         }
       }

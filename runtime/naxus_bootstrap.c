@@ -55,8 +55,12 @@ int64_t nx_bootstrap_link(const NaxusString *input, const NaxusString *output,
     memcpy(plan, inputs->data, inputs->len);
     plan[inputs->len] = 0;
     char *levels[] = {"-O0", "-O1", "-O2", "-O3"};
-    char *args[64] = {"/usr/bin/clang", levels[level], "-Wl,-reproducible", src};
-    int n = 4;
+    char *args[64] = {"/usr/bin/clang", levels[level], "-Wl,-reproducible"};
+    int n = 3;
+    // Runtime archive members can contain more entry points than the program
+    // uses. Preserve the unstripped debug build and explicit dylib dependencies.
+    if (level >= 2) args[n++] = "-Wl,-dead_strip";
+    args[n++] = src;
     char *next = plan, *arg;
     while ((arg = strsep(&next, "|"))) {
         if (!*arg) continue;

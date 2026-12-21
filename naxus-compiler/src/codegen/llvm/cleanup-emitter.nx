@@ -4,6 +4,27 @@ import { LlvmFormat } from './llvm-format.nx';
 class CleanupEmitter {
   constructor(private format: LlvmFormat) {}
 
+  // Large methods otherwise promote hundreds of independent null-initialized
+  // slots to SSA values live at every exit. Keep the overflow in one frame.
+  textFrame(count: int): string {
+    let array = "[" + this.format.id(count) + " x ptr]";
+    return "%temporaries = alloca " + array + " store " + array + " zeroinitializer, ptr %temporaries ";
+  }
+
+  textSlot(id: string, index: int): string {
+    return "%saved" + id + " = getelementptr ptr, ptr %temporaries, i64 " + this.format.id(index) + " ";
+  }
+
+  releaseFrame(count: int): string {
+    return "call void @nx.temps.release(ptr %temporaries, i64 " + this.format.id(count) + ") ";
+  }
+
+  // Only nonempty frames call this helper. Each slot owns its last value
+  // across loop iterations, including paths that propagate an error.
+  frameHelper(): string {
+    return "define internal void @nx.temps.release(ptr %base, i64 %count) noinline { entry: br label %loop loop: %i = phi i64 [ 0, %entry ], [ %next, %step ] %p = getelementptr ptr, ptr %base, i64 %i %v = load ptr, ptr %p %empty = icmp eq ptr %v, null br i1 %empty, label %step, label %release release: call void @naxus_string_free(ptr %v) br label %step step: %next = add i64 %i, 1 %more = icmp ult i64 %next, %count br i1 %more, label %loop, label %end end: ret void } ";
+  }
+
   guard(id: string, failure: string): string {
     return " br i1 %ok" + id + ", label %next" + id + ", label %" + failure + " next" + id + ": ";
   }

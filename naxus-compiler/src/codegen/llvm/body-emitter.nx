@@ -50,6 +50,14 @@ class BodyEmitter {
     return this.generate(values, root, coverage, false, parts, false);
   }
 
+  // Preserve IR order without copying the entire module on every append.
+  joinPieces(pieces: List<string>, start: int, end: int): string {
+    if (start == end) { return ""; }
+    if (start + 1 == end) { return pieces[start]; }
+    let middle = start + (end - start) / 2;
+    return this.joinPieces(pieces, start, middle) + this.joinPieces(pieces, middle, end);
+  }
+
   generate(values: List<CheckedValue>, root: int, coverage: boolean, split: boolean, parts: List<string>, hosted: boolean): string {
     // Decimal uses the immutable string ABI after overload resolution.
     let decimalRuntime = false;
@@ -98,7 +106,8 @@ class BodyEmitter {
     let io = false;
     let methodCleanup = "";
     let methodUnwind = "";
-    let methods = "";
+    let globals = new List<string> {};
+    let methods = new List<string> {};
     let handlers = "";
     let ioError = false;
     for (let e = 0; e < values.length(); e = e + 1) {
@@ -106,6 +115,11 @@ class BodyEmitter {
     }
     let cases = "";
     let methodSlots = "";
+    let methodSaved = 0;
+    let entrySaved = 0;
+    let frames = false;
+    // Keep small functions scalar so LLVM can remove unused slots.
+    let scalarSlots = 8;
     let methodStart = -1;
     let process = false;
     let path = false;
@@ -309,17 +323,32 @@ class BodyEmitter {
         if (value.typeName == "string") { textResult = true; }
         if (textResult) {
           returnedText = true;
-          let alloc = "%saved" + id + " = alloca ptr store ptr null, ptr %saved" + id + " ";
-          let release = "%release" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %release" + id + ") ";
-          let unwind = "%unwind" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %unwind" + id + ") ";
+          let index = entrySaved;
+          if (methodStart >= 0) { index = methodSaved; methodSaved = methodSaved + 1; }
+          else { entrySaved = entrySaved + 1; }
+          let alloc = "";
+          let release = "";
+          let unwind = "";
+          if (index < scalarSlots) {
+            alloc = "%saved" + id + " = alloca ptr store ptr null, ptr %saved" + id + " ";
+            release = "%release" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %release" + id + ") ";
+            unwind = "%unwind" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %unwind" + id + ") ";
+          } else {
+            frames = true;
+            alloc = this.cleanup.textSlot(id, index - scalarSlots);
+          }
           if (methodStart >= 0) {
             methodSlots = methodSlots + alloc;
-            methodCleanup = methodCleanup + release;
-            methodUnwind = methodUnwind + unwind;
+            if (release != "") {
+              methodCleanup = methodCleanup + release;
+              methodUnwind = methodUnwind + unwind;
+            }
           } else {
             slots = slots + alloc;
-            cleanup = cleanup + release;
-            trapCleanup = trapCleanup + unwind;
+            if (release != "") {
+              cleanup = cleanup + release;
+              trapCleanup = trapCleanup + unwind;
+            }
           }
         }
       }
@@ -328,6 +357,8 @@ class BodyEmitter {
         header = header + this.literals.literal("@str" + id, text);
         name = "@literal" + id;
         header = header + name + " = private constant { ptr, i64 } { ptr @str" + id + ", i64 " + this.format.id(text.byteOffset(text.length())) + " } ";
+        globals.add(header);
+        header = "";
       }
       if (value.op == "native:nx_path_canonical") { path = true; }
       if (value.op.startsWith("native:nx_io_")) { io = true; }
@@ -372,6 +403,7 @@ class BodyEmitter {
       }
       if (value.op.startsWith("method:")) {
         methodStart = i;
+        methodSaved = 0;
         methodSlots = "";
         methodCleanup = "";
         methodUnwind = "";
@@ -384,6 +416,12 @@ class BodyEmitter {
       }
       if (value.op == "self") { name = "%self"; }
       if (value.op == "finish") {
+        if (methodSaved > scalarSlots) {
+          let size = methodSaved - scalarSlots;
+          methodSlots = this.cleanup.textFrame(size) + methodSlots;
+          methodCleanup = methodCleanup + this.cleanup.releaseFrame(size);
+          methodUnwind = methodUnwind + this.cleanup.releaseFrame(size);
+        }
         let symbol = values[methodStart].op;
         let ty = this.format.typeName(value.typeName, rows);
         if (this.records.owns(rows, value.typeName)) { parameters = parameters + ", ptr %recordOut"; }
@@ -391,12 +429,14 @@ class BodyEmitter {
         let piece = "define internal " + ty + " @" + this.format.symbol(symbol.substring(7, symbol.length())) + "(ptr %self" + parameters + ", ptr %failed) { entry: " + methodSlots;
         if (coverage) { piece = piece + "call void @nx_test_cover(i64 " + this.format.id(methodStart) + ") "; }
         if (ty != "void") { piece = piece + "%answer = alloca " + ty + " "; }
+        let chunks = new List<string> {};
         for (let k = methodStart + 1; k < i; k = k + 1) {
           if (values[k].op == "threads:begin") { k = this.workerEnd(values, k); }
-        if (values[k].op == "rx:input") {
-          for (; values[k].op != "rx:callback"; k = k + 1) {}
-        } else { piece = piece + this.instructions.instruction(values, k, operands, rows); }
+          if (values[k].op == "rx:input") {
+            for (; values[k].op != "rx:callback"; k = k + 1) {}
+          } else { chunks.add(this.instructions.instruction(values, k, operands, rows)); }
         }
+        piece = piece + this.joinPieces(chunks, 0, chunks.length());
         if (ty == "void") {
           piece = piece + methodCleanup + "ret void propagate: " + methodUnwind + "ret void ";
         } else {
@@ -436,7 +476,7 @@ class BodyEmitter {
           parts.add(splitName);
           parts.add("declare " + ty + " @" + splitName + "(ptr %self" + parameters + ", ptr %failed) ");
           parts.add("define " + piece.substring(16, piece.length()));
-        } else { methods = methods + piece; }
+        } else { methods.add(piece); }
         methodStart = -1;
         entry = i + 1;
       }
@@ -622,7 +662,7 @@ class BodyEmitter {
     }
     if (lists) { header = header + this.runtime.listRuntime(); }
     if (integerTrap) { fallible = true; }
-    if (methods != "") { header = header + "declare void @llvm.trap() "; }
+    if (methods.length() > 0) { header = header + "declare void @llvm.trap() "; }
     else { if (lists) { header = header + "declare void @llvm.trap() "; } else { if (integerTrap) { header = header + "declare void @llvm.trap() "; } } }
     if (fallible) { header = header + "declare void @naxus_report_error(i32) "; }
     let heap = objects;
@@ -681,8 +721,16 @@ class BodyEmitter {
       if (process) { return ""; }
       main = "define i32 @naxus_run(ptr %out) { entry: %invalid = icmp eq ptr %out, null br i1 %invalid, label %reject, label %start reject: ret i32 -1 start: ";
     }
+    if (frames) { definitions = definitions + this.cleanup.frameHelper(); }
+    if (entrySaved > scalarSlots) {
+      let count = entrySaved - scalarSlots;
+      slots = this.cleanup.textFrame(count) + slots;
+      cleanup = cleanup + this.cleanup.releaseFrame(count);
+      trapCleanup = trapCleanup + this.cleanup.releaseFrame(count);
+    }
+    header = this.joinPieces(globals, 0, globals.length()) + header;
     if (split) { parts.add(header + definitions); }
-    let ir = header + definitions + methods + main + "%answer = alloca double " + slots;
+    let ir = main + "%answer = alloca double " + slots;
     for (let j = entry; j < values.length(); j = j + 1) {
       if (values[j].op == "threads:begin") { j = this.workerEnd(values, j); }
         if (values[j].op == "rx:input") {
@@ -712,6 +760,6 @@ class BodyEmitter {
       ir = ir + "bounds: call void @naxus_report_error(i32 4) br label %cleanup ";
       ir = ir + "cleanup: %status = phi i32 [ %exit, %success ], [ 1, %oom ], [ 1, %bounds ]" + caught + " " + cleanup + "ret i32 %status }";
     } else { ir = ir + "ret i32 %exit }"; }
-    return ir;
+    return header + definitions + this.joinPieces(methods, 0, methods.length()) + ir;
   }
 }

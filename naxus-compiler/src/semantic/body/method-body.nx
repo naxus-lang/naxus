@@ -92,9 +92,8 @@ object MethodBody {
 
   member(owner: string, name: string): int {
     for (let i = 0; i < this.members.length(); i = i + 1) {
-      let item = this.members[i];
-      if (item.owner == owner) {
-        if (item.name == name) { return i; }
+      if (this.members[i].owner == owner) {
+        if (this.members[i].name == name) { return i; }
       }
     }
     return -1;
@@ -123,8 +122,8 @@ object MethodBody {
     if (kind == "int") { return 1; }
     let size = 0;
     for (let i = 0; i < this.members.length(); i = i + 1) {
-      let item = this.members[i];
-      if (item.owner == kind) {
+      if (this.members[i].owner == kind) {
+        let item = this.members[i];
         if (item.typeName == "") { return -1; }
         if (item.typeName != "method") {
           if (item.typeName != "int") {

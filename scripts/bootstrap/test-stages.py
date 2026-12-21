@@ -105,7 +105,8 @@ def main():
                 "llvm", str(sdk / "lib/libnaxus_llvm.dylib"), report["llvm"], str(dest / "main.ll"),
                 str(dest / "main.o"), level], trace
             assert trace[1].split("\t") == ["link", "/usr/bin/clang", "-O" + level, "-Wl,-reproducible",
-                str(dest / "main.o"), *[str(sdk / f"runtime/naxus_{unit}.c") for unit in
+                *(["-Wl,-dead_strip"] if flags else []), str(dest / "main.o"),
+                *[str(sdk / f"runtime/naxus_{unit}.c") for unit in
                                        ("rt", "list", "io", "process", "path", "bootstrap")],
                 "-liconv", "-o", str(dest / "naxus")], trace
             driver = dest / "naxus"

@@ -17,13 +17,7 @@ class Handlers {
   }
 
   target(graph: SourceGraph, origin: int, name: string): int {
-    for (let i = 0; i < graph.count(); i = i + 1) {
-      let edge = graph.edge(i);
-      if (edge.origin == origin) {
-        if (graph.declaration(edge.declaration).name == name) { return edge.target; }
-      }
-    }
-    return -1;
+    return graph.importedFile(origin, name);
   }
 
   // Resolve imported compose methods with direct method references, or a

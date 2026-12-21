@@ -82,6 +82,9 @@ mise exec -- python3 -B -m scripts.compatibility.compat "$comparison" --strict -
 (cd demo && "$sdk/bin/naxus" test --all --jobs 2 --coverage && "$sdk/bin/naxus" run)
 ```
 
+The previous compiler builds an ABI bridge. That bridge builds the current
+compiler, which then recompiles itself with the current code generator. The
+test compares its IR, object and executable against both Debug stages.
 The offline installation test uses a temporary home and private mise directories.
 The development SDK contains the Release Stage 3 executable, SDK runtime inputs,
 precompiled common runtime objects for -O2, templates and a matching LSP server.

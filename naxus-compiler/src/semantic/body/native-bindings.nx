@@ -156,21 +156,19 @@ class NativeBindings {
     let path = -1;
     let tests = -1;
     let backend = -1;
-    for (let i = 0; i < graph.count(); i = i + 1) {
+    for (let i = graph.firstImport(file); i >= 0; i = graph.nextImport(i)) {
       let edge = graph.edge(i);
-      if (edge.origin == file) {
-        let exported = graph.nodes(edge.target);
-        let index = exported.length() - 1;
-        if (exported[index].kind == NodeKind.File) { index = exported[index].right; }
-        if (exported[index].kind == NodeKind.ExternBlock) {
-          if (this.foreign(graph, edge.target, edge.name, members) == false) { return false; }
-        }
-        if (graph.path(edge.target).endsWith("/@naxus/test/test-ffi.nx")) { tests = edge.target; }
-        if (graph.path(edge.target).endsWith("/native/bootstrap-ffi.nx")) { backend = edge.target; }
-        if (graph.path(edge.target).endsWith("/@naxus/path/path-ffi.nx")) { path = edge.target; }
-        if (graph.path(edge.target).endsWith("/@naxus/process/process-ffi.nx")) { process = edge.target; }
-        if (graph.path(edge.target).endsWith("/@naxus/io/io-ffi.nx")) { target = edge.target; }
+      let exported = graph.nodes(edge.target);
+      let index = exported.length() - 1;
+      if (exported[index].kind == NodeKind.File) { index = exported[index].right; }
+      if (exported[index].kind == NodeKind.ExternBlock) {
+        if (this.foreign(graph, edge.target, edge.name, members) == false) { return false; }
       }
+      if (graph.path(edge.target).endsWith("/@naxus/test/test-ffi.nx")) { tests = edge.target; }
+      if (graph.path(edge.target).endsWith("/native/bootstrap-ffi.nx")) { backend = edge.target; }
+      if (graph.path(edge.target).endsWith("/@naxus/path/path-ffi.nx")) { path = edge.target; }
+      if (graph.path(edge.target).endsWith("/@naxus/process/process-ffi.nx")) { process = edge.target; }
+      if (graph.path(edge.target).endsWith("/@naxus/io/io-ffi.nx")) { target = edge.target; }
     }
     if (tests >= 0) {
       if (this.inspect(graph, file, tests, members, false) == false) { return false; }
@@ -217,13 +215,11 @@ class NativeBindings {
         if (name == "nx_io_release") {
           if (signature == "handle:IoFile/void") { release = true; }
         }
-        for (let k = 0; k < graph.count(); k = k + 1) {
+        for (let k = graph.firstImport(file); k >= 0; k = graph.nextImport(k)) {
           let binding = graph.edge(k);
-          if (binding.origin == file) {
-            if (binding.target == target) {
-              if (binding.name == name) {
-                members.add(new Member { owner: "native", name: name, typeName: signature, position: j });
-              }
+          if (binding.target == target) {
+            if (binding.name == name) {
+              members.add(new Member { owner: "native", name: name, typeName: signature, position: j });
             }
           }
         }

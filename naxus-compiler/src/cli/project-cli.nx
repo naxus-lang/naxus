@@ -28,7 +28,8 @@ class ProjectCli {
     let cursor = this.config.number(args[3], 2147483647);
     if (cursor < 0) { return 2; }
     let options = new List<string> {};
-    let root = this.config.discover(this.paths.parent(file));
+    if (file == "") { return 1; }
+    let root = this.config.discoverCanonical(this.paths.parent(file));
     let entry = file;
     if (root != "") {
       if (this.config.read(root, options) == false) { return 1; }

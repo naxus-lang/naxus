@@ -5,6 +5,29 @@
 #define TEXT(s) ((NaxusString){s, sizeof(s) - 1})
 
 int main(void) {
+    // Unaligned ASCII runs, a scalar spanning several bytes, and token
+    // lookahead. Compare both directions against independent byte offsets.
+    unsigned char storage[160];
+    memset(storage, 'x', sizeof storage);
+    memcpy(storage + 66, "\xf0\x90\x90\x80", 4);
+    NaxusString run = {(const char *)storage + 1, sizeof storage - 1};
+    size_t seek[3] = {0};
+    assert(naxus_valid_utf8(run.data, run.len));
+    assert(naxus_string_length(&run, seek) == 156);
+    for (int i = 156; i >= 0; --i) {
+        int byte = i > 65 ? i + 3 : i;
+        assert(naxus_string_byte_offset(&run, i, seek) == byte);
+        assert(naxus_string_scalar_index(&run, byte, seek) == i);
+    }
+    assert(naxus_string_byte_offset(&run, 130, seek) == 133);
+    assert(naxus_string_scalar_index(&run, 67, seek) == -1);
+    assert(seek[1] == 130 && seek[2] == 133);
+    assert(naxus_string_byte_offset(&run, 65, seek) == 65);
+    assert(naxus_string_byte_offset(&run, 157, seek) == -1);
+    storage[159] = 0xff;
+    assert(!naxus_valid_utf8(run.data, run.len));
+    assert(naxus_string_code_point_at(&run, 155, NULL) == 0xfffd);
+
     NaxusString mixed = TEXT("A\0é日𐐀");
     size_t cursor[3] = {0};
     long long offsets[] = {0, 1, 2, 4, 7, 11};

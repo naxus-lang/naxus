@@ -40,7 +40,8 @@ class CompilerDriver {
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
       paths: new List<string> {}, sources: new List<string> {}, complete: new List<int> {},
-      declarations: new List<Declaration> {}, edges: new List<ImportEdge> {}
+      declarations: new List<Declaration> {}, edges: new List<ImportEdge> {},
+      firstImports: new List<int> {}, lastImports: new List<int> {}, nextImports: new List<int> {}
     };
     if (this.analysis.configured(graph, args[1], packages, options) < 0) { return 1; }
     if (command == "suite-check") { return 0; }

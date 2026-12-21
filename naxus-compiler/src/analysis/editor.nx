@@ -2,16 +2,16 @@ import { Files } from '@naxus/io/files';
 import { Declarations } from '../semantic/application/declarations.nx';
 import { SourceGraph } from '../source/source-graph.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
-import { Token } from '../syntax/lexer/token.nx';
 
 // Positions use Unicode scalar indices. The client handles UTF-16 conversion.
 class Editor {
   constructor(private files: Files, private decl: Declarations) {}
 
-  word(source: string, tokens: List<Token>, k: int): string {
+  word(g: SourceGraph, f: int, source: string, k: int): string {
     if (k < 0) { return ""; }
-    if (k >= tokens.length()) { return ""; }
-    return source.substring(tokens[k].start, tokens[k].end);
+    if (k >= g.tokenCount(f)) { return ""; }
+    let token = g.tokenAt(f, k);
+    return source.substring(token.start, token.end);
   }
 
   symbol(g: SourceGraph, f: int, index: int, kind: string, key: string): int {
@@ -42,8 +42,7 @@ class Editor {
       if (ty != "") { detail = name + ": " + ty; }
     }
     if (kind == "field") { detail = name + ": " + g.wordAt(f, node.left); }
-    let tokens = g.tokens(f);
-    console.log("symbol", kind, name, detail, g.path(f), tokens[node.token].start, params.length());
+    console.log("symbol", kind, name, detail, g.path(f), g.tokenAt(f, node.token).start, params.length());
     for (let i = params.length() - 1; i >= 0; i = i - 1) { console.log(params[i]); }
     return 0;
   }
@@ -96,18 +95,24 @@ class Editor {
     let f = g.find(file);
     if (f < 0) { return 1; }
     let source = g.source(f);
-    let tokens = g.tokens(f);
-    let pos = -1;
-    for (let j = 0; j < tokens.length(); j = j + 1) {
-      if (tokens[j].start < cursor) { pos = j; }
-      if (mode == "inspect") { if (tokens[j].start == cursor) { pos = j; } }
+    // At a token boundary inspection selects the token on the right,
+    // completion and signature help the one to its left.
+    let lo = 0;
+    let hi = g.tokenCount(f);
+    for (; lo < hi; ) {
+      let mid = lo + (hi - lo) / 2;
+      let start = g.tokenAt(f, mid).start;
+      let before = start < cursor;
+      if (mode == "inspect") { if (start == cursor) { before = true; } }
+      if (before) { lo = mid + 1; } else { hi = mid; }
     }
+    let pos = lo - 1;
     if (mode == "call") {
       let level = 0;
       let argument = 0;
       let open = -1;
       for (let i = pos; i >= 0; i = i - 1) {
-        let token = this.word(source, tokens, i);
+        let token = this.word(g, f, source, i);
         if (token == ")") { level = level + 1; }
         if (token == "(") {
           if (level == 0) { open = i; i = -1; }
@@ -119,7 +124,7 @@ class Editor {
       console.log("argument", argument);
       pos = open - 1;
     }
-    let key = this.word(source, tokens, pos);
+    let key = this.word(g, f, source, pos);
     let raw = this.decl.literal(key);
     if (raw != "") {
       if (mode == "complete") {
@@ -141,7 +146,7 @@ class Editor {
               for (let j = 0; j < raw.length(); j = j + 1) {
                 if (raw.codePointAt(j) == 47) { start = j + 1; }
               }
-              console.log("replace", cursor - tokens[pos].start - 1 - start);
+              console.log("replace", cursor - g.tokenAt(f, pos).start - 1 - start);
               this.hint("path", raw.substring(start, raw.length()));
             } else {
               this.symbol(g, edge.target, this.decl.inner(g, edge.target, this.decl.root(g, edge.target)), "type", edge.name);
@@ -158,7 +163,7 @@ class Editor {
       if (mode == "complete") {
         if (key == "@") { this.hint("decorator", "Test"); }
         if (key == ".") {
-          if (this.word(source, tokens, pos - 1) == "Expect") { this.hint("method", "equal"); }
+          if (this.word(g, f, source, pos - 1) == "Expect") { this.hint("method", "equal"); }
         } else {
           this.hint("type", "Expect");
           this.hint("type", "Test");
@@ -170,8 +175,8 @@ class Editor {
       if (key == ".") { pos = pos + 1; }
       key = "";
     } else { if (key == "") { return 0; } }
-    if (this.word(source, tokens, pos - 1) == ".") {
-      let base = this.word(source, tokens, pos - 2);
+    if (this.word(g, f, source, pos - 1) == ".") {
+      let base = this.word(g, f, source, pos - 2);
       if (base == "this") { this.members(g, f, key, true); return 0; }
       let owner = this.decl.dependency(g, f, base);
       if (owner == "") { owner = base; }
@@ -182,7 +187,7 @@ class Editor {
     for (let n = nodes.length() - 1; n >= 0; n = n - 1) {
       let node = nodes[n];
       if (node.kind == NodeKind.Let) {
-        if (tokens[node.token].start <= cursor) { this.symbol(g, f, n, "variable", key); }
+        if (g.tokenAt(f, node.token).start <= cursor) { this.symbol(g, f, n, "variable", key); }
       }
     }
     this.members(g, f, key, true);

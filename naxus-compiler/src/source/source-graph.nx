@@ -11,6 +11,11 @@ object SourceGraph {
   private complete: List<int>;
   private declarations: List<Declaration>;
   private edges: List<ImportEdge>;
+  // Imports from nested loads interleave in edges. The per-file chain retains
+  // their original order without copying paths and names for unrelated files.
+  private firstImports: List<int>;
+  private lastImports: List<int>;
+  private nextImports: List<int>;
 
   // File-local indices in Node remain unchanged. Each syntax tree occupies
   // one contiguous range, recorded before visiting its imports.
@@ -32,9 +37,16 @@ object SourceGraph {
     for (let j = 0; j < nodes.length(); j = j + 1) { this.allNodes.add(nodes[j]); }
   }
 
-  tokens(file: int): List<Token> {
+  tokenAt(file: int, index: int): Token { return this.allTokens[this.tokenStarts[file] + index]; }
+
+  tokenCount(file: int): int {
     let end = this.allTokens.length();
     if (file + 1 < this.tokenStarts.length()) { end = this.tokenStarts[file + 1]; }
+    return end - this.tokenStarts[file];
+  }
+
+  tokens(file: int): List<Token> {
+    let end = this.tokenStarts[file] + this.tokenCount(file);
     let result = new List<Token> {};
     for (let i = this.tokenStarts[file]; i < end; i = i + 1) { result.add(this.allTokens[i]); }
     return result;
@@ -97,6 +109,8 @@ object SourceGraph {
 
   begin(path: string, source: string): int {
     let id = this.paths.length();
+    this.firstImports.add(-1);
+    this.lastImports.add(-1);
     this.paths.add(path);
     this.sources.add(source);
     return id;
@@ -114,6 +128,17 @@ object SourceGraph {
   path(id: int): string { return this.paths[id]; }
   source(id: int): string { return this.sources[id]; }
   size(): int { return this.paths.length(); }
+  firstImport(file: int): int { return this.firstImports[file]; }
+  nextImport(edge: int): int { return this.nextImports[edge]; }
+
+  importedFile(file: int, name: string): int {
+    for (let i = this.firstImport(file); i >= 0; i = this.nextImport(i)) {
+      let declaration = this.edges[i].declaration;
+      if (this.declarations[declaration].name == name) { return this.edges[i].target; }
+    }
+    return -1;
+  }
+
   count(): int { return this.edges.length(); }
   edge(index: int): ImportEdge { return this.edges[index]; }
 
@@ -140,14 +165,18 @@ object SourceGraph {
 
   connect(origin: int, target: int, path: string, name: string, start: int, end: int): boolean {
     for (let i = 0; i < this.declarations.length(); i = i + 1) {
-      let item = this.declarations[i];
-      if (item.file == target) {
-        if (name == "*") {
+      if (this.declarations[i].file == target) {
+        let selected = false;
+        if (name == "*") { selected = true; }
+        if (this.declarations[i].name == name) { selected = true; }
+        if (selected) {
+          let index = this.edges.length();
+          let previous = this.lastImports[origin];
           this.edges.add(new ImportEdge { origin: origin, target: target, path: path, name: name, start: start, end: end, declaration: i });
-          return true;
-        }
-        if (item.name == name) {
-          this.edges.add(new ImportEdge { origin: origin, target: target, path: path, name: name, start: start, end: end, declaration: i });
+          this.nextImports.add(-1);
+          if (previous < 0) { this.firstImports[origin] = index; }
+          else { this.nextImports[previous] = index; }
+          this.lastImports[origin] = index;
           return true;
         }
       }

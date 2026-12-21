@@ -11,7 +11,8 @@ class App {
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
       paths: new List<string> {}, sources: new List<string> {}, complete: new List<int> {},
-      declarations: new List<Declaration> {}, edges: new List<ImportEdge> {}
+      declarations: new List<Declaration> {}, edges: new List<ImportEdge> {},
+      firstImports: new List<int> {}, lastImports: new List<int> {}, nextImports: new List<int> {}
     };
     let first = graph.begin("main.nx", "class App {}");
     let second = graph.begin("語.nx", "class Value {}");
@@ -19,6 +20,17 @@ class App {
     let declared = graph.declare(new Declaration { file: second, name: "Value", start: 6, end: 11 });
     let linked = graph.connect(first, second, "./語.nx", "Value", 10, 15);
     let refs = graph.references(second);
+    // A nested load can append another file's edges between two imports.
+    if (graph.firstImport(second) != -1) { return 1.0; }
+    if (graph.connect(second, second, "./語.nx", "*", 12, 15) == false) { return 2.0; }
+    if (graph.connect(first, second, "./語.nx", "Value", 20, 25) == false) { return 3.0; }
+    if (graph.firstImport(first) != 0) { return 4.0; }
+    if (graph.nextImport(0) != 2) { return 5.0; }
+    if (graph.nextImport(2) != -1) { return 6.0; }
+    if (graph.firstImport(second) != 1) { return 7.0; }
+    if (graph.nextImport(1) != -1) { return 8.0; }
+    if (graph.importedFile(second, "Value") != second) { return 9.0; }
+    if (graph.importedFile(first, "Missing") != -1) { return 10.0; }
     let score = 0;
     if (declared) { score = score + 1; }
     if (linked) { score = score + 2; }

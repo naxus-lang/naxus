@@ -64,13 +64,17 @@ def main():
                 assert digest(work / name) == value
         profile = expected["profile"]
         env = {"PATH": "/usr/bin:/bin", "HOME": str(work), "TMPDIR": str(work), "LC_ALL": "C"}
+        # The bridge still emits the previous version's IR. Use the resulting
+        # current compiler once to apply its own code generation changes.
+        entrypoint = work / "naxus-compiler/src/main.nx"
         for compiler, entry, dest in [(seed, src / "main.nx", "bridge"),
-                                      (work / "bridge/naxus", work / "naxus-compiler/src/main.nx", "rebuilt")]:
+                                      (work / "bridge/naxus", entrypoint, "current"),
+                                      (work / "current/naxus", entrypoint, "rebuilt")]:
             subprocess.run(["/usr/bin/sandbox-exec", "-p", profile, compiler, "build", entry,
                             work / "SDK 日本", work / dest], cwd=work, env=env, check=True, timeout=480)
         actual = {name: digest(work / "rebuilt" / name) for name in PRODUCTS}
         assert actual == expected["products"]["debug-2"] == expected["products"]["debug-3"], actual
-        print("previous release-3 -> ABI bridge -> current Debug matched all three products", actual)
+        print("previous release-3 -> ABI bridge -> current -> rebuilt Debug matched all three products", actual)
 
 
 if __name__ == "__main__":

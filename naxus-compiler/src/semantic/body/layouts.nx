@@ -80,152 +80,148 @@ class Layouts {
   // in the defining file. Keep the tag layout without importing its names.
   scalarTags(graph: SourceGraph, file: int, members: List<Member>, start: int): void {
     let limit = members.length();
-    for (let j = 0; j < graph.count(); j = j + 1) {
+    for (let j = graph.firstImport(file); j >= 0; j = graph.nextImport(j)) {
       let edge = graph.edge(j);
-      if (edge.origin == file) {
-        let used = false;
-        for (let k = start; k < limit; k = k + 1) {
-          if (members[k].typeName == edge.name) { used = true; }
-        }
-        if (used) {
-          let tokens = graph.tokens(edge.target);
-          let nodes = graph.nodes(edge.target);
-          let root = nodes.length() - 1;
-          if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
-          if (nodes[root].kind == NodeKind.Enum) {
-            let scalar = true;
-            for (let i = 0; i < root; i = i + 1) {
-              if (nodes[i].kind == NodeKind.Variant) {
-                if (nodes[i].left >= 0) { scalar = false; }
-              }
+      let used = false;
+      for (let k = start; k < limit; k = k + 1) {
+        if (members[k].typeName == edge.name) { used = true; }
+      }
+      if (used) {
+        let tokens = graph.tokens(edge.target);
+        let nodes = graph.nodes(edge.target);
+        let root = nodes.length() - 1;
+        if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
+        if (nodes[root].kind == NodeKind.Enum) {
+          let scalar = true;
+          for (let i = 0; i < root; i = i + 1) {
+            if (nodes[i].kind == NodeKind.Variant) {
+              if (nodes[i].left >= 0) { scalar = false; }
             }
-            if (scalar) { members.add(new Member { owner: "layout:tag", name: edge.name, typeName: "", position: 0 }); }
           }
+          if (scalar) { members.add(new Member { owner: "layout:tag", name: edge.name, typeName: "", position: 0 }); }
         }
       }
     }
   }
 
   collect(graph: SourceGraph, file: int, members: List<Member>): boolean {
-    for (let edge = 0; edge < graph.count(); edge = edge + 1) {
+    for (let edge = graph.firstImport(file); edge >= 0; edge = graph.nextImport(edge)) {
       let binding = graph.edge(edge);
-      if (binding.origin == file) {
-        let source = graph.source(binding.target);
-        let tokens = graph.tokens(binding.target);
-        let nodes = graph.nodes(binding.target);
-        let root = nodes.length() - 1;
-        if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
-        if (nodes[root].kind == NodeKind.Decorated) {
-          let target = nodes[root].right;
-          if (nodes[target].kind == NodeKind.Struct) {
-            let record = graph.declaration(binding.declaration).name;
-            for (let a = nodes[root].left; a >= 0; a = nodes[a].left) {
-              let attr = nodes[nodes[a].right];
-              let tag = this.bindings.word(source, tokens, attr);
-              if (attr.left < 0) { return false; }
-              let args = nodes[attr.left].left;
-              if (args < 0) { return false; }
-              if (nodes[args].left >= 0) { return false; }
-              let arg = this.bindings.word(source, tokens, nodes[nodes[args].right]);
-              if (tag == "Align") {
-                let valid = false;
-                if (arg == "8") { valid = true; }
-                if (arg == "16") { valid = true; }
-                if (arg == "32") { valid = true; }
-                if (arg == "64") { valid = true; }
-                if (valid == false) { return false; }
-                members.add(new Member { owner: "layout:align", name: record, typeName: arg, position: 0 });
-              } else {
-                if (tag != "Repr") { return false; }
-                if (arg != '"C"') { return false; }
-                members.add(new Member { owner: "layout:c", name: record, typeName: "", position: 0 });
-              }
-            }
-            root = target;
-          }
-        }
-        if (nodes[root].kind == NodeKind.Object) {
-          let name = graph.declaration(binding.declaration).name;
-          members.add(new Member { owner: "import:object", name: name, typeName: "Object:" + name, position: binding.target });
-        }
-        let aggregate = nodes[root].kind == NodeKind.Struct;
-        if (nodes[root].kind == NodeKind.Enum) { aggregate = true; }
-        if (nodes[root].kind == NodeKind.View) {
-          aggregate = true;
-          members.add(new Member { owner: "layout:view", name: graph.declaration(binding.declaration).name, typeName: "", position: 0 });
-        }
-        if (aggregate) {
-          let owner = graph.declaration(binding.declaration).name;
-          let parameter = "";
-          if (nodes[root].kind == NodeKind.Struct) {
-            if (nodes[root].right >= 0) {
-              parameter = this.bindings.word(source, tokens, nodes[nodes[root].right]);
-              owner = "template:" + owner;
+      let source = graph.source(binding.target);
+      let tokens = graph.tokens(binding.target);
+      let nodes = graph.nodes(binding.target);
+      let root = nodes.length() - 1;
+      if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
+      if (nodes[root].kind == NodeKind.Decorated) {
+        let target = nodes[root].right;
+        if (nodes[target].kind == NodeKind.Struct) {
+          let record = graph.declaration(binding.declaration).name;
+          for (let a = nodes[root].left; a >= 0; a = nodes[a].left) {
+            let attr = nodes[nodes[a].right];
+            let tag = this.bindings.word(source, tokens, attr);
+            if (attr.left < 0) { return false; }
+            let args = nodes[attr.left].left;
+            if (args < 0) { return false; }
+            if (nodes[args].left >= 0) { return false; }
+            let arg = this.bindings.word(source, tokens, nodes[nodes[args].right]);
+            if (tag == "Align") {
+              let valid = false;
+              if (arg == "8") { valid = true; }
+              if (arg == "16") { valid = true; }
+              if (arg == "32") { valid = true; }
+              if (arg == "64") { valid = true; }
+              if (valid == false) { return false; }
+              members.add(new Member { owner: "layout:align", name: record, typeName: arg, position: 0 });
+            } else {
+              if (tag != "Repr") { return false; }
+              if (arg != '"C"') { return false; }
+              members.add(new Member { owner: "layout:c", name: record, typeName: "", position: 0 });
             }
           }
-          let seen = false;
-          for (let prior = 0; prior < members.length(); prior = prior + 1) {
-            if (members[prior].owner == owner) { seen = true; }
+          root = target;
+        }
+      }
+      if (nodes[root].kind == NodeKind.Object) {
+        let name = graph.declaration(binding.declaration).name;
+        members.add(new Member { owner: "import:object", name: name, typeName: "Object:" + name, position: binding.target });
+      }
+      let aggregate = nodes[root].kind == NodeKind.Struct;
+      if (nodes[root].kind == NodeKind.Enum) { aggregate = true; }
+      if (nodes[root].kind == NodeKind.View) {
+        aggregate = true;
+        members.add(new Member { owner: "layout:view", name: graph.declaration(binding.declaration).name, typeName: "", position: 0 });
+      }
+      if (aggregate) {
+        let owner = graph.declaration(binding.declaration).name;
+        let parameter = "";
+        if (nodes[root].kind == NodeKind.Struct) {
+          if (nodes[root].right >= 0) {
+            parameter = this.bindings.word(source, tokens, nodes[nodes[root].right]);
+            owner = "template:" + owner;
           }
-          if (seen == false) {
-            let position = 0;
-            let payload = "";
-            for (let i = 0; i < root; i = i + 1) {
-              let item = nodes[i];
-              let field = item.kind == NodeKind.Property;
-              if (item.kind == NodeKind.Variant) { field = true; }
-              if (field) {
-                let key = tokens[item.token];
-                let name = source.substring(key.start, key.end);
-                let kind = "";
-                if (item.kind == NodeKind.Variant) {
-                  if (item.left >= 0) {
-                    let ty = this.bindings.typeName(source, tokens, nodes, item.left);
-                    if (ty != "string") {
-                      if (ty != "ByteChunk") {
-                        this.diagnostics.error(graph, binding.target, key.start, "unsupported enum payload " + owner + "." + name);
-                        return false;
-                      }
-                    }
-                    if (payload != "") {
-                      this.diagnostics.error(graph, binding.target, key.start, "multiple payload variants " + owner);
+        }
+        let seen = false;
+        for (let prior = 0; prior < members.length(); prior = prior + 1) {
+          if (members[prior].owner == owner) { seen = true; }
+        }
+        if (seen == false) {
+          let position = 0;
+          let payload = "";
+          for (let i = 0; i < root; i = i + 1) {
+            let item = nodes[i];
+            let field = item.kind == NodeKind.Property;
+            if (item.kind == NodeKind.Variant) { field = true; }
+            if (field) {
+              let key = tokens[item.token];
+              let name = source.substring(key.start, key.end);
+              let kind = "";
+              if (item.kind == NodeKind.Variant) {
+                if (item.left >= 0) {
+                  let ty = this.bindings.typeName(source, tokens, nodes, item.left);
+                  if (ty != "string") {
+                    if (ty != "ByteChunk") {
+                      this.diagnostics.error(graph, binding.target, key.start, "unsupported enum payload " + owner + "." + name);
                       return false;
                     }
-                    payload = "payload:" + ty;
-                    kind = payload;
                   }
-                } else {
-                  kind = this.bindings.typeName(source, tokens, nodes, item.left);
-                  let invalid = false;
-                  if (kind == "") { invalid = true; }
-                  if (nodes[item.left].left >= 0) {
-                    if (kind.startsWith("Array:u8:") == false) { invalid = true; }
-                    if (nodes[root].kind == NodeKind.View) {
-                      if (kind.startsWith("Ref:")) { invalid = false; }
-                      if (kind == "SliceInt") { invalid = false; }
-                    }
-                  }
-                  if (invalid) {
-                    this.diagnostics.error(graph, binding.target, key.start, "unsupported field type " + owner + "." + name);
+                  if (payload != "") {
+                    this.diagnostics.error(graph, binding.target, key.start, "multiple payload variants " + owner);
                     return false;
                   }
+                  payload = "payload:" + ty;
+                  kind = payload;
                 }
-                for (let j = members.length() - position; j < members.length(); j = j + 1) {
-                  if (members[j].name == name) {
-                    this.diagnostics.error(graph, binding.target, key.start, "duplicate member " + owner + "." + name);
-                    return false;
+              } else {
+                kind = this.bindings.typeName(source, tokens, nodes, item.left);
+                let invalid = false;
+                if (kind == "") { invalid = true; }
+                if (nodes[item.left].left >= 0) {
+                  if (kind.startsWith("Array:u8:") == false) { invalid = true; }
+                  if (nodes[root].kind == NodeKind.View) {
+                    if (kind.startsWith("Ref:")) { invalid = false; }
+                    if (kind == "SliceInt") { invalid = false; }
                   }
                 }
-                if (parameter != "") {
-                  if (kind == parameter) { kind = "$"; }
+                if (invalid) {
+                  this.diagnostics.error(graph, binding.target, key.start, "unsupported field type " + owner + "." + name);
+                  return false;
                 }
-                members.add(new Member { owner: owner, name: name, typeName: kind, position: position });
-                position = position + 1;
               }
+              for (let j = members.length() - position; j < members.length(); j = j + 1) {
+                if (members[j].name == name) {
+                  this.diagnostics.error(graph, binding.target, key.start, "duplicate member " + owner + "." + name);
+                  return false;
+                }
+              }
+              if (parameter != "") {
+                if (kind == parameter) { kind = "$"; }
+              }
+              members.add(new Member { owner: owner, name: name, typeName: kind, position: position });
+              position = position + 1;
             }
-            if (nodes[root].kind == NodeKind.Struct) {
-              this.scalarTags(graph, binding.target, members, members.length() - position);
-            }
+          }
+          if (nodes[root].kind == NodeKind.Struct) {
+            this.scalarTags(graph, binding.target, members, members.length() - position);
           }
         }
       }

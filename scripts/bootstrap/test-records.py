@@ -43,6 +43,11 @@ def check(folder, fixture, expected):
                    else [compiler, "compile", entry, ROOT / "packages", ir])
         subprocess.run(command, check=True, timeout=30)
         subprocess.run(["llvm-as", ir, "-o", "/dev/null"], check=True)
+        if fixture == "temporaries" and profile != "rust":
+            code = ir.read_text()
+            assert code.count("define internal void @nx.temps.release(") == 1
+            assert code.count("%temporaries = alloca") == 2
+            assert code.count("call void @nx.temps.release(") >= 3
         flags = ["-O2" if profile == "release" else "-O0"]
         if profile == "debug":
             instrument(ir)
@@ -80,5 +85,6 @@ def check(folder, fixture, expected):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
+        check(Path(tmp) / "temporaries", "temporaries", (42, ""))
         check(Path(tmp) / "records", "records", (42, "最初\n./日本語.nx\n最後\n"))
-        check(Path(tmp) / "graph", "graph", (11, "語.nx\nclass App {}\nValue\nValue\n"))
+        check(Path(tmp) / "graph", "graph", (13, "語.nx\nclass App {}\nValue\nValue\n"))

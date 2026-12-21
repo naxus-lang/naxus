@@ -21,17 +21,15 @@ class ObjectMethods {
 
   collect(graph: SourceGraph, file: int, members: List<Member>, values: List<CheckedValue>): boolean {
     if (this.bindings.collect(graph, file, members) == false) { return this.reject(graph, file, 0, "invalid native bindings"); }
-    for (let i = 0; i < graph.count(); i = i + 1) {
+    for (let i = graph.firstImport(file); i >= 0; i = graph.nextImport(i)) {
       let edge = graph.edge(i);
-      if (edge.origin == file) {
-        let owner = "Object:" + graph.declaration(edge.declaration).name;
-        let known = false;
-        for (let m = 0; m < members.length(); m = m + 1) {
-          if (members[m].owner == owner) { known = true; }
-        }
-        if (known == false) {
-          if (this.read(graph, edge.target, owner, members, values) == false) { return false; }
-        }
+      let owner = "Object:" + graph.declaration(edge.declaration).name;
+      let known = false;
+      for (let m = 0; m < members.length(); m = m + 1) {
+        if (members[m].owner == owner) { known = true; }
+      }
+      if (known == false) {
+        if (this.read(graph, edge.target, owner, members, values) == false) { return false; }
       }
     }
     return true;
@@ -40,9 +38,10 @@ class ObjectMethods {
   // A dependency can be emitted before a second caller sees its signatures.
   // Publish the checked result using the full overload name in both cases.
   publish(owner: string, members: List<Member>, values: List<CheckedValue>): boolean {
+    let prefix = owner + ".";
     for (let i = 0; i < members.length(); i = i + 1) {
-      let item = members[i];
-      if (item.owner.startsWith(owner + ".")) {
+      if (members[i].owner.startsWith(prefix)) {
+        let item = members[i];
         if (item.name.startsWith("$")) {
           if (item.typeName == "") {
             let key = "method:" + item.owner.substring(7, item.owner.length()) + item.name;
@@ -72,12 +71,10 @@ class ObjectMethods {
     if (attr.left < 0) { return ""; }
     if (nodes[attr.left].left >= 0) { return ""; }
     let name = this.bindings.word(graph.source(file), graph.tokens(file), attr);
-    for (let k = 0; k < graph.count(); k = k + 1) {
+    for (let k = graph.firstImport(file); k >= 0; k = graph.nextImport(k)) {
       let edge = graph.edge(k);
-      if (edge.origin == file) {
-        if (edge.name == name) {
-          if (edge.path.startsWith("@naxus/cqrs/")) { return name; }
-        }
+      if (edge.name == name) {
+        if (edge.path.startsWith("@naxus/cqrs/")) { return name; }
       }
     }
     return "";
@@ -87,38 +84,36 @@ class ObjectMethods {
   // concrete parameter of handle, independently of the handler class name.
   bus(graph: SourceGraph, file: int, owner: string, handler: string, members: List<Member>, values: List<CheckedValue>): boolean {
     let dispatch = "dispatch:" + owner;
-    for (let k = 0; k < graph.count(); k = k + 1) {
+    for (let k = graph.firstImport(file); k >= 0; k = graph.nextImport(k)) {
       let edge = graph.edge(k);
-      if (edge.origin == file) {
-        if (this.role(graph, edge.target) == handler) {
-          let service = "Object:" + graph.declaration(edge.declaration).name;
-          let known = false;
-          for (let j = 0; j < members.length(); j = j + 1) {
-            if (members[j].owner == service) { known = true; }
-          }
-          if (known == false) {
-            members.add(new Member { owner: "service:field", name: "", typeName: service, position: edge.target });
-            if (this.read(graph, edge.target, service, members, values) == false) { return false; }
-          }
-          let count = 0;
-          for (let m = 0; m < members.length(); m = m + 1) {
-            let binding = members[m];
-            if (binding.owner == service + ".handle") {
-              if (binding.name.startsWith("$.")) {
-                if (binding.position != 1) { return this.reject(graph, file, edge.start, "expected one message"); }
-                let message = binding.name.substring(2, binding.name.length());
-                for (let n = 0; n < members.length(); n = n + 1) {
-                  if (members[n].owner == dispatch) {
-                    if (members[n].name == message) { return this.reject(graph, file, edge.start, "ambiguous handler"); }
-                  }
+      if (this.role(graph, edge.target) == handler) {
+        let service = "Object:" + graph.declaration(edge.declaration).name;
+        let known = false;
+        for (let j = 0; j < members.length(); j = j + 1) {
+          if (members[j].owner == service) { known = true; }
+        }
+        if (known == false) {
+          members.add(new Member { owner: "service:field", name: "", typeName: service, position: edge.target });
+          if (this.read(graph, edge.target, service, members, values) == false) { return false; }
+        }
+        let count = 0;
+        for (let m = 0; m < members.length(); m = m + 1) {
+          let binding = members[m];
+          if (binding.owner == service + ".handle") {
+            if (binding.name.startsWith("$.")) {
+              if (binding.position != 1) { return this.reject(graph, file, edge.start, "expected one message"); }
+              let message = binding.name.substring(2, binding.name.length());
+              for (let n = 0; n < members.length(); n = n + 1) {
+                if (members[n].owner == dispatch) {
+                  if (members[n].name == message) { return this.reject(graph, file, edge.start, "ambiguous handler"); }
                 }
-                members.add(new Member { owner: dispatch, name: message, typeName: service, position: m });
-                count = count + 1;
               }
+              members.add(new Member { owner: dispatch, name: message, typeName: service, position: m });
+              count = count + 1;
             }
           }
-          if (count != 1) { return this.reject(graph, file, edge.start, "expected one handler"); }
         }
+        if (count != 1) { return this.reject(graph, file, edge.start, "expected one handler"); }
       }
     }
     members.add(new Member { owner: owner, name: "execute", typeName: "dispatch", position: file });
@@ -159,9 +154,9 @@ class ObjectMethods {
       if (this.bindings.typeName(source, tokens, nodes, nodes[args].right) != parameter) { return false; }
     }
     let target = -1;
-    for (let k = 0; k < graph.count(); k = k + 1) {
+    for (let k = graph.firstImport(file); k >= 0; k = graph.nextImport(k)) {
       let edge = graph.edge(k);
-      if (edge.origin == file) { if (edge.name == kind) { target = edge.target; } }
+      if (edge.name == kind) { target = edge.target; }
     }
     if (target < 0) { return false; }
     let decls = graph.nodes(target);
@@ -331,11 +326,9 @@ class ObjectMethods {
           let ty = tokens[nodes[param.left].token];
           let dependency = source.substring(ty.start, ty.end);
           let target = -1;
-          for (let k = 0; k < graph.count(); k = k + 1) {
+          for (let k = graph.firstImport(id); k >= 0; k = graph.nextImport(k)) {
             let edge = graph.edge(k);
-            if (edge.origin == id) {
-              if (graph.declaration(edge.declaration).name == dependency) { target = edge.target; }
-            }
+            if (graph.declaration(edge.declaration).name == dependency) { target = edge.target; }
           }
           if (target < 0) { return this.reject(graph, id, ty.start, "unknown injected class " + dependency); }
           for (let j = 0; j < fields.length(); j = j + 1) {
@@ -383,22 +376,20 @@ class ObjectMethods {
         if (kind == "double") { supported = true; }
         if (this.layouts.plainRow(fields, kind)) { supported = true; }
         if (supported == false) {
-          for (let k = 0; k < graph.count(); k = k + 1) {
+          for (let k = graph.firstImport(id); k >= 0; k = graph.nextImport(k)) {
             let edge = graph.edge(k);
-            if (edge.origin == id) {
-              if (edge.name == kind) {
-                let imported = graph.nodes(edge.target);
-                let decl = imported.length() - 1;
-                if (imported[decl].kind == NodeKind.File) { decl = imported[decl].right; }
-                let isClass = imported[decl].kind == NodeKind.Class;
-                if (imported[decl].kind == NodeKind.Object) { isClass = true; }
-                if (isClass) {
-                  if (kind != "IoStatus") {
-                    kind = "Object:" + kind;
-                    fields.add(new Member { owner: "service:field", name: "", typeName: kind, position: edge.target });
-                    dependencies.add(fields.length() - 1);
-                    supported = true;
-                  }
+            if (edge.name == kind) {
+              let imported = graph.nodes(edge.target);
+              let decl = imported.length() - 1;
+              if (imported[decl].kind == NodeKind.File) { decl = imported[decl].right; }
+              let isClass = imported[decl].kind == NodeKind.Class;
+              if (imported[decl].kind == NodeKind.Object) { isClass = true; }
+              if (isClass) {
+                if (kind != "IoStatus") {
+                  kind = "Object:" + kind;
+                  fields.add(new Member { owner: "service:field", name: "", typeName: kind, position: edge.target });
+                  dependencies.add(fields.length() - 1);
+                  supported = true;
                 }
               }
             }
@@ -409,16 +400,14 @@ class ObjectMethods {
           supported = true;
         }
         if (kind == "IoStatus") {
-          for (let j = 0; j < graph.count(); j = j + 1) {
+          for (let j = graph.firstImport(id); j >= 0; j = graph.nextImport(j)) {
             let edge = graph.edge(j);
-            if (edge.origin == id) {
-              if (edge.name == kind) {
-                if (graph.path(edge.target).endsWith("/@naxus/io/io-status.nx")) {
-                  kind = "Object:" + kind;
-                  supported = true;
-                  fields.add(new Member { owner: "service:field", name: "", typeName: kind, position: edge.target });
-                  dependencies.add(fields.length() - 1);
-                }
+            if (edge.name == kind) {
+              if (graph.path(edge.target).endsWith("/@naxus/io/io-status.nx")) {
+                kind = "Object:" + kind;
+                supported = true;
+                fields.add(new Member { owner: "service:field", name: "", typeName: kind, position: edge.target });
+                dependencies.add(fields.length() - 1);
               }
             }
           }

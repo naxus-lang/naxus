@@ -75,6 +75,20 @@ double naxus_string_eq(const NaxusString *a, const NaxusString *b) {
 
 // Three words of caller storage: cached length + 1, scalar index, byte offset.
 // Invalid input consumes one byte and yields the replacement character.
+// Check only complete, in-bounds words. memcpy also permits unaligned slices.
+static size_t ascii_run(const char *data, size_t limit) {
+    size_t i = 0;
+    while (limit - i >= sizeof(uint64_t)) {
+        uint64_t word;
+        memcpy(&word, data + i, sizeof(word));
+        if (word & UINT64_C(0x8080808080808080)) break;
+        i += sizeof(word);
+    }
+    while (i < limit && (unsigned char)data[i] < 0x80) ++i;
+    NX_STRING_COUNT(scanned, i);
+    return i;
+}
+
 static size_t scalar_width(const unsigned char *s, size_t n) {
     NX_STRING_COUNT(scanned, 1);
     if (!n || s[0] < 0x80) return 1;
@@ -89,6 +103,8 @@ static size_t scalar_width(const unsigned char *s, size_t n) {
 
 int naxus_valid_utf8(const char *data, size_t len) {
     for (size_t i = 0; i < len;) {
+        i += ascii_run(data + i, len - i);
+        if (i == len) break;
         size_t width = scalar_width((const unsigned char *)data + i, len - i);
         if (!width) return 0;
         i += width;
@@ -105,6 +121,10 @@ long long naxus_string_length(const NaxusString *s, size_t *cursor) {
     if (cursor && cursor[0]) return (long long)(cursor[0] - 1);
     size_t count = 0;
     for (size_t i = 0; i < s->len; count++) {
+        size_t ascii = ascii_run(s->data + i, s->len - i);
+        count += ascii;
+        i += ascii;
+        if (i == s->len) break;
         size_t w = scalar_width((const unsigned char *)s->data + i, s->len - i);
         i += w ? w : 1;
     }
@@ -133,9 +153,27 @@ static long long seek_boundary(const NaxusString *s, long long target, int bytes
     if (cursor && cursor[bytes ? 2 : 1] <= goal) {
         i = cursor[1];
         off = cursor[2];
+    } else if (cursor) {
+        // A lexer often peeks ahead and then reads the previous token. An
+        // ASCII suffix can be rewound without guessing UTF-8 boundaries.
+        size_t back = cursor[bytes ? 2 : 1] - goal;
+        if (back <= 64 && back <= cursor[2] &&
+            ascii_run(s->data + cursor[2] - back, back) == back) {
+            i = cursor[1] - back;
+            off = cursor[2] - back;
+        }
     }
     while ((bytes ? off : i) < goal) {
         if (off == s->len) return -1;
+        size_t remaining = goal - (bytes ? off : i);
+        if (remaining >= 8) {
+            size_t n = remaining < s->len - off ? remaining : s->len - off;
+            size_t ascii = ascii_run(s->data + off, n);
+            i += ascii;
+            off += ascii;
+            if (ascii == remaining) break;
+            if (off == s->len) return -1;
+        }
         size_t w = scalar_width((const unsigned char *)s->data + off, s->len - off);
         off += w ? w : 1;
         i++;

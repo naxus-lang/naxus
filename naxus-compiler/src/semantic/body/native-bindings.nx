@@ -39,10 +39,14 @@ class NativeBindings {
         n = n * 10 + digit;
         if (n > 65536) { return ""; }
       }
-      if (n == 0) { return ""; }
       return "Array:u8:" + digits;
     }
+    if (name == "Subject") { return this.reference("Observable:", source, tokens, nodes, node.left); }
+    if (name == "Observable") { return this.reference("Observable:", source, tokens, nodes, node.left); }
+    if (name == "Ref") { return this.reference("Ref:", source, tokens, nodes, node.left); }
+    if (name == "MutRef") { return this.reference("MutRef:", source, tokens, nodes, node.left); }
     if (name == "Slice") {
+      if (this.reference("", source, tokens, nodes, node.left) == "int") { return "SliceInt"; }
       let arg = nodes[node.left];
       if (arg.left >= 0) { return ""; }
       if (nodes[arg.right].left >= 0) { return ""; }
@@ -59,6 +63,13 @@ class NativeBindings {
     return "handle:" + this.word(source, tokens, nodes[args.right]);
   }
 
+  reference(prefix: string, source: string, tokens: List<Token>, nodes: List<Node>, index: int): string {
+    let arg = nodes[index];
+    if (arg.left >= 0) { return ""; }
+    if (nodes[arg.right].left >= 0) { return ""; }
+    return prefix + this.word(source, tokens, nodes[arg.right]);
+  }
+
   signature(source: string, tokens: List<Token>, nodes: List<Node>, sig: Node): string {
     let result = this.typeName(source, tokens, nodes, sig.right);
     for (let i = sig.left; i >= 0; i = nodes[i].left) {
@@ -66,6 +77,77 @@ class NativeBindings {
       result = this.typeName(source, tokens, nodes, param.left) + "/" + result;
     }
     return result;
+  }
+
+  abi(source: string, tokens: List<Token>, nodes: List<Node>, index: int): string {
+    if (index < 0) { return ""; }
+    if (nodes[index].kind == NodeKind.Nullable) { return this.abi(source, tokens, nodes, nodes[index].left); }
+    let ty = this.typeName(source, tokens, nodes, index);
+    if (ty == "CInt") { return "i32"; }
+    if (ty == "CSize") { return "u64"; }
+    if (ty == "CStr") { return "C:str"; }
+    if (ty == "CStrArray") { return "C:argv"; }
+    if (ty.startsWith("handle:")) { return "C:" + ty; }
+    return ty;
+  }
+
+  foreign(graph: SourceGraph, target: int, name: string, members: List<Member>): boolean {
+    let nodes = graph.nodes(target);
+    let source = graph.source(target);
+    let tokens = graph.tokens(target);
+    for (let n = 0; n < nodes.length(); n = n + 1) {
+      let item = nodes[n];
+      if (item.kind == NodeKind.ExternFunction) {
+        if (item.right >= 0) {
+          if (this.word(source, tokens, item) == name) {
+            if (this.word(source, tokens, nodes[item.right]) != '"C"') { return false; }
+            let sig = nodes[item.left];
+            let result = this.abi(source, tokens, nodes, sig.right);
+            let count = 0;
+            for (let k = sig.left; k >= 0; k = nodes[k].left) {
+              let param = nodes[nodes[k].right];
+              let ty = this.abi(source, tokens, nodes, param.left);
+              if (ty == "") { return false; }
+              members.add(new Member { owner: "c:param", name: name, typeName: ty, position: count });
+              count = count + 1;
+            }
+            if (result.startsWith("C:handle:")) {
+              let found = false;
+              for (let j = 0; j < nodes.length(); j = j + 1) {
+                let decl = nodes[j];
+                if (decl.kind == NodeKind.ExternType) {
+                  if ("C:handle:" + this.word(source, tokens, decl) == result) {
+                    let attr = nodes[nodes[decl.left].right];
+                    if (this.word(source, tokens, attr) != "NativeResource") { return false; }
+                    if (attr.left < 0) { return false; }
+                    let args = nodes[attr.left].left;
+                    if (args < 0) { return false; }
+                    if (nodes[args].left >= 0) { return false; }
+                    let atom = nodes[nodes[args].right];
+                    if (tokens[atom.token].kind != TokenKind.StringLiteral) { return false; }
+                    let literal = this.word(source, tokens, atom);
+                    let drop = literal.substring(1, literal.length() - 1);
+                    for (let m = 0; m < nodes.length(); m = m + 1) {
+                      if (nodes[m].kind == NodeKind.ExternFunction) {
+                        if (this.word(source, tokens, nodes[m]) == drop) {
+                          if (nodes[m].right < 0) { return false; }
+                          if ("C:" + this.signature(source, tokens, nodes, nodes[nodes[m].left]) != result + "/void") { return false; }
+                          found = true;
+                          members.add(new Member { owner: "c:drop", name: result, typeName: drop, position: j });
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+              if (found == false) { return false; }
+            }
+            members.add(new Member { owner: "c:func", name: name, typeName: result, position: count });
+          }
+        }
+      }
+    }
+    return true;
   }
 
   collect(graph: SourceGraph, file: int, members: List<Member>): boolean {
@@ -76,6 +158,12 @@ class NativeBindings {
     for (let i = 0; i < graph.count(); i = i + 1) {
       let edge = graph.edge(i);
       if (edge.origin == file) {
+        let exported = graph.nodes(edge.target);
+        let index = exported.length() - 1;
+        if (exported[index].kind == NodeKind.File) { index = exported[index].right; }
+        if (exported[index].kind == NodeKind.ExternBlock) {
+          if (this.foreign(graph, edge.target, edge.name, members) == false) { return false; }
+        }
         if (graph.path(edge.target).endsWith("/native/bootstrap-ffi.nx")) { backend = edge.target; }
         if (graph.path(edge.target).endsWith("/@naxus/path/path-ffi.nx")) { path = edge.target; }
         if (graph.path(edge.target).endsWith("/@naxus/process/process-ffi.nx")) { process = edge.target; }

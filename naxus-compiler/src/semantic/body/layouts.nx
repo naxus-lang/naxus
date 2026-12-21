@@ -20,6 +20,7 @@ class Layouts {
           let layout = "";
           let payload = "";
           let inline = false;
+          let owned = false;
           if (field.typeName != "") {
             if (field.typeName.startsWith("payload:") == false) { inline = true; }
           }
@@ -31,24 +32,34 @@ class Layouts {
                 inline = true;
                 layout = layout + "a" + kind.substring(9, kind.length()) + ";";
               } else {
-                if (kind == "string") { layout = layout + "s"; }
+                if (kind == "string") { owned = true; layout = layout + "s"; }
                 else {
                   let code = "i";
+                  if (kind.startsWith("Ref:")) { code = "p"; }
+                  if (kind == "SliceInt") { code = "v"; }
                   if (kind == "boolean") { code = "b"; }
                   if (kind == "double") { code = "d"; }
                   if (kind == "f32") { code = "f"; }
                   if (kind == "u8") { code = "c"; }
                   if (kind == "i32") { code = "w"; }
                   if (kind == "u32") { code = "w"; }
+                  if (this.plain(kind) == false) {
+                    if (this.plainRow(members, kind)) { code = "r" + kind + ";"; }
+                  }
                   layout = layout + code;
                 }
               }
             }
           }
+          for (let k = 0; k < members.length(); k = k + 1) {
+            if (members[k].owner == "layout:align") {
+              if (members[k].name == field.owner) { layout = layout + "z" + members[k].typeName + ";"; }
+            }
+          }
           let description = payload;
           if (layout.contains("b")) { inline = true; }
           if (inline) { description = "inline:" + layout; }
-          if (layout.contains("s")) { description = "layout:" + layout; }
+          if (owned) { description = "layout:" + layout; }
           if (description != "") {
             let seen = false;
             for (let k = 0; k < values.length(); k = k + 1) {
@@ -104,14 +115,54 @@ class Layouts {
         let nodes = graph.nodes(binding.target);
         let root = nodes.length() - 1;
         if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
+        if (nodes[root].kind == NodeKind.Decorated) {
+          let target = nodes[root].right;
+          if (nodes[target].kind == NodeKind.Struct) {
+            let record = graph.declaration(binding.declaration).name;
+            for (let a = nodes[root].left; a >= 0; a = nodes[a].left) {
+              let attr = nodes[nodes[a].right];
+              let tag = this.bindings.word(source, tokens, attr);
+              if (attr.left < 0) { return false; }
+              let args = nodes[attr.left].left;
+              if (args < 0) { return false; }
+              if (nodes[args].left >= 0) { return false; }
+              let arg = this.bindings.word(source, tokens, nodes[nodes[args].right]);
+              if (tag == "Align") {
+                let valid = false;
+                if (arg == "8") { valid = true; }
+                if (arg == "16") { valid = true; }
+                if (arg == "32") { valid = true; }
+                if (arg == "64") { valid = true; }
+                if (valid == false) { return false; }
+                members.add(new Member { owner: "layout:align", name: record, typeName: arg, position: 0 });
+              } else {
+                if (tag != "Repr") { return false; }
+                if (arg != '"C"') { return false; }
+                members.add(new Member { owner: "layout:c", name: record, typeName: "", position: 0 });
+              }
+            }
+            root = target;
+          }
+        }
         if (nodes[root].kind == NodeKind.Object) {
           let name = graph.declaration(binding.declaration).name;
           members.add(new Member { owner: "import:object", name: name, typeName: "Object:" + name, position: binding.target });
         }
         let aggregate = nodes[root].kind == NodeKind.Struct;
         if (nodes[root].kind == NodeKind.Enum) { aggregate = true; }
+        if (nodes[root].kind == NodeKind.View) {
+          aggregate = true;
+          members.add(new Member { owner: "layout:view", name: graph.declaration(binding.declaration).name, typeName: "", position: 0 });
+        }
         if (aggregate) {
           let owner = graph.declaration(binding.declaration).name;
+          let parameter = "";
+          if (nodes[root].kind == NodeKind.Struct) {
+            if (nodes[root].right >= 0) {
+              parameter = this.bindings.word(source, tokens, nodes[nodes[root].right]);
+              owner = "template:" + owner;
+            }
+          }
           let seen = false;
           for (let prior = 0; prior < members.length(); prior = prior + 1) {
             if (members[prior].owner == owner) { seen = true; }
@@ -149,6 +200,10 @@ class Layouts {
                   if (kind == "") { invalid = true; }
                   if (nodes[item.left].left >= 0) {
                     if (kind.startsWith("Array:u8:") == false) { invalid = true; }
+                    if (nodes[root].kind == NodeKind.View) {
+                      if (kind.startsWith("Ref:")) { invalid = false; }
+                      if (kind == "SliceInt") { invalid = false; }
+                    }
                   }
                   if (invalid) {
                     this.diagnostics.error(graph, binding.target, key.start, "unsupported field type " + owner + "." + name);
@@ -161,12 +216,92 @@ class Layouts {
                     return false;
                   }
                 }
+                if (parameter != "") {
+                  if (kind == parameter) { kind = "$"; }
+                }
                 members.add(new Member { owner: owner, name: name, typeName: kind, position: position });
                 position = position + 1;
               }
             }
             if (nodes[root].kind == NodeKind.Struct) {
               this.scalarTags(graph, binding.target, members, members.length() - position);
+            }
+          }
+        }
+      }
+    }
+    let limit = members.length();
+    for (let k = 0; k < limit; k = k + 1) {
+      let row = members[k];
+      if (row.owner.contains(":") == false) {
+        if (row.typeName != "") {
+          if (this.plainRow(members, row.typeName)) {
+            members.add(new Member { owner: "layout:row", name: row.typeName, typeName: "", position: 0 });
+          }
+        }
+      }
+    }
+    return this.specialize(graph, file, members);
+  }
+
+  plain(kind: string): boolean {
+    if (kind == "double") { return true; }
+    if (kind == "boolean") { return true; }
+    if (kind == "f32") { return true; }
+    if (kind == "i32") { return true; }
+    if (kind == "u32") { return true; }
+    if (kind == "u8") { return true; }
+    if (kind == "int") { return true; }
+    return false;
+  }
+
+  // Only rows with scalar fields can be copied inline without nested cleanup.
+  plainRow(members: List<Member>, kind: string): boolean {
+    let found = false;
+    for (let i = 0; i < members.length(); i = i + 1) {
+      if (members[i].owner == kind) {
+        if (this.plain(members[i].typeName) == false) { return false; }
+        found = true;
+      }
+    }
+    return found;
+  }
+
+  specialize(graph: SourceGraph, file: int, members: List<Member>): boolean {
+    let nodes = graph.nodes(file);
+    let tokens = graph.tokens(file);
+    let source = graph.source(file);
+    let limit = members.length();
+    for (let i = 0; i < nodes.length(); i = i + 1) {
+      let ty = nodes[i];
+      if (ty.kind == NodeKind.Type) {
+        if (ty.left >= 0) {
+          let base = this.bindings.word(source, tokens, ty);
+          let template = "template:" + base;
+          let args = nodes[ty.left];
+          let arg = this.bindings.typeName(source, tokens, nodes, args.right);
+          let owner = base + "$" + arg;
+          let seen = false;
+          for (let j = limit; j < members.length(); j = j + 1) {
+            if (members[j].owner == owner) { seen = true; }
+          }
+          if (seen == false) {
+            for (let k = 0; k < limit; k = k + 1) {
+              let field = members[k];
+              if (field.owner == template) {
+                let valid = this.plain(arg);
+                if (this.plainRow(members, arg)) { valid = true; }
+                if (args.left >= 0) { valid = false; }
+                if (nodes[args.right].left >= 0) { valid = false; }
+                let kind = field.typeName;
+                if (kind == "$") { kind = arg; }
+                else { if (this.plain(kind) == false) { valid = false; } }
+                if (valid == false) {
+                  this.diagnostics.error(graph, file, tokens[ty.token].start, "unsupported specialization " + base);
+                  return false;
+                }
+                members.add(new Member { owner: owner, name: field.name, typeName: kind, position: field.position });
+              }
             }
           }
         }

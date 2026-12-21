@@ -1,6 +1,6 @@
 class RuntimeDeclarations {
   listRuntime(): string {
-    return "declare ptr @naxus_list_ptr_new() declare void @naxus_list_ptr_free(ptr, ptr) declare ptr @naxus_list_ptr_get(ptr, i64) declare i32 @naxus_list_value_push(ptr, ptr, i64, i64) declare i64 @naxus_list_ptr_len(ptr) ";
+    return "declare ptr @naxus_list_ptr_pop(ptr) declare ptr @naxus_list_ptr_new() declare void @naxus_list_ptr_free(ptr, ptr) declare ptr @naxus_list_ptr_get(ptr, i64) declare i32 @naxus_list_value_push(ptr, ptr, i64, i64) declare i64 @naxus_list_ptr_len(ptr) ";
   }
 
   ioRuntime(): string {

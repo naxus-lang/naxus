@@ -1,0 +1,128 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { LlvmFormat } from './llvm-format.nx';
+import { Literals } from './literals.nx';
+
+// Service operations lower to direct calls. There is no runtime AST or
+// instruction dispatcher. Values at the LP64 request boundary occupy one word.
+class ApplicationEmitter {
+  constructor(private fmt: LlvmFormat, private literals: Literals) {}
+
+  id(n: int): string { return this.fmt.id(n); }
+
+  instructions(v: CheckedValue, index: int, names: List<string>, values: List<CheckedValue>): string {
+    let op = v.op;
+    let id = this.id(index);
+    let dest = "%v" + id + " = ";
+    let a = "";
+    let b = "";
+    if (v.left >= 0) { if (v.left < names.length()) { a = names[v.left]; } }
+    if (v.right >= 0) { if (v.right < names.length()) { b = names[v.right]; } }
+    if (op.startsWith("app:")) {
+      let args = "";
+      for (let p = v.left; p >= 0; p = values[p].right) {
+        args = ", i64 " + names[values[p].left] + args;
+      }
+      return dest + "call i64 @nx_app_" + op.substring(4, op.length()) + "(ptr %ctx" + args + ") ";
+    }
+    if (op.startsWith("slot:")) { return "store i64 " + a + ", ptr %slot" + id + " "; }
+    if (op == "load") { return dest + "load i64, ptr %slot" + this.id(v.left) + " "; }
+    if (op == "store") { return "store i64 " + b + ", ptr %slot" + this.id(v.left) + " "; }
+    if (op == "exit") { return "store i64 " + a + ", ptr %slot" + this.id(v.right) + " br label %join" + this.id(v.right) + " dead" + id + ": "; }
+    if (op == "resume") {
+      let n = this.id(v.left);
+      return "br label %join" + n + " join" + n + ": " + dest + "load i64, ptr %slot" + n + " ";
+    }
+    if (op == "if") { return "%c" + id + " = icmp ne i64 " + a + ", 0 br i1 %c" + id + ", label %yes" + id + ", label %no" + id + " yes" + id + ": "; }
+    if (op == "end") { return "br label %no" + this.id(v.left) + " no" + this.id(v.left) + ": "; }
+    if (op == "loop") { return "br label %loop" + id + " loop" + id + ": "; }
+    if (op == "again") { return "br label %loop" + this.id(v.left) + " no" + this.id(v.right) + ": "; }
+    if (op == "result") {
+      if (values[v.left].typeName == "double") { return "%d" + id + " = bitcast i64 " + a + " to double %r" + id + " = fptosi double %d" + id + " to i64 ret i64 %r" + id + " dead" + id + ": "; }
+      return "ret i64 0 dead" + id + ": ";
+    }
+    if (op == "log") {
+      let kind = values[v.left].typeName;
+      if (kind == "string") { return "%s" + id + " = inttoptr i64 " + a + " to ptr call void @naxus_console_log_string(ptr %s" + id + ") "; }
+      if (kind == "double") { return "%d" + id + " = bitcast i64 " + a + " to double call void @naxus_console_log(double %d" + id + ") "; }
+      return "call void @naxus_console_log_int(i64 " + a + ") ";
+    }
+    if (op == "add") { return dest + "add i64 " + a + ", " + b + " "; }
+    if (op == "not") { return dest + "xor i64 " + a + ", 1 "; }
+    if (op.startsWith("cmp:")) {
+      let code = op.substring(4, op.length());
+      let comparison = "icmp " + code + " i64 " + a + ", " + b;
+      if (values[v.left].typeName == "double") {
+        if (code == "slt") { code = "lt"; }
+        comparison = "fcmp o" + code + " double %a" + id + ", %b" + id;
+        return "%a" + id + " = bitcast i64 " + a + " to double %b" + id + " = bitcast i64 " + b + " to double %test" + id + " = " + comparison + " " + dest + "zext i1 %test" + id + " to i64 ";
+      }
+      return "%test" + id + " = " + comparison + " " + dest + "zext i1 %test" + id + " to i64 ";
+    }
+    return "";
+  }
+
+  emit(values: List<CheckedValue>): string {
+    let names = new List<string> {};
+    let header = "declare void @naxus_console_log(double) declare void @naxus_console_log_int(i64) declare void @naxus_console_log_string(ptr) ";
+    let slots = "";
+    let code = "";
+    let setup = "";
+    let server = "";
+    let shutdown = "";
+    for (let n = 0; n < values.length(); n = n + 1) {
+      let v = values[n];
+      let op = v.op;
+      let id = this.id(n);
+      let name = "%v" + id;
+      if (op == "frame") { slots = slots + "%slot" + id + " = alloca i64 store i64 0, ptr %slot" + id + " "; }
+      if (op.startsWith("slot:")) { slots = slots + "%slot" + id + " = alloca i64 "; }
+      if (op.startsWith("num:")) { name = op.substring(4, op.length()); }
+      if (op == "alias") { name = names[v.left]; }
+      if (op.startsWith("float:")) { name = "bitcast (double " + op.substring(6, op.length()) + " to i64)"; }
+      if (op.startsWith("text:")) {
+        let literal = op.substring(5, op.length());
+        header = header + this.literals.literal("@bytes" + id, literal);
+        header = header + "@text" + id + " = private constant {ptr, i64} {ptr @bytes" + id + ", i64 " + this.id(literal.byteOffset(literal.length())) + "} ";
+        name = "ptrtoint (ptr @text" + id + " to i64)";
+      }
+      if (op == "schema") {
+        let data = "";
+        for (let k = v.left; k < n; k = k + 1) {
+          if (data != "") { data = data + ", "; }
+          data = data + "{ptr, i64, i32} {ptr @text" + this.id(k) + ", i64 " + this.id((k - v.left) * 8) + ", i32 " + this.id(values[k].left) + "}";
+        }
+        header = header + "@fields" + id + " = private constant [" + this.id(v.right) + " x {ptr, i64, i32}] [" + data + "] ";
+        name = "ptrtoint (ptr @fields" + id + " to i64)";
+      }
+      if (op.startsWith("app:")) {
+        let known = false;
+        for (let j = 0; j < n; j = j + 1) { if (values[j].op == op) { known = true; } }
+        if (known == false) {
+          let args = "";
+          for (let j = v.left; j >= 0; j = values[j].right) { args = args + ", i64"; }
+          header = header + "declare i64 @nx_app_" + op.substring(4, op.length()) + "(ptr" + args + ") ";
+        }
+      }
+      if (op == "limits") {
+        header = header + "declare void @nx_web_limits(i64, i64, i64, i64) ";
+        setup = setup + "call void @nx_web_limits(i64 " + names[v.left] + ", i64 " + names[v.left + 1] + ", i64 " + names[v.left + 2] + ", i64 " + names[v.left + 3] + ") ";
+      }
+      if (op == "database") {
+        header = header + "declare double @nxpq_open(ptr, i64, i64, i64) declare double @nxpq_close() ";
+        setup = setup + "%db = call double @nxpq_open(ptr @bytes" + this.id(v.left) + ", i64 " + names[v.left + 1] + ", i64 " + names[v.left + 2] + ", i64 " + names[v.left + 3] + ") %ok = fcmp oeq double %db, 0.0 br i1 %ok, label %serve, label %fail fail: ret i32 1 serve: ";
+        shutdown = "%closed = call double @nxpq_close() ";
+      }
+      if (op == "http") { server = "naxus_http_serve"; }
+      if (op == "web") { server = "nx_web_serve"; }
+      names.add(name);
+      code = code + this.instructions(v, n, names, values);
+    }
+    let body = "define i64 @nx_application_body(ptr %ctx) { entry: " + slots + code + "ret i64 0 } ";
+    if (server == "") {
+      return header + body + "declare i64 @nx_app_invoke(ptr, ptr) define i32 @main() { %word = call i64 @nx_app_invoke(ptr null, ptr null) %status = trunc i64 %word to i32 ret i32 %status }";
+    }
+    let port = values[0].typeName;
+    let main = "@instance = internal global i8 0 define i32 @main() { entry: " + setup + "%exit = call double @" + server + "(double " + port + ", ptr @instance, ptr @nx_app_dispatch) " + shutdown + "%status = fptosi double %exit to i32 ret i32 %status }";
+    return header + "declare ptr @nx_app_dispatch(ptr, ptr, ptr) declare double @" + server + "(double, ptr, ptr) " + body + main;
+  }
+}

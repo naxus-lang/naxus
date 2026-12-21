@@ -23,7 +23,7 @@ def output(*args):
 
 
 def snapshot(work):
-    for name in ("naxus-compiler/src", "examples/io"):
+    for name in ("naxus-compiler/src", "examples/io", "examples/kv", "examples/json-list", "examples/http"):
         for source in (ROOT / name).rglob("*.nx"):
             target = work / source.relative_to(ROOT)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -34,7 +34,7 @@ def snapshot(work):
     sdk = work / "SDK 日本"
     (sdk / "lib").mkdir(parents=True)
     shutil.copyfile(ROOT / "target/backend/libnaxus_llvm.dylib", sdk / "lib/libnaxus_llvm.dylib")
-    for folder, suffixes in (("runtime", {".h", ".c", ".S"}), ("packages/@naxus", {".nx"})):
+    for folder, suffixes in (("runtime", {".h", ".c", ".S"}), ("packages/@naxus", {".nx", ".c"})):
         for file in (ROOT / folder).rglob("*"):
             if file.suffix in suffixes and file.is_file():
                 target = sdk / file.relative_to(ROOT)
@@ -122,6 +122,18 @@ def main():
             p = run(driver, "build", work / "examples/main.nx", sdk, hello, *flags)
             assert "naxus_io.c" not in p.stderr and "naxus_bootstrap.c" not in p.stderr
             assert run(hello / "naxus").stdout == "naxus\n"
+            assert "naxus_kv.c" not in p.stderr
+            kv = work / (name + "-kv")
+            p = run(driver, "build", work / "examples/kv/main.nx", sdk, kv, *flags)
+            assert "naxus_kv.c" in p.stderr
+            assert run(kv / "naxus").stdout == "2\n"
+            rows = work / (name + "-json")
+            p = run(driver, "build", work / "examples/json-list/main.nx", sdk, rows, *flags)
+            assert "naxus_json.c" in p.stderr and "naxus_application.c" not in p.stderr
+            assert run(rows / "naxus").stdout == ""
+            server = work / (name + "-http")
+            p = run(driver, "build", work / "examples/http/main.nx", sdk, server, *flags)
+            assert "naxus_service_http.c" in p.stderr and "naxus_service_pg.c" not in p.stderr
             before = digest(hello / "naxus")
             run(driver, "build", entry, sdk, hello, *flags, status=2)
             assert digest(hello / "naxus") == before
@@ -132,7 +144,7 @@ def main():
             assert run(app / "naxus", cwd=app).stdout == ""
             assert (app / "copy.bin").read_bytes() == data
             if stage == 3:
-                for suffix in ("-hello", "-copy"):
+                for suffix in ("-hello", "-copy", "-kv", "-json", "-http"):
                     for key in PRODUCTS:
                         assert digest(work / (name + suffix) / key) == digest(work / (mode + "-2" + suffix) / key)
     assert {name: digest(work / name) for name in files} == files

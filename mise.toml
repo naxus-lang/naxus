@@ -712,6 +712,15 @@ description = "SDK を隔離して Stage 2・3 の生成物と実行結果を De
 depends = ["build"]
 run = "python3 -B scripts/bootstrap/test-stages.py"
 
+[tasks.check-bootstrap-applications]
+description = "Naxus 版で HTTP・WebSocket・SSE と一時 PostgreSQL を使う 10 件を実行"
+depends = ["build"]
+run = """
+(cd naxus-compiler && ../target/debug/naxus build && ../target/debug/naxus build --release)
+python3 -B scripts/bootstrap/test-applications.py naxus-compiler/out/debug/naxus
+python3 -B scripts/bootstrap/test-applications.py naxus-compiler/out/release/naxus --release
+"""
+
 [tasks.survey-compat]
 description = "Rust と Naxus Debug・Release の受理、診断、IR 検証、実行結果を JSON に記録"
 depends = ["build"]

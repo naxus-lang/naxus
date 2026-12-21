@@ -1,0 +1,93 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+
+// Read declarations in their original file. SourceGraph has already checked
+// import resolution and rejects ambiguous names.
+class Declarations {
+  root(g: SourceGraph, f: int): int {
+    if (f < 0) { return -1; }
+    let n = g.lastNode(f);
+    if (g.nodeAt(f, n).kind == NodeKind.File) { return g.nodeAt(f, n).right; }
+    return n;
+  }
+
+  inner(g: SourceGraph, f: int, n: int): int {
+    if (n < 0) { return -1; }
+    if (g.nodeAt(f, n).kind == NodeKind.Decorated) { return g.nodeAt(f, n).right; }
+    return n;
+  }
+
+  body(g: SourceGraph, f: int): int {
+    let root = this.inner(g, f, this.root(g, f));
+    if (root < 0) { return -1; }
+    return g.nodeAt(f, root).left;
+  }
+
+  single(g: SourceGraph, f: int, seq: int): int {
+    if (seq < 0) { return -1; }
+    if (g.nodeAt(f, seq).left >= 0) { return -1; }
+    return g.nodeAt(f, seq).right;
+  }
+
+  attribute(g: SourceGraph, f: int, n: int, key: string): int {
+    if (n < 0) { return -1; }
+    let item = g.nodeAt(f, n);
+    if (item.kind != NodeKind.Decorated) { return -1; }
+    for (let p = item.left; p >= 0; p = g.nodeAt(f, p).left) {
+      let attr = g.nodeAt(f, p).right;
+      if (g.wordAt(f, attr) == key) { return attr; }
+    }
+    return -1;
+  }
+
+  argument(g: SourceGraph, f: int, attr: int): int {
+    if (attr < 0) { return -1; }
+    let args = g.nodeAt(f, attr).left;
+    if (args < 0) { return -1; }
+    return this.single(g, f, g.nodeAt(f, args).left);
+  }
+
+  find(g: SourceGraph, f: int, sequence: int, name: string): int {
+    for (let p = sequence; p >= 0; p = g.nodeAt(f, p).left) {
+      let key = this.inner(g, f, g.nodeAt(f, p).right);
+      if (g.wordAt(f, key) == name) { return key; }
+    }
+    return -1;
+  }
+
+  dependency(g: SourceGraph, f: int, field: string): string {
+    for (let p = this.body(g, f); p >= 0; p = g.nodeAt(f, p).left) {
+      let member = g.nodeAt(f, g.nodeAt(f, p).right);
+      if (member.kind == NodeKind.Constructor) {
+        let param = this.find(g, f, member.left, field);
+        if (param >= 0) { return g.wordAt(f, g.nodeAt(f, param).left); }
+      }
+    }
+    return "";
+  }
+
+  literal(raw: string): string {
+    if (raw.length() < 2) { return ""; }
+    let first = raw.codePointAt(0);
+    if (first != 34) { if (first != 39) { return ""; } }
+    if (raw.codePointAt(raw.length() - 1) != first) { return ""; }
+    return raw.substring(1, raw.length() - 1);
+  }
+
+  table(g: SourceGraph, f: int, ref: int): int {
+    let key = g.nodeAt(f, ref);
+    if (key.kind != NodeKind.Field) { return -1; }
+    let namespaceFile = g.named(g.wordAt(f, key.left));
+    if (namespaceFile < 0) { return -1; }
+    let constant = this.find(g, namespaceFile, this.body(g, namespaceFile), g.wordAt(f, ref));
+    if (constant < 0) { return -1; }
+    let decl = g.nodeAt(namespaceFile, constant);
+    if (decl.kind != NodeKind.Const) { return -1; }
+    if (g.wordAt(namespaceFile, decl.left) != "table") { return -1; }
+    let call = g.nodeAt(namespaceFile, decl.left);
+    if (call.kind != NodeKind.Invoke) { return -1; }
+    if (g.wordAt(namespaceFile, call.left) != "Schema") { return -1; }
+    if (call.right < 0) { return -1; }
+    return call.right;
+  }
+}

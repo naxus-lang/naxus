@@ -114,7 +114,31 @@ def verify(tmp, source, status, case):
 def check(tmp):
     for name in ("token", "token-kind", "node", "node-kind"):
         shutil.copy(next(TYPES.rglob(name + ".nx")), tmp)
+    (tmp / "box.nx").write_text("struct Box<T> { value: T; }")
+    (tmp / "point.nx").write_text("struct Point { x: int; }")
     cases = [
+        ("class App { run() { let n = new Atomic<int>(40); n.fetchAdd(2, MemoryOrder.Relaxed); "
+         "return double(n.load()); } }", 42),
+        ("class App { run() { let n = new Atomic<int>(0); return double(n.load(MemoryOrder.Release)); } }", None),
+        ("class App { run() { let n = new Atomic<int>(0); n.store(1, MemoryOrder.Acquire); return 0.0; } }", None),
+        ("class App { run() { let n = new Atomic<int>(0); return double(n.compareExchange("
+         "0, 1, MemoryOrder.Relaxed, MemoryOrder.SeqCst)); } }", None),
+        ("class App { run() { let n = 4; let r = &mut n; *r = 42; return double(n); } }", 42),
+        ("class App { run() { let n = 1; let p = &n; *p = 4; return double(n); } }", None),
+        ("class App { bad(): Ref<int> { let n = 2; return &n; } run() { return 0.0; } }", None),
+        ("import { Point } from './point.nx'; class App { run() { let xs = new List<Point> {}; "
+         "xs.add(new Point { x: 7 }); let p = &mut xs[0]; xs.add(new Point { x: 9 }); return double(p.x); } }", None),
+        ("class App { run() { let xs = [1, 2]; Thread.scope(scope => { let j = scope.spawn(() => { "
+         "xs[0] = 9; return 1; }); j.join(); }); return 0.0; } }", None),
+        ("class App { run() { let n = 0.1m + 0.2m; if (n == 0.30m) { return 42.0; } return 0.0; } }", 42),
+        ("class App { pick<T>(x: T, y: T): T { return x; } "
+         "run() { return double(this.pick(1, true)); } }", None),
+        ("class App { pick<T>(x: T): T { return x; } "
+         "run() { return double(this.pick<int>(true)); } }", None),
+        ("class App { pick<T>(x: T): T { return hidden; } "
+         "run() { let hidden = 5; return double(this.pick(hidden)); } }", None),
+        ("import { Box } from './box.nx'; class App { run() { "
+         "let x = new Box<int> { value: true }; return 0.0; } }", None),
         (TOKENS, 78),
         (NODES, 8),
         ("class App { run() { let a = [1, 2, 3]; return double(a[3]); } }", None),

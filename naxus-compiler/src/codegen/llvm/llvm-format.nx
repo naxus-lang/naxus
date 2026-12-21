@@ -6,6 +6,8 @@ class LlvmFormat {
   id(index: int): string { return this.numbers.decimal(index); }
 
   typeName(name: string, rows: List<string>): string {
+    if (name == "SettledInt") { return "{ i1, i64 }"; }
+    if (name == "SliceInt") { return "{ ptr, i64 }"; }
     if (name == "SliceU8") { return "{ ptr, i64 }"; }
     if (name == "void") { return "void"; }
     if (name == "string") { return "ptr"; }
@@ -30,6 +32,7 @@ class LlvmFormat {
   arrayType(kind: string): string {
     let element = "i64";
     if (kind.startsWith("Array:u8:")) { element = "i8"; }
+    if (kind.startsWith("Array:u32:")) { element = "i32"; }
     return "[" + this.arrayLength(kind) + " x " + element + "]";
   }
 

@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <unistd.h>
 
 extern char **environ;
 
@@ -44,19 +45,30 @@ int64_t nx_bootstrap_emit(const NaxusString *library, const NaxusString *version
 }
 
 int64_t nx_bootstrap_link(const NaxusString *input, const NaxusString *output,
-                          int64_t level, const NaxusString *base, const NaxusString *list,
-                          const NaxusString *io, const NaxusString *process, const NaxusString *path,
-                          const NaxusString *backend, const NaxusString *iconv) {
-    const NaxusString *items[] = {input, base, list, io, process, path, backend, iconv};
-    char paths[8][PATH_MAX], dest[PATH_MAX];
-    if (!argument(dest, output) || dest[0] != '/' || (level != 0 && level != 2)) return 1;
-    char *args[16] = {"/usr/bin/clang", level ? "-O2" : "-O0", "-Wl,-reproducible"};
-    int n = 3;
-    for (int i = 0; i < 8; ++i) {
-        if (!items[i]->len) continue;
-        if (!argument(paths[i], items[i])) return 1;
-        if (i == 7 ? strcmp(paths[i], "-liconv") != 0 : paths[i][0] != '/') return 1;
-        args[n++] = paths[i];
+                          int64_t level, const NaxusString *inputs) {
+    char src[PATH_MAX], dest[PATH_MAX], plan[PATH_MAX * 32];
+    if (!argument(src, input) || src[0] != '/' || !argument(dest, output) ||
+        dest[0] != '/' || (level != 0 && level != 2) || !inputs ||
+        inputs->len >= sizeof plan || memchr(inputs->data, 0, inputs->len)) return 1;
+    memcpy(plan, inputs->data, inputs->len);
+    plan[inputs->len] = 0;
+    char *args[64] = {"/usr/bin/clang", level ? "-O2" : "-O0", "-Wl,-reproducible", src};
+    int n = 4;
+    char *next = plan, *arg;
+    while ((arg = strsep(&next, "|"))) {
+        if (!*arg) continue;
+        if (n > 58 || strlen(arg) >= PATH_MAX) return 1;
+        if (!strcmp(arg, "-lpq")) {
+            int arm = !access("/opt/homebrew/opt/libpq/include/libpq-fe.h", R_OK);
+            args[n++] = arm ? "-I/opt/homebrew/opt/libpq/include" : "-I/usr/local/opt/libpq/include";
+            args[n++] = arm ? "-L/opt/homebrew/opt/libpq/lib" : "-L/usr/local/opt/libpq/lib";
+        } else if (!strcmp(arg, "-lcrypto")) {
+            int arm = !access("/opt/homebrew/opt/openssl@3/include/openssl/ssl.h", R_OK);
+            args[n++] = arm ? "-I/opt/homebrew/opt/openssl@3/include" : "-I/usr/local/opt/openssl@3/include";
+            args[n++] = arm ? "-L/opt/homebrew/opt/openssl@3/lib" : "-L/usr/local/opt/openssl@3/lib";
+        } else if (*arg != '/' && strcmp(arg, "-liconv") && strcmp(arg, "-DNX_WEB") &&
+                   strcmp(arg, "-DNX_WS_BINARY") && strcmp(arg, "-DNX_WEB_POOL")) return 1;
+        args[n++] = arg;
     }
     args[n++] = "-o";
     args[n++] = dest;

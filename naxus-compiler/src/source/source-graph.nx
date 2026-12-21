@@ -47,6 +47,30 @@ object SourceGraph {
     return result;
   }
 
+  // Constant-time access for cross-file semantic queries.
+  nodeAt(file: int, index: int): Node { return this.allNodes[this.nodeStarts[file] + index]; }
+
+  wordAt(file: int, index: int): string {
+    if (index < 0) { return ""; }
+    let key = this.nodeAt(file, index).token;
+    if (key < 0) { return ""; }
+    let token = this.allTokens[this.tokenStarts[file] + key];
+    return this.sources[file].substring(token.start, token.end);
+  }
+
+  lastNode(file: int): int {
+    let end = this.allNodes.length();
+    if (file + 1 < this.nodeStarts.length()) { end = this.nodeStarts[file + 1]; }
+    return end - this.nodeStarts[file] - 1;
+  }
+
+  named(name: string): int {
+    for (let k = 0; k < this.declarations.length(); k = k + 1) {
+      if (this.declarations[k].name == name) { return this.declarations[k].file; }
+    }
+    return -1;
+  }
+
   find(path: string): int {
     for (let i = 0; i < this.paths.length(); i = i + 1) {
       if (this.paths[i] == path) { return i; }

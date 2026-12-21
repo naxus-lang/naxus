@@ -1,0 +1,73 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { LlvmFormat } from './llvm-format.nx';
+
+// Darwin LP64 passes a C record containing two i32 fields in one i64 register.
+class ForeignEmitter {
+  constructor(private format: LlvmFormat) {}
+
+  declare(values: List<CheckedValue>, index: int): string {
+    let op = values[index].op;
+    for (let k = 0; k < index; k = k + 1) { if (values[k].op == op) { return ""; } }
+    if (op.startsWith("c:drop:")) {
+      let name = op.substring(7, op.length());
+      return "declare void @" + name + "(ptr) define internal void @release." + name + "(ptr %slot) { %value = load ptr, ptr %slot %null = icmp eq ptr %value, null br i1 %null, label %done, label %release release: call void @" + name + "(ptr %value) store ptr null, ptr %slot br label %done done: ret void } ";
+    }
+    if (op == "c:copy") { return "declare ptr @naxus_string_from_cstr(ptr) "; }
+    let signature = values[values[index].left];
+    let args = "";
+    for (let j = signature.right; j >= 0; j = values[j].right) {
+      if (args != "") { args = ", " + args; }
+      args = values[j].typeName + args;
+    }
+    return "declare " + signature.typeName + " @" + op.substring(7, op.length()) + "(" + args + ") ";
+  }
+
+  call(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>): string {
+    let v = values[index];
+    let name = operands[index];
+    let id = this.format.id(index);
+    let arg = operands[v.left];
+    if (v.op == "c:null") { return name + " = icmp eq ptr " + arg + ", null "; }
+    if (v.op == "c:data") { return name + " = load ptr, ptr " + arg + " "; }
+    if (v.op == "c:copy") {
+      let copy = name + " = call ptr @naxus_string_from_cstr(ptr " + arg + ") ";
+      return copy + "%prior" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %prior" + id + ") store ptr " + name + ", ptr %saved" + id + " %ok" + id + " = icmp ne ptr " + name + ", null br i1 %ok" + id + ", label %next" + id + ", label %oom next" + id + ": ";
+    }
+    if (v.op == "c:argv") {
+      let setup = "";
+      let k = 0;
+      for (let p = v.left; p >= 0; p = values[p].right) {
+        let slot = "%arg" + this.format.id(p);
+        setup = setup + slot + " = getelementptr ptr, ptr " + name + ", i64 " + this.format.id(k) + " store ptr " + operands[values[p].left] + ", ptr " + slot + " ";
+        k = k + 1;
+      }
+      return setup;
+    }
+    let desc = values[v.left];
+    let args = "";
+    let setup = "";
+    for (let k = desc.right; k >= 0; k = values[k].right) {
+      let item = values[k];
+      let ty = this.format.typeName(values[item.left].typeName, rows);
+      let value = operands[item.left];
+      if (ty != item.typeName) {
+        let slot = "%coerce" + this.format.id(k);
+        setup = setup + "store " + ty + " " + value + ", ptr " + slot + " %word" + this.format.id(k) + " = load i64, ptr " + slot + " ";
+        value = "%word" + this.format.id(k);
+      }
+      if (args != "") { args = ", " + args; }
+      args = item.typeName + " " + value + args;
+    }
+    let rhs = "call " + desc.typeName + " @" + v.op.substring(7, v.op.length()) + "(" + args + ") ";
+    if (v.typeName == "void") { return setup + rhs; }
+    if (desc.left >= 0) {
+      let drop = values[desc.left].op;
+      return setup + "call void @release." + drop.substring(7, drop.length()) + "(ptr %handle" + id + ") " + name + " = " + rhs + "store ptr " + name + ", ptr %handle" + id + " ";
+    }
+    let ty = this.format.typeName(v.typeName, rows);
+    if (desc.typeName != ty) {
+      return setup + "%returned" + id + " = " + rhs + "store i64 %returned" + id + ", ptr %coerce" + id + " " + name + " = load " + ty + ", ptr %coerce" + id + " ";
+    }
+    return setup + name + " = " + rhs;
+  }
+}

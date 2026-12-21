@@ -19,6 +19,9 @@ object MethodBody {
   private members: List<Member>;
   private locals: List<Local>;
   private active: int;
+  private asynchronous: int;
+  private unsafeDepth: int;
+  private genericBase: int;
   private offset: int;
   private statementStart: int;
   private methodIndex: int;
@@ -81,6 +84,7 @@ object MethodBody {
 
   lookup(name: string): int {
     for (let i = this.active - 1; i >= 0; i = i - 1) {
+      if (i < this.genericBase) { return -1; }
       if (this.locals[i].name == name) { return this.locals[i].slot; }
     }
     return -1;
@@ -128,7 +132,13 @@ object MethodBody {
               if (item.typeName.startsWith("List:") == false) {
                 if (item.typeName != "string") {
                   if (this.scalarField(item.typeName) == false) {
-                    if (this.isEnum(item.typeName) == false) { return -1; }
+                    if (kind.startsWith("Object:") == false) {
+                      if (kind.contains("$") == false) {
+                        if (this.isEnum(item.typeName) == false) {
+                          if (this.member("layout:row", item.typeName) + this.member("layout:view", kind) < -1) { return -1; }
+                        }
+                      }
+                    }
                   }
                 }
               }
@@ -159,6 +169,13 @@ object MethodBody {
     if (args < 0) { return name; }
     let last = this.nodes[args].right;
     let prior = this.nodes[args].left;
+    if (name == "Map") {
+      if (prior < 0) { return ""; }
+      if (this.nodes[prior].left >= 0) { return ""; }
+      if (this.word(this.nodes[prior].right) != "string") { return ""; }
+      if (this.nodes[last].left >= 0) { return ""; }
+      return "Map:" + this.word(last);
+    }
     if (name == "List") {
       if (prior >= 0) { return ""; }
       if (this.nodes[last].left >= 0) { return ""; }
@@ -172,6 +189,14 @@ object MethodBody {
       }
       if (this.nodes[this.nodes[prior].right].left >= 0) { return ""; }
       return "Array:" + element + ":" + this.word(last);
+    }
+    if (prior < 0) {
+      if (this.nodes[last].left < 0) {
+        let arg = this.word(last);
+        if (arg == "i64") { arg = "int"; }
+        if (name == "Observable") { return "Observable:" + arg; }
+        return name + "$" + arg;
+      }
     }
     return "";
   }
@@ -193,6 +218,48 @@ object MethodBody {
       if (length > 65536) { return this.fail(index, "unsupported array length"); }
       return this.emit(out, kind, "array", length, -1);
     }
+    if (kind.startsWith("Map:")) {
+      let element = kind.substring(4, kind.length());
+      if (element != "string") {
+        if (element != "int") {
+          if (this.width(element) != 2) { return this.fail(index, "unsupported map value"); }
+          for (let j = 0; j < this.members.length(); j = j + 1) {
+            if (this.members[j].owner == element) {
+              if (this.members[j].typeName != "double") { return this.fail(index, "expected a pair of doubles"); }
+            }
+          }
+        }
+      }
+      let storage = this.emit(out, kind, "map:new", 0, -1);
+      let entries = new List<int> {};
+      for (let j = node.right; j >= 0; j = this.nodes[j].left) { entries.add(this.nodes[j].right); }
+      for (let k = entries.length() - 1; k >= 0; k = k - 1) {
+        let item = this.nodes[entries[k]];
+        if (item.kind != NodeKind.MapEntry) { return this.fail(index, "expected map entry"); }
+        if (this.mapSet(storage, item.left, item.right, out) < 0) { return -1; }
+      }
+      return storage;
+    }
+    return this.aggregate(index, kind, node.right, out);
+  }
+
+  mapSet(storage: int, key: int, value: int, out: List<CheckedValue>): int {
+    let kind = out[storage].typeName;
+    let element = kind.substring(4, kind.length());
+    let name = this.expr(key, out);
+    if (name < 0) { return -1; }
+    if (out[name].typeName != "string") { return this.fail(key, "expected string key"); }
+    let data = -1;
+    if (this.nodes[value].kind == NodeKind.Anonymous) { data = this.aggregate(value, element, this.nodes[value].left, out); }
+    else { data = this.expr(value, out); }
+    if (data < 0) { return -1; }
+    if (out[data].typeName != element) { return this.fail(value, "map value type mismatch"); }
+    let pair = this.emit(out, "void", "range", name, data);
+    return this.emit(out, "double", "map:set", storage, pair);
+  }
+
+  aggregate(index: int, declared: string, initializers: int, out: List<CheckedValue>): int {
+    let kind = declared;
     let objectType = "Object:" + kind;
     let isObject = this.width(objectType) > 0;
     if (isObject) { kind = objectType; }
@@ -201,9 +268,14 @@ object MethodBody {
     if (size < 1) { return this.fail(index, "unsupported struct " + kind); }
     let operation = "row";
     if (isObject) { operation = "object"; }
-    let row = this.emit(out, kind, operation, size, -1);
+    let words = size;
+    if (isObject) {
+      let storage = this.member("storage", kind);
+      if (storage >= 0) { words = this.members[storage].position; }
+    }
+    let row = this.emit(out, kind, operation, words, -1);
     let fields = new List<int> {};
-    for (let j = node.right; j >= 0; j = this.nodes[j].left) { fields.add(this.nodes[j].right); }
+    for (let j = initializers; j >= 0; j = this.nodes[j].left) { fields.add(this.nodes[j].right); }
     if (fields.length() != size) { return this.fail(index, "missing or extra fields"); }
     for (let k = size - 1; k >= 0; k = k - 1) {
       let field = fields[k];
@@ -234,11 +306,28 @@ object MethodBody {
               }
             }
           }
-        } else { value = this.expr(this.nodes[field].left, out); }
+        } else {
+          let expr = this.nodes[field].left;
+          if (this.members[tag].typeName.startsWith("Array:u8:")) {
+            if (this.nodes[expr].kind == NodeKind.New) { value = this.construct(expr, out); }
+            else { value = this.expr(expr, out); }
+          } else { value = this.expr(expr, out); }
+        }
       }
       if (value < 0) { return -1; }
       if (out[value].typeName != this.members[tag].typeName) { return this.fail(field, "field type mismatch"); }
       if (isObject) {
+        if (out[value].typeName.startsWith("Object:")) {
+          if (out[value].op != "service") {
+            if (out[value].op != "load") { return this.fail(field, "expected local object"); }
+            let original = out[value].left;
+            if (out[original].op != "local") { return this.fail(field, "cannot move a field"); }
+            if (out[out[original].left].op == "parameter") { return this.fail(field, "cannot move a borrow"); }
+            for (let m = 0; m < this.active; m = m + 1) {
+              if (this.locals[m].slot == original) { this.locals[m] = new Local { name: this.locals[m].name, slot: -2 }; }
+            }
+          }
+        }
         let address = this.emit(out, out[value].typeName, "object address", row, this.members[tag].position);
         this.emit(out, out[value].typeName, "store", address, value);
       } else {
@@ -279,6 +368,11 @@ object MethodBody {
     if (base < 0) { return -1; }
     let sub = this.expr(node.right, out);
     if (sub < 0) { return -1; }
+    if (out[base].typeName.startsWith("Map:")) {
+      if (out[sub].typeName != "string") { return this.fail(index, "expected string key"); }
+      let mapType = out[base].typeName;
+      return this.emit(out, mapType.substring(4, mapType.length()), "map:get", base, sub);
+    }
     if (out[sub].typeName != "int") { return this.fail(node.right, "expected integer index"); }
     let kind = out[base].typeName;
     if (kind.startsWith("Array:")) {
@@ -289,6 +383,7 @@ object MethodBody {
       return this.emit(out, "int", "address", base, sub);
     }
     if (kind == "SliceU8") { return this.emit(out, "u8", "slice index", base, sub); }
+    if (kind == "SliceInt") { return this.emit(out, "int", "slice index", base, sub); }
     if (kind.startsWith("List:")) { return this.emit(out, kind.substring(5, kind.length()), "address", base, sub); }
     return this.fail(index, "expected collection");
   }
@@ -406,14 +501,806 @@ object MethodBody {
     return this.fail(index, "unsupported string call " + method);
   }
 
+  // A guard must evaluate only its selected return expression.
+  guardedResult(prefix: int, last: int, kind: string, out: List<CheckedValue>): int {
+    if (prefix < 0) { return this.expr(last, out); }
+    if (this.nodes[prefix].left >= 0) { return this.fail(prefix, "expected a single guard"); }
+    let guard = this.nodes[this.nodes[prefix].right];
+    if (guard.kind != NodeKind.If) { return this.fail(prefix, "expected if guard"); }
+    let branches = this.nodes[guard.right];
+    if (branches.right >= 0) { return this.fail(prefix, "unexpected else"); }
+    let body = this.nodes[branches.left].left;
+    if (body < 0) { return this.fail(prefix, "empty guard"); }
+    if (this.nodes[body].left >= 0) { return this.fail(prefix, "expected single return"); }
+    let early = this.nodes[this.nodes[body].right];
+    if (early.kind != NodeKind.Return) { return this.fail(prefix, "expected return"); }
+    if (early.left < 0) { return this.fail(prefix, "missing guard value"); }
+    let test = this.expr(guard.left, out);
+    if (test < 0) { return -1; }
+    if (out[test].typeName != "boolean") { return this.fail(prefix, "expected boolean guard"); }
+    let zero = this.emit(out, kind, "zeroinitializer", -1, -1);
+    let slot = this.emit(out, kind, "local", zero, -1);
+    let label = this.emit(out, "void", "if", test, -1);
+    let yes = this.expr(early.left, out);
+    if (yes < 0) { return -1; }
+    if (out[yes].typeName != kind) { return this.fail(prefix, "guard type mismatch"); }
+    this.emit(out, kind, "store", slot, yes);
+    this.emit(out, "void", "else", label, -1);
+    let no = this.expr(last, out);
+    if (no < 0) { return -1; }
+    if (out[no].typeName != kind) { return this.fail(last, "result type mismatch"); }
+    this.emit(out, kind, "store", slot, no);
+    this.emit(out, "void", "end", label, -1);
+    return this.emit(out, kind, "load", slot, -1);
+  }
+
+  // Specialize at the call site. Evaluate arguments
+  // once and hide the caller's locals while resolving the callee's overloads.
+  projectFactory(index: int, call: int, factory: int, out: List<CheckedValue>): int {
+    let binding = this.members[factory];
+    let scope = binding.owner + "." + binding.name;
+    let getter = this.member("getter:" + scope, this.word(index));
+    if (getter < 0) { return this.fail(index, "unknown projection"); }
+    if (this.nodes[index].right >= 0) { return this.fail(index, "expected no arguments"); }
+    let mapping = this.member("forward:" + scope, this.members[getter].typeName);
+    if (mapping < 0) { return this.fail(index, "unknown field"); }
+    let args = new List<int> {};
+    for (let a = this.nodes[call].right; a >= 0; a = this.nodes[a].left) { args.add(this.nodes[a].right); }
+    if (args.length() != binding.position) { return this.fail(call, "factory argument count mismatch"); }
+    let kind = "";
+    let selected = -1;
+    for (let k = 0; k < args.length(); k = k + 1) {
+      let value = this.expr(args[args.length() - k - 1], out);
+      if (value < 0) { return -1; }
+      if (kind == "") { kind = out[value].typeName; }
+      if (out[value].typeName != kind) { return this.fail(call, "factory argument mismatch"); }
+      if (kind.contains(":")) { return this.fail(call, "expected scalar factory argument"); }
+      if (this.scalarField(kind) == false) { return this.fail(call, "expected scalar factory argument"); }
+      if (this.members[mapping].position == k) { selected = value; }
+    }
+    return selected;
+  }
+
+  genericCall(index: int, method: int, out: List<CheckedValue>): int {
+    if (this.genericBase >= 0) { return this.fail(index, "unsupported nested generic call"); }
+    let receiver = this.nodes[this.nodes[index].left];
+    if (receiver.kind != NodeKind.Atom) { return this.fail(index, "expected this"); }
+    if (this.tokens[receiver.token].kind != TokenKind.This) { return this.fail(index, "expected this"); }
+    let declaration = this.nodes[method];
+    let signature = this.nodes[declaration.left];
+    let parameter = this.word(declaration.left);
+    if (signature.right < 0) { return this.fail(method, "expected generic result"); }
+    if (this.nodes[signature.right].left >= 0) { return this.fail(method, "unsupported generic result"); }
+    let body = this.nodes[declaration.right].left;
+    if (body < 0) { return this.fail(method, "missing generic body"); }
+    let statement = this.nodes[this.nodes[body].right];
+    if (statement.kind != NodeKind.Return) { return this.fail(method, "expected return expression"); }
+    if (statement.left < 0) { return this.fail(method, "missing result"); }
+    let params = new List<int> {};
+    let args = new List<int> {};
+    let slots = new List<int> {};
+    for (let p = signature.left; p >= 0; p = this.nodes[p].left) { params.add(this.nodes[p].right); }
+    let arguments = this.nodes[index].right;
+    let inferred = "";
+    if (this.nodes[index].kind == NodeKind.GenericInvoke) {
+      inferred = this.typeName(this.nodes[arguments].right);
+      arguments = this.nodes[arguments].left;
+    }
+    for (let a = arguments; a >= 0; a = this.nodes[a].left) { args.add(this.nodes[a].right); }
+    if (params.length() != args.length()) { return this.fail(index, "generic argument count mismatch"); }
+    for (let j = args.length() - 1; j >= 0; j = j - 1) {
+      let ty = this.nodes[params[j]].left;
+      if (ty < 0) { return this.fail(method, "expected typed parameter"); }
+      let value = this.expr(args[j], out);
+      if (value < 0) { return -1; }
+      let kind = out[value].typeName;
+      if (kind.contains(":")) { return this.fail(index, "unsupported generic resource"); }
+      let actual = kind;
+      let required = this.typeName(ty);
+      if (this.nodes[ty].left >= 0) {
+        let types = this.nodes[this.nodes[ty].left];
+        if (this.word(ty) != "Slice") { return this.fail(method, "expected Slice"); }
+        if (types.left >= 0) { return this.fail(method, "expected one element type"); }
+        required = this.typeName(types.right);
+        if (kind == "SliceInt") { actual = "int"; }
+        else {
+          if (kind != "SliceU8") { return this.fail(index, "expected slice argument"); }
+          actual = "u8";
+        }
+      }
+      if (this.scalarField(actual) == false) {
+        if (this.width(actual) < 1) { return this.fail(index, "expected value argument"); }
+      }
+      if (required == parameter) {
+        if (inferred == "") { inferred = actual; }
+        required = inferred;
+      }
+      if (actual != required) { return this.fail(index, "generic argument type mismatch"); }
+      slots.add(this.emit(out, kind, "local", value, -1));
+    }
+    if (inferred == "") { return this.fail(index, "cannot infer type argument"); }
+    this.genericBase = this.active;
+    for (let k = 0; k < slots.length(); k = k + 1) {
+      let name = this.word(params[params.length() - k - 1]);
+      if (this.lookup(name) != -1) { return this.fail(method, "duplicate parameter"); }
+      this.bind(name, slots[k]);
+    }
+    let expected = this.typeName(signature.right);
+    if (expected == parameter) { expected = inferred; }
+    if (this.scalarField(expected) == false) { return this.fail(method, "expected scalar result"); }
+    let typeSlot = this.emit(out, inferred, "type argument", -1, -1);
+    this.bind("$" + parameter, typeSlot);
+    let result = this.guardedResult(this.nodes[body].left, statement.left, expected, out);
+    this.active = this.genericBase;
+    this.genericBase = -1;
+    if (result < 0) { return -1; }
+    if (out[result].typeName != expected) { return this.fail(method, "generic result mismatch"); }
+    return result;
+  }
+
+  pointee(kind: string): string {
+    if (kind.startsWith("Ref:")) { return kind.substring(4, kind.length()); }
+    if (kind.startsWith("MutRef:")) { return kind.substring(7, kind.length()); }
+    return "";
+  }
+
+  escapes(value: int, out: List<CheckedValue>): boolean {
+    if (this.member("layout:view", out[value].typeName) >= 0) { return true; }
+    if (this.pointee(out[value].typeName) == "") { return false; }
+    for (let n = value; n >= 0; n = out[n].left) {
+      if (out[n].op == "parameter") { if (this.pointee(out[n].typeName) == "") { return true; } return false; }
+      if (out[n].op == "local") {
+        if (this.pointee(out[n].typeName) == "") { return true; }
+      }
+    }
+    return true;
+  }
+
+  // A later binding of the same name in a sibling block is a different loan.
+  // Keep loans across a loop back edge when their owner is outside the loop.
+  referenceLive(index: int, name: string): boolean {
+    let start = -1;
+    for (let j = index - 1; j >= 0; j = j - 1) {
+      if (this.nodes[j].kind == NodeKind.Let) {
+        if (this.word(j) == name) { start = this.nodes[j].token; j = 0; }
+      }
+    }
+    if (start < 0) { return true; }
+    let depth = 0;
+    let current = this.nodes[index].token;
+    for (let n = start + 1; n < this.tokens.length(); n = n + 1) {
+      let token = this.tokens[n];
+      if (token.kind == TokenKind.LBrace) { depth = depth + 1; }
+      if (token.kind == TokenKind.RBrace) {
+        if (depth == 0) { return false; }
+        depth = depth - 1;
+      }
+      if (n < current) {
+        if (token.kind == TokenKind.For) { return true; }
+      } else {
+        if (token.kind == TokenKind.Identifier) {
+          if (this.source.substring(token.start, token.end) == name) { return true; }
+        }
+      }
+    }
+    return true;
+  }
+
+  // List growth and removal may invalidate references into the backing store.
+  borrowedElement(index: int, base: int, out: List<CheckedValue>): boolean {
+    if (out[base].op != "load") { return false; }
+    let owner = out[base].left;
+    for (let j = 0; j < this.active; j = j + 1) {
+      let slot = this.locals[j].slot;
+      if (slot >= 0) {
+        if (this.pointee(out[slot].typeName) != "") {
+          for (let n = slot; n >= 0; ) {
+            if (n == owner) {
+              if (this.referenceLive(index, this.locals[j].name)) { return true; }
+            }
+            let op = out[n].op;
+            let follow = op.startsWith("fieldptr:");
+            if (op == "local") { follow = true; }
+            if (op == "load") { follow = true; }
+            if (op == "pointer") { follow = true; }
+            if (op == "address") { follow = true; }
+            if (follow) { n = out[n].left; } else { n = -1; }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  sharedElement(slot: int, out: List<CheckedValue>): boolean {
+    let base = out[slot].left;
+    if (out[base].op != "load") { return false; }
+    if (out[out[base].left].op == "threads:shared") { return true; }
+    return false;
+  }
+
+  address(index: int, write: boolean, out: List<CheckedValue>): int {
+    let node = this.nodes[index];
+    if (node.kind == NodeKind.Atom) {
+      let slot = this.lookup(this.word(index));
+      if (slot < 0) { return this.fail(index, "unknown storage"); }
+      if (out[slot].op != "local") {
+        if (out[slot].op != "threads:binding") { return this.fail(index, "expected local"); }
+      }
+      return slot;
+    }
+    if (node.kind == NodeKind.Index) {
+      let slot = this.element(index, out);
+      if (slot < 0) { return -1; }
+      if (out[slot].op != "address") { return this.fail(index, "expected writable element"); }
+      if (out[out[slot].left].typeName.startsWith("List:")) {
+        if (this.member(out[slot].typeName, "$") < 0) {
+          let record = false;
+          for (let k = 0; k < this.members.length(); k = k + 1) {
+            if (this.members[k].owner == out[slot].typeName) { record = true; }
+          }
+          if (record == false) { return this.fail(index, "list reference requires a struct"); }
+        }
+      }
+      if (write) { if (this.sharedElement(slot, out)) { return this.fail(index, "shared array is read-only"); } }
+      return slot;
+    }
+    if (node.kind == NodeKind.Unary) {
+      if (this.word(index) == "*") {
+        let ref = this.expr(node.left, out);
+        if (ref < 0) { return -1; }
+        let ty = out[ref].typeName;
+        if (ty == "Pointer:int") {
+          if (this.unsafeDepth == 0) { return this.fail(index, "unsafe pointer"); }
+          return this.emit(out, "int", "pointer", ref, -1);
+        }
+        if (write) {
+          if (ty.startsWith("MutRef:") == false) { return this.fail(index, "expected mutable reference"); }
+        }
+        let target = this.pointee(ty);
+        if (target == "") { return this.fail(index, "expected reference"); }
+        return this.emit(out, target, "pointer", ref, -1);
+      }
+    }
+    if (node.kind == NodeKind.Field) {
+      let base = this.address(node.left, write, out);
+      if (base < 0) { return -1; }
+      let owner = out[base].typeName;
+      let row = this.pointee(owner);
+      if (row != "") {
+        if (write) {
+          if (owner.startsWith("MutRef:") == false) { return this.fail(index, "immutable reference"); }
+        }
+        base = this.emit(out, owner, "load", base, -1);
+        owner = row;
+      }
+      if (owner.contains(":")) { return this.fail(index, "expected inline struct"); }
+      let member = this.member(owner, this.word(index));
+      if (member < 0) { return this.fail(index, "unknown member"); }
+      let field = this.members[member];
+      return this.emit(out, field.typeName, "fieldptr:" + owner, base, field.position);
+    }
+    return this.fail(index, "expected addressable storage");
+  }
+
+  alias(name: string): int {
+    for (let j = 0; j < this.nodes.length(); j = j + 1) {
+      if (this.nodes[j].kind == NodeKind.Alias) {
+        if (this.word(j) == name) { return j; }
+      }
+    }
+    return -1;
+  }
+
+  // Inline a pure forwarding method. Evaluate actual arguments before
+  // introducing lambda parameters, preserving lexical captures.
+  forward(index: int, method: int, out: List<CheckedValue>): int {
+    let signature = this.nodes[this.nodes[method].left];
+    let body = this.single(this.nodes[this.nodes[method].right].left);
+    if (body < 0) { return this.fail(index, "expected forwarding method"); }
+    if (this.nodes[body].kind != NodeKind.Return) { return this.fail(index, "expected return"); }
+    let call = this.nodes[body].left;
+    if (this.nodes[call].kind != NodeKind.Call) { return this.fail(index, "expected callback invocation"); }
+    let params = new List<int> {};
+    let args = new List<int> {};
+    for (let k = signature.left; k >= 0; k = this.nodes[k].left) { params.add(this.nodes[k].right); }
+    for (let k = this.nodes[index].right; k >= 0; k = this.nodes[k].left) { args.add(this.nodes[k].right); }
+    if (params.length() != args.length()) { return this.fail(index, "callback arity"); }
+    let values = new List<int> {};
+    let lambda = -1;
+    let ty = -1;
+    for (let j = params.length() - 1; j >= 0; j = j - 1) {
+      let expected = this.typeName(this.nodes[params[j]].left);
+      if (this.word(params[j]) == this.word(call)) {
+        ty = this.alias(expected);
+        let local = this.lookup(this.word(args[j]));
+        if (local < 0) { return this.fail(index, "missing callback"); }
+        if (out[local].op != "lambda") { return this.fail(index, "expected lambda"); }
+        if (out[local].typeName != expected) { return this.fail(index, "callback type mismatch"); }
+        lambda = out[local].right;
+        values.add(-1);
+      } else {
+        let value = this.expr(args[j], out);
+        if (value < 0) { return -1; }
+        if (out[value].typeName != expected) { return this.fail(index, "argument type mismatch"); }
+        values.add(value);
+      }
+    }
+    if (ty < 0) { return this.fail(index, "invalid callback type"); }
+    let saved = this.active;
+    let formal = this.nodes[lambda].left;
+    let declared = this.nodes[ty].left;
+    for (let p = this.nodes[call].left; p >= 0; p = this.nodes[p].left) {
+      if (formal < 0) { return this.fail(index, "missing parameter"); }
+      if (declared < 0) { return this.fail(index, "unexpected argument"); }
+      let ref = this.nodes[p].right;
+      if (this.nodes[ref].kind != NodeKind.Atom) { return this.fail(index, "expected parameter"); }
+      let value = -1;
+      for (let k = 0; k < params.length(); k = k + 1) {
+        if (this.word(params[k]) == this.word(ref)) { value = values[params.length() - k - 1]; }
+      }
+      if (value < 0) { return this.fail(index, "unknown argument"); }
+      let kind = out[value].typeName;
+      if (this.typeName(this.nodes[this.nodes[declared].right].left) != kind) { return this.fail(index, "callback argument type"); }
+      this.bind(this.word(this.nodes[formal].right), this.emit(out, kind, "local", value, -1));
+      formal = this.nodes[formal].left;
+      declared = this.nodes[declared].left;
+    }
+    if (formal >= 0) { return this.fail(index, "extra parameter"); }
+    if (declared >= 0) { return this.fail(index, "missing argument"); }
+    let result = this.expr(this.nodes[lambda].right, out);
+    this.active = saved;
+    if (result < 0) { return -1; }
+    if (this.typeName(this.nodes[ty].right) != out[result].typeName) { return this.fail(index, "callback result type"); }
+    return result;
+  }
+
+  single(sequence: int): int {
+    if (sequence < 0) { return -1; }
+    if (this.nodes[sequence].left >= 0) { return -1; }
+    return this.nodes[sequence].right;
+  }
+
+  // Calls in an await group are suspended until every argument is evaluated.
+  enqueue(index: int, group: int, stream: boolean, out: List<CheckedValue>): int {
+    let call = this.nodes[index];
+    if (call.kind != NodeKind.Invoke) { return this.fail(index, "expected async method call"); }
+    if (this.word(call.left) != "this") { return this.fail(index, "expected async receiver"); }
+    let marker = "Future";
+    if (stream) { marker = "AsyncStream"; }
+    let name = this.word(index);
+    let target = this.member(marker, name);
+    if (target < 0) { return this.fail(index, "expected " + marker); }
+    let arg = -1;
+    let suffix = "$";
+    if (call.right >= 0) {
+      let item = this.single(call.right);
+      if (item < 0) { return this.fail(index, "expected one argument"); }
+      arg = this.expr(item, out);
+      if (arg < 0) { return -1; }
+      if (out[arg].typeName != "int") { return this.fail(index, "expected int argument"); }
+      suffix = "$.int";
+    }
+    let info = this.member("Object:App." + name, suffix);
+    if (info < 0) { return this.fail(index, "invalid task arguments"); }
+    if (this.members[info + 1].position != this.members[target].position) { return this.fail(index, "ambiguous task"); }
+    return this.emit(out, "int", "task:add:App." + name + suffix, group, arg);
+  }
+
+  mapGroup(index: int, group: int, out: List<CheckedValue>): int {
+    let call = this.nodes[index];
+    if (call.kind != NodeKind.Invoke) { return this.fail(index, "expected list map"); }
+    if (this.word(index) != "map") { return this.fail(index, "expected list map"); }
+    let source = this.expr(call.left, out);
+    if (source < 0) { return -1; }
+    if (out[source].typeName != "List:int") { return this.fail(index, "expected int list"); }
+    let callback = this.single(call.right);
+    if (callback < 0) { return this.fail(index, "expected callback"); }
+    let lambda = this.nodes[callback];
+    if (lambda.kind != NodeKind.Lambda) { return this.fail(index, "expected lambda"); }
+    let key = this.single(lambda.left);
+    if (key < 0) { return this.fail(index, "expected loop variable"); }
+    let zero = this.emit(out, "int", "0", -1, -1);
+    let one = this.emit(out, "int", "1", -1, -1);
+    let limit = this.emit(out, "int", "length", source, -1);
+    let counter = this.emit(out, "int", "local", zero, -1);
+    let start = this.emit(out, "void", "loop", -1, -1);
+    let pos = this.emit(out, "int", "load", counter, -1);
+    this.emit(out, "void", "test", start, this.binary(out, "boolean", BinaryOp.Less, pos, limit));
+    let addr = this.emit(out, "int", "address", source, pos);
+    let saved = this.active;
+    this.bind(this.word(key), addr);
+    if (this.enqueue(lambda.right, group, false, out) < 0) { return -1; }
+    this.active = saved;
+    this.emit(out, "int", "store", counter, this.binary(out, "int", BinaryOp.Add, pos, one));
+    this.emit(out, "void", "repeat", start, -1);
+    this.emit(out, "int", "task:wait", group, 0);
+    let list = this.emit(out, "List:int", "list", 1, -1);
+    this.emit(out, "int", "store", counter, zero);
+    let collect = this.emit(out, "void", "loop", -1, -1);
+    let next = this.emit(out, "int", "load", counter, -1);
+    this.emit(out, "void", "test", collect, this.binary(out, "boolean", BinaryOp.Less, next, limit));
+    let value = this.emit(out, "int", "task:result", group, next);
+    this.emit(out, "void", "push", list, value);
+    this.emit(out, "int", "store", counter, this.binary(out, "int", BinaryOp.Add, next, one));
+    this.emit(out, "void", "repeat", collect, -1);
+    return list;
+  }
+
+  waitFor(index: int, out: List<CheckedValue>): int {
+    if (this.asynchronous == 0) { return this.fail(index, "await outside async method"); }
+    let call = this.nodes[index];
+    if (call.kind != NodeKind.Invoke) { return this.fail(index, "expected future"); }
+    let name = this.word(index);
+    let arg = this.single(call.right);
+    if (this.word(call.left) == "Task") {
+      if (name == "yield") {
+        if (call.right >= 0) { return this.fail(index, "unexpected yield arguments"); }
+        return this.emit(out, "void", "task:sleep", this.emit(out, "int", "0", -1, -1), -1);
+      }
+      if (arg < 0) { return this.fail(index, "expected one task argument"); }
+      if (name == "sleep") {
+        let ms = this.expr(arg, out);
+        if (ms < 0) { return -1; }
+        if (out[ms].typeName != "int") { return this.fail(index, "expected int duration"); }
+        return this.emit(out, "void", "task:sleep", ms, -1);
+      }
+      let group = this.emit(out, "Task:group", "task:new", 0, -1);
+      if (name == "all") { return this.mapGroup(arg, group, out); }
+      if (name != "race") { return this.fail(index, "unsupported task invocation"); }
+      if (this.nodes[arg].kind != NodeKind.ArrayLiteral) { return this.fail(index, "expected task array"); }
+      let calls = new List<int> {};
+      for (let j = this.nodes[arg].left; j >= 0; j = this.nodes[j].left) { calls.add(this.nodes[j].right); }
+      if (calls.length() == 0) { return this.fail(index, "empty race"); }
+      for (let k = calls.length() - 1; k >= 0; k = k - 1) {
+        if (this.enqueue(calls[k], group, false, out) < 0) { return -1; }
+      }
+      let winner = this.emit(out, "int", "task:wait", group, 1);
+      let result = this.emit(out, "int", "task:result", group, winner);
+      this.emit(out, "void", "task:close", group, -1);
+      return result;
+    }
+    if (name == "nextAsync") { return this.expr(index, out); }
+    return this.fail(index, "expected Task");
+  }
+
+  worker(index: int, mode: string, input: int, group: int, out: List<CheckedValue>): int {
+    let fn = this.nodes[index];
+    if (fn.kind != NodeKind.Lambda) { return this.fail(index, "expected worker callback"); }
+    let saved = this.active;
+    let outer = new List<Local> {};
+    for (let j = 0; j < saved; j = j + 1) { outer.add(this.locals[j]); }
+    this.active = 0;
+    let start = this.emit(out, mode, "threads:begin", input, group);
+    let kind = "void";
+    if (input >= 0) {
+      let key = this.single(fn.left);
+      if (key < 0) { return this.fail(index, "expected worker parameter"); }
+      let ty = out[input].typeName;
+      if (mode == "lock") { ty = ty.substring(6, ty.length()); }
+      if (mode.startsWith("batch")) { ty = ty.substring(5, ty.length()); }
+      let binding = this.emit(out, ty, "threads:binding", start, -1);
+      this.bind(this.word(key), binding);
+    } else {
+      if (fn.left >= 0) { return this.fail(index, "expected no parameters"); }
+      for (let j = 0; j < saved; j = j + 1) {
+        let slot = outer[j].slot;
+        if (slot >= 0) {
+          let ty = out[slot].typeName;
+          let op = "";
+          if (ty.startsWith("Array:")) { op = "threads:shared"; }
+          if (ty.startsWith("Mutex:")) { op = "threads:shared"; }
+          if (ty == "Channel:int") { op = "threads:shared"; }
+          if (out[slot].op == "atomic slot") { op = "threads:atomic"; }
+          if (op != "") { this.bind(outer[j].name, this.emit(out, ty, op, slot, this.active)); }
+        }
+      }
+    }
+    let result = -1;
+    let body = this.nodes[fn.right];
+    if (body.kind == NodeKind.Block) {
+      let sequence = body.left;
+      let returned = -1;
+      if (sequence >= 0) {
+        let tail = this.nodes[this.nodes[sequence].right];
+        if (tail.kind == NodeKind.Return) { returned = tail.left; sequence = this.nodes[sequence].left; }
+      }
+      for (let n = sequence; n >= 0; n = this.nodes[n].left) {
+        if (this.nodes[this.nodes[n].right].kind != NodeKind.Statement) { return this.fail(index, "unsupported worker statement"); }
+      }
+      if (this.block(sequence, out, 1) < 0) { return -1; }
+      if (returned >= 0) {
+        result = this.expr(returned, out);
+        if (result < 0) { return -1; }
+      }
+    } else {
+      result = this.expr(fn.right, out);
+      if (result < 0) { return -1; }
+    }
+    for (let j = 0; j < saved; j = j + 1) { this.locals[j] = outer[j]; }
+    this.active = saved;
+    if (result >= 0) { kind = out[result].typeName; }
+    if (mode == "owned") {
+      if (kind != out[input].typeName) { return this.fail(index, "expected returned ownership"); }
+    } else {
+      if (kind != "int") {
+        if (kind != "boolean") {
+          if (kind != "void") { return this.fail(index, "unsupported worker result"); }
+        }
+      }
+    }
+    return this.emit(out, kind, "threads:end", start, result);
+  }
+
+  spawn(index: int, scope: int, out: List<CheckedValue>): int {
+    let args = this.nodes[index].right;
+    if (args < 0) { return this.fail(index, "missing worker"); }
+    let name = this.word(index);
+    let mode = "spawn";
+    let input = -1;
+    let first = this.nodes[args].left;
+    if (name != "spawn") {
+      let arg = this.single(first);
+      if (arg < 0) { return this.fail(index, "expected binding"); }
+      input = this.lookup(this.word(arg));
+      if (input < 0) { return this.fail(index, "expected local binding"); }
+      let ty = out[input].typeName;
+      if (name == "spawnOwned") {
+        mode = "owned";
+        if (ty != "List:int") { return this.fail(index, "expected owned list"); }
+        if (out[out[input].left].op != "list") { return this.fail(index, "expected owned allocation"); }
+      } else {
+        if (name != "spawnMut") { return this.fail(index, "unsupported spawn"); }
+        if (this.width(ty) <= 0) { return this.fail(index, "expected struct"); }
+        mode = "mut";
+      }
+      for (let n = 0; n < this.active; n = n + 1) {
+        if (this.locals[n].slot == input) { this.locals[n] = new Local { name: this.locals[n].name, slot: 0 - input - 3 }; }
+      }
+    } else { if (first >= 0) { return this.fail(index, "unexpected binding"); } }
+    let callback = this.worker(this.nodes[args].right, mode, input, scope, out);
+    if (callback < 0) { return -1; }
+    return this.emit(out, "Job:" + out[callback].typeName, "threads:spawn", scope, callback);
+  }
+
+  parallel(index: int, pool: int, list: int, callback: int, name: string, out: List<CheckedValue>): int {
+    if (callback < 0) { return this.fail(index, "expected one callback"); }
+    let mode = "";
+    let expected = "int";
+    let result = -1;
+    if (name == "parallelSum") { mode = "1"; }
+    if (name == "parallelCount") { mode = "2"; expected = "boolean"; }
+    if (name == "parallelMap") { mode = "3"; }
+    if (name == "parallelFilter") { mode = "4"; expected = "boolean"; }
+    if (name == "parallelForEach") { mode = "0"; expected = "void"; }
+    if (mode == "") { return this.fail(index, "unknown parallel operation"); }
+    let worker = this.worker(callback, "batch" + mode, list, pool, out);
+    if (worker < 0) { return -1; }
+    if (out[worker].typeName != expected) { return this.fail(index, "worker result mismatch"); }
+    if (mode == "3") { result = this.emit(out, "List:int", "list", 1, -1); }
+    if (mode == "4") {
+      if (out[list].typeName != "List:int") { return this.fail(index, "expected int list"); }
+      result = this.emit(out, "List:int", "list", 1, -1);
+    }
+    let sum = this.emit(out, "int", "threads:batch", worker, result);
+    if (result >= 0) { return result; }
+    return sum;
+  }
+
+  cType(ty: string): string {
+    if (ty == "void") { return "void"; }
+    if (ty == "i32") { return "i32"; }
+    if (ty == "u64") { return "i64"; }
+    if (ty.startsWith("C:")) { return "ptr"; }
+    if (this.pointee(ty) != "") { return "ptr"; }
+    if (this.member("layout:c", ty) < 0) { return ""; }
+    if (this.member("layout:align", ty) >= 0) { return ""; }
+    if (this.width(ty) != 2) { return ""; }
+    for (let j = 0; j < this.members.length(); j = j + 1) {
+      if (this.members[j].owner == ty) { if (this.members[j].typeName != "i32") { return ""; } }
+    }
+    return "i64";
+  }
+
+  cCall(index: int, info: int, out: List<CheckedValue>): int {
+    let call = this.members[info];
+    let args = new List<int> {};
+    for (let j = this.nodes[index].left; j >= 0; j = this.nodes[j].left) { args.add(this.nodes[j].right); }
+    if (args.length() != call.position) { return this.fail(index, "C function arity mismatch"); }
+    let chain = -1;
+    let argv = -1;
+    let count = -1;
+    for (let k = args.length() - 1; k >= 0; k = k - 1) {
+      let ty = "";
+      for (let n = 0; n < info; n = n + 1) {
+        if (this.members[n].owner == "c:param") {
+          if (this.members[n].name == call.name) { if (this.members[n].position == k) { ty = this.members[n].typeName; } }
+        }
+      }
+      let value = this.expr(args[k], out);
+      if (value < 0) { return -1; }
+      if (ty == "C:str") {
+        if (out[value].typeName == "string") {
+          if (out[value].op.startsWith("literal:") == false) { return this.fail(index, "expected NUL-terminated literal"); }
+          value = this.emit(out, "C:str", "c:data", value, -1);
+        }
+      }
+      if (out[value].typeName != ty) { return this.fail(index, "C argument type mismatch " + out[value].typeName + " expected " + ty); }
+      let abi = this.cType(ty);
+      if (abi == "") { return this.fail(index, "unsupported C ABI"); }
+      if (ty == "C:argv") { argv = value; }
+      if (ty == "i32") { count = value; }
+      chain = this.emit(out, abi, "argument", value, chain);
+    }
+    if (argv >= 0) {
+      if (count < 0) { return this.fail(index, "missing C string count"); }
+      if (out[count].op != "cast") { return this.fail(index, "expected static count"); }
+      let numbers = new IntegerLiteral { text: "" };
+      if (out[out[count].left].op != numbers.decimal(out[argv].right)) { return this.fail(index, "string array size mismatch"); }
+    }
+    let result = call.typeName;
+    let abi = this.cType(result);
+    if (abi == "") { return this.fail(index, "unsupported C result"); }
+    let drop = -1;
+    if (result.startsWith("C:handle:")) {
+      let handler = this.member("c:drop", result);
+      if (handler < 0) { return this.fail(index, "missing destructor"); }
+      drop = this.emit(out, "void", "c:drop:" + this.members[handler].typeName, -1, -1);
+    }
+    let desc = this.emit(out, abi, "argument", drop, chain);
+    return this.emit(out, result, "c:call:" + call.name, desc, -1);
+  }
+
+  observer(index: int, sink: boolean, out: List<CheckedValue>): int {
+    let fn = this.nodes[index];
+    if (fn.kind != NodeKind.Lambda) { return this.fail(index, "expected observer lambda"); }
+    let key = this.single(fn.left);
+    if (key < 0) { return this.fail(index, "expected one parameter"); }
+    let saved = this.active;
+    let start = this.emit(out, "int", "rx:input", -1, -1);
+    this.active = 0;
+    let prior = new List<Local> {};
+    for (let n = 0; n < saved; n = n + 1) { prior.add(this.locals[n]); }
+    this.bind(this.word(key), start);
+    let result = -1;
+    if (sink) { result = this.effect(fn.right, out); }
+    else { result = this.expr(fn.right, out); }
+    for (let n = 0; n < saved; n = n + 1) { this.locals[n] = prior[n]; }
+    this.active = saved;
+    if (result < 0) { return -1; }
+    let kind = "void";
+    if (sink == false) {
+      if (out[result].typeName != "int") { return this.fail(index, "expected integer mapper"); }
+      kind = "int";
+    }
+    return this.emit(out, kind, "rx:callback", start, result);
+  }
+
+  observe(index: int, target: int, out: List<CheckedValue>): int {
+    let name = this.word(index);
+    let args = this.nodes[index].right;
+    if (out[target].typeName == "Subscription:int") {
+      if (name != "unsubscribe") { return this.fail(index, "expected unsubscribe"); }
+      if (args >= 0) { return this.fail(index, "unexpected arguments"); }
+      return this.emit(out, "void", "rx:unsubscribe", target, -1);
+    }
+    if (name == "complete") {
+      if (args >= 0) { return this.fail(index, "unexpected arguments"); }
+      return this.emit(out, "void", "rx:complete", target, -1);
+    }
+    if (args < 0) { return this.fail(index, "missing observer argument"); }
+    let arg = this.nodes[args].right;
+    let first = this.nodes[args].left;
+    let send = false; if (name == "next") { send = true; }
+    if (name == "nextAsync") { send = true; }
+    if (send) {
+      if (first >= 0) { return this.fail(index, "unexpected arguments"); }
+      let n = this.expr(arg, out);
+      if (n < 0) { return -1; }
+      if (out[n].typeName != "int") { return this.fail(index, "expected int event"); }
+      return this.emit(out, "void", "rx:next", target, n);
+    }
+    let subscribe = false; if (name == "subscribe") { subscribe = true; }
+    if (name == "subscribeAsync") { subscribe = true; }
+    if (subscribe) {
+      let owner = "global";
+      if (first >= 0) {
+        let instance = this.single(first);
+        if (instance < 0) { return this.fail(index, "invalid observer owner"); }
+        if (this.word(instance) != "this") { return this.fail(index, "expected this"); }
+        if (this.owner == "") { return this.fail(index, "expected service"); }
+        owner = "self";
+      }
+      let sink = this.observer(arg, true, out);
+      if (sink < 0) { return -1; }
+      return this.emit(out, "Subscription:int", "rx:subscribe:" + owner, target, sink);
+    }
+    let operation = false; if (name == "map") { operation = true; }
+    if (name == "take") { operation = true; }
+    if (name == "switchMap") { operation = true; }
+    if (name == "mergeMap") { operation = true; }
+    if (name == "concatMap") { operation = true; }
+    if (operation == false) { return this.fail(index, "unknown observable operation"); }
+    let width = -1;
+    if (name == "mergeMap") {
+      if (first < 0) { return this.fail(index, "missing concurrency"); }
+      if (this.tokens[this.nodes[arg].token].kind != TokenKind.Integer) { return this.fail(index, "expected constant concurrency"); }
+      if (this.word(arg) == "0") { return this.fail(index, "expected positive concurrency"); }
+      width = this.expr(arg, out);
+      arg = this.single(first);
+      if (arg < 0) { return this.fail(index, "expected callback"); }
+    } else { if (first >= 0) { return this.fail(index, "extra arguments"); } }
+    let op = -1;
+    if (name == "take") {
+      op = this.expr(arg, out);
+      if (op < 0) { return -1; }
+      if (out[op].typeName != "int") { return this.fail(index, "expected int limit"); }
+    } else {
+      op = this.observer(arg, false, out);
+      if (op < 0) { return -1; }
+    }
+    let pair = this.emit(out, "void", "argument", op, width);
+    return this.emit(out, "Observable:int", "rx:pipe:" + name, target, pair);
+  }
+
+  hooks(action: string, out: List<CheckedValue>): int {
+    if (this.owner != "") { if (this.owner != "Object:App") { return 0; } }
+    let prefix = "hook:" + action + ":";
+    for (let k = 0; k < out.length(); k = k + 1) {
+      if (out[k].op.startsWith("hook:") == false) { return 0; }
+      let hook = out[k];
+      if (hook.right == this.methodIndex) {
+        if (hook.op.startsWith(prefix)) {
+          let method = hook.op.substring(prefix.length(), hook.op.length());
+          let suffix = "$";
+          let chain = -1;
+          if (hook.typeName != "") {
+            suffix = "$.string";
+            let arg = this.emit(out, "string", "literal:" + hook.typeName, -1, -1);
+            chain = this.emit(out, "string", "argument", arg, -1);
+          }
+          let signature = this.member("Object:" + method, suffix);
+          if (signature < 0) { return this.fail(0, "missing composed method " + method); }
+          if (this.members[signature].typeName != "void") { return this.fail(0, "expected void hook"); }
+          let target = this.emit(out, "Object:" + method, "service", -1, -1);
+          this.emit(out, "void", "invoke:" + method + suffix, target, chain);
+        }
+      }
+    }
+    return 0;
+  }
+
+  lifecycle(phase: string, out: List<CheckedValue>): int {
+    for (let k = 0; k < this.members.length(); k = k + 1) {
+      if (this.members[k].owner == "life") {
+        let service = this.members[k].name;
+        let method = this.member(service + "." + phase, "$");
+        if (method >= 0) {
+          if (this.members[method].typeName != "void") { return this.fail(0, "expected void lifecycle hook"); }
+          let target = this.emit(out, service, "service", -1, -1);
+          if (phase == "close") { this.emit(out, "void", "rx:detach", target, -1); }
+          this.emit(out, "void", "invoke:" + service.substring(7, service.length()) + "." + phase + "$", target, -1);
+        }
+      }
+    }
+    return 0;
+  }
+
   expr(index: int, out: List<CheckedValue>): int {
     let node = this.nodes[index];
     let text = this.word(index);
+    if (node.kind == NodeKind.Await) { return this.waitFor(node.left, out); }
     if (node.kind == NodeKind.Atom) {
       let tag = this.tokens[node.token].kind;
       if (tag == TokenKind.This) {
         if (this.owner == "") { return this.fail(index, "expected object method"); }
         return this.emit(out, this.owner, "self", -1, -1);
+      }
+      if (tag == TokenKind.Decimal) {
+        let raw = text.substring(0, text.length() - 1);
+        if (raw.endsWith(".")) { return this.fail(index, "invalid decimal"); }
+        let literal = this.emit(out, "string", "literal:" + raw, -1, -1);
+        return this.emit(out, "decimal", "dec:parse", literal, -1);
       }
       if (tag == TokenKind.StringLiteral) {
         return this.emit(out, "string", "literal:" + text.substring(1, text.length() - 1), -1, -1);
@@ -437,6 +1324,9 @@ object MethodBody {
         if (this.owner == "") { return this.fail(index, "未定義の変数です: " + text + "（class App.run()）"); }
         return this.fail(index, "undefined variable " + text);
       }
+      if (out[ref].op == "rx:input") { return ref; }
+      if (out[ref].op.startsWith("rx:pipe:")) { return ref; }
+      if (out[ref].op == "atomic slot") { return this.fail(index, "use atomic load"); }
       return this.emit(out, out[ref].typeName, "load", ref, -1);
     }
     if (node.kind == NodeKind.New) {
@@ -447,10 +1337,56 @@ object MethodBody {
       return this.construct(index, out);
     }
     if (node.kind == NodeKind.ArrayLiteral) { return this.arrayLiteral(node.left, out); }
+    let mutable = node.kind == NodeKind.BorrowMut;
+    let borrowed = node.kind == NodeKind.Borrow;
+    if (mutable) { borrowed = true; }
+    if (borrowed) {
+      let addr = this.address(node.left, mutable, out);
+      if (addr < 0) { return -1; }
+      let prefix = "Ref:";
+      if (mutable) { prefix = "MutRef:"; }
+      return this.emit(out, prefix + out[addr].typeName, "pointer", addr, -1);
+    }
+    if (node.kind == NodeKind.Unary) {
+      if (text == "*") {
+        let addr = this.address(index, false, out);
+        if (addr < 0) { return -1; }
+        return this.emit(out, out[addr].typeName, "load", addr, -1);
+      }
+    }
+    if (node.kind == NodeKind.Call) {
+      if (this.unsafeDepth > 0) {
+        if (text == "addressOf") {
+          if (node.left < 0) { return this.fail(index, "missing borrow"); }
+          if (this.nodes[node.left].left >= 0) { return this.fail(index, "expected one argument"); }
+          let borrow = this.expr(this.nodes[node.left].right, out);
+          if (borrow < 0) { return -1; }
+          if (out[borrow].typeName.startsWith("MutRef:Array:int:") == false) { return this.fail(index, "expected mutable array"); }
+          return this.emit(out, "Pointer:int", "load", borrow, -1);
+        }
+        if (text == "ptrAdd") {
+          if (node.left < 0) { return this.fail(index, "missing arguments"); }
+          let args = this.nodes[node.left];
+          if (args.left < 0) { return this.fail(index, "missing offset"); }
+          if (this.nodes[args.left].left >= 0) { return this.fail(index, "expected two arguments"); }
+          let ptr = this.expr(this.nodes[args.left].right, out);
+          if (ptr < 0) { return -1; }
+          let offset = this.expr(args.right, out);
+          if (offset < 0) { return -1; }
+          if (out[ptr].typeName != "Pointer:int") { return this.fail(index, "expected pointer"); }
+          if (out[offset].typeName != "int") { return this.fail(index, "expected int"); }
+          return this.emit(out, "Pointer:int", "ptradd", ptr, offset);
+        }
+      }
+    }
     if (node.kind == NodeKind.Unary) {
       if (text == "-") {
         let operand = this.expr(node.left, out);
         if (operand < 0) { return -1; }
+        if (out[operand].typeName == "decimal") {
+          let origin = this.emit(out, "decimal", "literal:0", -1, -1);
+          return this.emit(out, "decimal", "dec:45", origin, operand);
+        }
         if (out[operand].typeName != "int") { return this.fail(index, "expected int"); }
         let zero = this.emit(out, "int", "0", -1, -1);
         return this.binary(out, "int", BinaryOp.Subtract, zero, operand);
@@ -459,13 +1395,25 @@ object MethodBody {
     if (node.kind == NodeKind.Index) {
       let address = this.element(index, out);
       if (address < 0) { return -1; }
+      if (out[address].op == "map:get") { return address; }
       return this.emit(out, out[address].typeName, "load", address, -1);
     }
     if (node.kind == NodeKind.Field) {
       if (this.nodes[node.left].kind == NodeKind.Atom) {
         if (this.tokens[this.nodes[node.left].token].kind == TokenKind.This) {
           let injection = this.member("injected", text);
-          if (injection >= 0) { return this.emit(out, this.members[injection].typeName, "service", -1, -1); }
+          if (injection >= 0) {
+            let ty = this.members[injection].typeName;
+            if (this.member("scope", ty) >= 0) { return this.emit(out, ty, "self", -1, -1); }
+            return this.emit(out, ty, "service", -1, -1);
+          }
+          let state = this.member("state:Object:App", text);
+          if (state >= 0) {
+            if (this.owner == "") {
+              let field = this.members[state];
+              return this.emit(out, field.typeName, "load", field.position, -1);
+            }
+          }
           if (this.owner == "") { return this.fail(index, "unknown injection " + text); }
         }
         let owner = this.word(node.left);
@@ -481,8 +1429,15 @@ object MethodBody {
       if (out[base].typeName.startsWith("Object:")) {
         let slot = this.privateField(index, base, out);
         if (slot < 0) { return -1; }
+        if (out[slot].typeName == "Observable:int") { return slot; }
         return this.emit(out, out[slot].typeName, "load", slot, -1);
       }
+      if (out[base].typeName == "SettledInt") {
+        if (text == "ok") { return this.emit(out, "boolean", "extract", base, 0); }
+        if (text == "value") { return this.emit(out, "int", "extract", base, 1); }
+      }
+      let deref = this.pointee(out[base].typeName);
+      if (deref != "") { base = this.emit(out, deref, "load", base, -1); }
       let field = this.member(out[base].typeName, text);
       if (field < 0) { field = this.member("inferred:" + out[base].typeName, text); }
       if (field < 0) { return this.fail(index, "unknown field"); }
@@ -490,9 +1445,180 @@ object MethodBody {
       if (member.typeName == "") { return this.fail(index, "expected struct"); }
       return this.emit(out, member.typeName, "extract", base, member.position);
     }
+    if (node.kind == NodeKind.GenericCall) {
+      if (this.nodes[node.right].left >= 0) { return this.fail(index, "expected one type"); }
+      let ty = this.nodes[node.right].right;
+      let kind = this.typeName(ty);
+      let slot = this.lookup("$" + kind);
+      if (slot >= 0) { kind = out[slot].typeName; }
+      if (this.word(ty) == "Array") {
+        let args = this.nodes[ty].left;
+        if (args < 0) { return this.fail(index, "expected array type"); }
+        let prior = this.nodes[args].left;
+        if (prior < 0) { return this.fail(index, "expected array length"); }
+        let element = this.word(this.nodes[prior].right);
+        if (element == "u32") { kind = "Array:u32:" + this.word(this.nodes[args].right); }
+        if (kind == "") { return this.fail(index, "invalid array type"); }
+        let bounds = new ArrayBounds { limit: 65536 };
+        if (bounds.lengthOf(kind) > 65536) { return this.fail(index, "unsupported array length"); }
+      } else {
+        if (this.simple(kind) == false) { return this.fail(index, "unknown layout"); }
+      }
+      if (text == "offsetOf") {
+        if (node.left < 0) { return this.fail(index, "missing field"); }
+        if (this.nodes[node.left].left >= 0) { return this.fail(index, "expected one field"); }
+        let arg = this.nodes[node.left].right;
+        if (this.nodes[arg].kind != NodeKind.Atom) { return this.fail(index, "expected field name"); }
+        if (this.tokens[this.nodes[arg].token].kind != TokenKind.StringLiteral) { return this.fail(index, "expected field name"); }
+        let key = this.word(arg);
+        let field = this.member(kind, key.substring(1, key.length() - 1));
+        if (field < 0) { return this.fail(index, "unknown layout field"); }
+        return this.emit(out, "int", "offsetOf:" + kind, 0, this.members[field].position);
+      }
+      if (node.left >= 0) { return this.fail(index, "unexpected value argument"); }
+      if (text == "sizeOf") { return this.emit(out, "int", "sizeOf:" + kind, 0, -1); }
+      if (text == "alignOf") { return this.emit(out, "int", "alignOf:" + kind, 0, -1); }
+      return this.fail(index, "unsupported generic function");
+    }
+    if (node.kind == NodeKind.GenericInvoke) {
+      if (text == "resolve") {
+        let scope = this.lookup(this.word(node.left));
+        if (scope < 0) { return this.fail(index, "expected active scope"); }
+        let packed = this.nodes[node.right];
+        if (packed.left >= 0) { return this.fail(index, "unexpected arguments"); }
+        let ty = "Object:" + this.typeName(packed.right);
+        let info = this.member("scope", ty);
+        if (info < 0) { return this.fail(index, "unknown scoped service"); }
+        if (out[scope].typeName != "Scope:" + this.members[info].typeName) { return this.fail(index, "different scope"); }
+        return this.emit(out, ty, "pointer", scope, -1);
+      }
+      let region = this.lookup(this.word(node.left));
+      if (region >= 0) {
+        if (out[region].typeName == "Arena") {
+          let args = this.nodes[node.right];
+          if (text == "map") {
+            if (args.left >= 0) { return this.fail(index, "unexpected arguments"); }
+            if (this.nodes[args.right].kind != NodeKind.TypeParams) { return this.fail(index, "expected key and value types"); }
+            let types = this.nodes[this.nodes[args.right].left];
+            let key = this.single(types.left);
+            if (key < 0) { return this.fail(index, "expected two types"); }
+            if (this.typeName(key) != "string") { return this.fail(index, "expected string key"); }
+            if (this.typeName(types.right) != "string") { return this.fail(index, "expected string value"); }
+            return this.emit(out, "Map:string", "region:map", region, -1);
+          }
+          if (text != "list") { return this.fail(index, "expected arena collection"); }
+          let ty = this.typeName(args.right);
+          if (this.width(ty) < 1) { return this.fail(index, "expected row"); }
+          for (let m = 0; m < this.members.length(); m = m + 1) {
+            if (this.members[m].owner == ty) {
+              if (this.scalarField(this.members[m].typeName) == false) { return this.fail(index, "expected plain row"); }
+            }
+          }
+          let arg = this.single(args.left);
+          if (arg < 0) { return this.fail(index, "expected capacity"); }
+          let cap = this.expr(arg, out);
+          if (cap < 0) { return -1; }
+          if (out[cap].typeName != "int") { return this.fail(index, "expected int capacity"); }
+          return this.emit(out, "List:" + ty, "region:list", region, cap);
+        }
+      }
+      if (this.word(node.left) == "Json") {
+        if (text != "decode") { return this.fail(index, "expected Json.decode"); }
+        let packed = this.nodes[node.right];
+        if (packed.left < 0) { return this.fail(index, "expected JSON text"); }
+        if (this.nodes[packed.left].left >= 0) { return this.fail(index, "expected one argument"); }
+        let kind = this.typeName(packed.right);
+        if (kind.startsWith("List:") == false) { return this.fail(index, "expected a list of records"); }
+        let row = kind.substring(5, kind.length());
+        let input = this.expr(this.nodes[packed.left].right, out);
+        if (input < 0) { return -1; }
+        if (out[input].typeName != "string") { return this.fail(index, "expected JSON string"); }
+        let chain = -1;
+        let owns = false;
+        for (let j = this.members.length() - 1; j >= 0; j = j - 1) {
+          let member = this.members[j];
+          if (member.owner == row) {
+            if (member.typeName == "string") { owns = true; }
+            else {
+              if (member.typeName != "int") {
+                if (member.typeName != "double") { return this.fail(index, "unsupported JSON field"); }
+              }
+            }
+            chain = this.emit(out, member.typeName, "json key:" + member.name, -1, chain);
+          }
+        }
+        if (owns == false) { return this.fail(index, "expected a string-bearing record"); }
+        return this.emit(out, kind, "json:decode", input, chain);
+      }
+      if (this.owner != "") { return this.fail(index, "unsupported generic caller"); }
+      let template = this.member("Object:App", text);
+      if (template < 0) { return this.fail(index, "unknown generic method"); }
+      if (this.members[template].typeName != "generic") { return this.fail(index, "expected generic method"); }
+      return this.genericCall(index, this.members[template].position, out);
+    }
     if (node.kind == NodeKind.Invoke) {
       if (this.nodes[node.left].kind == NodeKind.Atom) {
         let owner = this.word(node.left);
+        if (owner == "Json") {
+          if (text != "peekDecodeOk") { return this.fail(index, "unknown JSON operation"); }
+          if (node.right >= 0) { return this.fail(index, "expected no arguments"); }
+          let previous = out.length() - 1;
+          if (previous >= 0) {
+            if (out[previous].op == "local") { previous = out[previous].left; }
+            if (previous >= 0) {
+              if (out[previous].op == "json:decode") { return this.emit(out, "boolean", "json:ok", previous, -1); }
+            }
+          }
+          return this.fail(index, "expected preceding decode");
+        }
+        let local = this.lookup(owner);
+        if (local >= 0) {
+          if (out[local].op == "region:open") {
+            let pool = out[local].typeName;
+            let row = pool.substring(5, pool.length());
+            let arg = this.single(node.right);
+            if (arg < 0) { return this.fail(index, "expected pool argument"); }
+            let actual = this.expr(arg, out);
+            if (actual < 0) { return -1; }
+            if (text == "insert") {
+              if (out[actual].typeName != row) { return this.fail(index, "pool element mismatch"); }
+              return this.emit(out, "PoolId$" + row, "region:insert", local, actual);
+            }
+            if (out[actual].typeName != "PoolId$" + row) { return this.fail(index, "invalid handle"); }
+            if (text == "get") { return this.emit(out, row, "region:get", local, actual); }
+            if (text == "has") { return this.emit(out, "boolean", "region:has", local, actual); }
+            if (text == "remove") { return this.emit(out, "boolean", "region:remove", local, actual); }
+            return this.fail(index, "unknown pool operation");
+          }
+          if (out[local].op == "threads:atomic") { return this.atomicCall(index, local, out); }
+          if (out[local].op == "threads:scope") { return this.spawn(index, local, out); }
+          if (out[local].op == "threads:spawn") {
+            if (text != "join") { return this.fail(index, "expected join"); }
+            if (node.right >= 0) { return this.fail(index, "unexpected arguments"); }
+            let worker = out[local].right;
+            let start = out[worker].left;
+            if (out[start].typeName == "mut") {
+              let input = out[start].left;
+              for (let m = 0; m < this.active; m = m + 1) {
+                if (this.locals[m].slot == 0 - input - 3) {
+                  this.locals[m] = new Local { name: this.locals[m].name, slot: input };
+                }
+              }
+            }
+            for (let m = 0; m < this.active; m = m + 1) {
+              if (this.locals[m].slot == local) { this.locals[m] = new Local { name: this.locals[m].name, slot: -2 }; }
+            }
+            return this.emit(out, out[worker].typeName, "threads:join", local, -1);
+          }
+          if (out[local].op == "atomic slot") { return this.atomicCall(index, local, out); }
+        }
+        if (owner == "Kv") {
+          if (this.lookup(owner) == -1) {
+            let diagnostic = this.builtinError(index);
+            if (diagnostic != "") { return this.fail(index, diagnostic); }
+            return this.kvCall(index, out);
+          }
+        }
         if (this.isEnum(owner)) {
           let item = this.member(owner, text);
           if (item < 0) { return this.fail(index, "unknown variant"); }
@@ -514,12 +1640,86 @@ object MethodBody {
           }
         }
       }
+      let receiver = this.nodes[node.left];
+      if (receiver.kind == NodeKind.Invoke) {
+        let field = this.nodes[receiver.left];
+        if (field.kind == NodeKind.Field) {
+          if (this.word(field.left) == "this") {
+            let injection = this.member("injected", this.word(receiver.left));
+            if (injection >= 0) {
+              let factory = this.member(this.members[injection].typeName, this.word(node.left));
+              if (factory >= 0) {
+                if (this.members[factory].typeName == "factory") { return this.projectFactory(index, node.left, factory, out); }
+              }
+            }
+          }
+        }
+      }
       if (target < 0) { target = this.expr(node.left, out); }
       if (target < 0) { return -1; }
       let kind = out[target].typeName;
+      if (kind == "Channel:int") {
+        if (text == "receive") {
+          if (node.right >= 0) { return this.fail(index, "unexpected arguments"); }
+          return this.emit(out, "int", "threads:transfer", target, -1);
+        }
+        if (text != "send") { return this.fail(index, "expected send"); }
+        let arg = this.single(node.right);
+        if (arg < 0) { return this.fail(index, "missing channel value"); }
+        let value = this.expr(arg, out);
+        if (value < 0) { return -1; }
+        if (out[value].typeName != "int") { return this.fail(index, "expected int"); }
+        return this.emit(out, "void", "threads:transfer", target, value);
+      }
+      if (kind.startsWith("Mutex:")) {
+        if (text != "withLock") { return this.fail(index, "expected withLock"); }
+        let arg = this.single(node.right);
+        if (arg < 0) { return this.fail(index, "expected lock callback"); }
+        let worker = this.worker(arg, "lock", target, -1, out);
+        if (worker < 0) { return -1; }
+        return this.emit(out, out[worker].typeName, "threads:lock", target, worker);
+      }
+      if (kind == "Pool:threads") {
+        if (text != "forEach") { return this.fail(index, "expected forEach"); }
+        if (node.right < 0) { return this.fail(index, "missing arguments"); }
+        let arg = this.single(this.nodes[node.right].left);
+        if (arg < 0) { return this.fail(index, "missing list"); }
+        let list = this.expr(arg, out);
+        if (list < 0) { return -1; }
+        if (out[list].typeName.startsWith("List:") == false) { return this.fail(index, "expected list"); }
+        return this.parallel(index, target, list, this.nodes[node.right].right, "parallelForEach", out);
+      }
+      if (kind.startsWith("List:")) {
+        if (text.startsWith("parallel")) {
+          let zero = this.emit(out, "int", "0", -1, -1);
+          let pool = this.emit(out, "Pool:threads", "threads:pool", zero, -1);
+          return this.parallel(index, pool, target, this.single(node.right), text, out);
+        }
+      }
+      if (kind == "Observable:int") { return this.observe(index, target, out); }
+      if (kind == "Subscription:int") { return this.observe(index, target, out); }
       if (kind.startsWith("Object:")) {
         let method = this.member(kind, text);
         if (method < 0) { return this.fail(index, "unresolved method " + kind.substring(7, kind.length()) + "." + text); }
+        if (this.members[method].typeName == "dispatch") {
+          if (node.right < 0) { return this.fail(index, "missing message"); }
+          if (this.nodes[node.right].left >= 0) { return this.fail(index, "expected one message"); }
+          let request = this.expr(this.nodes[node.right].right, out);
+          if (request < 0) { return -1; }
+          let message = out[request].typeName;
+          let dispatch = this.member("dispatch:" + kind, message);
+          if (dispatch < 0) { return this.fail(index, "unknown message " + message); }
+          let handler = this.members[dispatch];
+          let handlerTarget = this.emit(out, handler.typeName, "service", -1, -1);
+          let param = this.emit(out, message, "argument", request, -1);
+          let call = handler.typeName.substring(7, handler.typeName.length()) + ".handle$." + message;
+          return this.emit(out, this.members[handler.position].typeName, "invoke:" + call, handlerTarget, param);
+        }
+        if (this.members[method].typeName == "callback") { return this.forward(index, this.members[method].position, out); }
+        if (this.members[method].typeName == "generic") {
+          if (this.owner != "") { return this.fail(index, "unsupported generic caller"); }
+          return this.genericCall(index, this.members[method].position, out);
+        }
         if (this.members[method].typeName != "method") { return this.fail(index, "expected method"); }
         let scope = kind + "." + text;
         let suffix = "$";
@@ -549,11 +1749,38 @@ object MethodBody {
           }
           return this.fail(index, "method requires an explicit return type " + text);
         }
-        return this.emit(out, this.members[result].typeName, "invoke:" + scope.substring(7, scope.length()) + suffix, target, chain);
+        let operation = "invoke:";
+        if (this.members[result].typeName == kind) { operation = "borrow:"; }
+        return this.emit(out, this.members[result].typeName, operation + scope.substring(7, scope.length()) + suffix, target, chain);
       }
+      if (kind.startsWith("Map:")) {
+        if (text != "set") { return this.fail(index, "unsupported map operation"); }
+        if (node.right < 0) { return this.fail(index, "missing map arguments"); }
+        let key = this.nodes[node.right].left;
+        if (key < 0) { return this.fail(index, "missing map value"); }
+        if (this.nodes[key].left >= 0) { return this.fail(index, "extra map arguments"); }
+        return this.mapSet(target, this.nodes[key].right, this.nodes[node.right].right, out);
+      }
+      if (kind == "decimal") { return this.decimalCall(index, target, out); }
+      if (kind == "Ref:string") { return this.stringCall(index, this.emit(out, "string", "load", target, -1), out); }
       if (kind == "string") { return this.stringCall(index, target, out); }
+      if (text == "pop") {
+        if (this.borrowedElement(index, target, out)) { return this.fail(index, "borrowed list element"); }
+        if (kind.startsWith("List:") == false) { return this.fail(index, "expected list"); }
+        if (node.right >= 0) { return this.fail(index, "unexpected arguments"); }
+        let element = kind.substring(5, kind.length());
+        if (element == "string") { return this.fail(index, "expected value list"); }
+        for (let j = 0; j < this.members.length(); j = j + 1) {
+          if (this.members[j].owner == element) {
+            if (this.members[j].typeName == "string") { return this.fail(index, "unsupported owned pop"); }
+          }
+        }
+        return this.emit(out, element, "pop", target, -1);
+      }
       if (text == "slice") {
-        if (kind.startsWith("Array:u8:") == false) { return this.fail(index, "expected byte array"); }
+        let view = "SliceU8";
+        if (kind.startsWith("Array:int:")) { view = "SliceInt"; }
+        else { if (kind.startsWith("Array:u8:") == false) { return this.fail(index, "expected array"); } }
         let last = node.right;
         if (last < 0) { return this.fail(index, "expected slice bounds"); }
         let first = this.nodes[last].left;
@@ -566,16 +1793,47 @@ object MethodBody {
         if (out[start].typeName != "int") { return this.fail(index, "expected integer start"); }
         if (out[end].typeName != "int") { return this.fail(index, "expected integer end"); }
         let bounds = this.emit(out, "void", "range", start, end);
-        return this.emit(out, "SliceU8", "slice", target, bounds);
+        return this.emit(out, view, "slice", target, bounds);
       }
       if (text == "length") {
         if (node.right >= 0) { return this.fail(index, "length takes no arguments"); }
         if (kind == "SliceU8") { return this.emit(out, "int", "slice size", target, -1); }
+        if (kind == "SliceInt") { return this.emit(out, "int", "slice size", target, -1); }
         if (kind.startsWith("Array:")) { return this.emit(out, "int", "length", target, -1); }
         if (kind.startsWith("List:")) { return this.emit(out, "int", "length", target, -1); }
       }
     }
     if (node.kind == NodeKind.Call) {
+      let foreign = this.member("c:func", text);
+      if (foreign >= 0) { return this.cCall(index, foreign, out); }
+      if (text == "CInt") { text = "i32"; }
+      if (text == "cCopy") {
+        let arg = this.single(node.left);
+        if (arg < 0) { return this.fail(index, "expected C string"); }
+        let value = this.expr(arg, out);
+        if (value < 0) { return -1; }
+        if (out[value].typeName != "C:str") { return this.fail(index, "expected C string"); }
+        return this.emit(out, "string", "c:copy", value, -1);
+      }
+      if (text == "cStrings") {
+        let chain = -1;
+        let size = 0;
+        for (let k = node.left; k >= 0; k = this.nodes[k].left) {
+          let arg = this.nodes[k].right;
+          let value = -1;
+          if (this.word(arg) == "null") { value = this.emit(out, "C:str", "null", -1, -1); }
+          else {
+            let item = this.expr(arg, out);
+            if (item < 0) { return -1; }
+            if (out[item].op.startsWith("literal:") == false) { return this.fail(index, "expected string literal"); }
+            value = this.emit(out, "C:str", "c:data", item, -1);
+          }
+          chain = this.emit(out, "C:str", "argument", value, chain);
+          size = size + 1;
+        }
+        if (size == 0) { return this.fail(index, "expected C strings"); }
+        return this.emit(out, "C:argv", "c:argv", chain, size);
+      }
       if (text == "nx_process_count") {
         if (this.native(text, "int") == false) { return this.fail(index, "invalid process count signature"); }
         if (node.left >= 0) { return this.fail(index, "expected no arguments"); }
@@ -590,8 +1848,21 @@ object MethodBody {
         if (out[arg].typeName != "int") { return this.fail(index, "expected argument index"); }
         return this.emit(out, "string", "argv", arg, -1);
       }
+      if (text == "naxus_string_eq") {
+        if (node.left < 0) { return this.fail(index, "missing argument"); }
+        let first = this.nodes[node.left].left;
+        if (first < 0) { return this.fail(index, "missing argument"); }
+        if (this.nodes[first].left >= 0) { return this.fail(index, "extra argument"); }
+        let a = this.expr(this.nodes[first].right, out);
+        if (a < 0) { return -1; }
+        let b = this.expr(this.nodes[node.left].right, out);
+        if (b < 0) { return -1; }
+        if (out[a].typeName != "string") { return this.fail(index, "expected string"); }
+        if (out[b].typeName != "string") { return this.fail(index, "expected string"); }
+        return this.emit(out, "double", "same", a, b);
+      }
       if (text == "nx_bootstrap_emit") { return this.external(index, "string/string/string/string/int", "int", out); }
-      if (text == "nx_bootstrap_link") { return this.external(index, "string/string/int/string/string/string/string/string/string/string", "int", out); }
+      if (text == "nx_bootstrap_link") { return this.external(index, "string/string/int/string", "int", out); }
       if (text == "nx_path_canonical") { return this.external(index, "string", "string", out); }
       if (text == "nx_io_size") { return this.external(index, "handle:IoFile", "int", out); }
       if (text == "nx_io_read") { return this.external(index, "handle:IoFile", "Array:u8:4096", out); }
@@ -600,6 +1871,15 @@ object MethodBody {
       if (text == "nx_io_path") { return this.ioCall(index, out); }
       if (text == "nx_io_code") { return this.ioCall(index, out); }
       if (text == "nx_io_error") { return this.ioCall(index, out); }
+      if (text == "decimal") {
+        if (node.left < 0) { return this.fail(index, "expected decimal argument"); }
+        if (this.nodes[node.left].left >= 0) { return this.fail(index, "expected one argument"); }
+        let amount = this.expr(this.nodes[node.left].right, out);
+        if (amount < 0) { return -1; }
+        if (out[amount].typeName == "int") { return this.emit(out, "decimal", "dec:int", amount, -1); }
+        if (out[amount].typeName == "string") { return this.emit(out, "decimal", "dec:parse", amount, -1); }
+        return this.fail(index, "expected int or string");
+      }
       if (text == "i64") { text = "int"; }
       let conversion = this.bits(text) > 0;
       if (text == "double") { conversion = true; }
@@ -613,7 +1893,10 @@ object MethodBody {
         if (source == text) { return value; }
         if (this.bits(source) == 0) {
           if (source != "double") { if (source != "f32") { return this.fail(index, "expected number"); } }
-          if (this.bits(text) > 0) { return this.fail(index, "unsupported float to integer cast"); }
+          if (this.bits(text) > 0) {
+            if (source == "f32") { if (text == "int") { return this.emit(out, "int", "float int", value, -1); } }
+            return this.fail(index, "unsupported float to integer cast");
+          }
         }
         return this.emit(out, text, "cast", value, -1);
       }
@@ -623,9 +1906,28 @@ object MethodBody {
     if (binary) {
       let a = this.expr(node.left, out);
       if (a < 0) { return -1; }
+      if (this.word(node.right) == "null") {
+        if (out[a].typeName.startsWith("C:handle:")) {
+          if (text == "==") { return this.emit(out, "boolean", "c:null", a, -1); }
+        }
+      }
       let b = this.expr(node.right, out);
       if (b < 0) { return -1; }
       let kind = out[a].typeName;
+      if (kind == "decimal") {
+        if (out[b].typeName != kind) { return this.fail(index, "expected decimal"); }
+        if (text == "+") { return this.emit(out, kind, "dec:43", a, b); }
+        if (text == "-") { return this.emit(out, kind, "dec:45", a, b); }
+        if (text == "*") { return this.emit(out, kind, "dec:42", a, b); }
+        if (text == "/") { return this.emit(out, kind, "dec:47", a, b); }
+        if (text == "==") { return this.emit(out, "boolean", "decimal compare:eq", a, b); }
+        if (text == "!=") { return this.emit(out, "boolean", "decimal compare:ne", a, b); }
+        if (text == "<") { return this.emit(out, "boolean", "decimal compare:slt", a, b); }
+        if (text == ">") { return this.emit(out, "boolean", "decimal compare:sgt", a, b); }
+        if (text == "<=") { return this.emit(out, "boolean", "decimal compare:sle", a, b); }
+        if (text == ">=") { return this.emit(out, "boolean", "decimal compare:sge", a, b); }
+        return this.fail(index, "unsupported decimal operator");
+      }
       if (node.kind == NodeKind.Shift) {
         let width = this.bits(kind);
         if (width == 0) { return this.fail(index, "expected integer"); }
@@ -697,6 +1999,12 @@ object MethodBody {
 
   privateField(index: int, base: int, out: List<CheckedValue>): int {
     if (out[base].op != "self") { return this.fail(index, "private field"); }
+    let shared = this.member("state:" + this.owner, this.word(index));
+    if (shared >= 0) {
+      let state = this.members[shared];
+      if (out[state.position].op.startsWith("static:")) { return state.position; }
+      return this.emit(out, state.typeName, "object address", base, state.position);
+    }
     let field = this.member(this.owner, this.word(index));
     if (field < 0) { return this.fail(index, "unknown object field"); }
     let kind = this.members[field].typeName;
@@ -704,9 +2012,255 @@ object MethodBody {
     return this.emit(out, kind, "object address", base, this.members[field].position);
   }
 
+  decimalCall(index: int, target: int, out: List<CheckedValue>): int {
+    let method = this.word(index);
+    let last = this.nodes[index].right;
+    if (last < 0) { return this.fail(index, "missing rounding mode"); }
+    let rounding = this.nodes[last].right;
+    let field = this.nodes[rounding];
+    if (field.kind != NodeKind.Field) { return this.fail(index, "expected RoundingMode"); }
+    if (this.word(field.left) != "RoundingMode") { return this.fail(index, "expected RoundingMode"); }
+    let name = this.word(rounding);
+    let mode = "";
+    if (name == "HalfUp") { mode = "1"; }
+    if (name == "HalfEven") { mode = "2"; }
+    if (name == "Down") { mode = "3"; }
+    if (name == "Up") { mode = "4"; }
+    if (name == "Floor") { mode = "5"; }
+    if (name == "Ceiling") { mode = "6"; }
+    if (name == "HalfDown") { mode = "7"; }
+    if (mode == "") { return this.fail(index, "invalid rounding mode"); }
+    let places = this.nodes[last].left;
+    if (places < 0) { return this.fail(index, "missing precision"); }
+    let first = this.nodes[places].left;
+    let divisor = -1;
+    if (method == "round") {
+      if (first >= 0) { return this.fail(index, "round expects two arguments"); }
+      divisor = this.emit(out, "decimal", "literal:1", -1, -1);
+    } else {
+      if (method != "divide") { return this.fail(index, "unknown decimal method"); }
+      if (first < 0) { return this.fail(index, "missing divisor"); }
+      if (this.nodes[first].left >= 0) { return this.fail(index, "divide expects three arguments"); }
+      divisor = this.expr(this.nodes[first].right, out);
+      if (divisor < 0) { return -1; }
+      if (out[divisor].typeName != "decimal") { return this.fail(index, "expected decimal divisor"); }
+    }
+    let scale = this.expr(this.nodes[places].right, out);
+    if (scale < 0) { return -1; }
+    if (out[scale].typeName != "int") { return this.fail(index, "expected integer scale"); }
+    let args = this.emit(out, "void", "range", divisor, scale);
+    return this.emit(out, "decimal", "dec:round" + mode, target, args);
+  }
+
+  memoryOrder(index: int): string {
+    let node = this.nodes[index];
+    if (node.kind != NodeKind.Field) { return ""; }
+    if (this.nodes[node.left].kind != NodeKind.Atom) { return ""; }
+    if (this.word(node.left) != "MemoryOrder") { return ""; }
+    let order = this.word(index);
+    if (order == "Relaxed") { return "monotonic"; }
+    if (order == "Acquire") { return "acquire"; }
+    if (order == "Release") { return "release"; }
+    if (order == "AcqRel") { return "acq_rel"; }
+    if (order == "SeqCst") { return "seq_cst"; }
+    return "";
+  }
+
+  atomicCall(index: int, slot: int, out: List<CheckedValue>): int {
+    let name = this.word(index);
+    let kind = out[slot].typeName;
+    let op = "";
+    let count = 1;
+    let orders = 1;
+    if (name == "load") { op = "load"; count = 0; }
+    if (name == "store") { op = "store"; }
+    if (name == "exchange") { op = "xchg"; }
+    if (name == "fetchAnd") { op = "and"; }
+    if (name == "fetchOr") { op = "or"; }
+    if (name == "fetchXor") { op = "xor"; }
+    if (kind == "int") {
+      if (name == "fetchAdd") { op = "add"; }
+      if (name == "fetchSub") { op = "sub"; }
+    }
+    if (name == "compareExchange") { op = "cmpxchg"; count = 2; orders = 2; }
+    if (op == "") { return this.failAt(this.statementStart, "Atomic の操作または型が不正です"); }
+    let args = new List<int> {};
+    for (let p = this.nodes[index].right; p >= 0; p = this.nodes[p].left) { args.add(this.nodes[p].right); }
+    let extra = args.length() - count;
+    if (extra < 0) { return this.failAt(this.statementStart, "Atomic の引数個数が不正です"); }
+    if (extra > orders) { return this.failAt(this.statementStart, "Atomic の引数個数が不正です"); }
+    let order = "seq_cst";
+    if (extra > 0) { order = this.memoryOrder(args[extra - 1]); }
+    if (order == "") { return this.failAt(this.statementStart, "MemoryOrder の定数を指定してください"); }
+    let invalid = "Atomic のメモリ順序が不正です";
+    if (op == "load") {
+      if (order == "release") { return this.failAt(this.statementStart, invalid); }
+      if (order == "acq_rel") { return this.failAt(this.statementStart, invalid); }
+    }
+    if (op == "store") {
+      if (order == "acquire") { return this.failAt(this.statementStart, invalid); }
+      if (order == "acq_rel") { return this.failAt(this.statementStart, invalid); }
+      kind = "void";
+    }
+    if (op == "cmpxchg") {
+      let fallback = order;
+      if (order == "release") { fallback = "monotonic"; }
+      if (order == "acq_rel") { fallback = "acquire"; }
+      let failure = fallback;
+      if (extra == 2) { failure = this.memoryOrder(args[0]); }
+      if (failure == "") { return this.failAt(this.statementStart, "MemoryOrder の定数を指定してください"); }
+      if (failure != fallback) {
+        if (failure != "monotonic") {
+          if (failure != "acquire") { return this.failAt(this.statementStart, invalid); }
+          if (fallback != "seq_cst") { return this.failAt(this.statementStart, invalid); }
+        }
+      }
+      order = order + " " + failure;
+    }
+    let chain = -1;
+    for (let j = args.length() - 1; j >= extra; j = j - 1) {
+      let value = this.expr(args[j], out);
+      if (value < 0) { return -1; }
+      if (out[value].typeName != out[slot].typeName) { return this.failAt(this.statementStart, "Atomic の値の型が一致しません"); }
+      chain = this.emit(out, "void", "argument", value, chain);
+    }
+    return this.emit(out, kind, "atomic:" + op + " " + order, slot, chain);
+  }
+
+  kvCall(index: int, out: List<CheckedValue>): int {
+    let method = this.word(index);
+    let args = this.nodes[index].right;
+    let arity = "Kv." + method + " はキー 1 引数です（string）";
+    if (method == "set") { arity = "Kv.set はキーと値の 2 引数です（いずれも string）"; }
+    if (args < 0) { return this.fail(index, arity); }
+    let first = args;
+    if (method == "set") {
+      first = this.nodes[args].left;
+      if (first < 0) { return this.fail(index, arity); }
+    }
+    if (this.nodes[first].left >= 0) { return this.fail(index, arity); }
+    let key = this.expr(this.nodes[first].right, out);
+    if (key < 0) { return -1; }
+    if (out[key].typeName != "string") {
+      if (method == "set") { return this.fail(index, "Kv.set の第1引数は string です"); }
+      return this.fail(index, "Kv." + method + " の引数は string です");
+    }
+    if (method == "get") { return this.emit(out, "string", "kv:get", key, -1); }
+    if (method == "del") { return this.emit(out, "double", "kv:del", key, -1); }
+    if (method != "set") { return this.fail(index, "unknown Kv method"); }
+    let value = this.expr(this.nodes[args].right, out);
+    if (value < 0) { return -1; }
+    if (out[value].typeName != "string") { return this.fail(index, "Kv.set の第2引数は string です"); }
+    return this.emit(out, "double", "kv:set", key, value);
+  }
+
+  region(index: int, out: List<CheckedValue>): int {
+    if (this.owner != "") { return this.fail(index, "expected entry scope"); }
+    let node = this.nodes[index];
+    let args = node.right;
+    let kind = "Arena";
+    let size = 0;
+    if (this.word(node.left) == "Pool") {
+      if (node.kind != NodeKind.GenericInvoke) { return this.fail(index, "expected pool element"); }
+      let packed = this.nodes[args];
+      let ty = this.typeName(packed.right);
+      if (this.width(ty) <= 0) { return this.fail(index, "unknown pool row"); }
+      for (let m = 0; m < this.members.length(); m = m + 1) {
+        if (this.members[m].owner == ty) {
+          if (this.scalarField(this.members[m].typeName) == false) { return this.fail(index, "expected plain row"); }
+        }
+      }
+      kind = "Pool:" + ty;
+      args = packed.left;
+      if (args < 0) { return this.fail(index, "missing pool arguments"); }
+      let n = this.single(this.nodes[args].left);
+      if (n < 0) { return this.fail(index, "expected capacity"); }
+      size = this.expr(n, out);
+      if (size < 0) { return -1; }
+      if (out[size].typeName != "int") { return this.fail(index, "expected integer capacity"); }
+    } else {
+      if (this.single(args) < 0) { return this.fail(index, "expected arena callback"); }
+    }
+    let fn = this.nodes[this.nodes[args].right];
+    if (fn.kind != NodeKind.Lambda) { return this.fail(index, "expected lambda"); }
+    let param = this.single(fn.left);
+    if (param < 0) { return this.fail(index, "expected region name"); }
+    if (this.nodes[fn.right].kind != NodeKind.Block) { return this.fail(index, "expected callback body"); }
+    let saved = this.active;
+    let region = this.emit(out, kind, "region:open", size, -1);
+    this.bind(this.word(param), region);
+    if (this.block(this.nodes[fn.right].left, out, 1) < 0) { return -1; }
+    this.active = saved;
+    for (let j = region + 1; j < out.length(); j = j + 1) {
+      if (out[j].op == "region:map") {
+        if (out[j].left == region) { this.emit(out, "void", "region:drop", j, -1); }
+      }
+    }
+    return this.emit(out, "void", "region:close", region, -1);
+  }
+
   effect(index: int, out: List<CheckedValue>): int {
     let node = this.nodes[index];
+    if (node.kind == NodeKind.GenericInvoke) {
+      if (this.word(index) == "withScope") {
+        let target = this.expr(node.left, out);
+        if (target < 0) { return -1; }
+        if (out[target].typeName != "Object:AppScope") { return this.fail(index, "expected AppScope"); }
+        let args = this.nodes[node.right];
+        let callback = this.single(args.left);
+        if (callback < 0) { return this.fail(index, "expected scope callback"); }
+        let fn = this.nodes[callback];
+        if (fn.kind != NodeKind.Lambda) { return this.fail(index, "expected lambda"); }
+        let param = this.single(fn.left);
+        if (param < 0) { return this.fail(index, "expected scope variable"); }
+        if (this.nodes[fn.right].kind != NodeKind.Block) { return this.fail(index, "expected scope body"); }
+        let saved = this.active;
+        let scope = this.emit(out, "Scope:" + this.typeName(args.right), "scope", 0, -1);
+        this.bind(this.word(param), scope);
+        if (this.block(this.nodes[fn.right].left, out, 1) < 0) { return -1; }
+        this.active = saved;
+        return this.emit(out, "void", "scope end", scope, -1);
+      }
+    }
+    if (node.kind == NodeKind.Invoke) {
+      if (this.word(node.left) == "Thread") {
+        if (this.word(index) != "scope") { return this.fail(index, "expected thread scope"); }
+        let callback = this.single(node.right);
+        if (callback < 0) { return this.fail(index, "missing scope callback"); }
+        let fn = this.nodes[callback];
+        if (fn.kind != NodeKind.Lambda) { return this.fail(index, "expected lambda"); }
+        let param = this.single(fn.left);
+        if (param < 0) { return this.fail(index, "expected one parameter"); }
+        if (this.nodes[fn.right].kind != NodeKind.Block) { return this.fail(index, "missing scope block"); }
+        let saved = this.active;
+        let scope = this.emit(out, "Thread:scope", "threads:scope", 0, -1);
+        this.bind(this.word(param), scope);
+        if (this.block(this.nodes[fn.right].left, out, 1) < 0) { return -1; }
+        this.active = saved;
+        return this.emit(out, "void", "threads:leave", scope, -1);
+      }
+      if (this.word(node.left) == "Parallel") {
+        if (this.word(index) != "invoke") { return this.fail(index, "expected Parallel.invoke"); }
+        let scope = this.emit(out, "Thread:scope", "threads:scope", 0, -1);
+        for (let p = node.right; p >= 0; p = this.nodes[p].left) {
+          let callback = this.worker(this.nodes[p].right, "spawn", -1, scope, out);
+          if (callback < 0) { return -1; }
+          this.emit(out, "Job:int", "threads:spawn", scope, callback);
+        }
+        return this.emit(out, "void", "threads:leave", scope, -1);
+      }
+    }
+    if (this.word(index) == "with") {
+      if (node.kind == NodeKind.Invoke) {
+        if (this.word(node.left) == "Arena") { return this.region(index, out); }
+      }
+      if (node.kind == NodeKind.GenericInvoke) {
+        if (this.word(node.left) == "Pool") { return this.region(index, out); }
+      }
+    }
+    if (node.kind == NodeKind.Await) { return this.waitFor(node.left, out); }
     if (node.kind == NodeKind.Call) {
+      if (this.member("c:func", this.word(index)) >= 0) { return this.expr(index, out); }
       if (this.word(index) == "nx_io_write") { return this.external(index, "handle:IoFile/SliceU8", "void", out); }
       if (this.word(index) == "nx_io_write_line") { return this.external(index, "handle:IoFile/string", "void", out); }
       if (this.word(index) == "nx_io_close") { return this.ioCall(index, out); }
@@ -717,11 +2271,17 @@ object MethodBody {
       if (this.nodes[node.left].kind == NodeKind.Field) {
         let base = this.expr(this.nodes[node.left].left, out);
         if (base < 0) { return -1; }
-        slot = this.privateField(node.left, base, out);
+        if (out[base].typeName.startsWith("Object:")) { slot = this.privateField(node.left, base, out); }
+        else { slot = this.address(node.left, true, out); }
+      }
+      if (this.nodes[node.left].kind == NodeKind.Unary) {
+        slot = this.address(node.left, true, out);
       }
       if (this.nodes[node.left].kind == NodeKind.Index) {
         slot = this.element(node.left, out);
         if (slot >= 0) {
+          if (out[slot].op == "map:get") { return this.fail(index, "use Map.set"); }
+          if (this.sharedElement(slot, out)) { return this.fail(index, "shared array is read-only"); }
           if (out[slot].op == "slice index") { return this.fail(index, "read-only slice"); }
           if (out[out[slot].left].typeName == "List:string") { return this.fail(index, "unsupported string list replacement"); }
         }
@@ -731,6 +2291,7 @@ object MethodBody {
       if (rhs < 0) { return -1; }
       let kind = out[slot].typeName;
       if (kind != out[rhs].typeName) { return this.fail(index, "assignment type mismatch"); }
+      if (out[slot].op == "atomic slot") { return this.fail(index, "use atomic store"); }
       if (out[slot].op == "address") {
         if (out[out[slot].left].typeName.startsWith("List:")) {
           // An RHS call can grow the list. Reacquire the slot after evaluation.
@@ -743,8 +2304,8 @@ object MethodBody {
     }
     if (node.kind == NodeKind.Invoke) {
       if (this.word(index) == "log") {
-        if (this.nodes[node.left].kind != NodeKind.Atom) { return this.fail(index, "expected console"); }
-        if (this.word(node.left) != "console") { return this.fail(index, "expected console"); }
+        if (this.nodes[node.left].kind != NodeKind.Atom) { return this.expr(index, out); }
+        if (this.word(node.left) != "console") { return this.expr(index, out); }
         if (node.right < 0) { return this.fail(index, "missing argument"); }
         let args = new List<int> {};
         for (let i = node.right; i >= 0; i = this.nodes[i].left) { args.add(this.nodes[i].right); }
@@ -752,7 +2313,10 @@ object MethodBody {
         for (let j = args.length() - 1; j >= 0; j = j - 1) {
           let message = this.expr(args[j], out);
           if (message < 0) { return -1; }
-          if (out[message].typeName != "string") {
+          let printable = false;
+          if (out[message].typeName == "string") { printable = true; }
+          if (out[message].typeName == "decimal") { printable = true; }
+          if (printable == false) {
             let kind = out[message].typeName;
             if (kind == "f32") { message = this.emit(out, "double", "cast", message, -1); }
             else {
@@ -770,7 +2334,9 @@ object MethodBody {
       if (this.word(index) == "add") {
         let base = this.expr(node.left, out);
         if (base < 0) { return -1; }
+        if (this.borrowedElement(index, base, out)) { return this.fail(index, "borrowed list element"); }
         let kind = out[base].typeName;
+        if (kind.startsWith("Object:")) { return this.expr(index, out); }
         if (kind.startsWith("List:") == false) { return this.fail(index, "expected List"); }
         if (node.right < 0) { return this.fail(index, "expected one argument"); }
         if (this.nodes[node.right].left >= 0) { return this.fail(index, "expected one argument"); }
@@ -793,13 +2359,149 @@ object MethodBody {
     for (let i = 0; i < this.members.length(); i = i + 1) {
       if (this.members[i].owner == kind) {
         if (this.members[i].typeName.startsWith("List:")) { return false; }
+        if (this.members[i].typeName.startsWith("Object:")) {
+          if (this.members[i].typeName != "Object:IoStatus") { return false; }
+        }
       }
     }
     return true;
   }
 
+  unpack(index: int, out: List<CheckedValue>): int {
+    let pattern = this.nodes[index];
+    let input = pattern.right;
+    let group = -1;
+    let settled = false;
+    if (this.nodes[input].kind == NodeKind.Await) {
+      if (this.asynchronous == 0) { return this.fail(index, "expected async method"); }
+      let call = this.nodes[this.nodes[input].left];
+      if (call.kind != NodeKind.Invoke) { return this.fail(index, "expected task group"); }
+      if (this.word(call.left) != "Task") { return this.fail(index, "expected Task"); }
+      if (this.word(this.nodes[input].left) == "allSettled") { settled = true; }
+      else { if (this.word(this.nodes[input].left) != "all") { return this.fail(index, "expected Task.all"); } }
+      let arg = this.single(call.right);
+      if (arg < 0) { return this.fail(index, "expected task collection"); }
+      input = arg;
+      group = this.emit(out, "Task:group", "task:new", 0, -1);
+    }
+    let source = this.nodes[input];
+    let array = this.tokens[pattern.token].kind == TokenKind.LBracket;
+    for (let cursor = pattern.left; cursor >= 0; cursor = this.nodes[cursor].left) {
+      let binding = this.nodes[cursor].right;
+      for (let prior = this.nodes[cursor].left; prior >= 0; prior = this.nodes[prior].left) {
+        if (this.word(binding) == this.word(this.nodes[prior].right)) {
+          return this.failAt(this.tokens[this.nodes[binding].token + 1].start, "分割代入の名前が重複しています");
+        }
+      }
+    }
+    if (array) {
+      if (source.kind != NodeKind.ArrayLiteral) { return this.failAt(this.statementStart, "分割代入の形または個数が一致しません"); }
+    } else {
+      if (source.kind != NodeKind.Anonymous) { return this.failAt(this.statementStart, "分割代入の形または個数が一致しません"); }
+    }
+    // Evaluate in source order before any binding becomes visible.
+    let items = new List<int> {};
+    let values = new List<int> {};
+    for (let i = source.left; i >= 0; i = this.nodes[i].left) { items.add(this.nodes[i].right); }
+    for (let j = items.length() - 1; j >= 0; j = j - 1) {
+      let expr = items[j];
+      if (array == false) {
+        for (let k = j + 1; k < items.length(); k = k + 1) {
+          if (this.word(items[k]) == this.word(expr)) { return this.failAt(this.statementStart, "フィールドが重複しています"); }
+        }
+        expr = this.nodes[expr].left;
+      }
+      let value = -1;
+      if (group >= 0) { value = this.enqueue(expr, group, false, out); }
+      else { value = this.expr(expr, out); }
+      if (value < 0) { return -1; }
+      let kind = out[value].typeName;
+      if (kind.contains(":")) { return this.fail(expr, "unsupported pattern resource"); }
+      if (kind != "string") {
+        if (this.scalarField(kind) == false) { return this.fail(expr, "unsupported pattern value"); }
+      }
+      values.add(value);
+    }
+    if (group >= 0) { this.emit(out, "int", "task:wait", group, 0); }
+    let count = 0;
+    for (let n = pattern.left; n >= 0; n = this.nodes[n].left) {
+      let name = this.word(this.nodes[n].right);
+      if (this.lookup(name) != -1) { return this.fail(index, "duplicate binding"); }
+      let pos = count;
+      if (array == false) {
+        pos = -1;
+        for (let field = 0; field < items.length(); field = field + 1) {
+          if (this.word(items[field]) == name) { pos = field; }
+        }
+      }
+      if (pos < 0) { return this.failAt(this.statementStart, "フィールド " + name + " がありません"); }
+      if (pos >= values.length()) { return this.failAt(this.statementStart, "分割代入の形または個数が一致しません"); }
+      let selected = values[values.length() - pos - 1];
+      if (group >= 0) {
+        if (settled) { selected = this.emit(out, "SettledInt", "task:settled", group, selected); }
+        else { selected = this.emit(out, "int", "task:result", group, selected); }
+      }
+      let local = this.emit(out, out[selected].typeName, "local", selected, -1);
+      this.bind(name, local);
+      count = count + 1;
+    }
+    if (array) {
+      if (count != items.length()) { return this.failAt(this.statementStart, "分割代入の形または個数が一致しません"); }
+    }
+    return count;
+  }
+
+  // main always returns a numeric status, even when run returns text.
+  entryResult(result: int, out: List<CheckedValue>): int {
+    if (this.hooks("after", out) < 0) { return -1; }
+    if (this.lifecycle("close", out) < 0) { return -1; }
+    let kind = out[result].typeName;
+    if (this.resultType == "") { this.resultType = kind; }
+    if (kind != this.resultType) {
+      let names = new CallDiagnostics { method: "run" };
+      return this.failAt(this.offset, "class App.run(): return の型が一致しません（" + names.display(this.resultType) + " と " + names.display(kind) + "）");
+    }
+    if (kind == "string") {
+      this.emit(out, "void", "log", result, -1);
+      return this.emit(out, "double", "0.0", -1, -1);
+    }
+    if (kind != "double") { return this.failAt(-1, "App.run() の戻りは double または string である必要があります"); }
+    return result;
+  }
+
   statement(index: int, out: List<CheckedValue>, depth: int): int {
     let node = this.nodes[index];
+    if (node.kind == NodeKind.Yield) {
+      if (this.methodIndex < 0) { return this.fail(index, "yield outside generator"); }
+      if (this.nodes[this.methodIndex].kind != NodeKind.Generator) { return this.fail(index, "expected generator"); }
+      let val = this.expr(node.left, out);
+      if (val < 0) { return -1; }
+      if (out[val].typeName != "int") { return this.fail(index, "expected int stream item"); }
+      return this.emit(out, "void", "task:yield", val, -1);
+    }
+    if (node.kind == NodeKind.ForAwait) {
+      if (this.asynchronous == 0) { return this.fail(index, "expected async method"); }
+      let group = this.emit(out, "Task:group", "task:new", 0, -1);
+      let stream = this.enqueue(node.left, group, true, out);
+      if (stream < 0) { return -1; }
+      let start = this.emit(out, "void", "loop", -1, -1);
+      let next = this.emit(out, "int", "task:wait", group, 2);
+      let more = this.binary(out, "boolean", BinaryOp.Equal, next, stream);
+      this.emit(out, "void", "test", start, more);
+      let slot = this.emit(out, "int", "local", this.emit(out, "int", "task:result", group, next), -1);
+      let saved = this.active;
+      this.bind(this.word(index), slot);
+      if (this.block(this.nodes[node.right].left, out, depth + 1) < 0) { return -1; }
+      this.active = saved;
+      return this.emit(out, "void", "repeat", start, -1);
+    }
+    if (node.kind == NodeKind.Block) { return this.block(node.left, out, depth + 1); }
+    if (node.kind == NodeKind.Unsafe) {
+      this.unsafeDepth = this.unsafeDepth + 1;
+      let status = this.block(this.nodes[node.left].left, out, depth + 1);
+      this.unsafeDepth = this.unsafeDepth - 1;
+      return status;
+    }
     if (node.kind == NodeKind.Statement) { return this.effect(node.left, out); }
     if (node.kind == NodeKind.Match) { return this.matchArms(index, out, false, depth); }
     if (node.kind == NodeKind.Return) {
@@ -807,10 +2509,19 @@ object MethodBody {
       if (this.resultType.startsWith("List:")) { return this.fail(index, "unsupported early list transfer"); }
       let result = this.expr(node.left, out);
       if (result < 0) { return -1; }
+      if (this.owner == "") {
+        let status = this.entryResult(result, out);
+        if (status < 0) { return -1; }
+        return this.emit(out, "double", "return", status, -1);
+      }
+      if (this.resultType == "") { if (out[result].typeName == "string") { this.resultType = "string"; } }
+      if (this.hooks("after", out) < 0) { return -1; }
       if (out[result].typeName != this.resultType) { return this.fail(index, "return type mismatch"); }
+      if (this.escapes(result, out)) { return this.fail(index, "borrow escapes local scope"); }
       return this.emit(out, this.resultType, "return", result, -1);
     }
     if (node.kind == NodeKind.Throw) { return this.raiseError(node.left, out); }
+    if (node.kind == NodeKind.Pattern) { return this.unpack(index, out); }
     if (node.kind == NodeKind.Let) {
       let name = this.word(index);
       if (this.lookup(name) != -1) {
@@ -818,6 +2529,62 @@ object MethodBody {
         return this.fail(index, "duplicate local " + name);
       }
       if (node.right < 0) { return this.fail(index, "missing initializer"); }
+      if (this.nodes[node.right].kind == NodeKind.Lambda) {
+        if (node.left < 0) { return this.fail(index, "expected function type"); }
+        let ty = this.typeName(node.left);
+        if (this.alias(ty) < 0) { return this.fail(index, "unknown function type"); }
+        return this.bind(name, this.emit(out, ty, "lambda", -1, node.right));
+      }
+      if (this.nodes[node.right].kind == NodeKind.NewCall) {
+        let init = this.nodes[node.right];
+        if (this.typeName(init.left) == "Subject$int") {
+          if (init.right >= 0) { return this.fail(index, "unexpected subject arguments"); }
+          if (this.owner != "") { return this.fail(index, "subject outside entry"); }
+          let cell = this.emit(out, "Observable:int", "rx:source", 0, -1);
+          return this.bind(name, this.emit(out, "Observable:int", "local", cell, -1));
+        }
+        let ctor = this.nodes[node.right];
+        let constructorType = this.typeName(ctor.left);
+        let channel = constructorType == "Channel$int";
+        let shared = constructorType.startsWith("Mutex$");
+        if (channel) { shared = true; }
+        if (constructorType == "ThreadPool") { shared = true; }
+        if (shared) {
+          let arg = this.single(ctor.right);
+          if (arg < 0) { return this.fail(index, "expected initializer"); }
+          let actual = this.expr(arg, out);
+          if (actual < 0) { return -1; }
+          let ty = out[actual].typeName;
+          let op = "threads:pool";
+          let kind = "Pool:threads";
+          if (constructorType.startsWith("Mutex$")) {
+            if (this.width(ty) < 1) { return this.fail(index, "expected plain value"); }
+            if (constructorType != "Mutex$" + ty) { return this.fail(index, "mutex type mismatch"); }
+            op = "threads:mutex";
+            kind = "Mutex:" + ty;
+          } else {
+            if (ty != "int") { return this.fail(index, "expected capacity"); }
+            if (channel) { op = "threads:channel"; kind = "Channel:int"; }
+          }
+          let storage = this.emit(out, kind, op, actual, -1);
+          return this.bind(name, this.emit(out, kind, "local", storage, -1));
+        }
+        if (this.word(node.right) == "Atomic") {
+          if (node.left >= 0) { return this.fail(index, "expected inferred atomic"); }
+          let ty = this.typeName(ctor.left);
+          if (ty != "Atomic$int") {
+            if (ty != "Atomic$boolean") { return this.fail(index, "unsupported atomic element"); }
+          }
+          if (ctor.right < 0) { return this.fail(index, "expected atomic initializer"); }
+          if (this.nodes[ctor.right].left >= 0) { return this.fail(index, "expected one argument"); }
+          let initial = this.expr(this.nodes[ctor.right].right, out);
+          if (initial < 0) { return -1; }
+          let element = out[initial].typeName;
+          if (ty != "Atomic$" + element) { return this.fail(index, "atomic type mismatch"); }
+          let storage = this.emit(out, element, "atomic slot", initial, -1);
+          return this.bind(name, storage);
+        }
+      }
       let value = -1;
       if (this.nodes[node.right].kind == NodeKind.New) { value = this.construct(node.right, out); }
       else {
@@ -840,11 +2607,25 @@ object MethodBody {
           return this.fail(index, "initializer type mismatch");
         }
       }
+      if (out[value].op == "threads:spawn") { return this.bind(name, value); }
       if (kind == "void") { return this.fail(index, "expected value"); }
       if (kind == "handle:IoFile") { return this.fail(index, "borrowed handle cannot escape"); }
       if (kind == "SliceU8") { return this.fail(index, "unsupported slice storage"); }
+      if (kind == "SliceInt") { return this.fail(index, "unsupported slice storage"); }
       let resource = false;
       if (kind.contains(":")) { resource = true; }
+      if (this.pointee(kind) != "") { resource = false; }
+      if (out[value].op.startsWith("rx:pipe:")) { return this.bind(name, value); }
+      if (kind == "Observable:int") { resource = false; }
+      if (kind == "Subscription:int") { resource = false; }
+      if (kind.startsWith("C:")) {
+        if (out[value].op.startsWith("c:call:") == false) { return this.fail(index, "cannot copy C resource"); }
+        resource = false;
+      }
+      if (out[value].op == "threads:join") { resource = false; }
+      if (kind == "Pointer:int") { resource = false; }
+      if (out[value].op == "region:map") { resource = false; }
+      if (out[value].op == "region:list") { resource = false; }
       if (out[value].op == "native:nx_io_read") { resource = false; }
       if (resource) {
         if (depth > 0) {
@@ -854,11 +2635,13 @@ object MethodBody {
         }
         if (this.owner != "") {
           if (kind.startsWith("List:") == false) {
-            if (kind.startsWith("Object:") == false) { return this.fail(index, "unsupported method allocation"); }
+            if (kind.startsWith("Object:") == false) { if (kind.startsWith("Map:") == false) { return this.fail(index, "unsupported method allocation"); } }
           }
         }
         let fresh = this.nodes[node.right].kind == NodeKind.New;
         if (this.nodes[node.right].kind == NodeKind.ArrayLiteral) { fresh = true; }
+        if (out[value].op == "list") { fresh = true; }
+        if (out[value].op == "json:decode") { fresh = true; }
         if (out[value].op.startsWith("invoke:")) { fresh = true; }
         if (fresh == false) {
           if (kind.startsWith("List:")) {
@@ -1035,6 +2818,7 @@ object MethodBody {
     if (this.nodes[last].kind == NodeKind.Throw) {
       if (this.raiseError(this.nodes[last].left, out) < 0) { return -1; }
       // The throw branches to cleanup. Its continuation has no predecessors.
+      if (this.owner == "") { return this.emit(out, "double", "zeroinitializer", -1, -1); }
       return this.emit(out, this.resultType, "zeroinitializer", -1, -1);
     }
     if (this.nodes[last].kind == NodeKind.Match) { return this.matchArms(last, out, true, 0); }
@@ -1042,21 +2826,34 @@ object MethodBody {
       if (this.owner == "") { return this.failAt(this.offset, "class App.run(): return がないか、return の型を決定できません"); }
       return this.fail(last, "expected return");
     }
-    let result = this.expr(this.nodes[last].left, out);
+    let returned = this.nodes[last].left;
+    let result = -1;
+    if (this.nodes[returned].kind == NodeKind.New) {
+      if (this.resultType.startsWith("Object:")) { result = this.construct(returned, out); }
+    }
+    if (result < 0) {
+      if (this.reason != "") { return -1; }
+      result = this.expr(returned, out);
+    }
     if (result < 0) { return -1; }
     if (this.owner != "") {
+      if (this.hooks("after", out) < 0) { return -1; }
+      if (this.escapes(result, out)) { return this.fail(last, "borrow escapes local scope"); }
       if (this.resultType == "") {
         let inferred = out[result].typeName;
         let scalar = false;
         if (inferred == "double") { scalar = true; }
         if (inferred == "int") { scalar = true; }
         if (inferred == "boolean") { scalar = true; }
+        if (inferred == "decimal") { scalar = true; }
         if (inferred == "string") { scalar = true; }
         if (scalar == false) { return this.fail(last, "expected explicit result type"); }
         this.resultType = inferred;
       }
       if (out[result].typeName != this.resultType) { return this.fail(last, "expected " + this.resultType + " result"); }
       if (this.resultType.startsWith("Object:")) {
+        if (out[result].op == "self") { return result; }
+        if (out[result].op == "object") { this.emit(out, this.resultType, "transfer", result, -1); return result; }
         if (out[result].op.startsWith("invoke:")) { this.emit(out, this.resultType, "transfer", result, -1); return result; }
         if (out[result].op != "load") { return this.fail(last, "expected owned local object"); }
         let slot = out[result].left;
@@ -1076,9 +2873,7 @@ object MethodBody {
       }
       return result;
     }
-    if (out[result].typeName == "string") { return this.fail(last, "unsupported string entry result"); }
-    if (out[result].typeName != "double") { return this.failAt(-1, "App.run() の戻りは double または string である必要があります"); }
-    return result;
+    return this.entryResult(result, out);
   }
 
   // Keep the phase and offset through nested calls. A handler is optional.
@@ -1149,11 +2944,14 @@ object MethodBody {
   }
 
   simple(kind: string): boolean {
+    if (kind == "Observable:int") { return true; }
+    if (this.pointee(kind) != "") { return true; }
     if (this.bits(kind) > 0) { return true; }
     if (kind == "f32") { return true; }
     if (kind == "boolean") { return true; }
     if (kind == "string") { return true; }
     if (kind == "double") { return true; }
+    if (kind == "decimal") { return true; }
     if (kind == "SliceU8") { return true; }
     if (this.isEnum(kind)) { return true; }
     return this.width(kind) > 0;
@@ -1163,9 +2961,20 @@ object MethodBody {
     for (let i = 0; i < root; i = i + 1) {
       let item = this.nodes[i];
       let method = item.kind == NodeKind.Method;
+      if (item.kind == NodeKind.AsyncMethod) { method = true; }
+      if (item.kind == NodeKind.Generator) { method = true; }
       if (i == entryIndex) { method = false; }
       if (method) {
+        let declaration = this.member(this.owner, this.word(i));
+        if (declaration >= 0) {
+          if (this.members[declaration].typeName == "callback") { method = false; }
+        }
+      }
+      if (method) { if (this.nodes[item.left].token >= 0) { method = false; } }
+      if (method) {
         this.methodIndex = i;
+        this.asynchronous = 0;
+        if (item.kind != NodeKind.Method) { this.asynchronous = 1; }
         let name = this.owner + "." + this.word(i);
         let info = -1;
         for (let m = 1; m < this.members.length(); m = m + 1) {
@@ -1193,13 +3002,27 @@ object MethodBody {
             } else {
               if (this.simple(this.resultType) == false) {
                 if (this.resultType.startsWith("Array:u8:") == false) {
-                if (this.transferable(this.resultType) == false) { return this.fail(i, "unsupported result " + this.resultType); }
+                if (this.resultType != this.owner) {
+                  if (this.transferable(this.resultType) == false) { return this.fail(i, "unsupported result " + this.resultType); }
+                }
               }
               }
             }
           }
         }
         let start = this.emit(out, this.resultType, "method:" + name.substring(7, name.length()) + this.members[info].name, -1, -1);
+        for (let k = 0; k < this.members.length(); k = k + 1) {
+          if (this.members[k].owner == "recover") {
+            if (this.members[k].position == i) {
+              let target = this.members[k].typeName;
+              let handler = this.member(target + ".error", "$.IoError");
+              if (handler < 0) { return this.fail(i, "missing IoError overload"); }
+              if (this.resultType != "string") { return this.fail(i, "expected string recovery"); }
+              if (this.members[handler].typeName != "string") { return this.fail(i, "incompatible error handler"); }
+              this.emit(out, "void", "recover:" + target.substring(7, target.length()) + ".error$.IoError", -1, -1);
+            }
+          }
+        }
         this.active = 0;
         for (let j = info - this.members[info].position; j < info; j = j + 1) {
           let param = this.members[j];
@@ -1216,14 +3039,20 @@ object MethodBody {
           let slot = this.emit(out, param.typeName, "local", arg, -1);
           this.bind(param.name, slot);
         }
+        if (this.hooks("before", out) < 0) { return -1; }
         let body = this.nodes[item.right].left;
         let result = -1;
+        if (item.kind == NodeKind.Generator) {
+          if (this.block(body, out, 0) < 0) { return -1; }
+          result = this.emit(out, "int", "0", -1, -1);
+        } else {
         if (this.resultType == "void") {
           if (this.block(body, out, 0) < 0) { return -1; }
         } else {
           if (body < 0) { return this.fail(i, "expected body"); }
           result = this.check(body, out);
           if (result < 0) { return -1; }
+        }
         }
         if (infer) {
           let header = out[start];

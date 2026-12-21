@@ -34,6 +34,34 @@ The default survey fails on false accepts, tool or runtime failures, output diff
 and selected regressions. Other over-rejections and diagnostic differences remain visible
 in the report. A successful survey does not certify full compatibility.
 
+The run list includes decimal and atomic operations, object transfer, references,
+views, scoped allocation, layout, JSON collections, CQRS, async and reactive
+pipelines, threads and a foreign library. The FFI test compiles the sample
+C implementation separately. The driver does not infer arbitrary user libraries.
+
+### Native application tests
+
+On macOS arm64, build the compiler profiles and LLVM backend first. With
+PostgreSQL tools on PATH and Homebrew libpq and OpenSSL 3 installed, run
+the [application tests](../scripts/bootstrap/test-applications.py) from the repository root.
+
+```sh
+mise run check-bootstrap-applications
+```
+
+The test builds ten applications with each Naxus driver. It uses temporary
+source and SDK copies, loopback ports and a new Unix-socket-only database.
+It tests HTTP routing, interceptors, JSON, WebSocket text and binary frames,
+SSE, PostgreSQL session reset, transactions, CQRS and JSON Lines export.
+These entries remain compile-only in the portable survey.
+
+The [service analysis](src/semantic/application/application.nx) resolves
+providers, requests and query columns in Naxus. The [emitter](src/codegen/llvm/application-emitter.nx)
+generates calls into [request-local runtime helpers](../runtime/naxus_application.h).
+The current subset expects literal ports, supported provider configurations
+and known field layouts. General async, borrow checking, native library
+discovery and arbitrary application graphs still have gaps.
+
 ### Driver arguments
 
 The third argument selects the directory containing `@naxus`. Use a fresh output filename.
@@ -45,6 +73,9 @@ The line protocol is internal and assumes paths without line breaks.
 
 - [Loading](src/source/README.md) supports relative files, official packages and directory imports. The graph is local to one run. The current loader limits import depth to 128 and checks names across the reachable program.
 - [Checking](src/semantic/README.md) supports double results, integer locals, branches, loops, enum matches with a single string or ByteChunk payload variant, double fields and inline byte arrays in records, and fixed int and u8 arrays. The compiler also supports integer shifts, bitwise operators, f32 arithmetic, nonempty int and u8 array literals, byte slice reads and fixed byte array results. The current array limit is 65,536 elements. Lists support integers, strings and records containing integers, enum tags and strings. Inserting or returning a record copies its strings.
+- Destructuring evaluates literal elements in source order. Array patterns require the same number of values. Object patterns select fields by name.
+- Structs with one type parameter can store scalars and flat scalar records. Entry-class generic calls support a single type parameter, scalar and read-only `Slice<u8>` or `Slice<int>` arguments, and a scalar return expression with an optional early guard. Type arguments can be inferred or explicit. Nested generic calls inside a generic body are unsupported.
+- `Kv.set`, `Kv.get` and `Kv.del` select the KV runtime during native linking. The compiler copies the borrowed result of `get` before another operation can invalidate it. A string result from `App.run()` is printed before cleanup.
 - Methods on the entry class and injected services support exact overloads by argument count and type. The checker infers int, double, boolean and string results from a final return expression. Recursive calls require an explicit result type. Calls to helpers with inferred results need the checked signature before use. The compiler also supports nested constructor injection and transfer of freshly created local lists. An owned list can move between local bindings outside branches and loops. Calls borrow the receiver. The interceptor handles syntax errors and IoStatus failures.
 - [LLVM](src/codegen/llvm/README.md) emits executable IR. The [native driver](src/native/README.md) selects the runtime sources, invokes the SDK LLVM backend and requests the final link. The reader fixture exercises native text open, read, status, close and release via the official I/O declarations.
 
@@ -55,7 +86,7 @@ Use `mise run structure -- load --package naxus-self` to locate files. The same 
 On macOS arm64 run `mise run check-bootstrap-stages` from the repository root.
 The test builds Stage 1 with Rust, copies the source and SDK inputs into a new
 temporary tree, and uses macOS sandbox-exec to deny access to the checkout
-and Rust tools for subsequent builds. The printed evidence directory contains
+and Rust tools for subsequent builds. It also checks JSON list execution and HTTP linking. The printed evidence directory contains
 `report.json`, the original products and the output of the common test applications.
 
 For a single build use `naxus build <entry> <sdk-root> <new-directory> [--release]`

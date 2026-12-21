@@ -26,6 +26,131 @@ class Handlers {
     return -1;
   }
 
+  // Resolve imported compose methods with direct method references, or a
+  // ClassRef and a string-valued tag. The resulting hooks are checked again
+  // against the service overloads before the method body is lowered.
+  compose(graph: SourceGraph, nodes: List<Node>, attrs: int, method: int, out: List<CheckedValue>): boolean {
+    let source = graph.source(0);
+    let tokens = graph.tokens(0);
+    let hooks = 0;
+    for (let k = attrs; k >= 0; k = nodes[k].left) {
+      let attr = nodes[nodes[k].right];
+      let file = this.target(graph, 0, this.word(source, tokens, attr));
+      if (file < 0) { return false; }
+      let decl = graph.nodes(file);
+      let text = graph.source(file);
+      let words = graph.tokens(file);
+      let root = decl.length() - 1;
+      if (decl[root].kind == NodeKind.File) { root = decl[root].right; }
+      if (decl[root].kind != NodeKind.Decorated) { return false; }
+      if (this.word(text, words, decl[decl[decl[root].left].right]) != "decorator") { return false; }
+      if (attr.left < 0) { return false; }
+      let actuals = nodes[attr.left].left;
+      let ctor = -1;
+      let target = -1;
+      for (let j = 0; j < root; j = j + 1) {
+        if (decl[j].kind == NodeKind.Constructor) { ctor = decl[j].left; }
+        if (decl[j].kind == NodeKind.Method) {
+          if (this.word(text, words, decl[j]) == "compose") {
+            let params = decl[decl[j].left].left;
+            if (params < 0) { return false; }
+            target = decl[params].right;
+          }
+        }
+      }
+      if (ctor < 0) { return false; }
+      if (target >= 0) {
+        let tag = "";
+        for (let j = 0; j < root; j = j + 1) {
+          if (decl[j].kind == NodeKind.Invoke) {
+            if (this.word(text, words, decl[j]) == "has") {
+              if (decl[j].right < 0) { return false; }
+              tag = this.word(text, words, decl[decl[decl[j].right].right]);
+            }
+          }
+        }
+        let hasTag = false;
+        let label = "";
+        for (let a = attrs; a >= 0; a = nodes[a].left) {
+          let annotation = nodes[nodes[a].right];
+          if (this.word(source, tokens, annotation) == tag) {
+            let values = nodes[annotation.left].left;
+            if (values < 0) { return false; }
+            let arg = nodes[nodes[values].right];
+            if (tokens[arg.token].kind != TokenKind.StringLiteral) { return false; }
+            let raw = this.word(source, tokens, arg);
+            label = raw.substring(1, raw.length() - 1);
+            hasTag = true;
+          }
+        }
+        for (let j = 0; j < root; j = j + 1) {
+          let call = decl[j];
+          if (call.kind == NodeKind.Invoke) {
+            if (this.word(text, words, decl[call.left]) == this.word(text, words, decl[target])) {
+              let action = this.word(text, words, call);
+              if (action != "getDecorators") {
+                if (action != "before") { if (action != "after") { return false; } }
+                if (call.right < 0) { return false; }
+                let args = decl[call.right];
+                let key = args.right;
+                let payload = "";
+                let enabled = true;
+                if (args.left >= 0) {
+                  key = decl[args.left].right;
+                  if (this.word(text, words, decl[args.right]) == "name") {
+                    if (hasTag) { enabled = false; }
+                    payload = this.word(source, tokens, nodes[method]);
+                  } else { enabled = hasTag; payload = label; }
+                }
+                if (decl[key].kind == NodeKind.Atom) {
+                  let alias = this.word(text, words, decl[key]);
+                  for (let m = 0; m < j; m = m + 1) {
+                    if (decl[m].kind == NodeKind.Let) {
+                      if (this.word(text, words, decl[m]) == alias) { key = decl[m].right; }
+                    }
+                  }
+                }
+                if (decl[key].kind != NodeKind.Field) { return false; }
+                let property = this.word(text, words, decl[key]);
+                let receiver = decl[decl[key].left];
+                let owner = "";
+                let op = "";
+                let arg = actuals;
+                for (let formal = ctor; formal >= 0; formal = decl[formal].left) {
+                  if (arg < 0) { return false; }
+                  let actual = nodes[nodes[arg].right];
+                  let param = decl[decl[formal].right];
+                  let name = this.word(text, words, param);
+                  if (property == name) {
+                    if (actual.kind != NodeKind.Field) { return false; }
+                    owner = this.word(source, tokens, nodes[actual.left]);
+                    op = this.word(source, tokens, actual);
+                  }
+                  if (receiver.kind == NodeKind.Field) {
+                    if (this.word(text, words, receiver) == name) {
+                      owner = this.word(source, tokens, actual);
+                      op = property;
+                    }
+                  }
+                  arg = nodes[arg].left;
+                }
+                if (arg >= 0) { return false; }
+                if (owner == "") { return false; }
+                if (enabled) {
+                  let pos = method;
+                  if (this.word(source, tokens, nodes[method]) == "run") { pos = -1; }
+                  out.add(new CheckedValue { binary: BinaryOp.None, op: "hook:" + action + ":" + owner + "." + op, typeName: payload, left: -1, right: pos });
+                  hooks = hooks + 1;
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    return hooks > 0;
+  }
+
   resolve(graph: SourceGraph, tokens: List<Token>, nodes: List<Node>, members: int, attrs: int, out: List<CheckedValue>): boolean {
     if (nodes[attrs].left >= 0) { return false; }
     let source = graph.source(0);
@@ -116,20 +241,25 @@ class Handlers {
       let second = nodes[body].left;
       if (second < 0) { return false; }
       let first = nodes[second].left;
-      if (first < 0) { return false; }
-      if (nodes[first].left >= 0) { return false; }
-      let a = this.logged(source, tokens, nodes, nodes[first].right, name);
-      let b = this.logged(source, tokens, nodes, nodes[second].right, name);
-      let pair = a + ":" + b;
-      if (a.startsWith("literal:")) {
-        if (b != "offset") { return false; }
-        if (kind == "IoError") { return false; }
-        out.add(new CheckedValue { binary: BinaryOp.None, typeName: kind, op: "prefix:" + a.substring(8, a.length()), left: -1, right: -1 });
+      if (kind == "DecimalError") {
+        if (first >= 0) { return false; }
+        if (this.logged(source, tokens, nodes, nodes[second].right, name) != "code") { return false; }
       } else {
-        if (kind == "IoError") {
-          if (pair != "operation:path") { return false; }
+        if (first < 0) { return false; }
+        if (nodes[first].left >= 0) { return false; }
+        let a = this.logged(source, tokens, nodes, nodes[first].right, name);
+        let b = this.logged(source, tokens, nodes, nodes[second].right, name);
+        let pair = a + ":" + b;
+        if (a.startsWith("literal:")) {
+          if (b != "offset") { return false; }
+          if (kind == "IoError") { return false; }
+          out.add(new CheckedValue { binary: BinaryOp.None, typeName: kind, op: "prefix:" + a.substring(8, a.length()), left: -1, right: -1 });
         } else {
-          if (pair != "phase:offset") { return false; }
+          if (kind == "IoError") {
+            if (pair != "operation:path") { return false; }
+          } else {
+            if (pair != "phase:offset") { return false; }
+          }
         }
       }
       for (let j = 0; j < out.length(); j = j + 1) {

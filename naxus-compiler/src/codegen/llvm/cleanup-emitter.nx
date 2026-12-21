@@ -31,6 +31,11 @@ class CleanupEmitter {
     let code = "";
     for (let j = 0; j < values.length(); j = j + 1) {
       let field = values[j];
+      if (field.op == "string field") {
+        if (field.typeName == kind) {
+          code = code + "call void @drop.text(ptr " + name + ", i64 " + this.format.id(field.right) + ") ";
+        }
+      }
       if (field.op == "file field") {
         if (field.typeName == kind) {
           code = code + "call void @drop.file(ptr " + name + ", i64 " + this.format.id(field.right) + ") ";

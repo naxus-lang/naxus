@@ -30,6 +30,17 @@ PROBES = {
     "diagnostics/multiline": 'let a = new Array<int, 3> {};\n  let label = "語"; return double(a[6 * 2]);',
     "diagnostics/annotation": 'let label = "語";\n    let flag: boolean = 3; return 0.0;',
     "diagnostics/console": 'console.trace("x"); return 0.0;',
+    "diagnostics/pattern-duplicate": "let [x, x] = [2, 3]; return 0.0;",
+    "diagnostics/pattern-length": "let [x] = [2, 3]; return 0.0;",
+    "diagnostics/pattern-missing": "let {x} = {y: 2}; return 0.0;",
+    "diagnostics/pattern-field": "let {x} = {x: 2, x: 3}; return 0.0;",
+    "diagnostics/kv-type": 'Kv.set("x", 1); return 0.0;',
+    "diagnostics/kv-count": 'Kv.get("x", "y"); return 0.0;',
+    "diagnostics/entry-type": 'if (true) { return 3.0; } return "other";',
+    "patterns/text": 'let [x, y] = ["first", "second"]; if (true) { return y; } return x;',
+    "patterns/order": "let {b, a} = {a: 4.0, b: 2.0}; let [x, y] = [b, a]; return x * 10.0 + y;",
+    "kv/snapshot": 'Kv.set("k", "old"); let old = Kv.get("k"); Kv.set("k", "new"); '
+                   'console.log(Kv.get("k")); Kv.del("k"); return old;',
     "arrays/zero": "let a = new Array<int, 0> {}; return double(a.length());",
     "arrays/bounds": "let a = new Array<int, 3> {}; return double(a[3]);",
     "arrays/negative": "let a = new Array<int, 3> {}; return double(a[-1]);",
@@ -53,6 +64,19 @@ IO_ERRORS = {
     "invalid-input/pcm": ("examples/io/pcm/main.nx", "audio.pcm", b"\x01"),
 }
 RUN = set(IO_ERRORS) | {"examples/compiler-mini/main.nx", "examples/compiler-mini/file/main.nx",
+       "examples/async/main.nx", "examples/async-clock/main.nx", "examples/async-state/main.nx",
+       "examples/async-events/main.nx",
+       "examples/projection/main.nx", "examples/ffi/main.nx", "examples/io/fallback/main.nx", "examples/compose/main.nx",
+       "examples/threads/main.nx", "examples/thread-ownership/main.nx", "examples/parallel/main.nx",
+       "examples/reactive/main.nx", "examples/reactive-async/main.nx",
+       "examples/reactive-di/main.nx", "examples/reactive-window/main.nx",
+       "examples/di-scopes/main.nx", "examples/allocators/main.nx", "examples/views/main.nx", "examples/references/main.nx",
+       "examples/atomic/main.nx", "examples/decimal/main.nx", "spec/primitives/6",
+       "examples/object/main.nx", "examples/cqrs/main.nx", "examples/generic-factory/main.nx",
+       "examples/map/main.nx", "examples/json-list/main.nx", "examples/layout/main.nx",
+       "examples/generic-methods/main.nx", "spec/analysis/0", "generics/shadow",
+       "examples/generics/main.nx", "patterns/order", "patterns/text", "generics/multiple", "kv/snapshot",
+       "examples/destructure/main.nx", "examples/kv/main.nx",
        "examples/numeric/main.nx", "examples/arrays/main.nx", "examples/io/pcm/main.nx",
        "spec/primitives/4", "numeric/bits", "numeric/casts", "arrays/literal",
        "examples/compiler-mini/self/src/main.nx", "examples/cqrs-basic/main.nx",
@@ -114,6 +138,15 @@ def cases(tmp):
         if imports:
             (entry.parent / "row.nx").write_text("struct Row { x: double; active: boolean; count: int; label: string; }")
         yield name, entry
+    name = "generics/shadow"
+    yield name, write(tmp, name, "class App { choose<T>(x: T, y: T): T { return x; } "
+                      "run() { let x = 11; let y = this.choose<int>(42, x); return double(y + x); } }")
+    name = "generics/multiple"
+    entry = write(tmp, name, "import { Box } from './box.nx'; class App { run() { "
+                  "let x = new Box<int> { value: 2 }; let y = new Box<double> { value: 3.0 }; "
+                  "return double(x.value) + y.value; } }")
+    (entry.parent / "box.nx").write_text("struct Box<T> { value: T; }")
+    yield name, entry
     for name, body in PROBES.items():
         yield name, write(tmp, name, "class App { run() { " + body + " } }")
     # Only literal, self-contained main files, never evaluate Rust expressions.
@@ -149,9 +182,25 @@ def execute(ir, name, profile):
     work = ir.parent / "work"
     work.mkdir()
     runtime = ["runtime/naxus_rt.c", "runtime/naxus_list.c"]
+    if name in ("examples/map/main.nx", "examples/json-list/main.nx") or name.startswith(("maps/", "json/")):
+        runtime.append("runtime/naxus_map.c")
+    if name == "examples/json-list/main.nx" or name.startswith("json/"):
+        runtime.append("runtime/naxus_json.c")
+    if name == "examples/allocators/main.nx" or name.startswith("regions/"):
+        runtime.extend(["runtime/naxus_memory.c", "runtime/naxus_map.c"])
+    if name.startswith(("examples/thread", "examples/parallel/", "threads/")):
+        runtime.append("runtime/naxus_threads.c")
+    if name.startswith(("examples/reactive", "reactive/")):
+        runtime.extend(["runtime/naxus_reactive.c", "runtime/naxus_rx_pool.c", "runtime/naxus_observers.c"])
+    if name.startswith(("examples/async", "examples/reactive", "async/", "reactive/")):
+        runtime.extend(["runtime/naxus_async.c", "runtime/naxus_tasks.c", "runtime/naxus_switch.S"])
+    if name == "examples/kv/main.nx" or name.startswith("kv/"):
+        runtime.append("runtime/naxus_kv.c")
     flags = ["-O2" if profile == "release" else "-O0"]
     if name == "examples/compiler-mini/self/src/main.nx":
         shutil.copyfile(ROOT / "examples/compiler-mini/self/input.nx", work / "input.nx")
+    if name == "examples/io/fallback/main.nx":
+        (work / "default.txt").write_bytes(b"fallback")
     if name == "examples/io/main.nx":
         (work / "packet.bin").write_bytes(bytes(range(256)) * 17)
     if name == "examples/io/pcm/main.nx":
@@ -162,14 +211,25 @@ def execute(ir, name, profile):
         _, filename, data = IO_ERRORS[name]
         (work / filename).write_bytes(data)
     if name in IO_ERRORS or name in ("examples/compiler-mini/file/main.nx", "examples/io/pcm/main.nx",
-                                     "examples/io/main.nx", "examples/compiler-mini/self/src/main.nx"):
+                                     "examples/io/fallback/main.nx", "examples/io/main.nx", "examples/compiler-mini/self/src/main.nx"):
         runtime.append("scripts/io/track-io.c")
         if sys.platform == "darwin":
             flags.append("-liconv")
     if profile == "debug":
+        if "runtime/naxus_threads.c" in runtime:
+            flags.append("-DNX_TRACK_THREADS")
         instrument(ir)
         flags.extend(["-fsanitize=address", "-include", "scripts/track-alloc.h", "scripts/track-alloc.c"])
     clang = ["xcrun", "clang"] if sys.platform == "darwin" else ["clang"]
+    if name == "examples/ffi/main.nx":
+        # The foreign library owns strdup/free. Instrument its memory accesses,
+        # and leave its allocator outside the Naxus allocation counter.
+        obj = ir.with_suffix(".o")
+        extra = ["-fsanitize=address"] if profile == "debug" else []
+        foreign = run([*clang, flags[0], *extra, "-c", "examples/ffi/demo.c", "-o", obj])
+        if foreign.returncode:
+            return {"error": "link", "detail": foreign.stderr.decode(errors="replace")}
+        runtime.append(obj)
     exe = ir.with_suffix("")
     link = run([*clang, "-Wno-override-module", *flags, ir, *runtime, "-o", exe])
     if link.returncode:
@@ -243,7 +303,17 @@ def survey(name, entry, folder):
     return {"results": results, "status": {p: compare(results["rust"], results[p]) for p in PROFILES[1:]}}
 
 
+# These applications need network or database fixtures to run. The isolated
+# integration suite exercises them separately from the portable survey.
+SERVICES = {f"examples/{app}/main.nx" for app in (
+    "http", "routing", "interceptors", "web", "web-pg", "pg", "pg-http",
+    "cqrs-strict", "cqrs-strict/export", "cqrs-strict/http",
+)}
+
+
 def regression(name, status):
+    if name in SERVICES:
+        return status != "compile-match"
     if name in RUN:
         return status != "run-match"
     if name.startswith("diagnostics/") or name == "examples/di-scopes/invalid/main.nx":

@@ -1,0 +1,355 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { Declarations } from './declarations.nx';
+import { ServiceBody } from './service-body.nx';
+import { ServiceIr } from './service-ir.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+
+class Application {
+  constructor(private decl: Declarations, private body: ServiceBody, private ir: ServiceIr, private diagnostics: Diagnostics) {}
+
+  option(g: SourceGraph, f: int, name: string): string {
+    let method = this.decl.find(g, f, this.decl.body(g, f), name);
+    if (method < 0) { return ""; }
+    let body = g.nodeAt(f, method).right;
+    if (body < 0) { return ""; }
+    let stmt = this.decl.single(g, f, g.nodeAt(f, body).left);
+    if (stmt < 0) { return ""; }
+    if (g.nodeAt(f, stmt).kind != NodeKind.Return) { return ""; }
+    return g.wordAt(f, g.nodeAt(f, stmt).left);
+  }
+
+  settings(g: SourceGraph, out: List<CheckedValue>, name: string, reader: int): int {
+    let f = g.named(name);
+    if (f < 0) { return 0; }
+    let value = this.decl.literal(this.option(g, f, "conninfo"));
+    if (value == "") { return -1; }
+    return this.ir.two(out, "void", "settings", this.ir.text(out, value), this.ir.number(out, reader));
+  }
+
+  // Providers are evaluated before accepting a request, never in a worker.
+  provider(g: SourceGraph, f: int, call: int, out: List<CheckedValue>): int {
+    let provider = g.wordAt(f, call);
+    let arg = this.decl.single(g, f, g.nodeAt(f, call).left);
+    if (arg < 0) { return -1; }
+    let config = g.named(g.wordAt(f, arg));
+    if (config < 0) { return -1; }
+    if (provider == "provideHttp") {
+      let method = this.decl.find(g, config, this.decl.body(g, config), "configure");
+      if (method < 0) { return -1; }
+      let body = g.nodeAt(config, g.nodeAt(config, method).right).left;
+      let stmt = this.decl.single(g, config, body);
+      if (stmt < 0) { return -1; }
+      let limits = g.nodeAt(config, stmt).left;
+      if (g.wordAt(config, limits) != "limits") { return -1; }
+      let args = new List<int> {};
+      for (let p = g.nodeAt(config, limits).right; p >= 0; p = g.nodeAt(config, p).left) { args.add(g.nodeAt(config, p).right); }
+      if (args.length() != 4) { return -1; }
+      let first = out.length();
+      for (let i = 3; i >= 0; i = i - 1) {
+        let n = this.body.expr(g, config, args[i], first, out);
+        if (n < 0) { return -1; }
+        if (out[n].typeName != "int") { return -1; }
+      }
+      return this.ir.emit(out, "void", "limits", first, -1);
+    }
+    if (provider == "providePostgres") {
+      let info = this.ir.text(out, this.decl.literal(this.option(g, config, "conninfo")));
+      let limit = this.option(g, config, "limit");
+      let pending = this.option(g, config, "pending");
+      let timeout = this.option(g, config, "timeout");
+      if (this.digits(limit) == false) { return -1; }
+      if (this.digits(pending) == false) { return -1; }
+      if (this.digits(timeout) == false) { return -1; }
+      this.ir.emit(out, "int", "num:" + limit, -1, -1);
+      this.ir.emit(out, "int", "num:" + pending, -1, -1);
+      this.ir.emit(out, "int", "num:" + timeout, -1, -1);
+      return this.ir.emit(out, "void", "database", info, -1);
+    }
+    return -1;
+  }
+
+  digits(text: string): boolean {
+    if (text == "") { return false; }
+    for (let i = 0; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) < 48) { return false; }
+      if (text.codePointAt(i) > 57) { return false; }
+    }
+    return true;
+  }
+
+  module(g: SourceGraph, f: int, attr: int, controllers: List<int>, out: List<CheckedValue>, depth: int): int {
+    if (depth > 32) { return -1; }
+    let arg = this.decl.argument(g, f, attr);
+    if (arg < 0) { return -1; }
+    let config = g.nodeAt(f, arg);
+    if (config.kind != NodeKind.Anonymous) { return -1; }
+    for (let p = config.left; p >= 0; p = g.nodeAt(f, p).left) {
+      let field = g.nodeAt(f, p).right;
+      let key = g.wordAt(f, field);
+      let list = g.nodeAt(f, g.nodeAt(f, field).left);
+      if (list.kind != NodeKind.ArrayLiteral) { return -1; }
+      for (let j = list.left; j >= 0; j = g.nodeAt(f, j).left) {
+        let item = g.nodeAt(f, j).right;
+        if (key == "providers") {
+          if (this.provider(g, f, item, out) < 0) { return -1; }
+        } else {
+          if (key != "imports") { return -1; }
+          let file = g.named(g.wordAt(f, item));
+          if (file < 0) { return -1; }
+          let nested = this.decl.attribute(g, file, this.decl.root(g, file), "Module");
+          if (nested < 0) { controllers.add(file); }
+          else { if (this.module(g, file, nested, controllers, out, depth + 1) < 0) { return -1; } }
+        }
+      }
+    }
+    return 0;
+  }
+
+  role(g: SourceGraph, name: string, key: string): string {
+    let f = g.named(name);
+    if (f < 0) { return ""; }
+    let method = this.decl.find(g, f, this.decl.body(g, f), "describe");
+    if (method < 0) { return ""; }
+    let ret = this.decl.single(g, f, g.nodeAt(f, g.nodeAt(f, method).right).left);
+    if (ret < 0) { return ""; }
+    let ctor = g.nodeAt(f, g.nodeAt(f, ret).left);
+    if (ctor.kind != NodeKind.New) { return ""; }
+    if (g.wordAt(f, ctor.left) != "RouteRole") { return ""; }
+    let field = this.decl.find(g, f, ctor.right, key);
+    if (field < 0) { return ""; }
+    return this.decl.literal(g.wordAt(f, g.nodeAt(f, field).left));
+  }
+
+  hooks(g: SourceGraph, f: int, index: int, out: List<CheckedValue>): int {
+    let hook = this.decl.attribute(g, f, index, "UseInterceptor");
+    if (hook < 0) { return 0; }
+    let target = g.named(g.wordAt(f, this.decl.argument(g, f, hook)));
+    if (target < 0) { return -1; }
+    return this.ir.emit(out, "void", "hook", target, -1);
+  }
+
+  route(g: SourceGraph, f: int, decorated: int, router: int, prefix: string, out: List<CheckedValue>): int {
+    let verb = "";
+    let path = "";
+    let stream = "";
+    for (let p = g.nodeAt(f, decorated).left; p >= 0; p = g.nodeAt(f, p).left) {
+      let attr = g.nodeAt(f, p).right;
+      let name = g.wordAt(f, attr);
+      let http = this.role(g, name, "method");
+      if (http != "") {
+        if (verb != "") { return -1; }
+        verb = http;
+        stream = this.role(g, name, "stream");
+        let url = this.decl.argument(g, f, attr);
+        if (url < 0) { return -1; }
+        path = prefix + this.decl.literal(g.wordAt(f, url));
+      }
+    }
+    if (verb == "") { return -1; }
+    for (let j = 0; j < out.length(); j = j + 1) {
+      if (out[j].op == "route") { if (out[j].typeName == verb + " " + path) { return -1; } }
+    }
+    let method = this.decl.inner(g, f, decorated);
+    this.ir.emit(out, verb + " " + path, "route", f, method);
+    let sig = g.nodeAt(f, g.nodeAt(f, method).left);
+    let kind = "";
+    if (sig.left >= 0) {
+      let param = this.decl.single(g, f, sig.left);
+      if (param < 0) { return -1; }
+      kind = g.wordAt(f, g.nodeAt(f, param).left);
+    }
+    let binding = 0;
+    if (kind == "int") { binding = 1; }
+    if (kind == "string") { binding = 2; }
+    let uri = this.ir.text(out, path);
+    let http = this.ir.text(out, verb);
+    let request = this.ir.zero(out, "HttpRequest", "request");
+    let matched = -1;
+    if (router < 0) {
+      matched = this.ir.three(out, "boolean", "match", http, uri, this.ir.number(out, binding));
+    } else {
+      let actuals = new List<int> {};
+      actuals.add(this.ir.text(out, kind));
+      actuals.add(uri);
+      actuals.add(http);
+      actuals.add(request);
+      let select = this.body.method(g, router, "matches", actuals, out);
+      matched = this.body.invoke(g, router, select, actuals, out);
+    }
+    if (matched < 0) { return -1; }
+    let test = this.ir.emit(out, "void", "if", matched, -1);
+    if (this.hooks(g, 0, this.decl.root(g, 0), out) < 0) { return -1; }
+    if (this.hooks(g, f, this.decl.root(g, f), out) < 0) { return -1; }
+    if (this.hooks(g, f, decorated, out) < 0) { return -1; }
+    if (this.body.notify(g, out, "before") < 0) { return -1; }
+    let tx = this.decl.attribute(g, f, decorated, "Transactional") >= 0;
+    if (tx) { this.ir.zero(out, "void", "begin"); }
+    if (stream == "sse") { this.ir.zero(out, "void", "sse"); }
+    if (kind == "WebSocketConnection") { this.ir.zero(out, "void", "ws"); }
+    let args = new List<int> {};
+    if (kind == "HttpRequest") { args.add(request); }
+    if (kind == "WebSocketConnection") { args.add(this.ir.emit(out, kind, "num:0", -1, -1)); }
+    if (binding > 0) { args.add(this.ir.two(out, kind, "parameter", uri, this.ir.number(out, binding))); }
+    let response = this.body.invoke(g, f, method, args, out);
+    if (response < 0) { return -1; }
+    if (kind == "WebSocketConnection") { this.ir.zero(out, "void", "ws_close"); }
+    if (stream == "") { if (out[response].typeName != "HttpResponse") { return -1; } }
+    if (tx) { this.ir.one(out, "void", "end", this.ir.number(out, 0)); }
+    if (this.body.notify(g, out, "after") < 0) { return -1; }
+    this.ir.emit(out, "void", "result", response, -1);
+    return this.ir.emit(out, "void", "end", test, -1);
+  }
+
+  routes(g: SourceGraph, f: int, out: List<CheckedValue>): int {
+    let root = this.decl.root(g, f);
+    let annotation = this.decl.attribute(g, f, root, "Controller");
+    let prefix = this.decl.literal(g.wordAt(f, this.decl.argument(g, f, annotation)));
+    let router = -1;
+    let custom = this.decl.attribute(g, f, root, "UseRouter");
+    if (custom >= 0) {
+      router = g.named(g.wordAt(f, this.decl.argument(g, f, custom)));
+      if (router < 0) { return -1; }
+    }
+    // AST sequences are stored in reverse. Register routes in source order
+    // so that a later /:parameter cannot shadow an earlier static path.
+    let methods = new List<int> {};
+    for (let j = this.decl.body(g, f); j >= 0; j = g.nodeAt(f, j).left) {
+      let member = g.nodeAt(f, j).right;
+      if (g.nodeAt(f, member).kind == NodeKind.Decorated) { methods.add(member); }
+    }
+    let count = methods.length();
+    if (count < 1) { return -1; }
+    for (let i = count - 1; i >= 0; i = i - 1) {
+      if (this.route(g, f, methods[i], router, prefix, out) < 0) { return -1; }
+    }
+    if (router >= 0) {
+      let req = this.ir.zero(out, "HttpRequest", "request");
+      let fallback = this.body.handler(g, out, router, "fallback", req);
+      if (fallback < 0) { return -1; }
+      this.ir.emit(out, "void", "result", fallback, -1);
+    }
+    return count;
+  }
+
+  lower(g: SourceGraph, run: int, method: int, op: string, port: string, serve: int, out: List<CheckedValue>): int {
+    this.ir.emit(out, port, op, -1, -1);
+    if (this.settings(g, out, "PgSettings", 0) < 0) { return -1; }
+    if (this.settings(g, out, "QuerySettings", 1) < 0) { return -1; }
+    if (op == "command") {
+      if (this.hooks(g, 0, run, out) < 0) { return -1; }
+      let tx = this.decl.attribute(g, 0, run, "Transactional") >= 0;
+      if (tx) { this.ir.zero(out, "void", "begin"); }
+      let args = new List<int> {};
+      let result = this.body.invoke(g, 0, method, args, out);
+      if (result < 0) { return -1; }
+      if (out[result].typeName != "double") { return -1; }
+      if (tx) { this.ir.one(out, "void", "end", this.ir.number(out, 0)); }
+      this.ir.emit(out, "void", "result", result, -1);
+    } else {
+      let controllers = new List<int> {};
+      if (op == "web") {
+        let attr = this.decl.attribute(g, 0, this.decl.root(g, 0), "Application");
+        if (this.module(g, 0, attr, controllers, out, 0) < 0) { return -1; }
+      } else {
+        let pair = g.nodeAt(0, g.nodeAt(0, serve).right);
+        let target = g.named(this.decl.dependency(g, 0, g.wordAt(0, pair.right)));
+        if (target < 0) { return -1; }
+        if (this.decl.attribute(g, target, this.decl.root(g, target), "HttpCompose") >= 0) {
+          for (let p = this.decl.body(g, target); p >= 0; p = g.nodeAt(target, p).left) {
+            let ctor = g.nodeAt(target, g.nodeAt(target, p).right);
+            if (ctor.kind == NodeKind.Constructor) {
+              for (let k = ctor.left; k >= 0; k = g.nodeAt(target, k).left) {
+                let param = g.nodeAt(target, g.nodeAt(target, k).right);
+                let file = g.named(g.wordAt(target, param.left));
+                if (file < 0) { return -1; }
+                controllers.add(file);
+              }
+            }
+          }
+        } else { controllers.add(target); }
+      }
+      if (controllers.length() < 1) { return -1; }
+      for (let j = controllers.length() - 1; j >= 0; j = j - 1) {
+        if (this.routes(g, controllers[j], out) < 0) { return -1; }
+      }
+    }
+    return this.ir.emit(out, "Application", "application", -1, -1);
+  }
+
+  check(g: SourceGraph, out: List<CheckedValue>): int {
+    let root = this.decl.root(g, 0);
+    if (g.nodeAt(0, this.decl.inner(g, 0, root)).kind != NodeKind.Class) { return -2; }
+    let run = -1;
+    let method = -1;
+    for (let p = this.decl.body(g, 0); p >= 0; p = g.nodeAt(0, p).left) {
+      let item = g.nodeAt(0, p).right;
+      let inner = this.decl.inner(g, 0, item);
+      if (g.wordAt(0, inner) == "run") { run = item; method = inner; }
+    }
+    if (run < 0) { return -2; }
+    if (g.nodeAt(0, method).kind != NodeKind.Method) { return -2; }
+    let op = "";
+    let port = "";
+    let serve = -1;
+    if (this.decl.attribute(g, 0, root, "StrictLayers") >= 0) { op = "command"; }
+    if (g.named("Pg") >= 0) { if (this.decl.attribute(g, 0, run, "Transactional") >= 0) { op = "command"; } }
+    let seq = g.nodeAt(0, g.nodeAt(0, method).right).left;
+    for (let k = seq; k >= 0; k = g.nodeAt(0, k).left) {
+      let stmt = g.nodeAt(0, g.nodeAt(0, k).right);
+      if (stmt.left >= 0) {
+        let call = g.nodeAt(0, stmt.left);
+        if (call.kind == NodeKind.Invoke) {
+          if (g.wordAt(0, stmt.left) == "serve") {
+            if (g.wordAt(0, call.left) == "Http") {
+              if (call.right < 0) { return -1; }
+              let first = this.decl.single(g, 0, g.nodeAt(0, call.right).left);
+              port = g.wordAt(0, first);
+              if (port.endsWith(".0")) { port = port.substring(0, port.length() - 2); }
+              serve = stmt.left;
+              op = "http";
+            }
+          }
+          if (g.wordAt(0, stmt.left) == "listen") {
+            if (this.decl.attribute(g, 0, root, "Application") >= 0) {
+              port = g.wordAt(0, this.decl.single(g, 0, call.right));
+              op = "web";
+            }
+          }
+        }
+      }
+    }
+    if (op == "") { return -2; }
+    if (op != "command") {
+      let last = g.nodeAt(0, g.nodeAt(0, seq).right);
+      if (last.kind != NodeKind.Return) { return -1; }
+      if (op == "web") {
+        if (g.nodeAt(0, seq).left >= 0) { return -1; }
+        if (g.wordAt(0, last.left) != "listen") { return -1; }
+        let field = g.nodeAt(0, last.left).left;
+        if (this.decl.dependency(g, 0, g.wordAt(0, field)) != "HttpServer") { return -1; }
+      } else {
+        if (g.wordAt(0, last.left) != "0.0") { return -1; }
+        let callStmt = this.decl.single(g, 0, g.nodeAt(0, seq).left);
+        if (callStmt < 0) { return -1; }
+        if (g.nodeAt(0, callStmt).kind != NodeKind.Statement) { return -1; }
+        if (g.nodeAt(0, callStmt).left != serve) { return -1; }
+      }
+      if (this.digits(port) == false) { return this.diagnostics.error(g, 0, 0, "expected literal listen port"); }
+      port = port + ".0";
+    }
+    let result = this.lower(g, run, method, op, port, serve, out);
+    if (result < 0) {
+      for (let j = 0; j < out.length(); j = j + 1) {
+        if (out[j].op == "invalid") {
+          let f = out[j].left;
+          let index = out[j].right;
+          return this.diagnostics.error(g, f, 0, "unsupported provider statement " + g.wordAt(f, index));
+        }
+      }
+      return this.diagnostics.error(g, 0, 0, "unsupported provider configuration");
+    }
+    return result;
+  }
+}

@@ -1,0 +1,66 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { LlvmFormat } from './llvm-format.nx';
+import { Literals } from './literals.nx';
+
+// Decode arrays of flat records. String views borrow the parsed tree until
+// push copies them. Failure drops the entire prefix, including its strings.
+class JsonDecoder {
+  constructor(private format: LlvmFormat, private literals: Literals) {}
+
+  declarations(): string {
+    return "declare ptr @naxus_json_parse_value(ptr) declare void @naxus_json_free(ptr) declare i32 @naxus_json_value_kind(ptr) declare i64 @naxus_json_array_len(ptr) declare ptr @naxus_json_array_at(ptr, i64) declare ptr @naxus_json_object_field(ptr, ptr) declare i32 @naxus_json_object_unknown_key(ptr, ptr, i64) declare ptr @naxus_json_value_as_cstr(ptr) declare double @naxus_json_value_as_number(ptr) ";
+  }
+
+  definition(values: List<CheckedValue>, index: int): string {
+    let id = this.format.id(index);
+    let kind = values[index].typeName;
+    let row = kind.substring(5, kind.length());
+    let ty = "%row." + row;
+    let constants = "";
+    let keys = "";
+    let slots = "";
+    let fields = "";
+    let current = "zeroinitializer";
+    let count = 0;
+    for (let j = values[index].right; j >= 0; j = values[j].right) {
+      let field = values[j];
+      let n = this.format.id(count);
+      let key = "@key." + id + "." + n;
+      constants = constants + this.literals.literal(key, field.op.substring(9, field.op.length()));
+      if (count > 0) { keys = keys + ", "; }
+      keys = keys + "ptr " + key;
+      let tag = "2";
+      if (field.typeName == "string") { tag = "1"; }
+      fields = fields + "%f" + n + " = call ptr @naxus_json_object_field(ptr %obj, ptr " + key + ") ";
+      fields = fields + "%t" + n + " = call i32 @naxus_json_value_kind(ptr %f" + n + ") %ok" + n + " = icmp eq i32 %t" + n + ", " + tag + " br i1 %ok" + n + ", label %read" + n + ", label %fail read" + n + ": ";
+      let value = "";
+      if (field.typeName == "string") {
+        slots = slots + "%s" + n + " = alloca { ptr, i64 } ";
+        fields = fields + "%data" + n + " = call ptr @naxus_json_value_as_cstr(ptr %f" + n + ") %len" + n + " = call i64 @strlen(ptr %data" + n + ") ";
+        fields = fields + "store ptr %data" + n + ", ptr %s" + n + " %size" + n + " = getelementptr { ptr, i64 }, ptr %s" + n + ", i32 0, i32 1 store i64 %len" + n + ", ptr %size" + n + " ";
+        value = "ptr %s" + n;
+      } else {
+        fields = fields + "%num" + n + " = call double @naxus_json_value_as_number(ptr %f" + n + ") ";
+        value = "double %num" + n;
+        if (field.typeName == "int") {
+          fields = fields + "%low" + n + " = fcmp oge double %num" + n + ", 0xC3E0000000000000 %high" + n + " = fcmp olt double %num" + n + ", 0x43E0000000000000 %fits" + n + " = and i1 %low" + n + ", %high" + n + " br i1 %fits" + n + ", label %convert" + n + ", label %fail convert" + n + ": ";
+          fields = fields + "%int" + n + " = fptosi double %num" + n + " to i64 ";
+          value = "i64 %int" + n;
+        }
+      }
+      fields = fields + "%r" + n + " = insertvalue " + ty + " " + current + ", " + value + ", " + n + " ";
+      current = "%r" + n;
+      count = count + 1;
+    }
+    let width = this.format.id(count);
+    constants = constants + "@keys." + id + " = private constant [" + width + " x ptr] [" + keys + "] ";
+    let code = "define internal ptr @decode." + id + "(ptr %text) { entry: " + slots;
+    code = code + "%data = load ptr, ptr %text %tree = call ptr @naxus_json_parse_value(ptr %data) %tag = call i32 @naxus_json_value_kind(ptr %tree) %array = icmp eq i32 %tag, 5 br i1 %array, label %start, label %invalid ";
+    code = code + "start: %length = call i64 @naxus_json_array_len(ptr %tree) %list = call ptr @naxus_list_ptr_new() %created = icmp ne ptr %list, null br i1 %created, label %loop, label %invalid ";
+    code = code + "loop: %i = phi i64 [ 0, %start ], [ %next, %push ] %more = icmp ult i64 %i, %length br i1 %more, label %item, label %done ";
+    code = code + "item: %obj = call ptr @naxus_json_array_at(ptr %tree, i64 %i) %unknown = call i32 @naxus_json_object_unknown_key(ptr %obj, ptr @keys." + id + ", i64 " + width + ") %valid = icmp eq i32 %unknown, 0 br i1 %valid, label %fill, label %fail fill: " + fields;
+    code = code + "br label %push push: %added = call i1 @push." + row + "(ptr %list, " + ty + " " + current + ") %next = add i64 %i, 1 br i1 %added, label %loop, label %fail ";
+    code = code + "done: call void @naxus_json_free(ptr %tree) ret ptr %list fail: call void @naxus_list_ptr_free(ptr %list, ptr @drop." + row + ") br label %invalid invalid: call void @naxus_json_free(ptr %tree) ret ptr null } ";
+    return constants + code;
+  }
+}

@@ -1,4 +1,5 @@
 #pragma once
+#ifndef __ASSEMBLER__
 #include <stdlib.h>
 #include <string.h>
 #ifdef NX_TRACK_THREADS
@@ -20,3 +21,4 @@ void tracked_free(void *p);
 #define calloc(n,s) tracked_calloc(n,s)
 #define realloc(p,n) tracked_realloc(p,n)
 #define free(p) tracked_free(p)
+#endif

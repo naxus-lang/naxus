@@ -1,7 +1,8 @@
 """Read Naxus arena edges, independent of Rust AST storage and node numbers."""
 import struct
 
-NAMES = {"Identifier", "ArrayWord", "TypeWord", "Object", "Enum", "Match", "Throw"}
+NAMES = {"Identifier", "ArrayWord", "TypeWord", "Object", "Enum", "Match", "Throw",
+         "Async", "Await", "Yield", "Of", "Unsafe", "Mut", "View", "Namespace", "Const"}
 
 
 def tokens(source, lines):

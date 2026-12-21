@@ -1,0 +1,123 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { IntegerLiteral } from '../types/integer-literal.nx';
+import { Declarations } from './declarations.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+
+// Application methods specialize into a request entry. Each inlined call has
+// its own lexical frame and result join. Runtime operands use a reverse chain.
+class ServiceIr {
+  constructor(private decl: Declarations) {}
+
+  emit(out: List<CheckedValue>, kind: string, op: string, a: int, b: int): int {
+    out.add(new CheckedValue { binary: BinaryOp.None, typeName: kind, op: op, left: a, right: b });
+    return out.length() - 1;
+  }
+
+  text(out: List<CheckedValue>, value: string): int { return this.emit(out, "string", "text:" + value, -1, -1); }
+
+  number(out: List<CheckedValue>, n: int): int {
+    let literal = new IntegerLiteral { text: "" };
+    return this.emit(out, "int", "num:" + literal.decimal(n), -1, -1);
+  }
+
+  arg(out: List<CheckedValue>, chain: int, value: int): int {
+    return this.emit(out, "void", "arg", value, chain);
+  }
+
+  zero(out: List<CheckedValue>, kind: string, name: string): int { return this.emit(out, kind, "app:" + name, -1, -1); }
+  one(out: List<CheckedValue>, kind: string, name: string, a: int): int {
+    if (a < 0) { return -1; }
+    return this.emit(out, kind, "app:" + name, this.arg(out, -1, a), -1);
+  }
+  two(out: List<CheckedValue>, kind: string, name: string, a: int, b: int): int {
+    if (a < 0) { return -1; }
+    if (b < 0) { return -1; }
+    return this.emit(out, kind, "app:" + name, this.arg(out, this.arg(out, -1, a), b), -1);
+  }
+  three(out: List<CheckedValue>, kind: string, name: string, a: int, b: int, c: int): int {
+    if (a < 0) { return -1; }
+    if (b < 0) { return -1; }
+    if (c < 0) { return -1; }
+    return this.emit(out, kind, "app:" + name, this.arg(out, this.arg(out, this.arg(out, -1, a), b), c), -1);
+  }
+
+  variable(out: List<CheckedValue>, frame: int, key: string): int {
+    for (let j = out.length() - 1; j > frame; j = j - 1) {
+      if (out[j].right == frame) { if (out[j].op == "slot:" + key) { return j; } }
+    }
+    return -1;
+  }
+
+  bind(out: List<CheckedValue>, frame: int, key: string, value: int): int {
+    if (value < 0) { return -1; }
+    if (this.variable(out, frame, key) >= 0) { return -1; }
+    return this.emit(out, out[value].typeName, "slot:" + key, value, frame);
+  }
+
+  typeOf(g: SourceGraph, f: int, node: int): string {
+    let name = g.wordAt(f, node);
+    if (node < 0) { return ""; }
+    let args = g.nodeAt(f, node).left;
+    if (args < 0) { return name; }
+    if (name == "Map") { return "Map"; }
+    if (name == "List") { return "List:" + g.wordAt(f, g.nodeAt(f, args).right); }
+    return "";
+  }
+
+  field(g: SourceGraph, f: int, key: string): int {
+    let count = 0;
+    let found = false;
+    for (let p = this.decl.body(g, f); p >= 0; p = g.nodeAt(f, p).left) {
+      if (found) { count = count + 1; }
+      if (g.wordAt(f, g.nodeAt(f, p).right) == key) { found = true; }
+    }
+    if (found) { return count; }
+    return -1;
+  }
+
+  schema(g: SourceGraph, row: string, out: List<CheckedValue>): int {
+    let f = g.named(row);
+    if (f < 0) { return -1; }
+    let fields = new List<int> {};
+    for (let j = this.decl.body(g, f); j >= 0; j = g.nodeAt(f, j).left) { fields.add(g.nodeAt(f, j).right); }
+    if (fields.length() == 0) { return -1; }
+    let start = out.length();
+    for (let k = fields.length() - 1; k >= 0; k = k - 1) {
+      let item = g.nodeAt(f, fields[k]);
+      let ty = this.typeOf(g, f, item.left);
+      let code = -1;
+      if (ty == "string") { code = 0; }
+      if (ty == "int") { code = 1; }
+      if (ty == "double") { code = 2; }
+      if (ty == "boolean") { code = 3; }
+      if (ty == "List:string") { code = 4; }
+      if (ty == "Map") { code = 5; }
+      if (code < 0) { return -1; }
+      if (item.kind == NodeKind.Optional) { code = code + 8; }
+      this.emit(out, "string", "text:" + g.wordAt(f, fields[k]), code, -1);
+    }
+    return this.emit(out, row, "schema", start, fields.length());
+  }
+
+  codec(g: SourceGraph, out: List<CheckedValue>, row: string, value: int, decode: boolean): int {
+    if (value < 0) { return -1; }
+    let ty = row;
+    let list = 0;
+    if (ty.startsWith("List:")) { ty = ty.substring(5, ty.length()); list = 1; }
+    let schema = this.schema(g, ty, out);
+    if (schema < 0) { return -1; }
+    let size = this.number(out, out[schema].right);
+    if (decode) {
+      if (out[value].typeName != "string") { return -1; }
+      if (list != 0) { return -1; }
+      return this.three(out, row, "decode", value, schema, size);
+    }
+    for (let i = out[schema].left; i < schema; i = i + 1) {
+      if (out[i].left > 3) { return -1; }
+    }
+    let args = this.arg(out, this.arg(out, this.arg(out, -1, value), schema), size);
+    return this.emit(out, "string", "app:encode", this.arg(out, args, this.number(out, list)), -1);
+  }
+}

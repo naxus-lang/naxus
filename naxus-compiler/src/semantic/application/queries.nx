@@ -1,0 +1,130 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { Declarations } from './declarations.nx';
+import { ServiceIr } from './service-ir.nx';
+
+// Table and column identity are checked at compile time. Only the value
+// argument to a bound query crosses the driver boundary separately.
+class Queries {
+  constructor(private ir: ServiceIr, private decl: Declarations) {}
+
+  quote(name: string): string {
+    let result = '"';
+    for (let i = 0; i < name.length(); i = i + 1) {
+      let c = name.substring(i, i + 1);
+      if (c == '"') { result = result + '"'; }
+      result = result + c;
+    }
+    return result + '"';
+  }
+
+  select(g: SourceGraph, out: List<CheckedValue>, row: string, sql: int, param: int, reader: int): int {
+    if (row == "") { return -1; }
+    let schema = this.ir.schema(g, row, out);
+    if (schema < 0) { return -1; }
+    let size = this.ir.number(out, out[schema].right);
+    let args = this.ir.arg(out, this.ir.arg(out, this.ir.arg(out, -1, sql), param), reader);
+    let fields = this.ir.arg(out, args, schema);
+    return this.ir.emit(out, "List:" + row, "app:select", this.ir.arg(out, fields, size), -1);
+  }
+
+  many(g: SourceGraph, f: int, index: int, frame: int, out: List<CheckedValue>): int {
+    let sel = g.nodeAt(f, index).left;
+    if (g.wordAt(f, sel) != "select") { return -1; }
+    let start = g.nodeAt(f, sel).left;
+    if (g.wordAt(f, start) != "from") { return -1; }
+    let source = g.nodeAt(f, start);
+    let dependency = this.decl.dependency(g, f, g.wordAt(f, source.left));
+    let reader = 0;
+    if (dependency == "QueryDb") { reader = 1; }
+    else { if (dependency != "Pg") { return -1; } }
+    let argument = this.decl.single(g, f, source.right);
+    let slot = this.ir.variable(out, frame, g.wordAt(f, argument));
+    if (slot < 0) { return -1; }
+    let table = out[out[slot].left];
+    if (table.typeName.startsWith("Table:") == false) { return -1; }
+    let schema = g.named(table.typeName.substring(6, table.typeName.length()));
+    if (schema < 0) { return -1; }
+    let args = this.decl.table(g, f, table.left);
+    if (args < 0) { return -1; }
+    let def = g.nodeAt(schema, args);
+    let identifier = this.decl.literal(g.wordAt(schema, this.decl.single(g, schema, def.left)));
+    if (identifier == "") { return -1; }
+    let fields = g.nodeAt(schema, def.right).left;
+    let columns = "";
+    let types = "";
+    for (let p = g.nodeAt(f, sel).right; p >= 0; p = g.nodeAt(f, p).left) {
+      let item = g.nodeAt(f, p).right;
+      if (g.nodeAt(f, item).kind != NodeKind.Field) { return -1; }
+      if (g.wordAt(f, g.nodeAt(f, item).left) != g.wordAt(f, argument)) { return -1; }
+      let name = g.wordAt(f, item);
+      let field = this.decl.find(g, schema, fields, name);
+      if (field < 0) { return -1; }
+      let columnType = g.wordAt(schema, g.nodeAt(schema, field).left);
+      let ty = "string";
+      if (columnType == "integer") { ty = "int"; }
+      else { if (columnType != "text") { return -1; } }
+      if (columns != "") { columns = ", " + columns; }
+      columns = this.quote(name) + columns;
+      types = name + "/" + ty + "/" + types;
+    }
+    if (columns == "") { return -1; }
+    let row = "";
+    for (let j = 0; j < g.count(); j = j + 1) {
+      let edge = g.edge(j);
+      if (edge.origin == f) {
+        let decl = this.decl.root(g, edge.target);
+        if (g.nodeAt(edge.target, decl).kind == NodeKind.Struct) {
+          let actual = "";
+          for (let n = this.decl.body(g, edge.target); n >= 0; n = g.nodeAt(edge.target, n).left) {
+            let field = g.nodeAt(edge.target, n).right;
+            actual = g.wordAt(edge.target, field) + "/" + g.wordAt(edge.target, g.nodeAt(edge.target, field).left) + "/" + actual;
+          }
+          if (actual == types) { row = edge.name; }
+        }
+      }
+    }
+    let query = this.ir.text(out, "SELECT " + columns + " FROM " + this.quote(identifier));
+    return this.select(g, out, row, query, this.ir.number(out, 0), this.ir.number(out, reader));
+  }
+
+  call(g: SourceGraph, out: List<CheckedValue>, name: string, owner: string, row: string, args: List<int>): int {
+    if (args.length() < 1) { return -1; }
+    let first = args[args.length() - 1];
+    if (out[first].typeName != "string") { return -1; }
+    if (owner == "QueryDb") {
+      if (name == "count") { return this.ir.one(out, "double", "count", first); }
+      if (name != "whereEqualAs") { return -1; }
+      if (args.length() != 3) { return -1; }
+      if (out[first].op.startsWith("text:") == false) { return -1; }
+      if (out[args[1]].op.startsWith("text:") == false) { return -1; }
+      let projection = out[first].op.substring(5, out[first].op.length());
+      let field = out[args[1]].op.substring(5, out[args[1]].op.length());
+      let columns = "";
+      let table = "";
+      let start = 0;
+      for (let i = 0; i < projection.length(); i = i + 1) {
+        let ch = projection.codePointAt(i);
+        if (ch == 44) { columns = columns + this.quote(projection.substring(start, i)) + ", "; start = i + 1; }
+        if (ch == 58) { columns = columns + this.quote(projection.substring(start, i)); table = projection.substring(i + 1, projection.length()); }
+      }
+      if (table == "") { return -1; }
+      if (out[args[0]].typeName != "string") { return -1; }
+      let sql = "SELECT " + columns + " FROM " + this.quote(table) + " WHERE " + this.quote(field) + " = $1";
+      return this.select(g, out, row, this.ir.text(out, sql), args[0], this.ir.number(out, 1));
+    }
+    let nullArg = this.ir.number(out, 0);
+    if (args.length() == 1) {
+      if (name == "scalar") { return this.ir.three(out, "double", "sql", first, nullArg, nullArg); }
+      if (name == "execute") { return this.ir.three(out, "void", "sql", first, nullArg, nullArg); }
+    }
+    if (args.length() == 2) {
+      if (out[args[0]].typeName != "string") { return -1; }
+      if (name == "bound") { return this.ir.three(out, "void", "sql", first, args[0], nullArg); }
+      if (name == "returningAs") { return this.select(g, out, row, first, args[0], nullArg); }
+      if (name == "queryBound") { return this.select(g, out, row, first, args[0], nullArg); }
+    }
+    return -1;
+  }
+}

@@ -1,3 +1,5 @@
+import { JsonDecoder } from './json-decoder.nx';
+import { ForeignEmitter } from './foreign-emitter.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { RecordEmitter } from './record-emitter.nx';
@@ -8,9 +10,47 @@ import { CleanupEmitter } from './cleanup-emitter.nx';
 import { InstructionEmitter } from './instruction-emitter.nx';
 
 class BodyEmitter {
-  constructor(private records: RecordEmitter, private literals: Literals, private format: LlvmFormat, private runtime: RuntimeDeclarations, private cleanup: CleanupEmitter, private instructions: InstructionEmitter) {}
+  constructor(private foreign: ForeignEmitter, private json: JsonDecoder, private records: RecordEmitter, private literals: Literals, private format: LlvmFormat, private runtime: RuntimeDeclarations, private cleanup: CleanupEmitter, private instructions: InstructionEmitter) {}
+
+  workerEnd(values: List<CheckedValue>, start: int): int {
+    for (let n = start + 1; n < values.length(); n = n + 1) {
+      if (values[n].op == "threads:end") { if (values[n].left == start) { return n; } }
+    }
+    return values.length();
+  }
+
+  worker(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>): string {
+    let end = values[index];
+    let id = this.format.id(index);
+    let ir = "define internal i64 @worker" + id + "(ptr %ctx, ptr %binding, i64 %index, ptr %thread.state) { entry: ";
+    for (let n = end.left + 1; n < index; n = n + 1) {
+      if (values[n].op == "threads:begin") { n = this.workerEnd(values, n); }
+      else {
+        if (values[n].op == "push") {
+          ir = ir + "%tmp" + this.format.id(n) + " = alloca " + this.format.typeName(values[values[n].right].typeName, rows) + " ";
+        }
+        ir = ir + this.instructions.instruction(values, n, operands, rows);
+      }
+    }
+    let value = "0";
+    if (end.right >= 0) {
+      if (end.typeName == "int") { value = operands[end.right]; }
+      if (end.typeName == "boolean") { ir = ir + "%out = zext i1 " + operands[end.right] + " to i64 "; value = "%out"; }
+      if (end.typeName.startsWith("List:")) { ir = ir + "%out = ptrtoint ptr " + operands[end.right] + " to i64 "; value = "%out"; }
+    }
+    return ir + "ret i64 " + value + " trap: br label %bounds oom: store i32 5, ptr %thread.state ret i64 0 bounds: store i32 4, ptr %thread.state ret i64 0 } ";
+  }
 
   emit(values: List<CheckedValue>, root: int): string {
+    // Decimal uses the immutable string ABI after overload resolution.
+    let decimalRuntime = false;
+    for (let j = 0; j < values.length(); j = j + 1) {
+      let v = values[j];
+      if (v.typeName == "decimal") {
+        decimalRuntime = true;
+        values[j] = new CheckedValue { binary: v.binary, typeName: "string", op: v.op, left: v.left, right: v.right };
+      }
+    }
     let rows = new List<string> {};
     let definitions = "";
     for (let r = 0; r < values.length(); r = r + 1) {
@@ -40,6 +80,9 @@ class BodyEmitter {
     let integerTrap = false;
     let strings = false;
     let console = false;
+    let kv = false;
+    let maps = false;
+    let decoding = false;
     let objects = false;
     let io = false;
     let methodCleanup = "";
@@ -60,9 +103,16 @@ class BodyEmitter {
     let comparison = false;
     let returnedText = false;
     let textRuntime = false;
+    let textFields = false;
     let logsInt = false;
+    let threads = false;
+    let batch = false;
+    let observers = false;
+    let regions = false;
+    let tasks = false;
     let logsDouble = false;
     let logsUnsigned = false;
+    let floatInt = false;
     let entry = 0;
     let fallible = ioError;
     if (ioError) { objects = true; }
@@ -72,7 +122,56 @@ class BodyEmitter {
       let id = this.format.id(i);
       let name = "%v" + id;
       if (value.left < 0) { name = value.op; }
+      if (value.op.startsWith("threads:")) { threads = true; fallible = true; }
+      if (value.op == "threads:spawn") { slots = slots + "%frame" + id + " = alloca [" + this.format.id(values.length()) + " x ptr] "; }
+      if (value.op == "threads:batch") {
+        batch = true;
+        slots = slots + "%fn" + id + " = alloca ptr %list" + id + " = alloca ptr ";
+      }
+      if (value.op == "threads:end") { definitions = definitions + this.worker(values, i, operands, rows); }
+      let releaseFn = "";
+      if (value.op == "threads:mutex") {
+        releaseFn = "unlock_free";
+        slots = slots + "%protected" + id + " = alloca " + this.format.typeName(values[value.left].typeName, rows) + " ";
+      }
+      if (value.op == "threads:channel") { releaseFn = "channel_free"; }
+      if (value.op == "threads:pool") { releaseFn = "pool_free"; }
+      if (value.op == "threads:scope") { releaseFn = "leave"; }
+      if (releaseFn != "") {
+        slots = slots + "%thread" + id + " = alloca ptr store ptr null, ptr %thread" + id + " ";
+        let dispose = "call void @release.worker(ptr %thread" + id + ", ptr @naxus_threads_" + releaseFn + ") ";
+        if (releaseFn == "leave") { dispose = "call void @leave.worker(ptr %thread" + id + ", ptr %thread.state) "; }
+        cleanup = dispose + cleanup;
+        trapCleanup = dispose + trapCleanup;
+      }
+      if (value.op.startsWith("rx:")) { observers = true; fallible = true; objects = true; }
+      if (value.op == "rx:source") {
+        slots = slots + name + " = alloca ptr store ptr null, ptr " + name + " ";
+        cleanup = cleanup + "call void @nx_rx_close(ptr " + name + ") ";
+      }
+      if (value.op == "rx:input") { name = "%event"; }
+      if (value.op == "rx:callback") {
+        let ty = this.format.typeName(value.typeName, rows);
+        let callback = "define internal " + ty + " @observer" + id + "(ptr %self, i64 %event, ptr %failed) { entry: ";
+        for (let n = value.left + 1; n < i; n = n + 1) {
+          callback = callback + this.instructions.instruction(values, n, operands, rows);
+        }
+        if (ty == "void") { callback = callback + "ret void propagate: ret void "; }
+        else { callback = callback + "ret i64 " + operands[value.right] + " propagate: ret i64 0 "; }
+        definitions = definitions + callback + "trap: store i1 true, ptr %failed br label %propagate } ";
+      }
       if (value.op == "service") { name = "null"; }
+      if (value.op.startsWith("static:")) {
+        name = "@state" + id;
+        if (value.typeName == "Observable:int") { cleanup = cleanup + "call void @nx_rx_close(ptr " + name + ") "; }
+        header = header + name + " = internal global " + this.format.typeName(value.typeName, rows) + " zeroinitializer ";
+      }
+      if (value.op == "scope") {
+        let allocation = name + " = alloca [" + this.format.id(values.length()) + " x i64] ";
+        if (methodStart >= 0) { methodSlots = methodSlots + allocation; }
+        else { slots = slots + allocation; }
+      }
+      if (value.op == "float int") { floatInt = true; }
       if (value.op == "argc") { process = true; name = "%v" + id; }
       if (value.op == "argv") { process = true; }
       if (value.op == "log") {
@@ -87,12 +186,110 @@ class BodyEmitter {
       if (value.binary == BinaryOp.Remainder) { integerTrap = true; }
       if (value.op == "same") { comparison = true; }
       if (value.op == "different") { comparison = true; }
-      if (value.op == "string field") { textRuntime = true; }
+      if (value.op == "string field") { textRuntime = true; textFields = true; }
       let producesText = false;
+      if (value.op == "c:copy") {
+        producesText = true;
+        header = header + this.foreign.declare(values, i);
+      }
+      if (value.op.startsWith("c:drop:")) { header = header + this.foreign.declare(values, i); }
+      if (value.op == "c:argv") {
+        let allocation = name + " = alloca [" + this.format.id(value.right) + " x ptr] ";
+        if (methodStart >= 0) { methodSlots = methodSlots + allocation; }
+        else { slots = slots + allocation; }
+      }
+      if (value.op.startsWith("c:call:")) {
+        header = header + this.foreign.declare(values, i);
+        let desc = values[value.left];
+        let storage = "";
+        if (desc.typeName != this.format.typeName(value.typeName, rows)) { storage = "%coerce" + id + " = alloca i64 "; }
+        for (let j = desc.right; j >= 0; j = values[j].right) {
+          if (values[j].typeName != this.format.typeName(values[values[j].left].typeName, rows)) { storage = storage + "%coerce" + this.format.id(j) + " = alloca i64 "; }
+        }
+        if (desc.left >= 0) {
+          let drop = values[desc.left].op;
+          storage = storage + "%handle" + id + " = alloca ptr store ptr null, ptr %handle" + id + " ";
+          let release = "call void @release." + drop.substring(7, drop.length()) + "(ptr %handle" + id + ") ";
+          fallible = true;
+          if (methodStart >= 0) { methodCleanup = methodCleanup + release; methodUnwind = methodUnwind + release; }
+          else { cleanup = cleanup + release; trapCleanup = trapCleanup + release; }
+        }
+        if (methodStart >= 0) { methodSlots = methodSlots + storage; }
+        else { slots = slots + storage; }
+      }
+      if (value.op.startsWith("kv:")) { kv = true; }
+      if (value.op == "kv:get") { producesText = true; }
+      if (value.op == "map:get") { if (value.typeName == "string") { producesText = true; } }
+      if (value.op.startsWith("task:")) { tasks = true; fallible = true; }
+      if (value.op.startsWith("task:add:")) {
+        if (value.right < 0) {
+          let target = this.format.symbol(value.op.substring(9, value.op.length()));
+          definitions = definitions + "define internal i64 @adapter" + id + "(ptr %self, i64 %unused, ptr %failed) { %v = call i64 @" + target + "(ptr %self, ptr %failed) ret i64 %v } ";
+        }
+      }
+      if (value.op == "task:new") {
+        let storage = "%tasks" + id + " = alloca ptr store ptr null, ptr %tasks" + id + " ";
+        let release = "%end" + id + " = load ptr, ptr %tasks" + id + " call void @nx_tasks_free(ptr %end" + id + ") ";
+        let unwind = "%bad" + id + " = load ptr, ptr %tasks" + id + " call void @nx_tasks_free(ptr %bad" + id + ") ";
+        if (methodStart >= 0) {
+          methodSlots = methodSlots + storage;
+          methodCleanup = methodCleanup + release;
+          methodUnwind = methodUnwind + unwind;
+        } else {
+          slots = slots + storage;
+          cleanup = cleanup + release;
+          trapCleanup = trapCleanup + unwind;
+        }
+      }
+      if (value.op == "region:open") {
+        regions = true;
+        fallible = true;
+        slots = slots + "%region" + id + " = alloca ptr store ptr null, ptr %region" + id + " ";
+        cleanup = cleanup + "%close" + id + " = load ptr, ptr %region" + id + " call void @naxus_region_close(ptr %close" + id + ") ";
+        trapCleanup = trapCleanup + "%end" + id + " = load ptr, ptr %region" + id + " call void @naxus_region_close(ptr %end" + id + ") ";
+      }
+      if (value.op == "region:get") { slots = slots + "%row" + id + " = alloca " + this.format.typeName(value.typeName, rows) + " "; }
+      if (value.op == "region:insert") { slots = slots + "%row" + id + " = alloca " + this.format.typeName(values[value.right].typeName, rows) + " "; }
+      if (value.op == "region:map") {
+        maps = true;
+        slots = slots + "%map" + id + " = alloca ptr store ptr null, ptr %map" + id + " ";
+        cleanup = "%freeMap" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %freeMap" + id + ") " + cleanup;
+        trapCleanup = "%badMap" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %badMap" + id + ") " + trapCleanup;
+      }
+      if (value.op == "map:new") {
+        maps = true;
+        fallible = true;
+        let storage = "%map" + id + " = alloca ptr store ptr null, ptr %map" + id + " ";
+        let release = "%freeMap" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %freeMap" + id + ") ";
+        let unwind = "%badMap" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %badMap" + id + ") ";
+        if (methodStart >= 0) {
+          methodSlots = methodSlots + storage;
+          methodCleanup = methodCleanup + release;
+          methodUnwind = methodUnwind + unwind;
+        } else {
+          slots = slots + storage;
+          cleanup = cleanup + release;
+          trapCleanup = trapCleanup + unwind;
+        }
+      }
+      if (value.op.startsWith("map:")) {
+        if (value.op != "map:new") {
+          let temp = "%pair" + id + " = alloca { double, double } ";
+          if (methodStart >= 0) { methodSlots = methodSlots + temp; }
+          else { slots = slots + temp; }
+        }
+      }
+      if (value.op.startsWith("dec:")) {
+        producesText = true;
+        let status = "%status" + id + " = alloca i32 ";
+        if (methodStart >= 0) { methodSlots = methodSlots + status; }
+        else { slots = slots + status; }
+      }
       if (value.op.startsWith("text:")) {
         textRuntime = true;
         if (value.typeName == "string") { producesText = true; }
       }
+      if (value.op.startsWith("borrow:")) { objects = true; fallible = true; }
       if (value.op.startsWith("invoke:")) { producesText = true; }
       if (producesText) {
         objects = true;
@@ -155,7 +352,9 @@ class BodyEmitter {
           }
         } else {
           cases = cases + "i32 " + this.format.id(i + 1) + ", label %catch" + id + " ";
-          handlers = handlers + "catch" + id + ": call void @naxus_console_log_string(ptr %phase) call void @naxus_console_log_int(i64 %offset) ";
+          handlers = handlers + "catch" + id + ": ";
+          if (value.op != "catch:DecimalError") { handlers = handlers + "call void @naxus_console_log_string(ptr %phase) "; }
+          handlers = handlers + "call void @naxus_console_log_int(i64 %offset) ";
           handlers = handlers + "%result" + id + " = fptosi double " + value.typeName + " to i32 store i32 %result" + id + ", ptr %code br label %handled ";
         }
       }
@@ -180,7 +379,10 @@ class BodyEmitter {
         let piece = "define internal " + ty + " @" + this.format.symbol(symbol.substring(7, symbol.length())) + "(ptr %self" + parameters + ", ptr %failed) { entry: " + methodSlots;
         if (ty != "void") { piece = piece + "%answer = alloca " + ty + " "; }
         for (let k = methodStart + 1; k < i; k = k + 1) {
-          piece = piece + this.instructions.instruction(values, k, operands, rows);
+          if (values[k].op == "threads:begin") { k = this.workerEnd(values, k); }
+        if (values[k].op == "rx:input") {
+          for (; values[k].op != "rx:callback"; k = k + 1) {}
+        } else { piece = piece + this.instructions.instruction(values, k, operands, rows); }
         }
         if (ty == "void") {
           piece = piece + methodCleanup + "ret void propagate: " + methodUnwind + "ret void ";
@@ -205,7 +407,15 @@ class BodyEmitter {
             piece = piece + "%source = extractvalue " + ty + " %value, 1 %empty = icmp eq ptr %source, null br i1 %empty, label %ready, label %duplicate duplicate: %copy = call ptr @naxus_string_dup(ptr %source) %copied = icmp ne ptr %copy, null br i1 %copied, label %ready, label %oom ready: %payload = phi ptr [ null, %return ], [ %copy, %duplicate ] %packed = insertvalue " + ty + " %value, ptr %payload, 1 ";
             result = "%packed";
           }
-          piece = piece + methodCleanup + "ret " + ty + " " + result + " propagate: " + methodUnwind + "ret " + ty + " zeroinitializer ";
+          piece = piece + methodCleanup + "ret " + ty + " " + result + " propagate: " + methodUnwind;
+          let recovery = values[methodStart + 1].op;
+          if (recovery.startsWith("recover:")) {
+            let target = this.format.symbol(recovery.substring(8, recovery.length()));
+            piece = piece + "%ownedError = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 4 %recoverable = load i1, ptr %ownedError br i1 %recoverable, label %recover, label %unhandled recover: ";
+            piece = piece + "%payloadSlot = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 1 %errorRow = load ptr, ptr %payloadSlot %input = load %row.IoError, ptr %errorRow store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed ";
+            piece = piece + "%handled = call ptr @" + target + "(ptr null, %row.IoError %input, ptr %failed) call void @drop.IoError(ptr %errorRow) call void @free(ptr %errorRow) ret ptr %handled unhandled: ";
+          }
+          piece = piece + "ret " + ty + " zeroinitializer ";
         }
         piece = piece + "oom: %cause = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 -1, ptr %cause store i1 true, ptr %failed br label %propagate bounds: store i1 true, ptr %failed br label %propagate trap: call void @llvm.trap() unreachable } ";
         methods = methods + piece;
@@ -243,6 +453,11 @@ class BodyEmitter {
       }
       let list = false;
       if (value.op == "list") { list = true; }
+      if (value.op == "json:decode") {
+        list = true;
+        decoding = true;
+        definitions = definitions + this.json.definition(values, i);
+      }
       if (value.op.startsWith("invoke:")) {
         if (value.typeName.startsWith("List:")) { list = true; }
       }
@@ -314,6 +529,11 @@ class BodyEmitter {
           }
         }
       }
+      if (value.op == "atomic slot") {
+        let storage = name + " = alloca i64, align 8 ";
+        if (methodStart >= 0) { methodSlots = methodSlots + storage; }
+        else { slots = slots + storage; }
+      }
       if (value.op == "local") {
         let storage = name + " = alloca " + this.format.typeName(value.typeName, rows) + " ";
         if (this.records.owns(rows, value.typeName)) {
@@ -358,6 +578,21 @@ class BodyEmitter {
       operands.add(name);
     }
     if (textRuntime) { returnedText = true; header = header + this.runtime.textRuntime(); }
+    if (threads) {
+      header = header + this.instructions.threadRuntime(batch);
+      slots = slots + "%thread.state = alloca [5 x i64] store [5 x i64] zeroinitializer, ptr %thread.state ";
+    }
+    if (observers) {
+      header = header + "declare ptr @nx_observe(ptr, ptr, ptr, ptr, i64, i64) declare i32 @nx_rx_emit(ptr, i64, ptr) declare void @nx_rx_close(ptr) declare void @nx_complete(ptr, ptr) declare void @nx_unsubscribe(ptr) declare void @nx_unbind_owner(ptr) declare void @nx_observers_free() ";
+      cleanup = "call void @nx_observers_free() " + cleanup;
+    }
+    if (regions) {
+      header = header + "declare ptr @naxus_arena_new(i64) declare ptr @naxus_list_ptr_in(ptr, i64, i64, i64) declare ptr @naxus_map_in(ptr, ptr) declare void @naxus_region_close(ptr) ";
+      header = header + "declare ptr @naxus_pool_new(i64, i64, i64) declare i64 @naxus_pool_insert(ptr, ptr) declare i32 @naxus_pool_get(ptr, i64, ptr) declare i32 @naxus_pool_has(ptr, i64) declare i32 @naxus_pool_remove(ptr, i64) ";
+    }
+    if (tasks) {
+      header = header + "declare ptr @nx_tasks_new() declare i64 @nx_tasks_add(ptr, ptr, i64) declare i32 @nx_tasks_pause(i64, i32, i64) declare i64 @nx_tasks_wait(ptr, i32) declare i64 @nx_tasks_value(ptr, i64) declare i32 @nx_tasks_ok(ptr, i64) declare void @nx_tasks_free(ptr) ";
+    }
     if (comparison) { header = header + "declare double @naxus_string_eq(ptr, ptr) "; }
     if (io) { header = header + this.runtime.ioRuntime(); }
     if (logsDouble) { header = header + "declare void @naxus_console_log(double) "; }
@@ -381,9 +616,12 @@ class BodyEmitter {
     if (returnedText) {
       if (io == false) { header = header + "declare ptr @naxus_string_dup(ptr) declare void @naxus_string_free(ptr) "; }
     }
+    if (textFields) {
+      definitions = definitions + "define internal void @drop.text(ptr %object, i64 %index) { %empty = icmp eq ptr %object, null br i1 %empty, label %done, label %drop drop: %slot = getelementptr i64, ptr %object, i64 %index %value = load ptr, ptr %slot call void @naxus_string_free(ptr %value) br label %done done: ret void } ";
+    }
     if (heap) { header = header + "declare ptr @malloc(i64) declare void @free(ptr) "; }
     if (objects) {
-      slots = slots + "%failed = alloca { i1, ptr, i64, i32, i1 } store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed ";
+      slots = slots + "%failed = alloca { i1, ptr, i64, i32, i1 } store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed store i32 0, ptr %failed ";
       if (handlers != "") {
         if (console == false) { header = header + "declare void @naxus_console_log_string(ptr) "; }
         if (logsInt == false) { header = header + "declare void @naxus_console_log_int(i64) "; }
@@ -396,7 +634,21 @@ class BodyEmitter {
     }
     let main = "define i32 @main() { entry: ";
     if (backend) {
-      header = header + "declare i64 @nx_bootstrap_emit(ptr, ptr, ptr, ptr, i64) declare i64 @nx_bootstrap_link(ptr, ptr, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr) ";
+      header = header + "declare i64 @nx_bootstrap_emit(ptr, ptr, ptr, ptr, i64) declare i64 @nx_bootstrap_link(ptr, ptr, i64, ptr) ";
+    }
+    if (decimalRuntime) {
+      header = header + "declare i32 @naxus_decimal_cmp(ptr, ptr) declare ptr @naxus_decimal_calc(i32, ptr, ptr, i64, i32, ptr) declare ptr @naxus_decimal_from_int(i64, i32) declare ptr @naxus_decimal_parse(ptr) ";
+    }
+    if (decoding) {
+      header = header + this.json.declarations();
+      if (strings == false) { header = header + "declare i64 @strlen(ptr) "; }
+    }
+    if (floatInt) { header = header + "declare i64 @llvm.fptosi.sat.i64.f32(float) "; }
+    if (maps) {
+      header = header + "declare ptr @naxus_map_new() declare void @naxus_map_free(ptr) declare double @naxus_map_set_int(ptr, ptr, i64) declare double @naxus_map_set_string(ptr, ptr, ptr) declare double @naxus_map_set_point(ptr, ptr, ptr) declare ptr @naxus_map_get_string(ptr, ptr) declare i64 @naxus_map_get_int(ptr, ptr) declare double @naxus_map_get_point_into(ptr, ptr, ptr) ";
+    }
+    if (kv) {
+      header = header + "declare double @naxus_kv_set(ptr, ptr) declare ptr @naxus_kv_get(ptr) declare double @naxus_kv_del(ptr) ";
     }
     if (path) { header = header + "declare ptr @nx_path_canonical(ptr) "; }
     if (process) {
@@ -405,7 +657,10 @@ class BodyEmitter {
     }
     let ir = header + definitions + methods + main + "%answer = alloca double " + slots;
     for (let j = entry; j < values.length(); j = j + 1) {
-      ir = ir + this.instructions.instruction(values, j, operands, rows);
+      if (values[j].op == "threads:begin") { j = this.workerEnd(values, j); }
+        if (values[j].op == "rx:input") {
+          for (; values[j].op != "rx:callback"; j = j + 1) {}
+        } else { ir = ir + this.instructions.instruction(values, j, operands, rows); }
     }
     ir = ir + "store double " + operands[root] + ", ptr %answer br label %return return: %value = load double, ptr %answer %exit = fptosi double %value to i32 ";
     if (fallible) {

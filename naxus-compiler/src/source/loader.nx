@@ -115,11 +115,25 @@ class Loader {
             }
           }
         } else {
-          let target = this.visit(graph, file, packages, depth + 1);
-          if (target < 0) { return -1; }
+          let target = -1;
+          if (spec != "@naxus/http") {
+            target = this.visit(graph, file, packages, depth + 1);
+            if (target < 0) { return -1; }
+          }
           for (let n = names; n >= 0; n = nodes[n].left) {
             let key = tokens[nodes[nodes[n].right].token];
             let name = source.substring(key.start, key.end);
+            if (spec == "@naxus/http") {
+              let unit = "";
+              if (name == "Controller") { unit = "controller"; }
+              if (name == "Get") { unit = "get"; }
+              if (name == "Post") { unit = "post"; }
+              if (name == "HttpRequest") { unit = "http-request"; }
+              if (name == "HttpResponse") { unit = "http-response"; }
+              if (unit == "") { console.log("unknown export", spec, name); return -1; }
+              target = this.visit(graph, packages + "/" + spec + "/" + unit + ".nx", packages, depth + 1);
+              if (target < 0) { return -1; }
+            }
             if (graph.connect(id, target, spec, name, key.start, key.end) == false) { return -1; }
           }
         }

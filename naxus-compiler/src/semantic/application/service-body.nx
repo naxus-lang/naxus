@@ -1,0 +1,609 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { Declarations } from './declarations.nx';
+import { ServiceIr } from './service-ir.nx';
+import { Queries } from './queries.nx';
+
+// Specialize controller and provider calls at their declared argument types.
+// Name resolution stays in the declaring file even when a call is inlined.
+class ServiceBody {
+  constructor(private ir: ServiceIr, private decl: Declarations, private sql: Queries) {}
+
+  method(g: SourceGraph, f: int, key: string, args: List<int>, out: List<CheckedValue>): int {
+    let found = -1;
+    for (let p = this.decl.body(g, f); p >= 0; p = g.nodeAt(f, p).left) {
+      let index = this.decl.inner(g, f, g.nodeAt(f, p).right);
+      if (g.wordAt(f, index) == key) {
+        let node = g.nodeAt(f, index);
+        let callable = node.kind == NodeKind.Method;
+        if (node.kind == NodeKind.AsyncMethod) { callable = true; }
+        if (node.kind == NodeKind.Generator) { callable = true; }
+        if (callable) {
+          let sig = g.nodeAt(f, node.left);
+          let count = 0;
+          let valid = true;
+          for (let k = sig.left; k >= 0; k = g.nodeAt(f, k).left) {
+            if (count >= args.length()) { valid = false; }
+            else {
+              let param = g.nodeAt(f, g.nodeAt(f, k).right);
+              if (this.ir.typeOf(g, f, param.left) != out[args[count]].typeName) { valid = false; }
+            }
+            count = count + 1;
+          }
+          if (valid) {
+            if (count == args.length()) {
+              if (found >= 0) { return -1; }
+              found = index;
+            }
+          }
+        }
+      }
+    }
+    return found;
+  }
+
+  invoke(g: SourceGraph, f: int, method: int, args: List<int>, out: List<CheckedValue>): int {
+    if (f < 0) { return -1; }
+    if (method < 0) { return -1; }
+    let item = g.nodeAt(f, method);
+    let sig = g.nodeAt(f, item.left);
+    let nesting = 0;
+    for (let i = out.length() - 1; i >= 0; i = i - 1) {
+      if (out[i].op == "resume") { i = out[i].left; }
+      else {
+        if (out[i].op == "frame") {
+          if (out[i].left == f) { if (out[i].right == method) { return -1; } }
+          nesting = nesting + 1;
+        }
+      }
+    }
+    if (nesting > 32) { return -1; }
+    let frame = this.ir.emit(out, "void", "frame", f, method);
+    let count = 0;
+    for (let p = sig.left; p >= 0; p = g.nodeAt(f, p).left) {
+      if (count >= args.length()) { return -1; }
+      let param = g.nodeAt(f, p).right;
+      if (this.ir.typeOf(g, f, g.nodeAt(f, param).left) != out[args[count]].typeName) { return -1; }
+      this.ir.bind(out, frame, g.wordAt(f, param), args[count]);
+      count = count + 1;
+    }
+    if (count != args.length()) { return -1; }
+    let body = g.nodeAt(f, item.right).left;
+    if (this.block(g, f, body, frame, out) < 0) { return -1; }
+    let kind = this.ir.typeOf(g, f, sig.right);
+    if (item.kind == NodeKind.Generator) { kind = "void"; }
+    for (let j = frame + 1; j < out.length(); j = j + 1) {
+      if (out[j].op == "exit") {
+        if (out[j].right == frame) {
+          let ty = out[out[j].left].typeName;
+          if (kind == "") { kind = ty; }
+          if (ty == "boolean") { if (kind == "double") { ty = kind; } }
+          if (kind != ty) { return -1; }
+        }
+      }
+    }
+    if (kind == "") { kind = "void"; }
+    if (kind != "void") {
+      if (body < 0) { return -1; }
+      let last = g.nodeAt(f, g.nodeAt(f, body).right).kind;
+      if (last != NodeKind.Return) {
+        if (last != NodeKind.Throw) { if (last != NodeKind.Match) { return -1; } }
+      }
+    }
+    return this.ir.emit(out, kind, "resume", frame, -1);
+  }
+
+  bindArgs(g: SourceGraph, f: int, seq: int, frame: int, out: List<CheckedValue>, args: List<int>): int {
+    let indices = new List<int> {};
+    for (let p = seq; p >= 0; p = g.nodeAt(f, p).left) { indices.add(g.nodeAt(f, p).right); }
+    let values = new List<int> {};
+    for (let i = indices.length() - 1; i >= 0; i = i - 1) {
+      let arg = this.expr(g, f, indices[i], frame, out);
+      if (arg < 0) { return -1; }
+      values.add(arg);
+    }
+    for (let j = values.length() - 1; j >= 0; j = j - 1) { args.add(values[j]); }
+    return args.length();
+  }
+
+  create(g: SourceGraph, f: int, index: int, frame: int, out: List<CheckedValue>): int {
+    let node = g.nodeAt(f, index);
+    let kind = g.wordAt(f, node.left);
+    let file = g.named(kind);
+    if (file < 0) { return -1; }
+    let root = this.decl.inner(g, file, this.decl.root(g, file));
+    if (g.nodeAt(file, root).kind != NodeKind.Struct) { return -1; }
+    let total = 0;
+    let fields = g.nodeAt(file, root).left;
+    for (let p = fields; p >= 0; p = g.nodeAt(file, p).left) {
+      if (this.decl.find(g, f, node.right, g.wordAt(file, g.nodeAt(file, p).right)) < 0) { return -1; }
+      total = total + 1;
+    }
+    let result = this.ir.one(out, kind, "row", this.ir.number(out, total));
+    let initializers = new List<int> {};
+    for (let p = node.right; p >= 0; p = g.nodeAt(f, p).left) { initializers.add(g.nodeAt(f, p).right); }
+    if (initializers.length() != total) { return -1; }
+    let status = -1;
+    let body = -1;
+    let mime = -1;
+    for (let j = initializers.length() - 1; j >= 0; j = j - 1) {
+      let init = initializers[j];
+      let name = g.wordAt(f, init);
+      let field = this.decl.find(g, file, fields, name);
+      if (field < 0) { return -1; }
+      let value = this.expr(g, f, g.nodeAt(f, init).left, frame, out);
+      if (value < 0) { return -1; }
+      if (this.ir.typeOf(g, file, g.nodeAt(file, field).left) != out[value].typeName) { return -1; }
+      if (name == "status") { status = value; }
+      if (name == "body") { body = value; }
+      if (name == "contentType") { mime = value; }
+      let pos = this.ir.number(out, this.ir.field(g, file, name));
+      this.ir.three(out, "void", "set", result, pos, value);
+    }
+    if (kind == "HttpResponse") { return this.ir.three(out, kind, "reply", status, body, mime); }
+    return result;
+  }
+
+  field(g: SourceGraph, f: int, index: int, frame: int, out: List<CheckedValue>): int {
+    let base = g.nodeAt(f, index).left;
+    let name = g.wordAt(f, index);
+    let owner = g.wordAt(f, base);
+    if (owner == "this") {
+      let local = this.ir.variable(out, frame, "this." + name);
+      if (local >= 0) { return this.ir.emit(out, out[local].typeName, "load", local, -1); }
+      let dependency = this.decl.dependency(g, f, name);
+      if (dependency != "") { return this.ir.emit(out, "Service:" + dependency, "num:0", -1, -1); }
+      let prop = this.decl.find(g, f, this.decl.body(g, f), name);
+      if (prop < 0) { return -1; }
+      if (g.wordAt(f, g.nodeAt(f, prop).left) != "int") { return -1; }
+      let value = this.ir.number(out, 0);
+      this.ir.bind(out, frame, "this." + name, value);
+      return value;
+    }
+    let file = g.named(owner);
+    if (file >= 0) {
+      let root = this.decl.root(g, file);
+      if (g.nodeAt(file, root).kind == NodeKind.Namespace) {
+        if (this.decl.table(g, f, index) < 0) { return -1; }
+        return this.ir.emit(out, "Table:" + owner, "num:0", index, f);
+      }
+      if (g.nodeAt(file, root).kind == NodeKind.Enum) {
+        let pos = this.ir.field(g, file, name);
+        if (pos < 0) { return -1; }
+        return this.ir.emit(out, owner, "alias", this.ir.number(out, pos), -1);
+      }
+    }
+    let target = this.expr(g, f, base, frame, out);
+    if (target < 0) { return -1; }
+    let ty = out[target].typeName;
+    if (ty == "HttpRequest") {
+      if (name == "signal") { return this.ir.emit(out, "Signal", "num:0", -1, -1); }
+    }
+    if (ty == "BinaryMessage") { if (name == "bytes") { return target; } }
+    let record = g.named(ty);
+    if (record < 0) { return -1; }
+    let item = this.decl.find(g, record, this.decl.body(g, record), name);
+    if (item < 0) { return -1; }
+    let kind = this.ir.typeOf(g, record, g.nodeAt(record, item).left);
+    if (kind == "") { return -1; }
+    return this.ir.two(out, kind, "get", target, this.ir.number(out, this.ir.field(g, record, name)));
+  }
+
+  expr(g: SourceGraph, f: int, index: int, frame: int, out: List<CheckedValue>): int {
+    if (index < 0) { return -1; }
+    let item = g.nodeAt(f, index);
+    let text = g.wordAt(f, index);
+    if (item.kind == NodeKind.Atom) {
+      let slot = this.ir.variable(out, frame, text);
+      if (slot >= 0) {
+        let kind = out[slot].typeName;
+        if (kind.startsWith("Table:")) { return out[slot].left; }
+        return this.ir.emit(out, kind, "load", slot, -1);
+      }
+      if (text == "true") { return this.ir.emit(out, "boolean", "num:1", -1, -1); }
+      if (text == "false") { return this.ir.emit(out, "boolean", "num:0", -1, -1); }
+      if (text == "null") { return this.ir.emit(out, "null", "num:0", -1, -1); }
+      if (text == "this") { return this.ir.emit(out, "Service:" + g.wordAt(f, this.decl.inner(g, f, this.decl.root(g, f))), "num:0", -1, -1); }
+      if (text == "") { return -1; }
+      let cp = text.codePointAt(0);
+      if (cp == 34) { return this.ir.text(out, this.decl.literal(text)); }
+      if (cp == 39) { return this.ir.text(out, this.decl.literal(text)); }
+      if (cp < 48) { return -1; }
+      if (cp > 57) { return -1; }
+      if (text.contains(".")) { return this.ir.emit(out, "double", "float:" + text, -1, -1); }
+      return this.ir.emit(out, "int", "num:" + text, -1, -1);
+    }
+    if (item.kind == NodeKind.Await) { return this.expr(g, f, item.left, frame, out); }
+    if (item.kind == NodeKind.New) { return this.create(g, f, index, frame, out); }
+    if (item.kind == NodeKind.Field) { return this.field(g, f, index, frame, out); }
+    if (item.kind == NodeKind.Index) {
+      let base = this.expr(g, f, item.left, frame, out);
+      if (base < 0) { return -1; }
+      let ty = out[base].typeName;
+      if (ty.startsWith("List:") == false) { return -1; }
+      let pos = this.expr(g, f, item.right, frame, out);
+      if (pos < 0) { return -1; }
+      if (out[pos].typeName != "int") { return -1; }
+      return this.ir.two(out, ty.substring(5, ty.length()), "at", base, pos);
+    }
+    if (item.kind == NodeKind.Assign) {
+      let key = g.wordAt(f, item.left);
+      if (g.nodeAt(f, item.left).kind == NodeKind.Field) { key = "this." + key; }
+      let value = this.expr(g, f, item.right, frame, out);
+      if (value < 0) { return -1; }
+      let slot = this.ir.variable(out, frame, key);
+      if (slot < 0) { return -1; }
+      if (out[value].typeName != out[slot].typeName) { return -1; }
+      return this.ir.emit(out, "void", "store", slot, value);
+    }
+    if (item.kind == NodeKind.Conditional) {
+      let branches = g.nodeAt(f, item.right);
+      if (g.wordAt(f, branches.left) != "true") { return -1; }
+      if (g.wordAt(f, branches.right) != "false") { return -1; }
+      return this.expr(g, f, item.left, frame, out);
+    }
+    if (item.kind == NodeKind.Binary) {
+      let left = this.expr(g, f, item.left, frame, out);
+      if (left < 0) { return -1; }
+      let right = this.expr(g, f, item.right, frame, out);
+      if (right < 0) { return -1; }
+      let kind = out[left].typeName;
+      if (out[right].typeName != kind) { if (out[right].typeName != "null") { return -1; } }
+      if (text == "+") { if (kind == "int") { return this.ir.emit(out, "int", "add", left, right); } }
+      if (text == "<") { return this.ir.emit(out, "boolean", "cmp:slt", left, right); }
+      if (text != "==") { if (text != "!=") { return -1; } }
+      let equal = -1;
+      if (kind == "string") { equal = this.ir.two(out, "boolean", "equal", left, right); }
+      else { equal = this.ir.emit(out, "boolean", "cmp:eq", left, right); }
+      if (text == "!=") { return this.ir.emit(out, "boolean", "not", equal, -1); }
+      return equal;
+    }
+    return this.call(g, f, index, frame, out);
+  }
+
+  dispatch(g: SourceGraph, service: int, args: List<int>, out: List<CheckedValue>): int {
+    let role = "CommandHandler";
+    if (this.decl.attribute(g, service, this.decl.root(g, service), "Queries") >= 0) { role = "QueryHandler"; }
+    else {
+      if (this.decl.attribute(g, service, this.decl.root(g, service), "Commands") < 0) { return -1; }
+    }
+    let target = -1;
+    let method = -1;
+    for (let j = 0; j < g.count(); j = j + 1) {
+      let edge = g.edge(j);
+      if (edge.origin == service) {
+        if (this.decl.attribute(g, edge.target, this.decl.root(g, edge.target), role) >= 0) {
+          let selected = this.method(g, edge.target, "handle", args, out);
+          if (selected >= 0) {
+            if (target >= 0) { return -1; }
+            target = edge.target;
+            method = selected;
+          }
+        }
+      }
+    }
+    return this.invoke(g, target, method, args, out);
+  }
+
+  call(g: SourceGraph, f: int, n: int, frame: int, out: List<CheckedValue>): int {
+    let node = g.nodeAt(f, n);
+    let key = g.wordAt(f, n);
+    let generic = "";
+    let seq = node.right;
+    if (node.kind == NodeKind.Call) {
+      if (key != "naxus_string_eq") { return -1; }
+      let pair = new List<int> {};
+      if (this.bindArgs(g, f, node.left, frame, out, pair) != 2) { return -1; }
+      return this.ir.two(out, "boolean", "equal", pair[1], pair[0]);
+    }
+    if (node.kind == NodeKind.GenericInvoke) {
+      generic = g.wordAt(f, g.nodeAt(f, node.right).right);
+      seq = g.nodeAt(f, node.right).left;
+    } else { if (node.kind != NodeKind.Invoke) { return -1; } }
+    let owner = g.wordAt(f, node.left);
+    if (key == "many") { return this.sql.many(g, f, n, frame, out); }
+    if (key == "toAsyncStream") {
+      if (owner != "asObservable") { return -1; }
+      let slot = this.ir.variable(out, frame, g.wordAt(f, g.nodeAt(f, node.left).left));
+      if (slot < 0) { return -1; }
+      if (out[slot].typeName != "Subject") { return -1; }
+      let options = this.decl.single(g, f, seq);
+      if (options < 0) { return -1; }
+      let fields = g.nodeAt(f, options).left;
+      let capacity = this.decl.find(g, f, fields, "capacity");
+      let overflow = this.decl.find(g, f, fields, "overflow");
+      if (capacity < 0) { return -1; }
+      if (overflow < 0) { return -1; }
+      if (g.wordAt(f, g.nodeAt(f, overflow).left) != "DropOldest") { return -1; }
+      let limit = this.expr(g, f, g.nodeAt(f, capacity).left, frame, out);
+      let queue = this.ir.one(out, "Stream", "buffer", limit);
+      if (queue < 0) { return -1; }
+      this.ir.emit(out, "void", "store", slot, queue);
+      return queue;
+    }
+    let args = new List<int> {};
+    let count = this.bindArgs(g, f, seq, frame, out, args);
+    if (count < 0) { return -1; }
+    let first = -1;
+    if (count >= 1) { first = args[count - 1]; }
+    if (owner == "console") {
+      if (key != "log") { return -1; }
+      if (count != 1) { return -1; }
+      return this.ir.emit(out, "void", "log", first, -1);
+    }
+    if (owner == "Json") {
+      if (key == "peekDecodeOk") { return this.ir.zero(out, "boolean", "valid"); }
+      if (count != 1) { return -1; }
+      if (key == "encode") { return this.ir.codec(g, out, out[first].typeName, first, false); }
+      if (key == "decode") { return this.ir.codec(g, out, generic, first, true); }
+      return -1;
+    }
+    if (owner == "Http") {
+      if (count != 1) { return -1; }
+      if (key == "parseQuery") { return this.ir.one(out, "Map", "query", first); }
+      let status = "200.0";
+      let body = first;
+      let mime = "";
+      if (key == "json") {
+        mime = "application/json";
+        body = this.ir.codec(g, out, out[first].typeName, first, false);
+      } else {
+        if (out[body].typeName != "string") { return -1; }
+        if (key == "badRequest") { status = "400.0"; }
+        else { if (key != "ok") { return -1; } }
+      }
+      let code = this.ir.emit(out, "double", "float:" + status, -1, -1);
+      return this.ir.three(out, "HttpResponse", "reply", code, body, this.ir.text(out, mime));
+    }
+    if (owner == "Task") {
+      if (key != "sleep") { return -1; }
+      if (count != 1) { return -1; }
+      if (out[first].typeName != "int") { return -1; }
+      return this.ir.one(out, "void", "wait", first);
+    }
+    if (owner == "Sse") {
+      if (key != "event") { return -1; }
+      if (count != 4) { return -1; }
+      let chain = -1;
+      for (let j = 3; j >= 0; j = j - 1) { chain = this.ir.arg(out, chain, args[j]); }
+      return this.ir.emit(out, "SseEvent", "app:event", chain, -1);
+    }
+    let receiver = this.expr(g, f, node.left, frame, out);
+    if (receiver < 0) { return -1; }
+    let ty = out[receiver].typeName;
+    if (ty == "Signal") {
+      if (key == "throwIfAborted") { return this.ir.zero(out, "void", "cancel"); }
+    }
+    if (ty == "Subject") {
+      if (key == "next") { return this.ir.two(out, "void", "enqueue", receiver, first); }
+      if (key == "complete") { return this.ir.one(out, "void", "complete", receiver); }
+    }
+    if (ty == "WebSocketConnection") {
+      if (key == "send") { return this.ir.two(out, "void", "ws_send", first, this.ir.number(out, 0)); }
+      if (key == "sendBytes") { return this.ir.two(out, "void", "ws_send", first, this.ir.number(out, 1)); }
+    }
+    if (ty == "Map") {
+      if (key != "get") { return -1; }
+      if (count != 1) { return -1; }
+      if (out[first].typeName != "string") { return -1; }
+      return this.ir.two(out, "string", "lookup", receiver, first);
+    }
+    if (ty.startsWith("List:")) {
+      if (key == "length") { return this.ir.one(out, "int", "length", receiver); }
+    }
+    if (ty == "Reader") {
+      if (key == "readLine") { return this.ir.one(out, "LineRead", "read", receiver); }
+      if (key == "close") { return this.ir.one(out, "void", "close", receiver); }
+    }
+    if (ty == "Writer") {
+      if (key == "writeLine") { return this.ir.two(out, "void", "write", receiver, first); }
+      if (key == "close") { return this.ir.one(out, "void", "close", receiver); }
+    }
+    if (ty.startsWith("Service:") == false) { return -1; }
+    let name = ty.substring(8, ty.length());
+    let service = g.named(name);
+    if (service < 0) { return -1; }
+    if (name == "Files") {
+      if (key == "openWrite") { return this.ir.two(out, "Writer", "open", first, this.ir.number(out, 1)); }
+      if (key == "openText") { return this.ir.two(out, "Reader", "open", first, this.ir.number(out, 0)); }
+    }
+    if (name == "HttpRouter") {
+      if (key == "matches") {
+        if (count != 4) { return -1; }
+        return this.ir.three(out, "boolean", "match", args[2], args[1], this.ir.number(out, 0));
+      }
+    }
+    if (name == "Pg") { return this.sql.call(g, out, key, name, generic, args); }
+    if (name == "CommandDb") { return this.sql.call(g, out, key, name, generic, args); }
+    if (name == "QueryDb") { return this.sql.call(g, out, key, name, generic, args); }
+    if (key == "execute") { return this.dispatch(g, service, args, out); }
+    let selected = this.method(g, service, key, args, out);
+    return this.invoke(g, service, selected, args, out);
+  }
+
+  handler(g: SourceGraph, out: List<CheckedValue>, service: int, key: string, arg: int): int {
+    if (service < 0) { return -1; }
+    let args = new List<int> {};
+    if (arg >= 0) { args.add(arg); }
+    let method = this.method(g, service, key, args, out);
+    return this.invoke(g, service, method, args, out);
+  }
+
+  notify(g: SourceGraph, out: List<CheckedValue>, action: string): int {
+    let hooks = new List<int> {};
+    for (let j = out.length() - 1; j >= 0; j = j - 1) {
+      if (out[j].op == "route") { j = 0; }
+      else { if (out[j].op == "hook") { hooks.add(out[j].left); } }
+    }
+    let args = new List<int> {};
+    for (let n = 0; n < hooks.length(); n = n + 1) {
+      let pos = n;
+      if (action == "before") { pos = hooks.length() - 1 - n; }
+      let f = hooks[pos];
+      let method = this.method(g, f, action, args, out);
+      if (method >= 0) {
+        if (this.invoke(g, f, method, args, out) < 0) { return -1; }
+      }
+    }
+    return 0;
+  }
+
+  raise(g: SourceGraph, out: List<CheckedValue>, error: int): int {
+    if (error < 0) { return -1; }
+    let target = -1;
+    let args = new List<int> {};
+    args.add(error);
+    for (let j = out.length() - 1; j >= 0; j = j - 1) {
+      if (out[j].op == "route") { j = 0; }
+      else {
+        if (out[j].op == "hook") {
+          let service = out[j].left;
+          if (target < 0) {
+            if (this.method(g, service, "error", args, out) >= 0) { target = service; }
+          }
+        }
+        if (out[j].op == "app:begin") { this.ir.one(out, "void", "end", this.ir.number(out, 1)); }
+      }
+    }
+    if (this.notify(g, out, "error") < 0) { return -1; }
+    if (target < 0) { return this.ir.zero(out, "void", "failure"); }
+    let caught = this.handler(g, out, target, "error", error);
+    if (caught < 0) { return -1; }
+    return this.ir.emit(out, "void", "result", caught, -1);
+  }
+
+  arms(g: SourceGraph, f: int, n: int, frame: int, out: List<CheckedValue>): int {
+    let item = g.nodeAt(f, n);
+    let value = this.expr(g, f, item.left, frame, out);
+    if (value < 0) { return -1; }
+    let kind = out[value].typeName;
+    let owner = g.named(kind);
+    let count = 0;
+    for (let p = item.right; p >= 0; p = g.nodeAt(f, p).left) {
+      let index = g.nodeAt(f, p).right;
+      let arm = g.nodeAt(f, index);
+      let key = g.wordAt(f, index);
+      let nonempty = false;
+      if (kind == "LineRead") {
+        if (key == "Line") { nonempty = true; }
+        else { if (key != "Eof") { return -1; } }
+      } else {
+        if (owner < 0) { return -1; }
+        let variant = this.decl.find(g, owner, this.decl.body(g, owner), key);
+        if (variant < 0) { return -1; }
+        if (g.nodeAt(owner, variant).left >= 0) { nonempty = true; }
+      }
+      let test = "cmp:eq";
+      if (nonempty) { test = "cmp:ne"; }
+      let flag = this.ir.emit(out, "boolean", test, value, this.ir.number(out, 0));
+      let branch = this.ir.emit(out, "void", "if", flag, -1);
+      if (arm.left >= 0) {
+        if (nonempty == false) { return -1; }
+        let text = this.ir.emit(out, "string", "alias", value, -1);
+        this.ir.bind(out, frame, g.wordAt(f, arm.left), text);
+      }
+      if (this.block(g, f, g.nodeAt(f, arm.right).left, frame, out) < 0) { return -1; }
+      this.ir.emit(out, "void", "end", branch, -1);
+      count = count + 1;
+    }
+    if (count != 2) { return -1; }
+    return count;
+  }
+
+  iterate(g: SourceGraph, f: int, n: int, frame: int, out: List<CheckedValue>): int {
+    let node = g.nodeAt(f, n);
+    let key = g.wordAt(f, node.left);
+    let start = this.ir.emit(out, "void", "loop", -1, -1);
+    let value = -1;
+    let flag = -1;
+    if (g.nodeAt(f, node.left).kind == NodeKind.Invoke) {
+      let input = this.expr(g, f, g.nodeAt(f, node.left).left, frame, out);
+      if (input < 0) { return -1; }
+      if (out[input].typeName != "WebSocketConnection") { return -1; }
+      let mode = 0;
+      let ty = "string";
+      if (key == "binaryMessages") { mode = 1; ty = "BinaryMessage"; }
+      else { if (key != "messages") { return -1; } }
+      value = this.ir.one(out, ty, "ws_next", this.ir.number(out, mode));
+      flag = this.ir.emit(out, "void", "if", value, -1);
+    } else {
+      let stream = this.expr(g, f, node.left, frame, out);
+      if (stream < 0) { return -1; }
+      if (out[stream].typeName != "Stream") { return -1; }
+      let ready = this.ir.one(out, "boolean", "pending", stream);
+      flag = this.ir.emit(out, "void", "if", ready, -1);
+      value = this.ir.one(out, "int", "shift", stream);
+    }
+    this.ir.bind(out, frame, g.wordAt(f, n), value);
+    if (this.block(g, f, g.nodeAt(f, node.right).left, frame, out) < 0) { return -1; }
+    return this.ir.emit(out, "void", "again", start, flag);
+  }
+
+  statement(g: SourceGraph, f: int, n: int, frame: int, out: List<CheckedValue>): int {
+    let item = g.nodeAt(f, n);
+    if (item.kind == NodeKind.Statement) { return this.expr(g, f, item.left, frame, out); }
+    if (item.kind == NodeKind.Throw) { return this.raise(g, out, this.expr(g, f, item.left, frame, out)); }
+    if (item.kind == NodeKind.Match) { return this.arms(g, f, n, frame, out); }
+    if (item.kind == NodeKind.ForAwait) { return this.iterate(g, f, n, frame, out); }
+    if (item.kind == NodeKind.Yield) {
+      let value = this.expr(g, f, item.left, frame, out);
+      if (value < 0) { return -1; }
+      if (out[value].typeName == "SseEvent") { return value; }
+      if (out[value].typeName != "string") { return -1; }
+      return this.ir.one(out, "void", "emit", value);
+    }
+    if (item.kind == NodeKind.Return) {
+      let result = this.expr(g, f, item.left, frame, out);
+      if (result < 0) { return -1; }
+      return this.ir.emit(out, "void", "exit", result, frame);
+    }
+    if (item.kind == NodeKind.Let) {
+      let value = -1;
+      if (g.nodeAt(f, item.right).kind == NodeKind.NewCall) {
+        if (g.wordAt(f, item.right) == "Subject") { value = this.ir.emit(out, "Subject", "num:0", -1, -1); }
+      } else { value = this.expr(g, f, item.right, frame, out); }
+      if (value < 0) { return -1; }
+      if (item.left >= 0) {
+        if (this.ir.typeOf(g, f, item.left) != out[value].typeName) { return -1; }
+      }
+      return this.ir.bind(out, frame, g.wordAt(f, n), value);
+    }
+    if (item.kind == NodeKind.If) {
+      let condition = this.expr(g, f, item.left, frame, out);
+      if (condition < 0) { return -1; }
+      if (out[condition].typeName != "boolean") { return -1; }
+      let branches = g.nodeAt(f, item.right);
+      if (branches.right >= 0) { return -1; }
+      let marker = this.ir.emit(out, "void", "if", condition, -1);
+      if (this.block(g, f, g.nodeAt(f, branches.left).left, frame, out) < 0) { return -1; }
+      return this.ir.emit(out, "void", "end", marker, -1);
+    }
+    if (item.kind == NodeKind.For) {
+      let header = g.nodeAt(f, item.left);
+      let test = g.nodeAt(f, header.right);
+      if (header.left >= 0) { if (this.statement(g, f, header.left, frame, out) < 0) { return -1; } }
+      let loop = this.ir.emit(out, "void", "loop", -1, -1);
+      let condition = this.expr(g, f, test.left, frame, out);
+      if (condition < 0) { return -1; }
+      if (out[condition].typeName != "boolean") { return -1; }
+      let marker = this.ir.emit(out, "void", "if", condition, -1);
+      if (this.block(g, f, g.nodeAt(f, item.right).left, frame, out) < 0) { return -1; }
+      if (test.right >= 0) { if (this.expr(g, f, test.right, frame, out) < 0) { return -1; } }
+      return this.ir.emit(out, "void", "again", loop, marker);
+    }
+    return -1;
+  }
+
+  block(g: SourceGraph, f: int, body: int, frame: int, out: List<CheckedValue>): int {
+    let stmts = new List<int> {};
+    for (let p = body; p >= 0; p = g.nodeAt(f, p).left) { stmts.add(g.nodeAt(f, p).right); }
+    for (let j = stmts.length() - 1; j >= 0; j = j - 1) {
+      if (this.statement(g, f, stmts[j], frame, out) < 0) {
+        this.ir.emit(out, "void", "invalid", f, stmts[j]);
+        return -1;
+      }
+    }
+    return 0;
+  }
+}

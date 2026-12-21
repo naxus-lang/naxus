@@ -37,6 +37,42 @@ class ParserTest {
     Expect.equal(nodes[nodes[nodes[ty].left].right].kind, NodeKind.Type);
   }
 
+  @Test("a struct keeps the parameter separate from its fields")
+  structParameter() {
+    let tokens = this.lexer.tokenize("struct Box<T> { value: T; }");
+    let nodes = this.parser.parse(tokens);
+    let decl = nodes[nodes.length() - 1];
+    Expect.equal(nodes[decl.right].kind, NodeKind.Name);
+    Expect.equal(nodes[decl.right].token, 3);
+    Expect.equal(nodes[nodes[decl.left].right].kind, NodeKind.Property);
+  }
+
+  @Test("destructuring stores the pattern and the field literal separately")
+  patternFields() {
+    let tokens = this.lexer.tokenize("class A { run() { let {y, x} = {x: 1, y: 2}; } }");
+    let nodes = this.parser.parse(tokens);
+    let method = nodes[nodes[nodes[nodes.length() - 1].left].right];
+    let block = nodes[method.right];
+    let pattern = nodes[nodes[block.left].right];
+    Expect.equal(pattern.kind, NodeKind.Pattern);
+    Expect.equal(nodes[pattern.right].kind, NodeKind.Anonymous);
+    Expect.equal(nodes[nodes[pattern.left].right].kind, NodeKind.Name);
+  }
+
+  @Test("explicit type arguments stay separate from value arguments")
+  genericInvocation() {
+    let tokens = this.lexer.tokenize("class A { pick<T>(x: T): T { return this.f<int>(x); } }");
+    let nodes = this.parser.parse(tokens);
+    let method = nodes[nodes[nodes[nodes.length() - 1].left].right];
+    Expect.equal(nodes[method.left].token, 5);
+    let block = nodes[method.right];
+    let result = nodes[nodes[block.left].right];
+    let call = nodes[result.left];
+    Expect.equal(call.kind, NodeKind.GenericInvoke);
+    Expect.equal(nodes[nodes[call.right].right].kind, NodeKind.Type);
+    Expect.equal(nodes[nodes[call.right].left].kind, NodeKind.Sequence);
+  }
+
   @Test("assignment owns an indexed target and a new expression")
   indexedAssignment() {
     let tokens = this.lexer.tokenize("object C { put() { xs[i] = new Box { value: 2 }; } }");

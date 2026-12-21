@@ -1,0 +1,108 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { LlvmFormat } from './llvm-format.nx';
+
+// State follows the LP64 ABI of naxus_threads.c. Worker closures borrow
+// capture slots until join, and never retain pointers to their own frames.
+class WorkerEmitter {
+  constructor(private format: LlvmFormat) {}
+
+  runtime(batch: boolean): string {
+    let ir = "declare ptr @naxus_threads_scope() declare ptr @naxus_threads_spawn(ptr, ptr, ptr, ptr, ptr) declare i64 @naxus_threads_join(ptr, ptr, ptr) declare void @naxus_threads_leave(ptr, ptr, ptr) ";
+    ir = ir + "declare ptr @naxus_threads_mutex(ptr) declare i64 @naxus_threads_lock(ptr, ptr, ptr, ptr) declare void @naxus_threads_unlock_free(ptr) declare ptr @naxus_threads_channel(i64) declare i64 @naxus_threads_transfer(ptr, i32, i64, ptr) declare void @naxus_threads_channel_free(ptr) ";
+    ir = ir + "declare ptr @naxus_threads_pool(i64) declare void @naxus_threads_pool_free(ptr) declare i64 @naxus_threads_batch(ptr, i32, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr) ";
+    ir = ir + "define internal void @discard.worker(ptr %state) { ret void } ";
+    ir = ir + "define internal void @leave.worker(ptr %slot, ptr %state) { %g = load ptr, ptr %slot %absent = icmp eq ptr %g, null br i1 %absent, label %end, label %leave leave: store i32 5, ptr %state call void @naxus_threads_leave(ptr %g, ptr %state, ptr @discard.worker) br label %end end: ret void } ";
+    ir = ir + "define internal void @release.worker(ptr %slot, ptr %drop) { %value = load ptr, ptr %slot %absent = icmp eq ptr %value, null br i1 %absent, label %end, label %release release: call void %drop(ptr %value) br label %end end: ret void } ";
+    if (batch) {
+      ir = ir + "define internal i32 @append.worker(ptr %list, i64 %value) { %slot = alloca i64 store i64 %value, ptr %slot %ok = call i32 @naxus_list_value_push(ptr %list, ptr %slot, i64 8, i64 8) ret i32 %ok } ";
+    }
+    return ir;
+  }
+
+  check(id: string): string {
+    return "%err" + id + " = load i32, ptr %thread.state %ok" + id + " = icmp eq i32 %err" + id + ", 0 br i1 %ok" + id + ", label %next" + id + ", label %bounds next" + id + ": ";
+  }
+
+  instruction(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>): string {
+    let v = values[index];
+    let id = this.format.id(index);
+    let name = operands[index];
+    let op = v.op;
+    let assign = name + " = ";
+    let a = operands[v.left];
+    if (op == "threads:binding") {
+      if (values[v.left].typeName.startsWith("batch")) { return assign + "call ptr @naxus_list_ptr_get(ptr %ctx, i64 %index) "; }
+      return assign + "getelementptr i8, ptr %binding, i64 0 ";
+    }
+    if (op == "threads:shared") { return this.capture(id, name, v.right); }
+    if (op == "threads:atomic") { return this.capture(id, name, v.right); }
+    let init = "";
+    if (op == "threads:scope") { init = "call ptr @naxus_threads_scope() "; }
+    if (op == "threads:channel") { init = "call ptr @naxus_threads_channel(i64 " + a + ") "; }
+    if (op == "threads:pool") { init = "call ptr @naxus_threads_pool(i64 " + a + ") "; }
+    if (op == "threads:mutex") {
+      let ty = this.format.typeName(values[v.left].typeName, rows);
+      init = "call ptr @naxus_threads_mutex(ptr %protected" + id + ") ";
+      assign = "store " + ty + " " + a + ", ptr %protected" + id + " " + assign;
+    }
+    if (init != "") {
+      let save = "store ptr " + name + ", ptr %thread" + id + " ";
+      return assign + init + save + "%ok" + id + " = icmp ne ptr " + name + ", null br i1 %ok" + id + ", label %next" + id + ", label %oom next" + id + ": ";
+    }
+    if (op == "threads:transfer") {
+      let input = "i32 0, i64 0";
+      if (v.right >= 0) { input = "i32 1, i64 " + operands[v.right]; }
+      return assign + "call i64 @naxus_threads_transfer(ptr " + a + ", " + input + ", ptr %thread.state) " + this.check(id);
+    }
+    if (op == "threads:lock") {
+      return assign + "call i64 @naxus_threads_lock(ptr " + a + ", ptr @worker" + this.format.id(v.right) + ", ptr null, ptr %thread.state) " + this.check(id);
+    }
+    if (op == "threads:spawn") {
+      let start = values[v.right].left;
+      let setup = "";
+      let binding = "null";
+      if (values[start].left >= 0) { binding = operands[values[start].left]; }
+      for (let k = start + 1; k < v.right; k = k + 1) {
+        let item = values[k];
+        let capture = false;
+        if (item.op == "threads:shared") { capture = true; }
+        if (item.op == "threads:atomic") { capture = true; }
+        if (capture) {
+          let slot = "%capture" + this.format.id(k);
+          setup = setup + slot + " = getelementptr ptr, ptr %frame" + id + ", i64 " + this.format.id(item.right) + " store ptr " + operands[item.left] + ", ptr " + slot + " ";
+        }
+      }
+      return setup + assign + "call ptr @naxus_threads_spawn(ptr " + a + ", ptr @worker" + this.format.id(v.right) + ", ptr %frame" + id + ", ptr " + binding + ", ptr %thread.state) " + this.check(id);
+    }
+    if (op == "threads:join") {
+      let call = "call i64 @naxus_threads_join(ptr " + a + ", ptr %thread.state, ptr @discard.worker) ";
+      if (v.typeName.startsWith("List:")) { return "%joined" + id + " = " + call + assign + "inttoptr i64 %joined" + id + " to ptr " + this.check(id); }
+      return assign + call + this.check(id);
+    }
+    if (op == "threads:leave") {
+      return "call void @naxus_threads_leave(ptr " + a + ", ptr %thread.state, ptr @discard.worker) store ptr null, ptr %thread" + this.format.id(v.left) + " " + this.check(id);
+    }
+    if (op == "threads:batch") {
+      let callback = values[v.left];
+      let desc = values[callback.left];
+      let mode = desc.typeName.substring(5, desc.typeName.length());
+      let list = operands[desc.left];
+      let length = "%count" + id + " = call i64 @naxus_list_ptr_len(ptr " + list + ") ";
+      let output = "null";
+      if (v.right >= 0) { output = operands[v.right]; }
+      let source = "null";
+      if (mode == "4") {
+        source = "%input" + id;
+        length = length + source + " = call ptr @naxus_list_ptr_get(ptr " + list + ", i64 0) ";
+      }
+      let args = "store ptr @worker" + this.format.id(v.left) + ", ptr %fn" + id + " store ptr " + list + ", ptr %list" + id + " ";
+      let call = "call i64 @naxus_threads_batch(ptr " + operands[desc.right] + ", i32 " + mode + ", i64 %count" + id + ", ptr %fn" + id + ", ptr %list" + id + ", ptr %thread.state, ptr @discard.worker, ptr " + output + ", ptr @append.worker, ptr " + source + ") ";
+      return length + args + assign + call + this.check(id);
+    }
+    return "";
+  }
+
+  capture(id: string, name: string, n: int): string {
+    return "%slot" + id + " = getelementptr ptr, ptr %ctx, i64 " + this.format.id(n) + " " + name + " = load ptr, ptr %slot" + id + " ";
+  }
+}

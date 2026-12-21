@@ -55,4 +55,15 @@ enum TokenKind {
   BitAnd;
   BitOr;
   BitXor;
+  Async;
+  Await;
+  Yield;
+  Of;
+  Unsafe;
+  Mut;
+  View;
+  Namespace;
+  Const;
+  Question;
+  Decimal;
 }

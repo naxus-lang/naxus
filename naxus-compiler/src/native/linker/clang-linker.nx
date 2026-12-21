@@ -9,9 +9,64 @@ class ClangLinker {
     let process = "";
     let path = "";
     let backend = "";
-    let iconv = "";
+    let kv = "";
+    let mapUnit = "";
+    let jsonUnit = "";
+    let tasks = "";
+    let stack = "";
+    let threads = "";
+    let memory = "";
+    let reactive = "";
+    let observers = "";
+    let application = "";
+    let http = "";
+    let web = "";
+    let streams = "";
+    let postgres = "";
+    let pool = "";
+    let files = "";
     for (let i = 0; i < values.length(); i = i + 1) {
       let op = values[i].op;
+      if (op == "application") {
+        application = runtime + "application.c";
+        list = runtime + "list.c";
+        mapUnit = runtime + "map.c";
+        jsonUnit = runtime + "json.c";
+      }
+      if (op == "http") { http = runtime + "http.c|" + runtime + "service_http.c"; }
+      if (op == "web") {
+        http = runtime + "http.c|" + runtime + "service_http.c";
+        web = runtime + "web.c|" + runtime + "service_web.c|-DNX_WEB";
+        stack = runtime + "switch.S";
+      }
+      if (op == "app:ws") { streams = runtime + "ws.c|" + runtime + "sse.c|-DNX_WS_BINARY|-lcrypto"; }
+      if (op == "app:sse") { streams = runtime + "ws.c|" + runtime + "sse.c|-DNX_WS_BINARY|-lcrypto"; }
+      if (op == "app:settings") { postgres = runtime + "service_pg.c|-lpq"; }
+      if (op == "database") {
+        postgres = runtime + "service_pg.c|-lpq";
+        pool = root + "/packages/@naxus/orm/async/pool.c|-DNX_WEB_POOL";
+      }
+      if (op == "app:open") { files = runtime + "service_io.c"; io = runtime + "io.c"; }
+      if (op == "region:map") { mapUnit = runtime + "map.c"; }
+      if (op.startsWith("map:")) { mapUnit = runtime + "map.c"; }
+      if (op.startsWith("json:")) {
+        mapUnit = runtime + "map.c";
+        jsonUnit = runtime + "json.c";
+        list = runtime + "list.c";
+      }
+      if (op.startsWith("rx:")) {
+        tasks = runtime + "tasks.c";
+        stack = runtime + "switch.S";
+      }
+      if (op.startsWith("task:")) {
+        tasks = runtime + "tasks.c";
+        stack = runtime + "switch.S";
+      }
+      if (op.startsWith("threads:")) { threads = runtime + "threads.c"; }
+      if (op.startsWith("region:")) { memory = runtime + "memory.c"; }
+      if (op.startsWith("rx:")) { reactive = runtime + "reactive.c"; }
+      if (op.startsWith("rx:")) { observers = runtime + "observers.c"; }
+      if (op.startsWith("kv:")) { kv = runtime + "kv.c"; }
       if (op == "argc") { process = runtime + "process.c"; }
       if (op == "argv") { process = runtime + "process.c"; }
       if (op == "native:nx_path_canonical") { path = runtime + "path.c"; }
@@ -21,7 +76,14 @@ class ClangLinker {
       if (op.startsWith("layout:")) { list = runtime + "list.c"; }
       if (values[i].typeName.startsWith("List:")) { list = runtime + "list.c"; }
     }
-    if (io != "") { iconv = "-liconv"; }
-    return nx_bootstrap_link(objectPath, dir + "/naxus", level, runtime + "rt.c", list, io, process, path, backend, iconv);
+    // The bridge accepts only absolute inputs and fixed SDK options.
+    if (root.contains("|")) { return 1; }
+    let inputs = runtime + "rt.c|" + list + "|" + io + "|" + process + "|" + path + "|" + backend;
+    inputs = inputs + "|" + kv + "|" + mapUnit + "|" + jsonUnit + "|" + tasks + "|" + stack;
+    inputs = inputs + "|" + threads + "|" + memory + "|" + reactive + "|" + observers;
+    inputs = inputs + "|" + application + "|" + http + "|" + web + "|" + streams;
+    inputs = inputs + "|" + postgres + "|" + pool + "|" + files;
+    if (io != "") { inputs = inputs + "|-liconv"; }
+    return nx_bootstrap_link(objectPath, dir + "/naxus", level, inputs);
   }
 }

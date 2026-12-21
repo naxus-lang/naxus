@@ -1,3 +1,5 @@
+import { Application } from './application/application.nx';
+import { Projection } from './application/projection.nx';
 import { BinaryOp } from '../ir/binary-op.nx';
 import { ScopeDependencies } from './di/scope-dependencies.nx';
 import { Diagnostics } from '../diagnostic/diagnostics.nx';
@@ -15,7 +17,7 @@ import { SourceGraph } from '../source/source-graph.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
 
 class Checker {
-  constructor(private scopes: ScopeDependencies, private diagnostics: Diagnostics, private handlers: Handlers, private objects: ObjectMethods, private layouts: Layouts) {}
+  constructor(private application: Application, private projection: Projection, private scopes: ScopeDependencies, private diagnostics: Diagnostics, private handlers: Handlers, private objects: ObjectMethods, private layouts: Layouts) {}
 
   word(source: string, token: Token): string { return source.substring(token.start, token.end); }
 
@@ -125,7 +127,11 @@ class Checker {
   }
 
   method(graph: SourceGraph, file: int, name: string, values: List<CheckedValue>): int {
-    if (file == 0) { if (this.scopes.check(graph) == false) { return -1; } }
+    if (file == 0) {
+      if (this.scopes.check(graph) == false) { return -1; }
+      let app = this.application.check(graph, values);
+      if (app != -2) { return app; }
+    }
     let source = graph.source(file);
     let tokens = graph.tokens(file);
     let nodes = graph.nodes(file);
@@ -142,12 +148,17 @@ class Checker {
         let attribute = tokens[nodes[nodes[attrs].right].token];
         if (file != 0) { return this.diagnostics.error(graph, file, attribute.start, "unsupported service decorator"); }
         if (this.handlers.resolve(graph, tokens, nodes, members, attrs, values) == false) {
-          return this.diagnostics.error(graph, file, attribute.start, "unsupported method decorator " + this.word(source, attribute));
+          if (this.handlers.compose(graph, nodes, attrs, nodes[index].right, values) == false) {
+            return this.diagnostics.error(graph, file, attribute.start, "unsupported method decorator " + this.word(source, attribute));
+          }
         }
         index = nodes[index].right;
       }
       let item = nodes[index];
-      if (item.kind == NodeKind.Method) {
+      let callable = item.kind == NodeKind.Method;
+      if (item.kind == NodeKind.AsyncMethod) { callable = true; }
+      if (item.kind == NodeKind.Generator) { callable = true; }
+      if (callable) {
         if (this.word(source, tokens[item.token]) == name) {
           if (selected >= 0) { return this.diagnostics.error(graph, file, tokens[item.token].start, "duplicate method"); }
           selected = index;
@@ -156,13 +167,15 @@ class Checker {
           helpers = true;
         }
       } else {
-        if (item.kind != NodeKind.Constructor) { return this.diagnostics.error(graph, file, 0, "unsupported member"); }
+        if (item.kind == NodeKind.Property) { helpers = true; }
+        else { if (item.kind != NodeKind.Constructor) { return this.diagnostics.error(graph, file, 0, "unsupported member"); } }
       }
     }
     if (selected < 0) { return this.diagnostics.error(graph, file, 0, "missing method " + name); }
     let method = nodes[selected];
     let signature = nodes[method.left];
     let offset = tokens[method.token].start;
+    if (signature.token >= 0) { return this.diagnostics.error(graph, file, offset, "expected concrete entry method"); }
     if (signature.left >= 0) { return this.diagnostics.error(graph, file, offset, "expected zero parameters"); }
     let body = nodes[method.right].left;
     if (body < 0) { return this.diagnostics.error(graph, file, offset, "empty method"); }
@@ -173,6 +186,13 @@ class Checker {
         if (nodes[first.left].kind == NodeKind.Call) { useBody = true; }
         if (file == 0) {
           if (nodes[first.left].kind == NodeKind.Invoke) {
+            if (nodes[body].left < 0) {
+              let folded = this.projection.fold(graph, first.left);
+              if (folded != "") {
+                values.add(new CheckedValue { typeName: "string", op: folded, left: -1, right: -1, binary: BinaryOp.None });
+                return values.length() - 1;
+              }
+            }
             if (this.needsBody(graph, tokens, nodes, members, nodes[first.left])) { useBody = true; }
           }
         }
@@ -181,8 +201,12 @@ class Checker {
     if (helpers) { useBody = true; }
     if (useBody) {
       if (file != 0) { return this.diagnostics.error(graph, file, offset, "unsupported service body"); }
+      let entryType = "";
       if (signature.right >= 0) {
-        if (this.word(source, tokens[nodes[signature.right].token]) != "double") { return this.diagnostics.error(graph, file, offset, "expected double"); }
+        entryType = this.word(source, tokens[nodes[signature.right].token]);
+        if (entryType != "double") {
+          if (entryType != "string") { return this.diagnostics.error(graph, file, offset, "expected double or string"); }
+        }
       }
       let fields = new List<Member> {};
       if (this.layouts.collect(graph, file, fields) == false) { return -1; }
@@ -203,10 +227,14 @@ class Checker {
       if (helpers) {
         if (this.objects.readMethods(graph, file, "Object:App", fields, values, selected) == false) { return -1; }
       }
+      let isAsync = 0;
+      if (nodes[selected].kind == NodeKind.AsyncMethod) { isAsync = 1; }
       let session = new MethodBody {
-        source: source, tokens: tokens, nodes: nodes, members: fields, owner: "", resultType: "double",
-        locals: new List<Local> {}, active: 0, statementStart: 0, methodIndex: -1, reason: "", offset: offset
+        source: source, tokens: tokens, nodes: nodes, members: fields, owner: "", resultType: entryType,
+        locals: new List<Local> {}, asynchronous: isAsync, active: 0, unsafeDepth: 0, genericBase: -1, statementStart: 0, methodIndex: -1, reason: "", offset: offset
       };
+      if (session.hooks("before", values) < 0) { return this.diagnostics.error(graph, file, session.location(), session.message()); }
+      if (session.lifecycle("open", values) < 0) { return this.diagnostics.error(graph, file, session.location(), session.message()); }
       let value = session.check(body, values);
       if (value < 0) { return this.diagnostics.error(graph, file, session.location(), session.message()); }
       return value;

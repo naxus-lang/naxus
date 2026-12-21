@@ -61,8 +61,184 @@ class ObjectMethods {
     return true;
   }
 
+  role(graph: SourceGraph, file: int): string {
+    let nodes = graph.nodes(file);
+    let root = nodes.length() - 1;
+    if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
+    if (nodes[root].kind != NodeKind.Decorated) { return ""; }
+    let attrs = nodes[root].left;
+    if (nodes[attrs].left >= 0) { return ""; }
+    let attr = nodes[nodes[attrs].right];
+    if (attr.left < 0) { return ""; }
+    if (nodes[attr.left].left >= 0) { return ""; }
+    let name = this.bindings.word(graph.source(file), graph.tokens(file), attr);
+    for (let k = 0; k < graph.count(); k = k + 1) {
+      let edge = graph.edge(k);
+      if (edge.origin == file) {
+        if (edge.name == name) {
+          if (edge.path.startsWith("@naxus/cqrs/")) { return name; }
+        }
+      }
+    }
+    return "";
+  }
+
+  // Resolve directory imports at compile time. A bus dispatches by the
+  // concrete parameter of handle, independently of the handler class name.
+  bus(graph: SourceGraph, file: int, owner: string, handler: string, members: List<Member>, values: List<CheckedValue>): boolean {
+    let dispatch = "dispatch:" + owner;
+    for (let k = 0; k < graph.count(); k = k + 1) {
+      let edge = graph.edge(k);
+      if (edge.origin == file) {
+        if (this.role(graph, edge.target) == handler) {
+          let service = "Object:" + graph.declaration(edge.declaration).name;
+          let known = false;
+          for (let j = 0; j < members.length(); j = j + 1) {
+            if (members[j].owner == service) { known = true; }
+          }
+          if (known == false) {
+            members.add(new Member { owner: "service:field", name: "", typeName: service, position: edge.target });
+            if (this.read(graph, edge.target, service, members, values) == false) { return false; }
+          }
+          let count = 0;
+          for (let m = 0; m < members.length(); m = m + 1) {
+            let binding = members[m];
+            if (binding.owner == service + ".handle") {
+              if (binding.name.startsWith("$.")) {
+                if (binding.position != 1) { return this.reject(graph, file, edge.start, "expected one message"); }
+                let message = binding.name.substring(2, binding.name.length());
+                for (let n = 0; n < members.length(); n = n + 1) {
+                  if (members[n].owner == dispatch) {
+                    if (members[n].name == message) { return this.reject(graph, file, edge.start, "ambiguous handler"); }
+                  }
+                }
+                members.add(new Member { owner: dispatch, name: message, typeName: service, position: m });
+                count = count + 1;
+              }
+            }
+          }
+          if (count != 1) { return this.reject(graph, file, edge.start, "expected one handler"); }
+        }
+      }
+    }
+    members.add(new Member { owner: owner, name: "execute", typeName: "dispatch", position: file });
+    return true;
+  }
+
   read(graph: SourceGraph, id: int, owner: string, members: List<Member>, values: List<CheckedValue>): boolean {
     return this.readMethods(graph, id, owner, members, values, -1);
+  }
+
+  // Recognize a generic constructor whose fields are forwarded scalar
+  // parameters. Export the field mapping, not file-local expression indices.
+  factory(graph: SourceGraph, file: int, owner: string, index: int, members: List<Member>): boolean {
+    let nodes = graph.nodes(file);
+    let tokens = graph.tokens(file);
+    let source = graph.source(file);
+    let method = nodes[index];
+    let signature = nodes[method.left];
+    let parameter = this.bindings.word(source, tokens, signature);
+    let name = this.bindings.word(source, tokens, method);
+    let result = signature.right;
+    if (result < 0) { return false; }
+    let kind = this.bindings.word(source, tokens, nodes[result]);
+    let body = nodes[method.right].left;
+    if (body < 0) { return false; }
+    if (nodes[body].left >= 0) { return false; }
+    let ret = nodes[nodes[body].right];
+    if (ret.kind != NodeKind.Return) { return false; }
+    let init = nodes[ret.left];
+    if (init.kind != NodeKind.New) { return false; }
+    if (this.bindings.word(source, tokens, nodes[init.left]) != kind) { return false; }
+    for (let t = 0; t < 2; t = t + 1) {
+      let ty = result;
+      if (t == 1) { ty = init.left; }
+      let args = nodes[ty].left;
+      if (args < 0) { return false; }
+      if (nodes[args].left >= 0) { return false; }
+      if (this.bindings.typeName(source, tokens, nodes, nodes[args].right) != parameter) { return false; }
+    }
+    let target = -1;
+    for (let k = 0; k < graph.count(); k = k + 1) {
+      let edge = graph.edge(k);
+      if (edge.origin == file) { if (edge.name == kind) { target = edge.target; } }
+    }
+    if (target < 0) { return false; }
+    let decls = graph.nodes(target);
+    let text = graph.source(target);
+    let words = graph.tokens(target);
+    let root = decls.length() - 1;
+    if (decls[root].kind == NodeKind.File) { root = decls[root].right; }
+    if (decls[root].kind != NodeKind.Object) { return false; }
+    let typeParams = decls[root].right;
+    if (typeParams < 0) { return false; }
+    if (decls[typeParams].left >= 0) { return false; }
+    let variable = this.bindings.word(text, words, decls[decls[typeParams].right]);
+    let scope = owner + "." + name;
+    let fields = new List<string> {};
+    for (let f = 0; f < root; f = f + 1) {
+      if (decls[f].kind == NodeKind.Property) {
+        if (this.bindings.typeName(text, words, decls, decls[f].left) != variable) { return false; }
+        let key = this.bindings.word(text, words, decls[f]);
+        for (let m = 0; m < fields.length(); m = m + 1) { if (fields[m] == key) { return false; } }
+        fields.add(key);
+      }
+    }
+    let params = new List<string> {};
+    for (let p = signature.left; p >= 0; p = nodes[p].left) {
+      let param = nodes[nodes[p].right];
+      if (this.bindings.typeName(source, tokens, nodes, param.left) != parameter) { return false; }
+      let key = this.bindings.word(source, tokens, param);
+      for (let m = 0; m < params.length(); m = m + 1) { if (params[m] == key) { return false; } }
+      params.add(key);
+    }
+    if (params.length() == 0) { return false; }
+    let used = new List<int> {};
+    for (let q = init.right; q >= 0; q = nodes[q].left) {
+      let field = nodes[nodes[q].right];
+      if (field.kind != NodeKind.Initializer) { return false; }
+      let key = this.bindings.word(source, tokens, field);
+      let value = nodes[field.left];
+      if (value.kind != NodeKind.Atom) { return false; }
+      let arg = this.bindings.word(source, tokens, value);
+      let pos = -1;
+      let src = -1;
+      for (let j = 0; j < fields.length(); j = j + 1) { if (fields[j] == key) { pos = j; } }
+      for (let j = 0; j < params.length(); j = j + 1) { if (params[j] == arg) { src = params.length() - j - 1; } }
+      if (pos < 0) { return false; }
+      if (src < 0) { return false; }
+      for (let j = 0; j < used.length(); j = j + 1) { if (used[j] == pos) { return false; } }
+      used.add(pos);
+      members.add(new Member { owner: "forward:" + scope, name: key, typeName: "field", position: src });
+    }
+    if (used.length() != fields.length()) { return false; }
+    for (let m = 0; m < root; m = m + 1) {
+      let item = decls[m];
+      if (item.kind == NodeKind.Method) {
+        let sig = decls[item.left];
+        if (sig.left >= 0) { return false; }
+        if (this.bindings.typeName(text, words, decls, sig.right) != variable) { return false; }
+        let seq = decls[item.right].left;
+        if (seq < 0) { return false; }
+        if (decls[seq].left >= 0) { return false; }
+        let exit = decls[decls[seq].right];
+        if (exit.kind != NodeKind.Return) { return false; }
+        let field = decls[exit.left];
+        if (field.kind != NodeKind.Field) { return false; }
+        if (this.bindings.word(text, words, decls[field.left]) != "this") { return false; }
+        let key = this.bindings.word(text, words, field);
+        let getter = this.bindings.word(text, words, item);
+        let found = false;
+        for (let j = 0; j < fields.length(); j = j + 1) { if (fields[j] == key) { found = true; } }
+        if (found == false) { return false; }
+        for (let j = 0; j < members.length(); j = j + 1) {
+          if (members[j].owner == "getter:" + scope) { if (members[j].name == getter) { return false; } }
+        }
+        members.add(new Member { owner: "getter:" + scope, name: getter, typeName: key, position: m });
+      }
+    }
+    members.add(new Member { owner: owner, name: name, typeName: "factory", position: params.length() });
+    return true;
   }
 
   // The entry method is checked by the driver after its helpers are available.
@@ -72,9 +248,42 @@ class ObjectMethods {
     let nodes = graph.nodes(id);
     let root = nodes.length() - 1;
     if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
+    let requestScope = "";
+    if (nodes[root].kind == NodeKind.Decorated) {
+      let attrs = nodes[root].left;
+      if (attrs >= 0) {
+        let attr = nodes[nodes[attrs].right];
+        if (this.bindings.word(source, tokens, attr) == "Interceptor") {
+          for (let k = 0; k < members.length(); k = k + 1) {
+            if (members[k].owner == "recover") {
+              if (members[k].typeName == owner) { root = nodes[root].right; }
+            }
+          }
+        }
+        if (this.bindings.word(source, tokens, attr) == "Lifecycle") {
+          members.add(new Member { owner: "life", name: owner, typeName: owner, position: id });
+          root = nodes[root].right;
+        }
+        if (this.bindings.word(source, tokens, attr) == "Scoped") {
+          if (attr.left < 0) { return this.reject(graph, id, 0, "missing scope type"); }
+          let args = nodes[attr.left].left;
+          if (args < 0) { return this.reject(graph, id, 0, "missing scope"); }
+          requestScope = this.bindings.word(source, tokens, nodes[nodes[args].right]);
+          members.add(new Member { owner: "scope", name: owner, typeName: requestScope, position: id });
+          root = nodes[root].right;
+        }
+      }
+      let role = this.role(graph, id);
+      if (role == "Queries") { return this.bus(graph, id, owner, "QueryHandler", members, values); }
+      if (role == "Commands") { return this.bus(graph, id, owner, "CommandHandler", members, values); }
+      if (role == "QueryHandler") { root = nodes[root].right; }
+      if (role == "CommandHandler") { root = nodes[root].right; }
+      if (role == "Shared") { root = nodes[root].right; }
+    }
     let service = nodes[root].kind == NodeKind.Class;
     if (service) {
       let injected = entryIndex >= 0;
+      if (requestScope != "") { injected = true; }
       for (let k = 0; k < members.length(); k = k + 1) {
         if (members[k].owner == "service:field") {
           if (members[k].typeName == owner) { injected = true; }
@@ -88,6 +297,7 @@ class ObjectMethods {
       // Collect signatures for every caller, but emit a shared dependency once.
     } else {
       if (nodes[root].kind != NodeKind.Object) { return true; }
+      if (nodes[root].right >= 0) { return true; }
     }
     let fields = new List<Member> {};
     if (this.layouts.collect(graph, id, fields) == false) { return false; }
@@ -138,10 +348,62 @@ class ObjectMethods {
         }
       }
       if (item.kind == NodeKind.Property) {
-        if (service) { return this.reject(graph, id, tokens[item.token].start, "unsupported service field"); }
         kind = this.bindings.typeName(source, tokens, nodes, item.left);
+        if (service) {
+          if (item.right >= 0) {
+            let init = nodes[item.right];
+            if (init.kind != NodeKind.NewCall) { return this.reject(graph, id, 0, "unsupported service initializer"); }
+            if (this.bindings.typeName(source, tokens, nodes, init.left) != "Observable:int") { return this.reject(graph, id, 0, "expected subject"); }
+            if (init.right >= 0) { return this.reject(graph, id, 0, "unexpected arguments"); }
+            kind = "Observable:int";
+          }
+          if (kind != "Observable:int") {
+          if (kind != "int") {
+            if (kind != "double") { return this.reject(graph, id, tokens[item.token].start, "unsupported service field"); }
+          }
+          }
+          let key = this.bindings.word(source, tokens, item);
+          let marker = "static:" + owner + "." + key;
+          if (requestScope != "") { marker = "scoped:" + owner + "." + key; }
+          let slot = -1;
+          for (let n = 0; n < values.length(); n = n + 1) {
+            if (values[n].op == marker) { slot = n; }
+          }
+          if (slot < 0) {
+            slot = values.length();
+            values.add(new CheckedValue { binary: BinaryOp.None, typeName: kind, op: marker, left: -1, right: -1 });
+          }
+          let state = new Member { owner: "state:" + owner, name: key, typeName: kind, position: slot };
+          fields.add(state);
+          members.add(state);
+        }
         let supported = false;
+        if (kind == "Observable:int") { supported = true; }
         if (kind == "int") { supported = true; }
+        if (kind == "double") { supported = true; }
+        if (this.layouts.plainRow(fields, kind)) { supported = true; }
+        if (supported == false) {
+          for (let k = 0; k < graph.count(); k = k + 1) {
+            let edge = graph.edge(k);
+            if (edge.origin == id) {
+              if (edge.name == kind) {
+                let imported = graph.nodes(edge.target);
+                let decl = imported.length() - 1;
+                if (imported[decl].kind == NodeKind.File) { decl = imported[decl].right; }
+                let isClass = imported[decl].kind == NodeKind.Class;
+                if (imported[decl].kind == NodeKind.Object) { isClass = true; }
+                if (isClass) {
+                  if (kind != "IoStatus") {
+                    kind = "Object:" + kind;
+                    fields.add(new Member { owner: "service:field", name: "", typeName: kind, position: edge.target });
+                    dependencies.add(fields.length() - 1);
+                    supported = true;
+                  }
+                }
+              }
+            }
+          }
+        }
         if (kind == "string") { supported = true; }
         if (kind == "handle:IoFile") {
           supported = true;
@@ -173,6 +435,7 @@ class ObjectMethods {
         }
         if (supported == false) {
           let key = tokens[item.token];
+          if (item.left < 0) { return this.reject(graph, id, key.start, "expected field annotation"); }
           let ty = tokens[nodes[item.left].token];
           let end = ty.end;
           if (nodes[item.left].left >= 0) {
@@ -183,7 +446,50 @@ class ObjectMethods {
         }
       }
       let method = item.kind == NodeKind.Method;
+      if (item.kind == NodeKind.AsyncMethod) { method = true; }
+      if (item.kind == NodeKind.Generator) { method = true; }
       if (i == entryIndex) { method = false; }
+      if (method) {
+        let imports = -1;
+        if (nodes[nodes.length() - 1].kind == NodeKind.File) { imports = nodes[nodes.length() - 1].left; }
+        for (let link = imports; link >= 0; link = nodes[link].left) {
+          let n = nodes[link].right;
+          if (nodes[n].kind == NodeKind.Alias) {
+            let alias = this.bindings.word(source, tokens, nodes[n]);
+            for (let k = nodes[item.left].left; k >= 0; k = nodes[k].left) {
+              let arg = nodes[nodes[k].right];
+              if (this.bindings.typeName(source, tokens, nodes, arg.left) == alias) {
+                let key = this.bindings.word(source, tokens, item);
+                let callback = new Member { owner: owner, name: key, typeName: "callback", position: i };
+                fields.add(callback);
+                members.add(callback);
+                method = false;
+              }
+            }
+          }
+        }
+      }
+      if (method) {
+        if (nodes[item.left].token >= 0) {
+          let token = tokens[item.token];
+          if (entryIndex < 0) {
+            if (this.factory(graph, id, owner, i, members) == false) { return this.reject(graph, id, token.start, "unsupported generic receiver"); }
+          }
+          let methodName = source.substring(token.start, token.end);
+          for (let j = 0; j < root; j = j + 1) {
+            if (nodes[j].kind == NodeKind.Method) {
+              if (i != j) {
+                if (this.bindings.word(source, tokens, nodes[j]) == methodName) {
+                  return this.reject(graph, id, token.start, "unsupported generic overload");
+                }
+              }
+            }
+          }
+          let template = new Member { owner: owner, name: methodName, typeName: "generic", position: i };
+          if (entryIndex >= 0) { members.add(template); fields.add(template); }
+          method = false;
+        }
+      }
       if (method) {
         kind = "method";
         let key = tokens[item.token];
@@ -191,6 +497,27 @@ class ObjectMethods {
         let signature = nodes[item.left];
         let scope = owner + "." + name;
         let result = this.bindings.typeName(source, tokens, nodes, signature.right);
+        if (item.kind != NodeKind.Method) {
+          if (signature.right < 0) { return this.reject(graph, id, key.start, "missing asynchronous return type"); }
+          let expected = "Future";
+          if (item.kind == NodeKind.Generator) { expected = "AsyncStream"; }
+          let ty = nodes[signature.right];
+          if (this.bindings.word(source, tokens, ty) != expected) { return this.reject(graph, id, key.start, "invalid async method result"); }
+          if (ty.left < 0) { return this.reject(graph, id, key.start, "missing future element"); }
+          if (this.bindings.reference("", source, tokens, nodes, ty.left) != "int") { return this.reject(graph, id, key.start, "expected int task"); }
+          result = "int";
+          let marker = new Member { owner: expected, name: name, typeName: result, position: i };
+          fields.add(marker);
+          members.add(marker);
+        }
+        if (owner == "Object:" + result) {
+          let tail = nodes[item.right].left;
+          if (tail < 0) { return this.reject(graph, id, key.start, "expected receiver return"); }
+          let ending = nodes[nodes[tail].right];
+          if (ending.kind != NodeKind.Return) { return this.reject(graph, id, key.start, "expected receiver return"); }
+          if (this.bindings.word(source, tokens, nodes[ending.left]) != "this") { return this.reject(graph, id, key.start, "expected receiver return"); }
+          result = owner;
+        }
         // Resolve an imported result in its declaring file. Callers also
         // need the returned object's signatures for inferred locals.
         for (let j = 0; j < fields.length(); j = j + 1) {
@@ -268,7 +595,32 @@ class ObjectMethods {
         members.add(info);
       }
       if (item.kind == NodeKind.Decorated) {
-        if (item.right != entryIndex) { return this.reject(graph, id, 0, "unsupported decorated object method"); }
+        if (item.right != entryIndex) {
+          let accepted = false;
+          if (entryIndex >= 0) {
+            for (let k = 0; k < values.length(); k = k + 1) {
+              if (values[k].op.startsWith("hook:")) { if (values[k].right == item.right) { accepted = true; } }
+            }
+          }
+          if (entryIndex < 0) {
+            if (nodes[item.left].left < 0) {
+              let attr = nodes[nodes[item.left].right];
+              if (this.bindings.word(source, tokens, attr) == "UseInterceptor") {
+                if (attr.left >= 0) {
+                  let args = nodes[attr.left].left;
+                  if (args >= 0) {
+                    if (nodes[args].left < 0) {
+                      let target = "Object:" + this.bindings.word(source, tokens, nodes[nodes[args].right]);
+                      fields.add(new Member { owner: "recover", name: "error", typeName: target, position: item.right });
+                      accepted = true;
+                    }
+                  }
+                }
+              }
+            }
+          }
+          if (accepted == false) { return this.reject(graph, id, 0, "unsupported decorated object method"); }
+        }
       }
       if (kind != "") {
         let key = tokens[item.token];
@@ -286,7 +638,13 @@ class ObjectMethods {
         let member = new Member { owner: owner, name: name, typeName: kind, position: location };
         members.add(member);
         fields.add(member);
-        if (kind != "method") { position = position + 1; }
+        if (kind != "method") {
+          if (this.layouts.plainRow(fields, kind)) {
+            for (let m = 0; m < fields.length(); m = m + 1) {
+              if (fields[m].owner == kind) { position = position + 1; }
+            }
+          } else { position = position + 1; }
+        }
       }
     }
     // Constructors used only by local variables need no public signatures.
@@ -313,6 +671,9 @@ class ObjectMethods {
     }
     if (service == false) {
       if (position == 0) { return this.reject(graph, id, 0, "expected object fields"); }
+      let size = new Member { owner: "storage", name: owner, typeName: "", position: position };
+      members.add(size);
+      fields.add(size);
     }
     let prefix = "method:" + owner.substring(7, owner.length()) + ".";
     for (let j = 0; j < values.length(); j = j + 1) {
@@ -341,7 +702,7 @@ class ObjectMethods {
     if (this.bindings.collect(graph, id, fields) == false) { return this.reject(graph, id, 0, "invalid native bindings"); }
     let session = new MethodBody {
       source: source, tokens: tokens, nodes: nodes, members: fields, owner: owner, resultType: "",
-      locals: new List<Local> {}, active: 0, statementStart: 0, methodIndex: -1, reason: "", offset: 0
+      locals: new List<Local> {}, asynchronous: 0, active: 0, unsafeDepth: 0, genericBase: -1, statementStart: 0, methodIndex: -1, reason: "", offset: 0
     };
     if (session.methods(root, entryIndex, values) < 0) {
       return this.reject(graph, id, session.location(), session.message());

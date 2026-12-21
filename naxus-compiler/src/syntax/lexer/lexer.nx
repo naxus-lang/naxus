@@ -23,6 +23,15 @@ class Lexer {
   }
 
   keyword(text: string): TokenKind {
+    if (text == "async") { return TokenKind.Async; }
+    if (text == "await") { return TokenKind.Await; }
+    if (text == "yield") { return TokenKind.Yield; }
+    if (text == "of") { return TokenKind.Of; }
+    if (text == "unsafe") { return TokenKind.Unsafe; }
+    if (text == "mut") { return TokenKind.Mut; }
+    if (text == "view") { return TokenKind.View; }
+    if (text == "namespace") { return TokenKind.Namespace; }
+    if (text == "const") { return TokenKind.Const; }
     if (text == "Array") { return TokenKind.ArrayWord; }
     if (text == "type") { return TokenKind.TypeWord; }
     if (text == "class") { return TokenKind.Class; }
@@ -51,6 +60,7 @@ class Lexer {
   }
 
   symbol(cp: int, start: int): TokenKind {
+    if (cp == 63) { return TokenKind.Question; }
     if (cp == 64) { return TokenKind.At; }
     if (cp == 91) { return TokenKind.LBracket; }
     if (cp == 93) { return TokenKind.RBracket; }
@@ -128,6 +138,7 @@ class Lexer {
                 for (; this.isDigit(source.codePointAt(i)); i = i + 1) {}
                 kind = TokenKind.Number;
               }
+              if (source.codePointAt(i) == 109) { kind = TokenKind.Decimal; i = i + 1; }
             } else {
               i = i + 1;
               if (this.radixDigit(source.codePointAt(i), base) == false) { throw new SyntaxError { phase: "lex", offset: start }; }

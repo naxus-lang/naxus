@@ -43,6 +43,10 @@ class Compatibility(unittest.TestCase):
                     result = measure(Path(tmp) / "main.nx", "debug", Path(tmp) / str(code))
                     self.assertEqual(result["error"], "compiler")
 
+    def test_application_regression(self):
+        self.assertTrue(regression("examples/web-pg/main.nx", "over-reject"))
+        self.assertFalse(regression("examples/web-pg/main.nx", "compile-match"))
+
     def test_regressions(self):
         self.assertTrue(regression("arrays/negative", "compile-match"))
         self.assertTrue(regression("arrays/negative", "diagnostic-diff"))

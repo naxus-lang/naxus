@@ -1,9 +1,10 @@
+import { ApplicationEmitter } from './application-emitter.nx';
 import { Literals } from './literals.nx';
 import { BodyEmitter } from './body-emitter.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 
 class Emitter {
-  constructor(private literals: Literals, private body: BodyEmitter) {}
+  constructor(private application: ApplicationEmitter, private literals: Literals, private body: BodyEmitter) {}
 
   stringMain(text: string): string {
     let data = this.literals.literal("@text", text);
@@ -11,6 +12,7 @@ class Emitter {
   }
 
   emit(values: List<CheckedValue>, root: int): string {
+    if (values[root].op == "application") { return this.application.emit(values); }
     if (values[root].typeName == "string") { return this.stringMain(values[root].op); }
     return this.body.emit(values, root);
   }

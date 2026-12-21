@@ -45,4 +45,28 @@ enum NodeKind {
   ExternFunction;
   Shift;
   ArrayLiteral;
+  Pattern;
+  Anonymous;
+  GenericInvoke;
+  Lambda;
+  Await;
+  Yield;
+  AsyncMethod;
+  Generator;
+  ForAwait;
+  Unsafe;
+  Borrow;
+  BorrowMut;
+  Conditional;
+  Nullable;
+  View;
+  Namespace;
+  Const;
+  Alias;
+  Optional;
+  NewCall;
+  GenericCall;
+  TypeParams;
+  Spread;
+  MapEntry;
 }

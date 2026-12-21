@@ -193,6 +193,14 @@ typedef struct NaxusListPtr {
     unsigned char *data;
 } NaxusListPtr;
 
+#if UINTPTR_MAX == UINT64_MAX
+// The self-hosted LLVM emitter uses these offsets for List<int>.
+_Static_assert(offsetof(NaxusListPtr, len) == 8 &&
+               offsetof(NaxusListPtr, cap) == 16 &&
+               offsetof(NaxusListPtr, stride) == 40 &&
+               offsetof(NaxusListPtr, data) == 48, "List<int> ABI");
+#endif
+
 // Validate once when establishing the row layout, then compare both fields.
 static int valid_row_layout(size_t stride, size_t align) {
     return stride && nx_valid_alignment(align) && !(stride & (align - 1));

@@ -39,7 +39,18 @@ class WorkerEmitter {
     let init = "";
     if (op == "threads:scope") { init = "call ptr @naxus_threads_scope() "; }
     if (op == "threads:channel") { init = "call ptr @naxus_threads_channel(i64 " + a + ") "; }
-    if (op == "threads:pool") { init = "call ptr @naxus_threads_pool(i64 " + a + ") "; }
+    if (op == "threads:pool") {
+      // An implicit pool has the initial list as its right operand. Keep
+      // two workers for short ranges; explicit limits always pass through.
+      let limit = a;
+      if (v.right >= 0) {
+        let size = "%batchSize" + id + " = call i64 @naxus_list_ptr_len(ptr " + operands[v.right] + ") ";
+        let small = "%short" + id + " = icmp ult i64 %batchSize" + id + ", 2048 ";
+        limit = "%workers" + id;
+        assign = size + small + limit + " = select i1 %short" + id + ", i64 2, i64 0 " + assign;
+      }
+      init = "call ptr @naxus_threads_pool(i64 " + limit + ") ";
+    }
     if (op == "threads:mutex") {
       let ty = this.format.typeName(values[v.left].typeName, rows);
       init = "call ptr @naxus_threads_mutex(ptr %protected" + id + ") ";

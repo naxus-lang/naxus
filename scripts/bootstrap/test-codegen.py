@@ -27,6 +27,98 @@ def execute(binary, entry, tmp, name, status, stdout, *runtime):
     return ir.read_text()
 
 
+def check_app_lowering(binary, tmp):
+    main = tmp / "main.nx"
+    runtime = ROOT / "runtime"
+    rt = runtime / "naxus_rt.c"
+    tasks = (rt, runtime / "naxus_tasks.c", runtime / "naxus_switch.S")
+    # Unequal numbers of suspensions, including two consecutive yields.
+    source = """class App {
+      async first(x: int): Future<int> {
+        console.log(x);
+        await Task.yield();
+        let y = x * 3;
+        console.log(y);
+        await Task.yield();
+        await Task.yield();
+        console.log(y + 1);
+        return y;
+      }
+      async second(x: int): Future<int> {
+        console.log(x);
+        await Task.yield();
+        console.log(x + 1);
+        return x - 1;
+      }
+      async run() {
+        let [a, b] = await Task.all([this.first(3), this.second(5)]);
+        console.log(a - b);
+        return 0.0;
+      }
+    }"""
+    expected = "3\n5\n9\n6\n10\n5\n"
+    main.write_text(source)
+    ir = execute(binary, main, tmp, "rounds", 0, expected, *tasks)
+    assert "call ptr @nx_tasks_new" not in ir
+    arguments = source.replace("class App {", """
+    class App {
+      argument(x: int): int { console.log(x + 100); return x; }
+    """).replace("first(3)", "first(this.argument(3))").replace("second(5)", "second(this.argument(5))")
+    main.write_text(arguments)
+    ir = execute(binary, main, tmp, "arguments", 0, "103\n105\n" + expected, *tasks)
+    assert "call ptr @nx_tasks_new" not in ir
+    race = source.replace("let [a, b] = await Task.all", "let winner = await Task.race")
+    main.write_text(race.replace("console.log(a - b)", "console.log(winner)"))
+    ir = execute(binary, main, tmp, "race", 0, "3\n5\n9\n6\n4\n", *tasks)
+    assert "call i64 @nx_tasks_wait" in ir
+    for name, change in (("timer", "Task.sleep(0)"), ("division", "Task.yield()")):
+        variant = source.replace("Task.yield()", change, 1)
+        if name == "division":
+            variant = variant.replace("x * 3", "27 / x")
+        main.write_text(variant)
+        ir = execute(binary, main, tmp, name, 0, expected, *tasks)
+        assert ir.count("call i64 @nx_tasks_add") == 2
+
+    main.write_text("""class App { run() {
+      let rates = new Map<string, int> {};
+      rates.set("k", 7);
+      let total = 0;
+      for (let i = 0; i < 5; i = i + 1) { total = total + rates["k"]; }
+      for (let j = 0; j < 4; j = j + 1) {
+        rates.set("k", j);
+        total = total + rates["k"];
+      }
+      console.log(total);
+      return 0.0;
+    } }""")
+    ir = execute(binary, main, tmp, "lookup", 0, "41\n", rt, runtime / "naxus_map.c")
+    assert ir.index("call i64 @naxus_map_get_int") < ir.index("br label %test")
+    assert ir.rindex("call i64 @naxus_map_get_int") > ir.rindex("call double @naxus_map_set_int")
+
+    main.write_text("""class App { run() {
+      let xs = new List<int> {};
+      for (let i = 0; i < 257; i = i + 1) { xs.add(i); }
+      xs[1] = xs[256];
+      console.log(xs[1] + xs.length());
+      return 0.0;
+    } }""")
+    for layout, mode in (("growth", []), ("boxed", ["-DNAXUS_BOXED_ROWS"])):
+        execute(binary, main, tmp, layout, 0, "513\n", rt, runtime / "naxus_list.c", *mode)
+
+    ir = execute(binary, ROOT / "examples/parallel/main.nx", tmp, "batches", 0,
+                 "167167000\n500\n3\n", rt, runtime / "naxus_list.c", runtime / "naxus_threads.c")
+    assert ir.count("call ptr @naxus_threads_pool(") == 2
+    assert "call ptr @naxus_threads_pool(i64 4)" in ir
+
+    main.write_text("""class App { run() {
+      console.log(0.000m);
+      console.log(120.0300m);
+      return 0.0;
+    } }""")
+    ir = execute(binary, main, tmp, "canonical", 0, "0\n120.03\n", rt)
+    assert "call ptr @naxus_decimal_parse" not in ir
+
+
 def check_decimal_indices(binary, tmp):
     # Cover every digit pair, zero padding and transitions across powers of ten.
     (tmp / "numbers.nx").write_bytes((PROJECT / "src/codegen/llvm/numbers.nx").read_bytes())
@@ -221,6 +313,7 @@ if __name__ == "__main__":
         with TemporaryDirectory() as tmp:
             binary = PROJECT / "out" / profile / "naxus"
             check(binary, Path(tmp).resolve())
+            check_app_lowering(binary, Path(tmp).resolve())
             check_decimal_indices(binary, Path(tmp).resolve())
             check_signatures(binary, Path(tmp).resolve())
             check_service_templates(binary, Path(tmp).resolve())

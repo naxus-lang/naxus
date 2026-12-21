@@ -82,7 +82,18 @@ class InstructionEmitter {
     if (op.startsWith("threads:")) { return this.workers.instruction(values, index, operands, rows); }
     if (op == "argc") { return operands[index] + " = call i64 @nx_process_count() "; }
     if (op == "argv") { return operands[index] + " = call ptr @nx_process_arg(i64 " + operands[values[index].left] + ") "; }
-    if (op == "loop") { return this.control(values[index], operands[index], operands); }
+    if (op == "loopRead") { return ""; }
+    if (op == "loop") {
+      let prelude = "";
+      for (let j = index + 1; j < values[index].right; j = j + 1) {
+        let read = values[j];
+        if (read.op == "loopRead") {
+          let map = "%table" + this.format.id(j);
+          prelude = prelude + map + " = load ptr, ptr " + operands[read.left] + " " + operands[j] + " = call i64 @naxus_map_get_int(ptr " + map + ", ptr " + operands[read.right] + ") ";
+        }
+      }
+      return prelude + this.control(values[index], operands[index], operands);
+    }
     if (op == "if") { return this.control(values[index], operands[index], operands); }
     if (op == "else") { return this.control(values[index], "", operands); }
     if (op == "end") { return this.control(values[index], "", operands); }
@@ -140,8 +151,17 @@ class InstructionEmitter {
       }
       return assign + extract;
     }
+    if (source == "List:int") {
+      return "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 " + assign + "load i64, ptr %lenPtr" + id + " ";
+    }
     if (source == "List:string") { return assign + "call i64 @naxus_list_string_len(ptr " + a + ") "; }
     return assign + "call i64 @naxus_list_ptr_len(ptr " + a + ") ";
+  }
+
+  // NaxusListPtr (LP64). The first append, growth and boxed lists still
+  // use the runtime. Never retain a data pointer across a possible resize.
+  intLayout(a: string, id: string): string {
+    return "%widthPtr" + id + " = getelementptr i64, ptr " + a + ", i64 5 %width" + id + " = load i64, ptr %widthPtr" + id + " %packed" + id + " = icmp eq i64 %width" + id + ", 8 br i1 %packed" + id + ", label %fast" + id + ", label %slow" + id + " fast" + id + ": ";
   }
 
   lower(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>): string {
@@ -453,11 +473,22 @@ class InstructionEmitter {
         let view = "store ptr %data" + id + ", ptr %string" + id + " %length" + id + " = getelementptr { ptr, i64 }, ptr %string" + id + ", i32 0, i32 1 store i64 %size" + id + ", ptr %length" + id + " ";
         return bounds + data + view + "store ptr %string" + id + ", ptr " + name + " ";
       }
+      if (source == "List:int") {
+        let bound = "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 %len" + id + " = load i64, ptr %lenPtr" + id + " %ok" + id + " = icmp ult i64 " + b + ", %len" + id;
+        let fast = "%dataPtr" + id + " = getelementptr i64, ptr " + a + ", i64 6 %data" + id + " = load ptr, ptr %dataPtr" + id + " %item" + id + " = getelementptr i64, ptr %data" + id + ", i64 " + b + " br label %found" + id + " ";
+        let slow = "%boxed" + id + " = call ptr @naxus_list_ptr_get(ptr " + a + ", i64 " + b + ") %valid" + id + " = icmp ne ptr %boxed" + id + ", null br i1 %valid" + id + ", label %found" + id + ", label %trap ";
+        return bound + this.cleanup.guard(id, "trap") + this.intLayout(a, id) + fast + "slow" + id + ": " + slow + "found" + id + ": " + assign + "phi ptr [ %item" + id + ", %fast" + id + " ], [ %boxed" + id + ", %slow" + id + " ] ";
+      }
       return assign + "call ptr @naxus_list_ptr_get(ptr " + a + ", i64 " + b + ") %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "trap");
     }
     if (op == "push") {
       if (source == "List:string") {
         return "%added" + id + " = call i32 @naxus_list_string_push(ptr " + a + ", ptr " + b + ") %ok" + id + " = icmp ne i32 %added" + id + ", 0" + this.cleanup.guard(id, "oom");
+      }
+      if (source == "List:int") {
+        let room = "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 %len" + id + " = load i64, ptr %lenPtr" + id + " %capPtr" + id + " = getelementptr i64, ptr " + a + ", i64 2 %cap" + id + " = load i64, ptr %capPtr" + id + " %room" + id + " = icmp ult i64 %len" + id + ", %cap" + id + " br i1 %room" + id + ", label %append" + id + ", label %slow" + id + " append" + id + ": ";
+        let append = "%dataPtr" + id + " = getelementptr i64, ptr " + a + ", i64 6 %data" + id + " = load ptr, ptr %dataPtr" + id + " %item" + id + " = getelementptr i64, ptr %data" + id + ", i64 %len" + id + " store i64 " + b + ", ptr %item" + id + " %inc" + id + " = add i64 %len" + id + ", 1 store i64 %inc" + id + ", ptr %lenPtr" + id + " br label %next" + id + " ";
+        return this.intLayout(a, id) + room + append + "slow" + id + ": store i64 " + b + ", ptr %tmp" + id + " %added" + id + " = call i32 @naxus_list_value_push(ptr " + a + ", ptr %tmp" + id + ", i64 8, i64 8) %ok" + id + " = icmp ne i32 %added" + id + ", 0" + this.cleanup.guard(id, "oom");
       }
       let element = this.format.typeName(values[v.right].typeName, rows);
       if (this.records.owns(rows, values[v.right].typeName)) {

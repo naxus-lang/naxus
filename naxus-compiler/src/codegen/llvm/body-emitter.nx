@@ -838,7 +838,7 @@ class BodyEmitter {
     }
     if (floatInt) { header = header + "declare i64 @llvm.fptosi.sat.i64.f32(float) "; }
     if (maps) {
-      header = header + "declare ptr @naxus_map_new() declare void @naxus_map_free(ptr) declare double @naxus_map_set_int(ptr, ptr, i64) declare double @naxus_map_set_string(ptr, ptr, ptr) declare double @naxus_map_set_point(ptr, ptr, ptr) declare ptr @naxus_map_get_string(ptr, ptr) declare i64 @naxus_map_get_int(ptr, ptr) declare double @naxus_map_get_point_into(ptr, ptr, ptr) ";
+      header = header + "declare ptr @naxus_map_new() declare void @naxus_map_free(ptr) declare double @naxus_map_set_int(ptr, ptr, i64) declare double @naxus_map_set_string(ptr, ptr, ptr) declare double @naxus_map_set_point(ptr, ptr, ptr) declare ptr @naxus_map_get_string(ptr, ptr) declare i64 @naxus_map_get_int(ptr, ptr) nounwind willreturn memory(read) declare double @naxus_map_get_point_into(ptr, ptr, ptr) ";
     }
     if (kv) {
       header = header + "declare double @naxus_kv_set(ptr, ptr) declare ptr @naxus_kv_get(ptr) declare double @naxus_kv_del(ptr) ";

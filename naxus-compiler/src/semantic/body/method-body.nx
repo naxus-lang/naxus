@@ -1022,7 +1022,7 @@ object MethodBody {
     if (this.word(call.left) == "Task") {
       if (name == "yield") {
         if (call.right >= 0) { return this.fail(index, "unexpected yield arguments"); }
-        return this.emit(out, "void", "task:sleep", this.emit(out, "int", "0", -1, -1), -1);
+        return this.emit(out, "void", "task:yieldNow", this.emit(out, "int", "0", -1, -1), -1);
       }
       if (arg < 0) { return this.fail(index, "expected one task argument"); }
       if (name == "sleep") {
@@ -1147,6 +1147,25 @@ object MethodBody {
     let callback = this.worker(this.nodes[args].right, mode, input, scope, out);
     if (callback < 0) { return -1; }
     return this.emit(out, "Job:" + out[callback].typeName, "threads:spawn", scope, callback);
+  }
+
+  // A batch joins before returning. Reuse only the preceding implicit
+  // pool across local bindings and logging, never a user's ThreadPool.
+  batchPool(out: List<CheckedValue>): int {
+    for (let i = out.length() - 1; i >= 0; i = i - 1) {
+      let v = out[i];
+      if (v.op == "threads:batch") {
+        let pool = out[out[v.left].left].right;
+        if (out[pool].op == "threads:pool") {
+          if (out[pool].right >= 0) { return pool; }
+        }
+        return -1;
+      }
+      if (v.op != "load") {
+        if (v.op != "local") { if (v.op != "log") { return -1; } }
+      }
+    }
+    return -1;
   }
 
   parallel(index: int, pool: int, list: int, callback: int, name: string, out: List<CheckedValue>): int {
@@ -1399,8 +1418,21 @@ object MethodBody {
     if (tag == TokenKind.Decimal) {
       let raw = text.substring(0, text.length() - 1);
       if (raw.endsWith(".")) { return this.fail(index, "invalid decimal"); }
-      let literal = this.emit(out, "string", "literal:" + raw, -1, -1);
-      return this.emit(out, "decimal", "dec:parse", literal, -1);
+      // The token is unsigned. Canonicalize without binary floating point.
+      let begin = 0;
+      let end = raw.length();
+      let point = raw.indexOf(".");
+      if (point >= 0) {
+        for (; raw.codePointAt(end - 1) == 48;) { end = end - 1; }
+        if (end == point + 1) { end = point; }
+      } else { point = end; }
+      for (; begin + 1 < point;) {
+        if (raw.codePointAt(begin) != 48) {
+          return this.emit(out, "decimal", "literal:" + raw.substring(begin, end), -1, -1);
+        }
+        begin = begin + 1;
+      }
+      return this.emit(out, "decimal", "literal:" + raw.substring(begin, end), -1, -1);
     }
     if (tag == TokenKind.StringLiteral) {
       return this.emit(out, "string", "literal:" + text.substring(1, text.length() - 1), -1, -1);
@@ -1720,8 +1752,11 @@ object MethodBody {
     }
     if (kind.startsWith("List:")) {
       if (text.startsWith("parallel")) {
-        let zero = this.emit(out, "int", "0", -1, -1);
-        let pool = this.emit(out, "Pool:threads", "threads:pool", zero, -1);
+        let pool = this.batchPool(out);
+        if (pool < 0) {
+          let zero = this.emit(out, "int", "0", -1, -1);
+          pool = this.emit(out, "Pool:threads", "threads:pool", zero, target);
+        }
         return this.parallel(index, pool, target, this.single(node.right), text, out);
       }
     }
@@ -2510,6 +2545,158 @@ object MethodBody {
     return true;
   }
 
+  jobStep(v: CheckedValue, i: int, j: int, arg: int): boolean {
+    if (v.op == "task:yieldNow") { return true; }
+    if (v.op == "log") {
+      if (v.left <= i) { return false; }
+      return true;
+    }
+    if (v.typeName != "int") { return false; }
+    if (v.op == "parameter") {
+      if (j != i + 1) { return false; }
+      if (arg < 0) { return false; }
+      return true;
+    }
+    if (v.op == "local") { if (v.left <= i) { return false; } return true; }
+    if (v.op == "load") { if (v.left <= i) { return false; } return true; }
+    if (v.op == "binary") {
+      if (v.left <= i) { return false; }
+      if (v.right <= i) { return false; }
+      if (v.binary == BinaryOp.Add) { return true; }
+      if (v.binary == BinaryOp.Subtract) { return true; }
+      if (v.binary == BinaryOp.Multiply) { return true; }
+      return false;
+    }
+    if (v.op.length() == 0) { return false; }
+    let first = v.op.codePointAt(0);
+    if (first < 48) { return false; }
+    if (first > 57) { return false; }
+    return true;
+  }
+
+  // Only straight-line integer jobs with no observable effects except integer
+  // logging. Reject external slots, trapping arithmetic, timers and shared bodies.
+  jobStart(out: List<CheckedValue>, call: int): int {
+    let name = out[call].op;
+    let symbol = "method:" + name.substring(9, name.length());
+    for (let i = 0; i < call; i = i + 1) {
+      if (out[i].op == symbol) {
+        if (out[i].left >= 0) { return -1; }
+        if (out[i].typeName != "int") { return -1; }
+        for (let j = i + 1; j < call; j = j + 1) {
+          if (j - i > 64) { return -1; }
+          let v = out[j];
+          if (v.op == "finish") {
+            if (v.left != i) { return -1; }
+            if (v.right <= i) { return -1; }
+            return i;
+          }
+          if (this.jobStep(v, i, j, out[call].right) == false) { return -1; }
+        }
+        return -1;
+      }
+    }
+    return -1;
+  }
+
+  // Validate the whole group before changing any instruction. Keep argument
+  // indices stable and remap each job's SSA references across resume rounds.
+  expandJobs(out: List<CheckedValue>, group: int, calls: List<int>): boolean {
+    if (calls.length() > 16) { return false; }
+    let starts = new List<int> {};
+    let cursors = new List<int> {};
+    let mapped = new List<int> {};
+    for (let k = 0; k < calls.length(); k = k + 1) {
+      let start = this.jobStart(out, calls[k]);
+      if (start < 0) { return false; }
+      starts.add(start);
+      cursors.add(start + 1);
+      for (let n = 0; n < 65; n = n + 1) { mapped.add(-1); }
+    }
+    out[group] = new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "0", left: -1, right: -1 };
+    let live = calls.length();
+    for (; live > 0;) {
+      for (let k = 0; k < calls.length(); k = k + 1) {
+        if (cursors[k] >= 0) {
+          let base = k * 65 - starts[k];
+          for (let more = true; more;) {
+            let j = cursors[k];
+            let v = out[j];
+            if (v.op == "finish") {
+              out[calls[k]] = new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "0", left: -1, right: -1 };
+              calls[k] = mapped[base + v.right];
+              cursors[k] = -1;
+              live = live - 1;
+              more = false;
+            } else {
+              cursors[k] = j + 1;
+              if (v.op == "task:yieldNow") { more = false; }
+              if (more) {
+                if (v.op == "parameter") { mapped[base + j] = out[calls[k]].right; }
+                else {
+                  let a = -1;
+                  let b = -1;
+                  if (v.left >= 0) { a = mapped[base + v.left]; }
+                  if (v.right >= 0) { b = mapped[base + v.right]; }
+                  mapped[base + j] = out.length();
+                  out.add(new CheckedValue { binary: v.binary, typeName: v.typeName, op: v.op, left: a, right: b });
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  // A literal-key read of a local Map<int> is total. Hoist only across
+  // scalar control flow, with no calls, aliases written or map mutations.
+  scalarLoopStep(v: CheckedValue): boolean {
+    if (v.op == "load") { return true; }
+    if (v.op == "test") { return true; }
+    if (v.op == "if") { return true; }
+    if (v.op == "else") { return true; }
+    if (v.op == "end") { return true; }
+    if (v.op.startsWith("literal:")) { return true; }
+    if (v.op == "binary") { return true; }
+    if (v.typeName != "int") { return false; }
+    if (v.op == "store") { return true; }
+    if (v.op == "local") { return true; }
+    if (v.op.length() == 0) { return false; }
+    let first = v.op.codePointAt(0);
+    if (first < 48) { return false; }
+    return first <= 57;
+  }
+
+  loopReads(out: List<CheckedValue>, start: int): int {
+    let found = false;
+    for (let i = start + 1; i < out.length(); i = i + 1) {
+      let v = out[i];
+      if (v.op == "map:get") {
+        if (v.typeName != "int") { return 0; }
+        if (out[v.right].op.startsWith("literal:") == false) { return 0; }
+        let load = out[v.left];
+        if (load.op != "load") { return 0; }
+        if (load.left >= start) { return 0; }
+        if (out[load.left].op != "local") { return 0; }
+        found = true;
+      } else {
+        if (this.scalarLoopStep(v) == false) { return 0; }
+      }
+    }
+    if (found) {
+      out[start] = new CheckedValue { binary: BinaryOp.None, typeName: "void", op: "loop", left: -1, right: out.length() };
+      for (let i = start + 1; i < out.length(); i = i + 1) {
+        let v = out[i];
+        if (v.op == "map:get") {
+          out[i] = new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "loopRead", left: out[v.left].left, right: v.right };
+        }
+      }
+    }
+    return 1;
+  }
+
   unpack(index: int, out: List<CheckedValue>): int {
     let pattern = this.nodes[index];
     let input = pattern.right;
@@ -2564,6 +2751,11 @@ object MethodBody {
         if (this.scalarField(kind) == false) { return this.fail(expr, "unsupported pattern value"); }
       }
       values.add(value);
+    }
+    if (group >= 0) {
+      if (settled == false) {
+        if (this.expandJobs(out, group, values)) { group = -1; }
+      }
     }
     if (group >= 0) { this.emit(out, "int", "task:wait", group, 0); }
     let count = 0;
@@ -2636,6 +2828,7 @@ object MethodBody {
       this.bind(this.word(index), slot);
       if (this.block(this.nodes[node.right].left, out, depth + 1) < 0) { return -1; }
       this.active = saved;
+      this.loopReads(out, start);
       return this.emit(out, "void", "repeat", start, -1);
     }
     if (node.kind == NodeKind.Block) { return this.block(node.left, out, depth + 1); }
@@ -2834,6 +3027,7 @@ object MethodBody {
         if (this.effect(test.right, out) < 0) { return -1; }
       }
       this.active = saved;
+      this.loopReads(out, start);
       return this.emit(out, "void", "repeat", start, -1);
     }
     if (node.kind == NodeKind.If) {

@@ -4,17 +4,18 @@
 #include "naxus_stack.h"
 #include "naxus_thread_slot.h"
 #include <errno.h>
+#include <stddef.h>
 #include <stdlib.h>
 #include <time.h>
 
 typedef int64_t (*Run)(void *, int64_t, void *);
 typedef struct {
+  _Alignas(16) unsigned char memory[128 * 1024];
   Stack stack, parent;
   Run run;
   int64_t input, value, due;
   int done, ready, cancelled;
   unsigned char error[32];
-  _Alignas(16) unsigned char memory[128 * 1024];
 } Task;
 typedef struct {
   Task **items;
@@ -48,8 +49,11 @@ int64_t nx_tasks_add(Group *g, Run run, int64_t input) {
     g->items = realloc(g->items, g->capacity * sizeof(Task *));
     if (!g->items) abort();
   }
-  Task *t = calloc(1, sizeof *t);
+  Task *t = malloc(sizeof *t);
   if (!t) abort();
+  // stack_init writes the initial frame. Leave unused stack pages untouched.
+  memset((unsigned char *)t + offsetof(Task, stack), 0,
+         sizeof *t - offsetof(Task, stack));
   t->input = input;
   t->run = run;
   stack_init(&t->stack, t->memory, sizeof t->memory, start);
@@ -73,18 +77,19 @@ static void wait_until(int64_t due) {
   while (nanosleep(&tm, &tm)) if (errno != EINTR) abort();
 }
 int nx_tasks_pause(int64_t ms, int send, int64_t value) {
-  int64_t now = ticks();
+  int64_t now = ms ? ticks() : 0;
   if (ms < 0 || ms > (INT64_MAX - now) / 1000000) return 0;
   int64_t due = now + ms * 1000000;
   Task *t = nx_slot_get(&active);
   if (!t) {
-    wait_until(due);
+    if (due) wait_until(due);
     return 1;
   }
   if (t->cancelled) return 0;
   t->ready = send;
   t->value = value;
-  t->due = due;
+  // Zero means never started to the cancellation path. One is ready now.
+  t->due = ms ? due : 1;
   stack_switch(&t->stack, &t->parent, 0);
   return !t->cancelled;
 }
@@ -97,7 +102,7 @@ int64_t nx_tasks_wait(Group *g, int mode) {
       if (g->cursor == g->count) g->cursor = 0;
       Task *t = g->items[k];
       if (t->done) continue;
-      if (t->due <= ticks()) {
+      if (t->due <= 1 || t->due <= ticks()) {
         resume(t);
         if (t->done) {
           g->live--;
@@ -108,7 +113,7 @@ int64_t nx_tasks_wait(Group *g, int mode) {
       }
       if (t->due < earliest) earliest = t->due;
     }
-    if (g->live) wait_until(earliest);
+    if (g->live && earliest > 1) wait_until(earliest);
   }
   return -1;
 }

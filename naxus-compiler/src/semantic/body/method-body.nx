@@ -973,6 +973,66 @@ object MethodBody {
     return this.emit(out, "int", "task:add:App." + name + suffix, group, arg);
   }
 
+  // A pure integer projection has no interaction with its siblings. Keep a
+  // dynamic loop (including the empty case), with one result per input. Only
+  // accept a directly forwarded element and method-private integer storage.
+  projectionStep(v: CheckedValue, start: int, index: int, arg: int): boolean {
+    if (v.op == "log") { return false; }
+    if (v.op == "loop") { return v.right < 0; }
+    if (v.op == "repeat") { return v.left > start; }
+    if (v.op == "test") {
+      if (v.left <= start) { return false; }
+      return v.right > start;
+    }
+    if (v.op == "store") {
+      if (v.typeName != "int") { return false; }
+      if (v.left <= start) { return false; }
+      return v.right > start;
+    }
+    if (v.op == "binary") {
+      if (v.binary == BinaryOp.Less) {
+        if (v.left <= start) { return false; }
+        return v.right > start;
+      }
+    }
+    return this.jobStep(v, start, index, arg);
+  }
+
+  projectJob(out: List<CheckedValue>, group: int, addr: int, call: int): boolean {
+    if (call != addr + 2) { return false; }
+    let input = call - 1;
+    if (out[call].right != input) { return false; }
+    if (out[input].op != "load") { return false; }
+    if (out[input].left != addr) { return false; }
+    let start = this.jobStart(out, call, true);
+    if (start < 0) { return false; }
+    if (out[start + 1].op != "parameter") { return false; }
+
+    if (out[start + 2].op != "local") { return false; }
+    if (out[start + 2].left != start + 1) { return false; }
+    // Reuse the group slot for the result list and the call slot for the
+    // parameter binding. One displacement remaps locals and loop edges.
+    out[group] = new CheckedValue { binary: BinaryOp.None, typeName: "List:int", op: "list", left: 1, right: -1 };
+    out[call] = new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "local", left: input, right: -1 };
+    let offset = input - start - 1;
+    for (let j = start + 3; j < call; j = j + 1) {
+      let v = out[j];
+      if (v.op == "finish") {
+        this.emit(out, "void", "push", group, v.right + offset);
+        return true;
+      }
+      if (v.op == "task:yieldNow") { this.emit(out, "int", "0", -1, -1); }
+      else {
+        let a = v.left;
+        let b = v.right;
+        if (a >= 0) { a = a + offset; }
+        if (b >= 0) { b = b + offset; }
+        out.add(new CheckedValue { binary: v.binary, typeName: v.typeName, op: v.op, left: a, right: b });
+      }
+    }
+    return false;
+  }
+
   mapGroup(index: int, group: int, out: List<CheckedValue>): int {
     let call = this.nodes[index];
     if (call.kind != NodeKind.Invoke) { return this.fail(index, "expected list map"); }
@@ -996,10 +1056,13 @@ object MethodBody {
     let addr = this.emit(out, "int", "address", source, pos);
     let saved = this.active;
     this.bind(this.word(key), addr);
-    if (this.enqueue(lambda.right, group, false, out) < 0) { return -1; }
+    let job = this.enqueue(lambda.right, group, false, out);
+    if (job < 0) { return -1; }
     this.active = saved;
+    let projected = this.projectJob(out, group, addr, job);
     this.emit(out, "int", "store", counter, this.binary(out, "int", BinaryOp.Add, pos, one));
     this.emit(out, "void", "repeat", start, -1);
+    if (projected) { return group; }
     this.emit(out, "int", "task:wait", group, 0);
     let list = this.emit(out, "List:int", "list", 1, -1);
     this.emit(out, "int", "store", counter, zero);
@@ -2545,6 +2608,62 @@ object MethodBody {
     return true;
   }
 
+  // A finite generator of integer literals has no observable work between
+  // pulls. Expand a forwarding loop only after checking the complete body.
+  forwardStream(out: List<CheckedValue>, group: int, stream: int, slot: int): int {
+    if (stream != group + 1) { return -1; }
+    if (out[stream].right >= 0) { return -1; }
+    if (out.length() != slot + 4) { return -1; }
+    let src = out[slot + 1];
+    let item = out[slot + 2];
+    let send = out[slot + 3];
+    if (src.op != "load") { return -1; }
+    if (src.left < 0) { return -1; }
+    if (src.left >= group) { return -1; }
+    if (item.op != "load") { return -1; }
+    if (item.left != slot) { return -1; }
+    if (send.op != "rx:next") { return -1; }
+    if (send.left != slot + 1) { return -1; }
+    if (send.right != slot + 2) { return -1; }
+    let target = out[stream].op;
+    if (target.startsWith("task:add:") == false) { return -1; }
+    let name = "method:" + target.substring(9, target.length());
+    let literals = new List<int> {};
+    for (let i = 0; i < group; i = i + 1) {
+      if (out[i].op == name) {
+        if (out[i].left >= 0) { return -1; }
+        for (let n = i + 1; n + 1 < group; n = n + 2) {
+          let v = out[n];
+          if (v.typeName != "int") { return -1; }
+          if (v.left >= 0) { return -1; }
+          let first = v.op.codePointAt(0);
+          if (first < 48) { return -1; }
+          if (first > 57) { return -1; }
+          if (out[n + 1].op == "finish") {
+            if (out[n + 1].left != i) { return -1; }
+            if (literals.length() == 0) { return -1; }
+            for (let k = group; k < out.length(); k = k + 1) {
+              out[k] = new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "0", left: -1, right: -1 };
+            }
+            let result = -1;
+            for (let k = 0; k < literals.length(); k = k + 1) {
+              let subject = this.emit(out, src.typeName, src.op, src.left, -1);
+              let value = this.emit(out, "int", out[literals[k]].op, -1, -1);
+              result = this.emit(out, send.typeName, send.op, subject, value);
+            }
+            return result;
+          }
+          if (out[n + 1].op != "task:yield") { return -1; }
+          if (out[n + 1].left != n) { return -1; }
+          if (literals.length() >= 16) { return -1; }
+          literals.add(n);
+        }
+        return -1;
+      }
+    }
+    return -1;
+  }
+
   jobStep(v: CheckedValue, i: int, j: int, arg: int): boolean {
     if (v.op == "task:yieldNow") { return true; }
     if (v.op == "log") {
@@ -2574,9 +2693,9 @@ object MethodBody {
     return true;
   }
 
-  // Only straight-line integer jobs with no observable effects except integer
-  // logging. Reject external slots, trapping arithmetic, timers and shared bodies.
-  jobStart(out: List<CheckedValue>, call: int): int {
+  // Fixed jobs can interleave logs. Dynamic projections may instead
+  // use local loops. Neither accepts timers, external slots or traps.
+  jobStart(out: List<CheckedValue>, call: int, projection: boolean): int {
     let name = out[call].op;
     let symbol = "method:" + name.substring(9, name.length());
     for (let i = 0; i < call; i = i + 1) {
@@ -2591,7 +2710,11 @@ object MethodBody {
             if (v.right <= i) { return -1; }
             return i;
           }
-          if (this.jobStep(v, i, j, out[call].right) == false) { return -1; }
+          if (projection) {
+            if (this.projectionStep(v, i, j, out[call].right) == false) { return -1; }
+          } else {
+            if (this.jobStep(v, i, j, out[call].right) == false) { return -1; }
+          }
         }
         return -1;
       }
@@ -2607,7 +2730,7 @@ object MethodBody {
     let cursors = new List<int> {};
     let mapped = new List<int> {};
     for (let k = 0; k < calls.length(); k = k + 1) {
-      let start = this.jobStart(out, calls[k]);
+      let start = this.jobStart(out, calls[k], false);
       if (start < 0) { return false; }
       starts.add(start);
       cursors.add(start + 1);
@@ -2650,7 +2773,7 @@ object MethodBody {
     return true;
   }
 
-  // A literal-key read of a local Map<int> is total. Hoist only across
+  // Literal-key map reads and text searches are total. Hoist only across
   // scalar control flow, with no calls, aliases written or map mutations.
   scalarLoopStep(v: CheckedValue): boolean {
     if (v.op == "load") { return true; }
@@ -2669,12 +2792,20 @@ object MethodBody {
     return first <= 57;
   }
 
+  invariantRead(op: string): boolean {
+    if (op == "map:get") { return true; }
+    if (op == "text:starts_with") { return true; }
+    if (op == "text:ends_with") { return true; }
+    if (op == "text:index_of") { return true; }
+    return false;
+  }
+
   loopReads(out: List<CheckedValue>, start: int): int {
     let found = false;
     for (let i = start + 1; i < out.length(); i = i + 1) {
       let v = out[i];
-      if (v.op == "map:get") {
-        if (v.typeName != "int") { return 0; }
+      if (this.invariantRead(v.op)) {
+        if (v.op == "map:get") { if (v.typeName != "int") { return 0; } }
         if (out[v.right].op.startsWith("literal:") == false) { return 0; }
         let load = out[v.left];
         if (load.op != "load") { return 0; }
@@ -2689,8 +2820,8 @@ object MethodBody {
       out[start] = new CheckedValue { binary: BinaryOp.None, typeName: "void", op: "loop", left: -1, right: out.length() };
       for (let i = start + 1; i < out.length(); i = i + 1) {
         let v = out[i];
-        if (v.op == "map:get") {
-          out[i] = new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "loopRead", left: out[v.left].left, right: v.right };
+        if (this.invariantRead(v.op)) {
+          out[i] = new CheckedValue { binary: BinaryOp.None, typeName: v.typeName, op: "loopRead:" + v.op, left: out[v.left].left, right: v.right };
         }
       }
     }
@@ -2828,6 +2959,8 @@ object MethodBody {
       this.bind(this.word(index), slot);
       if (this.block(this.nodes[node.right].left, out, depth + 1) < 0) { return -1; }
       this.active = saved;
+      let forwarded = this.forwardStream(out, group, stream, slot);
+      if (forwarded >= 0) { return forwarded; }
       this.loopReads(out, start);
       return this.emit(out, "void", "repeat", start, -1);
     }

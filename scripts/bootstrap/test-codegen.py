@@ -27,6 +27,186 @@ def execute(binary, entry, tmp, name, status, stdout, *runtime):
     return ir.read_text()
 
 
+def check_loop_lowering(binary, tmp):
+    rt = ROOT / "runtime/naxus_rt.c"
+    main = tmp / "main.nx"
+    source = """class App { run() {
+      let text = "ab日cd";
+      let count = 0;
+      for (let i = 0; i < 5; i = i + 1) {
+        if (text.startsWith("ab")) { count = count + 1; }
+        if (text.endsWith("cd")) { count = count + 2; }
+        if (text.contains("日")) { count = count + text.indexOf("日"); }
+      }
+      console.log(count);
+      return 0.0;
+    } }"""
+    main.write_text(source)
+    ir = execute(binary, main, tmp, "constant-query", 0, "25\n", rt)
+    assert ir.rindex("call i64 @naxus_string_index_of") < ir.index("br label %test")
+    main.write_text(source.replace("count + 2;", 'count + 2; text = "z";'))
+    ir = execute(binary, main, tmp, "changed-query", 0, "3\n", rt)
+    assert ir.index("call i64 @naxus_string_starts_with") > ir.index("br label %test")
+
+    (tmp / "entry.nx").write_text("struct Entry { key: int; value: int; }")
+    main.write_text("""import { Entry } from './entry.nx';
+    class App { run() {
+      let xs = new List<Entry> {};
+      for (let i = 0; i < 300; i = i + 1) {
+        xs.add(new Entry { key: i, value: i * 2 });
+      }
+      xs[10] = xs[299];
+      console.log(xs[10].value + xs[200].key + xs.length());
+      return 0.0;
+    } }""")
+    for layout, flags in (("packed-record", []), ("boxed-record", ["-DNAXUS_BOXED_ROWS"])):
+        execute(binary, main, tmp, layout, 0, "1098\n", rt, ROOT / "runtime/naxus_list.c", *flags)
+
+    main.write_text("""class App { run() {
+      let word = "日abc";
+      let result = "empty";
+      for (let i = 0; i < 33; i = i + 1) {
+        let prefix = word.substring(0, 1 + i % 3);
+        result = prefix.substring(0, prefix.length());
+      }
+      console.log(result);
+      return 0.0;
+    } }""")
+    execute(binary, main, tmp, "text-owners", 0, "日ab\n", rt)
+
+    # Hints belong to distinct back edges. Neither vectorization nor
+    # unrolling may lose the tail of a non-multiple trip count.
+    source = """class App {
+      amount(x: int): int { return x * 7; }
+      run() {
+        let total = 0;
+        for (let i = 0; i < 1031; i = i + 1) {
+          total = total + this.amount(i % 31);
+        }
+        let history = new Array<int, 8> {};
+        for (let j = 0; j < 1003; j = j + 1) {
+          let k = j % 8;
+          total = total + history[k];
+          history[k] = j;
+        }
+        for (let n = 0; n < 1025; n = n + 1) {
+          let bits = u32(n * 33);
+          total = total + int(bits & u32(255));
+        }
+        console.log(total);
+        return 0.0;
+      }
+    }"""
+    def answer(limit):
+        total = sum((i % 31) * 7 for i in range(limit))
+        total += sum(range(1003 - 8)) + sum((n * 33) & 255 for n in range(1025))
+        return f"{total}\n"
+
+    main.write_text(source)
+    ir = execute(binary, main, tmp, "loop-hints", 0, answer(1031), rt)
+    assert ir.count('!"llvm.loop.vectorize.width"') == 2
+    assert ir.count('!"llvm.loop.unroll.count"') == 1
+    assert ir.count(", !llvm.loop !") == 3
+    main.write_text(source.replace("1031", "17"))
+    ir = execute(binary, main, tmp, "short-loop", 0, answer(17), rt)
+    assert ir.count('!"llvm.loop.vectorize.width"') == 1
+    main.write_text(source.replace("return x * 7;", "console.log(x); return x * 7;"))
+    expected = "".join(f"{i % 31}\n" for i in range(1031)) + answer(1031)
+    ir = execute(binary, main, tmp, "logging-loop", 0, expected, rt)
+    assert ir.count('!"llvm.loop.vectorize.width"') == 1
+
+    entry = ROOT / "examples/di-scopes/main.nx"
+    ir = execute(binary, entry, tmp, "shared-state", 0, "0\n11\n22\n7\n22\n8\n8\n", rt)
+    assert "define i32 @main() norecurse" in ir
+    assert "store double 0.0, ptr @state" in ir
+
+
+def check_async_lowering(binary, tmp):
+    runtime = ROOT / "runtime"
+    rt = runtime / "naxus_rt.c"
+    tasks = (rt, runtime / "naxus_list.c", runtime / "naxus_tasks.c", runtime / "naxus_switch.S")
+    main = tmp / "main.nx"
+    source = (ROOT / "examples/async-state/main.nx").read_text()
+    ir = execute(binary, ROOT / "examples/async-state/main.nx", tmp, "projection", 0, "6\n2\n4\n", *tasks)
+    assert "call ptr @nx_tasks_new" not in ir
+    main.write_text(source.replace("inputs.add(3);", "").replace("inputs.add(1);", "").replace("inputs.add(2);", ""))
+    ir = execute(binary, main, tmp, "empty", 0, "", *tasks)
+    assert "call ptr @nx_tasks_new" not in ir
+    # Observable effects must still be interleaved by the scheduler.
+    main.write_text(source.replace("await Task.yield();", "console.log(n); await Task.yield();"))
+    ir = execute(binary, main, tmp, "interleave", 0, "3\n1\n2\n3\n2\n3\n6\n2\n4\n", *tasks)
+    assert "call i64 @nx_tasks_add" in ir
+    main.write_text(source.replace("Task.yield()", "Task.sleep(0)"))
+    ir = execute(binary, main, tmp, "delayed", 0, "6\n2\n4\n", *tasks)
+    assert "call i64 @nx_tasks_add" in ir
+
+    # Closed sources ignore later events. Alias identity and the per-sink
+    # take counter survive independent notifications on a second subject.
+    events = """class App { run() {
+      let a = new Subject<int>();
+      let b = new Subject<int>();
+      let alias: Observable<int> = a;
+      let ticket = alias.subscribe(x => console.log(x));
+      b.subscribe(x => console.log(x + 100));
+      a.map(x => x * 10).take(1).subscribe(x => console.log(x));
+      a.next(1);
+      b.next(2);
+      a.next(3);
+      ticket.unsubscribe();
+      a.next(4);
+      b.complete();
+      b.next(5);
+      a.complete();
+      return 0.0;
+    } }"""
+    main.write_text(events)
+    ir = execute(binary, main, tmp, "subjects", 0, "1\n10\n102\n3\n", rt)
+    assert "call i1 @deliver" in ir and "@nx_observe" not in ir
+    main.write_text(events.replace("a.next(1);", "for (let i = 1; i < 2; i = i + 1) { a.next(i); }"))
+    ir = execute(binary, main, tmp, "dispatch", 0, "1\n10\n102\n3\n", *tasks,
+                 runtime / "naxus_reactive.c", runtime / "naxus_observers.c")
+    assert "call ptr @nx_observe" in ir
+
+    # Check order, not just an aggregate. Force the same pipeline through
+    # the runtime as an oracle by making one input nonliteral.
+    rx = (*tasks, runtime / "naxus_reactive.c", runtime / "naxus_observers.c")
+    window = (ROOT / "examples/reactive-window/main.nx").read_text()
+    window = window.replace("x => this.record(x)", "x => console.log(x + 100)")
+    for label, body in [("fixed", window), ("dynamic", window.replace("nextAsync(5)", "nextAsync(2 + 3)"))]:
+        main.write_text(body)
+        ir = execute(binary, main, tmp, label, 0, "110\n20\n120\n150\n0\n", *rx)
+        assert ("call ptr @nx_observe" in ir) == (label == "dynamic")
+    # concatMap delivers inline, including when mergeMap also admits
+    # a new event and releases a previously suspended job on that send.
+    mixed = window.replace("ids.switchMap", "ids.concatMap")
+    mixed = (mixed[:mixed.index("    await ids.nextAsync")]
+             + "".join(f"    await ids.nextAsync({x});\n" for x in (6, 1, 1, 3, 8))
+             + mixed[mixed.index("    ids.complete()"):])
+    expected = "60\n10\n110\n10\n110\n30\n130\n80\n160\n180\n0\n"
+    for label, body in [("inline", mixed), ("runtime", mixed.replace("nextAsync(6)", "nextAsync(3 + 3)"))]:
+        main.write_text(body)
+        ir = execute(binary, main, tmp, "mixed-" + label, 0, expected, *rx)
+        assert ("call ptr @nx_observe" in ir) == (label == "runtime")
+    main.write_text(window.replace("await Task.yield();", "await Task.sleep(0);"))
+    ir = execute(binary, main, tmp, "rx-timer", 0, "110\n20\n120\n150\n0\n", *rx)
+    assert "call ptr @nx_observe" in ir
+
+    stream = (ROOT / "examples/reactive-async/main.nx").read_text()
+    main.write_text(stream.replace("yield 5;", "yield 5; yield 6;"))
+    ir = execute(binary, main, tmp, "forward", 0, "8\n10\n12\n", *rx)
+    assert "call ptr @nx_tasks_new" not in ir and "call ptr @nx_observe" not in ir
+    main.write_text(stream.replace("yield 5;", "console.log(77); yield 5;"))
+    ir = execute(binary, main, tmp, "stream-effects", 0, "8\n77\n10\n", *rx)
+    assert "call ptr @nx_tasks_new" in ir
+    main.write_text(stream.replace("return x * 2;", "console.log(x); return x * 2;"))
+    ir = execute(binary, main, tmp, "mapper-effects", 0, "4\n8\n5\n10\n", *rx)
+    assert "call ptr @nx_observe" in ir
+
+    entry = ROOT / "examples/reactive-di/main.nx"
+    ir = execute(binary, entry, tmp, "scoped", 0, "1\n2\n20\n3\n30\n30\n4\n40\n5\n", rt)
+    assert "@bindings" in ir
+
+
 def check_app_lowering(binary, tmp):
     main = tmp / "main.nx"
     runtime = ROOT / "runtime"
@@ -313,7 +493,9 @@ if __name__ == "__main__":
         with TemporaryDirectory() as tmp:
             binary = PROJECT / "out" / profile / "naxus"
             check(binary, Path(tmp).resolve())
+            check_loop_lowering(binary, Path(tmp).resolve())
             check_app_lowering(binary, Path(tmp).resolve())
+            check_async_lowering(binary, Path(tmp).resolve())
             check_decimal_indices(binary, Path(tmp).resolve())
             check_signatures(binary, Path(tmp).resolve())
             check_service_templates(binary, Path(tmp).resolve())

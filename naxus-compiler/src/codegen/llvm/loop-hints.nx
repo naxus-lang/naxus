@@ -1,0 +1,127 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+
+// Profitability hints only. LLVM still proves memory dependencies and
+// decides whether the selected loop can be vectorized.
+class LoopHints {
+  scalar(op: string, kind: string): boolean {
+    if (op == "if") { return true; }
+    if (op == "else") { return true; }
+    if (op == "end") { return true; }
+    if (kind != "int") {
+      if (kind != "u32") {
+        if (kind != "i32") {
+          if (kind != "u8") { if (kind != "boolean") { return false; } }
+        }
+      }
+    }
+    if (op == "binary") { return true; }
+    if (op == "cast") { return true; }
+    if (op == "load") { return true; }
+    if (op == "local") { return true; }
+    if (op == "store") { return true; }
+    if (op.length() == 0) { return false; }
+    let c = op.codePointAt(0);
+    if (c < 48) { return false; }
+    return c <= 57;
+  }
+
+  leaf(v: List<CheckedValue>, call: string, limit: int): boolean {
+    if (limit > 4096) { return false; }
+    let name = "method:" + call.substring(7, call.length());
+    for (let m = 0; m < limit; m = m + 1) {
+      if (v[m].op == name) {
+        if (v[m].left >= 0) { return false; }
+        for (let j = m + 1; j < limit; j = j + 1) {
+          if (j - m > 48) { return false; }
+          let a = v[j];
+          if (a.op == "finish") { return a.left == m; }
+          if (a.op == "parameter") {
+            if (a.typeName != "int") { return false; }
+          } else {
+            if (this.scalar(a.op, a.typeName) == false) { return false; }
+            if (a.op == "load") { if (a.left <= m) { return false; } }
+            if (a.op == "store") { if (a.left <= m) { return false; } }
+          }
+        }
+        return false;
+      }
+    }
+    return false;
+  }
+
+  hint(v: List<CheckedValue>, end: int): string {
+    let i = v[end].left;
+    if (i < 2) { return ""; }
+    if (end - i < 10) { return ""; }
+    if (end - i > 64) { return ""; }
+    // Canonical zero-based loop, exclusive literal bound >= 1000.
+    if (v[i - 2].op != "0") { return ""; }
+    if (v[i - 1].op != "local") { return ""; }
+    if (v[i - 1].left != i - 2) { return ""; }
+    if (v[i + 1].op != "load") { return ""; }
+    if (v[i + 1].left != i - 1) { return ""; }
+    let bound = v[i + 2];
+    if (bound.typeName != "int") { return ""; }
+    if (bound.left >= 0) { return ""; }
+    if (bound.op.length() < 4) { return ""; }
+    if (bound.op.codePointAt(0) < 49) { return ""; }
+    if (bound.op.codePointAt(0) > 57) { return ""; }
+    let cmp = v[i + 3];
+    if (cmp.binary != BinaryOp.Less) { return ""; }
+    if (cmp.left != i + 1) { return ""; }
+    if (cmp.right != i + 2) { return ""; }
+    if (v[i + 4].op != "test") { return ""; }
+    if (v[i + 4].right != i + 3) { return ""; }
+    if (v[end - 4].op != "load") { return ""; }
+    if (v[end - 4].left != i - 1) { return ""; }
+    if (v[end - 3].op != "1") { return ""; }
+    if (v[end - 2].binary != BinaryOp.Add) { return ""; }
+    if (v[end - 2].left != end - 4) { return ""; }
+    if (v[end - 2].right != end - 3) { return ""; }
+    if (v[end - 1].right != end - 2) { return ""; }
+    if (v[end - 1].op != "store") { return ""; }
+    if (v[end - 1].left != i - 1) { return ""; }
+    let narrow = false;
+    let array = false;
+    let leaf = false;
+    let remainder = false;
+    let reduction = false;
+    for (let j = i + 5; j < end - 4; j = j + 1) {
+      let a = v[j];
+      if (a.op == "store") {
+        if (a.left == i - 1) { return ""; }
+        if (a.left < i) { if (v[a.right].binary == BinaryOp.Add) { reduction = true; } }
+      }
+      if (a.binary == BinaryOp.Remainder) { remainder = true; }
+      if (a.typeName == "u32") { narrow = true; }
+      if (a.typeName == "i32") { narrow = true; }
+      if (this.scalar(a.op, a.typeName) == false) {
+        let allowed = false;
+        if (a.op == "load") { allowed = a.typeName.startsWith("Array:int:"); }
+        if (a.op == "address") {
+          allowed = v[a.left].typeName.startsWith("Array:int:");
+          array = true;
+        }
+        if (a.op == "service") { allowed = true; }
+        if (a.op == "argument") { if (a.typeName == "int") { allowed = true; } }
+        if (a.op.startsWith("invoke:")) {
+          if (leaf) { return ""; }
+          if (a.typeName != "int") { return ""; }
+          if (this.leaf(v, a.op, i) == false) { return ""; }
+          allowed = true;
+          leaf = true;
+        }
+        if (allowed == false) { return ""; }
+      }
+    }
+    if (reduction == false) { return ""; }
+    if (array) {
+      if (remainder) { return "unroll.count"; }
+      return "";
+    }
+    if (narrow) { return "vectorize.width"; }
+    if (leaf) { if (remainder) { return "vectorize.width"; } }
+    return "";
+  }
+}

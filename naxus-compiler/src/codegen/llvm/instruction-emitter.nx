@@ -69,6 +69,17 @@ class InstructionEmitter {
     return setup + dest + " = atomicrmw " + op + " " + address + ", i64 " + value + order + finish;
   }
 
+  // A scope without field accesses only needs a distinct owner address.
+  scopeWidth(values: List<CheckedValue>): string {
+    if (values.length() <= 512) {
+      for (let n = 0; n < values.length(); n = n + 1) {
+        if (values[n].op == "object address") { return this.format.id(values.length()); }
+      }
+      return "1";
+    }
+    return this.format.id(values.length());
+  }
+
   instruction(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>): string {
     // Avoid setting up the full lowering frame for constants, argument
     // chains and loads. These are frequent and need no scratch owners.
@@ -82,14 +93,23 @@ class InstructionEmitter {
     if (op.startsWith("threads:")) { return this.workers.instruction(values, index, operands, rows); }
     if (op == "argc") { return operands[index] + " = call i64 @nx_process_count() "; }
     if (op == "argv") { return operands[index] + " = call ptr @nx_process_arg(i64 " + operands[values[index].left] + ") "; }
-    if (op == "loopRead") { return ""; }
+    if (op.startsWith("loopRead:")) { return ""; }
     if (op == "loop") {
       let prelude = "";
       for (let j = index + 1; j < values[index].right; j = j + 1) {
         let read = values[j];
-        if (read.op == "loopRead") {
-          let map = "%table" + this.format.id(j);
-          prelude = prelude + map + " = load ptr, ptr " + operands[read.left] + " " + operands[j] + " = call i64 @naxus_map_get_int(ptr " + map + ", ptr " + operands[read.right] + ") ";
+        if (read.op.startsWith("loopRead:")) {
+          let id = this.format.id(j);
+          let input = "%lookup" + id;
+          prelude = prelude + input + " = load ptr, ptr " + operands[read.left] + " ";
+          let fn = "naxus_map_get_int";
+          if (read.op.startsWith("loopRead:text:")) { fn = "naxus_string_" + read.op.substring(14, read.op.length()); }
+          let call = " = call i64 @" + fn + "(ptr " + input + ", ptr " + operands[read.right] + ") ";
+          if (read.typeName == "boolean") {
+            let check = "ne";
+            if (read.op == "loopRead:text:index_of") { check = "sge"; }
+            prelude = prelude + "%match" + id + call + operands[j] + " = icmp " + check + " i64 %match" + id + ", 0 ";
+          } else { prelude = prelude + operands[j] + call; }
         }
       }
       return prelude + this.control(values[index], operands[index], operands);
@@ -98,7 +118,7 @@ class InstructionEmitter {
     if (op == "else") { return this.control(values[index], "", operands); }
     if (op == "end") { return this.control(values[index], "", operands); }
     if (op == "test") { return this.control(values[index], "", operands); }
-    if (op == "repeat") { return this.control(values[index], "", operands); }
+    if (op == "repeat") { return this.control(values[index], operands[index], operands); }
     if (op.startsWith("native:")) { return this.calls.nativeCall(values[index], values, operands, rows, operands[index], this.format.id(index)); }
     let left = values[index].left;
     if (left < 0) { return ""; }
@@ -118,6 +138,20 @@ class InstructionEmitter {
     if (op == "object address") { return this.basic(values, index, operands, rows); }
     if (op == "length") { return this.basic(values, index, operands, rows); }
     return this.lower(values, index, operands, rows, dropFields);
+  }
+
+  // Transfer a freshly owned expression to its adjacent local binding.
+  // Clear the temporary's cleanup slot before replacing the old local.
+  assignText(values: List<CheckedValue>, index: int, source: int, slot: string, input: string, id: string): string {
+    if (source + 1 == index) {
+      let op = values[source].op;
+      let fresh = op.startsWith("dec:");
+      if (op == "text:substring") { fresh = true; }
+      if (fresh) {
+        return "store ptr null, ptr %saved" + this.format.id(source) + " " + this.cleanup.replaceString(slot, input);
+      }
+    }
+    return this.cleanup.storeString(slot, input, id);
   }
 
   basic(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>): string {
@@ -141,7 +175,11 @@ class InstructionEmitter {
     if (op == "object address") { return assign + "getelementptr i64, ptr " + a + ", i64 " + this.format.id(v.right) + " "; }
     if (op == "local") {
       if (this.records.owns(rows, v.typeName)) { return this.cleanup.storeRecord(name, a, id, v.typeName); }
-      if (v.typeName == "string") { return "store [3 x i64] zeroinitializer, ptr %cursor" + id + " " + this.cleanup.storeString(name, a, id); }
+      if (v.typeName == "string") {
+        let reset = "store [3 x i64] zeroinitializer, ptr %cursor" + id + " ";
+        if (v.right == -2) { return reset + "store ptr " + a + ", ptr " + name + " "; }
+        return reset + this.assignText(values, index, v.left, name, a, id);
+      }
       return "store " + kind + " " + a + ", ptr " + name + " ";
     }
     if (op == "extract") {
@@ -151,17 +189,25 @@ class InstructionEmitter {
       }
       return assign + extract;
     }
-    if (source == "List:int") {
+    if (source != "List:string") {
       return "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 " + assign + "load i64, ptr %lenPtr" + id + " ";
     }
-    if (source == "List:string") { return assign + "call i64 @naxus_list_string_len(ptr " + a + ") "; }
-    return assign + "call i64 @naxus_list_ptr_len(ptr " + a + ") ";
+    return assign + "call i64 @naxus_list_string_len(ptr " + a + ") ";
   }
 
   // NaxusListPtr (LP64). The first append, growth and boxed lists still
   // use the runtime. Never retain a data pointer across a possible resize.
-  intLayout(a: string, id: string): string {
-    return "%widthPtr" + id + " = getelementptr i64, ptr " + a + ", i64 5 %width" + id + " = load i64, ptr %widthPtr" + id + " %packed" + id + " = icmp eq i64 %width" + id + ", 8 br i1 %packed" + id + ", label %fast" + id + ", label %slow" + id + " fast" + id + ": ";
+  directList(rows: List<string>, element: string): boolean {
+    if (element == "int") { return true; }
+    let key = "packed:" + element;
+    for (let i = 0; i < rows.length(); i = i + 1) {
+      if (rows[i] == key) { return true; }
+    }
+    return false;
+  }
+
+  packedLayout(a: string, id: string, stride: string): string {
+    return "%widthPtr" + id + " = getelementptr i64, ptr " + a + ", i64 5 %width" + id + " = load i64, ptr %widthPtr" + id + " %sameWidth" + id + " = icmp eq i64 %width" + id + ", " + stride + " %inline" + id + " = icmp ne i64 %width" + id + ", 0 %packed" + id + " = and i1 %sameWidth" + id + ", %inline" + id + " br i1 %packed" + id + ", label %fast" + id + ", label %slow" + id + " fast" + id + ": ";
   }
 
   lower(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>): string {
@@ -213,7 +259,7 @@ class InstructionEmitter {
     let a = operands[v.left];
     let kind = this.format.typeName(v.typeName, rows);
     let source = values[v.left].typeName;
-    if (op == "scope") { return "store [" + this.format.id(values.length()) + " x i64] zeroinitializer, ptr " + name + " "; }
+    if (op == "scope") { return "store [" + this.scopeWidth(values) + " x i64] zeroinitializer, ptr " + name + " "; }
     if (op == "scope end") {
       for (let j = 0; j < values.length(); j = j + 1) {
         if (values[j].op.startsWith("rx:subscribe:")) { return "call void @nx_unbind_owner(ptr " + a + ") "; }
@@ -446,6 +492,7 @@ class InstructionEmitter {
       if (v.typeName == "string") {
         let reset = "";
         if (values[v.left].op == "local") { reset = "store [3 x i64] zeroinitializer, ptr %cursor" + this.format.id(v.left) + " "; }
+        if (values[v.left].op == "local") { return reset + this.assignText(values, index, v.right, a, b, id); }
         return reset + this.cleanup.storeString(a, b, id);
       }
       return "store " + kind + " " + b + ", ptr " + a + " "; }
@@ -473,22 +520,20 @@ class InstructionEmitter {
         let view = "store ptr %data" + id + ", ptr %string" + id + " %length" + id + " = getelementptr { ptr, i64 }, ptr %string" + id + ", i32 0, i32 1 store i64 %size" + id + ", ptr %length" + id + " ";
         return bounds + data + view + "store ptr %string" + id + ", ptr " + name + " ";
       }
-      if (source == "List:int") {
+      let direct = false;
+      if (source.startsWith("List:")) { direct = this.directList(rows, v.typeName); }
+      if (direct) {
+        let stride = "ptrtoint (ptr getelementptr (" + kind + ", ptr null, i32 1) to i64)";
         let bound = "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 %len" + id + " = load i64, ptr %lenPtr" + id + " %ok" + id + " = icmp ult i64 " + b + ", %len" + id;
-        let fast = "%dataPtr" + id + " = getelementptr i64, ptr " + a + ", i64 6 %data" + id + " = load ptr, ptr %dataPtr" + id + " %item" + id + " = getelementptr i64, ptr %data" + id + ", i64 " + b + " br label %found" + id + " ";
+        let fast = "%dataPtr" + id + " = getelementptr i64, ptr " + a + ", i64 6 %data" + id + " = load ptr, ptr %dataPtr" + id + " %item" + id + " = getelementptr " + kind + ", ptr %data" + id + ", i64 " + b + " br label %found" + id + " ";
         let slow = "%boxed" + id + " = call ptr @naxus_list_ptr_get(ptr " + a + ", i64 " + b + ") %valid" + id + " = icmp ne ptr %boxed" + id + ", null br i1 %valid" + id + ", label %found" + id + ", label %trap ";
-        return bound + this.cleanup.guard(id, "trap") + this.intLayout(a, id) + fast + "slow" + id + ": " + slow + "found" + id + ": " + assign + "phi ptr [ %item" + id + ", %fast" + id + " ], [ %boxed" + id + ", %slow" + id + " ] ";
+        return bound + this.cleanup.guard(id, "trap") + this.packedLayout(a, id, stride) + fast + "slow" + id + ": " + slow + "found" + id + ": " + assign + "phi ptr [ %item" + id + ", %fast" + id + " ], [ %boxed" + id + ", %slow" + id + " ] ";
       }
       return assign + "call ptr @naxus_list_ptr_get(ptr " + a + ", i64 " + b + ") %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "trap");
     }
     if (op == "push") {
       if (source == "List:string") {
         return "%added" + id + " = call i32 @naxus_list_string_push(ptr " + a + ", ptr " + b + ") %ok" + id + " = icmp ne i32 %added" + id + ", 0" + this.cleanup.guard(id, "oom");
-      }
-      if (source == "List:int") {
-        let room = "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 %len" + id + " = load i64, ptr %lenPtr" + id + " %capPtr" + id + " = getelementptr i64, ptr " + a + ", i64 2 %cap" + id + " = load i64, ptr %capPtr" + id + " %room" + id + " = icmp ult i64 %len" + id + ", %cap" + id + " br i1 %room" + id + ", label %append" + id + ", label %slow" + id + " append" + id + ": ";
-        let append = "%dataPtr" + id + " = getelementptr i64, ptr " + a + ", i64 6 %data" + id + " = load ptr, ptr %dataPtr" + id + " %item" + id + " = getelementptr i64, ptr %data" + id + ", i64 %len" + id + " store i64 " + b + ", ptr %item" + id + " %inc" + id + " = add i64 %len" + id + ", 1 store i64 %inc" + id + ", ptr %lenPtr" + id + " br label %next" + id + " ";
-        return this.intLayout(a, id) + room + append + "slow" + id + ": store i64 " + b + ", ptr %tmp" + id + " %added" + id + " = call i32 @naxus_list_value_push(ptr " + a + ", ptr %tmp" + id + ", i64 8, i64 8) %ok" + id + " = icmp ne i32 %added" + id + ", 0" + this.cleanup.guard(id, "oom");
       }
       let element = this.format.typeName(values[v.right].typeName, rows);
       if (this.records.owns(rows, values[v.right].typeName)) {
@@ -497,7 +542,11 @@ class InstructionEmitter {
       let stride = "ptrtoint (ptr getelementptr (" + element + ", ptr null, i32 1) to i64)";
       let align = "ptrtoint (ptr getelementptr ({ i8, " + element + " }, ptr null, i32 0, i32 1) to i64)";
       let size = "%empty" + id + " = icmp eq i64 " + stride + ", 0 %stride" + id + " = select i1 %empty" + id + ", i64 1, i64 " + stride + " ";
-      return size + "store " + element + " " + b + ", ptr %tmp" + id + " %added" + id + " = call i32 @naxus_list_value_push(ptr " + a + ", ptr %tmp" + id + ", i64 %stride" + id + ", i64 " + align + ") %ok" + id + " = icmp ne i32 %added" + id + ", 0" + this.cleanup.guard(id, "oom");
+      let slow = "store " + element + " " + b + ", ptr %tmp" + id + " %added" + id + " = call i32 @naxus_list_value_push(ptr " + a + ", ptr %tmp" + id + ", i64 %stride" + id + ", i64 " + align + ") %ok" + id + " = icmp ne i32 %added" + id + ", 0" + this.cleanup.guard(id, "oom");
+      if (this.directList(rows, values[v.right].typeName) == false) { return size + slow; }
+      let room = "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 %len" + id + " = load i64, ptr %lenPtr" + id + " %capPtr" + id + " = getelementptr i64, ptr " + a + ", i64 2 %cap" + id + " = load i64, ptr %capPtr" + id + " %room" + id + " = icmp ult i64 %len" + id + ", %cap" + id + " br i1 %room" + id + ", label %append" + id + ", label %slow" + id + " append" + id + ": ";
+      let append = "%dataPtr" + id + " = getelementptr i64, ptr " + a + ", i64 6 %data" + id + " = load ptr, ptr %dataPtr" + id + " %item" + id + " = getelementptr " + element + ", ptr %data" + id + ", i64 %len" + id + " store " + element + " " + b + ", ptr %item" + id + " %inc" + id + " = add i64 %len" + id + ", 1 store i64 %inc" + id + ", ptr %lenPtr" + id + " br label %next" + id + " ";
+      return size + this.packedLayout(a, id, "%stride" + id) + room + append + "slow" + id + ": " + slow;
     }
     return this.arithmetic(values, index, operands, rows);
   }
@@ -624,7 +673,7 @@ class InstructionEmitter {
     if (v.op == "if") { return "br i1 " + operands[v.left] + ", label %yes" + id + ", label %no" + id + " yes" + id + ": "; }
     let target = operands[v.left];
     if (v.op == "test") { return "br i1 " + operands[v.right] + ", label %body" + target + ", label %done" + target + " body" + target + ": "; }
-    if (v.op == "repeat") { return "br label %test" + target + " done" + target + ": "; }
+    if (v.op == "repeat") { return "br label %test" + target + id + " done" + target + ": "; }
     if (v.op == "else") { return "br label %join" + target + " no" + target + ": "; }
     return "br label %join" + target + " join" + target + ": ";
   }

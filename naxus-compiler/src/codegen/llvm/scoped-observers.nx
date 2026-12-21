@@ -1,0 +1,75 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { LlvmFormat } from './llvm-format.nx';
+
+// One static subject, with registrations in methods called directly from
+// the entry. Each call can append at most once. Keep detached slots so
+// iteration always follows registration order, even during a callback.
+class ScopedObservers {
+  constructor(private format: LlvmFormat) {}
+
+  capacity(values: List<CheckedValue>): int {
+    let entry = 0;
+    let subjects = 0;
+    let binds = 0;
+    let method = -1;
+    let call = "";
+    let targets = new List<string> {};
+    for (let i = 0; i < values.length(); i = i + 1) {
+      let v = values[i];
+      let op = v.op;
+      if (op.startsWith("method:")) { if (v.left >= 0) { return 0; } method = i; call = ""; }
+      if (op == "finish") { entry = i + 1; method = -1; }
+      if (op == "loop") { return 0; }
+      if (op.startsWith("threads:")) { return 0; }
+      if (op.startsWith("task:")) { return 0; }
+      if (op.startsWith("static:")) {
+        if (v.typeName == "Observable:int") { subjects = subjects + 1; }
+      }
+      if (op.startsWith("rx:")) {
+        if (op == "rx:subscribe:self") {
+          if (method < 0) { return 0; }
+          if (call != "") { return 0; }
+          let symbol = values[method].op;
+          call = "invoke:" + symbol.substring(7, symbol.length());
+          targets.add(call);
+        } else {
+          if (op != "rx:input") {
+            if (op != "rx:callback") {
+              if (op != "rx:next") { if (op != "rx:detach") { return 0; } }
+            }
+          }
+        }
+      }
+    }
+    if (subjects != 1) { return 0; }
+    if (targets.length() == 0) { return 0; }
+    if (targets.length() > 8) { return 0; }
+    for (let n = 0; n < values.length(); n = n + 1) {
+      let op = values[n].op;
+      if (op.startsWith("invoke:")) {
+        for (let t = 0; t < targets.length(); t = t + 1) {
+          if (op == targets[t]) {
+            if (n < entry) { return 0; }
+            binds = binds + 1;
+          }
+        }
+      }
+    }
+    if (binds > 8) { return 0; }
+    return binds;
+  }
+
+  helpers(count: int): string {
+    let code = "%binding = type { ptr, ptr } @bindings = internal global [" + this.format.id(count) + " x %binding] zeroinitializer @used = internal global i64 0 @sending = internal global i1 false ";
+    code = code + "define internal ptr @nx_observe(ptr %src, ptr %owner, ptr %map, ptr %sink, i64 %take, i64 %width) alwaysinline { %i = load i64, ptr @used %space = icmp ult i64 %i, " + this.format.id(count) + " br i1 %space, label %add, label %full full: ret ptr null add: %p = getelementptr %binding, ptr @bindings, i64 %i %q = getelementptr %binding, ptr %p, i32 0, i32 1 store ptr %owner, ptr %p store ptr %sink, ptr %q %n = add i64 %i, 1 store i64 %n, ptr @used ret ptr %p } ";
+    let detach = "define internal void @nx_unbind_owner(ptr %owner) alwaysinline { ";
+    let send = "define internal i32 @nx_rx_emit(ptr %src, i64 %x, ptr %failed) alwaysinline { %busy = load i1, ptr @sending br i1 %busy, label %nested, label %start nested: ret i32 -1 start: store i1 true, ptr @sending ";
+    for (let i = 0; i < count; i = i + 1) {
+      let id = this.format.id(i);
+      let load = "%p" + id + " = getelementptr %binding, ptr @bindings, i64 " + id + " %q" + id + " = getelementptr %binding, ptr %p" + id + ", i32 0, i32 1 %o" + id + " = load ptr, ptr %p" + id + " %s" + id + " = load ptr, ptr %q" + id + " ";
+      detach = detach + load + "%same" + id + " = icmp eq ptr %o" + id + ", %owner %new" + id + " = select i1 %same" + id + ", ptr null, ptr %s" + id + " store ptr %new" + id + ", ptr %q" + id + " ";
+      send = send + load + "%live" + id + " = icmp ne ptr %s" + id + ", null br i1 %live" + id + ", label %call" + id + ", label %next" + id + " call" + id + ": call void %s" + id + "(ptr %o" + id + ", i64 %x, ptr %failed) %bad" + id + " = load i1, ptr %failed br i1 %bad" + id + ", label %error, label %next" + id + " next" + id + ": ";
+    }
+    return code + detach + "ret void } " + send + "store i1 false, ptr @sending ret i32 1 error: store i1 false, ptr @sending ret i32 0 } define internal void @nx_rx_close(ptr %src) { ret void } ";
+  }
+}

@@ -1,3 +1,6 @@
+import { LoopHints } from './loop-hints.nx';
+import { FixedObservers } from './fixed-observers.nx';
+import { ScopedObservers } from './scoped-observers.nx';
 import { JsonDecoder } from './json-decoder.nx';
 import { ForeignEmitter } from './foreign-emitter.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
@@ -10,7 +13,7 @@ import { CleanupEmitter } from './cleanup-emitter.nx';
 import { InstructionEmitter } from './instruction-emitter.nx';
 
 class BodyEmitter {
-  constructor(private foreign: ForeignEmitter, private json: JsonDecoder, private records: RecordEmitter, private literals: Literals, private format: LlvmFormat, private runtime: RuntimeDeclarations, private cleanup: CleanupEmitter, private instructions: InstructionEmitter) {}
+  constructor(private loops: LoopHints, private fixed: FixedObservers, private scoped: ScopedObservers, private foreign: ForeignEmitter, private json: JsonDecoder, private records: RecordEmitter, private literals: Literals, private format: LlvmFormat, private runtime: RuntimeDeclarations, private cleanup: CleanupEmitter, private instructions: InstructionEmitter) {}
 
   workerEnd(values: List<CheckedValue>, start: int): int {
     for (let n = start + 1; n < values.length(); n = n + 1) {
@@ -105,6 +108,114 @@ class BodyEmitter {
     return false;
   }
 
+  // In a straight-line entry every earlier subscription dominates the
+  // notification. Keep only its remaining count, and use the source slot
+  // itself as identity so aliases and independent subjects both work.
+  localObservers(values: List<CheckedValue>): boolean {
+    let count = 0;
+    let sends = 0;
+    let sources = 0;
+    let callback = false;
+    for (let i = 0; i < values.length(); i = i + 1) {
+      let op = values[i].op;
+      if (op.startsWith("method:")) { return false; }
+      if (op.startsWith("static:")) { return false; }
+      if (op.startsWith("threads:")) { return false; }
+      if (op.startsWith("task:")) { return false; }
+      if (op == "loop") { return false; }
+      if (op == "if") { return false; }
+      if (op == "scope end") { return false; }
+      if (op == "rx:callback") { callback = false; }
+      if (callback) { if (op.startsWith("rx:")) { return false; } }
+      if (op == "rx:input") { callback = true; }
+      if (op == "rx:source") { sources = sources + 1; }
+      if (op == "rx:subscribe:global") { count = count + 1; }
+      if (op == "rx:subscribe:self") { return false; }
+      if (op == "rx:detach") { return false; }
+      if (op == "rx:next") { sends = sends + 1; }
+      if (op.startsWith("rx:pipe:")) {
+        if (op != "rx:pipe:map") { if (op != "rx:pipe:take") { return false; } }
+      }
+    }
+    if (sources == 0) { return false; }
+    if (count > 16) { return false; }
+    return count * sends <= 64;
+  }
+
+  dispatchHelper(): string {
+    let code = "define internal i1 @deliver(ptr %source, ptr %bound, ptr %slot, ptr %map, ptr %sink, i64 %value, ptr %failed) alwaysinline { entry: ";
+    code = code + "%same = icmp eq ptr %source, %bound %closed = load ptr, ptr %source %open = icmp eq ptr %closed, null %active = and i1 %same, %open ";
+    code = code + "%n = load i64, ptr %slot %live = icmp ne i64 %n, 0 %send = and i1 %active, %live br i1 %send, label %apply, label %skip ";
+    code = code + "apply: %limited = icmp sgt i64 %n, 0 %step = zext i1 %limited to i64 %left = sub i64 %n, %step store i64 %left, ptr %slot ";
+    code = code + "%direct = icmp eq ptr %map, null br i1 %direct, label %notify, label %convert convert: %mapped = call i64 %map(ptr null, i64 %value, ptr %failed) ";
+    code = code + "%bad = load i1, ptr %failed br i1 %bad, label %error, label %notify notify: %event = phi i64 [ %value, %apply ], [ %mapped, %convert ] ";
+    return code + "call void %sink(ptr null, i64 %event, ptr %failed) %failure = load i1, ptr %failed br i1 %failure, label %error, label %skip skip: ret i1 true error: ret i1 false } ";
+  }
+
+  localEvent(values: List<CheckedValue>, index: int, operands: List<string>): string {
+    let event = values[index];
+    if (event.op == "rx:unsubscribe") { return "store i64 0, ptr " + operands[event.left] + " "; }
+    if (event.op == "rx:complete") { return "store ptr " + operands[event.left] + ", ptr " + operands[event.left] + " "; }
+    if (event.op == "rx:subscribe:global") {
+      let take = "-1";
+      for (let j = event.left; values[j].op.startsWith("rx:pipe:"); j = values[j].left) {
+        if (values[j].op == "rx:pipe:take") { take = operands[values[values[j].right].left]; }
+      }
+      return operands[index] + " = alloca i64 store i64 " + take + ", ptr " + operands[index] + " ";
+    }
+    if (event.op != "rx:next") { return ""; }
+    let ir = "";
+    for (let k = 0; k < index; k = k + 1) {
+      if (values[k].op == "rx:subscribe:global") {
+        let source = values[k].left;
+        let mapper = "null";
+        for (; values[source].op.startsWith("rx:pipe:"); source = values[source].left) {
+          if (values[source].op == "rx:pipe:map") { mapper = "@observer" + this.format.id(values[values[source].right].left); }
+        }
+        let id = this.format.id(index) + "." + this.format.id(k);
+        let args = "ptr " + operands[event.left] + ", ptr " + operands[source] + ", ptr " + operands[k] + ", ptr " + mapper;
+        ir = ir + "%ok" + id + " = call i1 @deliver(" + args + ", ptr @observer" + this.format.id(values[k].right) + ", i64 " + operands[event.right] + ", ptr %failed)" + this.cleanup.guard(id, "propagate");
+      }
+    }
+    return ir;
+  }
+
+  // Literal storage outlives every local. Parameters may also be borrowed
+  // in scalar leaf methods, provided nothing can replace the caller's value.
+  // Bound the scan for large bodies and reject address escapes.
+  borrowedText(values: List<CheckedValue>, slot: int): boolean {
+    let source = values[values[slot].left].op;
+    let parameter = source == "parameter";
+    if (source != "parameter") {
+      if (source.startsWith("literal:") == false) { return false; }
+    }
+    for (let n = slot + 1; n < values.length(); n = n + 1) {
+      if (n - slot > 128) { return false; }
+      let v = values[n];
+      if (v.left == slot) { if (v.op != "load") { return false; } }
+      if (v.right == slot) { return false; }
+      if (v.op == "finish") { return true; }
+      if (parameter) {
+        if (this.leafTextStep(v.op) == false) { return false; }
+      }
+    }
+    return true;
+  }
+
+  leafTextStep(op: string): boolean {
+    if (op == "range") { return true; }
+    if (op == "parameter") { return true; }
+    if (op == "local") { return true; }
+    if (op == "load") { return true; }
+    if (op == "argument") { return true; }
+    if (op.startsWith("dec:")) { return true; }
+    if (op.startsWith("literal:")) { return true; }
+    if (op.length() == 0) { return false; }
+    let first = op.codePointAt(0);
+    if (first < 48) { return false; }
+    return first <= 57;
+  }
+
   generate(values: List<CheckedValue>, root: int, coverage: boolean, split: boolean, parts: List<string>, hosted: boolean): string {
     // Decimal uses the immutable string ABI after overload resolution.
     let decimalRuntime = false;
@@ -131,6 +242,8 @@ class BodyEmitter {
         definitions = definitions + "%row." + layout.typeName + " = type { i64, " + payload + " } ";
       }
       if (values[r].op.startsWith("inline:")) {
+        // Leave over-aligned and owned records on the runtime path.
+        if (values[r].op.contains("z") == false) { rows.add("packed:" + values[r].typeName); }
         let layout = values[r];
         rows.add(layout.typeName);
         definitions = definitions + this.records.definition(layout.typeName, layout.op.substring(7, layout.op.length()));
@@ -195,6 +308,27 @@ class BodyEmitter {
     let threads = false;
     let batch = false;
     let observers = false;
+    let localRx = false;
+    let initialState = "";
+    let external = false;
+    let plan = new List<int> {};
+    let scheduled = false;
+    let capacity = 0;
+    if (values.length() <= 512) {
+      let candidate = true;
+      if (split) { candidate = false; }
+      if (coverage) { candidate = false; }
+      if (hosted) { candidate = false; }
+      for (let n = 0; n < values.length(); n = n + 1) {
+        if (candidate) {
+          if (values[n].op.startsWith("rx:")) {
+            candidate = false;
+            scheduled = this.fixed.build(values, plan);
+            if (scheduled == false) { capacity = this.scoped.capacity(values); }
+          }
+        }
+      }
+    }
     let regions = false;
     let tasks = false;
     let logsDouble = false;
@@ -220,6 +354,16 @@ class BodyEmitter {
         if (values[i].left < 0) { name = op; }
         // Control operands are label numbers, never SSA values.
         if (op == "loop") { name = id; }
+        if (op == "repeat") {
+          name = "";
+          if (split == false) {
+            let hint = this.loops.hint(values, i);
+            if (hint != "") {
+              name = ", !llvm.loop !" + id;
+              header = header + "!" + id + " = distinct !{!" + id + ', !{!"llvm.loop.' + hint + '", i32 4}} ';
+            }
+          }
+        }
         if (op == "if") { name = id; }
       } else {
         general = true;
@@ -308,14 +452,18 @@ class BodyEmitter {
             returnedText = true;
             fallible = true;
             storage = storage + "%cursor" + id + " = alloca [3 x i64] store ptr null, ptr " + name + " ";
-            let release = "%local" + id + " = load ptr, ptr " + name + " call void @naxus_string_free(ptr %local" + id + ") ";
-            let unwind = "%aborted" + id + " = load ptr, ptr " + name + " call void @naxus_string_free(ptr %aborted" + id + ") ";
-            if (methodStart >= 0) {
-              methodCleanup = methodCleanup + release;
-              methodUnwind = methodUnwind + unwind;
+            if (this.borrowedText(values, i)) {
+              values[i] = new CheckedValue { binary: BinaryOp.None, typeName: "string", op: "local", left: value.left, right: -2 };
             } else {
-              cleanup = cleanup + release;
-              trapCleanup = trapCleanup + unwind;
+              let release = "%local" + id + " = load ptr, ptr " + name + " call void @naxus_string_free(ptr %local" + id + ") ";
+              let unwind = "%aborted" + id + " = load ptr, ptr " + name + " call void @naxus_string_free(ptr %aborted" + id + ") ";
+              if (methodStart >= 0) {
+                methodCleanup = methodCleanup + release;
+                methodUnwind = methodUnwind + unwind;
+              } else {
+                cleanup = cleanup + release;
+                trapCleanup = trapCleanup + unwind;
+              }
             }
           }
           if (methodStart >= 0) { slotParts.add(storage); }
@@ -346,10 +494,12 @@ class BodyEmitter {
           cleanup = dispose + cleanup;
           trapCleanup = dispose + trapCleanup;
         }
-        if (op.startsWith("rx:")) { observers = true; fallible = true; objects = true; }
+        if (op.startsWith("rx:")) {
+          if (observers == false) { localRx = this.localObservers(values); }
+          observers = true; fallible = true; objects = true; }
         if (op == "rx:source") {
           slots = slots + name + " = alloca ptr store ptr null, ptr " + name + " ";
-          cleanup = cleanup + "call void @nx_rx_close(ptr " + name + ") ";
+          if (scheduled == false) { if (localRx == false) { cleanup = cleanup + "call void @nx_rx_close(ptr " + name + ") "; } }
         }
         if (op == "rx:input") { name = "%event"; }
         if (op == "rx:callback") {
@@ -364,11 +514,13 @@ class BodyEmitter {
         }
         if (op.startsWith("static:")) {
           name = "@state" + id;
+          if (value.typeName == "int") { initialState = initialState + "store i64 0, ptr " + name + " "; }
+          if (value.typeName == "double") { initialState = initialState + "store double 0.0, ptr " + name + " "; }
           if (value.typeName == "Observable:int") { cleanup = cleanup + "call void @nx_rx_close(ptr " + name + ") "; }
           header = header + name + " = internal global " + this.format.typeName(value.typeName, rows) + " zeroinitializer ";
         }
         if (op == "scope") {
-          let allocation = name + " = alloca [" + this.format.id(values.length()) + " x i64] ";
+          let allocation = name + " = alloca [" + this.instructions.scopeWidth(values) + " x i64] ";
           if (methodStart >= 0) { slotParts.add(allocation); }
           else { slots = slots + allocation; }
         }
@@ -383,6 +535,8 @@ class BodyEmitter {
         }
         if (op == "string field") { textRuntime = true; textFields = true; }
         let producesText = false;
+        if (op.startsWith("c:")) { external = true; }
+        if (op.startsWith("native:")) { external = true; }
         if (op == "c:copy") {
           producesText = true;
           header = header + this.foreign.declare(values, i);
@@ -480,6 +634,7 @@ class BodyEmitter {
           if (methodStart >= 0) { slotParts.add(status); }
           else { slots = slots + status; }
         }
+        if (op.startsWith("loopRead:text:")) { textRuntime = true; }
         if (op.startsWith("text:")) {
           textRuntime = true;
           if (value.typeName == "string") { producesText = true; }
@@ -577,13 +732,19 @@ class BodyEmitter {
           if (value.typeName.startsWith("Array:")) { parameters = parameters + ", ptr %output"; }
           let piece = "";
           if (ty != "void") { piece = piece + "%answer = alloca " + ty + " "; }
+          let directResult = false;
+          if (value.typeName == "string") {
+            if (value.right == i - 1) { directResult = values[value.right].op.startsWith("dec:"); }
+          }
           let chunks = new List<string> {};
           for (let k = methodStart + 1; k < i; k = k + 1) {
+            if (values[k].op == "return") { directResult = false; }
             if (values[k].op == "threads:begin") { k = this.workerEnd(values, k); }
             if (values[k].op == "rx:input") {
               for (; values[k].op != "rx:callback"; k = k + 1) {}
             } else {
               let chunk = this.instructions.instruction(values, k, operands, rows, dropFields);
+              if (scheduled) { if (values[k].op == "task:yieldNow") { chunk = ""; } }
               if (chunk != "") { chunks.add(chunk); }
             }
           }
@@ -604,8 +765,13 @@ class BodyEmitter {
               result = "%output";
             }
             if (value.typeName == "string") {
-              piece = piece + "%copy = call ptr @naxus_string_dup(ptr %value) %copied = icmp ne ptr %copy, null br i1 %copied, label %copiedok, label %oom copiedok: ";
-              result = "%copy";
+              if (directResult) {
+                // The only normal return owns the last decimal temporary.
+                piece = piece + "store ptr null, ptr %saved" + this.format.id(value.right) + " ";
+              } else {
+                piece = piece + "%copy = call ptr @naxus_string_dup(ptr %value) %copied = icmp ne ptr %copy, null br i1 %copied, label %copiedok, label %oom copiedok: ";
+                result = "%copy";
+              }
             }
             if (this.format.stringVariant(rows, value.typeName)) {
               piece = piece + "%source = extractvalue " + ty + " %value, 1 %empty = icmp eq ptr %source, null br i1 %empty, label %ready, label %duplicate duplicate: %copy = call ptr @naxus_string_dup(ptr %source) %copied = icmp ne ptr %copy, null br i1 %copied, label %ready, label %oom ready: %payload = phi ptr [ null, %return ], [ %copy, %duplicate ] %packed = insertvalue " + ty + " %value, ptr %payload, 1 ";
@@ -770,6 +936,15 @@ class BodyEmitter {
       header = header + this.instructions.threadRuntime(batch);
       slots = slots + "%thread.state = alloca [5 x i64] store [5 x i64] zeroinitializer, ptr %thread.state ";
     }
+    if (scheduled) { observers = false; }
+    if (localRx) { definitions = definitions + this.dispatchHelper(); observers = false; }
+    if (observers) {
+      if (capacity > 0) {
+        definitions = definitions + this.scoped.helpers(capacity);
+        initialState = initialState + "store i64 0, ptr @used store i1 false, ptr @sending ";
+        observers = false;
+      }
+    }
     if (observers) {
       header = header + "declare ptr @nx_observe(ptr, ptr, ptr, ptr, i64, i64) declare i32 @nx_rx_emit(ptr, i64, ptr) declare void @nx_rx_close(ptr) declare void @nx_complete(ptr, ptr) declare void @nx_unsubscribe(ptr) declare void @nx_unbind_owner(ptr) declare void @nx_observers_free() ";
       cleanup = "call void @nx_observers_free() " + cleanup;
@@ -822,6 +997,14 @@ class BodyEmitter {
       cleanup = cleanup + "dispose: %payload = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 1 %record = load ptr, ptr %payload call void @drop.IoError(ptr %record) call void @free(ptr %record) br label %done done: ";
     }
     let main = "define i32 @main() { entry: ";
+    // Expose the initial scalar values to LLVM so it can promote
+    // globals accessed only from main after inlining. Foreign calls
+    // could re-enter main. Hosted and argv entries are emitted below.
+    if (initialState != "") {
+      if (external == false) {
+        if (split == false) { main = "define i32 @main() norecurse { entry: " + initialState; }
+      }
+    }
     if (tests) {
       header = header + "declare void @nx_test_hit(i64) declare i64 @nx_test_hits(i64) declare void @nx_test_fail(ptr) declare void @nx_test_unstubbed(ptr) declare double @nx_test_status() ";
       if (coverage == false) { header = header + "declare void @nx_test_cover(i64) "; }
@@ -870,7 +1053,15 @@ class BodyEmitter {
         if (values[j].op == "rx:input") {
           for (; values[j].op != "rx:callback"; j = j + 1) {}
         } else {
-          let chunk = this.instructions.instruction(values, j, operands, rows, dropFields);
+          let direct = false;
+          if (scheduled) { direct = values[j].op.startsWith("rx:"); }
+          if (localRx) { direct = values[j].op.startsWith("rx:"); }
+          let chunk = "";
+          if (direct) {
+            if (scheduled) { chunk = this.fixed.emit(values, j, operands, plan); }
+            else { chunk = this.localEvent(values, j, operands); }
+          }
+          else { chunk = this.instructions.instruction(values, j, operands, rows, dropFields); }
           if (chunk != "") { entryParts.add(chunk); }
         }
     }

@@ -47,7 +47,7 @@ class CleanupEmitter {
   // independent SSA value makes large methods merge all owners on each
   // failure edge. The caller acquires the new value before releasing the old.
   replaceHelper(): string {
-    return "define internal void @nx.text.replace(ptr %slot, ptr %new) noinline { %prior = load ptr, ptr %slot call void @naxus_string_free(ptr %prior) store ptr %new, ptr %slot ret void } ";
+    return "define internal void @nx.text.replace(ptr %slot, ptr %new) noinline { %prior = load ptr, ptr %slot %empty = icmp eq ptr %prior, null br i1 %empty, label %save, label %drop drop: call void @naxus_string_free(ptr %prior) br label %save save: store ptr %new, ptr %slot ret void } ";
   }
 
   replaceString(slot: string, value: string): string {

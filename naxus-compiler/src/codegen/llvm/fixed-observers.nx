@@ -1,0 +1,272 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { LlvmFormat } from './llvm-format.nx';
+
+// In a closed, finite sequence only suspension counts affect the order
+// of pure integer jobs. Keep user calculations and sinks in the program.
+// A plan contains triples (dispatch instruction, subscription, input).
+class FixedObservers {
+  constructor(private format: LlvmFormat) {}
+
+  small(text: string): int {
+    if (text.length() > 3) { return -1; }
+    if (text.length() == 0) { return -1; }
+    let n = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      let c = text.codePointAt(i) - 48;
+      if (c < 0) { return -1; }
+      if (c > 9) { return -1; }
+      n = n * 10 + c;
+    }
+    return n;
+  }
+
+  // Recognize a zero-based, unit-step loop containing only Task.yield().
+  counted(v: List<CheckedValue>, i: int, arg: int): boolean {
+    if (i + 11 >= v.length()) { return false; }
+    if (v[i - 2].op != "0") { return false; }
+    if (v[i - 1].op != "local") { return false; }
+    if (v[i - 1].left != i - 2) { return false; }
+    if (v[i + 1].op != "load") { return false; }
+    if (v[i + 1].left != i - 1) { return false; }
+    if (v[i + 2].op != "load") { return false; }
+    if (v[i + 2].left != arg) { return false; }
+    let test = v[i + 3];
+    if (test.binary != BinaryOp.Less) { return false; }
+    if (test.left != i + 1) { return false; }
+    if (test.right != i + 2) { return false; }
+    if (v[i + 4].op != "test") { return false; }
+    if (v[i + 4].right != i + 3) { return false; }
+    if (v[i + 5].op != "0") { return false; }
+    if (v[i + 6].op != "task:yieldNow") { return false; }
+    if (v[i + 7].op != "load") { return false; }
+    if (v[i + 7].left != i - 1) { return false; }
+    if (v[i + 8].op != "1") { return false; }
+    let step = v[i + 9];
+    if (step.binary != BinaryOp.Add) { return false; }
+    if (step.left != i + 7) { return false; }
+    if (step.right != i + 8) { return false; }
+    if (v[i + 10].op != "store") { return false; }
+    if (v[i + 10].left != i - 1) { return false; }
+    if (v[i + 10].right != i + 9) { return false; }
+    if (v[i + 11].op != "repeat") { return false; }
+    return v[i + 11].left == i;
+  }
+
+  pauses(v: List<CheckedValue>, callback: int, input: int): int {
+    let first = v[callback].left;
+    if (callback != first + 4) { return -1; }
+    if (v[first + 1].op != "service") { return -1; }
+    if (v[first + 2].op != "argument") { return -1; }
+    if (v[first + 2].left != first) { return -1; }
+    let call = v[first + 3];
+    if (call.op.startsWith("invoke:") == false) { return -1; }
+    if (call.right != first + 2) { return -1; }
+    if (v[callback].right != first + 3) { return -1; }
+    let target = "method:" + call.op.substring(7, call.op.length());
+    for (let m = 0; m < first; m = m + 1) {
+      if (v[m].op == target) {
+        if (v[m].left >= 0) { return -1; }
+        if (v[m + 1].op != "parameter") { return -1; }
+        if (v[m + 2].op != "local") { return -1; }
+        if (v[m + 2].left != m + 1) { return -1; }
+        let count = 0;
+        for (let j = m + 3; j < first; j = j + 1) {
+          let a = v[j];
+          if (a.op == "finish") { return count; }
+          if (a.op == "task:yieldNow") { count = count + 1; }
+          else {
+            if (a.op == "loop") {
+              if (this.counted(v, j, m + 2) == false) { return -1; }
+              count = count + input;
+              j = j + 11;
+            } else {
+              if (a.typeName != "int") { return -1; }
+              let safe = false;
+              if (a.op == "binary") {
+                if (a.binary == BinaryOp.Add) { safe = true; }
+                if (a.binary == BinaryOp.Subtract) { safe = true; }
+                if (a.binary == BinaryOp.Multiply) { safe = true; }
+              }
+              if (a.op == "local") { safe = true; }
+              if (a.op == "load") { if (a.left > m) { safe = true; } }
+              if (this.small(a.op) >= 0) { safe = true; }
+              if (safe == false) { return -1; }
+            }
+          }
+        }
+      }
+    }
+    return -1;
+  }
+
+  // Mirror the cooperative group's round-robin cursor and swap removal.
+  schedule(v: List<CheckedValue>, sub: int, sends: List<int>, end: int, plan: List<int>): boolean {
+    let pipe = v[v[sub].left];
+    let pair = v[pipe.right];
+    let width = 1;
+    if (pipe.op == "rx:pipe:mergeMap") {
+      width = this.small(v[pair.right].op);
+      if (width < 1) { return false; }
+    } else {
+      if (pipe.op != "rx:pipe:switchMap") { if (pipe.op != "rx:pipe:concatMap") { return false; } }
+    }
+    let queue = new List<int> {};
+    let remaining = new List<int> {};
+    let live = 0;
+    let cursor = 0;
+    let budget = 512;
+    for (let n = 0; n <= sends.length(); n = n + 1) {
+      let at = end;
+      let limit = 1;
+      if (n < sends.length()) {
+        at = sends[n];
+        limit = width;
+        if (pipe.op == "rx:pipe:switchMap") { live = 0; cursor = 0; }
+      }
+      for (; live >= limit;) {
+        budget = budget - 1;
+        if (budget < 0) { return false; }
+        let k = cursor;
+        cursor = (cursor + 1) % live;
+        remaining[k] = remaining[k] - 1;
+        if (remaining[k] == 0) {
+          plan.add(at); plan.add(sub); plan.add(queue[k]);
+          live = live - 1;
+          queue[k] = queue[live]; remaining[k] = remaining[live];
+          if (cursor >= live) { cursor = 0; }
+        }
+      }
+      if (at != end) {
+        let input = v[at].right;
+        let number = this.small(v[input].op);
+        if (number < 0) { return false; }
+        let delay = this.pauses(v, pair.left, number);
+        if (delay < 0) { return false; }
+        // With width zero the observer runtime invokes concatMap inline.
+        if (pipe.op == "rx:pipe:concatMap") { delay = 0; }
+        if (delay == 0) { plan.add(at); plan.add(sub); plan.add(input); }
+        else {
+          if (live == queue.length()) { queue.add(input); remaining.add(delay); }
+          else { queue[live] = input; remaining[live] = delay; }
+          live = live + 1;
+        }
+      }
+    }
+    return true;
+  }
+
+  build(v: List<CheckedValue>, plan: List<int>): boolean {
+    if (v.length() > 512) { return false; }
+    let entry = 0;
+    for (let i = 0; i < v.length(); i = i + 1) {
+      if (v[i].op == "finish") { entry = i + 1; }
+    }
+    let source = -1;
+    let end = -1;
+    let subs = new List<int> {};
+    let sends = new List<int> {};
+    for (let i = 0; i < v.length(); i = i + 1) {
+      let a = v[i];
+      let op = a.op;
+      if (a.typeName == "Subscription:int") { if (op != "rx:subscribe:global") { return false; } }
+      if (op == "scope end") { return false; }
+      if (op.startsWith("static:")) { if (a.typeName == "Observable:int") { return false; } }
+      if (op.startsWith("threads:")) { return false; }
+      if (op.startsWith("task:")) {
+        if (i >= entry) { return false; }
+        if (op != "task:yieldNow") { if (op != "task:yield") { return false; } }
+      }
+      if (i >= entry) {
+        if (op == "loop") { return false; }
+        if (op == "if") { return false; }
+        if (op == "store") { return false; }
+      }
+      if (op == "rx:input") {
+        for (let k = i + 1; k < v.length(); k = k + 1) {
+          if (v[k].op.startsWith("rx:")) {
+            if (v[k].op != "rx:callback") { return false; }
+            k = v.length();
+          }
+        }
+      }
+      if (op.startsWith("rx:")) {
+        if (i < entry) { return false; }
+        if (end >= 0) { return false; }
+        if (op == "rx:source") {
+          if (source >= 0) { return false; }
+          source = i;
+        } else {
+          if (source < 0) { return false; }
+          if (op == "rx:subscribe:global") {
+            if (sends.length() > 0) { return false; }
+            if (subs.length() >= 4) { return false; }
+            let pipe = v[a.left];
+            if (pipe.op.startsWith("rx:pipe:") == false) { return false; }
+            if (this.same(v, pipe.left, source) == false) { return false; }
+            subs.add(i);
+          } else {
+            if (op == "rx:next") {
+              if (this.same(v, a.left, source) == false) { return false; }
+              if (sends.length() >= 16) { return false; }
+              sends.add(i);
+            } else {
+              if (op == "rx:complete") {
+                if (this.same(v, a.left, source) == false) { return false; }
+                end = i;
+              } else {
+                if (op.startsWith("rx:pipe:") == false) {
+                  if (op != "rx:input") { if (op != "rx:callback") { return false; } }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    if (end < 0) { return false; }
+    if (subs.length() == 0) { return false; }
+    if (sends.length() == 0) { return false; }
+    for (let j = 0; j < subs.length(); j = j + 1) {
+      if (this.schedule(v, subs[j], sends, end, plan) == false) { return false; }
+    }
+    return true;
+  }
+
+  same(v: List<CheckedValue>, i: int, source: int): boolean {
+    if (i == source) { return true; }
+    if (v[i].op != "load") { return false; }
+    let slot = v[v[i].left];
+    if (slot.op != "local") { return false; }
+    return slot.left == source;
+  }
+
+  emit(v: List<CheckedValue>, at: int, operands: List<string>, plan: List<int>): string {
+    let draining = false; if (v[at].op == "rx:complete") { draining = true; }
+    if (draining == false) { if (v[at].op != "rx:next") { return ""; } }
+    let code = "";
+    // Admission follows registration order. Completion drains the newest
+    // subscription first, without reversing jobs inside a subscription.
+    let prior = -1;
+    for (let j = 0; j < plan.length(); j = j + 3) {
+      let pos = j;
+      if (draining) { pos = plan.length() - 3 - j; }
+      let sub = plan[pos + 1];
+      if (prior != sub) {
+        prior = sub;
+        for (let k = 0; k < plan.length(); k = k + 3) {
+          if (plan[k] == at) {
+            if (plan[k + 1] == sub) {
+              let input = plan[k + 2];
+              let mapper = v[v[v[sub].left].right].left;
+              let id = this.format.id(k);
+              code = code + "%mapped" + id + " = call i64 @observer" + this.format.id(mapper) + "(ptr null, i64 " + operands[input] + ", ptr %failed) ";
+              code = code + "call void @observer" + this.format.id(v[sub].right) + "(ptr null, i64 %mapped" + id + ", ptr %failed) %okrx" + id + " = load i1, ptr %failed br i1 %okrx" + id + ", label %propagate, label %rx" + id + " rx" + id + ": ";
+            }
+          }
+        }
+      }
+    }
+    return code;
+  }
+}

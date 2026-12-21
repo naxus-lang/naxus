@@ -689,8 +689,9 @@ class ObjectMethods {
       }
     }
     if (this.bindings.collect(graph, id, fields) == false) { return this.reject(graph, id, 0, "invalid native bindings"); }
+    let tokenWords = graph.tokenWords(id);
     let session = new MethodBody {
-      source: source, tokens: tokens, nodes: nodes, members: fields, owner: owner, resultType: "",
+      words: tokenWords, tokens: tokens, nodes: nodes, members: fields, owner: owner, resultType: "",
       locals: new List<Local> {}, asynchronous: 0, active: 0, unsafeDepth: 0, genericBase: -1, statementStart: 0, methodIndex: -1, reason: "", offset: 0
     };
     if (session.methods(root, entryIndex, values) < 0) {

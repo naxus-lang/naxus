@@ -225,8 +225,9 @@ class Checker {
       }
       let isAsync = 0;
       if (nodes[selected].kind == NodeKind.AsyncMethod) { isAsync = 1; }
+      let tokenWords = graph.tokenWords(file);
       let session = new MethodBody {
-        source: source, tokens: tokens, nodes: nodes, members: fields, owner: "", resultType: entryType,
+        words: tokenWords, tokens: tokens, nodes: nodes, members: fields, owner: "", resultType: entryType,
         locals: new List<Local> {}, asynchronous: isAsync, active: 0, unsafeDepth: 0, genericBase: -1, statementStart: 0, methodIndex: -1, reason: "", offset: offset
       };
       if (session.hooks("before", values) < 0) { return this.diagnostics.error(graph, file, session.location(), session.message()); }

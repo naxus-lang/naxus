@@ -2,6 +2,7 @@
 // its caller's thread. The caller owns the group until all results are read.
 #define _POSIX_C_SOURCE 200809L
 #include "naxus_stack.h"
+#include "naxus_thread_slot.h"
 #include <errno.h>
 #include <stdlib.h>
 #include <time.h>
@@ -20,14 +21,14 @@ typedef struct {
   size_t count, capacity, live, cursor;
 } Group;
 
-static _Thread_local Task *active;
+NX_THREAD_SLOT active;
 static int64_t ticks(void) {
   struct timespec now;
   if (clock_gettime(CLOCK_MONOTONIC, &now)) abort();
   return (int64_t)now.tv_sec * 1000000000 + now.tv_nsec;
 }
 static void start(void) {
-  Task *t = active;
+  Task *t = nx_slot_get(&active);
   stack_arrived(&t->stack, &t->parent);
   t->value = t->run(NULL, t->input, t->error);
   t->done = 1;
@@ -58,11 +59,11 @@ int64_t nx_tasks_add(Group *g, Run run, int64_t input) {
 }
 
 static void resume(Task *t) {
-  Task *prior = active;
-  active = t;
+  Task *prior = nx_slot_get(&active);
+  nx_slot_set(&active, t);
   t->ready = 0;
   stack_switch(&t->parent, &t->stack, 0);
-  active = prior;
+  nx_slot_set(&active, prior);
 }
 
 static void wait_until(int64_t due) {
@@ -75,7 +76,7 @@ int nx_tasks_pause(int64_t ms, int send, int64_t value) {
   int64_t now = ticks();
   if (ms < 0 || ms > (INT64_MAX - now) / 1000000) return 0;
   int64_t due = now + ms * 1000000;
-  Task *t = active;
+  Task *t = nx_slot_get(&active);
   if (!t) {
     wait_until(due);
     return 1;

@@ -10,6 +10,7 @@
 #include <time.h>
 #include <signal.h>
 
+#ifndef NAXUS_EDITOR_ONLY
 static int driver_join(char *out, const char *dir, const char *name) {
     int n = snprintf(out, PATH_MAX, "%s/%s", dir, name);
     return n > 0 && n < PATH_MAX;
@@ -184,6 +185,8 @@ static int driver_stage(char *out, const char *dir) {
     return 1;
 }
 
+#endif
+
 const NaxusString *nx_bootstrap_info(const NaxusString *action, const NaxusString *value,
                                     const NaxusString *more) {
     static _Thread_local char buf[PATH_MAX];
@@ -192,15 +195,7 @@ const NaxusString *nx_bootstrap_info(const NaxusString *action, const NaxusStrin
     char op[PATH_MAX], path[PATH_MAX], other[PATH_MAX];
     if (!argument(op, action)) return &empty;
     buf[0] = 0;
-    if (!strcmp(op, "digest")) {
-        unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-        if (value->len > UINT32_MAX) return &empty;
-        CC_SHA256(value->data, (CC_LONG)value->len, digest);
-        driver_hex(buf, digest);
-    } else if (!argument(path, value) || !argument(other, more)) return &empty;
-    else if (!strcmp(op, "hash")) {
-        if (!driver_hash(path, buf)) return &empty;
-    } else if (!strcmp(op, "sdk")) {
+    if (!strcmp(op, "sdk")) {
         const char *root = getenv("NAXUS_SDK");
         if (root && *root) {
             if (!realpath(root, buf)) return &empty;
@@ -213,21 +208,37 @@ const NaxusString *nx_bootstrap_info(const NaxusString *action, const NaxusStrin
                 *end = 0;
             }
         }
+    } else if (!strcmp(op, "newline")) {
+        strcpy(buf, "\n");
+    }
+#ifndef NAXUS_EDITOR_ONLY
+    else if (!strcmp(op, "digest")) {
+        unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+        if (value->len > UINT32_MAX) return &empty;
+        CC_SHA256(value->data, (CC_LONG)value->len, digest);
+        driver_hex(buf, digest);
+    } else if (!argument(path, value) || !argument(other, more)) return &empty;
+    else if (!strcmp(op, "hash")) {
+        if (!driver_hash(path, buf)) return &empty;
     } else if (!strcmp(op, "self")) {
         uint32_t n = sizeof path;
         if (_NSGetExecutablePath(path, &n) || !realpath(path, buf)) return &empty;
     } else if (!strcmp(op, "stage")) {
         if (!driver_stage(buf, path)) return &empty;
-    } else if (!strcmp(op, "newline")) {
-        strcpy(buf, "\n");
     } else if (!strcmp(op, "clock")) {
         uint64_t now = clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
         snprintf(buf, sizeof buf, "%llu", (unsigned long long)(now - strtoull(path, NULL, 10)));
     }
+#else
+    (void)other;
+    (void)value;
+    (void)more;
+#endif
     result = (NaxusString){buf, strlen(buf)};
     return naxus_valid_utf8(buf, result.len) ? &result : &empty;
 }
 
+#ifndef NAXUS_EDITOR_ONLY
 // Children receive argument vectors. Never run a command through the shell.
 static pid_t driver_jobs[64];
 static int driver_wait(pid_t child, int stop) {
@@ -364,12 +375,16 @@ static int driver_exec(char *exe, char *cwd, int64_t start, int capture, int64_t
     return driver_timed_wait(pid, timeout_ms);
 }
 
+#endif
+
 int64_t nx_bootstrap_fs(const NaxusString *action, const NaxusString *file,
                          const NaxusString *more, int64_t index) {
     char op[PATH_MAX], a[PATH_MAX], b[PATH_MAX], stamp[PATH_MAX];
     if (!argument(op, action)) return 1;
     if (!strcmp(op, "stderr")) return fwrite(file->data, 1, file->len, stderr) != (size_t)file->len;
     if (!argument(a, file) || !argument(b, more)) return 1;
+    if (!strcmp(op, "file")) { struct stat st; return stat(a, &st) || !S_ISREG(st.st_mode); }
+#ifndef NAXUS_EDITOR_ONLY
     if (!strcmp(op, "get")) return driver_get(a, b, index);
     if (!strcmp(op, "retain")) return driver_retain(a, b);
     if (!strcmp(op, "swap")) return renamex_np(a, b, index ? RENAME_SWAP : RENAME_EXCL) != 0;
@@ -413,9 +428,12 @@ int64_t nx_bootstrap_fs(const NaxusString *action, const NaxusString *file,
     }
     if (!strcmp(op, "run")) return driver_exec(a, b, index, 0, 0);
     if (!strcmp(op, "capture")) return driver_exec(a, b, 0, 1, index);
-    if (!strcmp(op, "file")) { struct stat st; return stat(a, &st) || !S_ISREG(st.st_mode); }
     if (!strcmp(op, "regular")) { struct stat st; return lstat(a, &st) || !S_ISREG(st.st_mode); }
     if (!strcmp(op, "directory")) { struct stat st; return lstat(a, &st) || !S_ISDIR(st.st_mode); }
     if (!strcmp(op, "absent")) { struct stat st; return !lstat(a, &st) || errno != ENOENT; }
+#else
+    (void)stamp;
+    (void)index;
+#endif
     return 1;
 }

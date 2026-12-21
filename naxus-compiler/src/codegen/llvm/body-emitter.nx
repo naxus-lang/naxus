@@ -19,7 +19,7 @@ class BodyEmitter {
     return values.length();
   }
 
-  worker(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>): string {
+  worker(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>): string {
     let end = values[index];
     let id = this.format.id(index);
     let ir = "define internal i64 @worker" + id + "(ptr %ctx, ptr %binding, i64 %index, ptr %thread.state) { entry: ";
@@ -29,7 +29,7 @@ class BodyEmitter {
         if (values[n].op == "push") {
           ir = ir + "%tmp" + this.format.id(n) + " = alloca " + this.format.typeName(values[values[n].right].typeName, rows) + " ";
         }
-        ir = ir + this.instructions.instruction(values, n, operands, rows);
+        ir = ir + this.instructions.instruction(values, n, operands, rows, dropFields);
       }
     }
     let value = "0";
@@ -62,27 +62,34 @@ class BodyEmitter {
     // Decimal uses the immutable string ABI after overload resolution.
     let decimalRuntime = false;
     for (let j = 0; j < values.length(); j = j + 1) {
-      let v = values[j];
-      if (v.typeName == "decimal") {
+      if (values[j].typeName == "decimal") {
+        let v = values[j];
         decimalRuntime = true;
         values[j] = new CheckedValue { binary: v.binary, typeName: "string", op: v.op, left: v.left, right: v.right };
       }
     }
     let rows = new List<string> {};
     let definitions = "";
+    // Only field declarations affect object cleanup. Keep their order
+    // without rescanning all instructions for each return and error path.
+    let dropFields = new List<CheckedValue> {};
     for (let r = 0; r < values.length(); r = r + 1) {
-      let layout = values[r];
-      if (layout.op.startsWith("payload:")) {
+      if (values[r].op == "string field") { dropFields.add(values[r]); }
+      if (values[r].op == "file field") { dropFields.add(values[r]); }
+      if (values[r].op.startsWith("payload:")) {
+        let layout = values[r];
         rows.add(layout.typeName);
         let payload = "%row." + layout.op.substring(8, layout.op.length());
         if (layout.op == "payload:string") { payload = "ptr"; rows.add("payload:" + layout.typeName); }
         definitions = definitions + "%row." + layout.typeName + " = type { i64, " + payload + " } ";
       }
-      if (layout.op.startsWith("inline:")) {
+      if (values[r].op.startsWith("inline:")) {
+        let layout = values[r];
         rows.add(layout.typeName);
         definitions = definitions + this.records.definition(layout.typeName, layout.op.substring(7, layout.op.length()));
       }
-      if (layout.op.startsWith("layout:")) {
+      if (values[r].op.startsWith("layout:")) {
+        let layout = values[r];
         rows.add("owned:" + layout.typeName);
         rows.add(layout.typeName);
         definitions = definitions + this.records.definition(layout.typeName, layout.op.substring(7, layout.op.length()));
@@ -153,7 +160,7 @@ class BodyEmitter {
         batch = true;
         slots = slots + "%fn" + id + " = alloca ptr %list" + id + " = alloca ptr ";
       }
-      if (value.op == "threads:end") { definitions = definitions + this.worker(values, i, operands, rows); }
+      if (value.op == "threads:end") { definitions = definitions + this.worker(values, i, operands, rows, dropFields); }
       let releaseFn = "";
       if (value.op == "threads:mutex") {
         releaseFn = "unlock_free";
@@ -179,7 +186,7 @@ class BodyEmitter {
         let ty = this.format.typeName(value.typeName, rows);
         let callback = "define internal " + ty + " @observer" + id + "(ptr %self, i64 %event, ptr %failed) { entry: ";
         for (let n = value.left + 1; n < i; n = n + 1) {
-          callback = callback + this.instructions.instruction(values, n, operands, rows);
+          callback = callback + this.instructions.instruction(values, n, operands, rows, dropFields);
         }
         if (ty == "void") { callback = callback + "ret void propagate: ret void "; }
         else { callback = callback + "ret i64 " + operands[value.right] + " propagate: ret i64 0 "; }
@@ -434,7 +441,7 @@ class BodyEmitter {
           if (values[k].op == "threads:begin") { k = this.workerEnd(values, k); }
           if (values[k].op == "rx:input") {
             for (; values[k].op != "rx:callback"; k = k + 1) {}
-          } else { chunks.add(this.instructions.instruction(values, k, operands, rows)); }
+          } else { chunks.add(this.instructions.instruction(values, k, operands, rows, dropFields)); }
         }
         piece = piece + this.joinPieces(chunks, 0, chunks.length());
         if (ty == "void") {
@@ -489,8 +496,8 @@ class BodyEmitter {
         objects = true;
         fallible = true;
         let storage = "%owned" + id + " = alloca ptr store ptr null, ptr %owned" + id + " ";
-        let drop = "%release" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(values, value.typeName, "%release" + id);
-        let unwind = "%drop" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(values, value.typeName, "%drop" + id);
+        let drop = "%release" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(dropFields, value.typeName, "%release" + id);
+        let unwind = "%drop" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(dropFields, value.typeName, "%drop" + id);
         if (methodStart >= 0) {
           methodSlots = methodSlots + storage;
           methodCleanup = methodCleanup + drop;
@@ -735,7 +742,7 @@ class BodyEmitter {
       if (values[j].op == "threads:begin") { j = this.workerEnd(values, j); }
         if (values[j].op == "rx:input") {
           for (; values[j].op != "rx:callback"; j = j + 1) {}
-        } else { ir = ir + this.instructions.instruction(values, j, operands, rows); }
+        } else { ir = ir + this.instructions.instruction(values, j, operands, rows, dropFields); }
     }
     ir = ir + "store double " + operands[root] + ", ptr %answer br label %return return: %value = load double, ptr %answer ";
     if (hosted) { ir = ir + "store double %value, ptr %out %exit = add i32 0, 0 "; }

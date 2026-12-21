@@ -1,3 +1,4 @@
+import { EditorCli } from './editor-cli.nx';
 import { TestRunner } from '../testing/test-runner.nx';
 import { Manifest } from '../project/manifest.nx';
 import { Scaffold } from '../project/scaffold.nx';
@@ -8,7 +9,7 @@ import { Path } from '@naxus/path/path';
 import { Host } from '../native/host.nx';
 
 class ProjectCli {
-  constructor(private tests: TestRunner, private config: Manifest, private paths: Path, private driver: CompilerDriver, private host: Host, private projects: ProjectBuild, private scaffold: Scaffold, private numbers: Numbers) {}
+  constructor(private tests: TestRunner, private editor: EditorCli, private config: Manifest, private paths: Path, private driver: CompilerDriver, private host: Host, private projects: ProjectBuild, private scaffold: Scaffold, private numbers: Numbers) {}
 
   usage(): int {
     console.log("naxus --version | doctor | new <name> [--template http]");
@@ -21,53 +22,6 @@ class ProjectCli {
     return 0;
   }
 
-  editor(args: List<string>, sdk: string): int {
-    if (args.length() < 4) { return 2; }
-    let file = this.paths.canonical(args[1]);
-    let mode = args[2];
-    let cursor = this.config.number(args[3], 2147483647);
-    if (cursor < 0) { return 2; }
-    let options = new List<string> {};
-    if (file == "") { return 1; }
-    let root = this.config.discoverCanonical(this.paths.parent(file));
-    let entry = file;
-    if (root != "") {
-      if (this.config.read(root, options) == false) { return 1; }
-      entry = this.config.entry(root, options);
-      if (entry == "") { return 1; }
-    } else {
-      let sibling = this.paths.parent(file) + "/main.nx";
-      if (this.host.exists(sibling)) { entry = sibling; }
-    }
-    if (file.endsWith(".test.nx")) { entry = file; options.add("/suite"); options.add(file); }
-    if (file.endsWith(".spec.nx")) { entry = file; options.add("/suite"); options.add(file); }
-    for (let i = 4; i < args.length(); i = i + 2) {
-      if (i + 1 >= args.length()) { return 2; }
-      options.add("buffer/" + this.paths.canonical(args[i]));
-      options.add(args[i + 1]);
-    }
-    if (mode == "inspect") {
-      options.add("inspect/" + file);
-      options.add(args[3]);
-    }
-    if (mode == "complete") {
-      options.add("complete/" + file);
-      options.add(args[3]);
-    }
-    let request = new List<string> {};
-    if (mode == "diagnostics") {
-      options.add("/diagnostics");
-      options.add("yes");
-      if (this.config.get(options, "/suite", "") == "") { request.add("check"); }
-      else { request.add("suite-check"); }
-    } else { request.add("editor"); }
-    request.add(entry);
-    request.add(file);
-    request.add(mode);
-    request.add(sdk + "/packages");
-    return this.driver.configured(request, sdk + "/packages", cursor, options);
-  }
-
   execute(args: List<string>): int {
     let cmd = args[0];
     if (cmd == "--help") { return this.usage(); }
@@ -78,7 +32,7 @@ class ProjectCli {
     if (cmd == "case") { return this.tests.worker(args, sdk); }
     if (cmd == "test") { return this.tests.run(args, sdk); }
     if (cmd == "spec") { return this.tests.run(args, sdk); }
-    if (cmd == "editor") { return this.editor(args, sdk); }
+    if (cmd == "editor") { return this.editor.run(args, sdk); }
     if (cmd == "doctor") {
       if (this.host.exists(sdk + "/lib/libnaxus_llvm.dylib") == false) { return 1; }
       if (this.host.exists(sdk + "/runtime/naxus_rt.c") == false) { return 1; }

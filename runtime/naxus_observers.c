@@ -1,5 +1,6 @@
 // Ownership and asynchronous admission for generated integer observers.
 // Dispatch and subscription order are provided by the shared reactive runtime.
+#include "naxus_thread_slot.h"
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -27,7 +28,7 @@ typedef struct Subscription {
   struct Subscription *next;
 } Subscription;
 
-static _Thread_local Subscription *head;
+NX_THREAD_SLOT head;
 
 static void accept(void *ctx, int64_t n, void *failed) {
   Subscription *s = ctx;
@@ -45,12 +46,12 @@ void *nx_observe(Source **source, void *owner, Map map, Sink sink,
                  int64_t take, int64_t width) {
   Subscription *s = calloc(1, sizeof *s);
   if (!s) return NULL;
-  *s = (Subscription){source, NULL, owner, map, sink, take, width, NULL, head};
+  *s = (Subscription){source, NULL, owner, map, sink, take, width, NULL, nx_slot_get(&head)};
   if (!nx_rx_bind(source, &s->ticket, s, accept)) {
     free(s);
     return NULL;
   }
-  head = s;
+  nx_slot_set(&head, s);
   return s;
 }
 
@@ -61,12 +62,12 @@ void nx_unsubscribe(Subscription *s) {
 }
 
 void nx_unbind_owner(void *owner) {
-  for (Subscription *s = head; s; s = s->next)
+  for (Subscription *s = nx_slot_get(&head); s; s = s->next)
     if (s->owner == owner) nx_unsubscribe(s);
 }
 
 void nx_complete(Source **source, void *failed) {
-  for (Subscription *s = head; s; s = s->next) {
+  for (Subscription *s = nx_slot_get(&head); s; s = s->next) {
     if (s->source != source) continue;
     nx_tasks_drain(s->pending, s->sink, s->owner, failed);
     nx_unsubscribe(s);
@@ -75,9 +76,9 @@ void nx_complete(Source **source, void *failed) {
 }
 
 void nx_observers_free(void) {
-  while (head) {
-    Subscription *s = head;
-    head = s->next;
+  Subscription *s;
+  while ((s = nx_slot_get(&head)) != NULL) {
+    nx_slot_set(&head, s->next);
     nx_unsubscribe(s);
     free(s);
   }

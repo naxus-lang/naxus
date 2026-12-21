@@ -69,7 +69,7 @@ class InstructionEmitter {
     return setup + dest + " = atomicrmw " + op + " " + address + ", i64 " + value + order + finish;
   }
 
-  instruction(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>): string {
+  instruction(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>): string {
     let v = values[index];
     let op = v.op;
     let id = this.format.id(index);
@@ -111,7 +111,7 @@ class InstructionEmitter {
     if (op == "field slot") { return ""; }
     if (op == "row") { return ""; }
     if (op == "object") {
-      let old = "%old" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(values, v.typeName, "%old" + id);
+      let old = "%old" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(dropFields, v.typeName, "%old" + id);
       return old + assign + "call ptr @malloc(i64 " + this.format.id(v.left * 8) + ") store ptr " + name + ", ptr %owned" + id + " %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom") + "store [" + this.format.id(v.left) + " x i64] zeroinitializer, ptr " + name + " ";
     }
     if (op == "list") {
@@ -360,7 +360,7 @@ class InstructionEmitter {
       }
       if (op.startsWith("borrow:")) { return call; }
       if (v.typeName.startsWith("Object:")) {
-        call = call + "%old" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(values, v.typeName, "%old" + id);
+        call = call + "%old" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(dropFields, v.typeName, "%old" + id);
         call = call + "store ptr " + name + ", ptr %owned" + id + " ";
       }
       if (v.typeName.startsWith("List:")) {

@@ -23,6 +23,41 @@ def digest(file):
     return sha256(file.read_bytes()).hexdigest()
 
 
+def build_archives(sdk):
+    # Keep object boundaries so ld can select the members used by the IR.
+    # Both archives come from this SDK's verified runtime snapshot.
+    groups = {"core": ("rt.c", "list.c", "map.c", "json.c"),
+              "tasks": ("tasks.c", "switch.S", "reactive.c", "observers.c")}
+    with TemporaryDirectory(prefix="naxus-archives-") as d:
+        for level, suffix in ((0, "_debug"), (2, "")):
+            for group, units in groups.items():
+                objects = []
+                for unit in units:
+                    obj = Path(d) / (Path(unit).stem + ".o")
+                    subprocess.run(["/usr/bin/clang", f"-O{level}", "-c",
+                                    sdk / "runtime" / ("naxus_" + unit), "-o", obj], check=True)
+                    objects.append(obj)
+                archive = sdk / "lib" / f"libnaxus_{group}{suffix}.a"
+                subprocess.run(["/usr/bin/ar", "rcs", archive, *objects], check=True,
+                               env={**os.environ, "ZERO_AR_DATE": "1"})
+
+
+def build_editor(work, sdk):
+    # Use the verified Stage 3 compiler and its source snapshot. Only the
+    # editor entry point and the read-only host operations are needed here.
+    entry = work / "naxus-compiler/src/cli/editor/main.nx"
+    editor = sdk / "bin/naxus-editor"
+    with TemporaryDirectory(prefix="naxus-editor-") as d:
+        out = Path(d) / "editor"
+        subprocess.run([sdk / "bin/naxus", "build", entry, sdk, out, "--release"],
+                       check=True, timeout=180)
+        subprocess.run(["/usr/bin/clang", "-O2", "-Wl,-reproducible", "-Wl,-dead_strip",
+                        "-DNAXUS_EDITOR_ONLY", out / "main.o", sdk / "lib/libnaxus_core.a",
+                        *[sdk / f"runtime/naxus_{unit}.c" for unit in ("io", "process", "path", "bootstrap")],
+                        "-liconv", "-o", editor], check=True)
+    (sdk / "lib/naxus-editor-v2").write_text(digest(editor) + "\n")
+
+
 def assemble(work, destination, server):
     report = json.loads((work / "report.json").read_text())
     binary = work / "release-3/naxus"
@@ -39,18 +74,8 @@ def assemble(work, destination, server):
         assert digest(src) == expected
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, target)
-    # The development SDK changes as a unit. Use the exact runtime snapshot
-    # consumed by the bootstrap and preserve a source-only build for other levels.
-    with TemporaryDirectory(prefix="naxus-core-") as d:
-        objects = []
-        for name in ("rt", "list", "map", "json"):
-            obj = Path(d) / (name + ".o")
-            subprocess.run(["/usr/bin/clang", "-O2", "-c", destination / f"runtime/naxus_{name}.c",
-                            "-o", obj], check=True)
-            objects.append(obj)
-        subprocess.run(["/usr/bin/ar", "rcs", destination / "lib/libnaxus_core.a", *objects],
-                       check=True, env={**os.environ, "ZERO_AR_DATE": "1"})
-    (destination / "lib/naxus-editor-v1").write_text(digest(binary) + "\n")
+    build_archives(destination)
+    build_editor(work.resolve(), destination.resolve())
     templates = destination / "templates"
     for file in (ROOT / "rust-compiler/src/templates").rglob("*.nx"):
         target = templates / file.relative_to(ROOT / "rust-compiler/src/templates")
@@ -130,7 +155,7 @@ def exercise(prefix, archives, candidate):
             run(exe, "new", "demo")
         assert "Hello, Naxus!" in run(exe, "run", cwd=folder)
         if label == "self-hosted":
-            assert (link / "lib/naxus-editor-v1").read_text().strip() == digest(exe)
+            assert (link / "lib/naxus-editor-v2").read_text().strip() == digest(link / "bin/naxus-editor")
             run(sys.executable, LSP / "scripts/test-lsp.py", link / "bin/naxus-lsp", link)
         print("activated", version, digest(exe)[:12], flush=True)
 

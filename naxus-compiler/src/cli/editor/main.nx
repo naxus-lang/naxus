@@ -1,0 +1,19 @@
+import { Process } from '@naxus/process/process';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { Errors } from '../../diagnostic/errors.nx';
+import { Host } from '../../native/host.nx';
+import { EditorCli } from '../editor-cli.nx';
+
+class App {
+  constructor(private process: Process, private errors: Errors, private host: Host, private editor: EditorCli) {}
+
+  @UseInterceptor(Errors)
+  run() {
+    let args = this.process.args();
+    if (args.length() < 4) { return 2.0; }
+    if (args[0] != "editor") { return 2.0; }
+    let sdk = this.host.info("sdk", "");
+    if (sdk == "") { return 1.0; }
+    return double(this.editor.run(args, sdk));
+  }
+}

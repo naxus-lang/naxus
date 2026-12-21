@@ -45,6 +45,19 @@ object SourceGraph {
     return end - this.tokenStarts[file];
   }
 
+  // A method visits tokens out of order, often more than once. Slice in
+  // source order while the local string's Unicode cursor can advance.
+  tokenWords(file: int): List<string> {
+    let words = new List<string> {};
+    let source = this.sources[file];
+    let end = this.tokenStarts[file] + this.tokenCount(file);
+    for (let i = this.tokenStarts[file]; i < end; i = i + 1) {
+      let token = this.allTokens[i];
+      words.add(source.substring(token.start, token.end));
+    }
+    return words;
+  }
+
   tokens(file: int): List<Token> {
     let end = this.tokenStarts[file] + this.tokenCount(file);
     let result = new List<Token> {};

@@ -11,10 +11,75 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def check_editor(sdk, tmp):
+    folder = tmp / "editor"
+    folder.mkdir()
+    main = folder / "main.nx"
+    target = folder / "item.nx"
+    target.write_text('class Item { text(): string { return "ok"; } }')
+    text = ("import { Item } from './item.nx';\n"
+            "class App { constructor(private item: Item) {}\n"
+            'run() { let name = "𠮷"; return this.item.text(); } }')
+    main.write_text(text)
+    overlay = folder / "overlay"
+    overlay.write_text("\n" + target.read_text())
+    env = os.environ.copy()
+    env.pop("NAXUS_SDK", None)
+    for mode, pos in (("inspect", text.index("text") + 1), ("complete", text.index("text")),
+                      ("call", text.index("text(") + 5), ("diagnostics", 0)):
+        outputs = []
+        for binary in ("naxus", "naxus-editor"):
+            run = subprocess.run([sdk / "bin" / binary, "editor", main, mode, str(pos), target, overlay],
+                                 env=env, cwd=folder, capture_output=True, timeout=20)
+            outputs.append((run.returncode, run.stdout, run.stderr))
+        assert outputs[0] == outputs[1], (mode, outputs)
+        if mode == "inspect":
+            assert outputs[0][0] == 0 and str(target).encode() in outputs[0][1], outputs
+    assert main.read_text() == text
+    print("CLI and one-shot editor responses match with Unicode offsets and a dirty dependency")
+
+
+def check_archives(sdk, tmp):
+    slots = tmp / "thread-slots"
+    subprocess.run(["/usr/bin/clang", "-std=c11", "-pthread", "-Wall", "-Wextra", "-Werror",
+                    "-I", sdk / "runtime", Path(__file__).with_name("test-thread-slot.c"),
+                    "-o", slots], check=True)
+    subprocess.run([slots], timeout=10, check=True)
+    source_sdk = tmp / "source-sdk"
+    (source_sdk / "lib").mkdir(parents=True)
+    for name in ("runtime", "packages", "lib/libnaxus_llvm.dylib"):
+        (source_sdk / name).symlink_to(sdk / name)
+
+    for example in ("async", "reactive-window"):
+        source = ROOT / "examples" / example / "main.nx"
+        expected = None
+        for release in (False, True):
+            dest = tmp / (example + ("-release" if release else "-debug"))
+            args = [sdk / "bin/naxus", "build", source, sdk, dest]
+            if release:
+                args.append("--release")
+            run = subprocess.run(args, check=True, text=True, capture_output=True, timeout=60,
+                                 env={**os.environ, "NAXUS_BOOTSTRAP_TRACE": "1"})
+            link = next(row.split("\t") for row in run.stderr.splitlines() if row.startswith("link\t"))
+            suffix = ".a" if release else "_debug.a"
+            for group in ("core", "tasks"):
+                assert str(sdk / "lib" / ("libnaxus_" + group + suffix)) in link, link
+            assert not any(arg.endswith((".c", ".S")) for arg in link), link
+            out = subprocess.check_output([dest / "naxus"], timeout=10)
+            assert out and (expected is None or expected == out), (example, out, expected)
+            expected = out
+            fallback = dest.with_name(dest.name + "-source")
+            subprocess.run([*args[:3], source_sdk, fallback, *args[5:]], check=True, timeout=60)
+            assert subprocess.check_output([fallback / "naxus"], timeout=10) == out
+    print("Debug and Release task archives matched both source-only builds")
+
+
 def check(sdk, tmp):
     exe = sdk / "bin/naxus"
     env = {**os.environ, "HOME": str(tmp), "TMPDIR": str(tmp)}
     env.pop("NAXUS_SDK", None)
+    check_editor(sdk, tmp)
+    check_archives(sdk, tmp)
     project = tmp / "demo"
 
     def call(*args, cwd=project, success=True):

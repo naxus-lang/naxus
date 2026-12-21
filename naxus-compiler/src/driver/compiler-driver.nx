@@ -11,7 +11,6 @@ import { Node } from '../syntax/ast/node.nx';
 import { Token } from '../syntax/lexer/token.nx';
 import { NativeBuild } from '../native/native-build.nx';
 import { Files } from '@naxus/io/files';
-import { Editor } from '../analysis/editor.nx';
 import { Analysis } from '../analysis/analysis.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
 import { Emitter } from '../codegen/llvm/emitter.nx';
@@ -21,7 +20,7 @@ import { Declaration } from '../source/declaration.nx';
 import { ImportEdge } from '../source/import-edge.nx';
 
 class CompilerDriver {
-  constructor(private workers: ParseWorkers, private config: Manifest, private inspection: Inspection, private split: SplitBuild, private host: Host, private numbers: Numbers, private editor: Editor, private projects: ProjectBuild, private native: NativeBuild, private analysis: Analysis, private renderer: DiagnosticRenderer, private emitter: Emitter, private files: Files) {}
+  constructor(private workers: ParseWorkers, private config: Manifest, private inspection: Inspection, private split: SplitBuild, private host: Host, private numbers: Numbers, private projects: ProjectBuild, private native: NativeBuild, private analysis: Analysis, private renderer: DiagnosticRenderer, private emitter: Emitter, private files: Files) {}
 
   execute(args: List<string>, packages: string, level: int): int {
     let options = new List<string> {};
@@ -45,7 +44,6 @@ class CompilerDriver {
     };
     if (this.analysis.configured(graph, args[1], packages, options) < 0) { return 1; }
     if (command == "suite-check") { return 0; }
-    if (command == "editor") { return this.editor.query(graph, args[2], level, args[3], args[4]); }
     if (command != "sources") {
       if (command != "imports") {
         let values = new List<CheckedValue> {};

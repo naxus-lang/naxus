@@ -13,7 +13,7 @@ import { Local } from './local.nx';
 object MethodBody {
   private owner: string;
   private resultType: string;
-  private source: string;
+  private words: List<string>;
   private tokens: List<Token>;
   private nodes: List<Node>;
   private members: List<Member>;
@@ -30,8 +30,7 @@ object MethodBody {
   word(index: int): string {
     let key = this.nodes[index].token;
     if (key < 0) { return ""; }
-    let token = this.tokens[key];
-    return this.source.substring(token.start, token.end);
+    return this.words[key];
   }
 
   fail(index: int, reason: string): int {
@@ -680,7 +679,7 @@ object MethodBody {
         if (token.kind == TokenKind.For) { return true; }
       } else {
         if (token.kind == TokenKind.Identifier) {
-          if (this.source.substring(token.start, token.end) == name) { return true; }
+          if (this.words[n] == name) { return true; }
         }
       }
     }

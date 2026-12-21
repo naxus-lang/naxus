@@ -23,6 +23,7 @@ static int argument(char *dest, const NaxusString *s) {
 
 #include "naxus_driver.h"
 
+#ifndef NAXUS_EDITOR_ONLY
 int64_t nx_bootstrap_emit(const NaxusString *library, const NaxusString *version,
                           const NaxusString *input, const NaxusString *output, int64_t level) {
     char path[PATH_MAX], expected[PATH_MAX], src[PATH_MAX], dst[PATH_MAX];
@@ -92,4 +93,5 @@ int64_t nx_bootstrap_link(const NaxusString *input, const NaxusString *output,
     while (waitpid(pid, &status, 0) < 0) if (errno != EINTR) return 1;
     return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
 }
+#endif
 #endif

@@ -87,9 +87,11 @@ compiler, which then recompiles itself with the current code generator. The
 test compares its IR, object and executable against both Debug stages.
 The offline installation test uses a temporary home and private mise directories.
 The development SDK contains the Release Stage 3 executable, SDK runtime inputs,
-precompiled common runtime objects for -O2, templates and a matching LSP server.
-The `lib/naxus-editor-v1` marker selects the compiler beside that server.
-The test checks the CLI digest against both generations and the installed copy.
+precompiled core and task archives for -O0 and -O2, templates and a matching LSP server.
+Stage 3 also builds the [one-shot editor](src/cli/editor/main.nx) from the same source
+snapshot. It shares [request handling](src/cli/editor-cli.nx) with `naxus editor`.
+The SDK links its object with a read-only host and records its digest in
+`lib/naxus-editor-v2`. Installation checks both executables and compares editor responses.
 Use this bundle only for local validation. The public packaging task is unchanged.
 
 - [Project commands](src/cli/project-cli.nx) read a subset of `naxus.toml`, including

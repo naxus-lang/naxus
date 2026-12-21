@@ -44,11 +44,11 @@ excluding the end. A directory import uses the quoted path span and `*`.
 The line protocol is internal and assumes paths without line breaks.
 
 - [Loading](src/source/README.md) supports relative files, official packages and directory imports. The graph is local to one run. The current loader limits import depth to 128 and checks names across the reachable program.
-- [Checking](src/semantic/README.md) supports double results, integer locals, branches, loops, enum matches with a single string or ByteChunk payload variant, inline byte arrays in records, and fixed int and u8 arrays. The current array limit is 65,536 elements. Lists support integers, strings and records containing integers, enum tags and strings. Inserting a record copies its strings.
-- Methods support exact overloads by argument count and type, nested constructor injection, and transfer of freshly created local lists. A local owner can move into another local at entry scope. Calls borrow the receiver. The interceptor handles syntax errors and IoStatus failures.
+- [Checking](src/semantic/README.md) supports double results, integer locals, branches, loops, enum matches with a single string or ByteChunk payload variant, double fields and inline byte arrays in records, and fixed int and u8 arrays. The current array limit is 65,536 elements. Lists support integers, strings and records containing integers, enum tags and strings. Inserting a record copies its strings.
+- Methods on the entry class and injected services support exact overloads by argument count and type. The checker infers int, double, boolean and string results from a final return expression. Recursive calls require an explicit result type. Calls to helpers with inferred results need the checked signature before use. The compiler also supports nested constructor injection and transfer of freshly created local lists. An owned list can move between local bindings outside branches and loops. Calls borrow the receiver. The interceptor handles syntax errors and IoStatus failures.
 - [LLVM](src/codegen/llvm/README.md) emits executable IR. The [native driver](src/native/README.md) selects the runtime sources, invokes the SDK LLVM backend and requests the final link. The reader fixture exercises native text open, read, status, close and release via the official I/O declarations.
 
-Use `mise run structure -- load --package naxus-self` to locate files. The same filter works for `di`, `values`, `ownership` `llvm` and `bootstrap`.
+Use `mise run structure -- load --package naxus-self` to locate files. The same filter works for `syntax`, `di`, `values`, `ownership`, `llvm` and `bootstrap`.
 
 ## Building the next generation
 

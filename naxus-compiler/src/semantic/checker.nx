@@ -102,6 +102,28 @@ class Checker {
     return this.diagnostics.error(graph, file, token.start, "unsupported expression " + text);
   }
 
+  // Keep the literal-only path for a direct injected return. Calls with
+  // arguments or a nontrivial service body need normal method lowering.
+  needsBody(graph: SourceGraph, tokens: List<Token>, nodes: List<Node>, members: int, call: Node): boolean {
+    if (call.right >= 0) { return true; }
+    let receiver = nodes[call.left];
+    if (receiver.kind != NodeKind.Field) { return true; }
+    let source = graph.source(0);
+    let field = this.word(source, tokens[receiver.token]);
+    let target = this.injected(graph, 0, tokens, nodes, members, field);
+    if (target < 0) { return true; }
+    let service = graph.nodes(target);
+    for (let i = 0; i < service.length(); i = i + 1) {
+      if (service[i].kind == NodeKind.Method) {
+        let body = service[service[i].right].left;
+        if (body >= 0) {
+          if (service[body].left >= 0) { return true; }
+        }
+      }
+    }
+    return false;
+  }
+
   method(graph: SourceGraph, file: int, name: string, values: List<CheckedValue>): int {
     if (file == 0) { if (this.scopes.check(graph) == false) { return -1; } }
     let source = graph.source(file);
@@ -112,6 +134,7 @@ class Checker {
     if (nodes[root].kind != NodeKind.Class) { return this.diagnostics.error(graph, file, 0, "expected class"); }
     let members = nodes[root].left;
     let selected = -1;
+    let helpers = false;
     for (let i = members; i >= 0; i = nodes[i].left) {
       let index = nodes[i].right;
       if (nodes[index].kind == NodeKind.Decorated) {
@@ -125,9 +148,13 @@ class Checker {
       }
       let item = nodes[index];
       if (item.kind == NodeKind.Method) {
-        if (this.word(source, tokens[item.token]) != name) { return this.diagnostics.error(graph, file, tokens[item.token].start, "unsupported additional method"); }
-        if (selected >= 0) { return this.diagnostics.error(graph, file, tokens[item.token].start, "duplicate method"); }
-        selected = index;
+        if (this.word(source, tokens[item.token]) == name) {
+          if (selected >= 0) { return this.diagnostics.error(graph, file, tokens[item.token].start, "duplicate method"); }
+          selected = index;
+        } else {
+          if (file != 0) { return this.diagnostics.error(graph, file, tokens[item.token].start, "unsupported additional method"); }
+          helpers = true;
+        }
       } else {
         if (item.kind != NodeKind.Constructor) { return this.diagnostics.error(graph, file, 0, "unsupported member"); }
       }
@@ -144,8 +171,14 @@ class Checker {
     if (first.kind == NodeKind.Return) {
       if (first.left >= 0) {
         if (nodes[first.left].kind == NodeKind.Call) { useBody = true; }
+        if (file == 0) {
+          if (nodes[first.left].kind == NodeKind.Invoke) {
+            if (this.needsBody(graph, tokens, nodes, members, nodes[first.left])) { useBody = true; }
+          }
+        }
       }
     }
+    if (helpers) { useBody = true; }
     if (useBody) {
       if (file != 0) { return this.diagnostics.error(graph, file, offset, "unsupported service body"); }
       if (signature.right >= 0) {
@@ -167,16 +200,22 @@ class Checker {
         }
       }
       if (this.objects.collect(graph, file, fields, values) == false) { return -1; }
+      if (helpers) {
+        if (this.objects.readMethods(graph, file, "Object:App", fields, values, selected) == false) { return -1; }
+      }
       let session = new MethodBody {
         source: source, tokens: tokens, nodes: nodes, members: fields, owner: "", resultType: "double",
-        locals: new List<Local> {}, active: 0, reason: "", offset: offset
+        locals: new List<Local> {}, active: 0, statementStart: 0, methodIndex: -1, reason: "", offset: offset
       };
       let value = session.check(body, values);
       if (value < 0) { return this.diagnostics.error(graph, file, session.location(), session.message()); }
       return value;
     }
     let stmt = nodes[nodes[body].right];
-    if (stmt.kind != NodeKind.Return) { return this.diagnostics.error(graph, file, offset, "expected return"); }
+    if (stmt.kind != NodeKind.Return) {
+      if (file == 0) { return this.diagnostics.error(graph, file, offset, "class App.run(): return がないか、return の型を決定できません"); }
+      return this.diagnostics.error(graph, file, offset, "expected return");
+    }
     let result = this.expression(graph, file, tokens, nodes, members, stmt.left, values);
     if (result < 0) { return -1; }
     if (signature.right >= 0) {

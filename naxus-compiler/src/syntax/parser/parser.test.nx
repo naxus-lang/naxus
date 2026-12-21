@@ -45,6 +45,7 @@ class ParserTest {
     Expect.equal(nodes[root].kind, NodeKind.Object);
     let method = nodes[nodes[root].left].right;
     let body = nodes[method].right;
+    Expect.equal(nodes[nodes[body].left].token, 7);
     let stmt = nodes[nodes[body].left].right;
     let assignment = nodes[stmt].left;
     Expect.equal(nodes[assignment].kind, NodeKind.Assign);

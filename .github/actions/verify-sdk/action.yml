@@ -45,6 +45,7 @@ runs:
         mise run check-examples
         mise run check-parser-project
         mise run check-self-hosting
+        mise run survey-compat -- "$(mktemp -d)/compat.json"
     - name: Source preview
       working-directory: naxus-compiler
       shell: bash

@@ -1,3 +1,4 @@
+import { CallDiagnostics } from './call-diagnostics.nx';
 import { ArrayBounds } from '../types/array-bounds.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { Token } from '../../syntax/lexer/token.nx';
@@ -18,6 +19,8 @@ object MethodBody {
   private locals: List<Local>;
   private active: int;
   private offset: int;
+  private statementStart: int;
+  private methodIndex: int;
   private reason: string;
 
   word(index: int): string {
@@ -39,6 +42,21 @@ object MethodBody {
     return -1;
   }
 
+  failAt(start: int, reason: string): int {
+    if (this.reason == "") { this.offset = start; this.reason = reason; }
+    return -1;
+  }
+
+  builtinError(index: int): string {
+    let base = this.nodes[index].left;
+    if (this.nodes[base].kind != NodeKind.Atom) { return ""; }
+    let owner = this.word(base);
+    if (this.lookup(owner) != -1) { return ""; }
+    if (this.tokens[this.nodes[base].token].kind == TokenKind.This) { return ""; }
+    let issue = new CallDiagnostics { method: this.word(index) };
+    return issue.builtin(owner);
+  }
+
   message(): string { return this.reason; }
   location(): int { return this.offset; }
 
@@ -50,6 +68,14 @@ object MethodBody {
   binary(out: List<CheckedValue>, kind: string, operation: BinaryOp, a: int, b: int): int {
     out.add(new CheckedValue { binary: operation, typeName: kind, op: "binary", left: a, right: b });
     return out.length() - 1;
+  }
+
+  bind(name: string, slot: int): int {
+    let variable = new Local { name: name, slot: slot };
+    if (this.active == this.locals.length()) { this.locals.add(variable); }
+    else { this.locals[this.active] = variable; }
+    this.active = this.active + 1;
+    return slot;
   }
 
   lookup(name: string): int {
@@ -70,6 +96,7 @@ object MethodBody {
   }
 
   scalarField(kind: string): boolean {
+    if (kind == "double") { return true; }
     if (kind == "Object:IoStatus") { return true; }
     if (kind == "boolean") { return true; }
     if (this.member("layout:tag", kind) >= 0) { return true; }
@@ -219,7 +246,8 @@ object MethodBody {
     let kind = out[base].typeName;
     if (kind.startsWith("Array:")) {
       let bounds = new ArrayBounds { limit: 65536 };
-      if (bounds.outside(kind, sub, out)) { return this.fail(node.right, "array index out of bounds"); }
+      let error = bounds.error(kind, sub, out);
+      if (error != "") { return this.failAt(this.statementStart, error); }
       if (kind.startsWith("Array:u8:")) { return this.emit(out, "u8", "address", base, sub); }
       return this.emit(out, "int", "address", base, sub);
     }
@@ -357,7 +385,7 @@ object MethodBody {
       if (tag == TokenKind.True) { return this.emit(out, "boolean", "true", -1, -1); }
       if (tag == TokenKind.False) { return this.emit(out, "boolean", "false", -1, -1); }
       let ref = this.lookup(text);
-      if (ref == -2) { return this.fail(index, "use after move " + text); }
+      if (ref == -2) { return this.fail(index, "変数 `" + text + "` は所有権が移動済みのため参照できません"); }
       if (ref < 0) {
         if (this.owner == "") { return this.fail(index, "未定義の変数です: " + text + "（class App.run()）"); }
         return this.fail(index, "undefined variable " + text);
@@ -428,7 +456,17 @@ object MethodBody {
           return this.emit(out, owner, "pack", data, this.members[item].position);
         }
       }
-      let target = this.expr(node.left, out);
+      let issue = this.builtinError(index);
+      if (issue != "") { return this.fail(index, issue); }
+      let target = -1;
+      if (this.owner == "") {
+        if (this.nodes[node.left].kind == NodeKind.Atom) {
+          if (this.tokens[this.nodes[node.left].token].kind == TokenKind.This) {
+            target = this.emit(out, "Object:App", "service", -1, -1);
+          }
+        }
+      }
+      if (target < 0) { target = this.expr(node.left, out); }
       if (target < 0) { return -1; }
       let kind = out[target].typeName;
       if (kind.startsWith("Object:")) {
@@ -449,7 +487,20 @@ object MethodBody {
           chain = this.emit(out, out[value].typeName, "argument", value, chain);
         }
         let result = this.member(scope, suffix);
-        if (result < 0) { return this.fail(index, "no matching overload " + text); }
+        if (result < 0) {
+          let problem = new CallDiagnostics { method: text };
+          return this.fail(index, problem.arguments(scope, count, chain, this.members, out));
+        }
+        if (this.members[result].typeName == "") {
+          if (this.methodIndex >= 0) {
+            if (this.members[result + 1].position == this.methodIndex) {
+              if (kind == this.owner) {
+                return this.fail(this.methodIndex, "再帰する " + scope.substring(7, scope.length()) + " は戻り型を指定してください");
+              }
+            }
+          }
+          return this.fail(index, "method requires an explicit return type " + text);
+        }
         return this.emit(out, this.members[result].typeName, "invoke:" + scope.substring(7, scope.length()) + suffix, target, chain);
       }
       if (kind == "string") { return this.stringCall(index, target, out); }
@@ -693,7 +744,10 @@ object MethodBody {
     if (node.kind == NodeKind.Throw) { return this.raiseError(node.left, out); }
     if (node.kind == NodeKind.Let) {
       let name = this.word(index);
-      if (this.lookup(name) != -1) { return this.fail(index, "duplicate local " + name); }
+      if (this.lookup(name) != -1) {
+        if (this.owner == "") { return this.failAt(this.statementStart, "class App.run(): 変数 " + name + " はすでに宣言されています"); }
+        return this.fail(index, "duplicate local " + name);
+      }
       if (node.right < 0) { return this.fail(index, "missing initializer"); }
       let value = -1;
       if (this.nodes[node.right].kind == NodeKind.New) { value = this.construct(node.right, out); }
@@ -711,7 +765,11 @@ object MethodBody {
       if (value < 0) { return -1; }
       let kind = out[value].typeName;
       if (node.left >= 0) {
-        if (kind != this.typeName(node.left)) { return this.fail(index, "initializer type mismatch"); }
+        let expected = this.typeName(node.left);
+        if (kind != expected) {
+          if (this.owner == "") { return this.failAt(this.statementStart, "class App.run(): 型注釈 " + expected + " と式の型 " + kind + " が一致しません"); }
+          return this.fail(index, "initializer type mismatch");
+        }
       }
       if (kind == "void") { return this.fail(index, "expected value"); }
       if (kind == "handle:IoFile") { return this.fail(index, "borrowed handle cannot escape"); }
@@ -733,25 +791,33 @@ object MethodBody {
         let fresh = this.nodes[node.right].kind == NodeKind.New;
         if (out[value].op.startsWith("invoke:")) { fresh = true; }
         if (fresh == false) {
-          if (kind.startsWith("Object:") == false) { return this.fail(index, "unsupported collection copy"); }
+          if (kind.startsWith("List:")) {
+            if (depth > 0) { return this.fail(index, "unsupported conditional list move"); }
+          } else {
+            if (kind.startsWith("Object:") == false) { return this.fail(index, "unsupported collection copy"); }
+          }
           if (out[value].op != "load") { return this.fail(index, "cannot move borrowed receiver"); }
-          if (out[out[value].left].op != "local") { return this.fail(index, "cannot move borrowed field"); }
-          if (out[out[out[value].left].left].op == "parameter") { return this.fail(index, "cannot move borrowed parameter"); }
+          let source = out[value].left;
+          if (out[source].op != "local") { return this.fail(index, "cannot move borrowed field"); }
+          if (out[out[source].left].op == "parameter") {
+            let context = this.owner.substring(7, this.owner.length()) + "." + this.word(this.methodIndex);
+            return this.failAt(this.statementStart, "class " + context + "(): 引数 `" + this.word(node.right) + "` 由来の非コピー型の所有権を let で移動できません");
+          }
+          // Rebind the original storage. The allocation still has a single cleanup.
           for (let old = 0; old < this.active; old = old + 1) {
-            if (this.locals[old].slot == out[value].left) {
-              this.locals[old] = new Local { name: this.word(node.right), slot: -2 };
+            if (this.locals[old].slot == source) {
+              this.locals[old] = new Local { name: this.locals[old].name, slot: -2 };
+              return this.bind(name, source);
             }
           }
+          return this.fail(index, "expected owned local");
         }
       }
       let slot = this.emit(out, kind, "local", value, -1);
-      let variable = new Local { name: name, slot: slot };
-      if (this.active == this.locals.length()) { this.locals.add(variable); }
-      else { this.locals[this.active] = variable; }
-      this.active = this.active + 1;
-      return slot;
+      return this.bind(name, slot);
     }
     if (node.kind == NodeKind.For) {
+      let loopStart = this.statementStart;
       let saved = this.active;
       let header = this.nodes[node.left];
       let test = this.nodes[header.right];
@@ -767,6 +833,7 @@ object MethodBody {
       if (out[condition].typeName != "boolean") { return this.fail(test.left, "expected boolean"); }
       this.emit(out, "void", "test", start, condition);
       if (this.block(this.nodes[node.right].left, out, depth + 1) < 0) { return -1; }
+      this.statementStart = loopStart;
       if (test.right >= 0) {
         if (this.effect(test.right, out) < 0) { return -1; }
       }
@@ -807,9 +874,11 @@ object MethodBody {
       }
     }
     let statements = new List<int> {};
-    for (let i = sequence; i >= 0; i = this.nodes[i].left) { statements.add(this.nodes[i].right); }
+    for (let i = sequence; i >= 0; i = this.nodes[i].left) { statements.add(i); }
     for (let j = statements.length() - 1; j >= 0; j = j - 1) {
-      if (this.statement(statements[j], out, depth) < 0) { return -1; }
+      let entry = this.nodes[statements[j]];
+      this.statementStart = this.tokens[entry.token].start;
+      if (this.statement(entry.right, out, depth) < 0) { return -1; }
     }
     if (depth > 0) {
       this.active = saved;
@@ -874,10 +943,7 @@ object MethodBody {
         let ty = variant.typeName.substring(8, variant.typeName.length());
         let data = this.emit(out, ty, "extract", subject, 1);
         let slot = this.emit(out, ty, "local", data, -1);
-        let local = new Local { name: name, slot: slot };
-        if (this.active == this.locals.length()) { this.locals.add(local); }
-        else { this.locals[this.active] = local; }
-        this.active = this.active + 1;
+        this.bind(name, slot);
       }
       if (conditional == false) { return this.check(body, out); }
       if (terminal) {
@@ -894,6 +960,7 @@ object MethodBody {
 
   check(sequence: int, out: List<CheckedValue>): int {
     if (this.block(this.nodes[sequence].left, out, 0) < 0) { return -1; }
+    this.statementStart = this.tokens[this.nodes[sequence].token].start;
     let last = this.nodes[sequence].right;
     if (this.nodes[last].kind == NodeKind.Throw) {
       if (this.raiseError(this.nodes[last].left, out) < 0) { return -1; }
@@ -901,10 +968,23 @@ object MethodBody {
       return this.emit(out, this.resultType, "zeroinitializer", -1, -1);
     }
     if (this.nodes[last].kind == NodeKind.Match) { return this.matchArms(last, out, true, 0); }
-    if (this.nodes[last].kind != NodeKind.Return) { return this.fail(last, "expected return"); }
+    if (this.nodes[last].kind != NodeKind.Return) {
+      if (this.owner == "") { return this.failAt(this.offset, "class App.run(): return がないか、return の型を決定できません"); }
+      return this.fail(last, "expected return");
+    }
     let result = this.expr(this.nodes[last].left, out);
     if (result < 0) { return -1; }
     if (this.owner != "") {
+      if (this.resultType == "") {
+        let inferred = out[result].typeName;
+        let scalar = false;
+        if (inferred == "double") { scalar = true; }
+        if (inferred == "int") { scalar = true; }
+        if (inferred == "boolean") { scalar = true; }
+        if (inferred == "string") { scalar = true; }
+        if (scalar == false) { return this.fail(last, "expected explicit result type"); }
+        this.resultType = inferred;
+      }
       if (out[result].typeName != this.resultType) { return this.fail(last, "expected " + this.resultType + " result"); }
       if (this.safeRecordResult(result, out) == false) { return this.fail(last, "cannot return temporary record"); }
       if (this.resultType.startsWith("Object:")) {
@@ -927,7 +1007,8 @@ object MethodBody {
       }
       return result;
     }
-    if (out[result].typeName != "double") { return this.fail(last, "expected double result"); }
+    if (out[result].typeName == "string") { return this.fail(last, "unsupported string entry result"); }
+    if (out[result].typeName != "double") { return this.failAt(-1, "App.run() の戻りは double または string である必要があります"); }
     return result;
   }
 
@@ -992,10 +1073,13 @@ object MethodBody {
     return this.width(kind) > 0;
   }
 
-  methods(root: int, out: List<CheckedValue>): int {
+  methods(root: int, entryIndex: int, out: List<CheckedValue>): int {
     for (let i = 0; i < root; i = i + 1) {
       let item = this.nodes[i];
-      if (item.kind == NodeKind.Method) {
+      let method = item.kind == NodeKind.Method;
+      if (i == entryIndex) { method = false; }
+      if (method) {
+        this.methodIndex = i;
         let name = this.owner + "." + this.word(i);
         let info = -1;
         for (let m = 1; m < this.members.length(); m = m + 1) {
@@ -1009,13 +1093,21 @@ object MethodBody {
         if (info < 0) { return this.fail(i, "missing method signature"); }
         this.resultType = this.members[info].typeName;
         if (this.resultType == "SliceU8") { return this.fail(i, "unsupported slice return"); }
-        if (this.resultType != "void") {
-          if (this.resultType.startsWith("List:")) {
-            let element = this.resultType.substring(5, this.resultType.length());
-            if (this.simple(element) == false) { return this.fail(i, "unsupported list result"); }
-          } else {
-            if (this.simple(this.resultType) == false) {
-              if (this.transferable(this.resultType) == false) { return this.fail(i, "unsupported result " + this.resultType); }
+        let infer = this.resultType == "";
+        if (infer) {
+          if (this.nodes[item.left].right >= 0) { return this.fail(i, "unsupported result annotation"); }
+          let sequence = this.nodes[item.right].left;
+          if (sequence < 0) { return this.fail(i, "expected return"); }
+          if (this.nodes[this.nodes[sequence].right].kind != NodeKind.Return) { return this.fail(i, "expected final return"); }
+        } else {
+          if (this.resultType != "void") {
+            if (this.resultType.startsWith("List:")) {
+              let element = this.resultType.substring(5, this.resultType.length());
+              if (this.simple(element) == false) { return this.fail(i, "unsupported list result"); }
+            } else {
+              if (this.simple(this.resultType) == false) {
+                if (this.transferable(this.resultType) == false) { return this.fail(i, "unsupported result " + this.resultType); }
+              }
             }
           }
         }
@@ -1034,10 +1126,7 @@ object MethodBody {
           }
           let arg = this.emit(out, param.typeName, "parameter", -1, -1);
           let slot = this.emit(out, param.typeName, "local", arg, -1);
-          let local = new Local { name: param.name, slot: slot };
-          if (this.active == this.locals.length()) { this.locals.add(local); }
-          else { this.locals[this.active] = local; }
-          this.active = this.active + 1;
+          this.bind(param.name, slot);
         }
         let body = this.nodes[item.right].left;
         let result = -1;
@@ -1047,6 +1136,12 @@ object MethodBody {
           if (body < 0) { return this.fail(i, "expected body"); }
           result = this.check(body, out);
           if (result < 0) { return -1; }
+        }
+        if (infer) {
+          let header = out[start];
+          out[start] = new CheckedValue { binary: header.binary, typeName: this.resultType, op: header.op, left: header.left, right: header.right };
+          let signature = this.members[info];
+          this.members[info] = new Member { owner: signature.owner, name: signature.name, typeName: this.resultType, position: signature.position };
         }
         this.emit(out, this.resultType, "finish", start, result);
       }

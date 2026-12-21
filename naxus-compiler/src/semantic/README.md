@@ -2,7 +2,7 @@
 
 Resolve constructor-injected stateless methods and match the entry interceptor to an error overload.
 
-- [Receiver and return types](checker.nx), [Constructor scope checks](di/scope-dependencies.nx), [Error overloads](di/handlers.nx), [Typed instructions](../ir/checked-value.nx)
+- [Entry and injected calls](checker.nx), [Method signatures](body/object-methods.nx), [Call diagnostics](body/call-diagnostics.nx), [Constructor scope checks](di/scope-dependencies.nx), [Error overloads](di/handlers.nx), [Typed instructions](../ir/checked-value.nx)
 - [Injected methods](../../../scripts/bootstrap/test-codegen.py), [Recursive error dispatch](../../../scripts/bootstrap/test-effects.py), [SourceGraph and allocation failures](../../../scripts/bootstrap/test-records.py)
 - [ADR 0001](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0001-compile-time-di.md), [ADR 0036](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0036-interceptor-scopes.md)
 

@@ -1,0 +1,67 @@
+import { Member } from './member.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+
+// Format errors only after lookup has ruled out a local or a matching overload.
+object CallDiagnostics {
+  private method: string;
+
+  builtin(owner: string): string {
+    let name = this.method;
+    let prefix = owner + "." + name + " は未対応です。組み込みは ";
+    if (owner == "console") {
+      if (name != "log") { return prefix + "console.log(...) のみです（import 不要）"; }
+    }
+    if (owner == "Kv") {
+      if (name == "set") { return ""; }
+      if (name == "get") { return ""; }
+      if (name == "del") { return ""; }
+      return prefix + "Kv.set / Kv.get / Kv.del のみです（import 不要）";
+    }
+    if (owner == "PgConnection") {
+      if (name != "open") { return prefix + "PgConnection.open のみです（インスタンスは conn.scalar / conn.close）"; }
+    }
+    if (owner == "Http") {
+      if (name == "serve") { return ""; }
+      if (name == "parseQuery") { return ""; }
+      if (name == "get") { return ""; }
+      return prefix + "Http.serve / Http.parseQuery / Http.get です（import 不要）";
+    }
+    return "";
+  }
+
+  display(kind: string): string {
+    if (kind == "double") { return "Double"; }
+    if (kind == "int") { return "Int"; }
+    if (kind == "boolean") { return "Bool"; }
+    if (kind == "string") { return "String"; }
+    return kind;
+  }
+
+  arguments(scope: string, count: int, chain: int, members: List<Member>, values: List<CheckedValue>): string {
+    let fallback = "no matching overload " + this.method;
+    let signature = -1;
+    for (let i = 0; i < members.length(); i = i + 1) {
+      let item = members[i];
+      if (item.owner == scope) {
+        if (item.name.startsWith("$")) {
+          if (signature >= 0) { return fallback; }
+          signature = i;
+        }
+      }
+    }
+    if (signature < 0) { return fallback; }
+    if (members[signature].position != count) { return fallback; }
+    // The IR links arguments from the last to the first. Report the first mismatch.
+    let message = fallback;
+    let arg = chain;
+    for (let j = 1; j <= count; j = j + 1) {
+      let param = members[signature - j];
+      let actual = values[arg].typeName;
+      if (param.typeName != actual) {
+        message = "引数 `" + param.name + "` の型が合いません（期待 " + this.display(param.typeName) + "、いま " + this.display(actual) + "）";
+      }
+      arg = values[arg].right;
+    }
+    return message;
+  }
+}

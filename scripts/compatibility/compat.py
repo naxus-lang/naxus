@@ -25,6 +25,11 @@ PROBES = {
     "types/no-return": "let n = 1;",
     "types/unreachable": "return 1.0; return 2.0;",
     "ownership/move": "let a = new List<int> {}; let b = a; return double(a.length());",
+    "ownership/chain": "let a = new List<int> {}; a.add(41); let b = a; let c = b; c.add(1); return double(c[0] + c[1]);",
+    "ownership/second": "let a = new List<int> {}; let b = a; let c = b; return double(b.length());",
+    "diagnostics/multiline": 'let a = new Array<int, 3> {};\n  let label = "語"; return double(a[6 * 2]);',
+    "diagnostics/annotation": 'let label = "語";\n    let flag: boolean = 3; return 0.0;',
+    "diagnostics/console": 'console.trace("x"); return 0.0;',
     "arrays/zero": "let a = new Array<int, 0> {}; return double(a.length());",
     "arrays/bounds": "let a = new Array<int, 3> {}; return double(a[3]);",
     "arrays/negative": "let a = new Array<int, 3> {}; return double(a[-1]);",
@@ -40,7 +45,11 @@ PROBES = {
     "numeric/compare": "if (1.0 < 2.0) { return 7.0; } return 0.0;",
     "strings/unicode": 'console.log("日本語"); return double("日本語".length());',
 }
-RUN = {"examples/strings/main.nx", "fixtures/records", "fixtures/paths", "examples/io/main.nx",
+RUN = {"examples/compiler-mini/self/src/main.nx", "examples/cqrs-basic/main.nx",
+       "examples/enums/main.nx", "helpers/overloads", "helpers/inferred",
+       "examples/bench/main.nx", "examples/struct/main.nx", "services/inferred",
+       "services/overloaded", "services/record", "ownership/chain", "examples/strings/main.nx",
+       "fixtures/records", "fixtures/paths", "examples/io/main.nx",
        "arrays/valid", "types/condition", "numeric/nan", "numeric/predicates",
        "arrays/dynamic", "numeric/divide", "numeric/double", "numeric/compare", "strings/unicode"}
 
@@ -62,6 +71,37 @@ def cases(tmp):
             for file in ("syntax-error.nx", "errors.nx"):
                 copy_diagnostic(ROOT / "naxus-compiler/src", file, folder)
         yield "fixtures/" + name, folder / "main.nx"
+    for case, source in [
+        ("argument", "class App { f(x: int): int { return x; } run() { return double(this.f(true)); } }"),
+        ("recursive", "class App { f(x: double) { return this.f(x); } run() { return this.f(1.0); } }"),
+        ("duplicate-signature", "class App { f(x: int): int { return x; } f(y: int): int { return y; } run() { return double(this.f(1)); } }"),
+        ("moved-call", "class App { run() { let a = new List<int> {}; let b = a; a.add(2); return double(b.length()); } }"),
+        ("borrowed-list", "class App { f(a: List<int>): int { let b = a; return b.length(); } run() { let xs = new List<int> {}; return double(this.f(xs)); } }"),
+    ]:
+        name = "diagnostics/" + case
+        yield name, write(tmp, name, source)
+    for case, methods, body in [
+        ("overloads", "pick(n: int): int { return n + 1; } pick(n: double): double { return n + 3.0; }",
+         "let a = this.pick(1); return double(a) + this.pick(4.0);"),
+        ("inferred", "half(n: double) { return n / 2.0; }", "return this.half(12.0);"),
+    ]:
+        yield "helpers/" + case, write(tmp, "helpers/" + case, "class App { " + methods + " run() { " + body + " } }")
+    # Exercise inference with overloaded methods and mixed field layout.
+    for case, methods, body in [
+        ("inferred", "twice(n: int) { return n * 2; }", "return double(this.s.twice(8));"),
+        ("overloaded", "value(n: int) { return n + 1; } value(n: double) { return n + 2.0; }",
+         "let a = this.s.value(1); return double(a) + this.s.value(3.0);"),
+        ("record", "read(p: Row) { return p.x + double(p.count); }",
+         'let p = new Row { count: 4, x: 1.5, active: true, label: "row" }; return this.s.read(p);'),
+    ]:
+        name = "services/" + case
+        imports = "import { Row } from './row.nx'; " if case == "record" else ""
+        entry = write(tmp, name, imports + "import { Service } from './service.nx'; "
+                      "class App { constructor(private s: Service) {} run() { " + body + " } }")
+        (entry.parent / "service.nx").write_text(imports + "class Service { " + methods + " }")
+        if imports:
+            (entry.parent / "row.nx").write_text("struct Row { x: double; active: boolean; count: int; label: string; }")
+        yield name, entry
     for name, body in PROBES.items():
         yield name, write(tmp, name, "class App { run() { " + body + " } }")
     # Only literal, self-contained main files, never evaluate Rust expressions.
@@ -98,8 +138,11 @@ def execute(ir, name, profile):
     work.mkdir()
     runtime = ["runtime/naxus_rt.c", "runtime/naxus_list.c"]
     flags = ["-O2" if profile == "release" else "-O0"]
+    if name == "examples/compiler-mini/self/src/main.nx":
+        shutil.copyfile(ROOT / "examples/compiler-mini/self/input.nx", work / "input.nx")
     if name == "examples/io/main.nx":
         (work / "packet.bin").write_bytes(bytes(range(256)) * 17)
+    if name in ("examples/io/main.nx", "examples/compiler-mini/self/src/main.nx"):
         runtime.append("scripts/io/track-io.c")
         if sys.platform == "darwin":
             flags.append("-liconv")
@@ -185,8 +228,11 @@ def regression(name, status):
         return status != "run-match"
     if name.startswith("diagnostics/") or name == "examples/di-scopes/invalid/main.nx":
         return status != "reject-match"
-    if name in ("arrays/negative", "arrays/constant", "arrays/length", "arrays/bounds"):
-        return status not in ("reject-match", "diagnostic-diff")
+    if name in ("arrays/negative", "arrays/constant", "arrays/length", "arrays/bounds",
+                "types/annotation", "types/duplicate", "types/no-return", "ownership/move",
+                "ownership/second", "spec/primitives/0", "spec/errors/6", "spec/errors/7",
+                "spec/errors/8", "spec/errors/9"):
+        return status != "reject-match"
     if name.startswith("fixtures/") or name in ("compiler/self", "examples/main.nx", "numeric/overflow"):
         return status != "compile-match"
     return False

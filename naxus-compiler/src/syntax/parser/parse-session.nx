@@ -321,8 +321,9 @@ object ParseSession {
     this.expect(tokens, TokenKind.LBrace);
     let body = -1;
     for (; tokens[this.pos].kind != TokenKind.RBrace; ) {
+      let start = this.pos;
       let stmt = this.statement(tokens, nodes);
-      body = this.append(nodes, NodeKind.Sequence, -1, body, stmt);
+      body = this.append(nodes, NodeKind.Sequence, start, body, stmt);
     }
     this.expect(tokens, TokenKind.RBrace);
     this.leave(outer);

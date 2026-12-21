@@ -45,7 +45,8 @@ class Compatibility(unittest.TestCase):
 
     def test_regressions(self):
         self.assertTrue(regression("arrays/negative", "compile-match"))
-        self.assertFalse(regression("arrays/negative", "diagnostic-diff"))
+        self.assertTrue(regression("arrays/negative", "diagnostic-diff"))
+        self.assertFalse(regression("arrays/negative", "reject-match"))
         self.assertTrue(regression("examples/di-scopes/invalid/main.nx", "diagnostic-diff"))
         self.assertTrue(regression("compiler/self", "over-reject"))
         self.assertTrue(regression("fixtures/records", "compile-match"))

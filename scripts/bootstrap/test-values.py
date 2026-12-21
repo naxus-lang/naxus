@@ -147,7 +147,7 @@ def check(tmp):
         verify(tmp, source, status, case)
     (tmp / "main.nx").write_text(moved)
     lines, _ = run(ROOT / "naxus-compiler/out/debug/naxus", "check", tmp / "main.nx", ROOT / "packages", status=1)
-    assert lines.endswith("use after move session\n"), lines
+    assert lines.endswith("変数 `session` は所有権が移動済みのため参照できません\n"), lines
     # Propagate a throw through the recursive caller, after the first successful allocation.
     (tmp / "cursor.nx").write_text(CURSOR.replace("count > 160", "count == 2"))
     verify(tmp, OBJECT, 1, "recursive-error")

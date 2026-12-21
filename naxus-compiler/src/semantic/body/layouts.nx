@@ -34,7 +34,10 @@ class Layouts {
                 if (kind == "string") { layout = layout + "s"; }
                 else {
                   if (kind == "boolean") { layout = layout + "b"; }
-                  else { layout = layout + "i"; }
+                  else {
+                    if (kind == "double") { layout = layout + "d"; }
+                    else { layout = layout + "i"; }
+                  }
                 }
               }
             }

@@ -37,7 +37,36 @@ class ObjectMethods {
     return true;
   }
 
+  // A dependency can be emitted before a second caller sees its signatures.
+  // Publish the checked result using the full overload name in both cases.
+  publish(owner: string, members: List<Member>, values: List<CheckedValue>): boolean {
+    for (let i = 0; i < members.length(); i = i + 1) {
+      let item = members[i];
+      if (item.owner.startsWith(owner + ".")) {
+        if (item.name.startsWith("$")) {
+          if (item.typeName == "") {
+            let key = "method:" + item.owner.substring(7, item.owner.length()) + item.name;
+            let found = false;
+            for (let j = 0; j < values.length(); j = j + 1) {
+              if (values[j].op == key) {
+                members[i] = new Member { owner: item.owner, name: item.name, typeName: values[j].typeName, position: item.position };
+                found = true;
+              }
+            }
+            if (found == false) { return false; }
+          }
+        }
+      }
+    }
+    return true;
+  }
+
   read(graph: SourceGraph, id: int, owner: string, members: List<Member>, values: List<CheckedValue>): boolean {
+    return this.readMethods(graph, id, owner, members, values, -1);
+  }
+
+  // The entry method is checked by the driver after its helpers are available.
+  readMethods(graph: SourceGraph, id: int, owner: string, members: List<Member>, values: List<CheckedValue>, entryIndex: int): boolean {
     let source = graph.source(id);
     let tokens = graph.tokens(id);
     let nodes = graph.nodes(id);
@@ -45,7 +74,7 @@ class ObjectMethods {
     if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
     let service = nodes[root].kind == NodeKind.Class;
     if (service) {
-      let injected = false;
+      let injected = entryIndex >= 0;
       for (let k = 0; k < members.length(); k = k + 1) {
         if (members[k].owner == "service:field") {
           if (members[k].typeName == owner) { injected = true; }
@@ -153,7 +182,9 @@ class ObjectMethods {
           return this.reject(graph, id, key.start, "unsupported object field " + source.substring(key.start, key.end) + " " + source.substring(ty.start, end));
         }
       }
-      if (item.kind == NodeKind.Method) {
+      let method = item.kind == NodeKind.Method;
+      if (i == entryIndex) { method = false; }
+      if (method) {
         kind = "method";
         let key = tokens[item.token];
         let name = source.substring(key.start, key.end);
@@ -200,6 +231,21 @@ class ObjectMethods {
               }
             }
           }
+          // The entry may introduce a struct used by the injected service's
+          // signature. Limit visibility to that parameter's declared layout.
+          if (service) {
+            let known = false;
+            for (let k = 0; k < fields.length(); k = k + 1) {
+              if (fields[k].owner == ty) { known = true; }
+            }
+            if (known == false) {
+              if (ty.contains(":") == false) {
+                for (let k = 0; k < members.length(); k = k + 1) {
+                  if (members[k].owner == ty) { fields.add(members[k]); }
+                }
+              }
+            }
+          }
           suffix = suffix + "." + ty;
           let entry = new Member { owner: scope, name: source.substring(token.start, token.end), typeName: ty, position: params.length() - 1 - j };
           fields.add(entry);
@@ -207,14 +253,23 @@ class ObjectMethods {
         }
         for (let prior = 0; prior < fields.length(); prior = prior + 1) {
           if (fields[prior].owner == scope) {
-            if (fields[prior].name == suffix) { return this.reject(graph, id, key.start, "duplicate signature " + name); }
+            if (fields[prior].name == suffix) {
+              let signatureName = scope.substring(7, scope.length()) + "(";
+              for (let j = params.length() - 1; j >= 0; j = j - 1) {
+                if (j < params.length() - 1) { signatureName = signatureName + ", "; }
+                signatureName = signatureName + this.bindings.word(source, tokens, nodes[nodes[params[j]].left]);
+              }
+              return this.reject(graph, id, key.start, signatureName + ") が重複しています。引数名や戻り型だけでは区別できません");
+            }
           }
         }
         let info = new Member { owner: scope, name: suffix, typeName: result, position: params.length() };
         fields.add(info);
         members.add(info);
       }
-      if (item.kind == NodeKind.Decorated) { return this.reject(graph, id, 0, "unsupported decorated object method"); }
+      if (item.kind == NodeKind.Decorated) {
+        if (item.right != entryIndex) { return this.reject(graph, id, 0, "unsupported decorated object method"); }
+      }
       if (kind != "") {
         let key = tokens[item.token];
         let name = source.substring(key.start, key.end);
@@ -261,7 +316,7 @@ class ObjectMethods {
     }
     let prefix = "method:" + owner.substring(7, owner.length()) + ".";
     for (let j = 0; j < values.length(); j = j + 1) {
-      if (values[j].op.startsWith(prefix)) { return true; }
+      if (values[j].op.startsWith(prefix)) { return this.publish(owner, members, values); }
     }
     for (let j = 0; j < fields.length(); j = j + 1) {
       if (fields[j].owner == owner) {
@@ -286,11 +341,11 @@ class ObjectMethods {
     if (this.bindings.collect(graph, id, fields) == false) { return this.reject(graph, id, 0, "invalid native bindings"); }
     let session = new MethodBody {
       source: source, tokens: tokens, nodes: nodes, members: fields, owner: owner, resultType: "",
-      locals: new List<Local> {}, active: 0, reason: "", offset: 0
+      locals: new List<Local> {}, active: 0, statementStart: 0, methodIndex: -1, reason: "", offset: 0
     };
-    if (session.methods(root, values) < 0) {
+    if (session.methods(root, entryIndex, values) < 0) {
       return this.reject(graph, id, session.location(), session.message());
     }
-    return true;
+    return this.publish(owner, members, values);
   }
 }

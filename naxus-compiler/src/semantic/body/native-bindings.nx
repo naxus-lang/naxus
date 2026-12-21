@@ -19,6 +19,7 @@ class NativeBindings {
     if (index < 0) { return ""; }
     let node = nodes[index];
     let name = this.word(source, tokens, node);
+    if (name == "i64") { return "int"; }
     if (node.left < 0) { return name; }
     if (name == "Array") {
       let args = nodes[node.left];

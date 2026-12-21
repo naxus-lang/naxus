@@ -38,6 +38,9 @@ class App {
       .Star => { return "Star"; }
       .Slash => { return "Slash"; }
       .Percent => { return "Percent"; }
+      .BitAnd => { return "BitAnd"; }
+      .BitOr => { return "BitOr"; }
+      .BitXor => { return "BitXor"; }
       .Lt => { return "Lt"; }
       .Gt => { return "Gt"; }
       .Eq => { return "Eq"; }
@@ -83,6 +86,8 @@ class App {
       .Statement => { return "Statement"; }
       .Atom => { return "Atom"; }
       .Unary => { return "Unary"; }
+      .ArrayLiteral => { return "ArrayLiteral"; }
+      .Shift => { return "Shift"; }
       .Binary => { return "Binary"; }
       .Field => { return "Field"; }
       .Call => { return "Call"; }

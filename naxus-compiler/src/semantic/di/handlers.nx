@@ -64,6 +64,12 @@ class Handlers {
     if (call.right < 0) { return ""; }
     if (nodes[call.right].left >= 0) { return ""; }
     let field = nodes[nodes[call.right].right];
+    if (field.kind == NodeKind.Atom) {
+      if (tokens[field.token].kind == TokenKind.StringLiteral) {
+        let raw = this.word(source, tokens, field);
+        return "literal:" + raw.substring(1, raw.length() - 1);
+      }
+    }
     if (field.kind != NodeKind.Field) { return ""; }
     if (nodes[field.left].kind != NodeKind.Atom) { return ""; }
     if (this.word(source, tokens, nodes[field.left]) != param) { return ""; }
@@ -115,10 +121,16 @@ class Handlers {
       let a = this.logged(source, tokens, nodes, nodes[first].right, name);
       let b = this.logged(source, tokens, nodes, nodes[second].right, name);
       let pair = a + ":" + b;
-      if (kind == "IoError") {
-        if (pair != "operation:path") { return false; }
+      if (a.startsWith("literal:")) {
+        if (b != "offset") { return false; }
+        if (kind == "IoError") { return false; }
+        out.add(new CheckedValue { binary: BinaryOp.None, typeName: kind, op: "prefix:" + a.substring(8, a.length()), left: -1, right: -1 });
       } else {
-        if (pair != "phase:offset") { return false; }
+        if (kind == "IoError") {
+          if (pair != "operation:path") { return false; }
+        } else {
+          if (pair != "phase:offset") { return false; }
+        }
       }
       for (let j = 0; j < out.length(); j = j + 1) {
         if (out[j].op == "catch:" + kind) { return false; }

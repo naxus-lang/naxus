@@ -104,7 +104,7 @@ def check_tokens(compiler, base, files):
             out[1] = str(int(out[1]) - 1)
             expect_difference(ref, tokens(source, out), "shifted scalar offset")
     # An unsupported projection must never be counted as an expected parse error.
-    (base / "input.nx").write_text("class A { f() { return a & b; } }")
+    (base / "input.nx").write_text("class A { f() { return ~a; } }")
     try:
         reference(base, tokens_only=True)
     except NotImplementedError:

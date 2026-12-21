@@ -8,6 +8,29 @@ import { CallEmitter } from './call-emitter.nx';
 class InstructionEmitter {
   constructor(private records: RecordEmitter, private format: LlvmFormat, private cleanup: CleanupEmitter, private calls: CallEmitter) {}
 
+  bits(ty: string): int {
+    if (ty == "i8") { return 8; }
+    if (ty == "i32") { return 32; }
+    return 64;
+  }
+
+  cast(source: string, fromType: string, dest: string, value: string): string {
+    if (fromType == "float") { return "fpext float " + value + " to double "; }
+    if (fromType == "double") { return "fptrunc double " + value + " to float "; }
+    if (fromType == dest) { return "add " + dest + " " + value + ", 0 "; }
+    let op = "sext";
+    if (source.startsWith("u")) { op = "zext"; }
+    if (this.bits(fromType) > this.bits(dest)) { op = "trunc"; }
+    let floating = false;
+    if (dest == "double") { floating = true; }
+    if (dest == "float") { floating = true; }
+    if (floating) {
+      op = "sitofp";
+      if (source.startsWith("u")) { op = "uitofp"; }
+    }
+    return op + " " + fromType + " " + value + " to " + dest + " ";
+  }
+
   instruction(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>): string {
     let v = values[index];
     let op = v.op;
@@ -46,6 +69,9 @@ class InstructionEmitter {
     let a = operands[v.left];
     let kind = this.format.typeName(v.typeName, rows);
     let source = values[v.left].typeName;
+    if (op == "unhandled") { return "br label %bounds dead" + id + ": "; }
+    if (op == "slice size") { return assign + "extractvalue { ptr, i64 } " + a + ", 1 "; }
+    if (op == "cast") { return assign + this.cast(source, this.format.typeName(source, rows), kind, a); }
     if (op == "pack") {
       return "%tag" + id + " = insertvalue " + kind + " zeroinitializer, i64 " + this.format.id(v.right) + ", 0 " + assign + "insertvalue " + kind + " %tag" + id + ", " + this.format.typeName(source, rows) + " " + a + ", 1 ";
     }
@@ -67,6 +93,8 @@ class InstructionEmitter {
     if (op == "status") { return assign + "call i64 @nx_io_error(ptr " + a + ") "; }
     if (op == "close") { return "call void @nx_io_close(ptr " + a + ") "; }
     if (op == "log") {
+      if (source == "double") { return "call void @naxus_console_log(double " + a + ") "; }
+      if (source == "u64") { return "call void @naxus_console_log_u64(i64 " + a + ") "; }
       if (source == "int") { return "call void @naxus_console_log_int(i64 " + a + ") "; }
       return "call void @naxus_console_log_string(ptr " + a + ") ";
     }
@@ -85,6 +113,8 @@ class InstructionEmitter {
         let arg = values[i];
         arguments = ", " + this.format.typeName(arg.typeName, rows) + " " + operands[arg.left] + arguments;
       }
+      if (this.records.owns(rows, v.typeName)) { arguments = arguments + ", ptr %resultRow" + id; }
+      if (v.typeName.startsWith("Array:")) { arguments = arguments + ", ptr %output" + id; }
       let lhs = assign;
       if (kind == "void") { lhs = ""; }
       let call = lhs + "call " + kind + " @" + this.format.symbol(method) + "(ptr " + a + arguments + ", ptr %failed) %threw" + id + " = load i1, ptr %failed br i1 %threw" + id + ", label %propagate, label %next" + id + " next" + id + ": ";
@@ -145,9 +175,6 @@ class InstructionEmitter {
       }
       return assign + extract;
     }
-    if (op == "extend") { return assign + "zext i8 " + a + " to i64 "; }
-    if (op == "truncate") { return assign + "trunc i64 " + a + " to i8 "; }
-    if (op == "convert") { return assign + "sitofp i64 " + a + " to double "; }
     if (op == "length") {
       if (source.startsWith("Array:")) { return ""; }
       if (source == "List:string") { return assign + "call i64 @naxus_list_string_len(ptr " + a + ") "; }
@@ -173,6 +200,10 @@ class InstructionEmitter {
         return "%field" + id + " = load " + array + ", ptr " + b + " " + assign + "insertvalue " + kind + " " + operands[field.left] + ", " + array + " %field" + id + ", " + this.format.id(field.right) + " ";
       }
       return assign + "insertvalue " + kind + " " + operands[field.left] + ", " + this.format.typeName(values[v.right].typeName, rows) + " " + b + ", " + this.format.id(field.right) + " ";
+    }
+    if (op == "slice index") {
+      let bound = "%len" + id + " = extractvalue { ptr, i64 } " + a + ", 1 %ok" + id + " = icmp ult i64 " + b + ", %len" + id;
+      return bound + this.cleanup.guard(id, "bounds") + "%base" + id + " = extractvalue { ptr, i64 } " + a + ", 0 " + assign + "getelementptr i8, ptr %base" + id + ", i64 " + b + " ";
     }
     if (op == "address") {
       if (source.startsWith("Array:")) {
@@ -208,7 +239,31 @@ class InstructionEmitter {
       if (v.binary == BinaryOp.Remainder) { instruction = "srem"; }
       return check + assign + instruction + " i64 " + a + ", " + b + " ";
     }
+    let shift = v.binary == BinaryOp.ShiftLeft;
+    if (v.binary == BinaryOp.ShiftRight) { shift = true; }
+    if (shift) {
+      let countType = values[v.right].typeName;
+      let ty = this.format.typeName(countType, rows);
+      let guard = "%ok" + id + " = icmp ult " + ty + " " + b + ", " + this.format.id(this.bits(kind)) + this.cleanup.guard(id, "trap");
+      let count = "%count" + id;
+      let opName = "shl";
+      if (v.binary == BinaryOp.ShiftRight) {
+        opName = "ashr";
+        if (source.startsWith("u")) { opName = "lshr"; }
+      }
+      return guard + count + " = " + this.cast(countType, ty, kind, b) + assign + opName + " " + kind + " " + a + ", " + count + " ";
+    }
     let opcode = "add";
+    if (source == "f32") {
+      if (v.binary == BinaryOp.Add) { opcode = "fadd"; }
+      if (v.binary == BinaryOp.Subtract) { opcode = "fsub"; }
+      if (v.binary == BinaryOp.Multiply) { opcode = "fmul"; }
+      if (v.binary == BinaryOp.Divide) { opcode = "fdiv"; }
+      return assign + opcode + " float " + a + ", " + b + " ";
+    }
+    if (v.binary == BinaryOp.BitAnd) { opcode = "and"; }
+    if (v.binary == BinaryOp.BitOr) { opcode = "or"; }
+    if (v.binary == BinaryOp.BitXor) { opcode = "xor"; }
     if (source == "double") {
       if (v.binary == BinaryOp.Add) { return assign + "fadd double " + a + ", " + b + " "; }
       if (v.binary == BinaryOp.Subtract) { return assign + "fsub double " + a + ", " + b + " "; }
@@ -227,6 +282,10 @@ class InstructionEmitter {
     if (v.binary == BinaryOp.Multiply) { opcode = "mul"; }
     if (v.binary == BinaryOp.LessEqual) { opcode = "icmp sle"; }
     if (v.binary == BinaryOp.Less) { opcode = "icmp slt"; }
+    if (source.startsWith("u")) {
+      if (v.binary == BinaryOp.LessEqual) { opcode = "icmp ule"; }
+      if (v.binary == BinaryOp.Less) { opcode = "icmp ult"; }
+    }
     if (v.binary == BinaryOp.Equal) { opcode = "icmp eq"; }
     if (v.binary == BinaryOp.NotEqual) { opcode = "icmp ne"; }
     return assign + opcode + " " + this.format.typeName(source, rows) + " " + a + ", " + b + " ";

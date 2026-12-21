@@ -11,4 +11,9 @@ enum BinaryOp {
   GreaterEqual;
   Equal;
   NotEqual;
+  BitAnd;
+  BitOr;
+  BitXor;
+  ShiftLeft;
+  ShiftRight;
 }

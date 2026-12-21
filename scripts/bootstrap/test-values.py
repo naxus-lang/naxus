@@ -117,6 +117,14 @@ def check(tmp):
     cases = [
         (TOKENS, 78),
         (NODES, 8),
+        ("class App { run() { let a = [1, 2, 3]; return double(a[3]); } }", None),
+        ("class App { run() { let a = [u8(1), 2]; return 0.0; } }", None),
+        ("class App { run() { return double(u8(1) << 8); } }", None),
+        ("class App { run() { let n = 32; return double(u32(1) >> 32); } }", None),
+        ("class App { run() { let n = 7; return double(u8(1) << n); } }", 128),
+        ("class App { pair(x: u8): Array<u8, 2> { return [x, u8(8)]; } "
+         "run() { let a = this.pair(u8(12)); let b = this.pair(u8(30)); "
+         "return double(int(a[0]) + int(b[0])); } }", 42),
         ("class App { run() { let a = new Array<u8, 4096> {}; a[7] = u8(298); return double(int(a[7])); } }", 42),
         ("class App { run() { let a = new Array<u8, 4096> {}; a[7] = 42; return 0.0; } }", None),
         ("class App { run() { let a = new List<int> {}; a.add(17); return double(a[0]); } }", 17),

@@ -52,4 +52,7 @@ enum TokenKind {
   Number;
   ArrayWord;
   TypeWord;
+  BitAnd;
+  BitOr;
+  BitXor;
 }

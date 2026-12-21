@@ -43,4 +43,6 @@ enum NodeKind {
   ExternBlock;
   ExternType;
   ExternFunction;
+  Shift;
+  ArrayLiteral;
 }

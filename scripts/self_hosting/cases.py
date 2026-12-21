@@ -49,6 +49,8 @@ def legacy(generated, baseline):
 
 def extensions():
     valid = [
+        wrap("a | b ^ c & d << 2 + 1 >> 1"), wrap("[0x2A, 0b111, a[0]]"),
+        wrap("a >> b > c"), wrap("a << b < c"),
         "struct Packet { data: Array<u8, 0>; }",
         "struct Nested { data: List<Array<u8, 32>>; }",
         "class A { type(Array: int) { return Array; } }",

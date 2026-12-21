@@ -9,6 +9,9 @@ class LlvmFormat {
     if (name == "SliceU8") { return "{ ptr, i64 }"; }
     if (name == "void") { return "void"; }
     if (name == "string") { return "ptr"; }
+    if (name == "f32") { return "float"; }
+    if (name == "u32") { return "i32"; }
+    if (name == "i32") { return "i32"; }
     if (name == "u8") { return "i8"; }
     if (name == "double") { return "double"; }
     if (name == "boolean") { return "i1"; }

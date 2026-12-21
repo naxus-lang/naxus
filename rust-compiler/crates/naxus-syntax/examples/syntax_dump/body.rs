@@ -10,6 +10,12 @@ pub(super) fn expr(x: &Expr) -> Supported {
         Expr::Bool(b) => println!("bool {b}"),
         Expr::Null => println!("null"),
         Expr::String(s) => println!("str {}", hex(s)),
+        Expr::ArrayLit { elements } => {
+            for item in elements {
+                expr(item)?;
+            }
+            println!("array {}", elements.len());
+        }
         Expr::Binary { op, left, right } => {
             expr(left)?;
             expr(right)?;

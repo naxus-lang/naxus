@@ -1,0 +1,35 @@
+object IntegerLiteral {
+  private text: string;
+
+  normalize(): string {
+    let radix = 16;
+    if (this.text.startsWith("0b")) { radix = 2; }
+    let value = 0;
+    for (let i = 2; i < this.text.length(); i = i + 1) {
+      let cp = this.text.codePointAt(i);
+      let digit = cp - 48;
+      if (cp >= 65) { digit = cp - 55; }
+      if (cp >= 97) { digit = cp - 87; }
+      if (value > (9223372036854775807 - digit) / radix) { return ""; }
+      value = value * radix + digit;
+    }
+    return this.decimal(value);
+  }
+
+  // Negate only the remainder so INT_MIN also has a decimal representation.
+  decimal(value: int): string {
+    let digits = "0123456789";
+    let n = value;
+    let result = "";
+    for (let more = true; more; ) {
+      let digit = n % 10;
+      if (digit < 0) { digit = 0 - digit; }
+      result = digits.substring(digit, digit + 1) + result;
+      n = n / 10;
+      more = n != 0;
+    }
+    if (value < 0) { return "-" + result; }
+    return result;
+  }
+
+}

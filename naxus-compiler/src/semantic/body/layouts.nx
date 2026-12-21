@@ -33,11 +33,14 @@ class Layouts {
               } else {
                 if (kind == "string") { layout = layout + "s"; }
                 else {
-                  if (kind == "boolean") { layout = layout + "b"; }
-                  else {
-                    if (kind == "double") { layout = layout + "d"; }
-                    else { layout = layout + "i"; }
-                  }
+                  let code = "i";
+                  if (kind == "boolean") { code = "b"; }
+                  if (kind == "double") { code = "d"; }
+                  if (kind == "f32") { code = "f"; }
+                  if (kind == "u8") { code = "c"; }
+                  if (kind == "i32") { code = "w"; }
+                  if (kind == "u32") { code = "w"; }
+                  layout = layout + code;
                 }
               }
             }

@@ -1,3 +1,4 @@
+import { IntegerLiteral } from './integer-literal.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 
@@ -13,7 +14,10 @@ object ArrayBounds {
   bounded(text: string): int {
     let n = 0;
     for (let i = 0; i < text.length(); i = i + 1) {
-      n = n * 10 + text.codePointAt(i) - 48;
+      let digit = text.codePointAt(i) - 48;
+      if (digit < 0) { return this.limit + 1; }
+      if (digit > 9) { return this.limit + 1; }
+      n = n * 10 + digit;
       if (n > this.limit) { return this.limit + 1; }
     }
     return n;
@@ -62,27 +66,12 @@ object ArrayBounds {
     return true;
   }
 
-  // Negate only the remainder so INT_MIN also has a decimal representation.
-  decimal(value: int): string {
-    let digits = "0123456789";
-    let n = value;
-    let result = "";
-    for (let more = true; more; ) {
-      let digit = n % 10;
-      if (digit < 0) { digit = 0 - digit; }
-      result = digits.substring(digit, digit + 1) + result;
-      n = n / 10;
-      more = n != 0;
-    }
-    if (value < 0) { return "-" + result; }
-    return result;
-  }
-
   error(kind: string, index: int, values: List<CheckedValue>): string {
     let constants = new List<int> {};
     if (this.position(index, values, constants) == false) { return ""; }
     let position = constants[constants.length() - 1];
     if (position >= 0) { if (position < this.lengthOf(kind)) { return ""; } }
-    return "配列の添字 " + this.decimal(position) + " は範囲外です";
+    let literal = new IntegerLiteral { text: "" };
+    return "配列の添字 " + literal.decimal(position) + " は範囲外です";
   }
 }

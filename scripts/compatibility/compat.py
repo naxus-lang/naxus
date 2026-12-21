@@ -42,10 +42,20 @@ PROBES = {
     "numeric/double": "return 2.0 * 3.0;",
     "numeric/nan": "if (0.0 / 0.0) { return 1.0; } return 2.0;",
     "numeric/predicates": "return (2.0 >= 2.0) + (1.0 != 3.0) + (2.0 == 2.0) + (4.0 > 2.0) + (3.0 <= 4.0);",
+    "numeric/bits": "let x = u32(-1); console.log(x >> 31); console.log(2 | 3 ^ 8 & 1 << 3); return 0.0;",
+    "numeric/casts": "let n = i32(-2); console.log(u64(n)); console.log(double(u32(n))); return 0.0;",
+    "arrays/literal": "let a = [1, 2, 3]; a[1] = a[2]; return double(a[1]);",
     "numeric/compare": "if (1.0 < 2.0) { return 7.0; } return 0.0;",
     "strings/unicode": 'console.log("日本語"); return double("日本語".length());',
 }
-RUN = {"examples/compiler-mini/self/src/main.nx", "examples/cqrs-basic/main.nx",
+IO_ERRORS = {
+    "invalid-input/lexer": ("examples/compiler-mini/file/main.nx", "input.nx", b"let x = 1 - 2;"),
+    "invalid-input/pcm": ("examples/io/pcm/main.nx", "audio.pcm", b"\x01"),
+}
+RUN = set(IO_ERRORS) | {"examples/compiler-mini/main.nx", "examples/compiler-mini/file/main.nx",
+       "examples/numeric/main.nx", "examples/arrays/main.nx", "examples/io/pcm/main.nx",
+       "spec/primitives/4", "numeric/bits", "numeric/casts", "arrays/literal",
+       "examples/compiler-mini/self/src/main.nx", "examples/cqrs-basic/main.nx",
        "examples/enums/main.nx", "helpers/overloads", "helpers/inferred",
        "examples/bench/main.nx", "examples/struct/main.nx", "services/inferred",
        "services/overloaded", "services/record", "ownership/chain", "examples/strings/main.nx",
@@ -57,6 +67,8 @@ RUN = {"examples/compiler-mini/self/src/main.nx", "examples/cqrs-basic/main.nx",
 def cases(tmp):
     for entry in sorted((ROOT / "examples").rglob("main.nx")):
         yield str(entry.relative_to(ROOT)), entry
+    for name, (entry, _, _) in IO_ERRORS.items():
+        yield name, ROOT / entry
     yield "compiler/self", ROOT / "naxus-compiler/src/main.nx"
     for entry in sorted(ROOT.glob("scripts/bootstrap/fixtures/*/main.nx")):
         name = entry.parent.name
@@ -142,7 +154,15 @@ def execute(ir, name, profile):
         shutil.copyfile(ROOT / "examples/compiler-mini/self/input.nx", work / "input.nx")
     if name == "examples/io/main.nx":
         (work / "packet.bin").write_bytes(bytes(range(256)) * 17)
-    if name in ("examples/io/main.nx", "examples/compiler-mini/self/src/main.nx"):
+    if name == "examples/io/pcm/main.nx":
+        (work / "audio.pcm").write_bytes(bytes([0, 128, 1, 0, 255, 127]))
+    if name == "examples/compiler-mini/file/main.nx":
+        shutil.copyfile(ROOT / "examples/compiler-mini/file/input.nx", work / "input.nx")
+    if name in IO_ERRORS:
+        _, filename, data = IO_ERRORS[name]
+        (work / filename).write_bytes(data)
+    if name in IO_ERRORS or name in ("examples/compiler-mini/file/main.nx", "examples/io/pcm/main.nx",
+                                     "examples/io/main.nx", "examples/compiler-mini/self/src/main.nx"):
         runtime.append("scripts/io/track-io.c")
         if sys.platform == "darwin":
             flags.append("-liconv")

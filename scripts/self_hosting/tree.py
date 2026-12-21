@@ -202,7 +202,7 @@ class Tree:
             emit(f"init {text}")
         elif tag == "Atom":
             if kind == "Integer":
-                emit(f"int {int(text)}")
+                emit(f"int {int(text, 0) if text.startswith(('0x', '0b')) else int(text)}")
             elif kind == "Number":
                 emit("number " + struct.pack(">d", float(text)).hex())
             elif kind == "StringLiteral":
@@ -215,6 +215,12 @@ class Tree:
                 emit("bool " + text)
             else:
                 raise ValueError(f"unexpected atom {kind}")
+        elif tag == "ArrayLiteral":
+            emit(f"array {self.visit_all(left)}")
+        elif tag == "Shift":
+            self.visit(left)
+            self.visit(right)
+            emit("bin " + text * 2)
         elif tag in ("Binary", "Assign", "Index"):
             self.visit(left)
             self.visit(right)

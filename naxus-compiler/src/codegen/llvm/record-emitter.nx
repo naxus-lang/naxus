@@ -32,6 +32,9 @@ class RecordEmitter {
         copy = copy + "%ok" + id + " = icmp ne ptr %dup" + id + ", null br i1 %ok" + id + ", label %next" + id + ", label %rollback next" + id + ": ";
       } else {
         let field = "i64";
+        if (fields.codePointAt(i) == 102) { field = "float"; }
+        if (fields.codePointAt(i) == 99) { field = "i8"; }
+        if (fields.codePointAt(i) == 119) { field = "i32"; }
         if (fields.codePointAt(i) == 100) { field = "double"; }
         if (fields.codePointAt(i) == 98) { field = "i1"; }
         if (fields.codePointAt(i) == 97) {

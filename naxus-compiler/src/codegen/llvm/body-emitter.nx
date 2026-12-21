@@ -37,7 +37,7 @@ class BodyEmitter {
     let cleanup = "";
     let trapCleanup = "";
     let lists = false;
-    let division = false;
+    let integerTrap = false;
     let strings = false;
     let console = false;
     let objects = false;
@@ -61,6 +61,8 @@ class BodyEmitter {
     let returnedText = false;
     let textRuntime = false;
     let logsInt = false;
+    let logsDouble = false;
+    let logsUnsigned = false;
     let entry = 0;
     let fallible = ioError;
     if (ioError) { objects = true; }
@@ -75,10 +77,14 @@ class BodyEmitter {
       if (value.op == "argv") { process = true; }
       if (value.op == "log") {
         if (values[value.left].typeName == "int") { logsInt = true; }
-        else { console = true; }
+        if (values[value.left].typeName == "string") { console = true; }
+        if (values[value.left].typeName == "double") { logsDouble = true; }
+        if (values[value.left].typeName == "u64") { logsUnsigned = true; }
       }
-      if (value.binary == BinaryOp.Divide) { if (value.typeName == "int") { division = true; } }
-      if (value.binary == BinaryOp.Remainder) { division = true; }
+      if (value.binary == BinaryOp.Divide) { if (value.typeName == "int") { integerTrap = true; } }
+      if (value.binary == BinaryOp.ShiftLeft) { integerTrap = true; }
+      if (value.binary == BinaryOp.ShiftRight) { integerTrap = true; }
+      if (value.binary == BinaryOp.Remainder) { integerTrap = true; }
       if (value.op == "same") { comparison = true; }
       if (value.op == "different") { comparison = true; }
       if (value.op == "string field") { textRuntime = true; }
@@ -129,6 +135,13 @@ class BodyEmitter {
       if (value.op == "status") { io = true; }
       if (value.op.startsWith("throw:")) {
         let phase = value.op.substring(6, value.op.length());
+        for (let prior = 0; prior < i; prior = prior + 1) {
+          if (values[prior].typeName == value.typeName) {
+            if (values[prior].op.startsWith("prefix:")) {
+              phase = values[prior].op.substring(7, values[prior].op.length());
+            }
+          }
+        }
         header = header + this.literals.literal("@phase" + id, phase);
         header = header + "@view" + id + " = private constant { ptr, i64 } { ptr @phase" + id + ", i64 " + this.format.id(phase.byteOffset(phase.length())) + " } ";
       }
@@ -162,6 +175,8 @@ class BodyEmitter {
       if (value.op == "finish") {
         let symbol = values[methodStart].op;
         let ty = this.format.typeName(value.typeName, rows);
+        if (this.records.owns(rows, value.typeName)) { parameters = parameters + ", ptr %recordOut"; }
+        if (value.typeName.startsWith("Array:")) { parameters = parameters + ", ptr %output"; }
         let piece = "define internal " + ty + " @" + this.format.symbol(symbol.substring(7, symbol.length())) + "(ptr %self" + parameters + ", ptr %failed) { entry: " + methodSlots;
         if (ty != "void") { piece = piece + "%answer = alloca " + ty + " "; }
         for (let k = methodStart + 1; k < i; k = k + 1) {
@@ -172,6 +187,16 @@ class BodyEmitter {
         } else {
           piece = piece + "store " + ty + " " + operands[value.right] + ", ptr %answer br label %return return: %value = load " + ty + ", ptr %answer ";
           let result = "%value";
+          if (this.records.owns(rows, value.typeName)) {
+            piece = piece + this.cleanup.storeRecord("%recordOut", "%value", "result" + id, value.typeName);
+            piece = piece + "%copiedRow = load " + ty + ", ptr %recordOut ";
+            result = "%copiedRow";
+          }
+          if (value.typeName.startsWith("Array:")) {
+            let array = this.format.arrayType(value.typeName);
+            piece = piece + "%copy = load " + array + ", ptr %value store " + array + " %copy, ptr %output ";
+            result = "%output";
+          }
           if (value.typeName == "string") {
             piece = piece + "%copy = call ptr @naxus_string_dup(ptr %value) %copied = icmp ne ptr %copy, null br i1 %copied, label %copiedok, label %oom copiedok: ";
             result = "%copy";
@@ -244,6 +269,14 @@ class BodyEmitter {
           trapCleanup = trapCleanup + unwind;
         }
       }
+      if (value.op == "unhandled") { fallible = true; }
+      if (value.op.startsWith("invoke:")) {
+        if (value.typeName.startsWith("Array:")) {
+          let output = "%output" + id + " = alloca " + this.format.arrayType(value.typeName) + " ";
+          if (methodStart >= 0) { methodSlots = methodSlots + output; }
+          else { slots = slots + output; }
+        }
+      }
       let buffer = false;
       if (value.op == "array") { buffer = true; }
       if (value.op == "native:nx_io_read") { buffer = true; }
@@ -263,6 +296,22 @@ class BodyEmitter {
           let view = name + " = alloca ptr %string" + id + " = alloca { ptr, i64 } ";
           if (methodStart >= 0) { methodSlots = methodSlots + view; }
           else { slots = slots + view; }
+        }
+      }
+      if (value.op.startsWith("invoke:")) {
+        if (this.records.owns(rows, value.typeName)) {
+          let ty = this.format.typeName(value.typeName, rows);
+          let storage = "%resultRow" + id + " = alloca " + ty + " store " + ty + " zeroinitializer, ptr %resultRow" + id + " ";
+          let release = "call void @drop." + value.typeName + "(ptr %resultRow" + id + ") ";
+          if (methodStart >= 0) {
+            methodSlots = methodSlots + storage;
+            methodCleanup = methodCleanup + release;
+            methodUnwind = methodUnwind + release;
+          } else {
+            slots = slots + storage;
+            cleanup = cleanup + release;
+            trapCleanup = trapCleanup + release;
+          }
         }
       }
       if (value.op == "local") {
@@ -311,15 +360,17 @@ class BodyEmitter {
     if (textRuntime) { returnedText = true; header = header + this.runtime.textRuntime(); }
     if (comparison) { header = header + "declare double @naxus_string_eq(ptr, ptr) "; }
     if (io) { header = header + this.runtime.ioRuntime(); }
+    if (logsDouble) { header = header + "declare void @naxus_console_log(double) "; }
+    if (logsUnsigned) { header = header + "declare void @naxus_console_log_u64(i64) "; }
     if (logsInt) { header = header + "declare void @naxus_console_log_int(i64) "; }
     if (console) { header = header + "declare void @naxus_console_log_string(ptr) "; }
     if (strings) {
       header = header + "declare ptr @naxus_list_string_new() declare void @naxus_list_string_free(ptr) declare i32 @naxus_list_string_push(ptr, ptr) declare ptr @naxus_list_string_get_cstr(ptr, i64) declare i64 @naxus_list_string_len(ptr) declare i64 @strlen(ptr) ";
     }
     if (lists) { header = header + this.runtime.listRuntime(); }
-    if (division) { fallible = true; }
+    if (integerTrap) { fallible = true; }
     if (methods != "") { header = header + "declare void @llvm.trap() "; }
-    else { if (lists) { header = header + "declare void @llvm.trap() "; } else { if (division) { header = header + "declare void @llvm.trap() "; } } }
+    else { if (lists) { header = header + "declare void @llvm.trap() "; } else { if (integerTrap) { header = header + "declare void @llvm.trap() "; } } }
     if (fallible) { header = header + "declare void @naxus_report_error(i32) "; }
     let heap = objects;
     if (definitions != "") {
@@ -360,7 +411,7 @@ class BodyEmitter {
     if (fallible) {
       ir = ir + "br label %success success: br label %cleanup ";
       let traps = lists;
-      if (division) { traps = true; }
+      if (integerTrap) { traps = true; }
       if (traps) { ir = ir + "trap: " + trapCleanup + "call void @llvm.trap() unreachable "; }
       ir = ir + "oom: call void @naxus_report_error(i32 5) br label %cleanup ";
       let caught = "";

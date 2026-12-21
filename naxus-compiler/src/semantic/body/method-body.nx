@@ -1,4 +1,5 @@
 import { CallDiagnostics } from './call-diagnostics.nx';
+import { IntegerLiteral } from '../types/integer-literal.nx';
 import { ArrayBounds } from '../types/array-bounds.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { Token } from '../../syntax/lexer/token.nx';
@@ -95,7 +96,18 @@ object MethodBody {
     return -1;
   }
 
+  bits(kind: string): int {
+    if (kind == "int") { return 64; }
+    if (kind == "u64") { return 64; }
+    if (kind == "i32") { return 32; }
+    if (kind == "u32") { return 32; }
+    if (kind == "u8") { return 8; }
+    return 0;
+  }
+
   scalarField(kind: string): boolean {
+    if (this.bits(kind) > 0) { return true; }
+    if (kind == "f32") { return true; }
     if (kind == "double") { return true; }
     if (kind == "Object:IoStatus") { return true; }
     if (kind == "boolean") { return true; }
@@ -143,6 +155,7 @@ object MethodBody {
   typeName(index: int): string {
     let name = this.word(index);
     let args = this.nodes[index].left;
+    if (name == "i64") { return "int"; }
     if (args < 0) { return name; }
     let last = this.nodes[args].right;
     let prior = this.nodes[args].left;
@@ -236,6 +249,30 @@ object MethodBody {
     return row;
   }
 
+  arrayLiteral(sequence: int, out: List<CheckedValue>): int {
+    let items = new List<int> {};
+    for (let i = sequence; i >= 0; i = this.nodes[i].left) { items.add(this.nodes[i].right); }
+    if (items.length() == 0) { return this.fail(sequence, "expected nonempty array"); }
+    if (items.length() > 65536) { return this.fail(sequence, "unsupported array length"); }
+    let first = this.expr(items[items.length() - 1], out);
+    if (first < 0) { return -1; }
+    let kind = out[first].typeName;
+    if (kind != "u8") { if (kind != "int") { return this.fail(sequence, "unsupported array element"); } }
+    let literal = new IntegerLiteral { text: "" };
+    let array = this.emit(out, "Array:" + kind + ":" + literal.decimal(items.length()), "array", items.length(), -1);
+    for (let j = 0; j < items.length(); j = j + 1) {
+      let item = items[items.length() - j - 1];
+      let value = first;
+      if (j > 0) { value = this.expr(item, out); }
+      if (value < 0) { return -1; }
+      if (out[value].typeName != kind) { return this.fail(item, "mixed array elements"); }
+      let sub = this.emit(out, "int", literal.decimal(j), -1, -1);
+      let address = this.emit(out, kind, "address", array, sub);
+      this.emit(out, kind, "store", address, value);
+    }
+    return array;
+  }
+
   element(index: int, out: List<CheckedValue>): int {
     let node = this.nodes[index];
     let base = this.expr(node.left, out);
@@ -251,6 +288,7 @@ object MethodBody {
       if (kind.startsWith("Array:u8:")) { return this.emit(out, "u8", "address", base, sub); }
       return this.emit(out, "int", "address", base, sub);
     }
+    if (kind == "SliceU8") { return this.emit(out, "u8", "slice index", base, sub); }
     if (kind.startsWith("List:")) { return this.emit(out, kind.substring(5, kind.length()), "address", base, sub); }
     return this.fail(index, "expected collection");
   }
@@ -380,7 +418,16 @@ object MethodBody {
       if (tag == TokenKind.StringLiteral) {
         return this.emit(out, "string", "literal:" + text.substring(1, text.length() - 1), -1, -1);
       }
-      if (tag == TokenKind.Integer) { return this.emit(out, "int", text, -1, -1); }
+      if (tag == TokenKind.Integer) {
+        let radix = text.startsWith("0x");
+        if (text.startsWith("0b")) { radix = true; }
+        if (radix) {
+          let literal = new IntegerLiteral { text: text };
+          text = literal.normalize();
+          if (text == "") { return this.fail(index, "unsupported integer literal"); }
+        }
+        return this.emit(out, "int", text, -1, -1);
+      }
       if (tag == TokenKind.Number) { return this.emit(out, "double", text, -1, -1); }
       if (tag == TokenKind.True) { return this.emit(out, "boolean", "true", -1, -1); }
       if (tag == TokenKind.False) { return this.emit(out, "boolean", "false", -1, -1); }
@@ -399,6 +446,7 @@ object MethodBody {
       if (constructed == "Array") { return this.fail(index, "expected local collection"); }
       return this.construct(index, out);
     }
+    if (node.kind == NodeKind.ArrayLiteral) { return this.arrayLiteral(node.left, out); }
     if (node.kind == NodeKind.Unary) {
       if (text == "-") {
         let operand = this.expr(node.left, out);
@@ -522,6 +570,7 @@ object MethodBody {
       }
       if (text == "length") {
         if (node.right >= 0) { return this.fail(index, "length takes no arguments"); }
+        if (kind == "SliceU8") { return this.emit(out, "int", "slice size", target, -1); }
         if (kind.startsWith("Array:")) { return this.emit(out, "int", "length", target, -1); }
         if (kind.startsWith("List:")) { return this.emit(out, "int", "length", target, -1); }
       }
@@ -551,32 +600,57 @@ object MethodBody {
       if (text == "nx_io_path") { return this.ioCall(index, out); }
       if (text == "nx_io_code") { return this.ioCall(index, out); }
       if (text == "nx_io_error") { return this.ioCall(index, out); }
-      let conversion = false;
+      if (text == "i64") { text = "int"; }
+      let conversion = this.bits(text) > 0;
       if (text == "double") { conversion = true; }
-      if (text == "u8") { conversion = true; }
-      if (text == "int") { conversion = true; }
+      if (text == "f32") { conversion = true; }
       if (conversion) {
         if (node.left < 0) { return this.fail(index, "expected one argument"); }
         if (this.nodes[node.left].left >= 0) { return this.fail(index, "expected one argument"); }
         let value = this.expr(this.nodes[node.left].right, out);
         if (value < 0) { return -1; }
-        if (text == "int") {
-          if (out[value].typeName != "u8") { return this.fail(index, "expected u8"); }
-          return this.emit(out, "int", "extend", value, -1);
+        let source = out[value].typeName;
+        if (source == text) { return value; }
+        if (this.bits(source) == 0) {
+          if (source != "double") { if (source != "f32") { return this.fail(index, "expected number"); } }
+          if (this.bits(text) > 0) { return this.fail(index, "unsupported float to integer cast"); }
         }
-        if (out[value].typeName != "int") { return this.fail(index, "expected int"); }
-        if (text == "u8") { return this.emit(out, "u8", "truncate", value, -1); }
-        return this.emit(out, "double", "convert", value, -1);
+        return this.emit(out, text, "cast", value, -1);
       }
     }
-    if (node.kind == NodeKind.Binary) {
+    let binary = node.kind == NodeKind.Binary;
+    if (node.kind == NodeKind.Shift) { binary = true; }
+    if (binary) {
       let a = this.expr(node.left, out);
       if (a < 0) { return -1; }
       let b = this.expr(node.right, out);
       if (b < 0) { return -1; }
       let kind = out[a].typeName;
+      if (node.kind == NodeKind.Shift) {
+        let width = this.bits(kind);
+        if (width == 0) { return this.fail(index, "expected integer"); }
+        if (this.bits(out[b].typeName) == 0) { return this.fail(index, "expected integer shift count"); }
+        if (out[b].typeName == "int") {
+          let constants = new List<int> {};
+          let bounds = new ArrayBounds { limit: 65536 };
+          if (bounds.position(b, out, constants)) {
+            let count = constants[constants.length() - 1];
+            if (count < 0) { return this.fail(index, "negative shift count"); }
+            if (count >= width) { return this.fail(index, "shift count exceeds width"); }
+          }
+        }
+        if (text == "<") { return this.binary(out, kind, BinaryOp.ShiftLeft, a, b); }
+        return this.binary(out, kind, BinaryOp.ShiftRight, a, b);
+      }
       if (kind != out[b].typeName) { return this.fail(index, "operand type mismatch"); }
-      if (kind == "int") {
+      if (this.bits(kind) > 0) {
+        if (text == "&") { return this.binary(out, kind, BinaryOp.BitAnd, a, b); }
+        if (text == "|") { return this.binary(out, kind, BinaryOp.BitOr, a, b); }
+        if (text == "^") { return this.binary(out, kind, BinaryOp.BitXor, a, b); }
+        if (kind != "int") {
+          if (text == "/") { return this.fail(index, "unsupported narrow division"); }
+          if (text == "%") { return this.fail(index, "unsupported narrow remainder"); }
+        }
         if (text == "+") { return this.binary(out, kind, BinaryOp.Add, a, b); }
         if (text == "-") { return this.binary(out, kind, BinaryOp.Subtract, a, b); }
         if (text == "/") { return this.binary(out, kind, BinaryOp.Divide, a, b); }
@@ -586,6 +660,12 @@ object MethodBody {
         if (text == "<=") { return this.binary(out, "boolean", BinaryOp.LessEqual, a, b); }
         if (text == ">") { return this.binary(out, "boolean", BinaryOp.Less, b, a); }
         if (text == "<") { return this.binary(out, "boolean", BinaryOp.Less, a, b); }
+      }
+      if (kind == "f32") {
+        if (text == "+") { return this.binary(out, kind, BinaryOp.Add, a, b); }
+        if (text == "-") { return this.binary(out, kind, BinaryOp.Subtract, a, b); }
+        if (text == "*") { return this.binary(out, kind, BinaryOp.Multiply, a, b); }
+        if (text == "/") { return this.binary(out, kind, BinaryOp.Divide, a, b); }
       }
       if (kind == "double") {
         if (text == "+") { return this.binary(out, kind, BinaryOp.Add, a, b); }
@@ -605,7 +685,7 @@ object MethodBody {
         if (text == "!=") { return this.emit(out, "double", "different", a, b); }
       }
       let equal = this.isEnum(kind);
-      if (kind == "int") { equal = true; }
+      if (this.bits(kind) > 0) { equal = true; }
       if (kind == "boolean") { equal = true; }
       if (equal) {
         if (text == "==") { return this.binary(out, "boolean", BinaryOp.Equal, a, b); }
@@ -642,6 +722,7 @@ object MethodBody {
       if (this.nodes[node.left].kind == NodeKind.Index) {
         slot = this.element(node.left, out);
         if (slot >= 0) {
+          if (out[slot].op == "slice index") { return this.fail(index, "read-only slice"); }
           if (out[out[slot].left].typeName == "List:string") { return this.fail(index, "unsupported string list replacement"); }
         }
       }
@@ -672,7 +753,14 @@ object MethodBody {
           let message = this.expr(args[j], out);
           if (message < 0) { return -1; }
           if (out[message].typeName != "string") {
-            if (out[message].typeName != "int") { return this.fail(index, "unsupported log argument"); }
+            let kind = out[message].typeName;
+            if (kind == "f32") { message = this.emit(out, "double", "cast", message, -1); }
+            else {
+              if (kind != "double") {
+                if (this.bits(kind) == 0) { return this.fail(index, "unsupported log argument"); }
+                if (this.bits(kind) < 64) { message = this.emit(out, "int", "cast", message, -1); }
+              }
+            }
           }
           logs.add(message);
         }
@@ -710,24 +798,6 @@ object MethodBody {
     return true;
   }
 
-  safeRecordResult(result: int, out: List<CheckedValue>): boolean {
-    for (let i = 0; i < out.length(); i = i + 1) {
-      if (out[i].typeName == this.resultType) {
-        if (out[i].op.startsWith("layout:")) {
-          // Strings in a row borrow storage from the receiver's list.
-          if (out[result].op != "load") { return false; }
-          let slot = out[result].left;
-          if (out[slot].op != "address") { return false; }
-          let base = out[slot].left;
-          if (out[base].op != "load") { return false; }
-          if (out[out[base].left].op == "object address") { return true; }
-          return false;
-        }
-      }
-    }
-    return true;
-  }
-
   statement(index: int, out: List<CheckedValue>, depth: int): int {
     let node = this.nodes[index];
     if (node.kind == NodeKind.Statement) { return this.effect(node.left, out); }
@@ -738,7 +808,6 @@ object MethodBody {
       let result = this.expr(node.left, out);
       if (result < 0) { return -1; }
       if (out[result].typeName != this.resultType) { return this.fail(index, "return type mismatch"); }
-      if (this.safeRecordResult(result, out) == false) { return this.fail(index, "cannot return temporary record"); }
       return this.emit(out, this.resultType, "return", result, -1);
     }
     if (node.kind == NodeKind.Throw) { return this.raiseError(node.left, out); }
@@ -789,6 +858,7 @@ object MethodBody {
           }
         }
         let fresh = this.nodes[node.right].kind == NodeKind.New;
+        if (this.nodes[node.right].kind == NodeKind.ArrayLiteral) { fresh = true; }
         if (out[value].op.startsWith("invoke:")) { fresh = true; }
         if (fresh == false) {
           if (kind.startsWith("List:")) {
@@ -986,7 +1056,6 @@ object MethodBody {
         this.resultType = inferred;
       }
       if (out[result].typeName != this.resultType) { return this.fail(last, "expected " + this.resultType + " result"); }
-      if (this.safeRecordResult(result, out) == false) { return this.fail(last, "cannot return temporary record"); }
       if (this.resultType.startsWith("Object:")) {
         if (out[result].op.startsWith("invoke:")) { this.emit(out, this.resultType, "transfer", result, -1); return result; }
         if (out[result].op != "load") { return this.fail(last, "expected owned local object"); }
@@ -1014,10 +1083,18 @@ object MethodBody {
 
   // Keep the phase and offset through nested calls. A handler is optional.
   raiseError(index: int, out: List<CheckedValue>): int {
-    if (this.owner == "") { return this.fail(index, "expected object method"); }
     let node = this.nodes[index];
     if (node.kind != NodeKind.New) { return this.fail(index, "expected error"); }
     let kind = this.word(node.left);
+    if (this.owner == "") {
+      for (let i = 0; i < out.length(); i = i + 1) {
+        if (out[i].op.startsWith("catch:")) { return this.fail(index, "unsupported entry handler"); }
+      }
+      let error = this.construct(index, out);
+      if (error < 0) { return -1; }
+      if (out[error].op != "insert") { return this.fail(index, "expected error record"); }
+      return this.emit(out, "void", "unhandled", error, -1);
+    }
     if (kind == "IoError") {
       let operation = this.member(kind, "operation");
       let path = this.member(kind, "path");
@@ -1033,7 +1110,15 @@ object MethodBody {
     }
     let phase = this.member(kind, "phase");
     let offset = this.member(kind, "offset");
-    if (phase < 0) { return this.fail(index, "missing phase"); }
+    if (phase < 0) {
+      if (offset < 0) { return this.fail(index, "missing offset"); }
+      if (this.width(kind) != 1) { return this.fail(index, "unsupported error fields"); }
+      if (this.members[offset].typeName != "u64") { return this.fail(index, "expected u64 offset"); }
+      let row = this.construct(index, out);
+      if (row < 0) { return -1; }
+      let location = this.emit(out, "u64", "extract", row, 0);
+      return this.emit(out, kind, "throw:", location, -1);
+    }
     if (offset < 0) { return this.fail(index, "missing offset"); }
     if (this.members[phase].typeName != "string") { return this.fail(index, "expected string phase"); }
     if (this.members[offset].typeName != "int") { return this.fail(index, "expected int offset"); }
@@ -1064,7 +1149,8 @@ object MethodBody {
   }
 
   simple(kind: string): boolean {
-    if (kind == "int") { return true; }
+    if (this.bits(kind) > 0) { return true; }
+    if (kind == "f32") { return true; }
     if (kind == "boolean") { return true; }
     if (kind == "string") { return true; }
     if (kind == "double") { return true; }
@@ -1106,7 +1192,9 @@ object MethodBody {
               if (this.simple(element) == false) { return this.fail(i, "unsupported list result"); }
             } else {
               if (this.simple(this.resultType) == false) {
+                if (this.resultType.startsWith("Array:u8:") == false) {
                 if (this.transferable(this.resultType) == false) { return this.fail(i, "unsupported result " + this.resultType); }
+              }
               }
             }
           }

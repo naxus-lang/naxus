@@ -491,7 +491,19 @@ object ParseSession {
     return this.append(nodes, NodeKind.Assign, op, left, right);
   }
 
-  precedence(kind: TokenKind): int {
+  precedence(tokens: List<Token>): int {
+    let kind = tokens[this.pos].kind;
+    let angle = kind == TokenKind.Lt;
+    if (kind == TokenKind.Gt) { angle = true; }
+    if (angle) {
+      let next = tokens[this.pos + 1];
+      if (next.kind == kind) {
+        if (tokens[this.pos].end == next.start) { return 15; }
+      }
+    }
+    if (kind == TokenKind.BitAnd) { return 13; }
+    if (kind == TokenKind.BitXor) { return 12; }
+    if (kind == TokenKind.BitOr) { return 11; }
     if (kind == TokenKind.Star) { return 40; }
     if (kind == TokenKind.Slash) { return 40; }
     if (kind == TokenKind.Percent) { return 40; }
@@ -512,16 +524,18 @@ object ParseSession {
 
   binary(tokens: List<Token>, nodes: List<Node>, minimum: int): int {
     let left = this.unary(tokens, nodes);
-    let level = this.precedence(tokens[this.pos].kind);
+    let level = this.precedence(tokens);
     for (; level >= minimum; ) {
       let op = this.pos;
       this.pos = op + 1;
+      let operation = NodeKind.Binary;
+      if (level == 15) { operation = NodeKind.Shift; this.pos = op + 2; }
       this.extendExpr(tokens);
       let outer = this.enter(tokens);
       let right = this.binary(tokens, nodes, this.rightMinimum(level));
       this.leave(outer);
-      left = this.append(nodes, NodeKind.Binary, op, left, right);
-      level = this.precedence(tokens[this.pos].kind);
+      left = this.append(nodes, operation, op, left, right);
+      level = this.precedence(tokens);
     }
     return left;
   }
@@ -596,6 +610,22 @@ object ParseSession {
       let child = this.expression(tokens, nodes);
       this.expect(tokens, TokenKind.RParen);
       return child;
+    }
+    if (kind == TokenKind.LBracket) {
+      let outer = this.enter(tokens);
+      this.pos = at + 1;
+      let items = -1;
+      for (; tokens[this.pos].kind != TokenKind.RBracket; ) {
+        let item = this.expression(tokens, nodes);
+        items = this.append(nodes, NodeKind.Sequence, -1, items, item);
+        if (tokens[this.pos].kind != TokenKind.RBracket) {
+          this.expect(tokens, TokenKind.Comma);
+          if (tokens[this.pos].kind == TokenKind.RBracket) { throw new SyntaxError { phase: "parse", offset: tokens[this.pos].start }; }
+        }
+      }
+      this.pos = this.pos + 1;
+      this.leave(outer);
+      return this.append(nodes, NodeKind.ArrayLiteral, at, items, -1);
     }
     if (kind == TokenKind.New) { return this.allocation(tokens, nodes); }
     let valid = this.isName(kind);

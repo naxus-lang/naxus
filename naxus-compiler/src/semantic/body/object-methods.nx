@@ -1,3 +1,4 @@
+import { SignatureIndex } from './signature-index.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { Diagnostics } from '../../diagnostic/diagnostics.nx';
 import { NativeBindings } from './native-bindings.nx';
@@ -19,17 +20,33 @@ class ObjectMethods {
     return false;
   }
 
-  collect(graph: SourceGraph, file: int, members: List<Member>, values: List<CheckedValue>): boolean {
+  collect(graph: SourceGraph, signatures: SignatureIndex, file: int, members: List<Member>, values: List<CheckedValue>): boolean {
     if (this.bindings.collect(graph, file, members) == false) { return this.reject(graph, file, 0, "invalid native bindings"); }
+    // The entry has already resolved each injected service to a unique file.
+    // Only ordinary classes use this shortcut. Objects and decorated services
+    // still need field visibility, scopes and interceptor checks.
+    let requested = new List<int> {};
+    for (let j = 0; j < graph.size(); j = j + 1) { requested.add(0); }
+    for (let m = 0; m < members.length(); m = m + 1) {
+      if (members[m].owner == "injected") { requested[members[m].position] = 1; }
+    }
     for (let i = graph.firstImport(file); i >= 0; i = graph.nextImport(i)) {
       let edge = graph.edge(i);
       let owner = "Object:" + graph.declaration(edge.declaration).name;
-      let known = false;
-      for (let m = 0; m < members.length(); m = m + 1) {
-        if (members[m].owner == owner) { known = true; }
-      }
-      if (known == false) {
-        if (this.read(graph, edge.target, owner, members, values) == false) { return false; }
+      let root = graph.declarationRoot(edge.target);
+      if (graph.nodeAt(edge.target, root).kind == NodeKind.Class) {
+        if (requested[edge.target] == 1) {
+          requested[edge.target] = 0;
+          if (this.readMethods(graph, signatures, edge.target, owner, members, values, -1, true) == false) { return false; }
+        }
+      } else {
+        let known = false;
+        for (let m = 0; m < members.length(); m = m + 1) {
+          if (members[m].owner == owner) { known = true; }
+        }
+        if (known == false) {
+          if (this.read(graph, signatures, edge.target, owner, members, values) == false) { return false; }
+        }
       }
     }
     return true;
@@ -37,9 +54,10 @@ class ObjectMethods {
 
   // A dependency can be emitted before a second caller sees its signatures.
   // Publish the checked result using the full overload name in both cases.
-  publish(owner: string, members: List<Member>, values: List<CheckedValue>): boolean {
+  publish(owner: string, members: List<Member>, start: int, values: List<CheckedValue>): boolean {
+    // Earlier imports have already published their own return types.
     let prefix = owner + ".";
-    for (let i = 0; i < members.length(); i = i + 1) {
+    for (let i = start; i < members.length(); i = i + 1) {
       if (members[i].owner.startsWith(prefix)) {
         let item = members[i];
         if (item.name.startsWith("$")) {
@@ -84,7 +102,7 @@ class ObjectMethods {
 
   // Resolve directory imports at compile time. A bus dispatches by the
   // concrete parameter of handle, independently of the handler class name.
-  bus(graph: SourceGraph, file: int, owner: string, handler: string, members: List<Member>, values: List<CheckedValue>): boolean {
+  bus(graph: SourceGraph, signatures: SignatureIndex, file: int, owner: string, handler: string, members: List<Member>, values: List<CheckedValue>): boolean {
     let dispatch = "dispatch:" + owner;
     for (let k = graph.firstImport(file); k >= 0; k = graph.nextImport(k)) {
       let edge = graph.edge(k);
@@ -96,7 +114,7 @@ class ObjectMethods {
         }
         if (known == false) {
           members.add(new Member { owner: "service:field", name: "", typeName: service, position: edge.target });
-          if (this.read(graph, edge.target, service, members, values) == false) { return false; }
+          if (this.read(graph, signatures, edge.target, service, members, values) == false) { return false; }
         }
         let count = 0;
         for (let m = 0; m < members.length(); m = m + 1) {
@@ -122,8 +140,8 @@ class ObjectMethods {
     return true;
   }
 
-  read(graph: SourceGraph, id: int, owner: string, members: List<Member>, values: List<CheckedValue>): boolean {
-    return this.readMethods(graph, id, owner, members, values, -1);
+  read(graph: SourceGraph, signatures: SignatureIndex, id: int, owner: string, members: List<Member>, values: List<CheckedValue>): boolean {
+    return this.readMethods(graph, signatures, id, owner, members, values, -1, false);
   }
 
   // Recognize a generic constructor whose fields are forwarded scalar
@@ -238,8 +256,31 @@ class ObjectMethods {
     return true;
   }
 
+  injected(members: List<Member>, owner: string): boolean {
+    for (let k = 0; k < members.length(); k = k + 1) {
+      if (members[k].typeName == owner) {
+        if (members[k].owner == "service:field") { return true; }
+        if (members[k].owner == "injected") { return true; }
+      }
+    }
+    return false;
+  }
+
   // The entry method is checked by the driver after its helpers are available.
-  readMethods(graph: SourceGraph, id: int, owner: string, members: List<Member>, values: List<CheckedValue>, entryIndex: int): boolean {
+  readMethods(graph: SourceGraph, signatures: SignatureIndex, id: int, owner: string, members: List<Member>, values: List<CheckedValue>, entryIndex: int, requested: boolean): boolean {
+    let category = graph.nodeAt(id, graph.declarationRoot(id)).kind;
+    let reusable = entryIndex < 0;
+    if (category == NodeKind.Decorated) { reusable = false; }
+    else {
+      if (category == NodeKind.Class) {
+        if (requested == false) {
+          if (entryIndex < 0) {
+            if (this.injected(members, owner) == false) { return true; }
+          }
+        }
+      } else { if (category != NodeKind.Object) { return true; } }
+      if (reusable) { if (signatures.restore(id, owner, members)) { return true; } }
+    }
     let source = graph.source(id);
     let tokens = graph.tokens(id);
     let nodes = graph.nodes(id);
@@ -271,25 +312,21 @@ class ObjectMethods {
         }
       }
       let role = this.role(graph, id);
-      if (role == "Queries") { return this.bus(graph, id, owner, "QueryHandler", members, values); }
-      if (role == "Commands") { return this.bus(graph, id, owner, "CommandHandler", members, values); }
+      if (role == "Queries") { return this.bus(graph, signatures, id, owner, "QueryHandler", members, values); }
+      if (role == "Commands") { return this.bus(graph, signatures, id, owner, "CommandHandler", members, values); }
       if (role == "QueryHandler") { root = nodes[root].right; }
       if (role == "CommandHandler") { root = nodes[root].right; }
       if (role == "Shared") { root = nodes[root].right; }
     }
     let service = nodes[root].kind == NodeKind.Class;
     if (service) {
-      let injected = entryIndex >= 0;
-      if (requestScope != "") { injected = true; }
-      for (let k = 0; k < members.length(); k = k + 1) {
-        if (members[k].owner == "service:field") {
-          if (members[k].typeName == owner) { injected = true; }
-        }
-        if (members[k].owner == "injected") {
-          if (members[k].typeName == owner) { injected = true; }
+      if (category == NodeKind.Decorated) {
+        if (entryIndex < 0) {
+          if (requestScope == "") {
+            if (this.injected(members, owner) == false) { return true; }
+          }
         }
       }
-      if (injected == false) { return true; }
       // A statically resolved constructor may itself inject other services.
       // Collect signatures for every caller, but emit a shared dependency once.
     } else {
@@ -299,25 +336,30 @@ class ObjectMethods {
     let fields = new List<Member> {};
     if (this.layouts.collect(graph, id, fields) == false) { return false; }
     this.layouts.describe(fields, values);
+    let inferred = new List<Member> {};
     // Inferred return types need variant and field lookup at the call site.
     // Keep this metadata separate from directly imported type names.
     for (let j = 0; j < fields.length(); j = j + 1) {
       let field = fields[j];
       if (field.owner.contains(":") == false) {
-        let visible = false;
-        for (let k = 0; k < members.length(); k = k + 1) {
-          if (members[k].owner == "inferred:" + field.owner) {
-            if (members[k].name == field.name) { visible = true; }
-          }
-        }
-        if (visible == false) {
-          members.add(new Member { owner: "inferred:" + field.owner, name: field.name, typeName: field.typeName, position: field.position });
-        }
+        let item = new Member { owner: "inferred:" + field.owner, name: field.name, typeName: field.typeName, position: field.position };
+        inferred.add(item);
       }
     }
+    signatures.appendFields(members, inferred, 0, inferred.length());
+    let signatureStart = members.length();
     let position = 0;
     let dependencies = new List<int> {};
-    for (let i = 0; i < root; i = i + 1) {
+    // The parser links the top-level members in reverse source order.
+    // A decorator and the method it wraps each have their own checks.
+    let declarations = new List<int> {};
+    for (let seq = nodes[root].left; seq >= 0; seq = nodes[seq].left) {
+      let member = nodes[seq].right;
+      declarations.add(member);
+      if (nodes[member].kind == NodeKind.Decorated) { declarations.add(nodes[member].right); }
+    }
+    for (let ordinal = declarations.length() - 1; ordinal >= 0; ordinal = ordinal - 1) {
+      let i = declarations[ordinal];
       let item = nodes[i];
       let kind = "";
       if (item.kind == NodeKind.Constructor) {
@@ -381,11 +423,10 @@ class ObjectMethods {
           for (let k = graph.firstImport(id); k >= 0; k = graph.nextImport(k)) {
             let edge = graph.edge(k);
             if (edge.name == kind) {
-              let imported = graph.nodes(edge.target);
-              let decl = imported.length() - 1;
-              if (imported[decl].kind == NodeKind.File) { decl = imported[decl].right; }
-              let isClass = imported[decl].kind == NodeKind.Class;
-              if (imported[decl].kind == NodeKind.Object) { isClass = true; }
+              let decl = graph.declarationRoot(edge.target);
+              let tag = graph.nodeAt(edge.target, decl).kind;
+              let isClass = tag == NodeKind.Class;
+              if (tag == NodeKind.Object) { isClass = true; }
               if (isClass) {
                 if (kind != "IoStatus") {
                   kind = "Object:" + kind;
@@ -521,8 +562,10 @@ class ObjectMethods {
                 if (fields[k].owner == result) { known = true; }
               }
               if (known == false) {
+                // The exported object depends on visibility at this call site.
+                reusable = false;
                 let start = fields.length();
-                if (this.read(graph, target.position, result, fields, values) == false) { return false; }
+                if (this.read(graph, signatures, target.position, result, fields, values) == false) { return false; }
                 let visible = false;
                 for (let k = 0; k < members.length(); k = k + 1) {
                   if (members[k].owner == result) { visible = true; }
@@ -552,7 +595,7 @@ class ObjectMethods {
           // The entry may introduce a struct used by the injected service's
           // signature. Limit visibility to that parameter's declared layout.
           if (service) {
-            let known = false;
+            let known = this.layouts.plain(ty);
             for (let k = 0; k < fields.length(); k = k + 1) {
               if (fields[k].owner == ty) { known = true; }
             }
@@ -653,7 +696,7 @@ class ObjectMethods {
                 if (fields[j].owner == target.typeName) { known = true; }
               }
               if (known == false) {
-                if (this.read(graph, target.position, target.typeName, fields, values) == false) { return false; }
+                if (this.read(graph, signatures, target.position, target.typeName, fields, values) == false) { return false; }
               }
             }
           }
@@ -666,12 +709,9 @@ class ObjectMethods {
       members.add(size);
       fields.add(size);
     }
-    let prefix = "method:" + owner.substring(7, owner.length()) + ".";
-    // The finish operand links directly to the method header.
-    for (let j = values.length() - 1; j >= 0; j = j - 1) {
-      if (values[j].op == "finish") { j = values[j].left; }
-      if (values[j].op.startsWith(prefix)) { return this.publish(owner, members, values); }
-    }
+    // A context-sensitive signature must be reconstructed above, but its
+    // methods have already been checked and emitted for this receiver.
+    if (signatures.emitted(id, owner)) { return this.publish(owner, members, signatureStart, values); }
     for (let j = 0; j < fields.length(); j = j + 1) {
       if (fields[j].owner == owner) {
         if (fields[j].typeName == "string") {
@@ -689,18 +729,24 @@ class ObjectMethods {
         if (fields[j].owner == dependency.typeName) { known = true; }
       }
       if (known == false) {
-        if (this.read(graph, dependency.position, dependency.typeName, fields, values) == false) { return false; }
+        if (this.read(graph, signatures, dependency.position, dependency.typeName, fields, values) == false) { return false; }
       }
     }
     if (this.bindings.collect(graph, id, fields) == false) { return this.reject(graph, id, 0, "invalid native bindings"); }
     let tokenWords = graph.tokenWords(id);
     let session = new MethodBody {
-      words: tokenWords, tokens: tokens, nodes: nodes, members: fields, owner: owner, resultType: "",
+      words: tokenWords, tokens: tokens, nodes: nodes, members: fields, buckets: new List<int> {}, links: new List<int> {}, owner: owner, resultType: "",
       locals: new List<Local> {}, asynchronous: 0, active: 0, unsafeDepth: 0, genericBase: -1, statementStart: 0, methodIndex: -1, reason: "", offset: 0
     };
-    if (session.methods(root, entryIndex, values) < 0) {
+    let beforeMethods = values.length();
+    session.indexMembers();
+    if (session.methods(declarations, entryIndex, values) < 0) {
       return this.reject(graph, id, session.location(), session.message());
     }
-    return this.publish(owner, members, values);
+    if (this.publish(owner, members, signatureStart, values) == false) { return false; }
+    if (values.length() > beforeMethods) {
+      signatures.save(id, owner, inferred, members, signatureStart, reusable);
+    }
+    return true;
   }
 }

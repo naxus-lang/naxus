@@ -1,11 +1,14 @@
+import { Host } from '../native/host.nx';
 import { CompilerDriver } from '../driver/compiler-driver.nx';
 
 import { ProjectCli } from './project-cli.nx';
 
 class Cli {
-  constructor(private project: ProjectCli, private driver: CompilerDriver) {}
+  constructor(private host: Host, private project: ProjectCli, private driver: CompilerDriver) {}
 
   run(args: List<string>): int {
+    // Compiler strings stay on this thread. Parse jobs use child processes.
+    this.host.perform("compiler-text", "", "", 0);
     if (args.length() > 0) {
       let cmd = args[0];
       let legacy = false;

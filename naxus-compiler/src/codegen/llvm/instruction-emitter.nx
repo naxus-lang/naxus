@@ -73,6 +73,7 @@ class InstructionEmitter {
     // Avoid setting up the full lowering frame for constants, argument
     // chains and loads. These are frequent and need no scratch owners.
     let op = values[index].op;
+    if (op == "load") { return operands[index] + " = load " + this.format.typeName(values[index].typeName, rows) + ", ptr " + operands[values[index].left] + " "; }
     if (op == "argument") { return ""; }
     if (op == "range") { return ""; }
     if (op == "field slot") { return ""; }
@@ -81,20 +82,72 @@ class InstructionEmitter {
     if (op.startsWith("threads:")) { return this.workers.instruction(values, index, operands, rows); }
     if (op == "argc") { return operands[index] + " = call i64 @nx_process_count() "; }
     if (op == "argv") { return operands[index] + " = call ptr @nx_process_arg(i64 " + operands[values[index].left] + ") "; }
-    if (op == "loop") { return this.control(values[index], this.format.id(index), operands); }
+    if (op == "loop") { return this.control(values[index], operands[index], operands); }
+    if (op == "if") { return this.control(values[index], operands[index], operands); }
+    if (op == "else") { return this.control(values[index], "", operands); }
+    if (op == "end") { return this.control(values[index], "", operands); }
+    if (op == "test") { return this.control(values[index], "", operands); }
+    if (op == "repeat") { return this.control(values[index], "", operands); }
     if (op.startsWith("native:")) { return this.calls.nativeCall(values[index], values, operands, rows, operands[index], this.format.id(index)); }
     let left = values[index].left;
     if (left < 0) { return ""; }
-    if (op == "load") { return operands[index] + " = load " + this.format.typeName(values[index].typeName, rows) + ", ptr " + operands[left] + " "; }
-    if (op.startsWith("text:")) { return this.calls.textCall(values[index], values, operands, operands[index], this.format.id(index)); }
+    if (op.startsWith("text:")) {
+      let name = operands[index];
+      return this.calls.textCall(values[index], values, operands, name, name.substring(2, name.length()));
+    }
+    if (op == "local") { return this.basic(values, index, operands, rows); }
+    if (op == "extract") { return this.basic(values, index, operands, rows); }
+    if (op == "return") { return this.basic(values, index, operands, rows); }
+    if (op == "truth") { return this.basic(values, index, operands, rows); }
+    if (op == "same") { return this.basic(values, index, operands, rows); }
+    if (op == "different") { return this.basic(values, index, operands, rows); }
+    if (op == "object address") { return this.basic(values, index, operands, rows); }
+    if (op == "length") { return this.basic(values, index, operands, rows); }
     return this.lower(values, index, operands, rows, dropFields);
+  }
+
+  basic(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>): string {
+    let v = values[index];
+    let op = v.op;
+    let name = operands[index];
+    let assign = name + " = ";
+    // Array lengths are immediate operands. The remaining values have %v ids.
+    if (op == "length") { if (values[v.left].typeName.startsWith("Array:")) { return ""; } }
+    let id = name.substring(2, name.length());
+    let a = operands[v.left];
+    let kind = this.format.typeName(v.typeName, rows);
+    let source = values[v.left].typeName;
+    if (op == "return") { return "store " + kind + " " + a + ", ptr %answer br label %return dead" + id + ": "; }
+    if (op == "truth") {
+      if (source == "int") { return assign + "icmp ne i64 " + a + ", 0 "; }
+      return assign + "fcmp one double " + a + ", 0.0 ";
+    }
+    if (op == "same") { return assign + "call double @naxus_string_eq(ptr " + a + ", ptr " + operands[v.right] + ") "; }
+    if (op == "different") { return "%same" + id + " = call double @naxus_string_eq(ptr " + a + ", ptr " + operands[v.right] + ") " + assign + "fsub double 1.0, %same" + id + " "; }
+    if (op == "object address") { return assign + "getelementptr i64, ptr " + a + ", i64 " + this.format.id(v.right) + " "; }
+    if (op == "local") {
+      if (this.records.owns(rows, v.typeName)) { return this.cleanup.storeRecord(name, a, id, v.typeName); }
+      if (v.typeName == "string") { return "store [3 x i64] zeroinitializer, ptr %cursor" + id + " " + this.cleanup.storeString(name, a, id); }
+      return "store " + kind + " " + a + ", ptr " + name + " ";
+    }
+    if (op == "extract") {
+      let extract = "extractvalue " + this.format.typeName(source, rows) + " " + a + ", " + this.format.id(v.right) + " ";
+      if (v.typeName.startsWith("Array:")) {
+        return "%field" + id + " = " + extract + "store " + this.format.arrayType(v.typeName) + " %field" + id + ", ptr " + name + " ";
+      }
+      return assign + extract;
+    }
+    if (source == "List:string") { return assign + "call i64 @naxus_list_string_len(ptr " + a + ") "; }
+    return assign + "call i64 @naxus_list_ptr_len(ptr " + a + ") ";
   }
 
   lower(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>): string {
     let v = values[index];
     let op = v.op;
-    let id = this.format.id(index);
     let name = operands[index];
+    let id = "";
+    if (name.startsWith("%v")) { id = name.substring(2, name.length()); }
+    else { id = this.format.id(index); }
     let assign = name + " = ";
     if (op.startsWith("c:")) { return this.foreign.call(values, index, operands, rows); }
     if (op == "transfer") { return "store ptr null, ptr %owned" + this.format.id(v.left) + " "; }
@@ -335,19 +388,11 @@ class InstructionEmitter {
       if (source == "int") { return "call void @naxus_console_log_int(i64 " + a + ") "; }
       return "call void @naxus_console_log_string(ptr " + a + ") ";
     }
-    if (op == "return") { return "store " + kind + " " + a + ", ptr %answer br label %return dead" + id + ": "; }
-    if (op == "truth") {
-      if (source == "int") { return assign + "icmp ne i64 " + a + ", 0 "; }
-      return assign + "fcmp one double " + a + ", 0.0 ";
-    }
-    if (op == "same") { return assign + "call double @naxus_string_eq(ptr " + a + ", ptr " + operands[v.right] + ") "; }
-    if (op == "different") { return "%same" + id + " = call double @naxus_string_eq(ptr " + a + ", ptr " + operands[v.right] + ") " + assign + "fsub double 1.0, %same" + id + " "; }
     if (op == "pointer") { return assign + "getelementptr i8, ptr " + a + ", i64 0 "; }
     if (op == "ptradd") { return assign + "getelementptr i64, ptr " + a + ", i64 " + operands[v.right] + " "; }
     if (op.startsWith("fieldptr:")) {
       return assign + "getelementptr %row." + op.substring(9, op.length()) + ", ptr " + a + ", i32 0, i32 " + this.format.id(v.right) + " ";
     }
-    if (op == "object address") { return assign + "getelementptr i64, ptr " + a + ", i64 " + this.format.id(v.right) + " "; }
     let invoke = op.startsWith("invoke:");
     if (op.startsWith("borrow:")) { invoke = true; }
     if (invoke) {
@@ -406,22 +451,6 @@ class InstructionEmitter {
       payload = payload + "%offset" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 2 store i64 " + a + ", ptr %offset" + id + " ";
       payload = payload + "%tag" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 " + this.format.id(tag) + ", ptr %tag" + id + " ";
       return payload + "store i1 true, ptr %failed br label %propagate unreachable" + id + ": ";
-    }
-    if (op == "local") {
-      if (this.records.owns(rows, v.typeName)) { return this.cleanup.storeRecord(name, a, id, v.typeName); }
-      if (v.typeName == "string") { return "store [3 x i64] zeroinitializer, ptr %cursor" + id + " " + this.cleanup.storeString(name, a, id); }
-      return "store " + kind + " " + a + ", ptr " + name + " "; }
-    if (op == "extract") {
-      let extract = "extractvalue " + this.format.typeName(source, rows) + " " + a + ", " + this.format.id(v.right) + " ";
-      if (v.typeName.startsWith("Array:")) {
-        return "%field" + id + " = " + extract + "store " + this.format.arrayType(v.typeName) + " %field" + id + ", ptr " + name + " ";
-      }
-      return assign + extract;
-    }
-    if (op == "length") {
-      if (source.startsWith("Array:")) { return ""; }
-      if (source == "List:string") { return assign + "call i64 @naxus_list_string_len(ptr " + a + ") "; }
-      return assign + "call i64 @naxus_list_ptr_len(ptr " + a + ") ";
     }
     if (v.typeName == "void") {
       if (op != "push") { return this.control(v, id, operands); }
@@ -539,7 +568,7 @@ class InstructionEmitter {
   control(v: CheckedValue, id: string, operands: List<string>): string {
     if (v.op == "loop") { return "br label %test" + id + " test" + id + ": "; }
     if (v.op == "if") { return "br i1 " + operands[v.left] + ", label %yes" + id + ", label %no" + id + " yes" + id + ": "; }
-    let target = this.format.id(v.left);
+    let target = operands[v.left];
     if (v.op == "test") { return "br i1 " + operands[v.right] + ", label %body" + target + ", label %done" + target + " body" + target + ": "; }
     if (v.op == "repeat") { return "br label %test" + target + " done" + target + ": "; }
     if (v.op == "else") { return "br label %join" + target + " no" + target + ": "; }

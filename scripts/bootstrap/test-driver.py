@@ -182,9 +182,10 @@ def check(sdk, tmp):
     call("check")
     artifact = tmp / "cache.ll"
     invocation = ("compile", main, "--incremental", "--timings", "-o", artifact)
-    call(*invocation)
+    assert "timing emit " not in call(*invocation)
     inode, saved = artifact.stat().st_ino, artifact.read_bytes()
-    assert "cache hit" in call(*invocation)
+    hit = call(*invocation)
+    assert "cache hit" in hit and "timing emit " not in hit
     assert artifact.stat().st_ino == inode
     artifact.write_bytes(b"x" * len(saved))
     assert "cache hit" in call(*invocation) and artifact.read_bytes() == saved
@@ -205,7 +206,13 @@ def check(sdk, tmp):
     assert "Row size=48 align=16 stride=48" in layout and "position @ 16" in layout
     serial = tmp / "serial.ll"
     parallel = tmp / "parallel.ll"
-    call("compile", source, "-o", serial)
+    assert "timing " not in call("compile", source, "-o", serial)
+    timed = tmp / "timed.ll"
+    report = call("compile", source, "--timings", "-o", timed)
+    phases = [line.split() for line in report.splitlines() if line.startswith("timing ")]
+    assert [row[1] for row in phases] == ["load", "check", "emit"], report
+    assert all(len(row) == 4 and row[2] == "ns" and row[3].isdigit() for row in phases), report
+    assert timed.read_bytes() == serial.read_bytes()
     call("compile", source, "--parse-jobs", "4", "-o", parallel)
     assert serial.read_bytes() == parallel.read_bytes()
     call("compile", source, "--parse-jobs", "0", "-o", parallel, success=False)

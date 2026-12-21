@@ -1,3 +1,4 @@
+import { SignatureIndex } from './body/signature-index.nx';
 import { Application } from './application/application.nx';
 import { Projection } from './application/projection.nx';
 import { BinaryOp } from '../ir/binary-op.nx';
@@ -100,6 +101,17 @@ class Checker {
     return this.diagnostics.error(graph, file, token.start, "unsupported expression " + text);
   }
 
+  // A compound return can reach several methods on the same dependency.
+  // Resolve the entire expression with the caller's signature index.
+  containsCall(nodes: List<Node>, index: int): boolean {
+    let node = nodes[index];
+    if (node.kind == NodeKind.Invoke) { return true; }
+    if (node.kind == NodeKind.Call) { return true; }
+    if (node.kind != NodeKind.Binary) { return false; }
+    if (this.containsCall(nodes, node.left)) { return true; }
+    return this.containsCall(nodes, node.right);
+  }
+
   // Keep the literal-only path for a direct injected return. Calls with
   // arguments or a nontrivial service body need normal method lowering.
   needsBody(graph: SourceGraph, tokens: List<Token>, nodes: List<Node>, members: int, call: Node): boolean {
@@ -181,6 +193,9 @@ class Checker {
       if (first.left >= 0) {
         if (nodes[first.left].kind == NodeKind.Call) { useBody = true; }
         if (file == 0) {
+          if (nodes[first.left].kind == NodeKind.Binary) {
+            if (this.containsCall(nodes, first.left)) { useBody = true; }
+          }
           if (nodes[first.left].kind == NodeKind.Invoke) {
             if (nodes[body].left < 0) {
               let folded = this.projection.fold(graph, first.left);
@@ -214,22 +229,27 @@ class Checker {
             let param = nodes[nodes[k].right];
             let key = this.word(source, tokens[param.token]);
             let service = this.word(source, tokens[nodes[param.left].token]);
-            if (this.handlers.target(graph, file, service) < 0) { return this.diagnostics.error(graph, file, tokens[param.token].start, "unknown injected class " + service); }
-            fields.add(new Member { owner: "injected", name: key, typeName: "Object:" + service, position: k });
+            let target = this.handlers.target(graph, file, service);
+            if (target < 0) { return this.diagnostics.error(graph, file, tokens[param.token].start, "unknown injected class " + service); }
+            fields.add(new Member { owner: "injected", name: key, typeName: "Object:" + service, position: target });
           }
         }
       }
-      if (this.objects.collect(graph, file, fields, values) == false) { return -1; }
+      let signatures = new SignatureIndex {
+        starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
+      };
+      if (this.objects.collect(graph, signatures, file, fields, values) == false) { return -1; }
       if (helpers) {
-        if (this.objects.readMethods(graph, file, "Object:App", fields, values, selected) == false) { return -1; }
+        if (this.objects.readMethods(graph, signatures, file, "Object:App", fields, values, selected, false) == false) { return -1; }
       }
       let isAsync = 0;
       if (nodes[selected].kind == NodeKind.AsyncMethod) { isAsync = 1; }
       let tokenWords = graph.tokenWords(file);
       let session = new MethodBody {
-        words: tokenWords, tokens: tokens, nodes: nodes, members: fields, owner: "", resultType: entryType,
+        words: tokenWords, tokens: tokens, nodes: nodes, members: fields, buckets: new List<int> {}, links: new List<int> {}, owner: "", resultType: entryType,
         locals: new List<Local> {}, asynchronous: isAsync, active: 0, unsafeDepth: 0, genericBase: -1, statementStart: 0, methodIndex: -1, reason: "", offset: offset
       };
+      session.indexMembers();
       if (session.hooks("before", values) < 0) { return this.diagnostics.error(graph, file, session.location(), session.message()); }
       if (session.lifecycle("open", values) < 0) { return this.diagnostics.error(graph, file, session.location(), session.message()); }
       let value = session.check(body, values);

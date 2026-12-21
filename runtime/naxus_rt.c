@@ -15,14 +15,92 @@
 #include "naxus_console.c"
 #endif
 
-// Owned strings have one allocation, including the empty string. Literal and
-// borrowed views have the same ABI but are never passed to naxus_string_free.
+#ifdef __APPLE__
+// Only the single-threaded compiler CLI opts in. Its workers are processes.
+// Views and ordinary owned strings never carry a reference count. Keep
+// metadata in bounded scratch storage so probing any other pointer
+// (including a literal, foreign view or a fallback allocation) is safe.
+typedef struct {
+    size_t refs;
+    NaxusString value;
+} NxSharedText;
+// Large assembly buffers keep their own allocations. A bounded side table
+// lets a returned module cross method boundaries without another full copy.
+// Overflow of either storage class falls back to ordinary string ownership.
+enum { NX_TEXT_LIMIT = 1 << 18, NX_TEXT_CAPACITY = 32 << 20, NX_TEXT_LARGE = 16 };
+typedef struct {
+    NaxusString *value;
+    size_t refs;
+} NxLargeText;
+typedef struct {
+    NxLargeText large[NX_TEXT_LARGE];
+    NxSharedText *bins[19];
+    size_t used;
+    unsigned char data[];
+} NxTextScratch;
+static _Thread_local NxTextScratch *scratch;
+
+void nx_text_scratch_open(void) {
+    if (!scratch) scratch = calloc(1, sizeof(*scratch) + NX_TEXT_CAPACITY);
+}
+
+void nx_text_scratch_close(void) {
+    free(scratch);
+    scratch = NULL;
+}
+
+static NxSharedText *shared_text(const NaxusString *s) {
+    if (!scratch || (uintptr_t)s - (uintptr_t)scratch->data >= NX_TEXT_CAPACITY)
+        return NULL;
+    return (NxSharedText *)((unsigned char *)s - offsetof(NxSharedText, value));
+}
+
+static NxLargeText *large_slot(const NaxusString *value) {
+    for (size_t i = 0; i < NX_TEXT_LARGE; i++) {
+        if (scratch->large[i].value == value) return &scratch->large[i];
+    }
+    return NULL;
+}
+
+static unsigned text_bin(size_t len) {
+    // Round up header, bytes and NUL to the next power of two.
+    return 64u - __builtin_clzll(sizeof(NxSharedText) + len);
+}
+
+static NaxusString *scratch_string(size_t len) {
+    if (!scratch || len > NX_TEXT_LIMIT - sizeof(NxSharedText) - 1) return NULL;
+    unsigned bin = text_bin(len);
+    NxSharedText *item = scratch->bins[bin];
+    if (item) {
+        scratch->bins[bin] = (NxSharedText *)item->value.data;
+    } else {
+        size_t bytes = (size_t)1 << bin;
+        if (bytes > NX_TEXT_CAPACITY - scratch->used) return NULL;
+        item = (NxSharedText *)(scratch->data + scratch->used);
+        scratch->used += bytes;
+    }
+    item->refs = 1;
+    return &item->value;
+}
+#endif
+
+// Literal and borrowed views have the same ABI but are never freed.
 static NaxusString *allocate_string(size_t len) {
     if (len > (size_t)-1 - sizeof(NaxusString) - 1) return NULL;
-    NaxusString *out = malloc(sizeof(*out) + len + 1);
-    if (out == NULL) return NULL;
+    NaxusString *out = NULL;
+#ifdef __APPLE__
+    out = scratch_string(len);
+#endif
+    if (!out) out = malloc(sizeof(*out) + len + 1);
+    if (!out) return NULL;
+#ifdef __APPLE__
+    if (len >= NX_TEXT_LIMIT && scratch) {
+        NxLargeText *slot = large_slot(NULL);
+        if (slot) *slot = (NxLargeText){out, 1};
+    }
+#endif
     char *buf = (char *)(out + 1);
-    buf[len] = '\0';
+    buf[len] = 0;
     out->data = buf;
     out->len = len;
     return out;
@@ -50,10 +128,43 @@ NaxusString *naxus_string_from_owned_cstr(char *s) {
 
 NaxusString *naxus_string_dup(const NaxusString *s) {
     if (s == NULL) return NULL;
+#ifdef __APPLE__
+    NxSharedText *item = shared_text(s);
+    if (s->len >= NX_TEXT_LIMIT && scratch) {
+        NxLargeText *slot = large_slot(s);
+        if (slot && slot->refs < SIZE_MAX) {
+            slot->refs++;
+            return slot->value;
+        }
+    }
+    if (item && item->refs < SIZE_MAX) {
+        item->refs++;
+        return &item->value;
+    }
+#endif
     return copy_string(s->data, s->data ? s->len : 0);
 }
 
 void naxus_string_free(NaxusString *s) {
+    if (!s) return;
+#ifdef __APPLE__
+    NxSharedText *item = shared_text(s);
+    if (s->len >= NX_TEXT_LIMIT && scratch) {
+        NxLargeText *slot = large_slot(s);
+        if (slot) {
+            if (--slot->refs) return;
+            slot->value = NULL;
+        }
+    }
+    if (item) {
+        if (--item->refs == 0) {
+            unsigned bin = text_bin(s->len);
+            s->data = (const char *)scratch->bins[bin];
+            scratch->bins[bin] = item;
+        }
+        return;
+    }
+#endif
     free(s);
 }
 
@@ -248,7 +359,12 @@ static int matches_at(const NaxusString *s, size_t off, const NaxusString *needl
 }
 
 long long naxus_string_starts_with(const NaxusString *s, const NaxusString *needle) {
-    return s && needle && matches_at(s, 0, needle);
+    if (!s || !needle) return 0;
+    if (!needle->len) return 1;
+    if (!s->len) return 0;
+    // Unequal leading ASCII bytes cannot match a replacement scalar.
+    if ((unsigned char)needle->data[0] < 0x80 && needle->data[0] != s->data[0]) return 0;
+    return matches_at(s, 0, needle);
 }
 
 // Step back at most four bytes. A candidate must end exactly at the old

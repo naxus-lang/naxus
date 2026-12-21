@@ -34,6 +34,9 @@ class CompilerDriver {
     if (jobs > 1) {
       if (this.workers.prepare(args[1], packages, options, jobs) == false) { return 1; }
     }
+    let timed = this.config.get(options, "/timings", "") != "";
+    let start = "";
+    if (timed) { start = this.host.info("clock", ""); }
     let graph = new SourceGraph {
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
@@ -43,11 +46,14 @@ class CompilerDriver {
       firstImports: new List<int> {}, lastImports: new List<int> {}, nextImports: new List<int> {}
     };
     if (this.analysis.configured(graph, args[1], packages, options) < 0) { return 1; }
+    if (timed) { console.log("timing load ns " + this.host.info("clock", start)); }
     if (command == "suite-check") { return 0; }
     if (command != "sources") {
       if (command != "imports") {
         let values = new List<CheckedValue> {};
+        if (timed) { start = this.host.info("clock", ""); }
         let result = this.analysis.check(graph, values);
+        if (timed) { console.log("timing check ns " + this.host.info("clock", start)); }
         if (result < 0) { this.renderer.render(graph); return 1; }
         if (command == "graph") { return this.inspection.graph(graph); }
         if (command == "layout") { return this.inspection.layout(graph); }
@@ -87,7 +93,12 @@ class CompilerDriver {
           return this.native.build(args[2], args[3], level, this.emitter.emit(values, result), values);
         }
         if (command == "compile") {
+          let measureEmit = false;
+          if (timed) { measureEmit = true; }
+          if (this.config.get(options, "/cache", "") != "") { measureEmit = false; }
+          if (measureEmit) { start = this.host.info("clock", ""); }
           let ir = this.projects.compile(graph, options, values, result);
+          if (measureEmit) { console.log("timing emit ns " + this.host.info("clock", start)); }
           if (ir == "") { console.log("unsupported entry"); return 1; }
           if (this.config.get(options, "/no-runtime", "") != "") {
             if (ir.contains("declare ")) { console.log("runtime required"); return 1; }

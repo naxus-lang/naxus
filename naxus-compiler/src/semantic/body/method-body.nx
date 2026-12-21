@@ -17,6 +17,8 @@ object MethodBody {
   private tokens: List<Token>;
   private nodes: List<Node>;
   private members: List<Member>;
+  private buckets: List<int>;
+  private links: List<int>;
   private locals: List<Local>;
   private active: int;
   private asynchronous: int;
@@ -89,8 +91,26 @@ object MethodBody {
     return -1;
   }
 
+  // Link members by owner, retaining the first declaration on a match.
+  // Only inferred return types can change once checking starts.
+  bucket(owner: string): int {
+    let count = owner.length();
+    if (count == 0) { return 0; }
+    return (count * 31 + owner.codePointAt(count - 1)) % 128;
+  }
+
+  indexMembers(): void {
+    for (let k = 0; k < 128; k = k + 1) { this.buckets.add(-1); }
+    for (let j = 0; j < this.members.length(); j = j + 1) { this.links.add(-1); }
+    for (let i = this.members.length() - 1; i >= 0; i = i - 1) {
+      let key = this.bucket(this.members[i].owner);
+      this.links[i] = this.buckets[key];
+      this.buckets[key] = i;
+    }
+  }
+
   member(owner: string, name: string): int {
-    for (let i = 0; i < this.members.length(); i = i + 1) {
+    for (let i = this.buckets[this.bucket(owner)]; i >= 0; i = this.links[i]) {
       if (this.members[i].owner == owner) {
         if (this.members[i].name == name) { return i; }
       }
@@ -120,7 +140,7 @@ object MethodBody {
   width(kind: string): int {
     if (kind == "int") { return 1; }
     let size = 0;
-    for (let i = 0; i < this.members.length(); i = i + 1) {
+    for (let i = this.buckets[this.bucket(kind)]; i >= 0; i = this.links[i]) {
       if (this.members[i].owner == kind) {
         let item = this.members[i];
         if (item.typeName == "") { return -1; }
@@ -150,7 +170,7 @@ object MethodBody {
   }
 
   isEnum(name: string): boolean {
-    for (let i = 0; i < this.members.length(); i = i + 1) {
+    for (let i = this.buckets[this.bucket(name)]; i >= 0; i = this.links[i]) {
       if (this.members[i].owner == name) {
         if (this.members[i].typeName == "") { return true; }
         if (this.members[i].typeName.startsWith("payload:")) { return true; }
@@ -1288,47 +1308,204 @@ object MethodBody {
 
   expr(index: int, out: List<CheckedValue>): int {
     let node = this.nodes[index];
-    let text = this.word(index);
     if (node.kind == NodeKind.Await) { return this.waitFor(node.left, out); }
-    if (node.kind == NodeKind.Atom) {
-      let tag = this.tokens[node.token].kind;
-      if (tag == TokenKind.This) {
-        if (this.owner == "") { return this.fail(index, "expected object method"); }
-        return this.emit(out, this.owner, "self", -1, -1);
-      }
-      if (tag == TokenKind.Decimal) {
-        let raw = text.substring(0, text.length() - 1);
-        if (raw.endsWith(".")) { return this.fail(index, "invalid decimal"); }
-        let literal = this.emit(out, "string", "literal:" + raw, -1, -1);
-        return this.emit(out, "decimal", "dec:parse", literal, -1);
-      }
-      if (tag == TokenKind.StringLiteral) {
-        return this.emit(out, "string", "literal:" + text.substring(1, text.length() - 1), -1, -1);
-      }
-      if (tag == TokenKind.Integer) {
-        let radix = text.startsWith("0x");
-        if (text.startsWith("0b")) { radix = true; }
-        if (radix) {
-          let literal = new IntegerLiteral { text: text };
-          text = literal.normalize();
-          if (text == "") { return this.fail(index, "unsupported integer literal"); }
-        }
-        return this.emit(out, "int", text, -1, -1);
-      }
-      if (tag == TokenKind.Number) { return this.emit(out, "double", text, -1, -1); }
-      if (tag == TokenKind.True) { return this.emit(out, "boolean", "true", -1, -1); }
-      if (tag == TokenKind.False) { return this.emit(out, "boolean", "false", -1, -1); }
-      let ref = this.lookup(text);
-      if (ref == -2) { return this.fail(index, "変数 `" + text + "` は所有権が移動済みのため参照できません"); }
-      if (ref < 0) {
-        if (this.owner == "") { return this.fail(index, "未定義の変数です: " + text + "（class App.run()）"); }
-        return this.fail(index, "undefined variable " + text);
-      }
-      if (out[ref].op == "rx:input") { return ref; }
-      if (out[ref].op.startsWith("rx:pipe:")) { return ref; }
-      if (out[ref].op == "atomic slot") { return this.fail(index, "use atomic load"); }
-      return this.emit(out, out[ref].typeName, "load", ref, -1);
+    if (node.kind == NodeKind.Index) {
+      let address = this.element(index, out);
+      if (address < 0) { return -1; }
+      if (out[address].op == "map:get") { return address; }
+      return this.emit(out, out[address].typeName, "load", address, -1);
     }
+    if (node.kind == NodeKind.Atom) { return this.atom(index, node, out); }
+    if (node.kind == NodeKind.Field) { return this.field(index, node, this.word(index), out); }
+    if (node.kind == NodeKind.Binary) { return this.operation(index, node, this.word(index), out); }
+    if (node.kind == NodeKind.Shift) { return this.operation(index, node, this.word(index), out); }
+    return this.compound(index, node, this.word(index), out);
+  }
+
+  atom(index: int, node: Node, out: List<CheckedValue>): int {
+    let text = this.word(index);
+    let tag = this.tokens[node.token].kind;
+    if (tag == TokenKind.This) {
+      if (this.owner == "") { return this.fail(index, "expected object method"); }
+      return this.emit(out, this.owner, "self", -1, -1);
+    }
+    if (tag == TokenKind.Decimal) {
+      let raw = text.substring(0, text.length() - 1);
+      if (raw.endsWith(".")) { return this.fail(index, "invalid decimal"); }
+      let literal = this.emit(out, "string", "literal:" + raw, -1, -1);
+      return this.emit(out, "decimal", "dec:parse", literal, -1);
+    }
+    if (tag == TokenKind.StringLiteral) {
+      return this.emit(out, "string", "literal:" + text.substring(1, text.length() - 1), -1, -1);
+    }
+    if (tag == TokenKind.Integer) {
+      let radix = text.startsWith("0x");
+      if (text.startsWith("0b")) { radix = true; }
+      if (radix) {
+        let literal = new IntegerLiteral { text: text };
+        text = literal.normalize();
+        if (text == "") { return this.fail(index, "unsupported integer literal"); }
+      }
+      return this.emit(out, "int", text, -1, -1);
+    }
+    if (tag == TokenKind.Number) { return this.emit(out, "double", text, -1, -1); }
+    if (tag == TokenKind.True) { return this.emit(out, "boolean", "true", -1, -1); }
+    if (tag == TokenKind.False) { return this.emit(out, "boolean", "false", -1, -1); }
+    let ref = this.lookup(text);
+    if (ref == -2) { return this.fail(index, "変数 `" + text + "` は所有権が移動済みのため参照できません"); }
+    if (ref < 0) {
+      if (this.owner == "") { return this.fail(index, "未定義の変数です: " + text + "（class App.run()）"); }
+      return this.fail(index, "undefined variable " + text);
+    }
+    if (out[ref].op == "rx:input") { return ref; }
+    if (out[ref].op.startsWith("rx:pipe:")) { return ref; }
+    if (out[ref].op == "atomic slot") { return this.fail(index, "use atomic load"); }
+    return this.emit(out, out[ref].typeName, "load", ref, -1);
+  }
+
+  field(index: int, node: Node, text: string, out: List<CheckedValue>): int {
+    if (this.nodes[node.left].kind == NodeKind.Atom) {
+      if (this.tokens[this.nodes[node.left].token].kind == TokenKind.This) {
+        let injection = this.member("injected", text);
+        if (injection >= 0) {
+          let ty = this.members[injection].typeName;
+          if (this.member("scope", ty) >= 0) { return this.emit(out, ty, "self", -1, -1); }
+          return this.emit(out, ty, "service", -1, -1);
+        }
+        let state = this.member("state:Object:App", text);
+        if (state >= 0) {
+          if (this.owner == "") {
+            let field = this.members[state];
+            return this.emit(out, field.typeName, "load", field.position, -1);
+          }
+        }
+        if (this.owner == "") { return this.fail(index, "unknown injection " + text); }
+      }
+      let owner = this.word(node.left);
+      if (this.isEnum(owner)) {
+        let item = this.member(owner, text);
+        if (item < 0) { return this.fail(index, "unknown variant"); }
+        if (this.members[item].typeName != "") { return this.fail(index, "missing payload"); }
+        return this.emit(out, owner, "variant", this.members[item].position, -1);
+      }
+    }
+    let base = this.expr(node.left, out);
+    if (base < 0) { return -1; }
+    if (out[base].typeName.startsWith("Object:")) {
+      let slot = this.privateField(index, base, out);
+      if (slot < 0) { return -1; }
+      if (out[slot].typeName == "Observable:int") { return slot; }
+      return this.emit(out, out[slot].typeName, "load", slot, -1);
+    }
+    if (out[base].typeName == "SettledInt") {
+      if (text == "ok") { return this.emit(out, "boolean", "extract", base, 0); }
+      if (text == "value") { return this.emit(out, "int", "extract", base, 1); }
+    }
+    let deref = this.pointee(out[base].typeName);
+    if (deref != "") { base = this.emit(out, deref, "load", base, -1); }
+    let field = this.member(out[base].typeName, text);
+    if (field < 0) { field = this.member("inferred:" + out[base].typeName, text); }
+    if (field < 0) { return this.fail(index, "unknown field"); }
+    let member = this.members[field];
+    if (member.typeName == "") { return this.fail(index, "expected struct"); }
+    return this.emit(out, member.typeName, "extract", base, member.position);
+  }
+
+  operation(index: int, node: Node, text: string, out: List<CheckedValue>): int {
+    let a = this.expr(node.left, out);
+    if (a < 0) { return -1; }
+    if (this.word(node.right) == "null") {
+      if (out[a].typeName.startsWith("C:handle:")) {
+        if (text == "==") { return this.emit(out, "boolean", "c:null", a, -1); }
+      }
+    }
+    let b = this.expr(node.right, out);
+    if (b < 0) { return -1; }
+    let kind = out[a].typeName;
+    if (kind == "decimal") {
+      if (out[b].typeName != kind) { return this.fail(index, "expected decimal"); }
+      if (text == "+") { return this.emit(out, kind, "dec:43", a, b); }
+      if (text == "-") { return this.emit(out, kind, "dec:45", a, b); }
+      if (text == "*") { return this.emit(out, kind, "dec:42", a, b); }
+      if (text == "/") { return this.emit(out, kind, "dec:47", a, b); }
+      if (text == "==") { return this.emit(out, "boolean", "decimal compare:eq", a, b); }
+      if (text == "!=") { return this.emit(out, "boolean", "decimal compare:ne", a, b); }
+      if (text == "<") { return this.emit(out, "boolean", "decimal compare:slt", a, b); }
+      if (text == ">") { return this.emit(out, "boolean", "decimal compare:sgt", a, b); }
+      if (text == "<=") { return this.emit(out, "boolean", "decimal compare:sle", a, b); }
+      if (text == ">=") { return this.emit(out, "boolean", "decimal compare:sge", a, b); }
+      return this.fail(index, "unsupported decimal operator");
+    }
+    if (node.kind == NodeKind.Shift) {
+      let width = this.bits(kind);
+      if (width == 0) { return this.fail(index, "expected integer"); }
+      if (this.bits(out[b].typeName) == 0) { return this.fail(index, "expected integer shift count"); }
+      if (out[b].typeName == "int") {
+        let constants = new List<int> {};
+        let bounds = new ArrayBounds { limit: 65536 };
+        if (bounds.position(b, out, constants)) {
+          let count = constants[constants.length() - 1];
+          if (count < 0) { return this.fail(index, "negative shift count"); }
+          if (count >= width) { return this.fail(index, "shift count exceeds width"); }
+        }
+      }
+      if (text == "<") { return this.binary(out, kind, BinaryOp.ShiftLeft, a, b); }
+      return this.binary(out, kind, BinaryOp.ShiftRight, a, b);
+    }
+    if (kind != out[b].typeName) { return this.fail(index, "operand type mismatch"); }
+    if (this.bits(kind) > 0) {
+      if (text == "&") { return this.binary(out, kind, BinaryOp.BitAnd, a, b); }
+      if (text == "|") { return this.binary(out, kind, BinaryOp.BitOr, a, b); }
+      if (text == "^") { return this.binary(out, kind, BinaryOp.BitXor, a, b); }
+      if (kind != "int") {
+        if (text == "/") { return this.fail(index, "unsupported narrow division"); }
+        if (text == "%") { return this.fail(index, "unsupported narrow remainder"); }
+      }
+      if (text == "+") { return this.binary(out, kind, BinaryOp.Add, a, b); }
+      if (text == "-") { return this.binary(out, kind, BinaryOp.Subtract, a, b); }
+      if (text == "/") { return this.binary(out, kind, BinaryOp.Divide, a, b); }
+      if (text == "%") { return this.binary(out, kind, BinaryOp.Remainder, a, b); }
+      if (text == "*") { return this.binary(out, kind, BinaryOp.Multiply, a, b); }
+      if (text == ">=") { return this.binary(out, "boolean", BinaryOp.LessEqual, b, a); }
+      if (text == "<=") { return this.binary(out, "boolean", BinaryOp.LessEqual, a, b); }
+      if (text == ">") { return this.binary(out, "boolean", BinaryOp.Less, b, a); }
+      if (text == "<") { return this.binary(out, "boolean", BinaryOp.Less, a, b); }
+    }
+    if (kind == "f32") {
+      if (text == "+") { return this.binary(out, kind, BinaryOp.Add, a, b); }
+      if (text == "-") { return this.binary(out, kind, BinaryOp.Subtract, a, b); }
+      if (text == "*") { return this.binary(out, kind, BinaryOp.Multiply, a, b); }
+      if (text == "/") { return this.binary(out, kind, BinaryOp.Divide, a, b); }
+    }
+    if (kind == "double") {
+      if (text == "+") { return this.binary(out, kind, BinaryOp.Add, a, b); }
+      if (text == "-") { return this.binary(out, kind, BinaryOp.Subtract, a, b); }
+      if (text == "*") { return this.binary(out, kind, BinaryOp.Multiply, a, b); }
+      if (text == "/") { return this.binary(out, kind, BinaryOp.Divide, a, b); }
+      if (text == "<") { return this.binary(out, kind, BinaryOp.Less, a, b); }
+      if (text == "<=") { return this.binary(out, kind, BinaryOp.LessEqual, a, b); }
+      if (text == ">") { return this.binary(out, kind, BinaryOp.Greater, a, b); }
+      if (text == ">=") { return this.binary(out, kind, BinaryOp.GreaterEqual, a, b); }
+      if (text == "==") { return this.binary(out, kind, BinaryOp.Equal, a, b); }
+      if (text == "!=") { return this.binary(out, kind, BinaryOp.NotEqual, a, b); }
+    }
+    if (kind == "string") {
+      if (text == "+") { return this.emit(out, "string", "text:concat", a, b); }
+      if (text == "==") { return this.emit(out, "double", "same", a, b); }
+      if (text == "!=") { return this.emit(out, "double", "different", a, b); }
+    }
+    let equal = this.isEnum(kind);
+    if (this.bits(kind) > 0) { equal = true; }
+    if (kind == "boolean") { equal = true; }
+    if (equal) {
+      if (text == "==") { return this.binary(out, "boolean", BinaryOp.Equal, a, b); }
+      if (text == "!=") { return this.binary(out, "boolean", BinaryOp.NotEqual, a, b); }
+    }
+    return this.fail(index, "unsupported expression " + text);
+  }
+
+  compound(index: int, node: Node, nameOfNode: string, out: List<CheckedValue>): int {
+    let text = nameOfNode;
     if (node.kind == NodeKind.New) {
       let constructed = this.word(node.left);
       if (this.width("Object:" + constructed) > 0) { return this.fail(index, "expected local object"); }
@@ -1391,59 +1568,6 @@ object MethodBody {
         let zero = this.emit(out, "int", "0", -1, -1);
         return this.binary(out, "int", BinaryOp.Subtract, zero, operand);
       }
-    }
-    if (node.kind == NodeKind.Index) {
-      let address = this.element(index, out);
-      if (address < 0) { return -1; }
-      if (out[address].op == "map:get") { return address; }
-      return this.emit(out, out[address].typeName, "load", address, -1);
-    }
-    if (node.kind == NodeKind.Field) {
-      if (this.nodes[node.left].kind == NodeKind.Atom) {
-        if (this.tokens[this.nodes[node.left].token].kind == TokenKind.This) {
-          let injection = this.member("injected", text);
-          if (injection >= 0) {
-            let ty = this.members[injection].typeName;
-            if (this.member("scope", ty) >= 0) { return this.emit(out, ty, "self", -1, -1); }
-            return this.emit(out, ty, "service", -1, -1);
-          }
-          let state = this.member("state:Object:App", text);
-          if (state >= 0) {
-            if (this.owner == "") {
-              let field = this.members[state];
-              return this.emit(out, field.typeName, "load", field.position, -1);
-            }
-          }
-          if (this.owner == "") { return this.fail(index, "unknown injection " + text); }
-        }
-        let owner = this.word(node.left);
-        if (this.isEnum(owner)) {
-          let item = this.member(owner, text);
-          if (item < 0) { return this.fail(index, "unknown variant"); }
-          if (this.members[item].typeName != "") { return this.fail(index, "missing payload"); }
-          return this.emit(out, owner, "variant", this.members[item].position, -1);
-        }
-      }
-      let base = this.expr(node.left, out);
-      if (base < 0) { return -1; }
-      if (out[base].typeName.startsWith("Object:")) {
-        let slot = this.privateField(index, base, out);
-        if (slot < 0) { return -1; }
-        if (out[slot].typeName == "Observable:int") { return slot; }
-        return this.emit(out, out[slot].typeName, "load", slot, -1);
-      }
-      if (out[base].typeName == "SettledInt") {
-        if (text == "ok") { return this.emit(out, "boolean", "extract", base, 0); }
-        if (text == "value") { return this.emit(out, "int", "extract", base, 1); }
-      }
-      let deref = this.pointee(out[base].typeName);
-      if (deref != "") { base = this.emit(out, deref, "load", base, -1); }
-      let field = this.member(out[base].typeName, text);
-      if (field < 0) { field = this.member("inferred:" + out[base].typeName, text); }
-      if (field < 0) { return this.fail(index, "unknown field"); }
-      let member = this.members[field];
-      if (member.typeName == "") { return this.fail(index, "expected struct"); }
-      return this.emit(out, member.typeName, "extract", base, member.position);
     }
     if (node.kind == NodeKind.GenericCall) {
       if (this.nodes[node.right].left >= 0) { return this.fail(index, "expected one type"); }
@@ -1903,99 +2027,6 @@ object MethodBody {
           }
         }
         return this.emit(out, text, "cast", value, -1);
-      }
-    }
-    let binary = node.kind == NodeKind.Binary;
-    if (node.kind == NodeKind.Shift) { binary = true; }
-    if (binary) {
-      let a = this.expr(node.left, out);
-      if (a < 0) { return -1; }
-      if (this.word(node.right) == "null") {
-        if (out[a].typeName.startsWith("C:handle:")) {
-          if (text == "==") { return this.emit(out, "boolean", "c:null", a, -1); }
-        }
-      }
-      let b = this.expr(node.right, out);
-      if (b < 0) { return -1; }
-      let kind = out[a].typeName;
-      if (kind == "decimal") {
-        if (out[b].typeName != kind) { return this.fail(index, "expected decimal"); }
-        if (text == "+") { return this.emit(out, kind, "dec:43", a, b); }
-        if (text == "-") { return this.emit(out, kind, "dec:45", a, b); }
-        if (text == "*") { return this.emit(out, kind, "dec:42", a, b); }
-        if (text == "/") { return this.emit(out, kind, "dec:47", a, b); }
-        if (text == "==") { return this.emit(out, "boolean", "decimal compare:eq", a, b); }
-        if (text == "!=") { return this.emit(out, "boolean", "decimal compare:ne", a, b); }
-        if (text == "<") { return this.emit(out, "boolean", "decimal compare:slt", a, b); }
-        if (text == ">") { return this.emit(out, "boolean", "decimal compare:sgt", a, b); }
-        if (text == "<=") { return this.emit(out, "boolean", "decimal compare:sle", a, b); }
-        if (text == ">=") { return this.emit(out, "boolean", "decimal compare:sge", a, b); }
-        return this.fail(index, "unsupported decimal operator");
-      }
-      if (node.kind == NodeKind.Shift) {
-        let width = this.bits(kind);
-        if (width == 0) { return this.fail(index, "expected integer"); }
-        if (this.bits(out[b].typeName) == 0) { return this.fail(index, "expected integer shift count"); }
-        if (out[b].typeName == "int") {
-          let constants = new List<int> {};
-          let bounds = new ArrayBounds { limit: 65536 };
-          if (bounds.position(b, out, constants)) {
-            let count = constants[constants.length() - 1];
-            if (count < 0) { return this.fail(index, "negative shift count"); }
-            if (count >= width) { return this.fail(index, "shift count exceeds width"); }
-          }
-        }
-        if (text == "<") { return this.binary(out, kind, BinaryOp.ShiftLeft, a, b); }
-        return this.binary(out, kind, BinaryOp.ShiftRight, a, b);
-      }
-      if (kind != out[b].typeName) { return this.fail(index, "operand type mismatch"); }
-      if (this.bits(kind) > 0) {
-        if (text == "&") { return this.binary(out, kind, BinaryOp.BitAnd, a, b); }
-        if (text == "|") { return this.binary(out, kind, BinaryOp.BitOr, a, b); }
-        if (text == "^") { return this.binary(out, kind, BinaryOp.BitXor, a, b); }
-        if (kind != "int") {
-          if (text == "/") { return this.fail(index, "unsupported narrow division"); }
-          if (text == "%") { return this.fail(index, "unsupported narrow remainder"); }
-        }
-        if (text == "+") { return this.binary(out, kind, BinaryOp.Add, a, b); }
-        if (text == "-") { return this.binary(out, kind, BinaryOp.Subtract, a, b); }
-        if (text == "/") { return this.binary(out, kind, BinaryOp.Divide, a, b); }
-        if (text == "%") { return this.binary(out, kind, BinaryOp.Remainder, a, b); }
-        if (text == "*") { return this.binary(out, kind, BinaryOp.Multiply, a, b); }
-        if (text == ">=") { return this.binary(out, "boolean", BinaryOp.LessEqual, b, a); }
-        if (text == "<=") { return this.binary(out, "boolean", BinaryOp.LessEqual, a, b); }
-        if (text == ">") { return this.binary(out, "boolean", BinaryOp.Less, b, a); }
-        if (text == "<") { return this.binary(out, "boolean", BinaryOp.Less, a, b); }
-      }
-      if (kind == "f32") {
-        if (text == "+") { return this.binary(out, kind, BinaryOp.Add, a, b); }
-        if (text == "-") { return this.binary(out, kind, BinaryOp.Subtract, a, b); }
-        if (text == "*") { return this.binary(out, kind, BinaryOp.Multiply, a, b); }
-        if (text == "/") { return this.binary(out, kind, BinaryOp.Divide, a, b); }
-      }
-      if (kind == "double") {
-        if (text == "+") { return this.binary(out, kind, BinaryOp.Add, a, b); }
-        if (text == "-") { return this.binary(out, kind, BinaryOp.Subtract, a, b); }
-        if (text == "*") { return this.binary(out, kind, BinaryOp.Multiply, a, b); }
-        if (text == "/") { return this.binary(out, kind, BinaryOp.Divide, a, b); }
-        if (text == "<") { return this.binary(out, kind, BinaryOp.Less, a, b); }
-        if (text == "<=") { return this.binary(out, kind, BinaryOp.LessEqual, a, b); }
-        if (text == ">") { return this.binary(out, kind, BinaryOp.Greater, a, b); }
-        if (text == ">=") { return this.binary(out, kind, BinaryOp.GreaterEqual, a, b); }
-        if (text == "==") { return this.binary(out, kind, BinaryOp.Equal, a, b); }
-        if (text == "!=") { return this.binary(out, kind, BinaryOp.NotEqual, a, b); }
-      }
-      if (kind == "string") {
-        if (text == "+") { return this.emit(out, "string", "text:concat", a, b); }
-        if (text == "==") { return this.emit(out, "double", "same", a, b); }
-        if (text == "!=") { return this.emit(out, "double", "different", a, b); }
-      }
-      let equal = this.isEnum(kind);
-      if (this.bits(kind) > 0) { equal = true; }
-      if (kind == "boolean") { equal = true; }
-      if (equal) {
-        if (text == "==") { return this.binary(out, "boolean", BinaryOp.Equal, a, b); }
-        if (text == "!=") { return this.binary(out, "boolean", BinaryOp.NotEqual, a, b); }
       }
     }
     return this.fail(index, "unsupported expression " + text);
@@ -2965,8 +2996,9 @@ object MethodBody {
     return this.width(kind) > 0;
   }
 
-  methods(root: int, entryIndex: int, out: List<CheckedValue>): int {
-    for (let i = 0; i < root; i = i + 1) {
+  methods(declarations: List<int>, entryIndex: int, out: List<CheckedValue>): int {
+    for (let ordinal = declarations.length() - 1; ordinal >= 0; ordinal = ordinal - 1) {
+      let i = declarations[ordinal];
       let item = this.nodes[i];
       let method = item.kind == NodeKind.Method;
       if (item.kind == NodeKind.AsyncMethod) { method = true; }
@@ -2985,11 +3017,10 @@ object MethodBody {
         if (item.kind != NodeKind.Method) { this.asynchronous = 1; }
         let name = this.owner + "." + this.word(i);
         let info = -1;
-        for (let m = 1; m < this.members.length(); m = m + 1) {
-          let candidate = this.members[m];
-          if (candidate.owner == this.owner) {
-            if (candidate.typeName == "method") {
-              if (candidate.position == i) { info = m - 1; }
+        for (let m = this.buckets[this.bucket(this.owner)]; m >= 0; m = this.links[m]) {
+          if (this.members[m].owner == this.owner) {
+            if (this.members[m].typeName == "method") {
+              if (this.members[m].position == i) { info = m - 1; }
             }
           }
         }
@@ -3019,7 +3050,7 @@ object MethodBody {
           }
         }
         let start = this.emit(out, this.resultType, "method:" + name.substring(7, name.length()) + this.members[info].name, -1, -1);
-        for (let k = 0; k < this.members.length(); k = k + 1) {
+        for (let k = this.buckets[this.bucket("recover")]; k >= 0; k = this.links[k]) {
           if (this.members[k].owner == "recover") {
             if (this.members[k].position == i) {
               let target = this.members[k].typeName;

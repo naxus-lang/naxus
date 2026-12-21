@@ -14,7 +14,7 @@ def run(*args, status=0):
     return p.stdout
 
 
-def execute(binary, entry, tmp, name, status, stdout):
+def execute(binary, entry, tmp, name, status, stdout, *runtime):
     ir = tmp / (name + ".ll")
     run(STAGE0, "check", entry)
     run(binary, "check", entry, ROOT / "packages")
@@ -22,7 +22,7 @@ def execute(binary, entry, tmp, name, status, stdout):
     run("llvm-as", ir, "-o", "/dev/null")
     for level in ("-O0", "-O2"):
         exe = tmp / (name + level)
-        run("clang", "-Wno-override-module", level, ir, "-o", exe)
+        run("clang", "-Wno-override-module", level, ir, *runtime, "-o", exe)
         assert run(exe, status=status) == stdout
     return ir.read_text()
 
@@ -68,6 +68,39 @@ def check_scopes(tmp):
         assert set(result["status"].values()) == {expected}, result
 
 
+def check_signatures(binary, tmp):
+    # The same receiver is reached from two branches. The second caller
+    # needs both overloads and the inferred result of an earlier method.
+    (tmp / "leaf.nx").write_text("""
+class Leaf {
+  read(n: int): int { return n + 1; }
+  read(n: double): double { return n + 2.0; }
+  answer() { return this.read(18); }
+}
+""")
+    for name, expr in [("Left", "this.leaf.read(21.0)"), ("Right", "double(this.leaf.answer())")]:
+        (tmp / (name.lower() + ".nx")).write_text(
+            "import { Leaf } from './leaf.nx'; class " + name
+            + " { constructor(private leaf: Leaf) {} value(): double { return " + expr + "; } }")
+    main = tmp / "main.nx"
+    main.write_text("""
+import { Left } from './left.nx';
+import { Right } from './right.nx';
+class App {
+  constructor(private left: Left, private right: Right) {}
+  run() { return this.left.value() + this.right.value(); }
+}
+""")
+    ir = execute(binary, main, tmp, "diamond", 42, "", ROOT / "runtime/naxus_rt.c")
+    assert ir.count("define internal i64 @Leaf.answer") == 1
+    assert ir.count("define internal i64 @Leaf.read") == 1
+    assert ir.count("define internal double @Leaf.read") == 1
+    second = tmp / "right.nx"
+    second.write_text(second.read_text().replace("double(this.leaf.answer())", "this.leaf.read(true)"))
+    run(STAGE0, "check", main, status=1)
+    run(binary, "check", main, ROOT / "packages", status=1)
+
+
 def check(binary, tmp):
     main = tmp / "main.nx"
     for index, (expr, code) in enumerate([("7.0", 7), ("2.0 + 3.0", 5), ("2.0 + (1.0 + 9.0)", 12)]):
@@ -105,4 +138,5 @@ if __name__ == "__main__":
             binary = PROJECT / "out" / profile / "naxus"
             check(binary, Path(tmp).resolve())
             check_decimal_indices(binary, Path(tmp).resolve())
+            check_signatures(binary, Path(tmp).resolve())
         print(f"{profile}: llvm-as, native O0/O2, DI, diagnostics and no IR on failure passed")

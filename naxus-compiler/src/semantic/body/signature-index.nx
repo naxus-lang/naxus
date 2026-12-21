@@ -1,0 +1,77 @@
+import { Member } from './member.nx';
+
+// Scoped to a single semantic pass. Only publish a completed receiver.
+// A second caller may already know some of its inferred row fields.
+object SignatureIndex {
+  private starts: List<int>;
+  private ends: List<int>;
+  private entries: List<Member>;
+
+  // Layouts are grouped in declaration order. Repeated imports normally
+  // match a contiguous run. A partial or reordered layout still checks
+  // each missing field by name, retaining the caller's first definition.
+  appendFields(members: List<Member>, fields: List<Member>, start: int, end: int): void {
+    let owner = "";
+    let first = -1;
+    let next = -1;
+    for (let i = start; i < end; i = i + 1) {
+      if (fields[i].owner != owner) {
+        owner = fields[i].owner;
+        first = members.length();
+        for (let k = 0; k < first; k = k + 1) {
+          if (members[k].owner == owner) { first = k; }
+        }
+        next = first;
+      }
+      let found = false;
+      if (next < members.length()) {
+        if (members[next].owner == owner) {
+          if (members[next].name == fields[i].name) { found = true; next = next + 1; }
+        }
+      }
+      if (found == false) {
+        for (let k = first; k < members.length(); k = k + 1) {
+          if (members[k].owner == owner) {
+            if (members[k].name == fields[i].name) { found = true; next = k + 1; k = members.length(); }
+          }
+        }
+        if (found == false) { members.add(fields[i]); next = members.length(); }
+      }
+    }
+  }
+
+  emitted(id: int, owner: string): boolean {
+    if (id >= this.starts.length()) { return false; }
+    if (this.starts[id] < 0) { return false; }
+    if (this.entries[this.starts[id]].owner == owner) { return true; }
+    return false;
+  }
+
+  restore(id: int, owner: string, members: List<Member>): boolean {
+    if (this.emitted(id, owner) == false) { return false; }
+    if (this.ends[id] < 0) { return false; }
+    let start = this.starts[id] + 1;
+    let limit = start + this.entries[this.starts[id]].position;
+    this.appendFields(members, this.entries, start, limit);
+    for (let i = limit; i < this.ends[id]; i = i + 1) { members.add(this.entries[i]); }
+    return true;
+  }
+
+  save(id: int, owner: string, inferred: List<Member>, members: List<Member>, start: int, reusable: boolean): void {
+    for (; this.starts.length() <= id; ) {
+      this.starts.add(-1);
+      this.ends.add(-1);
+    }
+    // Header stores the receiver and number of inferred fields. The
+    // remaining entries are overloads and parameters in declaration order.
+    this.starts[id] = this.entries.length();
+    this.entries.add(new Member { owner: owner, name: "", typeName: "", position: inferred.length() });
+    // A negative end records only that the body was emitted.
+    this.ends[id] = -1;
+    if (reusable) {
+      for (let j = 0; j < inferred.length(); j = j + 1) { this.entries.add(inferred[j]); }
+      for (let i = start; i < members.length(); i = i + 1) { this.entries.add(members[i]); }
+      this.ends[id] = this.entries.length();
+    }
+  }
+}

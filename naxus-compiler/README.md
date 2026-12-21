@@ -6,7 +6,21 @@ imports this compiler’s [syntax implementation](src/syntax/).
 The source graph owns token and node ranges for one compilation. Semantic passes
 read file-local copies without parsing again. The [CLI renderer](src/cli/diagnostic-renderer.nx)
 formats semantic diagnostics in the original order.
-The SDK still uses Rust. From the repository root, run these checks and inspect the generated file in a fresh directory.
+The [signature index](src/semantic/body/signature-index.nx) belongs to one
+semantic pass. It preserves overload order and retains inferred fields already
+visible to the caller. The compiler CLI opts into thread-local storage for
+immutable strings on macOS. Keep pooled values on the compiler thread. Parse
+workers run in their own processes. Small strings can use up to 32 MiB of
+scratch storage. Strings of 256 KiB or more use separate allocations. The
+compiler tracks up to 16 such strings for sharing. When either limit is
+reached, additional strings use ordinary ownership.
+
+In the development SDK, run `naxus compile src/main.nx --timings -o out.ll`
+with a fresh destination to measure loading, semantic analysis and IR generation
+in nanoseconds. Use a clean serial compile for comparisons. The driver omits
+the emit measurement when the IR cache is enabled.
+
+The public SDK still uses Rust. From the repository root, run these checks and inspect the generated file in a fresh directory.
 
 ```sh
 mise run check-bootstrap

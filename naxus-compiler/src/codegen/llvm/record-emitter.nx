@@ -6,6 +6,11 @@ class RecordEmitter {
   constructor(private numbers: Numbers) {}
 
   owns(rows: List<string>, name: string): boolean {
+    if (name == "int") { return false; }
+    if (name == "string") { return false; }
+    if (name == "boolean") { return false; }
+    if (name == "void") { return false; }
+    if (name == "double") { return false; }
     let marker = "owned:" + name;
     for (let i = 0; i < rows.length(); i = i + 1) {
       if (rows[i] == marker) { return true; }

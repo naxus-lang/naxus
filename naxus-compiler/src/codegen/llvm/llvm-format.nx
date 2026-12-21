@@ -3,9 +3,13 @@ import { Numbers } from './numbers.nx';
 class LlvmFormat {
   constructor(private numbers: Numbers) {}
 
+  pairs(): string { return this.numbers.pairs(); }
+
   id(index: int): string { return this.numbers.decimal(index); }
 
   typeName(name: string, rows: List<string>): string {
+    if (name == "int") { return "i64"; }
+    if (name == "u64") { return "i64"; }
     if (name == "SettledInt") { return "{ i1, i64 }"; }
     if (name == "SliceInt") { return "{ ptr, i64 }"; }
     if (name == "SliceU8") { return "{ ptr, i64 }"; }
@@ -46,15 +50,24 @@ class LlvmFormat {
   }
 
   symbol(name: string): string {
+    let start = 0;
     let result = "";
     for (let i = 0; i < name.length(); i = i + 1) {
-      if (name.codePointAt(i) == 58) { result = result + "$"; }
-      else { result = result + name.substring(i, i + 1); }
+      if (name.codePointAt(i) == 58) {
+        result = result + name.substring(start, i) + "$";
+        start = i + 1;
+      }
     }
-    return result;
+    if (start == 0) { return name; }
+    return result + name.substring(start, name.length());
   }
 
   stringVariant(rows: List<string>, kind: string): boolean {
+    if (kind == "int") { return false; }
+    if (kind == "string") { return false; }
+    if (kind == "boolean") { return false; }
+    if (kind == "void") { return false; }
+    if (kind == "double") { return false; }
     let marker = "payload:" + kind;
     for (let i = 0; i < rows.length(); i = i + 1) {
       if (rows[i] == marker) { return true; }

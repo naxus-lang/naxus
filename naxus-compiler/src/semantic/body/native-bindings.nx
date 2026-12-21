@@ -158,10 +158,8 @@ class NativeBindings {
     let backend = -1;
     for (let i = graph.firstImport(file); i >= 0; i = graph.nextImport(i)) {
       let edge = graph.edge(i);
-      let exported = graph.nodes(edge.target);
-      let index = exported.length() - 1;
-      if (exported[index].kind == NodeKind.File) { index = exported[index].right; }
-      if (exported[index].kind == NodeKind.ExternBlock) {
+      let index = graph.declarationRoot(edge.target);
+      if (graph.nodeAt(edge.target, index).kind == NodeKind.ExternBlock) {
         if (this.foreign(graph, edge.target, edge.name, members) == false) { return false; }
       }
       if (graph.path(edge.target).endsWith("/@naxus/test/test-ffi.nx")) { tests = edge.target; }

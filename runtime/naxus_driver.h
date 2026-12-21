@@ -385,6 +385,7 @@ int64_t nx_bootstrap_fs(const NaxusString *action, const NaxusString *file,
     if (!argument(a, file) || !argument(b, more)) return 1;
     if (!strcmp(op, "file")) { struct stat st; return stat(a, &st) || !S_ISREG(st.st_mode); }
 #ifndef NAXUS_EDITOR_ONLY
+    if (!strcmp(op, "compiler-text")) { nx_text_scratch_open(); return 0; }
     if (!strcmp(op, "get")) return driver_get(a, b, index);
     if (!strcmp(op, "retain")) return driver_retain(a, b);
     if (!strcmp(op, "swap")) return renamex_np(a, b, index ? RENAME_SWAP : RENAME_EXCL) != 0;

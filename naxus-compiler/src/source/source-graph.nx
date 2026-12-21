@@ -90,6 +90,12 @@ object SourceGraph {
     return end - this.nodeStarts[file] - 1;
   }
 
+  declarationRoot(file: int): int {
+    let root = this.lastNode(file);
+    if (this.nodeAt(file, root).kind == NodeKind.File) { return this.nodeAt(file, root).right; }
+    return root;
+  }
+
   constructorType(file: int, field: string): string {
     let root = this.lastNode(file);
     if (this.nodeAt(file, root).kind == NodeKind.File) { root = this.nodeAt(file, root).right; }

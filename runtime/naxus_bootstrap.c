@@ -21,6 +21,12 @@ static int argument(char *dest, const NaxusString *s) {
     return 1;
 }
 
+#ifndef NAXUS_EDITOR_ONLY
+extern void nx_text_scratch_open(void);
+extern void nx_text_scratch_close(void);
+__attribute__((destructor)) static void bootstrap_close(void) { nx_text_scratch_close(); }
+#endif
+
 #include "naxus_driver.h"
 
 #ifndef NAXUS_EDITOR_ONLY

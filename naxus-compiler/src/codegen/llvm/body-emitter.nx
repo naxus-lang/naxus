@@ -54,8 +54,30 @@ class BodyEmitter {
   joinPieces(pieces: List<string>, start: int, end: int): string {
     if (start == end) { return ""; }
     if (start + 1 == end) { return pieces[start]; }
+    if (start + 2 == end) { return pieces[start] + pieces[start + 1]; }
+    if (start + 3 == end) { return pieces[start] + pieces[start + 1] + pieces[start + 2]; }
+    if (start + 4 == end) { return (pieces[start] + pieces[start + 1]) + (pieces[start + 2] + pieces[start + 3]); }
     let middle = start + (end - start) / 2;
     return this.joinPieces(pieces, start, middle) + this.joinPieces(pieces, middle, end);
+  }
+
+  // These values need an operand but no storage, declarations or cleanup.
+  simple(op: string): boolean {
+    if (op == "load") { return true; }
+    if (op == "argument") { return true; }
+    if (op == "if") { return true; }
+    if (op == "loop") { return true; }
+    if (op == "else") { return true; }
+    if (op == "end") { return true; }
+    if (op == "return") { return true; }
+    if (op == "store") { return true; }
+    if (op == "truth") { return true; }
+    if (op == "object address") { return true; }
+    if (op == "insert") { return true; }
+    if (op == "field slot") { return true; }
+    if (op == "test") { return true; }
+    if (op == "repeat") { return true; }
+    return false;
   }
 
   generate(values: List<CheckedValue>, root: int, coverage: boolean, split: boolean, parts: List<string>, hosted: boolean): string {
@@ -121,7 +143,8 @@ class BodyEmitter {
       if (values[e].op == "raise") { ioError = true; }
     }
     let cases = "";
-    let methodSlots = "";
+    let slotParts = new List<string> {};
+    let slotStart = 0;
     let methodSaved = 0;
     let entrySaved = 0;
     let frames = false;
@@ -149,496 +172,532 @@ class BodyEmitter {
     let fallible = ioError;
     if (ioError) { objects = true; }
     // Reserve stack slots once per invocation, including temporaries used in loops.
+    // Consecutive ids share all but the final two digits for 100 values.
+    let pairs = this.format.pairs();
+    let prefix = "";
     for (let i = 0; i < values.length(); i = i + 1) {
-      let value = values[i];
-      let id = this.format.id(i);
+      let pair = (i % 100) * 2;
+      if (pair == 0) { if (i > 0) { prefix = this.format.id(i / 100); } }
+      let digitStart = pair;
+      if (i < 10) { digitStart = digitStart + 1; }
+      let id = prefix + pairs.substring(digitStart, pair + 2);
       let name = "%v" + id;
-      if (value.left < 0) { if (value.op.startsWith("native:") == false) { name = value.op; } }
-      if (value.op.startsWith("threads:")) { threads = true; fallible = true; }
-      if (value.op == "threads:spawn") { slots = slots + "%frame" + id + " = alloca [" + this.format.id(values.length()) + " x ptr] "; }
-      if (value.op == "threads:batch") {
-        batch = true;
-        slots = slots + "%fn" + id + " = alloca ptr %list" + id + " = alloca ptr ";
-      }
-      if (value.op == "threads:end") { definitions = definitions + this.worker(values, i, operands, rows, dropFields); }
-      let releaseFn = "";
-      if (value.op == "threads:mutex") {
-        releaseFn = "unlock_free";
-        slots = slots + "%protected" + id + " = alloca " + this.format.typeName(values[value.left].typeName, rows) + " ";
-      }
-      if (value.op == "threads:channel") { releaseFn = "channel_free"; }
-      if (value.op == "threads:pool") { releaseFn = "pool_free"; }
-      if (value.op == "threads:scope") { releaseFn = "leave"; }
-      if (releaseFn != "") {
-        slots = slots + "%thread" + id + " = alloca ptr store ptr null, ptr %thread" + id + " ";
-        let dispose = "call void @release.worker(ptr %thread" + id + ", ptr @naxus_threads_" + releaseFn + ") ";
-        if (releaseFn == "leave") { dispose = "call void @leave.worker(ptr %thread" + id + ", ptr %thread.state) "; }
-        cleanup = dispose + cleanup;
-        trapCleanup = dispose + trapCleanup;
-      }
-      if (value.op.startsWith("rx:")) { observers = true; fallible = true; objects = true; }
-      if (value.op == "rx:source") {
-        slots = slots + name + " = alloca ptr store ptr null, ptr " + name + " ";
-        cleanup = cleanup + "call void @nx_rx_close(ptr " + name + ") ";
-      }
-      if (value.op == "rx:input") { name = "%event"; }
-      if (value.op == "rx:callback") {
-        let ty = this.format.typeName(value.typeName, rows);
-        let callback = "define internal " + ty + " @observer" + id + "(ptr %self, i64 %event, ptr %failed) { entry: ";
-        for (let n = value.left + 1; n < i; n = n + 1) {
-          callback = callback + this.instructions.instruction(values, n, operands, rows, dropFields);
+      let op = values[i].op;
+      let general = false;
+      if (this.simple(op)) {
+        if (values[i].left < 0) { name = op; }
+        // Control operands are label numbers, never SSA values.
+        if (op == "loop") { name = id; }
+        if (op == "if") { name = id; }
+      } else {
+        general = true;
+        if (values[i].left < 0) {
+          if (op.startsWith("native:") == false) { name = op; }
+          let first = op.codePointAt(0);
+          if (first >= 48) { if (first <= 57) { general = false; } }
+          if (op == "true") { general = false; }
+          if (op == "false") { general = false; }
         }
-        if (ty == "void") { callback = callback + "ret void propagate: ret void "; }
-        else { callback = callback + "ret i64 " + operands[value.right] + " propagate: ret i64 0 "; }
-        definitions = definitions + callback + "trap: store i1 true, ptr %failed br label %propagate } ";
-      }
-      if (value.op == "service") { name = "null"; }
-      if (value.op.startsWith("static:")) {
-        name = "@state" + id;
-        if (value.typeName == "Observable:int") { cleanup = cleanup + "call void @nx_rx_close(ptr " + name + ") "; }
-        header = header + name + " = internal global " + this.format.typeName(value.typeName, rows) + " zeroinitializer ";
-      }
-      if (value.op == "scope") {
-        let allocation = name + " = alloca [" + this.format.id(values.length()) + " x i64] ";
-        if (methodStart >= 0) { methodSlots = methodSlots + allocation; }
-        else { slots = slots + allocation; }
-      }
-      if (value.op == "float int") { floatInt = true; }
-      if (value.op == "argc") { process = true; name = "%v" + id; }
-      if (value.op == "argv") { process = true; }
-      if (value.op == "log") {
-        if (values[value.left].typeName == "int") { logsInt = true; }
-        if (values[value.left].typeName == "string") { console = true; }
-        if (values[value.left].typeName == "double") { logsDouble = true; }
-        if (values[value.left].typeName == "u64") { logsUnsigned = true; }
-      }
-      if (value.binary == BinaryOp.Divide) { if (value.typeName == "int") { integerTrap = true; } }
-      if (value.binary == BinaryOp.ShiftLeft) { integerTrap = true; }
-      if (value.binary == BinaryOp.ShiftRight) { integerTrap = true; }
-      if (value.binary == BinaryOp.Remainder) { integerTrap = true; }
-      if (value.op == "same") { comparison = true; }
-      if (value.op == "different") { comparison = true; }
-      if (value.op == "string field") { textRuntime = true; textFields = true; }
-      let producesText = false;
-      if (value.op == "c:copy") {
-        producesText = true;
-        header = header + this.foreign.declare(values, i);
-      }
-      if (value.op.startsWith("c:drop:")) { header = header + this.foreign.declare(values, i); }
-      if (value.op == "c:argv") {
-        let allocation = name + " = alloca [" + this.format.id(value.right) + " x ptr] ";
-        if (methodStart >= 0) { methodSlots = methodSlots + allocation; }
-        else { slots = slots + allocation; }
-      }
-      if (value.op.startsWith("c:call:")) {
-        header = header + this.foreign.declare(values, i);
-        let desc = values[value.left];
-        let storage = "";
-        if (desc.typeName != this.format.typeName(value.typeName, rows)) { storage = "%coerce" + id + " = alloca i64 "; }
-        for (let j = desc.right; j >= 0; j = values[j].right) {
-          if (values[j].typeName != this.format.typeName(values[values[j].left].typeName, rows)) { storage = storage + "%coerce" + this.format.id(j) + " = alloca i64 "; }
+        if (op == "self") { name = "%self"; general = false; }
+        if (op == "service") { name = "null"; general = false; }
+        if (op == "binary") {
+          general = false;
+          let value = values[i];
+          if (value.binary == BinaryOp.Divide) { if (value.typeName == "int") { integerTrap = true; } }
+          if (value.binary == BinaryOp.ShiftLeft) { integerTrap = true; }
+          if (value.binary == BinaryOp.ShiftRight) { integerTrap = true; }
+          if (value.binary == BinaryOp.Remainder) { integerTrap = true; }
         }
-        if (desc.left >= 0) {
-          let drop = values[desc.left].op;
-          storage = storage + "%handle" + id + " = alloca ptr store ptr null, ptr %handle" + id + " ";
-          let release = "call void @release." + drop.substring(7, drop.length()) + "(ptr %handle" + id + ") ";
-          fallible = true;
-          if (methodStart >= 0) { methodCleanup = methodCleanup + release; methodUnwind = methodUnwind + release; }
-          else { cleanup = cleanup + release; trapCleanup = trapCleanup + release; }
+        if (op == "same") { comparison = true; general = false; }
+        if (op == "different") { comparison = true; general = false; }
+        if (op.startsWith("literal:")) {
+          general = false;
+          let text = op.substring(8, op.length());
+          header = header + this.literals.literal("@str" + id, text);
+          name = "@literal" + id;
+          header = header + name + " = private constant { ptr, i64 } { ptr @str" + id + ", i64 " + this.format.id(text.byteOffset(text.length())) + " } ";
+          globals.add(header);
+          header = "";
         }
-        if (methodStart >= 0) { methodSlots = methodSlots + storage; }
-        else { slots = slots + storage; }
-      }
-      if (value.op.startsWith("kv:")) { kv = true; }
-      if (value.op == "kv:get") { producesText = true; }
-      if (value.op == "map:get") { if (value.typeName == "string") { producesText = true; } }
-      if (value.op.startsWith("task:")) { tasks = true; fallible = true; }
-      if (value.op.startsWith("task:add:")) {
-        if (value.right < 0) {
-          let target = this.format.symbol(value.op.substring(9, value.op.length()));
-          definitions = definitions + "define internal i64 @adapter" + id + "(ptr %self, i64 %unused, ptr %failed) { %v = call i64 @" + target + "(ptr %self, ptr %failed) ret i64 %v } ";
-        }
-      }
-      if (value.op == "task:new") {
-        let storage = "%tasks" + id + " = alloca ptr store ptr null, ptr %tasks" + id + " ";
-        let release = "%end" + id + " = load ptr, ptr %tasks" + id + " call void @nx_tasks_free(ptr %end" + id + ") ";
-        let unwind = "%bad" + id + " = load ptr, ptr %tasks" + id + " call void @nx_tasks_free(ptr %bad" + id + ") ";
-        if (methodStart >= 0) {
-          methodSlots = methodSlots + storage;
-          methodCleanup = methodCleanup + release;
-          methodUnwind = methodUnwind + unwind;
-        } else {
-          slots = slots + storage;
-          cleanup = cleanup + release;
-          trapCleanup = trapCleanup + unwind;
-        }
-      }
-      if (value.op == "region:open") {
-        regions = true;
-        fallible = true;
-        slots = slots + "%region" + id + " = alloca ptr store ptr null, ptr %region" + id + " ";
-        cleanup = cleanup + "%close" + id + " = load ptr, ptr %region" + id + " call void @naxus_region_close(ptr %close" + id + ") ";
-        trapCleanup = trapCleanup + "%end" + id + " = load ptr, ptr %region" + id + " call void @naxus_region_close(ptr %end" + id + ") ";
-      }
-      if (value.op == "region:get") { slots = slots + "%row" + id + " = alloca " + this.format.typeName(value.typeName, rows) + " "; }
-      if (value.op == "region:insert") { slots = slots + "%row" + id + " = alloca " + this.format.typeName(values[value.right].typeName, rows) + " "; }
-      if (value.op == "region:map") {
-        maps = true;
-        slots = slots + "%map" + id + " = alloca ptr store ptr null, ptr %map" + id + " ";
-        cleanup = "%freeMap" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %freeMap" + id + ") " + cleanup;
-        trapCleanup = "%badMap" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %badMap" + id + ") " + trapCleanup;
-      }
-      if (value.op == "map:new") {
-        maps = true;
-        fallible = true;
-        let storage = "%map" + id + " = alloca ptr store ptr null, ptr %map" + id + " ";
-        let release = "%freeMap" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %freeMap" + id + ") ";
-        let unwind = "%badMap" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %badMap" + id + ") ";
-        if (methodStart >= 0) {
-          methodSlots = methodSlots + storage;
-          methodCleanup = methodCleanup + release;
-          methodUnwind = methodUnwind + unwind;
-        } else {
-          slots = slots + storage;
-          cleanup = cleanup + release;
-          trapCleanup = trapCleanup + unwind;
-        }
-      }
-      if (value.op.startsWith("map:")) {
-        if (value.op != "map:new") {
-          let temp = "%pair" + id + " = alloca { double, double } ";
-          if (methodStart >= 0) { methodSlots = methodSlots + temp; }
-          else { slots = slots + temp; }
-        }
-      }
-      if (value.op.startsWith("dec:")) {
-        producesText = true;
-        let status = "%status" + id + " = alloca i32 ";
-        if (methodStart >= 0) { methodSlots = methodSlots + status; }
-        else { slots = slots + status; }
-      }
-      if (value.op.startsWith("text:")) {
-        textRuntime = true;
-        if (value.typeName == "string") { producesText = true; }
-      }
-      if (value.op.startsWith("borrow:")) { objects = true; fallible = true; }
-      if (value.op.startsWith("invoke:")) { producesText = true; }
-      if (producesText) {
-        objects = true;
-        fallible = true;
-        let textResult = this.format.stringVariant(rows, value.typeName);
-        if (value.typeName == "string") { textResult = true; }
-        if (textResult) {
-          returnedText = true;
-          let index = entrySaved;
-          if (methodStart >= 0) { index = methodSaved; methodSaved = methodSaved + 1; }
-          else { entrySaved = entrySaved + 1; }
-          let alloc = "";
-          let release = "";
-          let unwind = "";
-          if (index < scalarSlots) {
-            alloc = "%saved" + id + " = alloca ptr store ptr null, ptr %saved" + id + " ";
-            release = "%release" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %release" + id + ") ";
-            unwind = "%unwind" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %unwind" + id + ") ";
-          } else {
-            frames = true;
-            alloc = this.cleanup.textSlot(id, index - scalarSlots);
+        if (op == "local") {
+          let value = values[i];
+          general = false;
+          let storage = name + " = alloca " + this.format.typeName(value.typeName, rows) + " ";
+          if (this.records.owns(rows, value.typeName)) {
+            let ty = this.format.typeName(value.typeName, rows);
+            storage = storage + "store " + ty + " zeroinitializer, ptr " + name + " ";
+            let release = "call void @drop." + value.typeName + "(ptr " + name + ") ";
+            fallible = true;
+            if (methodStart >= 0) {
+              methodCleanup = methodCleanup + release;
+              methodUnwind = methodUnwind + release;
+            } else {
+              cleanup = cleanup + release;
+              trapCleanup = trapCleanup + release;
+            }
           }
-          if (methodStart >= 0) {
-            methodSlots = methodSlots + alloc;
-            if (release != "") {
+          if (value.typeName == "string") {
+            returnedText = true;
+            fallible = true;
+            storage = storage + "%cursor" + id + " = alloca [3 x i64] store ptr null, ptr " + name + " ";
+            let release = "%local" + id + " = load ptr, ptr " + name + " call void @naxus_string_free(ptr %local" + id + ") ";
+            let unwind = "%aborted" + id + " = load ptr, ptr " + name + " call void @naxus_string_free(ptr %aborted" + id + ") ";
+            if (methodStart >= 0) {
               methodCleanup = methodCleanup + release;
               methodUnwind = methodUnwind + unwind;
-            }
-          } else {
-            slots = slots + alloc;
-            if (release != "") {
+            } else {
               cleanup = cleanup + release;
               trapCleanup = trapCleanup + unwind;
             }
           }
+          if (methodStart >= 0) { slotParts.add(storage); }
+          else { slots = slots + storage; }
         }
       }
-      if (value.op.startsWith("literal:")) {
-        let text = value.op.substring(8, value.op.length());
-        header = header + this.literals.literal("@str" + id, text);
-        name = "@literal" + id;
-        header = header + name + " = private constant { ptr, i64 } { ptr @str" + id + ", i64 " + this.format.id(text.byteOffset(text.length())) + " } ";
-        globals.add(header);
-        header = "";
-      }
-      if (value.op == "native:nx_path_canonical") { path = true; }
-      if (value.op.startsWith("native:nx_io_")) { io = true; }
-      if (value.op.startsWith("native:nx_test_")) { tests = true; }
-      if (value.op.startsWith("native:nx_bootstrap_")) { backend = true; }
-      if (value.op == "file field") { io = true; }
-      if (value.op == "read") {
-        io = true;
-        methodSlots = methodSlots + "%text" + id + " = alloca ptr store ptr null, ptr %text" + id + " ";
-        methodCleanup = methodCleanup + "%normal" + id + " = load ptr, ptr %text" + id + " call void @naxus_string_free(ptr %normal" + id + ") ";
-        methodUnwind = methodUnwind + "%unwind" + id + " = load ptr, ptr %text" + id + " call void @naxus_string_free(ptr %unwind" + id + ") ";
-      }
-      if (value.op == "close") { io = true; }
-      if (value.op == "status") { io = true; }
-      if (value.op.startsWith("throw:")) {
-        let phase = value.op.substring(6, value.op.length());
-        for (let prior = 0; prior < i; prior = prior + 1) {
-          if (values[prior].typeName == value.typeName) {
-            if (values[prior].op.startsWith("prefix:")) {
-              phase = values[prior].op.substring(7, values[prior].op.length());
-            }
-          }
+      if (general) {
+        let value = values[i];
+        if (op.startsWith("threads:")) { threads = true; fallible = true; }
+        if (op == "threads:spawn") { slots = slots + "%frame" + id + " = alloca [" + this.format.id(values.length()) + " x ptr] "; }
+        if (op == "threads:batch") {
+          batch = true;
+          slots = slots + "%fn" + id + " = alloca ptr %list" + id + " = alloca ptr ";
         }
-        header = header + this.literals.literal("@phase" + id, phase);
-        header = header + "@view" + id + " = private constant { ptr, i64 } { ptr @phase" + id + ", i64 " + this.format.id(phase.byteOffset(phase.length())) + " } ";
-      }
-      if (value.op.startsWith("catch:")) {
-        if (value.op == "catch:IoError") {
-          if (ioError) {
-            cases = cases + "i32 " + this.format.id(i + 1) + ", label %catch" + id + " ";
-            handlers = handlers + "catch" + id + ": %msg = load ptr, ptr %phase %pathslot = getelementptr %row.IoError, ptr %phase, i32 0, i32 1 %path = load ptr, ptr %pathslot ";
-            handlers = handlers + "call void @naxus_console_log_string(ptr %msg) call void @naxus_console_log_string(ptr %path) ";
-            handlers = handlers + "%result" + id + " = fptosi double " + value.typeName + " to i32 store i32 %result" + id + ", ptr %code br label %handled ";
-          }
-        } else {
-          cases = cases + "i32 " + this.format.id(i + 1) + ", label %catch" + id + " ";
-          handlers = handlers + "catch" + id + ": ";
-          if (value.op != "catch:DecimalError") { handlers = handlers + "call void @naxus_console_log_string(ptr %phase) "; }
-          handlers = handlers + "call void @naxus_console_log_int(i64 %offset) ";
-          handlers = handlers + "%result" + id + " = fptosi double " + value.typeName + " to i32 store i32 %result" + id + ", ptr %code br label %handled ";
+        if (op == "threads:end") { definitions = definitions + this.worker(values, i, operands, rows, dropFields); }
+        let releaseFn = "";
+        if (op == "threads:mutex") {
+          releaseFn = "unlock_free";
+          slots = slots + "%protected" + id + " = alloca " + this.format.typeName(values[value.left].typeName, rows) + " ";
         }
-      }
-      if (value.op.startsWith("method:")) {
-        methodStart = i;
-        methodSaved = 0;
-        methodSlots = "";
-        methodCleanup = "";
-        methodUnwind = "";
-        parameters = "";
-        if (value.typeName == "string") { returnedText = true; }
-      }
-      if (value.op == "parameter") {
-        name = "%arg" + id;
-        parameters = parameters + ", " + this.format.typeName(value.typeName, rows) + " " + name;
-      }
-      if (value.op == "self") { name = "%self"; }
-      if (value.op == "finish") {
-        if (methodSaved > scalarSlots) {
-          let size = methodSaved - scalarSlots;
-          methodSlots = this.cleanup.textFrame(size) + methodSlots;
-          methodCleanup = methodCleanup + this.cleanup.releaseFrame(size);
-          methodUnwind = methodUnwind + this.cleanup.releaseFrame(size);
+        if (op == "threads:channel") { releaseFn = "channel_free"; }
+        if (op == "threads:pool") { releaseFn = "pool_free"; }
+        if (op == "threads:scope") { releaseFn = "leave"; }
+        if (releaseFn != "") {
+          slots = slots + "%thread" + id + " = alloca ptr store ptr null, ptr %thread" + id + " ";
+          let dispose = "call void @release.worker(ptr %thread" + id + ", ptr @naxus_threads_" + releaseFn + ") ";
+          if (releaseFn == "leave") { dispose = "call void @leave.worker(ptr %thread" + id + ", ptr %thread.state) "; }
+          cleanup = dispose + cleanup;
+          trapCleanup = dispose + trapCleanup;
         }
-        let symbol = values[methodStart].op;
-        let ty = this.format.typeName(value.typeName, rows);
-        if (this.records.owns(rows, value.typeName)) { parameters = parameters + ", ptr %recordOut"; }
-        if (value.typeName.startsWith("Array:")) { parameters = parameters + ", ptr %output"; }
-        let piece = "define internal " + ty + " @" + this.format.symbol(symbol.substring(7, symbol.length())) + "(ptr %self" + parameters + ", ptr %failed) { entry: " + methodSlots;
-        if (coverage) { piece = piece + "call void @nx_test_cover(i64 " + this.format.id(methodStart) + ") "; }
-        if (ty != "void") { piece = piece + "%answer = alloca " + ty + " "; }
-        let chunks = new List<string> {};
-        for (let k = methodStart + 1; k < i; k = k + 1) {
-          if (values[k].op == "threads:begin") { k = this.workerEnd(values, k); }
-          if (values[k].op == "rx:input") {
-            for (; values[k].op != "rx:callback"; k = k + 1) {}
-          } else { chunks.add(this.instructions.instruction(values, k, operands, rows, dropFields)); }
+        if (op.startsWith("rx:")) { observers = true; fallible = true; objects = true; }
+        if (op == "rx:source") {
+          slots = slots + name + " = alloca ptr store ptr null, ptr " + name + " ";
+          cleanup = cleanup + "call void @nx_rx_close(ptr " + name + ") ";
         }
-        piece = piece + this.joinPieces(chunks, 0, chunks.length());
-        if (ty == "void") {
-          piece = piece + methodCleanup + "ret void propagate: " + methodUnwind + "ret void ";
-        } else {
-          piece = piece + "store " + ty + " " + operands[value.right] + ", ptr %answer br label %return return: %value = load " + ty + ", ptr %answer ";
-          let result = "%value";
-          if (this.records.owns(rows, value.typeName)) {
-            piece = piece + this.cleanup.storeRecord("%recordOut", "%value", "result" + id, value.typeName);
-            piece = piece + "%copiedRow = load " + ty + ", ptr %recordOut ";
-            result = "%copiedRow";
-          }
-          if (value.typeName.startsWith("Array:")) {
-            let array = this.format.arrayType(value.typeName);
-            piece = piece + "%copy = load " + array + ", ptr %value store " + array + " %copy, ptr %output ";
-            result = "%output";
-          }
-          if (value.typeName == "string") {
-            piece = piece + "%copy = call ptr @naxus_string_dup(ptr %value) %copied = icmp ne ptr %copy, null br i1 %copied, label %copiedok, label %oom copiedok: ";
-            result = "%copy";
-          }
-          if (this.format.stringVariant(rows, value.typeName)) {
-            piece = piece + "%source = extractvalue " + ty + " %value, 1 %empty = icmp eq ptr %source, null br i1 %empty, label %ready, label %duplicate duplicate: %copy = call ptr @naxus_string_dup(ptr %source) %copied = icmp ne ptr %copy, null br i1 %copied, label %ready, label %oom ready: %payload = phi ptr [ null, %return ], [ %copy, %duplicate ] %packed = insertvalue " + ty + " %value, ptr %payload, 1 ";
-            result = "%packed";
-          }
-          piece = piece + methodCleanup + "ret " + ty + " " + result + " propagate: " + methodUnwind;
-          let recovery = values[methodStart + 1].op;
-          if (recovery.startsWith("recover:")) {
-            let target = this.format.symbol(recovery.substring(8, recovery.length()));
-            piece = piece + "%ownedError = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 4 %recoverable = load i1, ptr %ownedError br i1 %recoverable, label %recover, label %unhandled recover: ";
-            piece = piece + "%payloadSlot = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 1 %errorRow = load ptr, ptr %payloadSlot %input = load %row.IoError, ptr %errorRow store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed ";
-            piece = piece + "%handled = call ptr @" + target + "(ptr null, %row.IoError %input, ptr %failed) call void @drop.IoError(ptr %errorRow) call void @free(ptr %errorRow) ret ptr %handled unhandled: ";
-          }
-          piece = piece + "ret " + ty + " zeroinitializer ";
-        }
-        piece = piece + "oom: %cause = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 -1, ptr %cause store i1 true, ptr %failed br label %propagate bounds: store i1 true, ptr %failed br label %propagate trap: call void @llvm.trap() unreachable } ";
-        if (split) {
-          let splitName = this.format.symbol(symbol.substring(7, symbol.length()));
-          parts.add(splitName);
-          parts.add("declare " + ty + " @" + splitName + "(ptr %self" + parameters + ", ptr %failed) ");
-          parts.add("define " + piece.substring(16, piece.length()));
-        } else { methods.add(piece); }
-        methodStart = -1;
-        entry = i + 1;
-      }
-      let ownsObject = false;
-      if (value.op == "object") { ownsObject = true; }
-      if (value.op.startsWith("invoke:")) {
-        if (value.typeName.startsWith("Object:")) { ownsObject = true; }
-      }
-      if (ownsObject) {
-        objects = true;
-        fallible = true;
-        let storage = "%owned" + id + " = alloca ptr store ptr null, ptr %owned" + id + " ";
-        let drop = "%release" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(dropFields, value.typeName, "%release" + id);
-        let unwind = "%drop" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(dropFields, value.typeName, "%drop" + id);
-        if (methodStart >= 0) {
-          methodSlots = methodSlots + storage;
-          methodCleanup = methodCleanup + drop;
-          methodUnwind = methodUnwind + unwind;
-        } else {
-          slots = slots + storage;
-          cleanup = cleanup + drop;
-          trapCleanup = trapCleanup + unwind;
-        }
-      }
-      if (value.op == "variant") {
-        name = this.format.id(value.left);
-        if (this.format.typeName(value.typeName, rows).startsWith("%row.")) { name = "%v" + id; }
-      }
-      if (value.op == "row") {
-        header = header + this.format.row(rows, value.typeName, value.left);
-        name = "zeroinitializer";
-      }
-      let list = false;
-      if (value.op == "list") { list = true; }
-      if (value.op == "json:decode") {
-        list = true;
-        decoding = true;
-        definitions = definitions + this.json.definition(values, i);
-      }
-      if (value.op.startsWith("invoke:")) {
-        if (value.typeName.startsWith("List:")) { list = true; }
-      }
-      if (list) {
-        lists = true;
-        fallible = true;
-        let element = value.typeName.substring(5, value.typeName.length());
-        if (element == "string") { strings = true; }
-        else {
-          if (value.op == "list") { header = header + this.format.row(rows, element, value.left); }
-        }
-        let storage = "%owned" + id + " = alloca ptr store ptr null, ptr %owned" + id + " ";
-        let release = "null";
-        if (this.records.owns(rows, element)) { release = "@drop." + element; }
-        let drop = this.cleanup.dropList(element, release, id, "release");
-        let unwind = this.cleanup.dropList(element, release, id, "drop");
-        if (methodStart >= 0) {
-          methodSlots = methodSlots + storage;
-          methodCleanup = methodCleanup + drop;
-          methodUnwind = methodUnwind + unwind;
-        } else {
-          slots = slots + storage;
-          cleanup = cleanup + drop;
-          trapCleanup = trapCleanup + unwind;
-        }
-      }
-      if (value.op == "unhandled") { fallible = true; }
-      if (value.op.startsWith("invoke:")) {
-        if (value.typeName.startsWith("Array:")) {
-          let output = "%output" + id + " = alloca " + this.format.arrayType(value.typeName) + " ";
-          if (methodStart >= 0) { methodSlots = methodSlots + output; }
-          else { slots = slots + output; }
-        }
-      }
-      let buffer = false;
-      if (value.op == "array") { buffer = true; }
-      if (value.op == "native:nx_io_read") { buffer = true; }
-      if (value.op == "extract") {
-        if (value.typeName.startsWith("Array:")) { buffer = true; }
-      }
-      if (buffer) {
-        let storage = name + " = alloca " + this.format.arrayType(value.typeName) + " ";
-        if (methodStart >= 0) { methodSlots = methodSlots + storage; }
-        else { slots = slots + storage; }
-      }
-      if (value.op == "slice") { fallible = true; }
-      if (value.op == "address") {
-        fallible = true;
-        if (values[value.left].typeName == "List:string") {
-          strings = true;
-          let view = name + " = alloca ptr %string" + id + " = alloca { ptr, i64 } ";
-          if (methodStart >= 0) { methodSlots = methodSlots + view; }
-          else { slots = slots + view; }
-        }
-      }
-      if (value.op.startsWith("invoke:")) {
-        if (this.records.owns(rows, value.typeName)) {
+        if (op == "rx:input") { name = "%event"; }
+        if (op == "rx:callback") {
           let ty = this.format.typeName(value.typeName, rows);
-          let storage = "%resultRow" + id + " = alloca " + ty + " store " + ty + " zeroinitializer, ptr %resultRow" + id + " ";
-          let release = "call void @drop." + value.typeName + "(ptr %resultRow" + id + ") ";
-          if (methodStart >= 0) {
-            methodSlots = methodSlots + storage;
-            methodCleanup = methodCleanup + release;
-            methodUnwind = methodUnwind + release;
-          } else {
-            slots = slots + storage;
-            cleanup = cleanup + release;
-            trapCleanup = trapCleanup + release;
+          let callback = "define internal " + ty + " @observer" + id + "(ptr %self, i64 %event, ptr %failed) { entry: ";
+          for (let n = value.left + 1; n < i; n = n + 1) {
+            callback = callback + this.instructions.instruction(values, n, operands, rows, dropFields);
+          }
+          if (ty == "void") { callback = callback + "ret void propagate: ret void "; }
+          else { callback = callback + "ret i64 " + operands[value.right] + " propagate: ret i64 0 "; }
+          definitions = definitions + callback + "trap: store i1 true, ptr %failed br label %propagate } ";
+        }
+        if (op.startsWith("static:")) {
+          name = "@state" + id;
+          if (value.typeName == "Observable:int") { cleanup = cleanup + "call void @nx_rx_close(ptr " + name + ") "; }
+          header = header + name + " = internal global " + this.format.typeName(value.typeName, rows) + " zeroinitializer ";
+        }
+        if (op == "scope") {
+          let allocation = name + " = alloca [" + this.format.id(values.length()) + " x i64] ";
+          if (methodStart >= 0) { slotParts.add(allocation); }
+          else { slots = slots + allocation; }
+        }
+        if (op == "float int") { floatInt = true; }
+        if (op == "argc") { process = true; name = "%v" + id; }
+        if (op == "argv") { process = true; }
+        if (op == "log") {
+          if (values[value.left].typeName == "int") { logsInt = true; }
+          if (values[value.left].typeName == "string") { console = true; }
+          if (values[value.left].typeName == "double") { logsDouble = true; }
+          if (values[value.left].typeName == "u64") { logsUnsigned = true; }
+        }
+        if (op == "string field") { textRuntime = true; textFields = true; }
+        let producesText = false;
+        if (op == "c:copy") {
+          producesText = true;
+          header = header + this.foreign.declare(values, i);
+        }
+        if (op.startsWith("c:drop:")) { header = header + this.foreign.declare(values, i); }
+        if (op == "c:argv") {
+          let allocation = name + " = alloca [" + this.format.id(value.right) + " x ptr] ";
+          if (methodStart >= 0) { slotParts.add(allocation); }
+          else { slots = slots + allocation; }
+        }
+        if (op.startsWith("c:call:")) {
+          header = header + this.foreign.declare(values, i);
+          let desc = values[value.left];
+          let storage = "";
+          if (desc.typeName != this.format.typeName(value.typeName, rows)) { storage = "%coerce" + id + " = alloca i64 "; }
+          for (let j = desc.right; j >= 0; j = values[j].right) {
+            if (values[j].typeName != this.format.typeName(values[values[j].left].typeName, rows)) { storage = storage + "%coerce" + this.format.id(j) + " = alloca i64 "; }
+          }
+          if (desc.left >= 0) {
+            let drop = values[desc.left].op;
+            storage = storage + "%handle" + id + " = alloca ptr store ptr null, ptr %handle" + id + " ";
+            let release = "call void @release." + drop.substring(7, drop.length()) + "(ptr %handle" + id + ") ";
+            fallible = true;
+            if (methodStart >= 0) { methodCleanup = methodCleanup + release; methodUnwind = methodUnwind + release; }
+            else { cleanup = cleanup + release; trapCleanup = trapCleanup + release; }
+          }
+          if (methodStart >= 0) { slotParts.add(storage); }
+          else { slots = slots + storage; }
+        }
+        if (op.startsWith("kv:")) { kv = true; }
+        if (op == "kv:get") { producesText = true; }
+        if (op == "map:get") { if (value.typeName == "string") { producesText = true; } }
+        if (op.startsWith("task:")) { tasks = true; fallible = true; }
+        if (op.startsWith("task:add:")) {
+          if (value.right < 0) {
+            let target = this.format.symbol(op.substring(9, op.length()));
+            definitions = definitions + "define internal i64 @adapter" + id + "(ptr %self, i64 %unused, ptr %failed) { %v = call i64 @" + target + "(ptr %self, ptr %failed) ret i64 %v } ";
           }
         }
-      }
-      if (value.op == "atomic slot") {
-        let storage = name + " = alloca i64, align 8 ";
-        if (methodStart >= 0) { methodSlots = methodSlots + storage; }
-        else { slots = slots + storage; }
-      }
-      if (value.op == "local") {
-        let storage = name + " = alloca " + this.format.typeName(value.typeName, rows) + " ";
-        if (this.records.owns(rows, value.typeName)) {
-          let ty = this.format.typeName(value.typeName, rows);
-          storage = storage + "store " + ty + " zeroinitializer, ptr " + name + " ";
-          let release = "call void @drop." + value.typeName + "(ptr " + name + ") ";
-          fallible = true;
+        if (op == "task:new") {
+          let storage = "%tasks" + id + " = alloca ptr store ptr null, ptr %tasks" + id + " ";
+          let release = "%end" + id + " = load ptr, ptr %tasks" + id + " call void @nx_tasks_free(ptr %end" + id + ") ";
+          let unwind = "%bad" + id + " = load ptr, ptr %tasks" + id + " call void @nx_tasks_free(ptr %bad" + id + ") ";
           if (methodStart >= 0) {
-            methodCleanup = methodCleanup + release;
-            methodUnwind = methodUnwind + release;
-          } else {
-            cleanup = cleanup + release;
-            trapCleanup = trapCleanup + release;
-          }
-        }
-        if (value.typeName == "string") {
-          returnedText = true;
-          fallible = true;
-          storage = storage + "%cursor" + id + " = alloca [3 x i64] store ptr null, ptr " + name + " ";
-          let release = "%local" + id + " = load ptr, ptr " + name + " call void @naxus_string_free(ptr %local" + id + ") ";
-          let unwind = "%aborted" + id + " = load ptr, ptr " + name + " call void @naxus_string_free(ptr %aborted" + id + ") ";
-          if (methodStart >= 0) {
+            slotParts.add(storage);
             methodCleanup = methodCleanup + release;
             methodUnwind = methodUnwind + unwind;
           } else {
+            slots = slots + storage;
             cleanup = cleanup + release;
             trapCleanup = trapCleanup + unwind;
           }
         }
-        if (methodStart >= 0) { methodSlots = methodSlots + storage; }
-        else { slots = slots + storage; }
-      }
-      if (value.op == "push") {
-        let temp = "%tmp" + id + " = alloca " + this.format.typeName(values[value.right].typeName, rows) + " ";
-        if (methodStart >= 0) { methodSlots = methodSlots + temp; }
-        else { slots = slots + temp; }
-      }
-      if (value.op == "length") {
-        let collection = values[value.left].typeName;
-        if (collection.startsWith("Array:")) { name = this.format.arrayLength(collection); }
+        if (op == "region:open") {
+          regions = true;
+          fallible = true;
+          slots = slots + "%region" + id + " = alloca ptr store ptr null, ptr %region" + id + " ";
+          cleanup = cleanup + "%close" + id + " = load ptr, ptr %region" + id + " call void @naxus_region_close(ptr %close" + id + ") ";
+          trapCleanup = trapCleanup + "%end" + id + " = load ptr, ptr %region" + id + " call void @naxus_region_close(ptr %end" + id + ") ";
+        }
+        if (op == "region:get") { slots = slots + "%row" + id + " = alloca " + this.format.typeName(value.typeName, rows) + " "; }
+        if (op == "region:insert") { slots = slots + "%row" + id + " = alloca " + this.format.typeName(values[value.right].typeName, rows) + " "; }
+        if (op == "region:map") {
+          maps = true;
+          slots = slots + "%map" + id + " = alloca ptr store ptr null, ptr %map" + id + " ";
+          cleanup = "%freeMap" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %freeMap" + id + ") " + cleanup;
+          trapCleanup = "%badMap" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %badMap" + id + ") " + trapCleanup;
+        }
+        if (op == "map:new") {
+          maps = true;
+          fallible = true;
+          let storage = "%map" + id + " = alloca ptr store ptr null, ptr %map" + id + " ";
+          let release = "%freeMap" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %freeMap" + id + ") ";
+          let unwind = "%badMap" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %badMap" + id + ") ";
+          if (methodStart >= 0) {
+            slotParts.add(storage);
+            methodCleanup = methodCleanup + release;
+            methodUnwind = methodUnwind + unwind;
+          } else {
+            slots = slots + storage;
+            cleanup = cleanup + release;
+            trapCleanup = trapCleanup + unwind;
+          }
+        }
+        if (op.startsWith("map:")) {
+          if (op != "map:new") {
+            let temp = "%pair" + id + " = alloca { double, double } ";
+            if (methodStart >= 0) { slotParts.add(temp); }
+            else { slots = slots + temp; }
+          }
+        }
+        if (op.startsWith("dec:")) {
+          producesText = true;
+          let status = "%status" + id + " = alloca i32 ";
+          if (methodStart >= 0) { slotParts.add(status); }
+          else { slots = slots + status; }
+        }
+        if (op.startsWith("text:")) {
+          textRuntime = true;
+          if (value.typeName == "string") { producesText = true; }
+        }
+        if (op.startsWith("borrow:")) { objects = true; fallible = true; }
+        if (op.startsWith("invoke:")) { producesText = true; }
+        if (producesText) {
+          objects = true;
+          fallible = true;
+          let textResult = this.format.stringVariant(rows, value.typeName);
+          if (value.typeName == "string") { textResult = true; }
+          if (textResult) {
+            returnedText = true;
+            let index = entrySaved;
+            if (methodStart >= 0) { index = methodSaved; methodSaved = methodSaved + 1; }
+            else { entrySaved = entrySaved + 1; }
+            let alloc = "";
+            let release = "";
+            let unwind = "";
+            if (index < scalarSlots) {
+              alloc = "%saved" + id + " = alloca ptr store ptr null, ptr %saved" + id + " ";
+              release = "%release" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %release" + id + ") ";
+              unwind = "%unwind" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %unwind" + id + ") ";
+            } else {
+              frames = true;
+              alloc = this.cleanup.textSlot(id, index - scalarSlots);
+            }
+            if (methodStart >= 0) {
+              slotParts.add(alloc);
+              if (release != "") {
+                methodCleanup = methodCleanup + release;
+                methodUnwind = methodUnwind + unwind;
+              }
+            } else {
+              slots = slots + alloc;
+              if (release != "") {
+                cleanup = cleanup + release;
+                trapCleanup = trapCleanup + unwind;
+              }
+            }
+          }
+        }
+        if (op == "native:nx_path_canonical") { path = true; }
+        if (op.startsWith("native:nx_io_")) { io = true; }
+        if (op.startsWith("native:nx_test_")) { tests = true; }
+        if (op.startsWith("native:nx_bootstrap_")) { backend = true; }
+        if (op == "file field") { io = true; }
+        if (op == "read") {
+          io = true;
+          slotParts.add("%text" + id + " = alloca ptr store ptr null, ptr %text" + id + " ");
+          methodCleanup = methodCleanup + "%normal" + id + " = load ptr, ptr %text" + id + " call void @naxus_string_free(ptr %normal" + id + ") ";
+          methodUnwind = methodUnwind + "%unwind" + id + " = load ptr, ptr %text" + id + " call void @naxus_string_free(ptr %unwind" + id + ") ";
+        }
+        if (op == "close") { io = true; }
+        if (op == "status") { io = true; }
+        if (op.startsWith("throw:")) {
+          let phase = op.substring(6, op.length());
+          for (let prior = 0; prior < i; prior = prior + 1) {
+            if (values[prior].typeName == value.typeName) {
+              if (values[prior].op.startsWith("prefix:")) {
+                phase = values[prior].op.substring(7, values[prior].op.length());
+              }
+            }
+          }
+          header = header + this.literals.literal("@phase" + id, phase);
+          header = header + "@view" + id + " = private constant { ptr, i64 } { ptr @phase" + id + ", i64 " + this.format.id(phase.byteOffset(phase.length())) + " } ";
+        }
+        if (op.startsWith("catch:")) {
+          if (op == "catch:IoError") {
+            if (ioError) {
+              cases = cases + "i32 " + this.format.id(i + 1) + ", label %catch" + id + " ";
+              handlers = handlers + "catch" + id + ": %msg = load ptr, ptr %phase %pathslot = getelementptr %row.IoError, ptr %phase, i32 0, i32 1 %path = load ptr, ptr %pathslot ";
+              handlers = handlers + "call void @naxus_console_log_string(ptr %msg) call void @naxus_console_log_string(ptr %path) ";
+              handlers = handlers + "%result" + id + " = fptosi double " + value.typeName + " to i32 store i32 %result" + id + ", ptr %code br label %handled ";
+            }
+          } else {
+            cases = cases + "i32 " + this.format.id(i + 1) + ", label %catch" + id + " ";
+            handlers = handlers + "catch" + id + ": ";
+            if (op != "catch:DecimalError") { handlers = handlers + "call void @naxus_console_log_string(ptr %phase) "; }
+            handlers = handlers + "call void @naxus_console_log_int(i64 %offset) ";
+            handlers = handlers + "%result" + id + " = fptosi double " + value.typeName + " to i32 store i32 %result" + id + ", ptr %code br label %handled ";
+          }
+        }
+        if (op.startsWith("method:")) {
+          methodStart = i;
+          methodSaved = 0;
+          slotStart = slotParts.length();
+          methodCleanup = "";
+          methodUnwind = "";
+          parameters = "";
+          if (value.typeName == "string") { returnedText = true; }
+        }
+        if (op == "parameter") {
+          name = "%arg" + id;
+          parameters = parameters + ", " + this.format.typeName(value.typeName, rows) + " " + name;
+        }
+        if (op == "finish") {
+          let methodSlots = this.joinPieces(slotParts, slotStart, slotParts.length());
+          if (methodSaved > scalarSlots) {
+            let size = methodSaved - scalarSlots;
+            methodSlots = this.cleanup.textFrame(size) + methodSlots;
+            methodCleanup = methodCleanup + this.cleanup.releaseFrame(size);
+            methodUnwind = methodUnwind + this.cleanup.releaseFrame(size);
+          }
+          let symbol = values[methodStart].op;
+          let ty = this.format.typeName(value.typeName, rows);
+          if (this.records.owns(rows, value.typeName)) { parameters = parameters + ", ptr %recordOut"; }
+          if (value.typeName.startsWith("Array:")) { parameters = parameters + ", ptr %output"; }
+          let piece = "define internal " + ty + " @" + this.format.symbol(symbol.substring(7, symbol.length())) + "(ptr %self" + parameters + ", ptr %failed) { entry: " + methodSlots;
+          if (coverage) { piece = piece + "call void @nx_test_cover(i64 " + this.format.id(methodStart) + ") "; }
+          if (ty != "void") { piece = piece + "%answer = alloca " + ty + " "; }
+          let chunks = new List<string> {};
+          for (let k = methodStart + 1; k < i; k = k + 1) {
+            if (values[k].op == "threads:begin") { k = this.workerEnd(values, k); }
+            if (values[k].op == "rx:input") {
+              for (; values[k].op != "rx:callback"; k = k + 1) {}
+            } else {
+              let chunk = this.instructions.instruction(values, k, operands, rows, dropFields);
+              if (chunk != "") { chunks.add(chunk); }
+            }
+          }
+          piece = piece + this.joinPieces(chunks, 0, chunks.length());
+          if (ty == "void") {
+            piece = piece + methodCleanup + "ret void propagate: " + methodUnwind + "ret void ";
+          } else {
+            piece = piece + "store " + ty + " " + operands[value.right] + ", ptr %answer br label %return return: %value = load " + ty + ", ptr %answer ";
+            let result = "%value";
+            if (this.records.owns(rows, value.typeName)) {
+              piece = piece + this.cleanup.storeRecord("%recordOut", "%value", "result" + id, value.typeName);
+              piece = piece + "%copiedRow = load " + ty + ", ptr %recordOut ";
+              result = "%copiedRow";
+            }
+            if (value.typeName.startsWith("Array:")) {
+              let array = this.format.arrayType(value.typeName);
+              piece = piece + "%copy = load " + array + ", ptr %value store " + array + " %copy, ptr %output ";
+              result = "%output";
+            }
+            if (value.typeName == "string") {
+              piece = piece + "%copy = call ptr @naxus_string_dup(ptr %value) %copied = icmp ne ptr %copy, null br i1 %copied, label %copiedok, label %oom copiedok: ";
+              result = "%copy";
+            }
+            if (this.format.stringVariant(rows, value.typeName)) {
+              piece = piece + "%source = extractvalue " + ty + " %value, 1 %empty = icmp eq ptr %source, null br i1 %empty, label %ready, label %duplicate duplicate: %copy = call ptr @naxus_string_dup(ptr %source) %copied = icmp ne ptr %copy, null br i1 %copied, label %ready, label %oom ready: %payload = phi ptr [ null, %return ], [ %copy, %duplicate ] %packed = insertvalue " + ty + " %value, ptr %payload, 1 ";
+              result = "%packed";
+            }
+            piece = piece + methodCleanup + "ret " + ty + " " + result + " propagate: " + methodUnwind;
+            let recovery = values[methodStart + 1].op;
+            if (recovery.startsWith("recover:")) {
+              let target = this.format.symbol(recovery.substring(8, recovery.length()));
+              piece = piece + "%ownedError = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 4 %recoverable = load i1, ptr %ownedError br i1 %recoverable, label %recover, label %unhandled recover: ";
+              piece = piece + "%payloadSlot = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 1 %errorRow = load ptr, ptr %payloadSlot %input = load %row.IoError, ptr %errorRow store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed ";
+              piece = piece + "%handled = call ptr @" + target + "(ptr null, %row.IoError %input, ptr %failed) call void @drop.IoError(ptr %errorRow) call void @free(ptr %errorRow) ret ptr %handled unhandled: ";
+            }
+            piece = piece + "ret " + ty + " zeroinitializer ";
+          }
+          piece = piece + "oom: %cause = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 -1, ptr %cause store i1 true, ptr %failed br label %propagate bounds: store i1 true, ptr %failed br label %propagate trap: call void @llvm.trap() unreachable } ";
+          if (split) {
+            let splitName = this.format.symbol(symbol.substring(7, symbol.length()));
+            parts.add(splitName);
+            parts.add("declare " + ty + " @" + splitName + "(ptr %self" + parameters + ", ptr %failed) ");
+            parts.add("define " + piece.substring(16, piece.length()));
+          } else { methods.add(piece); }
+          methodStart = -1;
+          entry = i + 1;
+        }
+        let ownsObject = false;
+        if (op == "object") { ownsObject = true; }
+        if (op.startsWith("invoke:")) {
+          if (value.typeName.startsWith("Object:")) { ownsObject = true; }
+        }
+        if (ownsObject) {
+          objects = true;
+          fallible = true;
+          let storage = "%owned" + id + " = alloca ptr store ptr null, ptr %owned" + id + " ";
+          let drop = "%release" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(dropFields, value.typeName, "%release" + id);
+          let unwind = "%drop" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(dropFields, value.typeName, "%drop" + id);
+          if (methodStart >= 0) {
+            slotParts.add(storage);
+            methodCleanup = methodCleanup + drop;
+            methodUnwind = methodUnwind + unwind;
+          } else {
+            slots = slots + storage;
+            cleanup = cleanup + drop;
+            trapCleanup = trapCleanup + unwind;
+          }
+        }
+        if (op == "variant") {
+          name = this.format.id(value.left);
+          if (this.format.typeName(value.typeName, rows).startsWith("%row.")) { name = "%v" + id; }
+        }
+        if (op == "row") {
+          header = header + this.format.row(rows, value.typeName, value.left);
+          name = "zeroinitializer";
+        }
+        let list = false;
+        if (op == "list") { list = true; }
+        if (op == "json:decode") {
+          list = true;
+          decoding = true;
+          definitions = definitions + this.json.definition(values, i);
+        }
+        if (op.startsWith("invoke:")) {
+          if (value.typeName.startsWith("List:")) { list = true; }
+        }
+        if (list) {
+          lists = true;
+          fallible = true;
+          let element = value.typeName.substring(5, value.typeName.length());
+          if (element == "string") { strings = true; }
+          else {
+            if (op == "list") { header = header + this.format.row(rows, element, value.left); }
+          }
+          let storage = "%owned" + id + " = alloca ptr store ptr null, ptr %owned" + id + " ";
+          let release = "null";
+          if (this.records.owns(rows, element)) { release = "@drop." + element; }
+          let drop = this.cleanup.dropList(element, release, id, "release");
+          let unwind = this.cleanup.dropList(element, release, id, "drop");
+          if (methodStart >= 0) {
+            slotParts.add(storage);
+            methodCleanup = methodCleanup + drop;
+            methodUnwind = methodUnwind + unwind;
+          } else {
+            slots = slots + storage;
+            cleanup = cleanup + drop;
+            trapCleanup = trapCleanup + unwind;
+          }
+        }
+        if (op == "unhandled") { fallible = true; }
+        if (op.startsWith("invoke:")) {
+          if (value.typeName.startsWith("Array:")) {
+            let output = "%output" + id + " = alloca " + this.format.arrayType(value.typeName) + " ";
+            if (methodStart >= 0) { slotParts.add(output); }
+            else { slots = slots + output; }
+          }
+        }
+        let buffer = false;
+        if (op == "array") { buffer = true; }
+        if (op == "native:nx_io_read") { buffer = true; }
+        if (op == "extract") {
+          if (value.typeName.startsWith("Array:")) { buffer = true; }
+        }
+        if (buffer) {
+          let storage = name + " = alloca " + this.format.arrayType(value.typeName) + " ";
+          if (methodStart >= 0) { slotParts.add(storage); }
+          else { slots = slots + storage; }
+        }
+        if (op == "slice") { fallible = true; }
+        if (op == "address") {
+          fallible = true;
+          if (values[value.left].typeName == "List:string") {
+            strings = true;
+            let view = name + " = alloca ptr %string" + id + " = alloca { ptr, i64 } ";
+            if (methodStart >= 0) { slotParts.add(view); }
+            else { slots = slots + view; }
+          }
+        }
+        if (op.startsWith("invoke:")) {
+          if (this.records.owns(rows, value.typeName)) {
+            let ty = this.format.typeName(value.typeName, rows);
+            let storage = "%resultRow" + id + " = alloca " + ty + " store " + ty + " zeroinitializer, ptr %resultRow" + id + " ";
+            let release = "call void @drop." + value.typeName + "(ptr %resultRow" + id + ") ";
+            if (methodStart >= 0) {
+              slotParts.add(storage);
+              methodCleanup = methodCleanup + release;
+              methodUnwind = methodUnwind + release;
+            } else {
+              slots = slots + storage;
+              cleanup = cleanup + release;
+              trapCleanup = trapCleanup + release;
+            }
+          }
+        }
+        if (op == "atomic slot") {
+          let storage = name + " = alloca i64, align 8 ";
+          if (methodStart >= 0) { slotParts.add(storage); }
+          else { slots = slots + storage; }
+        }
+        if (op == "push") {
+          let temp = "%tmp" + id + " = alloca " + this.format.typeName(values[value.right].typeName, rows) + " ";
+          if (methodStart >= 0) { slotParts.add(temp); }
+          else { slots = slots + temp; }
+        }
+        if (op == "length") {
+          let collection = values[value.left].typeName;
+          if (collection.startsWith("Array:")) { name = this.format.arrayLength(collection); }
+        }
       }
       operands.add(name);
     }
@@ -738,13 +797,20 @@ class BodyEmitter {
     }
     header = this.joinPieces(globals, 0, globals.length()) + header;
     if (split) { parts.add(header + definitions); }
-    let ir = main + "%answer = alloca double " + slots;
+    // A generated entry can itself have thousands of calls. Use the same
+    // balanced assembly as a method instead of copying the prefix per call.
+    let entryParts = new List<string> {};
+    entryParts.add(main + "%answer = alloca double " + slots);
     for (let j = entry; j < values.length(); j = j + 1) {
       if (values[j].op == "threads:begin") { j = this.workerEnd(values, j); }
         if (values[j].op == "rx:input") {
           for (; values[j].op != "rx:callback"; j = j + 1) {}
-        } else { ir = ir + this.instructions.instruction(values, j, operands, rows, dropFields); }
+        } else {
+          let chunk = this.instructions.instruction(values, j, operands, rows, dropFields);
+          if (chunk != "") { entryParts.add(chunk); }
+        }
     }
+    let ir = this.joinPieces(entryParts, 0, entryParts.length());
     ir = ir + "store double " + operands[root] + ", ptr %answer br label %return return: %value = load double, ptr %answer ";
     if (hosted) { ir = ir + "store double %value, ptr %out %exit = add i32 0, 0 "; }
     else { ir = ir + "%exit = fptosi double %value to i32 "; }
@@ -768,6 +834,9 @@ class BodyEmitter {
       ir = ir + "bounds: call void @naxus_report_error(i32 4) br label %cleanup ";
       ir = ir + "cleanup: %status = phi i32 [ %exit, %success ], [ 1, %oom ], [ 1, %bounds ]" + caught + " " + cleanup + "ret i32 %status }";
     } else { ir = ir + "ret i32 %exit }"; }
-    return header + definitions + this.joinPieces(methods, 0, methods.length()) + ir;
+    // Include the entry in the balanced join to avoid retaining a second
+    // complete module just to append its final function.
+    methods.add(ir);
+    return header + definitions + this.joinPieces(methods, 0, methods.length());
   }
 }

@@ -45,9 +45,16 @@ def check(folder, fixture, expected):
         subprocess.run(["llvm-as", ir, "-o", "/dev/null"], check=True)
         if fixture == "temporaries" and profile != "rust":
             code = ir.read_text()
+            assert code.count("define internal void @nx.text.replace(ptr %slot, ptr %new) noinline") == 1
+            assert "call void @nx.text.replace(ptr %saved" in code
+            assert "call void @nx.text.replace(ptr %v" in code
             assert code.count("define internal void @nx.temps.release(") == 1
             assert code.count("%temporaries = alloca") == 2
             assert code.count("call void @nx.temps.release(") >= 3
+        if fixture == "records" and profile != "rust":
+            code = ir.read_text()
+            for row in ("Declaration", "ImportEdge"):
+                assert code.count(f"define internal void @drop.{row}(ptr %row) noinline") == 1
         flags = ["-O2" if profile == "release" else "-O0"]
         if profile == "debug":
             instrument(ir)

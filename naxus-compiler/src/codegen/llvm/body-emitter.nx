@@ -679,6 +679,7 @@ class BodyEmitter {
       returnedText = true;
     }
     if (returnedText) {
+      definitions = definitions + this.cleanup.replaceHelper();
       if (io == false) { header = header + "declare ptr @naxus_string_dup(ptr) declare void @naxus_string_free(ptr) "; }
     }
     if (textFields) {

@@ -1,14 +1,15 @@
 class Numbers {
+  // LLVM names use nonnegative decimal indices. Append two digits per
+  // step, retaining the leading zero in every pair except the first.
   decimal(value: int): string {
-    let digits = "0123456789";
-    let n = value;
-    let result = "";
-    for (let more = true; more; ) {
-      let digit = n % 10;
-      result = digits.substring(digit, digit + 1) + result;
-      n = n / 10;
-      more = n > 0;
+    if (value < 10) {
+      let digits = "0123456789";
+      return digits.substring(value, value + 1);
     }
-    return result;
+    let pairs = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899";
+    let at = (value % 100) * 2;
+    let suffix = pairs.substring(at, at + 2);
+    if (value < 100) { return suffix; }
+    return this.decimal(value / 100) + suffix;
   }
 }

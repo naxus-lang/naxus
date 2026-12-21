@@ -27,6 +27,7 @@ def build_archives(sdk):
     # Keep object boundaries so ld can select the members used by the IR.
     # Both archives come from this SDK's verified runtime snapshot.
     groups = {"core": ("rt.c", "list.c", "map.c", "json.c"),
+              "host": ("io.c", "process.c", "path.c", "bootstrap.c"),
               "tasks": ("tasks.c", "switch.S", "reactive.c", "observers.c")}
     with TemporaryDirectory(prefix="naxus-archives-") as d:
         for level, suffix in ((0, "_debug"), (2, "")):

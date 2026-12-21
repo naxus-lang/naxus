@@ -4,6 +4,12 @@ class App {
     for (let i = 0; i < repeat; i = i + 1) {
       text = part + "a" + part + "b" + part + "c" + part + "d" + part + "e" + part + "f";
     }
+    // Replacing a local must acquire the new value before freeing the old.
+    text = text;
+    if (repeat > 0) {
+      let copy = text;
+      text = copy;
+    }
     return text;
   }
 

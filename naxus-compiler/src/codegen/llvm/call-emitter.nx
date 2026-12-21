@@ -33,7 +33,7 @@ class CallEmitter {
     let error = "oom";
     if (method == "substring") { error = "bounds"; }
     let value = name + " = call ptr" + call + "%ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, error);
-    return value + "%old" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %old" + id + ") store ptr " + name + ", ptr %saved" + id + " ";
+    return value + this.cleanup.replaceString("%saved" + id, name);
   }
 
   nativeCall(v: CheckedValue, values: List<CheckedValue>, operands: List<string>, rows: List<string>, name: string, id: string): string {

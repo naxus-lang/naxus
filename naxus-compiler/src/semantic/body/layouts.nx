@@ -62,9 +62,14 @@ class Layouts {
           if (owned) { description = "layout:" + layout; }
           if (description != "") {
             let seen = false;
-            for (let k = 0; k < values.length(); k = k + 1) {
-              if (values[k].typeName == field.owner) {
-                if (values[k].op == description) { seen = true; }
+            // Layouts are emitted between methods. A finish instruction
+            // points back to its method header, so skip the whole body.
+            for (let k = values.length() - 1; k >= 0; k = k - 1) {
+              if (values[k].op == "finish") { k = values[k].left; }
+              else {
+                if (values[k].typeName == field.owner) {
+                  if (values[k].op == description) { seen = true; k = 0; }
+                }
               }
             }
             if (seen == false) {

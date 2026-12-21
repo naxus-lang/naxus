@@ -46,10 +46,12 @@ class ObjectMethods {
           if (item.typeName == "") {
             let key = "method:" + item.owner.substring(7, item.owner.length()) + item.name;
             let found = false;
-            for (let j = 0; j < values.length(); j = j + 1) {
+            for (let j = values.length() - 1; j >= 0; j = j - 1) {
+              if (values[j].op == "finish") { j = values[j].left; }
               if (values[j].op == key) {
                 members[i] = new Member { owner: item.owner, name: item.name, typeName: values[j].typeName, position: item.position };
                 found = true;
+                j = 0;
               }
             }
             if (found == false) { return false; }
@@ -510,9 +512,9 @@ class ObjectMethods {
         // Resolve an imported result in its declaring file. Callers also
         // need the returned object's signatures for inferred locals.
         for (let j = 0; j < fields.length(); j = j + 1) {
-          let target = fields[j];
-          if (target.owner == "import:object") {
-            if (target.name == result) {
+          if (fields[j].owner == "import:object") {
+            if (fields[j].name == result) {
+              let target = fields[j];
               result = target.typeName;
               let known = false;
               for (let k = 0; k < fields.length(); k = k + 1) {
@@ -643,9 +645,9 @@ class ObjectMethods {
         let token = tokens[nodes[item.left].token];
         let name = source.substring(token.start, token.end);
         for (let k = 0; k < fields.length(); k = k + 1) {
-          let target = fields[k];
-          if (target.owner == "import:object") {
-            if (target.name == name) {
+          if (fields[k].owner == "import:object") {
+            if (fields[k].name == name) {
+              let target = fields[k];
               let known = false;
               for (let j = 0; j < fields.length(); j = j + 1) {
                 if (fields[j].owner == target.typeName) { known = true; }
@@ -665,7 +667,9 @@ class ObjectMethods {
       fields.add(size);
     }
     let prefix = "method:" + owner.substring(7, owner.length()) + ".";
-    for (let j = 0; j < values.length(); j = j + 1) {
+    // The finish operand links directly to the method header.
+    for (let j = values.length() - 1; j >= 0; j = j - 1) {
+      if (values[j].op == "finish") { j = values[j].left; }
       if (values[j].op.startsWith(prefix)) { return this.publish(owner, members, values); }
     }
     for (let j = 0; j < fields.length(); j = j + 1) {

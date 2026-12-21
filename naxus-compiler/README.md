@@ -87,7 +87,7 @@ compiler, which then recompiles itself with the current code generator. The
 test compares its IR, object and executable against both Debug stages.
 The offline installation test uses a temporary home and private mise directories.
 The development SDK contains the Release Stage 3 executable, SDK runtime inputs,
-precompiled core and task archives for -O0 and -O2, templates and a matching LSP server.
+precompiled core, host and task archives for -O0 and -O2, templates and a matching LSP server.
 Stage 3 also builds the [one-shot editor](src/cli/editor/main.nx) from the same source
 snapshot. It shares [request handling](src/cli/editor-cli.nx) with `naxus editor`.
 The SDK links its object with a read-only host and records its digest in

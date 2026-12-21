@@ -43,9 +43,20 @@ class CleanupEmitter {
     return copy + move + "call void @drop." + kind + "(ptr " + slot + ") store " + ty + " %data" + id + ", ptr " + slot + " ";
   }
 
+  // Keep the owner address visible to LLVM. Promoting every slot to an
+  // independent SSA value makes large methods merge all owners on each
+  // failure edge. The caller acquires the new value before releasing the old.
+  replaceHelper(): string {
+    return "define internal void @nx.text.replace(ptr %slot, ptr %new) noinline { %prior = load ptr, ptr %slot call void @naxus_string_free(ptr %prior) store ptr %new, ptr %slot ret void } ";
+  }
+
+  replaceString(slot: string, value: string): string {
+    return "call void @nx.text.replace(ptr " + slot + ", ptr " + value + ") ";
+  }
+
   storeString(slot: string, source: string, id: string): string {
     let copy = "%copy" + id + " = call ptr @naxus_string_dup(ptr " + source + ") %ok" + id + " = icmp ne ptr %copy" + id + ", null" + this.guard(id, "oom");
-    return copy + "%prior" + id + " = load ptr, ptr " + slot + " call void @naxus_string_free(ptr %prior" + id + ") store ptr %copy" + id + ", ptr " + slot + " ";
+    return copy + this.replaceString(slot, "%copy" + id);
   }
 
   dropObject(fields: List<CheckedValue>, kind: string, name: string): string {

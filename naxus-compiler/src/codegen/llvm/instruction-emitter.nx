@@ -70,22 +70,34 @@ class InstructionEmitter {
   }
 
   instruction(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>): string {
+    // Avoid setting up the full lowering frame for constants, argument
+    // chains and loads. These are frequent and need no scratch owners.
+    let op = values[index].op;
+    if (op == "argument") { return ""; }
+    if (op == "range") { return ""; }
+    if (op == "field slot") { return ""; }
+    if (op == "row") { return ""; }
+    if (op == "threads:end") { return ""; }
+    if (op.startsWith("threads:")) { return this.workers.instruction(values, index, operands, rows); }
+    if (op == "argc") { return operands[index] + " = call i64 @nx_process_count() "; }
+    if (op == "argv") { return operands[index] + " = call ptr @nx_process_arg(i64 " + operands[values[index].left] + ") "; }
+    if (op == "loop") { return this.control(values[index], this.format.id(index), operands); }
+    if (op.startsWith("native:")) { return this.calls.nativeCall(values[index], values, operands, rows, operands[index], this.format.id(index)); }
+    let left = values[index].left;
+    if (left < 0) { return ""; }
+    if (op == "load") { return operands[index] + " = load " + this.format.typeName(values[index].typeName, rows) + ", ptr " + operands[left] + " "; }
+    if (op.startsWith("text:")) { return this.calls.textCall(values[index], values, operands, operands[index], this.format.id(index)); }
+    return this.lower(values, index, operands, rows, dropFields);
+  }
+
+  lower(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>): string {
     let v = values[index];
     let op = v.op;
     let id = this.format.id(index);
     let name = operands[index];
     let assign = name + " = ";
-    if (op == "threads:end") { return ""; }
-    if (op.startsWith("threads:")) { return this.workers.instruction(values, index, operands, rows); }
-    if (op == "argc") { return assign + "call i64 @nx_process_count() "; }
-    if (op == "argv") { return assign + "call ptr @nx_process_arg(i64 " + operands[v.left] + ") "; }
-    if (op == "loop") { return this.control(v, id, operands); }
-    if (op.startsWith("native:")) { return this.calls.nativeCall(v, values, operands, rows, name, id); }
-    if (v.left < 0) { return ""; }
     if (op.startsWith("c:")) { return this.foreign.call(values, index, operands, rows); }
     if (op == "transfer") { return "store ptr null, ptr %owned" + this.format.id(v.left) + " "; }
-    if (op == "argument") { return ""; }
-    if (op == "range") { return ""; }
     if (op == "variant") {
       let ty = this.format.typeName(v.typeName, rows);
       if (ty.startsWith("%row.")) { return assign + "insertvalue " + ty + " zeroinitializer, i64 " + this.format.id(v.left) + ", 0 "; }
@@ -108,8 +120,6 @@ class InstructionEmitter {
       return assign + "ptrtoint ptr getelementptr (" + path + ") to i64 ";
     }
     if (op == "float int") { return assign + "call i64 @llvm.fptosi.sat.i64.f32(float " + operands[v.left] + ") "; }
-    if (op == "field slot") { return ""; }
-    if (op == "row") { return ""; }
     if (op == "object") {
       let old = "%old" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(dropFields, v.typeName, "%old" + id);
       return old + assign + "call ptr @malloc(i64 " + this.format.id(v.left * 8) + ") store ptr " + name + ", ptr %owned" + id + " %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom") + "store [" + this.format.id(v.left) + " x i64] zeroinitializer, ptr " + name + " ";
@@ -265,7 +275,7 @@ class InstructionEmitter {
       call = call + "%ok" + id + " = icmp ne ptr " + name + ", null br i1 %ok" + id + ", label %next" + id + ", label %bad" + id + " bad" + id + ": ";
       call = call + "%error" + id + " = load i32, ptr %status" + id + " %reason" + id + " = zext i32 %error" + id + " to i64 %offset" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 2 store i64 %reason" + id + ", ptr %offset" + id + " ";
       call = call + "%tag" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 " + this.format.id(tag) + ", ptr %tag" + id + " store i1 true, ptr %failed br label %propagate next" + id + ": ";
-      return call + "%previous" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %previous" + id + ") store ptr " + name + ", ptr %saved" + id + " ";
+      return call + this.cleanup.replaceString("%saved" + id, name);
     }
     if (op == "json:ok") { return assign + "icmp ne ptr " + a + ", null "; }
     if (op == "json:decode") {
@@ -301,7 +311,7 @@ class InstructionEmitter {
       let read = "%borrow" + id + " = call ptr @naxus_kv_get(ptr " + a + ") ";
       if (op == "map:get") { read = "%borrow" + id + " = call ptr @naxus_map_get_string(ptr " + a + ", ptr " + operands[v.right] + ") "; }
       let copy = assign + "call ptr @naxus_string_dup(ptr %borrow" + id + ") ";
-      let saved = "%previous" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %previous" + id + ") store ptr " + name + ", ptr %saved" + id + " ";
+      let saved = this.cleanup.replaceString("%saved" + id, name);
       return read + copy + saved + "%ok" + id + " = icmp ne ptr " + name + ", null br i1 %ok" + id + ", label %next" + id + ", label %oom next" + id + ": ";
     }
     if (op == "atomic slot") {
@@ -353,10 +363,10 @@ class InstructionEmitter {
       if (kind == "void") { lhs = ""; }
       let call = lhs + "call " + kind + " @" + this.format.symbol(method) + "(ptr " + a + arguments + ", ptr %failed) %threw" + id + " = load i1, ptr %failed br i1 %threw" + id + ", label %propagate, label %next" + id + " next" + id + ": ";
       if (this.format.stringVariant(rows, v.typeName)) {
-        call = call + "%line" + id + " = extractvalue " + kind + " " + name + ", 1 %previous" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %previous" + id + ") store ptr %line" + id + ", ptr %saved" + id + " ";
+        call = call + "%line" + id + " = extractvalue " + kind + " " + name + ", 1 " + this.cleanup.replaceString("%saved" + id, "%line" + id);
       }
       if (v.typeName == "string") {
-        call = call + "%previous" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %previous" + id + ") store ptr " + name + ", ptr %saved" + id + " ";
+        call = call + this.cleanup.replaceString("%saved" + id, name);
       }
       if (op.startsWith("borrow:")) { return call; }
       if (v.typeName.startsWith("Object:")) {
@@ -397,12 +407,10 @@ class InstructionEmitter {
       payload = payload + "%tag" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 " + this.format.id(tag) + ", ptr %tag" + id + " ";
       return payload + "store i1 true, ptr %failed br label %propagate unreachable" + id + ": ";
     }
-    if (op.startsWith("text:")) { return this.calls.textCall(v, values, operands, name, id); }
     if (op == "local") {
       if (this.records.owns(rows, v.typeName)) { return this.cleanup.storeRecord(name, a, id, v.typeName); }
       if (v.typeName == "string") { return "store [3 x i64] zeroinitializer, ptr %cursor" + id + " " + this.cleanup.storeString(name, a, id); }
       return "store " + kind + " " + a + ", ptr " + name + " "; }
-    if (op == "load") { return assign + "load " + kind + ", ptr " + a + " "; }
     if (op == "extract") {
       let extract = "extractvalue " + this.format.typeName(source, rows) + " " + a + ", " + this.format.id(v.right) + " ";
       if (v.typeName.startsWith("Array:")) {

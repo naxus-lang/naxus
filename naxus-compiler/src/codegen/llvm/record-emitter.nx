@@ -60,7 +60,8 @@ class RecordEmitter {
     }
     let result = ty + " = type { " + types + " } ";
     if (drop == "") { return result; }
-    result = result + "define internal void @drop." + name + "(ptr %row) { " + drop + "ret void } ";
+    // Keeping the drop out of line also bounds live fields at error joins.
+    result = result + "define internal void @drop." + name + "(ptr %row) noinline { " + drop + "ret void } ";
     // Clear all fields first so rollback can use the normal drop operation.
     result = result + "define internal ptr @copy." + name + "(" + ty + " %source) { ";
     result = result + "%row = call ptr @malloc(i64 ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64)) ";

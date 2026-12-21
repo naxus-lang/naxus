@@ -27,6 +27,22 @@ def execute(binary, entry, tmp, name, status, stdout):
     return ir.read_text()
 
 
+def check_decimal_indices(binary, tmp):
+    # Cover every digit pair, zero padding and transitions across powers of ten.
+    (tmp / "numbers.nx").write_bytes((PROJECT / "src/codegen/llvm/numbers.nx").read_bytes())
+    entry = tmp / "main.nx"
+    indices = [100, 101, 109, 999, 1000, 10001, 1000000, 2147483647]
+    entry.write_text("import { Numbers } from './numbers.nx';\n"
+                     "class App { constructor(private numbers: Numbers) {} run() {\n"
+                     "for (let i = 0; i < 100; i = i + 1) { console.log(this.numbers.decimal(i)); }\n"
+                     + "".join(f"console.log(this.numbers.decimal({n}));\n" for n in indices)
+                     + "return 0.0; } }")
+    ir, exe = tmp / "decimal.ll", tmp / "decimal"
+    run(binary, "compile", entry, ROOT / "packages", ir)
+    run("clang", "-Wno-override-module", "-O2", ir, ROOT / "runtime/naxus_rt.c", "-o", exe)
+    assert run(exe).splitlines() == [str(n) for n in [*range(100), *indices]]
+
+
 def check_scopes(tmp):
     from scripts.compatibility.compat import survey
 
@@ -86,5 +102,7 @@ if __name__ == "__main__":
         check_scopes(Path(tmp).resolve())
     for profile in ("debug", "release"):
         with TemporaryDirectory() as tmp:
-            check(PROJECT / "out" / profile / "naxus", Path(tmp).resolve())
+            binary = PROJECT / "out" / profile / "naxus"
+            check(binary, Path(tmp).resolve())
+            check_decimal_indices(binary, Path(tmp).resolve())
         print(f"{profile}: llvm-as, native O0/O2, DI, diagnostics and no IR on failure passed")

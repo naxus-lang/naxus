@@ -84,6 +84,7 @@ class ClangLinker {
     // Each archive must match the requested optimization level. A source
     // SDK, an older SDK or a custom optimization level can still build.
     let core = runtime + "rt.c";
+    let hostUnits = io + "|" + process + "|" + path + "|" + backend;
     let suffix = "";
     if (level == 0) { suffix = "_debug.a"; }
     if (level == 2) { suffix = ".a"; }
@@ -95,6 +96,10 @@ class ClangLinker {
         mapUnit = "";
         jsonUnit = "";
       }
+      if (hostUnits != "|||") {
+        let hostArchive = root + "/lib/libnaxus_host" + suffix;
+        if (this.host.exists(hostArchive)) { hostUnits = hostArchive; }
+      }
       if (tasks != "") {
         let group = root + "/lib/libnaxus_tasks" + suffix;
         if (this.host.exists(group)) {
@@ -105,7 +110,7 @@ class ClangLinker {
         }
       }
     }
-    let inputs = core + "|" + list + "|" + io + "|" + process + "|" + path + "|" + backend;
+    let inputs = core + "|" + list + "|" + hostUnits;
     inputs = inputs + "|" + kv + "|" + mapUnit + "|" + jsonUnit + "|" + tasks + "|" + stack;
     inputs = inputs + "|" + threads + "|" + memory + "|" + reactive + "|" + observers;
     inputs = inputs + "|" + application + "|" + http + "|" + web + "|" + streams;

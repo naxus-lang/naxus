@@ -71,7 +71,28 @@ def check_archives(sdk, tmp):
             fallback = dest.with_name(dest.name + "-source")
             subprocess.run([*args[:3], source_sdk, fallback, *args[5:]], check=True, timeout=60)
             assert subprocess.check_output([fallback / "naxus"], timeout=10) == out
-    print("Debug and Release task archives matched both source-only builds")
+    # I/O uses the host archive, without pulling the compiler or task runtime
+    # into the application. Compare file contents with a source-only SDK.
+    packet = bytes(range(256)) * 23
+    for release in (False, True):
+        for root in (sdk, source_sdk):
+            dest = tmp / f"io-{root.name}-{release}"
+            args = [sdk / "bin/naxus", "build", ROOT / "examples/io/main.nx", root, dest]
+            if release:
+                args.append("--release")
+            run = subprocess.run(args, check=True, text=True, capture_output=True, timeout=60,
+                                 env={**os.environ, "NAXUS_BOOTSTRAP_TRACE": "1"})
+            link = next(row.split("\t") for row in run.stderr.splitlines() if row.startswith("link\t"))
+            suffix = ".a" if release else "_debug.a"
+            assert ("-liconv" in link and
+                    (str(root / "lib" / ("libnaxus_host" + suffix)) in link) == (root == sdk)), link
+            assert any(arg.endswith("/naxus_io.c") for arg in link) == (root == source_sdk), link
+            symbols = subprocess.check_output(["/usr/bin/nm", dest / "naxus"])
+            assert b"_nx_bootstrap_" not in symbols and b"_nx_tasks_" not in symbols
+            (dest / "packet.bin").write_bytes(packet)
+            subprocess.run([dest / "naxus"], cwd=dest, timeout=10, check=True)
+            assert (dest / "copy.bin").read_bytes() == packet
+    print("Debug and Release host and task archives matched source-only builds")
 
 
 def check(sdk, tmp):

@@ -24,3 +24,7 @@ Check private fields, receiver borrows, moved locals and native handle initializ
 - [Object fields and method declarations](body/object-methods.nx), [Move and borrow checks](body/method-body.nx), [Local slots](body/local.nx), [Native signatures](body/native-bindings.nx)
 - [Move and unwind](../../../scripts/bootstrap/test-values.py), [Returned handle fixture](../../../scripts/bootstrap/fixtures/returned/main.nx), [Handles and descriptor counts](../../../scripts/bootstrap/test-effects.py)
 - [ADR 0033](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0033-runtime-object.md), [ADR 0055](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0055-file-io-and-native-ownership.md)
+
+## Completed method lookup
+
+The `finish` instruction points to the method header through its left operand. When looking for a layout or a published method, the checker walks backwards and skips each completed body. Layout declarations occur outside those bodies. Look up overloads by the full method name, including the parameter suffix.

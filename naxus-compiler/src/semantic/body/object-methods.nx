@@ -1,3 +1,5 @@
+import { ScalarBodies } from './scalar-bodies.nx';
+import { CheckedBodies } from './checked-bodies.nx';
 import { BodySyntax } from './body-syntax.nx';
 import { BodyAnalysis } from './body-analysis.nx';
 import { BodyTarget } from './body-target.nx';
@@ -18,14 +20,14 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 // Receiver methods have an implicit borrowed pointer. Collect signatures before
 // checking bodies so a recursive call resolves to the same declaration.
 class ObjectMethods {
-  constructor(private bodies: BodyAnalysis, private properties: ObjectFields, private diagnostics: Diagnostics, private bindings: NativeBindings, private layouts: Layouts) {}
+  constructor(private scalar: ScalarBodies, private bodies: BodyAnalysis, private properties: ObjectFields, private diagnostics: Diagnostics, private bindings: NativeBindings, private layouts: Layouts) {}
 
   reject(graph: SourceGraph, file: int, offset: int, message: string): boolean {
     this.diagnostics.error(graph, file, offset, message);
     return false;
   }
 
-  collect(graph: SourceGraph, signatures: SignatureIndex, file: int, members: List<Member>, values: List<CheckedValue>): boolean {
+  collect(graph: SourceGraph, signatures: SignatureIndex, cache: CheckedBodies, file: int, members: List<Member>, values: List<CheckedValue>): boolean {
     if (this.bindings.collect(graph, file, members) == false) { return this.reject(graph, file, 0, "invalid native bindings"); }
     // The entry has already resolved each injected service to a unique file.
     // Only ordinary classes use this shortcut. Objects and decorated services
@@ -59,7 +61,7 @@ class ObjectMethods {
             }
           }
           if (reused == false) {
-            if (this.readMethods(graph, signatures, edge.target, owner, members, values, -1, true) == false) { return false; }
+            if (this.readMethods(graph, signatures, cache, edge.target, owner, members, values, -1, true) == false) { return false; }
             shared.remember(graph, item, root, members, first, values, before);
           }
         }
@@ -69,7 +71,7 @@ class ObjectMethods {
           if (members[m].owner == owner) { known = true; }
         }
         if (known == false) {
-          if (this.read(graph, signatures, edge.target, owner, members, values) == false) { return false; }
+          if (this.read(graph, signatures, cache, edge.target, owner, members, values) == false) { return false; }
         }
       }
     }
@@ -126,7 +128,7 @@ class ObjectMethods {
 
   // Resolve directory imports at compile time. A bus dispatches by the
   // concrete parameter of handle, independently of the handler class name.
-  bus(graph: SourceGraph, signatures: SignatureIndex, file: int, owner: string, handler: string, members: List<Member>, values: List<CheckedValue>): boolean {
+  bus(graph: SourceGraph, signatures: SignatureIndex, cache: CheckedBodies, file: int, owner: string, handler: string, members: List<Member>, values: List<CheckedValue>): boolean {
     let dispatch = "dispatch:" + owner;
     for (let k = graph.firstImport(file); k >= 0; k = graph.nextImport(k)) {
       let edge = graph.edge(k);
@@ -138,7 +140,7 @@ class ObjectMethods {
         }
         if (known == false) {
           members.add(new Member { owner: "service:field", name: "", typeName: service, position: edge.target });
-          if (this.read(graph, signatures, edge.target, service, members, values) == false) { return false; }
+          if (this.read(graph, signatures, cache, edge.target, service, members, values) == false) { return false; }
         }
         let count = 0;
         for (let m = 0; m < members.length(); m = m + 1) {
@@ -164,8 +166,8 @@ class ObjectMethods {
     return true;
   }
 
-  read(graph: SourceGraph, signatures: SignatureIndex, id: int, owner: string, members: List<Member>, values: List<CheckedValue>): boolean {
-    return this.readMethods(graph, signatures, id, owner, members, values, -1, false);
+  read(graph: SourceGraph, signatures: SignatureIndex, cache: CheckedBodies, id: int, owner: string, members: List<Member>, values: List<CheckedValue>): boolean {
+    return this.readMethods(graph, signatures, cache, id, owner, members, values, -1, false);
   }
 
   injected(members: List<Member>, owner: string): boolean {
@@ -180,7 +182,7 @@ class ObjectMethods {
 
   // Negative means a diagnostic was emitted. A signature that reads
   // another object's inferred result cannot be reused in another context.
-  signature(graph: SourceGraph, signatures: SignatureIndex, id: int, owner: string, source: string, tokens: List<Token>, nodes: List<Node>, i: int, fields: List<Member>, members: List<Member>, dependencies: List<int>, objectImports: List<int>, service: boolean, values: List<CheckedValue>): int {
+  signature(graph: SourceGraph, signatures: SignatureIndex, cache: CheckedBodies, id: int, owner: string, source: string, tokens: List<Token>, nodes: List<Node>, i: int, fields: List<Member>, members: List<Member>, dependencies: List<int>, objectImports: List<int>, service: boolean, values: List<CheckedValue>): int {
     let item = nodes[i];
     let contextual = 0;
     let key = tokens[item.token];
@@ -224,7 +226,7 @@ class ObjectMethods {
           // The exported object depends on visibility at this call site.
           contextual = 1;
           let start = fields.length();
-          if (this.read(graph, signatures, target.position, result, fields, values) == false) { return -1; }
+          if (this.read(graph, signatures, cache, target.position, result, fields, values) == false) { return -1; }
           let visible = false;
           for (let k = 0; k < members.length(); k = k + 1) {
             if (members[k].owner == result) { visible = true; }
@@ -292,7 +294,7 @@ class ObjectMethods {
     return false;
   }
 
-  localConstructors(graph: SourceGraph, signatures: SignatureIndex, source: string, tokens: List<Token>, nodes: List<Node>, root: int, fields: List<Member>, objectImports: List<int>, values: List<CheckedValue>): boolean {
+  localConstructors(graph: SourceGraph, signatures: SignatureIndex, cache: CheckedBodies, source: string, tokens: List<Token>, nodes: List<Node>, root: int, fields: List<Member>, objectImports: List<int>, values: List<CheckedValue>): boolean {
     // Constructors used only by local variables need no public signatures.
     if (objectImports.length() == 0) { return true; }
     for (let i = 0; i < root; i = i + 1) {
@@ -305,7 +307,7 @@ class ObjectMethods {
           if (fields[k].name == name) {
             let target = fields[k];
             if (this.hasOwner(fields, target.typeName) == false) {
-              if (this.read(graph, signatures, target.position, target.typeName, fields, values) == false) { return false; }
+              if (this.read(graph, signatures, cache, target.position, target.typeName, fields, values) == false) { return false; }
             }
           }
         }
@@ -315,7 +317,7 @@ class ObjectMethods {
   }
 
   // The entry method is checked by the driver after its helpers are available.
-  readMethods(graph: SourceGraph, signatures: SignatureIndex, id: int, owner: string, members: List<Member>, values: List<CheckedValue>, entryIndex: int, requested: boolean): boolean {
+  readMethods(graph: SourceGraph, signatures: SignatureIndex, cache: CheckedBodies, id: int, owner: string, members: List<Member>, values: List<CheckedValue>, entryIndex: int, requested: boolean): boolean {
     let category = graph.nodeAt(id, graph.declarationRoot(id)).kind;
     let reusable = entryIndex < 0;
     if (category == NodeKind.Decorated) { reusable = false; }
@@ -360,8 +362,8 @@ class ObjectMethods {
         }
       }
       let role = this.role(graph, id);
-      if (role == "Queries") { return this.bus(graph, signatures, id, owner, "QueryHandler", members, values); }
-      if (role == "Commands") { return this.bus(graph, signatures, id, owner, "CommandHandler", members, values); }
+      if (role == "Queries") { return this.bus(graph, signatures, cache, id, owner, "QueryHandler", members, values); }
+      if (role == "Commands") { return this.bus(graph, signatures, cache, id, owner, "CommandHandler", members, values); }
       if (role == "QueryHandler") { root = nodes[root].right; }
       if (role == "CommandHandler") { root = nodes[root].right; }
       if (role == "Shared") { root = nodes[root].right; }
@@ -468,7 +470,7 @@ class ObjectMethods {
       }
       if (method) {
         kind = "method";
-        let contextual = this.signature(graph, signatures, id, owner, source, tokens, nodes, i, fields, members, dependencies, objectImports, service, values);
+        let contextual = this.signature(graph, signatures, cache, id, owner, source, tokens, nodes, i, fields, members, dependencies, objectImports, service, values);
         if (contextual < 0) { return false; }
         if (contextual > 0) { reusable = false; }
       }
@@ -525,7 +527,7 @@ class ObjectMethods {
         }
       }
     }
-    if (this.localConstructors(graph, signatures, source, tokens, nodes, root, fields, objectImports, values) == false) { return false; }
+    if (this.localConstructors(graph, signatures, cache, source, tokens, nodes, root, fields, objectImports, values) == false) { return false; }
     if (service == false) {
       if (position == 0) { return this.reject(graph, id, 0, "expected object fields"); }
       let size = new Member { owner: "storage", name: owner, typeName: "", position: position };
@@ -555,17 +557,35 @@ class ObjectMethods {
         resolved[key] = 1;
         let dependency = fields[key];
         if (this.hasOwner(fields, dependency.typeName) == false) {
-          if (this.read(graph, signatures, dependency.position, dependency.typeName, fields, values) == false) { return false; }
+          if (this.read(graph, signatures, cache, dependency.position, dependency.typeName, fields, values) == false) { return false; }
         }
       }
     }
     if (this.bindings.collect(graph, id, fields) == false) { return this.reject(graph, id, 0, "invalid native bindings"); }
-    let tokenWords = graph.tokenWords(id, 96);
     let beforeMethods = values.length();
-    let syntax = new BodySyntax { source: source, words: tokenWords, tokens: tokens, reason: "", offset: 0 };
-    let target = new BodyTarget { owner: owner, entryIndex: entryIndex, sequence: -1,
-      resultType: "", asynchronous: 0 };
-    if (this.bodies.check(graph, id, target, signatures, declarations, fields, nodes, syntax, values) < 0) { return false; }
+    let eligible = false;
+    let restored = false;
+    if (cache.enabled()) {
+      if (reusable) {
+        eligible = this.scalar.eligible(graph, id, nodes, declarations, owner, fields);
+        if (eligible) {
+          let row = cache.previous(id);
+          restored = this.scalar.restore(row, owner, fields, values);
+          if (restored) { cache.record(id, row, true); }
+        }
+      }
+    }
+    if (restored == false) {
+      let tokenWords = graph.tokenWords(id, 96);
+      let syntax = new BodySyntax { source: source, words: tokenWords, tokens: tokens, reason: "", offset: 0 };
+      let target = new BodyTarget { owner: owner, entryIndex: entryIndex, sequence: -1,
+        resultType: "", asynchronous: 0 };
+      if (this.bodies.check(graph, id, target, signatures, declarations, fields, nodes, syntax, values) < 0) { return false; }
+      if (eligible) {
+        let encoded = this.scalar.encode(values, beforeMethods);
+        if (encoded != "") { cache.record(id, encoded, false); }
+      }
+    }
     if (this.publish(owner, members, signatureStart, values) == false) { return false; }
     if (values.length() > beforeMethods) {
       signatures.save(id, owner, inferred, members, signatureStart, reusable);

@@ -1,3 +1,5 @@
+import { Host } from '../native/host.nx';
+import { SyntaxImage } from './syntax-image.nx';
 import { SyntaxCache } from './syntax-cache.nx';
 import { NodeStream } from '../syntax/ast/node-stream.nx';
 import { Node } from '../syntax/ast/node.nx';
@@ -6,7 +8,7 @@ import { Parser } from '../syntax/parser/parser.nx';
 import { Token } from '../syntax/lexer/token.nx';
 
 class SourceParser {
-  constructor(private stream: NodeStream, private lexer: Lexer, private parser: Parser) {}
+  constructor(private host: Host, private stream: NodeStream, private lexer: Lexer, private parser: Parser) {}
 
   // Do not construct a file-specific key for unrelated driver options.
   matches(key: string, prefix: string, path: string): boolean {
@@ -25,6 +27,10 @@ class SourceParser {
     }
     this.parser.parseInto(tokens, nodes);
     return true;
+  }
+
+  identity(path: string, source: string): string {
+    return this.host.info("digest", this.host.info("digest", path) + source);
   }
 
   // A suite uses a different grammar. Worker trees are valid only for

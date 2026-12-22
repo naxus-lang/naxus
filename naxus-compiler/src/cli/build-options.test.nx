@@ -30,6 +30,23 @@ class BuildOptionsTest {
     Expect.equal(invalid.status, 2);
   }
 
+  @Test("cache explanations require a cached main entry and a single flag")
+  explanations() {
+    let args = new List<string> {};
+    let options = new List<string> {};
+    args.add("compile"); args.add("main.nx"); args.add("--explain-cache");
+    Expect.equal(this.parser.parse(args, options).status, 2);
+    args.add("--incremental");
+    Expect.equal(this.parser.parse(args, options).status, 0);
+    args.add("--entry"); args.add("host");
+    Expect.equal(this.parser.parse(args, options).status, 2);
+    let build = new List<string> {};
+    build.add("build"); build.add("--explain-cache");
+    Expect.equal(this.parser.parse(build, options).status, 0);
+    build.add("--explain-cache");
+    Expect.equal(this.parser.parse(build, options).status, 2);
+  }
+
   @Test("worker limits are explicit and may occur only once")
   workers() {
     let args = new List<string> {};

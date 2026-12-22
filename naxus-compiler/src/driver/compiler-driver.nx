@@ -37,6 +37,7 @@ class CompilerDriver {
     }
     let values = new List<CheckedValue> {};
     let outcome = this.front.request(args[1], packages, options, syntax, values, command, "", 0, "");
+    if (outcome.cached != "") { return this.output.save(args[3], outcome.cached, options); }
     if (outcome.root < 0) { return outcome.status; }
     let result = outcome.root;
     if (command == "split") {

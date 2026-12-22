@@ -1,0 +1,43 @@
+// Common operations use one character. Symbols and decimal literals end
+// with a comma, which cannot occur in a supported spelling.
+object ScalarReader {
+  private row: string;
+  private offset: int;
+
+  more(): boolean { return this.offset < this.row.length(); }
+
+  operation(): string {
+    let start = this.offset;
+    let c = this.row.codePointAt(start);
+    this.offset = start + 1;
+    if (c == 80) { return "parameter"; }
+    if (c == 76) { return "local"; }
+    if (c == 82) { return "load"; }
+    if (c == 65) { return "argument"; }
+    if (c == 70) { return "finish"; }
+    if (c < 48) { return this.row.substring(start, this.offset); }
+    for (; this.offset < this.row.length();) {
+      if (this.row.codePointAt(this.offset) == 44) {
+        this.offset = this.offset + 1;
+        return this.row.substring(start, this.offset - 1);
+      }
+      this.offset = this.offset + 1;
+    }
+    return "";
+  }
+
+  // Base 32. Codes 95..126 continue, 35..66 terminate.
+  operand(): int {
+    let value = 0;
+    for (let i = 0; i < 2; i = i + 1) {
+      let c = this.row.codePointAt(this.offset);
+      if (c < 35) { return -1; }
+      this.offset = this.offset + 1;
+      if (c < 67) { return value * 32 + c - 35; }
+      if (c < 95) { return -1; }
+      if (c > 126) { return -1; }
+      value = c - 95;
+    }
+    return -1;
+  }
+}

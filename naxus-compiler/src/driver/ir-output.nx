@@ -17,6 +17,10 @@ class IrOutput {
     if (measureEmit) { start = this.host.info("clock", ""); }
     let ir = this.projects.compile(key, options, values, result);
     if (measureEmit) { console.log("timing emit ns " + this.host.info("clock", start)); }
+    return this.save(path, ir, options);
+  }
+
+  save(path: string, ir: string, options: List<string>): int {
     if (ir == "") { console.log("unsupported entry"); return 1; }
     if (this.config.get(options, "/no-runtime", "") != "") {
       if (ir.contains("declare ")) { console.log("runtime required"); return 1; }
@@ -29,7 +33,11 @@ class IrOutput {
       if (path.endsWith(".ll") == false) { return 1; }
       if (this.host.perform("absent", path, "", 0) != 0) {
         if (this.host.perform("regular", path, "", 0) != 0) { return 1; }
-        if (this.host.info("hash", path) == this.host.info("digest", ir)) { return 0; }
+        let comparison = this.host.perform("compare", path, ir, 0);
+        if (comparison == 0) { return 0; }
+        if (comparison == 1) {
+          if (this.host.info("hash", path) == this.host.info("digest", ir)) { return 0; }
+        }
       }
       this.files.replaceText(path, ir);
     }

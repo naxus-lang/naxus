@@ -14,6 +14,18 @@ class NativeBuild {
   }
 
   generate(sdk: string, destination: string, level: int, ir: string, values: List<CheckedValue>, extra: string): int {
+    let inputs = this.inputs(sdk, level, values);
+    if (inputs == "") { return 1; }
+    return this.linked(sdk, destination, level, ir, inputs + extra);
+  }
+
+  inputs(sdk: string, level: int, values: List<CheckedValue>): string {
+    let root = this.sdkResolver.resolve(sdk);
+    if (root == "") { console.log("missing SDK"); return ""; }
+    return this.linker.inputs(root, level, values);
+  }
+
+  linked(sdk: string, destination: string, level: int, ir: string, inputs: string): int {
     let root = this.sdkResolver.resolve(sdk);
     if (root == "") { console.log("missing SDK"); return 1; }
     let dir = this.paths.canonical(destination);
@@ -23,6 +35,6 @@ class NativeBuild {
     this.files.writeText(input, ir);
     let status = this.llvm.emit(root, input, objectPath, level);
     if (status != 0) { return status; }
-    return this.linker.link(root, objectPath, dir, level, values, extra);
+    return this.linker.link(objectPath, dir, level, inputs);
   }
 }

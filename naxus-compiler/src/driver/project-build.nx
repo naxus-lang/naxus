@@ -1,3 +1,4 @@
+import { NativeCache } from './native-cache.nx';
 import { IrCache } from './ir-cache.nx';
 import { Host } from '../native/host.nx';
 import { Manifest } from '../project/manifest.nx';
@@ -6,7 +7,7 @@ import { Emitter } from '../codegen/llvm/emitter.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
 
 class ProjectBuild {
-  constructor(private host: Host, private manifest: Manifest, private cache: IrCache, private emitter: Emitter, private native: NativeBuild) {}
+  constructor(private programs: NativeCache, private host: Host, private manifest: Manifest, private cache: IrCache, private emitter: Emitter, private native: NativeBuild) {}
 
   profile(options: List<string>, mode: string): string {
     let base = this.manifest.get(options, "build/output", "out");
@@ -27,10 +28,14 @@ class ProjectBuild {
       let dir = this.profile(options, mode);
       if (this.tree(root, dir, 0) == false) { return 1; }
       targets.add(root + "/" + dir + "/" + name);
+      targets.add(root + "/.naxus/cache/self/native-" + mode);
     }
     if (this.tree(root, ".naxus/cache/self", 0) == false) { return 1; }
     targets.add(root + "/.naxus/cache/self/main.ll");
     targets.add(root + "/.naxus/cache/self/key");
+    targets.add(root + "/.naxus/cache/self/inputs");
+    targets.add(root + "/.naxus/cache/self/syntax");
+    targets.add(root + "/.naxus/cache/self/semantic");
     if (this.tree(root, ".naxus/coverage", 0) == false) { return 1; }
     targets.add(root + "/.naxus/coverage/methods.txt");
     for (let j = 0; j < targets.length(); j = j + 1) {
@@ -57,7 +62,9 @@ class ProjectBuild {
     if (this.host.perform("owned", ir, "", 0) != 0) { return ""; }
     if (this.host.perform("owned", stamp, "", 0) != 0) { return ""; }
     if (key == "") { return ""; }
-    let hit = this.cache.read(ir, stamp, key, options);
+    let digest = this.cache.expected(stamp, key);
+    let hit = this.cache.match(ir, digest);
+    this.cache.report(hit, options);
     if (hit != "") { return hit; }
     return this.cache.publish(dir, ir, stamp, key, this.emitter.configured(values, result, workers, timed));
   }
@@ -72,13 +79,23 @@ class ProjectBuild {
     if (this.host.perform("owned", exe, "", 0) != 0) { console.log("unmanaged output", exe); return 1; }
     let ir = this.compile(key, options, values, result);
     if (ir == "") { return 1; }
-    let stage = this.host.info("stage", root + "/" + dir);
-    if (stage == "") { return 1; }
     let extra = this.manifest.get(options, "/links", "");
-    let status = this.native.generate(args[2], stage, level, ir, values, extra);
-    if (status != 0) { return status; }
-    if (this.tree(root, dir, 0) == false) { return 1; }
-    if (this.host.perform("publish", exe, stage, 0) != 0) { return 1; }
+    let inputs = this.native.inputs(args[2], level, values);
+    if (inputs == "") { return 1; }
+    let cacheDir = root + "/.naxus/cache/self";
+    let record = cacheDir + "/native-" + mode;
+    let id = this.programs.fingerprint(args[2], exe, key, ir, level, inputs, extra);
+    let hit = this.programs.matches(record, exe, id);
+    this.programs.report(hit, options);
+    if (hit == false) {
+      let stage = this.host.info("stage", root + "/" + dir);
+      if (stage == "") { return 1; }
+      let status = this.native.linked(args[2], stage, level, ir, inputs + extra);
+      if (status != 0) { return status; }
+      if (this.tree(root, dir, 0) == false) { return 1; }
+      if (this.tree(root, ".naxus/cache/self", 0) == false) { return 1; }
+      if (this.programs.publish(cacheDir, record, exe, stage, id) == false) { return 1; }
+    }
     if (args[3] == "run") {
       let offset = this.manifest.number(this.manifest.get(options, "/arguments", "0"), 65535);
       return this.host.perform("run", exe, root, offset);

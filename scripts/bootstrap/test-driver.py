@@ -3,6 +3,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -408,6 +409,328 @@ class App {
         assert "unsupported worker loop" in failure, failure
 
 
+def check_dependency_edit(exe, project, env):
+    main = project / "src/main.nx"
+    dep = main.with_name("greeting-service.nx")
+    cache = project / ".naxus/cache/self"
+    binary = project / "out/debug/demo"
+    original = main.read_bytes()
+    before = dep.read_text()
+    assert before.count("Hello, Naxus!") == 1
+    dep.write_text(before.replace("Hello, Naxus!", "Hello, SDK!"))
+
+    def build_and_run():
+        build = subprocess.run([exe, "build", "--timings"], cwd=project, env=env,
+                               capture_output=True, timeout=120)
+        assert build.returncode == 0 and b"IR cache miss" in build.stdout.splitlines(), build
+        output = re.sub(rb"^(?:timing \w+|elapsed) ns \d+\n", b"", build.stdout, flags=re.M)
+        app = subprocess.run([binary], cwd=project, env=env, capture_output=True, timeout=10)
+        assert (app.returncode, app.stdout, app.stderr) == (0, b"Hello, SDK!\n", b""), app
+        assert main.read_bytes() == original
+        return output, build.stderr
+
+    edited = build_and_run()
+    saved = project.parent / "edited"
+    saved.mkdir()
+    (project / "out").rename(saved / "out")
+    cache.rename(saved / "self")
+    clean = build_and_run()
+    assert edited == clean, (edited, clean)
+    assert (saved / "self/main.ll").read_bytes() == (cache / "main.ll").read_bytes()
+    assert (saved / "out/debug/demo").read_bytes() == binary.read_bytes()
+
+
+def check_slice_impact(call, tmp):
+    call("new", "slices", cwd=tmp)
+    project = tmp / "slices"
+    src = project / "src"
+    for folder in ("orders", "reports", "shared", "regional"):
+        (src / folder).mkdir()
+    main = src / "main.nx"
+    orders = src / "orders/orders.nx"
+    price = src / "orders/price.nx"
+    reports = src / "reports/reports.nx"
+    rate = src / "shared/rate.nx"
+    main.write_text("""import { Orders } from './orders/orders.nx';
+import { Reports } from './reports/reports.nx';
+class App {
+  constructor(private orders: Orders, private reports: Reports) {}
+  run() { console.log(this.orders.total() + this.reports.total()); return 0.0; }
+}""")
+    orders.write_text("""import { Price } from './price.nx';
+class Orders {
+  constructor(private price: Price) {}
+  total(): int { return this.price.amount() + 10; }
+}""")
+    price.write_text("""import { Rate } from '../shared/rate.nx';
+class Price {
+  constructor(private rate: Rate) {}
+  amount(): int { return this.rate.value() + 1; }
+}""")
+    reports.write_text("""import { Rate } from '@app/shared/rate';
+class Reports {
+  constructor(private rate: Rate) {}
+  total(): int { return this.rate.value() + this.rate.twice(10); }
+}""")
+    rate.write_text("""class Rate {
+  value(): int { return 2; }
+  twice(x: int): int { let y = x * 2; return y % 99; }
+  longBody(x: int): int { return x + 1 + 2 + 3 + 4 + 5 + 6 + 7 + 8 + 9 + 10 + 11 + 12; }
+}""")
+    binary = project / "out/debug/slices"
+    cache = project / ".naxus/cache/self"
+    image = cache / "syntax"
+    semantic = cache / "semantic"
+
+    def build(answer, *expected, reused=0, hit=False, receivers=0):
+        output = call("build", "--explain-cache", cwd=project)
+        assert f"syntax reused {reused} parsed {5 - reused}" in output.splitlines(), output
+        assert f"semantic receivers reused {receivers} stored 4" in output.splitlines(), output
+        lines = [line for line in output.splitlines() if line.startswith("impact ")]
+        assert sorted(lines) == sorted("impact " + item for item in expected), output
+        assert ("IR cache hit" if hit else "IR cache miss") in output, output
+        app = subprocess.run([binary], cwd=project, capture_output=True, timeout=10)
+        assert (app.returncode, app.stdout, app.stderr) == (0, f"{answer}\n".encode(), b""), app
+        return (cache / "main.ll").read_bytes(), binary.read_bytes()
+
+    def compare(answer, *expected, receivers=0):
+        edited = build(answer, *expected, reused=4, receivers=receivers)
+        call("clean", cwd=project)
+        assert not binary.exists() and not (cache / "key").exists() and not image.exists()
+        assert not semantic.exists()
+        assert edited == build(answer, "full")
+
+    build(35, "full")
+    inodes = image.stat().st_ino, semantic.stat().st_ino
+    build(35, "none", reused=5, hit=True, receivers=4)
+    assert inodes == (image.stat().st_ino, semantic.stat().st_ino)
+    # Shift later operands by changing the number of checked instructions.
+    price.write_text(price.read_text().replace("+ 1;", "+ 2 + 3;"))
+    compare(39, f"changed {price}", f"dependent {orders}", f"dependent {main}", receivers=2)
+    # Both import spellings refer to one file. The diamond reaches App once.
+    rate.write_text(rate.read_text().replace("return 2", "return 7"))
+    compare(49, f"changed {rate}", f"dependent {price}", f"dependent {orders}",
+            f"dependent {reports}", f"dependent {main}")
+    # Retarget the import without changing any source text.
+    regional = price.rename(src / "regional/price.nx")
+    price.symlink_to(regional)
+    compare(49, f"added {regional}", "removed 1", f"changed {orders}", f"dependent {main}", receivers=2)
+    # Loading Reports first renumbers the other files without editing them.
+    lines = main.read_text().splitlines()
+    lines[0], lines[1] = lines[1], lines[0]
+    main.write_text("\n".join(lines))
+    compare(49, f"changed {main}", receivers=4)
+    previous = rate.read_text()
+    saved = image.read_bytes()
+    checked = semantic.read_bytes()
+    for bad in (previous.replace("return 7", "return missing"),
+                previous.replace("value()", "value(arg: int)")):
+        rate.write_text(bad)
+        error = call("build", "--explain-cache", cwd=project, success=False)
+        assert image.read_bytes() == saved and semantic.read_bytes() == checked
+        outside = tmp / "slices-cache"
+        cache.rename(outside)
+        assert call("build", "--explain-cache", cwd=project, success=False) == error
+        outside.rename(cache)
+    rate.write_text(previous)
+    build(49, "none", reused=5, hit=True, receivers=4)
+    # Force a failed decode after a partial tree. No prefix may escape into
+    # the retry, and the next invocation should see a complete image.
+    broken = saved[:-1] + b"~"
+    image.write_bytes(broken)
+    (cache / ".syntax.naxus-sha256").write_text(sha256(broken).hexdigest())
+    build(49, "none", reused=4, hit=True, receivers=4)
+    assert image.read_bytes() == saved
+    # A truncated record must discard the file-to-row mapping entirely.
+    broken = checked[:-1]
+    semantic.write_bytes(broken)
+    (cache / ".semantic.naxus-sha256").write_text(sha256(broken).hexdigest())
+    build(49, "none", reused=5, hit=True, receivers=0)
+    assert semantic.read_bytes() == checked
+    # Reject a partial receiver at its final instruction. Force fresh IR
+    # emission so a whole-program hit cannot conceal leaked instructions.
+    rows = checked.splitlines(keepends=True)
+    slot = next(i for i, row in enumerate(rows) if b":method:" in row)
+    rows[slot] = rows[slot][:-2] + b"!\n"
+    broken = b"".join(rows)
+    assert broken != checked
+    semantic.write_bytes(broken)
+    (cache / ".semantic.naxus-sha256").write_text(sha256(broken).hexdigest())
+    main.write_text(main.read_text() + "\n// rebuild")
+    edited = build(49, f"changed {main}", reused=4, receivers=3)
+    assert semantic.read_bytes().splitlines()[1:] == checked.splitlines()[1:]
+    call("clean", cwd=project)
+    assert edited == build(49, "full")
+    release = call("build", "--release", "--explain-cache", cwd=project)
+    assert "impact full" in release and "syntax reused 5 parsed 0" in release, release
+    assert "semantic receivers reused 0 stored 4" in release, release
+    # A predicate crosses two service boundaries. Force emission on
+    # restored instructions, including a chain of differently typed arguments.
+    rate.write_text(previous.replace("  twice(", """  accepts(enabled: boolean, n: int): boolean {
+    let small = n <= 10;
+    return enabled == small;
+  }
+  twice("""))
+    reports.write_text(reports.read_text().replace("  total()", """  valid(): boolean { return this.rate.accepts(true, 10); }
+  total()"""))
+    main.write_text(main.read_text().replace("console.log(", "if (this.reports.valid()) { console.log(")
+                    .replace("); return 0.0;", "); } return 0.0;"))
+    build(49, "full", reused=2)
+    main.write_text(main.read_text() + "\n// force emission")
+    compare(49, f"changed {main}", receivers=4)
+    # Changing the predicate must invalidate both callers.
+    rate.write_text(rate.read_text().replace("n <= 10", "n < 10"))
+    changed = call("build", "--explain-cache", cwd=project)
+    assert "semantic receivers reused 0 stored 4" in changed, changed
+    assert subprocess.check_output([binary], timeout=10) == b""
+    main.write_text(main.read_text() + "\n// emit false branch")
+    restored = call("build", "--explain-cache", cwd=project)
+    assert "semantic receivers reused 4 stored 4" in restored, restored
+    assert subprocess.check_output([binary], timeout=10) == b""
+    product = (cache / "main.ll").read_bytes(), binary.read_bytes()
+    call("clean", cwd=project)
+    call("build", cwd=project)
+    assert product == ((cache / "main.ll").read_bytes(), binary.read_bytes())
+    # An unsupported string result excludes the entire receiver.
+    reports.write_text(reports.read_text().replace("  total()", '  title(): string { return "report"; }\n  total()'))
+    for _ in range(2):
+        output = call("build", "--explain-cache", cwd=project)
+        assert "semantic receivers reused 3 stored 3" in output.splitlines(), output
+    semantic.write_bytes(b"user data")
+    image.write_bytes(b"user data")
+    call("build", cwd=project)
+    call("clean", cwd=project, success=False)
+    assert image.read_bytes() == b"user data" and semantic.read_bytes() == b"user data"
+    print("slice-local, shared and retargeted imports matched clean IR and executables")
+
+
+def check_compiled_hit(call, tmp):
+    call("new", "warm", cwd=tmp)
+    project = tmp / "warm"
+    lib = project / "src/lib.nx"
+    entry = project / "src/main.nx"
+    dest = project / "warm.ll"
+    lib.write_text('extern "C" function get_count(): CInt;')
+    entry.write_text("""import { get_count } from './lib.nx';
+class App { run() { console.log("ok"); return 0.0; } }""")
+
+    def compile_ir(*flags, success=True, output=dest):
+        return call("compile", entry, "--incremental", "--explain-cache", "--timings",
+                    *flags, "-o", output, cwd=project, success=success)
+
+    assert "IR cache miss" in compile_ir()
+    expected = dest.read_bytes()
+    dest.unlink()
+    hit = compile_ir()
+    assert "semantic skipped IR hit" in hit and "timing check ns" not in hit, hit
+    assert "impact none" in hit and dest.read_bytes() == expected
+    assert "syntax skipped inputs verified" in hit, hit
+    # Graph validation and output restrictions still apply on a matching key.
+    assert "extern disabled" in compile_ir("--no-extern", success=False)
+    assert "timing check ns" in compile_ir("--di-stack")
+    assert "runtime required" in compile_ir("--runtime", "none", success=False)
+    alias = project / "alias.ll"
+    alias.symlink_to(lib)
+    compile_ir(output=alias, success=False)
+    assert alias.is_symlink() and lib.read_text().startswith('extern "C"')
+    # A valid ownership stamp alone cannot tie unrelated IR to this input.
+    cache = project / ".naxus/cache/self"
+    (cache / "main.ll").write_bytes(b"wrong module")
+    (cache / ".main.ll.naxus-sha256").write_text(sha256(b"wrong module").hexdigest())
+    repaired = compile_ir()
+    assert "IR cache miss" in repaired and "timing check ns" in repaired, repaired
+    assert (cache / "main.ll").read_bytes() == dest.read_bytes() == expected
+    entry.write_text(entry.read_text().replace('return 0.0', 'return missing'))
+    failure = compile_ir(success=False)
+    assert "timing check ns" in failure and "IR cache hit" not in failure, failure
+    assert dest.read_bytes() == expected
+    # Directory imports must enumerate even an initially empty directory.
+    folder = entry.parent / "features"
+    folder.mkdir()
+    entry.write_text("import * from './features'; class App { run() { return 0.0; } }")
+    assert "IR cache miss" in compile_ir()
+    assert "syntax skipped" not in compile_ir()
+    (folder / "item.nx").write_text("class Item { value(): int { return 1; } }")
+    assert "impact added" in compile_ir()
+    # Equal lengths and restored mtimes are not sufficient proof of a hit.
+    entry.write_text("""import { Item } from './features/item.nx';
+class App {
+  constructor(private item: Item) {}
+  run() { console.log(this.item.value()); return 0.0; }
+}""")
+    compile_ir()
+    assert "syntax skipped inputs verified" in compile_ir()
+    first = dest.read_bytes()
+    item = folder / "item.nx"
+    st = item.stat()
+    item.write_text(item.read_text().replace("return 1", "return 2"))
+    os.utime(item, ns=(st.st_atime_ns, st.st_mtime_ns))
+    assert "IR cache miss" in compile_ir()
+    assert first != dest.read_bytes()
+    # Retarget a parent directory to an identical copy. The canonical
+    # path changed and must go through the resolver before using the IR.
+    alternate = folder.rename(project / "alternate")
+    folder.symlink_to(alternate, target_is_directory=True)
+    retarget = compile_ir()
+    assert "impact added" in retarget and "IR cache miss" in retarget, retarget
+    folder.unlink()
+    alternate.rename(folder)
+    compile_ir()
+    proof = cache / "inputs"
+    truncated = proof.read_bytes()[:-1]
+    proof.write_bytes(truncated)
+    (cache / ".inputs.naxus-sha256").write_text(sha256(truncated).hexdigest())
+    assert "syntax skipped" not in compile_ir()
+    call("clean", cwd=project)
+    assert not proof.exists()
+    print("verified IR, direct inputs, symlinks, directory imports and output protection passed")
+
+
+def check_native_hit(call, tmp):
+    call("new", "reuse", cwd=tmp)
+    project = tmp / "reuse"
+    cache = project / ".naxus/cache/self"
+    binary = project / "out/debug/reuse"
+    source = project / "src/greeting-service.nx"
+
+    def explain(*args):
+        return call(*args, "--explain-cache", cwd=project)
+
+    assert "executable cache miss" in explain("build")
+    original = binary.read_bytes()
+    inode = binary.stat().st_ino
+    hit = explain("run")
+    assert "Hello, Naxus!" in hit, hit
+    receipt = cache / "native-debug"
+    if receipt.exists():
+        assert "executable cache hit" in hit and binary.stat().st_ino == inode, hit
+        source.write_text(source.read_text() + "\n// unchanged code")
+        comment = explain("build")
+        assert "IR cache miss" in comment and "executable cache hit" in comment, comment
+        assert binary.stat().st_ino == inode
+        # A valid ownership stamp does not establish that this is the
+        # program linked for the current inputs. Never run this substitute.
+        binary.write_bytes(b"other")
+        binary.with_name(".reuse.naxus-sha256").write_text(sha256(b"other").hexdigest())
+        assert "executable cache miss" in explain("build")
+        assert binary.read_bytes() == original
+        binary.chmod(0o644)
+        assert "executable cache miss" in explain("build")
+        assert os.access(binary, os.X_OK)
+    else:
+        assert "executable cache miss" in hit, hit
+    assert "executable cache miss" in explain("build", "--release")
+    source.write_text(source.read_text().replace("Hello, Naxus!", "Hello, World!"))
+    result = explain("run")
+    assert "executable cache miss" in result and "Hello, World!" in result, result
+    prior = binary.read_bytes()
+    call("clean", cwd=project)
+    assert not receipt.exists() and not (cache / "native-release").exists()
+    call("build", cwd=project)
+    assert binary.read_bytes() == prior
+    print("native cache, profile isolation, clean rebuild and execution passed")
+
+
 def check(sdk, tmp):
     exe = sdk / "bin/naxus"
     env = {**os.environ, "HOME": str(tmp), "TMPDIR": str(tmp)}
@@ -423,6 +746,9 @@ def check(sdk, tmp):
 
     assert "self-hosted" in call("--version", cwd=tmp)
     call("doctor", cwd=tmp)
+    check_slice_impact(call, tmp)
+    check_compiled_hit(call, tmp)
+    check_native_hit(call, tmp)
     call("new", "demo", cwd=tmp)
     call("new", "demo", cwd=tmp, success=False)
     call("new", "server", "--template", "http", cwd=tmp)
@@ -435,10 +761,7 @@ def check(sdk, tmp):
     assert "ctor → GreetingService" in call("graph", main)
     assert "IR cache miss" in call("build", "--timings")
     assert "IR cache hit" in call("run", "--timings", "--", "空 白", "x;y")
-    assert "Hello, Naxus!" in call("run", "--release")
-    dep.write_text(before.replace("Naxus!", "SDK!"))
-    assert "IR cache miss" in call("build", "--timings")
-    assert "Hello, SDK!" in call("run")
+    check_dependency_edit(exe, project, env)
     binary = project / "out/debug/demo"
     stamp = binary.with_name(".demo.naxus-sha256")
     previous = binary.read_bytes()
@@ -452,6 +775,7 @@ def check(sdk, tmp):
     assert binary.read_bytes() == previous
     assert stamp.read_text() == sha256(previous).hexdigest()
     assert "Hello, Naxus!" in call("run")
+    assert "Hello, Naxus!" in call("run", "--release")
     rows = json.loads(call("test", "--all", "--jobs", "2", "--json", "--coverage"))
     assert len(rows) == 2 and all(r["status"] == "passed" for r in rows), rows
     assert "GreetingService.text" in (project / ".naxus/coverage/methods.txt").read_text()

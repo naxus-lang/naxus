@@ -1,3 +1,4 @@
+import { CheckedBodies } from './body/checked-bodies.nx';
 import { BodySyntax } from './body/body-syntax.nx';
 import { BodyAnalysis } from './body/body-analysis.nx';
 import { BodyTarget } from './body/body-target.nx';
@@ -138,10 +139,11 @@ class Checker {
   }
 
   method(graph: SourceGraph, file: int, name: string, values: List<CheckedValue>): int {
-    return this.configured(graph, file, name, values, 1, false);
+    let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
+    return this.configured(graph, file, name, values, 1, false, cache);
   }
 
-  configured(graph: SourceGraph, file: int, name: string, values: List<CheckedValue>, workers: int, timed: boolean): int {
+  configured(graph: SourceGraph, file: int, name: string, values: List<CheckedValue>, workers: int, timed: boolean, cache: CheckedBodies): int {
     if (file == 0) {
       if (this.scopes.check(graph) == false) { return -1; }
       let app = this.application.check(graph, values);
@@ -272,9 +274,9 @@ class Checker {
         plans: plans, code: code, records: records,
         starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
       };
-      if (this.objects.collect(graph, signatures, file, fields, values) == false) { return -1; }
+      if (this.objects.collect(graph, signatures, cache, file, fields, values) == false) { return -1; }
       if (helpers) {
-        if (this.objects.readMethods(graph, signatures, file, "Object:App", fields, values, selected, false) == false) { return -1; }
+        if (this.objects.readMethods(graph, signatures, cache, file, "Object:App", fields, values, selected, false) == false) { return -1; }
       }
       let isAsync = 0;
       if (nodes[selected].kind == NodeKind.AsyncMethod) { isAsync = 1; }

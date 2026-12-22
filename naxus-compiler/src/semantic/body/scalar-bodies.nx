@@ -1,0 +1,316 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { Node } from '../../syntax/ast/node.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { ScalarReader } from './scalar-reader.nx';
+import { Member } from './member.nx';
+
+// Cache only complete ordinary receivers with explicit int/boolean contracts.
+// Signatures, injection and import resolution have already run this time.
+// Keep method markers, parameters and operations in their original order.
+class ScalarBodies {
+  supported(kind: string): boolean {
+    if (kind == "int") { return true; }
+    if (kind == "boolean") { return true; }
+    return false;
+  }
+
+  eligible(graph: SourceGraph, file: int, nodes: List<Node>, declarations: List<int>, owner: string, fields: List<Member>): boolean {
+    if (file == 0) { return false; }
+    if (nodes[graph.declarationRoot(file)].kind != NodeKind.Class) { return false; }
+    for (let e = graph.firstImport(file); e >= 0; e = graph.nextImport(e)) {
+      let target = graph.edge(e).target;
+      if (graph.nodeAt(target, graph.declarationRoot(target)).kind != NodeKind.Class) { return false; }
+    }
+    let methods = 0;
+    for (let i = 0; i < declarations.length(); i = i + 1) {
+      let item = nodes[declarations[i]];
+      if (item.kind != NodeKind.Constructor) {
+        if (item.kind != NodeKind.Method) { return false; }
+        let signature = nodes[item.left];
+        if (signature.token >= 0) { return false; }
+        if (signature.right < 0) { return false; }
+        methods = methods + 1;
+      }
+    }
+    if (methods == 0) { return false; }
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      if (fields[i].owner == owner) {
+        if (fields[i].typeName != "method") { return false; }
+        if (i < 1) { return false; }
+        let info = fields[i - 1];
+        if (this.supported(info.typeName) == false) { return false; }
+        for (let j = 0; j < info.position; j = j + 1) {
+          if (this.supported(fields[i - 2 - j].typeName) == false) { return false; }
+        }
+        methods = methods - 1;
+      }
+    }
+    return methods == 0;
+  }
+
+  operation(binary: BinaryOp): string {
+    if (binary == BinaryOp.Add) { return "+"; }
+    if (binary == BinaryOp.Subtract) { return "-"; }
+    if (binary == BinaryOp.Multiply) { return "*"; }
+    if (binary == BinaryOp.Divide) { return "/"; }
+    if (binary == BinaryOp.Remainder) { return "%"; }
+    if (binary == BinaryOp.Less) { return "lt,"; }
+    if (binary == BinaryOp.LessEqual) { return "le,"; }
+    if (binary == BinaryOp.Greater) { return "gt,"; }
+    if (binary == BinaryOp.GreaterEqual) { return "ge,"; }
+    if (binary == BinaryOp.Equal) { return "eq,"; }
+    if (binary == BinaryOp.NotEqual) { return "ne,"; }
+    return "";
+  }
+
+  binary(op: string): BinaryOp {
+    if (op == "+") { return BinaryOp.Add; }
+    if (op == "-") { return BinaryOp.Subtract; }
+    if (op == "*") { return BinaryOp.Multiply; }
+    if (op == "/") { return BinaryOp.Divide; }
+    if (op == "%") { return BinaryOp.Remainder; }
+    if (op == "lt") { return BinaryOp.Less; }
+    if (op == "le") { return BinaryOp.LessEqual; }
+    if (op == "gt") { return BinaryOp.Greater; }
+    if (op == "ge") { return BinaryOp.GreaterEqual; }
+    if (op == "eq") { return BinaryOp.Equal; }
+    if (op == "ne") { return BinaryOp.NotEqual; }
+    return BinaryOp.None;
+  }
+
+  decimal(text: string): boolean {
+    if (text == "") { return false; }
+    if (text.length() > 19) { return false; }
+    for (let i = 0; i < text.length(); i = i + 1) {
+      let c = text.codePointAt(i);
+      if (c < 48) { return false; }
+      if (c > 57) { return false; }
+    }
+    return true;
+  }
+
+  operand(value: int): string {
+    let digits = "#$%&'()*+,-./0123456789:;<=>?@AB_`abcdefghijklmnopqrstuvwxyz{|}~";
+    if (value < 32) { return digits.substring(value, value + 1); }
+    // Only earlier operations may be referenced, so the largest index is 1,023.
+    let prefix = value / 32 + 32;
+    return digits.substring(prefix, prefix + 1) + this.operand(value % 32);
+  }
+
+  spelling(op: string): string {
+    if (op == "finish") { return "F"; }
+    if (op == "parameter") { return "P"; }
+    if (op == "local") { return "L"; }
+    if (op == "load") { return "R"; }
+    if (op == "argument") { return "A"; }
+    if (op.startsWith("method:")) { return op + ","; }
+    if (op.startsWith("invoke:")) { return op + ","; }
+    if (op == "true") { return "true,"; }
+    if (op == "false") { return "false,"; }
+    if (this.decimal(op)) { return op + ","; }
+    return "";
+  }
+
+  // Zero is absent. Nonzero operands count from the start of this receiver,
+  // never from the global stream (which can shift after an unrelated edit).
+  encode(values: List<CheckedValue>, start: int): string {
+    if (values.length() - start > 1024) { return ""; }
+    let row = "";
+    let chunk = "";
+    for (let i = start; i < values.length(); i = i + 1) {
+      let v = values[i];
+      let op = v.op;
+      if (op == "service") {
+        if (v.typeName.startsWith("Object:") == false) { return ""; }
+        op = v.typeName + ",";
+      } else {
+        if (this.supported(v.typeName) == false) { return ""; }
+        if (op == "binary") {
+          op = this.operation(v.binary);
+          if (op == "") { return ""; }
+        } else {
+          op = this.spelling(op);
+          if (op == "") { return ""; }
+        }
+      }
+      let a = 0;
+      let b = 0;
+      if (v.left >= 0) {
+        if (v.left < start) { return ""; }
+        if (v.left >= i) { return ""; }
+        a = v.left - start + 1;
+      }
+      if (v.right >= 0) {
+        if (v.right < start) { return ""; }
+        if (v.right >= i) { return ""; }
+        b = v.right - start + 1;
+      }
+      chunk = chunk + op + this.operand(a) + this.operand(b);
+      if (chunk.length() >= 512) { row = row + chunk; chunk = ""; }
+    }
+    return row + chunk;
+  }
+
+  symbol(member: Member, signature: Member): string {
+    if (member.typeName != "method") { return ""; }
+    if (this.supported(signature.typeName) == false) { return ""; }
+    if (member.owner.startsWith("Object:") == false) { return ""; }
+    if (signature.owner != member.owner + "." + member.name) { return ""; }
+    return signature.owner.substring(7, signature.owner.length()) + signature.name;
+  }
+
+  // Resolve names against the current member table. A cached receiver can
+  // neither invent a native symbol nor keep a slot from an old graph.
+  injected(fields: List<Member>, name: string): boolean {
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      if (fields[i].owner == "injected") { if (fields[i].typeName == name) { return true; } }
+    }
+    return false;
+  }
+
+  // Argument chains run backwards. Check them against the current
+  // signature before accepting its result type.
+  invocation(fields: List<Member>, target: string, op: string, last: int, base: int, local: List<CheckedValue>): string {
+    for (let i = 1; i < fields.length(); i = i + 1) {
+      if (fields[i].owner == target) {
+        let symbol = this.symbol(fields[i], fields[i - 1]);
+        if (symbol != "") {
+          if (op == "invoke:" + symbol) {
+            let info = fields[i - 1];
+            let link = last - 1;
+            for (let j = 0; j < info.position; j = j + 1) {
+              if (link < 0) { return ""; }
+              let arg = local[link];
+              if (arg.op != "argument") { return ""; }
+              if (arg.typeName != fields[i - 2 - j].typeName) { return ""; }
+              link = arg.right - base;
+            }
+            if (link >= 0) { return ""; }
+            return info.typeName;
+          }
+        }
+      }
+    }
+    return "";
+  }
+
+  // The stream stores no separate type tags. Derive them from the
+  // signature and previously validated operands in this method.
+  scalar(op: string, binary: BinaryOp, a: int, b: int, local: List<CheckedValue>): string {
+    if (a == 0) {
+      if (b > 0) { return ""; }
+      if (op == "true") { return "boolean"; }
+      if (op == "false") { return "boolean"; }
+      if (this.decimal(op)) { return "int"; }
+      return "";
+    }
+    let kind = local[a - 1].typeName;
+    if (this.supported(kind) == false) { return ""; }
+    if (binary != BinaryOp.None) {
+      if (b == 0) { return ""; }
+      if (local[b - 1].typeName != kind) { return ""; }
+      if (binary == BinaryOp.Equal) { return "boolean"; }
+      if (binary == BinaryOp.NotEqual) { return "boolean"; }
+      if (kind != "int") { return ""; }
+      if (binary == BinaryOp.Less) { return "boolean"; }
+      if (binary == BinaryOp.LessEqual) { return "boolean"; }
+      if (binary == BinaryOp.Greater) { return "boolean"; }
+      if (binary == BinaryOp.GreaterEqual) { return "boolean"; }
+      return "int";
+    }
+    if (op == "argument") {
+      if (b > 0) { if (local[b - 1].op != "argument") { return ""; } }
+      return kind;
+    }
+    if (b > 0) { return ""; }
+    if (op == "load") { if (local[a - 1].op == "local") { return kind; } }
+    if (op == "local") { return kind; }
+    return "";
+  }
+
+  restore(row: string, owner: string, fields: List<Member>, values: List<CheckedValue>): boolean {
+    if (row == "") { return false; }
+    let local = new List<CheckedValue> {};
+    let base = values.length();
+    let method = -1;
+    let cursor = 0;
+    let parameter = 0;
+    let reader = new ScalarReader { row: row, offset: 0 };
+    for (; reader.more(); ) {
+      if (local.length() >= 1024) { return false; }
+      let op = reader.operation();
+      if (op == "") { return false; }
+      let a = reader.operand();
+      let b = reader.operand();
+      if (a < 0) { return false; }
+      if (b < 0) { return false; }
+      if (a > local.length()) { return false; }
+      if (b > local.length()) { return false; }
+      let kind = "";
+      let binary = this.binary(op);
+      if (method < 0) {
+        if (a + b != 0) { return false; }
+        for (; method < 0; cursor = cursor + 1) {
+          if (cursor >= fields.length()) { return false; }
+          if (fields[cursor].owner == owner) {
+            if (cursor < 1) { return false; }
+            let symbol = this.symbol(fields[cursor], fields[cursor - 1]);
+            if (symbol == "") { return false; }
+            if (op != "method:" + symbol) { return false; }
+            kind = fields[cursor - 1].typeName;
+            parameter = cursor - 1 - fields[cursor - 1].position;
+            method = local.length();
+          }
+        }
+      } else {
+        if (op == "finish") {
+          if (a != method + 1) { return false; }
+          if (b <= method + 1) { return false; }
+          if (parameter != cursor - 2) { return false; }
+          kind = local[method].typeName;
+          if (local[b - 1].typeName != kind) { return false; }
+          method = -1;
+        } else {
+          if (a > 0) { if (a <= method + 1) { return false; } }
+          if (b > 0) { if (b <= method + 1) { return false; } }
+          if (op == "parameter") {
+            if (a + b != 0) { return false; }
+            if (parameter >= cursor - 2) { return false; }
+            kind = fields[parameter].typeName;
+            parameter = parameter + 1;
+          } else {
+            if (op.startsWith("Object:")) {
+              if (a + b != 0) { return false; }
+              if (this.injected(fields, op) == false) { return false; }
+              kind = op;
+              op = "service";
+            } else {
+              if (op.startsWith("invoke:")) {
+                if (a == 0) { return false; }
+                if (local[a - 1].op != "service") { return false; }
+                kind = this.invocation(fields, local[a - 1].typeName, op, b, base, local);
+              } else {
+                kind = this.scalar(op, binary, a, b, local);
+                if (binary != BinaryOp.None) { op = "binary"; }
+              }
+            }
+          }
+        }
+      }
+      if (kind == "") { return false; }
+      let left = -1;
+      let right = -1;
+      if (a != 0) { left = base + a - 1; }
+      if (b != 0) { right = base + b - 1; }
+      local.add(new CheckedValue { binary: binary, typeName: kind, op: op, left: left, right: right });
+    }
+    if (method >= 0) { return false; }
+    for (let i = cursor; i < fields.length(); i = i + 1) {
+      if (fields[i].owner == owner) { return false; }
+    }
+    for (let j = 0; j < local.length(); j = j + 1) { values.add(local[j]); }
+    return true;
+  }
+}

@@ -1,0 +1,75 @@
+import { Files } from '@naxus/io/files';
+import { Path } from '@naxus/path/path';
+import { SourceGraph } from '../source/source-graph.nx';
+import { Host } from '../native/host.nx';
+import { Manifest } from '../project/manifest.nx';
+import { SourceFingerprint } from './source-fingerprint.nx';
+import { IrCache } from './ir-cache.nx';
+
+// A named import with an unchanged spelling and no symlinks has exactly
+// one possible target. Validate its bytes directly, without decoding ASTs.
+// The proof references the exact graph key, never a file modification time.
+class DirectInputs {
+  constructor(private files: Files, private paths: Path, private host: Host, private config: Manifest,
+              private fingerprint: SourceFingerprint, private cache: IrCache) {}
+
+  lookup(entry: string, context: string, options: List<string>): string {
+    if (context == "") { return ""; }
+    if (this.config.get(options, "/strict", "") != "") { return ""; }
+    if (this.config.get(options, "/stack", "") != "") { return ""; }
+    let root = this.config.get(options, "/root", "");
+    if (this.host.perform("tree", root, ".naxus/cache/self", 0) != 0) { return ""; }
+    let dir = root + "/.naxus/cache/self";
+    let file = dir + "/inputs";
+    if (this.host.exists(file) == false) { return ""; }
+    if (this.host.perform("owned", file, "", 0) != 0) { return ""; }
+    let data = this.files.readText(file);
+    if (data.startsWith(context) == false) { return ""; }
+    if (this.host.perform("owned", dir + "/key", "", 0) != 0) { return ""; }
+    if (this.host.exists(dir + "/key") == false) { return ""; }
+    let stamp = this.files.readText(dir + "/key");
+    if (stamp.length() < 256) { return ""; }
+    if (stamp.length() % 128 != 0) { return ""; }
+    let key = stamp.substring(0, stamp.length() - 64);
+    if (key.startsWith(context) == false) { return ""; }
+    if (data.length() < 128) { return ""; }
+    let rows = data.substring(128, data.length());
+    if (data.substring(64, 128) != this.host.info("digest", key + this.host.info("digest", root) + rows)) { return ""; }
+    let start = 0;
+    let count = 0;
+    for (let i = 64; i < rows.length(); i = i + 1) {
+      if (rows.codePointAt(i) == 10) {
+        let path = rows.substring(start + 64, i);
+        if (count == 0) { if (path != this.paths.canonical(entry)) { return ""; } }
+        if (path.endsWith(".nx") == false) { return ""; }
+        if (this.host.perform("same-input", path, rows.substring(start, start + 64), 0) != 0) { return ""; }
+        start = i + 1;
+        i = i + 64;
+        count = count + 1;
+      }
+    }
+    if (start != rows.length()) { return ""; }
+    if (count != (key.length() - 64) / 128) { return ""; }
+    return this.cache.compiled(key, options);
+  }
+
+  save(graph: SourceGraph, key: string, options: List<string>): boolean {
+    if (graph.directInputs() == false) { return false; }
+    let root = this.config.get(options, "/root", "");
+    if (this.host.perform("tree", root, ".naxus/cache/self", 1) != 0) { return false; }
+    let dir = root + "/.naxus/cache/self";
+    let lines = new List<string> {};
+    let newline = this.host.line();
+    for (let i = 0; i < graph.size(); i = i + 1) {
+      let path = graph.path(i);
+      if (path.contains(newline)) { return false; }
+      lines.add(this.host.info("digest", graph.source(i)) + path + newline);
+    }
+    let rows = this.fingerprint.join(lines, 0, lines.length());
+    let seal = this.host.info("digest", key + this.host.info("digest", root) + rows);
+    let stage = this.host.info("stage", dir);
+    if (stage == "") { return false; }
+    this.files.writeText(stage + "/naxus", key.substring(0, 64) + seal + rows);
+    return this.host.perform("publish", dir + "/inputs", stage, 0) == 0;
+  }
+}

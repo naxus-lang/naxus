@@ -1,0 +1,296 @@
+import { nx_bootstrap_info, nx_bootstrap_fs } from '../native/bootstrap-ffi.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { Token } from '../syntax/lexer/token.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+import { Node } from '../syntax/ast/node.nx';
+
+// One image per request. Only file-local indices survive a build. A record
+// starts with a path/content digest and a pair of counts. Printable ASCII
+// keeps offsets byte-addressable and avoids dependencies on the enum ABI.
+object SyntaxImage {
+  private priorRows: List<string>;
+  private index: List<int>;
+  // 0 disabled, 1 reading, 2 changed, -1 read-only after a packing failure.
+  private state: int;
+  private tokenTags: List<Token>;
+  private nodeTags: List<Node>;
+  private hits: int;
+
+  enabled(): boolean { return this.state != 0; }
+  reused(): int { return this.hits; }
+  dirty(): boolean {
+    if (this.state < 0) { return false; }
+    if (this.hits != this.priorRows.length()) { return true; }
+    return this.state > 1;
+  }
+
+  bucket(id: string): int {
+    return (id.codePointAt(0) * 127 + id.codePointAt(1) * 37 + id.codePointAt(2)) % 1024;
+  }
+
+  open(header: string, prior: string, tokens: List<Token>, nodes: List<Node>): boolean {
+    // Verify the inverse tables once, keeping linear searches out of the
+    // per-token and per-node loops. Disable reuse on any schema mismatch.
+    for (let i = 0; i < tokens.length(); i = i + 1) {
+      if (this.tokenTag(tokens[i].kind) != i) { return false; }
+      this.tokenTags.add(tokens[i]);
+    }
+    for (let i = 0; i < nodes.length(); i = i + 1) {
+      if (this.nodeTag(nodes[i].kind) != i) { return false; }
+      this.nodeTags.add(nodes[i]);
+    }
+    if (nx_bootstrap_fs("pack-bytes", header, "", 0) != 0) { return false; }
+    this.state = 1;
+    if (prior.startsWith(header) == false) { return false; }
+    for (let b = 0; b < 1024; b = b + 1) { this.index.add(-1); }
+    let length = prior.length();
+    for (let p = header.length(); p < length; ) {
+      if (p + 74 > length) { return false; }
+      let counts = nx_bootstrap_fs("unpack", prior, "", p + 64);
+      let t = counts / 131072;
+      let n = counts % 131072;
+      if (t >= 131072) { return false; }
+      if (t < 1) { return false; }
+      if (n < 1) { return false; }
+      let end = p + 74 + (t + n) * 10;
+      if (end > length) { return false; }
+      let key = this.bucket(prior.substring(p, p + 64));
+      this.index.add(this.index[key]);
+      this.index[key] = this.priorRows.length();
+      this.priorRows.add(prior.substring(p, end));
+      p = end;
+    }
+    return true;
+  }
+
+  read(row: string, length: int, tokens: List<Token>, nodes: List<Node>): boolean {
+    let counts = nx_bootstrap_fs("unpack", row, "", 64);
+    let t = counts / 131072;
+    let n = counts % 131072;
+    let p = 74;
+    let previous = 0;
+    for (let i = 0; i < t; i = i + 1) {
+      let word = nx_bootstrap_fs("unpack", row, "", p);
+      if (word < 0) { return false; }
+      let tag = word / 4503599627370496;
+      let start = word / 67108864 % 67108864;
+      let end = word % 67108864;
+      if (tag >= this.tokenTags.length()) { return false; }
+      if (start < previous) { return false; }
+      if (end < start) { return false; }
+      if (end > length) { return false; }
+      previous = end;
+      tokens.add(new Token { kind: this.tokenTags[tag].kind, start: start, end: end });
+      p = p + 10;
+    }
+    if (previous != length) { return false; }
+    if (tokens[t - 1].kind != TokenKind.Eof) { return false; }
+    for (let j = 0; j < n; j = j + 1) {
+      let word = nx_bootstrap_fs("unpack", row, "", p);
+      if (word < 0) { return false; }
+      let tag = word / 2251799813685248;
+      let token = word / 17179869184 % 131072;
+      let left = word / 131072 % 131072;
+      let right = word % 131072;
+      if (tag >= this.nodeTags.length()) { return false; }
+      if (token > t) { return false; }
+      if (left > j) { return false; }
+      if (right > j) { return false; }
+      nodes.add(new Node { kind: this.nodeTags[tag].kind, token: token - 1, left: left - 1, right: right - 1 });
+      p = p + 10;
+    }
+    if (nodes[n - 1].kind == NodeKind.File) {
+      if (nodes[n - 1].right < 0) { return false; }
+    }
+    if (nx_bootstrap_fs("pack-bytes", row, "", 0) != 0) { this.state = -1; }
+    this.hits = this.hits + 1;
+    return true;
+  }
+
+  restore(id: string, length: int, tokens: List<Token>, nodes: List<Node>): boolean {
+    if (this.index.length() == 0) { return false; }
+    for (let i = this.index[this.bucket(id)]; i >= 0; i = this.index[1024 + i]) {
+      let row = this.priorRows[i];
+      if (row.startsWith(id)) {
+        return this.read(row, length, tokens, nodes);
+      }
+    }
+    return false;
+  }
+
+  tokenTag(kind: TokenKind): int {
+    if (kind == TokenKind.Identifier) { return 0; }
+    if (kind == TokenKind.Integer) { return 1; }
+    if (kind == TokenKind.StringLiteral) { return 2; }
+    if (kind == TokenKind.Class) { return 3; }
+    if (kind == TokenKind.If) { return 4; }
+    if (kind == TokenKind.Else) { return 5; }
+    if (kind == TokenKind.Let) { return 6; }
+    if (kind == TokenKind.Return) { return 7; }
+    if (kind == TokenKind.This) { return 8; }
+    if (kind == TokenKind.True) { return 9; }
+    if (kind == TokenKind.False) { return 10; }
+    if (kind == TokenKind.LParen) { return 11; }
+    if (kind == TokenKind.RParen) { return 12; }
+    if (kind == TokenKind.LBrace) { return 13; }
+    if (kind == TokenKind.RBrace) { return 14; }
+    if (kind == TokenKind.Semi) { return 15; }
+    if (kind == TokenKind.Colon) { return 16; }
+    if (kind == TokenKind.Comma) { return 17; }
+    if (kind == TokenKind.Dot) { return 18; }
+    if (kind == TokenKind.Equal) { return 19; }
+    if (kind == TokenKind.Plus) { return 20; }
+    if (kind == TokenKind.Minus) { return 21; }
+    if (kind == TokenKind.Star) { return 22; }
+    if (kind == TokenKind.Slash) { return 23; }
+    if (kind == TokenKind.Percent) { return 24; }
+    if (kind == TokenKind.Lt) { return 25; }
+    if (kind == TokenKind.Gt) { return 26; }
+    if (kind == TokenKind.Eq) { return 27; }
+    if (kind == TokenKind.Ne) { return 28; }
+    if (kind == TokenKind.Le) { return 29; }
+    if (kind == TokenKind.Ge) { return 30; }
+    if (kind == TokenKind.Eof) { return 31; }
+    if (kind == TokenKind.Import) { return 32; }
+    if (kind == TokenKind.From) { return 33; }
+    if (kind == TokenKind.Function) { return 34; }
+    if (kind == TokenKind.Extern) { return 35; }
+    if (kind == TokenKind.New) { return 36; }
+    if (kind == TokenKind.For) { return 37; }
+    if (kind == TokenKind.Struct) { return 38; }
+    if (kind == TokenKind.Constructor) { return 39; }
+    if (kind == TokenKind.Private) { return 40; }
+    if (kind == TokenKind.Null) { return 41; }
+    if (kind == TokenKind.Enum) { return 42; }
+    if (kind == TokenKind.Object) { return 43; }
+    if (kind == TokenKind.Throw) { return 44; }
+    if (kind == TokenKind.Match) { return 45; }
+    if (kind == TokenKind.At) { return 46; }
+    if (kind == TokenKind.LBracket) { return 47; }
+    if (kind == TokenKind.RBracket) { return 48; }
+    if (kind == TokenKind.Arrow) { return 49; }
+    if (kind == TokenKind.Number) { return 50; }
+    if (kind == TokenKind.ArrayWord) { return 51; }
+    if (kind == TokenKind.TypeWord) { return 52; }
+    if (kind == TokenKind.BitAnd) { return 53; }
+    if (kind == TokenKind.BitOr) { return 54; }
+    if (kind == TokenKind.BitXor) { return 55; }
+    if (kind == TokenKind.Async) { return 56; }
+    if (kind == TokenKind.Await) { return 57; }
+    if (kind == TokenKind.Yield) { return 58; }
+    if (kind == TokenKind.Of) { return 59; }
+    if (kind == TokenKind.Unsafe) { return 60; }
+    if (kind == TokenKind.Mut) { return 61; }
+    if (kind == TokenKind.View) { return 62; }
+    if (kind == TokenKind.Namespace) { return 63; }
+    if (kind == TokenKind.Const) { return 64; }
+    if (kind == TokenKind.Question) { return 65; }
+    if (kind == TokenKind.Decimal) { return 66; }
+    return -1;
+  }
+
+  nodeTag(kind: NodeKind): int {
+    if (kind == NodeKind.Class) { return 0; }
+    if (kind == NodeKind.Method) { return 1; }
+    if (kind == NodeKind.Signature) { return 2; }
+    if (kind == NodeKind.Param) { return 3; }
+    if (kind == NodeKind.Type) { return 4; }
+    if (kind == NodeKind.Sequence) { return 5; }
+    if (kind == NodeKind.If) { return 6; }
+    if (kind == NodeKind.Branches) { return 7; }
+    if (kind == NodeKind.Block) { return 8; }
+    if (kind == NodeKind.Let) { return 9; }
+    if (kind == NodeKind.Return) { return 10; }
+    if (kind == NodeKind.Statement) { return 11; }
+    if (kind == NodeKind.Atom) { return 12; }
+    if (kind == NodeKind.Unary) { return 13; }
+    if (kind == NodeKind.Binary) { return 14; }
+    if (kind == NodeKind.Field) { return 15; }
+    if (kind == NodeKind.Call) { return 16; }
+    if (kind == NodeKind.Invoke) { return 17; }
+    if (kind == NodeKind.File) { return 18; }
+    if (kind == NodeKind.Import) { return 19; }
+    if (kind == NodeKind.Name) { return 20; }
+    if (kind == NodeKind.Enum) { return 21; }
+    if (kind == NodeKind.Variant) { return 22; }
+    if (kind == NodeKind.Struct) { return 23; }
+    if (kind == NodeKind.Property) { return 24; }
+    if (kind == NodeKind.Object) { return 25; }
+    if (kind == NodeKind.Decorator) { return 26; }
+    if (kind == NodeKind.Decorated) { return 27; }
+    if (kind == NodeKind.Constructor) { return 28; }
+    if (kind == NodeKind.For) { return 29; }
+    if (kind == NodeKind.Header) { return 30; }
+    if (kind == NodeKind.TestStep) { return 31; }
+    if (kind == NodeKind.Throw) { return 32; }
+    if (kind == NodeKind.Match) { return 33; }
+    if (kind == NodeKind.Arm) { return 34; }
+    if (kind == NodeKind.Assign) { return 35; }
+    if (kind == NodeKind.Index) { return 36; }
+    if (kind == NodeKind.New) { return 37; }
+    if (kind == NodeKind.Initializer) { return 38; }
+    if (kind == NodeKind.Arguments) { return 39; }
+    if (kind == NodeKind.Length) { return 40; }
+    if (kind == NodeKind.ExternBlock) { return 41; }
+    if (kind == NodeKind.ExternType) { return 42; }
+    if (kind == NodeKind.ExternFunction) { return 43; }
+    if (kind == NodeKind.Shift) { return 44; }
+    if (kind == NodeKind.ArrayLiteral) { return 45; }
+    if (kind == NodeKind.Pattern) { return 46; }
+    if (kind == NodeKind.Anonymous) { return 47; }
+    if (kind == NodeKind.GenericInvoke) { return 48; }
+    if (kind == NodeKind.Lambda) { return 49; }
+    if (kind == NodeKind.Await) { return 50; }
+    if (kind == NodeKind.Yield) { return 51; }
+    if (kind == NodeKind.AsyncMethod) { return 52; }
+    if (kind == NodeKind.Generator) { return 53; }
+    if (kind == NodeKind.ForAwait) { return 54; }
+    if (kind == NodeKind.Unsafe) { return 55; }
+    if (kind == NodeKind.Borrow) { return 56; }
+    if (kind == NodeKind.BorrowMut) { return 57; }
+    if (kind == NodeKind.Conditional) { return 58; }
+    if (kind == NodeKind.Nullable) { return 59; }
+    if (kind == NodeKind.View) { return 60; }
+    if (kind == NodeKind.Namespace) { return 61; }
+    if (kind == NodeKind.Const) { return 62; }
+    if (kind == NodeKind.Alias) { return 63; }
+    if (kind == NodeKind.Optional) { return 64; }
+    if (kind == NodeKind.NewCall) { return 65; }
+    if (kind == NodeKind.GenericCall) { return 66; }
+    if (kind == NodeKind.TypeParams) { return 67; }
+    if (kind == NodeKind.Spread) { return 68; }
+    if (kind == NodeKind.MapEntry) { return 69; }
+    return -1;
+  }
+
+  // Counts and node indices use 17 bits each, source positions use 26.
+  // Larger files still go through the normal lexer and parser.
+  save(id: string, tokens: List<Token>, nodes: List<Node>): boolean {
+    if (tokens.length() >= 131072) { return false; }
+    if (nodes.length() >= 131072) { return false; }
+    if (this.state < 0) { return false; }
+    // Never publish a partial record after a size or encoding failure.
+    this.state = -1;
+    if (nx_bootstrap_fs("pack-bytes", id, "", 0) != 0) { return false; }
+    if (nx_bootstrap_fs("pack", "", "", tokens.length() * 131072 + nodes.length()) != 0) { return false; }
+    for (let i = 0; i < tokens.length(); i = i + 1) {
+      let t = tokens[i];
+      if (t.end >= 67108864) { return false; }
+      let tag = this.tokenTag(t.kind);
+      if (tag < 0) { return false; }
+      let word = (tag * 67108864 + t.start) * 67108864 + t.end;
+      if (nx_bootstrap_fs("pack", "", "", word) != 0) { return false; }
+    }
+    for (let j = 0; j < nodes.length(); j = j + 1) {
+      let n = nodes[j];
+      let tag = this.nodeTag(n.kind);
+      if (tag < 0) { return false; }
+      let word = ((tag * 131072 + n.token + 1) * 131072 + n.left + 1) * 131072 + n.right + 1;
+      if (nx_bootstrap_fs("pack", "", "", word) != 0) { return false; }
+    }
+    this.state = 2;
+    return true;
+  }
+
+  content(): string { return nx_bootstrap_info("packed", "", ""); }
+}

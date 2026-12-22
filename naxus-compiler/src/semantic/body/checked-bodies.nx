@@ -1,0 +1,29 @@
+// File numbers are local to one check. The driver remaps prior rows by
+// canonical path and drops changed files and their transitive importers.
+object CheckedBodies {
+  private prior: List<string>;
+  private slots: List<int>;
+  private rows: List<string>;
+  private hits: int;
+
+  prepare(row: string): void {
+    this.prior.add(row);
+    this.slots.add(-1);
+  }
+
+  enabled(): boolean { return this.slots.length() != 0; }
+  reused(): int { return this.hits; }
+  count(): int { return this.rows.length(); }
+  previous(file: int): string { return this.prior[file]; }
+
+  record(file: int, row: string, reused: boolean): void {
+    if (reused) { this.hits = this.hits + 1; }
+    this.slots[file] = this.rows.length();
+    this.rows.add(row);
+  }
+
+  saved(file: int): string {
+    if (this.slots[file] < 0) { return ""; }
+    return this.rows[this.slots[file]];
+  }
+}

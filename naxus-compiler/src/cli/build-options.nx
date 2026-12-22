@@ -30,6 +30,7 @@ class BuildOptions {
     let links = "";
     let project = false;
     let incremental = false;
+    let explain = false;
     let timings = false;
     if (cmd == "build") { project = true; }
     if (cmd == "run") { project = true; }
@@ -142,6 +143,11 @@ class BuildOptions {
         timings = true;
         found = true;
       }
+      if (flag == "--explain-cache") {
+        if (explain) { return this.error(2); }
+        explain = true;
+        found = true;
+      }
       if (flag == "--incremental") {
         if (cmd != "compile") { return this.error(2); }
         if (incremental) { return this.error(2); }
@@ -155,6 +161,11 @@ class BuildOptions {
         if (entry != "") { return this.error(2); }
         entry = flag;
       }
+    }
+    if (explain) {
+      if (project == false) { if (incremental == false) { return this.error(2); } }
+      if (entryMode != "main") { return this.error(2); }
+      options.add("/explain-cache"); options.add("yes");
     }
     if (clock) {
       if (entryMode == "main") { return this.error(2); }

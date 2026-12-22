@@ -1,0 +1,87 @@
+import { SourceGraph } from '../source/source-graph.nx';
+import { Numbers } from '../codegen/llvm/numbers.nx';
+
+// A changed import list invalidates its owner, including when an old target
+// disappeared. The current reverse edges then reach every remaining caller.
+class DependencyImpact {
+  constructor(private numbers: Numbers) {}
+
+  // 0 unchanged, 1 added, 2 changed locally, 3 reached through an import.
+  propagate(graph: SourceGraph, reasons: List<int>): int {
+    let heads = new List<int> {};
+    let next = new List<int> {};
+    let queue = new List<int> {};
+    for (let f = 0; f < graph.size(); f = f + 1) {
+      heads.add(-1);
+      if (reasons[f] != 0) { queue.add(f); }
+    }
+    if (queue.length() == 0) { return 0; }
+    for (let e = 0; e < graph.count(); e = e + 1) {
+      let target = graph.edge(e).target;
+      next.add(heads[target]);
+      heads[target] = e;
+    }
+    for (let i = 0; i < queue.length(); i = i + 1) {
+      for (let j = heads[queue[i]]; j >= 0; j = next[j]) {
+        let caller = graph.edge(j).origin;
+        if (reasons[caller] == 0) {
+          reasons[caller] = 3;
+          queue.add(caller);
+        }
+      }
+    }
+    return queue.length();
+  }
+
+  // Match by canonical path digest, never by traversal position. The first
+  // 64 bytes identify the build context. Each record is two SHA-256 hex strings.
+  // Return the number of removed files, or -1 for a full rebuild.
+  compare(graph: SourceGraph, context: string, records: List<string>, prior: string, reasons: List<int>, positions: List<int>): int {
+    if (prior.startsWith(context) == false) { return -1; }
+    if (prior.length() < 192) { return -1; }
+    if ((prior.length() - 64) % 128 != 0) { return -1; }
+    let index = new List<int> {};
+    for (let i = 0; i < records.length(); i = i + 1) {
+      graph.rememberKey(index, graph.bucket(records[i].substring(0, 64), 0), i);
+      reasons.add(1);
+      positions.add(-1);
+    }
+    let removed = 0;
+    for (let offset = 64; offset < prior.length(); offset = offset + 128) {
+      let id = prior.substring(offset, offset + 64);
+      let found = false;
+      for (let j = index[graph.bucket(id, 0)]; j >= 0; j = index[1024 + j]) {
+        if (records[j].startsWith(id)) {
+          if (reasons[j] != 1) { return -1; }
+          positions[j] = (offset - 64) / 128;
+          reasons[j] = 2;
+          if (records[j] == prior.substring(offset, offset + 128)) { reasons[j] = 0; }
+          found = true;
+        }
+      }
+      if (found == false) { removed = removed + 1; }
+    }
+    this.propagate(graph, reasons);
+    return removed;
+  }
+
+  explain(graph: SourceGraph, context: string, records: List<string>, prior: string): int {
+    let reasons = new List<int> {};
+    let positions = new List<int> {};
+    let removed = this.compare(graph, context, records, prior, reasons, positions);
+    if (removed < 0) { console.log("impact full"); return graph.size(); }
+    let total = 0;
+    for (let f = 0; f < graph.size(); f = f + 1) {
+      if (reasons[f] != 0) {
+        total = total + 1;
+        let reason = "dependent";
+        if (reasons[f] == 1) { reason = "added"; }
+        if (reasons[f] == 2) { reason = "changed"; }
+        console.log("impact " + reason + " " + graph.path(f));
+      }
+    }
+    if (removed > 0) { console.log("impact removed " + this.numbers.decimal(removed)); }
+    if (total + removed == 0) { console.log("impact none"); }
+    return total;
+  }
+}

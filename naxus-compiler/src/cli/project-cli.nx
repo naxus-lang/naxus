@@ -24,6 +24,7 @@ class ProjectCli {
     console.log("naxus compile <main.nx> --emit-units N [--partition hash|di|calls] -o <directory>");
     console.log("naxus test [--all] [--jobs N] [--coverage] | spec [--list] [--json|--junit] [--release] [filter]");
     console.log("naxus build | run [--release] [--link <file>] [-- <args>...] | clean");
+    console.log("naxus build | run | compile --incremental [--explain-cache]");
     return 0;
   }
 

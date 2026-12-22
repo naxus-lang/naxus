@@ -1,3 +1,3 @@
-// A negative root finishes the request here. Only checked programs
-// continue to code generation, after the request's graph goes out of scope.
-struct FrontResult { status: int; root: int; key: string; }
+// A checked root continues to code generation. An exact compile hit
+// carries the verified module to the same output checks without a root.
+struct FrontResult { status: int; root: int; key: string; cached: string; }

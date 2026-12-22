@@ -169,6 +169,27 @@ object SourceGraph {
     return -1;
   }
 
+  // A directory may gain its first file without any prior edge changing.
+  // Distinct spellings of the same file need fresh resolution as well.
+  directInputs(): boolean {
+    if (this.inputs.length() != this.paths.length()) { return false; }
+    for (let i = 1; i < this.paths.length(); i = i + 1) {
+      let path = this.paths[i];
+      let input = this.inputs[i];
+      if (input != path) {
+        let dot = input.indexOf("/./");
+        if (dot < 0) { return false; }
+        if (input.substring(0, dot) + input.substring(dot + 2, input.length()) != path) { return false; }
+      }
+    }
+    for (let j = 0; j < this.allNodes.length(); j = j + 1) {
+      if (this.allNodes[j].kind == NodeKind.Import) {
+        if (this.allNodes[j].left < 0) { return false; }
+      }
+    }
+    return true;
+  }
+
   // A repeated spelling can reuse a completed load. New spellings still
   // pass through canonicalization to resolve symlinks and detect cycles.
   completedInput(input: string): int {

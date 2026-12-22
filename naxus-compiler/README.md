@@ -5,8 +5,9 @@ The [driver](src/driver/compiler-driver.nx) and editor share a
 and editor input are prepared separately. The front end owns the graph and
 diagnostics for one request. It calls [analysis](src/analysis/analysis.nx),
 renders queries and computes a source fingerprint only for cached main entries.
-The driver keeps checked values alive through emission. Only the syntax cache
-can span requests. [IR output](src/driver/ir-output.nx) validates the output
+The driver keeps checked values alive through emission. The daemon shares only
+syntax across requests. The one-shot CLI can also restore checked method
+bodies from disk. [IR output](src/driver/ir-output.nx) validates the output
 before replacement. [Test builds](src/driver/test-build.nx) own coverage probes.
  The [parser example](../examples/compiler-mini/self/README.md)
 imports this compiler’s [syntax implementation](src/syntax/).
@@ -40,7 +41,8 @@ reached, additional strings use ordinary ownership.
 In the development SDK, run `naxus compile src/main.nx --timings -o out.ll`
 with a fresh destination to measure loading, semantic analysis and IR generation
 in nanoseconds. Use a clean serial compile for comparisons. The driver omits
-the emit measurement when the IR cache is enabled.
+the emit measurement when the IR cache is enabled. It also omits the
+check measurement if an exact module hit skips semantic analysis.
 
 The public SDK still uses Rust. From the repository root, run these checks and inspect the generated file in a fresh directory.
 
@@ -173,6 +175,51 @@ Use this bundle only for local validation. The public packaging task is unchange
 - [Project builds](src/driver/project-build.nx) verify ownership before replacing
   executables or cleaning them. `--incremental` reuses IR after checking the source graph.
   `--parse-jobs` sends concrete imports to isolated copies of the same parser.
+- Use `build --explain-cache`, `run --explain-cache` or
+  `compile src/main.nx --incremental --explain-cache` to compare the current
+  import graph with the previous IR cache entry. [DependencyImpact](src/driver/dependency-impact.nx)
+  reports added and changed files, their transitive importers, the number of
+  removed files and the IR hit or miss. Paths refer to resolved files. A
+  changed resolution counts as a change to the importer.
+- For one-shot `compile --incremental` with a main entry, the driver resolves
+  imports and compares the entire input graph before semantic analysis.
+  [IrCache](src/driver/ir-cache.nx) verifies ownership and the digest of the
+  actual module bytes. On an exact hit, `semantic skipped IR hit` means the
+  driver went directly to the usual runtime and output checks. With
+  `--no-extern` or `--di-stack` it still validates the program. Native
+  builds and runs need the checked instructions to select linker inputs.
+- [DirectInputs](src/driver/direct-inputs.nx) records canonical paths and
+  content hashes for simple named imports. On a subsequent incremental
+  compile, `syntax skipped inputs verified` means the host verified every
+  file without rebuilding syntax trees. Directory imports, alternate paths,
+  new symlinks or a failed check fall back to normal resolution.
+- [NativeCache](src/driver/native-cache.nx) can skip LLVM object generation
+  and linking for a matching executable in the default macOS Command Line
+  Tools environment. It verifies the emitted module, compiler and profile,
+  optimization level, SDK archive contents, toolchain identity and existing
+  program. External link arguments, runtime C sources and unrecognized tool
+  configurations require a new link. `--explain-cache` reports the executable
+  hit separately from the IR hit. A cached `run` still starts the program.
+- The one-shot driver saves file-local tokens and syntax trees in
+  `.naxus/cache/self/syntax` after a successful check. Use an SDK built with
+  the current compiler host to enable this cache. Older hosts fall back to
+  parsing. [SyntaxImage](src/source/syntax-image.nx) matches the compiler,
+  canonical path and text. A file with 131,072 or more tokens or nodes is
+  parsed normally. The host caps the packed output at 64 MiB. Failed decodes
+  retry with empty lists. `--explain-cache` reports the number of reused and
+  parsed files. Import resolution runs on the current graph.
+- [SemanticStore](src/driver/semantic-store.nx) keeps its own input graph and
+  checked method bodies in `.naxus/cache/self/semantic`. A change invalidates
+  the file and its transitive importers. The driver resolves signatures and
+  injection again. [ScalarBodies](src/semantic/body/scalar-bodies.nx) can then
+  restore a complete ordinary service class with explicit `int` and `boolean`
+  parameters and results, supported arithmetic, comparisons, locals and
+  injected calls. It remaps relative operands to the new instruction stream.
+  Unsupported classes, rows over 1,024 instructions and failed restores
+  use normal checking.
+  `semantic receivers reused 2 stored 4` means two of four cacheable classes
+  were restored. This class-level path always checks the entry. The IR
+  cache still holds one complete LLVM module.
 - `check`, `compile`, `build` and `run` in project mode accept `--workers N`
   (1 through 64, default 1). For example, `naxus compile src/main.nx --workers 4
   --timings -o app.ll` reports candidate methods, linear plans, the subset

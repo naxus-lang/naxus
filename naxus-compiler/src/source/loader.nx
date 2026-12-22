@@ -1,5 +1,6 @@
 import { EditorSource } from './editor-source.nx';
 import { SourceParser } from './source-parser.nx';
+import { SyntaxImage } from './syntax-image.nx';
 import { SyntaxCache } from './syntax-cache.nx';
 import { Node } from '../syntax/ast/node.nx';
 import { Path } from '@naxus/path/path';
@@ -66,11 +67,11 @@ class Loader {
     return path.endsWith(".nx");
   }
 
-  configured(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache): int {
-    return this.load(graph, input, packages, depth, options, syntax, false);
+  configured(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, image: SyntaxImage): int {
+    return this.load(graph, input, packages, depth, options, syntax, image, false);
   }
 
-  load(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, declarationOnly: boolean): int {
+  load(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, image: SyntaxImage, declarationOnly: boolean): int {
     let previous = graph.completedInput(input);
     if (previous >= 0) { return previous; }
     let path = this.paths.canonical(input);
@@ -113,9 +114,28 @@ class Loader {
     }
     if (cursor > 0) { source = this.editor.complete(source, cursor); }
     let id = graph.begin(input, path, source);
+    // A failed decode may have built a prefix. Parse into fresh lists and
+    // expose only complete trees to declaration and import resolution.
+    let identity = "";
+    if (image.enabled()) {
+      identity = this.parser.identity(path, source);
+      let savedTokens = new List<Token> {};
+      let savedNodes = new List<Node> {};
+      if (image.restore(identity, source.length(), savedTokens, savedNodes)) {
+        return this.resolve(graph, id, packages, depth, options, syntax, image, declarationOnly, suite, inspect, savedTokens, savedNodes);
+      }
+    }
     let tokens = new List<Token> {};
     let nodes = new List<Node> {};
     if (this.parser.parse(path, sourcePath, source, suite, options, syntax, tokens, nodes) == false) { return -1; }
+    if (identity != "") { image.save(identity, tokens, nodes); }
+    return this.resolve(graph, id, packages, depth, options, syntax, image, declarationOnly, suite, inspect, tokens, nodes);
+  }
+
+  resolve(graph: SourceGraph, id: int, packages: string, depth: int, options: List<string>, syntax: SyntaxCache,
+          image: SyntaxImage, declarationOnly: boolean, suite: boolean, inspect: int, tokens: List<Token>, nodes: List<Node>): int {
+    let path = graph.path(id);
+    let source = graph.source(id);
     graph.remember(tokens, nodes);
     let root = nodes.length() - 1;
     if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
@@ -192,7 +212,7 @@ class Loader {
               let entry = entries[k];
               if (entry.isFile) {
                 if (this.allowed(entry.name)) {
-                  let child = this.configured(graph, file + "/" + entry.name, packages, depth + 1, options, syntax);
+                  let child = this.configured(graph, file + "/" + entry.name, packages, depth + 1, options, syntax, image);
                   if (child < 0) { return -1; }
                   if (graph.connect(id, child, spec, "*", token.start, token.end) == false) { return -1; }
                 }
@@ -204,7 +224,7 @@ class Loader {
             if (spec == "@naxus/http") { barrel = true; }
             if (spec == "@naxus/app") { barrel = true; }
             if (barrel == false) {
-              target = this.load(graph, file, packages, depth + 1, options, syntax, selected >= 0);
+              target = this.load(graph, file, packages, depth + 1, options, syntax, image, selected >= 0);
               if (target < 0) { return -1; }
             }
             for (let n = names; n >= 0; n = nodes[n].left) {
@@ -226,7 +246,7 @@ class Loader {
                   if (name == "HttpResponse") { unit = "http-response"; }
                 }
                 if (unit == "") { console.log("unknown export", spec, name); return -1; }
-                target = this.configured(graph, packages + "/" + spec + "/" + unit + ".nx", packages, depth + 1, options, syntax);
+                target = this.configured(graph, packages + "/" + spec + "/" + unit + ".nx", packages, depth + 1, options, syntax, image);
                 if (target < 0) { return -1; }
               }
               if (graph.connect(id, target, spec, name, key.start, key.end) == false) { return -1; }

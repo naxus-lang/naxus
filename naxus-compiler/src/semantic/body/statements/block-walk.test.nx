@@ -1,0 +1,50 @@
+import { Test, Expect } from '@naxus/test';
+import { BlockAction } from './block-action.nx';
+import { BlockStep } from './block-step.nx';
+import { BlockWalk } from './block-walk.nx';
+import { LocalScope } from '../local-scope.nx';
+import { Local } from '../local.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Token } from '../../../syntax/lexer/token.nx';
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
+
+class BlockWalkTest {
+  @Test("nested blocks leave outer continuations intact and restore exiting paths separately")
+  restore() {
+    let steps = new BlockWalk { steps: new List<BlockStep> {}, count: 0, mark: 0, snapshots: new List<Local> {} };
+    let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
+    let tokens = new List<Token> {};
+    tokens.add(new Token { kind: TokenKind.Identifier, start: 10, end: 11 });
+    tokens.add(new Token { kind: TokenKind.Identifier, start: 20, end: 21 });
+    let syntax = new BodySyntax { source: "", words: new List<string> {}, tokens: tokens, offset: -1, reason: "" };
+    let nodes = new List<Node> {};
+    nodes.add(new Node { kind: NodeKind.Statement, token: 0, left: -1, right: -1 });
+    nodes.add(new Node { kind: NodeKind.Return, token: 1, left: -1, right: -1 });
+    nodes.add(new Node { kind: NodeKind.Sequence, token: 0, left: -1, right: 0 });
+    nodes.add(new Node { kind: NodeKind.Sequence, token: 1, left: 2, right: 1 });
+    scope.bind("x", 5);
+    steps.enter(3, 1, nodes, syntax, scope);
+    let first = steps.pop();
+    Expect.equal(first.action == BlockAction.Visit, true);
+    Expect.equal(first.index, 0);
+    Expect.equal(first.offset, 10);
+    scope.rewind(0);
+    scope.bind("x", 7);
+    steps.enter(3, 2, nodes, syntax, scope);
+    let inner = steps.pop();
+    Expect.equal(inner.depth, 2);
+    let last = steps.pop();
+    Expect.equal(last.index, 1);
+    scope.rewind(0);
+    scope.bind("x", 9);
+    steps.restore(steps.pop(), scope);
+    Expect.equal(scope.lookup("x"), 7);
+    let outer = steps.pop();
+    Expect.equal(outer.offset, 20);
+    steps.restore(steps.pop(), scope);
+    Expect.equal(scope.lookup("x"), 5);
+    Expect.equal(steps.size(), 0);
+  }
+}

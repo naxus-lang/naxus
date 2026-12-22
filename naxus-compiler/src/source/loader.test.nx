@@ -17,4 +17,27 @@ class LoaderTest {
     Expect.equal(this.loader.expected("/a/main.nx"), "App");
     Expect.equal(this.loader.expected("/a/byte-chunk.nx"), "ByteChunk");
   }
+
+  @Test("production discovery excludes suites but accepts similar stems")
+  discovery() {
+    Expect.equal(this.loader.allowed("x.spec.nx"), false);
+    Expect.equal(this.loader.allowed("x.test.nx"), false);
+    Expect.equal(this.loader.allowed("x.testing.nx"), true);
+    Expect.equal(this.loader.allowed("main.nx.bak"), false);
+  }
+
+  @Test("reject empty or relative package segments and test-only imports")
+  invalidPackage() {
+    Expect.equal(this.loader.resolveIn("/a", "@naxus/io//files", "/p", false), "");
+    Expect.equal(this.loader.resolveIn("/a", "@naxus/./files", "/p", false), "");
+    Expect.equal(this.loader.resolveIn("/a", "@naxus/test", "/p", true), "");
+    Expect.equal(this.loader.resolveIn("/a", "other", "/p", false), "");
+  }
+
+  @Test("absolute paths and explicit extensions are preserved")
+  extension() {
+    Expect.equal(this.loader.resolveIn("/a", "/b/unit.nx", "/p", false), "/b/unit.nx");
+    Expect.equal(this.loader.resolveIn("/a", "@naxus/io/files.nx", "/p", false), "/p/@naxus/io/files.nx");
+    Expect.equal(this.loader.expected("/a/sha-256-reader.nx"), "Sha256Reader");
+  }
 }

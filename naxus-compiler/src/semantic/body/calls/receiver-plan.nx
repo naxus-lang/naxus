@@ -1,0 +1,111 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { ThreadCall } from '../concurrency/thread-call.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { CollectionAccess } from '../values/collection-access.nx';
+import { ReceiverOperation } from './receiver-operation.nx';
+
+// Resolve the shape before evaluating children. Each plan belongs to a
+// single call, so nested receivers never overwrite pending arguments.
+object ReceiverPlan {
+  private index: int;
+  private first: int;
+  private second: int;
+  private view: string;
+
+  left(): int { return this.first; }
+  right(): int { return this.second; }
+
+  reject(nodes: List<Node>, syntax: BodySyntax, reason: string): ReceiverOperation {
+    syntax.fail(nodes, this.index, reason);
+    return ReceiverOperation.Invalid;
+  }
+
+  resolve(text: string, target: int, kind: string, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): ReceiverOperation {
+    let index = this.index;
+    let node = nodes[index];
+    if (kind == "Channel:int") {
+      if (text == "receive") {
+        if (node.right >= 0) { return this.reject(nodes, syntax, "unexpected arguments"); }
+        this.first = operators.emit(out, "int", "threads:transfer", target, -1);
+        return ReceiverOperation.Complete;
+      }
+      if (text != "send") { return this.reject(nodes, syntax, "expected send"); }
+      let arg = syntax.single(nodes, node.right);
+      if (arg < 0) { return this.reject(nodes, syntax, "missing channel value"); }
+      this.first = arg;
+      return ReceiverOperation.Send;
+    }
+    if (kind.startsWith("Mutex:")) {
+      if (text != "withLock") { return this.reject(nodes, syntax, "expected withLock"); }
+      let arg = syntax.single(nodes, node.right);
+      if (arg < 0) { return this.reject(nodes, syntax, "expected lock callback"); }
+      this.first = arg;
+      return ReceiverOperation.Lock;
+    }
+    if (kind == "Pool:threads") {
+      if (text != "forEach") { return this.reject(nodes, syntax, "expected forEach"); }
+      if (node.right < 0) { return this.reject(nodes, syntax, "missing arguments"); }
+      let arg = syntax.single(nodes, nodes[node.right].left);
+      if (arg < 0) { return this.reject(nodes, syntax, "missing list"); }
+      this.first = arg;
+      this.second = nodes[node.right].right;
+      return ReceiverOperation.ForEach;
+    }
+    if (kind.startsWith("List:")) {
+      if (text.startsWith("parallel")) {
+        let batch = new ThreadCall { index: index, mode: "", input: -1 };
+        let pool = batch.batchPool(out);
+        if (pool < 0) {
+          let zero = operators.emit(out, "int", "0", -1, -1);
+          pool = operators.emit(out, "Pool:threads", "threads:pool", zero, target);
+        }
+        this.first = pool;
+        this.second = syntax.single(nodes, node.right);
+        return ReceiverOperation.Parallel;
+      }
+    }
+    if (kind.startsWith("Map:")) {
+      if (text != "set") { return this.reject(nodes, syntax, "unsupported map operation"); }
+      if (node.right < 0) { return this.reject(nodes, syntax, "missing map arguments"); }
+      let key = nodes[node.right].left;
+      if (key < 0) { return this.reject(nodes, syntax, "missing map value"); }
+      if (nodes[key].left >= 0) { return this.reject(nodes, syntax, "extra map arguments"); }
+      this.first = nodes[key].right;
+      this.second = nodes[node.right].right;
+      return ReceiverOperation.Set;
+    }
+    if (text == "slice") { return this.bounds(kind, nodes, syntax); }
+    let collection = new CollectionAccess { index: index };
+    this.first = collection.query(text, target, nodes, syntax, scope, table, members, operators, out);
+    return ReceiverOperation.Complete;
+  }
+
+  bounds(kind: string, nodes: List<Node>, syntax: BodySyntax): ReceiverOperation {
+    let index = this.index;
+    let node = nodes[index];
+    this.view = "SliceU8";
+    if (kind.startsWith("Array:int:")) { this.view = "SliceInt"; }
+    else { if (kind.startsWith("Array:u8:") == false) { return this.reject(nodes, syntax, "expected array"); } }
+    let last = node.right;
+    if (last < 0) { return this.reject(nodes, syntax, "expected slice bounds"); }
+    let first = nodes[last].left;
+    if (first < 0) { return this.reject(nodes, syntax, "expected slice bounds"); }
+    if (nodes[first].left >= 0) { return this.reject(nodes, syntax, "expected two bounds"); }
+    this.first = nodes[first].right;
+    this.second = nodes[last].right;
+    return ReceiverOperation.Slice;
+  }
+
+  slice(target: int, start: int, end: int, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    if (out[start].typeName != "int") { return syntax.fail(nodes, index, "expected integer start"); }
+    if (out[end].typeName != "int") { return syntax.fail(nodes, index, "expected integer end"); }
+    let bounds = operators.emit(out, "void", "range", start, end);
+    return operators.emit(out, this.view, "slice", target, bounds);
+  }
+}

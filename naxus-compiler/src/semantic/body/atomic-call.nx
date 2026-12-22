@@ -1,0 +1,76 @@
+import { BodySyntax } from './body-syntax.nx';
+import { Node } from '../../syntax/ast/node.nx';
+
+object AtomicCall {
+  private name: string;
+  private operation: string;
+  private result: string;
+
+  resultType(): string { return this.result; }
+  instruction(): string { return this.operation; }
+
+  fallback(order: string): string {
+    if (order == "release") { return "monotonic"; }
+    if (order == "acq_rel") { return "acquire"; }
+    return order;
+  }
+
+  accepts(order: string, failure: string): boolean {
+    let allowed = this.fallback(order);
+    if (failure == allowed) { return true; }
+    if (failure == "monotonic") { return true; }
+    if (failure == "acquire") { if (allowed == "seq_cst") { return true; } }
+    return false;
+  }
+
+  // The syntax list is reversed. Orders occupy the first extra positions.
+  prepare(syntax: BodySyntax, nodes: List<Node>, args: List<int>, start: int): int {
+    let kind = this.result;
+    let name = this.name;
+    let op = "";
+    let count = 1;
+    let orders = 1;
+    if (name == "load") { op = "load"; count = 0; }
+    if (name == "store") { op = "store"; }
+    if (name == "exchange") { op = "xchg"; }
+    if (name == "fetchAnd") { op = "and"; }
+    if (name == "fetchOr") { op = "or"; }
+    if (name == "fetchXor") { op = "xor"; }
+    if (kind == "int") {
+      if (name == "fetchAdd") { op = "add"; }
+      if (name == "fetchSub") { op = "sub"; }
+    }
+    if (name == "compareExchange") { op = "cmpxchg"; count = 2; orders = 2; }
+    if (op == "") { return syntax.failAt(start, "Atomic の操作または型が不正です"); }
+    let extra = args.length() - count;
+    if (extra < 0) { return syntax.failAt(start, "Atomic の引数個数が不正です"); }
+    if (extra > orders) { return syntax.failAt(start, "Atomic の引数個数が不正です"); }
+    let order = "seq_cst";
+    if (extra > 0) { order = syntax.memoryOrder(nodes, args[extra - 1]); }
+    if (order == "") { return syntax.failAt(start, "MemoryOrder の定数を指定してください"); }
+    let invalid = "Atomic のメモリ順序が不正です";
+    if (op == "load") {
+      if (order == "release") { return syntax.failAt(start, invalid); }
+      if (order == "acq_rel") { return syntax.failAt(start, invalid); }
+    }
+    if (op == "store") {
+      if (order == "acquire") { return syntax.failAt(start, invalid); }
+      if (order == "acq_rel") { return syntax.failAt(start, invalid); }
+      kind = "void";
+    }
+    if (op == "cmpxchg") {
+      let failure = this.fallback(order);
+      if (extra == 2) { failure = syntax.memoryOrder(nodes, args[0]); }
+      if (failure == "") { return syntax.failAt(start, "MemoryOrder の定数を指定してください"); }
+      if (this.accepts(order, failure) == false) { return syntax.failAt(start, invalid); }
+      order = order + " " + failure;
+    }
+    this.operation = "atomic:" + op + " " + order;
+    this.result = kind;
+    return extra;
+  }
+
+  mismatch(syntax: BodySyntax, start: int): int {
+    return syntax.failAt(start, "Atomic の値の型が一致しません");
+  }
+}

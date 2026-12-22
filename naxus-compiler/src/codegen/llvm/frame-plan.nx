@@ -1,0 +1,58 @@
+// Slot fragments are appended in declaration order. The entry and the
+// current method own independent normal and exceptional cleanup sequences.
+object FramePlan {
+  private entry: string;
+  private normal: string;
+  private trap: string;
+  private release: string;
+  private unwind: string;
+
+  begin(): void {
+    this.release = "";
+    this.unwind = "";
+  }
+
+  reserve(parts: List<string>, method: int, storage: string): void {
+    if (method >= 0) { parts.add(storage); }
+    else { this.entry = this.entry + storage; }
+  }
+
+  deferDrop(method: int, ok: string, failed: string): void {
+    if (method >= 0) {
+      this.release = this.release + ok;
+      this.unwind = this.unwind + failed;
+    } else {
+      this.normal = this.normal + ok;
+      this.trap = this.trap + failed;
+    }
+  }
+
+  own(parts: List<string>, method: int, storage: string, ok: string, failed: string): void {
+    this.reserve(parts, method, storage);
+    if (ok != "") { this.deferDrop(method, ok, failed); }
+  }
+
+  // Join workers before releasing any storage they may still reference.
+  prependWorker(method: int, dispose: string): void {
+    if (method < 0) { this.prepend(dispose, dispose); }
+    else {
+      this.release = dispose + this.release;
+      this.unwind = dispose + this.unwind;
+    }
+  }
+
+  // A region map must be released before the owning region.
+  prepend(ok: string, failed: string): void {
+    this.normal = ok + this.normal;
+    this.trap = failed + this.trap;
+  }
+
+  entrySlot(storage: string): void { this.entry = this.entry + storage; }
+  entryRelease(code: string): void { this.normal = this.normal + code; }
+  entryTrap(code: string): void { this.trap = this.trap + code; }
+  slots(): string { return this.entry; }
+  cleanup(): string { return this.normal; }
+  abort(): string { return this.trap; }
+  methodCleanup(): string { return this.release; }
+  methodUnwind(): string { return this.unwind; }
+}

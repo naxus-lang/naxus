@@ -1,0 +1,70 @@
+import { Token } from '../syntax/lexer/token.nx';
+import { Node } from '../syntax/ast/node.nx';
+
+// A generation owns only file-local syntax. Resolution and type checking
+// always see the current graph. No references into a request survive.
+object SyntaxCache {
+  private keys: List<string>;
+  private index: List<int>;
+  private offsets: List<int>;
+  private tokens: List<Token>;
+  private nodes: List<Node>;
+  private limit: int;
+  private used: int;
+  private hits: int;
+  private misses: int;
+
+  resetCounts(): void { this.hits = 0; this.misses = 0; }
+  reused(): int { return this.hits; }
+  parsed(): int { return this.misses; }
+  full(): boolean { return this.used >= this.limit; }
+
+  // Bucket heads followed by one link per (path, content) pair.
+  bucket(path: string): int {
+    let key = 0;
+    for (let i = path.length() - 1; i >= 0; i = i - 1) {
+      key = (key * 37 + path.codePointAt(i)) % 1024;
+      if (path.length() - i >= 12) { return key; }
+    }
+    return key;
+  }
+
+  restore(path: string, text: string, tokens: List<Token>, nodes: List<Node>): boolean {
+    let head = -1;
+    if (this.index.length() > 0) { head = this.index[this.bucket(path)]; }
+    for (let i = head; i >= 0; i = this.index[1024 + i / 2]) {
+      if (this.keys[i] == path) {
+        if (this.keys[i + 1] == text) {
+          let k = i * 2;
+          for (let t = this.offsets[k]; t < this.offsets[k + 1]; t = t + 1) { tokens.add(this.tokens[t]); }
+          for (let n = this.offsets[k + 2]; n < this.offsets[k + 3]; n = n + 1) { nodes.add(this.nodes[n]); }
+          this.hits = this.hits + 1;
+          return true;
+        }
+      }
+    }
+    this.misses = this.misses + 1;
+    return false;
+  }
+
+  save(path: string, text: string, tokens: List<Token>, nodes: List<Node>): int {
+    if (this.full()) { return 0; }
+    this.used = this.used + 128 + path.length() * 4 + text.length() * 4 + tokens.length() * 24 + nodes.length() * 32;
+    if (this.full()) { return 0; }
+    if (this.index.length() == 0) {
+      for (let b = 0; b < 1024; b = b + 1) { this.index.add(-1); }
+    }
+    let bucket = this.bucket(path);
+    this.index.add(this.index[bucket]);
+    this.index[bucket] = this.keys.length();
+    this.keys.add(path);
+    this.keys.add(text);
+    this.offsets.add(this.tokens.length());
+    for (let i = 0; i < tokens.length(); i = i + 1) { this.tokens.add(tokens[i]); }
+    this.offsets.add(this.tokens.length());
+    this.offsets.add(this.nodes.length());
+    for (let j = 0; j < nodes.length(); j = j + 1) { this.nodes.add(nodes[j]); }
+    this.offsets.add(this.nodes.length());
+    return 1;
+  }
+}

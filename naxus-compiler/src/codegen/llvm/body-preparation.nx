@@ -1,0 +1,88 @@
+import { ConstantLoops } from './constant-loops.nx';
+import { LiteralQueries } from './literal-queries.nx';
+import { LocalValues } from './local-values.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { RecordEmitter } from './record-emitter.nx';
+
+class BodyPreparation {
+  constructor(private constants: ConstantLoops, private queries: LiteralQueries, private locals: LocalValues, private records: RecordEmitter) {}
+
+  // Finish all transformations before collecting row and cleanup metadata.
+  optimize(values: List<CheckedValue>, split: boolean, borrowedReturns: List<int>): void {
+    let queries = this.queries.eligible(values);
+    let depth = 0;
+    for (let pos = 0; pos < values.length(); pos = pos + 1) {
+      let item = values[pos];
+      if (queries) {
+        if (item.op == "loop") { depth = depth + 1; }
+        if (item.op == "repeat") { depth = depth - 1; this.constants.fold(values, pos); }
+        if (item.op == "finish") {
+          if (split == false) {
+            if (this.locals.borrowResult(values, pos)) { borrowedReturns.add(pos); }
+          }
+        }
+        if (item.op.startsWith("text:")) {
+          this.optimizeText(values, pos, item, split, depth);
+        }
+      }
+      if (item.op == "map:new") { this.locals.map(values, pos); }
+      if (item.op == "region:map") { this.locals.map(values, pos); }
+      if (item.op == "atomic slot") {
+        if (this.locals.privateSlot(values, pos)) {
+          values[pos] = new CheckedValue { binary: item.binary, typeName: item.typeName, op: item.op, left: item.left, right: -2 };
+        }
+      }
+    }
+  }
+
+  optimizeText(values: List<CheckedValue>, pos: int, item: CheckedValue, split: boolean, depth: int): void {
+    let folded = this.queries.query(values, item);
+    if (folded != "") {
+      values[pos] = new CheckedValue { binary: BinaryOp.None, typeName: item.typeName, op: folded, left: -1, right: -1 };
+    } else {
+      let lookup = false;
+      if (item.op == "text:code_point_at") { lookup = true; }
+      if (split) { lookup = false; }
+      if (depth <= 0) { lookup = false; }
+      if (lookup) {
+        let source = this.queries.scalarSource(values, item);
+        if (source >= 0) {
+          values[pos] = new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "scalar lookup", left: source, right: item.right };
+        }
+      }
+    }
+  }
+
+  layouts(values: List<CheckedValue>, rows: List<string>, dropFields: List<CheckedValue>): string {
+    let definitions = "";
+    // Only field declarations affect object cleanup. Keep their order
+    // without rescanning all instructions for each return and error path.
+    for (let r = 0; r < values.length(); r = r + 1) {
+      if (values[r].op == "string field") { dropFields.add(values[r]); }
+      if (values[r].op == "file field") { dropFields.add(values[r]); }
+      if (values[r].op.startsWith("payload:")) {
+        let layout = values[r];
+        rows.add(layout.typeName);
+        let payload = "%row." + layout.op.substring(8, layout.op.length());
+        if (layout.op == "payload:string") { payload = "ptr"; rows.add("payload:" + layout.typeName); }
+        definitions = definitions + "%row." + layout.typeName + " = type { i64, " + payload + " } ";
+      }
+      if (values[r].op.startsWith("inline:")) {
+        // Over-aligned rows require an additional runtime alignment check.
+        if (values[r].op.contains("z") == false) { rows.add("packed:" + values[r].typeName); }
+        else { rows.add("aligned:" + values[r].typeName); }
+        let layout = values[r];
+        rows.add(layout.typeName);
+        definitions = definitions + this.records.definition(layout.typeName, layout.op.substring(7, layout.op.length()));
+      }
+      if (values[r].op.startsWith("layout:")) {
+        let layout = values[r];
+        rows.add("owned:" + layout.typeName);
+        rows.add(layout.typeName);
+        definitions = definitions + this.records.definition(layout.typeName, layout.op.substring(7, layout.op.length()));
+      }
+    }
+    return definitions;
+  }
+}

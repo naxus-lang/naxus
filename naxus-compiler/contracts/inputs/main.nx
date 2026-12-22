@@ -1,0 +1,7 @@
+import { Item } from './item.nx';
+
+class App {
+  constructor(private item: Item) {}
+
+  run() { return this.item.text(); }
+}

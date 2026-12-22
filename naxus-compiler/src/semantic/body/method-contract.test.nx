@@ -1,0 +1,49 @@
+import { Test, Expect } from '@naxus/test';
+import { MethodContract } from './method-contract.nx';
+import { Member } from './member.nx';
+import { MemberTable } from './member-table.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+
+class MethodContractTest {
+  @Test("signature selection uses declaration position even for an overloaded name")
+  overloads() {
+    let contract = new MethodContract { owner: "Object:App", reason: "" };
+    let members = new List<Member> {};
+    members.add(new Member { owner: "Object:App.run", name: "$", typeName: "int", position: 0 });
+    members.add(new Member { owner: "Object:App", name: "run", typeName: "method", position: 8 });
+    members.add(new Member { owner: "Object:App.run", name: "$.int", typeName: "double", position: 1 });
+    members.add(new Member { owner: "Object:App", name: "run", typeName: "method", position: 15 });
+    let table = new MemberTable { buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    table.indexMembers(members);
+    Expect.equal(contract.signature(table, members, 15), 2);
+    Expect.equal(contract.signature(table, members, 8), 0);
+    Expect.equal(contract.signature(table, members, 11), -1);
+    Expect.equal(contract.message(), "missing method signature");
+  }
+
+  @Test("inference updates the signature and header without changing parameter counts")
+  inferred() {
+    let contract = new MethodContract { owner: "Object:App", reason: "" };
+    let members = new List<Member> {};
+    members.add(new Member { owner: "Object:App.run", name: "$.int", typeName: "", position: 1 });
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "method:App.run$.int", typeName: "", left: -1, right: -1, binary: BinaryOp.None });
+    contract.publish(members, 0, "string", values, 0);
+    Expect.equal(members[0].typeName, "string");
+    Expect.equal(members[0].position, 1);
+    Expect.equal(values[0].typeName, "string");
+    Expect.equal(values[0].op, "method:App.run$.int");
+  }
+
+  @Test("inferred scalar results exclude handles and owned collections")
+  inferredTypes() {
+    let contract = new MethodContract { owner: "Object:App", reason: "" };
+    Expect.equal(contract.infer("int"), true);
+    Expect.equal(contract.infer("decimal"), true);
+    Expect.equal(contract.infer("string"), true);
+    Expect.equal(contract.infer("handle:IoFile"), false);
+    Expect.equal(contract.infer("List:int"), false);
+    Expect.equal(contract.infer("Object:App"), false);
+  }
+}

@@ -1,0 +1,9 @@
+import { Spec, Expect, TestApp } from '@naxus/test';
+
+class SplitSpec {
+  @Spec("reject an incremental split before writing any unit")
+  split() {
+    Expect.equal(TestApp.exitCode(), 2);
+    Expect.equal(TestApp.stdout(), "");
+  }
+}

@@ -1,0 +1,1 @@
+class App { run() { return "not the entry"; } }

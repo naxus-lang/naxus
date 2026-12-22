@@ -1,0 +1,9 @@
+import { EvaluationAction } from './evaluation-action.nx';
+
+// The index is an AST node for requests and an IR value for completion.
+// The argument carries a block depth, group or declaration if needed.
+struct EvaluationStep {
+  action: EvaluationAction;
+  index: int;
+  argument: int;
+}

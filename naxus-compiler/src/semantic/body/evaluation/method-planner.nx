@@ -1,0 +1,66 @@
+import { MethodJob } from './method-job.nx';
+import { SourceGraph } from '../../../source/source-graph.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+
+// Only plain, unannotated lets can extend a plan to the entire body.
+// Keep the independent final expression for all other prefixes.
+class MethodPlanner {
+  straight(graph: SourceGraph, file: int, first: int, previous: int): boolean {
+    for (let n = previous; n >= 0; n = graph.nodeAt(file, n).left) {
+      let stmt = graph.nodeAt(file, graph.nodeAt(file, n).right);
+      if (stmt.kind != NodeKind.Let) { return false; }
+      if (stmt.left >= 0) { return false; }
+      if (stmt.right < 0) { return false; }
+    }
+    // A call, unary expression or other general initializer must not
+    // disqualify a long return that can still be checked independently.
+    for (let i = first; i <= previous; i = i + 1) {
+      let kind = graph.nodeAt(file, i).kind;
+      let allowed = kind == NodeKind.Atom;
+      if (kind == NodeKind.Binary) { allowed = true; }
+      if (kind == NodeKind.Shift) { allowed = true; }
+      if (kind == NodeKind.Let) { allowed = true; }
+      if (kind == NodeKind.Sequence) { allowed = true; }
+      if (allowed == false) { return false; }
+    }
+    return true;
+  }
+
+  collectReturn(graph: SourceGraph, file: int, id: int, offset: int, jobs: List<MethodJob>): int {
+    let method = graph.nodeAt(file, id);
+    if (method.kind != NodeKind.Method) { return offset; }
+    if (id - method.left < 20) { return offset; }
+    let block = graph.nodeAt(file, method.right);
+    if (block.left < 0) { return offset; }
+    let tail = graph.nodeAt(file, block.left);
+    let last = graph.nodeAt(file, tail.right);
+    if (last.kind != NodeKind.Return) { return offset; }
+    let first = method.left + 1;
+    let parameters = 0;
+    if (this.straight(graph, file, first, tail.left) == false) {
+      first = tail.left + 1;
+      parameters = -1;
+    }
+    let length = last.left - first + 1;
+    if (length < 16) { return offset; }
+    jobs.add(new MethodJob { file: file, method: id, first: first,
+      offset: offset, end: offset + length, parameters: parameters, result: 1, validationEnd: 0, firstStep: 0, endStep: 0 });
+    return offset + length;
+  }
+
+  collect(graph: SourceGraph, jobs: List<MethodJob>): int {
+    let total = 0;
+    for (let file = 0; file < graph.size(); file = file + 1) {
+      let root = graph.nodeAt(file, graph.declarationRoot(file));
+      let ordinary = root.kind == NodeKind.Class;
+      if (root.kind == NodeKind.Object) { ordinary = true; }
+      if (ordinary) {
+        for (let seq = root.left; seq >= 0; seq = graph.nodeAt(file, seq).left) {
+          let id = graph.nodeAt(file, seq).right;
+          total = this.collectReturn(graph, file, id, total, jobs);
+        }
+      }
+    }
+    return total;
+  }
+}

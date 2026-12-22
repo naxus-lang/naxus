@@ -1,0 +1,76 @@
+import { nx_bootstrap_info, nx_bootstrap_fs } from '../../native/bootstrap-ffi.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+
+// Slots address the ordered method headers, never SSA indices. The host
+// receives owned byte fragments, no pointers into the checked graph.
+object MethodOutput {
+  private active: int;
+  private failed: int;
+
+  open(values: List<CheckedValue>): boolean {
+    if (values.length() < 8192) { return false; }
+    let count = 0;
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].op == "finish") { count = count + 1; }
+      if (count >= 8) {
+        if (nx_bootstrap_fs("text-open", ", ", " ", 0) == 0) { this.active = 1; }
+        return this.active == 1;
+      }
+    }
+    return false;
+  }
+
+  begin(values: List<CheckedValue>, start: int, end: int, slots: List<int>, slot: int): boolean {
+    if (this.active == 0) { return false; }
+    // A following alias needs the complete original body immediately.
+    if (end + 1 < values.length()) {
+      if (values[end + 1].left == start) { return false; }
+    }
+    if (nx_bootstrap_fs("text-group", "", "", 0) != 0) { this.failed = 1; }
+    slots.add(slot);
+    return true;
+  }
+
+  put(a: string, b: string, fields: int): void {
+    if (nx_bootstrap_fs("text-put", a, b, fields) != 0) { this.failed = 1; }
+  }
+
+  // Traps, casts, and non-integer operations use the ordinary emitter.
+  binary(values: List<CheckedValue>, operands: List<string>, index: int): boolean {
+    let value = values[index];
+    if (values[value.left].typeName != "int") { return false; }
+    let op = "";
+    if (value.binary == BinaryOp.Add) { op = " = add i64 "; }
+    if (value.binary == BinaryOp.Subtract) { op = " = sub i64 "; }
+    if (value.binary == BinaryOp.Multiply) { op = " = mul i64 "; }
+    if (op == "") { return false; }
+    this.put(operands[index], op, 0);
+    this.put(operands[value.left], operands[value.right], 1);
+    return true;
+  }
+
+  // Copy the borrowed view before the group storage is released.
+  next(): string { return nx_bootstrap_info("text-next", "", ""); }
+
+  publish(slots: List<int>, methods: List<string>, ordered: List<string>, workers: int, timed: boolean): boolean {
+    if (this.active == 0) { return true; }
+    if (nx_bootstrap_fs("text-run", "", "", workers) != 0) { this.failed = 1; }
+    let next = 0;
+    for (let i = 0; i < methods.length(); i = i + 1) {
+      let body = "";
+      if (next < slots.length()) {
+        if (slots[next] == i) {
+          body = this.next();
+          if (body == "") { this.failed = 1; }
+          next = next + 1;
+        }
+      }
+      ordered.add(methods[i] + body);
+    }
+    if (nx_bootstrap_fs("text-reset", "", "", 0) != 0) { return false; }
+    if (timed) { console.log("IR methods", next); }
+    if (next != slots.length()) { return false; }
+    return this.failed == 0;
+  }
+}

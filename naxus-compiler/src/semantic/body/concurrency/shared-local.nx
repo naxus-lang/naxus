@@ -1,0 +1,86 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+
+// Shared values use local storage. Atomic slots must remain directly addressable.
+object SharedLocal {
+  private index: int;
+  private kind: string;
+
+  subject(owner: string, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let ctor = nodes[nodes[index].right];
+    if (ctor.right >= 0) { return syntax.fail(nodes, index, "unexpected subject arguments"); }
+    if (owner != "") { return syntax.fail(nodes, index, "subject outside entry"); }
+    let cell = operators.emit(out, "Observable:int", "rx:source", 0, -1);
+    return operators.emit(out, "Observable:int", "local", cell, -1);
+  }
+
+  needsStorage(): boolean {
+    if (this.kind.startsWith("Mutex$")) { return true; }
+    if (this.kind == "Channel$int") { return true; }
+    if (this.kind == "ThreadPool") { return true; }
+    return false;
+  }
+
+  storage(actual: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let constructorType = this.kind;
+    let ty = out[actual].typeName;
+    let op = "threads:pool";
+    let kind = "Pool:threads";
+    if (constructorType.startsWith("Mutex$")) {
+      if (table.width(members, ty) < 1) { return syntax.fail(nodes, index, "expected plain value"); }
+      if (constructorType != "Mutex$" + ty) { return syntax.fail(nodes, index, "mutex type mismatch"); }
+      op = "threads:mutex";
+      kind = "Mutex:" + ty;
+    } else {
+      if (ty != "int") { return syntax.fail(nodes, index, "expected capacity"); }
+      if (constructorType == "Channel$int") { op = "threads:channel"; kind = "Channel:int"; }
+    }
+    let storage = operators.emit(out, kind, op, actual, -1);
+    return operators.emit(out, kind, "local", storage, -1);
+  }
+
+  initializer(nodes: List<Node>, syntax: BodySyntax): int {
+    let index = this.index;
+    let node = nodes[index];
+    let ctor = nodes[node.right];
+    if (node.left >= 0) { return syntax.fail(nodes, index, "expected inferred atomic"); }
+    let ty = this.kind;
+    if (ty != "Atomic$int") {
+      if (ty != "Atomic$boolean") { return syntax.fail(nodes, index, "unsupported atomic element"); }
+    }
+    if (ctor.right < 0) { return syntax.fail(nodes, index, "expected atomic initializer"); }
+    if (nodes[ctor.right].left >= 0) { return syntax.fail(nodes, index, "expected one argument"); }
+    return nodes[ctor.right].right;
+  }
+
+  atomic(initial: int, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let element = out[initial].typeName;
+    if (this.kind != "Atomic$" + element) { return syntax.fail(nodes, index, "atomic type mismatch"); }
+    return operators.emit(out, element, "atomic slot", initial, -1);
+  }
+
+  // -2 asks for a regular constructor expression. Atomic and shared
+  // initializers need a dedicated addressable slot.
+  argument(nodes: List<Node>, syntax: BodySyntax): int {
+    let init = nodes[this.index].right;
+    if (this.needsStorage()) {
+      let arg = syntax.single(nodes, nodes[init].right);
+      if (arg < 0) { return syntax.fail(nodes, this.index, "expected initializer"); }
+      return arg;
+    }
+    if (syntax.word(nodes, init) == "Atomic") { return this.initializer(nodes, syntax); }
+    return -2;
+  }
+
+  allocate(value: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (this.needsStorage()) { return this.storage(value, nodes, syntax, table, members, operators, out); }
+    return this.atomic(value, nodes, syntax, operators, out);
+  }
+}

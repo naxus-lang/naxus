@@ -1,0 +1,113 @@
+import { BlockStep } from './block-step.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { MethodState } from '../evaluation/method-state.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { BlockAction } from './block-action.nx';
+import { BlockWalk } from './block-walk.nx';
+
+object StatementPlan {
+  private request: EvaluationRequest;
+  private unsafeDepth: int;
+  private statementStart: int;
+
+  offset(): int { return this.statementStart; }
+  depth(): int { return this.unsafeDepth; }
+  restore(saved: int): void { this.unsafeDepth = saved; }
+
+  terminal(sequence: int, nodes: List<Node>, syntax: BodySyntax): int {
+    this.statementStart = syntax.token(nodes[sequence].token).start;
+    return nodes[sequence].right;
+  }
+
+  // Control steps run here. The evaluator only handles actual child
+  // requests. The popped step stays local to its containing block.
+  next(step: BlockStep, walk: BlockWalk, state: MethodState, nodes: List<Node>, syntax: BodySyntax,
+      scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (step.action == BlockAction.Visit) {
+      this.statementStart = step.offset;
+      return this.begin(step.index, step.depth, walk, state, step.offset, nodes, syntax, scope);
+    }
+    if (step.action == BlockAction.TestLoop) {
+      let site = walk.condition(step, nodes, syntax, operators, out);
+      if (site < 0) { return this.request.done(-1); }
+      return this.request.expr(site);
+    }
+    if (step.action == BlockAction.StepLoop) {
+      this.statementStart = step.offset;
+      if (step.index >= 0) { return this.request.next(EvaluationAction.Effect, step.index, -1); }
+      return this.request.done(0);
+    }
+    if (step.action == BlockAction.EndUnsafe) {
+      this.unsafeDepth = this.unsafeDepth - 1;
+      return this.request.done(0);
+    }
+    return this.request.done(walk.advance(step, nodes, syntax, scope, operators, out));
+  }
+
+  accept(step: BlockStep, site: int, value: int, walk: BlockWalk, state: MethodState,
+      nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable, members: List<Member>,
+      operators: BodyOperators, out: List<CheckedValue>): int {
+    if (step.action == BlockAction.TestLoop) {
+      return walk.body(step, site, value, nodes, syntax, scope, operators, out);
+    }
+    return this.finish(step.index, step.depth, value, walk, state, nodes, syntax, scope, table, members, operators, out);
+  }
+
+  begin(index: int, depth: int, walk: BlockWalk, state: MethodState, statementStart: int, nodes: List<Node>,
+      syntax: BodySyntax, scope: LocalScope): EvaluationStep {
+    let node = nodes[index];
+    if (node.kind == NodeKind.Yield) {
+      if (state.method() < 0) { return this.request.done(syntax.fail(nodes, index, "yield outside generator")); }
+      if (nodes[state.method()].kind != NodeKind.Generator) { return this.request.done(syntax.fail(nodes, index, "expected generator")); }
+      return this.request.expr(node.left);
+    }
+    if (node.kind == NodeKind.ForAwait) { return this.request.next(EvaluationAction.Iterate, index, depth); }
+    if (node.kind == NodeKind.Block) {
+      walk.enter(node.left, depth + 1, nodes, syntax, scope);
+      return this.request.done(0);
+    }
+    if (node.kind == NodeKind.Unsafe) {
+      this.unsafeDepth = this.unsafeDepth + 1;
+      walk.push(BlockAction.EndUnsafe, index, depth, -1, -1, -1);
+      walk.enter(nodes[node.left].left, depth + 1, nodes, syntax, scope);
+      return this.request.done(0);
+    }
+    if (node.kind == NodeKind.Statement) { return this.request.next(EvaluationAction.Effect, node.left, -1); }
+    if (node.kind == NodeKind.Match) { return this.request.next(EvaluationAction.Match, index, depth); }
+    if (node.kind == NodeKind.Return) {
+      let expr = state.early(index, nodes, syntax);
+      if (expr < 0) { return this.request.done(-1); }
+      return this.request.expr(expr);
+    }
+    if (node.kind == NodeKind.Throw) { return this.request.next(EvaluationAction.Throw, node.left, -1); }
+    if (node.kind == NodeKind.Pattern) { return this.request.next(EvaluationAction.Pattern, index, -1); }
+    if (node.kind == NodeKind.Let) { return this.request.next(EvaluationAction.Local, index, depth); }
+    if (node.kind == NodeKind.For) {
+      walk.loop(index, depth, statementStart, nodes, scope);
+      return this.request.done(0);
+    }
+    if (node.kind == NodeKind.If) { return this.request.expr(node.left); }
+    return this.request.done(syntax.fail(nodes, index, "unsupported statement"));
+  }
+
+  finish(index: int, depth: int, value: int, walk: BlockWalk, state: MethodState, nodes: List<Node>, syntax: BodySyntax,
+      scope: LocalScope, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    let kind = nodes[index].kind;
+    if (kind == NodeKind.If) { return walk.branch(index, depth, value, nodes, syntax, scope, operators, out); }
+    if (value < 0) { return -1; }
+    if (kind == NodeKind.Yield) {
+      if (out[value].typeName != "int") { return syntax.fail(nodes, index, "expected int stream item"); }
+      return operators.emit(out, "void", "task:yield", value, -1);
+    }
+    return state.returned(index, value, nodes, syntax, table, members, operators, out);
+  }
+}

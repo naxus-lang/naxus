@@ -1,0 +1,38 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { IntegerLiteral } from '../../types/integer-literal.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+
+object ArrayLiteral {
+  private literal: IntegerLiteral;
+  private sequence: int;
+  private items: List<int>;
+  private array: int;
+  private kind: string;
+
+  prepare(nodes: List<Node>, syntax: BodySyntax): int {
+    syntax.arguments(nodes, this.sequence, this.items);
+    let count = this.items.length();
+    if (count == 0) { return syntax.fail(nodes, this.sequence, "expected nonempty array"); }
+    if (count > 65536) { return syntax.fail(nodes, this.sequence, "unsupported array length"); }
+    return count;
+  }
+
+  item(j: int): int { return this.items[this.items.length() - j - 1]; }
+
+  store(j: int, value: int, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
+    let kind = out[value].typeName;
+    if (j == 0) {
+      if (kind != "u8") { if (kind != "int") { return syntax.fail(nodes, this.sequence, "unsupported array element"); } }
+      this.kind = kind;
+      let count = this.items.length();
+      this.array = operators.emit(out, "Array:" + kind + ":" + this.literal.decimal(count), "array", count, -1);
+    }
+    if (kind != this.kind) { return syntax.fail(nodes, this.item(j), "mixed array elements"); }
+    let sub = operators.emit(out, "int", this.literal.decimal(j), -1, -1);
+    let address = operators.emit(out, kind, "address", this.array, sub);
+    operators.emit(out, kind, "store", address, value);
+    return this.array;
+  }
+}

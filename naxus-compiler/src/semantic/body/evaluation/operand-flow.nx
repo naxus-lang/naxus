@@ -1,0 +1,63 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { GenericReceiver } from '../calls/generic-receiver.nx';
+import { TaskInput } from '../concurrency/task-input.nx';
+import { ThreadCall } from '../concurrency/thread-call.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { EffectPlan } from '../statements/effect-plan.nx';
+import { StoragePlan } from '../values/storage-plan.nx';
+import { EvaluationAction } from './evaluation-action.nx';
+import { EvaluationRequest } from './evaluation-request.nx';
+import { EvaluationStep } from './evaluation-step.nx';
+import { ScalarArguments } from '../calls/scalar-arguments.nx';
+import { MapEntry } from '../values/map-entry.nx';
+import { OperandFrame } from './operand-frame.nx';
+
+// Pass the current frame down to one rule. No plan stores a reference to its caller.
+object OperandFlow {
+  private storage: StoragePlan;
+  private scalar: ScalarArguments;
+
+  next(action: EvaluationAction, index: int, argument: int, value: int, frame: OperandFrame, request: EvaluationRequest,
+      owner: string, unsafeDepth: int, statementStart: int, nodes: List<Node>, syntax: BodySyntax,
+      scope: LocalScope, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (action == EvaluationAction.Scalar) { return this.scalar.next(index, argument, frame, value, nodes, syntax, operators, out); }
+    if (action == EvaluationAction.MapSet) {
+      let entry = new MapEntry { storage: argument, key: index, item: frame.second() };
+      return entry.next(frame, value, request, nodes, syntax, operators, out);
+    }
+    if (action == EvaluationAction.Generic) {
+      let call = new GenericReceiver { index: index };
+      return call.next(frame, value, request, owner, nodes, syntax, scope, table, members, operators, out);
+    }
+    let enqueue = action == EvaluationAction.Enqueue;
+    if (action == EvaluationAction.Stream) { enqueue = true; }
+    if (enqueue) {
+      let task = new TaskInput { index: index, group: argument };
+      return task.next(action == EvaluationAction.Stream, frame, value, request, nodes, syntax, table, members, operators, out);
+    }
+    if (action == EvaluationAction.Spawn) {
+      if (value >= 0) { return request.done(operators.emit(out, "Job:" + out[value].typeName, "threads:spawn", argument, value)); }
+      let call = new ThreadCall { index: index, mode: "", input: -1 };
+      let lambda = call.spawn(nodes, syntax, scope, table, members, out);
+      if (lambda < 0) { return request.done(-1); }
+      return request.worker(lambda, call.operation(), call.binding(), argument);
+    }
+    let effect = action == EvaluationAction.ParallelInvoke;
+    if (action == EvaluationAction.Append) { effect = true; }
+    if (effect) {
+      let plan = new EffectPlan { index: index };
+      return plan.next(frame, action, value, request, nodes, syntax, scope, table, operators, out);
+    }
+    let address = action == EvaluationAction.Address;
+    if (action == EvaluationAction.WriteAddress) { address = true; }
+    if (action == EvaluationAction.Assign) { address = true; }
+    if (action == EvaluationAction.Element) { address = true; }
+    if (address == false) { return request.done(syntax.fail(nodes, index, "unsupported evaluation action")); }
+    return this.storage.next(index, frame, action, value, owner, unsafeDepth, statementStart, nodes, syntax, scope, table, members, operators, out);
+  }
+}

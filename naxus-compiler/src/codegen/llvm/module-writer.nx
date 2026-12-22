@@ -1,0 +1,41 @@
+import { LlvmFormat } from './llvm-format.nx';
+
+class ModuleWriter {
+  constructor(private format: LlvmFormat) {}
+
+  // Preserve IR order without copying the entire module on every append.
+  joinPieces(pieces: List<string>, start: int, end: int): string {
+    if (start == end) { return ""; }
+    if (start + 1 == end) { return pieces[start]; }
+    if (start + 2 == end) { return pieces[start] + pieces[start + 1]; }
+    if (start + 3 == end) { return pieces[start] + pieces[start + 1] + pieces[start + 2]; }
+    if (start + 4 == end) { return (pieces[start] + pieces[start + 1]) + (pieces[start + 2] + pieces[start + 3]); }
+    let middle = start + (end - start) / 2;
+    return this.joinPieces(pieces, start, middle) + this.joinPieces(pieces, middle, end);
+  }
+
+  // Fold the preamble into the leftmost piece. Prepending it after joining
+  // the functions would retain two complete modules at the same time.
+  module(header: string, methods: List<string>, end: int): string {
+    if (end == 1) { return header + methods[0]; }
+    let middle = end / 2;
+    return this.module(header, methods, middle) + this.joinPieces(methods, middle, end);
+  }
+
+  // Local SSA names are scoped to a function. A checked body can be printed
+  // again with an independent symbol, coverage probe and split declaration.
+  writeMethod(methods: List<string>, parts: List<string>, split: boolean, coverage: boolean, index: int, symbol: string, ty: string, parameters: string, slots: string, body: string): void {
+    let name = this.format.symbol(symbol.substring(7, symbol.length()));
+    let signature = ty + " @" + name + "(ptr %self" + parameters + ", ptr %failed) ";
+    let prefix = "define internal ";
+    if (split) {
+      parts.add(name);
+      parts.add("declare " + signature);
+      prefix = "define ";
+    }
+    let start = prefix + signature + "{ entry: " + slots;
+    if (coverage) { start = start + "call void @nx_test_cover(i64 " + this.format.id(index) + ") "; }
+    if (split) { parts.add(start + body); }
+    else { methods.add(start + body); }
+  }
+}

@@ -1,0 +1,13 @@
+// Only valid requests (status zero) proceed to manifest discovery.
+struct BuildArguments {
+  status: int;
+  mode: string;
+  entry: string;
+  dest: string;
+  count: int;
+  policy: string;
+  links: string;
+  project: boolean;
+  incremental: boolean;
+  timings: boolean;
+}

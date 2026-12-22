@@ -1,0 +1,70 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { LocalScope } from '../local-scope.nx';
+import { CallbackBinding } from './callback-binding.nx';
+
+// A lambda cannot see parameter bindings until all actuals have completed.
+object ForwardingCall {
+  private index: int;
+  private method: int;
+  private binding: CallbackBinding;
+  private params: List<int>;
+  private args: List<int>;
+  private values: List<int>;
+  private cursor: int;
+  private call: int;
+  private saved: int;
+
+  begin(request: EvaluationRequest,
+      nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let index = this.index;
+    let method = this.method;
+    let signature = nodes[nodes[method].left];
+    let body = syntax.single(nodes, nodes[nodes[method].right].left);
+    if (body < 0) { return request.done(syntax.fail(nodes, index, "expected forwarding method")); }
+    if (nodes[body].kind != NodeKind.Return) { return request.done(syntax.fail(nodes, index, "expected return")); }
+    this.call = nodes[body].left;
+    if (nodes[this.call].kind != NodeKind.Call) { return request.done(syntax.fail(nodes, index, "expected callback invocation")); }
+    syntax.arguments(nodes, signature.left, this.params);
+    syntax.arguments(nodes, nodes[index].right, this.args);
+    if (this.params.length() != this.args.length()) { return request.done(syntax.fail(nodes, index, "callback arity")); }
+    this.cursor = this.params.length();
+    return this.next(request, nodes, syntax, scope, operators, out);
+  }
+
+  next(request: EvaluationRequest, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    for (; this.cursor > 0;) {
+      this.cursor = this.cursor - 1;
+      let param = this.params[this.cursor];
+      let arg = this.args[this.cursor];
+      if (syntax.word(nodes, param) != syntax.word(nodes, this.call)) { return request.expr(arg); }
+      let expected = syntax.typeName(nodes, nodes[param].left);
+      if (this.binding.resolve(arg, expected, nodes, syntax, scope, out) < 0) { return request.done(-1); }
+      this.values.add(-1);
+    }
+    this.saved = scope.size();
+    let expression = this.binding.bind(this.call, this.params, this.values, nodes, syntax, scope, operators, out);
+    if (expression < 0) { return request.done(-1); }
+    return request.expr(expression);
+  }
+
+  accept(value: int, request: EvaluationRequest,
+      nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (this.saved >= 0) {
+      scope.rewind(this.saved);
+      if (value < 0) { return request.done(-1); }
+      if (this.binding.result(nodes, syntax) != out[value].typeName) { return request.done(syntax.fail(nodes, this.index, "callback result type")); }
+      return request.done(value);
+    }
+    if (value < 0) { return request.done(-1); }
+    let expected = syntax.typeName(nodes, nodes[this.params[this.cursor]].left);
+    if (out[value].typeName != expected) { return request.done(syntax.fail(nodes, this.index, "argument type mismatch")); }
+    this.values.add(value);
+    return this.next(request, nodes, syntax, scope, operators, out);
+  }
+}

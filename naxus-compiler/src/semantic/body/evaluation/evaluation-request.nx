@@ -1,0 +1,31 @@
+import { EvaluationAction } from './evaluation-action.nx';
+import { EvaluationStep } from './evaluation-step.nx';
+
+// Scratch space for one receiver. Worker and Aggregate are dispatched
+// immediately. Their frames copy the payload before evaluating children.
+// Never consult this payload when resuming a suspended operation.
+object EvaluationRequest {
+  private name: string;
+  private input: int;
+
+  operation(): string { return this.name; }
+  source(): int { return this.input; }
+
+  next(action: EvaluationAction, index: int, argument: int): EvaluationStep {
+    return new EvaluationStep { action: action, index: index, argument: argument };
+  }
+
+  expr(index: int): EvaluationStep { return this.next(EvaluationAction.Expression, index, -1); }
+  done(value: int): EvaluationStep { return this.next(EvaluationAction.Complete, value, -1); }
+
+  worker(index: int, mode: string, input: int, group: int): EvaluationStep {
+    this.name = mode;
+    this.input = input;
+    return this.next(EvaluationAction.Worker, index, group);
+  }
+
+  aggregate(index: int, kind: string): EvaluationStep {
+    this.name = kind;
+    return this.next(EvaluationAction.Aggregate, index, -1);
+  }
+}

@@ -1,0 +1,40 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { ErrorLayout } from '../values/error-layout.nx';
+
+object ThrowPlan {
+  private index: int;
+  private layout: ErrorLayout;
+  private field: int;
+
+  next(value: int, request: EvaluationRequest, owner: string, nodes: List<Node>, syntax: BodySyntax,
+      table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let index = this.index;
+    let node = nodes[index];
+    if (node.kind != NodeKind.New) { return request.done(syntax.fail(nodes, index, "expected error")); }
+    let kind = syntax.word(nodes, node.left);
+    let entry = false;
+    if (owner == "") { entry = true; }
+    if (value < 0) {
+      let phased = this.layout.prepare(entry, kind, nodes, syntax, table, members, out);
+      if (phased < 0) { return request.done(-1); }
+      if (phased == 0) { return request.next(EvaluationAction.Construct, index, -1); }
+      this.field = this.layout.next(-1, nodes, syntax);
+      if (this.field >= 0) { return request.expr(this.field); }
+    } else {
+      if (this.field < 0) { return request.done(this.layout.record(entry, kind, value, nodes, syntax, operators, out)); }
+      if (out[value].typeName != "int") { return request.done(syntax.fail(nodes, this.field, "expected int offset")); }
+      this.field = this.layout.next(value, nodes, syntax);
+    }
+    if (this.field == -1) { return request.done(-1); }
+    return request.done(this.layout.raise(kind, value, nodes, syntax, operators, out));
+  }
+}

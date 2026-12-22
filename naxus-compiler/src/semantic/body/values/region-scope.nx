@@ -1,0 +1,83 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Member } from '../member.nx';
+
+object RegionScope {
+  private index: int;
+  private kind: string;
+  private args: int;
+  private region: int;
+
+  // Pools evaluate a capacity expression. Arenas use a constant zero.
+  prepare(nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>): int {
+    let index = this.index;
+    let node = nodes[index];
+    let args = node.right;
+    if (syntax.word(nodes, node.left) == "Pool") {
+      if (node.kind != NodeKind.GenericInvoke) { return syntax.fail(nodes, index, "expected pool element"); }
+      let packed = nodes[args];
+      let ty = syntax.typeName(nodes, packed.right);
+      if (table.width(members, ty) <= 0) { return syntax.fail(nodes, index, "unknown pool row"); }
+      for (let m = table.first(ty); m >= 0; m = table.next(m)) {
+        if (members[m].owner == ty) {
+          if (table.scalarField(members, members[m].typeName) == false) { return syntax.fail(nodes, index, "expected plain row"); }
+        }
+      }
+      this.kind = "Pool:" + ty;
+      args = packed.left;
+      if (args < 0) { return syntax.fail(nodes, index, "missing pool arguments"); }
+      let n = syntax.single(nodes, nodes[args].left);
+      if (n < 0) { return syntax.fail(nodes, index, "expected capacity"); }
+      this.args = args;
+      return n;
+    }
+    if (syntax.single(nodes, args) < 0) { return syntax.fail(nodes, index, "expected arena callback"); }
+    this.args = args;
+    return 0;
+  }
+
+  arena(): boolean { if (this.kind == "Arena") { return true; } return false; }
+
+  open(size: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let fn = nodes[nodes[this.args].right];
+    if (fn.kind != NodeKind.Lambda) { return syntax.fail(nodes, index, "expected lambda"); }
+    let param = syntax.single(nodes, fn.left);
+    if (param < 0) { return syntax.fail(nodes, index, "expected region name"); }
+    if (nodes[fn.right].kind != NodeKind.Block) { return syntax.fail(nodes, index, "expected callback body"); }
+    let region = ops.emit(out, this.kind, "region:open", size, -1);
+    scope.bind(syntax.word(nodes, param), region);
+    this.region = region;
+    return fn.right;
+  }
+
+  close(ops: BodyOperators, out: List<CheckedValue>): int {
+    let region = this.region;
+    for (let j = region + 1; j < out.length(); j = j + 1) {
+      if (out[j].op == "region:map") {
+        if (out[j].left == region) { ops.emit(out, "void", "region:drop", j, -1); }
+      }
+    }
+    return ops.emit(out, "void", "region:close", region, -1);
+  }
+
+  apply(text: string, local: int, actual: int, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let pool = out[local].typeName;
+    let row = pool.substring(5, pool.length());
+    if (text == "insert") {
+      if (out[actual].typeName != row) { return syntax.fail(nodes, index, "pool element mismatch"); }
+      return operators.emit(out, "PoolId$" + row, "region:insert", local, actual);
+    }
+    if (out[actual].typeName != "PoolId$" + row) { return syntax.fail(nodes, index, "invalid handle"); }
+    if (text == "get") { return operators.emit(out, row, "region:get", local, actual); }
+    if (text == "has") { return operators.emit(out, "boolean", "region:has", local, actual); }
+    if (text == "remove") { return operators.emit(out, "boolean", "region:remove", local, actual); }
+    return syntax.fail(nodes, index, "unknown pool operation");
+  }
+}

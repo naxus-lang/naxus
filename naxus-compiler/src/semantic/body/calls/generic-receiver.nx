@@ -1,0 +1,66 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { OperandFrame } from '../evaluation/operand-frame.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { ArenaCollection } from '../values/arena-collection.nx';
+import { JsonCall } from './json-call.nx';
+import { ScopedService } from './scoped-service.nx';
+
+object GenericReceiver {
+  private index: int;
+
+  next(frame: OperandFrame, value: int, request: EvaluationRequest, owner: string, nodes: List<Node>, syntax: BodySyntax,
+      scope: LocalScope, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let index = this.index;
+    let node = nodes[index];
+    let receiver = syntax.word(nodes, node.left);
+    let text = syntax.word(nodes, index);
+    if (value >= 0) {
+      if (frame.typeName() == "") { return request.done(value); }
+      if (frame.first() >= 0) {
+        if (out[value].typeName != "int") { return request.done(syntax.fail(nodes, index, "expected int capacity")); }
+        return request.done(operators.emit(out, "List:" + frame.typeName(), "region:list", frame.first(), value));
+      }
+      let json = new JsonCall { index: index };
+      return request.done(json.decode(frame.typeName(), value, nodes, syntax, members, operators, out));
+    }
+    let region = scope.lookup(receiver);
+    if (text == "resolve") {
+      let service = new ScopedService { index: index };
+      return request.done(service.resolve(region, nodes, syntax, table, members, operators, out));
+    }
+    if (region >= 0) {
+      if (out[region].typeName == "Arena") {
+        let arena = new ArenaCollection { index: index, element: "" };
+        if (text == "map") { return request.done(arena.map(region, nodes, syntax, operators, out)); }
+        if (text != "list") { return request.done(syntax.fail(nodes, index, "expected arena collection")); }
+        let arg = arena.capacity(nodes, syntax, table, members);
+        if (arg < 0) { return request.done(-1); }
+        frame.saveFirst(region);
+        frame.saveType(arena.row());
+        return request.expr(arg);
+      }
+    }
+    if (receiver == "Json") {
+      if (text != "decode") { return request.done(syntax.fail(nodes, index, "expected Json.decode")); }
+      let packed = nodes[node.right];
+      if (packed.left < 0) { return request.done(syntax.fail(nodes, index, "expected JSON text")); }
+      if (nodes[packed.left].left >= 0) { return request.done(syntax.fail(nodes, index, "expected one argument")); }
+      frame.saveType(syntax.typeName(nodes, packed.right));
+      if (frame.typeName().startsWith("List:") == false) { return request.done(syntax.fail(nodes, index, "expected a list of records")); }
+      return request.expr(nodes[packed.left].right);
+    }
+    if (owner != "") { return request.done(syntax.fail(nodes, index, "unsupported generic caller")); }
+    let template = table.member(members, "Object:App", text);
+    if (template < 0) { return request.done(syntax.fail(nodes, index, "unknown generic method")); }
+    if (members[template].typeName != "generic") { return request.done(syntax.fail(nodes, index, "expected generic method")); }
+    return request.next(EvaluationAction.Specialize, index, members[template].position);
+  }
+}

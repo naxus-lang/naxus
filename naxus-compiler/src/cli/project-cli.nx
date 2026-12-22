@@ -1,3 +1,7 @@
+import { BuildOptions } from './build-options.nx';
+import { SyntaxCache } from '../source/syntax-cache.nx';
+import { Token } from '../syntax/lexer/token.nx';
+import { Node } from '../syntax/ast/node.nx';
 import { EditorCli } from './editor-cli.nx';
 import { TestRunner } from '../testing/test-runner.nx';
 import { Manifest } from '../project/manifest.nx';
@@ -9,12 +13,13 @@ import { Path } from '@naxus/path/path';
 import { Host } from '../native/host.nx';
 
 class ProjectCli {
-  constructor(private tests: TestRunner, private editor: EditorCli, private config: Manifest, private paths: Path, private driver: CompilerDriver, private host: Host, private projects: ProjectBuild, private scaffold: Scaffold, private numbers: Numbers) {}
+  constructor(private buildOptions: BuildOptions, private tests: TestRunner, private editor: EditorCli, private config: Manifest, private paths: Path, private driver: CompilerDriver, private host: Host, private projects: ProjectBuild, private scaffold: Scaffold, private numbers: Numbers) {}
 
   usage(): int {
     console.log("naxus --version | doctor | new <name> [--template http]");
     console.log("naxus check [main.nx] | compile <main.nx> [-o <file>] [--incremental] [--timings]");
     console.log("naxus compile <main.nx> [--entry main|host|baremetal] [--di-stack] [--runtime auto|none] [--no-extern] [--parse-jobs N]");
+    console.log("naxus check | compile | build | run [--workers 1..64]");
     console.log("naxus graph <main.nx> | layout <main.nx>");
     console.log("naxus compile <main.nx> --emit-units N [--partition hash|di|calls] -o <directory>");
     console.log("naxus test [--all] [--jobs N] [--coverage] | spec [--list] [--json|--junit] [--release] [filter]");
@@ -23,6 +28,14 @@ class ProjectCli {
   }
 
   execute(args: List<string>): int {
+    let syntax = new SyntaxCache {
+      keys: new List<string> {}, index: new List<int> {}, offsets: new List<int> {}, tokens: new List<Token> {}, nodes: new List<Node> {},
+      limit: 0, used: 0, hits: 0, misses: 0
+    };
+    return this.request(args, syntax);
+  }
+
+  request(args: List<string>, syntax: SyntaxCache): int {
     let cmd = args[0];
     if (cmd == "--help") { return this.usage(); }
     if (cmd == "--version") { console.log("naxus 0.1.0-dev (self-hosted)"); return 0; }
@@ -32,7 +45,7 @@ class ProjectCli {
     if (cmd == "case") { return this.tests.worker(args, sdk); }
     if (cmd == "test") { return this.tests.run(args, sdk); }
     if (cmd == "spec") { return this.tests.run(args, sdk); }
-    if (cmd == "editor") { return this.editor.run(args, sdk); }
+    if (cmd == "editor") { return this.editor.request(args, sdk, syntax); }
     if (cmd == "doctor") {
       if (this.host.exists(sdk + "/lib/libnaxus_llvm.dylib") == false) { return 1; }
       if (this.host.exists(sdk + "/runtime/naxus_rt.c") == false) { return 1; }
@@ -43,154 +56,12 @@ class ProjectCli {
     }
     if (cmd == "new") { return this.scaffold.create(args, sdk); }
     let options = new List<string> {};
-    let mode = "debug";
-    let entry = "";
-    let dest = "";
-    let count = 0;
-    let parseJobs = 0;
-    let entryMode = "main";
-    let runtime = "auto";
-    let strict = false;
-    let clock = false;
-    let policy = "";
-    let links = "";
-    let project = false;
-    let incremental = false;
-    let timings = false;
-    if (cmd == "build") { project = true; }
-    if (cmd == "run") { project = true; }
-    if (project == false) {
-      if (cmd != "check") {
-        if (cmd != "compile") {
-          if (cmd != "clean") { if (cmd != "graph") { if (cmd != "layout") { return 2; } } }
-        }
-      }
-    }
-    for (let i = 1; i < args.length(); i = i + 1) {
-      let flag = args[i];
-      let found = false;
-      if (flag == "--") {
-        if (cmd != "run") { return 2; }
-        options.add("/arguments");
-        options.add(this.numbers.decimal(i + 1));
-        i = args.length();
-        found = true;
-      }
-      if (flag == "--release") {
-        if (project == false) { return 2; }
-        if (mode != "debug") { return 2; }
-        mode = "release";
-        found = true;
-      }
-      if (flag == "--link") {
-        if (project == false) { return 2; }
-        i = i + 1;
-        if (i >= args.length()) { return 2; }
-        let link = this.paths.canonical(args[i]);
-        if (link.contains("|")) { return 2; }
-        if (this.host.exists(link) == false) { return 1; }
-        links = links + "|" + link;
-        found = true;
-      }
-      if (cmd == "compile") {
-        if (flag == "--di-stack") { options.add("/stack"); options.add("yes"); found = true; }
-        if (flag == "--no-extern") { strict = true; found = true; }
-        if (flag == "--runtime") {
-          i = i + 1;
-          if (i >= args.length()) { return 2; }
-          runtime = args[i];
-          if (runtime != "none") { if (runtime != "auto") { return 2; } }
-          found = true;
-        }
-        if (flag == "--entry") {
-          i = i + 1;
-          if (i >= args.length()) { return 2; }
-          entryMode = args[i];
-          if (entryMode != "main") { if (entryMode != "host") { if (entryMode != "baremetal") { return 2; } } }
-          found = true;
-        }
-        if (flag == "--async-driver") {
-          i = i + 1;
-          if (i >= args.length()) { return 2; }
-          if (args[i] != "clock") { return 2; }
-          clock = true;
-          found = true;
-        }
-        if (flag == "--parse-jobs") {
-          i = i + 1;
-          if (i >= args.length()) { return 2; }
-          parseJobs = this.config.number(args[i], 64);
-          if (parseJobs < 1) { return 2; }
-          found = true;
-        }
-      }
-      if (flag == "--emit-units") {
-        if (cmd != "compile") { return 2; }
-        if (count != 0) { return 2; }
-        i = i + 1;
-        if (i >= args.length()) { return 2; }
-        count = this.config.number(args[i], 64);
-        if (count < 2) { return 2; }
-        found = true;
-      }
-      if (flag == "--partition") {
-        if (policy != "") { return 2; }
-        i = i + 1;
-        if (i >= args.length()) { return 2; }
-        policy = args[i];
-        if (policy != "hash") { if (policy != "di") { if (policy != "calls") { return 2; } } }
-        found = true;
-      }
-      if (flag == "--output") { flag = "-o"; }
-      if (flag == "-o") {
-        if (cmd != "compile") { return 2; }
-        if (dest != "") { return 2; }
-        i = i + 1;
-        if (i >= args.length()) { return 2; }
-        dest = args[i];
-        if (dest == "") { return 2; }
-        found = true;
-      }
-      if (flag == "--timings") {
-        if (timings) { return 2; }
-        timings = true;
-        found = true;
-      }
-      if (flag == "--incremental") {
-        if (cmd != "compile") { return 2; }
-        if (incremental) { return 2; }
-        incremental = true;
-        found = true;
-      }
-      if (found == false) {
-        if (flag.startsWith("-")) { return 2; }
-        if (project) { return 2; }
-        if (cmd == "clean") { return 2; }
-        if (entry != "") { return 2; }
-        entry = flag;
-      }
-    }
-    if (clock) {
-      if (entryMode == "main") { return 2; }
-      if (strict) { return 2; }
-      options.add("/clock"); options.add("yes");
-    }
-    if (entryMode != "main") {
-      if (count != 0) { return 2; }
-      options.add("/entry-mode"); options.add(entryMode);
-    }
-    if (parseJobs != 0) {
-      if (incremental) { return 2; }
-      options.add("/jobs"); options.add(this.numbers.decimal(parseJobs));
-    }
-    if (runtime == "none") { options.add("/no-runtime"); options.add("yes"); }
-    if (strict) { options.add("/strict"); options.add("yes"); }
-    if (count == 0) { if (policy != "") { return 2; } }
-    else {
-      if (dest == "") { return 2; }
-      if (incremental) { return 2; }
-      if (policy == "") { policy = "hash"; }
-    }
+    let build = this.buildOptions.parse(args, options);
+    if (build.status != 0) { return build.status; }
+    let entry = build.entry;
+    let dest = build.dest;
+    let mode = build.mode;
+    let incremental = build.incremental;
     // An explicit entry determines the project even when cwd has its own manifest.
     let startDir = ".";
     if (entry != "") { startDir = this.paths.parent(entry); }
@@ -212,15 +83,15 @@ class ProjectCli {
     level = this.config.get(options, "build/optimization", level);
     level = this.config.get(options, "build." + mode + "/optimization", level);
     let request = new List<string> {};
-    if (project) {
+    if (build.project) {
       request.add("project");
       incremental = true;
       options.add("/mode");
       options.add(mode);
       options.add("/links");
-      options.add(links);
+      options.add(build.links);
     } else {
-      if (count > 0) { request.add("split"); level = this.numbers.decimal(count); }
+      if (build.count > 0) { request.add("split"); level = this.numbers.decimal(build.count); }
       else { request.add(cmd); }
     }
     request.add(entry);
@@ -235,17 +106,17 @@ class ProjectCli {
         }
       }
       request.add(dest);
-      if (count > 0) { request.add(policy); }
+      if (build.count > 0) { request.add(build.policy); }
     } else { request.add(cmd); }
     if (incremental) { options.add("/cache"); options.add("yes"); }
     let start = "";
-    if (timings) {
+    if (build.timings) {
       start = this.host.info("clock", "");
       options.add("/timings");
       options.add("yes");
     }
-    let status = this.driver.configured(request, sdk + "/packages", this.config.number(level, 64), options);
-    if (timings) { console.log("elapsed ns " + this.host.info("clock", start)); }
+    let status = this.driver.request(request, sdk + "/packages", this.config.number(level, 64), options, syntax);
+    if (build.timings) { console.log("elapsed ns " + this.host.info("clock", start)); }
     return status;
   }
 }

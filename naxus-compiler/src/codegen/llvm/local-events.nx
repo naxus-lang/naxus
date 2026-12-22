@@ -1,0 +1,45 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { LlvmFormat } from './llvm-format.nx';
+import { CleanupEmitter } from './cleanup-emitter.nx';
+
+class LocalEvents {
+  constructor(private format: LlvmFormat, private cleanup: CleanupEmitter) {}
+
+  dispatchHelper(): string {
+    let code = "define internal i1 @deliver(ptr %source, ptr %bound, ptr %slot, ptr %map, ptr %sink, i64 %value, ptr %failed) alwaysinline { entry: ";
+    code = code + "%same = icmp eq ptr %source, %bound %closed = load ptr, ptr %source %open = icmp eq ptr %closed, null %active = and i1 %same, %open ";
+    code = code + "%n = load i64, ptr %slot %live = icmp ne i64 %n, 0 %send = and i1 %active, %live br i1 %send, label %apply, label %skip ";
+    code = code + "apply: %limited = icmp sgt i64 %n, 0 %step = zext i1 %limited to i64 %left = sub i64 %n, %step store i64 %left, ptr %slot ";
+    code = code + "%direct = icmp eq ptr %map, null br i1 %direct, label %notify, label %convert convert: %mapped = call i64 %map(ptr null, i64 %value, ptr %failed) ";
+    code = code + "%bad = load i1, ptr %failed br i1 %bad, label %error, label %notify notify: %event = phi i64 [ %value, %apply ], [ %mapped, %convert ] ";
+    return code + "call void %sink(ptr null, i64 %event, ptr %failed) %failure = load i1, ptr %failed br i1 %failure, label %error, label %skip skip: ret i1 true error: ret i1 false } ";
+  }
+
+  localEvent(values: List<CheckedValue>, index: int, operands: List<string>): string {
+    let event = values[index];
+    if (event.op == "rx:unsubscribe") { return "store i64 0, ptr " + operands[event.left] + " "; }
+    if (event.op == "rx:complete") { return "store ptr " + operands[event.left] + ", ptr " + operands[event.left] + " "; }
+    if (event.op == "rx:subscribe:global") {
+      let take = "-1";
+      for (let j = event.left; values[j].op.startsWith("rx:pipe:"); j = values[j].left) {
+        if (values[j].op == "rx:pipe:take") { take = operands[values[values[j].right].left]; }
+      }
+      return operands[index] + " = alloca i64 store i64 " + take + ", ptr " + operands[index] + " ";
+    }
+    if (event.op != "rx:next") { return ""; }
+    let ir = "";
+    for (let k = 0; k < index; k = k + 1) {
+      if (values[k].op == "rx:subscribe:global") {
+        let source = values[k].left;
+        let mapper = "null";
+        for (; values[source].op.startsWith("rx:pipe:"); source = values[source].left) {
+          if (values[source].op == "rx:pipe:map") { mapper = "@observer" + this.format.id(values[values[source].right].left); }
+        }
+        let id = this.format.id(index) + "." + this.format.id(k);
+        let args = "ptr " + operands[event.left] + ", ptr " + operands[source] + ", ptr " + operands[k] + ", ptr " + mapper;
+        ir = ir + "%ok" + id + " = call i1 @deliver(" + args + ", ptr @observer" + this.format.id(values[k].right) + ", i64 " + operands[event.right] + ", ptr %failed)" + this.cleanup.guard(id, "propagate");
+      }
+    }
+    return ir;
+  }
+}

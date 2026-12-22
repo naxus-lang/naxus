@@ -1,0 +1,262 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { Member } from './member.nx';
+import { Node } from '../../syntax/ast/node.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { BodySyntax } from './body-syntax.nx';
+
+object MemberTable {
+  private buckets: List<int>;
+  private links: List<int>;
+  private memberIndex: List<int>;
+
+  first(owner: string): int {
+    return this.buckets[this.bucket(owner)];
+  }
+
+  next(index: int): int {
+    return this.links[index];
+  }
+
+  // Link members by owner, retaining the first declaration on a match.
+  // Only inferred return types can change once checking starts.
+  bucket(owner: string): int {
+    if (this.buckets.length() == 1) { return 0; }
+    let count = owner.length();
+    if (count == 0) { return 0; }
+    return (count * 31 + owner.codePointAt(count - 1)) % 128;
+  }
+
+  // Large receivers can have hundreds of members with the same owner.
+  // Narrow point queries by both names, keeping the owner chains above
+  // for methods that enumerate a whole layout or overload group.
+  memberKey(owner: string, name: string): int {
+    let count = owner.length();
+    let key = (count * 127 + name.length()) % 1024;
+    // A common owner is already identified by the field name. Receiver
+    // names tend to differ near the end, while overload scopes end in a
+    // repeated method name. All candidates still use full equality.
+    if (owner == "injected") { count = 0; }
+    let ownerStart = count - 3;
+    if (ownerStart < 0) { ownerStart = 0; }
+    for (let j = ownerStart; j < count; j = j + 1) {
+      key = (key * 37 + owner.codePointAt(j)) % 1024;
+    }
+    if (count >= 8) { key = (key * 37 + owner.codePointAt(count - 7)) % 1024; }
+    let start = name.length() - 3;
+    if (start < 0) { start = 0; }
+    for (let i = start; i < name.length(); i = i + 1) {
+      key = (key * 37 + name.codePointAt(i)) % 1024;
+    }
+    return key % 1024;
+  }
+
+  indexMembers(members: List<Member>): void {
+    let count = members.length();
+    let size = 128;
+    if (count < 16) { size = 1; }
+    for (let k = 0; k < size; k = k + 1) { this.buckets.add(-1); }
+    for (let j = 0; j < count; j = j + 1) { this.links.add(-1); }
+    // Building a second set of chains only pays off for large tables.
+    // The first 1024 slots are heads, followed by one link per member.
+    // The owner chains suffice for most files. Large constructors put all
+    // dependencies under the same owner and benefit from a name index.
+    let indexed = false;
+    if (count >= 128) {
+      let injections = 0;
+      for (let j = 0; j < count; j = j + 1) {
+        if (members[j].owner == "injected") { injections = injections + 1; }
+      }
+      if (injections >= 32) { indexed = true; }
+    }
+    if (indexed) {
+      for (let n = 0; n < 1024 + count; n = n + 1) { this.memberIndex.add(-1); }
+    }
+    for (let i = count - 1; i >= 0; i = i - 1) {
+      let key = this.bucket(members[i].owner);
+      this.links[i] = this.buckets[key];
+      this.buckets[key] = i;
+      if (indexed) {
+        let slot = this.memberKey(members[i].owner, members[i].name);
+        this.memberIndex[1024 + i] = this.memberIndex[slot];
+        this.memberIndex[slot] = i;
+      }
+    }
+  }
+
+  member(members: List<Member>, owner: string, name: string): int {
+    if (this.memberIndex.length() > 0) {
+      let key = this.memberKey(owner, name);
+      for (let j = this.memberIndex[key]; j >= 0; j = this.memberIndex[1024 + j]) {
+        if (members[j].owner == owner) {
+          if (members[j].name == name) { return j; }
+        }
+      }
+      return -1;
+    }
+    for (let i = this.buckets[this.bucket(owner)]; i >= 0; i = this.links[i]) {
+      if (members[i].owner == owner) {
+        if (members[i].name == name) { return i; }
+      }
+    }
+    return -1;
+  }
+
+  bits(kind: string): int {
+    if (kind == "int") { return 64; }
+    if (kind == "u64") { return 64; }
+    if (kind == "i32") { return 32; }
+    if (kind == "u32") { return 32; }
+    if (kind == "u8") { return 8; }
+    return 0;
+  }
+
+  scalarField(members: List<Member>, kind: string): boolean {
+    if (this.bits(kind) > 0) { return true; }
+    if (kind == "f32") { return true; }
+    if (kind == "double") { return true; }
+    if (kind == "Object:IoStatus") { return true; }
+    if (kind == "boolean") { return true; }
+    if (this.member(members, "layout:tag", kind) >= 0) { return true; }
+    return kind.startsWith("Array:u8:");
+  }
+
+  width(members: List<Member>, kind: string): int {
+    if (kind == "int") { return 1; }
+    let size = 0;
+    for (let i = this.buckets[this.bucket(kind)]; i >= 0; i = this.links[i]) {
+      if (members[i].owner == kind) {
+        let item = members[i];
+        if (item.typeName == "") { return -1; }
+        if (item.typeName != "method") {
+          if (item.typeName != "int") {
+            if (item.typeName != "handle:IoFile") {
+              if (item.typeName.startsWith("List:") == false) {
+                if (item.typeName != "string") {
+                  if (this.scalarField(members, item.typeName) == false) {
+                    if (kind.startsWith("Object:") == false) {
+                      if (kind.contains("$") == false) {
+                        if (this.isEnum(members, item.typeName) == false) {
+                          if (this.member(members, "layout:row", item.typeName) + this.member(members, "layout:view", kind) < -1) { return -1; }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+          size = size + 1;
+        }
+      }
+    }
+    return size;
+  }
+
+  isEnum(members: List<Member>, name: string): boolean {
+    for (let i = this.buckets[this.bucket(name)]; i >= 0; i = this.links[i]) {
+      if (members[i].owner == name) {
+        if (members[i].typeName == "") { return true; }
+        if (members[i].typeName.startsWith("payload:")) { return true; }
+        return false;
+      }
+    }
+    return false;
+  }
+
+  native(members: List<Member>, name: string, signature: string): boolean {
+    let index = this.member(members, "native", name);
+    if (index < 0) { return false; }
+    if (members[index].typeName == signature) { return true; }
+    return false;
+  }
+
+  pointee(kind: string): string {
+    if (kind.startsWith("Ref:")) { return kind.substring(4, kind.length()); }
+    if (kind.startsWith("MutRef:")) { return kind.substring(7, kind.length()); }
+    return "";
+  }
+
+  escapes(members: List<Member>, value: int, out: List<CheckedValue>): boolean {
+    if (this.member(members, "layout:view", out[value].typeName) >= 0) { return true; }
+    if (this.pointee(out[value].typeName) == "") { return false; }
+    for (let n = value; n >= 0; n = out[n].left) {
+      if (out[n].op == "parameter") { if (this.pointee(out[n].typeName) == "") { return true; } return false; }
+      if (out[n].op == "local") {
+        if (this.pointee(out[n].typeName) == "") { return true; }
+      }
+    }
+    return true;
+  }
+
+  cType(members: List<Member>, ty: string): string {
+    if (ty == "void") { return "void"; }
+    if (ty == "i32") { return "i32"; }
+    if (ty == "u64") { return "i64"; }
+    if (ty.startsWith("C:")) { return "ptr"; }
+    if (this.pointee(ty) != "") { return "ptr"; }
+    if (this.member(members, "layout:c", ty) < 0) { return ""; }
+    if (this.member(members, "layout:align", ty) >= 0) { return ""; }
+    if (this.width(members, ty) != 2) { return ""; }
+    for (let j = 0; j < members.length(); j = j + 1) {
+      if (members[j].owner == ty) { if (members[j].typeName != "i32") { return ""; } }
+    }
+    return "i64";
+  }
+
+  // A local list field has a separate cleanup slot and cannot escape yet.
+  transferable(members: List<Member>, kind: string): boolean {
+    if (kind.startsWith("Object:") == false) { return false; }
+    if (this.width(members, kind) < 1) { return false; }
+    for (let i = 0; i < members.length(); i = i + 1) {
+      if (members[i].owner == kind) {
+        if (members[i].typeName.startsWith("List:")) { return false; }
+        if (members[i].typeName.startsWith("Object:")) {
+          if (members[i].typeName != "Object:IoStatus") { return false; }
+        }
+      }
+    }
+    return true;
+  }
+
+  simple(members: List<Member>, kind: string): boolean {
+    if (kind == "Observable:int") { return true; }
+    if (this.pointee(kind) != "") { return true; }
+    if (this.bits(kind) > 0) { return true; }
+    if (kind == "f32") { return true; }
+    if (kind == "boolean") { return true; }
+    if (kind == "string") { return true; }
+    if (kind == "double") { return true; }
+    if (kind == "decimal") { return true; }
+    if (kind == "SliceU8") { return true; }
+    if (this.isEnum(members, kind)) { return true; }
+    return this.width(members, kind) > 0;
+  }
+
+  // References and region-backed values do not take ownership of the storage.
+  ownedLocal(kind: string, op: string): boolean {
+    if (kind.contains(":") == false) { return false; }
+    if (this.pointee(kind) != "") { return false; }
+    if (kind == "Observable:int") { return false; }
+    if (kind == "Subscription:int") { return false; }
+    if (kind.startsWith("C:")) { return false; }
+    if (kind == "Pointer:int") { return false; }
+    if (op == "threads:join") { return false; }
+    if (op == "region:map") { return false; }
+    if (op == "region:list") { return false; }
+    if (op == "native:nx_io_read") { return false; }
+    return true;
+  }
+
+  factory(members: List<Member>, nodes: List<Node>, syntax: BodySyntax, call: int): int {
+    let receiver = nodes[call];
+    let field = nodes[receiver.left];
+    if (field.kind != NodeKind.Field) { return -1; }
+    if (syntax.word(nodes, field.left) != "this") { return -1; }
+    let injection = this.member(members, "injected", syntax.word(nodes, receiver.left));
+    if (injection < 0) { return -1; }
+    let factory = this.member(members, members[injection].typeName, syntax.word(nodes, call));
+    if (factory < 0) { return -1; }
+    if (members[factory].typeName != "factory") { return -1; }
+    return factory;
+  }
+}

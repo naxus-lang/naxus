@@ -1,0 +1,8 @@
+import { Spec, Expect, TestApp } from '@naxus/test';
+
+class ParseSpec {
+  @Spec("surface syntax errors through the compiler interceptor")
+  parse() {
+    Expect.equal(TestApp.exitCode(), 1);
+  }
+}

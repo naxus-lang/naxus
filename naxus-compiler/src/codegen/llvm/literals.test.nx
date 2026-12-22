@@ -1,0 +1,26 @@
+import { Test, Expect } from '@naxus/test';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { Literals } from './literals.nx';
+
+class LiteralsTest {
+  constructor(private literals: Literals) {}
+
+  @Test("a literal slot collision cannot select another spelling")
+  collision() {
+    let slots = new List<int> {};
+    let values = new List<CheckedValue> {};
+    let a = new CheckedValue { op: "literal:abcd東", typeName: "string", left: -1, right: -1, binary: BinaryOp.None };
+    let b = new CheckedValue { op: "literal:abcd西", typeName: "string", left: -1, right: -1, binary: BinaryOp.None };
+    values.add(a);
+    values.add(a);
+    values.add(b);
+    values.add(b);
+    values.add(a);
+    Expect.equal(this.literals.intern(slots, values, 0), -1);
+    Expect.equal(this.literals.intern(slots, values, 1), 0);
+    Expect.equal(this.literals.intern(slots, values, 2), -1);
+    Expect.equal(this.literals.intern(slots, values, 3), 2);
+    Expect.equal(this.literals.intern(slots, values, 4), -1);
+  }
+}

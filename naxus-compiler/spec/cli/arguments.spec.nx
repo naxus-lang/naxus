@@ -1,9 +1,13 @@
 import { Spec, Expect, TestApp } from '@naxus/test';
 
 class ArgumentsSpec {
-  @Spec("no arguments reports usage")
+  @Spec("no arguments returns the usage exit code")
   usage() {
     Expect.equal(TestApp.exitCode(), 2);
-    Expect.notEqual(TestApp.stdout(), "");
+  }
+
+  @Spec("usage describes both the source and SDK build arguments")
+  usageArguments() {
+    Expect.equal(TestApp.stdout(), "sources|imports|check|compile <entry> <packages> [output.ll] or build <entry> <sdk> <new-dir> [--release]");
   }
 }

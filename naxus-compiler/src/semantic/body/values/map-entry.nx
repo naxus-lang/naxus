@@ -1,0 +1,30 @@
+import { OperandFrame } from '../evaluation/operand-frame.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+
+object MapEntry {
+  private storage: int;
+  private key: int;
+  private item: int;
+
+  next(frame: OperandFrame, value: int, request: EvaluationRequest, nodes: List<Node>, syntax: BodySyntax,
+      operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (value < 0) { return request.expr(this.key); }
+    let kind = out[this.storage].typeName;
+    let element = kind.substring(4, kind.length());
+    if (frame.first() < 0) {
+      if (out[value].typeName != "string") { return request.done(syntax.fail(nodes, this.key, "expected string key")); }
+      frame.saveFirst(value);
+      if (nodes[this.item].kind == NodeKind.Anonymous) { return request.aggregate(this.item, element); }
+      return request.expr(this.item);
+    }
+    if (out[value].typeName != element) { return request.done(syntax.fail(nodes, this.item, "map value type mismatch")); }
+    let pair = operators.emit(out, "void", "range", frame.first(), value);
+    return request.done(operators.emit(out, "double", "map:set", this.storage, pair));
+  }
+}

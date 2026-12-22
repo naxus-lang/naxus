@@ -1,0 +1,52 @@
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { CallSite } from './call-site.nx';
+import { NamedCall } from './named-call.nx';
+import { NativeSignature } from './native-signature.nx';
+
+object NamedLookup {
+  private index: int;
+  private name: string;
+  private info: int;
+
+  foreign(): int { return this.info; }
+
+  resolve(site: CallSite, unsafeDepth: int, signature: NativeSignature, nodes: List<Node>, syntax: BodySyntax,
+      table: MemberTable, members: List<Member>): NamedCall {
+    let name = this.name;
+    if (site == CallSite.File) { return NamedCall.File; }
+    if (site == CallSite.Resource) {
+      if (nodes[this.index].kind != NodeKind.Call) { syntax.fail(nodes, this.index, "expected native initializer"); }
+      else {
+        if (signature.resource(name)) { return NamedCall.Native; }
+        syntax.fail(nodes, this.index, "unsupported resource initializer");
+      }
+      return NamedCall.Invalid;
+    }
+    this.info = table.member(members, "c:func", name);
+    if (site == CallSite.Effect) {
+      if (this.info < 0) {
+        if (signature.effect(name)) { return NamedCall.Native; }
+        if (name == "nx_io_close") { return NamedCall.File; }
+        syntax.fail(nodes, this.index, "unsupported operation");
+        return NamedCall.Invalid;
+      }
+    }
+    if (unsafeDepth > 0) {
+      if (name == "addressOf") { return NamedCall.Builtin; }
+      if (name == "ptrAdd") { return NamedCall.Builtin; }
+    }
+    if (this.info >= 0) { return NamedCall.Foreign; }
+    if (name == "cStrings") { return NamedCall.Strings; }
+    if (name.startsWith("nx_")) {
+      if (signature.value(name)) { return NamedCall.Native; }
+      if (name == "nx_io_path") { return NamedCall.File; }
+      if (name == "nx_io_code") { return NamedCall.File; }
+      if (name == "nx_io_error") { return NamedCall.File; }
+    }
+    return NamedCall.Builtin;
+  }
+}

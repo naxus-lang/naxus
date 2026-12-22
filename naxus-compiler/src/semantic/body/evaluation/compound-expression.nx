@@ -1,0 +1,51 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { EvaluationAction } from './evaluation-action.nx';
+import { EvaluationRequest } from './evaluation-request.nx';
+import { EvaluationStep } from './evaluation-step.nx';
+
+object CompoundExpression {
+  private index: int;
+
+  begin(node: Node, request: EvaluationRequest, nodes: List<Node>, syntax: BodySyntax,
+      scope: LocalScope, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let index = this.index;
+    if (node.kind == NodeKind.New) {
+      let constructed = syntax.word(nodes, node.left);
+      if (table.width(members, "Object:" + constructed) > 0) { return request.done(syntax.fail(nodes, index, "expected local object")); }
+      if (constructed == "List") { return request.done(syntax.fail(nodes, index, "expected local collection")); }
+      if (constructed == "Array") { return request.done(syntax.fail(nodes, index, "expected local collection")); }
+      return request.next(EvaluationAction.Construct, index, -1);
+    }
+    if (node.kind == NodeKind.ArrayLiteral) { return request.next(EvaluationAction.Array, node.left, -1); }
+    if (node.kind == NodeKind.Borrow) { return request.next(EvaluationAction.Address, node.left, -1); }
+    if (node.kind == NodeKind.BorrowMut) { return request.next(EvaluationAction.WriteAddress, node.left, -1); }
+    let text = syntax.tokenWord(node.token);
+    if (node.kind == NodeKind.Unary) {
+      if (text == "*") { return request.next(EvaluationAction.Address, index, -1); }
+      if (text == "-") { return request.done(-2); }
+    }
+    if (node.kind == NodeKind.Call) { return request.next(EvaluationAction.Named, index, -1); }
+    if (node.kind == NodeKind.GenericCall) {
+      let value = operators.layout(table, members, scope, syntax, nodes, node, text, out);
+      if (value < 0) { return request.done(syntax.fail(nodes, index, operators.message())); }
+      return request.done(value);
+    }
+    if (node.kind == NodeKind.GenericInvoke) { return request.next(EvaluationAction.Generic, index, -1); }
+    return request.done(syntax.fail(nodes, index, "unsupported expression " + text));
+  }
+
+  finish(node: Node, value: int, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (value < 0) { return value; }
+    if (node.kind == NodeKind.Unary) { return operators.emit(out, out[value].typeName, "load", value, -1); }
+    if (node.kind == NodeKind.Borrow) { return operators.emit(out, "Ref:" + out[value].typeName, "pointer", value, -1); }
+    if (node.kind == NodeKind.BorrowMut) { return operators.emit(out, "MutRef:" + out[value].typeName, "pointer", value, -1); }
+    return value;
+  }
+}

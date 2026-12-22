@@ -1,0 +1,29 @@
+import { Test, Expect } from '@naxus/test';
+import { MethodBoundary } from './method-boundary.nx';
+import { MethodContract } from './method-contract.nx';
+import { BodyOperators } from './body-operators.nx';
+import { Member } from './member.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+
+class MethodBoundaryTest {
+  @Test("publish an inferred result and close only the current method range")
+  inferredResult() {
+    let contract = new MethodContract { owner: "Object:App", reason: "" };
+    let ops = new BodyOperators { reason: "" };
+    let boundary = new MethodBoundary { index: 3, signature: 0, start: 1 };
+    let members = new List<Member> {};
+    members.add(new Member { owner: "Object:App.run", name: "$", typeName: "", position: 0 });
+    let values = new List<CheckedValue> {};
+    ops.emit(values, "int", "7", -1, -1);
+    ops.emit(values, "", "method:App.run$", -1, -1);
+    ops.emit(values, "int", "0", -1, -1);
+    let finish = boundary.close(contract, members, "int", 2, ops, values);
+    Expect.equal(finish, 3);
+    Expect.equal(values[finish].op, "finish");
+    Expect.equal(values[finish].left, 1);
+    Expect.equal(values[finish].right, 2);
+    Expect.equal(values[1].typeName, "int");
+    Expect.equal(values[0].op, "7");
+    Expect.equal(members[0].typeName, "int");
+  }
+}

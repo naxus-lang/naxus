@@ -1,0 +1,68 @@
+import { Test, Expect } from '@naxus/test';
+import { EvaluationAction } from './evaluation-action.nx';
+import { EvaluationRequest } from './evaluation-request.nx';
+import { OperandFrame } from './operand-frame.nx';
+
+class EvaluationRequestTest {
+  @Test("a nested aggregate cannot overwrite a suspended worker's input or group")
+  worker() {
+    let outer = new EvaluationRequest { name: "", input: -1 };
+    let inner = new EvaluationRequest { name: "", input: -1 };
+    let job = outer.worker(10, "batch3", 20, 30);
+    let row = inner.aggregate(40, "Record");
+    Expect.equal(job.action == EvaluationAction.Worker, true);
+    Expect.equal(job.index, 10);
+    Expect.equal(job.argument, 30);
+    Expect.equal(outer.operation(), "batch3");
+    Expect.equal(outer.source(), 20);
+    Expect.equal(row.action == EvaluationAction.Aggregate, true);
+    Expect.equal(row.index, 40);
+    Expect.equal(inner.operation(), "Record");
+  }
+
+  @Test("the caller captures a worker before reusing its request for a nested row")
+  reuse() {
+    let request = new EvaluationRequest { name: "", input: -1 };
+    let worker = request.worker(8, "lock", 13, 21);
+    let operation = request.operation();
+    let input = request.source();
+    let row = request.aggregate(34, "Entry");
+    Expect.equal(operation, "lock");
+    Expect.equal(input, 13);
+    Expect.equal(worker.index, 8);
+    Expect.equal(worker.argument, 21);
+    Expect.equal(row.action == EvaluationAction.Aggregate, true);
+    Expect.equal(request.operation(), "Entry");
+  }
+
+  @Test("IR index zero and AST node zero are different stages")
+  zero() {
+    let request = new EvaluationRequest { name: "", input: -1 };
+    let child = request.expr(0);
+    let value = request.done(0);
+    let failure = request.done(-1);
+    Expect.equal(child.action == EvaluationAction.Expression, true);
+    Expect.equal(value.action == EvaluationAction.Complete, true);
+    Expect.equal(value.index, 0);
+    Expect.equal(failure.action == EvaluationAction.Complete, true);
+    Expect.equal(failure.index, -1);
+  }
+
+  @Test("interleaved operand frames retain different slots and types")
+  pending() {
+    let outer = new OperandFrame { left: -1, right: -1, kind: "" };
+    let inner = new OperandFrame { left: -1, right: -1, kind: "" };
+    outer.saveFirst(0);
+    outer.saveType("Pair");
+    inner.saveFirst(42);
+    inner.saveType("int");
+    inner.saveSecond(12);
+    Expect.equal(outer.second(), -1);
+    outer.saveSecond(10);
+    Expect.equal(outer.first(), 0);
+    Expect.equal(outer.typeName(), "Pair");
+    Expect.equal(inner.first(), 42);
+    Expect.equal(inner.second(), 12);
+    Expect.equal(inner.typeName(), "int");
+  }
+}

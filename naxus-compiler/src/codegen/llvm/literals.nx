@@ -1,7 +1,40 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
 import { Numbers } from './numbers.nx';
 
 class Literals {
   constructor(private numbers: Numbers) {}
+
+  // One module, one bounded cache. A collision just emits another constant.
+  // Only reuse an earlier immutable global after comparing the full spelling.
+  intern(slots: List<int>, values: List<CheckedValue>, index: int): int {
+    if (slots.length() == 0) {
+      for (let n = 0; n < 4096; n = n + 1) { slots.add(-1); }
+    }
+    let op = values[index].op;
+    let count = op.length();
+    let key = count % 4096;
+    let stop = count;
+    if (stop > 12) { stop = 12; }
+    for (let i = 8; i < stop; i = i + 1) {
+      key = (key * 37 + op.codePointAt(i)) % 4096;
+    }
+    let previous = slots[key];
+    if (previous >= 0) {
+      if (values[previous].op == op) { return previous; }
+    }
+    slots[key] = index;
+    return -1;
+  }
+
+  scalarTable(id: string, literal: string): string {
+    let count = literal.length() - 8;
+    let data = "@scalars." + id + " = private unnamed_addr constant [" + this.numbers.decimal(count) + " x i32] [";
+    for (let j = 8; j < literal.length(); j = j + 1) {
+      if (j > 8) { data = data + ", "; }
+      data = data + "i32 " + this.numbers.decimal(literal.codePointAt(j));
+    }
+    return data + "] ";
+  }
 
   // Ten independent blocks let LLVM discard unused decades after it
   // propagates event values through a statically scheduled pipeline.

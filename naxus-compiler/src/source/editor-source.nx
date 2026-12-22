@@ -1,0 +1,57 @@
+import { Node } from '../syntax/ast/node.nx';
+import { Lexer } from '../syntax/lexer/lexer.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { Token } from '../syntax/lexer/token.nx';
+import { SourceGraph } from './source-graph.nx';
+
+class EditorSource {
+  constructor(private lexer: Lexer) {}
+
+  // Repair only an unfinished member in a completion request.
+  complete(source: string, cursor: int): string {
+    if (cursor <= 0) { return source; }
+    if (cursor > source.length()) { return source; }
+    if (source.codePointAt(cursor - 1) != 46) { return source; }
+    if (cursor < source.length()) {
+      if (this.lexer.isIdentifierStart(source.codePointAt(cursor))) { return source; }
+    }
+    return source.substring(0, cursor) + "__completion" + source.substring(cursor, source.length());
+  }
+
+  // A member of an explicitly injected receiver is declared by the named
+  // import. Navigation needs that class, not the other service bodies.
+  // Ambiguity, wildcards and general queries retain the full graph.
+  memberImport(g: SourceGraph, id: int, tokens: List<Token>, nodes: List<Node>, cursor: int): int {
+    let owner = "";
+    for (let i = nodes.length() - 1; i >= 0; i = i - 1) {
+      let node = nodes[i];
+      let access = node.kind == NodeKind.Invoke;
+      if (node.kind == NodeKind.Field) { access = true; }
+      if (access) {
+        let token = tokens[node.token];
+        if (cursor >= token.start) {
+          if (cursor < token.end) {
+            if (nodes[node.left].kind != NodeKind.Field) { return -1; }
+            if (g.wordAt(id, nodes[node.left].left) != "this") { return -1; }
+            owner = g.constructorType(id, g.wordAt(id, node.left));
+            i = -1;
+          }
+        }
+      }
+    }
+    if (owner == "") { return -1; }
+    let selected = -1;
+    for (let i = 0; i < nodes.length(); i = i + 1) {
+      if (nodes[i].kind == NodeKind.Import) {
+        if (nodes[i].left < 0) { return -1; }
+        for (let n = nodes[i].left; n >= 0; n = nodes[n].left) {
+          if (g.wordAt(id, nodes[n].right) == owner) {
+            if (selected >= 0) { return -1; }
+            selected = i;
+          }
+        }
+      }
+    }
+    return selected;
+  }
+}

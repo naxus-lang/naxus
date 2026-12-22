@@ -1,0 +1,41 @@
+import { Test, Expect } from '@naxus/test';
+import { FramePlan } from './frame-plan.nx';
+
+class FramePlanTest {
+  @Test("entry cleanup survives the method boundary on both exit paths")
+  cleanup() {
+    let plan = new FramePlan { entry: "", normal: "", trap: "", release: "", unwind: "" };
+    let slots = new List<string> {};
+    plan.own(slots, -1, "root", "region", "trap");
+    plan.prepend("map,", "drop,");
+    plan.begin();
+    plan.own(slots, 0, "local", "close", "fail");
+    Expect.equal(plan.methodCleanup(), "close");
+    Expect.equal(plan.methodUnwind(), "fail");
+    Expect.equal(slots.length(), 1);
+    Expect.equal(slots[0], "local");
+    plan.begin();
+    Expect.equal(plan.methodCleanup(), "");
+    Expect.equal(plan.methodUnwind(), "");
+    Expect.equal(plan.slots(), "root");
+    Expect.equal(plan.cleanup(), "map,region");
+    Expect.equal(plan.abort(), "drop,trap");
+  }
+
+  @Test("worker cleanup stays with the owning method on success and failure")
+  workers() {
+    let plan = new FramePlan { entry: "", normal: "", trap: "", release: "", unwind: "" };
+    let slots = new List<string> {};
+    plan.prependWorker(-1, "entry");
+    plan.begin();
+    plan.own(slots, 1, "pool", "free", "abort");
+    plan.prependWorker(1, "method,");
+    Expect.equal(plan.methodCleanup(), "method,free");
+    Expect.equal(plan.methodUnwind(), "method,abort");
+    plan.begin();
+    Expect.equal(plan.methodCleanup(), "");
+    Expect.equal(plan.methodUnwind(), "");
+    Expect.equal(plan.cleanup(), "entry");
+    Expect.equal(plan.abort(), "entry");
+  }
+}

@@ -5,26 +5,29 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 object CallDiagnostics {
   private method: string;
 
+  unsupported(owner: string, choices: string): string {
+    return owner + "." + this.method + " は未対応です。組み込みは " + choices;
+  }
+
   builtin(owner: string): string {
     let name = this.method;
-    let prefix = owner + "." + name + " は未対応です。組み込みは ";
     if (owner == "console") {
-      if (name != "log") { return prefix + "console.log(...) のみです（import 不要）"; }
+      if (name != "log") { return this.unsupported(owner, "console.log(...) のみです（import 不要）"); }
     }
     if (owner == "Kv") {
       if (name == "set") { return ""; }
       if (name == "get") { return ""; }
       if (name == "del") { return ""; }
-      return prefix + "Kv.set / Kv.get / Kv.del のみです（import 不要）";
+      return this.unsupported(owner, "Kv.set / Kv.get / Kv.del のみです（import 不要）");
     }
     if (owner == "PgConnection") {
-      if (name != "open") { return prefix + "PgConnection.open のみです（インスタンスは conn.scalar / conn.close）"; }
+      if (name != "open") { return this.unsupported(owner, "PgConnection.open のみです（インスタンスは conn.scalar / conn.close）"); }
     }
     if (owner == "Http") {
       if (name == "serve") { return ""; }
       if (name == "parseQuery") { return ""; }
       if (name == "get") { return ""; }
-      return prefix + "Http.serve / Http.parseQuery / Http.get です（import 不要）";
+      return this.unsupported(owner, "Http.serve / Http.parseQuery / Http.get です（import 不要）");
     }
     return "";
   }

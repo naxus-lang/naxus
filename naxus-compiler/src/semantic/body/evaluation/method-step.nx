@@ -1,0 +1,11 @@
+// One worker turns each record into a method-relative IR operand.
+// For an arithmetic operation, subtract the current AST base (cursor)
+// from both children. For a load, search [cursor, right) for the spelling
+// in left. A match sets right to -1 and left to the local result index
+// or -(parameter index + 1). Unresolved loads retain a nonnegative right.
+struct MethodStep {
+  op: int;
+  left: int;
+  right: int;
+  cursor: int;
+}

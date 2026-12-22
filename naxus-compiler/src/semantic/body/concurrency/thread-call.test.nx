@@ -1,0 +1,15 @@
+import { Test, Expect } from '@naxus/test';
+import { ThreadCall } from './thread-call.nx';
+
+class ThreadCallTest {
+  @Test("parallel calls require the prescribed callback result")
+  results() {
+    let call = new ThreadCall { index: 0, mode: "", input: -1 };
+    Expect.equal(call.result(call.batch("parallelCount")), "boolean");
+    Expect.equal(call.result(call.batch("parallelSum")), "int");
+    Expect.equal(call.result(call.batch("parallelFilter")), "boolean");
+    Expect.equal(call.result(call.batch("parallelMap")), "int");
+    Expect.equal(call.result(call.batch("parallelForEach")), "void");
+    Expect.equal(call.batch("parallelUnknown"), "");
+  }
+}

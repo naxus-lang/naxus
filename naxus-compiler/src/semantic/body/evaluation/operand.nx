@@ -1,0 +1,12 @@
+// A pending child belongs to one invocation. The driver evaluates it before
+// resuming the caller. A completed step returns its IR index or -1 on error.
+object Operand {
+  private index: int;
+
+  request(index: int): int {
+    this.index = index;
+    return -2;
+  }
+
+  node(): int { return this.index; }
+}

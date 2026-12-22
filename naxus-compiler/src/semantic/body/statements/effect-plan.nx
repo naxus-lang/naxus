@@ -1,0 +1,63 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EffectKind } from '../calls/effect-kind.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { OperandFrame } from '../evaluation/operand-frame.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+
+object EffectPlan {
+  private index: int;
+
+  begin(request: EvaluationRequest, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let index = this.index;
+    let node = nodes[index];
+    if (node.kind == NodeKind.Assign) { return request.next(EvaluationAction.Assign, index, -1); }
+    if (node.kind == NodeKind.Await) { return request.next(EvaluationAction.Wait, node.left, -1); }
+    if (node.kind == NodeKind.Call) { return request.next(EvaluationAction.External, index, -1); }
+    let kind = syntax.effect(nodes, index);
+    if (kind == EffectKind.Invalid) { return request.done(-1); }
+    if (kind == EffectKind.ServiceScope) { return request.next(EvaluationAction.Scope, index, nodes[node.right].right); }
+    if (kind == EffectKind.ThreadScope) { return request.next(EvaluationAction.Scope, index, -1); }
+    if (kind == EffectKind.Region) { return request.next(EvaluationAction.Region, index, -1); }
+    if (kind == EffectKind.Parallel) { return request.next(EvaluationAction.ParallelInvoke, index, -1); }
+    if (kind == EffectKind.Log) { return request.next(EvaluationAction.Log, index, -1); }
+    if (kind == EffectKind.Append) { return request.next(EvaluationAction.Append, index, -1); }
+    return request.expr(index);
+  }
+
+  next(frame: OperandFrame, action: EvaluationAction, value: int, request: EvaluationRequest, nodes: List<Node>, syntax: BodySyntax,
+      scope: LocalScope, table: MemberTable, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let index = this.index;
+    let node = nodes[index];
+    if (action == EvaluationAction.ParallelInvoke) {
+      if (value < 0) {
+        frame.saveFirst(operators.emit(out, "Thread:scope", "threads:scope", 0, -1));
+        frame.saveSecond(node.right);
+      } else { operators.emit(out, "Job:int", "threads:spawn", frame.first(), value); }
+      if (frame.second() < 0) { return request.done(operators.emit(out, "void", "threads:leave", frame.first(), -1)); }
+      let callback = nodes[frame.second()];
+      frame.saveSecond(callback.left);
+      return request.worker(callback.right, "spawn", -1, frame.first());
+    }
+    if (value < 0) { return request.expr(node.left); }
+    if (frame.first() >= 0) {
+      if (out[frame.first()].typeName.startsWith("Object:")) { return request.done(value); }
+      if (out[frame.first()].typeName != "List:" + out[value].typeName) { return request.done(syntax.fail(nodes, index, "wrong list element")); }
+      return request.done(operators.emit(out, "void", "push", frame.first(), value));
+    }
+    if (scope.borrowedElement(table, syntax, nodes, index, value, out)) { return request.done(syntax.fail(nodes, index, "borrowed list element")); }
+    frame.saveFirst(value);
+    let kind = out[value].typeName;
+    if (kind.startsWith("Object:")) { return request.expr(index); }
+    if (kind.startsWith("List:") == false) { return request.done(syntax.fail(nodes, index, "expected List")); }
+    if (node.right < 0) { return request.done(syntax.fail(nodes, index, "expected one argument")); }
+    if (nodes[node.right].left >= 0) { return request.done(syntax.fail(nodes, index, "expected one argument")); }
+    return request.expr(nodes[node.right].right);
+  }
+}

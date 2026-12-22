@@ -1,0 +1,36 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { LocalScope } from '../local-scope.nx';
+
+// Validate indexed writes before evaluating the RHS, then refresh movable addresses.
+object Assignment {
+  private index: int;
+
+  writable(slot: int, scope: LocalScope, nodes: List<Node>, syntax: BodySyntax, out: List<CheckedValue>): int {
+    let index = this.index;
+    if (out[slot].op == "map:get") { return syntax.fail(nodes, index, "use Map.set"); }
+    if (scope.sharedElement(slot, out)) { return syntax.fail(nodes, index, "shared array is read-only"); }
+    if (out[slot].op == "slice index") { return syntax.fail(nodes, index, "read-only slice"); }
+    if (out[out[slot].left].typeName == "List:string") { return syntax.fail(nodes, index, "unsupported string list replacement"); }
+    return slot;
+  }
+
+  store(destination: int, rhs: int, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let slot = destination;
+    let kind = out[slot].typeName;
+    if (kind != out[rhs].typeName) { return syntax.fail(nodes, index, "assignment type mismatch"); }
+    if (out[slot].op == "atomic slot") { return syntax.fail(nodes, index, "use atomic store"); }
+    if (out[slot].op == "address") {
+      if (out[out[slot].left].typeName.startsWith("List:")) {
+        // An RHS call can grow the list. Reacquire the slot after evaluation.
+        slot = operators.emit(out, kind, "address", out[slot].left, out[slot].right);
+      }
+    }
+
+    if (kind.contains(":")) { return syntax.fail(nodes, index, "unsupported collection assignment"); }
+    return operators.emit(out, kind, "store", slot, rhs);
+  }
+}

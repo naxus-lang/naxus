@@ -1,0 +1,61 @@
+import { Test, Expect } from '@naxus/test';
+import { LocalScope } from './local-scope.nx';
+import { Local } from './local.nx';
+
+class LocalScopeTest {
+  @Test("generic arguments hide outer names and restore shadowed bindings")
+  generic() {
+    let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
+    scope.bind("x", 1);
+    scope.enterGeneric();
+    Expect.equal(scope.lookup("x"), -1);
+    scope.bind("x", 2);
+    scope.bind("x", 3);
+    Expect.equal(scope.lookup("x"), 3);
+    scope.rewind(2);
+    Expect.equal(scope.lookup("x"), 2);
+    scope.exitGeneric();
+    Expect.equal(scope.lookup("x"), 1);
+    Expect.equal(scope.expanding(), false);
+  }
+
+  @Test("worker captures reuse slots without changing the saved bindings")
+  capture() {
+    let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
+    let saved = new List<Local> {};
+    scope.bind("a", 4);
+    scope.bind("b", 5);
+    scope.snapshot(scope.size(), saved);
+    scope.rewind(0);
+    scope.bind("b", 6);
+    scope.rebind(0, -2);
+    Expect.equal(scope.lookup("b"), -2);
+    scope.restore(saved);
+    scope.rewind(saved.length());
+    Expect.equal(scope.lookup("a"), 4);
+    Expect.equal(scope.lookup("b"), 5);
+  }
+
+  @Test("moving a local changes the visible name and keeps the original slot")
+  transfer() {
+    let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
+    scope.bind("a", 9);
+    Expect.equal(scope.move(9, "b"), 9);
+    Expect.equal(scope.lookup("a"), -2);
+    Expect.equal(scope.lookup("b"), 9);
+    Expect.equal(scope.move(10, "c"), -1);
+    Expect.equal(scope.size(), 2);
+  }
+
+  @Test("mutable worker loans remain distinct from missing and moved names")
+  loan() {
+    let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
+    scope.bind("first", 0);
+    scope.bind("second", 1);
+    scope.lend(0);
+    scope.lend(1);
+    Expect.equal(scope.lookup("first"), -3);
+    Expect.equal(scope.lookup("second"), -4);
+    Expect.equal(scope.lookup("absent"), -1);
+  }
+}

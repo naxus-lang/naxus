@@ -1,0 +1,22 @@
+import { Test, Expect } from '@naxus/test';
+import { AnalysisPolicy } from './analysis-policy.nx';
+
+class AnalysisPolicyTest {
+  constructor(private policy: AnalysisPolicy) {}
+
+  @Test("editor diagnostics check application entries only")
+  editor() {
+    Expect.equal(this.policy.needsCheck("editor", "diagnostics", false), true);
+    Expect.equal(this.policy.needsCheck("editor", "diagnostics", true), false);
+    Expect.equal(this.policy.needsCheck("editor", "definition", false), false);
+  }
+
+  @Test("source inspection stops after loading while graph and compile check bodies")
+  phases() {
+    Expect.equal(this.policy.needsCheck("suite-check", "", false), false);
+    Expect.equal(this.policy.needsCheck("sources", "", false), false);
+    Expect.equal(this.policy.needsCheck("imports", "", false), false);
+    Expect.equal(this.policy.needsCheck("graph", "", false), true);
+    Expect.equal(this.policy.needsCheck("compile", "", false), true);
+  }
+}

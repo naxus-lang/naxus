@@ -1,0 +1,25 @@
+import { Cli } from '../../src/cli/cli.nx';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { Errors } from '../../src/diagnostic/errors.nx';
+
+class App {
+  constructor(private cli: Cli, private errors: Errors) {}
+
+  check(buffer: string): int {
+    let checks = new List<string> {};
+    checks.add("editor");
+    checks.add("../inputs/main.nx");
+    checks.add("diagnostics");
+    checks.add("0");
+    checks.add("../inputs/item.nx");
+    checks.add(buffer);
+    return this.cli.run(checks);
+  }
+
+  @UseInterceptor(Errors)
+  run() {
+    if (this.check("../inputs/valid.txt") != 0) { return 3.0; }
+    if (this.check("../inputs/invalid.txt") != 1) { return 4.0; }
+    return double(this.check("../inputs/valid.txt"));
+  }
+}

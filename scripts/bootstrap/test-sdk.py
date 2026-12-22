@@ -54,9 +54,24 @@ def build_editor(work, sdk):
                        check=True, timeout=180)
         subprocess.run(["/usr/bin/clang", "-O2", "-Wl,-reproducible", "-Wl,-dead_strip",
                         "-DNAXUS_EDITOR_ONLY", out / "main.o", sdk / "lib/libnaxus_core.a",
-                        *[sdk / f"runtime/naxus_{unit}.c" for unit in ("io", "process", "path", "bootstrap")],
+                        *[sdk / f"runtime/naxus_{unit}.c" for unit in ("io", "process", "path", "bootstrap", "threads")],
                         "-liconv", "-o", editor], check=True)
     (sdk / "lib/naxus-editor-v2").write_text(digest(editor) + "\n")
+
+
+def build_daemon(work, sdk):
+    entry = work / "naxus-compiler/src/cli/daemon/main.nx"
+    daemon = sdk / "bin/naxus-daemon"
+    with TemporaryDirectory(prefix="naxus-daemon-") as d:
+        out = Path(d) / "daemon"
+        subprocess.run([sdk / "bin/naxus", "build", entry, sdk, out, "--release"],
+                       check=True, timeout=180)
+        subprocess.run(["/usr/bin/clang", "-O2", "-Wl,-reproducible", "-Wl,-dead_strip",
+                        "-DNAXUS_DAEMON", "-Wl,-e,_nx_daemon_main", out / "main.o",
+                        sdk / "runtime/naxus_bootstrap.c", sdk / "runtime/naxus_threads.c",
+                        *[sdk / f"lib/libnaxus_{group}.a" for group in ("host", "core", "tasks")],
+                        "-liconv", "-o", daemon], check=True)
+    (sdk / "lib/naxus-daemon-v1").write_text(digest(daemon) + "\n")
 
 
 def assemble(work, destination, server):
@@ -77,6 +92,7 @@ def assemble(work, destination, server):
         shutil.copyfile(src, target)
     build_archives(destination)
     build_editor(work.resolve(), destination.resolve())
+    build_daemon(work.resolve(), destination.resolve())
     templates = destination / "templates"
     for file in (ROOT / "rust-compiler/src/templates").rglob("*.nx"):
         target = templates / file.relative_to(ROOT / "rust-compiler/src/templates")
@@ -157,7 +173,10 @@ def exercise(prefix, archives, candidate):
         assert "Hello, Naxus!" in run(exe, "run", cwd=folder)
         if label == "self-hosted":
             assert (link / "lib/naxus-editor-v2").read_text().strip() == digest(link / "bin/naxus-editor")
-            run(sys.executable, LSP / "scripts/test-lsp.py", link / "bin/naxus-lsp", link)
+            assert (link / "lib/naxus-daemon-v1").read_text().strip() == digest(link / "bin/naxus-daemon")
+            for mode in ("off", "fresh", "reuse"):
+                run(sys.executable, LSP / "scripts/test-lsp.py", link / "bin/naxus-lsp", link,
+                    custom={**env, "NAXUS_DAEMON": mode})
         print("activated", version, digest(exe)[:12], flush=True)
 
     for version, expected in RELEASES.items():

@@ -1,0 +1,60 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { SharedLocal } from '../concurrency/shared-local.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { LocalBinding } from './local-binding.nx';
+
+object LocalInitializer {
+  private index: int;
+  private depth: int;
+  private name: string;
+  private sharedType: string;
+  private binding: LocalBinding;
+
+  finish(value: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable,
+      members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (this.sharedType != "") {
+      let allocation = new SharedLocal { index: this.index, kind: this.sharedType };
+      let slot = allocation.allocate(value, nodes, syntax, table, members, operators, out);
+      if (slot < 0) { return -1; }
+      return scope.bind(this.name, slot);
+    }
+    return this.binding.bind(this.index, this.name, value, this.depth, nodes, syntax, table, scope, operators, out);
+  }
+
+  begin(request: EvaluationRequest, owner: string, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope,
+      operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let index = this.index;
+    let status = this.binding.prepare(index, this.name, nodes, syntax, scope, operators, out);
+    if (status != -2) { return request.done(status); }
+    let expr = nodes[index].right;
+    let kind = nodes[expr].kind;
+    if (kind == NodeKind.New) { return request.next(EvaluationAction.Construct, expr, -1); }
+    if (kind == NodeKind.NewCall) {
+      let ty = syntax.typeName(nodes, nodes[expr].left);
+      let shared = new SharedLocal { index: index, kind: ty };
+      if (ty == "Subject$int") {
+        let slot = shared.subject(owner, nodes, syntax, operators, out);
+        if (slot < 0) { return request.done(-1); }
+        return request.done(scope.bind(this.name, slot));
+      }
+      let arg = shared.argument(nodes, syntax);
+      if (arg == -2) { return request.expr(expr); }
+      if (arg < 0) { return request.done(-1); }
+      this.sharedType = ty;
+      return request.expr(arg);
+    }
+    let read = this.binding.reader(index, this.depth, nodes, syntax);
+    if (read < 0) { return request.done(-1); }
+    if (read == 1) { return request.next(EvaluationAction.File, expr, -1); }
+    return request.expr(expr);
+  }
+}

@@ -1,0 +1,185 @@
+import { BuildArguments } from './build-arguments.nx';
+import { Manifest } from '../project/manifest.nx';
+import { Numbers } from '../codegen/llvm/numbers.nx';
+import { Path } from '@naxus/path/path';
+import { Host } from '../native/host.nx';
+
+class BuildOptions {
+  constructor(private paths: Path, private host: Host, private config: Manifest, private numbers: Numbers) {}
+
+  error(status: int): BuildArguments {
+    return new BuildArguments {
+      status: status, mode: "", entry: "", dest: "", count: 0, policy: "", links: "",
+      project: false, incremental: false, timings: false
+    };
+  }
+
+  parse(args: List<string>, options: List<string>): BuildArguments {
+    let cmd = args[0];
+    let mode = "debug";
+    let entry = "";
+    let dest = "";
+    let count = 0;
+    let parseJobs = 0;
+    let workers = 0;
+    let entryMode = "main";
+    let runtime = "auto";
+    let strict = false;
+    let clock = false;
+    let policy = "";
+    let links = "";
+    let project = false;
+    let incremental = false;
+    let timings = false;
+    if (cmd == "build") { project = true; }
+    if (cmd == "run") { project = true; }
+    if (project == false) {
+      if (cmd != "check") {
+        if (cmd != "compile") {
+          if (cmd != "clean") { if (cmd != "graph") { if (cmd != "layout") { return this.error(2); } } }
+        }
+      }
+    }
+    for (let i = 1; i < args.length(); i = i + 1) {
+      let flag = args[i];
+      let found = false;
+      if (flag == "--") {
+        if (cmd != "run") { return this.error(2); }
+        options.add("/arguments");
+        options.add(this.numbers.decimal(i + 1));
+        i = args.length();
+        found = true;
+      }
+      if (flag == "--release") {
+        if (project == false) { return this.error(2); }
+        if (mode != "debug") { return this.error(2); }
+        mode = "release";
+        found = true;
+      }
+      if (flag == "--link") {
+        if (project == false) { return this.error(2); }
+        i = i + 1;
+        if (i >= args.length()) { return this.error(2); }
+        let link = this.paths.canonical(args[i]);
+        if (link.contains("|")) { return this.error(2); }
+        if (this.host.exists(link) == false) { return this.error(1); }
+        links = links + "|" + link;
+        found = true;
+      }
+      if (cmd == "compile") {
+        if (flag == "--di-stack") { options.add("/stack"); options.add("yes"); found = true; }
+        if (flag == "--no-extern") { strict = true; found = true; }
+        if (flag == "--runtime") {
+          i = i + 1;
+          if (i >= args.length()) { return this.error(2); }
+          runtime = args[i];
+          if (runtime != "none") { if (runtime != "auto") { return this.error(2); } }
+          found = true;
+        }
+        if (flag == "--entry") {
+          i = i + 1;
+          if (i >= args.length()) { return this.error(2); }
+          entryMode = args[i];
+          if (entryMode != "main") { if (entryMode != "host") { if (entryMode != "baremetal") { return this.error(2); } } }
+          found = true;
+        }
+        if (flag == "--async-driver") {
+          i = i + 1;
+          if (i >= args.length()) { return this.error(2); }
+          if (args[i] != "clock") { return this.error(2); }
+          clock = true;
+          found = true;
+        }
+        if (flag == "--parse-jobs") {
+          i = i + 1;
+          if (i >= args.length()) { return this.error(2); }
+          parseJobs = this.config.number(args[i], 64);
+          if (parseJobs < 1) { return this.error(2); }
+          found = true;
+        }
+      }
+      if (flag == "--workers") {
+        if (workers != 0) { return this.error(2); }
+        if (cmd != "compile") {
+          if (cmd != "check") { if (project == false) { return this.error(2); } }
+        }
+        i = i + 1;
+        if (i >= args.length()) { return this.error(2); }
+        workers = this.config.number(args[i], 64);
+        if (workers < 1) { return this.error(2); }
+        options.add("/workers"); options.add(this.numbers.decimal(workers));
+        found = true;
+      }
+      if (flag == "--emit-units") {
+        if (cmd != "compile") { return this.error(2); }
+        if (count != 0) { return this.error(2); }
+        i = i + 1;
+        if (i >= args.length()) { return this.error(2); }
+        count = this.config.number(args[i], 64);
+        if (count < 2) { return this.error(2); }
+        found = true;
+      }
+      if (flag == "--partition") {
+        if (policy != "") { return this.error(2); }
+        i = i + 1;
+        if (i >= args.length()) { return this.error(2); }
+        policy = args[i];
+        if (policy != "hash") { if (policy != "di") { if (policy != "calls") { return this.error(2); } } }
+        found = true;
+      }
+      if (flag == "--output") { flag = "-o"; }
+      if (flag == "-o") {
+        if (cmd != "compile") { return this.error(2); }
+        if (dest != "") { return this.error(2); }
+        i = i + 1;
+        if (i >= args.length()) { return this.error(2); }
+        dest = args[i];
+        if (dest == "") { return this.error(2); }
+        found = true;
+      }
+      if (flag == "--timings") {
+        if (timings) { return this.error(2); }
+        timings = true;
+        found = true;
+      }
+      if (flag == "--incremental") {
+        if (cmd != "compile") { return this.error(2); }
+        if (incremental) { return this.error(2); }
+        incremental = true;
+        found = true;
+      }
+      if (found == false) {
+        if (flag.startsWith("-")) { return this.error(2); }
+        if (project) { return this.error(2); }
+        if (cmd == "clean") { return this.error(2); }
+        if (entry != "") { return this.error(2); }
+        entry = flag;
+      }
+    }
+    if (clock) {
+      if (entryMode == "main") { return this.error(2); }
+      if (strict) { return this.error(2); }
+      options.add("/clock"); options.add("yes");
+    }
+    if (entryMode != "main") {
+      if (count != 0) { return this.error(2); }
+      options.add("/entry-mode"); options.add(entryMode);
+    }
+    if (parseJobs != 0) {
+      if (incremental) { return this.error(2); }
+      options.add("/jobs"); options.add(this.numbers.decimal(parseJobs));
+    }
+    if (runtime == "none") { options.add("/no-runtime"); options.add("yes"); }
+    if (strict) { options.add("/strict"); options.add("yes"); }
+    if (count == 0) { if (policy != "") { return this.error(2); } }
+    else {
+      if (dest == "") { return this.error(2); }
+      if (incremental) { return this.error(2); }
+      if (policy == "") { policy = "hash"; }
+    }
+    return new BuildArguments {
+      status: 0, mode: mode, entry: entry, dest: dest, count: count, policy: policy, links: links,
+      project: project, incremental: incremental, timings: timings
+    };
+  }
+}

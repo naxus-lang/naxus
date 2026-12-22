@@ -1,0 +1,41 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+
+object KvCall {
+  private index: int;
+
+  first(method: string, nodes: List<Node>, syntax: BodySyntax): int {
+    let index = this.index;
+    let args = nodes[index].right;
+    let arity = "Kv." + method + " はキー 1 引数です（string）";
+    if (method == "set") { arity = "Kv.set はキーと値の 2 引数です（いずれも string）"; }
+    if (args < 0) { return syntax.fail(nodes, index, arity); }
+    let first = args;
+    if (method == "set") {
+      first = nodes[args].left;
+      if (first < 0) { return syntax.fail(nodes, index, arity); }
+    }
+    if (nodes[first].left >= 0) { return syntax.fail(nodes, index, arity); }
+    return nodes[first].right;
+  }
+
+  checkKey(method: string, key: int, nodes: List<Node>, syntax: BodySyntax, out: List<CheckedValue>): int {
+    let index = this.index;
+    if (out[key].typeName != "string") {
+      if (method == "set") { return syntax.fail(nodes, index, "Kv.set の第1引数は string です"); }
+      return syntax.fail(nodes, index, "Kv." + method + " の引数は string です");
+    }
+    return key;
+  }
+
+  finish(method: string, key: int, value: int, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    if (method == "get") { return ops.emit(out, "string", "kv:get", key, -1); }
+    if (method == "del") { return ops.emit(out, "double", "kv:del", key, -1); }
+    if (method != "set") { return syntax.fail(nodes, index, "unknown Kv method"); }
+    if (out[value].typeName != "string") { return syntax.fail(nodes, index, "Kv.set の第2引数は string です"); }
+    return ops.emit(out, "double", "kv:set", key, value);
+  }
+}

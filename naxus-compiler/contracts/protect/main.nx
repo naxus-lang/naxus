@@ -1,0 +1,22 @@
+import { Cli } from '../../src/cli/cli.nx';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { Errors } from '../../src/diagnostic/errors.nx';
+import { Files } from '@naxus/io/files';
+
+class App {
+  constructor(private cli: Cli, private errors: Errors, private files: Files) {}
+
+  @UseInterceptor(Errors)
+  run() {
+    let args = new List<string> {};
+    args.add("compile");
+    args.add("../inputs/main.nx");
+    args.add("--runtime");
+    args.add("none");
+    args.add("-o");
+    args.add("out.ll");
+    let status = this.cli.run(args);
+    if (this.files.readText("out.ll") != "previous") { return 3.0; }
+    return double(status);
+  }
+}

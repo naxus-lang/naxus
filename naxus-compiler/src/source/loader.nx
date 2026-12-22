@@ -1,16 +1,16 @@
-import { NodeStream } from '../syntax/ast/node-stream.nx';
+import { EditorSource } from './editor-source.nx';
+import { SourceParser } from './source-parser.nx';
+import { SyntaxCache } from './syntax-cache.nx';
 import { Node } from '../syntax/ast/node.nx';
 import { Path } from '@naxus/path/path';
 import { Files } from '@naxus/io/files';
-import { Lexer } from '../syntax/lexer/lexer.nx';
-import { Parser } from '../syntax/parser/parser.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { Token } from '../syntax/lexer/token.nx';
 import { Declaration } from './declaration.nx';
 import { SourceGraph } from './source-graph.nx';
 
 class Loader {
-  constructor(private stream: NodeStream, private files: Files, private paths: Path, private lexer: Lexer, private parser: Parser) {}
+  constructor(private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser) {}
 
   declare(graph: SourceGraph, id: int, source: string, token: Token): boolean {
     let name = source.substring(token.start, token.end);
@@ -66,65 +66,11 @@ class Loader {
     return path.endsWith(".nx");
   }
 
-  visit(graph: SourceGraph, input: string, packages: string, depth: int): int {
-    let options = new List<string> {};
-    return this.configured(graph, input, packages, depth, options);
+  configured(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache): int {
+    return this.load(graph, input, packages, depth, options, syntax, false);
   }
 
-  tree(options: List<string>, path: string, source: string, tokens: List<Token>, nodes: List<Node>): boolean {
-    for (let j = 0; j < options.length(); j = j + 2) {
-      if (options[j] == "tree/" + path) {
-        if (options[j + 1] == source) {
-          return this.stream.read(options[j + 3], tokens.length(), nodes);
-        }
-      }
-    }
-    this.parser.parseInto(tokens, nodes);
-    return true;
-  }
-
-  configured(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>): int {
-    return this.load(graph, input, packages, depth, options, false);
-  }
-
-  // A member of an explicitly injected receiver is declared by the named
-  // import. Navigation needs that class, not the other service bodies.
-  // Ambiguity, wildcards and general queries retain the full graph.
-  memberImport(g: SourceGraph, id: int, tokens: List<Token>, nodes: List<Node>, cursor: int): int {
-    let owner = "";
-    for (let i = nodes.length() - 1; i >= 0; i = i - 1) {
-      let node = nodes[i];
-      let access = node.kind == NodeKind.Invoke;
-      if (node.kind == NodeKind.Field) { access = true; }
-      if (access) {
-        let token = tokens[node.token];
-        if (cursor >= token.start) {
-          if (cursor < token.end) {
-            if (nodes[node.left].kind != NodeKind.Field) { return -1; }
-            if (g.wordAt(id, nodes[node.left].left) != "this") { return -1; }
-            owner = g.constructorType(id, g.wordAt(id, node.left));
-            i = -1;
-          }
-        }
-      }
-    }
-    if (owner == "") { return -1; }
-    let selected = -1;
-    for (let i = 0; i < nodes.length(); i = i + 1) {
-      if (nodes[i].kind == NodeKind.Import) {
-        if (nodes[i].left < 0) { return -1; }
-        for (let n = nodes[i].left; n >= 0; n = nodes[n].left) {
-          if (g.wordAt(id, nodes[n].right) == owner) {
-            if (selected >= 0) { return -1; }
-            selected = i;
-          }
-        }
-      }
-    }
-    return selected;
-  }
-
-  load(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, declarationOnly: boolean): int {
+  load(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, declarationOnly: boolean): int {
     let previous = graph.completedInput(input);
     if (previous >= 0) { return previous; }
     let path = this.paths.canonical(input);
@@ -135,7 +81,10 @@ class Loader {
     if (suite == false) { if (this.allowed(path) == false) { console.log("missing", input); return -1; } }
     let known = graph.find(path);
     if (known >= 0) {
-      if (graph.loaded(known)) { return known; }
+      if (graph.loaded(known)) {
+        graph.rememberInput(input, known);
+        return known;
+      }
       console.log("cycle", path);
       return -1;
     }
@@ -144,42 +93,29 @@ class Loader {
     let cursor = 0;
     let inspect = -1;
     for (let j = 0; j < options.length(); j = j + 2) {
-      if (options[j] == "complete/" + path) {
+      if (this.parser.matches(options[j], "complete/", path)) {
         let offset = options[j + 1];
         for (let n = 0; n < offset.length(); n = n + 1) { cursor = cursor * 10 + offset.codePointAt(n) - 48; }
       }
       if (depth == 0) {
-        if (options[j] == "inspect/" + path) {
+        if (this.parser.matches(options[j], "inspect/", path)) {
           let offset = options[j + 1];
           inspect = 0;
           for (let k = 0; k < offset.length(); k = k + 1) { inspect = inspect * 10 + offset.codePointAt(k) - 48; }
         }
       }
       if (options[j] == "/diagnostics") { console.log("source", path); }
-      if (options[j] == "buffer/" + path) { sourcePath = options[j + 1]; }
+      if (this.parser.matches(options[j], "buffer/", path)) { sourcePath = options[j + 1]; }
     }
     let source = this.files.readText(sourcePath);
     for (let k = 0; k < options.length(); k = k + 2) {
-      if (options[k].startsWith("source/")) {
-        if (options[k] == "source/" + path) { source = options[k + 1]; }
-      }
+      if (this.parser.matches(options[k], "source/", path)) { source = options[k + 1]; }
     }
-    // Repair only an unfinished member in a completion request. The original
-    // buffer and the separate diagnostics request always retain the real text.
-    if (cursor > 0) {
-      if (cursor <= source.length()) {
-        if (source.codePointAt(cursor - 1) == 46) {
-          let insert = true;
-          if (cursor < source.length()) { if (this.lexer.isIdentifierStart(source.codePointAt(cursor))) { insert = false; } }
-          if (insert) { source = source.substring(0, cursor) + "__completion" + source.substring(cursor, source.length()); }
-        }
-      }
-    }
+    if (cursor > 0) { source = this.editor.complete(source, cursor); }
     let id = graph.begin(input, path, source);
-    let tokens = this.lexer.tokenize(source);
+    let tokens = new List<Token> {};
     let nodes = new List<Node> {};
-    if (suite) { this.parser.suiteInto(source, tokens, nodes); }
-    else { if (this.tree(options, path, source, tokens, nodes) == false) { return -1; } }
+    if (this.parser.parse(path, sourcePath, source, suite, options, syntax, tokens, nodes) == false) { return -1; }
     graph.remember(tokens, nodes);
     let root = nodes.length() - 1;
     if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
@@ -219,7 +155,7 @@ class Loader {
     if (declarationOnly) { graph.finish(id); return id; }
     let directory = this.paths.parent(path);
     let selected = -1;
-    if (inspect >= 0) { selected = this.memberImport(graph, id, tokens, nodes, inspect); }
+    if (inspect >= 0) { selected = this.editor.memberImport(graph, id, tokens, nodes, inspect); }
     for (let i = 0; i < nodes.length(); i = i + 1) {
       let visit = nodes[i].kind == NodeKind.Import;
       if (selected >= 0) { visit = selected == i; }
@@ -256,7 +192,7 @@ class Loader {
               let entry = entries[k];
               if (entry.isFile) {
                 if (this.allowed(entry.name)) {
-                  let child = this.configured(graph, file + "/" + entry.name, packages, depth + 1, options);
+                  let child = this.configured(graph, file + "/" + entry.name, packages, depth + 1, options, syntax);
                   if (child < 0) { return -1; }
                   if (graph.connect(id, child, spec, "*", token.start, token.end) == false) { return -1; }
                 }
@@ -268,7 +204,7 @@ class Loader {
             if (spec == "@naxus/http") { barrel = true; }
             if (spec == "@naxus/app") { barrel = true; }
             if (barrel == false) {
-              target = this.load(graph, file, packages, depth + 1, options, selected >= 0);
+              target = this.load(graph, file, packages, depth + 1, options, syntax, selected >= 0);
               if (target < 0) { return -1; }
             }
             for (let n = names; n >= 0; n = nodes[n].left) {
@@ -290,7 +226,7 @@ class Loader {
                   if (name == "HttpResponse") { unit = "http-response"; }
                 }
                 if (unit == "") { console.log("unknown export", spec, name); return -1; }
-                target = this.configured(graph, packages + "/" + spec + "/" + unit + ".nx", packages, depth + 1, options);
+                target = this.configured(graph, packages + "/" + spec + "/" + unit + ".nx", packages, depth + 1, options, syntax);
                 if (target < 0) { return -1; }
               }
               if (graph.connect(id, target, spec, name, key.start, key.end) == false) { return -1; }

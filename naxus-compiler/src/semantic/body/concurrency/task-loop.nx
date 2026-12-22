@@ -1,0 +1,21 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MappedTasks } from './mapped-tasks.nx';
+import { StreamLoop } from './stream-loop.nx';
+
+object TaskLoop {
+  private stream: StreamLoop;
+  private mapped: MappedTasks;
+
+  next(action: EvaluationAction, value: int, request: EvaluationRequest, asynchronous: int, nodes: List<Node>,
+      syntax: BodySyntax, scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (action == EvaluationAction.Iterate) { return this.stream.next(value, request, asynchronous, nodes, syntax, scope, operators, out); }
+    return this.mapped.next(value, request, nodes, syntax, scope, operators, out);
+  }
+}

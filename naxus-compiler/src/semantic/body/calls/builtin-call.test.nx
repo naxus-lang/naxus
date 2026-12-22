@@ -1,0 +1,52 @@
+import { Test, Expect } from '@naxus/test';
+import { BuiltinCall } from './builtin-call.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Token } from '../../../syntax/lexer/token.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+
+class BuiltinCallTest {
+  @Test("string equality requests the left operand before the right one")
+  order() {
+    let nodes = new List<Node> {};
+    nodes.add(new Node { kind: NodeKind.Atom, token: -1, left: -1, right: -1 });
+    nodes.add(new Node { kind: NodeKind.Sequence, token: -1, left: -1, right: 0 });
+    nodes.add(new Node { kind: NodeKind.Atom, token: -1, left: -1, right: -1 });
+    nodes.add(new Node { kind: NodeKind.Sequence, token: -1, left: 1, right: 2 });
+    nodes.add(new Node { kind: NodeKind.Call, token: -1, left: 3, right: -1 });
+    let call = new BuiltinCall { index: 4, name: "naxus_string_eq", first: -1, second: -1 };
+    let syntax = new BodySyntax { source: "", words: new List<string> {}, tokens: new List<Token> {}, offset: -1, reason: "" };
+    let table = new MemberTable { buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let members = new List<Member> {};
+    Expect.equal(call.prepare(0, nodes, syntax, table, members), 2);
+    Expect.equal(call.left(), 0);
+    Expect.equal(call.right(), 2);
+    let ops = new BodyOperators { reason: "" };
+    let out = new List<CheckedValue> {};
+    let a = ops.emit(out, "string", "literal:foo", -1, -1);
+    let b = ops.emit(out, "string", "literal:bar", -1, -1);
+    let result = call.finish(a, b, nodes, syntax, table, ops, out);
+    Expect.equal(out[result].op, "same");
+    Expect.equal(out[result].left, a);
+    Expect.equal(out[result].right, b);
+  }
+
+  @Test("invalid pointer arguments outside unsafe report the unavailable operation first")
+  unsafeOnly() {
+    let syntax = new BodySyntax { source: "", words: new List<string> {}, tokens: new List<Token> {}, offset: -1, reason: "" };
+    let nodes = new List<Node> {};
+    nodes.add(new Node { kind: NodeKind.Call, token: -1, left: -1, right: -1 });
+    let table = new MemberTable { buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let members = new List<Member> {};
+    let call = new BuiltinCall { index: 0, name: "ptrAdd", first: -1, second: -1 };
+    Expect.equal(call.prepare(0, nodes, syntax, table, members), -1);
+    Expect.equal(syntax.message(), "unsupported expression ptrAdd");
+    let enabled = new BodySyntax { source: "", words: new List<string> {}, tokens: new List<Token> {}, offset: -1, reason: "" };
+    Expect.equal(call.prepare(1, nodes, enabled, table, members), -1);
+    Expect.equal(enabled.message(), "missing arguments");
+  }
+}

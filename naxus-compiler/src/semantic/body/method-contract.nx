@@ -1,0 +1,208 @@
+import { BodyOperators } from './body-operators.nx';
+import { LocalScope } from './local-scope.nx';
+import { MemberTable } from './member-table.nx';
+import { Node } from '../../syntax/ast/node.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { Member } from './member.nx';
+import { BodySyntax } from './body-syntax.nx';
+import { CallDiagnostics } from './call-diagnostics.nx';
+
+// Validate the declaration and bind parameters before evaluating its body.
+// Only a successfully inferred return type is published to later calls.
+object MethodContract {
+  private owner: string;
+  private reason: string;
+
+  message(): string { return this.reason; }
+  reject(reason: string): int {
+    this.reason = reason;
+    return -1;
+  }
+
+  concrete(index: int, entry: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>): boolean {
+    if (index == entry) { return false; }
+    let item = nodes[index];
+    if (item.kind != NodeKind.Method) {
+      if (item.kind != NodeKind.AsyncMethod) { if (item.kind != NodeKind.Generator) { return false; } }
+    }
+    if (nodes[item.left].token >= 0) { return false; }
+    let declaration = table.member(members, this.owner, syntax.word(nodes, index));
+    if (declaration >= 0) { if (members[declaration].typeName == "callback") { return false; } }
+    return true;
+  }
+
+  signature(table: MemberTable, members: List<Member>, i: int): int {
+    let info = -1;
+    for (let m = table.first(this.owner); m >= 0; m = table.next(m)) {
+      if (members[m].owner == this.owner) {
+        if (members[m].typeName == "method") {
+          if (members[m].position == i) { info = m - 1; }
+        }
+      }
+    }
+    if (info < 0) { return this.reject("missing method signature"); }
+    return info;
+  }
+
+  validate(table: MemberTable, members: List<Member>, nodes: List<Node>, item: Node, result: string): int {
+    if (result == "SliceU8") { return this.reject("unsupported slice return"); }
+    if (result == "") {
+      if (nodes[item.left].right >= 0) { return this.reject("unsupported result annotation"); }
+      let sequence = nodes[item.right].left;
+      if (sequence < 0) { return this.reject("expected return"); }
+      if (nodes[nodes[sequence].right].kind != NodeKind.Return) { return this.reject("expected final return"); }
+      return 0;
+    }
+    if (result == "void") { return 0; }
+    if (result.startsWith("List:")) {
+      let element = result.substring(5, result.length());
+      if (table.simple(members, element) == false) { return this.reject("unsupported list result"); }
+      return 0;
+    }
+    if (table.simple(members, result)) { return 0; }
+    if (result.startsWith("Array:u8:")) { return 0; }
+    if (result == this.owner) { return 0; }
+    if (table.transferable(members, result)) { return 0; }
+    return this.reject("unsupported result " + result);
+  }
+
+  recovery(table: MemberTable, members: List<Member>, i: int, result: string, ops: BodyOperators, out: List<CheckedValue>): int {
+    for (let k = table.first("recover"); k >= 0; k = table.next(k)) {
+      if (members[k].owner == "recover") {
+        if (members[k].position == i) {
+          let target = members[k].typeName;
+          let handler = table.member(members, target + ".error", "$.IoError");
+          if (handler < 0) { return this.reject("missing IoError overload"); }
+          if (result != "string") { return this.reject("expected string recovery"); }
+          if (members[handler].typeName != "string") { return this.reject("incompatible error handler"); }
+          ops.emit(out, "void", "recover:" + target.substring(7, target.length()) + ".error$.IoError", -1, -1);
+        }
+      }
+    }
+    return 0;
+  }
+
+  parameters(table: MemberTable, members: List<Member>, info: int, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    scope.rewind(0);
+    for (let j = info - members[info].position; j < info; j = j + 1) {
+      let param = members[j];
+      if (scope.lookup(param.name) != -1) { return this.reject("duplicate parameter"); }
+      if (param.typeName.startsWith("List:")) {
+        let element = param.typeName.substring(5, param.typeName.length());
+        if (table.simple(members, element) == false) { return this.reject("unsupported list parameter " + element); }
+      } else {
+        if (param.typeName.startsWith("Object:") == false) {
+          if (table.simple(members, param.typeName) == false) { return this.reject("unsupported parameter " + param.typeName); }
+        }
+      }
+      let arg = ops.emit(out, param.typeName, "parameter", -1, -1);
+      let slot = ops.emit(out, param.typeName, "local", arg, -1);
+      scope.bind(param.name, slot);
+    }
+    return 0;
+  }
+
+  publish(members: List<Member>, info: int, result: string, out: List<CheckedValue>, start: int): void {
+    let header = out[start];
+    out[start] = new CheckedValue { binary: header.binary, typeName: result, op: header.op, left: header.left, right: header.right };
+    let signature = members[info];
+    members[info] = new Member { owner: signature.owner, name: signature.name, typeName: result, position: signature.position };
+  }
+
+  hooks(action: string, methodIndex: int, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    if (this.owner != "") { if (this.owner != "Object:App") { return 0; } }
+    let prefix = "hook:" + action + ":";
+    for (let k = 0; k < out.length(); k = k + 1) {
+      if (out[k].op.startsWith("hook:") == false) { return 0; }
+      let hook = out[k];
+      if (hook.right == methodIndex) {
+        if (hook.op.startsWith(prefix)) {
+          let method = hook.op.substring(prefix.length(), hook.op.length());
+          let suffix = "$";
+          let chain = -1;
+          if (hook.typeName != "") {
+            suffix = "$.string";
+            let arg = ops.emit(out, "string", "literal:" + hook.typeName, -1, -1);
+            chain = ops.emit(out, "string", "argument", arg, -1);
+          }
+          let signature = table.member(members, "Object:" + method, suffix);
+          if (signature < 0) { return this.reject("missing composed method " + method); }
+          if (members[signature].typeName != "void") { return this.reject("expected void hook"); }
+          let target = ops.emit(out, "Object:" + method, "service", -1, -1);
+          ops.emit(out, "void", "invoke:" + method + suffix, target, chain);
+        }
+      }
+    }
+    return 0;
+  }
+
+  lifecycle(phase: string, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    for (let k = 0; k < members.length(); k = k + 1) {
+      if (members[k].owner == "life") {
+        let service = members[k].name;
+        let method = table.member(members, service + "." + phase, "$");
+        if (method >= 0) {
+          if (members[method].typeName != "void") { return this.reject("expected void lifecycle hook"); }
+          let target = ops.emit(out, service, "service", -1, -1);
+          if (phase == "close") { ops.emit(out, "void", "rx:detach", target, -1); }
+          ops.emit(out, "void", "invoke:" + service.substring(7, service.length()) + "." + phase + "$", target, -1);
+        }
+      }
+    }
+    return 0;
+  }
+
+  entry(result: int, resultType: string, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {
+    let kind = out[result].typeName;
+    if (kind != resultType) {
+      let names = new CallDiagnostics { method: "run" };
+      return syntax.failAt(syntax.location(), "class App.run(): return の型が一致しません（" + names.display(resultType) + " と " + names.display(kind) + "）");
+    }
+    if (kind == "string") {
+      ops.emit(out, "void", "log", result, -1);
+      return ops.emit(out, "double", "0.0", -1, -1);
+    }
+    if (kind != "double") { return syntax.failAt(-1, "App.run() の戻りは double または string である必要があります"); }
+    return result;
+  }
+
+  infer(kind: string): boolean {
+    if (kind == "double") { return true; }
+    if (kind == "int") { return true; }
+    if (kind == "boolean") { return true; }
+    if (kind == "decimal") { return true; }
+    if (kind == "string") { return true; }
+    return false;
+  }
+
+  // Only locally created objects or lists transfer ownership to the caller.
+  transfer(result: int, resultType: string, last: int, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {
+    if (out[result].typeName != resultType) { return syntax.fail(nodes, last, "expected " + resultType + " result"); }
+    if (resultType.startsWith("Object:")) {
+      if (out[result].op == "self") { return result; }
+      if (out[result].op == "object") { ops.emit(out, resultType, "transfer", result, -1); return result; }
+      if (out[result].op.startsWith("invoke:")) { ops.emit(out, resultType, "transfer", result, -1); return result; }
+      if (out[result].op != "load") { return syntax.fail(nodes, last, "expected owned local object"); }
+      let slot = out[result].left;
+      if (out[slot].op != "local") { return syntax.fail(nodes, last, "cannot return borrowed object"); }
+      let owned = out[slot].left;
+      if (out[owned].op != "object") { return syntax.fail(nodes, last, "expected new local object"); }
+      ops.emit(out, resultType, "transfer", owned, -1);
+    }
+    if (resultType.startsWith("List:")) {
+      if (out[result].op.startsWith("invoke:")) { ops.emit(out, resultType, "transfer", result, -1); return result; }
+      if (out[result].op != "load") { return syntax.fail(nodes, last, "expected owned list"); }
+      let slot = out[result].left;
+      if (out[slot].op != "local") { return syntax.fail(nodes, last, "cannot return borrowed list"); }
+      let owned = out[slot].left;
+      if (out[owned].op != "list") { return syntax.fail(nodes, last, "expected new local list"); }
+      ops.emit(out, resultType, "transfer", owned, -1);
+    }
+    return result;
+  }
+
+  missingReturn(syntax: BodySyntax): int {
+    return syntax.failAt(syntax.location(), "class App.run(): return がないか、return の型を決定できません");
+  }
+}

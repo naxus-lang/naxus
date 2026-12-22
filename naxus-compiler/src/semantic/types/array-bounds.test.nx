@@ -1,0 +1,48 @@
+import { Test, Expect } from '@naxus/test';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { ArrayBounds } from './array-bounds.nx';
+
+class ArrayBoundsTest {
+
+  @Test("decode byte and integer array lengths up to the limit")
+  length() {
+    let bounds = new ArrayBounds { limit: 65536 };
+    Expect.equal(bounds.lengthOf("Array:u8:4"), 4);
+    Expect.equal(bounds.lengthOf("Array:int:65536"), 65536);
+    Expect.equal(bounds.bounded("65537"), 65537);
+    Expect.equal(bounds.bounded("4x"), 65537);
+  }
+
+  @Test("the last element is valid but the length itself is outside")
+  edge() {
+    let bounds = new ArrayBounds { limit: 65536 };
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "3", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "1", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "binary", typeName: "int", left: 0, right: 1, binary: BinaryOp.Add });
+    Expect.equal(bounds.error("Array:int:4", 0, values), "");
+    Expect.equal(bounds.error("Array:int:4", 2, values), "配列の添字 4 は範囲外です");
+  }
+
+  @Test("fold subtraction before reporting a negative constant index")
+  negative() {
+    let bounds = new ArrayBounds { limit: 65536 };
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "2", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "3", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "binary", typeName: "int", left: 0, right: 1, binary: BinaryOp.Subtract });
+    Expect.equal(bounds.error("Array:u8:2", 2, values), "配列の添字 -1 は範囲外です");
+  }
+
+  @Test("defer a parameter and a division by zero to runtime checks")
+  dynamic() {
+    let bounds = new ArrayBounds { limit: 65536 };
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "0", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "parameter", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "binary", typeName: "int", left: 0, right: 0, binary: BinaryOp.Divide });
+    Expect.equal(bounds.error("Array:u8:4", 1, values), "");
+    Expect.equal(bounds.error("Array:u8:4", 2, values), "");
+  }
+}

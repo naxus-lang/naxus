@@ -1,0 +1,10 @@
+enum EffectKind {
+  Invalid;
+  ServiceScope;
+  Region;
+  ThreadScope;
+  Parallel;
+  Log;
+  Append;
+  Expression;
+}

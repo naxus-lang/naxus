@@ -1,0 +1,44 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+
+// Arena lists require plain rows. Walk only the member chain for their owner.
+object ArenaCollection {
+  private index: int;
+  private element: string;
+
+  map(region: int, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let args = nodes[nodes[index].right];
+    if (args.left >= 0) { return syntax.fail(nodes, index, "unexpected arguments"); }
+    if (nodes[args.right].kind != NodeKind.TypeParams) { return syntax.fail(nodes, index, "expected key and value types"); }
+    let types = nodes[nodes[args.right].left];
+    let key = syntax.single(nodes, types.left);
+    if (key < 0) { return syntax.fail(nodes, index, "expected two types"); }
+    if (syntax.typeName(nodes, key) != "string") { return syntax.fail(nodes, index, "expected string key"); }
+    if (syntax.typeName(nodes, types.right) != "string") { return syntax.fail(nodes, index, "expected string value"); }
+    return operators.emit(out, "Map:string", "region:map", region, -1);
+  }
+
+  capacity(nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>): int {
+    let index = this.index;
+    let args = nodes[nodes[index].right];
+    let ty = syntax.typeName(nodes, args.right);
+    if (table.width(members, ty) < 1) { return syntax.fail(nodes, index, "expected row"); }
+    for (let m = table.first(ty); m >= 0; m = table.next(m)) {
+      if (members[m].owner == ty) {
+        if (table.scalarField(members, members[m].typeName) == false) { return syntax.fail(nodes, index, "expected plain row"); }
+      }
+    }
+    let arg = syntax.single(nodes, args.left);
+    if (arg < 0) { return syntax.fail(nodes, index, "expected capacity"); }
+    this.element = ty;
+    return arg;
+  }
+
+  row(): string { return this.element; }
+}

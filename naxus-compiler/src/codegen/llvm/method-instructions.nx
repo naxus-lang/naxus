@@ -1,0 +1,61 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { InstructionEmitter } from './instruction-emitter.nx';
+import { MethodOutput } from './method-output.nx';
+import { WorkerBody } from './worker-body.nx';
+
+// A half-open instruction range excludes the method header and finish.
+// Operands and layout are already assigned. Return ownership stays with
+// FunctionEmitter, which needs to know about early returns.
+class MethodInstructions {
+  constructor(private instructions: InstructionEmitter, private workers: WorkerBody) {}
+
+  write(batch: MethodOutput, deferred: boolean, values: List<CheckedValue>, start: int, end: int,
+      operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>, scheduled: boolean, chunks: List<string>): boolean {
+    let early = false;
+    for (let k = start; k < end; k = k + 1) {
+      let op = values[k].op;
+      if (op == "return") { early = true; }
+      if (op == "threads:begin") { k = this.workers.workerEnd(values, k); }
+      else {
+        if (op == "rx:input") {
+          for (; values[k].op != "rx:callback"; k = k + 1) {}
+        } else {
+          if (this.needsInstruction(values, k, op, scheduled)) {
+            let queued = false;
+            if (deferred) {
+              if (op == "binary") { queued = batch.binary(values, operands, k); }
+            }
+            if (queued == false) { this.append(batch, deferred, values, k, operands, rows, dropFields, chunks); }
+          }
+        }
+      }
+    }
+    return early;
+  }
+
+  // Integer literals and argument links are consumed through operands.
+  // An operation without a left operand can still have an effect (argc,
+  // native calls, workers), so never discard it based on the index alone.
+  needsInstruction(values: List<CheckedValue>, index: int, op: string, scheduled: boolean): boolean {
+    if (op == "binary") { return true; }
+    if (op == "argument") { return false; }
+    if (op == "parameter") { return false; }
+    if (scheduled) { if (op == "task:yieldNow") { return false; } }
+    if (values[index].left < 0) {
+      if (values[index].typeName == "int") {
+        let c = op.codePointAt(0);
+        if (c >= 48) { if (c <= 57) { return false; } }
+      }
+    }
+    return true;
+  }
+
+  append(batch: MethodOutput, deferred: boolean, values: List<CheckedValue>, index: int,
+      operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>, chunks: List<string>): void {
+    let chunk = this.instructions.instruction(values, index, operands, rows, dropFields);
+    if (chunk != "") {
+      if (deferred) { batch.put(chunk, "", 0); }
+      else { chunks.add(chunk); }
+    }
+  }
+}

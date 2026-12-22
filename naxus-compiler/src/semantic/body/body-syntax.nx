@@ -1,0 +1,189 @@
+import { Token } from '../../syntax/lexer/token.nx';
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
+import { Node } from '../../syntax/ast/node.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { EffectKind } from './calls/effect-kind.nx';
+
+object BodySyntax {
+  private source: string;
+  private words: List<string>;
+  private tokens: List<Token>;
+  private offset: int;
+  private reason: string;
+
+  token(index: int): Token { return this.tokens[index]; }
+
+  message(): string { return this.reason; }
+  location(): int { return this.offset; }
+
+  // Large Unicode inputs cache spellings in token order. Small services
+  // and ASCII inputs request only the spellings they actually use.
+  tokenWord(key: int): string {
+    if (key < 0) { return ""; }
+    if (key < this.words.length()) { return this.words[key]; }
+    let token = this.tokens[key];
+    return this.source.substring(token.start, token.end);
+  }
+
+  word(nodes: List<Node>, index: int): string {
+    return this.tokenWord(nodes[index].token);
+  }
+
+  fail(nodes: List<Node>, index: int, reason: string): int {
+    if (this.reason == "") {
+      this.reason = reason;
+      let i = index;
+      for (; i >= 0; i = nodes[i].left) {
+        let key = nodes[i].token;
+        if (key >= 0) { this.offset = this.tokens[key].start; return -1; }
+      }
+    }
+    return -1;
+  }
+
+  failAt(start: int, reason: string): int {
+    if (this.reason == "") { this.offset = start; this.reason = reason; }
+    return -1;
+  }
+
+  typeName(nodes: List<Node>, index: int): string {
+    let name = this.word(nodes, index);
+    let args = nodes[index].left;
+    if (name == "i64") { return "int"; }
+    if (args < 0) { return name; }
+    let last = nodes[args].right;
+    let prior = nodes[args].left;
+    if (name == "Map") {
+      if (prior < 0) { return ""; }
+      if (nodes[prior].left >= 0) { return ""; }
+      if (this.word(nodes, nodes[prior].right) != "string") { return ""; }
+      if (nodes[last].left >= 0) { return ""; }
+      return "Map:" + this.word(nodes, last);
+    }
+    if (name == "List") {
+      if (prior >= 0) { return ""; }
+      if (nodes[last].left >= 0) { return ""; }
+      return "List:" + this.word(nodes, last);
+    }
+    if (name == "Array") {
+      if (prior < 0) { return ""; }
+      let element = this.word(nodes, nodes[prior].right);
+      if (element != "int") {
+        if (element != "u8") { return ""; }
+      }
+      if (nodes[nodes[prior].right].left >= 0) { return ""; }
+      return "Array:" + element + ":" + this.word(nodes, last);
+    }
+    if (prior < 0) {
+      if (nodes[last].left < 0) {
+        let arg = this.word(nodes, last);
+        if (arg == "i64") { arg = "int"; }
+        if (name == "Observable") { return "Observable:" + arg; }
+        return name + "$" + arg;
+      }
+    }
+    return "";
+  }
+
+  // A later binding of the same name in a sibling block is a different loan.
+  // Keep loans across a loop back edge when their owner is outside the loop.
+  referenceLive(nodes: List<Node>, index: int, name: string): boolean {
+    let start = -1;
+    for (let j = index - 1; j >= 0; j = j - 1) {
+      if (nodes[j].kind == NodeKind.Let) {
+        if (this.word(nodes, j) == name) { start = nodes[j].token; j = 0; }
+      }
+    }
+    if (start < 0) { return true; }
+    let depth = 0;
+    let current = nodes[index].token;
+    for (let n = start + 1; n < this.tokens.length(); n = n + 1) {
+      let token = this.tokens[n];
+      if (token.kind == TokenKind.LBrace) { depth = depth + 1; }
+      if (token.kind == TokenKind.RBrace) {
+        if (depth == 0) { return false; }
+        depth = depth - 1;
+      }
+      if (n < current) {
+        if (token.kind == TokenKind.For) { return true; }
+      } else {
+        if (token.kind == TokenKind.Identifier) {
+          if (this.tokenWord(n) == name) { return true; }
+        }
+      }
+    }
+    return true;
+  }
+
+  alias(nodes: List<Node>, name: string): int {
+    for (let j = 0; j < nodes.length(); j = j + 1) {
+      if (nodes[j].kind == NodeKind.Alias) {
+        if (this.word(nodes, j) == name) { return j; }
+      }
+    }
+    return -1;
+  }
+
+  // Collect the linked sequence in reverse order. Evaluation walks it backwards.
+  arguments(nodes: List<Node>, last: int, args: List<int>): void {
+    for (let p = last; p >= 0; p = nodes[p].left) { args.add(nodes[p].right); }
+  }
+
+  single(nodes: List<Node>, sequence: int): int {
+    if (sequence < 0) { return -1; }
+    if (nodes[sequence].left >= 0) { return -1; }
+    return nodes[sequence].right;
+  }
+
+  memoryOrder(nodes: List<Node>, index: int): string {
+    let node = nodes[index];
+    if (node.kind != NodeKind.Field) { return ""; }
+    if (nodes[node.left].kind != NodeKind.Atom) { return ""; }
+    if (this.word(nodes, node.left) != "MemoryOrder") { return ""; }
+    let order = this.word(nodes, index);
+    if (order == "Relaxed") { return "monotonic"; }
+    if (order == "Acquire") { return "acquire"; }
+    if (order == "Release") { return "release"; }
+    if (order == "AcqRel") { return "acq_rel"; }
+    if (order == "SeqCst") { return "seq_cst"; }
+    return "";
+  }
+
+  duplicateLocal(start: int, name: string): int {
+    return this.failAt(start, "class App.run(): 変数 " + name + " はすでに宣言されています");
+  }
+
+  effect(nodes: List<Node>, index: int): EffectKind {
+    let node = nodes[index];
+    if (node.kind == NodeKind.GenericInvoke) {
+      let method = this.word(nodes, index);
+      if (method == "withScope") {
+        return EffectKind.ServiceScope;
+      }
+      if (method == "with") {
+        if (this.word(nodes, node.left) == "Pool") { return EffectKind.Region; }
+      }
+    }
+    if (node.kind != NodeKind.Invoke) { this.fail(nodes, index, "unsupported operation"); return EffectKind.Invalid; }
+    let receiver = this.word(nodes, node.left);
+    let method = this.word(nodes, index);
+    if (receiver == "Thread") {
+      if (method != "scope") { this.fail(nodes, index, "expected thread scope"); return EffectKind.Invalid; }
+      return EffectKind.ThreadScope;
+    }
+    if (receiver == "Parallel") {
+      if (method != "invoke") { this.fail(nodes, index, "expected Parallel.invoke"); return EffectKind.Invalid; }
+      return EffectKind.Parallel;
+    }
+    if (receiver == "Arena") {
+      if (method == "with") { return EffectKind.Region; }
+    }
+    if (method == "log") {
+      if (receiver == "console") {
+        if (nodes[node.left].kind == NodeKind.Atom) { return EffectKind.Log; }
+      }
+    }
+    if (method == "add") { return EffectKind.Append; }
+    return EffectKind.Expression;
+  }
+}

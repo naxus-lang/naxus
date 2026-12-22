@@ -1,0 +1,50 @@
+import { Test, Expect } from '@naxus/test';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { LoopReads } from './loop-reads.nx';
+
+class LoopReadsTest {
+
+  @Test("hoist a literal lookup of a pre-loop local")
+  hoist() {
+    let reads = new LoopReads { start: 1 };
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "local", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "loop", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "load", typeName: "int", left: 0, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "literal:key", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "map:get", typeName: "int", left: 2, right: 3, binary: BinaryOp.None });
+    Expect.equal(reads.loopReads(values), 1);
+    Expect.equal(values[1].right, 5);
+    Expect.equal(values[4].op, "loopRead:map:get");
+    Expect.equal(values[4].left, 0);
+  }
+
+  @Test("a later mutation cancels the whole hoist")
+  mutation() {
+    let reads = new LoopReads { start: 1 };
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "local", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "loop", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "load", typeName: "int", left: 0, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "literal:key", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "map:get", typeName: "int", left: 2, right: 3, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "map:set", typeName: "int", left: 2, right: 3, binary: BinaryOp.None });
+    Expect.equal(reads.loopReads(values), 0);
+    Expect.equal(values[1].right, -1);
+    Expect.equal(values[4].op, "map:get");
+  }
+
+  @Test("dynamic keys stay inside the loop")
+  key() {
+    let reads = new LoopReads { start: 1 };
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "local", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "loop", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "load", typeName: "int", left: 0, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "load", typeName: "int", left: 0, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "map:get", typeName: "int", left: 2, right: 3, binary: BinaryOp.None });
+    Expect.equal(reads.loopReads(values), 0);
+    Expect.equal(values[4].op, "map:get");
+  }
+}

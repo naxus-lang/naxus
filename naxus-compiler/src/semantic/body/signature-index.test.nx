@@ -1,0 +1,42 @@
+import { Test, Expect } from '@naxus/test';
+import { SignatureIndex } from './signature-index.nx';
+import { MethodJob } from './evaluation/method-job.nx';
+import { MethodStep } from './evaluation/method-step.nx';
+import { Member } from './member.nx';
+
+class SignatureIndexTest {
+  @Test("method plans preserve file identity and reverse declaration order")
+  methods() {
+    let jobs = new List<MethodJob> {};
+    jobs.add(new MethodJob { file: 0, method: 70, first: 51, offset: 0, parameters: -1, end: 20, result: 1, validationEnd: 0, firstStep: 0, endStep: 0 });
+    jobs.add(new MethodJob { file: 0, method: 40, first: 10, offset: 0, parameters: -1, end: 40, result: 2, validationEnd: 0, firstStep: 0, endStep: 0 });
+    jobs.add(new MethodJob { file: 1, method: 40, first: 12, offset: 0, parameters: -1, end: 60, result: 1, validationEnd: 0, firstStep: 0, endStep: 0 });
+    let table = new SignatureIndex {
+      plans: jobs, code: new List<int> {}, steps: new List<MethodStep> {}, starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
+    };
+    Expect.equal(table.find(0, 70, "int"), 0);
+    Expect.equal(table.find(0, 40, "boolean"), 1);
+    Expect.equal(table.find(1, 40, "int"), 2);
+    Expect.equal(table.find(0, 40, "int"), -1);
+    Expect.equal(table.find(1, 40, ""), -1);
+    Expect.equal(table.find(0, 60, "int"), -1);
+    Expect.equal(table.find(3, 40, "int"), -1);
+  }
+
+  @Test("a missing load extends validation only for its own method")
+  validation() {
+    let steps = new List<MethodStep> {};
+    steps.add(new MethodStep { op: 5, left: -1, right: -1, cursor: 0 });
+    steps.add(new MethodStep { op: 5, left: 0, right: 0, cursor: 0 });
+    let table = new SignatureIndex {
+      plans: new List<MethodJob> {}, code: new List<int> {}, steps: steps,
+      starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
+    };
+    let first = new MethodJob { file: 0, method: 30, first: 1, offset: 0, parameters: 1,
+      end: 20, result: 1, validationEnd: 5, firstStep: 0, endStep: 1 };
+    let second = new MethodJob { file: 0, method: 70, first: 32, offset: 20, parameters: 1,
+      end: 50, result: 1, validationEnd: 25, firstStep: 1, endStep: 2 };
+    Expect.equal(table.validationEnd(first), 5);
+    Expect.equal(table.validationEnd(second), 50);
+  }
+}

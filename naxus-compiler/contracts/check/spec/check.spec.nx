@@ -1,0 +1,9 @@
+import { Spec, Expect, TestApp } from '@naxus/test';
+
+class CheckSpec {
+  @Spec("accept a saved dependency and its injected method")
+  check() {
+    Expect.equal(TestApp.exitCode(), 0);
+    Expect.equal(TestApp.stdout(), "");
+  }
+}

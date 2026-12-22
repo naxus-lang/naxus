@@ -1,0 +1,47 @@
+import { SyntaxCache } from './syntax-cache.nx';
+import { NodeStream } from '../syntax/ast/node-stream.nx';
+import { Node } from '../syntax/ast/node.nx';
+import { Lexer } from '../syntax/lexer/lexer.nx';
+import { Parser } from '../syntax/parser/parser.nx';
+import { Token } from '../syntax/lexer/token.nx';
+
+class SourceParser {
+  constructor(private stream: NodeStream, private lexer: Lexer, private parser: Parser) {}
+
+  // Do not construct a file-specific key for unrelated driver options.
+  matches(key: string, prefix: string, path: string): boolean {
+    if (key.startsWith(prefix) == false) { return false; }
+    if (key == prefix + path) { return true; }
+    return false;
+  }
+
+  tree(options: List<string>, path: string, source: string, tokens: List<Token>, nodes: List<Node>): boolean {
+    for (let j = 0; j < options.length(); j = j + 2) {
+      if (this.matches(options[j], "tree/", path)) {
+        if (options[j + 1] == source) {
+          return this.stream.read(options[j + 3], tokens.length(), nodes);
+        }
+      }
+    }
+    this.parser.parseInto(tokens, nodes);
+    return true;
+  }
+
+  // A suite uses a different grammar. Worker trees are valid only for
+  // matching text. Never put a failed decode into the syntax cache.
+  parse(path: string, sourcePath: string, source: string, suite: boolean, options: List<string>, syntax: SyntaxCache, tokens: List<Token>, nodes: List<Node>): boolean {
+    if (suite) {
+      this.lexer.scan(source, tokens);
+      this.parser.suiteInto(source, tokens, nodes);
+    } else {
+      let key = path;
+      if (sourcePath != path) { key = "buffer/" + path; }
+      if (syntax.restore(key, source, tokens, nodes) == false) {
+        this.lexer.scan(source, tokens);
+        if (this.tree(options, path, source, tokens, nodes) == false) { return false; }
+        syntax.save(key, source, tokens, nodes);
+      }
+    }
+    return true;
+  }
+}

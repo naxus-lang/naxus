@@ -1,0 +1,55 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { ThreadCall } from '../concurrency/thread-call.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { ReceiverOperation } from './receiver-operation.nx';
+import { ReceiverPlan } from './receiver-plan.nx';
+
+object ReceiverArguments {
+  private index: int;
+  private target: int;
+  private first: int;
+  private mode: string;
+  private list: int;
+
+  batch(callback: int, name: string, list: int, pool: int, request: EvaluationRequest,
+      nodes: List<Node>, syntax: BodySyntax): EvaluationStep {
+    if (callback < 0) { return request.done(syntax.fail(nodes, this.index, "expected one callback")); }
+    let call = new ThreadCall { index: this.index, mode: "", input: -1 };
+    this.mode = call.batch(name);
+    if (this.mode == "") { return request.done(syntax.fail(nodes, this.index, "unknown parallel operation")); }
+    this.list = list;
+    return request.worker(callback, this.mode, list, pool);
+  }
+
+  next(op: ReceiverOperation, plan: ReceiverPlan, value: int, request: EvaluationRequest, nodes: List<Node>,
+      syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let index = this.index;
+    let target = this.target;
+    if (this.list >= 0) {
+      let batch = new ThreadCall { index: index, mode: "", input: -1 };
+      return request.done(batch.reduce(this.mode, value, this.list, nodes, syntax, operators, out));
+    }
+    if (op == ReceiverOperation.Parallel) {
+      return this.batch(plan.right(), syntax.word(nodes, index), target, plan.left(), request, nodes, syntax);
+    }
+    if (op == ReceiverOperation.Lock) {
+      if (value < 0) { return request.worker(plan.left(), "lock", target, -1); }
+      return request.done(operators.emit(out, out[value].typeName, "threads:lock", target, value));
+    }
+    if (value < 0) { return request.expr(plan.left()); }
+    if (op == ReceiverOperation.Send) {
+      if (out[value].typeName != "int") { return request.done(syntax.fail(nodes, index, "expected int")); }
+      return request.done(operators.emit(out, "void", "threads:transfer", target, value));
+    }
+    if (op == ReceiverOperation.ForEach) {
+      if (out[value].typeName.startsWith("List:") == false) { return request.done(syntax.fail(nodes, index, "expected list")); }
+      return this.batch(plan.right(), "parallelForEach", value, target, request, nodes, syntax);
+    }
+    if (this.first < 0) { this.first = value; return request.expr(plan.right()); }
+    return request.done(plan.slice(target, this.first, value, nodes, syntax, operators, out));
+  }
+}

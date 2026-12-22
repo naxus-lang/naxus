@@ -1,0 +1,96 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { CallDiagnostics } from '../call-diagnostics.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { JsonCall } from './json-call.nx';
+
+// Local slots precede builtin names. Only enum payloads and non-identifier atoms request a child.
+object SpecialReceiver {
+  private request: EvaluationRequest;
+
+  begin(index: int, caller: string, nodes: List<Node>, syntax: BodySyntax,
+      scope: LocalScope, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let node = nodes[index];
+    let receiver = nodes[node.left];
+    if (receiver.kind == NodeKind.Atom) {
+      if (syntax.token(receiver.token).kind == TokenKind.This) {
+        let target = -1;
+        if (caller == "") { target = operators.emit(out, "Object:App", "service", -1, -1); }
+        else { target = operators.emit(out, caller, "self", -1, -1); }
+        return this.request.next(EvaluationAction.Receiver, index, target);
+      }
+      return this.resolve(index, caller, nodes, syntax, scope, table, members, operators, out);
+    }
+    if (receiver.kind == NodeKind.Invoke) {
+      let factory = table.factory(members, nodes, syntax, node.left);
+      if (factory >= 0) { return this.request.next(EvaluationAction.Projection, index, factory); }
+    }
+    // A computed receiver is suspended on the caller's expression stack.
+    return this.request.done(-2);
+  }
+
+  resolve(index: int, caller: string, nodes: List<Node>, syntax: BodySyntax,
+      scope: LocalScope, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let node = nodes[index];
+    let owner = syntax.word(nodes, node.left);
+    if (owner == "Json") {
+      let json = new JsonCall { index: index };
+      return this.request.done(json.peek(syntax.tokenWord(node.token), nodes, syntax, operators, out));
+    }
+    let local = scope.lookup(owner);
+    if (local >= 0) {
+      if (out[local].op == "region:open") {
+        return this.request.next(EvaluationAction.Scalar, index, local);
+      }
+      if (out[local].op == "threads:atomic") { return this.request.next(EvaluationAction.Atomic, index, local); }
+      if (out[local].op == "threads:scope") { return this.request.next(EvaluationAction.Spawn, index, local); }
+      if (out[local].op == "threads:spawn") {
+        if (syntax.tokenWord(node.token) != "join") { return this.request.done(syntax.fail(nodes, index, "expected join")); }
+        if (node.right >= 0) { return this.request.done(syntax.fail(nodes, index, "unexpected arguments")); }
+        let worker = out[local].right;
+        scope.join(local, worker, out);
+        return this.request.done(operators.emit(out, out[worker].typeName, "threads:join", local, -1));
+      }
+      if (out[local].op == "atomic slot") { return this.request.next(EvaluationAction.Atomic, index, local); }
+    }
+    let diagnostic = "";
+    if (local == -1) {
+      let issue = new CallDiagnostics { method: syntax.tokenWord(node.token) };
+      diagnostic = issue.builtin(owner);
+      if (owner == "Kv") {
+        if (diagnostic != "") { return this.request.done(syntax.fail(nodes, index, diagnostic)); }
+        return this.request.next(EvaluationAction.Scalar, index, -1);
+      }
+    }
+    if (table.isEnum(members, owner)) {
+      let item = table.member(members, owner, syntax.tokenWord(node.token));
+      if (item < 0) { return this.request.done(syntax.fail(nodes, index, "unknown variant")); }
+      if (node.right < 0) { return this.request.done(syntax.fail(nodes, index, "missing payload")); }
+      if (nodes[node.right].left >= 0) { return this.request.done(syntax.fail(nodes, index, "expected one payload")); }
+      return this.request.next(EvaluationAction.Expression, nodes[node.right].right, item);
+    }
+    if (diagnostic != "") { return this.request.done(syntax.fail(nodes, index, diagnostic)); }
+    let token = nodes[node.left].token;
+    if (syntax.token(token).kind != TokenKind.Identifier) { return this.request.expr(node.left); }
+    let target = operators.localValue(local, owner, caller, out);
+    if (target < 0) { return this.request.done(syntax.fail(nodes, node.left, operators.message())); }
+    return this.request.next(EvaluationAction.Receiver, index, target);
+  }
+
+  accept(index: int, variant: int, data: int, nodes: List<Node>, syntax: BodySyntax, members: List<Member>,
+      operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (variant < 0) { return this.request.next(EvaluationAction.Receiver, index, data); }
+    let item = members[variant];
+    if (item.typeName != "payload:" + out[data].typeName) { return this.request.done(syntax.fail(nodes, index, "wrong payload type")); }
+    return this.request.done(operators.emit(out, item.owner, "pack", data, item.position));
+  }
+}

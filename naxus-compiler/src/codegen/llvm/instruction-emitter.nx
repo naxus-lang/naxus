@@ -1,6 +1,7 @@
-import { LocalValues } from './local-values.nx';
+import { ControlEmitter } from './control-emitter.nx';
+import { NumericEmitter } from './numeric-emitter.nx';
+import { RuntimeCalls } from './runtime-calls.nx';
 import { ForeignEmitter } from './foreign-emitter.nx';
-import { BinaryOp } from '../../ir/binary-op.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { RecordEmitter } from './record-emitter.nx';
 import { LlvmFormat } from './llvm-format.nx';
@@ -9,86 +10,9 @@ import { WorkerEmitter } from './worker-emitter.nx';
 import { CallEmitter } from './call-emitter.nx';
 
 class InstructionEmitter {
-  constructor(private locals: LocalValues, private foreign: ForeignEmitter, private workers: WorkerEmitter, private records: RecordEmitter, private format: LlvmFormat, private cleanup: CleanupEmitter, private calls: CallEmitter) {}
+  constructor(private flow: ControlEmitter, private services: RuntimeCalls, private numeric: NumericEmitter, private foreign: ForeignEmitter, private workers: WorkerEmitter, private records: RecordEmitter, private format: LlvmFormat, private cleanup: CleanupEmitter, private calls: CallEmitter) {}
 
   threadRuntime(batch: boolean): string { return this.workers.runtime(batch); }
-
-  bits(ty: string): int {
-    if (ty == "i8") { return 8; }
-    if (ty == "i32") { return 32; }
-    return 64;
-  }
-
-  cast(source: string, fromType: string, dest: string, value: string): string {
-    if (fromType == "float") { return "fpext float " + value + " to double "; }
-    if (fromType == "double") { return "fptrunc double " + value + " to float "; }
-    if (fromType == dest) { return "add " + dest + " " + value + ", 0 "; }
-    let op = "sext";
-    if (source.startsWith("u")) { op = "zext"; }
-    if (this.bits(fromType) > this.bits(dest)) { op = "trunc"; }
-    let floating = false;
-    if (dest == "double") { floating = true; }
-    if (dest == "float") { floating = true; }
-    if (floating) {
-      op = "sitofp";
-      if (source.startsWith("u")) { op = "uitofp"; }
-    }
-    return op + " " + fromType + " " + value + " to " + dest + " ";
-  }
-
-  // Atomic booleans use canonical 0/1 in an aligned machine word.
-  atomic(values: List<CheckedValue>, v: CheckedValue, operands: List<string>, name: string, id: string): string {
-    let separator = v.op.indexOf(" ");
-    let op = v.op.substring(7, separator);
-    let order = v.op.substring(separator, v.op.length()) + ", align 8 ";
-    let address = "ptr " + operands[v.left];
-    let flag = values[v.left].typeName == "boolean";
-    let dest = name;
-    let finish = "";
-    if (flag) {
-      dest = "%old" + id;
-      finish = name + " = trunc i64 " + dest + " to i1 ";
-    }
-    let isolated = values[v.left].right == -2;
-    let read = dest + " = load i64, " + address + ", align 8 ";
-    if (isolated) { if (op == "load") { return read + finish; } }
-    if (op == "load") { return dest + " = load atomic i64, " + address + order + finish; }
-    let arg = values[v.right];
-    let value = operands[arg.left];
-    let setup = "";
-    if (flag) {
-      setup = "%arg" + id + " = zext i1 " + value + " to i64 ";
-      value = "%arg" + id;
-    }
-    if (isolated) {
-      let write = ", " + address + ", align 8 ";
-      if (op == "store") { return setup + "store i64 " + value + write; }
-      let next = "%new" + id;
-      let update = next + " = " + op + " i64 " + dest + ", " + value + " ";
-      if (op == "xchg") { update = ""; next = value; }
-      if (op == "cmpxchg") {
-        let expected = operands[values[arg.right].left];
-        if (flag) {
-          setup = setup + "%expected" + id + " = zext i1 " + expected + " to i64 ";
-          expected = "%expected" + id;
-        }
-        update = "%match" + id + " = icmp eq i64 " + dest + ", " + expected + " ";
-        update = update + next + " = select i1 %match" + id + ", i64 " + value + ", i64 " + dest + " ";
-      }
-      return setup + read + update + "store i64 " + next + write + finish;
-    }
-    if (op == "store") { return setup + "store atomic i64 " + value + ", " + address + order; }
-    if (op == "cmpxchg") {
-      let expected = operands[values[arg.right].left];
-      if (flag) {
-        setup = setup + "%expected" + id + " = zext i1 " + expected + " to i64 ";
-        expected = "%expected" + id;
-      }
-      let swap = "%swap" + id + " = cmpxchg " + address + ", i64 " + expected + ", i64 " + value + order;
-      return setup + swap + dest + " = extractvalue { i64, i1 } %swap" + id + ", 0 " + finish;
-    }
-    return setup + dest + " = atomicrmw " + op + " " + address + ", i64 " + value + order + finish;
-  }
 
   // Field offsets are dense across all scoped services. The last
   // declaration determines the size. Empty scopes still need an identity.
@@ -103,15 +27,11 @@ class InstructionEmitter {
     // Avoid setting up the full lowering frame for constants, argument
     // chains and loads. These are frequent and need no scratch owners.
     let op = values[index].op;
+    if (op == "binary") { return this.numeric.arithmetic(values, index, operands, rows); }
     if (op == "load") { return operands[index] + " = load " + this.format.typeName(values[index].typeName, rows) + ", ptr " + operands[values[index].left] + " "; }
     if (op == "forward") { return ""; }
     if (op == "fixed list") { return ""; }
-    if (op.startsWith("place:")) {
-      let item = values[index];
-      let ty = this.format.typeName(values[item.right].typeName, rows);
-      let addr = operands[index] + " = getelementptr " + ty + ", ptr " + operands[item.left] + ", i64 " + op.substring(6, op.length()) + " ";
-      return addr + "store " + ty + " " + operands[item.right] + ", ptr " + operands[index] + " ";
-    }
+    if (op.startsWith("place:")) { return this.place(values, index, operands, rows, op); }
     if (op == "argument") { return ""; }
     if (op == "range") { return ""; }
     if (op == "field slot") { return ""; }
@@ -121,37 +41,18 @@ class InstructionEmitter {
     if (op == "argc") { return operands[index] + " = call i64 @nx_process_count() "; }
     if (op == "argv") { return operands[index] + " = call ptr @nx_process_arg(i64 " + operands[values[index].left] + ") "; }
     if (op.startsWith("loopRead:")) { return ""; }
-    if (op == "loop") {
-      let prelude = "";
-      for (let j = index + 1; j < values[index].right; j = j + 1) {
-        let read = values[j];
-        if (read.op.startsWith("loopRead:")) {
-          let id = this.format.id(j);
-          let input = "%lookup" + id;
-          prelude = prelude + input + " = load ptr, ptr " + operands[read.left] + " ";
-          let fn = "naxus_map_get_int";
-          if (read.op.startsWith("loopRead:text:")) { fn = "naxus_string_" + read.op.substring(14, read.op.length()); }
-          let call = " = call i64 @" + fn + "(ptr " + input + ", ptr " + operands[read.right] + ") ";
-          if (read.typeName == "boolean") {
-            let check = "ne";
-            if (read.op == "loopRead:text:index_of") { check = "sge"; }
-            prelude = prelude + "%match" + id + call + operands[j] + " = icmp " + check + " i64 %match" + id + ", 0 ";
-          } else { prelude = prelude + operands[j] + call; }
-        }
-      }
-      return prelude + this.control(values[index], operands[index], operands);
-    }
-    if (op == "if") { return this.control(values[index], operands[index], operands); }
-    if (op == "else") { return this.control(values[index], "", operands); }
-    if (op == "end") { return this.control(values[index], "", operands); }
-    if (op == "test") { return this.control(values[index], "", operands); }
-    if (op == "repeat") { return this.control(values[index], operands[index], operands); }
+    if (op == "loop") { return this.flow.loop(values, index, operands); }
+    if (op == "if") { return this.flow.control(values[index], operands[index], operands); }
+    if (op == "else") { return this.flow.control(values[index], "", operands); }
+    if (op == "end") { return this.flow.control(values[index], "", operands); }
+    if (op == "test") { return this.flow.control(values[index], "", operands); }
+    if (op == "repeat") { return this.flow.control(values[index], operands[index], operands); }
     if (op.startsWith("native:")) { return this.calls.nativeCall(values[index], values, operands, rows, operands[index], this.format.id(index)); }
     let left = values[index].left;
     if (left < 0) { return ""; }
-    if (op == "binary") { return this.arithmetic(values, index, operands, rows); }
     if (op.startsWith("invoke:")) { return this.invoke(values, index, operands, rows, dropFields); }
     if (op.startsWith("borrow:")) { return this.invoke(values, index, operands, rows, dropFields); }
+    if (op == "scalar lookup") { return this.scalarLookup(values, index, operands, left); }
     if (op.startsWith("text:")) {
       let name = operands[index];
       return this.calls.textCall(values[index], values, operands, name, name.substring(2, name.length()));
@@ -165,6 +66,26 @@ class InstructionEmitter {
     if (op == "object address") { return this.basic(values, index, operands, rows); }
     if (op == "length") { return this.basic(values, index, operands, rows); }
     return this.lower(values, index, operands, rows, dropFields);
+  }
+
+  place(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>, op: string): string {
+    let item = values[index];
+    let ty = this.format.typeName(values[item.right].typeName, rows);
+    let addr = operands[index] + " = getelementptr " + ty + ", ptr " + operands[item.left] + ", i64 " + op.substring(6, op.length()) + " ";
+    return addr + "store " + ty + " " + operands[item.right] + ", ptr " + operands[index] + " ";
+  }
+
+  scalarLookup(values: List<CheckedValue>, index: int, operands: List<string>, left: int): string {
+    let count = this.format.id(values[left].op.length() - 8);
+    let id = this.format.id(index);
+    let position = operands[values[index].right];
+    // Unsigned comparison covers negative indices. Clamp before loading
+    // so even an invalid request never reads outside the table.
+    let ir = "%valid" + id + " = icmp ult i64 " + position + ", " + count + " ";
+    ir = ir + "%safeIndex" + id + " = select i1 %valid" + id + ", i64 " + position + ", i64 0 ";
+    ir = ir + "%scalarPtr" + id + " = getelementptr i32, ptr @scalars." + id + ", i64 %safeIndex" + id + " ";
+    ir = ir + "%scalar" + id + " = load i32, ptr %scalarPtr" + id + " %wide" + id + " = zext i32 %scalar" + id + " to i64 ";
+    return ir + operands[index] + " = select i1 %valid" + id + ", i64 %wide" + id + ", i64 -1 ";
   }
 
   // Transfer a freshly owned expression to its adjacent local binding.
@@ -271,6 +192,57 @@ class InstructionEmitter {
     return "%widthPtr" + id + " = getelementptr i64, ptr " + a + ", i64 5 %width" + id + " = load i64, ptr %widthPtr" + id + " %sameWidth" + id + " = icmp eq i64 %width" + id + ", " + stride + " %inline" + id + " = icmp ne i64 %width" + id + ", 0 %packed" + id + " = and i1 %sameWidth" + id + ", %inline" + id + " br i1 %packed" + id + ", label %fast" + id + ", label %slow" + id + " fast" + id + ": ";
   }
 
+  address(rows: List<string>, v: CheckedValue, id: string, name: string, a: string, b: string, assign: string, source: string, kind: string): string {
+    if (source.startsWith("Array:")) {
+      let bound = this.format.arrayLength(source);
+      return "%ok" + id + " = icmp ult i64 " + b + ", " + bound + this.cleanup.guard(id, "bounds") + assign + "getelementptr " + kind + ", ptr " + a + ", i64 " + b + " ";
+    }
+    if (source == "List:string") {
+      let bounds = "%len" + id + " = call i64 @naxus_list_string_len(ptr " + a + ") %ok" + id + " = icmp ult i64 " + b + ", %len" + id + this.cleanup.guard(id, "trap");
+      let data = "%data" + id + " = call ptr @naxus_list_string_get_cstr(ptr " + a + ", i64 " + b + ") %size" + id + " = call i64 @strlen(ptr %data" + id + ") ";
+      let view = "store ptr %data" + id + ", ptr %string" + id + " %length" + id + " = getelementptr { ptr, i64 }, ptr %string" + id + ", i32 0, i32 1 store i64 %size" + id + ", ptr %length" + id + " ";
+      return bounds + data + view + "store ptr %string" + id + ", ptr " + name + " ";
+    }
+    let direct = false;
+    if (source.startsWith("List:")) { direct = this.directList(rows, v.typeName); }
+    if (direct) {
+      let stride = "ptrtoint (ptr getelementptr (" + kind + ", ptr null, i32 1) to i64)";
+      let bound = "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 %len" + id + " = load i64, ptr %lenPtr" + id + " %ok" + id + " = icmp ult i64 " + b + ", %len" + id;
+      let fast = "%dataPtr" + id + " = getelementptr i64, ptr " + a + ", i64 6 %data" + id + " = load ptr, ptr %dataPtr" + id + " %item" + id + " = getelementptr " + kind + ", ptr %data" + id + ", i64 " + b + " br label %found" + id + " ";
+      let slow = "%boxed" + id + " = call ptr @naxus_list_ptr_get(ptr " + a + ", i64 " + b + ") %valid" + id + " = icmp ne ptr %boxed" + id + ", null br i1 %valid" + id + ", label %found" + id + ", label %trap ";
+      return bound + this.cleanup.guard(id, "trap") + this.packedLayout(a, id, stride) + fast + "slow" + id + ": " + slow + "found" + id + ": " + assign + "phi ptr [ %item" + id + ", %fast" + id + " ], [ %boxed" + id + ", %slow" + id + " ] ";
+    }
+    return assign + "call ptr @naxus_list_ptr_get(ptr " + a + ", i64 " + b + ") %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "trap");
+  }
+
+  push(values: List<CheckedValue>, rows: List<string>, v: CheckedValue, index: int, id: string, a: string, b: string, source: string): string {
+    if (source == "List:string") {
+      return "%added" + id + " = call i32 @naxus_list_string_push(ptr " + a + ", ptr " + b + ") %ok" + id + " = icmp ne i32 %added" + id + ", 0" + this.cleanup.guard(id, "oom");
+    }
+    let element = this.format.typeName(values[v.right].typeName, rows);
+    if (this.records.owns(rows, values[v.right].typeName)) {
+      return "%ok" + id + " = call i1 @push." + values[v.right].typeName + "(ptr " + a + ", " + element + " " + b + ")" + this.cleanup.guard(id, "oom");
+    }
+    let stride = "ptrtoint (ptr getelementptr (" + element + ", ptr null, i32 1) to i64)";
+    let align = "ptrtoint (ptr getelementptr ({ i8, " + element + " }, ptr null, i32 0, i32 1) to i64)";
+    let size = "%empty" + id + " = icmp eq i64 " + stride + ", 0 %stride" + id + " = select i1 %empty" + id + ", i64 1, i64 " + stride + " ";
+    let slow = "store " + element + " " + b + ", ptr %tmp" + id + " %added" + id + " = call i32 @naxus_list_value_push(ptr " + a + ", ptr %tmp" + id + ", i64 %stride" + id + ", i64 " + align + ") %ok" + id + " = icmp ne i32 %added" + id + ", 0" + this.cleanup.guard(id, "oom");
+    if (this.firstAppend(values, index)) { return size + slow; }
+    if (this.directList(rows, values[v.right].typeName) == false) {
+      let aligned = false;
+      let marker = "aligned:" + values[v.right].typeName;
+      for (let r = 0; r < rows.length(); r = r + 1) {
+        if (rows[r] == marker) { aligned = true; }
+      }
+      if (aligned == false) { return size + slow; }
+      size = size + "%alignPtr" + id + " = getelementptr i64, ptr " + a + ", i64 4 %alignment" + id + " = load i64, ptr %alignPtr" + id + " ";
+      size = size + "%aligned" + id + " = icmp eq i64 %alignment" + id + ", " + align + " br i1 %aligned" + id + ", label %layout" + id + ", label %slow" + id + " layout" + id + ": ";
+    }
+    let room = "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 %len" + id + " = load i64, ptr %lenPtr" + id + " %capPtr" + id + " = getelementptr i64, ptr " + a + ", i64 2 %cap" + id + " = load i64, ptr %capPtr" + id + " %room" + id + " = icmp ult i64 %len" + id + ", %cap" + id + " br i1 %room" + id + ", label %append" + id + ", label %slow" + id + " append" + id + ": ";
+    let append = "%dataPtr" + id + " = getelementptr i64, ptr " + a + ", i64 6 %data" + id + " = load ptr, ptr %dataPtr" + id + " %item" + id + " = getelementptr " + element + ", ptr %data" + id + ", i64 %len" + id + " store " + element + " " + b + ", ptr %item" + id + " %inc" + id + " = add i64 %len" + id + ", 1 store i64 %inc" + id + ", ptr %lenPtr" + id + " br label %next" + id + " ";
+    return size + this.packedLayout(a, id, "%stride" + id) + room + append + "slow" + id + ": " + slow;
+  }
+
   lower(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>): string {
     let v = values[index];
     let op = v.op;
@@ -327,102 +299,12 @@ class InstructionEmitter {
       }
       return "";
     }
-    if (op == "rx:source") { return ""; }
-    if (op == "rx:detach") { return "call void @nx_unbind_owner(ptr " + a + ") "; }
-    if (op == "rx:next") {
-      let emit = "%sent" + id + " = call i32 @nx_rx_emit(ptr " + a + ", i64 " + operands[v.right] + ", ptr %failed) ";
-      return emit + "%ok" + id + " = icmp eq i32 %sent" + id + ", 1" + this.cleanup.guard(id, "propagate");
-    }
-    if (op == "rx:complete") { return "call void @nx_complete(ptr " + a + ", ptr %failed) "; }
-    if (op == "rx:unsubscribe") { return "call void @nx_unsubscribe(ptr " + a + ") "; }
-    if (op.startsWith("rx:pipe:")) { return ""; }
-    if (op.startsWith("rx:subscribe:")) {
-      let owner = "null";
-      if (op == "rx:subscribe:self") { owner = "%self"; }
-      let sourceIndex = v.left;
-      let take = "-1";
-      let width = "0";
-      let mapper = "null";
-      for (; values[sourceIndex].op.startsWith("rx:pipe:"); sourceIndex = values[sourceIndex].left) {
-        let step = values[sourceIndex];
-        let pair = values[step.right];
-        if (step.op == "rx:pipe:take") { take = operands[pair.left]; }
-        else {
-          mapper = "@observer" + this.format.id(pair.left);
-          if (step.op == "rx:pipe:mergeMap") { width = operands[pair.right]; }
-          if (step.op == "rx:pipe:switchMap") { width = "-1"; }
-        }
-      }
-      let bind = assign + "call ptr @nx_observe(ptr " + operands[sourceIndex] + ", ptr " + owner + ", ptr " + mapper + ", ptr @observer" + this.format.id(v.right) + ", i64 " + take + ", i64 " + width + ") ";
-      return bind + "%ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom");
-    }
-    if (op == "region:close") { return "call void @naxus_region_close(ptr " + a + ") store ptr null, ptr %region" + this.format.id(v.left) + " "; }
-    if (op == "region:drop") { return "call void @naxus_map_free(ptr " + a + ") store ptr null, ptr %map" + this.format.id(v.left) + " "; }
-    if (op == "region:map") { return assign + "call ptr @naxus_map_in(ptr " + a + ", ptr null) store ptr " + name + ", ptr %map" + id + " %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom"); }
-    if (op == "region:open") {
-      let create = "call ptr @naxus_arena_new(i64 0) ";
-      if (v.typeName.startsWith("Pool:")) {
-        let ty = this.format.typeName(v.typeName.substring(5, v.typeName.length()), rows);
-        let width = "ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64)";
-        let align = "ptrtoint (ptr getelementptr ({ i8, " + ty + " }, ptr null, i32 0, i32 1) to i64)";
-        create = "call ptr @naxus_pool_new(i64 " + a + ", i64 " + width + ", i64 " + align + ") ";
-      }
-      return assign + create + "store ptr " + name + ", ptr %region" + id + " %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom");
-    }
-    if (op == "region:list") {
-      let ty = this.format.typeName(v.typeName.substring(5, v.typeName.length()), rows);
-      let width = "ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64)";
-      let align = "ptrtoint (ptr getelementptr ({ i8, " + ty + " }, ptr null, i32 0, i32 1) to i64)";
-      let capacity = operands[v.right];
-      if (capacity == values[v.right].op) {
-        let reserve = this.locals.reservation(values, index);
-        if (reserve > 0) { capacity = this.format.id(reserve); }
-      }
-      return assign + "call ptr @naxus_list_ptr_in(ptr " + a + ", i64 " + capacity + ", i64 " + width + ", i64 " + align + ") %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom");
-    }
-    if (op == "region:insert") {
-      let ty = this.format.typeName(values[v.right].typeName, rows);
-      return "store " + ty + " " + operands[v.right] + ", ptr %row" + id + " " + assign + "call i64 @naxus_pool_insert(ptr " + a + ", ptr %row" + id + ") %ok" + id + " = icmp ne i64 " + name + ", 0" + this.cleanup.guard(id, "oom");
-    }
-    if (op == "region:get") {
-      let call = "%got" + id + " = call i32 @naxus_pool_get(ptr " + a + ", i64 " + operands[v.right] + ", ptr %row" + id + ") ";
-      return call + "%ok" + id + " = icmp ne i32 %got" + id + ", 0" + this.cleanup.guard(id, "trap") + assign + "load " + kind + ", ptr %row" + id + " ";
-    }
-    if (op.startsWith("region:")) {
-      return "%flag" + id + " = call i32 @naxus_pool_" + op.substring(7, op.length()) + "(ptr " + a + ", i64 " + operands[v.right] + ") " + assign + "icmp ne i32 %flag" + id + ", 0 ";
-    }
-    if (op == "task:new") {
-      let slot = "%tasks" + id;
-      return "%prior" + id + " = load ptr, ptr " + slot + " call void @nx_tasks_free(ptr %prior" + id + ") " + assign + "call ptr @nx_tasks_new() store ptr " + name + ", ptr " + slot + " ";
-    }
-    if (op == "task:close") { return "call void @nx_tasks_free(ptr " + a + ") store ptr null, ptr %tasks" + this.format.id(v.left) + " "; }
-    if (op.startsWith("task:add:")) {
-      let target = this.format.symbol(op.substring(9, op.length()));
-      let input = "0";
-      if (v.right < 0) { target = "adapter" + id; }
-      else { input = operands[v.right]; }
-      return assign + "call i64 @nx_tasks_add(ptr " + a + ", ptr @" + target + ", i64 " + input + ") ";
-    }
-    if (op == "task:wait") { return assign + "call i64 @nx_tasks_wait(ptr " + a + ", i32 " + this.format.id(v.right) + ") "; }
-    if (op == "task:result") {
-      let args = "(ptr " + a + ", i64 " + operands[v.right] + ") ";
-      let status = "%status" + id + " = call i32 @nx_tasks_ok" + args + "%ok" + id + " = icmp ne i32 %status" + id + ", 0";
-      return status + this.cleanup.guard(id, "bounds") + assign + "call i64 @nx_tasks_value" + args;
-    }
-    if (op == "task:settled") {
-      let args = "(ptr " + a + ", i64 " + operands[v.right] + ") ";
-      let code = "%status" + id + " = call i32 @nx_tasks_ok" + args + "%ok" + id + " = icmp ne i32 %status" + id + ", 0 ";
-      code = code + "%item" + id + " = call i64 @nx_tasks_value" + args + "%flag" + id + " = insertvalue { i1, i64 } zeroinitializer, i1 %ok" + id + ", 0 ";
-      return code + assign + "insertvalue { i1, i64 } %flag" + id + ", i64 %item" + id + ", 1 ";
-    }
-    if (op.startsWith("task:")) {
-      let args = "i64 " + a + ", i32 0, i64 0";
-      if (op == "task:yield") { args = "i64 0, i32 1, i64 " + a; }
-      return "%resume" + id + " = call i32 @nx_tasks_pause(" + args + ") %ok" + id + " = icmp ne i32 %resume" + id + ", 0 br i1 %ok" + id + ", label %next" + id + ", label %bounds next" + id + ": ";
-    }
+    if (op.startsWith("rx:")) { return this.services.observe(values, operands, v, id, name, op, a, assign); }
+    if (op.startsWith("region:")) { return this.services.region(values, rows, operands, v, index, id, name, op, a, assign, kind); }
+    if (op.startsWith("task:")) { return this.services.task(operands, v, id, name, op, a, assign); }
     if (op == "unhandled") { return "br label %bounds dead" + id + ": "; }
     if (op == "slice size") { return assign + "extractvalue { ptr, i64 } " + a + ", 1 "; }
-    if (op == "cast") { return assign + this.cast(source, this.format.typeName(source, rows), kind, a); }
+    if (op == "cast") { return assign + this.numeric.cast(source, this.format.typeName(source, rows), kind, a); }
     if (op == "pack") {
       return "%tag" + id + " = insertvalue " + kind + " zeroinitializer, i64 " + this.format.id(v.right) + ", 0 " + assign + "insertvalue " + kind + " %tag" + id + ", " + this.format.typeName(source, rows) + " " + a + ", 1 ";
     }
@@ -439,37 +321,7 @@ class InstructionEmitter {
       let cmp = "%cmp" + id + " = call i32 @naxus_decimal_cmp(ptr " + a + ", ptr " + operands[v.right] + ") ";
       return cmp + assign + "icmp " + op.substring(16, op.length()) + " i32 %cmp" + id + ", 0 ";
     }
-    if (op.startsWith("dec:")) {
-      let call = "";
-      if (op == "dec:parse") { call = "store i32 3, ptr %status" + id + " " + assign + "call ptr @naxus_decimal_parse(ptr " + a + ") "; }
-      if (op == "dec:int") { call = "store i32 4, ptr %status" + id + " " + assign + "call ptr @nx.decimal.integer(i64 " + a + ") "; }
-      if (call == "") {
-        let code = op.substring(4, op.length());
-        let divisor = operands[v.right];
-        let digits = "0";
-        let mode = "0";
-        if (op.startsWith("dec:round")) {
-          code = "47";
-          mode = op.substring(9, op.length());
-          divisor = operands[values[v.right].left];
-          digits = operands[values[v.right].right];
-        }
-        call = "store i32 4, ptr %status" + id + " " + assign + "call ptr @naxus_decimal_calc(i32 " + code + ", ptr " + a + ", ptr " + divisor + ", i64 " + digits + ", i32 " + mode + ", ptr %status" + id + ") ";
-        if (op == "dec:round1") {
-          if (values[values[v.right].left].op == "literal:1") {
-            call = "store i32 4, ptr %status" + id + " " + assign + "call ptr @nx.decimal.halfup(ptr " + a + ", ptr " + divisor + ", i64 " + digits + ", ptr %status" + id + ") ";
-          }
-        }
-      }
-      let tag = 0;
-      for (let j = 0; j < index; j = j + 1) {
-        if (values[j].op == "catch:DecimalError") { tag = j + 1; }
-      }
-      call = call + "%ok" + id + " = icmp ne ptr " + name + ", null br i1 %ok" + id + ", label %next" + id + ", label %bad" + id + " bad" + id + ": ";
-      call = call + "%error" + id + " = load i32, ptr %status" + id + " %reason" + id + " = zext i32 %error" + id + " to i64 %offset" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 2 store i64 %reason" + id + ", ptr %offset" + id + " ";
-      call = call + "%tag" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 " + this.format.id(tag) + ", ptr %tag" + id + " store i1 true, ptr %failed br label %propagate next" + id + ": ";
-      return call + this.cleanup.replaceString("%saved" + id, name);
-    }
+    if (op.startsWith("dec:")) { return this.services.decimal(values, operands, v, index, id, name, op, a, assign); }
     if (op == "json:ok") { return assign + "icmp ne ptr " + a + ", null "; }
     if (op == "json:decode") {
       let row = v.typeName.substring(5, v.typeName.length());
@@ -480,38 +332,13 @@ class InstructionEmitter {
       let pop = "%pop" + id + " = call ptr @naxus_list_ptr_pop(ptr " + a + ") %ok" + id + " = icmp ne ptr %pop" + id + ", null" + this.cleanup.guard(id, "trap");
       return pop + assign + "load " + kind + ", ptr %pop" + id + " call void @free(ptr %pop" + id + ") ";
     }
-    if (op == "map:set") {
-      let pair = values[v.right];
-      let val = operands[pair.right];
-      let args = "(ptr " + a + ", ptr " + operands[pair.left] + ", ";
-      if (source == "Map:string") { return assign + "call double @naxus_map_set_string" + args + "ptr " + val + ") "; }
-      if (source == "Map:int") { return assign + "call double @naxus_map_set_int" + args + "i64 " + val + ") "; }
-      return "store " + this.format.typeName(values[pair.right].typeName, rows) + " " + val + ", ptr %pair" + id + " " + assign + "call double @naxus_map_set_point" + args + "ptr %pair" + id + ") ";
-    }
-    if (op == "map:get") {
-      let args = "(ptr " + a + ", ptr " + operands[v.right];
-      if (source == "Map:int") { return assign + "call i64 @naxus_map_get_int" + args + ") "; }
-      if (source != "Map:string") {
-        return "call double @naxus_map_get_point_into" + args + ", ptr %pair" + id + ") " + assign + "load " + kind + ", ptr %pair" + id + " ";
-      }
-    }
-    if (op == "kv:set") { return assign + "call double @naxus_kv_set(ptr " + a + ", ptr " + operands[v.right] + ") "; }
-    if (op == "kv:del") { return assign + "call double @naxus_kv_del(ptr " + a + ") "; }
-    let borrowed = op == "kv:get";
-    if (op == "map:get") { borrowed = 1.0; }
-    if (borrowed) {
-      // A subsequent set or del invalidates the borrowed runtime pointer.
-      let read = "%borrow" + id + " = call ptr @naxus_kv_get(ptr " + a + ") ";
-      if (op == "map:get") { read = "%borrow" + id + " = call ptr @naxus_map_get_string(ptr " + a + ", ptr " + operands[v.right] + ") "; }
-      let copy = assign + "call ptr @naxus_string_dup(ptr %borrow" + id + ") ";
-      let saved = this.cleanup.replaceString("%saved" + id, name);
-      return read + copy + saved + "%ok" + id + " = icmp ne ptr " + name + ", null br i1 %ok" + id + ", label %next" + id + ", label %oom next" + id + ": ";
-    }
+    if (op.startsWith("map:")) { return this.services.mapping(values, rows, operands, v, id, name, op, a, assign, source, kind); }
+    if (op.startsWith("kv:")) { return this.services.mapping(values, rows, operands, v, id, name, op, a, assign, source, kind); }
     if (op == "atomic slot") {
       if (source == "boolean") { return "%init" + id + " = zext i1 " + a + " to i64 store i64 %init" + id + ", ptr " + name + ", align 8 "; }
       return "store i64 " + a + ", ptr " + name + ", align 8 ";
     }
-    if (op.startsWith("atomic:")) { return this.atomic(values, v, operands, name, id); }
+    if (op.startsWith("atomic:")) { return this.numeric.atomic(values, v, operands, name, id); }
     if (op == "file path") { return assign + "call ptr @nx_io_path(ptr " + a + ") "; }
     if (op == "file code") { return assign + "call i64 @nx_io_code(ptr " + a + ") "; }
     if (op == "read") {
@@ -564,7 +391,7 @@ class InstructionEmitter {
       return payload + "store i1 true, ptr %failed br label %propagate unreachable" + id + ": ";
     }
     if (v.typeName == "void") {
-      if (op != "push") { return this.control(v, id, operands); }
+      if (op != "push") { return this.flow.control(v, id, operands); }
     }
     let b = operands[v.right];
     if (op == "store") {
@@ -593,129 +420,9 @@ class InstructionEmitter {
       let limit = op.substring(6, op.length());
       return "%ok" + id + " = icmp ult i64 " + b + ", " + limit + this.cleanup.guard(id, "trap") + assign + "getelementptr " + kind + ", ptr " + a + ", i64 " + b + " ";
     }
-    if (op == "address") {
-      if (source.startsWith("Array:")) {
-        let bound = this.format.arrayLength(source);
-        return "%ok" + id + " = icmp ult i64 " + b + ", " + bound + this.cleanup.guard(id, "bounds") + assign + "getelementptr " + kind + ", ptr " + a + ", i64 " + b + " ";
-      }
-      if (source == "List:string") {
-        let bounds = "%len" + id + " = call i64 @naxus_list_string_len(ptr " + a + ") %ok" + id + " = icmp ult i64 " + b + ", %len" + id + this.cleanup.guard(id, "trap");
-        let data = "%data" + id + " = call ptr @naxus_list_string_get_cstr(ptr " + a + ", i64 " + b + ") %size" + id + " = call i64 @strlen(ptr %data" + id + ") ";
-        let view = "store ptr %data" + id + ", ptr %string" + id + " %length" + id + " = getelementptr { ptr, i64 }, ptr %string" + id + ", i32 0, i32 1 store i64 %size" + id + ", ptr %length" + id + " ";
-        return bounds + data + view + "store ptr %string" + id + ", ptr " + name + " ";
-      }
-      let direct = false;
-      if (source.startsWith("List:")) { direct = this.directList(rows, v.typeName); }
-      if (direct) {
-        let stride = "ptrtoint (ptr getelementptr (" + kind + ", ptr null, i32 1) to i64)";
-        let bound = "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 %len" + id + " = load i64, ptr %lenPtr" + id + " %ok" + id + " = icmp ult i64 " + b + ", %len" + id;
-        let fast = "%dataPtr" + id + " = getelementptr i64, ptr " + a + ", i64 6 %data" + id + " = load ptr, ptr %dataPtr" + id + " %item" + id + " = getelementptr " + kind + ", ptr %data" + id + ", i64 " + b + " br label %found" + id + " ";
-        let slow = "%boxed" + id + " = call ptr @naxus_list_ptr_get(ptr " + a + ", i64 " + b + ") %valid" + id + " = icmp ne ptr %boxed" + id + ", null br i1 %valid" + id + ", label %found" + id + ", label %trap ";
-        return bound + this.cleanup.guard(id, "trap") + this.packedLayout(a, id, stride) + fast + "slow" + id + ": " + slow + "found" + id + ": " + assign + "phi ptr [ %item" + id + ", %fast" + id + " ], [ %boxed" + id + ", %slow" + id + " ] ";
-      }
-      return assign + "call ptr @naxus_list_ptr_get(ptr " + a + ", i64 " + b + ") %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "trap");
-    }
-    if (op == "push") {
-      if (source == "List:string") {
-        return "%added" + id + " = call i32 @naxus_list_string_push(ptr " + a + ", ptr " + b + ") %ok" + id + " = icmp ne i32 %added" + id + ", 0" + this.cleanup.guard(id, "oom");
-      }
-      let element = this.format.typeName(values[v.right].typeName, rows);
-      if (this.records.owns(rows, values[v.right].typeName)) {
-        return "%ok" + id + " = call i1 @push." + values[v.right].typeName + "(ptr " + a + ", " + element + " " + b + ")" + this.cleanup.guard(id, "oom");
-      }
-      let stride = "ptrtoint (ptr getelementptr (" + element + ", ptr null, i32 1) to i64)";
-      let align = "ptrtoint (ptr getelementptr ({ i8, " + element + " }, ptr null, i32 0, i32 1) to i64)";
-      let size = "%empty" + id + " = icmp eq i64 " + stride + ", 0 %stride" + id + " = select i1 %empty" + id + ", i64 1, i64 " + stride + " ";
-      let slow = "store " + element + " " + b + ", ptr %tmp" + id + " %added" + id + " = call i32 @naxus_list_value_push(ptr " + a + ", ptr %tmp" + id + ", i64 %stride" + id + ", i64 " + align + ") %ok" + id + " = icmp ne i32 %added" + id + ", 0" + this.cleanup.guard(id, "oom");
-      if (this.firstAppend(values, index)) { return size + slow; }
-      if (this.directList(rows, values[v.right].typeName) == false) {
-        let aligned = false;
-        let marker = "aligned:" + values[v.right].typeName;
-        for (let r = 0; r < rows.length(); r = r + 1) {
-          if (rows[r] == marker) { aligned = true; }
-        }
-        if (aligned == false) { return size + slow; }
-        size = size + "%alignPtr" + id + " = getelementptr i64, ptr " + a + ", i64 4 %alignment" + id + " = load i64, ptr %alignPtr" + id + " ";
-        size = size + "%aligned" + id + " = icmp eq i64 %alignment" + id + ", " + align + " br i1 %aligned" + id + ", label %layout" + id + ", label %slow" + id + " layout" + id + ": ";
-      }
-      let room = "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 %len" + id + " = load i64, ptr %lenPtr" + id + " %capPtr" + id + " = getelementptr i64, ptr " + a + ", i64 2 %cap" + id + " = load i64, ptr %capPtr" + id + " %room" + id + " = icmp ult i64 %len" + id + ", %cap" + id + " br i1 %room" + id + ", label %append" + id + ", label %slow" + id + " append" + id + ": ";
-      let append = "%dataPtr" + id + " = getelementptr i64, ptr " + a + ", i64 6 %data" + id + " = load ptr, ptr %dataPtr" + id + " %item" + id + " = getelementptr " + element + ", ptr %data" + id + ", i64 %len" + id + " store " + element + " " + b + ", ptr %item" + id + " %inc" + id + " = add i64 %len" + id + ", 1 store i64 %inc" + id + ", ptr %lenPtr" + id + " br label %next" + id + " ";
-      return size + this.packedLayout(a, id, "%stride" + id) + room + append + "slow" + id + ": " + slow;
-    }
-    return this.arithmetic(values, index, operands, rows);
-  }
-
-  arithmetic(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>): string {
-    let v = values[index];
-    let name = operands[index];
-    let id = "";
-    if (name.startsWith("%v")) { id = name.substring(2, name.length()); }
-    else { id = this.format.id(index); }
-    let assign = name + " = ";
-    let a = operands[v.left];
-    let b = operands[v.right];
-    let kind = this.format.typeName(v.typeName, rows);
-    let source = values[v.left].typeName;
-    let divide = false;
-    if (v.binary == BinaryOp.Divide) { if (source == "int") { divide = true; } }
-    if (v.binary == BinaryOp.Remainder) { divide = true; }
-    if (divide) {
-      let check = "%nonzero" + id + " = icmp ne i64 " + b + ", 0 %safeL" + id + " = icmp ne i64 " + a + ", -9223372036854775808 %safeR" + id + " = icmp ne i64 " + b + ", -1 ";
-      check = check + "%safe" + id + " = or i1 %safeL" + id + ", %safeR" + id + " %ok" + id + " = and i1 %safe" + id + ", %nonzero" + id + this.cleanup.guard(id, "trap");
-      let instruction = "sdiv";
-      if (v.binary == BinaryOp.Remainder) { instruction = "srem"; }
-      return check + assign + instruction + " i64 " + a + ", " + b + " ";
-    }
-    let shift = v.binary == BinaryOp.ShiftLeft;
-    if (v.binary == BinaryOp.ShiftRight) { shift = true; }
-    if (shift) {
-      let countType = values[v.right].typeName;
-      let ty = this.format.typeName(countType, rows);
-      let guard = "%ok" + id + " = icmp ult " + ty + " " + b + ", " + this.format.id(this.bits(kind)) + this.cleanup.guard(id, "trap");
-      let count = "%count" + id;
-      let opName = "shl";
-      if (v.binary == BinaryOp.ShiftRight) {
-        opName = "ashr";
-        if (source.startsWith("u")) { opName = "lshr"; }
-      }
-      return guard + count + " = " + this.cast(countType, ty, kind, b) + assign + opName + " " + kind + " " + a + ", " + count + " ";
-    }
-    let opcode = "add";
-    if (source == "f32") {
-      if (v.binary == BinaryOp.Add) { opcode = "fadd"; }
-      if (v.binary == BinaryOp.Subtract) { opcode = "fsub"; }
-      if (v.binary == BinaryOp.Multiply) { opcode = "fmul"; }
-      if (v.binary == BinaryOp.Divide) { opcode = "fdiv"; }
-      return assign + opcode + " float " + a + ", " + b + " ";
-    }
-    if (v.binary == BinaryOp.BitAnd) { opcode = "and"; }
-    if (v.binary == BinaryOp.BitOr) { opcode = "or"; }
-    if (v.binary == BinaryOp.BitXor) { opcode = "xor"; }
-    if (source == "double") {
-      if (v.binary == BinaryOp.Add) { return assign + "fadd double " + a + ", " + b + " "; }
-      if (v.binary == BinaryOp.Subtract) { return assign + "fsub double " + a + ", " + b + " "; }
-      if (v.binary == BinaryOp.Multiply) { return assign + "fmul double " + a + ", " + b + " "; }
-      if (v.binary == BinaryOp.Divide) { return assign + "fdiv double " + a + ", " + b + " "; }
-      let predicate = "oeq";
-      if (v.binary == BinaryOp.Less) { predicate = "olt"; }
-      if (v.binary == BinaryOp.LessEqual) { predicate = "ole"; }
-      if (v.binary == BinaryOp.Greater) { predicate = "ogt"; }
-      if (v.binary == BinaryOp.GreaterEqual) { predicate = "oge"; }
-      if (v.binary == BinaryOp.Equal) { predicate = "oeq"; }
-      if (v.binary == BinaryOp.NotEqual) { predicate = "one"; }
-      return "%cmp" + id + " = fcmp " + predicate + " double " + a + ", " + b + " " + assign + "uitofp i1 %cmp" + id + " to double ";
-    }
-    if (v.binary == BinaryOp.Subtract) { opcode = "sub"; }
-    if (v.binary == BinaryOp.Multiply) { opcode = "mul"; }
-    if (v.binary == BinaryOp.LessEqual) { opcode = "icmp sle"; }
-    if (v.binary == BinaryOp.Less) { opcode = "icmp slt"; }
-    if (source.startsWith("u")) {
-      if (v.binary == BinaryOp.LessEqual) { opcode = "icmp ule"; }
-      if (v.binary == BinaryOp.Less) { opcode = "icmp ult"; }
-    }
-    if (v.binary == BinaryOp.Equal) { opcode = "icmp eq"; }
-    if (v.binary == BinaryOp.NotEqual) { opcode = "icmp ne"; }
-    return assign + opcode + " " + this.format.typeName(source, rows) + " " + a + ", " + b + " ";
+    if (op == "address") { return this.address(rows, v, id, name, a, b, assign, source, kind); }
+    if (op == "push") { return this.push(values, rows, v, index, id, a, b, source); }
+    return this.numeric.arithmetic(values, index, operands, rows);
   }
 
   invoke(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>): string {
@@ -760,15 +467,5 @@ class InstructionEmitter {
       call = call + "store ptr " + name + ", ptr %owned" + id + " ";
     }
     return call;
-  }
-
-  control(v: CheckedValue, id: string, operands: List<string>): string {
-    if (v.op == "loop") { return "br label %test" + id + " test" + id + ": "; }
-    if (v.op == "if") { return "br i1 " + operands[v.left] + ", label %yes" + id + ", label %no" + id + " yes" + id + ": "; }
-    let target = operands[v.left];
-    if (v.op == "test") { return "br i1 " + operands[v.right] + ", label %body" + target + ", label %done" + target + " body" + target + ": "; }
-    if (v.op == "repeat") { return "br label %test" + target + id + " done" + target + ": "; }
-    if (v.op == "else") { return "br label %join" + target + " no" + target + ": "; }
-    return "br label %join" + target + " join" + target + ": ";
   }
 }

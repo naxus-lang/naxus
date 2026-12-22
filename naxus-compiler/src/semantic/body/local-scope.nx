@@ -1,0 +1,173 @@
+import { BodySyntax } from './body-syntax.nx';
+import { MemberTable } from './member-table.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { Node } from '../../syntax/ast/node.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { Local } from './local.nx';
+
+// Slots beyond the active prefix can be reused by nested scopes.
+object LocalScope {
+  private locals: List<Local>;
+  private active: int;
+  private genericBase: int;
+
+  bind(name: string, slot: int): int {
+    let variable = new Local { name: name, slot: slot };
+    if (this.active == this.locals.length()) { this.locals.add(variable); }
+    else { this.locals[this.active] = variable; }
+    this.active = this.active + 1;
+    return slot;
+  }
+
+  lookup(name: string): int {
+    for (let i = this.active - 1; i >= 0; i = i - 1) {
+      if (i < this.genericBase) { return -1; }
+      if (this.locals[i].name == name) { return this.locals[i].slot; }
+    }
+    return -1;
+  }
+
+  size(): int { return this.active; }
+  rewind(count: int): void { this.active = count; }
+  expanding(): boolean { return this.genericBase >= 0; }
+  enterGeneric(): void { this.genericBase = this.active; }
+  exitGeneric(): void {
+    this.active = this.genericBase;
+    this.genericBase = -1;
+  }
+
+  slot(index: int): int { return this.locals[index].slot; }
+  name(index: int): string { return this.locals[index].name; }
+  consume(index: int, name: string): void {
+    this.locals[index] = new Local { name: name, slot: -2 };
+  }
+
+  rebind(index: int, slot: int): void {
+    this.locals[index] = new Local { name: this.locals[index].name, slot: slot };
+  }
+
+  snapshot(count: int, target: List<Local>): void {
+    for (let i = 0; i < count; i = i + 1) { target.add(this.locals[i]); }
+  }
+
+  restore(saved: List<Local>): void {
+    this.restoreRange(saved, 0, saved.length());
+  }
+
+  restoreRange(saved: List<Local>, start: int, end: int): void {
+    for (let i = start; i < end; i = i + 1) { this.locals[i - start] = saved[i]; }
+  }
+
+  // List growth and removal may invalidate references into the backing store.
+  borrowedElement(table: MemberTable, syntax: BodySyntax, nodes: List<Node>, index: int, base: int, out: List<CheckedValue>): boolean {
+    if (out[base].op != "load") { return false; }
+    let owner = out[base].left;
+    for (let j = 0; j < this.size(); j = j + 1) {
+      let slot = this.slot(j);
+      if (slot >= 0) {
+        if (table.pointee(out[slot].typeName) != "") {
+          for (let n = slot; n >= 0; ) {
+            if (n == owner) {
+              if (syntax.referenceLive(nodes, index, this.name(j))) { return true; }
+            }
+            let op = out[n].op;
+            let follow = op.startsWith("fieldptr:");
+            if (op == "local") { follow = true; }
+            if (op == "load") { follow = true; }
+            if (op == "pointer") { follow = true; }
+            if (op == "address") { follow = true; }
+            if (follow) { n = out[n].left; } else { n = -1; }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  sharedElement(slot: int, out: List<CheckedValue>): boolean {
+    let base = out[slot].left;
+    if (out[base].op != "load") { return false; }
+    if (out[out[base].left].op == "threads:shared") { return true; }
+    return false;
+  }
+
+  capture(outer: List<Local>, out: List<CheckedValue>): void {
+    for (let j = 0; j < outer.length(); j = j + 1) {
+      let slot = outer[j].slot;
+      if (slot >= 0) {
+        let ty = out[slot].typeName;
+        let op = "";
+        if (ty.startsWith("Array:")) { op = "threads:shared"; }
+        if (ty.startsWith("Mutex:")) { op = "threads:shared"; }
+        if (ty == "Channel:int") { op = "threads:shared"; }
+        if (out[slot].op == "atomic slot") { op = "threads:atomic"; }
+        if (op != "") {
+          out.add(new CheckedValue { binary: BinaryOp.None, typeName: ty, op: op, left: slot, right: this.size() });
+          this.bind(outer[j].name, out.length() - 1);
+        }
+      }
+    }
+  }
+
+  move(source: int, name: string): int {
+    // Rebind the original storage. The allocation still has a single cleanup.
+    for (let old = 0; old < this.size(); old = old + 1) {
+      if (this.slot(old) == source) {
+        this.rebind(old, -2);
+        return this.bind(name, source);
+      }
+    }
+    return -1;
+  }
+
+  replaceSlot(fromSlot: int, toSlot: int): void {
+    for (let i = 0; i < this.active; i = i + 1) {
+      if (this.locals[i].slot == fromSlot) { this.rebind(i, toSlot); }
+    }
+  }
+
+  // Keep -1 (missing) and -2 (moved) distinct from an outstanding mutable loan.
+  lend(slot: int): void { this.replaceSlot(slot, 0 - slot - 3); }
+
+  join(job: int, worker: int, out: List<CheckedValue>): void {
+    let start = out[worker].left;
+    if (out[start].typeName == "mut") {
+      let input = out[start].left;
+      this.replaceSlot(0 - input - 3, input);
+    }
+    this.replaceSlot(job, -2);
+  }
+
+  fresh(init: NodeKind, op: string): boolean {
+    if (init == NodeKind.New) { return true; }
+    if (init == NodeKind.ArrayLiteral) { return true; }
+    if (op == "list") { return true; }
+    if (op == "json:decode") { return true; }
+    return op.startsWith("invoke:");
+  }
+
+  allocationError(kind: string, init: NodeKind, owner: string, depth: int): string {
+    if (kind.startsWith("List:")) { return ""; }
+    if (depth > 0) {
+      if (init != NodeKind.New) { return "unsupported conditional ownership"; }
+    }
+    if (owner == "") { return ""; }
+    if (kind.startsWith("Object:")) { return ""; }
+    if (kind.startsWith("Map:")) { return ""; }
+    return "unsupported method allocation";
+  }
+
+  // A terminating branch cannot move a value on the continuation path.
+  // Reuse the snapshot space of earlier siblings, preserving outer frames.
+  saveBranch(sequence: int, nodes: List<Node>, snapshot: List<Local>, start: int): int {
+    if (sequence < 0) { return start; }
+    let last = nodes[nodes[sequence].right].kind;
+    if (last != NodeKind.Return) { if (last != NodeKind.Throw) { return start; } }
+    for (let i = 0; i < this.active; i = i + 1) {
+      if (start + i == snapshot.length()) { snapshot.add(this.locals[i]); }
+      else { snapshot[start + i] = this.locals[i]; }
+    }
+    return start + this.active;
+  }
+}

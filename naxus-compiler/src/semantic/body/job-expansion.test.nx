@@ -1,0 +1,44 @@
+import { Test, Expect } from '@naxus/test';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { JobExpansion } from './job-expansion.nx';
+
+class JobExpansionTest {
+
+  @Test("only a first parameter with a supplied argument can be remapped")
+  parameters() {
+    let jobs = new JobExpansion { limit: 16 };
+    let param = new CheckedValue { op: "parameter", typeName: "int", left: -1, right: -1, binary: BinaryOp.None };
+    Expect.equal(jobs.jobStep(param, 4, 5, 0), true);
+    Expect.equal(jobs.jobStep(param, 4, 5, -1), false);
+    Expect.equal(jobs.jobStep(param, 4, 6, 0), false);
+  }
+
+  @Test("exclude traps and operands outside the job")
+  safety() {
+    let jobs = new JobExpansion { limit: 16 };
+    Expect.equal(jobs.jobStep(new CheckedValue { op: "binary", typeName: "int", left: 1, right: 2, binary: BinaryOp.Multiply }, 0, 3, -1), true);
+    Expect.equal(jobs.jobStep(new CheckedValue { op: "binary", typeName: "int", left: 1, right: 2, binary: BinaryOp.Divide }, 0, 3, -1), false);
+    Expect.equal(jobs.jobStep(new CheckedValue { op: "binary", typeName: "int", left: 0, right: 2, binary: BinaryOp.Add }, 0, 3, -1), false);
+  }
+
+  @Test("logging is legal for fixed jobs but not a dynamic projection")
+  logging() {
+    let jobs = new JobExpansion { limit: 16 };
+    let log = new CheckedValue { op: "log", typeName: "int", left: 2, right: -1, binary: BinaryOp.None };
+    Expect.equal(jobs.jobStep(log, 0, 3, -1), true);
+    Expect.equal(jobs.projectionStep(log, 0, 3, -1), false);
+  }
+
+  @Test("reject an oversized group before mutating any instruction")
+  limit() {
+    let jobs = new JobExpansion { limit: 16 };
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "group", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    let calls = new List<int> {};
+    for (let i = 0; i < 17; i = i + 1) { calls.add(0); }
+    Expect.equal(jobs.expandJobs(values, 0, calls), false);
+    Expect.equal(values.length(), 1);
+    Expect.equal(values[0].op, "group");
+  }
+}

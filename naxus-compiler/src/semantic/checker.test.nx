@@ -1,0 +1,43 @@
+import { Test, Expect } from '@naxus/test';
+import { SourceGraph } from '../source/source-graph.nx';
+import { Declaration } from '../source/declaration.nx';
+import { ImportEdge } from '../source/import-edge.nx';
+import { Diagnostic } from '../diagnostic/diagnostic.nx';
+import { Token } from '../syntax/lexer/token.nx';
+import { Node } from '../syntax/ast/node.nx';
+import { Lexer } from '../syntax/lexer/lexer.nx';
+import { Parser } from '../syntax/parser/parser.nx';
+
+import { Checker } from './checker.nx';
+import { CheckedValue } from '../ir/checked-value.nx';
+import { Host } from '../native/host.nx';
+
+class CheckerTest {
+  constructor(private checker: Checker, private lexer: Lexer, private parser: Parser, private host: Host) {}
+
+  @Test("report the first unresolved identifier in Unicode scalars after a newline")
+  position() {
+    let graph = new SourceGraph {
+      errors: new List<Diagnostic> {},
+      allTokens: new List<Token> {}, allNodes: new List<Node> {},
+      tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
+      paths: new List<string> {}, sources: new List<string> {}, complete: new List<int> {},
+      declarations: new List<Declaration> {}, edges: new List<ImportEdge> {},
+      inputs: new List<string> {}, inputIndex: new List<int> {}, inputFiles: new List<int> {},
+      pathIndex: new List<int> {}, declarationIndex: new List<int> {}, importIndex: new List<int> {},
+      firstImports: new List<int> {}, lastImports: new List<int> {}, nextImports: new List<int> {}
+    };
+    let code = "class App { run() { let text = '猫𠮷';" + this.host.line() + " return missing; } }";
+    let tokens = this.lexer.tokenize(code);
+    graph.begin("main.nx", "/main.nx", code);
+    graph.remember(tokens, this.parser.parse(tokens));
+    graph.declare(new Declaration { file: 0, name: "App", start: 6, end: 9 });
+    graph.finish(0);
+    let values = new List<CheckedValue> {};
+    Expect.equal(this.checker.method(graph, 0, "run", values), -1);
+    Expect.equal(graph.errorCount(), 1);
+    Expect.equal(graph.diagnostic(0).file, 0);
+    Expect.equal(graph.diagnostic(0).start, code.indexOf("missing"));
+    Expect.equal(graph.diagnostic(0).message.contains("missing"), true);
+  }
+}

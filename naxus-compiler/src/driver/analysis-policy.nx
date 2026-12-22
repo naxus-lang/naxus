@@ -1,0 +1,14 @@
+// CLI commands select the last phase. Suite entry points do not use the
+// ordinary application entry contract, including in editor diagnostics.
+class AnalysisPolicy {
+  needsCheck(command: string, mode: string, suite: boolean): boolean {
+    if (command == "suite-check") { return false; }
+    if (command == "sources") { return false; }
+    if (command == "imports") { return false; }
+    if (command == "editor") {
+      if (mode != "diagnostics") { return false; }
+      if (suite) { return false; }
+    }
+    return true;
+  }
+}

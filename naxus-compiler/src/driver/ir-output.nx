@@ -1,0 +1,38 @@
+import { Host } from '../native/host.nx';
+import { Manifest } from '../project/manifest.nx';
+import { ProjectBuild } from './project-build.nx';
+import { Files } from '@naxus/io/files';
+import { CheckedValue } from '../ir/checked-value.nx';
+
+class IrOutput {
+  constructor(private host: Host, private files: Files, private config: Manifest, private projects: ProjectBuild) {}
+
+  write(path: string, key: string, options: List<string>, values: List<CheckedValue>, result: int): int {
+    let timed = false;
+    if (this.config.get(options, "/timings", "") != "") { timed = true; }
+    let start = "";
+    let measureEmit = false;
+    if (timed) { measureEmit = true; }
+    if (this.config.get(options, "/cache", "") != "") { measureEmit = false; }
+    if (measureEmit) { start = this.host.info("clock", ""); }
+    let ir = this.projects.compile(key, options, values, result);
+    if (measureEmit) { console.log("timing emit ns " + this.host.info("clock", start)); }
+    if (ir == "") { console.log("unsupported entry"); return 1; }
+    if (this.config.get(options, "/no-runtime", "") != "") {
+      if (ir.contains("declare ")) { console.log("runtime required"); return 1; }
+    }
+    if (this.config.get(options, "/clock", "") != "") {
+      if (ir.contains("@nx_task")) { console.log("external clock unsupported"); return 1; }
+    }
+    if (options.length() == 0) { this.files.writeText(path, ir); }
+    else {
+      if (path.endsWith(".ll") == false) { return 1; }
+      if (this.host.perform("absent", path, "", 0) != 0) {
+        if (this.host.perform("regular", path, "", 0) != 0) { return 1; }
+        if (this.host.info("hash", path) == this.host.info("digest", ir)) { return 0; }
+      }
+      this.files.replaceText(path, ir);
+    }
+    return 0;
+  }
+}

@@ -1,0 +1,25 @@
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+
+// Resolve the projected argument without skipping evaluation of the other arguments.
+object FactoryProjection {
+  private index: int;
+  private call: int;
+
+  select(factory: int, args: List<int>, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>): int {
+    let index = this.index;
+    let call = this.call;
+    let binding = members[factory];
+    let scope = binding.owner + "." + binding.name;
+    let getter = table.member(members, "getter:" + scope, syntax.word(nodes, index));
+    if (getter < 0) { return syntax.fail(nodes, index, "unknown projection"); }
+    if (nodes[index].right >= 0) { return syntax.fail(nodes, index, "expected no arguments"); }
+    let mapping = table.member(members, "forward:" + scope, members[getter].typeName);
+    if (mapping < 0) { return syntax.fail(nodes, index, "unknown field"); }
+    syntax.arguments(nodes, nodes[call].right, args);
+    if (args.length() != binding.position) { return syntax.fail(nodes, call, "factory argument count mismatch"); }
+    return members[mapping].position;
+  }
+}

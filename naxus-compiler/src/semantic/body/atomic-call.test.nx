@@ -1,0 +1,22 @@
+import { Test, Expect } from '@naxus/test';
+import { AtomicCall } from './atomic-call.nx';
+
+class AtomicCallTest {
+  @Test("compareExchange drops release on the failure path")
+  fallback() {
+    let call = new AtomicCall { name: "compareExchange", operation: "", result: "int" };
+    Expect.equal(call.fallback("acq_rel"), "acquire");
+    Expect.equal(call.fallback("release"), "monotonic");
+    Expect.equal(call.fallback("seq_cst"), "seq_cst");
+  }
+
+  @Test("failure order cannot release or exceed success order")
+  failure() {
+    let call = new AtomicCall { name: "compareExchange", operation: "", result: "int" };
+    Expect.equal(call.accepts("release", "acquire"), false);
+    Expect.equal(call.accepts("acq_rel", "release"), false);
+    Expect.equal(call.accepts("acquire", "seq_cst"), false);
+    Expect.equal(call.accepts("seq_cst", "acquire"), true);
+    Expect.equal(call.accepts("acq_rel", "monotonic"), true);
+  }
+}

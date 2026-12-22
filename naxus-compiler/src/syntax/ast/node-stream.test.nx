@@ -1,0 +1,46 @@
+import { Host } from '../../native/host.nx';
+import { Test, Expect } from '@naxus/test';
+import { Node } from './node.nx';
+import { NodeKind } from './node-kind.nx';
+import { NodeStream } from './node-stream.nx';
+
+class NodeStreamTest {
+  constructor(private stream: NodeStream, private host: Host) {}
+
+  @Test("restore worker offsets including the missing child sentinel")
+  offsets() {
+    let lf = this.host.line();
+    let nodes = new List<Node> {};
+    Expect.equal(this.stream.read("0" + lf + "1" + lf + "0" + lf + "0" + lf + "1" + lf + "2" + lf + "1" + lf + "0" + lf, 2, nodes), true);
+    Expect.equal(nodes.length(), 2);
+    Expect.equal(nodes[0].kind, NodeKind.Class);
+    Expect.equal(nodes[0].token, 0);
+    Expect.equal(nodes[1].left, 0);
+    Expect.equal(nodes[1].right, -1);
+  }
+
+  @Test("reject a child that has not yet been decoded")
+  forwardReference() {
+    let lf = this.host.line();
+    let nodes = new List<Node> {};
+    Expect.equal(this.stream.read("0" + lf + "1" + lf + "1" + lf + "0" + lf, 1, nodes), false);
+    Expect.equal(nodes.length(), 0);
+  }
+
+  @Test("reject an unknown node tag and an out-of-range token")
+  range() {
+    let lf = this.host.line();
+    let nodes = new List<Node> {};
+    Expect.equal(this.stream.read("999" + lf + "1" + lf + "0" + lf + "0" + lf, 1, nodes), false);
+    Expect.equal(this.stream.read("0" + lf + "2" + lf + "0" + lf + "0" + lf, 1, nodes), false);
+  }
+
+  @Test("reject a partial, nonnumeric or overflowing worker record")
+  invalid() {
+    let lf = this.host.line();
+    let nodes = new List<Node> {};
+    Expect.equal(this.stream.read("0" + lf + "1" + lf + "0" + lf, 1, nodes), false);
+    Expect.equal(this.stream.read("x" + lf + "1" + lf + "0" + lf + "0" + lf, 1, nodes), false);
+    Expect.equal(this.stream.read("2147483648" + lf + "1" + lf + "0" + lf + "0" + lf, 1, nodes), false);
+  }
+}

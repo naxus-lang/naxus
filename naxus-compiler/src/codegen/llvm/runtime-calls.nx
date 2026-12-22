@@ -1,0 +1,170 @@
+import { LocalValues } from './local-values.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { LlvmFormat } from './llvm-format.nx';
+import { CleanupEmitter } from './cleanup-emitter.nx';
+
+class RuntimeCalls {
+  constructor(private locals: LocalValues, private format: LlvmFormat, private cleanup: CleanupEmitter) {}
+
+  observe(values: List<CheckedValue>, operands: List<string>, v: CheckedValue, id: string, name: string, op: string, a: string, assign: string): string {
+    if (op == "rx:source") { return ""; }
+    if (op == "rx:detach") { return "call void @nx_unbind_owner(ptr " + a + ") "; }
+    if (op == "rx:next") {
+      let emit = "%sent" + id + " = call i32 @nx_rx_emit(ptr " + a + ", i64 " + operands[v.right] + ", ptr %failed) ";
+      return emit + "%ok" + id + " = icmp eq i32 %sent" + id + ", 1" + this.cleanup.guard(id, "propagate");
+    }
+    if (op == "rx:complete") { return "call void @nx_complete(ptr " + a + ", ptr %failed) "; }
+    if (op == "rx:unsubscribe") { return "call void @nx_unsubscribe(ptr " + a + ") "; }
+    if (op.startsWith("rx:pipe:")) { return ""; }
+    if (op.startsWith("rx:subscribe:")) {
+      let owner = "null";
+      if (op == "rx:subscribe:self") { owner = "%self"; }
+      let sourceIndex = v.left;
+      let take = "-1";
+      let width = "0";
+      let mapper = "null";
+      for (; values[sourceIndex].op.startsWith("rx:pipe:"); sourceIndex = values[sourceIndex].left) {
+        let step = values[sourceIndex];
+        let pair = values[step.right];
+        if (step.op == "rx:pipe:take") { take = operands[pair.left]; }
+        else {
+          mapper = "@observer" + this.format.id(pair.left);
+          if (step.op == "rx:pipe:mergeMap") { width = operands[pair.right]; }
+          if (step.op == "rx:pipe:switchMap") { width = "-1"; }
+        }
+      }
+      let bind = assign + "call ptr @nx_observe(ptr " + operands[sourceIndex] + ", ptr " + owner + ", ptr " + mapper + ", ptr @observer" + this.format.id(v.right) + ", i64 " + take + ", i64 " + width + ") ";
+      return bind + "%ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom");
+    }
+    return "";
+  }
+
+  region(values: List<CheckedValue>, rows: List<string>, operands: List<string>, v: CheckedValue, index: int, id: string, name: string, op: string, a: string, assign: string, kind: string): string {
+    if (op == "region:close") { return "call void @naxus_region_close(ptr " + a + ") store ptr null, ptr %region" + this.format.id(v.left) + " "; }
+    if (op == "region:drop") { return "call void @naxus_map_free(ptr " + a + ") store ptr null, ptr %map" + this.format.id(v.left) + " "; }
+    if (op == "region:map") { return assign + "call ptr @naxus_map_in(ptr " + a + ", ptr null) store ptr " + name + ", ptr %map" + id + " %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom"); }
+    if (op == "region:open") {
+      let create = "call ptr @naxus_arena_new(i64 0) ";
+      if (v.typeName.startsWith("Pool:")) {
+        let ty = this.format.typeName(v.typeName.substring(5, v.typeName.length()), rows);
+        let width = "ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64)";
+        let align = "ptrtoint (ptr getelementptr ({ i8, " + ty + " }, ptr null, i32 0, i32 1) to i64)";
+        create = "call ptr @naxus_pool_new(i64 " + a + ", i64 " + width + ", i64 " + align + ") ";
+      }
+      return assign + create + "store ptr " + name + ", ptr %region" + id + " %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom");
+    }
+    if (op == "region:list") {
+      let ty = this.format.typeName(v.typeName.substring(5, v.typeName.length()), rows);
+      let width = "ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64)";
+      let align = "ptrtoint (ptr getelementptr ({ i8, " + ty + " }, ptr null, i32 0, i32 1) to i64)";
+      let capacity = operands[v.right];
+      if (capacity == values[v.right].op) {
+        let reserve = this.locals.reservation(values, index);
+        if (reserve > 0) { capacity = this.format.id(reserve); }
+      }
+      return assign + "call ptr @naxus_list_ptr_in(ptr " + a + ", i64 " + capacity + ", i64 " + width + ", i64 " + align + ") %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom");
+    }
+    if (op == "region:insert") {
+      let ty = this.format.typeName(values[v.right].typeName, rows);
+      return "store " + ty + " " + operands[v.right] + ", ptr %row" + id + " " + assign + "call i64 @naxus_pool_insert(ptr " + a + ", ptr %row" + id + ") %ok" + id + " = icmp ne i64 " + name + ", 0" + this.cleanup.guard(id, "oom");
+    }
+    if (op == "region:get") {
+      let call = "%got" + id + " = call i32 @naxus_pool_get(ptr " + a + ", i64 " + operands[v.right] + ", ptr %row" + id + ") ";
+      return call + "%ok" + id + " = icmp ne i32 %got" + id + ", 0" + this.cleanup.guard(id, "trap") + assign + "load " + kind + ", ptr %row" + id + " ";
+    }
+    return "%flag" + id + " = call i32 @naxus_pool_" + op.substring(7, op.length()) + "(ptr " + a + ", i64 " + operands[v.right] + ") " + assign + "icmp ne i32 %flag" + id + ", 0 ";
+  }
+
+  task(operands: List<string>, v: CheckedValue, id: string, name: string, op: string, a: string, assign: string): string {
+    if (op == "task:new") {
+      let slot = "%tasks" + id;
+      return "%prior" + id + " = load ptr, ptr " + slot + " call void @nx_tasks_free(ptr %prior" + id + ") " + assign + "call ptr @nx_tasks_new() store ptr " + name + ", ptr " + slot + " ";
+    }
+    if (op == "task:close") { return "call void @nx_tasks_free(ptr " + a + ") store ptr null, ptr %tasks" + this.format.id(v.left) + " "; }
+    if (op.startsWith("task:add:")) {
+      let target = this.format.symbol(op.substring(9, op.length()));
+      let input = "0";
+      if (v.right < 0) { target = "adapter" + id; }
+      else { input = operands[v.right]; }
+      return assign + "call i64 @nx_tasks_add(ptr " + a + ", ptr @" + target + ", i64 " + input + ") ";
+    }
+    if (op == "task:wait") { return assign + "call i64 @nx_tasks_wait(ptr " + a + ", i32 " + this.format.id(v.right) + ") "; }
+    if (op == "task:result") {
+      let args = "(ptr " + a + ", i64 " + operands[v.right] + ") ";
+      let status = "%status" + id + " = call i32 @nx_tasks_ok" + args + "%ok" + id + " = icmp ne i32 %status" + id + ", 0";
+      return status + this.cleanup.guard(id, "bounds") + assign + "call i64 @nx_tasks_value" + args;
+    }
+    if (op == "task:settled") {
+      let args = "(ptr " + a + ", i64 " + operands[v.right] + ") ";
+      let code = "%status" + id + " = call i32 @nx_tasks_ok" + args + "%ok" + id + " = icmp ne i32 %status" + id + ", 0 ";
+      code = code + "%item" + id + " = call i64 @nx_tasks_value" + args + "%flag" + id + " = insertvalue { i1, i64 } zeroinitializer, i1 %ok" + id + ", 0 ";
+      return code + assign + "insertvalue { i1, i64 } %flag" + id + ", i64 %item" + id + ", 1 ";
+    }
+    let args = "i64 " + a + ", i32 0, i64 0";
+    if (op == "task:yield") { args = "i64 0, i32 1, i64 " + a; }
+    return "%resume" + id + " = call i32 @nx_tasks_pause(" + args + ") %ok" + id + " = icmp ne i32 %resume" + id + ", 0 br i1 %ok" + id + ", label %next" + id + ", label %bounds next" + id + ": ";
+  }
+
+  decimal(values: List<CheckedValue>, operands: List<string>, v: CheckedValue, index: int, id: string, name: string, op: string, a: string, assign: string): string {
+    let call = "";
+    if (op == "dec:parse") { call = "store i32 3, ptr %status" + id + " " + assign + "call ptr @naxus_decimal_parse(ptr " + a + ") "; }
+    if (op == "dec:int") { call = "store i32 4, ptr %status" + id + " " + assign + "call ptr @nx.decimal.integer(i64 " + a + ") "; }
+    if (call == "") {
+      let code = op.substring(4, op.length());
+      let divisor = operands[v.right];
+      let digits = "0";
+      let mode = "0";
+      if (op.startsWith("dec:round")) {
+        code = "47";
+        mode = op.substring(9, op.length());
+        divisor = operands[values[v.right].left];
+        digits = operands[values[v.right].right];
+      }
+      call = "store i32 4, ptr %status" + id + " " + assign + "call ptr @naxus_decimal_calc(i32 " + code + ", ptr " + a + ", ptr " + divisor + ", i64 " + digits + ", i32 " + mode + ", ptr %status" + id + ") ";
+      if (op == "dec:round1") {
+        if (values[values[v.right].left].op == "literal:1") {
+          call = "store i32 4, ptr %status" + id + " " + assign + "call ptr @nx.decimal.halfup(ptr " + a + ", ptr " + divisor + ", i64 " + digits + ", ptr %status" + id + ") ";
+        }
+      }
+    }
+    let tag = 0;
+    for (let j = 0; j < index; j = j + 1) {
+      if (values[j].op == "catch:DecimalError") { tag = j + 1; }
+    }
+    call = call + "%ok" + id + " = icmp ne ptr " + name + ", null br i1 %ok" + id + ", label %next" + id + ", label %bad" + id + " bad" + id + ": ";
+    call = call + "%error" + id + " = load i32, ptr %status" + id + " %reason" + id + " = zext i32 %error" + id + " to i64 %offset" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 2 store i64 %reason" + id + ", ptr %offset" + id + " ";
+    call = call + "%tag" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 " + this.format.id(tag) + ", ptr %tag" + id + " store i1 true, ptr %failed br label %propagate next" + id + ": ";
+    return call + this.cleanup.replaceString("%saved" + id, name);
+  }
+
+  mapping(values: List<CheckedValue>, rows: List<string>, operands: List<string>, v: CheckedValue, id: string, name: string, op: string, a: string, assign: string, source: string, kind: string): string {
+    if (op == "map:set") {
+      let pair = values[v.right];
+      let val = operands[pair.right];
+      let args = "(ptr " + a + ", ptr " + operands[pair.left] + ", ";
+      if (source == "Map:string") { return assign + "call double @naxus_map_set_string" + args + "ptr " + val + ") "; }
+      if (source == "Map:int") { return assign + "call double @naxus_map_set_int" + args + "i64 " + val + ") "; }
+      return "store " + this.format.typeName(values[pair.right].typeName, rows) + " " + val + ", ptr %pair" + id + " " + assign + "call double @naxus_map_set_point" + args + "ptr %pair" + id + ") ";
+    }
+    if (op == "map:get") {
+      let args = "(ptr " + a + ", ptr " + operands[v.right];
+      if (source == "Map:int") { return assign + "call i64 @naxus_map_get_int" + args + ") "; }
+      if (source != "Map:string") {
+        return "call double @naxus_map_get_point_into" + args + ", ptr %pair" + id + ") " + assign + "load " + kind + ", ptr %pair" + id + " ";
+      }
+    }
+    if (op == "kv:set") { return assign + "call double @naxus_kv_set(ptr " + a + ", ptr " + operands[v.right] + ") "; }
+    if (op == "kv:del") { return assign + "call double @naxus_kv_del(ptr " + a + ") "; }
+    let borrowed = op == "kv:get";
+    if (op == "map:get") { borrowed = 1.0; }
+    if (borrowed) {
+      // A subsequent set or del invalidates the borrowed runtime pointer.
+      let read = "%borrow" + id + " = call ptr @naxus_kv_get(ptr " + a + ") ";
+      if (op == "map:get") { read = "%borrow" + id + " = call ptr @naxus_map_get_string(ptr " + a + ", ptr " + operands[v.right] + ") "; }
+      let copy = assign + "call ptr @naxus_string_dup(ptr %borrow" + id + ") ";
+      let saved = this.cleanup.replaceString("%saved" + id, name);
+      return read + copy + saved + "%ok" + id + " = icmp ne ptr " + name + ", null br i1 %ok" + id + ", label %next" + id + ", label %oom next" + id + ": ";
+    }
+    return "";
+  }
+}

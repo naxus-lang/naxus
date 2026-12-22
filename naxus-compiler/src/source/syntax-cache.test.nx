@@ -1,0 +1,26 @@
+import { Test, Expect } from '@naxus/test';
+import { SyntaxCache } from './syntax-cache.nx';
+import { Token } from '../syntax/lexer/token.nx';
+import { Node } from '../syntax/ast/node.nx';
+
+class SyntaxCacheTest {
+  @Test("syntax requires identical input and respects the generation budget")
+  isolation() {
+    let cache = new SyntaxCache {
+      keys: new List<string> {}, index: new List<int> {}, offsets: new List<int> {}, tokens: new List<Token> {}, nodes: new List<Node> {},
+      limit: 200, used: 0, hits: 0, misses: 0
+    };
+    let tokens = new List<Token> {};
+    let nodes = new List<Node> {};
+    Expect.equal(cache.save("a", "text", tokens, nodes), 1);
+    Expect.equal(cache.restore("a", "text", tokens, nodes), true);
+    Expect.equal(cache.restore("buffer/a", "text", tokens, nodes), false);
+    Expect.equal(cache.restore("a", "edit", tokens, nodes), false);
+    Expect.equal(cache.parsed(), 2);
+    cache.resetCounts();
+    Expect.equal(cache.reused(), 0);
+    Expect.equal(cache.save("b", "text", tokens, nodes), 0);
+    Expect.equal(cache.full(), true);
+    Expect.equal(cache.restore("b", "text", tokens, nodes), false);
+  }
+}

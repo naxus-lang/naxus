@@ -1,0 +1,74 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Member } from '../member.nx';
+
+object StorageAddress {
+  private index: int;
+
+  local(nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, out: List<CheckedValue>): int {
+    let index = this.index;
+    let slot = scope.lookup(syntax.word(nodes, index));
+    if (slot < 0) { return syntax.fail(nodes, index, "unknown storage"); }
+    if (out[slot].op != "local") {
+      if (out[slot].op != "threads:binding") { return syntax.fail(nodes, index, "expected local"); }
+    }
+    return slot;
+  }
+
+  element(slot: int, write: boolean, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, scope: LocalScope, out: List<CheckedValue>): int {
+    let index = this.index;
+    if (slot < 0) { return -1; }
+    if (out[slot].op != "address") { return syntax.fail(nodes, index, "expected writable element"); }
+    if (out[out[slot].left].typeName.startsWith("List:")) {
+      if (table.member(members, out[slot].typeName, "$") < 0) {
+        let record = false;
+        for (let k = table.first(out[slot].typeName); k >= 0; k = table.next(k)) {
+          if (members[k].owner == out[slot].typeName) { record = true; }
+        }
+        if (record == false) { return syntax.fail(nodes, index, "list reference requires a struct"); }
+      }
+    }
+    if (write) { if (scope.sharedElement(slot, out)) { return syntax.fail(nodes, index, "shared array is read-only"); } }
+    return slot;
+  }
+
+  dereference(ref: int, write: boolean, unsafeDepth: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    if (ref < 0) { return -1; }
+    let ty = out[ref].typeName;
+    if (ty == "Pointer:int") {
+      if (unsafeDepth == 0) { return syntax.fail(nodes, index, "unsafe pointer"); }
+      return ops.emit(out, "int", "pointer", ref, -1);
+    }
+    if (write) {
+      if (ty.startsWith("MutRef:") == false) { return syntax.fail(nodes, index, "expected mutable reference"); }
+    }
+    let target = table.pointee(ty);
+    if (target == "") { return syntax.fail(nodes, index, "expected reference"); }
+    return ops.emit(out, target, "pointer", ref, -1);
+  }
+
+  field(receiver: int, write: boolean, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let base = receiver;
+    if (base < 0) { return -1; }
+    let owner = out[base].typeName;
+    let row = table.pointee(owner);
+    if (row != "") {
+      if (write) {
+        if (owner.startsWith("MutRef:") == false) { return syntax.fail(nodes, index, "immutable reference"); }
+      }
+      base = ops.emit(out, owner, "load", base, -1);
+      owner = row;
+    }
+    if (owner.contains(":")) { return syntax.fail(nodes, index, "expected inline struct"); }
+    let member = table.member(members, owner, syntax.word(nodes, index));
+    if (member < 0) { return syntax.fail(nodes, index, "unknown member"); }
+    let field = members[member];
+    return ops.emit(out, field.typeName, "fieldptr:" + owner, base, field.position);
+  }
+}

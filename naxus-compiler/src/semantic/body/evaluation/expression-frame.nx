@@ -1,0 +1,3 @@
+// A suspended receiver or binary operation. A nonnegative left operand
+// is the checked value to combine with the result of the right subtree.
+struct ExpressionFrame { node: int; left: int; }

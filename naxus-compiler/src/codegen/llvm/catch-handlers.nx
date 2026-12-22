@@ -1,0 +1,28 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+
+// Accumulate dispatch labels in the same order as the handler bodies.
+object CatchHandlers {
+  private cases: string;
+  private handlers: string;
+
+  labels(): string { return this.cases; }
+  blocks(): string { return this.handlers; }
+
+  add(value: CheckedValue, id: string, next: string, ioError: boolean): void {
+    let op = value.op;
+    let enabled = true;
+    if (op == "catch:IoError") { enabled = ioError; }
+    if (enabled) {
+      this.cases = this.cases + "i32 " + next + ", label %catch" + id + " ";
+      if (op == "catch:IoError") {
+        this.handlers = this.handlers + "catch" + id + ": %msg = load ptr, ptr %phase %pathslot = getelementptr %row.IoError, ptr %phase, i32 0, i32 1 %path = load ptr, ptr %pathslot ";
+        this.handlers = this.handlers + "call void @naxus_console_log_string(ptr %msg) call void @naxus_console_log_string(ptr %path) ";
+      } else {
+        this.handlers = this.handlers + "catch" + id + ": ";
+        if (op != "catch:DecimalError") { this.handlers = this.handlers + "call void @naxus_console_log_string(ptr %phase) "; }
+        this.handlers = this.handlers + "call void @naxus_console_log_int(i64 %offset) ";
+      }
+      this.handlers = this.handlers + "%result" + id + " = fptosi double " + value.typeName + " to i32 store i32 %result" + id + ", ptr %code br label %handled ";
+    }
+  }
+}

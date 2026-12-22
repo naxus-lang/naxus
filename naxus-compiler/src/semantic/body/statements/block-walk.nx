@@ -1,0 +1,116 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { LocalScope } from '../local-scope.nx';
+import { Local } from '../local.nx';
+import { LoopReads } from '../loop-reads.nx';
+import { BlockAction } from './block-action.nx';
+import { BlockStep } from './block-step.nx';
+
+// Pending steps form a stack. Walking the parser's backwards links pushes
+// the first source statement last, immediately above its scope exit.
+object BlockWalk {
+  private steps: List<BlockStep>;
+  private count: int;
+  private mark: int;
+  private snapshots: List<Local>;
+
+  size(): int { return this.count; }
+
+  push(action: BlockAction, index: int, depth: int, label: int, saved: int, offset: int): void {
+    let step = new BlockStep { action: action, index: index, depth: depth, label: label, saved: saved, offset: offset };
+    if (this.count == this.steps.length()) { this.steps.add(step); }
+    else { this.steps[this.count] = step; }
+    this.count = this.count + 1;
+  }
+
+  pop(): BlockStep {
+    this.count = this.count - 1;
+    return this.steps[this.count];
+  }
+
+  enter(sequence: int, depth: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope): void {
+    if (depth > 0) {
+      let start = this.mark;
+      this.mark = scope.saveBranch(sequence, nodes, this.snapshots, start);
+      this.push(BlockAction.Restore, -1, depth, -1, scope.size(), start);
+    }
+    for (let i = sequence; i >= 0; i = nodes[i].left) {
+      let stmt = nodes[i];
+      this.push(BlockAction.Visit, stmt.right, depth, -1, -1, syntax.token(stmt.token).start);
+    }
+  }
+
+  restore(step: BlockStep, scope: LocalScope): void {
+    scope.rewind(step.saved);
+    scope.restoreRange(this.snapshots, step.offset, this.mark);
+    this.mark = step.offset;
+  }
+
+  branch(index: int, depth: int, condition: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    let test = ops.condition(condition, nodes[index].left, nodes, syntax, out);
+    if (test < 0) { return -1; }
+    let label = ops.emit(out, "void", "if", test, -1);
+    let branches = nodes[nodes[index].right];
+    this.push(BlockAction.Else, index, depth, label, -1, -1);
+    this.enter(nodes[branches.left].left, depth + 1, nodes, syntax, scope);
+    return 0;
+  }
+
+  otherwise(step: BlockStep, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    ops.emit(out, "void", "else", step.label, -1);
+    this.push(BlockAction.EndIf, step.index, step.depth, step.label, -1, -1);
+    let other = nodes[nodes[step.index].right].right;
+    if (other >= 0) {
+      if (nodes[other].kind != NodeKind.Block) { return syntax.fail(nodes, step.index, "expected block"); }
+      this.enter(nodes[other].left, step.depth + 1, nodes, syntax, scope);
+    }
+    return 0;
+  }
+
+  loop(index: int, depth: int, offset: int, nodes: List<Node>, scope: LocalScope): void {
+    this.push(BlockAction.TestLoop, index, depth, -1, scope.size(), offset);
+    let init = nodes[nodes[index].left].left;
+    if (init >= 0) { this.push(BlockAction.Visit, init, depth + 1, -1, -1, offset); }
+  }
+
+  condition(step: BlockStep, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {
+    let test = nodes[nodes[nodes[step.index].left].right];
+    let start = ops.emit(out, "void", "loop", -1, -1);
+    if (test.left < 0) { return syntax.fail(nodes, step.index, "missing loop condition"); }
+    this.push(BlockAction.FinishLoop, step.index, step.depth, start, step.saved, step.offset);
+    this.push(BlockAction.StepLoop, test.right, step.depth, start, -1, step.offset);
+    return test.left;
+  }
+
+  body(step: BlockStep, site: int, value: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    let test = ops.condition(value, site, nodes, syntax, out);
+    if (test < 0) { return -1; }
+    ops.emit(out, "void", "test", this.steps[this.count - 1].label, test);
+    this.enter(nodes[nodes[step.index].right].left, step.depth + 1, nodes, syntax, scope);
+    return 0;
+  }
+
+  finish(step: BlockStep, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    scope.rewind(step.saved);
+    let reads = new LoopReads { start: step.label };
+    reads.loopReads(out);
+    return ops.emit(out, "void", "repeat", step.label, -1);
+  }
+
+  // Non-recursive steps run here. The caller only handles visits, effects
+  // and loop conditions that require a checked expression.
+  advance(step: BlockStep, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope,
+      operators: BodyOperators, out: List<CheckedValue>): int {
+    if (step.action == BlockAction.Restore) {
+      this.restore(step, scope);
+      return 0;
+    }
+    if (step.action == BlockAction.Else) { return this.otherwise(step, nodes, syntax, scope, operators, out); }
+    if (step.action == BlockAction.EndIf) { return operators.emit(out, "void", "end", step.label, -1); }
+    if (step.action == BlockAction.FinishLoop) { return this.finish(step, scope, operators, out); }
+    return syntax.fail(nodes, step.index, "unsupported block action");
+  }
+}

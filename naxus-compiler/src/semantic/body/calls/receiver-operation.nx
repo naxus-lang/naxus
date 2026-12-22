@@ -1,0 +1,10 @@
+enum ReceiverOperation {
+  Invalid;
+  Complete;
+  Send;
+  Lock;
+  ForEach;
+  Parallel;
+  Set;
+  Slice;
+}

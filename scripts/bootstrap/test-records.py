@@ -93,11 +93,12 @@ def check(folder, fixture, expected):
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         if sys.platform == "darwin":
-            exe = Path(tmp) / "text-scratch"
-            subprocess.run([*CLANG, "-O1", "-fsanitize=address,undefined",
-                            "-fno-sanitize-recover=all", Path(__file__).with_name("test-text-scratch.c"),
-                            "-o", exe], check=True)
-            subprocess.run([exe], check=True, timeout=15)
+            for unit in ("text-scratch", "text-batch"):
+                exe = Path(tmp) / unit
+                subprocess.run([*CLANG, "-O1", "-fsanitize=address,undefined",
+                                "-fno-sanitize-recover=all", Path(__file__).with_name(f"test-{unit}.c"),
+                                "-o", exe], check=True)
+                subprocess.run([exe], check=True, timeout=15)
         check(Path(tmp) / "temporaries", "temporaries", (42, ""))
         check(Path(tmp) / "records", "records", (42, "最初\n./日本語.nx\n最後\n"))
         check(Path(tmp) / "graph", "graph", (13, "語.nx\nclass App {}\nValue\nValue\n"))

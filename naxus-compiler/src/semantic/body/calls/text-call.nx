@@ -1,0 +1,52 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+
+object TextCall {
+  private index: int;
+  private method: string;
+
+  arity(nodes: List<Node>, syntax: BodySyntax): int {
+    let index = this.index;
+    let method = this.method;
+    let args = nodes[index].right;
+    if (method == "length") {
+      if (args >= 0) { return syntax.fail(nodes, index, "unexpected string argument"); }
+      return 0;
+    }
+    if (args < 0) { return syntax.fail(nodes, index, "missing string argument"); }
+    let prev = nodes[args].left;
+    if (method == "substring") {
+      if (prev < 0) { return syntax.fail(nodes, index, "missing substring bound"); }
+      if (nodes[prev].left >= 0) { return syntax.fail(nodes, index, "extra substring argument"); }
+      return 2;
+    }
+    if (prev >= 0) { return syntax.fail(nodes, index, "unexpected string argument"); }
+    return 1;
+  }
+
+  apply(base: int, start: int, arg: int, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let method = this.method;
+    if (method == "length") { return ops.emit(out, "int", "text:length", base, -1); }
+    if (method == "substring") {
+      if (out[start].typeName != "int") { return syntax.fail(nodes, index, "expected integer start"); }
+      if (out[arg].typeName != "int") { return syntax.fail(nodes, index, "expected integer end"); }
+      let bounds = ops.emit(out, "void", "range", start, arg);
+      return ops.emit(out, "string", "text:substring", base, bounds);
+    }
+    if (out[arg].typeName == "int") {
+      if (method == "codePointAt") { return ops.emit(out, "int", "text:code_point_at", base, arg); }
+      if (method == "scalarIndex") { return ops.emit(out, "int", "text:scalar_index", base, arg); }
+      if (method == "byteOffset") { return ops.emit(out, "int", "text:byte_offset", base, arg); }
+    }
+    if (out[arg].typeName == "string") {
+      if (method == "startsWith") { return ops.emit(out, "boolean", "text:starts_with", base, arg); }
+      if (method == "endsWith") { return ops.emit(out, "boolean", "text:ends_with", base, arg); }
+      if (method == "indexOf") { return ops.emit(out, "int", "text:index_of", base, arg); }
+      if (method == "contains") { return ops.emit(out, "boolean", "text:index_of", base, arg); }
+    }
+    return syntax.fail(nodes, index, "unsupported string call " + method);
+  }
+}

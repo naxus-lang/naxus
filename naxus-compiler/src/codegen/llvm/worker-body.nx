@@ -1,0 +1,36 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { LlvmFormat } from './llvm-format.nx';
+import { InstructionEmitter } from './instruction-emitter.nx';
+
+class WorkerBody {
+  constructor(private format: LlvmFormat, private instructions: InstructionEmitter) {}
+
+  workerEnd(values: List<CheckedValue>, start: int): int {
+    for (let n = start + 1; n < values.length(); n = n + 1) {
+      if (values[n].op == "threads:end") { if (values[n].left == start) { return n; } }
+    }
+    return values.length();
+  }
+
+  worker(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>): string {
+    let end = values[index];
+    let id = this.format.id(index);
+    let ir = "define internal i64 @worker" + id + "(ptr %ctx, ptr %binding, i64 %index, ptr %thread.state) { entry: ";
+    for (let n = end.left + 1; n < index; n = n + 1) {
+      if (values[n].op == "threads:begin") { n = this.workerEnd(values, n); }
+      else {
+        if (values[n].op == "push") {
+          ir = ir + "%tmp" + this.format.id(n) + " = alloca " + this.format.typeName(values[values[n].right].typeName, rows) + " ";
+        }
+        ir = ir + this.instructions.instruction(values, n, operands, rows, dropFields);
+      }
+    }
+    let value = "0";
+    if (end.right >= 0) {
+      if (end.typeName == "int") { value = operands[end.right]; }
+      if (end.typeName == "boolean") { ir = ir + "%out = zext i1 " + operands[end.right] + " to i64 "; value = "%out"; }
+      if (end.typeName.startsWith("List:")) { ir = ir + "%out = ptrtoint ptr " + operands[end.right] + " to i64 "; value = "%out"; }
+    }
+    return ir + "ret i64 " + value + " trap: br label %bounds oom: store i32 5, ptr %thread.state ret i64 0 bounds: store i32 4, ptr %thread.state ret i64 0 } ";
+  }
+}

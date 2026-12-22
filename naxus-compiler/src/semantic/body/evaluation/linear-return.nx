@@ -1,0 +1,63 @@
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
+import { BinaryOp } from '../../../ir/binary-op.nx';
+import { Member } from '../member.nx';
+import { MemberTable } from '../member-table.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { LocalScope } from '../local-scope.nx';
+
+// The planner proved that the final return contains integer leaves and
+// binary nodes in postorder. Validate its assumptions against the actual
+// scope after checking the prefix. Each node must emit one checked value.
+object LinearReturn {
+  private first: int;
+  private owner: string;
+
+  accepts(scope: LocalScope, out: List<CheckedValue>): boolean {
+    for (let i = 0; i < scope.size(); i = i + 1) {
+      let slot = scope.slot(i);
+      if (slot < 0) { return false; }
+      if (out[slot].op != "local") { return false; }
+      if (out[slot].typeName != "int") { return false; }
+    }
+    return true;
+  }
+
+  undefined(index: int, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
+    operators.localValue(-1, syntax.word(nodes, index), this.owner, out);
+    return syntax.fail(nodes, index, operators.message());
+  }
+
+  operation(i: int, base: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope,
+      table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    let node = nodes[i];
+    if (node.kind == NodeKind.Atom) {
+      let token = syntax.token(node.token);
+      if (token.kind == TokenKind.Integer) {
+        if (token.end - token.start < 3) {
+          out.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: syntax.tokenWord(node.token), left: -1, right: -1 });
+          return out.length() - 1;
+        }
+      }
+      return operators.atom(token.kind, syntax.tokenWord(node.token), this.owner, scope, out);
+    }
+    if (node.kind == NodeKind.Shift) {
+      return operators.operation(table, members, node, syntax, base + node.left, base + node.right, out);
+    }
+    return operators.integer(syntax.token(node.token).kind, "int", base + node.left, base + node.right, out);
+  }
+
+  emit(last: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope,
+      table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    let base = out.length() - this.first;
+    let value = -1;
+    for (let i = this.first; i <= last; i = i + 1) {
+      value = this.operation(i, base, nodes, syntax, scope, table, members, operators, out);
+      if (value < 0) { return syntax.fail(nodes, i, operators.message()); }
+    }
+    return value;
+  }
+}

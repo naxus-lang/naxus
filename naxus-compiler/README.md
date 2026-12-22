@@ -1,13 +1,27 @@
 # Naxus compiler in Naxus
 
-The [driver](src/driver/compiler-driver.nx) calls [analysis](src/analysis/analysis.nx)
-before LLVM generation. The [parser example](../examples/compiler-mini/self/README.md)
+The [driver](src/driver/compiler-driver.nx) and editor share a
+[front end](src/driver/front-end.nx). [Build options](src/cli/build-options.nx)
+and editor input are prepared separately. The front end owns the graph and
+diagnostics for one request. It calls [analysis](src/analysis/analysis.nx),
+renders queries and computes a source fingerprint only for cached main entries.
+The driver keeps checked values alive through emission. Only the syntax cache
+can span requests. [IR output](src/driver/ir-output.nx) validates the output
+before replacement. [Test builds](src/driver/test-build.nx) own coverage probes.
+ The [parser example](../examples/compiler-mini/self/README.md)
 imports this compiler’s [syntax implementation](src/syntax/).
 The [source graph](src/source/source-graph.nx) owns token and node ranges for
 one compilation. It indexes paths, declarations and imports. A repeated input
 path can reuse a completed load. A new spelling still goes through canonical
 path resolution, including symlinks. The loader checks unfinished dependencies
 for cycles. The import chains preserve source order independently of lookup.
+
+[Analysis](src/analysis/analysis.nx) exposes loading and semantic checking
+as separate phases over a caller-owned graph. The [driver policy](src/driver/analysis-policy.nx)
+selects the last phase for CLI and editor requests. Load failures already
+have loader output. The driver renders semantic diagnostics once, after
+checking. Each request starts with fresh semantic state and can borrow
+the syntax cache.
 
 Semantic passes read file-local copies without parsing again. Small service
 files extract token text on demand. Large member tables use an additional
@@ -60,6 +74,24 @@ The run list includes decimal and atomic operations, object transfer, references
 views, scoped allocation, layout, JSON collections, CQRS, async and reactive
 pipelines, threads and a foreign library. The FFI test compiles the sample
 C implementation separately. The driver does not infer arbitrary user libraries.
+
+### Compiler tests written in Naxus
+
+From the repository root, run the same suite with the Rust seed and with
+the Naxus development SDK. Use a complete SDK for the second command.
+
+```sh
+mise run build
+mise run test-compiler
+mise run test-compiler -- "$sdk/bin/naxus"
+```
+
+The task runs the [unit tests](src/) and [no-argument specifications](spec/),
+then the [CLI specifications](contracts/) in a temporary copy.
+Since `TestApp` starts each application without arguments, each CLI fixture
+passes a fixed argument list to the real `Cli.run` with the entry interceptor.
+The shell only stages files and launches suites. Assertions live in Naxus.
+Use an isolated fixture for any command that may replace an output.
 
 ### Native application tests
 
@@ -114,6 +146,26 @@ Stage 3 also builds the [one-shot editor](src/cli/editor/main.nx) from the same 
 snapshot. It shares [request handling](src/cli/editor-cli.nx) with `naxus editor`.
 The SDK links its object with a read-only host and records its digest in
 `lib/naxus-editor-v2`. Installation checks both executables and compares editor responses.
+Stage 3 also builds [naxus-daemon](src/cli/daemon/main.nx) from that snapshot.
+The development SDK checks the digest in `lib/naxus-daemon-v1` during installation.
+The LSP uses the one-shot editor by default. Set `NAXUS_DAEMON=fresh` for a
+resident process or `NAXUS_DAEMON=reuse` for bounded syntax reuse.
+
+The private macOS [stdio protocol](../runtime/naxus_daemon.h) uses
+`NX1 id revision argc` followed by LF and NUL-terminated UTF-8 arguments.
+IDs increase per process. The revision identifies the complete input snapshot.
+The payload limit is 1 MiB and 4096 arguments. The response is compiler text
+followed by NUL, `NX1 id revision status hits misses` and LF. EOF ends the session.
+The default process accepts only `editor`. For trusted local callers,
+`naxus-daemon --cli` also accepts project `check`, `compile` and `build`
+in its working directory. Pass `--reuse` at startup to retain file-local syntax.
+Project commands read saved inputs independently of editor overlays.
+
+Run `python3 -B scripts/bootstrap/test-daemon.py "$sdk"` in the repository root
+with the sibling LSP checkout to verify recovery and generation eviction.
+`python3 -B scripts/compatibility/sdk-gaps.py "$rust" "$sdk" report.json --strict`
+checks additional migration cases and fails on status or failure-report differences.
+
 Use this bundle only for local validation. The public packaging task is unchanged.
 
 - [Project commands](src/cli/project-cli.nx) read a subset of `naxus.toml`, including
@@ -121,6 +173,26 @@ Use this bundle only for local validation. The public packaging task is unchange
 - [Project builds](src/driver/project-build.nx) verify ownership before replacing
   executables or cleaning them. `--incremental` reuses IR after checking the source graph.
   `--parse-jobs` sends concrete imports to isolated copies of the same parser.
+- `check`, `compile`, `build` and `run` in project mode accept `--workers N`
+  (1 through 64, default 1). For example, `naxus compile src/main.nx --workers 4
+  --timings -o app.ll` reports candidate methods, linear plans, the subset
+  covering complete bodies (`body plans`), operand records (`operand steps`)
+  and the worker limit when it exceeds one. [MethodPlanner](src/semantic/body/evaluation/method-planner.nx)
+  considers ordinary methods with a final return. Unannotated integer locals
+  can be checked together with that expression. Other prefixes use the
+  ordered evaluator. Each candidate needs at least 16 nodes. A batch needs
+  64 candidates and 16,384 nodes in total. One worker checks it inline.
+  A fixed pool resolves references within each method and prepares relative
+  arithmetic operands after local bindings. Repeated loads share a record.
+  [Publication](src/semantic/README.md#worker-boundaries) validates the
+  active slots and emits values and diagnostics in declaration order.
+  For modules with at least 8,192 checked values and eight method ends,
+  [MethodOutput](src/codegen/llvm/method-output.nx) also uses the limit for
+  independent text buffers. This phase can run without any analysis jobs.
+  `--timings` reports `IR methods` when the host assembles those buffers.
+  Split output and methods that supply a shared body stay on the serial path.
+  Diagnostics and IR retain source order. The option is independent of
+  `--parse-jobs` and the generated program's thread pools.
 - [Split output](src/driver/split-build.nx) partitions method definitions into LLVM
   modules. A new inventory is published with the units in one directory exchange.
 - [Test discovery](src/testing/suite-source.nx) uses the parser's method and

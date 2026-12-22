@@ -1,0 +1,116 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+
+// Keep the two AST indices separate from the checked operands. In particular,
+// a malformed second expression takes precedence over a first-operand type error.
+object BuiltinCall {
+  private index: int;
+  private name: string;
+  private first: int;
+  private second: int;
+
+  left(): int { return this.first; }
+  right(): int { return this.second; }
+
+  prepare(unsafeDepth: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>): int {
+    let index = this.index;
+    let args = nodes[index].left;
+    let name = this.name;
+    if (name == "CInt") { name = "i32"; }
+    if (name == "i64") { name = "int"; }
+    this.name = name;
+    if (name == "nx_process_count") {
+      if (table.native(members, name, "int") == false) { return syntax.fail(nodes, index, "invalid process count signature"); }
+      if (args >= 0) { return syntax.fail(nodes, index, "expected no arguments"); }
+      return 0;
+    }
+    if (name == "naxus_string_eq") {
+      if (args < 0) { return syntax.fail(nodes, index, "missing argument"); }
+      let prev = nodes[args].left;
+      if (prev < 0) { return syntax.fail(nodes, index, "missing argument"); }
+      if (nodes[prev].left >= 0) { return syntax.fail(nodes, index, "extra argument"); }
+      this.first = nodes[prev].right;
+      this.second = nodes[args].right;
+      return 2;
+    }
+    if (unsafeDepth > 0) {
+      if (name == "ptrAdd") {
+        if (args < 0) { return syntax.fail(nodes, index, "missing arguments"); }
+        let prev = nodes[args].left;
+        if (prev < 0) { return syntax.fail(nodes, index, "missing offset"); }
+        if (nodes[prev].left >= 0) { return syntax.fail(nodes, index, "expected two arguments"); }
+        this.first = nodes[prev].right;
+        this.second = nodes[args].right;
+        return 2;
+      }
+      if (name == "addressOf") {
+        if (args < 0) { return syntax.fail(nodes, index, "missing borrow"); }
+        return this.unary(args, nodes, syntax);
+      }
+    }
+    if (name == "nx_process_arg") {
+      if (table.native(members, name, "int/string") == false) { return syntax.fail(nodes, index, "invalid process argument signature"); }
+      return this.unary(args, nodes, syntax);
+    }
+    if (name == "cCopy") {
+      this.first = syntax.single(nodes, args);
+      if (this.first < 0) { return syntax.fail(nodes, index, "expected C string"); }
+      return 1;
+    }
+    if (name == "decimal") {
+      if (args < 0) { return syntax.fail(nodes, index, "expected decimal argument"); }
+      return this.unary(args, nodes, syntax);
+    }
+    if (table.bits(name) > 0) { return this.unary(args, nodes, syntax); }
+    if (name == "double") { return this.unary(args, nodes, syntax); }
+    if (name == "f32") { return this.unary(args, nodes, syntax); }
+    return syntax.fail(nodes, index, "unsupported expression " + name);
+  }
+
+  unary(args: int, nodes: List<Node>, syntax: BodySyntax): int {
+    this.first = syntax.single(nodes, args);
+    if (this.first < 0) { return syntax.fail(nodes, this.index, "expected one argument"); }
+    return 1;
+  }
+
+  finish(a: int, b: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, operators: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let name = this.name;
+    if (name == "nx_process_count") { return operators.emit(out, "int", "argc", -1, -1); }
+    let kind = out[a].typeName;
+    if (name == "nx_process_arg") {
+      if (kind != "int") { return syntax.fail(nodes, index, "expected argument index"); }
+      return operators.emit(out, "string", "argv", a, -1);
+    }
+    if (name == "naxus_string_eq") {
+      if (kind != "string") { return syntax.fail(nodes, index, "expected string"); }
+      if (out[b].typeName != "string") { return syntax.fail(nodes, index, "expected string"); }
+      return operators.emit(out, "double", "same", a, b);
+    }
+    if (name == "cCopy") {
+      if (kind != "C:str") { return syntax.fail(nodes, index, "expected C string"); }
+      return operators.emit(out, "string", "c:copy", a, -1);
+    }
+    if (name == "decimal") {
+      if (kind == "int") { return operators.emit(out, "decimal", "dec:int", a, -1); }
+      if (kind == "string") { return operators.emit(out, "decimal", "dec:parse", a, -1); }
+      return syntax.fail(nodes, index, "expected int or string");
+    }
+    if (name == "addressOf") {
+      if (kind.startsWith("MutRef:Array:int:") == false) { return syntax.fail(nodes, index, "expected mutable array"); }
+      return operators.emit(out, "Pointer:int", "load", a, -1);
+    }
+    if (name == "ptrAdd") {
+      if (kind != "Pointer:int") { return syntax.fail(nodes, index, "expected pointer"); }
+      if (out[b].typeName != "int") { return syntax.fail(nodes, index, "expected int"); }
+      return operators.emit(out, "Pointer:int", "ptradd", a, b);
+    }
+    let cast = operators.cast(table, name, a, out);
+    if (cast < 0) { return syntax.fail(nodes, index, operators.message()); }
+    return cast;
+  }
+}

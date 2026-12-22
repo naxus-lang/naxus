@@ -1,3 +1,8 @@
+import { BodySyntax } from './body/body-syntax.nx';
+import { BodyAnalysis } from './body/body-analysis.nx';
+import { BodyTarget } from './body/body-target.nx';
+import { MethodJob } from './body/evaluation/method-job.nx';
+import { MethodBatch } from './body/evaluation/method-batch.nx';
 import { SignatureIndex } from './body/signature-index.nx';
 import { Application } from './application/application.nx';
 import { Projection } from './application/projection.nx';
@@ -7,9 +12,7 @@ import { Diagnostics } from '../diagnostic/diagnostics.nx';
 import { Handlers } from './di/handlers.nx';
 import { ObjectMethods } from './body/object-methods.nx';
 import { Member } from './body/member.nx';
-import { Local } from './body/local.nx';
 import { Layouts } from './body/layouts.nx';
-import { MethodBody } from './body/method-body.nx';
 import { Token } from '../syntax/lexer/token.nx';
 import { TokenKind } from '../syntax/lexer/token-kind.nx';
 import { Node } from '../syntax/ast/node.nx';
@@ -18,7 +21,7 @@ import { SourceGraph } from '../source/source-graph.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
 
 class Checker {
-  constructor(private application: Application, private projection: Projection, private scopes: ScopeDependencies, private diagnostics: Diagnostics, private handlers: Handlers, private objects: ObjectMethods, private layouts: Layouts) {}
+  constructor(private bodies: BodyAnalysis, private planner: MethodBatch, private application: Application, private projection: Projection, private scopes: ScopeDependencies, private diagnostics: Diagnostics, private handlers: Handlers, private objects: ObjectMethods, private layouts: Layouts) {}
 
   word(source: string, token: Token): string { return source.substring(token.start, token.end); }
 
@@ -135,6 +138,10 @@ class Checker {
   }
 
   method(graph: SourceGraph, file: int, name: string, values: List<CheckedValue>): int {
+    return this.configured(graph, file, name, values, 1, false);
+  }
+
+  configured(graph: SourceGraph, file: int, name: string, values: List<CheckedValue>, workers: int, timed: boolean): int {
     if (file == 0) {
       if (this.scopes.check(graph) == false) { return -1; }
       let app = this.application.check(graph, values);
@@ -245,7 +252,22 @@ class Checker {
           }
         }
       }
+      let plans = new List<MethodJob> {};
+      let jobs = new List<MethodJob> {};
+      let count = this.planner.collect(graph, jobs);
+      let code = new List<int> {};
+      let steps = this.planner.plan(graph, jobs, count, plans, code, workers);
+      if (timed) {
+        if (workers > 1) {
+          let bodies = 0;
+          for (let p = 0; p < plans.length(); p = p + 1) {
+            if (plans[p].parameters >= 0) { bodies = bodies + 1; }
+          }
+          console.log("method jobs", count, "linear plans", plans.length(), "body plans", bodies, "operand steps", steps.length(), "worker limit", workers);
+        }
+      }
       let signatures = new SignatureIndex {
+        plans: plans, code: code, steps: steps,
         starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
       };
       if (this.objects.collect(graph, signatures, file, fields, values) == false) { return -1; }
@@ -254,16 +276,11 @@ class Checker {
       }
       let isAsync = 0;
       if (nodes[selected].kind == NodeKind.AsyncMethod) { isAsync = 1; }
-      let session = new MethodBody {
-        source: source, words: tokenWords, tokens: tokens, nodes: nodes, members: fields, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {}, owner: "", resultType: entryType,
-        locals: new List<Local> {}, asynchronous: isAsync, active: 0, unsafeDepth: 0, genericBase: -1, statementStart: 0, methodIndex: -1, reason: "", offset: offset
-      };
-      session.indexMembers();
-      if (session.hooks("before", values) < 0) { return this.diagnostics.error(graph, file, session.location(), session.message()); }
-      if (session.lifecycle("open", values) < 0) { return this.diagnostics.error(graph, file, session.location(), session.message()); }
-      let value = session.check(body, values);
-      if (value < 0) { return this.diagnostics.error(graph, file, session.location(), session.message()); }
-      return value;
+      let syntax = new BodySyntax { source: source, words: tokenWords, tokens: tokens, reason: "", offset: offset };
+      let target = new BodyTarget { owner: "", entryIndex: selected, sequence: body,
+        resultType: entryType, asynchronous: isAsync };
+      let declarations = new List<int> {};
+      return this.bodies.check(graph, file, target, signatures, declarations, fields, nodes, syntax, values);
     }
     let stmt = nodes[nodes[body].right];
     if (stmt.kind != NodeKind.Return) {

@@ -1,0 +1,49 @@
+// Keep resource initializers, value expressions and standalone effects disjoint.
+object NativeSignature {
+  private inputs: string;
+  private output: string;
+
+  define(inputs: string, output: string): boolean {
+    this.inputs = inputs;
+    this.output = output;
+    return true;
+  }
+
+  arguments(): string { return this.inputs; }
+  result(): string { return this.output; }
+
+  resource(name: string): boolean {
+    if (name == "nx_io_open_text") { return this.define("string/int", "handle:IoFile"); }
+    if (name == "nx_io_write_text") { return this.define("string/string/int/boolean", "handle:IoFile"); }
+    if (name == "nx_io_open_read") { return this.define("string", "handle:IoFile"); }
+    if (name == "nx_io_open_write") { return this.define("string", "handle:IoFile"); }
+    if (name == "nx_io_list") { return this.define("string", "handle:IoFile"); }
+    if (name == "nx_io_mkdir") { return this.define("string", "handle:IoFile"); }
+    return false;
+  }
+
+  value(name: string): boolean {
+    if (name == "nx_bootstrap_emit") { return this.define("string/string/string/string/int", "int"); }
+    if (name == "nx_test_hits") { return this.define("int", "int"); }
+    if (name == "nx_test_status") { return this.define("", "double"); }
+    if (name == "nx_bootstrap_info") { return this.define("string/string/string", "string"); }
+    if (name == "nx_bootstrap_fs") { return this.define("string/string/string/int", "int"); }
+    if (name == "nx_bootstrap_link") { return this.define("string/string/int/string", "int"); }
+    if (name == "nx_path_canonical") { return this.define("string", "string"); }
+    if (name == "nx_io_size") { return this.define("handle:IoFile", "int"); }
+    if (name == "nx_io_read") { return this.define("handle:IoFile", "Array:u8:4096"); }
+    if (name == "nx_io_entry_name") { return this.define("handle:IoFile/int", "string"); }
+    if (name == "nx_io_entry_kind") { return this.define("handle:IoFile/int", "int"); }
+    return false;
+  }
+
+  effect(name: string): boolean {
+    if (name == "nx_test_hit") { return this.define("int", "void"); }
+    if (name == "nx_test_cover") { return this.define("int", "void"); }
+    if (name == "nx_test_fail") { return this.define("string", "void"); }
+    if (name == "nx_test_unstubbed") { return this.define("string", "void"); }
+    if (name == "nx_io_write") { return this.define("handle:IoFile/SliceU8", "void"); }
+    if (name == "nx_io_write_line") { return this.define("handle:IoFile/string", "void"); }
+    return false;
+  }
+}

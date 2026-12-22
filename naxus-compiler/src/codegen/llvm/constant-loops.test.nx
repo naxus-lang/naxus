@@ -1,0 +1,28 @@
+import { Test, Expect } from '@naxus/test';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { ConstantLoops } from './constant-loops.nx';
+
+class ConstantLoopsTest {
+  constructor(private loops: ConstantLoops) {}
+
+  @Test("constant loop bounds require short nonnegative literals")
+  integers() {
+    Expect.equal(this.loops.literal(new CheckedValue { op: "999999999", typeName: "int", left: -1, right: -1, binary: BinaryOp.None }, "int"), 999999999);
+    Expect.equal(this.loops.literal(new CheckedValue { op: "1000000000", typeName: "int", left: -1, right: -1, binary: BinaryOp.None }, "int"), -1);
+    Expect.equal(this.loops.literal(new CheckedValue { op: "-1", typeName: "int", left: -1, right: -1, binary: BinaryOp.None }, "int"), -1);
+    Expect.equal(this.loops.literal(new CheckedValue { op: "1x", typeName: "int", left: -1, right: -1, binary: BinaryOp.None }, "int"), -1);
+  }
+
+  @Test("only exact whole doubles can serve as bounds")
+  fraction() {
+    Expect.equal(this.loops.literal(new CheckedValue { op: "8.0", typeName: "double", left: -1, right: -1, binary: BinaryOp.None }, "double"), 8);
+    Expect.equal(this.loops.literal(new CheckedValue { op: "8.5", typeName: "double", left: -1, right: -1, binary: BinaryOp.None }, "double"), -1);
+  }
+
+  @Test("an operand reference or a different type rules out folding")
+  operand() {
+    Expect.equal(this.loops.literal(new CheckedValue { op: "7", typeName: "int", left: 1, right: -1, binary: BinaryOp.None }, "int"), -1);
+    Expect.equal(this.loops.literal(new CheckedValue { op: "7", typeName: "int", left: -1, right: -1, binary: BinaryOp.None }, "double"), -1);
+  }
+}

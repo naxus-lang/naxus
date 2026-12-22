@@ -1,0 +1,69 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { LocalScope } from '../local-scope.nx';
+import { JobExpansion } from '../job-expansion.nx';
+import { BinaryOp } from '../../../ir/binary-op.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+
+object TaskGroup {
+  private group: int;
+  private address: int;
+  private start: int;
+  private limit: int;
+  private one: int;
+
+  // Reserve the mapped input before the recursive check of the job expression.
+  beginMap(index: int, source: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    let call = nodes[index];
+    if (out[source].typeName != "List:int") { return syntax.fail(nodes, index, "expected int list"); }
+    let callback = syntax.single(nodes, call.right);
+    if (callback < 0) { return syntax.fail(nodes, index, "expected callback"); }
+    let lambda = nodes[callback];
+    if (lambda.kind != NodeKind.Lambda) { return syntax.fail(nodes, index, "expected lambda"); }
+    let key = syntax.single(nodes, lambda.left);
+    if (key < 0) { return syntax.fail(nodes, index, "expected loop variable"); }
+    let zero = ops.emit(out, "int", "0", -1, -1);
+    let one = ops.emit(out, "int", "1", -1, -1);
+    let limit = ops.emit(out, "int", "length", source, -1);
+    let counter = ops.emit(out, "int", "local", zero, -1);
+    let start = ops.emit(out, "void", "loop", -1, -1);
+    let pos = ops.emit(out, "int", "load", counter, -1);
+    ops.emit(out, "void", "test", start, ops.binary(out, "boolean", BinaryOp.Less, pos, limit));
+    let addr = ops.emit(out, "int", "address", source, pos);
+    this.address = addr;
+    this.start = start;
+    this.limit = limit;
+    this.one = one;
+    scope.bind(syntax.word(nodes, key), addr);
+    return lambda.right;
+  }
+
+  endMap(job: int, ops: BodyOperators, out: List<CheckedValue>): int {
+    let group = this.group;
+    let addr = this.address;
+    let pos = out[addr].right;
+    let counter = out[pos].left;
+    let zero = out[counter].left;
+    let start = this.start;
+    let limit = this.limit;
+    let one = this.one;
+    let projections = new JobExpansion { limit: 16 };
+    let projected = projections.projectJob(out, group, addr, job);
+    ops.emit(out, "int", "store", counter, ops.binary(out, "int", BinaryOp.Add, pos, one));
+    ops.emit(out, "void", "repeat", start, -1);
+    if (projected) { return group; }
+    ops.emit(out, "int", "task:wait", group, 0);
+    let list = ops.emit(out, "List:int", "list", 1, -1);
+    ops.emit(out, "int", "store", counter, zero);
+    let collect = ops.emit(out, "void", "loop", -1, -1);
+    let next = ops.emit(out, "int", "load", counter, -1);
+    ops.emit(out, "void", "test", collect, ops.binary(out, "boolean", BinaryOp.Less, next, limit));
+    let value = ops.emit(out, "int", "task:result", group, next);
+    ops.emit(out, "void", "push", list, value);
+    ops.emit(out, "int", "store", counter, ops.binary(out, "int", BinaryOp.Add, next, one));
+    ops.emit(out, "void", "repeat", collect, -1);
+    return list;
+  }
+}

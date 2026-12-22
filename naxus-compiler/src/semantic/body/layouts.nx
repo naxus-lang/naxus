@@ -1,3 +1,4 @@
+import { SignatureIndex } from './signature-index.nx';
 import { ImportEdge } from '../../source/import-edge.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { NativeBindings } from './native-bindings.nx';
@@ -93,15 +94,13 @@ class Layouts {
         if (members[k].typeName == edge.name) { used = true; }
       }
       if (used) {
-        let tokens = graph.tokens(edge.target);
-        let nodes = graph.nodes(edge.target);
-        let root = nodes.length() - 1;
-        if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
-        if (nodes[root].kind == NodeKind.Enum) {
+        let root = graph.declarationRoot(edge.target);
+        if (graph.nodeAt(edge.target, root).kind == NodeKind.Enum) {
           let scalar = true;
           for (let i = 0; i < root; i = i + 1) {
-            if (nodes[i].kind == NodeKind.Variant) {
-              if (nodes[i].left >= 0) { scalar = false; }
+            let item = graph.nodeAt(edge.target, i);
+            if (item.kind == NodeKind.Variant) {
+              if (item.left >= 0) { scalar = false; }
             }
           }
           if (scalar) { members.add(new Member { owner: "layout:tag", name: edge.name, typeName: "", position: 0 }); }
@@ -116,6 +115,12 @@ class Layouts {
     let category = graph.nodeAt(binding.target, top).kind;
     if (category == NodeKind.Class) { return true; }
     if (category == NodeKind.ExternBlock) { return true; }
+    // Object imports need only the declaration, even for a large body.
+    if (category == NodeKind.Object) {
+      let name = graph.declaration(binding.declaration).name;
+      members.add(new Member { owner: "import:object", name: name, typeName: "Object:" + name, position: binding.target });
+      return true;
+    }
     let source = graph.source(binding.target);
     let tokens = graph.tokens(binding.target);
     let nodes = graph.nodes(binding.target);
@@ -149,10 +154,6 @@ class Layouts {
         }
         root = target;
       }
-    }
-    if (nodes[root].kind == NodeKind.Object) {
-      let name = graph.declaration(binding.declaration).name;
-      members.add(new Member { owner: "import:object", name: name, typeName: "Object:" + name, position: binding.target });
     }
     let aggregate = nodes[root].kind == NodeKind.Struct;
     if (nodes[root].kind == NodeKind.Enum) { aggregate = true; }
@@ -237,10 +238,41 @@ class Layouts {
     return true;
   }
 
+  // Enum variants are independent of the importing method. Reuse only
+  // completed declarations within this check, never an importing scope.
+  collectMethods(graph: SourceGraph, file: int, members: List<Member>, signatures: SignatureIndex): boolean {
+    for (let edge = graph.firstImport(file); edge >= 0; edge = graph.nextImport(edge)) {
+      let binding = graph.edge(edge);
+      let id = binding.target;
+      if (graph.nodeAt(id, graph.declarationRoot(id)).kind == NodeKind.Enum) {
+        let owner = graph.declaration(binding.declaration).name;
+        let seen = false;
+        for (let j = 0; j < members.length(); j = j + 1) {
+          if (members[j].owner == owner) { seen = true; j = members.length(); }
+        }
+        if (seen == false) {
+          if (signatures.restore(id, owner, members) == false) {
+            let start = members.length();
+            if (this.imported(graph, binding, members) == false) { return false; }
+            let empty = new List<Member> {};
+            signatures.save(id, owner, empty, members, start, true);
+          }
+        }
+      } else {
+        if (this.imported(graph, binding, members) == false) { return false; }
+      }
+    }
+    return this.complete(graph, file, members);
+  }
+
   collect(graph: SourceGraph, file: int, members: List<Member>): boolean {
     for (let edge = graph.firstImport(file); edge >= 0; edge = graph.nextImport(edge)) {
       if (this.imported(graph, graph.edge(edge), members) == false) { return false; }
     }
+    return this.complete(graph, file, members);
+  }
+
+  complete(graph: SourceGraph, file: int, members: List<Member>): boolean {
     let limit = members.length();
     for (let k = 0; k < limit; k = k + 1) {
       let row = members[k];

@@ -1,0 +1,103 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Member } from '../member.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { FieldSource } from './field-source.nx';
+
+object AggregateInit {
+  private kind: string;
+  private isObject: int;
+  private count: int;
+
+  width(): int { return this.count; }
+
+  begin(index: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let kind = this.kind;
+    let objectType = "Object:" + kind;
+    let size = table.width(members, objectType);
+    if (size > 0) { this.isObject = 1; kind = objectType; this.kind = kind; }
+    else { size = table.width(members, kind); }
+    if (kind == "int") { return syntax.fail(nodes, index, "expected struct"); }
+    if (size < 1) { return syntax.fail(nodes, index, "unsupported struct " + kind); }
+    let operation = "row";
+    if (this.isObject == 1) { operation = "object"; }
+    let words = size;
+    if (this.isObject == 1) {
+      let storage = table.member(members, "storage", kind);
+      if (storage >= 0) { words = members[storage].position; }
+    }
+    this.count = size;
+    return ops.emit(out, kind, operation, words, -1);
+  }
+
+  // The consumed suffix stores member indices. Compare those instead of
+  // decoding field names again for every preceding initializer.
+  resolve(fields: List<int>, k: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>): int {
+    let field = fields[k];
+    let tag = table.member(members, this.kind, syntax.word(nodes, field));
+    if (tag < 0) { return syntax.fail(nodes, field, "unknown field"); }
+    for (let p = k + 1; p < fields.length(); p = p + 1) {
+      if (fields[p] == tag) { return syntax.fail(nodes, field, "duplicate field"); }
+    }
+    fields[k] = tag;
+    return tag;
+  }
+
+  takeList(field: int, value: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, out: List<CheckedValue>): int {
+    if (out[value].op != "load") { return syntax.fail(nodes, field, "expected owned list"); }
+    let slot = out[value].left;
+    if (out[slot].op != "local") { return syntax.fail(nodes, field, "cannot move borrowed list"); }
+    if (out[out[slot].left].op == "parameter") { return syntax.fail(nodes, field, "cannot move list parameter"); }
+    // The list and its enclosing object share the same cleanup frame.
+    for (let j = 0; j < scope.size(); j = j + 1) {
+      if (scope.slot(j) == slot) {
+        scope.consume(j, syntax.word(nodes, nodes[field].left));
+      }
+    }
+    return value;
+  }
+
+  store(current: int, field: int, member: Member, value: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    let row = current;
+    if (out[value].typeName != member.typeName) { return syntax.fail(nodes, field, "field type mismatch"); }
+    if (this.isObject == 1) {
+      if (out[value].typeName.startsWith("Object:")) {
+        if (out[value].op != "service") {
+          if (out[value].op != "load") { return syntax.fail(nodes, field, "expected local object"); }
+          let original = out[value].left;
+          if (out[original].op != "local") { return syntax.fail(nodes, field, "cannot move a field"); }
+          if (out[out[original].left].op == "parameter") { return syntax.fail(nodes, field, "cannot move a borrow"); }
+          scope.replaceSlot(original, -2);
+        }
+      }
+      let address = ops.emit(out, out[value].typeName, "object address", row, member.position);
+      ops.emit(out, out[value].typeName, "store", address, value);
+    } else {
+      let slot = ops.emit(out, this.kind, "field slot", row, member.position);
+      row = ops.emit(out, this.kind, "insert", slot, value);
+    }
+    return row;
+  }
+
+  // Return the initialization rule before entering a child expression.
+  initializer(field: int, member: Member, nodes: List<Node>, syntax: BodySyntax): FieldSource {
+    if (member.typeName == "handle:IoFile") { return FieldSource.File; }
+    let list = member.typeName.startsWith("List:");
+    let owned = list;
+    if (member.typeName.startsWith("Array:u8:")) { owned = true; }
+    let kind = nodes[nodes[field].left].kind;
+    if (kind == NodeKind.New) {
+      if (owned) { return FieldSource.Construct; }
+    } else {
+      if (list) {
+        if (kind != NodeKind.Atom) { syntax.fail(nodes, field, "expected owned list"); return FieldSource.Invalid; }
+        return FieldSource.Transfer;
+      }
+    }
+    return FieldSource.Expression;
+  }
+}

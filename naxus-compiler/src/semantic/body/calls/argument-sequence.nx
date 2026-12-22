@@ -1,0 +1,91 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { AtomicCall } from '../atomic-call.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { OperandFrame } from '../evaluation/operand-frame.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { FactoryProjection } from './factory-projection.nx';
+
+object ArgumentSequence {
+  private index: int;
+  private args: List<int>;
+  private cursor: int;
+  private logs: List<int>;
+  private atomicCall: AtomicCall;
+
+  log(value: int, request: EvaluationRequest, nodes: List<Node>, syntax: BodySyntax, table: MemberTable,
+      operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (value < 0) {
+      let tail = nodes[this.index].right;
+      if (tail < 0) { return request.done(syntax.fail(nodes, this.index, "missing argument")); }
+      syntax.arguments(nodes, tail, this.args);
+      this.cursor = this.args.length();
+    } else {
+      let printable = operators.printable(table, value, out);
+      if (printable < 0) { return request.done(syntax.fail(nodes, this.index, operators.message())); }
+      this.logs.add(printable);
+    }
+    if (this.cursor > 0) {
+      this.cursor = this.cursor - 1;
+      return request.expr(this.args[this.cursor]);
+    }
+    for (let k = 0; k < this.logs.length(); k = k + 1) { operators.emit(out, "void", "log", this.logs[k], -1); }
+    return request.done(out.length() - 1);
+  }
+
+  project(factory: int, value: int, frame: OperandFrame, request: EvaluationRequest, nodes: List<Node>,
+      syntax: BodySyntax, table: MemberTable, members: List<Member>, out: List<CheckedValue>): EvaluationStep {
+    let call = nodes[this.index].left;
+    if (value < 0) {
+      let projection = new FactoryProjection { index: this.index, call: call };
+      let position = projection.select(factory, this.args, nodes, syntax, table, members);
+      if (position < 0) { return request.done(-1); }
+      frame.saveFirst(position);
+      this.cursor = this.args.length();
+    } else {
+      let kind = out[value].typeName;
+      if (frame.typeName() == "") {
+        frame.saveType(kind);
+        if (kind.contains(":")) { return request.done(syntax.fail(nodes, call, "expected scalar factory argument")); }
+        if (table.scalarField(members, kind) == false) { return request.done(syntax.fail(nodes, call, "expected scalar factory argument")); }
+      }
+      if (kind != frame.typeName()) { return request.done(syntax.fail(nodes, call, "factory argument mismatch")); }
+      if (frame.first() == this.args.length() - this.cursor - 1) { frame.saveSecond(value); }
+    }
+    if (this.cursor == 0) { return request.done(frame.second()); }
+    this.cursor = this.cursor - 1;
+    return request.expr(this.args[this.cursor]);
+  }
+
+  atomic(slot: int, value: int, frame: OperandFrame, request: EvaluationRequest, statementStart: int,
+      nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (value < 0) {
+      syntax.arguments(nodes, nodes[this.index].right, this.args);
+      let extra = this.atomicCall.prepare(syntax, nodes, this.args, statementStart);
+      if (extra < 0) { return request.done(-1); }
+      frame.saveFirst(extra);
+      this.cursor = this.args.length();
+    } else {
+      if (out[value].typeName != out[slot].typeName) { return request.done(this.atomicCall.mismatch(syntax, statementStart)); }
+      frame.saveSecond(operators.emit(out, "void", "argument", value, frame.second()));
+    }
+    if (this.cursor > frame.first()) {
+      this.cursor = this.cursor - 1;
+      return request.expr(this.args[this.cursor]);
+    }
+    return request.done(operators.emit(out, this.atomicCall.resultType(), this.atomicCall.instruction(), slot, frame.second()));
+  }
+
+  next(action: EvaluationAction, argument: int, value: int, frame: OperandFrame, request: EvaluationRequest,
+      statementStart: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>,
+      operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (action == EvaluationAction.Log) { return this.log(value, request, nodes, syntax, table, operators, out); }
+    if (action == EvaluationAction.Atomic) { return this.atomic(argument, value, frame, request, statementStart, nodes, syntax, operators, out); }
+    return this.project(argument, value, frame, request, nodes, syntax, table, members, out);
+  }
+}

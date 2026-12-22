@@ -1,0 +1,45 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Member } from '../member.nx';
+
+object JsonCall {
+  private index: int;
+
+  peek(text: string, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    if (text != "peekDecodeOk") { return syntax.fail(nodes, index, "unknown JSON operation"); }
+    if (nodes[index].right >= 0) { return syntax.fail(nodes, index, "expected no arguments"); }
+    let previous = out.length() - 1;
+    if (previous >= 0) {
+      if (out[previous].op == "local") { previous = out[previous].left; }
+      if (previous >= 0) {
+        if (out[previous].op == "json:decode") { return ops.emit(out, "boolean", "json:ok", previous, -1); }
+      }
+    }
+    return syntax.fail(nodes, index, "expected preceding decode");
+  }
+
+  decode(kind: string, input: int, nodes: List<Node>, syntax: BodySyntax, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let row = kind.substring(5, kind.length());
+    if (out[input].typeName != "string") { return syntax.fail(nodes, index, "expected JSON string"); }
+    let chain = -1;
+    let owns = false;
+    for (let j = members.length() - 1; j >= 0; j = j - 1) {
+      let member = members[j];
+      if (member.owner == row) {
+        if (member.typeName == "string") { owns = true; }
+        else {
+          if (member.typeName != "int") {
+            if (member.typeName != "double") { return syntax.fail(nodes, index, "unsupported JSON field"); }
+          }
+        }
+        chain = ops.emit(out, member.typeName, "json key:" + member.name, -1, chain);
+      }
+    }
+    if (owns == false) { return syntax.fail(nodes, index, "expected a string-bearing record"); }
+    return ops.emit(out, kind, "json:decode", input, chain);
+  }
+}

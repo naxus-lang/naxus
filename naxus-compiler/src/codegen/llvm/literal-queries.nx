@@ -62,6 +62,17 @@ class LiteralQueries {
     return "false";
   }
 
+  // Use a small scalar table only for an immutable literal inside a loop.
+  // source() rejects reassignment and any escape through the local slot.
+  scalarSource(values: List<CheckedValue>, v: CheckedValue): int {
+    let index = this.source(values, v.left);
+    let raw = values[index].op;
+    if (raw.startsWith("literal:") == false) { return -1; }
+    if (raw.length() <= 8) { return -1; }
+    if (raw.length() > 72) { return -1; }
+    return index;
+  }
+
   query(values: List<CheckedValue>, v: CheckedValue): string {
     let raw = values[this.source(values, v.left)].op;
     if (raw.startsWith("literal:") == false) { return ""; }

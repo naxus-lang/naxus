@@ -1,0 +1,24 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+
+// A service resolves only against an active scope of the declared type.
+object ScopedService {
+  private index: int;
+
+  resolve(scope: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let node = nodes[index];
+    if (scope < 0) { return syntax.fail(nodes, index, "expected active scope"); }
+    let packed = nodes[node.right];
+    if (packed.left >= 0) { return syntax.fail(nodes, index, "unexpected arguments"); }
+    let ty = "Object:" + syntax.typeName(nodes, packed.right);
+    let info = table.member(members, "scope", ty);
+    if (info < 0) { return syntax.fail(nodes, index, "unknown scoped service"); }
+    if (out[scope].typeName != "Scope:" + members[info].typeName) { return syntax.fail(nodes, index, "different scope"); }
+    return operators.emit(out, ty, "pointer", scope, -1);
+  }
+}

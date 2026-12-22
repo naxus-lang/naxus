@@ -1,0 +1,3 @@
+name = "alternate"
+version = "1"
+entry = "other/main.nx"

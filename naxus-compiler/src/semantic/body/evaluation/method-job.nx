@@ -1,0 +1,16 @@
+// One method owns a disjoint [offset, end) range in the instruction list.
+// Parameters < 0 selects the return-only path after a general prefix.
+struct MethodJob {
+  file: int;
+  method: int;
+  first: int;
+  offset: int;
+  end: int;
+  parameters: int;
+  result: int;
+  // Exclusive instruction offset after the last operation that may
+  // fail. Resolution failures can extend this range after planning.
+  validationEnd: int;
+  firstStep: int;
+  endStep: int;
+}

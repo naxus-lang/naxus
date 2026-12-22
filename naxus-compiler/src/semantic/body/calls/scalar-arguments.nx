@@ -1,0 +1,81 @@
+import { OperandFrame } from '../evaluation/operand-frame.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { RegionScope } from '../values/region-scope.nx';
+import { DecimalCall } from './decimal-call.nx';
+import { KvCall } from './kv-call.nx';
+import { TextCall } from './text-call.nx';
+
+// String, decimal, pool and Kv calls have at most two evaluated operands.
+// Preserve the first value while the evaluator handles a nested second one.
+object ScalarArguments {
+  private request: EvaluationRequest;
+
+  next(index: int, target: int, frame: OperandFrame, value: int, nodes: List<Node>, syntax: BodySyntax,
+      operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let name = syntax.word(nodes, index);
+    let args = nodes[index].right;
+    if (target < 0) {
+      let kv = new KvCall { index: index };
+      if (value < 0) {
+        let key = kv.first(name, nodes, syntax);
+        if (key < 0) { return this.request.done(-1); }
+        return this.request.expr(key);
+      }
+      if (frame.first() < 0) {
+        if (kv.checkKey(name, value, nodes, syntax, out) < 0) { return this.request.done(-1); }
+        if (name != "set") { return this.request.done(kv.finish(name, value, -1, nodes, syntax, operators, out)); }
+        frame.saveFirst(value);
+        return this.request.expr(nodes[args].right);
+      }
+      return this.request.done(kv.finish(name, frame.first(), value, nodes, syntax, operators, out));
+    }
+    if (out[target].op == "region:open") {
+      if (value < 0) {
+        let arg = syntax.single(nodes, args);
+        if (arg < 0) { return this.request.done(syntax.fail(nodes, index, "expected pool argument")); }
+        return this.request.expr(arg);
+      }
+      let region = new RegionScope { index: index, kind: "", args: -1, region: -1 };
+      return this.request.done(region.apply(name, target, value, nodes, syntax, operators, out));
+    }
+    if (out[target].typeName == "decimal") {
+      let decimal = new DecimalCall { index: index, mode: frame.typeName(), divisor: -1 };
+      if (value < 0) {
+        frame.saveSecond(decimal.prepare(nodes, syntax));
+        frame.saveType(decimal.roundingMode());
+        if (frame.second() < 0) { return this.request.done(-1); }
+        if (decimal.operand() >= 0) { return this.request.expr(decimal.operand()); }
+        frame.saveFirst(operators.emit(out, "decimal", "literal:1", -1, -1));
+        return this.request.expr(frame.second());
+      }
+      if (frame.first() < 0) {
+        if (out[value].typeName != "decimal") { return this.request.done(syntax.fail(nodes, index, "expected decimal divisor")); }
+        frame.saveFirst(value);
+        return this.request.expr(frame.second());
+      }
+      return this.request.done(decimal.finish(target, frame.first(), value, nodes, syntax, operators, out));
+    }
+    let text = new TextCall { index: index, method: name };
+    if (value < 0) {
+      let count = text.arity(nodes, syntax);
+      if (count < 0) { return this.request.done(-1); }
+      if (count == 2) {
+        frame.saveSecond(nodes[args].right);
+        return this.request.expr(nodes[nodes[args].left].right);
+      }
+      if (count == 1) { return this.request.expr(nodes[args].right); }
+    }
+    if (frame.second() >= 0) {
+      frame.saveFirst(value);
+      let tail = frame.second();
+      frame.saveSecond(-1);
+      return this.request.expr(tail);
+    }
+    return this.request.done(text.apply(target, frame.first(), value, nodes, syntax, operators, out));
+  }
+}

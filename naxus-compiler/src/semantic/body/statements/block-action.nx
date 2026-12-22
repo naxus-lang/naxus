@@ -1,0 +1,10 @@
+enum BlockAction {
+  Visit;
+  Restore;
+  EndUnsafe;
+  Else;
+  EndIf;
+  TestLoop;
+  StepLoop;
+  FinishLoop;
+}

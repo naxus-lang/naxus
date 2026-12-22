@@ -1,0 +1,9 @@
+import { Spec, Expect, TestApp } from '@naxus/test';
+
+class WorkersSpec {
+  @Spec("reject a parse worker count above the supported maximum")
+  workers() {
+    Expect.equal(TestApp.exitCode(), 2);
+    Expect.equal(TestApp.stdout(), "");
+  }
+}

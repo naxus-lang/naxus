@@ -1,0 +1,41 @@
+import { Process } from '@naxus/process/process';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { Errors } from '../../diagnostic/errors.nx';
+import { Host } from '../../native/host.nx';
+import { ProjectCli } from '../project-cli.nx';
+import { SyntaxCache } from '../../source/syntax-cache.nx';
+import { Token } from '../../syntax/lexer/token.nx';
+import { Node } from '../../syntax/ast/node.nx';
+
+class App {
+  constructor(private process: Process, private errors: Errors, private host: Host, private project: ProjectCli) {}
+
+  request(syntax: SyntaxCache): int {
+    let args = this.process.args();
+    return this.project.request(args, syntax);
+  }
+
+  generation(limit: int): int {
+    let syntax = new SyntaxCache {
+      keys: new List<string> {}, index: new List<int> {}, offsets: new List<int> {}, tokens: new List<Token> {}, nodes: new List<Node> {},
+      limit: limit, used: 0, hits: 0, misses: 0
+    };
+    for (let i = 0; i < 256; i = i + 1) {
+      if (this.host.perform("next", "", "", 0) != 0) { return 0; }
+      syntax.resetCounts();
+      let status = this.request(syntax);
+      this.host.perform("hits", "", "", syntax.reused());
+      this.host.perform("misses", "", "", syntax.parsed());
+      this.host.perform("reply", "", "", status);
+      if (syntax.full()) { return 1; }
+    }
+    return 1;
+  }
+
+  @UseInterceptor(Errors)
+  run() {
+    let limit = this.host.perform("budget", "", "", 0);
+    for (; this.generation(limit) != 0; ) {}
+    return 0.0;
+  }
+}

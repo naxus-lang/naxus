@@ -1,0 +1,57 @@
+import { SourceGraph } from '../../../source/source-graph.nx';
+import { MethodStep } from './method-step.nx';
+
+// Short ASCII identifiers are packed. Longer spellings use negative interned
+// keys. Equal keys do not imply that a declaration is visible.
+object MethodSymbols {
+  private names: List<string>;
+
+  ordinal(name: string): int {
+    for (let i = 0; i < this.names.length(); i = i + 1) {
+      if (this.names[i] == name) { return i; }
+    }
+    return this.names.length();
+  }
+
+  declare(name: string): boolean {
+    if (this.ordinal(name) < this.names.length()) { return false; }
+    this.names.add(name);
+    return true;
+  }
+
+  intern(name: string): int {
+    let index = this.ordinal(name);
+    if (index == this.names.length()) { this.names.add(name); }
+    return -1 - index;
+  }
+
+  // A straight-line scope only grows and cannot shadow an earlier local.
+  // Reuse the first lookup, including its original visibility boundary.
+  load(key: int, start: int, end: int, loads: List<int>, steps: List<MethodStep>): int {
+    for (let j = 0; j < loads.length(); j = j + 2) {
+      if (loads[j] == key) { return loads[j + 1]; }
+    }
+    let slot = steps.length();
+    steps.add(new MethodStep { op: 5, left: key, right: end, cursor: start });
+    loads.add(key);
+    loads.add(slot);
+    return slot;
+  }
+
+  bind(key: int, slot: int, start: int, bindings: List<int>): boolean {
+    for (let b = start; b < bindings.length(); b = b + 2) {
+      if (bindings[b] == key) { return false; }
+    }
+    bindings.add(key);
+    bindings.add(slot);
+    return true;
+  }
+
+  parameters(graph: SourceGraph, file: int, signature: int): List<int> {
+    let indices = new List<int> {};
+    for (let n = graph.nodeAt(file, signature).left; n >= 0; n = graph.nodeAt(file, n).left) {
+      indices.add(graph.nodeAt(file, n).right);
+    }
+    return indices;
+  }
+}

@@ -1,0 +1,12 @@
+import { BlockAction } from './block-action.nx';
+
+// Visit records a statement index. For continuations the index identifies
+// the parent statement, and label identifies its IR branch or loop header.
+struct BlockStep {
+  action: BlockAction;
+  index: int;
+  depth: int;
+  label: int;
+  saved: int;
+  offset: int;
+}

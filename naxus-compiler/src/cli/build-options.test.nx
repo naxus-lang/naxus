@@ -1,0 +1,52 @@
+import { Test, Expect } from '@naxus/test';
+import { BuildOptions } from './build-options.nx';
+
+class BuildOptionsTest {
+  constructor(private parser: BuildOptions) {}
+
+  @Test("run preserves the argument boundary even before a compiler flag")
+  arguments() {
+    let args = new List<string> {};
+    args.add("run"); args.add("--"); args.add("--release");
+    let options = new List<string> {};
+    let build = this.parser.parse(args, options);
+    Expect.equal(build.status, 0);
+    Expect.equal(build.mode, "debug");
+    Expect.equal(options[0], "/arguments");
+    Expect.equal(options[1], "2");
+  }
+
+  @Test("split defaults to hash and rejects an incremental request")
+  split() {
+    let args = new List<string> {};
+    args.add("compile"); args.add("main.nx"); args.add("--emit-units"); args.add("2"); args.add("-o"); args.add("units");
+    let options = new List<string> {};
+    let build = this.parser.parse(args, options);
+    Expect.equal(build.status, 0);
+    Expect.equal(build.policy, "hash");
+    Expect.equal(build.count, 2);
+    args.add("--incremental");
+    let invalid = this.parser.parse(args, options);
+    Expect.equal(invalid.status, 2);
+  }
+
+  @Test("worker limits are explicit and may occur only once")
+  workers() {
+    let args = new List<string> {};
+    let options = new List<string> {};
+    args.add("check"); args.add("--workers");
+    Expect.equal(this.parser.parse(args, options).status, 2);
+    args.add("0");
+    Expect.equal(this.parser.parse(args, options).status, 2);
+    let large = new List<string> {};
+    large.add("check"); large.add("--workers"); large.add("65");
+    Expect.equal(this.parser.parse(large, options).status, 2);
+    let valid = new List<string> {};
+    valid.add("check"); valid.add("--workers"); valid.add("64");
+    Expect.equal(this.parser.parse(valid, options).status, 0);
+    Expect.equal(options[0], "/workers");
+    Expect.equal(options[1], "64");
+    valid.add("--workers"); valid.add("1");
+    Expect.equal(this.parser.parse(valid, options).status, 2);
+  }
+}

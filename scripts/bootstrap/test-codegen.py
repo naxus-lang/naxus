@@ -194,6 +194,24 @@ def check_compact_ir(binary, tmp):
     runtime = ROOT / "runtime"
     rt = runtime / "naxus_rt.c"
     main = tmp / "main.nx"
+    # Dynamic scalar indices must preserve Unicode, both bounds, and
+    # reassignment through the same slot, even after a previous lookup.
+    source = """class App { run() {
+      let text = "A東𐐀";
+      for (let i = -1; i < 4; i = i + 1) {
+        console.log(text.codePointAt(i));
+      }
+      return 0.0;
+    } }"""
+    main.write_text(source)
+    ir = execute(binary, main, tmp, "scalar-loop", 0, "-1\n65\n26481\n66560\n-1\n", rt)
+    assert "@scalars." in ir
+    main.write_text(source.replace("console.log", 'if (i == 1) { text = "🦉B"; } console.log'))
+    dynamic = execute(binary, main, tmp, "scalar-mutation", 0, "-1\n65\n66\n-1\n-1\n", rt)
+    assert "call i64 @naxus_string_code_point_at" in dynamic
+    main.write_text(source.replace("A東𐐀", ""))
+    execute(binary, main, tmp, "scalar-empty", 0, "-1\n" * 5, rt)
+
     main.write_text("""class App { run() {
       let values = new Subject<int>();
       values.subscribe(x => console.log(x));
@@ -753,6 +771,29 @@ class App {
     assert "private unnamed_addr constant" in ir
 
 
+def check_nested_continuations(binary, tmp):
+    # Each loop has its own increment. Each branch must resume after the
+    # selected block, even when it has a terminating sibling.
+    main = tmp / "main.nx"
+    body = "total = total + 1;"
+    for i in reversed(range(32)):
+        if i % 2:
+            body = f"for (let i{i} = 0; i{i} < 1; i{i} = i{i} + 1) {{ {body} }}"
+        else:
+            body = f"if (total >= 0) {{ {body} }} else {{ return 90.0; }} total = total + 1;"
+    source = "class App { run() { let total = 0; " + body + " return double(total); } }"
+    main.write_text(source)
+    execute(binary, main, tmp, "nested", 17, "", ROOT / "runtime/naxus_rt.c")
+
+    # The first failure must stop the walk before a later bad expression.
+    main.write_text(source.replace("total + 1", "firstMissing", 1)
+                    .replace("double(total)", "double(secondMissing)"))
+    ir = tmp / "invalid-nested.ll"
+    result = run(binary, "compile", main, ROOT / "packages", ir, status=1)
+    assert "firstMissing" in result and "secondMissing" not in result, result
+    assert not ir.exists()
+
+
 def check_index_collisions(binary, tmp):
     # Both ends of each lookup chain have identical lengths and suffixes.
     # Four entries per receiver also exercise the large member table.
@@ -822,5 +863,6 @@ if __name__ == "__main__":
             check_decimal_indices(binary, Path(tmp).resolve())
             check_signatures(binary, Path(tmp).resolve())
             check_service_templates(binary, Path(tmp).resolve())
+            check_nested_continuations(binary, Path(tmp).resolve())
             check_index_collisions(binary, Path(tmp).resolve())
         print(f"{profile}: llvm-as, native O0/O2, DI, diagnostics and no IR on failure passed")

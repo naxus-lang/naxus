@@ -1,0 +1,60 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+
+object DecimalCall {
+  private index: int;
+  private mode: string;
+  private divisor: int;
+
+  rounding(name: string): string {
+    if (name == "HalfUp") { return "1"; }
+    if (name == "HalfEven") { return "2"; }
+    if (name == "Down") { return "3"; }
+    if (name == "Up") { return "4"; }
+    if (name == "Floor") { return "5"; }
+    if (name == "Ceiling") { return "6"; }
+    if (name == "HalfDown") { return "7"; }
+    return "";
+  }
+
+  // A round call uses an implicit divisor. Validate the entire shape first.
+  prepare(nodes: List<Node>, syntax: BodySyntax): int {
+    let index = this.index;
+    let method = syntax.word(nodes, index);
+    let last = nodes[index].right;
+    if (last < 0) { return syntax.fail(nodes, index, "missing rounding mode"); }
+    let rounding = nodes[last].right;
+    let field = nodes[rounding];
+    if (field.kind != NodeKind.Field) { return syntax.fail(nodes, index, "expected RoundingMode"); }
+    if (syntax.word(nodes, field.left) != "RoundingMode") { return syntax.fail(nodes, index, "expected RoundingMode"); }
+    let name = syntax.word(nodes, rounding);
+    let mode = this.rounding(name);
+    if (mode == "") { return syntax.fail(nodes, index, "invalid rounding mode"); }
+    let places = nodes[last].left;
+    if (places < 0) { return syntax.fail(nodes, index, "missing precision"); }
+    let first = nodes[places].left;
+    let scale = nodes[places].right;
+    this.mode = mode;
+    if (method == "round") {
+      if (first >= 0) { return syntax.fail(nodes, index, "round expects two arguments"); }
+      return scale;
+    }
+    if (method != "divide") { return syntax.fail(nodes, index, "unknown decimal method"); }
+    if (first < 0) { return syntax.fail(nodes, index, "missing divisor"); }
+    if (nodes[first].left >= 0) { return syntax.fail(nodes, index, "divide expects three arguments"); }
+    this.divisor = nodes[first].right;
+    return scale;
+  }
+
+  roundingMode(): string { return this.mode; }
+  operand(): int { return this.divisor; }
+
+  finish(target: int, divisor: int, scale: int, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {
+    if (out[scale].typeName != "int") { return syntax.fail(nodes, this.index, "expected integer scale"); }
+    let args = ops.emit(out, "void", "range", divisor, scale);
+    return ops.emit(out, "decimal", "dec:round" + this.mode, target, args);
+  }
+}

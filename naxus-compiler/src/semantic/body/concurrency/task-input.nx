@@ -1,0 +1,32 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { OperandFrame } from '../evaluation/operand-frame.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { TaskCall } from './task-call.nx';
+
+object TaskInput {
+  private index: int;
+  private group: int;
+
+  next(stream: boolean, frame: OperandFrame, value: int, request: EvaluationRequest, nodes: List<Node>, syntax: BodySyntax,
+      table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let index = this.index;
+    let task = new TaskCall { group: this.group };
+    if (value < 0) {
+      let target = task.target(index, stream, nodes, syntax, table, members);
+      if (target < 0) { return request.done(-1); }
+      frame.saveFirst(target);
+      if (nodes[index].right >= 0) {
+        let item = syntax.single(nodes, nodes[index].right);
+        if (item < 0) { return request.done(syntax.fail(nodes, index, "expected one argument")); }
+        return request.expr(item);
+      }
+    }
+    return request.done(task.queue(index, frame.first(), value, nodes, syntax, table, members, operators, out));
+  }
+}

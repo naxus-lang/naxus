@@ -1,0 +1,9 @@
+// The entry supplies a single sequence. For receivers the declaration
+// list drives evaluation and entryIndex excludes an optional entry method.
+struct BodyTarget {
+  owner: string;
+  entryIndex: int;
+  sequence: int;
+  resultType: string;
+  asynchronous: int;
+}

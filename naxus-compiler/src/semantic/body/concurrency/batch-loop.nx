@@ -1,0 +1,67 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
+
+// A synchronous numeric forEach can scan one immutable List<int>.
+// The only writable locations are fields of the current job. Reject
+// calls, new storage, aliases and nested loops before lowering the body.
+object BatchLoop {
+  private parameter: string;
+  private input: string;
+
+  capture(): string { return this.input; }
+
+  field(node: Node, nodes: List<Node>, syntax: BodySyntax): boolean {
+    if (node.kind != NodeKind.Field) { return false; }
+    if (nodes[node.left].kind != NodeKind.Atom) { return false; }
+    if (syntax.word(nodes, node.left) == this.parameter) { return true; }
+    return false;
+  }
+
+  value(index: int, nodes: List<Node>, syntax: BodySyntax): boolean {
+    let node = nodes[index];
+    if (node.kind == NodeKind.Atom) { return syntax.token(node.token).kind == TokenKind.Integer; }
+    if (node.kind == NodeKind.Index) {
+      if (nodes[node.left].kind != NodeKind.Atom) { return false; }
+      let name = syntax.word(nodes, node.left);
+      if (name == this.parameter) { return false; }
+      if (this.input == "") { this.input = name; }
+      if (name != this.input) { return false; }
+      return this.value(node.right, nodes, syntax);
+    }
+    if (node.kind != NodeKind.Binary) { return this.field(node, nodes, syntax); }
+    if (this.value(node.left, nodes, syntax) == false) { return false; }
+    return this.value(node.right, nodes, syntax);
+  }
+
+  body(block: int, nodes: List<Node>, syntax: BodySyntax): boolean {
+    if (nodes[block].kind != NodeKind.Block) { return false; }
+    for (let n = nodes[block].left; n >= 0; n = nodes[n].left) {
+      let item = nodes[nodes[n].right];
+      if (item.kind == NodeKind.If) {
+        let arms = nodes[item.right];
+        if (arms.right >= 0) { return false; }
+        if (this.value(item.left, nodes, syntax) == false) { return false; }
+        if (this.body(arms.left, nodes, syntax) == false) { return false; }
+      } else {
+        if (item.kind != NodeKind.Statement) { return false; }
+        let assign = nodes[item.left];
+        if (assign.kind != NodeKind.Assign) { return false; }
+        if (this.field(nodes[assign.left], nodes, syntax) == false) { return false; }
+        if (this.value(assign.right, nodes, syntax) == false) { return false; }
+      }
+    }
+    return true;
+  }
+
+  accepts(loop: Node, nodes: List<Node>, syntax: BodySyntax): boolean {
+    let header = nodes[loop.left];
+    let test = nodes[header.right];
+    if (header.left >= 0) { return false; }
+    if (test.left < 0) { return false; }
+    if (test.right >= 0) { return false; }
+    if (this.value(test.left, nodes, syntax) == false) { return false; }
+    return this.body(loop.right, nodes, syntax);
+  }
+}

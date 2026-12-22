@@ -1,0 +1,44 @@
+import { MethodContract } from './method-contract.nx';
+import { BodyOperators } from './body-operators.nx';
+import { BodySyntax } from './body-syntax.nx';
+import { LocalScope } from './local-scope.nx';
+import { MemberTable } from './member-table.nx';
+import { Member } from './member.nx';
+import { Node } from '../../syntax/ast/node.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+
+// One declaration's signature and output range. Only the ordered caller
+// may publish an inferred result, after successful body evaluation.
+object MethodBoundary {
+  private index: int;
+  private signature: int;
+  private start: int;
+
+  open(owner: string, contract: MethodContract, nodes: List<Node>, syntax: BodySyntax,
+      table: MemberTable, members: List<Member>, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let info = contract.signature(table, members, index);
+    if (info < 0) { return syntax.fail(nodes, index, contract.message()); }
+    let expected = members[info].typeName;
+    if (contract.validate(table, members, nodes, nodes[index], expected) < 0) {
+      return syntax.fail(nodes, index, contract.message());
+    }
+    let name = owner + "." + syntax.word(nodes, index);
+    this.signature = info;
+    this.start = ops.emit(out, expected, "method:" + name.substring(7, name.length()) + members[info].name, -1, -1);
+    if (contract.recovery(table, members, index, expected, ops, out) < 0) {
+      return syntax.fail(nodes, index, contract.message());
+    }
+    if (contract.parameters(table, members, info, scope, ops, out) < 0) {
+      return syntax.fail(nodes, index, contract.message());
+    }
+    return info;
+  }
+
+  close(contract: MethodContract, members: List<Member>, resultType: string, result: int, ops: BodyOperators, out: List<CheckedValue>): int {
+    if (members[this.signature].typeName == "") {
+      contract.publish(members, this.signature, resultType, out, this.start);
+    }
+    return ops.emit(out, resultType, "finish", this.start, result);
+  }
+}

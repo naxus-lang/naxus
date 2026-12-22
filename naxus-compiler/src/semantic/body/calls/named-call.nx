@@ -1,0 +1,8 @@
+enum NamedCall {
+  Invalid;
+  Native;
+  Foreign;
+  Strings;
+  File;
+  Builtin;
+}

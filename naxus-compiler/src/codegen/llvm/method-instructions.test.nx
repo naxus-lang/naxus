@@ -1,0 +1,28 @@
+import { Test, Expect } from '@naxus/test';
+import { MethodInstructions } from './method-instructions.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+
+class MethodInstructionsTest {
+  constructor(private code: MethodInstructions) {}
+
+  @Test("operand-only values do not hide instructions without a left operand")
+  operands() {
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "27", left: -1, right: -1 });
+    Expect.equal(this.code.needsInstruction(values, 0, "27", false), false);
+    Expect.equal(this.code.needsInstruction(values, 0, "argument", false), false);
+    Expect.equal(this.code.needsInstruction(values, 0, "parameter", false), false);
+    Expect.equal(this.code.needsInstruction(values, 0, "argc", false), true);
+    Expect.equal(this.code.needsInstruction(values, 0, "native:nx_io_size", false), true);
+    Expect.equal(this.code.needsInstruction(values, 0, "binary", false), true);
+  }
+
+  @Test("only a scheduled task handles yield outside the instruction stream")
+  scheduledYield() {
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "void", op: "task:yieldNow", left: -1, right: -1 });
+    Expect.equal(this.code.needsInstruction(values, 0, "task:yieldNow", false), true);
+    Expect.equal(this.code.needsInstruction(values, 0, "task:yieldNow", true), false);
+  }
+}

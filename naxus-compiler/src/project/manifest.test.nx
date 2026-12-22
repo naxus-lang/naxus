@@ -1,0 +1,88 @@
+import { Test, Expect } from '@naxus/test';
+import { Manifest } from './manifest.nx';
+
+class ManifestTest {
+  constructor(private manifest: Manifest) {}
+
+  @Test("accepts the inclusive limit and rejects larger or malformed values")
+  boundedNumber() {
+    Expect.equal(this.manifest.number("0", 64), 0);
+    Expect.equal(this.manifest.number("64", 64), 64);
+    Expect.equal(this.manifest.number("65", 64), -1);
+    Expect.equal(this.manifest.number("6x", 64), -1);
+    Expect.equal(this.manifest.number("", 64), -1);
+  }
+
+  @Test("rejects parent segments without rejecting dots inside names")
+  relativePath() {
+    Expect.equal(this.manifest.relative("src/a..b/main.nx"), true);
+    Expect.equal(this.manifest.relative("../main.nx"), false);
+    Expect.equal(this.manifest.relative("src/../main.nx"), false);
+    Expect.equal(this.manifest.relative("src/.."), false);
+    Expect.equal(this.manifest.relative("/main.nx"), false);
+  }
+
+  @Test("accept only supported profile names and numeric optimization levels")
+  profiles() {
+    let options = new List<string> {};
+    Expect.equal(this.manifest.section("build.release"), true);
+    Expect.equal(this.manifest.section("build.test"), false);
+    Expect.equal(this.manifest.pair(options, "build", "optimization=0"), true);
+    Expect.equal(this.manifest.pair(options, "build.debug", "optimization=4"), false);
+    Expect.equal(this.manifest.pair(options, "build.debug", "optimization='2'"), false);
+    Expect.equal(this.manifest.pair(options, "build.release", "optimization=3"), true);
+    Expect.equal(options.length(), 4);
+  }
+
+  @Test("a duplicate cannot replace the first assignment")
+  duplicate() {
+    let options = new List<string> {};
+    Expect.equal(this.manifest.pair(options, "", " name = 'app-1' "), true);
+    Expect.equal(this.manifest.pair(options, "", "name='other'"), false);
+    Expect.equal(this.manifest.get(options, "/name", ""), "app-1");
+    Expect.equal(this.manifest.get(options, "/version", "default"), "default");
+    Expect.equal(options.length(), 2);
+  }
+
+  @Test("invalid entries and internal output paths are not recorded")
+  reservedOutput() {
+    let options = new List<string> {};
+    Expect.equal(this.manifest.pair(options, "", "entry='src/item.nx'"), false);
+    Expect.equal(this.manifest.pair(options, "", "entry='../main.nx'"), false);
+    Expect.equal(this.manifest.pair(options, "build", "output='src/.naxus/tmp'"), false);
+    Expect.equal(this.manifest.pair(options, "build", "output='out|other'"), false);
+    Expect.equal(options.length(), 0);
+    Expect.equal(this.manifest.pair(options, "", "entry='src/main.nx'"), true);
+  }
+
+  @Test("aliases cannot shadow SDK roots or package scopes")
+  aliases() {
+    let options = new List<string> {};
+    Expect.equal(this.manifest.pair(options, "paths", "'@naxus'='local'"), false);
+    Expect.equal(this.manifest.pair(options, "paths", "packages='local'"), false);
+    Expect.equal(this.manifest.pair(options, "paths", "'@site'='src'"), true);
+    Expect.equal(this.manifest.pair(options, "dependencies", "'@owner/lib'='1'"), true);
+    Expect.equal(this.manifest.dependencies(options), true);
+    Expect.equal(this.manifest.pair(options, "paths", "'@owner'='shadow'"), true);
+    Expect.equal(this.manifest.dependencies(options), false);
+  }
+
+  @Test("production and development dependencies cannot share a name")
+  dependencies() {
+    let options = new List<string> {};
+    Expect.equal(this.manifest.pair(options, "dev-dependencies", "lib='2'"), true);
+    Expect.equal(this.manifest.dependencies(options), true);
+    Expect.equal(this.manifest.pair(options, "dependencies", "lib='1'"), true);
+    Expect.equal(this.manifest.dependencies(options), false);
+  }
+
+  @Test("dependency versions cannot silently select local paths")
+  versions() {
+    let options = new List<string> {};
+    Expect.equal(this.manifest.pair(options, "dependencies", "lib='../lib'"), true);
+    Expect.equal(this.manifest.dependencies(options), false);
+    let url = new List<string> {};
+    Expect.equal(this.manifest.pair(url, "dependencies", "lib='file:lib'"), true);
+    Expect.equal(this.manifest.dependencies(url), false);
+  }
+}

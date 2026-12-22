@@ -107,7 +107,7 @@ def main():
             assert trace[1].split("\t") == ["link", "/usr/bin/clang", "-O" + level, "-Wl,-reproducible",
                 *(["-Wl,-dead_strip"] if flags else []), str(dest / "main.o"),
                 *[str(sdk / f"runtime/naxus_{unit}.c") for unit in
-                                       ("rt", "list", "io", "process", "path", "bootstrap")],
+                                       ("rt", "list", "io", "process", "path", "bootstrap", "threads")],
                 "-liconv", "-o", str(dest / "naxus")], trace
             driver = dest / "naxus"
             report["products"][name] = {key: digest(dest / key) for key in PRODUCTS}

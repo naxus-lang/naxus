@@ -137,4 +137,28 @@ class Inspection {
     }
     return 0;
   }
+
+  sources(graph: SourceGraph, command: string): int {
+    for (let i = 0; i < graph.size(); i = i + 1) {
+      if (command == "sources") {
+        console.log(graph.path(i));
+      } else {
+        let refs = graph.references(i);
+        for (let j = 0; j < refs.length(); j = j + 1) {
+          let edge = refs[j];
+          let decl = graph.declaration(edge.declaration);
+          console.log(graph.path(edge.origin));
+          console.log(edge.path);
+          console.log(edge.name);
+          console.log(edge.start);
+          console.log(edge.end);
+          console.log(graph.path(i));
+          console.log(decl.name);
+          console.log(decl.start);
+          console.log(decl.end);
+        }
+      }
+    }
+    return 0;
+  }
 }

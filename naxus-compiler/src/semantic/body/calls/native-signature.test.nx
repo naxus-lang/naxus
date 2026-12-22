@@ -1,0 +1,35 @@
+import { Test, Expect } from '@naxus/test';
+import { NativeSignature } from './native-signature.nx';
+
+class NativeSignatureTest {
+  @Test("file handles can only be created in resource initializers")
+  resources() {
+    let signature = new NativeSignature { inputs: "", output: "" };
+    Expect.equal(signature.value("nx_io_write_text"), false);
+    Expect.equal(signature.effect("nx_io_write_text"), false);
+    Expect.equal(signature.resource("nx_io_write_text"), true);
+    Expect.equal(signature.arguments(), "string/string/int/boolean");
+    Expect.equal(signature.result(), "handle:IoFile");
+  }
+
+  @Test("empty argument lists are distinct from unknown native names")
+  noArguments() {
+    let signature = new NativeSignature { inputs: "", output: "" };
+    Expect.equal(signature.value("nx_test_status_extra"), false);
+    Expect.equal(signature.value("nx_test_status"), true);
+    Expect.equal(signature.arguments(), "");
+    Expect.equal(signature.result(), "double");
+  }
+
+  @Test("native effects and values enforce separate signatures")
+  effects() {
+    let signature = new NativeSignature { inputs: "", output: "" };
+    Expect.equal(signature.effect("nx_io_read"), false);
+    Expect.equal(signature.value("nx_io_read"), true);
+    Expect.equal(signature.result(), "Array:u8:4096");
+    Expect.equal(signature.value("nx_io_write"), false);
+    Expect.equal(signature.effect("nx_io_write"), true);
+    Expect.equal(signature.arguments(), "handle:IoFile/SliceU8");
+    Expect.equal(signature.result(), "void");
+  }
+}

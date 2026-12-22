@@ -1,0 +1,130 @@
+import { LocalScope } from '../local-scope.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { CollectionAccess } from '../values/collection-access.nx';
+import { FieldAccess } from '../values/field-access.nx';
+import { ExpressionFrame } from './expression-frame.nx';
+
+// Each nested expr owns the frames above its saved depth. Retain storage
+// at the high-water mark.
+object ExpressionStack {
+  private owner: string;
+  private frames: List<ExpressionFrame>;
+  private depth: int;
+  private pending: int;
+  private target: int;
+
+  site(): int { return this.pending; }
+  receiver(): int { return this.target; }
+
+  // A suspension asks the caller to handle an invocation, await or
+  // aggregate. Only frame storage survives the handoff.
+  defer(index: int, target: int): int {
+    this.pending = index;
+    this.target = target;
+    return -2;
+  }
+
+  advance(start: int, previous: int, base: int, statementStart: int,
+      nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable,
+      members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    let next = start;
+    let value = previous;
+    for (; true;) {
+      if (next >= 0) {
+        let node = nodes[next];
+        if (node.kind == NodeKind.Atom) {
+          let tag = syntax.token(node.token).kind;
+          value = operators.atom(tag, syntax.tokenWord(node.token), this.owner, scope, out);
+          if (value < 0) { this.rewind(base); return syntax.fail(nodes, next, operators.message()); }
+        } else {
+          if (node.kind == NodeKind.Field) {
+            value = this.field(next, node, nodes, syntax, table, members, operators, out);
+          } else {
+            let binary = node.kind == NodeKind.Binary;
+            if (node.kind == NodeKind.Shift) { binary = true; }
+            if (node.kind == NodeKind.Index) { binary = true; }
+            if (binary == false) { return this.defer(next, -1); }
+            value = -2;
+          }
+        }
+        if (value == -2) {
+          this.suspend(next, -1);
+          next = node.left;
+        } else { next = -1; }
+      } else {
+        if (value < 0) { this.rewind(base); return -1; }
+        if (this.depth == base) { return value; }
+        let frame = this.pop();
+        let parent = nodes[frame.node];
+        if (parent.kind == NodeKind.Invoke) { return this.defer(frame.node, value); }
+        let result = this.resume(frame, parent, value, statementStart, nodes, syntax, table, members, operators, out);
+        if (result == -2) {
+          this.suspend(frame.node, value);
+          next = parent.right;
+        } else { value = result; }
+      }
+    }
+    return -1;
+  }
+
+  size(): int { return this.depth; }
+  rewind(base: int): void { this.depth = base; }
+
+  pop(): ExpressionFrame {
+    this.depth = this.depth - 1;
+    return this.frames[this.depth];
+  }
+
+  suspend(index: int, left: int): void {
+    let frame = new ExpressionFrame { node: index, left: left };
+    if (this.frames.length() == this.depth) { this.frames.add(frame); }
+    else { this.frames[this.depth] = frame; }
+    this.depth = this.depth + 1;
+  }
+
+  // -2 requests the right subtree. Field and unary frames finish in one step.
+  resume(frame: ExpressionFrame, parent: Node, value: int, statementStart: int,
+      nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (parent.kind == NodeKind.Field) {
+      let access = new FieldAccess { index: frame.node };
+      return access.read(syntax.word(nodes, frame.node), value, this.owner, nodes, syntax, table, members, operators, out);
+    }
+    if (parent.kind == NodeKind.Index) {
+      if (frame.left < 0) { return -2; }
+      let collection = new CollectionAccess { index: frame.node };
+      let address = collection.element(frame.left, value, statementStart, nodes, syntax, operators, out);
+      if (address < 0) { return -1; }
+      if (out[address].op == "map:get") { return address; }
+      return operators.emit(out, out[address].typeName, "load", address, -1);
+    }
+    if (parent.kind == NodeKind.Unary) {
+      let negative = operators.negate(value, out);
+      if (negative < 0) { return syntax.fail(nodes, frame.node, operators.message()); }
+      return negative;
+    }
+    if (frame.left >= 0) {
+      let result = operators.operation(table, members, parent, syntax, frame.left, value, out);
+      if (result < 0) { return syntax.fail(nodes, frame.node, operators.message()); }
+      return result;
+    }
+    if (out[value].typeName.startsWith("C:handle:")) {
+      if (syntax.word(nodes, frame.node) == "==") {
+        if (syntax.word(nodes, parent.right) == "null") { return operators.emit(out, "boolean", "c:null", value, -1); }
+      }
+    }
+    return -2;
+  }
+
+  field(index: int, node: Node, nodes: List<Node>, syntax: BodySyntax,
+      table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (nodes[node.left].kind != NodeKind.Atom) { return -2; }
+    let access = new FieldAccess { index: index };
+    return access.qualified(syntax.word(nodes, index), node.left, this.owner, nodes, syntax, table, members, operators, out);
+  }
+}

@@ -1,0 +1,101 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { MethodBoundary } from '../method-boundary.nx';
+import { MethodContract } from '../method-contract.nx';
+
+// One receiver owns its contract. Reset the inferred type, active declaration
+// and async permission when entering each method.
+object MethodState {
+  private owner: string;
+  private contract: MethodContract;
+  private methodIndex: int;
+  private asynchronous: int;
+  private resultType: string;
+
+  method(): int { return this.methodIndex; }
+  asyncMode(): int { return this.asynchronous; }
+  result(): string { return this.resultType; }
+
+  hooks(action: string, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (this.contract.hooks(action, this.methodIndex, table, members, operators, out) < 0) {
+      return syntax.fail(nodes, 0, this.contract.message());
+    }
+    return 0;
+  }
+
+  lifecycle(phase: string, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (this.contract.lifecycle(phase, table, members, operators, out) < 0) {
+      return syntax.fail(nodes, 0, this.contract.message());
+    }
+    return 0;
+  }
+
+  entryResult(result: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (this.hooks("after", nodes, syntax, table, members, operators, out) < 0) { return -1; }
+    if (this.lifecycle("close", nodes, syntax, table, members, operators, out) < 0) { return -1; }
+    if (this.resultType == "") { this.resultType = out[result].typeName; }
+    return this.contract.entry(result, this.resultType, syntax, operators, out);
+  }
+
+  early(index: int, nodes: List<Node>, syntax: BodySyntax): int {
+    if (this.resultType.startsWith("Object:")) { return syntax.fail(nodes, index, "unsupported early object transfer"); }
+    if (this.resultType.startsWith("List:")) { return syntax.fail(nodes, index, "unsupported early list transfer"); }
+    return nodes[index].left;
+  }
+
+  returned(index: int, result: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (this.owner == "") {
+      let status = this.entryResult(result, nodes, syntax, table, members, operators, out);
+      if (status < 0) { return -1; }
+      return operators.emit(out, "double", "return", status, -1);
+    }
+    if (this.resultType == "") { if (out[result].typeName == "string") { this.resultType = "string"; } }
+    if (this.hooks("after", nodes, syntax, table, members, operators, out) < 0) { return -1; }
+    if (out[result].typeName != this.resultType) { return syntax.fail(nodes, index, "return type mismatch"); }
+    if (table.escapes(members, result, out)) { return syntax.fail(nodes, index, "borrow escapes local scope"); }
+    return operators.emit(out, this.resultType, "return", result, -1);
+  }
+
+  concrete(index: int, entryIndex: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>): boolean {
+    return this.contract.concrete(index, entryIndex, nodes, syntax, table, members);
+  }
+
+  begin(index: int, boundary: MethodBoundary, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): int {
+    let info = boundary.open(this.owner, this.contract, nodes, syntax, table, members, scope, operators, out);
+    if (info < 0) { return -1; }
+    this.methodIndex = index;
+    this.resultType = members[info].typeName;
+    this.asynchronous = 0;
+    if (nodes[index].kind != NodeKind.Method) { this.asynchronous = 1; }
+    return this.hooks("before", nodes, syntax, table, members, operators, out);
+  }
+
+  finish(boundary: MethodBoundary, result: int, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    return boundary.close(this.contract, members, this.resultType, result, operators, out);
+  }
+
+  missing(last: int, nodes: List<Node>, syntax: BodySyntax): int {
+    if (this.owner == "") { return this.contract.missingReturn(syntax); }
+    return syntax.fail(nodes, last, "expected return");
+  }
+
+  transfer(last: int, result: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (this.owner != "") {
+      if (this.hooks("after", nodes, syntax, table, members, operators, out) < 0) { return -1; }
+      if (table.escapes(members, result, out)) { return syntax.fail(nodes, last, "borrow escapes local scope"); }
+      if (this.resultType == "") {
+        let inferred = out[result].typeName;
+        if (this.contract.infer(inferred) == false) { return syntax.fail(nodes, last, "expected explicit result type"); }
+        this.resultType = inferred;
+      }
+      return this.contract.transfer(result, this.resultType, last, nodes, syntax, operators, out);
+    }
+    return this.entryResult(result, nodes, syntax, table, members, operators, out);
+  }
+}

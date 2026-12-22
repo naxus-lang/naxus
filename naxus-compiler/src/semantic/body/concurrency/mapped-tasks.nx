@@ -1,0 +1,36 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { LocalScope } from '../local-scope.nx';
+import { TaskGroup } from './task-group.nx';
+
+object MappedTasks {
+  private index: int;
+  private group: int;
+  private saved: int;
+  private loop: TaskGroup;
+
+  next(value: int, request: EvaluationRequest, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope,
+      operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let index = this.index;
+    if (this.saved >= 0) {
+      scope.rewind(this.saved);
+      if (value < 0) { return request.done(-1); }
+      return request.done(this.loop.endMap(value, operators, out));
+    }
+    if (value < 0) {
+      if (nodes[index].kind != NodeKind.Invoke) { return request.done(syntax.fail(nodes, index, "expected list map")); }
+      if (syntax.word(nodes, index) != "map") { return request.done(syntax.fail(nodes, index, "expected list map")); }
+      return request.expr(nodes[index].left);
+    }
+    this.saved = scope.size();
+    let expr = this.loop.beginMap(index, value, nodes, syntax, scope, operators, out);
+    if (expr < 0) { return request.done(-1); }
+    return request.next(EvaluationAction.Enqueue, expr, this.group);
+  }
+}

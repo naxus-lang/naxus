@@ -56,6 +56,30 @@ def fixtures(binary, root):
     main.write_text("import * from './sub'; " + app)
     run(STAGE0, "check", main)
     assert compare(binary, main) == (2, 1)
+    # Repeated alias imports must not shift the ids of later files. Each
+    # receiver also needs the checked variants of the same imported enum.
+    (root / "filter.nx").write_text("enum Filter { All; Title(string); }")
+    (root / "shared.nx").symlink_to(root / "filter.nx")
+    imports = []
+    for name, path in (("First", "filter"), ("Second", "shared"), ("Third", "shared")):
+        file = name.lower() + ".nx"
+        (sub / file).write_text(
+            f"import {{ Filter }} from '../{path}.nx'; "
+            f"class {name} {{ "
+            'label(): string { return this.describe(Filter.Title("Naxus")); } '
+            "describe(value: Filter): string { match (value) { "
+            '.All => { return "all"; } .Title(text) => { return text; } } } }'
+        )
+        imports.append(f"import {{ {name} }} from './sub/{file}';")
+    main.write_text("\n".join(imports) + """
+class App {
+  constructor(private a: First, private b: Second, private c: Third) {}
+  run() { console.log(this.a.label(), this.b.label(), this.c.label()); return 0.0; }
+}
+""")
+    run(STAGE0, "check", main)
+    run(binary, "check", main)
+    assert compare(binary, main) == (5, 6)
     (root / "wrong.nx").write_text("class Other {}")
     cases = [
         ("import { Other } from './wrong.nx'; ", "expected"),

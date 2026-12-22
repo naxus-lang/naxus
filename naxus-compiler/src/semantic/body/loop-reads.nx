@@ -1,0 +1,61 @@
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+
+object LoopReads {
+  private start: int;
+
+  // Literal-key map reads and text searches are total. Hoist only across
+  // scalar control flow, with no calls, aliases written or map mutations.
+  scalarLoopStep(v: CheckedValue): boolean {
+    if (v.op == "load") { return true; }
+    if (v.op == "test") { return true; }
+    if (v.op == "if") { return true; }
+    if (v.op == "else") { return true; }
+    if (v.op == "end") { return true; }
+    if (v.op.startsWith("literal:")) { return true; }
+    if (v.op == "binary") { return true; }
+    if (v.typeName != "int") { return false; }
+    if (v.op == "store") { return true; }
+    if (v.op == "local") { return true; }
+    if (v.op.length() == 0) { return false; }
+    let first = v.op.codePointAt(0);
+    if (first < 48) { return false; }
+    return first <= 57;
+  }
+
+  invariantRead(op: string): boolean {
+    if (op == "map:get") { return true; }
+    if (op == "text:starts_with") { return true; }
+    if (op == "text:ends_with") { return true; }
+    if (op == "text:index_of") { return true; }
+    return false;
+  }
+
+  loopReads(out: List<CheckedValue>): int {
+    let found = false;
+    for (let i = this.start + 1; i < out.length(); i = i + 1) {
+      let v = out[i];
+      if (this.invariantRead(v.op)) {
+        if (v.op == "map:get") { if (v.typeName != "int") { return 0; } }
+        if (out[v.right].op.startsWith("literal:") == false) { return 0; }
+        let load = out[v.left];
+        if (load.op != "load") { return 0; }
+        if (load.left >= this.start) { return 0; }
+        if (out[load.left].op != "local") { return 0; }
+        found = true;
+      } else {
+        if (this.scalarLoopStep(v) == false) { return 0; }
+      }
+    }
+    if (found) {
+      out[this.start] = new CheckedValue { binary: BinaryOp.None, typeName: "void", op: "loop", left: -1, right: out.length() };
+      for (let i = this.start + 1; i < out.length(); i = i + 1) {
+        let v = out[i];
+        if (this.invariantRead(v.op)) {
+          out[i] = new CheckedValue { binary: BinaryOp.None, typeName: v.typeName, op: "loopRead:" + v.op, left: out[v.left].left, right: v.right };
+        }
+      }
+    }
+    return 1;
+  }
+}

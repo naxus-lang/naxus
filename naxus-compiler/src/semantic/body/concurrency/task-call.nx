@@ -1,0 +1,44 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { MemberTable } from '../member-table.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Member } from '../member.nx';
+
+object TaskCall {
+  private group: int;
+
+  target(index: int, stream: boolean, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>): int {
+    let call = nodes[index];
+    if (call.kind != NodeKind.Invoke) { return syntax.fail(nodes, index, "expected async method call"); }
+    if (syntax.word(nodes, call.left) != "this") { return syntax.fail(nodes, index, "expected async receiver"); }
+    let marker = "Future";
+    if (stream) { marker = "AsyncStream"; }
+    let name = syntax.word(nodes, index);
+    let target = table.member(members, marker, name);
+    if (target < 0) { return syntax.fail(nodes, index, "expected " + marker); }
+    return target;
+  }
+
+  queue(index: int, target: int, arg: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let name = members[target].name;
+    let suffix = "$";
+    if (arg >= 0) {
+      if (out[arg].typeName != "int") { return syntax.fail(nodes, index, "expected int argument"); }
+      suffix = "$.int";
+    }
+    let info = table.member(members, "Object:App." + name, suffix);
+    if (info < 0) { return syntax.fail(nodes, index, "invalid task arguments"); }
+    if (members[info + 1].position != members[target].position) { return syntax.fail(nodes, index, "ambiguous task"); }
+    return ops.emit(out, "int", "task:add:App." + name + suffix, this.group, arg);
+  }
+
+  winner(ops: BodyOperators, out: List<CheckedValue>): int {
+    let group = this.group;
+    let winner = ops.emit(out, "int", "task:wait", group, 1);
+    let result = ops.emit(out, "int", "task:result", group, winner);
+    ops.emit(out, "void", "task:close", group, -1);
+    return result;
+  }
+}

@@ -1,0 +1,23 @@
+import { Test, Expect } from '@naxus/test';
+import { ExpressionFrame } from './expression-frame.nx';
+import { ExpressionStack } from './expression-stack.nx';
+
+class ExpressionStackTest {
+  @Test("a failed argument drops only its own suspended operations")
+  nesting() {
+    let stack = new ExpressionStack { owner: "", frames: new List<ExpressionFrame> {}, depth: 0, pending: -1, target: -1 };
+    stack.suspend(17, -1);
+    let base = stack.size();
+    stack.suspend(23, 3);
+    stack.suspend(46, 5);
+    stack.rewind(base);
+    stack.suspend(42, 8);
+    let inner = stack.pop();
+    Expect.equal(inner.node, 42);
+    Expect.equal(inner.left, 8);
+    let outer = stack.pop();
+    Expect.equal(outer.node, 17);
+    Expect.equal(outer.left, -1);
+    Expect.equal(stack.size(), 0);
+  }
+}

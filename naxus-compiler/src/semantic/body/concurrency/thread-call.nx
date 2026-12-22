@@ -1,0 +1,96 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Member } from '../member.nx';
+
+object ThreadCall {
+  private index: int;
+  private mode: string;
+  private input: int;
+
+  operation(): string { return this.mode; }
+  binding(): int { return this.input; }
+
+  spawn(nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable, members: List<Member>, out: List<CheckedValue>): int {
+    let index = this.index;
+    let args = nodes[index].right;
+    if (args < 0) { return syntax.fail(nodes, index, "missing worker"); }
+    let name = syntax.word(nodes, index);
+    let mode = "spawn";
+    let input = -1;
+    let first = nodes[args].left;
+    if (name != "spawn") {
+      let arg = syntax.single(nodes, first);
+      if (arg < 0) { return syntax.fail(nodes, index, "expected binding"); }
+      input = scope.lookup(syntax.word(nodes, arg));
+      if (input < 0) { return syntax.fail(nodes, index, "expected local binding"); }
+      let ty = out[input].typeName;
+      if (name == "spawnOwned") {
+        mode = "owned";
+        if (ty != "List:int") { return syntax.fail(nodes, index, "expected owned list"); }
+        if (out[out[input].left].op != "list") { return syntax.fail(nodes, index, "expected owned allocation"); }
+      } else {
+        if (name != "spawnMut") { return syntax.fail(nodes, index, "unsupported spawn"); }
+        if (table.width(members, ty) <= 0) { return syntax.fail(nodes, index, "expected struct"); }
+        mode = "mut";
+      }
+      scope.lend(input);
+    } else { if (first >= 0) { return syntax.fail(nodes, index, "unexpected binding"); } }
+    this.input = input;
+    this.mode = mode;
+    return nodes[args].right;
+  }
+
+  // A batch joins before returning. Reuse only the preceding implicit
+  // pool across local bindings and logging, never a user's ThreadPool.
+  batchPool(out: List<CheckedValue>): int {
+    for (let i = out.length() - 1; i >= 0; i = i - 1) {
+      let v = out[i];
+      if (v.op == "threads:batch") {
+        let pool = out[out[v.left].left].right;
+        if (out[pool].op == "threads:pool") {
+          if (out[pool].right >= 0) { return pool; }
+        }
+        return -1;
+      }
+      if (v.op != "load") {
+        if (v.op != "local") { if (v.op != "log") { return -1; } }
+      }
+    }
+    return -1;
+  }
+
+  batch(name: string): string {
+    if (name == "parallelForEach") { return "batch0"; }
+    if (name == "parallelSum") { return "batch1"; }
+    if (name == "parallelCount") { return "batch2"; }
+    if (name == "parallelMap") { return "batch3"; }
+    if (name == "parallelFilter") { return "batch4"; }
+    return "";
+  }
+
+  result(mode: string): string {
+    if (mode == "batch0") { return "void"; }
+    if (mode == "batch2") { return "boolean"; }
+    if (mode == "batch4") { return "boolean"; }
+    return "int";
+  }
+
+  reduce(mode: string, worker: int, list: int, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let expected = this.result(mode);
+    let result = -1;
+    if (out[worker].typeName != expected) { return syntax.fail(nodes, index, "worker result mismatch"); }
+    if (mode == "batch3") { result = ops.emit(out, "List:int", "list", 1, -1); }
+    if (mode == "batch4") {
+      if (out[list].typeName != "List:int") { return syntax.fail(nodes, index, "expected int list"); }
+      result = ops.emit(out, "List:int", "list", 1, -1);
+    }
+    let sum = ops.emit(out, "int", "threads:batch", worker, result);
+    if (result >= 0) { return result; }
+    return sum;
+  }
+}

@@ -1,0 +1,28 @@
+import { Test, Expect } from '@naxus/test';
+import { MethodOutput } from './method-output.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+
+class MethodOutputTest {
+  @Test("small modules leave the serial writer in control")
+  small() {
+    let output = new MethodOutput { active: 0, failed: 0 };
+    let values = new List<CheckedValue> {};
+    let slots = new List<int> {};
+    Expect.equal(output.open(values), false);
+    Expect.equal(output.begin(values, 0, 1, slots, 0), false);
+    Expect.equal(slots.length(), 0);
+  }
+
+  @Test("a reused method keeps the body available for its next symbol")
+  shared() {
+    let output = new MethodOutput { active: 1, failed: 0 };
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "method:a", left: -1, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "finish", left: -1, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "method:b", left: 0, right: -1 });
+    let slots = new List<int> {};
+    Expect.equal(output.begin(values, 0, 1, slots, 0), false);
+    Expect.equal(slots.length(), 0);
+  }
+}

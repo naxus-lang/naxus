@@ -1,0 +1,9 @@
+import { Spec, Expect, TestApp } from '@naxus/test';
+
+class LegacySpec {
+  @Spec("reject an extra positional argument to a legacy source query")
+  legacy() {
+    Expect.equal(TestApp.exitCode(), 2);
+    Expect.equal(TestApp.stdout(), "");
+  }
+}

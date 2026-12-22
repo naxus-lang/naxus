@@ -1,0 +1,15 @@
+// Pending operands are private to one call site. The interpretation of
+// each saved operand belongs to the rule that requested the child.
+object OperandFrame {
+  private left: int;
+  private right: int;
+  private kind: string;
+
+  first(): int { return this.left; }
+  second(): int { return this.right; }
+  typeName(): string { return this.kind; }
+
+  saveFirst(value: int): void { this.left = value; }
+  saveSecond(value: int): void { this.right = value; }
+  saveType(kind: string): void { this.kind = kind; }
+}

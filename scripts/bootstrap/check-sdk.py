@@ -22,6 +22,7 @@ def main():
                    env={**os.environ, "NAXUS_SDK_VERSION": "0.1.0-dev"}, check=True)
     check("test-sdk.py", args.current, args.archives, "--keep", args.destination)
     check("test-driver.py", args.destination)
+    check("test-daemon.py", args.destination)
     check("test-suites.py", args.destination / "bin/naxus")
 
 

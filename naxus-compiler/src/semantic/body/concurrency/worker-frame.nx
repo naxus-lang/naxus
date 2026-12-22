@@ -1,0 +1,158 @@
+import { BatchLoop } from './batch-loop.nx';
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { LocalScope } from '../local-scope.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Local } from '../local.nx';
+
+object WorkerFrame {
+  private index: int;
+  private mode: string;
+  private input: int;
+  private start: int;
+  private sequence: int;
+  private returned: int;
+  private outer: List<Local>;
+
+  batchValue(index: int, nodes: List<Node>, syntax: BodySyntax): boolean {
+    let node = nodes[index];
+    if (node.kind == NodeKind.Atom) { return syntax.token(node.token).kind == TokenKind.Integer; }
+    if (node.kind == NodeKind.Field) {
+      let base = nodes[node.left];
+      if (base.kind != NodeKind.Atom) { return false; }
+      return syntax.token(base.token).kind == TokenKind.Identifier;
+    }
+    if (node.kind != NodeKind.Binary) { return false; }
+    if (this.batchValue(node.left, nodes, syntax) == false) { return false; }
+    return this.batchValue(node.right, nodes, syntax);
+  }
+
+  // Batches may branch over their numeric input. No locals, callbacks,
+  // loops or returns inside a branch require additional worker storage.
+  batchBranch(index: int, nodes: List<Node>, syntax: BodySyntax): boolean {
+    let branch = nodes[index];
+    if (branch.kind != NodeKind.If) { return false; }
+    if (this.batchValue(branch.left, nodes, syntax) == false) { return false; }
+    let arms = nodes[branch.right];
+    if (arms.right >= 0) { return false; }
+    for (let n = nodes[arms.left].left; n >= 0; n = nodes[n].left) {
+      let statement = nodes[nodes[n].right];
+      if (statement.kind != NodeKind.Statement) { return false; }
+      let assignment = nodes[statement.left];
+      if (assignment.kind != NodeKind.Assign) { return false; }
+      if (nodes[assignment.left].kind != NodeKind.Field) { return false; }
+      if (this.batchValue(assignment.left, nodes, syntax) == false) { return false; }
+      if (this.batchValue(assignment.right, nodes, syntax) == false) { return false; }
+    }
+    return true;
+  }
+
+  // Only the single-loop form can borrow an outer list. The pool joins
+  // synchronously, so the local slot remains live until all readers finish.
+  // -1 means no capture, -2 indicates an error reported through syntax.
+  loopInput(key: int, body: int, saved: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    let block = nodes[body];
+    if (block.kind != NodeKind.Block) { return -1; }
+    if (block.left < 0) { return -1; }
+    let tail = nodes[nodes[block.left].right];
+    if (tail.kind != NodeKind.For) { return -1; }
+    let loop = new BatchLoop { parameter: syntax.word(nodes, key), input: "" };
+    if (nodes[block.left].left >= 0) { return this.loopError(nodes, syntax, "expected a single worker loop"); }
+    if (loop.accepts(tail, nodes, syntax) == false) { return this.loopError(nodes, syntax, "unsupported worker loop"); }
+    this.sequence = block.left;
+    let name = loop.capture();
+    if (name == "") { return -1; }
+    let capture = -1;
+    for (let j = saved - 1; j >= 0; j = j - 1) {
+      if (this.outer[j].name == name) { capture = this.outer[j].slot; j = 0; }
+    }
+    if (capture < 0) { return this.loopError(nodes, syntax, "unknown worker input"); }
+    if (out[capture].op != "local") { return this.loopError(nodes, syntax, "expected local worker input"); }
+    if (out[capture].typeName != "List:int") { return this.loopError(nodes, syntax, "expected List<int> worker input"); }
+    if (out[this.input].left == capture) { return this.loopError(nodes, syntax, "worker input aliases job list"); }
+    let shared = ops.emit(out, "List:int", "threads:shared", capture, 1);
+    scope.bind(name, shared);
+    return capture;
+  }
+
+  loopError(nodes: List<Node>, syntax: BodySyntax, reason: string): int {
+    syntax.fail(nodes, this.index, reason);
+    return -2;
+  }
+
+  enter(group: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let input = this.input;
+    let mode = this.mode;
+    let fn = nodes[index];
+    if (fn.kind != NodeKind.Lambda) { return syntax.fail(nodes, index, "expected worker callback"); }
+    let saved = scope.size();
+    scope.snapshot(saved, this.outer);
+    scope.rewind(0);
+    let start = ops.emit(out, mode, "threads:begin", input, group);
+    this.start = start;
+    if (input >= 0) {
+      let key = syntax.single(nodes, fn.left);
+      if (key < 0) { return syntax.fail(nodes, index, "expected worker parameter"); }
+      let ty = out[input].typeName;
+      if (mode == "lock") { ty = ty.substring(6, ty.length()); }
+      if (mode.startsWith("batch")) { ty = ty.substring(5, ty.length()); }
+      if (mode == "batch0") {
+        let loop = this.loopInput(key, fn.right, saved, nodes, syntax, scope, ops, out);
+        if (loop < -1) { return -1; }
+        if (this.sequence >= 0) {
+          let element = ops.emit(out, ty, "threads:binding", start, loop);
+          scope.bind(syntax.word(nodes, key), element);
+          return saved;
+        }
+      }
+      let binding = ops.emit(out, ty, "threads:binding", start, -1);
+      scope.bind(syntax.word(nodes, key), binding);
+    } else {
+      if (fn.left >= 0) { return syntax.fail(nodes, index, "expected no parameters"); }
+      scope.capture(this.outer, out);
+    }
+    let body = nodes[fn.right];
+    if (body.kind == NodeKind.Block) {
+      let sequence = body.left;
+      let returned = -1;
+      if (sequence >= 0) {
+        let tail = nodes[nodes[sequence].right];
+        if (tail.kind == NodeKind.Return) { returned = tail.left; sequence = nodes[sequence].left; }
+      }
+      for (let n = sequence; n >= 0; n = nodes[n].left) {
+        let child = nodes[n].right;
+        if (nodes[child].kind != NodeKind.Statement) {
+          if (mode != "batch0") { return syntax.fail(nodes, index, "unsupported worker statement"); }
+          if (this.batchBranch(child, nodes, syntax) == false) { return syntax.fail(nodes, index, "unsupported worker statement"); }
+        }
+      }
+      this.sequence = sequence;
+      this.returned = returned;
+    } else { this.returned = fn.right; }
+    return saved;
+  }
+
+  statements(): int { return this.sequence; }
+  expression(): int { return this.returned; }
+
+  finish(saved: int, result: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    let kind = "void";
+    scope.restore(this.outer);
+    scope.rewind(saved);
+    if (result >= 0) { kind = out[result].typeName; }
+    if (this.mode == "owned") {
+      if (kind != out[this.input].typeName) { return syntax.fail(nodes, this.index, "expected returned ownership"); }
+    } else {
+      if (kind != "int") {
+        if (kind != "boolean") {
+          if (kind != "void") { return syntax.fail(nodes, this.index, "unsupported worker result"); }
+        }
+      }
+    }
+    return ops.emit(out, kind, "threads:end", this.start, result);
+  }
+}

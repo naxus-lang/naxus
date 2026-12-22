@@ -1,0 +1,63 @@
+import { MethodStep } from './method-step.nx';
+import { Test, Expect } from '@naxus/test';
+import { MethodSymbols } from './method-symbols.nx';
+
+class MethodSymbolsTest {
+  @Test("the same name can refer to different parameter ordinals in adjacent methods")
+  separate() {
+    let first = new MethodSymbols { names: new List<string> {} };
+    let second = new MethodSymbols { names: new List<string> {} };
+    Expect.equal(first.declare("value"), true);
+    Expect.equal(second.declare("start"), true);
+    Expect.equal(second.declare("value"), true);
+    Expect.equal(first.ordinal("value"), 0);
+    Expect.equal(second.ordinal("value"), 1);
+    Expect.equal(first.ordinal("start"), 1);
+  }
+
+  @Test("an unknown reference does not introduce a local and a duplicate keeps its ordinal")
+  declarations() {
+    let names = new MethodSymbols { names: new List<string> {} };
+    Expect.equal(names.ordinal("later"), 0);
+    Expect.equal(names.declare("first"), true);
+    Expect.equal(names.declare("first"), false);
+    Expect.equal(names.ordinal("later"), 1);
+    Expect.equal(names.declare("later"), true);
+    Expect.equal(names.ordinal("first"), 0);
+    Expect.equal(names.ordinal("later"), 1);
+  }
+
+  @Test("interning keeps multibyte spellings distinct and never aliases a code point")
+  spellings() {
+    let symbols = new MethodSymbols { names: new List<string> {} };
+    Expect.equal(symbols.intern("変数"), -1);
+    Expect.equal(symbols.intern("変数名"), -2);
+    Expect.equal(symbols.intern("変数"), -1);
+  }
+
+  @Test("a repeated load keeps the declarations visible at its first use")
+  frontier() {
+    let symbols = new MethodSymbols { names: new List<string> {} };
+    let loads = new List<int> {};
+    let steps = new List<MethodStep> {};
+    Expect.equal(symbols.load(97, 4, 6, loads, steps), 0);
+    Expect.equal(symbols.load(97, 4, 8, loads, steps), 0);
+    Expect.equal(symbols.load(98, 4, 8, loads, steps), 1);
+    Expect.equal(steps.length(), 2);
+    Expect.equal(steps[0].cursor, 4);
+    Expect.equal(steps[0].right, 6);
+    Expect.equal(steps[1].right, 8);
+  }
+
+  @Test("declaration ranges are independent even with the same spelling key")
+  ranges() {
+    let symbols = new MethodSymbols { names: new List<string> {} };
+    let entries = new List<int> {};
+    Expect.equal(symbols.bind(97, -1, 0, entries), true);
+    Expect.equal(symbols.bind(97, 3, 0, entries), false);
+    Expect.equal(symbols.bind(97, 3, 2, entries), true);
+    Expect.equal(entries.length(), 4);
+    Expect.equal(entries[1], -1);
+    Expect.equal(entries[3], 3);
+  }
+}

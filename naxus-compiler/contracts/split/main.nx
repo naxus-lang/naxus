@@ -1,0 +1,20 @@
+import { Cli } from '../../src/cli/cli.nx';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { Errors } from '../../src/diagnostic/errors.nx';
+
+class App {
+  constructor(private cli: Cli, private errors: Errors) {}
+
+  @UseInterceptor(Errors)
+  run() {
+    let args = new List<string> {};
+    args.add("compile");
+    args.add("main.nx");
+    args.add("--emit-units");
+    args.add("2");
+    args.add("--incremental");
+    args.add("-o");
+    args.add("out");
+    return double(this.cli.run(args));
+  }
+}

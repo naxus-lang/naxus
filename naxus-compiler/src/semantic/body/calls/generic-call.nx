@@ -1,0 +1,96 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Member } from '../member.nx';
+
+object GenericCall {
+  private index: int;
+  private method: int;
+  private parameter: string;
+  private inferred: string;
+  private result: string;
+
+  prepare(params: List<int>, args: List<int>, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope): int {
+    let index = this.index;
+    let method = this.method;
+    if (scope.expanding()) { return syntax.fail(nodes, index, "unsupported nested generic call"); }
+    let receiver = nodes[nodes[index].left];
+    if (receiver.kind != NodeKind.Atom) { return syntax.fail(nodes, index, "expected this"); }
+    if (syntax.token(receiver.token).kind != TokenKind.This) { return syntax.fail(nodes, index, "expected this"); }
+    let declaration = nodes[method];
+    let signature = nodes[declaration.left];
+    this.parameter = syntax.word(nodes, declaration.left);
+    if (signature.right < 0) { return syntax.fail(nodes, method, "expected generic result"); }
+    if (nodes[signature.right].left >= 0) { return syntax.fail(nodes, method, "unsupported generic result"); }
+    let body = nodes[declaration.right].left;
+    if (body < 0) { return syntax.fail(nodes, method, "missing generic body"); }
+    let statement = nodes[nodes[body].right];
+    if (statement.kind != NodeKind.Return) { return syntax.fail(nodes, method, "expected return expression"); }
+    if (statement.left < 0) { return syntax.fail(nodes, method, "missing result"); }
+    syntax.arguments(nodes, signature.left, params);
+    let arguments = nodes[index].right;
+    if (nodes[index].kind == NodeKind.GenericInvoke) {
+      this.inferred = syntax.typeName(nodes, nodes[arguments].right);
+      arguments = nodes[arguments].left;
+    }
+    syntax.arguments(nodes, arguments, args);
+    if (params.length() != args.length()) { return syntax.fail(nodes, index, "generic argument count mismatch"); }
+    return body;
+  }
+
+  argument(ty: int, kind: string, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>): int {
+    let index = this.index;
+    let method = this.method;
+    if (kind.contains(":")) { return syntax.fail(nodes, index, "unsupported generic resource"); }
+    let actual = kind;
+    let required = syntax.typeName(nodes, ty);
+    if (nodes[ty].left >= 0) {
+      let types = nodes[nodes[ty].left];
+      if (syntax.word(nodes, ty) != "Slice") { return syntax.fail(nodes, method, "expected Slice"); }
+      if (types.left >= 0) { return syntax.fail(nodes, method, "expected one element type"); }
+      required = syntax.typeName(nodes, types.right);
+      if (kind == "SliceInt") { actual = "int"; }
+      else {
+        if (kind != "SliceU8") { return syntax.fail(nodes, index, "expected slice argument"); }
+        actual = "u8";
+      }
+    }
+    if (table.scalarField(members, actual) == false) {
+      if (table.width(members, actual) < 1) { return syntax.fail(nodes, index, "expected value argument"); }
+    }
+    if (required == this.parameter) {
+      if (this.inferred == "") { this.inferred = actual; }
+      required = this.inferred;
+    }
+    if (actual != required) { return syntax.fail(nodes, index, "generic argument type mismatch"); }
+    return 0;
+  }
+
+  bind(params: List<int>, slots: List<int>, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let method = this.method;
+    let signature = nodes[nodes[method].left];
+    let inferred = this.inferred;
+    let parameter = this.parameter;
+    if (inferred == "") { return syntax.fail(nodes, this.index, "cannot infer type argument"); }
+    scope.enterGeneric();
+    for (let k = 0; k < slots.length(); k = k + 1) {
+      let name = syntax.word(nodes, params[params.length() - k - 1]);
+      if (scope.lookup(name) != -1) { return syntax.fail(nodes, method, "duplicate parameter"); }
+      scope.bind(name, slots[k]);
+    }
+    let expected = syntax.typeName(nodes, signature.right);
+    if (expected == parameter) { expected = inferred; }
+    if (table.scalarField(members, expected) == false) { return syntax.fail(nodes, method, "expected scalar result"); }
+    let typeSlot = ops.emit(out, inferred, "type argument", -1, -1);
+    scope.bind("$" + parameter, typeSlot);
+    this.result = expected;
+    return 0;
+  }
+
+  expected(): string { return this.result; }
+}

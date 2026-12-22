@@ -1,0 +1,111 @@
+import { Node } from '../../../syntax/ast/node.nx';
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { BodyOperators } from '../body-operators.nx';
+
+// Check call shape before evaluating an event, subscription or pipeline callback.
+object ObserverCall {
+  private argument: int;
+  private width: int;
+  private operation: string;
+  private index: int;
+  private name: string;
+
+  sends(): boolean {
+    if (this.name == "next") { return true; }
+    if (this.name == "nextAsync") { return true; }
+    return false;
+  }
+
+  subscribes(): boolean {
+    if (this.name == "subscribe") { return true; }
+    if (this.name == "subscribeAsync") { return true; }
+    return false;
+  }
+
+  subscription(first: int, owner: string, nodes: List<Node>, syntax: BodySyntax): string {
+    if (first < 0) { return "rx:subscribe:global"; }
+    let index = this.index;
+    let instance = syntax.single(nodes, first);
+    if (instance < 0) { syntax.fail(nodes, index, "invalid observer owner"); return ""; }
+    if (syntax.word(nodes, instance) != "this") { syntax.fail(nodes, index, "expected this"); return ""; }
+    if (owner == "") { syntax.fail(nodes, index, "expected service"); return ""; }
+    return "rx:subscribe:self";
+  }
+
+  pipeline(first: int, arg: int, nodes: List<Node>, syntax: BodySyntax): int {
+    let index = this.index;
+    let name = this.name;
+    if (name == "mergeMap") {
+      if (first < 0) { return syntax.fail(nodes, index, "missing concurrency"); }
+      if (syntax.token(nodes[arg].token).kind != TokenKind.Integer) { return syntax.fail(nodes, index, "expected constant concurrency"); }
+      if (syntax.word(nodes, arg) == "0") { return syntax.fail(nodes, index, "expected positive concurrency"); }
+      return arg;
+    }
+    if (this.unary() == false) { return syntax.fail(nodes, index, "unknown observable operation"); }
+    if (first >= 0) { return syntax.fail(nodes, index, "extra arguments"); }
+    return arg;
+  }
+
+  unary(): boolean {
+    if (this.name == "map") { return true; }
+    if (this.name == "take") { return true; }
+    if (this.name == "switchMap") { return true; }
+    if (this.name == "concatMap") { return true; }
+    return false;
+  }
+
+  operand(): int { return this.argument; }
+  concurrency(): int { return this.width; }
+  needsValue(): boolean {
+    if (this.name == "take") { return true; }
+    return this.sends();
+  }
+
+  prepare(target: int, owner: string, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let name = this.name;
+    let args = nodes[index].right;
+    if (out[target].typeName == "Subscription:int") {
+      if (name != "unsubscribe") { return syntax.fail(nodes, index, "expected unsubscribe"); }
+      if (args >= 0) { return syntax.fail(nodes, index, "unexpected arguments"); }
+      return operators.emit(out, "void", "rx:unsubscribe", target, -1);
+    }
+    if (name == "complete") {
+      if (args >= 0) { return syntax.fail(nodes, index, "unexpected arguments"); }
+      return operators.emit(out, "void", "rx:complete", target, -1);
+    }
+    if (args < 0) { return syntax.fail(nodes, index, "missing observer argument"); }
+    this.argument = nodes[args].right;
+    let first = nodes[args].left;
+    if (this.sends()) {
+      if (first >= 0) { return syntax.fail(nodes, index, "unexpected arguments"); }
+      return -2;
+    }
+    if (this.subscribes()) {
+      this.operation = this.subscription(first, owner, nodes, syntax);
+      if (this.operation == "") { return -1; }
+      return -2;
+    }
+    if (this.pipeline(first, this.argument, nodes, syntax) < 0) { return -1; }
+    if (name == "mergeMap") {
+      this.width = this.argument;
+      this.argument = syntax.single(nodes, first);
+    }
+    return -2;
+  }
+
+  finish(target: int, value: int, width: int, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (this.sends()) {
+      if (out[value].typeName != "int") { return syntax.fail(nodes, this.index, "expected int event"); }
+      return operators.emit(out, "void", "rx:next", target, value);
+    }
+    if (this.subscribes()) { return operators.emit(out, "Subscription:int", this.operation, target, value); }
+    if (this.name == "take") {
+      if (out[value].typeName != "int") { return syntax.fail(nodes, this.index, "expected int limit"); }
+    }
+    let pair = operators.emit(out, "void", "argument", value, width);
+    return operators.emit(out, "Observable:int", "rx:pipe:" + this.name, target, pair);
+  }
+}

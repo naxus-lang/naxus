@@ -1,0 +1,165 @@
+import { FramePlan } from './frame-plan.nx';
+import { WorkerBody } from './worker-body.nx';
+import { BodyEligibility } from './body-eligibility.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { RecordEmitter } from './record-emitter.nx';
+import { LlvmFormat } from './llvm-format.nx';
+import { CleanupEmitter } from './cleanup-emitter.nx';
+
+class SlotEmitter {
+  constructor(private eligibility: BodyEligibility, private records: RecordEmitter, private format: LlvmFormat, private cleanup: CleanupEmitter, private workers: WorkerBody) {}
+
+  local(values: List<CheckedValue>, slotParts: List<string>, rows: List<string>, value: CheckedValue, methodStart: int, i: int, id: string, name: string, op: string, frame: FramePlan): boolean {
+    let owned = false;
+    let storage = name + " = alloca " + this.format.typeName(value.typeName, rows) + " ";
+    if (this.records.owns(rows, value.typeName)) {
+      let ty = this.format.typeName(value.typeName, rows);
+      storage = storage + "store " + ty + " zeroinitializer, ptr " + name + " ";
+      let release = "call void @drop." + value.typeName + "(ptr " + name + ") ";
+      owned = true;
+      frame.deferDrop(methodStart, release, release);
+    }
+    if (value.typeName == "string") {
+      owned = true;
+      storage = storage + "%cursor" + id + " = alloca [3 x i64] store ptr null, ptr " + name + " ";
+      if (this.eligibility.borrowedText(values, i)) {
+        values[i] = new CheckedValue { binary: BinaryOp.None, typeName: "string", op: "local", left: value.left, right: -2 };
+      } else {
+        let release = "%local" + id + " = load ptr, ptr " + name + " call void @naxus_string_free(ptr %local" + id + ") ";
+        let unwind = "%aborted" + id + " = load ptr, ptr " + name + " call void @naxus_string_free(ptr %aborted" + id + ") ";
+        frame.deferDrop(methodStart, release, unwind);
+      }
+    }
+    frame.reserve(slotParts, methodStart, storage);
+    return owned;
+  }
+
+  worker(dropFields: List<CheckedValue>, values: List<CheckedValue>, rows: List<string>, operands: List<string>, value: CheckedValue, i: int, id: string, op: string, slotParts: List<string>, methodStart: int, frame: FramePlan): string {
+    if (op == "threads:spawn") { frame.reserve(slotParts, methodStart, "%frame" + id + " = alloca [" + this.format.id(values.length()) + " x ptr] "); }
+    if (op == "threads:batch") {
+      if (values[values[value.left].left + 1].op == "threads:shared") {
+        frame.reserve(slotParts, methodStart, "%batch" + id + " = alloca [2 x ptr] ");
+      }
+      frame.reserve(slotParts, methodStart, "%fn" + id + " = alloca ptr %list" + id + " = alloca ptr ");
+    }
+    if (op == "threads:end") { return this.workers.worker(values, i, operands, rows, dropFields); }
+    let releaseFn = "";
+    if (op == "threads:mutex") {
+      releaseFn = "unlock_free";
+      frame.reserve(slotParts, methodStart, "%protected" + id + " = alloca " + this.format.typeName(values[value.left].typeName, rows) + " ");
+    }
+    if (op == "threads:channel") { releaseFn = "channel_free"; }
+    if (op == "threads:pool") { releaseFn = "pool_free"; }
+    if (op == "threads:scope") { releaseFn = "leave"; }
+    if (releaseFn != "") {
+      frame.reserve(slotParts, methodStart, "%thread" + id + " = alloca ptr store ptr null, ptr %thread" + id + " ");
+      let dispose = "call void @release.worker(ptr %thread" + id + ", ptr @naxus_threads_" + releaseFn + ") ";
+      if (releaseFn == "leave") { dispose = "call void @leave.worker(ptr %thread" + id + ", ptr %thread.state) "; }
+      frame.prependWorker(methodStart, dispose);
+    }
+    return "";
+  }
+
+  foreignCall(values: List<CheckedValue>, slotParts: List<string>, rows: List<string>, value: CheckedValue, methodStart: int, id: string, frame: FramePlan): boolean {
+    let desc = values[value.left];
+    let storage = "";
+    if (desc.typeName != this.format.typeName(value.typeName, rows)) { storage = "%coerce" + id + " = alloca i64 "; }
+    for (let j = desc.right; j >= 0; j = values[j].right) {
+      if (values[j].typeName != this.format.typeName(values[values[j].left].typeName, rows)) { storage = storage + "%coerce" + this.format.id(j) + " = alloca i64 "; }
+    }
+    if (desc.left >= 0) {
+      let drop = values[desc.left].op;
+      storage = storage + "%handle" + id + " = alloca ptr store ptr null, ptr %handle" + id + " ";
+      let release = "call void @release." + drop.substring(7, drop.length()) + "(ptr %handle" + id + ") ";
+      frame.deferDrop(methodStart, release, release);
+    }
+    frame.reserve(slotParts, methodStart, storage);
+    return desc.left >= 0;
+  }
+
+  task(slotParts: List<string>, methodStart: int, id: string, frame: FramePlan): void {
+    let storage = "%tasks" + id + " = alloca ptr store ptr null, ptr %tasks" + id + " ";
+    let release = "%end" + id + " = load ptr, ptr %tasks" + id + " call void @nx_tasks_free(ptr %end" + id + ") ";
+    let unwind = "%bad" + id + " = load ptr, ptr %tasks" + id + " call void @nx_tasks_free(ptr %bad" + id + ") ";
+    frame.own(slotParts, methodStart, storage, release, unwind);
+  }
+
+  region(values: List<CheckedValue>, rows: List<string>, value: CheckedValue, id: string, op: string, frame: FramePlan): void {
+    if (op == "region:open") {
+      frame.entrySlot("%region" + id + " = alloca ptr store ptr null, ptr %region" + id + " ");
+      frame.entryRelease("%close" + id + " = load ptr, ptr %region" + id + " call void @naxus_region_close(ptr %close" + id + ") ");
+      frame.entryTrap("%end" + id + " = load ptr, ptr %region" + id + " call void @naxus_region_close(ptr %end" + id + ") ");
+    }
+    if (op == "region:get") { frame.entrySlot("%row" + id + " = alloca " + this.format.typeName(value.typeName, rows) + " "); }
+    if (op == "region:insert") { frame.entrySlot("%row" + id + " = alloca " + this.format.typeName(values[value.right].typeName, rows) + " "); }
+    if (op == "region:map") {
+      frame.entrySlot("%map" + id + " = alloca ptr store ptr null, ptr %map" + id + " ");
+      frame.prepend("%freeMap" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %freeMap" + id + ") ", "%badMap" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %badMap" + id + ") ");
+    }
+  }
+
+  map(slotParts: List<string>, methodStart: int, id: string, op: string, frame: FramePlan): void {
+    if (op == "map:new") {
+      let storage = "%map" + id + " = alloca ptr store ptr null, ptr %map" + id + " ";
+      let release = "%freeMap" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %freeMap" + id + ") ";
+      let unwind = "%badMap" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %badMap" + id + ") ";
+      frame.own(slotParts, methodStart, storage, release, unwind);
+    }
+    if (op.startsWith("map:")) {
+      if (op != "map:new") {
+        let temp = "%pair" + id + " = alloca { double, double } ";
+        frame.reserve(slotParts, methodStart, temp);
+      }
+    }
+  }
+
+  text(slotParts: List<string>, methodStart: int, index: int, scalarSlots: int, id: string, frame: FramePlan): void {
+    let alloc = "";
+    let release = "";
+    let unwind = "";
+    if (index < scalarSlots) {
+      alloc = "%saved" + id + " = alloca ptr store ptr null, ptr %saved" + id + " ";
+      release = "%release" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %release" + id + ") ";
+      unwind = "%unwind" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %unwind" + id + ") ";
+    } else {
+      alloc = this.cleanup.textSlot(id, index - scalarSlots);
+    }
+    frame.own(slotParts, methodStart, alloc, release, unwind);
+  }
+
+  objectResult(dropFields: List<CheckedValue>, slotParts: List<string>, value: CheckedValue, methodStart: int, id: string, frame: FramePlan): void {
+    let storage = "%owned" + id + " = alloca ptr store ptr null, ptr %owned" + id + " ";
+    let drop = "%release" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(dropFields, value.typeName, "%release" + id);
+    let unwind = "%drop" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(dropFields, value.typeName, "%drop" + id);
+    frame.own(slotParts, methodStart, storage, drop, unwind);
+  }
+
+  list(slotParts: List<string>, rows: List<string>, methodStart: int, id: string, element: string, frame: FramePlan): void {
+    let storage = "%owned" + id + " = alloca ptr store ptr null, ptr %owned" + id + " ";
+    let release = "null";
+    if (this.records.owns(rows, element)) { release = "@drop." + element; }
+    let drop = this.cleanup.dropList(element, release, id, "release");
+    let unwind = this.cleanup.dropList(element, release, id, "drop");
+    frame.own(slotParts, methodStart, storage, drop, unwind);
+  }
+
+  invocation(slotParts: List<string>, rows: List<string>, value: CheckedValue, methodStart: int, id: string, frame: FramePlan): void {
+    if (this.records.owns(rows, value.typeName)) {
+      let ty = this.format.typeName(value.typeName, rows);
+      let storage = "%resultRow" + id + " = alloca " + ty + " store " + ty + " zeroinitializer, ptr %resultRow" + id + " ";
+      let release = "call void @drop." + value.typeName + "(ptr %resultRow" + id + ") ";
+      frame.own(slotParts, methodStart, storage, release, release);
+    }
+  }
+
+  atomic(slotParts: List<string>, methodStart: int, name: string, frame: FramePlan): void {
+    let storage = name + " = alloca i64, align 8 ";
+    frame.reserve(slotParts, methodStart, storage);
+  }
+
+  push(values: List<CheckedValue>, slotParts: List<string>, rows: List<string>, value: CheckedValue, methodStart: int, id: string, frame: FramePlan): void {
+    let temp = "%tmp" + id + " = alloca " + this.format.typeName(values[value.right].typeName, rows) + " ";
+    frame.reserve(slotParts, methodStart, temp);
+  }
+}

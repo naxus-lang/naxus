@@ -1,0 +1,8 @@
+import { Spec, Expect, TestApp } from '@naxus/test';
+
+class ProjectsSpec {
+  @Spec("A B A resolves each manifest entry and discards the middle error")
+  projects() {
+    Expect.equal(TestApp.exitCode(), 0);
+  }
+}

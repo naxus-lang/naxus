@@ -1,0 +1,22 @@
+import { Host } from '../native/host.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+
+class SourceFingerprint {
+  constructor(private host: Host) {}
+
+  fingerprint(graph: SourceGraph, options: List<string>): string {
+    let key = this.host.info("hash", this.host.info("self", ""));
+    if (key == "") { return ""; }
+    for (let k = 0; k < options.length(); k = k + 2) {
+      if (options[k].startsWith("/") == false) {
+        key = this.host.info("digest", key + options[k]);
+        key = this.host.info("digest", key + options[k + 1]);
+      }
+    }
+    for (let j = 0; j < graph.size(); j = j + 1) {
+      key = this.host.info("digest", key + graph.path(j));
+      key = this.host.info("digest", key + graph.source(j));
+    }
+    return key;
+  }
+}

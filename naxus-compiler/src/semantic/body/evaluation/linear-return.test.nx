@@ -1,0 +1,37 @@
+import { Test, Expect } from '@naxus/test';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { Local } from '../local.nx';
+import { LocalScope } from '../local-scope.nx';
+import { LinearReturn } from './linear-return.nx';
+
+class LinearReturnTest {
+  @Test("a return plan considers only active integer locals after the prefix")
+  activePrefix() {
+    let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
+    let plan = new LinearReturn { owner: "", first: 8 };
+    let ops = new BodyOperators { reason: "" };
+    let out = new List<CheckedValue> {};
+    scope.bind("x", ops.emit(out, "int", "local", -1, -1));
+    scope.bind("y", ops.emit(out, "int", "local", -1, -1));
+    Expect.equal(plan.accepts(scope, out), true);
+    scope.bind("flag", ops.emit(out, "boolean", "local", -1, -1));
+    Expect.equal(plan.accepts(scope, out), false);
+    scope.rewind(2);
+    Expect.equal(plan.accepts(scope, out), true);
+    scope.consume(1, "y");
+    Expect.equal(plan.accepts(scope, out), false);
+    Expect.equal(out.length(), 3);
+  }
+
+  @Test("an alias cannot use the one value per node shortcut")
+  alias() {
+    let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
+    let plan = new LinearReturn { owner: "", first: 0 };
+    let ops = new BodyOperators { reason: "" };
+    let out = new List<CheckedValue> {};
+    scope.bind("x", ops.emit(out, "int", "rx:input", -1, -1));
+    Expect.equal(plan.accepts(scope, out), false);
+    Expect.equal(out.length(), 1);
+  }
+}

@@ -1,0 +1,44 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { LocalScope } from '../local-scope.nx';
+import { Local } from '../local.nx';
+
+// Observer lambdas see only their input. Restore the caller even when evaluation failed.
+object ObserverFrame {
+  private index: int;
+  private start: int;
+  private saved: int;
+  private outer: List<Local>;
+
+  enter(nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let fn = nodes[index];
+    if (fn.kind != NodeKind.Lambda) { return syntax.fail(nodes, index, "expected observer lambda"); }
+    let key = syntax.single(nodes, fn.left);
+    if (key < 0) { return syntax.fail(nodes, index, "expected one parameter"); }
+    let saved = scope.size();
+    let start = operators.emit(out, "int", "rx:input", -1, -1);
+    this.saved = saved;
+    this.start = start;
+    scope.snapshot(saved, this.outer);
+    scope.rewind(0);
+    scope.bind(syntax.word(nodes, key), start);
+    return fn.right;
+  }
+
+  finish(result: int, sink: boolean, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    scope.restore(this.outer);
+    scope.rewind(this.saved);
+    if (result < 0) { return -1; }
+    let kind = "void";
+    if (sink == false) {
+      if (out[result].typeName != "int") { return syntax.fail(nodes, index, "expected integer mapper"); }
+      kind = "int";
+    }
+    return operators.emit(out, kind, "rx:callback", this.start, result);
+  }
+}

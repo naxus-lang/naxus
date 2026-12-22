@@ -1,0 +1,9 @@
+import { Spec, Expect, TestApp } from '@naxus/test';
+
+class ProtectSpec {
+  @Spec("failed code generation preserves a previous IR file")
+  protect() {
+    Expect.equal(TestApp.exitCode(), 1);
+    Expect.equal(TestApp.stdout(), "runtime required");
+  }
+}

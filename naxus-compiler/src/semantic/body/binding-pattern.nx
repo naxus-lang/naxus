@@ -1,0 +1,146 @@
+import { EvaluationStep } from './evaluation/evaluation-step.nx';
+import { EvaluationAction } from './evaluation/evaluation-action.nx';
+import { EvaluationRequest } from './evaluation/evaluation-request.nx';
+import { OperandFrame } from './evaluation/operand-frame.nx';
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
+import { BodySyntax } from './body-syntax.nx';
+import { BodyOperators } from './body-operators.nx';
+import { LocalScope } from './local-scope.nx';
+import { JobExpansion } from './job-expansion.nx';
+import { Node } from '../../syntax/ast/node.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { MemberTable } from './member-table.nx';
+import { Member } from './member.nx';
+
+// Items follow the parser's reverse links. Values are appended in source order.
+// No binding is published while a right-hand expression can still see the outer scope.
+object BindingPattern {
+  private group: int;
+  private settled: int;
+  private index: int;
+  private offset: int;
+  private items: List<int>;
+  private values: List<int>;
+
+  isArray(syntax: BodySyntax, nodes: List<Node>): boolean {
+    return syntax.token(nodes[this.index].token).kind == TokenKind.LBracket;
+  }
+
+  prepare(syntax: BodySyntax, nodes: List<Node>, source: Node): int {
+    for (let cursor = nodes[this.index].left; cursor >= 0; cursor = nodes[cursor].left) {
+      let binding = nodes[cursor].right;
+      for (let prior = nodes[cursor].left; prior >= 0; prior = nodes[prior].left) {
+        if (syntax.word(nodes, binding) == syntax.word(nodes, nodes[prior].right)) {
+          return syntax.failAt(syntax.token(nodes[binding].token + 1).start, "分割代入の名前が重複しています");
+        }
+      }
+    }
+    if (this.isArray(syntax, nodes)) {
+      if (source.kind != NodeKind.ArrayLiteral) { return syntax.failAt(this.offset, "分割代入の形または個数が一致しません"); }
+    } else {
+      if (source.kind != NodeKind.Anonymous) { return syntax.failAt(this.offset, "分割代入の形または個数が一致しません"); }
+    }
+    syntax.arguments(nodes, source.left, this.items);
+    return this.items.length();
+  }
+
+  expression(syntax: BodySyntax, nodes: List<Node>, j: int): int {
+    let expr = this.items[j];
+    if (this.isArray(syntax, nodes) == false) {
+      for (let k = j + 1; k < this.items.length(); k = k + 1) {
+        if (syntax.word(nodes, this.items[k]) == syntax.word(nodes, expr)) { return syntax.failAt(this.offset, "フィールドが重複しています"); }
+      }
+      expr = nodes[expr].left;
+    }
+    return expr;
+  }
+
+  bind(syntax: BodySyntax, nodes: List<Node>, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    let group = this.group;
+    let settled = this.settled == 1;
+    if (group >= 0) {
+      if (settled == false) {
+        let jobsPlan = new JobExpansion { limit: 16 };
+        if (jobsPlan.expandJobs(out, group, this.values)) { group = -1; }
+      }
+    }
+    if (group >= 0) { ops.emit(out, "int", "task:wait", group, 0); }
+    let count = 0;
+    for (let n = nodes[this.index].left; n >= 0; n = nodes[n].left) {
+      let name = syntax.word(nodes, nodes[n].right);
+      if (scope.lookup(name) != -1) { return syntax.fail(nodes, this.index, "duplicate binding"); }
+      let pos = count;
+      if (this.isArray(syntax, nodes) == false) {
+        pos = -1;
+        for (let field = 0; field < this.items.length(); field = field + 1) {
+          if (syntax.word(nodes, this.items[field]) == name) { pos = field; }
+        }
+      }
+      if (pos < 0) { return syntax.failAt(this.offset, "フィールド " + name + " がありません"); }
+      if (pos >= this.values.length()) { return syntax.failAt(this.offset, "分割代入の形または個数が一致しません"); }
+      let selected = this.values[this.values.length() - pos - 1];
+      if (group >= 0) {
+        if (settled) { selected = ops.emit(out, "SettledInt", "task:settled", group, selected); }
+        else { selected = ops.emit(out, "int", "task:result", group, selected); }
+      }
+      let local = ops.emit(out, out[selected].typeName, "local", selected, -1);
+      scope.bind(name, local);
+      count = count + 1;
+    }
+    if (this.isArray(syntax, nodes)) {
+      if (count != this.items.length()) { return syntax.failAt(this.offset, "分割代入の形または個数が一致しません"); }
+    }
+    return count;
+  }
+
+  source(asynchronous: int, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let pattern = nodes[index];
+    let input = pattern.right;
+    if (nodes[input].kind == NodeKind.Await) {
+      if (asynchronous == 0) { return syntax.fail(nodes, index, "expected async method"); }
+      let call = nodes[nodes[input].left];
+      if (call.kind != NodeKind.Invoke) { return syntax.fail(nodes, index, "expected task group"); }
+      if (syntax.word(nodes, call.left) != "Task") { return syntax.fail(nodes, index, "expected Task"); }
+      if (syntax.word(nodes, nodes[input].left) == "allSettled") { this.settled = 1; }
+      else { if (syntax.word(nodes, nodes[input].left) != "all") { return syntax.fail(nodes, index, "expected Task.all"); } }
+      let arg = syntax.single(nodes, call.right);
+      if (arg < 0) { return syntax.fail(nodes, index, "expected task collection"); }
+      input = arg;
+      this.group = operators.emit(out, "Task:group", "task:new", 0, -1);
+    }
+    return this.prepare(syntax, nodes, nodes[input]);
+  }
+
+  taskGroup(): int { return this.group; }
+
+  accept(expr: int, value: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, out: List<CheckedValue>): int {
+    let kind = out[value].typeName;
+    if (kind.contains(":")) { return syntax.fail(nodes, expr, "unsupported pattern resource"); }
+    if (kind != "string") {
+      if (table.scalarField(members, kind) == false) { return syntax.fail(nodes, expr, "unsupported pattern value"); }
+    }
+    this.values.add(value);
+    return value;
+  }
+
+  next(value: int, frame: OperandFrame, request: EvaluationRequest, asynchronous: int, nodes: List<Node>,
+      syntax: BodySyntax, scope: LocalScope, table: MemberTable, members: List<Member>,
+      operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (value < 0) {
+      let count = this.source(asynchronous, nodes, syntax, operators, out);
+      if (count < 0) { return request.done(-1); }
+      frame.saveFirst(count);
+    } else {
+      if (this.accept(frame.second(), value, nodes, syntax, table, members, out) < 0) { return request.done(-1); }
+    }
+    if (frame.first() == 0) { return request.done(this.bind(syntax, nodes, scope, operators, out)); }
+    frame.saveFirst(frame.first() - 1);
+    let expr = this.expression(syntax, nodes, frame.first());
+    if (expr < 0) { return request.done(-1); }
+    frame.saveSecond(expr);
+    if (this.group >= 0) { return request.next(EvaluationAction.Enqueue, expr, this.group); }
+    return request.expr(expr);
+  }
+}

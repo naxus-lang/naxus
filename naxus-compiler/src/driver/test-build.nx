@@ -1,0 +1,23 @@
+import { Host } from '../native/host.nx';
+import { Numbers } from '../codegen/llvm/numbers.nx';
+import { NativeBuild } from '../native/native-build.nx';
+import { Files } from '@naxus/io/files';
+import { CheckedValue } from '../ir/checked-value.nx';
+import { Emitter } from '../codegen/llvm/emitter.nx';
+
+class TestBuild {
+  constructor(private numbers: Numbers, private host: Host, private files: Files, private native: NativeBuild, private emitter: Emitter) {}
+
+  generate(sdk: string, dir: string, level: int, flags: string, values: List<CheckedValue>, result: int): int {
+    if (flags.contains("coverage")) {
+      let probes = "";
+      for (let i = 0; i < values.length(); i = i + 1) {
+        let op = values[i].op;
+        if (op.startsWith("method:")) { probes = probes + this.numbers.decimal(i) + " " + op + this.host.line(); }
+      }
+      this.files.writeText(dir + "/probes", probes);
+      return this.native.generate(sdk, dir, level, this.emitter.covered(values, result), values, "|" + sdk + "/runtime/naxus_test.c");
+    }
+    return this.native.generate(sdk, dir, level, this.emitter.emit(values, result), values, "|" + sdk + "/runtime/naxus_test.c");
+  }
+}

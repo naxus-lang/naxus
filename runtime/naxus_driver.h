@@ -11,6 +11,9 @@
 #include <signal.h>
 
 #ifndef NAXUS_EDITOR_ONLY
+#include "naxus_text_batch.h"
+__attribute__((destructor)) static void driver_text_close(void) { text_reset(); }
+
 static int driver_join(char *out, const char *dir, const char *name) {
     int n = snprintf(out, PATH_MAX, "%s/%s", dir, name);
     return n > 0 && n < PATH_MAX;
@@ -212,6 +215,7 @@ const NaxusString *nx_bootstrap_info(const NaxusString *action, const NaxusStrin
         strcpy(buf, "\n");
     }
 #ifndef NAXUS_EDITOR_ONLY
+    else if (!strcmp(op, "text-next")) return text_next(&empty);
     else if (!strcmp(op, "digest")) {
         unsigned char digest[CC_SHA256_DIGEST_LENGTH];
         if (value->len > UINT32_MAX) return &empty;
@@ -377,10 +381,24 @@ static int driver_exec(char *exe, char *cwd, int64_t start, int capture, int64_t
 
 #endif
 
+#ifdef NAXUS_DAEMON
+#include "naxus_daemon.h"
+#endif
+
 int64_t nx_bootstrap_fs(const NaxusString *action, const NaxusString *file,
                          const NaxusString *more, int64_t index) {
     char op[PATH_MAX], a[PATH_MAX], b[PATH_MAX], stamp[PATH_MAX];
     if (!argument(op, action)) return 1;
+#ifdef NAXUS_DAEMON
+    if (!strcmp(op, "budget")) return budget;
+    if (!strcmp(op, "next")) return next_request();
+    if (!strcmp(op, "hits")) { hits = (int)index; return 0; }
+    if (!strcmp(op, "misses")) { misses = (int)index; return 0; }
+    if (!strcmp(op, "reply")) { reply((int)index); return 0; }
+#endif
+#ifndef NAXUS_EDITOR_ONLY
+    if (!strncmp(op, "text-", 5)) return text_command(op + 5, file, more, index);
+#endif
     if (!strcmp(op, "stderr")) return fwrite(file->data, 1, file->len, stderr) != (size_t)file->len;
     if (!argument(a, file) || !argument(b, more)) return 1;
     if (!strcmp(op, "file")) { struct stat st; return stat(a, &st) || !S_ISREG(st.st_mode); }

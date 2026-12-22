@@ -1,0 +1,9 @@
+import { Spec, Expect, TestApp } from '@naxus/test';
+
+class CursorSpec {
+  @Spec("reject an invalid editor cursor before loading the file")
+  cursor() {
+    Expect.equal(TestApp.exitCode(), 2);
+    Expect.equal(TestApp.stdout(), "");
+  }
+}

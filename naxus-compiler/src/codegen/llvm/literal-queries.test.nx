@@ -1,0 +1,36 @@
+import { Test, Expect } from '@naxus/test';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { LiteralQueries } from './literal-queries.nx';
+
+class LiteralQueriesTest {
+  constructor(private queries: LiteralQueries) {}
+
+  @Test("a scalar lookup needs an immutable literal with no slot escape")
+  local() {
+    let ops = new List<CheckedValue> {};
+    ops.add(new CheckedValue { op: "literal:東", typeName: "string", left: -1, right: -1, binary: BinaryOp.None });
+    ops.add(new CheckedValue { op: "local", typeName: "string", left: 0, right: -1, binary: BinaryOp.None });
+    ops.add(new CheckedValue { op: "load", typeName: "string", left: 1, right: -1, binary: BinaryOp.None });
+    let query = new CheckedValue { op: "text:code_point_at", typeName: "int", left: 2, right: 3, binary: BinaryOp.None };
+    Expect.equal(this.queries.scalarSource(ops, query), 0);
+    ops.add(new CheckedValue { op: "address", typeName: "string", left: 1, right: -1, binary: BinaryOp.None });
+    Expect.equal(this.queries.scalarSource(ops, query), -1);
+    ops[3] = new CheckedValue { op: "store", typeName: "string", left: 1, right: 0, binary: BinaryOp.None };
+    Expect.equal(this.queries.scalarSource(ops, query), -1);
+  }
+
+  @Test("scalar table size is bounded in Unicode scalars")
+  size() {
+    let ops = new List<CheckedValue> {};
+    let query = new CheckedValue { op: "text:code_point_at", typeName: "int", left: 0, right: 1, binary: BinaryOp.None };
+    ops.add(new CheckedValue { op: "literal:", typeName: "string", left: -1, right: -1, binary: BinaryOp.None });
+    Expect.equal(this.queries.scalarSource(ops, query), -1);
+    let raw = "literal:";
+    for (let i = 0; i < 64; i = i + 1) { raw = raw + "東"; }
+    ops[0] = new CheckedValue { op: raw, typeName: "string", left: -1, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.queries.scalarSource(ops, query), 0);
+    ops[0] = new CheckedValue { op: raw + "X", typeName: "string", left: -1, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.queries.scalarSource(ops, query), -1);
+  }
+}

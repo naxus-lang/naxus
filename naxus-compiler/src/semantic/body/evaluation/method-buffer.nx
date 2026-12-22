@@ -1,0 +1,24 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { LocalScope } from '../local-scope.nx';
+
+// Only the straight-line integer subset uses this buffer. Binary and local
+// operands are relative to the body. A negative load denotes a parameter,
+// while other negative operands retain their original sentinel meaning.
+object MethodBuffer {
+  private body: List<CheckedValue>;
+
+  commit(result: int, scope: LocalScope, out: List<CheckedValue>): int {
+    if (result < 0) { return result; }
+    let base = out.length();
+    for (let i = 0; i < this.body.length(); i = i + 1) {
+      let value = this.body[i];
+      let left = value.left;
+      let right = value.right;
+      if (left >= 0) { left = base + left; }
+      else { if (value.op == "load") { left = scope.slot(-1 - left); } }
+      if (right >= 0) { right = base + right; }
+      out.add(new CheckedValue { binary: value.binary, typeName: value.typeName, op: value.op, left: left, right: right });
+    }
+    return base + result;
+  }
+}

@@ -1,0 +1,51 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { MethodInvocation } from './method-invocation.nx';
+
+// Only the caller walks the children. Keep overload selection and IR argument order together.
+object MethodArguments {
+  private index: int;
+  private method: int;
+  private suffix: string;
+  private chain: int;
+
+  special(value: int, request: EvaluationRequest, owner: string, nodes: List<Node>, syntax: BodySyntax,
+      table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let index = this.index;
+    let method = this.method;
+    let call = new MethodInvocation { index: index, method: method };
+    let kind = members[method].typeName;
+    let sequence = nodes[index].right;
+    if (kind == "dispatch") {
+      if (value >= 0) { return request.done(call.dispatch(value, nodes, syntax, table, members, operators, out)); }
+      if (sequence < 0) { return request.done(syntax.fail(nodes, index, "missing message")); }
+      if (nodes[sequence].left >= 0) { return request.done(syntax.fail(nodes, index, "expected one message")); }
+      return request.expr(nodes[sequence].right);
+    }
+    if (kind == "callback") { return request.next(EvaluationAction.Forward, index, members[method].position); }
+    if (kind == "generic") {
+      if (owner != "") { return request.done(syntax.fail(nodes, index, "unsupported generic caller")); }
+      return request.next(EvaluationAction.Specialize, index, members[method].position);
+    }
+    return request.done(syntax.fail(nodes, index, "expected method"));
+  }
+
+  push(value: int, operators: BodyOperators, out: List<CheckedValue>): void {
+    let ty = out[value].typeName;
+    this.suffix = this.suffix + "." + ty;
+    this.chain = operators.emit(out, ty, "argument", value, this.chain);
+  }
+
+  finish(target: int, count: int, owner: string, declaration: int, nodes: List<Node>, syntax: BodySyntax,
+      table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    let call = new MethodInvocation { index: this.index, method: this.method };
+    return call.resolve(target, this.suffix, count, this.chain, owner, declaration, nodes, syntax, table, members, operators, out);
+  }
+}

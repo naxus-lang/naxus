@@ -1,11 +1,56 @@
+import { MethodJob } from './evaluation/method-job.nx';
+import { MethodStep } from './evaluation/method-step.nx';
 import { Member } from './member.nx';
 
 // Scoped to a single semantic pass. Only publish a completed receiver.
 // A second caller may already know some of its inferred row fields.
 object SignatureIndex {
+  private plans: List<MethodJob>;
+  private code: List<int>;
+  private steps: List<MethodStep>;
+
   private starts: List<int>;
   private ends: List<int>;
   private entries: List<Member>;
+
+  // File order is ascending, declarations within each file are reversed.
+  // Resolve at most once per method, never once per expression.
+  find(file: int, method: int, expected: string): int {
+    let lo = 0;
+    let hi = this.plans.length();
+    for (; lo < hi;) {
+      let mid = (lo + hi) / 2;
+      let plan = this.plans[mid];
+      if (plan.file == file) {
+        if (plan.method == method) {
+          if (plan.result == 2) {
+            if (expected != "boolean") { return -1; }
+          } else { if (expected != "int") { return -1; } }
+          return mid;
+        }
+        if (plan.method > method) { lo = mid + 1; }
+        else { hi = mid; }
+      } else {
+        if (plan.file < file) { lo = mid + 1; }
+        else { hi = mid; }
+      }
+    }
+    return -1;
+  }
+
+  validationEnd(job: MethodJob): int {
+    // The first unresolved use must report its original diagnostic.
+    // Keep everything private until reaching it, including earlier errors.
+    for (let i = job.firstStep; i < job.endStep; i = i + 1) {
+      let step = this.steps[i];
+      if (step.op == 5) { if (step.right >= 0) { return job.end; } }
+    }
+    return job.validationEnd;
+  }
+
+  methodPlan(index: int): MethodJob { return this.plans[index]; }
+  instruction(index: int): int { return this.code[index]; }
+  step(index: int): MethodStep { return this.steps[index]; }
 
   // Layouts are grouped in declaration order. Repeated imports normally
   // match a contiguous run. A partial or reordered layout still checks

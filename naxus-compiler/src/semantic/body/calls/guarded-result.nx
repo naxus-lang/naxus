@@ -1,0 +1,49 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { GuardClause } from './guard-clause.nx';
+
+object GuardedResult {
+  private prefix: int;
+  private last: int;
+  private early: int;
+  private slot: int;
+  private label: int;
+
+  begin(body: int, request: EvaluationRequest, nodes: List<Node>, syntax: BodySyntax): EvaluationStep {
+    this.prefix = nodes[body].left;
+    this.last = nodes[nodes[body].right].left;
+    if (this.prefix < 0) { return request.expr(this.last); }
+    let guard = new GuardClause { prefix: this.prefix, condition: -1 };
+    this.early = guard.earlyReturn(nodes, syntax);
+    if (this.early < 0) { return request.done(-1); }
+    return request.expr(guard.test());
+  }
+
+  accept(value: int, kind: string, request: EvaluationRequest, nodes: List<Node>, syntax: BodySyntax,
+      operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (value < 0) { return request.done(-1); }
+    if (this.prefix < 0) { return request.done(value); }
+    if (this.label < 0) {
+      if (out[value].typeName != "boolean") { return request.done(syntax.fail(nodes, this.prefix, "expected boolean guard")); }
+      let zero = operators.emit(out, kind, "zeroinitializer", -1, -1);
+      this.slot = operators.emit(out, kind, "local", zero, -1);
+      this.label = operators.emit(out, "void", "if", value, -1);
+      return request.expr(this.early);
+    }
+    if (this.early >= 0) {
+      if (out[value].typeName != kind) { return request.done(syntax.fail(nodes, this.prefix, "guard type mismatch")); }
+      operators.emit(out, kind, "store", this.slot, value);
+      operators.emit(out, "void", "else", this.label, -1);
+      this.early = -1;
+      return request.expr(this.last);
+    }
+    if (out[value].typeName != kind) { return request.done(syntax.fail(nodes, this.last, "result type mismatch")); }
+    operators.emit(out, kind, "store", this.slot, value);
+    operators.emit(out, "void", "end", this.label, -1);
+    return request.done(operators.emit(out, kind, "load", this.slot, -1));
+  }
+}

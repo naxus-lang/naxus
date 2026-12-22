@@ -1,0 +1,22 @@
+import { Test, Expect } from '@naxus/test';
+import { EditorSource } from './editor-source.nx';
+
+class EditorSourceTest {
+  constructor(private editor: EditorSource) {}
+
+  @Test("only a missing identifier at the cursor is repaired")
+  incomplete() {
+    Expect.equal(this.editor.complete("a.", 2), "a.__completion");
+    Expect.equal(this.editor.complete("a.()", 2), "a.__completion()");
+    Expect.equal(this.editor.complete("a.name", 2), "a.name");
+    Expect.equal(this.editor.complete("a._name", 2), "a._name");
+  }
+
+  @Test("invalid offsets and unrelated punctuation preserve the buffer")
+  bounds() {
+    Expect.equal(this.editor.complete("", 0), "");
+    Expect.equal(this.editor.complete("a.", 3), "a.");
+    Expect.equal(this.editor.complete("a.", -1), "a.");
+    Expect.equal(this.editor.complete("a,", 2), "a,");
+  }
+}

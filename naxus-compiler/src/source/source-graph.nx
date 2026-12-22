@@ -14,6 +14,7 @@ object SourceGraph {
   private pathIndex: List<int>;
   private inputs: List<string>;
   private inputIndex: List<int>;
+  private inputFiles: List<int>;
   private declarationIndex: List<int>;
   private importIndex: List<int>;
   // Imports from nested loads interleave in edges. The per-file chain retains
@@ -91,6 +92,8 @@ object SourceGraph {
     let token = this.allTokens[this.tokenStarts[file] + key];
     return this.sources[file].substring(token.start, token.end);
   }
+
+  totalNodes(): int { return this.allNodes.length(); }
 
   lastNode(file: int): int {
     let end = this.allNodes.length();
@@ -173,10 +176,19 @@ object SourceGraph {
     let key = this.bucket(input, 0);
     for (let i = this.inputIndex[key]; i >= 0; i = this.inputIndex[1024 + i]) {
       if (this.inputs[i] == input) {
-        if (this.loaded(i)) { return i; }
+        let file = this.inputFiles[i];
+        if (this.loaded(file)) { return file; }
       }
     }
     return -1;
+  }
+
+  // Multiple import spellings may identify one canonical file. Never
+  // use the spelling index as a file id after registering an alias.
+  rememberInput(input: string, file: int): void {
+    this.rememberKey(this.inputIndex, this.bucket(input, 0), this.inputs.length());
+    this.inputs.add(input);
+    this.inputFiles.add(file);
   }
 
   begin(input: string, path: string, source: string): int {
@@ -185,8 +197,7 @@ object SourceGraph {
     this.lastImports.add(-1);
     this.rememberKey(this.pathIndex, this.bucket(path, 0), id);
     this.complete.add(0);
-    this.rememberKey(this.inputIndex, this.bucket(input, 0), id);
-    this.inputs.add(input);
+    this.rememberInput(input, id);
     this.paths.add(path);
     this.sources.add(source);
     return id;

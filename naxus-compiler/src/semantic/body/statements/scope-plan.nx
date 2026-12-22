@@ -1,0 +1,60 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { CallbackScope } from '../concurrency/callback-scope.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { RegionScope } from '../values/region-scope.nx';
+
+// Keep the saved scope until the block has returned, including on failure.
+object ScopePlan {
+  private index: int;
+  private service: int;
+  private saved: int;
+  private slot: int;
+  private frame: CallbackScope;
+  private region: RegionScope;
+
+  next(action: EvaluationAction, value: int, request: EvaluationRequest, owner: string,
+      nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable, members: List<Member>,
+      operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let index = this.index;
+    if (this.saved >= 0) {
+      scope.rewind(this.saved);
+      if (value < 0) { return request.done(-1); }
+      if (action == EvaluationAction.Region) { return request.done(this.region.close(operators, out)); }
+      return request.done(this.frame.leave(this.slot, operators, out));
+    }
+    if (action == EvaluationAction.Region) {
+      let size = 0;
+      if (value < 0) {
+        if (owner != "") { return request.done(syntax.fail(nodes, index, "expected entry scope")); }
+        let capacity = this.region.prepare(nodes, syntax, table, members);
+        if (capacity < 0) { return request.done(-1); }
+        if (this.region.arena() == false) { return request.expr(capacity); }
+      } else {
+        if (out[value].typeName != "int") { return request.done(syntax.fail(nodes, index, "expected integer capacity")); }
+        size = value;
+      }
+      this.saved = scope.size();
+      let block = this.region.open(size, nodes, syntax, scope, operators, out);
+      if (block < 0) { return request.done(-1); }
+      return request.next(EvaluationAction.Block, nodes[block].left, 1);
+    }
+    let sequence = nodes[index].right;
+    if (this.service >= 0) {
+      if (value < 0) { return request.expr(nodes[index].left); }
+      if (out[value].typeName != "Object:AppScope") { return request.done(syntax.fail(nodes, index, "expected AppScope")); }
+      sequence = nodes[sequence].left;
+    }
+    this.saved = scope.size();
+    this.slot = this.frame.enter(sequence, nodes, syntax, scope, operators, out);
+    if (this.slot < 0) { return request.done(-1); }
+    return request.next(EvaluationAction.Block, this.frame.statements(), 1);
+  }
+}

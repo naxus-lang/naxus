@@ -1,0 +1,57 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { LocalScope } from '../local-scope.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+
+object CallbackBinding {
+  private index: int;
+  private lambda: int;
+  private signature: int;
+
+  resolve(arg: int, expected: string, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, out: List<CheckedValue>): int {
+    let index = this.index;
+    this.signature = syntax.alias(nodes, expected);
+    let local = scope.lookup(syntax.word(nodes, arg));
+    if (local < 0) { return syntax.fail(nodes, index, "missing callback"); }
+    if (out[local].op != "lambda") { return syntax.fail(nodes, index, "expected lambda"); }
+    if (out[local].typeName != expected) { return syntax.fail(nodes, index, "callback type mismatch"); }
+    this.lambda = out[local].right;
+    return this.lambda;
+  }
+
+  // Formal parameters shadow captures only after the arguments have been evaluated.
+  bind(call: int, params: List<int>, values: List<int>, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let ty = this.signature;
+    let lambda = this.lambda;
+    if (ty < 0) { return syntax.fail(nodes, index, "invalid callback type"); }
+    let formal = nodes[lambda].left;
+    let declared = nodes[ty].left;
+    for (let p = nodes[call].left; p >= 0; p = nodes[p].left) {
+      if (formal < 0) { return syntax.fail(nodes, index, "missing parameter"); }
+      if (declared < 0) { return syntax.fail(nodes, index, "unexpected argument"); }
+      let ref = nodes[p].right;
+      if (nodes[ref].kind != NodeKind.Atom) { return syntax.fail(nodes, index, "expected parameter"); }
+      let value = -1;
+      let name = syntax.word(nodes, ref);
+      for (let k = 0; k < params.length(); k = k + 1) {
+        if (syntax.word(nodes, params[k]) == name) { value = values[params.length() - k - 1]; }
+      }
+      if (value < 0) { return syntax.fail(nodes, index, "unknown argument"); }
+      let kind = out[value].typeName;
+      if (syntax.typeName(nodes, nodes[nodes[declared].right].left) != kind) { return syntax.fail(nodes, index, "callback argument type"); }
+      scope.bind(syntax.word(nodes, nodes[formal].right), ops.emit(out, kind, "local", value, -1));
+      formal = nodes[formal].left;
+      declared = nodes[declared].left;
+    }
+    if (formal >= 0) { return syntax.fail(nodes, index, "extra parameter"); }
+    if (declared >= 0) { return syntax.fail(nodes, index, "missing argument"); }
+    return nodes[lambda].right;
+  }
+
+  result(nodes: List<Node>, syntax: BodySyntax): string {
+    return syntax.typeName(nodes, nodes[this.signature].right);
+  }
+}

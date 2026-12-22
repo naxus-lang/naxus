@@ -1,0 +1,99 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+
+class BodyEligibility {
+  // In a straight-line entry every earlier subscription dominates the
+  // notification. Keep only its remaining count, and use the source slot
+  // itself as identity so aliases and independent subjects both work.
+  localObservers(values: List<CheckedValue>): boolean {
+    let count = 0;
+    let sends = 0;
+    let sources = 0;
+    let callback = false;
+    for (let i = 0; i < values.length(); i = i + 1) {
+      let op = values[i].op;
+      if (op.startsWith("method:")) { return false; }
+      if (op.startsWith("static:")) { return false; }
+      if (op.startsWith("threads:")) { return false; }
+      if (op.startsWith("task:")) { return false; }
+      if (op == "loop") { return false; }
+      if (op == "if") { return false; }
+      if (op == "scope end") { return false; }
+      if (op == "rx:callback") { callback = false; }
+      if (callback) { if (op.startsWith("rx:")) { return false; } }
+      if (op == "rx:input") { callback = true; }
+      if (op == "rx:source") { sources = sources + 1; }
+      if (op == "rx:subscribe:global") { count = count + 1; }
+      if (op == "rx:subscribe:self") { return false; }
+      if (op == "rx:detach") { return false; }
+      if (op == "rx:next") { sends = sends + 1; }
+      if (op.startsWith("rx:pipe:")) {
+        if (op != "rx:pipe:map") { if (op != "rx:pipe:take") { return false; } }
+      }
+    }
+    if (sources == 0) { return false; }
+    if (count > 16) { return false; }
+    return count * sends <= 64;
+  }
+
+  // Literal storage outlives every local. Parameters may also be borrowed
+  // in scalar leaf methods, provided nothing can replace the caller's value.
+  // Bound the scan for large bodies and reject address escapes.
+  borrowedText(values: List<CheckedValue>, slot: int): boolean {
+    let source = values[values[slot].left].op;
+    let parameter = false;
+    if (source == "parameter") { parameter = true; }
+    // A payload extracted into a straight-line leaf has no intervening
+    // owner mutation. Reject stores, calls and escaping addresses below.
+    if (source == "extract") { parameter = true; }
+    if (parameter == false) {
+      if (source.startsWith("literal:") == false) { return false; }
+    }
+    for (let n = slot + 1; n < values.length(); n = n + 1) {
+      if (n - slot > 128) { return false; }
+      let v = values[n];
+      if (v.left == slot) { if (v.op != "load") { return false; } }
+      if (v.right == slot) { return false; }
+      if (v.op == "finish") { return true; }
+      if (parameter) {
+        if (this.leafTextStep(v.op) == false) { return false; }
+      }
+    }
+    return true;
+  }
+
+  leafTextStep(op: string): boolean {
+    if (op == "text:concat") { return true; }
+    if (op == "range") { return true; }
+    if (op == "parameter") { return true; }
+    if (op == "local") { return true; }
+    if (op == "load") { return true; }
+    if (op == "argument") { return true; }
+    if (op.startsWith("dec:")) { return true; }
+    if (op.startsWith("literal:")) { return true; }
+    if (op.length() == 0) { return false; }
+    let first = op.codePointAt(0);
+    if (first < 48) { return false; }
+    return first <= 57;
+  }
+
+  // These values need an operand but no storage, declarations or cleanup.
+  simple(op: string): boolean {
+    if (op == "binary") { return true; }
+    if (op == "load") { return true; }
+    if (op == "argument") { return true; }
+    if (op == "if") { return true; }
+    if (op == "loop") { return true; }
+    if (op == "else") { return true; }
+    if (op == "end") { return true; }
+    if (op == "return") { return true; }
+    if (op == "store") { return true; }
+    if (op == "truth") { return true; }
+    if (op == "object address") { return true; }
+    if (op == "insert") { return true; }
+    if (op == "field slot") { return true; }
+    if (op == "test") { return true; }
+    if (op == "repeat") { return true; }
+    if (op == "-1") { return true; }
+    return false;
+  }
+}

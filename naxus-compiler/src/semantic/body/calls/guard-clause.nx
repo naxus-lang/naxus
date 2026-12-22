@@ -1,0 +1,28 @@
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodySyntax } from '../body-syntax.nx';
+
+// Validate a specialized method’s leading guard before either branch emits IR.
+object GuardClause {
+  private prefix: int;
+  private condition: int;
+
+  earlyReturn(nodes: List<Node>, syntax: BodySyntax): int {
+    let prefix = this.prefix;
+    if (nodes[prefix].left >= 0) { return syntax.fail(nodes, prefix, "expected a single guard"); }
+    let guard = nodes[nodes[prefix].right];
+    if (guard.kind != NodeKind.If) { return syntax.fail(nodes, prefix, "expected if guard"); }
+    let branches = nodes[guard.right];
+    if (branches.right >= 0) { return syntax.fail(nodes, prefix, "unexpected else"); }
+    let body = nodes[branches.left].left;
+    if (body < 0) { return syntax.fail(nodes, prefix, "empty guard"); }
+    if (nodes[body].left >= 0) { return syntax.fail(nodes, prefix, "expected single return"); }
+    let early = nodes[nodes[body].right];
+    if (early.kind != NodeKind.Return) { return syntax.fail(nodes, prefix, "expected return"); }
+    if (early.left < 0) { return syntax.fail(nodes, prefix, "missing guard value"); }
+    this.condition = guard.left;
+    return early.left;
+  }
+
+  test(): int { return this.condition; }
+}

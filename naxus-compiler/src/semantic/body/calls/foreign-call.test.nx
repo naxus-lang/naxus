@@ -1,0 +1,20 @@
+import { Test, Expect } from '@naxus/test';
+import { ForeignCall } from './foreign-call.nx';
+import { Member } from '../member.nx';
+import { MemberTable } from '../member-table.nx';
+
+class ForeignCallTest {
+  @Test("C parameters belong to the named function and precede its declaration")
+  signature() {
+    let members = new List<Member> {};
+    members.add(new Member { owner: "c:param", name: "read", typeName: "i32", position: 0 });
+    members.add(new Member { owner: "c:param", name: "write", typeName: "u8", position: 0 });
+    members.add(new Member { owner: "c:func", name: "read", typeName: "int", position: 1 });
+    members.add(new Member { owner: "c:param", name: "read", typeName: "string", position: 0 });
+    let table = new MemberTable { buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    table.indexMembers(members);
+    let call = new ForeignCall { index: 0, info: 2, argv: -1, count: -1, chain: -1 };
+    Expect.equal(call.parameter(0, members, table), "i32");
+    Expect.equal(call.parameter(1, members, table), "");
+  }
+}

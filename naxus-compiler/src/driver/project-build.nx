@@ -1,13 +1,12 @@
-import { Files } from '@naxus/io/files';
+import { IrCache } from './ir-cache.nx';
 import { Host } from '../native/host.nx';
 import { Manifest } from '../project/manifest.nx';
 import { NativeBuild } from '../native/native-build.nx';
 import { Emitter } from '../codegen/llvm/emitter.nx';
-import { SourceGraph } from '../source/source-graph.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
 
 class ProjectBuild {
-  constructor(private host: Host, private manifest: Manifest, private files: Files, private emitter: Emitter, private native: NativeBuild) {}
+  constructor(private host: Host, private manifest: Manifest, private cache: IrCache, private emitter: Emitter, private native: NativeBuild) {}
 
   profile(options: List<string>, mode: string): string {
     let base = this.manifest.get(options, "build/output", "out");
@@ -43,26 +42,13 @@ class ProjectBuild {
     return 0;
   }
 
-  fingerprint(graph: SourceGraph, options: List<string>): string {
-    let key = this.host.info("hash", this.host.info("self", ""));
-    if (key == "") { return ""; }
-    for (let k = 0; k < options.length(); k = k + 2) {
-      if (options[k].startsWith("/") == false) {
-        key = this.host.info("digest", key + options[k]);
-        key = this.host.info("digest", key + options[k + 1]);
-      }
-    }
-    for (let j = 0; j < graph.size(); j = j + 1) {
-      key = this.host.info("digest", key + graph.path(j));
-      key = this.host.info("digest", key + graph.source(j));
-    }
-    return key;
-  }
-
-  compile(graph: SourceGraph, options: List<string>, values: List<CheckedValue>, result: int): string {
+  compile(key: string, options: List<string>, values: List<CheckedValue>, result: int): string {
     let root = this.manifest.get(options, "/root", "");
     if (this.manifest.get(options, "/entry-mode", "main") != "main") { return this.emitter.hosted(values, result); }
-    if (this.manifest.get(options, "/cache", "") == "") { return this.emitter.emit(values, result); }
+    let workers = this.manifest.number(this.manifest.get(options, "/workers", "1"), 64);
+    let timed = false;
+    if (this.manifest.get(options, "/timings", "") != "") { timed = true; }
+    if (this.manifest.get(options, "/cache", "") == "") { return this.emitter.configured(values, result, workers, timed); }
     let cache = ".naxus/cache/self";
     if (this.tree(root, cache, 1) == false) { return ""; }
     let dir = root + "/" + cache;
@@ -70,28 +56,13 @@ class ProjectBuild {
     let stamp = dir + "/key";
     if (this.host.perform("owned", ir, "", 0) != 0) { return ""; }
     if (this.host.perform("owned", stamp, "", 0) != 0) { return ""; }
-    let key = this.fingerprint(graph, options);
     if (key == "") { return ""; }
-    if (this.host.exists(ir)) {
-      if (this.host.exists(stamp)) {
-        if (this.files.readText(stamp) == key + this.host.info("hash", ir)) {
-          if (this.manifest.get(options, "/timings", "") != "") { console.log("IR cache hit"); }
-          return this.files.readText(ir);
-        }
-      }
-    }
-    if (this.manifest.get(options, "/timings", "") != "") { console.log("IR cache miss"); }
-    let source = this.emitter.emit(values, result);
-    let stage = this.host.info("stage", dir);
-    if (stage == "") { return ""; }
-    this.files.writeText(stage + "/main.ll", source);
-    this.files.writeText(stage + "/naxus", key + this.host.info("digest", source));
-    if (this.host.perform("publish", ir, stage, 1) != 0) { return ""; }
-    if (this.host.perform("publish", stamp, stage, 0) != 0) { return ""; }
-    return source;
+    let hit = this.cache.read(ir, stamp, key, options);
+    if (hit != "") { return hit; }
+    return this.cache.publish(dir, ir, stamp, key, this.emitter.configured(values, result, workers, timed));
   }
 
-  build(args: List<string>, graph: SourceGraph, level: int, values: List<CheckedValue>, result: int, options: List<string>): int {
+  build(args: List<string>, key: string, level: int, values: List<CheckedValue>, result: int, options: List<string>): int {
     let root = this.manifest.get(options, "/root", "");
     let mode = this.manifest.get(options, "/mode", "debug");
     let dir = this.profile(options, mode);
@@ -99,7 +70,7 @@ class ProjectBuild {
     let exe = root + "/" + target;
     if (this.tree(root, dir, 1) == false) { return 1; }
     if (this.host.perform("owned", exe, "", 0) != 0) { console.log("unmanaged output", exe); return 1; }
-    let ir = this.compile(graph, options, values, result);
+    let ir = this.compile(key, options, values, result);
     if (ir == "") { return 1; }
     let stage = this.host.info("stage", root + "/" + dir);
     if (stage == "") { return 1; }

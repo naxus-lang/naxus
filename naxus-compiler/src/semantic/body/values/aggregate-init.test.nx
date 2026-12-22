@@ -1,0 +1,39 @@
+import { Test, Expect } from '@naxus/test';
+import { AggregateInit } from './aggregate-init.nx';
+import { Member } from '../member.nx';
+import { MemberTable } from '../member-table.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Token } from '../../../syntax/lexer/token.nx';
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
+
+class AggregateInitTest {
+  @Test("initializers resolve in source order and diagnose the second spelling")
+  duplicate() {
+    let members = new List<Member> {};
+    members.add(new Member { owner: "Pair", name: "x", typeName: "int", position: 0 });
+    members.add(new Member { owner: "Pair", name: "y", typeName: "int", position: 1 });
+    let table = new MemberTable { buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    table.indexMembers(members);
+    let tokens = new List<Token> {};
+    for (let i = 0; i < 3; i = i + 1) {
+      tokens.add(new Token { kind: TokenKind.Identifier, start: i, end: i + 1 });
+    }
+    let syntax = new BodySyntax {
+      source: "yxy", words: new List<string> {}, tokens: tokens, offset: -1, reason: ""
+    };
+    let nodes = new List<Node> {};
+    let fields = new List<int> {};
+    for (let j = 0; j < 3; j = j + 1) {
+      nodes.add(new Node { kind: NodeKind.Atom, token: j, left: -1, right: -1 });
+      fields.add(2 - j);
+    }
+    let init = new AggregateInit { kind: "Pair", isObject: 0, count: 2 };
+    Expect.equal(init.resolve(fields, 2, nodes, syntax, table, members), 1);
+    Expect.equal(init.resolve(fields, 1, nodes, syntax, table, members), 0);
+    Expect.equal(init.resolve(fields, 0, nodes, syntax, table, members), -1);
+    Expect.equal(syntax.message(), "duplicate field");
+    Expect.equal(syntax.location(), 2);
+  }
+}

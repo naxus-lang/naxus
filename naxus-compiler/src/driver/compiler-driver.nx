@@ -1,26 +1,19 @@
-import { Host } from '../native/host.nx';
-import { Numbers } from '../codegen/llvm/numbers.nx';
-import { SplitBuild } from './split-build.nx';
-import { Inspection } from '../cli/inspection.nx';
-import { Manifest } from '../project/manifest.nx';
-import { NodeKind } from '../syntax/ast/node-kind.nx';
-import { ParseWorkers } from './parse-workers.nx';
-import { ProjectBuild } from './project-build.nx';
-import { Diagnostic } from '../diagnostic/diagnostic.nx';
+import { SyntaxCache } from '../source/syntax-cache.nx';
 import { Node } from '../syntax/ast/node.nx';
 import { Token } from '../syntax/lexer/token.nx';
+import { SplitBuild } from './split-build.nx';
+import { Manifest } from '../project/manifest.nx';
+import { ParseWorkers } from './parse-workers.nx';
+import { ProjectBuild } from './project-build.nx';
 import { NativeBuild } from '../native/native-build.nx';
-import { Files } from '@naxus/io/files';
-import { Analysis } from '../analysis/analysis.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
 import { Emitter } from '../codegen/llvm/emitter.nx';
-import { DiagnosticRenderer } from '../cli/diagnostic-renderer.nx';
-import { SourceGraph } from '../source/source-graph.nx';
-import { Declaration } from '../source/declaration.nx';
-import { ImportEdge } from '../source/import-edge.nx';
+import { IrOutput } from './ir-output.nx';
+import { TestBuild } from './test-build.nx';
+import { FrontEnd } from './front-end.nx';
 
 class CompilerDriver {
-  constructor(private workers: ParseWorkers, private config: Manifest, private inspection: Inspection, private split: SplitBuild, private host: Host, private numbers: Numbers, private projects: ProjectBuild, private native: NativeBuild, private analysis: Analysis, private renderer: DiagnosticRenderer, private emitter: Emitter, private files: Files) {}
+  constructor(private workers: ParseWorkers, private config: Manifest, private front: FrontEnd, private split: SplitBuild, private tests: TestBuild, private projects: ProjectBuild, private native: NativeBuild, private emitter: Emitter, private output: IrOutput) {}
 
   execute(args: List<string>, packages: string, level: int): int {
     let options = new List<string> {};
@@ -28,119 +21,32 @@ class CompilerDriver {
   }
 
   configured(args: List<string>, packages: string, level: int, options: List<string>): int {
+    let syntax = new SyntaxCache {
+      keys: new List<string> {}, index: new List<int> {}, offsets: new List<int> {}, tokens: new List<Token> {}, nodes: new List<Node> {},
+      limit: 0, used: 0, hits: 0, misses: 0
+    };
+    return this.request(args, packages, level, options, syntax);
+  }
+
+  request(args: List<string>, packages: string, level: int, options: List<string>, syntax: SyntaxCache): int {
     let command = args[0];
     if (command == "parse-tree") { return this.workers.worker(args[1]); }
     let jobs = this.config.number(this.config.get(options, "/jobs", "1"), 64);
     if (jobs > 1) {
       if (this.workers.prepare(args[1], packages, options, jobs) == false) { return 1; }
     }
-    let timed = this.config.get(options, "/timings", "") != "";
-    let start = "";
-    if (timed) { start = this.host.info("clock", ""); }
-    let graph = new SourceGraph {
-      errors: new List<Diagnostic> {},
-      allTokens: new List<Token> {}, allNodes: new List<Node> {},
-      tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
-      paths: new List<string> {}, sources: new List<string> {}, complete: new List<int> {},
-      declarations: new List<Declaration> {}, edges: new List<ImportEdge> {},
-      inputs: new List<string> {}, inputIndex: new List<int> {},
-      pathIndex: new List<int> {}, declarationIndex: new List<int> {}, importIndex: new List<int> {},
-      firstImports: new List<int> {}, lastImports: new List<int> {}, nextImports: new List<int> {}
-    };
-    if (this.analysis.configured(graph, args[1], packages, options) < 0) { return 1; }
-    if (timed) { console.log("timing load ns " + this.host.info("clock", start)); }
-    if (command == "suite-check") { return 0; }
-    if (command != "sources") {
-      if (command != "imports") {
-        let values = new List<CheckedValue> {};
-        if (timed) { start = this.host.info("clock", ""); }
-        let result = this.analysis.check(graph, values);
-        if (timed) { console.log("timing check ns " + this.host.info("clock", start)); }
-        if (result < 0) { this.renderer.render(graph); return 1; }
-        if (command == "graph") { return this.inspection.graph(graph); }
-        if (command == "layout") { return this.inspection.layout(graph); }
-        if (this.config.get(options, "/stack", "") != "") {
-          // Ordinary injected services lower to direct methods. The application
-          // runtime owns scoped providers and cannot use this placement.
-          if (values[result].op == "application") { console.log("stack DI unavailable for application runtime"); return 1; }
-        }
-        if (this.config.get(options, "/strict", "") != "") {
-          for (let f = 0; f < graph.size(); f = f + 1) {
-            let nodes = graph.nodes(f);
-            for (let n = 0; n < nodes.length(); n = n + 1) {
-              if (nodes[n].kind == NodeKind.ExternBlock) { console.log("extern disabled", graph.path(f)); return 1; }
-            }
-          }
-        }
-        if (command == "split") {
-          if (this.config.get(options, "/no-runtime", "") != "") { return 2; }
-        }
-        if (command == "split") { return this.split.write(args[1], args[3], level, args[4], values, result); }
-        if (command == "test-build") {
-          if (args[4].contains("coverage")) {
-            let probes = "";
-            for (let i = 0; i < values.length(); i = i + 1) {
-              let op = values[i].op;
-              if (op.startsWith("method:")) { probes = probes + this.numbers.decimal(i) + " " + op + this.host.line(); }
-            }
-            this.files.writeText(args[3] + "/probes", probes);
-            return this.native.generate(args[2], args[3], level, this.emitter.covered(values, result), values, "|" + args[2] + "/runtime/naxus_test.c");
-          }
-          return this.native.generate(args[2], args[3], level, this.emitter.emit(values, result), values, "|" + args[2] + "/runtime/naxus_test.c");
-        }
-        if (command == "project") {
-          return this.projects.build(args, graph, level, values, result, options);
-        }
-        if (command == "build") {
-          return this.native.build(args[2], args[3], level, this.emitter.emit(values, result), values);
-        }
-        if (command == "compile") {
-          let measureEmit = false;
-          if (timed) { measureEmit = true; }
-          if (this.config.get(options, "/cache", "") != "") { measureEmit = false; }
-          if (measureEmit) { start = this.host.info("clock", ""); }
-          let ir = this.projects.compile(graph, options, values, result);
-          if (measureEmit) { console.log("timing emit ns " + this.host.info("clock", start)); }
-          if (ir == "") { console.log("unsupported entry"); return 1; }
-          if (this.config.get(options, "/no-runtime", "") != "") {
-            if (ir.contains("declare ")) { console.log("runtime required"); return 1; }
-          }
-          if (this.config.get(options, "/clock", "") != "") {
-            if (ir.contains("@nx_task")) { console.log("external clock unsupported"); return 1; }
-          }
-          if (options.length() == 0) { this.files.writeText(args[3], ir); }
-          else {
-            if (args[3].endsWith(".ll") == false) { return 1; }
-            if (this.host.perform("absent", args[3], "", 0) != 0) {
-              if (this.host.perform("regular", args[3], "", 0) != 0) { return 1; }
-              if (this.host.info("hash", args[3]) == this.host.info("digest", ir)) { return 0; }
-            }
-            this.files.replaceText(args[3], ir);
-          }
-        }
-        return 0;
-      }
+    let values = new List<CheckedValue> {};
+    let outcome = this.front.request(args[1], packages, options, syntax, values, command, "", 0, "");
+    if (outcome.root < 0) { return outcome.status; }
+    let result = outcome.root;
+    if (command == "split") {
+      if (this.config.get(options, "/no-runtime", "") != "") { return 2; }
+      return this.split.write(args[1], args[3], level, args[4], values, result);
     }
-    for (let i = 0; i < graph.size(); i = i + 1) {
-      if (args[0] == "sources") {
-        console.log(graph.path(i));
-      } else {
-        let refs = graph.references(i);
-        for (let j = 0; j < refs.length(); j = j + 1) {
-          let edge = refs[j];
-          let decl = graph.declaration(edge.declaration);
-          console.log(graph.path(edge.origin));
-          console.log(edge.path);
-          console.log(edge.name);
-          console.log(edge.start);
-          console.log(edge.end);
-          console.log(graph.path(i));
-          console.log(decl.name);
-          console.log(decl.start);
-          console.log(decl.end);
-        }
-      }
-    }
+    if (command == "test-build") { return this.tests.generate(args[2], args[3], level, args[4], values, result); }
+    if (command == "project") { return this.projects.build(args, outcome.key, level, values, result, options); }
+    if (command == "build") { return this.native.build(args[2], args[3], level, this.emitter.emit(values, result), values); }
+    if (command == "compile") { return this.output.write(args[3], outcome.key, options, values, result); }
     return 0;
   }
 }

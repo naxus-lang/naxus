@@ -1,0 +1,56 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { AggregateInit } from './aggregate-init.nx';
+import { FieldSource } from './field-source.nx';
+
+// Resolve one field at a time. Ownership transfer is committed only after
+// the requested initializer succeeds, before resolving the following field.
+object FieldInitializers {
+  private index: int;
+  private init: AggregateInit;
+  private fields: List<int>;
+  private cursor: int;
+  private tag: int;
+  private field: int;
+  private row: int;
+
+  begin(sequence: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>,
+      operators: BodyOperators, out: List<CheckedValue>): int {
+    this.row = this.init.begin(this.index, nodes, syntax, table, members, operators, out);
+    if (this.row < 0) { return -1; }
+    syntax.arguments(nodes, sequence, this.fields);
+    this.cursor = this.fields.length();
+    if (this.cursor != this.init.width()) { return syntax.fail(nodes, this.index, "missing or extra fields"); }
+    return this.row;
+  }
+
+  pending(): boolean { return this.cursor > 0; }
+
+  next(nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>): FieldSource {
+    this.cursor = this.cursor - 1;
+    // resolve replaces the syntax index with a member tag in the consumed suffix.
+    this.field = this.fields[this.cursor];
+    this.tag = this.init.resolve(this.fields, this.cursor, nodes, syntax, table, members);
+    if (this.tag < 0) { return FieldSource.Invalid; }
+    return this.init.initializer(this.field, members[this.tag], nodes, syntax);
+  }
+
+  expression(nodes: List<Node>): int { return nodes[this.field].left; }
+
+  accept(mode: FieldSource, value: int, nodes: List<Node>, syntax: BodySyntax, members: List<Member>,
+      scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): int {
+    let field = this.field;
+    let item = value;
+    if (mode == FieldSource.Transfer) {
+      item = this.init.takeList(field, value, nodes, syntax, scope, out);
+      if (item < 0) { return -1; }
+    }
+    this.row = this.init.store(this.row, field, members[this.tag], item, nodes, syntax, scope, operators, out);
+    return this.row;
+  }
+}

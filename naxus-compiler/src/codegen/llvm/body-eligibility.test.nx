@@ -1,0 +1,58 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { Test, Expect } from '@naxus/test';
+import { BodyEligibility } from './body-eligibility.nx';
+
+class BodyEligibilityTest {
+  constructor(private eligibility: BodyEligibility) {}
+
+  @Test("borrowed text permits leaf reads and excludes writes and calls")
+  leaf() {
+    Expect.equal(this.eligibility.leafTextStep("load"), true);
+    Expect.equal(this.eligibility.leafTextStep("literal:abc"), true);
+    Expect.equal(this.eligibility.leafTextStep("store"), false);
+    Expect.equal(this.eligibility.leafTextStep("call:App.edit"), false);
+  }
+
+  @Test("allow a straight-line subscription and reject detaching")
+  dispatch() {
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "rx:source", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "rx:subscribe:global", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "rx:next", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    Expect.equal(this.eligibility.localObservers(values), true);
+    values.add(new CheckedValue { op: "rx:detach", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    Expect.equal(this.eligibility.localObservers(values), false);
+  }
+
+  @Test("limit the product of subscriptions and sends to 64")
+  budget() {
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "rx:source", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    for (let i = 0; i < 8; i = i + 1) { values.add(new CheckedValue { op: "rx:subscribe:global", typeName: "int", left: -1, right: -1, binary: BinaryOp.None }); }
+    for (let j = 0; j < 8; j = j + 1) { values.add(new CheckedValue { op: "rx:next", typeName: "int", left: -1, right: -1, binary: BinaryOp.None }); }
+    Expect.equal(this.eligibility.localObservers(values), true);
+    values.add(new CheckedValue { op: "rx:next", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    Expect.equal(this.eligibility.localObservers(values), false);
+  }
+
+  @Test("reject reentrant notification from a callback")
+  callback() {
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "rx:source", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "rx:input", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "rx:next", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    Expect.equal(this.eligibility.localObservers(values), false);
+  }
+
+  @Test("a parameter can be borrowed until its address escapes")
+  escape() {
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "parameter", typeName: "string", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "local", typeName: "string", left: 0, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "load", typeName: "string", left: 1, right: -1, binary: BinaryOp.None });
+    Expect.equal(this.eligibility.borrowedText(values, 1), true);
+    values.add(new CheckedValue { op: "address", typeName: "int", left: 1, right: -1, binary: BinaryOp.None });
+    Expect.equal(this.eligibility.borrowedText(values, 1), false);
+  }
+}

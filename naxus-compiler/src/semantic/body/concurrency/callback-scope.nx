@@ -1,0 +1,47 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { LocalScope } from '../local-scope.nx';
+
+// Scoped services and thread groups bind one parameter for one block.
+object CallbackScope {
+  private index: int;
+  private serviceType: int;
+  private body: int;
+
+  statements(): int { return this.body; }
+
+  enter(sequence: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let serviceType = this.serviceType;
+    let callback = syntax.single(nodes, sequence);
+    if (callback < 0) {
+      if (serviceType < 0) { return syntax.fail(nodes, index, "missing scope callback"); }
+      return syntax.fail(nodes, index, "expected scope callback");
+    }
+    let fn = nodes[callback];
+    if (fn.kind != NodeKind.Lambda) { return syntax.fail(nodes, index, "expected lambda"); }
+    let param = syntax.single(nodes, fn.left);
+    if (param < 0) {
+      if (serviceType < 0) { return syntax.fail(nodes, index, "expected one parameter"); }
+      return syntax.fail(nodes, index, "expected scope variable");
+    }
+    if (nodes[fn.right].kind != NodeKind.Block) {
+      if (serviceType < 0) { return syntax.fail(nodes, index, "missing scope block"); }
+      return syntax.fail(nodes, index, "expected scope body");
+    }
+    let slot = -1;
+    if (serviceType < 0) { slot = operators.emit(out, "Thread:scope", "threads:scope", 0, -1); }
+    else { slot = operators.emit(out, "Scope:" + syntax.typeName(nodes, serviceType), "scope", 0, -1); }
+    scope.bind(syntax.word(nodes, param), slot);
+    this.body = nodes[fn.right].left;
+    return slot;
+  }
+
+  leave(slot: int, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (this.serviceType < 0) { return operators.emit(out, "void", "threads:leave", slot, -1); }
+    return operators.emit(out, "void", "scope end", slot, -1);
+  }
+}

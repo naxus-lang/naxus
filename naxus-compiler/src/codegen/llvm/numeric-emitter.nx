@@ -1,0 +1,164 @@
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { LlvmFormat } from './llvm-format.nx';
+import { CleanupEmitter } from './cleanup-emitter.nx';
+
+class NumericEmitter {
+  constructor(private format: LlvmFormat, private cleanup: CleanupEmitter) {}
+
+  bits(ty: string): int {
+    if (ty == "i8") { return 8; }
+    if (ty == "i32") { return 32; }
+    return 64;
+  }
+
+  cast(source: string, fromType: string, dest: string, value: string): string {
+    if (fromType == "float") { return "fpext float " + value + " to double "; }
+    if (fromType == "double") { return "fptrunc double " + value + " to float "; }
+    if (fromType == dest) { return "add " + dest + " " + value + ", 0 "; }
+    let op = "sext";
+    if (source.startsWith("u")) { op = "zext"; }
+    if (this.bits(fromType) > this.bits(dest)) { op = "trunc"; }
+    let floating = false;
+    if (dest == "double") { floating = true; }
+    if (dest == "float") { floating = true; }
+    if (floating) {
+      op = "sitofp";
+      if (source.startsWith("u")) { op = "uitofp"; }
+    }
+    return op + " " + fromType + " " + value + " to " + dest + " ";
+  }
+
+  // Atomic booleans use canonical 0/1 in an aligned machine word.
+  atomic(values: List<CheckedValue>, v: CheckedValue, operands: List<string>, name: string, id: string): string {
+    let separator = v.op.indexOf(" ");
+    let op = v.op.substring(7, separator);
+    let order = v.op.substring(separator, v.op.length()) + ", align 8 ";
+    let address = "ptr " + operands[v.left];
+    let flag = values[v.left].typeName == "boolean";
+    let dest = name;
+    let finish = "";
+    if (flag) {
+      dest = "%old" + id;
+      finish = name + " = trunc i64 " + dest + " to i1 ";
+    }
+    let isolated = values[v.left].right == -2;
+    let read = dest + " = load i64, " + address + ", align 8 ";
+    if (isolated) { if (op == "load") { return read + finish; } }
+    if (op == "load") { return dest + " = load atomic i64, " + address + order + finish; }
+    let arg = values[v.right];
+    let value = operands[arg.left];
+    let setup = "";
+    if (flag) {
+      setup = "%arg" + id + " = zext i1 " + value + " to i64 ";
+      value = "%arg" + id;
+    }
+    if (isolated) {
+      let write = ", " + address + ", align 8 ";
+      if (op == "store") { return setup + "store i64 " + value + write; }
+      let next = "%new" + id;
+      let update = next + " = " + op + " i64 " + dest + ", " + value + " ";
+      if (op == "xchg") { update = ""; next = value; }
+      if (op == "cmpxchg") {
+        let expected = operands[values[arg.right].left];
+        if (flag) {
+          setup = setup + "%expected" + id + " = zext i1 " + expected + " to i64 ";
+          expected = "%expected" + id;
+        }
+        update = "%match" + id + " = icmp eq i64 " + dest + ", " + expected + " ";
+        update = update + next + " = select i1 %match" + id + ", i64 " + value + ", i64 " + dest + " ";
+      }
+      return setup + read + update + "store i64 " + next + write + finish;
+    }
+    if (op == "store") { return setup + "store atomic i64 " + value + ", " + address + order; }
+    if (op == "cmpxchg") {
+      let expected = operands[values[arg.right].left];
+      if (flag) {
+        setup = setup + "%expected" + id + " = zext i1 " + expected + " to i64 ";
+        expected = "%expected" + id;
+      }
+      let swap = "%swap" + id + " = cmpxchg " + address + ", i64 " + expected + ", i64 " + value + order;
+      return setup + swap + dest + " = extractvalue { i64, i1 } %swap" + id + ", 0 " + finish;
+    }
+    return setup + dest + " = atomicrmw " + op + " " + address + ", i64 " + value + order + finish;
+  }
+
+  // Only trap guards and floating-point comparisons use extra SSA names.
+  suffix(name: string, index: int): string {
+    if (name.startsWith("%v")) { return name.substring(2, name.length()); }
+    return this.format.id(index);
+  }
+
+  arithmetic(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>): string {
+    let v = values[index];
+    let name = operands[index];
+    let assign = name + " = ";
+    let a = operands[v.left];
+    let b = operands[v.right];
+    let source = values[v.left].typeName;
+    let divide = false;
+    if (v.binary == BinaryOp.Divide) { if (source == "int") { divide = true; } }
+    if (v.binary == BinaryOp.Remainder) { divide = true; }
+    if (divide) {
+      let id = this.suffix(name, index);
+      let check = "%nonzero" + id + " = icmp ne i64 " + b + ", 0 %safeL" + id + " = icmp ne i64 " + a + ", -9223372036854775808 %safeR" + id + " = icmp ne i64 " + b + ", -1 ";
+      check = check + "%safe" + id + " = or i1 %safeL" + id + ", %safeR" + id + " %ok" + id + " = and i1 %safe" + id + ", %nonzero" + id + this.cleanup.guard(id, "trap");
+      let instruction = "sdiv";
+      if (v.binary == BinaryOp.Remainder) { instruction = "srem"; }
+      return check + assign + instruction + " i64 " + a + ", " + b + " ";
+    }
+    let shift = v.binary == BinaryOp.ShiftLeft;
+    if (v.binary == BinaryOp.ShiftRight) { shift = true; }
+    if (shift) {
+      let id = this.suffix(name, index);
+      let kind = this.format.typeName(v.typeName, rows);
+      let countType = values[v.right].typeName;
+      let ty = this.format.typeName(countType, rows);
+      let guard = "%ok" + id + " = icmp ult " + ty + " " + b + ", " + this.format.id(this.bits(kind)) + this.cleanup.guard(id, "trap");
+      let count = "%count" + id;
+      let opName = "shl";
+      if (v.binary == BinaryOp.ShiftRight) {
+        opName = "ashr";
+        if (source.startsWith("u")) { opName = "lshr"; }
+      }
+      return guard + count + " = " + this.cast(countType, ty, kind, b) + assign + opName + " " + kind + " " + a + ", " + count + " ";
+    }
+    let opcode = "add";
+    if (source == "f32") {
+      if (v.binary == BinaryOp.Add) { opcode = "fadd"; }
+      if (v.binary == BinaryOp.Subtract) { opcode = "fsub"; }
+      if (v.binary == BinaryOp.Multiply) { opcode = "fmul"; }
+      if (v.binary == BinaryOp.Divide) { opcode = "fdiv"; }
+      return assign + opcode + " float " + a + ", " + b + " ";
+    }
+    if (v.binary == BinaryOp.BitAnd) { opcode = "and"; }
+    if (v.binary == BinaryOp.BitOr) { opcode = "or"; }
+    if (v.binary == BinaryOp.BitXor) { opcode = "xor"; }
+    if (source == "double") {
+      if (v.binary == BinaryOp.Add) { return assign + "fadd double " + a + ", " + b + " "; }
+      if (v.binary == BinaryOp.Subtract) { return assign + "fsub double " + a + ", " + b + " "; }
+      if (v.binary == BinaryOp.Multiply) { return assign + "fmul double " + a + ", " + b + " "; }
+      if (v.binary == BinaryOp.Divide) { return assign + "fdiv double " + a + ", " + b + " "; }
+      let id = this.suffix(name, index);
+      let predicate = "oeq";
+      if (v.binary == BinaryOp.Less) { predicate = "olt"; }
+      if (v.binary == BinaryOp.LessEqual) { predicate = "ole"; }
+      if (v.binary == BinaryOp.Greater) { predicate = "ogt"; }
+      if (v.binary == BinaryOp.GreaterEqual) { predicate = "oge"; }
+      if (v.binary == BinaryOp.Equal) { predicate = "oeq"; }
+      if (v.binary == BinaryOp.NotEqual) { predicate = "one"; }
+      return "%cmp" + id + " = fcmp " + predicate + " double " + a + ", " + b + " " + assign + "uitofp i1 %cmp" + id + " to double ";
+    }
+    if (v.binary == BinaryOp.Subtract) { opcode = "sub"; }
+    if (v.binary == BinaryOp.Multiply) { opcode = "mul"; }
+    if (v.binary == BinaryOp.LessEqual) { opcode = "icmp sle"; }
+    if (v.binary == BinaryOp.Less) { opcode = "icmp slt"; }
+    if (source.startsWith("u")) {
+      if (v.binary == BinaryOp.LessEqual) { opcode = "icmp ule"; }
+      if (v.binary == BinaryOp.Less) { opcode = "icmp ult"; }
+    }
+    if (v.binary == BinaryOp.Equal) { opcode = "icmp eq"; }
+    if (v.binary == BinaryOp.NotEqual) { opcode = "icmp ne"; }
+    return assign + opcode + " " + this.format.typeName(source, rows) + " " + a + ", " + b + " ";
+  }
+}

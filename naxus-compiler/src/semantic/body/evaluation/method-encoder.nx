@@ -1,0 +1,192 @@
+import { MethodSymbols } from './method-symbols.nx';
+import { MethodJob } from './method-job.nx';
+import { MethodStep } from './method-step.nx';
+import { SourceGraph } from '../../../source/source-graph.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
+
+// Each instruction corresponds to one source node. All names and temporary
+// values are relative to this method. Keep source access on a local string
+// so sequential spellings reuse its UTF-8 cursor.
+class MethodEncoder {
+  // A parameter or local shift count is checked at runtime. For a
+  // literal count, prove the small decimal case here. Compound constants
+  // still need ArrayBounds and the normal source-ordered diagnostics.
+  mayReject(graph: SourceGraph, file: int, node: Node, source: string): boolean {
+    if (node.kind == NodeKind.Shift) {
+      let count = graph.nodeAt(file, node.right);
+      if (count.kind != NodeKind.Atom) { return true; }
+      let token = graph.tokenAt(file, count.token);
+      if (token.kind == TokenKind.Identifier) { return false; }
+      let length = token.end - token.start;
+      if (length == 1) { return false; }
+      if (length != 2) { return true; }
+      let tens = source.codePointAt(token.start) - 48;
+      return tens * 10 + source.codePointAt(token.start + 1) - 48 >= 64;
+    }
+    // Both sides are int. These operations cannot fail type checking.
+    let tag = graph.tokenAt(file, node.token).kind;
+    if (tag == TokenKind.BitAnd) { return false; }
+    if (tag == TokenKind.BitOr) { return false; }
+    if (tag == TokenKind.BitXor) { return false; }
+    if (tag == TokenKind.Slash) { return false; }
+    if (tag == TokenKind.Percent) { return false; }
+    return true;
+  }
+
+  instruction(graph: SourceGraph, file: int, index: int, first: int, whole: boolean, node: Node): int {
+    if (node.kind == NodeKind.Atom) {
+      let tag = graph.tokenAt(file, node.token).kind;
+      if (tag == TokenKind.Integer) { return 1; }
+      if (tag != TokenKind.Identifier) { return 0; }
+      if (whole) { return 5; }
+      return 1;
+    }
+    if (node.kind == NodeKind.Let) {
+      if (whole == false) { return 0; }
+      return 3;
+    }
+    if (node.kind == NodeKind.Sequence) {
+      if (graph.nodeAt(file, node.right).kind == NodeKind.Let) { return 4; }
+      return 0;
+    }
+    if (node.kind != NodeKind.Binary) { if (node.kind != NodeKind.Shift) { return 0; } }
+    if (node.right != index - 1) { return 0; }
+    if (node.left < first) { return 0; }
+    if (node.left >= node.right) { return 0; }
+    // Shifts carry the token of their first angle bracket.
+    if (node.kind == NodeKind.Shift) { return -1; }
+    let tag = graph.tokenAt(file, node.token).kind;
+    // Common arithmetic instructions retain their operation for publication.
+    if (tag == TokenKind.Plus) { return -2; }
+    if (tag == TokenKind.Minus) { return -3; }
+    if (tag == TokenKind.Star) { return -4; }
+    // 2 produces a boolean, which can only be the final result in
+    // an integer expression. Other binary operators preserve int.
+    if (tag == TokenKind.Eq) { return 2; }
+    if (tag == TokenKind.Ne) { return 2; }
+    if (tag == TokenKind.Gt) { return 2; }
+    if (tag == TokenKind.Ge) { return 2; }
+    if (tag == TokenKind.Lt) { return 2; }
+    if (tag == TokenKind.Le) { return 2; }
+    return -1;
+  }
+
+  encode(graph: SourceGraph, jobs: List<MethodJob>, plans: List<MethodJob>, code: List<int>, steps: List<MethodStep>, bindings: List<int>): void {
+    let current = -1;
+    let source = "";
+    for (let i = 0; i < jobs.length(); i = i + 1) {
+      let item = jobs[i];
+      let symbols = new MethodSymbols { names: new List<string> {} };
+      let whole = item.parameters >= 0;
+      let start = bindings.length();
+      let count = -1;
+      if (whole) {
+        if (current != item.file) {
+          current = item.file;
+          source = graph.source(current);
+        }
+        let signature = graph.nodeAt(item.file, item.method).left;
+        let params = symbols.parameters(graph, item.file, signature);
+        count = params.length();
+        for (let k = count - 1; k >= 0; k = k - 1) {
+          let param = graph.tokenAt(item.file, graph.nodeAt(item.file, params[k]).token);
+          let spelling = 0;
+          // Identifiers are nonzero ASCII. Nine base-128 digits fit
+          // exactly in a signed int. Keep the cursor in this loop.
+          if (param.end - param.start <= 9) {
+            for (let pos = param.start; pos < param.end; pos = pos + 1) {
+              spelling = spelling * 128 + source.codePointAt(pos);
+            }
+          } else { spelling = symbols.intern(source.substring(param.start, param.end)); }
+          bindings.add(spelling);
+          bindings.add(k - count);
+        }
+      }
+      this.body(graph, item, plans, code, steps, bindings, symbols, source, whole, start, count);
+    }
+  }
+
+  // Code follows AST order. 1 is an atom, 2 a final comparison, 3 a
+  // binding and 4 a sequence. Negative values denote binary operations.
+  // Entries >= 5 address resolved operand records. Before the first
+  // sequence the AST already has the correct relative operand positions.
+  body(graph: SourceGraph, item: MethodJob, plans: List<MethodJob>, code: List<int>, steps: List<MethodStep>,
+      bindings: List<int>, symbols: MethodSymbols, source: string, whole: boolean, start: int, count: int): boolean {
+    let depth = 0;
+    let result = 1;
+    let base = item.first;
+    let offset = code.length();
+    let firstStep = steps.length();
+    let validationEnd = offset;
+    let loads = new List<int> {};
+    for (let n = 0; n < item.end - item.offset; n = n + 1) {
+      let index = item.first + n;
+      let node = graph.nodeAt(item.file, index);
+      let op = this.instruction(graph, item.file, index, item.first, whole, node);
+      if (op == 0) { return false; }
+      if (op == 2) {
+        if (item.offset + n + 1 != item.end) { return false; }
+        result = 2;
+      }
+      let named = op == 5;
+      if (op == 3) { named = true; }
+      if (named) {
+        let token = graph.tokenAt(item.file, node.token);
+        let spelling = 0;
+        if (token.end - token.start <= 9) {
+          for (let pos = token.start; pos < token.end; pos = pos + 1) {
+            spelling = spelling * 128 + source.codePointAt(pos);
+          }
+        } else { spelling = symbols.intern(source.substring(token.start, token.end)); }
+        if (op == 5) {
+          op = 5 + symbols.load(spelling, start, bindings.length(), loads, steps);
+        } else {
+          if (depth != 1) { return false; }
+          if (symbols.bind(spelling, index - base, start, bindings) == false) { return false; }
+          depth = 0;
+        }
+      }
+      if (op == 4) {
+        if (depth != 0) { return false; }
+        base = base + 1;
+      }
+      if (op == -1) {
+        if (whole) { if (this.mayReject(graph, item.file, node, source)) { validationEnd = code.length() + 1; } }
+      }
+      if (op == 1) {
+        depth = depth + 1;
+        // An integer with at most 15 hex digits fits in a signed int.
+        // Decimal literals retain their spelling and need no conversion.
+        if (whole) {
+          let literal = graph.tokenAt(item.file, node.token);
+          if (literal.end - literal.start > 17) {
+            if (source.codePointAt(literal.start) == 48) { validationEnd = code.length() + 1; }
+          }
+        }
+      }
+      if (op >= 5) { depth = depth + 1; }
+      if (op < 0) {
+        if (depth < 2) { return false; }
+        depth = depth - 1;
+      }
+      if (op == 2) { depth = depth - 1; }
+      if (op < -1) {
+        if (base != item.first) {
+          let slot = steps.length();
+          steps.add(new MethodStep { op: op, left: node.left, right: node.right, cursor: base });
+          op = 5 + slot;
+        }
+      }
+      code.add(op);
+    }
+    if (depth == 1) {
+      plans.add(new MethodJob { file: item.file, method: item.method, first: item.first,
+        offset: offset, end: code.length(), parameters: count, result: result,
+        validationEnd: validationEnd, firstStep: firstStep, endStep: steps.length() });
+      return true;
+    }
+    return false;
+  }
+}

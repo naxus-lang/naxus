@@ -1,0 +1,64 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { MemberTable } from '../member-table.nx';
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Member } from '../member.nx';
+
+object FieldAccess {
+  private index: int;
+
+  // -2 means the receiver still needs evaluation. -1 is a diagnostic.
+  qualified(text: string, left: int, current: string, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    if (syntax.token(nodes[left].token).kind == TokenKind.This) {
+      let injection = table.member(members, "injected", text);
+      if (injection >= 0) {
+        let ty = members[injection].typeName;
+        if (table.member(members, "scope", ty) >= 0) { return ops.emit(out, ty, "self", -1, -1); }
+        return ops.emit(out, ty, "service", -1, -1);
+      }
+      if (current == "") {
+        let state = table.member(members, "state:Object:App", text);
+        if (state >= 0) {
+          let field = members[state];
+          return ops.emit(out, field.typeName, "load", field.position, -1);
+        }
+        return syntax.fail(nodes, index, "unknown injection " + text);
+      }
+      return -2;
+    }
+    let owner = syntax.word(nodes, left);
+    if (table.isEnum(members, owner)) {
+      let item = table.member(members, owner, text);
+      if (item < 0) { return syntax.fail(nodes, index, "unknown variant"); }
+      if (members[item].typeName != "") { return syntax.fail(nodes, index, "missing payload"); }
+      return ops.emit(out, owner, "variant", members[item].position, -1);
+    }
+    return -2;
+  }
+
+  read(text: string, value: int, current: string, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let base = value;
+    if (out[base].typeName.startsWith("Object:")) {
+      let slot = ops.privateField(table, members, current, text, base, out);
+      if (slot < 0) { return syntax.fail(nodes, index, ops.message()); }
+      if (out[slot].typeName == "Observable:int") { return slot; }
+      return ops.emit(out, out[slot].typeName, "load", slot, -1);
+    }
+    if (out[base].typeName == "SettledInt") {
+      if (text == "ok") { return ops.emit(out, "boolean", "extract", base, 0); }
+      if (text == "value") { return ops.emit(out, "int", "extract", base, 1); }
+    }
+    let deref = table.pointee(out[base].typeName);
+    if (deref != "") { base = ops.emit(out, deref, "load", base, -1); }
+    let field = table.member(members, out[base].typeName, text);
+    if (field < 0) { field = table.member(members, "inferred:" + out[base].typeName, text); }
+    if (field < 0) { return syntax.fail(nodes, index, "unknown field"); }
+    let member = members[field];
+    if (member.typeName == "") { return syntax.fail(nodes, index, "expected struct"); }
+    return ops.emit(out, member.typeName, "extract", base, member.position);
+  }
+}

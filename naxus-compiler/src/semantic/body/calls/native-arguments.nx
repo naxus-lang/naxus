@@ -1,0 +1,52 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { Operand } from '../evaluation/operand.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { NativeSignature } from './native-signature.nx';
+
+// Declarations are checked before visiting arguments. Each argument is
+// appended immediately so nested calls keep their original IR positions.
+object NativeArguments {
+  private index: int;
+  private name: string;
+  private args: List<int>;
+  private cursor: int;
+  private chain: int;
+  private actual: string;
+  private expected: string;
+  private result: string;
+
+  begin(signature: NativeSignature, child: Operand, nodes: List<Node>, syntax: BodySyntax,
+      table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    this.expected = signature.arguments();
+    this.result = signature.result();
+    let declaration = this.result;
+    if (this.expected != "") { declaration = this.expected + "/" + this.result; }
+    if (table.native(members, this.name, declaration) == false) {
+      return syntax.fail(nodes, this.index, "invalid extern signature " + this.name);
+    }
+    syntax.arguments(nodes, nodes[this.index].left, this.args);
+    this.cursor = this.args.length();
+    return this.next(child, nodes, syntax, operators, out);
+  }
+
+  accept(value: int, child: Operand, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
+    let kind = out[value].typeName;
+    if (this.actual != "") { this.actual = this.actual + "/"; }
+    this.actual = this.actual + kind;
+    this.chain = operators.emit(out, kind, "argument", value, this.chain);
+    return this.next(child, nodes, syntax, operators, out);
+  }
+
+  next(child: Operand, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (this.cursor > 0) {
+      this.cursor = this.cursor - 1;
+      return child.request(this.args[this.cursor]);
+    }
+    if (this.actual != this.expected) { return syntax.fail(nodes, this.index, "invalid arguments " + this.name); }
+    return operators.emit(out, this.result, "native:" + this.name, this.chain, -1);
+  }
+}

@@ -1,0 +1,46 @@
+import { Test, Expect } from '@naxus/test';
+import { BinaryOp } from '../../../ir/binary-op.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { LocalScope } from '../local-scope.nx';
+import { Local } from '../local.nx';
+import { MethodBuffer } from './method-buffer.nx';
+
+class MethodBufferTest {
+  @Test("commit resolves parameter references and rebases local operands exactly once")
+  commit() {
+    let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
+    scope.bind("a", 1);
+    scope.bind("b", 0);
+    let out = new List<CheckedValue> {};
+    out.add(new CheckedValue { binary: BinaryOp.None, op: "local", typeName: "int", left: -1, right: -1 });
+    out.add(new CheckedValue { binary: BinaryOp.None, op: "local", typeName: "int", left: -1, right: -1 });
+    let body = new List<CheckedValue> {};
+    body.add(new CheckedValue { binary: BinaryOp.None, op: "load", typeName: "int", left: -2, right: -1 });
+    body.add(new CheckedValue { binary: BinaryOp.None, op: "local", typeName: "int", left: 0, right: -1 });
+    body.add(new CheckedValue { binary: BinaryOp.None, op: "load", typeName: "int", left: 1, right: -1 });
+    body.add(new CheckedValue { binary: BinaryOp.Add, op: "binary", typeName: "int", left: 2, right: 0 });
+    let buffer = new MethodBuffer { body: body };
+    let result = buffer.commit(3, scope, out);
+    Expect.equal(result, 5);
+    Expect.equal(out[2].left, 0);
+    Expect.equal(out[3].left, 2);
+    Expect.equal(out[3].right, -1);
+    Expect.equal(out[4].left, 3);
+    Expect.equal(out[5].left, 4);
+    Expect.equal(out[5].right, 2);
+  }
+
+  @Test("a failed method leaves the published stream unchanged")
+  failure() {
+    let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
+    let out = new List<CheckedValue> {};
+    out.add(new CheckedValue { binary: BinaryOp.None, op: "other", typeName: "int", left: -1, right: -1 });
+    let body = new List<CheckedValue> {};
+    body.add(new CheckedValue { binary: BinaryOp.None, op: "7", typeName: "int", left: -1, right: -1 });
+    let buffer = new MethodBuffer { body: body };
+    let result = buffer.commit(-1, scope, out);
+    Expect.equal(result, -1);
+    Expect.equal(out.length(), 1);
+    Expect.equal(out[0].op, "other");
+  }
+}

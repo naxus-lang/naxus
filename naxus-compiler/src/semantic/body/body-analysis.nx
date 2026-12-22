@@ -1,0 +1,66 @@
+import { MethodState } from './evaluation/method-state.nx';
+import { ExpressionFrame } from './evaluation/expression-frame.nx';
+import { ExpressionStack } from './evaluation/expression-stack.nx';
+import { MethodContract } from './method-contract.nx';
+import { BodySyntax } from './body-syntax.nx';
+import { BodyOperators } from './body-operators.nx';
+import { Node } from '../../syntax/ast/node.nx';
+import { LocalScope } from './local-scope.nx';
+import { MemberTable } from './member-table.nx';
+import { SignatureIndex } from './signature-index.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { Member } from './member.nx';
+import { Local } from './local.nx';
+import { MethodBody } from './method-body.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BodyEvaluator } from './evaluation/body-evaluator.nx';
+import { ScalarArguments } from './calls/scalar-arguments.nx';
+import { StoragePlan } from './values/storage-plan.nx';
+import { OperandFlow } from './evaluation/operand-flow.nx';
+import { SpecialReceiver } from './calls/special-receiver.nx';
+import { StatementPlan } from './statements/statement-plan.nx';
+import { EvaluationRequest } from './evaluation/evaluation-request.nx';
+import { BodyTarget } from './body-target.nx';
+
+// One evaluation session per entry or receiver. Only the syntax input,
+// signatures and the ordered destination cross this boundary.
+class BodyAnalysis {
+  constructor(private diagnostics: Diagnostics) {}
+
+  check(graph: SourceGraph, file: int, target: BodyTarget, signatures: SignatureIndex,
+      declarations: List<int>, fields: List<Member>, nodes: List<Node>, syntax: BodySyntax, values: List<CheckedValue>): int {
+    let owner = target.owner;
+    let table = new MemberTable { buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    table.indexMembers(fields);
+    let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
+    let operators = new BodyOperators { reason: "" };
+    let contract = new MethodContract { owner: owner, reason: "" };
+    let stack = new ExpressionStack { owner: owner, frames: new List<ExpressionFrame> {}, depth: 0, pending: -1, target: -1 };
+    let state = new MethodState { owner: owner, contract: contract, resultType: target.resultType, asynchronous: target.asynchronous, methodIndex: -1 };
+    let request = new EvaluationRequest { name: "", input: -1 };
+    let statementsRequest = new EvaluationRequest { name: "", input: -1 };
+    let statements = new StatementPlan { request: statementsRequest, unsafeDepth: 0, statementStart: 0 };
+    let receiversRequest = new EvaluationRequest { name: "", input: -1 };
+    let receivers = new SpecialReceiver { request: receiversRequest };
+    let storageRequest = new EvaluationRequest { name: "", input: -1 };
+    let storage = new StoragePlan { request: storageRequest };
+    let scalarRequest = new EvaluationRequest { name: "", input: -1 };
+    let scalar = new ScalarArguments { request: scalarRequest };
+    let flow = new OperandFlow { storage: storage, scalar: scalar };
+    let evaluator = new BodyEvaluator {
+      flow: flow,
+      receivers: receivers,
+      statements: statements,
+      request: request,
+      operators: operators, state: state, table: table, owner: owner,
+      stack: stack, scope: scope
+    };
+    let session = new MethodBody { eval: evaluator, owner: owner };
+    let value = -1;
+    if (target.owner == "") { value = session.entry(nodes, syntax, fields, target.sequence, values); }
+    else { value = session.methods(nodes, syntax, fields, declarations, target.entryIndex, signatures, file, values); }
+    if (value < 0) { return this.diagnostics.error(graph, file, syntax.location(), syntax.message()); }
+    return value;
+  }
+}

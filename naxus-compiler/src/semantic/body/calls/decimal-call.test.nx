@@ -1,0 +1,17 @@
+import { Test, Expect } from '@naxus/test';
+import { DecimalCall } from './decimal-call.nx';
+
+class DecimalCallTest {
+  @Test("rounding modes preserve the decimal instruction codes")
+  rounding() {
+    let call = new DecimalCall { index: 0, mode: "", divisor: -1 };
+    Expect.equal(call.rounding("HalfUp"), "1");
+    Expect.equal(call.rounding("HalfEven"), "2");
+    Expect.equal(call.rounding("Down"), "3");
+    Expect.equal(call.rounding("Up"), "4");
+    Expect.equal(call.rounding("Floor"), "5");
+    Expect.equal(call.rounding("Ceiling"), "6");
+    Expect.equal(call.rounding("HalfDown"), "7");
+    Expect.equal(call.rounding("halfUp"), "");
+  }
+}

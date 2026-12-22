@@ -1,0 +1,85 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+
+object LocalBinding {
+  private owner: string;
+  private methodIndex: int;
+  private statementStart: int;
+
+  bind(index: int, name: string, value: int, depth: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    let node = nodes[index];
+    let kind = out[value].typeName;
+    if (node.left >= 0) {
+      let expected = syntax.typeName(nodes, node.left);
+      if (kind != expected) {
+        if (this.owner == "") { return syntax.failAt(this.statementStart, "class App.run(): 型注釈 " + expected + " と式の型 " + kind + " が一致しません"); }
+        return syntax.fail(nodes, index, "initializer type mismatch");
+      }
+    }
+    if (out[value].op == "threads:spawn") { return scope.bind(name, value); }
+    if (kind == "void") { return syntax.fail(nodes, index, "expected value"); }
+    if (kind == "handle:IoFile") { return syntax.fail(nodes, index, "borrowed handle cannot escape"); }
+    if (kind == "SliceU8") { return syntax.fail(nodes, index, "unsupported slice storage"); }
+    if (kind == "SliceInt") { return syntax.fail(nodes, index, "unsupported slice storage"); }
+    let op = out[value].op;
+    if (op.startsWith("rx:pipe:")) { return scope.bind(name, value); }
+    if (kind.startsWith("C:")) {
+      if (op.startsWith("c:call:") == false) { return syntax.fail(nodes, index, "cannot copy C resource"); }
+    }
+    if (table.ownedLocal(kind, op)) {
+      let init = nodes[node.right].kind;
+      let error = scope.allocationError(kind, init, this.owner, depth);
+      if (error != "") { return syntax.fail(nodes, index, error); }
+      if (scope.fresh(init, op) == false) {
+        if (kind.startsWith("List:")) {
+          if (depth > 0) { return syntax.fail(nodes, index, "unsupported conditional list move"); }
+        } else {
+          if (kind.startsWith("Object:") == false) { return syntax.fail(nodes, index, "unsupported collection copy"); }
+        }
+        if (out[value].op != "load") { return syntax.fail(nodes, index, "cannot move borrowed receiver"); }
+        let source = out[value].left;
+        if (out[source].op != "local") { return syntax.fail(nodes, index, "cannot move borrowed field"); }
+        if (out[out[source].left].op == "parameter") {
+          let context = this.owner.substring(7, this.owner.length()) + "." + syntax.word(nodes, this.methodIndex);
+          return syntax.failAt(this.statementStart, "class " + context + "(): 引数 `" + syntax.word(nodes, node.right) + "` 由来の非コピー型の所有権を let で移動できません");
+        }
+        let moved = scope.move(source, name);
+        if (moved < 0) { return syntax.fail(nodes, index, "expected owned local"); }
+        return moved;
+      }
+    }
+    let slot = ops.emit(out, kind, "local", value, -1);
+    return scope.bind(name, slot);
+  }
+
+  // A lambda binds immediately. Other initializers are evaluated by the caller.
+  prepare(index: int, name: string, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): int {
+    let node = nodes[index];
+    if (scope.lookup(name) != -1) {
+      if (this.owner == "") { return syntax.duplicateLocal(this.statementStart, name); }
+      return syntax.fail(nodes, index, "duplicate local " + name);
+    }
+    if (node.right < 0) { return syntax.fail(nodes, index, "missing initializer"); }
+    if (nodes[node.right].kind == NodeKind.Lambda) {
+      if (node.left < 0) { return syntax.fail(nodes, index, "expected function type"); }
+      let ty = syntax.typeName(nodes, node.left);
+      if (syntax.alias(nodes, ty) < 0) { return syntax.fail(nodes, index, "unknown function type"); }
+      return scope.bind(name, operators.emit(out, ty, "lambda", -1, node.right));
+    }
+    return -2;
+  }
+
+  reader(index: int, depth: int, nodes: List<Node>, syntax: BodySyntax): int {
+    let init = nodes[index].right;
+    if (nodes[init].kind != NodeKind.Call) { return 0; }
+    if (syntax.word(nodes, init) != "nx_io_text") { return 0; }
+    if (depth > 0) { return syntax.fail(nodes, index, "unsupported nested read"); }
+    if (this.owner == "") { return syntax.fail(nodes, index, "expected reader method"); }
+    return 1;
+  }
+}

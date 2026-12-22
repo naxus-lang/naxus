@@ -31,7 +31,12 @@ class WorkerEmitter {
     let assign = name + " = ";
     let a = operands[v.left];
     if (op == "threads:binding") {
-      if (values[v.left].typeName.startsWith("batch")) { return assign + "call ptr @naxus_list_ptr_get(ptr %ctx, i64 %index) "; }
+      if (values[v.left].typeName.startsWith("batch")) {
+        if (v.right >= 0) {
+          return "%jobs = load ptr, ptr %ctx " + assign + "call ptr @naxus_list_ptr_get(ptr %jobs, i64 %index) ";
+        }
+        return assign + "call ptr @naxus_list_ptr_get(ptr %ctx, i64 %index) ";
+      }
       return assign + "getelementptr i8, ptr %binding, i64 0 ";
     }
     if (op == "threads:shared") { return this.capture(id, name, v.right); }
@@ -106,7 +111,14 @@ class WorkerEmitter {
         source = "%input" + id;
         length = length + source + " = call ptr @naxus_list_ptr_get(ptr " + list + ", i64 0) ";
       }
-      let args = "store ptr @worker" + this.format.id(v.left) + ", ptr %fn" + id + " store ptr " + list + ", ptr %list" + id + " ";
+      let setup = "";
+      let first = values[callback.left + 1];
+      if (first.op == "threads:shared") {
+        let frame = "%batch" + id;
+        setup = "store ptr " + list + ", ptr " + frame + " %read" + id + " = getelementptr ptr, ptr " + frame + ", i64 1 store ptr " + operands[first.left] + ", ptr %read" + id + " ";
+        list = frame;
+      }
+      let args = setup + "store ptr @worker" + this.format.id(v.left) + ", ptr %fn" + id + " store ptr " + list + ", ptr %list" + id + " ";
       let call = "call i64 @naxus_threads_batch(ptr " + operands[desc.right] + ", i32 " + mode + ", i64 %count" + id + ", ptr %fn" + id + ", ptr %list" + id + ", ptr %thread.state, ptr @discard.worker, ptr " + output + ", ptr @append.worker, ptr " + source + ") ";
       return length + args + assign + call + this.check(id);
     }

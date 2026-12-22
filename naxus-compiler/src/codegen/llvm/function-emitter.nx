@@ -1,0 +1,167 @@
+import { MethodInstructions } from './method-instructions.nx';
+import { MethodOutput } from './method-output.nx';
+import { LocalEvents } from './local-events.nx';
+import { ModuleWriter } from './module-writer.nx';
+import { WorkerBody } from './worker-body.nx';
+import { LoopHints } from './loop-hints.nx';
+import { FixedObservers } from './fixed-observers.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { RecordEmitter } from './record-emitter.nx';
+import { LlvmFormat } from './llvm-format.nx';
+import { CleanupEmitter } from './cleanup-emitter.nx';
+import { InstructionEmitter } from './instruction-emitter.nx';
+
+class FunctionEmitter {
+  constructor(private methodCode: MethodInstructions, private loops: LoopHints, private fixed: FixedObservers, private records: RecordEmitter, private format: LlvmFormat, private cleanup: CleanupEmitter, private instructions: InstructionEmitter, private workers: WorkerBody, private writer: ModuleWriter, private events: LocalEvents) {}
+
+  // Emit one method after all of its storage and unwind paths are known.
+  method(batch: MethodOutput, deferred: boolean, values: List<CheckedValue>, methodStart: int, i: int, id: string, ty: string, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>, borrowedReturns: List<int>, scheduled: boolean, methodCleanup: string, methodUnwind: string): string {
+    let value = values[i];
+    let piece = "";
+    if (ty != "void") { piece = piece + "%answer = alloca " + ty + " "; }
+    let directResult = false;
+    let freshText = false;
+    if (value.typeName == "string") {
+      if (value.right == i - 1) {
+        let last = values[value.right].op;
+        directResult = last.startsWith("dec:");
+        if (last == "text:concat") { freshText = true; }
+        if (last == "text:substring") { freshText = true; }
+      }
+    }
+    if (deferred) { batch.put(piece, "", 0); }
+    let chunks = new List<string> {};
+    if (this.methodCode.write(batch, deferred, values, methodStart + 1, i, operands, rows, dropFields, scheduled, chunks)) {
+      directResult = false;
+    }
+    let tail = this.result(values, methodStart, i, id, ty, operands, rows, borrowedReturns, directResult, freshText, methodCleanup, methodUnwind);
+    if (deferred) { batch.put(tail, "", 0); return ""; }
+    return piece + this.writer.joinPieces(chunks, 0, chunks.length()) + tail;
+  }
+
+  result(values: List<CheckedValue>, methodStart: int, i: int, id: string, ty: string, operands: List<string>, rows: List<string>, borrowedReturns: List<int>, directResult: boolean, freshText: boolean, methodCleanup: string, methodUnwind: string): string {
+    let value = values[i];
+    let piece = "";
+    if (ty == "void") {
+      piece = piece + methodCleanup + "ret void propagate: " + methodUnwind + "ret void ";
+    } else {
+      if (freshText) {
+        // The fallthrough owns the final expression. Earlier returns
+        // enter %return and must still duplicate their borrowed values.
+        piece = piece + "store ptr null, ptr %saved" + this.format.id(value.right) + " br label %move move: br label %mergeText return: %value = load ptr, ptr %answer ";
+      } else {
+        piece = piece + "store " + ty + " " + operands[value.right] + ", ptr %answer br label %return return: %value = load " + ty + ", ptr %answer ";
+      }
+      let result = "%value";
+      if (this.records.owns(rows, value.typeName)) {
+        piece = piece + this.cleanup.storeRecord("%recordOut", "%value", "result" + id, value.typeName);
+        piece = piece + "%copiedRow = load " + ty + ", ptr %recordOut ";
+        result = "%copiedRow";
+      }
+      if (value.typeName.startsWith("Array:")) {
+        let array = this.format.arrayType(value.typeName);
+        piece = piece + "%copy = load " + array + ", ptr %value store " + array + " %copy, ptr %output ";
+        result = "%output";
+      }
+      let borrowedResult = false;
+      for (let t = 0; t < borrowedReturns.length(); t = t + 1) {
+        if (borrowedReturns[t] == i) { borrowedResult = true; }
+      }
+      if (value.typeName == "string") {
+        if (borrowedResult) {
+          piece = piece + "%present = icmp ne ptr %value, null br i1 %present, label %borrowed, label %oom borrowed: ";
+        } else {
+          if (directResult) {
+            // The only normal return owns the last decimal temporary.
+            piece = piece + "store ptr null, ptr %saved" + this.format.id(value.right) + " ";
+          } else {
+            piece = piece + "%copy = call ptr @naxus_string_dup(ptr %value) %copied = icmp ne ptr %copy, null br i1 %copied, label %copiedok, label %oom copiedok: ";
+            result = "%copy";
+            if (freshText) {
+              piece = piece + "br label %mergeText mergeText: %merged = phi ptr [ " + operands[value.right] + ", %move ], [ %copy, %copiedok ] ";
+              result = "%merged";
+            }
+          }
+        }
+      }
+      if (this.format.stringVariant(rows, value.typeName)) {
+        piece = piece + "%source = extractvalue " + ty + " %value, 1 %empty = icmp eq ptr %source, null br i1 %empty, label %ready, label %duplicate duplicate: %copy = call ptr @naxus_string_dup(ptr %source) %copied = icmp ne ptr %copy, null br i1 %copied, label %ready, label %oom ready: %payload = phi ptr [ null, %return ], [ %copy, %duplicate ] %packed = insertvalue " + ty + " %value, ptr %payload, 1 ";
+        result = "%packed";
+      }
+      piece = piece + methodCleanup + "ret " + ty + " " + result + " propagate: " + methodUnwind;
+      let recovery = values[methodStart + 1].op;
+      if (recovery.startsWith("recover:")) {
+        let target = this.format.symbol(recovery.substring(8, recovery.length()));
+        piece = piece + "%ownedError = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 4 %recoverable = load i1, ptr %ownedError br i1 %recoverable, label %recover, label %unhandled recover: ";
+        piece = piece + "%payloadSlot = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 1 %errorRow = load ptr, ptr %payloadSlot %input = load %row.IoError, ptr %errorRow store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed ";
+        piece = piece + "%handled = call ptr @" + target + "(ptr null, %row.IoError %input, ptr %failed) call void @drop.IoError(ptr %errorRow) call void @free(ptr %errorRow) ret ptr %handled unhandled: ";
+      }
+      piece = piece + "ret " + ty + " zeroinitializer ";
+    }
+    piece = piece + "oom: %cause = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 -1, ptr %cause store i1 true, ptr %failed br label %propagate bounds: store i1 true, ptr %failed br label %propagate trap: call void @llvm.trap() unreachable } ";
+    return piece;
+  }
+
+  // The entry uses the same instruction emitter but has its own ABI and
+  // observer plan. Keep its final join balanced for large programs.
+  entry(values: List<CheckedValue>, entry: int, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>, plan: List<int>, scheduled: boolean, localRx: boolean, split: boolean, hosted: boolean, prologue: string): string {
+    let exact = false;
+    if (hosted == false) {
+      if (split == false) { exact = this.loops.exactSum(values, entry); }
+    }
+    let entryParts = new List<string> {};
+    entryParts.add(prologue);
+    for (let j = entry; j < values.length(); j = j + 1) {
+      if (values[j].op == "threads:begin") { j = this.workers.workerEnd(values, j); }
+        if (values[j].op == "rx:input") {
+          for (; values[j].op != "rx:callback"; j = j + 1) {}
+        } else {
+          let direct = false;
+          if (scheduled) { direct = values[j].op.startsWith("rx:"); }
+          if (localRx) { direct = values[j].op.startsWith("rx:"); }
+          let chunk = "";
+          if (direct) {
+            if (scheduled) { chunk = this.fixed.emit(values, j, operands, plan); }
+            else { chunk = this.events.localEvent(values, j, operands); }
+          }
+          else { chunk = this.instructions.instruction(values, j, operands, rows, dropFields); }
+          if (exact) {
+            if (values[j].op == "binary") {
+              if (values[j].typeName == "double") {
+                chunk = operands[j] + " = fadd reassoc double " + operands[values[j].left] + ", " + operands[values[j].right] + " ";
+              }
+            }
+          }
+          if (chunk != "") { entryParts.add(chunk); }
+        }
+    }
+    let ir = this.writer.joinPieces(entryParts, 0, entryParts.length());
+    return ir;
+  }
+
+  exit(answer: string, hosted: boolean, fallible: boolean, traps: boolean, objects: boolean, handlers: string, cases: string, cleanup: string, trapCleanup: string): string {
+    let ir = "";
+    ir = ir + "store double " + answer + ", ptr %answer br label %return return: %value = load double, ptr %answer ";
+    if (hosted) { ir = ir + "store double %value, ptr %out %exit = add i32 0, 0 "; }
+    else { ir = ir + "%exit = fptosi double %value to i32 "; }
+    if (fallible) {
+      ir = ir + "br label %success success: br label %cleanup ";
+      if (traps) { ir = ir + "trap: " + trapCleanup + "call void @llvm.trap() unreachable "; }
+      ir = ir + "oom: call void @naxus_report_error(i32 5) br label %cleanup ";
+      let caught = "";
+      if (objects) {
+        if (handlers != "") {
+          ir = ir + "propagate: %p = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 1 %phase = load ptr, ptr %p ";
+          ir = ir + "%o = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 2 %offset = load i64, ptr %o ";
+          ir = ir + "%t = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 %tag = load i32, ptr %t ";
+          ir = ir + "switch i32 %tag, label %bounds [ i32 -1, label %oom " + cases + "] " + handlers;
+          ir = ir + "handled: %caught = load i32, ptr %code br label %cleanup ";
+          caught = ", [ %caught, %handled ]";
+        } else { ir = ir + "propagate: %t = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 %tag = load i32, ptr %t %nomem = icmp eq i32 %tag, -1 br i1 %nomem, label %oom, label %bounds "; }
+      }
+      ir = ir + "bounds: call void @naxus_report_error(i32 4) br label %cleanup ";
+      ir = ir + "cleanup: %status = phi i32 [ %exit, %success ], [ 1, %oom ], [ 1, %bounds ]" + caught + " " + cleanup + "ret i32 %status }";
+    } else { ir = ir + "ret i32 %exit }"; }
+    return ir;
+  }
+}

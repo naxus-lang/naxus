@@ -1,0 +1,49 @@
+import { BinaryOp } from '../../../ir/binary-op.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { JobExpansion } from '../job-expansion.nx';
+import { LocalScope } from '../local-scope.nx';
+import { LoopReads } from '../loop-reads.nx';
+
+object StreamLoop {
+  private index: int;
+  private depth: int;
+  private group: int;
+  private start: int;
+  private stream: int;
+  private slot: int;
+  private saved: int;
+
+  next(value: int, request: EvaluationRequest, asynchronous: int, nodes: List<Node>, syntax: BodySyntax,
+      scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let index = this.index;
+    if (this.group < 0) {
+      if (asynchronous == 0) { return request.done(syntax.fail(nodes, index, "expected async method")); }
+      this.group = operators.emit(out, "Task:group", "task:new", 0, -1);
+      return request.next(EvaluationAction.Stream, nodes[index].left, this.group);
+    }
+    if (this.start < 0) {
+      this.stream = value;
+      this.start = operators.emit(out, "void", "loop", -1, -1);
+      let next = operators.emit(out, "int", "task:wait", this.group, 2);
+      let more = operators.binary(out, "boolean", BinaryOp.Equal, next, value);
+      operators.emit(out, "void", "test", this.start, more);
+      this.slot = operators.emit(out, "int", "local", operators.emit(out, "int", "task:result", this.group, next), -1);
+      this.saved = scope.size();
+      scope.bind(syntax.word(nodes, index), this.slot);
+      return request.next(EvaluationAction.Block, nodes[nodes[index].right].left, this.depth + 1);
+    }
+    scope.rewind(this.saved);
+    let streams = new JobExpansion { limit: 16 };
+    let forwarded = streams.forwardStream(out, this.group, this.stream, this.slot);
+    if (forwarded >= 0) { return request.done(forwarded); }
+    let reads = new LoopReads { start: this.start };
+    reads.loopReads(out);
+    return request.done(operators.emit(out, "void", "repeat", this.start, -1));
+  }
+}

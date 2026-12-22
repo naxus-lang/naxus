@@ -1,3 +1,4 @@
+import { ServiceCalls } from './service-calls.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
@@ -8,39 +9,10 @@ import { Queries } from './queries.nx';
 // Specialize controller and provider calls at their declared argument types.
 // Name resolution stays in the declaring file even when a call is inlined.
 class ServiceBody {
-  constructor(private ir: ServiceIr, private decl: Declarations, private sql: Queries) {}
+  constructor(private calls: ServiceCalls, private ir: ServiceIr, private decl: Declarations, private sql: Queries) {}
 
   method(g: SourceGraph, f: int, key: string, args: List<int>, out: List<CheckedValue>): int {
-    let found = -1;
-    for (let p = this.decl.body(g, f); p >= 0; p = g.nodeAt(f, p).left) {
-      let index = this.decl.inner(g, f, g.nodeAt(f, p).right);
-      if (g.wordAt(f, index) == key) {
-        let node = g.nodeAt(f, index);
-        let callable = node.kind == NodeKind.Method;
-        if (node.kind == NodeKind.AsyncMethod) { callable = true; }
-        if (node.kind == NodeKind.Generator) { callable = true; }
-        if (callable) {
-          let sig = g.nodeAt(f, node.left);
-          let count = 0;
-          let valid = true;
-          for (let k = sig.left; k >= 0; k = g.nodeAt(f, k).left) {
-            if (count >= args.length()) { valid = false; }
-            else {
-              let param = g.nodeAt(f, g.nodeAt(f, k).right);
-              if (this.ir.typeOf(g, f, param.left) != out[args[count]].typeName) { valid = false; }
-            }
-            count = count + 1;
-          }
-          if (valid) {
-            if (count == args.length()) {
-              if (found >= 0) { return -1; }
-              found = index;
-            }
-          }
-        }
-      }
-    }
-    return found;
+    return this.calls.method(g, f, key, args, out);
   }
 
   invoke(g: SourceGraph, f: int, method: int, args: List<int>, out: List<CheckedValue>): int {
@@ -327,80 +299,19 @@ class ServiceBody {
     if (count < 0) { return -1; }
     let first = -1;
     if (count >= 1) { first = args[count - 1]; }
-    if (owner == "console") {
-      if (key != "log") { return -1; }
-      if (count != 1) { return -1; }
-      return this.ir.emit(out, "void", "log", first, -1);
-    }
-    if (owner == "Json") {
-      if (key == "peekDecodeOk") { return this.ir.zero(out, "boolean", "valid"); }
-      if (count != 1) { return -1; }
-      if (key == "encode") { return this.ir.codec(g, out, out[first].typeName, first, false); }
-      if (key == "decode") { return this.ir.codec(g, out, generic, first, true); }
-      return -1;
-    }
-    if (owner == "Http") {
-      if (count != 1) { return -1; }
-      if (key == "parseQuery") { return this.ir.one(out, "Map", "query", first); }
-      let status = "200.0";
-      let body = first;
-      let mime = "";
-      if (key == "json") {
-        mime = "application/json";
-        body = this.ir.codec(g, out, out[first].typeName, first, false);
-      } else {
-        if (out[body].typeName != "string") { return -1; }
-        if (key == "badRequest") { status = "400.0"; }
-        else { if (key != "ok") { return -1; } }
-      }
-      let code = this.ir.emit(out, "double", "float:" + status, -1, -1);
-      return this.ir.three(out, "HttpResponse", "reply", code, body, this.ir.text(out, mime));
-    }
-    if (owner == "Task") {
-      if (key != "sleep") { return -1; }
-      if (count != 1) { return -1; }
-      if (out[first].typeName != "int") { return -1; }
-      return this.ir.one(out, "void", "wait", first);
-    }
-    if (owner == "Sse") {
-      if (key != "event") { return -1; }
-      if (count != 4) { return -1; }
-      let chain = -1;
-      for (let j = 3; j >= 0; j = j - 1) { chain = this.ir.arg(out, chain, args[j]); }
-      return this.ir.emit(out, "SseEvent", "app:event", chain, -1);
-    }
+    let builtin = false;
+    if (owner == "console") { builtin = true; }
+    if (owner == "Json") { builtin = true; }
+    if (owner == "Http") { builtin = true; }
+    if (owner == "Task") { builtin = true; }
+    if (owner == "Sse") { builtin = true; }
+    if (builtin) { return this.calls.builtin(g, generic, owner, key, args, count, first, out); }
     let receiver = this.expr(g, f, node.left, frame, out);
     if (receiver < 0) { return -1; }
     let ty = out[receiver].typeName;
-    if (ty == "Signal") {
-      if (key == "throwIfAborted") { return this.ir.zero(out, "void", "cancel"); }
+    if (ty.startsWith("Service:") == false) {
+      return this.calls.receiver(ty, receiver, key, args, count, first, out);
     }
-    if (ty == "Subject") {
-      if (key == "next") { return this.ir.two(out, "void", "enqueue", receiver, first); }
-      if (key == "complete") { return this.ir.one(out, "void", "complete", receiver); }
-    }
-    if (ty == "WebSocketConnection") {
-      if (key == "send") { return this.ir.two(out, "void", "ws_send", first, this.ir.number(out, 0)); }
-      if (key == "sendBytes") { return this.ir.two(out, "void", "ws_send", first, this.ir.number(out, 1)); }
-    }
-    if (ty == "Map") {
-      if (key != "get") { return -1; }
-      if (count != 1) { return -1; }
-      if (out[first].typeName != "string") { return -1; }
-      return this.ir.two(out, "string", "lookup", receiver, first);
-    }
-    if (ty.startsWith("List:")) {
-      if (key == "length") { return this.ir.one(out, "int", "length", receiver); }
-    }
-    if (ty == "Reader") {
-      if (key == "readLine") { return this.ir.one(out, "LineRead", "read", receiver); }
-      if (key == "close") { return this.ir.one(out, "void", "close", receiver); }
-    }
-    if (ty == "Writer") {
-      if (key == "writeLine") { return this.ir.two(out, "void", "write", receiver, first); }
-      if (key == "close") { return this.ir.one(out, "void", "close", receiver); }
-    }
-    if (ty.startsWith("Service:") == false) { return -1; }
     let name = ty.substring(8, ty.length());
     let service = g.named(name);
     if (service < 0) { return -1; }

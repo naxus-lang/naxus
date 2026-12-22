@@ -22,8 +22,13 @@ class Emitter {
   }
 
   emit(values: List<CheckedValue>, root: int): string {
+    return this.configured(values, root, 1, false);
+  }
+
+  configured(values: List<CheckedValue>, root: int, workers: int, timed: boolean): string {
     if (values[root].op == "application") { return this.application.emit(values); }
     if (values[root].typeName == "string") { return this.stringMain(values[root].op); }
-    return this.body.emit(values, root);
+    let parts = new List<string> {};
+    return this.body.configured(values, root, false, false, parts, false, workers, timed);
   }
 }

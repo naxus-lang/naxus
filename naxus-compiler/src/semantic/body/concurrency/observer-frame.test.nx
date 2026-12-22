@@ -1,0 +1,36 @@
+import { Test, Expect } from '@naxus/test';
+import { ObserverFrame } from './observer-frame.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { LocalScope } from '../local-scope.nx';
+import { Local } from '../local.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Token } from '../../../syntax/lexer/token.nx';
+
+class ObserverFrameTest {
+  @Test("an observer failure restores shadowed and hidden locals without emitting a callback")
+  restore() {
+    let words = new List<string> {};
+    words.add("item");
+    let syntax = new BodySyntax { source: "", words: words, tokens: new List<Token> {}, offset: -1, reason: "" };
+    let nodes = new List<Node> {};
+    nodes.add(new Node { kind: NodeKind.Atom, token: 0, left: -1, right: -1 });
+    nodes.add(new Node { kind: NodeKind.Sequence, token: -1, left: -1, right: 0 });
+    nodes.add(new Node { kind: NodeKind.Lambda, token: -1, left: 1, right: 0 });
+    let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
+    scope.bind("item", 7);
+    scope.bind("other", 8);
+    let frame = new ObserverFrame { index: 2, start: -1, saved: 0, outer: new List<Local> {} };
+    let ops = new BodyOperators { reason: "" };
+    let out = new List<CheckedValue> {};
+    Expect.equal(frame.enter(nodes, syntax, scope, ops, out), 0);
+    Expect.equal(scope.lookup("item"), 0);
+    Expect.equal(scope.lookup("other"), -1);
+    Expect.equal(frame.finish(-1, false, nodes, syntax, scope, ops, out), -1);
+    Expect.equal(scope.lookup("item"), 7);
+    Expect.equal(scope.lookup("other"), 8);
+    Expect.equal(out.length(), 1);
+  }
+}

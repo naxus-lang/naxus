@@ -1,3 +1,9 @@
+import { BodySyntax } from './body-syntax.nx';
+import { BodyAnalysis } from './body-analysis.nx';
+import { BodyTarget } from './body-target.nx';
+import { Node } from '../../syntax/ast/node.nx';
+import { Token } from '../../syntax/lexer/token.nx';
+import { ObjectFields } from './object-fields.nx';
 import { ServiceTemplate } from './service-template.nx';
 import { SignatureIndex } from './signature-index.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
@@ -7,14 +13,12 @@ import { Layouts } from './layouts.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { Member } from './member.nx';
-import { Local } from './local.nx';
-import { MethodBody } from './method-body.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 
 // Receiver methods have an implicit borrowed pointer. Collect signatures before
 // checking bodies so a recursive call resolves to the same declaration.
 class ObjectMethods {
-  constructor(private diagnostics: Diagnostics, private bindings: NativeBindings, private layouts: Layouts) {}
+  constructor(private bodies: BodyAnalysis, private properties: ObjectFields, private diagnostics: Diagnostics, private bindings: NativeBindings, private layouts: Layouts) {}
 
   reject(graph: SourceGraph, file: int, offset: int, message: string): boolean {
     this.diagnostics.error(graph, file, offset, message);
@@ -164,118 +168,6 @@ class ObjectMethods {
     return this.readMethods(graph, signatures, id, owner, members, values, -1, false);
   }
 
-  // Recognize a generic constructor whose fields are forwarded scalar
-  // parameters. Export the field mapping, not file-local expression indices.
-  factory(graph: SourceGraph, file: int, owner: string, index: int, members: List<Member>): boolean {
-    let nodes = graph.nodes(file);
-    let tokens = graph.tokens(file);
-    let source = graph.source(file);
-    let method = nodes[index];
-    let signature = nodes[method.left];
-    let parameter = this.bindings.word(source, tokens, signature);
-    let name = this.bindings.word(source, tokens, method);
-    let result = signature.right;
-    if (result < 0) { return false; }
-    let kind = this.bindings.word(source, tokens, nodes[result]);
-    let body = nodes[method.right].left;
-    if (body < 0) { return false; }
-    if (nodes[body].left >= 0) { return false; }
-    let ret = nodes[nodes[body].right];
-    if (ret.kind != NodeKind.Return) { return false; }
-    let init = nodes[ret.left];
-    if (init.kind != NodeKind.New) { return false; }
-    if (this.bindings.word(source, tokens, nodes[init.left]) != kind) { return false; }
-    for (let t = 0; t < 2; t = t + 1) {
-      let ty = result;
-      if (t == 1) { ty = init.left; }
-      let args = nodes[ty].left;
-      if (args < 0) { return false; }
-      if (nodes[args].left >= 0) { return false; }
-      if (this.bindings.typeName(source, tokens, nodes, nodes[args].right) != parameter) { return false; }
-    }
-    let target = -1;
-    for (let k = graph.firstImport(file); k >= 0; k = graph.nextImport(k)) {
-      let edge = graph.edge(k);
-      if (edge.name == kind) { target = edge.target; }
-    }
-    if (target < 0) { return false; }
-    let decls = graph.nodes(target);
-    let text = graph.source(target);
-    let words = graph.tokens(target);
-    let root = decls.length() - 1;
-    if (decls[root].kind == NodeKind.File) { root = decls[root].right; }
-    if (decls[root].kind != NodeKind.Object) { return false; }
-    let typeParams = decls[root].right;
-    if (typeParams < 0) { return false; }
-    if (decls[typeParams].left >= 0) { return false; }
-    let variable = this.bindings.word(text, words, decls[decls[typeParams].right]);
-    let scope = owner + "." + name;
-    let fields = new List<string> {};
-    for (let f = 0; f < root; f = f + 1) {
-      if (decls[f].kind == NodeKind.Property) {
-        if (this.bindings.typeName(text, words, decls, decls[f].left) != variable) { return false; }
-        let key = this.bindings.word(text, words, decls[f]);
-        for (let m = 0; m < fields.length(); m = m + 1) { if (fields[m] == key) { return false; } }
-        fields.add(key);
-      }
-    }
-    let params = new List<string> {};
-    for (let p = signature.left; p >= 0; p = nodes[p].left) {
-      let param = nodes[nodes[p].right];
-      if (this.bindings.typeName(source, tokens, nodes, param.left) != parameter) { return false; }
-      let key = this.bindings.word(source, tokens, param);
-      for (let m = 0; m < params.length(); m = m + 1) { if (params[m] == key) { return false; } }
-      params.add(key);
-    }
-    if (params.length() == 0) { return false; }
-    let used = new List<int> {};
-    for (let q = init.right; q >= 0; q = nodes[q].left) {
-      let field = nodes[nodes[q].right];
-      if (field.kind != NodeKind.Initializer) { return false; }
-      let key = this.bindings.word(source, tokens, field);
-      let value = nodes[field.left];
-      if (value.kind != NodeKind.Atom) { return false; }
-      let arg = this.bindings.word(source, tokens, value);
-      let pos = -1;
-      let src = -1;
-      for (let j = 0; j < fields.length(); j = j + 1) { if (fields[j] == key) { pos = j; } }
-      for (let j = 0; j < params.length(); j = j + 1) { if (params[j] == arg) { src = params.length() - j - 1; } }
-      if (pos < 0) { return false; }
-      if (src < 0) { return false; }
-      for (let j = 0; j < used.length(); j = j + 1) { if (used[j] == pos) { return false; } }
-      used.add(pos);
-      members.add(new Member { owner: "forward:" + scope, name: key, typeName: "field", position: src });
-    }
-    if (used.length() != fields.length()) { return false; }
-    for (let m = 0; m < root; m = m + 1) {
-      let item = decls[m];
-      if (item.kind == NodeKind.Method) {
-        let sig = decls[item.left];
-        if (sig.left >= 0) { return false; }
-        if (this.bindings.typeName(text, words, decls, sig.right) != variable) { return false; }
-        let seq = decls[item.right].left;
-        if (seq < 0) { return false; }
-        if (decls[seq].left >= 0) { return false; }
-        let exit = decls[decls[seq].right];
-        if (exit.kind != NodeKind.Return) { return false; }
-        let field = decls[exit.left];
-        if (field.kind != NodeKind.Field) { return false; }
-        if (this.bindings.word(text, words, decls[field.left]) != "this") { return false; }
-        let key = this.bindings.word(text, words, field);
-        let getter = this.bindings.word(text, words, item);
-        let found = false;
-        for (let j = 0; j < fields.length(); j = j + 1) { if (fields[j] == key) { found = true; } }
-        if (found == false) { return false; }
-        for (let j = 0; j < members.length(); j = j + 1) {
-          if (members[j].owner == "getter:" + scope) { if (members[j].name == getter) { return false; } }
-        }
-        members.add(new Member { owner: "getter:" + scope, name: getter, typeName: key, position: m });
-      }
-    }
-    members.add(new Member { owner: owner, name: name, typeName: "factory", position: params.length() });
-    return true;
-  }
-
   injected(members: List<Member>, owner: string): boolean {
     for (let k = 0; k < members.length(); k = k + 1) {
       if (members[k].typeName == owner) {
@@ -284,6 +176,142 @@ class ObjectMethods {
       }
     }
     return false;
+  }
+
+  // Negative means a diagnostic was emitted. A signature that reads
+  // another object's inferred result cannot be reused in another context.
+  signature(graph: SourceGraph, signatures: SignatureIndex, id: int, owner: string, source: string, tokens: List<Token>, nodes: List<Node>, i: int, fields: List<Member>, members: List<Member>, dependencies: List<int>, objectImports: List<int>, service: boolean, values: List<CheckedValue>): int {
+    let item = nodes[i];
+    let contextual = 0;
+    let key = tokens[item.token];
+    let name = source.substring(key.start, key.end);
+    let signature = nodes[item.left];
+    let scope = owner + "." + name;
+    let result = this.bindings.typeName(source, tokens, nodes, signature.right);
+    if (item.kind != NodeKind.Method) {
+      if (signature.right < 0) { this.reject(graph, id, key.start, "missing asynchronous return type"); return -1; }
+      let expected = "Future";
+      if (item.kind == NodeKind.Generator) { expected = "AsyncStream"; }
+      let ty = nodes[signature.right];
+      if (this.bindings.word(source, tokens, ty) != expected) { this.reject(graph, id, key.start, "invalid async method result"); return -1; }
+      if (ty.left < 0) { this.reject(graph, id, key.start, "missing future element"); return -1; }
+      if (this.bindings.reference("", source, tokens, nodes, ty.left) != "int") { this.reject(graph, id, key.start, "expected int task"); return -1; }
+      result = "int";
+      let marker = new Member { owner: expected, name: name, typeName: result, position: i };
+      fields.add(marker);
+      members.add(marker);
+    }
+    if (owner == "Object:" + result) {
+      let tail = nodes[item.right].left;
+      if (tail < 0) { this.reject(graph, id, key.start, "expected receiver return"); return -1; }
+      let ending = nodes[nodes[tail].right];
+      if (ending.kind != NodeKind.Return) { this.reject(graph, id, key.start, "expected receiver return"); return -1; }
+      if (this.bindings.word(source, tokens, nodes[ending.left]) != "this") { this.reject(graph, id, key.start, "expected receiver return"); return -1; }
+      result = owner;
+    }
+    // Resolve an imported result in its declaring file. Callers also
+    // need the returned object's signatures for inferred locals.
+    for (let pos = 0; pos < objectImports.length(); pos = pos + 1) {
+      let j = objectImports[pos];
+      if (fields[j].name == result) {
+        let target = fields[j];
+        result = target.typeName;
+        let known = false;
+        for (let k = 0; k < fields.length(); k = k + 1) {
+          if (fields[k].owner == result) { known = true; }
+        }
+        if (known == false) {
+          // The exported object depends on visibility at this call site.
+          contextual = 1;
+          let start = fields.length();
+          if (this.read(graph, signatures, target.position, result, fields, values) == false) { return -1; }
+          let visible = false;
+          for (let k = 0; k < members.length(); k = k + 1) {
+            if (members[k].owner == result) { visible = true; }
+          }
+          if (visible == false) {
+            for (let k = start; k < fields.length(); k = k + 1) { members.add(fields[k]); }
+          }
+        }
+      }
+    }
+    let suffix = "$";
+    let params = new List<int> {};
+    for (let arg = signature.left; arg >= 0; arg = nodes[arg].left) { params.add(nodes[arg].right); }
+    for (let j = params.length() - 1; j >= 0; j = j - 1) {
+      let param = nodes[params[j]];
+      let token = tokens[param.token];
+      let ty = this.bindings.typeName(source, tokens, nodes, param.left);
+      for (let pos = 0; pos < objectImports.length(); pos = pos + 1) {
+        let k = objectImports[pos];
+        if (fields[k].name == ty) {
+          ty = fields[k].typeName;
+          dependencies.add(k);
+        }
+      }
+      // The entry may introduce a struct used by the injected service's
+      // signature. Limit visibility to that parameter's declared layout.
+      if (service) {
+        if (this.layouts.plain(ty) == false) {
+          if (ty.contains(":") == false) {
+            if (this.hasOwner(fields, ty) == false) {
+              for (let k = 0; k < members.length(); k = k + 1) {
+                if (members[k].owner == ty) { fields.add(members[k]); }
+              }
+            }
+          }
+        }
+      }
+      suffix = suffix + "." + ty;
+      let entry = new Member { owner: scope, name: source.substring(token.start, token.end), typeName: ty, position: params.length() - 1 - j };
+      fields.add(entry);
+      members.add(entry);
+    }
+    for (let prior = 0; prior < fields.length(); prior = prior + 1) {
+      if (fields[prior].owner == scope) {
+        if (fields[prior].name == suffix) {
+          let signatureName = scope.substring(7, scope.length()) + "(";
+          for (let j = params.length() - 1; j >= 0; j = j - 1) {
+            if (j < params.length() - 1) { signatureName = signatureName + ", "; }
+            signatureName = signatureName + this.bindings.word(source, tokens, nodes[nodes[params[j]].left]);
+          }
+          this.reject(graph, id, key.start, signatureName + ") が重複しています。引数名や戻り型だけでは区別できません"); return -1;
+        }
+      }
+    }
+    let info = new Member { owner: scope, name: suffix, typeName: result, position: params.length() };
+    fields.add(info);
+    members.add(info);
+    return contextual;
+  }
+
+  hasOwner(fields: List<Member>, owner: string): boolean {
+    for (let j = 0; j < fields.length(); j = j + 1) {
+      if (fields[j].owner == owner) { return true; }
+    }
+    return false;
+  }
+
+  localConstructors(graph: SourceGraph, signatures: SignatureIndex, source: string, tokens: List<Token>, nodes: List<Node>, root: int, fields: List<Member>, objectImports: List<int>, values: List<CheckedValue>): boolean {
+    // Constructors used only by local variables need no public signatures.
+    if (objectImports.length() == 0) { return true; }
+    for (let i = 0; i < root; i = i + 1) {
+      let item = nodes[i];
+      if (item.kind == NodeKind.New) {
+        let token = tokens[nodes[item.left].token];
+        let name = source.substring(token.start, token.end);
+        for (let pos = 0; pos < objectImports.length(); pos = pos + 1) {
+          let k = objectImports[pos];
+          if (fields[k].name == name) {
+            let target = fields[k];
+            if (this.hasOwner(fields, target.typeName) == false) {
+              if (this.read(graph, signatures, target.position, target.typeName, fields, values) == false) { return false; }
+            }
+          }
+        }
+      }
+    }
+    return true;
   }
 
   // The entry method is checked by the driver after its helpers are available.
@@ -354,13 +382,17 @@ class ObjectMethods {
       if (nodes[root].right >= 0) { return true; }
     }
     let fields = new List<Member> {};
-    if (this.layouts.collect(graph, id, fields) == false) { return false; }
+    if (this.layouts.collectMethods(graph, id, fields, signatures) == false) { return false; }
     this.layouts.describe(fields, values);
+    // Object imports are declared by layouts before any signatures. Keep
+    // their original positions as fields grows with methods and parameters.
+    let objectImports = new List<int> {};
     let inferred = new List<Member> {};
     // Inferred return types need variant and field lookup at the call site.
     // Keep this metadata separate from directly imported type names.
     for (let j = 0; j < fields.length(); j = j + 1) {
       let field = fields[j];
+      if (field.owner == "import:object") { objectImports.add(j); }
       if (field.owner.contains(":") == false) {
         let item = new Member { owner: "inferred:" + field.owner, name: field.name, typeName: field.typeName, position: field.position };
         inferred.add(item);
@@ -383,122 +415,11 @@ class ObjectMethods {
       let item = nodes[i];
       let kind = "";
       if (item.kind == NodeKind.Constructor) {
-        for (let arg = item.left; arg >= 0; arg = nodes[arg].left) {
-          let param = nodes[nodes[arg].right];
-          let token = tokens[param.token];
-          let key = source.substring(token.start, token.end);
-          let ty = tokens[nodes[param.left].token];
-          let dependency = source.substring(ty.start, ty.end);
-          let target = graph.importedFile(id, dependency);
-          if (target < 0) { return this.reject(graph, id, ty.start, "unknown injected class " + dependency); }
-          for (let j = 0; j < fields.length(); j = j + 1) {
-            if (fields[j].owner == "injected") {
-              if (fields[j].name == key) { return this.reject(graph, id, token.start, "duplicate injection " + key); }
-            }
-          }
-          fields.add(new Member { owner: "injected", name: key, typeName: "Object:" + dependency, position: target });
-          dependencies.add(fields.length() - 1);
-        }
+        if (this.properties.injections(graph, id, source, tokens, nodes, item, fields, dependencies) == false) { return false; }
       }
       if (item.kind == NodeKind.Property) {
-        kind = this.bindings.typeName(source, tokens, nodes, item.left);
-        if (service) {
-          if (item.right >= 0) {
-            let init = nodes[item.right];
-            if (init.kind != NodeKind.NewCall) { return this.reject(graph, id, 0, "unsupported service initializer"); }
-            if (this.bindings.typeName(source, tokens, nodes, init.left) != "Observable:int") { return this.reject(graph, id, 0, "expected subject"); }
-            if (init.right >= 0) { return this.reject(graph, id, 0, "unexpected arguments"); }
-            kind = "Observable:int";
-          }
-          if (kind != "Observable:int") {
-          if (kind != "int") {
-            if (kind != "double") { return this.reject(graph, id, tokens[item.token].start, "unsupported service field"); }
-          }
-          }
-          let key = this.bindings.word(source, tokens, item);
-          let marker = "static:" + owner + "." + key;
-          if (requestScope != "") { marker = "scoped:" + owner + "." + key; }
-          // The checked instruction index identifies the declaration. Only
-          // scoped declarations occupy words in each request's storage.
-          let slot = -1;
-          let offset = -1;
-          if (requestScope != "") { offset = 0; }
-          for (let n = 0; n < values.length(); n = n + 1) {
-            if (values[n].op == marker) { slot = n; }
-            if (offset >= 0) {
-              if (values[n].op.startsWith("scoped:")) { offset = offset + 1; }
-            }
-          }
-          if (slot < 0) {
-            slot = values.length();
-            values.add(new CheckedValue { binary: BinaryOp.None, typeName: kind, op: marker, left: -1, right: offset });
-          }
-          let state = new Member { owner: "state:" + owner, name: key, typeName: kind, position: slot };
-          fields.add(state);
-          members.add(state);
-        }
-        let supported = false;
-        if (kind == "Observable:int") { supported = true; }
-        if (kind == "int") { supported = true; }
-        if (kind == "double") { supported = true; }
-        if (this.layouts.plainRow(fields, kind)) { supported = true; }
-        if (supported == false) {
-          for (let k = graph.firstImport(id); k >= 0; k = graph.nextImport(k)) {
-            let edge = graph.edge(k);
-            if (edge.name == kind) {
-              let decl = graph.declarationRoot(edge.target);
-              let tag = graph.nodeAt(edge.target, decl).kind;
-              let isClass = tag == NodeKind.Class;
-              if (tag == NodeKind.Object) { isClass = true; }
-              if (isClass) {
-                if (kind != "IoStatus") {
-                  kind = "Object:" + kind;
-                  fields.add(new Member { owner: "service:field", name: "", typeName: kind, position: edge.target });
-                  dependencies.add(fields.length() - 1);
-                  supported = true;
-                }
-              }
-            }
-          }
-        }
-        if (kind == "string") { supported = true; }
-        if (kind == "handle:IoFile") {
-          supported = true;
-        }
-        if (kind == "IoStatus") {
-          for (let j = graph.firstImport(id); j >= 0; j = graph.nextImport(j)) {
-            let edge = graph.edge(j);
-            if (edge.name == kind) {
-              if (graph.path(edge.target).endsWith("/@naxus/io/io-status.nx")) {
-                kind = "Object:" + kind;
-                supported = true;
-                fields.add(new Member { owner: "service:field", name: "", typeName: kind, position: edge.target });
-                dependencies.add(fields.length() - 1);
-              }
-            }
-          }
-        }
-        if (kind == "List:string") { supported = true; }
-        if (kind == "List:int") { supported = true; }
-        if (kind.startsWith("List:")) {
-          let element = kind.substring(5, kind.length());
-          for (let k = 0; k < fields.length(); k = k + 1) {
-            if (fields[k].owner == element) {
-              if (fields[k].typeName != "") { supported = true; }
-            }
-          }
-        }
-        if (supported == false) {
-          let key = tokens[item.token];
-          if (item.left < 0) { return this.reject(graph, id, key.start, "expected field annotation"); }
-          let ty = tokens[nodes[item.left].token];
-          let end = ty.end;
-          if (nodes[item.left].left >= 0) {
-            let tail = nodes[nodes[item.left].left].right;
-            end = tokens[nodes[tail].token].end + 1;
-          }
-          return this.reject(graph, id, key.start, "unsupported object field " + source.substring(key.start, key.end) + " " + source.substring(ty.start, end));
-        }
+        kind = this.properties.property(graph, id, owner, source, tokens, nodes, item, fields, members, dependencies, service, requestScope, values);
+        if (kind == "") { return false; }
       }
       let method = item.kind == NodeKind.Method;
       if (item.kind == NodeKind.AsyncMethod) { method = true; }
@@ -528,7 +449,7 @@ class ObjectMethods {
         if (nodes[item.left].token >= 0) {
           let token = tokens[item.token];
           if (entryIndex < 0) {
-            if (this.factory(graph, id, owner, i, members) == false) { return this.reject(graph, id, token.start, "unsupported generic receiver"); }
+            if (this.properties.factory(graph, id, owner, i, members) == false) { return this.reject(graph, id, token.start, "unsupported generic receiver"); }
           }
           let methodName = source.substring(token.start, token.end);
           for (let j = 0; j < root; j = j + 1) {
@@ -547,109 +468,9 @@ class ObjectMethods {
       }
       if (method) {
         kind = "method";
-        let key = tokens[item.token];
-        let name = source.substring(key.start, key.end);
-        let signature = nodes[item.left];
-        let scope = owner + "." + name;
-        let result = this.bindings.typeName(source, tokens, nodes, signature.right);
-        if (item.kind != NodeKind.Method) {
-          if (signature.right < 0) { return this.reject(graph, id, key.start, "missing asynchronous return type"); }
-          let expected = "Future";
-          if (item.kind == NodeKind.Generator) { expected = "AsyncStream"; }
-          let ty = nodes[signature.right];
-          if (this.bindings.word(source, tokens, ty) != expected) { return this.reject(graph, id, key.start, "invalid async method result"); }
-          if (ty.left < 0) { return this.reject(graph, id, key.start, "missing future element"); }
-          if (this.bindings.reference("", source, tokens, nodes, ty.left) != "int") { return this.reject(graph, id, key.start, "expected int task"); }
-          result = "int";
-          let marker = new Member { owner: expected, name: name, typeName: result, position: i };
-          fields.add(marker);
-          members.add(marker);
-        }
-        if (owner == "Object:" + result) {
-          let tail = nodes[item.right].left;
-          if (tail < 0) { return this.reject(graph, id, key.start, "expected receiver return"); }
-          let ending = nodes[nodes[tail].right];
-          if (ending.kind != NodeKind.Return) { return this.reject(graph, id, key.start, "expected receiver return"); }
-          if (this.bindings.word(source, tokens, nodes[ending.left]) != "this") { return this.reject(graph, id, key.start, "expected receiver return"); }
-          result = owner;
-        }
-        // Resolve an imported result in its declaring file. Callers also
-        // need the returned object's signatures for inferred locals.
-        for (let j = 0; j < fields.length(); j = j + 1) {
-          if (fields[j].owner == "import:object") {
-            if (fields[j].name == result) {
-              let target = fields[j];
-              result = target.typeName;
-              let known = false;
-              for (let k = 0; k < fields.length(); k = k + 1) {
-                if (fields[k].owner == result) { known = true; }
-              }
-              if (known == false) {
-                // The exported object depends on visibility at this call site.
-                reusable = false;
-                let start = fields.length();
-                if (this.read(graph, signatures, target.position, result, fields, values) == false) { return false; }
-                let visible = false;
-                for (let k = 0; k < members.length(); k = k + 1) {
-                  if (members[k].owner == result) { visible = true; }
-                }
-                if (visible == false) {
-                  for (let k = start; k < fields.length(); k = k + 1) { members.add(fields[k]); }
-                }
-              }
-            }
-          }
-        }
-        let suffix = "$";
-        let params = new List<int> {};
-        for (let arg = signature.left; arg >= 0; arg = nodes[arg].left) { params.add(nodes[arg].right); }
-        for (let j = params.length() - 1; j >= 0; j = j - 1) {
-          let param = nodes[params[j]];
-          let token = tokens[param.token];
-          let ty = this.bindings.typeName(source, tokens, nodes, param.left);
-          for (let k = 0; k < fields.length(); k = k + 1) {
-            if (fields[k].owner == "import:object") {
-              if (fields[k].name == ty) {
-                ty = fields[k].typeName;
-                dependencies.add(k);
-              }
-            }
-          }
-          // The entry may introduce a struct used by the injected service's
-          // signature. Limit visibility to that parameter's declared layout.
-          if (service) {
-            let known = this.layouts.plain(ty);
-            for (let k = 0; k < fields.length(); k = k + 1) {
-              if (fields[k].owner == ty) { known = true; }
-            }
-            if (known == false) {
-              if (ty.contains(":") == false) {
-                for (let k = 0; k < members.length(); k = k + 1) {
-                  if (members[k].owner == ty) { fields.add(members[k]); }
-                }
-              }
-            }
-          }
-          suffix = suffix + "." + ty;
-          let entry = new Member { owner: scope, name: source.substring(token.start, token.end), typeName: ty, position: params.length() - 1 - j };
-          fields.add(entry);
-          members.add(entry);
-        }
-        for (let prior = 0; prior < fields.length(); prior = prior + 1) {
-          if (fields[prior].owner == scope) {
-            if (fields[prior].name == suffix) {
-              let signatureName = scope.substring(7, scope.length()) + "(";
-              for (let j = params.length() - 1; j >= 0; j = j - 1) {
-                if (j < params.length() - 1) { signatureName = signatureName + ", "; }
-                signatureName = signatureName + this.bindings.word(source, tokens, nodes[nodes[params[j]].left]);
-              }
-              return this.reject(graph, id, key.start, signatureName + ") が重複しています。引数名や戻り型だけでは区別できません");
-            }
-          }
-        }
-        let info = new Member { owner: scope, name: suffix, typeName: result, position: params.length() };
-        fields.add(info);
-        members.add(info);
+        let contextual = this.signature(graph, signatures, id, owner, source, tokens, nodes, i, fields, members, dependencies, objectImports, service, values);
+        if (contextual < 0) { return false; }
+        if (contextual > 0) { reusable = false; }
       }
       if (item.kind == NodeKind.Decorated) {
         if (item.right != entryIndex) {
@@ -704,28 +525,7 @@ class ObjectMethods {
         }
       }
     }
-    // Constructors used only by local variables need no public signatures.
-    for (let i = 0; i < root; i = i + 1) {
-      let item = nodes[i];
-      if (item.kind == NodeKind.New) {
-        let token = tokens[nodes[item.left].token];
-        let name = source.substring(token.start, token.end);
-        for (let k = 0; k < fields.length(); k = k + 1) {
-          if (fields[k].owner == "import:object") {
-            if (fields[k].name == name) {
-              let target = fields[k];
-              let known = false;
-              for (let j = 0; j < fields.length(); j = j + 1) {
-                if (fields[j].owner == target.typeName) { known = true; }
-              }
-              if (known == false) {
-                if (this.read(graph, signatures, target.position, target.typeName, fields, values) == false) { return false; }
-              }
-            }
-          }
-        }
-      }
-    }
+    if (this.localConstructors(graph, signatures, source, tokens, nodes, root, fields, objectImports, values) == false) { return false; }
     if (service == false) {
       if (position == 0) { return this.reject(graph, id, 0, "expected object fields"); }
       let size = new Member { owner: "storage", name: owner, typeName: "", position: position };
@@ -745,27 +545,27 @@ class ObjectMethods {
         }
       }
     }
+    // Many method parameters can refer to the same import. Resolve it
+    // once, keeping the original reverse order of distinct dependencies.
+    let resolved = new List<int> {};
     for (let k = dependencies.length() - 1; k >= 0; k = k - 1) {
-      let dependency = fields[dependencies[k]];
-      let known = false;
-      for (let j = 0; j < fields.length(); j = j + 1) {
-        if (fields[j].owner == dependency.typeName) { known = true; }
-      }
-      if (known == false) {
-        if (this.read(graph, signatures, dependency.position, dependency.typeName, fields, values) == false) { return false; }
+      let key = dependencies[k];
+      for (; resolved.length() <= key; ) { resolved.add(0); }
+      if (resolved[key] == 0) {
+        resolved[key] = 1;
+        let dependency = fields[key];
+        if (this.hasOwner(fields, dependency.typeName) == false) {
+          if (this.read(graph, signatures, dependency.position, dependency.typeName, fields, values) == false) { return false; }
+        }
       }
     }
     if (this.bindings.collect(graph, id, fields) == false) { return this.reject(graph, id, 0, "invalid native bindings"); }
     let tokenWords = graph.tokenWords(id, 96);
-    let session = new MethodBody {
-      source: source, words: tokenWords, tokens: tokens, nodes: nodes, members: fields, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {}, owner: owner, resultType: "",
-      locals: new List<Local> {}, asynchronous: 0, active: 0, unsafeDepth: 0, genericBase: -1, statementStart: 0, methodIndex: -1, reason: "", offset: 0
-    };
     let beforeMethods = values.length();
-    session.indexMembers();
-    if (session.methods(declarations, entryIndex, values) < 0) {
-      return this.reject(graph, id, session.location(), session.message());
-    }
+    let syntax = new BodySyntax { source: source, words: tokenWords, tokens: tokens, reason: "", offset: 0 };
+    let target = new BodyTarget { owner: owner, entryIndex: entryIndex, sequence: -1,
+      resultType: "", asynchronous: 0 };
+    if (this.bodies.check(graph, id, target, signatures, declarations, fields, nodes, syntax, values) < 0) { return false; }
     if (this.publish(owner, members, signatureStart, values) == false) { return false; }
     if (values.length() > beforeMethods) {
       signatures.save(id, owner, inferred, members, signatureStart, reusable);

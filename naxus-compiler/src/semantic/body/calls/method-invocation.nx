@@ -1,0 +1,60 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { MemberTable } from '../member-table.nx';
+import { CallDiagnostics } from '../call-diagnostics.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Member } from '../member.nx';
+
+object MethodInvocation {
+  private index: int;
+  private method: int;
+
+  dispatch(request: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let message = out[request].typeName;
+    let dispatch = table.member(members, "dispatch:" + members[this.method].owner, message);
+    if (dispatch < 0) { return syntax.fail(nodes, index, "unknown message " + message); }
+    let handler = members[dispatch];
+    let handlerTarget = ops.emit(out, handler.typeName, "service", -1, -1);
+    let param = ops.emit(out, message, "argument", request, -1);
+    let call = handler.typeName.substring(7, handler.typeName.length()) + ".handle$." + message;
+    return ops.emit(out, members[handler.position].typeName, "invoke:" + call, handlerTarget, param);
+  }
+
+  resolve(target: int, suffix: string, count: int, chain: int, current: string, declaration: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let method = this.method;
+    let text = members[method].name;
+    let kind = members[method].owner;
+    let scope = kind + "." + text;
+    let result = -1;
+    let lookup = scope;
+    if (members[method].position < 0) {
+      // A shared scalar method has one signature. The invocation and all
+      // diagnostics at the call site keep the requested receiver.
+      let signature = 0 - members[method].position - 1;
+      lookup = members[signature].owner;
+      if (members[signature].name == suffix) { result = signature; }
+    } else {
+      result = table.member(members, scope, suffix);
+    }
+    if (result < 0) {
+      let problem = new CallDiagnostics { method: text };
+      return syntax.fail(nodes, index, problem.arguments(lookup, count, chain, members, out));
+    }
+    if (members[result].typeName == "") {
+      if (declaration >= 0) {
+        if (members[result + 1].position == declaration) {
+          if (kind == current) {
+            return syntax.fail(nodes, declaration, "再帰する " + scope.substring(7, scope.length()) + " は戻り型を指定してください");
+          }
+        }
+      }
+      return syntax.fail(nodes, index, "method requires an explicit return type " + text);
+    }
+    let operation = "invoke:";
+    if (members[result].typeName == kind) { operation = "borrow:"; }
+    return ops.emit(out, members[result].typeName, operation + scope.substring(7, scope.length()) + suffix, target, chain);
+  }
+}

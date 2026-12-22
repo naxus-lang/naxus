@@ -1,0 +1,289 @@
+import { BodySyntax } from './body-syntax.nx';
+import { LocalScope } from './local-scope.nx';
+import { MemberTable } from './member-table.nx';
+import { IntegerLiteral } from '../types/integer-literal.nx';
+import { ArrayBounds } from '../types/array-bounds.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
+import { Node } from '../../syntax/ast/node.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { Member } from './member.nx';
+
+object BodyOperators {
+  private reason: string;
+
+  message(): string { return this.reason; }
+
+  reject(reason: string): int {
+    this.reason = reason;
+    return -1;
+  }
+
+  emit(out: List<CheckedValue>, kind: string, op: string, a: int, b: int): int {
+    out.add(new CheckedValue { binary: BinaryOp.None, typeName: kind, op: op, left: a, right: b });
+    return out.length() - 1;
+  }
+
+  binary(out: List<CheckedValue>, kind: string, operation: BinaryOp, a: int, b: int): int {
+    out.add(new CheckedValue { binary: operation, typeName: kind, op: "binary", left: a, right: b });
+    return out.length() - 1;
+  }
+
+  // Called for equal integer operands, including checked linear returns.
+  integer(tag: TokenKind, kind: string, a: int, b: int, out: List<CheckedValue>): int {
+    if (tag == TokenKind.BitAnd) { return this.binary(out, kind, BinaryOp.BitAnd, a, b); }
+    if (tag == TokenKind.BitOr) { return this.binary(out, kind, BinaryOp.BitOr, a, b); }
+    if (tag == TokenKind.BitXor) { return this.binary(out, kind, BinaryOp.BitXor, a, b); }
+    if (kind != "int") {
+      if (tag == TokenKind.Slash) { return this.reject("unsupported narrow division"); }
+      if (tag == TokenKind.Percent) { return this.reject("unsupported narrow remainder"); }
+    }
+    if (tag == TokenKind.Plus) { return this.binary(out, kind, BinaryOp.Add, a, b); }
+    if (tag == TokenKind.Minus) { return this.binary(out, kind, BinaryOp.Subtract, a, b); }
+    if (tag == TokenKind.Slash) { return this.binary(out, kind, BinaryOp.Divide, a, b); }
+    if (tag == TokenKind.Percent) { return this.binary(out, kind, BinaryOp.Remainder, a, b); }
+    if (tag == TokenKind.Star) { return this.binary(out, kind, BinaryOp.Multiply, a, b); }
+    if (tag == TokenKind.Ge) { return this.binary(out, "boolean", BinaryOp.LessEqual, b, a); }
+    if (tag == TokenKind.Le) { return this.binary(out, "boolean", BinaryOp.LessEqual, a, b); }
+    if (tag == TokenKind.Gt) { return this.binary(out, "boolean", BinaryOp.Less, b, a); }
+    if (tag == TokenKind.Lt) { return this.binary(out, "boolean", BinaryOp.Less, a, b); }
+    if (tag == TokenKind.Eq) { return this.binary(out, "boolean", BinaryOp.Equal, a, b); }
+    if (tag == TokenKind.Ne) { return this.binary(out, "boolean", BinaryOp.NotEqual, a, b); }
+    return this.reject("unsupported integer operator");
+  }
+
+  // Both operands have already been checked in evaluation order.
+  operation(table: MemberTable, members: List<Member>, node: Node, syntax: BodySyntax, a: int, b: int, out: List<CheckedValue>): int {
+    let tag = syntax.token(node.token).kind;
+    let kind = out[a].typeName;
+    if (kind == "decimal") {
+      if (out[b].typeName != kind) { return this.reject("expected decimal"); }
+      if (tag == TokenKind.Plus) { return this.emit(out, kind, "dec:43", a, b); }
+      if (tag == TokenKind.Minus) { return this.emit(out, kind, "dec:45", a, b); }
+      if (tag == TokenKind.Star) { return this.emit(out, kind, "dec:42", a, b); }
+      if (tag == TokenKind.Slash) { return this.emit(out, kind, "dec:47", a, b); }
+      if (tag == TokenKind.Eq) { return this.emit(out, "boolean", "decimal compare:eq", a, b); }
+      if (tag == TokenKind.Ne) { return this.emit(out, "boolean", "decimal compare:ne", a, b); }
+      if (tag == TokenKind.Lt) { return this.emit(out, "boolean", "decimal compare:slt", a, b); }
+      if (tag == TokenKind.Gt) { return this.emit(out, "boolean", "decimal compare:sgt", a, b); }
+      if (tag == TokenKind.Le) { return this.emit(out, "boolean", "decimal compare:sle", a, b); }
+      if (tag == TokenKind.Ge) { return this.emit(out, "boolean", "decimal compare:sge", a, b); }
+      return this.reject("unsupported decimal operator");
+    }
+    if (node.kind == NodeKind.Shift) {
+      let width = table.bits(kind);
+      if (width == 0) { return this.reject("expected integer"); }
+      if (table.bits(out[b].typeName) == 0) { return this.reject("expected integer shift count"); }
+      if (out[b].typeName == "int") {
+        let constants = new List<int> {};
+        let bounds = new ArrayBounds { limit: 65536 };
+        if (bounds.position(b, out, constants)) {
+          let count = constants[constants.length() - 1];
+          if (count < 0) { return this.reject("negative shift count"); }
+          if (count >= width) { return this.reject("shift count exceeds width"); }
+        }
+      }
+      if (tag == TokenKind.Lt) { return this.binary(out, kind, BinaryOp.ShiftLeft, a, b); }
+      return this.binary(out, kind, BinaryOp.ShiftRight, a, b);
+    }
+    if (kind != out[b].typeName) { return this.reject("operand type mismatch"); }
+    if (table.bits(kind) > 0) { return this.integer(tag, kind, a, b, out); }
+    if (kind == "f32") {
+      if (tag == TokenKind.Plus) { return this.binary(out, kind, BinaryOp.Add, a, b); }
+      if (tag == TokenKind.Minus) { return this.binary(out, kind, BinaryOp.Subtract, a, b); }
+      if (tag == TokenKind.Star) { return this.binary(out, kind, BinaryOp.Multiply, a, b); }
+      if (tag == TokenKind.Slash) { return this.binary(out, kind, BinaryOp.Divide, a, b); }
+    }
+    if (kind == "double") {
+      if (tag == TokenKind.Plus) { return this.binary(out, kind, BinaryOp.Add, a, b); }
+      if (tag == TokenKind.Minus) { return this.binary(out, kind, BinaryOp.Subtract, a, b); }
+      if (tag == TokenKind.Star) { return this.binary(out, kind, BinaryOp.Multiply, a, b); }
+      if (tag == TokenKind.Slash) { return this.binary(out, kind, BinaryOp.Divide, a, b); }
+      if (tag == TokenKind.Lt) { return this.binary(out, kind, BinaryOp.Less, a, b); }
+      if (tag == TokenKind.Le) { return this.binary(out, kind, BinaryOp.LessEqual, a, b); }
+      if (tag == TokenKind.Gt) { return this.binary(out, kind, BinaryOp.Greater, a, b); }
+      if (tag == TokenKind.Ge) { return this.binary(out, kind, BinaryOp.GreaterEqual, a, b); }
+      if (tag == TokenKind.Eq) { return this.binary(out, kind, BinaryOp.Equal, a, b); }
+      if (tag == TokenKind.Ne) { return this.binary(out, kind, BinaryOp.NotEqual, a, b); }
+    }
+    if (kind == "string") {
+      if (tag == TokenKind.Plus) { return this.emit(out, "string", "text:concat", a, b); }
+      if (tag == TokenKind.Eq) { return this.emit(out, "double", "same", a, b); }
+      if (tag == TokenKind.Ne) { return this.emit(out, "double", "different", a, b); }
+    }
+    let equal = table.isEnum(members, kind);
+    if (kind == "boolean") { equal = true; }
+    if (equal) {
+      if (tag == TokenKind.Eq) { return this.binary(out, "boolean", BinaryOp.Equal, a, b); }
+      if (tag == TokenKind.Ne) { return this.binary(out, "boolean", BinaryOp.NotEqual, a, b); }
+    }
+    return this.reject("unsupported expression " + syntax.tokenWord(node.token));
+  }
+
+  negate(operand: int, out: List<CheckedValue>): int {
+    if (out[operand].typeName == "decimal") {
+      let origin = this.emit(out, "decimal", "literal:0", -1, -1);
+      return this.emit(out, "decimal", "dec:45", origin, operand);
+    }
+    if (out[operand].typeName != "int") { return this.reject("expected int"); }
+    let zero = this.emit(out, "int", "0", -1, -1);
+    return this.binary(out, "int", BinaryOp.Subtract, zero, operand);
+  }
+
+  decimalLiteral(text: string, out: List<CheckedValue>): int {
+    let raw = text.substring(0, text.length() - 1);
+    if (raw.endsWith(".")) { return this.reject("invalid decimal"); }
+    // The token is unsigned. Canonicalize without binary floating point.
+    let begin = 0;
+    let end = raw.length();
+    let point = raw.indexOf(".");
+    if (point >= 0) {
+      for (; raw.codePointAt(end - 1) == 48;) { end = end - 1; }
+      if (end == point + 1) { end = point; }
+    } else { point = end; }
+    for (; begin + 1 < point;) {
+      if (raw.codePointAt(begin) != 48) {
+        return this.emit(out, "decimal", "literal:" + raw.substring(begin, end), -1, -1);
+      }
+      begin = begin + 1;
+    }
+    return this.emit(out, "decimal", "literal:" + raw.substring(begin, end), -1, -1);
+  }
+
+  // Both the ordinary evaluator and a linear return bind identifiers in
+  // the caller's scope. No call or nested expression is evaluated here.
+  atom(tag: TokenKind, text: string, owner: string, scope: LocalScope, out: List<CheckedValue>): int {
+    if (tag == TokenKind.Identifier) {
+      let ref = scope.lookup(text);
+      if (ref >= 0) { return this.loadLocal(ref, out); }
+      return this.localValue(ref, text, owner, out);
+    }
+    if (tag == TokenKind.This) {
+      if (owner == "") { return this.reject("expected object method"); }
+      return this.emit(out, owner, "self", -1, -1);
+    }
+    if (tag == TokenKind.Decimal) { return this.decimalLiteral(text, out); }
+    if (tag == TokenKind.StringLiteral) {
+      return this.emit(out, "string", "literal:" + text.substring(1, text.length() - 1), -1, -1);
+    }
+    if (tag == TokenKind.Integer) {
+      let radix = text.startsWith("0x");
+      if (text.startsWith("0b")) { radix = true; }
+      if (radix) {
+        let literal = new IntegerLiteral { text: text };
+        let normalized = literal.normalize();
+        if (normalized == "") { return this.reject("unsupported integer literal"); }
+        return this.emit(out, "int", normalized, -1, -1);
+      }
+      // The literal already has its final spelling. Store it once.
+      out.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: text, left: -1, right: -1 });
+      return out.length() - 1;
+    }
+    if (tag == TokenKind.Number) { return this.emit(out, "double", text, -1, -1); }
+    if (tag == TokenKind.True) { return this.emit(out, "boolean", "true", -1, -1); }
+    if (tag == TokenKind.False) { return this.emit(out, "boolean", "false", -1, -1); }
+    return this.localValue(scope.lookup(text), text, owner, out);
+  }
+
+  localValue(ref: int, text: string, owner: string, out: List<CheckedValue>): int {
+    if (ref == -2) { return this.reject("変数 `" + text + "` は所有権が移動済みのため参照できません"); }
+    if (ref < 0) {
+      if (owner == "") { return this.reject("未定義の変数です: " + text + "（class App.run()）"); }
+      return this.reject("undefined variable " + text);
+    }
+    return this.loadLocal(ref, out);
+  }
+
+  loadLocal(ref: int, out: List<CheckedValue>): int {
+    if (out[ref].op == "rx:input") { return ref; }
+    if (out[ref].op.startsWith("rx:pipe:")) { return ref; }
+    if (out[ref].op == "atomic slot") { return this.reject("use atomic load"); }
+    out.add(new CheckedValue { binary: BinaryOp.None, typeName: out[ref].typeName, op: "load", left: ref, right: -1 });
+    return out.length() - 1;
+  }
+
+  privateField(table: MemberTable, members: List<Member>, owner: string, name: string, base: int, out: List<CheckedValue>): int {
+    if (out[base].op != "self") { return this.reject("private field"); }
+    let shared = table.member(members, "state:" + owner, name);
+    if (shared >= 0) {
+      let state = members[shared];
+      if (out[state.position].op.startsWith("static:")) { return state.position; }
+      return this.emit(out, state.typeName, "object address", base, out[state.position].right);
+    }
+    let field = table.member(members, owner, name);
+    if (field < 0) { return this.reject("unknown object field"); }
+    let kind = members[field].typeName;
+    if (kind == "method") { return this.reject("expected field"); }
+    return this.emit(out, kind, "object address", base, members[field].position);
+  }
+
+  layout(table: MemberTable, members: List<Member>, scope: LocalScope, syntax: BodySyntax, nodes: List<Node>, node: Node, text: string, out: List<CheckedValue>): int {
+    if (nodes[node.right].left >= 0) { return this.reject("expected one type"); }
+    let ty = nodes[node.right].right;
+    let kind = syntax.typeName(nodes, ty);
+    let slot = scope.lookup("$" + kind);
+    if (slot >= 0) { kind = out[slot].typeName; }
+    if (syntax.word(nodes, ty) == "Array") {
+      let args = nodes[ty].left;
+      if (args < 0) { return this.reject("expected array type"); }
+      let prior = nodes[args].left;
+      if (prior < 0) { return this.reject("expected array length"); }
+      let element = syntax.word(nodes, nodes[prior].right);
+      if (element == "u32") { kind = "Array:u32:" + syntax.word(nodes, nodes[args].right); }
+      if (kind == "") { return this.reject("invalid array type"); }
+      let bounds = new ArrayBounds { limit: 65536 };
+      if (bounds.lengthOf(kind) > 65536) { return this.reject("unsupported array length"); }
+    } else {
+      if (table.simple(members, kind) == false) { return this.reject("unknown layout"); }
+    }
+    if (text == "offsetOf") {
+      if (node.left < 0) { return this.reject("missing field"); }
+      if (nodes[node.left].left >= 0) { return this.reject("expected one field"); }
+      let arg = nodes[node.left].right;
+      if (nodes[arg].kind != NodeKind.Atom) { return this.reject("expected field name"); }
+      if (syntax.token(nodes[arg].token).kind != TokenKind.StringLiteral) { return this.reject("expected field name"); }
+      let key = syntax.word(nodes, arg);
+      let field = table.member(members, kind, key.substring(1, key.length() - 1));
+      if (field < 0) { return this.reject("unknown layout field"); }
+      return this.emit(out, "int", "offsetOf:" + kind, 0, members[field].position);
+    }
+    if (node.left >= 0) { return this.reject("unexpected value argument"); }
+    if (text == "sizeOf") { return this.emit(out, "int", "sizeOf:" + kind, 0, -1); }
+    if (text == "alignOf") { return this.emit(out, "int", "alignOf:" + kind, 0, -1); }
+    return this.reject("unsupported generic function");
+  }
+
+  printable(table: MemberTable, value: int, out: List<CheckedValue>): int {
+    let kind = out[value].typeName;
+    if (kind == "string") { return value; }
+    if (kind == "decimal") { return value; }
+    if (kind == "double") { return value; }
+    if (kind == "f32") { return this.emit(out, "double", "cast", value, -1); }
+    let bits = table.bits(kind);
+    if (bits == 0) { return this.reject("unsupported log argument"); }
+    if (bits < 64) { return this.emit(out, "int", "cast", value, -1); }
+    return value;
+  }
+
+  cast(table: MemberTable, text: string, value: int, out: List<CheckedValue>): int {
+    let source = out[value].typeName;
+    if (source == text) { return value; }
+    if (table.bits(source) == 0) {
+      if (source != "double") { if (source != "f32") { return this.reject("expected number"); } }
+      if (table.bits(text) > 0) {
+        if (source == "f32") { if (text == "int") { return this.emit(out, "int", "float int", value, -1); } }
+        return this.reject("unsupported float to integer cast");
+      }
+    }
+    return this.emit(out, text, "cast", value, -1);
+  }
+
+  condition(value: int, site: int, nodes: List<Node>, syntax: BodySyntax, out: List<CheckedValue>): int {
+    if (value < 0) { return -1; }
+    if (out[value].typeName == "double") { return this.emit(out, "boolean", "truth", value, -1); }
+    if (out[value].typeName == "int") { return this.emit(out, "boolean", "truth", value, -1); }
+    if (out[value].typeName != "boolean") { return syntax.fail(nodes, site, "expected boolean"); }
+    return value;
+  }
+}

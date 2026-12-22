@@ -1,0 +1,94 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { MemberTable } from '../member-table.nx';
+import { ArrayBounds } from '../../types/array-bounds.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Member } from '../member.nx';
+import { LocalScope } from '../local-scope.nx';
+
+object CollectionAccess {
+  private index: int;
+
+  // A non-collection (-2) still needs aggregate initialization.
+  create(kind: string, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let node = nodes[index];
+    if (kind.startsWith("List:")) {
+      let width = table.width(members, kind.substring(5, kind.length()));
+      if (kind == "List:string") { width = 1; }
+      if (width < 1) { return syntax.fail(nodes, index, "invalid list element"); }
+      if (node.right >= 0) { return syntax.fail(nodes, index, "invalid list initializer"); }
+      return ops.emit(out, kind, "list", width, -1);
+    }
+    if (kind.startsWith("Array:")) {
+      if (node.right >= 0) { return syntax.fail(nodes, index, "invalid array initializer"); }
+      let bounds = new ArrayBounds { limit: 65536 };
+      let length = bounds.lengthOf(kind);
+      if (length > 65536) { return syntax.fail(nodes, index, "unsupported array length"); }
+      return ops.emit(out, kind, "array", length, -1);
+    }
+    if (kind.startsWith("Map:") == false) { return -2; }
+    let element = kind.substring(4, kind.length());
+    if (element != "string") {
+      if (element != "int") {
+        if (table.width(members, element) != 2) { return syntax.fail(nodes, index, "unsupported map value"); }
+        for (let j = table.first(element); j >= 0; j = table.next(j)) {
+          if (members[j].owner == element) {
+            if (members[j].typeName != "double") { return syntax.fail(nodes, index, "expected a pair of doubles"); }
+          }
+        }
+      }
+    }
+    return ops.emit(out, kind, "map:new", 0, -1);
+  }
+
+  element(base: int, sub: int, start: int, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    if (out[base].typeName.startsWith("Map:")) {
+      if (out[sub].typeName != "string") { return syntax.fail(nodes, index, "expected string key"); }
+      let mapType = out[base].typeName;
+      return ops.emit(out, mapType.substring(4, mapType.length()), "map:get", base, sub);
+    }
+    if (out[sub].typeName != "int") { return syntax.fail(nodes, nodes[index].right, "expected integer index"); }
+    let kind = out[base].typeName;
+    if (kind.startsWith("Array:")) {
+      let bounds = new ArrayBounds { limit: 65536 };
+      let error = bounds.error(kind, sub, out);
+      if (error != "") { return syntax.failAt(start, error); }
+      if (kind.startsWith("Array:u8:")) { return ops.emit(out, "u8", "address", base, sub); }
+      return ops.emit(out, "int", "address", base, sub);
+    }
+    if (kind == "SliceU8") { return ops.emit(out, "u8", "slice index", base, sub); }
+    if (kind == "SliceInt") { return ops.emit(out, "int", "slice index", base, sub); }
+    if (kind.startsWith("List:")) { return ops.emit(out, kind.substring(5, kind.length()), "address", base, sub); }
+    return syntax.fail(nodes, index, "expected collection");
+  }
+
+  query(text: string, target: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let kind = out[target].typeName;
+    let node = nodes[index];
+    if (text == "pop") {
+      if (scope.borrowedElement(table, syntax, nodes, index, target, out)) { return syntax.fail(nodes, index, "borrowed list element"); }
+      if (kind.startsWith("List:") == false) { return syntax.fail(nodes, index, "expected list"); }
+      if (node.right >= 0) { return syntax.fail(nodes, index, "unexpected arguments"); }
+      let element = kind.substring(5, kind.length());
+      if (element == "string") { return syntax.fail(nodes, index, "expected value list"); }
+      for (let j = table.first(element); j >= 0; j = table.next(j)) {
+        if (members[j].owner == element) {
+          if (members[j].typeName == "string") { return syntax.fail(nodes, index, "unsupported owned pop"); }
+        }
+      }
+      return ops.emit(out, element, "pop", target, -1);
+    }
+    if (text == "length") {
+      if (node.right >= 0) { return syntax.fail(nodes, index, "length takes no arguments"); }
+      if (kind == "SliceU8") { return ops.emit(out, "int", "slice size", target, -1); }
+      if (kind == "SliceInt") { return ops.emit(out, "int", "slice size", target, -1); }
+      if (kind.startsWith("Array:")) { return ops.emit(out, "int", "length", target, -1); }
+      if (kind.startsWith("List:")) { return ops.emit(out, "int", "length", target, -1); }
+    }
+    return syntax.fail(nodes, index, "unsupported expression " + text);
+  }
+}

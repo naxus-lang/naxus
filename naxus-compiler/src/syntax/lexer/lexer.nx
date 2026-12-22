@@ -99,6 +99,11 @@ class Lexer {
 
   tokenize(source: string): List<Token> {
     let tokens = new List<Token> {};
+    this.scan(source, tokens);
+    return tokens;
+  }
+
+  scan(source: string, tokens: List<Token>): void {
     let size = source.length();
     let i = 0;
     for (; i < size; ) {
@@ -173,7 +178,6 @@ class Lexer {
       }
     }
     tokens.add(new Token { kind: TokenKind.Eof, start: size, end: size });
-    return tokens;
   }
 
   mayBeKeyword(start: int, end: int): boolean {

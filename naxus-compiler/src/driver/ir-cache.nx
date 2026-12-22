@@ -1,0 +1,30 @@
+import { Files } from '@naxus/io/files';
+import { Host } from '../native/host.nx';
+import { Manifest } from '../project/manifest.nx';
+
+class IrCache {
+  constructor(private host: Host, private files: Files, private manifest: Manifest) {}
+
+  read(ir: string, stamp: string, key: string, options: List<string>): string {
+    if (this.host.exists(ir)) {
+      if (this.host.exists(stamp)) {
+        if (this.files.readText(stamp) == key + this.host.info("hash", ir)) {
+          if (this.manifest.get(options, "/timings", "") != "") { console.log("IR cache hit"); }
+          return this.files.readText(ir);
+        }
+      }
+    }
+    if (this.manifest.get(options, "/timings", "") != "") { console.log("IR cache miss"); }
+    return "";
+  }
+
+  publish(dir: string, ir: string, stamp: string, key: string, source: string): string {
+    let stage = this.host.info("stage", dir);
+    if (stage == "") { return ""; }
+    this.files.writeText(stage + "/main.ll", source);
+    this.files.writeText(stage + "/naxus", key + this.host.info("digest", source));
+    if (this.host.perform("publish", ir, stage, 1) != 0) { return ""; }
+    if (this.host.perform("publish", stamp, stage, 0) != 0) { return ""; }
+    return source;
+  }
+}

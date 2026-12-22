@@ -1,0 +1,8 @@
+import { Spec, Expect, TestApp } from '@naxus/test';
+
+class OverlaySpec {
+  @Spec("a dirty dependency can fail and recover without changing the saved source")
+  overlay() {
+    Expect.equal(TestApp.exitCode(), 0);
+  }
+}

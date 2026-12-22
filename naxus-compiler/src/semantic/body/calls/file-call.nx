@@ -1,0 +1,52 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+
+// Parse the handle first. Only a validated text reader evaluates its line flag.
+object FileCall {
+  private index: int;
+  private name: string;
+  private flag: int;
+
+  handle(nodes: List<Node>, syntax: BodySyntax): int {
+    let index = this.index;
+    let name = this.name;
+    let tail = nodes[index].left;
+    if (tail < 0) { return syntax.fail(nodes, index, "missing handle"); }
+    if (name == "nx_io_text") {
+      this.flag = nodes[tail].right;
+      tail = nodes[tail].left;
+      if (tail < 0) { return syntax.fail(nodes, index, "missing handle"); }
+    }
+    if (nodes[tail].left >= 0) { return syntax.fail(nodes, index, "too many arguments"); }
+    return nodes[tail].right;
+  }
+
+  readsText(table: MemberTable, members: List<Member>): boolean {
+    if (this.name != "nx_io_text") { return false; }
+    return table.native(members, this.name, "handle:IoFile/boolean/string");
+  }
+
+  lineFlag(): int { return this.flag; }
+
+  finish(handle: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let name = this.name;
+    if (name == "nx_io_path") {
+      if (table.native(members, name, "handle:IoFile/string")) { return operators.emit(out, "string", "file path", handle, -1); }
+    }
+    if (name == "nx_io_code") {
+      if (table.native(members, name, "handle:IoFile/int")) { return operators.emit(out, "int", "file code", handle, -1); }
+    }
+    if (name == "nx_io_error") {
+      if (table.native(members, name, "handle:IoFile/int")) { return operators.emit(out, "int", "status", handle, -1); }
+    }
+    if (name == "nx_io_close") {
+      if (table.native(members, name, "handle:IoFile/void")) { return operators.emit(out, "void", "close", handle, -1); }
+    }
+    return syntax.fail(nodes, index, "unsupported native call " + name);
+  }
+}

@@ -1,0 +1,23 @@
+import { Manifest } from '../project/manifest.nx';
+import { Host } from '../native/host.nx';
+import { Path } from '@naxus/path/path';
+
+class EditorInput {
+  constructor(private config: Manifest, private paths: Path, private host: Host) {}
+
+  entry(file: string, options: List<string>): string {
+    let root = this.config.discoverCanonical(this.paths.parent(file));
+    let entry = file;
+    if (root != "") {
+      if (this.config.read(root, options) == false) { return ""; }
+      entry = this.config.entry(root, options);
+      if (entry == "") { return ""; }
+    } else {
+      let sibling = this.paths.parent(file) + "/main.nx";
+      if (this.host.exists(sibling)) { entry = sibling; }
+    }
+    if (file.endsWith(".test.nx")) { entry = file; options.add("/suite"); options.add(file); }
+    if (file.endsWith(".spec.nx")) { entry = file; options.add("/suite"); options.add(file); }
+    return entry;
+  }
+}

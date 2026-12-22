@@ -1,0 +1,63 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { GenericCall } from './generic-call.nx';
+import { GuardedResult } from './guarded-result.nx';
+
+object Specialization {
+  private method: int;
+  private call: GenericCall;
+  private guard: GuardedResult;
+  private params: List<int>;
+  private args: List<int>;
+  private slots: List<int>;
+  private body: int;
+  private cursor: int;
+
+  begin(request: EvaluationRequest,
+      nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    this.body = this.call.prepare(this.params, this.args, nodes, syntax, scope);
+    if (this.body < 0) { return request.done(-1); }
+    this.cursor = this.args.length();
+    return this.next(request, nodes, syntax, scope, table, members, operators, out);
+  }
+
+  next(request: EvaluationRequest, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable,
+      members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    this.cursor = this.cursor - 1;
+    if (this.cursor >= 0) {
+      if (nodes[this.params[this.cursor]].left < 0) { return request.done(syntax.fail(nodes, this.method, "expected typed parameter")); }
+      return request.expr(this.args[this.cursor]);
+    }
+    if (this.call.bind(this.params, this.slots, nodes, syntax, scope, table, members, operators, out) < 0) { return request.done(-1); }
+    let step = this.guard.begin(this.body, request, nodes, syntax);
+    if (step.action == EvaluationAction.Complete) { scope.exitGeneric(); }
+    return step;
+  }
+
+  accept(value: int, request: EvaluationRequest,
+      nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (this.cursor >= 0) {
+      if (value < 0) { return request.done(-1); }
+      let ty = nodes[this.params[this.cursor]].left;
+      let kind = out[value].typeName;
+      if (this.call.argument(ty, kind, nodes, syntax, table, members) < 0) { return request.done(-1); }
+      this.slots.add(operators.emit(out, kind, "local", value, -1));
+      return this.next(request, nodes, syntax, scope, table, members, operators, out);
+    }
+    let expected = this.call.expected();
+    let step = this.guard.accept(value, expected, request, nodes, syntax, operators, out);
+    if (step.action != EvaluationAction.Complete) { return step; }
+    scope.exitGeneric();
+    if (step.index < 0) { return step; }
+    if (out[step.index].typeName != expected) { return request.done(syntax.fail(nodes, this.method, "generic result mismatch")); }
+    return step;
+  }
+}

@@ -1,0 +1,58 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { TaskCall } from './task-call.nx';
+
+object AwaitPlan {
+  private index: int;
+  private group: int;
+  private calls: List<int>;
+  private remaining: int;
+
+  next(value: int, request: EvaluationRequest, asynchronous: int, nodes: List<Node>, syntax: BodySyntax,
+      operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let index = this.index;
+    if (value < 0) {
+      if (asynchronous == 0) { return request.done(syntax.fail(nodes, index, "await outside async method")); }
+      let call = nodes[index];
+      if (call.kind != NodeKind.Invoke) { return request.done(syntax.fail(nodes, index, "expected future")); }
+      let name = syntax.word(nodes, index);
+      if (syntax.word(nodes, call.left) != "Task") {
+        if (name == "nextAsync") { return request.expr(index); }
+        return request.done(syntax.fail(nodes, index, "expected Task"));
+      }
+      if (name == "yield") {
+        if (call.right >= 0) { return request.done(syntax.fail(nodes, index, "unexpected yield arguments")); }
+        return request.done(operators.emit(out, "void", "task:yieldNow", operators.emit(out, "int", "0", -1, -1), -1));
+      }
+      let arg = syntax.single(nodes, call.right);
+      if (arg < 0) { return request.done(syntax.fail(nodes, index, "expected one task argument")); }
+      if (name == "sleep") { return request.expr(arg); }
+      this.group = operators.emit(out, "Task:group", "task:new", 0, -1);
+      if (name == "all") { return request.next(EvaluationAction.TaskMap, arg, this.group); }
+      if (name != "race") { return request.done(syntax.fail(nodes, index, "unsupported task invocation")); }
+      if (nodes[arg].kind != NodeKind.ArrayLiteral) { return request.done(syntax.fail(nodes, index, "expected task array")); }
+      syntax.arguments(nodes, nodes[arg].left, this.calls);
+      this.remaining = this.calls.length();
+      if (this.remaining == 0) { return request.done(syntax.fail(nodes, index, "empty race")); }
+    } else {
+      if (this.group < 0) {
+        if (syntax.word(nodes, index) == "nextAsync") { return request.done(value); }
+        if (out[value].typeName != "int") { return request.done(syntax.fail(nodes, index, "expected int duration")); }
+        return request.done(operators.emit(out, "void", "task:sleep", value, -1));
+      }
+      if (this.calls.length() == 0) { return request.done(value); }
+    }
+    if (this.remaining == 0) {
+      let task = new TaskCall { group: this.group };
+      return request.done(task.winner(operators, out));
+    }
+    this.remaining = this.remaining - 1;
+    return request.next(EvaluationAction.Enqueue, this.calls[this.remaining], this.group);
+  }
+}

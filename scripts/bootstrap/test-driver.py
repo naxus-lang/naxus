@@ -11,6 +11,27 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def check_overlay_recovery(binary, folder, env):
+    main = folder / "main.nx"
+    target = folder / "item.nx"
+    saved = target.read_text()
+    overlay = folder / "overlay"
+    valid = overlay.read_text()
+
+    def diagnostics(content):
+        overlay.write_text(content)
+        run = subprocess.run([binary, "editor", main, "diagnostics", "0", target, overlay],
+                             env=env, cwd=folder, capture_output=True, text=True, timeout=20)
+        assert target.read_text() == saved
+        return run.returncode, run.stdout, run.stderr
+
+    before = diagnostics(valid)
+    assert before[0] == 0, before
+    broken = diagnostics('class Item { text(): string { return missing; } }')
+    assert broken[0] == 1 and "missing" in broken[1] and str(target) in broken[1], broken
+    assert diagnostics(valid) == before
+
+
 def check_editor(sdk, tmp):
     folder = tmp / "editor"
     folder.mkdir()
@@ -35,6 +56,8 @@ def check_editor(sdk, tmp):
         assert outputs[0] == outputs[1], (mode, outputs)
         if mode == "inspect":
             assert outputs[0][0] == 0 and str(target).encode() in outputs[0][1], outputs
+    for binary in ("naxus", "naxus-editor"):
+        check_overlay_recovery(sdk / "bin" / binary, folder, env)
     assert main.read_text() == text
     print("CLI and one-shot editor responses match with Unicode offsets and a dirty dependency")
 
@@ -93,6 +116,295 @@ def check_archives(sdk, tmp):
             subprocess.run([dest / "naxus"], cwd=dest, timeout=10, check=True)
             assert (dest / "copy.bin").read_bytes() == packet
     print("Debug and Release host and task archives matched source-only builds")
+
+
+def check_method_plans(call, tmp):
+    # Two independent files have equal node indices but different signatures.
+    # A call and an interior comparison must keep the ordered evaluator.
+    project = tmp / "plans"
+    src = project / "src"
+    src.mkdir(parents=True)
+    (project / "naxus.toml").write_text('name="plans"\nversion="1"\n')
+    main = src / "main.nx"
+    main.write_text("""import { Left } from './left.nx';
+import { Right } from './right.nx';
+class App {
+  constructor(private a: Left, private b: Right) {}
+  run() {
+    if (this.a.positive(1)) { console.log(this.a.calc1(3), this.b.calc1(3), this.b.nested(1)); }
+    return 0.0;
+  }
+}
+""")
+    for name, literal in (("Left", 1), ("Right", 2)):
+        expr = "x" + f" + (x * {literal})" * 47
+        methods = [f"calc{i}(x: int): int {{ return {expr}; }}" for i in range(48)]
+        methods.extend([f"positive(x: int): boolean {{ return {expr} > 0; }}",
+                        f"nested(x: int): int {{ return {expr} + this.calc1(x); }}",
+                        f"compare(x: int): boolean {{ return ({expr} > 0) == true; }}"])
+        (src / f"{name.lower()}.nx").write_text(
+            f"class {name} {{\n" + "\n".join(methods) + "\n}\n")
+    baseline = tmp / "ordered.ll"
+    call("compile", main, "-o", baseline)
+    for n in ("2", "4", "8", "64"):
+        dest = tmp / f"methods-{n}.ll"
+        report = call("compile", main, "--workers", n, "--timings", "-o", dest).splitlines()
+        assert report[report.index("method jobs") + 1] == "102", report
+        assert report[report.index("linear plans") + 1] == "98", report
+        assert report[report.index("body plans") + 1] == "98", report
+        assert report[report.index("IR methods") + 1] == "102", report
+        assert dest.read_bytes() == baseline.read_bytes(), n
+    for n in ("1", "4"):
+        output = call("run", "--workers", n, "--release", cwd=project)
+        assert output.splitlines() == ["144", "285", "190"], output
+    left = src / "left.nx"
+    text = left.read_text()
+    left.write_text(text.replace("return x +", "return missing +", 1)
+                        .replace("return x +", "return another +", 1))
+    bad = tmp / "invalid-method.ll"
+    message = call("compile", main, "-o", bad, success=False)
+    assert "missing" in message and "another" not in message, message
+    for n in ("2", "4", "8"):
+        assert call("compile", main, "--workers", n, "-o", bad, success=False) == message
+        assert not bad.exists()
+
+
+def check_return_prefixes(call, tmp):
+    # Only the final expression may enter the plan. Its local slots are
+    # resolved after the prefix, including changes made in a nested block.
+    project = tmp / "prefixes"
+    src = project / "src"
+    src.mkdir(parents=True)
+    (project / "naxus.toml").write_text('name="prefixes"\nversion="1"\n')
+    main = src / "main.nx"
+    main.write_text("""import { Calc } from './calc.nx';
+class App {
+  constructor(private calc: Calc) {}
+  run() {
+    console.log(this.calc.f0(3), this.calc.f1(6), this.calc.f2(1));
+    return 0.0;
+  }
+}
+""")
+    service = src / "calc.nx"
+    prefix = "let y = x + 1; if (x > 5) { y = x; }"
+    expr = "(y << 1)" + " + (x * 1)" * 47
+    methods = [f"f{i}(x: int): int {{ {prefix} return {expr}; }}" for i in range(96)]
+    # A non-integer slot forces the ordinary evaluator after planning.
+    methods[2] = methods[2].replace("let y", 'let label = "ok"; let y')
+    text = "class Calc {\n" + "\n".join(methods) + "\n}\n"
+    service.write_text(text)
+    reference = tmp / "prefix-1.ll"
+    call("compile", main, "--workers", "1", "-o", reference)
+    other = tmp / "prefix-4.ll"
+    report = call("compile", main, "--workers", "4", "--timings", "-o", other).splitlines()
+    assert report[report.index("method jobs") + 1] == "96", report
+    assert report[report.index("linear plans") + 1] == "96", report
+    assert report[report.index("body plans") + 1] == "0", report
+    assert reference.read_bytes() == other.read_bytes()
+    assert call("run", "--workers", "4", "--release", cwd=project).splitlines() == ["149", "294", "51"]
+    for source, reason in ((text.replace("y << 1", "y << 64", 1), "shift count exceeds width"),
+                           (text.replace("x + 1", "missing + 1", 1).replace("y << 1", "later << 1", 1), "missing")):
+        service.write_text(source)
+        bad = tmp / "bad-prefix.ll"
+        msg = call("compile", main, "--workers", "1", "-o", bad, success=False)
+        assert reason in msg and not bad.exists(), msg
+        assert call("compile", main, "--workers", "4", "-o", bad, success=False) == msg
+        assert not bad.exists()
+
+
+def check_body_plans(call, tmp):
+    # Below the batch threshold the same method uses the general evaluator.
+    # Keep its output as an independent oracle for the first failing method.
+    project = tmp / "bodies"
+    src = project / "src"
+    src.mkdir(parents=True)
+    (project / "naxus.toml").write_text('name="bodies"\nversion="1"\n')
+    main = src / "main.nx"
+    main.write_text("""import { Calc } from './calc.nx';
+class App {
+  constructor(private calc: Calc) {}
+  run() {
+    console.log(this.calc.f0(1, 2), this.calc.f1(1, 2));
+    return 0.0;
+  }
+}
+""")
+    service = src / "calc.nx"
+    expr = "base + delta" + " + (a * b) + base + delta" * 28
+    methods = []
+    for i in range(96):
+        args = "a: int, b: int" if i % 2 == 0 else "b: int, a: int"
+        methods.append(f"f{i}({args}): int {{ let base = a + {i+1}; let delta = base * b; return {expr}; }}")
+
+    def write(rows):
+        service.write_text("class Calc {\n" + "\n".join(rows) + "\n}\n")
+
+    write(methods)
+    baseline = tmp / "bodies-1.ll"
+    call("compile", main, "--workers", "1", "-o", baseline)
+    for n in ("2", "4", "8"):
+        dest = tmp / f"bodies-{n}.ll"
+        report = call("compile", main, "--workers", n, "--timings", "-o", dest).splitlines()
+        assert report[report.index("body plans") + 1] == "96", report
+        # Four distinct names and 114 arithmetic operations after the first binding.
+        assert int(report[report.index("operand steps") + 1]) == 96 * (4 + 114), report
+        assert dest.read_bytes() == baseline.read_bytes()
+    for n in ("1", "4"):
+        assert call("run", "--workers", n, "--release", cwd=project).splitlines() == ["230", "288"]
+    # Computed shift counts need a private buffer. Ensure parameter slots,
+    # both sides of the shift and local loads survive ordered publication.
+    write([row.replace("base * b", "(base * b) << (3 - 2)") for row in methods])
+    for n in ("1", "4"):
+        dest = tmp / f"shift-{n}.ll"
+        report = call("compile", main, "--workers", n, "--timings", "-o", dest).splitlines()
+        if n == "4":
+            assert report[report.index("body plans") + 1] == "96", report
+            assert dest.read_bytes() == (tmp / "shift-1.ll").read_bytes()
+        assert call("run", "--workers", n, "--release", cwd=project).splitlines() == ["346", "404"]
+
+    # Keep the same spellings in different argument positions. Change the
+    # number of skipped sequence nodes before the final arithmetic expression.
+    varied = [row.replace("let base =", "let pad = b - a; let base =")
+              .replace("base * b", "base * b + pad").replace("delta", "baseAdjustment")
+              for row in methods]
+    write(varied)
+    for n in ("1", "4"):
+        assert call("run", "--workers", n, "--release", cwd=project).splitlines() == ["259", "259"]
+
+    # One key uses all 63 bits. Longer names sharing the packed prefix
+    # must stay distinct from each other and from the short form.
+    write([row.replace("let base =", "let abcdefghi = a; let abcdefghij = b; let abcdefghik = abcdefghi; let base =")
+           .replace("base * b", "base * abcdefghij + abcdefghik - abcdefghi")
+           for row in methods])
+    for n in ("1", "4"):
+        assert call("run", "--workers", n, "--release", cwd=project).splitlines() == ["230", "288"]
+
+    report = call("compile", main, "--workers", "4", "--timings", "-o", tmp / "names.ll").splitlines()
+    assert report[report.index("body plans") + 1] == "96", report
+
+    # A call in a binding still permits a separate plan for the return expression.
+    write([row.replace("let base = a +", "let base = this.identity(a) +") for row in methods]
+          + ["identity(x: int): int { return x; }"])
+    report = call("compile", main, "--workers", "4", "--timings", "-o", tmp / "caller.ll").splitlines()
+    assert report[report.index("body plans") + 1] == "0", report
+    assert report[report.index("linear plans") + 1] == "96", report
+
+    bad = tmp / "bad-body.ll"
+    for change, reason in (("delta + 1", "undefined variable delta"),
+                           ("missing + other", "undefined variable missing"),
+                           ("a << 64", "shift count exceeds width"),
+                           ("(a << 64) + missing", "shift count exceeds width"),
+                           ("missing + (a << 64)", "undefined variable missing")):
+        first = methods[0].replace("a + 1", change)
+        write([first, methods[1]])
+        oracle = call("compile", main, "-o", bad, success=False)
+        assert reason in oracle and not bad.exists(), oracle
+        write([first, *methods[1:-1], methods[-1].replace("base * b", "later")])
+        for n in ("1", "4", "8"):
+            assert call("compile", main, "--workers", n, "-o", bad, success=False) == oracle
+            assert not bad.exists()
+
+
+def check_workers(call, tmp):
+    # Many operators in one method should not create a thread pool.
+    source = tmp / "operators" / "main.nx"
+    source.parent.mkdir()
+    prefix = 'class App { run() { console.log("日本語" + "abc"); let x = 7;\n' + (
+        "x = ((x * 3 + 1) / 2 - 1) % 11; x = (x & 3) | (x ^ 5);\n"
+        "if (x >= 2) { x = x + 1; } if (x > 3) { x = x - 1; }\n"
+        "if (x <= 4) { x = 2; } if (x < 5) { x = 3; }\n"
+        "if (x == 3) { x = 4; } if (x != 0) { x = 5; }\n"
+    ) * 6
+    source.write_text(prefix + "console.log(x); return 0.0; } }")
+    baseline = tmp / "default.ll"
+    call("compile", source, "-o", baseline)
+    for n in ("1", "2", "4", "8"):
+        dest = tmp / f"operators-{n}.ll"
+        report = call("compile", source, "--workers", n, "--timings", "-o", dest).splitlines()
+        if n == "1":
+            assert "method jobs" not in report
+        else:
+            assert int(report[report.index("method jobs") + 1]) == 0
+            assert report[report.index("worker limit") + 1] == n
+        assert dest.read_bytes() == baseline.read_bytes(), n
+    for n in ("0", "65", "abc"):
+        call("check", source, "--workers", n, success=False)
+    source.write_text(prefix + "x = (x + missing) * other; return 0.0; } }")
+    bad = tmp / "rejected.ll"
+    diagnostic = call("compile", source, "-o", bad, success=False)
+    assert diagnostic.strip()
+    for n in ("1", "4", "8"):
+        assert call("compile", source, "--workers", n, "-o", bad, success=False) == diagnostic
+        assert not bad.exists()
+
+    # Pool slots belong to the callee. A second call needs fresh storage.
+    project = tmp / "worker-method"
+    src = project / "src"
+    src.mkdir(parents=True)
+    (project / "naxus.toml").write_text('name="probe"\nversion="1"\n')
+    (src / "row.nx").write_text("struct Row { id: int; value: int; }\n")
+    entry = src / "main.nx"
+    program = """import { Row } from './row.nx';
+
+class App {
+  process(items: List<Row>): void {
+    let pool = new ThreadPool(4);
+    pool.forEach(items, row => {
+      if (row.id > 63) { row.value = row.value + 1; }
+    });
+  }
+
+  run() {
+    let items = new List<Row> {};
+    for (let i = 0; i < 128; i = i + 1) {
+      items.add(new Row { id: i, value: 0 });
+    }
+    this.process(items);
+    this.process(items);
+    console.log(items[63].value, items[64].value, items[127].value);
+    return 0.0;
+  }
+}
+"""
+    entry.write_text(program)
+    for options in ([], ["--release"]):
+        assert call("run", "--workers", "4", *options, cwd=project).splitlines() == ["0", "2", "2"]
+    for invalid in ("return row.id;", "console.log(row.id);", "row.value = this.next();"):
+        entry.write_text(program.replace("row.value = row.value + 1;", invalid))
+        failure = call("check", cwd=project, success=False)
+        assert "unsupported worker statement" in failure, failure
+
+    # Each job updates only its own cursor. The input stays readable after join.
+    scan = """import { Row } from './row.nx';
+
+class App {
+  run() {
+    let items = new List<Row> {};
+    let stream = new List<int> {};
+    for (let i = 0; i < 128; i = i + 1) {
+      stream.add(i);
+      items.add(new Row { id: i, value: 0 });
+    }
+    let pool = new ThreadPool(4);
+    pool.forEach(items, row => {
+      for (; row.id < 128;) {
+        if (stream[row.id] > 3) { row.value = row.value + stream[row.id]; }
+        row.id = row.id + 1;
+      }
+    });
+    console.log(items[0].value, items[127].value, stream[127]);
+    return 0.0;
+  }
+}
+"""
+    entry.write_text(scan)
+    for options in ([], ["--release"]):
+        assert call("run", *options, cwd=project).splitlines() == ["8122", "127", "127"]
+    for invalid in ("stream[row.id] = 1;", "let alias = stream;", "stream.add(1);"):
+        entry.write_text(scan.replace("row.id = row.id + 1;", invalid))
+        failure = call("check", cwd=project, success=False)
+        assert "unsupported worker loop" in failure, failure
 
 
 def check(sdk, tmp):
@@ -201,6 +513,10 @@ def check(sdk, tmp):
     assert not (project / "custom/release/demo").exists()
     print("projects, output protection, aliases, profiles, cache, test, spec and coverage passed", flush=True)
 
+    check_workers(call, tmp)
+    check_method_plans(call, tmp)
+    check_return_prefixes(call, tmp)
+    check_body_plans(call, tmp)
     source = ROOT / "examples/layout/main.nx"
     layout = call("layout", source)
     assert "Row size=48 align=16 stride=48" in layout and "position @ 16" in layout

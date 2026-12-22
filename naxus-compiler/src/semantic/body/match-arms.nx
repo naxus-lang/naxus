@@ -1,0 +1,87 @@
+import { BodySyntax } from './body-syntax.nx';
+import { BodyOperators } from './body-operators.nx';
+import { MemberTable } from './member-table.nx';
+import { Node } from '../../syntax/ast/node.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { Member } from './member.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { LocalScope } from './local-scope.nx';
+
+// Validate exhaustiveness before any branch is evaluated. Retain member
+// indices so repeated spelling comparisons and a second lookup are unnecessary.
+object MatchArms {
+  private branch: int;
+  private arms: List<int>;
+  private variants: List<int>;
+
+  size(): int { return this.arms.length(); }
+  key(i: int): int { return this.arms[i]; }
+
+  resolve(nodes: List<Node>, syntax: BodySyntax, index: int, subject: int, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let node = nodes[index];
+    let kind = out[subject].typeName;
+    let owner = kind;
+    if (table.isEnum(members, owner) == false) { owner = "inferred:" + kind; }
+    if (table.isEnum(members, owner) == false) { return syntax.fail(nodes, node.left, "expected enum"); }
+    let total = 0;
+    let tag = subject;
+    for (let i = table.first(owner); i >= 0; i = table.next(i)) {
+      if (members[i].owner == owner) {
+        total = total + 1;
+        if (members[i].typeName.startsWith("payload:")) { tag = ops.emit(out, "int", "extract", subject, 0); }
+      }
+    }
+    for (let j = node.right; j >= 0; j = nodes[j].left) {
+      let arm = nodes[j].right;
+      let variant = table.member(members, owner, syntax.word(nodes, arm));
+      if (variant < 0) { return syntax.fail(nodes, arm, "unknown variant"); }
+      if (nodes[arm].left >= 0) {
+        if (members[variant].typeName == "") { return syntax.fail(nodes, arm, "unexpected binding"); }
+      } else {
+        if (members[variant].typeName != "") { return syntax.fail(nodes, arm, "missing binding"); }
+      }
+      for (let a = 0; a < this.variants.length(); a = a + 1) {
+        if (this.variants[a] == variant) { return syntax.fail(nodes, arm, "duplicate match arm"); }
+      }
+      this.variants.add(variant);
+      this.arms.add(arm);
+    }
+    if (this.arms.length() != total) { return syntax.fail(nodes, index, "incomplete match"); }
+    return tag;
+  }
+
+  // A negative label means that this is the exhaustive final arm.
+  label(): int { return this.branch; }
+
+  open(k: int, subject: int, tag: int, terminal: boolean, nodes: List<Node>, syntax: BodySyntax, members: List<Member>, scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): int {
+    let key = this.arms[k];
+    let body = nodes[nodes[key].right].left;
+    let variant = members[this.variants[k]];
+    this.branch = -1;
+    let conditional = true;
+    if (terminal) {
+      if (body < 0) { return syntax.fail(nodes, key, "empty match arm"); }
+      if (k == 0) { conditional = false; }
+    }
+    if (conditional) {
+      let expected = operators.emit(out, "int", "variant", variant.position, -1);
+      let test = operators.binary(out, "boolean", BinaryOp.Equal, tag, expected);
+      this.branch = operators.emit(out, "void", "if", test, -1);
+    }
+    if (nodes[key].left >= 0) {
+      let name = syntax.word(nodes, nodes[key].left);
+      if (scope.lookup(name) != -1) { return syntax.fail(nodes, key, "duplicate binding"); }
+      let ty = variant.typeName.substring(8, variant.typeName.length());
+      let data = operators.emit(out, ty, "extract", subject, 1);
+      let slot = operators.emit(out, ty, "local", data, -1);
+      scope.bind(name, slot);
+    }
+    if (conditional == false) { return 0; }
+    if (terminal) {
+      if (nodes[body].left >= 0) { return syntax.fail(nodes, key, "expected single return"); }
+      if (nodes[nodes[body].right].kind != NodeKind.Return) { return syntax.fail(nodes, key, "expected return"); }
+    }
+    return 0;
+  }
+}

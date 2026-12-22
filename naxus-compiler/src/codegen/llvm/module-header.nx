@@ -1,0 +1,151 @@
+import { FramePlan } from './frame-plan.nx';
+import { JsonDecoder } from './json-decoder.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { Literals } from './literals.nx';
+import { LlvmFormat } from './llvm-format.nx';
+import { RuntimeDeclarations } from './runtime-declarations.nx';
+
+class ModuleHeader {
+  constructor(private json: JsonDecoder, private literals: Literals, private format: LlvmFormat, private runtime: RuntimeDeclarations) {}
+
+  errorPhase(values: List<CheckedValue>, value: CheckedValue, i: int, id: string, op: string): string {
+    let header = "";
+    let phase = op.substring(6, op.length());
+    for (let prior = 0; prior < i; prior = prior + 1) {
+      if (values[prior].typeName == value.typeName) {
+        if (values[prior].op.startsWith("prefix:")) {
+          phase = values[prior].op.substring(7, values[prior].op.length());
+        }
+      }
+    }
+    header = header + this.literals.literal("@phase" + id, phase);
+    header = header + "@view" + id + " = private unnamed_addr constant { ptr, i64 } { ptr @phase" + id + ", i64 " + this.format.id(phase.byteOffset(phase.length())) + " } ";
+    return header;
+  }
+
+  numberOutput(threads: boolean, capacity: int, regions: boolean, fieldLines: int, localRx: boolean, scheduled: boolean, logsDouble: boolean): string {
+    let definitions = "";
+    let share = threads;
+    if (capacity > 0) { share = true; }
+    // Repeated field output from arena and pool storage usually needs
+    // the full variable-length conversion at every call site.
+    if (regions) { if (fieldLines > 1) { share = true; } }
+    let small = localRx;
+    if (scheduled) { small = true; }
+    if (small) { definitions = definitions + this.literals.smallLines(); }
+    definitions = definitions + this.runtime.integerLine(share, small);
+    if (logsDouble) { definitions = definitions + this.runtime.doubleLine(); }
+    return definitions;
+  }
+
+  runtimeHeader(regions: boolean, tasks: boolean, comparison: boolean, io: boolean): string {
+    let header = "";
+    if (regions) {
+      header = header + "declare ptr @naxus_arena_new(i64) declare ptr @naxus_list_ptr_in(ptr, i64, i64, i64) declare ptr @naxus_map_in(ptr, ptr) declare void @naxus_region_close(ptr) ";
+      header = header + "declare ptr @naxus_pool_new(i64, i64, i64) declare i64 @naxus_pool_insert(ptr, ptr) declare i32 @naxus_pool_get(ptr, i64, ptr) declare i32 @naxus_pool_has(ptr, i64) declare i32 @naxus_pool_remove(ptr, i64) ";
+    }
+    if (tasks) {
+      header = header + "declare ptr @nx_tasks_new() declare i64 @nx_tasks_add(ptr, ptr, i64) declare i32 @nx_tasks_pause(i64, i32, i64) declare i64 @nx_tasks_wait(ptr, i32) declare i64 @nx_tasks_value(ptr, i64) declare i32 @nx_tasks_ok(ptr, i64) declare void @nx_tasks_free(ptr) ";
+    }
+    if (comparison) { header = header + "declare double @naxus_string_eq(ptr, ptr) "; }
+    if (io) { header = header + this.runtime.ioRuntime(); }
+    return header;
+  }
+
+  errorSlots(objects: boolean, frame: FramePlan, handlers: string, logsInt: boolean, ioError: boolean, console: boolean): string {
+    let header = "";
+    if (objects) {
+      frame.entrySlot("%failed = alloca { i1, ptr, i64, i32, i1 } store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed store i32 0, ptr %failed ");
+      if (handlers != "") {
+        if (console == false) { header = header + "declare void @naxus_console_log_string(ptr) "; }
+        if (logsInt == false) { header = header + "declare void @naxus_console_log_int(i64) "; }
+        frame.entrySlot("%code = alloca i32 ");
+      }
+    }
+    if (ioError) {
+      frame.entryRelease("%errorptr = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 4 %hasError = load i1, ptr %errorptr br i1 %hasError, label %dispose, label %done ");
+      frame.entryRelease("dispose: %payload = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 1 %record = load ptr, ptr %payload call void @drop.IoError(ptr %record) call void @free(ptr %record) br label %done done: ");
+    }
+    return header;
+  }
+
+  console(logsDouble: boolean, logsUnsigned: boolean, logsInt: boolean, console: boolean): string {
+    let header = "";
+    if (logsDouble) { header = header + "declare void @naxus_console_log(double) "; }
+    if (logsUnsigned) { header = header + "declare void @naxus_console_log_u64(i64) "; }
+    if (logsInt) { header = header + "declare void @naxus_console_log_int(i64) "; }
+    if (console) { header = header + "declare void @naxus_console_log_string(ptr) "; }
+    return header;
+  }
+
+  collections(strings: boolean, lists: boolean, traps: boolean, fallible: boolean): string {
+    let header = "";
+    if (strings) {
+      header = header + "declare ptr @naxus_list_string_new() declare void @naxus_list_string_free(ptr) declare i32 @naxus_list_string_push(ptr, ptr) declare ptr @naxus_list_string_get_cstr(ptr, i64) declare i64 @naxus_list_string_len(ptr) declare i64 @strlen(ptr) ";
+    }
+    if (lists) { header = header + this.runtime.listRuntime(); }
+    if (traps) { header = header + "declare void @llvm.trap() "; }
+    if (fallible) { header = header + "declare void @naxus_report_error(i32) "; }
+    return header;
+  }
+
+  tools(tests: boolean, coverage: boolean, backend: boolean): string {
+    let header = "";
+    if (tests) {
+      header = header + "declare void @nx_test_hit(i64) declare i64 @nx_test_hits(i64) declare void @nx_test_fail(ptr) declare void @nx_test_unstubbed(ptr) declare double @nx_test_status() ";
+      if (coverage == false) { header = header + "declare void @nx_test_cover(i64) "; }
+    }
+    if (backend) {
+      header = header + "declare i64 @nx_bootstrap_emit(ptr, ptr, ptr, ptr, i64) declare i64 @nx_bootstrap_link(ptr, ptr, i64, ptr) declare ptr @nx_bootstrap_info(ptr, ptr, ptr) declare i64 @nx_bootstrap_fs(ptr, ptr, ptr, i64) ";
+    }
+    return header;
+  }
+
+  libraries(decimalRuntime: boolean, decoding: boolean, strings: boolean, floatInt: boolean, maps: boolean, kv: boolean): string {
+    let header = "";
+    if (decimalRuntime) {
+      header = header + "declare i32 @naxus_decimal_cmp(ptr, ptr) declare ptr @naxus_decimal_calc(i32, ptr, ptr, i64, i32, ptr) declare ptr @naxus_decimal_from_int(i64, i32) declare ptr @naxus_decimal_parse(ptr) ";
+    }
+    if (decoding) {
+      header = header + this.json.declarations();
+      if (strings == false) { header = header + "declare i64 @strlen(ptr) "; }
+    }
+    if (floatInt) { header = header + "declare i64 @llvm.fptosi.sat.i64.f32(float) "; }
+    if (maps) {
+      header = header + "declare ptr @naxus_map_new() declare void @naxus_map_free(ptr) declare double @naxus_map_set_int(ptr, ptr, i64) declare double @naxus_map_set_string(ptr, ptr, ptr) declare double @naxus_map_set_point(ptr, ptr, ptr) declare ptr @naxus_map_get_string(ptr, ptr) declare i64 @naxus_map_get_int(ptr, ptr) nounwind willreturn memory(read) declare double @naxus_map_get_point_into(ptr, ptr, ptr) ";
+    }
+    if (kv) {
+      header = header + "declare double @naxus_kv_set(ptr, ptr) declare ptr @naxus_kv_get(ptr) declare double @naxus_kv_del(ptr) ";
+    }
+    return header;
+  }
+
+  system(path: boolean, process: boolean): string {
+    let header = "";
+    if (path) { header = header + "declare ptr @nx_path_canonical(ptr) "; }
+    if (process) {
+      header = header + "declare void @nx_process_init(i32, ptr) declare i64 @nx_process_count() declare ptr @nx_process_arg(i64) ";
+    }
+    return header;
+  }
+
+  entry(initialState: string, external: boolean, split: boolean, process: boolean, hosted: boolean): string {
+    let main = "define i32 @main() { entry: ";
+    // Expose the initial scalar values to LLVM so it can promote
+    // globals accessed only from main after inlining. Foreign calls
+    // could re-enter main. Hosted and argv entries are emitted below.
+    if (initialState != "") {
+      if (external == false) {
+        if (split == false) { main = "define i32 @main() norecurse { entry: " + initialState; }
+      }
+    }
+    if (process) {
+      main = "define i32 @main(i32 %argc, ptr %argv) { entry: call void @nx_process_init(i32 %argc, ptr %argv) ";
+    }
+    if (hosted) {
+      if (process) { return ""; }
+      main = "define i32 @naxus_run(ptr %out) { entry: %invalid = icmp eq ptr %out, null br i1 %invalid, label %reject, label %start reject: ret i32 -1 start: ";
+    }
+    return main;
+  }
+}

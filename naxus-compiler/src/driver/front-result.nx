@@ -1,0 +1,3 @@
+// A negative root finishes the request here. Only checked programs
+// continue to code generation, after the request's graph goes out of scope.
+struct FrontResult { status: int; root: int; key: string; }

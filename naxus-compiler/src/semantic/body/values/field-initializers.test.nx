@@ -1,0 +1,45 @@
+import { Test, Expect } from '@naxus/test';
+import { FieldInitializers } from './field-initializers.nx';
+import { FieldSource } from './field-source.nx';
+import { AggregateInit } from './aggregate-init.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { LocalScope } from '../local-scope.nx';
+import { Local } from '../local.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Token } from '../../../syntax/lexer/token.nx';
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+
+class FieldInitializersTest {
+  @Test("resolving the field tag preserves the original expression and diagnostic site")
+  retainField() {
+    let members = new List<Member> {};
+    members.add(new Member { owner: "Row", name: "x", typeName: "int", position: 0 });
+    let table = new MemberTable { buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    table.indexMembers(members);
+    let tokens = new List<Token> {};
+    tokens.add(new Token { kind: TokenKind.Identifier, start: 2, end: 3 });
+    let syntax = new BodySyntax { source: "  x", words: new List<string> {}, tokens: tokens, offset: -1, reason: "" };
+    let nodes = new List<Node> {};
+    nodes.add(new Node { kind: NodeKind.Atom, token: -1, left: -1, right: -1 });
+    nodes.add(new Node { kind: NodeKind.Field, token: 0, left: 0, right: -1 });
+    nodes.add(new Node { kind: NodeKind.Sequence, token: -1, left: -1, right: 1 });
+    let init = new AggregateInit { kind: "Row", isObject: 0, count: 0 };
+    let fields = new FieldInitializers { index: 2, init: init, fields: new List<int> {}, cursor: 0, field: -1, tag: -1, row: -1 };
+    let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
+    let ops = new BodyOperators { reason: "" };
+    let out = new List<CheckedValue> {};
+    Expect.equal(fields.begin(2, nodes, syntax, table, members, ops, out), 0);
+    let mode = fields.next(nodes, syntax, table, members);
+    Expect.equal(mode == FieldSource.Expression, true);
+    Expect.equal(fields.expression(nodes), 0);
+    let invalid = ops.emit(out, "boolean", "true", -1, -1);
+    Expect.equal(fields.accept(mode, invalid, nodes, syntax, members, scope, ops, out), -1);
+    Expect.equal(syntax.message(), "field type mismatch");
+    Expect.equal(syntax.location(), 2);
+  }
+}

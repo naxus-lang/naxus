@@ -1,0 +1,47 @@
+import { MethodEncoder } from './method-encoder.nx';
+import { MethodPlanner } from './method-planner.nx';
+import { SourceGraph } from '../../../source/source-graph.nx';
+import { MethodJob } from './method-job.nx';
+import { MethodStep } from './method-step.nx';
+
+class MethodBatch {
+  constructor(private planner: MethodPlanner, private encoder: MethodEncoder) {}
+
+  collect(graph: SourceGraph, jobs: List<MethodJob>): int {
+    if (graph.totalNodes() < 16384) { return 0; }
+    let total = this.planner.collect(graph, jobs);
+    if (jobs.length() < 64) { return 0; }
+    if (total < 16384) { return 0; }
+    return jobs.length();
+  }
+
+  // The encoder freezes the declaration pairs before the pool borrows
+  // them. Each output record has exactly one writer, even when many
+  // instructions share a load. The same callback runs inline at limit 1.
+  plan(graph: SourceGraph, jobs: List<MethodJob>, count: int, plans: List<MethodJob>,
+      code: List<int>, workers: int): List<MethodStep> {
+    let steps = new List<MethodStep> {};
+    let pool = new ThreadPool(workers);
+    if (count > 0) {
+      let bindings = new List<int> {};
+      this.encoder.encode(graph, jobs, plans, code, steps, bindings);
+      pool.forEach(steps, step => {
+        for (; step.cursor < step.right;) {
+          if (step.op < 0) {
+            step.left = step.left - step.cursor;
+            step.right = step.right - step.cursor;
+            step.cursor = step.right;
+          }
+          if (step.op == 5) {
+            if (bindings[step.cursor] == step.left) {
+              step.left = bindings[step.cursor + 1];
+              step.right = 0 - 1;
+            }
+          }
+          step.cursor = step.cursor + 2;
+        }
+      });
+    }
+    return steps;
+  }
+}

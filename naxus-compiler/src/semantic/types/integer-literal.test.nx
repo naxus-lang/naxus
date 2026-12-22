@@ -1,0 +1,27 @@
+import { Test, Expect } from '@naxus/test';
+import { IntegerLiteral } from './integer-literal.nx';
+
+class IntegerLiteralTest {
+  @Test("normalize binary and mixed-case hexadecimal digits")
+  bases() {
+    let bits = new IntegerLiteral { text: "0b00101010" };
+    let hex = new IntegerLiteral { text: "0xFaCe" };
+    Expect.equal(bits.normalize(), "42");
+    Expect.equal(hex.normalize(), "64206");
+  }
+
+  @Test("reject the first positive value outside signed 64 bits")
+  overflow() {
+    let last = new IntegerLiteral { text: "0x7fffffffffffffff" };
+    let overflow = new IntegerLiteral { text: "0x8000000000000000" };
+    Expect.equal(last.normalize(), "9223372036854775807");
+    Expect.equal(overflow.normalize(), "");
+  }
+
+  @Test("format zero and the most negative integer without negating it")
+  decimal() {
+    let number = new IntegerLiteral { text: "" };
+    Expect.equal(number.decimal(0), "0");
+    Expect.equal(number.decimal(-9223372036854775807 - 1), "-9223372036854775808");
+  }
+}

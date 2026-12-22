@@ -76,6 +76,17 @@ class ManifestTest {
     Expect.equal(this.manifest.dependencies(options), false);
   }
 
+  @Test("project releases and dependency constraints are distinct")
+  releases() {
+    let options = new List<string> {};
+    Expect.equal(this.manifest.pair(options, "", "version='^1.2.3'"), false);
+    Expect.equal(this.manifest.pair(options, "", "version='1'"), true);
+    Expect.equal(this.manifest.pair(options, "dependencies", "books='^1.2.3'"), true);
+    Expect.equal(this.manifest.dependencies(options), true);
+    Expect.equal(this.manifest.pair(options, "dev-dependencies", "bad='not-a-version'"), true);
+    Expect.equal(this.manifest.dependencies(options), false);
+  }
+
   @Test("dependency versions cannot silently select local paths")
   versions() {
     let options = new List<string> {};

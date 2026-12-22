@@ -1,0 +1,59 @@
+import { Files } from '@naxus/io/files';
+import { Host } from '../native/host.nx';
+import { Versions } from './versions.nx';
+
+class PackageStore {
+  constructor(private files: Files, private host: Host, private versions: Versions) {}
+
+  // The SDK lists entries in name order. Include relative names and tree shape.
+  digest(dir: string, depth: int): string {
+    if (depth > 64) { return ""; }
+    let entries = this.files.list(dir);
+    let hash = this.host.info("digest", "naxus-source-v1");
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let item = entries[i];
+      if (item.isSymlink) { return ""; }
+      let path = dir + "/" + item.name;
+      let part = "";
+      if (item.isDirectory) {
+        part = this.digest(path, depth + 1);
+        if (part == "") { return ""; }
+        hash = this.host.info("digest", hash + "D" + part + item.name);
+      } else {
+        if (item.isFile == false) { return ""; }
+        part = this.host.info("hash", path);
+        if (part == "") { return ""; }
+        hash = this.host.info("digest", hash + "F" + part + item.name);
+      }
+    }
+    return hash;
+  }
+
+  candidates(dir: string, rule: string, values: List<string>): void {
+    let order = new List<int> {};
+    let entries = this.files.list(dir);
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let item = entries[i];
+      if (item.isDirectory) {
+        let version = item.name;
+        if (this.versions.matches(rule, version)) {
+          order.add(i);
+          let j = order.length() - 1;
+          let moving = true;
+          for (; moving; ) {
+            moving = false;
+            if (j > 0) {
+              if (this.versions.newer(version, entries[order[j - 1]].name)) {
+                order[j] = order[j - 1];
+                j = j - 1;
+                moving = true;
+              }
+            }
+          }
+          order[j] = i;
+        }
+      }
+    }
+    for (let k = 0; k < order.length(); k = k + 1) { values.add(entries[order[k]].name); }
+  }
+}

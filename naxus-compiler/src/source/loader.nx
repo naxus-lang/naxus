@@ -1,3 +1,4 @@
+import { PackageImports } from './package-imports.nx';
 import { EditorSource } from './editor-source.nx';
 import { SourceParser } from './source-parser.nx';
 import { SyntaxImage } from './syntax-image.nx';
@@ -11,7 +12,7 @@ import { Declaration } from './declaration.nx';
 import { SourceGraph } from './source-graph.nx';
 
 class Loader {
-  constructor(private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser) {}
+  constructor(private imports: PackageImports, private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser) {}
 
   declare(graph: SourceGraph, id: int, source: string, token: Token): boolean {
     let name = source.substring(token.start, token.end);
@@ -187,25 +188,8 @@ class Loader {
         if (builtin == false) {
           let names = nodes[i].left;
           let file = this.resolveIn(directory, spec, packages, names < 0);
-          if (file == "") {
-            let base = "";
-            for (let j = 0; j < options.length(); j = j + 2) {
-              if (options[j] == "/root") { base = options[j + 1]; }
-            }
-            for (let k = 0; k < options.length(); k = k + 2) {
-              let key = options[k];
-              if (key.startsWith("paths/")) {
-                let alias = key.substring(6, key.length());
-                if (("/" + spec + "/").contains("/../") == false) {
-                  if ((spec + "/").startsWith(alias + "/")) {
-                    file = base + "/" + options[k + 1] + spec.substring(alias.length(), spec.length());
-                    if (names >= 0) { if (file.endsWith(".nx") == false) { file = file + ".nx"; } }
-                  }
-                }
-              }
-            }
-            if (file == "") { console.log("invalid", path, spec); return -1; }
-          }
+          file = this.imports.resolve(path, spec, file, names < 0, options);
+          if (file == "") { console.log("invalid", path, spec); return -1; }
           if (names < 0) {
             let entries = this.files.list(file);
             for (let k = 0; k < entries.length(); k = k + 1) {

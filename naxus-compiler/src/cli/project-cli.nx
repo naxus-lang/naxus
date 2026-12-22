@@ -1,3 +1,4 @@
+import { PackageResolver } from '../project/package-resolver.nx';
 import { BuildOptions } from './build-options.nx';
 import { SyntaxCache } from '../source/syntax-cache.nx';
 import { Token } from '../syntax/lexer/token.nx';
@@ -13,9 +14,19 @@ import { Path } from '@naxus/path/path';
 import { Host } from '../native/host.nx';
 
 class ProjectCli {
-  constructor(private buildOptions: BuildOptions, private tests: TestRunner, private editor: EditorCli, private config: Manifest, private paths: Path, private driver: CompilerDriver, private host: Host, private projects: ProjectBuild, private scaffold: Scaffold, private numbers: Numbers) {}
+  constructor(private resolver: PackageResolver, private buildOptions: BuildOptions, private tests: TestRunner, private editor: EditorCli, private config: Manifest, private paths: Path, private driver: CompilerDriver, private host: Host, private projects: ProjectBuild, private scaffold: Scaffold, private numbers: Numbers) {}
+
+  install(args: List<string>, options: List<string>, update: boolean): int {
+    if (args.length() != 1) { return 2; }
+    let root = this.config.discover(".");
+    if (root == "") { return 1; }
+    if (this.config.read(root, options) == false) { console.log("invalid naxus.toml", root); return 1; }
+    if (this.resolver.resolve(root, options, true, true, update) == false) { console.log("cannot resolve naxus.lock"); return 1; }
+    return 0;
+  }
 
   usage(): int {
+    console.log("naxus install | update (offline)");
     console.log("naxus --version | doctor | new <name> [--template http]");
     console.log("naxus check [main.nx] | compile <main.nx> [-o <file>] [--incremental] [--timings]");
     console.log("naxus compile <main.nx> [--entry main|host|baremetal] [--di-stack] [--runtime auto|none] [--no-extern] [--parse-jobs N]");
@@ -57,6 +68,8 @@ class ProjectCli {
     }
     if (cmd == "new") { return this.scaffold.create(args, sdk); }
     let options = new List<string> {};
+    if (cmd == "install") { return this.install(args, options, false); }
+    if (cmd == "update") { return this.install(args, options, true); }
     let build = this.buildOptions.parse(args, options);
     if (build.status != 0) { return build.status; }
     let entry = build.entry;
@@ -76,6 +89,7 @@ class ProjectCli {
       options.add(root);
     }
     if (cmd == "clean") { return this.projects.clean(root, options); }
+    if (this.resolver.resolve(root, options, false, false, false) == false) { return 1; }
     if (cmd == "compile") { if (entry == "") { return 2; } }
     if (entry == "") { entry = this.config.entry(root, options); }
     if (entry == "") { console.log("missing or ambiguous entry"); return 1; }

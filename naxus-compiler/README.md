@@ -77,6 +77,14 @@ views, scoped allocation, layout, JSON collections, CQRS, async and reactive
 pipelines, threads and a foreign library. The FFI test compiles the sample
 C implementation separately. The driver does not infer arbitrary user libraries.
 
+### Offline dependencies in the development SDK
+
+The self-hosted CLI resolves pre-staged packages under
+`.naxus/packages/<name>/<version>/`. Run `naxus install` to retain existing
+pins or `naxus update` to reconsider all versions. Builds and editor requests
+read `naxus.lock` without updating it. See the [offline package guide](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/package-manager.md)
+for the provisional syntax and layout. Neither command downloads packages.
+
 ### Compiler tests written in Naxus
 
 From the repository root, run the same suite with the Rust seed and with

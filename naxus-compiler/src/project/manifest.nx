@@ -1,10 +1,11 @@
+import { Versions } from './versions.nx';
 import { Files } from '@naxus/io/files';
 import { Path } from '@naxus/path/path';
 import { Host } from '../native/host.nx';
 
 // Keep project options per request, including [paths] used by the loader.
 class Manifest {
-  constructor(private files: Files, private paths: Path, private host: Host) {}
+  constructor(private versions: Versions, private files: Files, private paths: Path, private host: Host) {}
 
   discover(start: string): string {
     return this.discoverCanonical(this.paths.canonical(start));
@@ -110,7 +111,7 @@ class Manifest {
     let valid = false;
     if (section == "") {
       if (key == "name") { valid = this.validName(data); }
-      if (key == "version") { if (this.trim(data) != "") { valid = true; } }
+      if (key == "version") { valid = this.versions.parts(data).length() > 0; }
       if (key == "entry") {
         if (("/" + data).endsWith("/main.nx")) { valid = this.relative(data); }
       }
@@ -162,11 +163,7 @@ class Manifest {
         }
         if (first == "@naxus") { return false; }
         if (this.get(options, "paths/" + first, "") != "") { return false; }
-        if (version == "") { return false; }
-        if (version.startsWith(".")) { return false; }
-        if (version.contains("/")) { return false; }
-        if (version.contains(":")) { return false; }
-        for (let k = 0; k < version.length(); k = k + 1) { if (version.codePointAt(k) == 92) { return false; } }
+        if (this.versions.constraint(version) == false) { return false; }
         if (prefix == "dependencies/") {
           if (this.get(options, "dev-dependencies/" + name, "") != "") { return false; }
         }

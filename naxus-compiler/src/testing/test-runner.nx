@@ -1,3 +1,4 @@
+import { PackageResolver } from '../project/package-resolver.nx';
 import { TestCase } from './test-case.nx';
 import { CoverageReport } from './coverage-report.nx';
 import { Probe } from './probe.nx';
@@ -13,7 +14,7 @@ import { Host } from '../native/host.nx';
 import { Declarations } from '../semantic/application/declarations.nx';
 
 class TestRunner {
-  constructor(private report: CoverageReport, private inputs: TestInputs, private suites: SuiteSource, private manifest: Manifest, private driver: CompilerDriver, private lexer: Lexer, private syntax: SuiteSyntax, private numbers: Numbers, private files: Files, private host: Host, private decl: Declarations) {}
+  constructor(private resolver: PackageResolver, private report: CoverageReport, private inputs: TestInputs, private suites: SuiteSource, private manifest: Manifest, private driver: CompilerDriver, private lexer: Lexer, private syntax: SuiteSyntax, private numbers: Numbers, private files: Files, private host: Host, private decl: Declarations) {}
 
   discover(root: string, dir: string, suffix: string, filter: string, plan: List<TestCase>, depth: int): boolean {
     if (depth > 64) { return false; }
@@ -44,6 +45,7 @@ class TestRunner {
     let root = args[2];
     let options = new List<string> {};
     if (this.manifest.read(root, options) == false) { return 1; }
+    if (this.resolver.resolve(root, options, true, false, false) == false) { return 1; }
     let settings = this.files.readText(dir + "/settings");
     let separator = settings.indexOf("|");
     if (separator < 1) { return 2; }
@@ -154,6 +156,7 @@ class TestRunner {
     if (root == "") { return 1; }
     let options = new List<string> {};
     if (this.manifest.read(root, options) == false) { return 1; }
+    if (this.resolver.resolve(root, options, true, false, false) == false) { return 1; }
     let units = false;
     let specs = false;
     if (args[0] == "spec") { specs = true; } else { units = true; }

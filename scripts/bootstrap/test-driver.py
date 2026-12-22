@@ -731,6 +731,129 @@ def check_native_hit(call, tmp):
     print("native cache, profile isolation, clean rebuild and execution passed")
 
 
+def check_packages(call, tmp, sdk):
+    project = tmp / "package-app"
+    feature = project / "src/features/books"
+    feature.mkdir(parents=True)
+    store = project / ".naxus/packages"
+    manifest = project / "naxus.toml"
+    lock = project / "naxus.lock"
+    main = project / "src/main.nx"
+    main.write_text("""import { Books } from './features/books/books.nx';
+class App { constructor(private books: Books) {} run() { return this.books.text(); } }""")
+    books = feature / "books.nx"
+    books.write_text("""import { Title } from '@demo/books/title';
+class Books { constructor(private title: Title) {} text(): string { return this.title.text(); } }""")
+    base = 'name="demo"\nversion="1"\n[dependencies]\n"@demo/books"="^1.2.3"\n'
+    manifest.write_text(base + '[dev-dependencies]\nhelper="1"\n')
+
+    def cli(*args, success=True):
+        return call(*args, cwd=project, success=success)
+
+    def package(name, version, unit, source, deps=""):
+        folder = store / name / version
+        (folder / "src").mkdir(parents=True)
+        (folder / "naxus.toml").write_text(
+            f'name="{name.split("/")[-1]}"\nversion="{version}"\n' + deps)
+        file = folder / "src" / (unit + ".nx")
+        file.write_text(source)
+        return file
+
+    def edition(version, title):
+        return package("titles", version, "label",
+                       f'class Label {{ text(): string {{ return "{title}"; }} }}')
+
+    valid = manifest.read_text()
+    manifest.write_text(valid.replace("^1.2.3", "not-a-version"))
+    assert "invalid naxus.toml" in cli("check", success=False)
+    manifest.write_text(valid)
+    assert "@demo/books" in cli("check", success=False)
+    assert "@demo/books" in cli("install", success=False)
+    assert not lock.exists()
+    package("@demo/books", "1.2.3", "title", """import { Label } from 'titles/label';
+class Title { constructor(private label: Label) {} text(): string { return this.label.text(); } }""",
+            '[dependencies]\ntitles="1"\n[dev-dependencies]\nunused="3"\n')
+    helper = package("helper", "1.0.0", "helper", "class Helper { value(): int { return 7; } }")
+    edition("1.9.0", "first")
+    cli("install")
+    saved = lock.read_bytes()
+    assert b"titles 1.9.0 " in saved and b"unused" not in saved
+    test = feature / "books.test.nx"
+    test.write_text("""import { Test, Expect } from '@naxus/test';
+import { Helper } from 'helper/helper';
+class BooksTest {
+  constructor(private helper: Helper) {}
+  @Test("dev dependency")
+  value() { Expect.equal(this.helper.value(), 7); }
+}""")
+    assert "1 passed" in cli("test")
+    helper.rename(helper.with_suffix(".bak"))
+    cli("check")
+    assert "helper 1.0.0" in cli("test", success=False)
+    helper.with_suffix(".bak").rename(helper)
+    original = books.read_text()
+    for spec in ("titles/label", "helper/helper"):
+        books.write_text(original.replace("@demo/books/title", spec))
+        assert "invalid" in cli("check", success=False)
+    books.write_text(original)
+    output = project / "app.ll"
+    compile_ir = ("compile", main, "--incremental", "--explain-cache", "-o", output)
+    cli(*compile_ir)
+    assert "syntax skipped inputs verified" in cli(*compile_ir)
+    latest = edition("1.10.0", "second")
+    cli("install")
+    assert lock.read_bytes() == saved
+    cli("build", "--release")
+    exe = project / "out/release/demo"
+    assert subprocess.check_output([exe]).strip() == b"first"
+    cli("update")
+    assert b"titles 1.10.0 " in lock.read_bytes()
+    changed = cli(*compile_ir)
+    assert "IR cache miss" in changed and "inputs verified" not in changed, changed
+    cold = project / "clean.ll"
+    cli("compile", main, "-o", cold)
+    assert output.read_bytes() == cold.read_bytes()
+    cli("build", "--release")
+    assert subprocess.check_output([exe]).strip() == b"second"
+    incremental = exe.read_bytes()
+    cli("clean")
+    (project / ".naxus/cache").rename(project / "old-cache")
+    cli("build", "--release")
+    assert incremental == exe.read_bytes()
+    saved = lock.read_bytes()
+    source = latest.read_text()
+    latest.write_text(source + " ")
+    assert "titles 1.10.0" in cli(*compile_ir, success=False)
+    assert "titles 1.10.0" in cli("install", success=False)
+    latest.write_text(source)
+    latest.parent.parent.rename(store / "removed")
+    assert "titles 1.10.0" in cli("check", success=False)
+    diagnostics = cli("editor", main, "diagnostics", "0", success=False)
+    assert "titles 1.10.0" in diagnostics
+    standalone = subprocess.run([sdk / "bin/naxus-editor", "editor", main, "diagnostics", "0"],
+                                cwd=project, capture_output=True, text=True, timeout=20)
+    assert standalone.returncode == 1 and standalone.stdout == diagnostics, standalone
+    assert lock.read_bytes() == saved
+    (store / "removed").rename(latest.parent.parent)
+    # A later edge excludes the highest candidate. Reconsider the earlier choice.
+    manifest.write_text(base + 'extra="1"\n')
+    extra = package("extra", "1.0.0", "extra", "class Extra {}",
+                    '[dependencies]\nother="1"\n')
+    package("other", "1.0.0", "other", "class Other {}", '[dependencies]\ntitles="1.9"\n')
+    cli("update")
+    assert b"titles 1.9.0 " in lock.read_bytes()
+    saved = lock.read_bytes()
+    (extra.parent.parent / "naxus.toml").write_text(
+        'name="extra"\nversion="1.0.0"\n[dependencies]\ntitles="2"\n')
+    assert "package mismatch extra 1.0.0" in cli("update", success=False)
+    assert lock.read_bytes() == saved
+    package("extra", "2.0.0", "extra", "class Extra {}", '[dependencies]\ntitles="2"\n')
+    manifest.write_text(base + 'extra="2"\n')
+    assert "conflict" in cli("update", success=False)
+    assert lock.read_bytes() == saved
+    print("offline packages, scopes, constraints, lock integrity and cache invalidation passed", flush=True)
+
+
 def check(sdk, tmp):
     exe = sdk / "bin/naxus"
     env = {**os.environ, "HOME": str(tmp), "TMPDIR": str(tmp)}
@@ -746,6 +869,7 @@ def check(sdk, tmp):
 
     assert "self-hosted" in call("--version", cwd=tmp)
     call("doctor", cwd=tmp)
+    check_packages(call, tmp, sdk)
     check_slice_impact(call, tmp)
     check_compiled_hit(call, tmp)
     check_native_hit(call, tmp)
@@ -816,6 +940,8 @@ def check(sdk, tmp):
         manifest.write_text(base + invalid)
         call("check", success=False)
     manifest.write_text(base + "[build]\noptimization=1\n[dependencies]\n'@owner/pkg'='1'")
+    assert "missing lock" in call("check", success=False)
+    manifest.write_text(base + "[build]\noptimization=1")
     call("check")
     artifact = tmp / "cache.ll"
     invocation = ("compile", main, "--incremental", "--timings", "-o", artifact)

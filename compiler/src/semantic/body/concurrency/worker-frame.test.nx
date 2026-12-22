@@ -23,7 +23,7 @@ class WorkerFrameTest {
     scope.bind("worker", 9);
     let frame = new WorkerFrame { index: 0, mode: "batch0", input: -1, start: 0,
       sequence: 2, returned: 3, saved: 2, outer: outer };
-    let ops = new BodyOperators { reason: "" };
+    let ops = new BodyOperators { reason: "", jobLimit: 16 };
     let request = new EvaluationRequest { name: "", input: -1 };
     let out = new List<CheckedValue> {};
     let nodes = new List<Node> {};

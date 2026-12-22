@@ -144,6 +144,7 @@ object JobExpansion {
   }
 
   projectJob(out: List<CheckedValue>, group: int, addr: int, call: int): boolean {
+    if (this.limit == 0) { return false; }
     if (call != addr + 2) { return false; }
     let input = call - 1;
     if (out[call].right != input) { return false; }

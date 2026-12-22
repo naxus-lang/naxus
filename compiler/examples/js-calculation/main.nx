@@ -1,0 +1,19 @@
+class App {
+  @Requires()
+  points(n: int): int {
+    if (n % 2 == 0) {
+      return n * 2;
+    }
+    return n;
+  }
+
+  @Requires()
+  run() {
+    let score = 0;
+    for (let i = 1; i <= 5; i = i + 1) {
+      score = score + this.points(i);
+    }
+    console.log(score);
+    return 0.0;
+  }
+}

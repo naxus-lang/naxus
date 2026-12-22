@@ -1,0 +1,49 @@
+import { Manifest } from '../project/manifest.nx';
+import { Host } from '../native/host.nx';
+
+// Resolution is request-local. A failed selection never falls back to another target.
+class ModuleTarget {
+  constructor(private config: Manifest, private host: Host) {}
+
+  select(base: string, name: string, native: string, js: string, fallback: string, options: List<string>): string {
+    let src = native;
+    let requested = "native";
+    let available = "js";
+    if (this.config.javascript(options)) { src = js; requested = "js"; available = "native"; }
+    if (native == "") { if (js == "") { src = fallback; } }
+    if (src == "") { return "NX2604 " + name + " does not support target " + requested + " (supported: " + available + ")"; }
+    if (src == ".") { return base; }
+    if (this.host.perform("tree", base, src, 0) != 0) { return "NX2605 unsafe implementation directory " + base + "/" + src; }
+    let dir = base + "/" + src;
+    if (this.host.perform("directory", dir, "", 0) != 0) { return "NX2606 missing implementation directory " + dir; }
+    return dir;
+  }
+
+  present(path: string, directory: boolean): boolean {
+    if (directory) { return this.host.perform("directory", path, "", 0) == 0; }
+    return this.host.exists(path);
+  }
+
+  official(packages: string, spec: string, options: List<string>): string {
+    let rest = spec.substring(7, spec.length());
+    let name = rest.substring(0, (rest + "/").indexOf("/"));
+    let base = packages + "/@naxus/" + name;
+    let key = "/official/" + base;
+    let known = this.config.get(options, key, "");
+    if (known != "") { return known; }
+    if (this.host.perform("directory", base, "", 0) != 0) { return "NX2607 SDK module not installed: @naxus/" + name; }
+    let manifest = base + "/naxus.toml";
+    if (this.host.exists(manifest) == false) { return "NX2608 missing SDK manifest " + manifest; }
+    let data = new List<string> {};
+    let invalid = "NX2609 invalid SDK manifest " + manifest;
+    if (this.config.read(base, data) == false) { return invalid; }
+    if (this.config.get(data, "/type", "") != "module") { return invalid; }
+    if (this.config.get(data, "/name", "") != name) { return invalid; }
+    let src = this.select(base, "@naxus/" + name, this.config.get(data, "target.native/src", ""), this.config.get(data, "target.js/src", ""), ".", options);
+    options.add("/sdk-manifest/" + manifest);
+    options.add(this.host.info("hash", manifest));
+    options.add(key);
+    options.add(src);
+    return src;
+  }
+}

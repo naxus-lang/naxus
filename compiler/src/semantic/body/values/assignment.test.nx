@@ -12,7 +12,7 @@ class AssignmentTest {
     let out = new List<CheckedValue> {};
     let nodes = new List<Node> {};
     let syntax = new BodySyntax { source: "", words: new List<string> {}, tokens: new List<Token> {}, offset: -1, reason: "" };
-    let ops = new BodyOperators { reason: "" };
+    let ops = new BodyOperators { reason: "", jobLimit: 16 };
     let assignment = new Assignment { index: -1 };
     let base = ops.emit(out, "List:Row", "load", -1, -1);
     let sub = ops.emit(out, "int", "call:index", -1, -1);
@@ -32,7 +32,7 @@ class AssignmentTest {
     let out = new List<CheckedValue> {};
     let nodes = new List<Node> {};
     let syntax = new BodySyntax { source: "", words: new List<string> {}, tokens: new List<Token> {}, offset: -1, reason: "" };
-    let ops = new BodyOperators { reason: "" };
+    let ops = new BodyOperators { reason: "", jobLimit: 16 };
     let assignment = new Assignment { index: -1 };
     let slot = ops.emit(out, "int", "atomic slot", -1, -1);
     let rhs = ops.emit(out, "boolean", "true", -1, -1);

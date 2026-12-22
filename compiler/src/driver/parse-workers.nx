@@ -25,6 +25,7 @@ class ParseWorkers {
         if (name.end > name.start + 2) {
           let spec = source.substring(name.start + 1, name.end - 1);
           let path = this.loader.resolveIn(directory, spec, packages, false);
+          if (spec.startsWith("@naxus/")) { path = ""; }
           if (path.endsWith(".nx")) {
             let target = this.paths.canonical(path);
             if (this.loader.allowed(target)) {

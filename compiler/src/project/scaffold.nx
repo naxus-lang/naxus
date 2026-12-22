@@ -35,7 +35,7 @@ class Scaffold {
     this.files.createDirectory(name + "/src");
     this.files.createDirectory(name + "/spec");
     let lf = this.host.line();
-    let config = 'name = "' + name + '"' + lf + 'version = "0.1.0"' + lf + lf + "[paths]" + lf + '"@app" = "./src"' + lf;
+    let config = 'name = "' + name + '"' + lf + 'version = "0.1.0"' + lf + 'type = "application"' + lf + 'target = "native"' + lf + lf + "[paths]" + lf + '"@app" = "./src"' + lf;
     this.files.writeText(name + "/naxus.toml", config);
     this.files.writeText(name + "/.gitignore", "/out/" + lf + "/.naxus/" + lf);
     for (let j = 0; j < files.length(); j = j + 1) {

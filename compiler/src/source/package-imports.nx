@@ -1,8 +1,9 @@
+import { ModuleTarget } from './module-target.nx';
 import { Manifest } from '../project/manifest.nx';
 import { Path } from '@naxus/path/path';
 
 class PackageImports {
-  constructor(private config: Manifest, private paths: Path) {}
+  constructor(private targets: ModuleTarget, private config: Manifest, private paths: Path) {}
 
   owner(path: string, options: List<string>): string {
     for (let i = 0; i < options.length(); i = i + 2) {
@@ -72,12 +73,18 @@ class PackageImports {
             if (prefix == local) { id = options[i + 1]; }
             boundary = this.config.get(options, "package/" + id, "");
             if (boundary == "") { return ""; }
-            target = boundary + "/src";
+            let keyBase = "module/" + id + ":target.";
+            target = this.targets.select(boundary, name, this.config.get(options, keyBase + "native/src", ""), this.config.get(options, keyBase + "js/src", ""), "src", options);
+            if (target.startsWith("NX26")) { return target; }
             if (suffix == "") { if (directory == false) { suffix = "/index"; } }
           }
           target = target + suffix;
           if (directory == false) { if (target.endsWith(".nx") == false) { target = target + ".nx"; } }
-          if (prefix != alias) { if (this.paths.canonical(target).startsWith(boundary + "/") == false) { return ""; } }
+          if (prefix != alias) {
+            let canonical = this.paths.canonical(target);
+            if (canonical == "") { return "NX2613 missing module source " + spec + " at " + target; }
+            if (canonical.startsWith(boundary + "/") == false) { return "NX2614 import outside package " + spec; }
+          }
           if (owner != "") { if (this.paths.canonical(target).startsWith(boundary + "/") == false) { return ""; } }
           if (prefix == alias) {
             if (owner == "") {

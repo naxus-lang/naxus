@@ -49,18 +49,22 @@ fn worker_capture_restrictions() {
 #[test]
 fn atomic_only_needs_no_effects() {
     let fx = TempNx::new("thread-effects");
-    for effect in ["NoOs", "NoHeap", "NoRuntime"] {
-        let import = format!("@naxus/effects/no-{}.nx", effect[2..].to_lowercase());
-        let path = format!("packages/{import}");
+    let src = |args: &str, body: &str| {
         fx.write(
-            &path,
-            &std::fs::read_to_string(format!("{}/../../../{path}", env!("CARGO_MANIFEST_DIR")))
-                .unwrap(),
+            "main.nx",
+            &format!("@Requires({args}) class App {{ run() {{ {body} return 0.0; }} }}"),
+        )
+    };
+    assert_check_ok(&src("", "let x=new Atomic<int>(1); x.fetchAdd(1);"));
+    for args in [r#""heap","runtime""#, r#""os","runtime""#, r#""os","heap""#] {
+        assert_check_err(
+            &src(args, "Thread.scope(s => { s.spawn(() => 1); });"),
+            &["Requires"],
         );
-        let src = |body: &str| {
-            fx.write("main.nx",&format!("import {{ {effect} }} from '{import}'; @{effect}() class App {{ run() {{ {body} return 0.0; }} }}"))
-        };
-        assert_check_ok(&src("let x=new Atomic<int>(1); x.fetchAdd(1);"));
-        assert_check_err(&src("Thread.scope(s => { s.spawn(() => 1); });"), &[effect]);
+    }
+    for args in [r#""os","os""#, r#""dom""#] {
+        let program = naxus_syntax::load_program(&src(args, "")).unwrap();
+        let err = naxus_syntax::resolve(&program).err().expect("invalid dependency");
+        assert!(err.contains("@Requires"), "{err}");
     }
 }

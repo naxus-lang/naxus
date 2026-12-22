@@ -22,7 +22,11 @@ python3 -B compiler/scripts/bootstrap/build-workspace.py "$SEED" "$DEST"
 "$DEST/bin/naxus" --package pm build --release
 python3 -B compiler/scripts/bootstrap/test-workspace.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-driver.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 ```
+
+[JavaScript のサンプル](compiler/examples/js/README.md)では、アプリの `naxus.toml` で `target = "js"` を指定し、文字列の連結と出力を含む ES Module を生成します。
 
 ルートでの `check`、`build`、`test` は対象のあるパッケージを依存順に実行します。`--package pm...` は pm と依存先、`--package ...compiler` は compiler と依存元を選びます。`--package` を繰り返すと選択結果をまとめます。コマンドの前に `--dry` を付けると実行順だけを表示します。
 
@@ -485,7 +489,7 @@ qemu-system-aarch64 -M virt -cpu cortex-a53 -nographic -monitor none -kernel out
 - `--entry host` は `int32_t naxus_run(double *out)` を公開します。正常時は 0 を返し、書き込み可能な out に結果を格納します。NULL は -1、その他の失敗は非ゼロです。呼び出しごとに DI を初期化・解放します。ホストが提供する外部関数の動作はホストの責任です。
 - `--entry baremetal` は QEMU virt の AArch64 ELF 用です。DI は Stack です。サンプルは UART に Hello Naxus を出力し、42 が返れば ! を加えて待機します。手動起動時は別の端末からプロセスを終了してください。`mise run check-m20` は QEMU を自動終了します。
 - `compile` は IR まで生成します。`--runtime none` は Naxus ランタイムへの呼び出しを拒否します。`--no-extern` は Stack DI を選び、外部参照を拒否します。機械語の検査には standalone.py または split_build.py を使います。システムの通常起動処理は別です。
-- `import { NoHeap } from '@naxus/effects/no-heap.nx';` の後、class またはメソッドに `@NoHeap()` を付けます。同じディレクトリの no-os.nx と no-runtime.nx には `@NoOs()` と `@NoRuntime()` があります。検査対象はメソッドとその推移呼び出しです。DI 配置はビルド設定で指定します。未確認の外部操作を保守的に拒否します。
+- 開発版では、クラスやメソッドに `@Requires("os", "runtime")` と書くと、ヒープ確保を制限できます。import は不要です。`@Requires()` は OS・ヒープ確保・Naxus ランタイムへの依存をすべて禁止します。省略時は呼び出し先を含めて依存を推論します。DI 配置はビルド設定で指定します。
 - ADR 0069 に対象範囲と制限をまとめています。
 
 ## 確保先を選択する

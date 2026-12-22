@@ -61,7 +61,7 @@ object BindingPattern {
     let settled = this.settled == 1;
     if (group >= 0) {
       if (settled == false) {
-        let jobsPlan = new JobExpansion { limit: 16 };
+        let jobsPlan = new JobExpansion { limit: ops.expansionLimit() };
         if (jobsPlan.expandJobs(out, group, this.values)) { group = -1; }
       }
     }

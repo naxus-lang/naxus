@@ -7,6 +7,12 @@ import { Host } from '../native/host.nx';
 class Manifest {
   constructor(private versions: Versions, private files: Files, private paths: Path, private host: Host) {}
 
+  javascript(options: List<string>): boolean {
+    if (this.get(options, "/target", "") != "js") { return false; }
+    if (this.get(options, "/llvm", "") != "") { return false; }
+    return true;
+  }
+
   storage(options: List<string>): string {
     return this.get(options, "/workspace", this.get(options, "/root", ""));
   }
@@ -87,6 +93,8 @@ class Manifest {
   }
 
   section(name: string): boolean {
+    if (name == "target.native") { return true; }
+    if (name == "target.js") { return true; }
     if (name == "members") { return true; }
     if (name == "paths") { return true; }
     if (name == "build") { return true; }
@@ -125,9 +133,21 @@ class Manifest {
     if (section == "") {
       if (key == "name") { valid = this.validName(data); }
       if (key == "version") { valid = this.versions.parts(data).length() > 0; }
+      if (key == "type") {
+        if (data == "application") { valid = true; }
+        if (data == "module") { valid = true; }
+      }
+      if (key == "target") {
+        if (data == "native") { valid = true; }
+        if (data == "js") { valid = true; }
+        if (valid == false) { console.log("NX2601 unsupported target", data, "expected native or js"); }
+      }
       if (key == "entry") {
         if (("/" + data).endsWith("/main.nx")) { valid = this.relative(data); }
       }
+    }
+    if (section.startsWith("target.")) {
+      if (key == "src") { valid = this.relative(data); }
     }
     if (section == "members") {
       if (this.validName(key) == false) { return false; }
@@ -239,6 +259,19 @@ class Manifest {
             if (c == 39) { quote = c; }
           } else { if (c == quote) { quote = 0; } }
         }
+      }
+    }
+    let kind = this.get(options, "/type", "");
+    if (kind == "module") {
+      if (this.get(options, "/entry", "") != "") { return false; }
+      if (this.get(options, "/target", "") != "") { return false; }
+    }
+    for (let t = 0; t < 2; t = t + 1) {
+      let table = "target.native";
+      if (t == 1) { table = "target.js"; }
+      if (this.get(options, "table/" + table, "") != "") {
+        if (kind != "module") { return false; }
+        if (this.get(options, table + "/src", "") == "") { return false; }
       }
     }
     if (this.dependencies(options) == false) { return false; }

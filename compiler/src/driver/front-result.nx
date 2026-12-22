@@ -1,3 +1,3 @@
-// A checked root continues to code generation. An exact compile hit
-// carries the verified module to the same output checks without a root.
-struct FrontResult { status: int; root: int; key: string; cached: string; }
+// A cached LLVM module has no root. A generated JS module is validated
+// while source positions are available, then published by the project driver.
+struct FrontResult { status: int; root: int; key: string; module: string; }

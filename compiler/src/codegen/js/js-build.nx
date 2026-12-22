@@ -1,0 +1,24 @@
+import { ProjectBuild } from '../../driver/project-build.nx';
+import { Manifest } from '../../project/manifest.nx';
+import { Host } from '../../native/host.nx';
+import { Files } from '@naxus/io/files';
+
+class JsBuild {
+  constructor(private projects: ProjectBuild, private config: Manifest, private host: Host, private files: Files) {}
+
+  build(module: string, options: List<string>): int {
+    let base = this.config.storage(options);
+    let dir = this.projects.profile(options, this.config.get(options, "/mode", "debug"));
+    let target = dir + "/main.mjs";
+    let path = base + "/" + target;
+    if (this.projects.tree(base, dir, 1) == false) { return 1; }
+    if (this.host.perform("owned", path, "", 0) != 0) { console.log("unmanaged output", target); return 1; }
+    let stage = this.host.info("stage", base + "/" + dir);
+    if (stage == "") { return 1; }
+    this.files.writeText(stage + "/main.mjs", module);
+    if (this.projects.tree(base, dir, 0) == false) { return 1; }
+    if (this.host.perform("publish-js", path, stage, 0) != 0) { console.log("cannot publish", target); return 1; }
+    console.log(target);
+    return 0;
+  }
+}

@@ -1,11 +1,6 @@
-import { NoHeap } from '@naxus/effects/no-heap.nx';
-import { NoOs } from '@naxus/effects/no-os.nx';
-import { NoRuntime } from '@naxus/effects/no-runtime.nx';
 import { Uart } from './uart.nx';
 
-@NoHeap()
-@NoOs()
-@NoRuntime()
+@Requires()
 class App {
   constructor(private uart: Uart) {}
 

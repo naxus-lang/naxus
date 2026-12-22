@@ -12,6 +12,7 @@ class SignatureIndexTest {
     jobs.add(new MethodJob { cursor: 0, depth: 0, opcode: 0, arithmetic: 0, file: 0, method: 40, first: 10, offset: 0, parameters: -1, end: 40, result: 2, validationEnd: 0, firstLoad: 0, endLoad: 0 });
     jobs.add(new MethodJob { cursor: 0, depth: 0, opcode: 0, arithmetic: 0, file: 1, method: 40, first: 12, offset: 0, parameters: -1, end: 60, result: 1, validationEnd: 0, firstLoad: 0, endLoad: 0 });
     let table = new SignatureIndex {
+      jobLimit: 16,
       plans: jobs, code: new List<int> {}, records: new List<MethodLoad> {}, starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
     };
     Expect.equal(table.find(0, 70, "int"), 0);
@@ -29,6 +30,7 @@ class SignatureIndexTest {
     records.add(new MethodLoad { slot: -1, limit: -1, cursor: 0 });
     records.add(new MethodLoad { slot: 0, limit: 0, cursor: 0 });
     let table = new SignatureIndex {
+      jobLimit: 16,
       plans: new List<MethodJob> {}, code: new List<int> {}, records: records,
       starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
     };

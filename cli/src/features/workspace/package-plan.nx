@@ -35,7 +35,10 @@ class PackagePlan {
       if (specs) { return this.tests(path + "/spec", ".spec.nx", 0); }
       return false;
     }
-    // A library with no entry is compiled through its consumers. Never hide
+    let kind = this.config.get(data, "/type", "");
+    if (kind == "module") { return false; }
+    if (kind == "application") { return true; }
+    // A legacy package with no entry is compiled through its consumers. Never hide
     // an explicitly configured entry that is missing or ambiguous.
     if (this.config.get(data, "/entry", "") != "") { return true; }
     if (this.host.exists(path + "/src/main.nx")) { return true; }

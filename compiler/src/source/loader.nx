@@ -1,3 +1,5 @@
+import { ModuleTarget } from './module-target.nx';
+import { DiagnosticRenderer } from '../cli/diagnostic-renderer.nx';
 import { PackageImports } from './package-imports.nx';
 import { EditorSource } from './editor-source.nx';
 import { SourceParser } from './source-parser.nx';
@@ -12,7 +14,7 @@ import { Declaration } from './declaration.nx';
 import { SourceGraph } from './source-graph.nx';
 
 class Loader {
-  constructor(private imports: PackageImports, private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser) {}
+  constructor(private targets: ModuleTarget, private renderer: DiagnosticRenderer, private imports: PackageImports, private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser) {}
 
   declareType(graph: SourceGraph, id: int, source: string, token: Token, options: List<string>): boolean {
     let name = source.substring(token.start, token.end);
@@ -214,7 +216,36 @@ class Loader {
           let names = nodes[i].left;
           let file = this.resolveIn(directory, spec, packages, names < 0);
           file = this.imports.resolve(path, spec, file, names < 0, options);
-          if (file == "") { console.log("invalid", path, spec); return -1; }
+          let official = "";
+          if (spec.startsWith("@naxus/")) {
+            if (file != "") {
+              official = this.targets.official(packages, spec, options);
+              if (official.startsWith("NX26")) { file = official; }
+              else {
+                let rest = spec.substring(7, spec.length());
+                let split = (rest + "/").indexOf("/");
+                file = official + file.substring(packages.length() + 8 + split, file.length());
+              }
+            }
+          }
+          if (file == "") { file = "NX2612 invalid import or undeclared dependency " + spec; }
+          if (file.startsWith("NX26")) {
+            this.renderer.display(graph, id, token.start, file);
+            return -1;
+          }
+          let barrel = false;
+          if (spec == "@naxus/http") { barrel = true; }
+          if (spec == "@naxus/app") { barrel = true; }
+          if (spec.startsWith(".") == false) {
+            if (spec.startsWith("/") == false) {
+              if (barrel == false) {
+                if (this.targets.present(file, names < 0) == false) {
+                  this.renderer.display(graph, id, token.start, "NX2613 missing module source " + spec + " at " + file);
+                  return -1;
+                }
+              }
+            }
+          }
           if (names < 0) {
             let entries = this.files.list(file);
             for (let k = 0; k < entries.length(); k = k + 1) {
@@ -229,9 +260,6 @@ class Loader {
             }
           } else {
             let target = -1;
-            let barrel = false;
-            if (spec == "@naxus/http") { barrel = true; }
-            if (spec == "@naxus/app") { barrel = true; }
             if (barrel == false) {
               target = this.load(graph, file, packages, depth + 1, options, syntax, image, selected >= 0);
               if (target < 0) { return -1; }
@@ -255,7 +283,7 @@ class Loader {
                   if (name == "HttpResponse") { unit = "http-response"; }
                 }
                 if (unit == "") { console.log("unknown export", spec, name); return -1; }
-                target = this.configured(graph, packages + "/" + spec + "/" + unit + ".nx", packages, depth + 1, options, syntax, image);
+                target = this.configured(graph, official + "/" + unit + ".nx", packages, depth + 1, options, syntax, image);
                 if (target < 0) { return -1; }
               }
               if (graph.connect(id, target, spec, name, key.start, key.end) == false) { return -1; }

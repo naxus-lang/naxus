@@ -71,7 +71,7 @@ files = {
 }
 # Only ship tracked resources, never local projects, keys or generated files.
 for name in resources:
-    if Path(name).suffix in ('.c', '.h', '.S', '.nx'):
+    if Path(name).suffix in ('.c', '.h', '.S', '.nx') or Path(name).name == 'naxus.toml':
         files[name] = Path(name)
 for name in ('LICENSE', 'LICENSE-APACHE', 'LICENSE-MIT', 'THIRD_PARTY.md'):
     files['licenses/' + name] = ROOT.parent / name

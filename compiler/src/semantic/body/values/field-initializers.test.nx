@@ -31,7 +31,7 @@ class FieldInitializersTest {
     let init = new AggregateInit { kind: "Row", isObject: 0, count: 0 };
     let fields = new FieldInitializers { index: 2, init: init, fields: new List<int> {}, cursor: 0, field: -1, tag: -1, row: -1 };
     let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
-    let ops = new BodyOperators { reason: "" };
+    let ops = new BodyOperators { reason: "", jobLimit: 16 };
     let out = new List<CheckedValue> {};
     Expect.equal(fields.begin(2, nodes, syntax, table, members, ops, out), 0);
     let mode = fields.next(nodes, syntax, table, members);

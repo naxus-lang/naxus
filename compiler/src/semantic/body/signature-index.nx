@@ -5,6 +5,7 @@ import { Member } from './member.nx';
 // Scoped to a single semantic pass. Only publish a completed receiver.
 // A second caller may already know some of its inferred row fields.
 object SignatureIndex {
+  private jobLimit: int;
   private plans: List<MethodJob>;
   private code: List<int>;
   private records: List<MethodLoad>;
@@ -12,6 +13,8 @@ object SignatureIndex {
   private starts: List<int>;
   private ends: List<int>;
   private entries: List<Member>;
+
+  expansionLimit(): int { return this.jobLimit; }
 
   // File order is ascending, declarations within each file are reversed.
   // Resolve at most once per method, never once per expression.

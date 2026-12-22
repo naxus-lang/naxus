@@ -9,7 +9,7 @@ class MethodBoundaryTest {
   @Test("publish an inferred result and close only the current method range")
   inferredResult() {
     let contract = new MethodContract { owner: "Object:App", reason: "" };
-    let ops = new BodyOperators { reason: "" };
+    let ops = new BodyOperators { reason: "", jobLimit: 16 };
     let boundary = new MethodBoundary { index: 3, signature: 0, start: 1 };
     let members = new List<Member> {};
     members.add(new Member { owner: "Object:App.run", name: "$", typeName: "", position: 0 });

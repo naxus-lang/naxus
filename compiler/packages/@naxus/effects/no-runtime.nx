@@ -1,6 +1,0 @@
-@decorator()
-class NoRuntime {
-  describe() {
-    return new EffectRole { forbid: "runtime" };
-  }
-}

@@ -115,6 +115,31 @@ object SourceGraph {
     return spelling;
   }
 
+  // Only this request's AST is modified. The reusable syntax image keeps
+  // all original attributes, including the dependency contracts.
+  consumeRequirements(file: int): void {
+    let offset = this.nodeStarts[file];
+    for (let i = 0; i <= this.lastNode(file); i = i + 1) {
+      let item = this.nodeAt(file, i);
+      if (item.kind == NodeKind.Decorated) {
+        let prev = -1;
+        for (let p = item.left; p >= 0; p = this.nodeAt(file, p).left) {
+          let seq = this.nodeAt(file, p);
+          if (this.wordAt(file, seq.right) == "Requires") {
+            if (prev < 0) {
+              if (seq.left < 0) { this.allNodes[offset + i] = this.nodeAt(file, item.right); }
+              else { this.allNodes[offset + i] = new Node { kind: item.kind, token: item.token, left: seq.left, right: item.right }; }
+            } else {
+              let before = this.nodeAt(file, prev);
+              this.allNodes[offset + prev] = new Node { kind: before.kind, token: before.token, left: seq.left, right: before.right };
+            }
+          }
+          prev = p;
+        }
+      }
+    }
+  }
+
   totalNodes(): int { return this.allNodes.length(); }
 
   lastNode(file: int): int {

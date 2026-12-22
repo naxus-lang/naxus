@@ -1,0 +1,124 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { DependencyContract } from './dependency-contract.nx';
+import { Requirements } from './requirements.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+
+// The checked stream contains selected overloads, injected service calls and
+// generated hooks. Walk only reachable bodies, once per constrained caller.
+class CheckedEffects {
+  constructor(private rules: Requirements) {}
+
+  display(symbol: string): string {
+    let end = symbol.indexOf("$");
+    if (end < 0) { return symbol; }
+    return symbol.substring(0, end);
+  }
+
+  needs(op: string, js: boolean): string {
+    if (op == "log") {
+      if (js) { return ""; }
+      return "|os|";
+    }
+    if (op == "argc") { return "|os|runtime|"; }
+    if (op == "argv") { return "|os|runtime|"; }
+    if (op == "application") { return "|os|heap|runtime|"; }
+    if (op.startsWith("kv:")) { return "|os|heap|runtime|"; }
+    if (op.startsWith("rx:")) { return "|heap|runtime|"; }
+    if (op == "list") { return "|heap|runtime|"; }
+    if (op == "object") { return "|heap|runtime|"; }
+    if (op == "push") { return "|heap|runtime|"; }
+    if (op == "text:concat") { if (js) { return "|heap|"; } return "|heap|runtime|"; }
+    if (op == "text:substring") { return "|heap|runtime|"; }
+    if (op.startsWith("text:")) { return "|runtime|"; }
+    if (op.startsWith("map:")) { return "|heap|runtime|"; }
+    if (op.startsWith("json:")) { return "|heap|runtime|"; }
+    if (op.startsWith("region:")) { return "|runtime|"; }
+    if (op.startsWith("native:")) { return "|os|heap|runtime|"; }
+    if (op.startsWith("task:")) { return "|os|heap|runtime|"; }
+    if (op.startsWith("threads:")) { return "|os|heap|runtime|"; }
+    if (op.startsWith("c:")) { return "|os|heap|runtime|"; }
+    if (op == "read") { return "|os|runtime|"; }
+    if (op == "close") { return "|os|runtime|"; }
+    return "";
+  }
+
+  body(values: List<CheckedValue>, headers: List<int>, symbol: string): int {
+    for (let i = 0; i < headers.length(); i = i + 1) {
+      let index = headers[i];
+      if (values[index].op == "method:" + symbol) {
+        if (values[index].left >= 0) { return values[index].left + 1; }
+        return index + 1;
+      }
+    }
+    return -1;
+  }
+
+  trace(values: List<CheckedValue>, headers: List<int>, contracts: List<DependencyContract>, start: int, allowed: string, js: boolean, seen: List<int>): string {
+    for (let s = 0; s < seen.length(); s = s + 1) { if (seen[s] == start) { return ""; } }
+    if (seen.length() > 1024) { return "dependency analysis limit"; }
+    seen.add(start);
+    for (let i = start; i < values.length(); i = i + 1) {
+      let op = values[i].op;
+      if (op == "finish") { return ""; }
+      // Observer bodies occur inline between rx:input and rx:callback.
+      // Queued tasks instead carry the selected method in their opcode.
+      let needs = this.needs(op, js);
+      if (needs != "") {
+        let missing = this.rules.missing(allowed, needs);
+        if (missing != "") { return "requires " + missing + " (" + op + ")"; }
+      }
+      let call = op.startsWith("invoke:");
+      if (op.startsWith("borrow:")) { call = true; }
+      let prefix = 7;
+      if (op.startsWith("task:add:")) { call = true; prefix = 9; }
+      if (op.startsWith("recover:")) { call = true; prefix = 8; }
+      if (call) {
+        let symbol = op.substring(prefix, op.length());
+        let declared = "";
+        for (let c = 0; c < contracts.length(); c = c + 1) {
+          if (contracts[c].symbol == symbol) { declared = contracts[c].allowed; }
+        }
+        let error = "";
+        if (declared != "") {
+          let missing = this.rules.missing(allowed, declared);
+          if (missing != "") { error = "requires " + missing; }
+        } else {
+          let child = this.body(values, headers, symbol);
+          if (child < 0) { return "unverified call " + symbol; }
+          error = this.trace(values, headers, contracts, child, allowed, js, seen);
+        }
+        if (error != "") { return "-> " + this.display(symbol) + " " + error; }
+      }
+    }
+    return "";
+  }
+
+  check(g: SourceGraph, contracts: List<DependencyContract>, values: List<CheckedValue>, root: int, js: boolean): boolean {
+    if (contracts.length() == 0) { return true; }
+    let headers = new List<int> {};
+    let entry = 0;
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].op.startsWith("method:")) { headers.add(i); }
+      if (values[i].op == "finish") { entry = i + 1; }
+    }
+    for (let c = 0; c < contracts.length(); c = c + 1) {
+      let contract = contracts[c];
+      let start = this.body(values, headers, contract.symbol);
+      if (contract.symbol == "App.run$") {
+        start = entry;
+        // A folded string entry stores raw user text in op, not an instruction.
+        if (values[root].typeName == "string") { start = -1; }
+      }
+      if (start < 0) {
+        if (contract.symbol != "App.run$") {
+          return this.rules.fail(g, contract.file, contract.node, "unverified method " + this.display(contract.symbol));
+        }
+      } else {
+        let seen = new List<int> {};
+        let reason = this.trace(values, headers, contracts, start, contract.allowed, js, seen);
+        if (reason != "") { return this.rules.fail(g, contract.file, contract.node, this.display(contract.symbol) + " " + reason); }
+      }
+    }
+    return true;
+  }
+}

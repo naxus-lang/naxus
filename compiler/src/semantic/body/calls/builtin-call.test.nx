@@ -25,7 +25,7 @@ class BuiltinCallTest {
     Expect.equal(call.prepare(0, nodes, syntax, table, members), 2);
     Expect.equal(call.left(), 0);
     Expect.equal(call.right(), 2);
-    let ops = new BodyOperators { reason: "" };
+    let ops = new BodyOperators { reason: "", jobLimit: 16 };
     let out = new List<CheckedValue> {};
     let a = ops.emit(out, "string", "literal:foo", -1, -1);
     let b = ops.emit(out, "string", "literal:bar", -1, -1);

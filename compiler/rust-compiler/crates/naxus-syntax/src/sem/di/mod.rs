@@ -120,6 +120,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
     for class in classes.values_mut() {
         super::overload::prepare(class)?;
     }
+    let requirements = super::effects::extract(&mut classes)?;
     let app = classes
         .get(ENTRY_CLASS)
         .ok_or_else(|| format!("{ENTRY_CLASS} クラスが必要です"))?;
@@ -145,6 +146,7 @@ pub fn resolve(program: &Program) -> Result<ResolvedDi, String> {
     // ClassRef はソースで宣言された型を指し、後から足す合成 class は参照しない。
     let (mut decorator_artifacts, warnings) =
         process_decorators(&definitions, &policies, &classes, &structs)?;
+    decorator_artifacts.requirements = requirements;
     // Include composed dependencies, but exclude the internal HTTP router field.
     policies.check(&classes, &decorator_artifacts, scopes::references)?;
     crate::sem::decorators::http::bind_routers(&mut classes, &decorator_artifacts)?;

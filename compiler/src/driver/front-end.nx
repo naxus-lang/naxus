@@ -1,4 +1,8 @@
+import { DependencyContract } from '../semantic/effects/dependency-contract.nx';
+import { CheckedEffects } from '../semantic/effects/checked-effects.nx';
+import { Requirements } from '../semantic/effects/requirements.nx';
 import { DirectInputs } from './direct-inputs.nx';
+import { JsEmitter } from '../codegen/js/js-emitter.nx';
 import { IrCache } from './ir-cache.nx';
 import { SemanticStore } from './semantic-store.nx';
 import { CheckedBodies } from '../semantic/body/checked-bodies.nx';
@@ -26,13 +30,35 @@ import { FrontResult } from './front-result.nx';
 // Both entry points borrow the syntax cache. All other graph state belongs
 // to this invocation, including overlays, import indices and diagnostics.
 class FrontEnd {
-  constructor(private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private host: Host, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
+  constructor(private effects: CheckedEffects, private requirements: Requirements, private js: JsEmitter, private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private host: Host, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
 
   finished(status: int): FrontResult {
-    return new FrontResult { status: status, root: -1, key: "", cached: "" };
+    return new FrontResult { status: status, root: -1, key: "", module: "" };
   }
 
-  validate(graph: SourceGraph, values: List<CheckedValue>, result: int, options: List<string>): int {
+  validate(graph: SourceGraph, values: List<CheckedValue>, result: int, options: List<string>, module: string): int {
+    if (this.config.javascript(options)) {
+      for (let file = 0; file < graph.size(); file = file + 1) {
+        let index = graph.lastNode(file);
+        let root = graph.nodeAt(file, index);
+        if (root.kind == NodeKind.File) { index = root.right; }
+        if (graph.nodeAt(file, index).kind == NodeKind.ExternBlock) {
+          this.renderer.display(graph, file, 0, "NX2602 native FFI is unsupported for target js");
+          return 1;
+        }
+      }
+      if (module == "") {
+        let start = 0;
+        let nodes = graph.nodes(0);
+        for (let n = 0; n < nodes.length(); n = n + 1) {
+          if (nodes[n].kind == NodeKind.Method) {
+            if (graph.wordAt(0, n) == "run") { start = graph.tokenAt(0, nodes[n].token).start; }
+          }
+        }
+        this.renderer.display(graph, 0, start, "NX2603 unsupported JS entry: expected scalar operations and a string result or return 0.0");
+        return 1;
+      }
+    }
     if (this.config.get(options, "/stack", "") != "") {
       // Ordinary injected services lower to direct methods. The application
       // runtime owns scoped providers and cannot use this placement.
@@ -70,7 +96,10 @@ class FrontEnd {
     if (timed) { start = this.host.info("clock", ""); }
     let compiler = "";
     let context = "";
-    if (this.config.get(options, "/cache", "") != "") {
+    let incremental = false;
+    if (this.config.get(options, "/cache", "") != "") { incremental = true; }
+    if (this.config.javascript(options)) { incremental = false; }
+    if (incremental) {
       if (this.config.get(options, "/entry-mode", "main") == "main") {
         compiler = this.host.info("hash", this.host.info("self", ""));
         context = this.fingerprint.context(packages, options, compiler);
@@ -85,7 +114,7 @@ class FrontEnd {
                 console.log("semantic skipped IR hit");
               }
               this.ir.report(verified, options);
-              return new FrontResult { status: 0, root: -1, key: "", cached: verified };
+              return new FrontResult { status: 0, root: -1, key: "", module: verified };
             }
           }
           this.store.open(image, compiler, options);
@@ -114,7 +143,7 @@ class FrontEnd {
               }
               if (image.enabled()) { this.store.publish(image, graph.size(), options); }
               this.ir.report(module, options);
-              return new FrontResult { status: 0, root: -1, key: key, cached: module };
+              return new FrontResult { status: 0, root: -1, key: key, module: module };
             }
           }
           if (graph.hasScopedNames() == false) { prior = this.semantic.open(graph, key, records, options, cache); }
@@ -123,11 +152,15 @@ class FrontEnd {
     }
     let result = -1;
     if (check) {
+      let contracts = new List<DependencyContract> {};
+      let js = this.config.javascript(options);
+      if (this.requirements.collect(graph, js, contracts) == false) { this.renderer.render(graph); return this.finished(1); }
       let workers = this.config.number(this.config.get(options, "/workers", "1"), 64);
       if (timed) { start = this.host.info("clock", ""); }
-      result = this.analysis.check(graph, values, workers, timed, cache);
+      result = this.analysis.check(graph, values, workers, timed, cache, contracts.length() > 0);
       if (timed) { console.log("timing check ns " + this.host.info("clock", start)); }
       if (result < 0) { this.renderer.render(graph); return this.finished(1); }
+      if (this.effects.check(graph, contracts, values, result, js) == false) { this.renderer.render(graph); return this.finished(1); }
     }
     if (command == "editor") {
       if (mode == "diagnostics") { return this.finished(0); }
@@ -137,7 +170,9 @@ class FrontEnd {
     if (check == false) { return this.finished(this.inspection.sources(graph, command)); }
     if (command == "graph") { return this.finished(this.inspection.graph(graph)); }
     if (command == "layout") { return this.finished(this.inspection.layout(graph)); }
-    if (this.validate(graph, values, result, options) != 0) { return this.finished(1); }
+    let generated = "";
+    if (this.config.javascript(options)) { generated = this.js.emit(values, result); }
+    if (this.validate(graph, values, result, options, generated) != 0) { return this.finished(1); }
     if (key != "") {
       this.fingerprint.explain(graph, key, options, records);
       if (command == "compile") {
@@ -146,6 +181,6 @@ class FrontEnd {
       if (cache.enabled()) { this.semantic.publish(cache, key, prior, graph.size(), options); }
       if (image.enabled()) { this.store.publish(image, graph.size(), options); }
     }
-    return new FrontResult { status: 0, root: result, key: key, cached: "" };
+    return new FrontResult { status: 0, root: result, key: key, module: generated };
   }
 }

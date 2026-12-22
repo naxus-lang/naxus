@@ -1,0 +1,14 @@
+import { Test, Expect } from '@naxus/test';
+import { Requirements } from './requirements.nx';
+
+class RequirementsTest {
+  constructor(private requirements: Requirements) {}
+
+  @Test("inference differs from an explicit empty dependency set")
+  bounds() {
+    Expect.equal(this.requirements.missing("", "|os|"), "");
+    Expect.equal(this.requirements.missing("|", "|heap|"), "heap");
+    Expect.equal(this.requirements.missing("|runtime|", "|os|runtime|"), "os");
+    Expect.equal(this.requirements.missing("|heap|runtime|", "|runtime|"), "");
+  }
+}

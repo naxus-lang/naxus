@@ -15,7 +15,7 @@ class Analysis {
     return this.loader.configured(graph, entry, packages, 0, options, syntax, image) >= 0;
   }
 
-  check(graph: SourceGraph, values: List<CheckedValue>, workers: int, timed: boolean, cache: CheckedBodies): int {
-    return this.checker.configured(graph, 0, "run", values, workers, timed, cache);
+  check(graph: SourceGraph, values: List<CheckedValue>, workers: int, timed: boolean, cache: CheckedBodies, preserveCalls: boolean): int {
+    return this.checker.configured(graph, 0, "run", values, workers, timed, cache, preserveCalls);
   }
 }

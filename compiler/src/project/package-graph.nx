@@ -27,6 +27,10 @@ class PackageGraph {
         }
       }
       if (owner != "") {
+        if (key.startsWith("target.")) {
+          state.add("module/" + owner + ":" + key);
+          state.add(data[i + 1]);
+        }
         if (key.startsWith("paths/")) {
           state.add("alias/" + owner + ":" + key.substring(6, key.length()));
           state.add(data[i + 1]);
@@ -77,7 +81,7 @@ class PackageGraph {
 
   select(name: string, version: string, path: string, pin: string, state: List<string>, errors: List<string>): boolean {
     let label = name + " " + version;
-    if (this.host.perform("directory", path, "", 0) != 0) { errors.add("offline missing " + label); return false; }
+    if (this.host.perform("directory", path, "", 0) != 0) { errors.add("NX2610 package not installed (offline missing " + label + ")"); return false; }
     if (this.host.exists(path + "/naxus.toml") == false) { errors.add("offline missing manifest " + label); return false; }
     let hash = this.store.digest(path, 0);
     if (hash == "") { errors.add("invalid package " + label); return false; }
@@ -196,7 +200,7 @@ class PackageGraph {
         }
         let name = key.substring(key.indexOf(":") + 1, key.length());
         let pin = this.config.get(pins, name, "");
-        if (pin == "") { console.log("missing lock", name, state[i + 1]); return false; }
+        if (pin == "") { console.log("NX2611 missing lock: run naxus install for", name, state[i + 1]); return false; }
         let version = pin.substring(0, pin.indexOf(" "));
         if (this.versions.matches(state[i + 1], version) == false) { console.log("conflict", name, version); return false; }
         if (this.config.get(state, "version/" + name, "") == "") {

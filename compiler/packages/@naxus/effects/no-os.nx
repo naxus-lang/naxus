@@ -1,6 +1,0 @@
-@decorator()
-class NoOs {
-  describe() {
-    return new EffectRole { forbid: "os" };
-  }
-}

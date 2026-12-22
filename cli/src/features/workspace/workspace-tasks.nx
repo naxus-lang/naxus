@@ -23,6 +23,12 @@ class WorkspaceTasks {
         if (project != "") { return -1; }
       }
     }
+    // The bootstrap form build <entry.nx> <sdk> <dest> names its own source.
+    if (cmd == "build") {
+      if (skip == 0) {
+        if (args.length() >= 4) { if (args[1].endsWith(".nx")) { return -1; } }
+      }
+    }
     // A file query belongs to the source's project, even after --workers.
     if (cmd == "check") {
       for (let pos = skip + 1; pos < args.length(); pos = pos + 1) {

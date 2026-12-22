@@ -107,13 +107,14 @@ class Checker {
 
   // A compound return can reach several methods on the same dependency.
   // Resolve the entire expression with the caller's signature index.
-  containsCall(nodes: List<Node>, index: int): boolean {
+  needsLowering(tokens: List<Token>, nodes: List<Node>, index: int): boolean {
     let node = nodes[index];
     if (node.kind == NodeKind.Invoke) { return true; }
     if (node.kind == NodeKind.Call) { return true; }
+    if (node.kind == NodeKind.Atom) { return tokens[node.token].kind == TokenKind.StringLiteral; }
     if (node.kind != NodeKind.Binary) { return false; }
-    if (this.containsCall(nodes, node.left)) { return true; }
-    return this.containsCall(nodes, node.right);
+    if (this.needsLowering(tokens, nodes, node.left)) { return true; }
+    return this.needsLowering(tokens, nodes, node.right);
   }
 
   // Keep the literal-only path for a direct injected return. Calls with
@@ -140,10 +141,10 @@ class Checker {
 
   method(graph: SourceGraph, file: int, name: string, values: List<CheckedValue>): int {
     let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
-    return this.configured(graph, file, name, values, 1, false, cache);
+    return this.configured(graph, file, name, values, 1, false, cache, false);
   }
 
-  configured(graph: SourceGraph, file: int, name: string, values: List<CheckedValue>, workers: int, timed: boolean, cache: CheckedBodies): int {
+  configured(graph: SourceGraph, file: int, name: string, values: List<CheckedValue>, workers: int, timed: boolean, cache: CheckedBodies, preserveCalls: boolean): int {
     if (file == 0) {
       if (this.scopes.check(graph) == false) { return -1; }
       let app = this.application.check(graph, values);
@@ -203,16 +204,18 @@ class Checker {
         if (nodes[first.left].kind == NodeKind.Call) { useBody = true; }
         if (file == 0) {
           if (nodes[first.left].kind == NodeKind.Binary) {
-            if (this.containsCall(nodes, first.left)) { useBody = true; }
+            if (this.needsLowering(tokens, nodes, first.left)) { useBody = true; }
           }
           if (nodes[first.left].kind == NodeKind.Invoke) {
-            if (nodes[body].left < 0) {
+            // Folding away a call also loses its declared dependencies.
+            if (preserveCalls) { useBody = true; }
+            else { if (nodes[body].left < 0) {
               let folded = this.projection.fold(graph, first.left);
               if (folded != "") {
                 values.add(new CheckedValue { typeName: "string", op: folded, left: -1, right: -1, binary: BinaryOp.None });
                 return values.length() - 1;
               }
-            }
+            } }
             if (this.needsBody(graph, tokens, nodes, members, nodes[first.left])) { useBody = true; }
           }
         }
@@ -270,7 +273,11 @@ class Checker {
           console.log("method jobs", count, "linear plans", plans.length(), "body plans", bodies, "operand steps", operands, "worker limit", workers, "load records", records.length());
         }
       }
+      // Inlining a task before dependency checking erases the callee's contract.
+      let jobLimit = 16;
+      if (preserveCalls) { jobLimit = 0; }
       let signatures = new SignatureIndex {
+        jobLimit: jobLimit,
         plans: plans, code: code, records: records,
         starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
       };

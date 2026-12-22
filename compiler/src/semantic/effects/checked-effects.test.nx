@@ -1,0 +1,19 @@
+import { CheckedEffects } from './checked-effects.nx';
+import { Expect, Test } from '@naxus/test';
+
+class CheckedEffectsTest {
+  constructor(private effects: CheckedEffects) {}
+
+  @Test("dependency classification uses typed operations and the selected host")
+  operations() {
+    Expect.equal(this.effects.needs("text:concat", false), "|heap|runtime|");
+    Expect.equal(this.effects.needs("threads:spawn", false), "|os|heap|runtime|");
+    Expect.equal(this.effects.needs("rx:subscribe:self", false), "|heap|runtime|");
+    Expect.equal(this.effects.needs("text:concat", true), "|heap|");
+    Expect.equal(this.effects.needs("binary", false), "");
+    Expect.equal(this.effects.needs("log", false), "|os|");
+    Expect.equal(this.effects.needs("log", true), "");
+    Expect.equal(this.effects.needs("c:call:read", false), "|os|heap|runtime|");
+    Expect.equal(this.effects.display("Worker.work$.int"), "Worker.work");
+  }
+}

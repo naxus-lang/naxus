@@ -1,0 +1,14 @@
+import { Test, Expect } from '@naxus/test';
+import { JsEmitter } from './js-emitter.nx';
+
+class JsEmitterTest {
+  constructor(private js: JsEmitter) {}
+
+  @Test("quotes data without evaluating JavaScript syntax")
+  literals() {
+    Expect.equal(this.js.quote(""), '""');
+    Expect.equal(this.js.quote('a"b'), '"a\"b"');
+    Expect.equal(this.js.quote("日本語"), '"日本語"');
+    Expect.equal(this.js.quote("\n"), '"\\n"');
+  }
+}

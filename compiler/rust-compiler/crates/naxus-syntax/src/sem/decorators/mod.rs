@@ -1,4 +1,4 @@
-//! コンパイル時デコレータ基盤（組み込みは `@decorator()` のみ）。
+//! コンパイル時デコレータ基盤（依存制約は effects で処理）。
 
 pub(crate) mod class_rules;
 mod compose;
@@ -56,7 +56,7 @@ pub struct DecoratorApplication {
 #[derive(Debug, Clone, Default)]
 pub struct DecoratorArtifacts {
     pub server: Option<String>,
-    pub restrictions: HashMap<String, String>,
+    pub requirements: HashMap<(String, String), Vec<String>>,
     pub regions: bool,
     pub allocation_errors: bool,
     pub provider_subscriptions: bool,
@@ -100,23 +100,6 @@ pub(crate) fn process_decorators(
     let used = compose::plan(classes, &applications, definitions, &mut artifacts)?;
     for app in &applications {
         let meta = &definitions[&app.decorator_name].meta;
-        if let Some(effect) = meta.get("forbid") {
-            let name = match &app.site {
-                DecoratorSite::Class { class_name } | DecoratorSite::Method { class_name, .. } => {
-                    class_name
-                }
-                _ => return Err("依存制約は class またはメソッドに指定してください".into()),
-            };
-            if classes[name].kind != crate::ast::DeclKind::Class
-                || !matches!(effect.as_str(), "heap" | "runtime" | "os")
-                || !app.args.is_empty()
-            {
-                return Err(format!("{}: 依存制約の指定が不正です", app.decorator_name));
-            }
-            artifacts
-                .restrictions
-                .insert(app.decorator_name.clone(), effect.clone());
-        }
         if let Some(role) = meta.get("layout") {
             let DecoratorSite::Struct { struct_name } = &app.site else {
                 return Err("配置指定は struct 専用です".into());

@@ -1,0 +1,115 @@
+import { DependencyContract } from './dependency-contract.nx';
+import { NativeBindings } from '../body/native-bindings.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+
+// A missing annotation infers effects. An explicit empty list promises purity
+// with respect to the three tracked dependencies. Visit original declarations
+// before removing the compile-time attribute from the request-local tree.
+class Requirements {
+  constructor(private bindings: NativeBindings, private diagnostics: Diagnostics) {}
+
+  fail(g: SourceGraph, f: int, n: int, reason: string): boolean {
+    let pos = 0;
+    let key = g.nodeAt(f, n).token;
+    if (key >= 0) { pos = g.tokenAt(f, key).start; }
+    this.diagnostics.error(g, f, pos, "NX2620 @Requires: " + reason);
+    return false;
+  }
+
+  inner(g: SourceGraph, f: int, n: int): int {
+    if (g.nodeAt(f, n).kind == NodeKind.Decorated) { return g.nodeAt(f, n).right; }
+    return n;
+  }
+
+  declared(g: SourceGraph, f: int, n: int): string {
+    let item = g.nodeAt(f, n);
+    if (item.kind != NodeKind.Decorated) { return ""; }
+    let result = "";
+    for (let p = item.left; p >= 0; p = g.nodeAt(f, p).left) {
+      let attr = g.nodeAt(f, p).right;
+      if (g.wordAt(f, attr) == "Requires") {
+        let args = g.nodeAt(f, attr).left;
+        if (args < 0) { return "!"; }
+        if (result != "") { return "!"; }
+        result = "|";
+        for (let a = g.nodeAt(f, args).left; a >= 0; a = g.nodeAt(f, a).left) {
+          let arg = g.nodeAt(f, a).right;
+          let value = g.nodeAt(f, arg);
+          if (value.kind != NodeKind.Atom) { return "!"; }
+          if (g.tokenAt(f, value.token).kind != TokenKind.StringLiteral) { return "!"; }
+          let raw = g.wordAt(f, arg);
+          let key = raw.substring(1, raw.length() - 1);
+          if (key != "os") { if (key != "heap") { if (key != "runtime") { return "!"; } } }
+          if (result.contains("|" + key + "|")) { return "!"; }
+          result = result + key + "|";
+        }
+      }
+    }
+    return result;
+  }
+
+  missing(allowed: string, needs: string): string {
+    if (allowed == "") { return ""; }
+    if (needs.contains("|os|")) { if (allowed.contains("|os|") == false) { return "os"; } }
+    if (needs.contains("|heap|")) { if (allowed.contains("|heap|") == false) { return "heap"; } }
+    if (needs.contains("|runtime|")) { if (allowed.contains("|runtime|") == false) { return "runtime"; } }
+    return "";
+  }
+
+  symbol(g: SourceGraph, f: int, root: int, index: int): string {
+    let signature = g.nodeAt(f, g.nodeAt(f, index).left);
+    let suffix = "";
+    if (signature.left >= 0) {
+      let nodes = g.nodes(f);
+      let tokens = g.tokens(f);
+      for (let p = signature.left; p >= 0; p = nodes[p].left) {
+        let param = nodes[nodes[p].right];
+        let ty = this.bindings.typeName(g.source(f), tokens, nodes, param.left);
+        suffix = "." + g.symbol(f, ty) + suffix;
+      }
+    }
+    return g.symbol(f, g.wordAt(f, root)) + "." + g.wordAt(f, index) + "$" + suffix;
+  }
+
+  collect(g: SourceGraph, js: boolean, contracts: List<DependencyContract>): boolean {
+    let files = new List<int> {};
+    for (let f = 0; f < g.size(); f = f + 1) {
+      if (g.source(f).contains("Requires")) {
+        let outer = g.declarationRoot(f);
+        let root = this.inner(g, f, outer);
+        if (g.nodeAt(f, root).kind == NodeKind.Class) {
+          files.add(f);
+          let parent = this.declared(g, f, outer);
+          if (parent == "!") { return this.fail(g, f, root, "expected unique os, heap, runtime strings"); }
+          if (js) { if (parent.contains("|os|")) { return this.fail(g, f, root, "os unavailable for js"); } }
+          for (let p = g.nodeAt(f, root).left; p >= 0; p = g.nodeAt(f, p).left) {
+            let member = g.nodeAt(f, p).right;
+            let index = this.inner(g, f, member);
+            let allowed = this.declared(g, f, member);
+            if (allowed == "!") { return this.fail(g, f, index, "expected unique os, heap, runtime strings"); }
+            if (allowed == "") { allowed = parent; }
+            if (allowed != "") {
+              if (js) { if (allowed.contains("|os|")) { return this.fail(g, f, index, "os unavailable for js"); } }
+              if (this.missing(parent, allowed) != "") { return this.fail(g, f, index, "method exceeds class contract"); }
+              let kind = g.nodeAt(f, index).kind;
+              let callable = kind == NodeKind.Method;
+              if (kind == NodeKind.AsyncMethod) { callable = true; }
+              if (kind == NodeKind.Generator) { callable = true; }
+              if (callable) {
+                let name = this.symbol(g, f, root, index);
+                contracts.add(new DependencyContract { symbol: name, file: f, node: index, allowed: allowed });
+              } else {
+                if (kind != NodeKind.Constructor) { if (kind != NodeKind.Property) { return this.fail(g, f, index, "unsupported constrained member"); } }
+              }
+            }
+          }
+        }
+      }
+    }
+    for (let i = 0; i < files.length(); i = i + 1) { g.consumeRequirements(files[i]); }
+    return true;
+  }
+}

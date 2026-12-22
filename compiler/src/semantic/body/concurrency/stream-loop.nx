@@ -39,7 +39,7 @@ object StreamLoop {
       return request.next(EvaluationAction.Block, nodes[nodes[index].right].left, this.depth + 1);
     }
     scope.rewind(this.saved);
-    let streams = new JobExpansion { limit: 16 };
+    let streams = new JobExpansion { limit: operators.expansionLimit() };
     let forwarded = streams.forwardStream(out, this.group, this.stream, this.slot);
     if (forwarded >= 0) { return request.done(forwarded); }
     let reads = new LoopReads { start: this.start };

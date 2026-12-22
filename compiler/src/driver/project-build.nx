@@ -34,6 +34,7 @@ class ProjectBuild {
       let dir = this.profile(options, mode);
       if (this.tree(root, dir, 0) == false) { return 1; }
       targets.add(root + "/" + dir + "/" + name);
+      targets.add(root + "/" + dir + "/main.mjs");
       targets.add(root + "/" + this.manifest.cache(options) + "/native-" + mode);
     }
     if (this.tree(root, this.manifest.cache(options), 0) == false) { return 1; }

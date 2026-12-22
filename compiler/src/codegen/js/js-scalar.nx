@@ -1,0 +1,63 @@
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+
+class JsScalar {
+  scalar(kind: string): boolean {
+    if (kind == "int") { return true; }
+    if (kind == "double") { return true; }
+    if (kind == "boolean") { return true; }
+    if (kind == "string") { return true; }
+    return false;
+  }
+
+  operator(op: BinaryOp): string {
+    if (op == BinaryOp.Add) { return "+"; }
+    if (op == BinaryOp.Subtract) { return "-"; }
+    if (op == BinaryOp.Multiply) { return "*"; }
+    if (op == BinaryOp.Divide) { return "/"; }
+    if (op == BinaryOp.Remainder) { return "%"; }
+    if (op == BinaryOp.Less) { return "<"; }
+    if (op == BinaryOp.LessEqual) { return "<="; }
+    if (op == BinaryOp.Greater) { return ">"; }
+    if (op == BinaryOp.GreaterEqual) { return ">="; }
+    if (op == BinaryOp.Equal) { return "==="; }
+    if (op == BinaryOp.NotEqual) { return "!=="; }
+    return "";
+  }
+
+  literal(v: CheckedValue): string {
+    if (v.typeName == "boolean") {
+      if (v.op == "true") { return "true"; }
+      if (v.op == "false") { return "false"; }
+      return "";
+    }
+    if (v.typeName != "int") { if (v.typeName != "double") { return ""; } }
+    let text = v.op;
+    if (text.length() == 0) { return ""; }
+    for (let i = 0; i < text.length(); i = i + 1) {
+      let c = text.codePointAt(i);
+      if (c < 48) {
+        if (c != 46) { return ""; }
+        if (v.typeName != "double") { return ""; }
+      }
+      if (c > 57) { return ""; }
+    }
+    if (v.typeName == "int") { return "BigInt.asIntN(64, BigInt('" + text + "'))"; }
+    return "Number('" + text + "')";
+  }
+
+  binary(v: CheckedValue, kind: string, a: string, b: string): string {
+    let op = this.operator(v.binary);
+    let expression = a + " " + op + " " + b;
+    if (v.typeName == "int") {
+      if (op == "/") { return "divide(" + a + ", " + b + ", false)"; }
+      if (op == "%") { return "divide(" + a + ", " + b + ", true)"; }
+      return "BigInt.asIntN(64, " + expression + ")";
+    }
+    if (kind == "double") {
+      if (op == "!==") { expression = "(" + a + " < " + b + " || " + a + " > " + b + ")"; }
+      if (v.typeName == "double") { return "Number(" + expression + ")"; }
+    }
+    return expression;
+  }
+}

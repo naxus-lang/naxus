@@ -329,7 +329,7 @@ static void driver_cleanup(void) {
     while (driver_stages) {
         DriverStage *s = driver_stages;
         driver_stages = s->next;
-        const char *items[] = {"main.ll", "main.o", "naxus", "new.stamp",
+        const char *items[] = {"main.ll", "main.mjs", "main.o", "naxus", "new.stamp",
                                "main.nx", "suite", "catalog", "stdout", "stderr", "coverage", "settings", "probes", "response", "status", ".naxus-units"};
         for (size_t n = 0; n < sizeof items / sizeof items[0]; n++) {
             char p[PATH_MAX];
@@ -646,6 +646,7 @@ int64_t nx_bootstrap_fs(const NaxusString *action, const NaxusString *file,
     if (!strcmp(op, "executable")) return access(a, X_OK) != 0;
     if (!strcmp(op, "same-input")) return !driver_same_input(a, b);
     if (!strcmp(op, "owned")) return driver_owned(a, stamp) < 0;
+    if (!strcmp(op, "publish-js")) return driver_publish(a, b, "main.mjs", NULL);
     if (!strcmp(op, "publish")) return driver_publish(a, b, index ? "main.ll" : "naxus", NULL);
     if (!strcmp(op, "clean")) {
         int prior = driver_owned(a, stamp);

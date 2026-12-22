@@ -45,6 +45,9 @@ with TemporaryDirectory() as temp:
     sdk = nx.resolve().parents[1]
     assert not (sdk/'stdlib').exists()
     assert {p.name for p in (sdk/'packages').iterdir()} == {'@naxus'}
+    for module in (sdk/'packages/@naxus').iterdir():
+        if module.is_dir():
+            assert 'type = "module"' in (module/'naxus.toml').read_text(), module
     for name in ('http/controller.nx', 'http/http-options.nx', 'orm/async/pool.c'):
         assert (sdk/'packages/@naxus'/name).is_file(), name
     # The ORM moved one directory deeper in M25.3. Verify its relative
@@ -60,6 +63,8 @@ with TemporaryDirectory() as temp:
     assert run(server, '--version') == f'naxus-lsp {version}'
     assert (sdk/'licenses/naxus-lsp/LICENSE').is_file()
     if published:
+        for helper in ('divide.mjs', 'format-double.mjs'):
+            assert (sdk/'runtime/js'/helper).is_file()
         assert 'doctor: OK' in run(nx, 'doctor')
         assert run(sdk/'bin/naxus-pm', '--version') == f'pm {version}'
         for mode in ('off', 'fresh', 'reuse'):

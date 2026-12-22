@@ -1,0 +1,8 @@
+class App {
+  @Requires("heap")
+  run() {
+    let name = "Naxus";
+    console.log("Hello, " + name + "!");
+    return 0.0;
+  }
+}

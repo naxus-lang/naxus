@@ -23,7 +23,7 @@ class ObserverFrameTest {
     scope.bind("item", 7);
     scope.bind("other", 8);
     let frame = new ObserverFrame { index: 2, start: -1, saved: 0, outer: new List<Local> {} };
-    let ops = new BodyOperators { reason: "" };
+    let ops = new BodyOperators { reason: "", jobLimit: 16 };
     let out = new List<CheckedValue> {};
     Expect.equal(frame.enter(nodes, syntax, scope, ops, out), 0);
     Expect.equal(scope.lookup("item"), 0);

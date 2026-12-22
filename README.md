@@ -32,8 +32,12 @@ python3 -B compiler/scripts/bootstrap/build-workspace.py "$SEED" "$DEST"
 "$DEST/bin/naxus" --package pm build --release
 python3 -B compiler/scripts/bootstrap/test-workspace.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-driver.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 ```
 
+
+The [JavaScript example](compiler/examples/js/) sets `target = "js"` in the application manifest and emits an ES module that joins and prints strings.
 
 At the root, `check`, `build` and `test` run applicable tasks in dependency order. Inside a package, they target that package. Use `--package pm...` to include its dependencies or `--package ...compiler` to include consumers of the compiler. Repeat `--package` to combine selections. Put `--dry` before the command to preview the order.
 

@@ -68,10 +68,17 @@ impl Output {
     fn check_contracts(self, di: &ResolvedDi, graph: &HashMap<&str, &str>) -> Result<(), String> {
         for c in di.classes.values() {
             for m in &c.methods {
-                for d in c.decorators.iter().chain(&m.decorators) {
-                    let Some(effect) = di.decorator_artifacts.restrictions.get(&d.name) else {
+                let Some(deps) = di
+                    .decorator_artifacts
+                    .requirements
+                    .get(&(c.name.clone(), m.name.clone()))
+                else {
+                    continue;
+                };
+                for effect in ["os", "heap", "runtime"] {
+                    if deps.iter().any(|d| d == effect) {
                         continue;
-                    };
+                    }
                     let plain = method_symbol(&c.name, &m.name);
                     let entry = entry::symbol(di, &c.name, &m.name);
                     for symbol in [Some(&plain), (plain != entry).then_some(&entry)]
@@ -85,7 +92,7 @@ impl Output {
                             if self.allowed(effect, sym, di) {
                                 Ok(())
                             } else {
-                                Err(format!("@{}() の依存制約違反: {sym}", d.name))
+                                Err(format!("@Requires() の依存制約違反 ({effect}): {sym}"))
                             }
                         })?;
                     }
@@ -144,7 +151,7 @@ impl Output {
                 }
             }
         }
-        if !di.decorator_artifacts.restrictions.is_empty() {
+        if !di.decorator_artifacts.requirements.is_empty() {
             self.check_contracts(di, &graph)?;
         }
         let live = trace(&graph, root, |sym| {

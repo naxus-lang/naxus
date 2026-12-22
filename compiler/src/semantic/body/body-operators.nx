@@ -12,6 +12,9 @@ import { Member } from './member.nx';
 
 object BodyOperators {
   private reason: string;
+  private jobLimit: int;
+
+  expansionLimit(): int { return this.jobLimit; }
 
   message(): string { return this.reason; }
 

@@ -49,7 +49,7 @@ object TaskGroup {
     let start = this.start;
     let limit = this.limit;
     let one = this.one;
-    let projections = new JobExpansion { limit: 16 };
+    let projections = new JobExpansion { limit: ops.expansionLimit() };
     let projected = projections.projectJob(out, group, addr, job);
     ops.emit(out, "int", "store", counter, ops.binary(out, "int", BinaryOp.Add, pos, one));
     ops.emit(out, "void", "repeat", start, -1);

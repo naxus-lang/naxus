@@ -119,6 +119,6 @@ mise.local.toml
 
 /target
 /.naxus/
-/scripts/__pycache__/
-/naxus-compiler/.naxus/
-/naxus-compiler/out/
+__pycache__/
+/compiler/.naxus/
+/compiler/out/

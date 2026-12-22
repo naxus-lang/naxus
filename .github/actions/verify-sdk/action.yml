@@ -3,29 +3,16 @@ description: Build and test the source preview and the exact macOS archive for m
 runs:
   using: composite
   steps:
-    - name: Check out the matching language server and extension
-      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-      with:
-        repository: naxus-lang/naxus-lsp
-        ref: 3a3c605715ad7f22694c9512eb4fdeda7ff54f55
-        path: naxus-lsp
-        persist-credentials: false
-    - name: Point the pinned pre-migration LSP at this workspace
-      shell: bash
-      working-directory: naxus-lsp
-      run: |
-        sed 's|../naxus-compiler/crates/naxus-syntax|../naxus-compiler/rust-compiler/crates/naxus-syntax|' Cargo.toml > Cargo.toml.new
-        mv Cargo.toml.new Cargo.toml
     - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
       with:
         node-version: '24'
         package-manager-cache: false
     - name: Install locked extension dependencies
       shell: bash
-      working-directory: naxus-lsp/editors/vscode
+      working-directory: naxus/tools/lsp/editors/vscode
       run: npm ci --ignore-scripts --no-audit --no-fund
     - name: Install prerequisites
-      working-directory: naxus-compiler
+      working-directory: naxus
       shell: bash
       run: |
         test "$(uname -m)" = arm64
@@ -34,11 +21,11 @@ runs:
         mise install
         mise run doctor
     - name: Compiler and diagnostics
-      working-directory: naxus-compiler
+      working-directory: naxus
       shell: bash
       run: |
-        mise exec -- cargo build --locked
-        mise exec -- cargo test --workspace --locked
+        mise exec -- cargo build --manifest-path compiler/Cargo.toml --locked
+        mise exec -- cargo test --manifest-path compiler/Cargo.toml --workspace --locked
         mise run check-architecture
         mise run check-frontend
         mise run check-build-id
@@ -47,16 +34,17 @@ runs:
         mise run check-self-hosting
         mise run survey-compat -- "$(mktemp -d)/compat.json"
     - name: Source preview
-      working-directory: naxus-compiler
+      working-directory: naxus
       shell: bash
       run: |
         mise run aot | tee "$RUNNER_TEMP/di.log"
         grep -Fx naxus "$RUNNER_TEMP/di.log"
+        cd compiler
         python3 -B scripts/build-web.py examples/web/main.nx -o out/web/app
         python3 -B scripts/preview-health.py out/web/app
         python3 -B scripts/check-preview.py
     - name: Install the packaged SDK with isolated mise and test project commands
-      working-directory: naxus-compiler
+      working-directory: naxus
       shell: bash
       run: |
         rustup component add rust-docs --toolchain 1.88.0

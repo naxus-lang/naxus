@@ -1,0 +1,21 @@
+import { CheckedBodies } from '../semantic/body/checked-bodies.nx';
+import { SyntaxImage } from '../project/syntax-image.nx';
+import { SyntaxCache } from '../source/syntax-cache.nx';
+import { Loader } from '../source/loader.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { Checker } from '../semantic/checker.nx';
+import { CheckedValue } from '../ir/checked-value.nx';
+
+// Each invocation owns its graph and checked values. Only validated local
+// syntax and relocatable scalar bodies can cross the request boundary.
+class Analysis {
+  constructor(private loader: Loader, private checker: Checker) {}
+
+  load(graph: SourceGraph, entry: string, packages: string, options: List<string>, syntax: SyntaxCache, image: SyntaxImage): boolean {
+    return this.loader.configured(graph, entry, packages, 0, options, syntax, image) >= 0;
+  }
+
+  check(graph: SourceGraph, values: List<CheckedValue>, workers: int, timed: boolean, cache: CheckedBodies): int {
+    return this.checker.configured(graph, 0, "run", values, workers, timed, cache);
+  }
+}

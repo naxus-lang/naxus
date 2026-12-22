@@ -1,0 +1,159 @@
+import { RemoteRegistry } from '../registry/remote-registry.nx';
+import { PackageGraph } from 'compiler/project/package-graph';
+import { PackageImporter } from '../install/package-importer.nx';
+import { Files } from '@naxus/io/files';
+import { Host } from 'compiler/native/host';
+import { Manifest } from 'compiler/project/manifest';
+import { Versions } from 'compiler/project/versions';
+import { PackageStore } from 'compiler/project/package-store';
+
+class PackageResolver {
+  constructor(private remote: RemoteRegistry, private graph: PackageGraph, private importer: PackageImporter, private config: Manifest, private store: PackageStore, private versions: Versions, private files: Files, private host: Host) {}
+
+  // Branch state is private until every remaining edge has been satisfied.
+  solve(root: string, prefix: string, state: List<string>, at: int, pins: List<string>, write: boolean, update: boolean, errors: List<string>, attempts: List<int>, depth: int): boolean {
+    if (depth > 128) { errors.add("package count limit"); return false; }
+    for (let i = at; i < state.length(); i = i + 2) {
+      let key = state[i];
+      if (key.startsWith("need/")) {
+        let name = key.substring(key.indexOf(":") + 1, key.length());
+        let rule = state[i + 1];
+        let selected = this.config.get(state, "version/" + name, "");
+        if (selected != "") {
+          if (this.versions.matches(rule, selected) == false) {
+            errors.add("conflict " + key + " " + rule + " selected " + selected);
+            return false;
+          }
+        } else {
+          let url = this.config.get(state, "/remote", "");
+          let dir = root + "/" + prefix + name;
+          let pin = this.config.get(pins, name, "");
+          let prior = pin;
+          if (update) { pin = ""; }
+          let choices = new List<string> {};
+          if (this.host.perform("tree", root, prefix + name, 0) != 0) { errors.add("invalid package path " + name); return false; }
+          if (pin != "") {
+            let fixed = pin.substring(0, pin.indexOf(" "));
+            if (this.versions.matches(rule, fixed) == false) {
+              errors.add("conflict " + name + " " + rule + " locked " + fixed);
+              return false;
+            }
+            choices.add(fixed);
+          } else {
+            if (write == false) { errors.add("missing lock " + name + " " + rule); return false; }
+            if (url != "") {
+              if (this.remote.index(url, root, name) == false) {
+                errors.add("invalid registry index " + name);
+                // Transport failures invalidate the whole search, including prior branches.
+                attempts[0] = -1;
+                return false;
+              }
+            }
+            if (this.host.perform("directory", dir, "", 0) == 0) { this.store.candidates(dir, rule, choices); }
+          }
+          if (choices.length() == 0) { errors.add("offline missing " + name + " " + rule); return false; }
+          for (let j = 0; j < choices.length(); j = j + 1) {
+            // Count attempts across all branches, including failed selections.
+            if (attempts[0] >= 4096) {
+              if (attempts[0] == 4096) { errors.add("package search limit (4096 candidates)"); attempts[0] = 4097; }
+              return false;
+            }
+            attempts[0] = attempts[0] + 1;
+            let version = choices[j];
+            let path = dir + "/" + version;
+            if (url != "") {
+              if (this.remote.fetch(url, root, name, version) == false) {
+                errors.add("invalid registry package " + name + " " + version);
+                // Transport failures invalidate the whole search, including prior branches.
+                attempts[0] = -1;
+                return false;
+              }
+            }
+            let branch = new List<string> {};
+            this.graph.copy(state, 0, branch);
+            let expected = "";
+            if (prior.startsWith(version + " ")) { expected = prior; }
+            if (this.graph.select(name, version, path, expected, branch, errors)) {
+              if (this.solve(root, prefix, branch, i + 2, pins, write, update, errors, attempts, depth + 1)) {
+                this.graph.copy(branch, state.length(), state);
+                return true;
+              }
+              if (attempts[0] < 0) { return false; }
+            }
+          }
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  resolve(project: string, options: List<string>, dev: boolean, write: boolean, update: boolean): boolean {
+    let state = new List<string> {};
+    if (this.graph.all(project, options, state) == false) { return false; }
+    let root = this.config.storage(options);
+    let file = root + "/naxus.lock";
+    let registry = this.config.get(options, "/registry", "");
+    let pins = new List<string> {};
+    if (this.host.exists(file)) {
+      let text = this.files.readText(file);
+      if (this.graph.pins(text, pins) == false) { console.log("invalid naxus.lock"); return false; }
+      let prior = this.graph.registry(text.substring(0, text.indexOf(this.host.line())));
+      if (prior != "") {
+        if (this.config.get(options, "/mirror", "") != "") {
+          if (registry != prior) { console.log("registry mismatch", prior); return false; }
+        }
+        registry = prior;
+      }
+    }
+    let errors = new List<string> {};
+    let attempts = new List<int> {};
+    attempts.add(0);
+    let search = write;
+    if (update) { search = true; }
+    let mirror = this.config.get(options, "/mirror", "");
+    let base = root;
+    let prefix = ".naxus/packages/";
+    if (mirror != "") { base = mirror; prefix = ""; }
+    state.add("/remote");
+    state.add(this.config.get(options, "/remote", ""));
+    let ok = this.solve(base, prefix, state, 0, pins, search, update, errors, attempts, 0);
+    if (ok == false) {
+      if (errors.length() > 0) { console.log(errors[errors.length() - 1]); }
+      return false;
+    }
+    if (write) {
+      if (mirror != "") { if (this.importer.install(root, state) == false) { return false; } }
+      let text = "naxus-lock-v1 .naxus/packages";
+      if (registry != "") { text = text + " " + registry; }
+      text = text + this.host.line();
+      for (let i = 0; i < state.length(); i = i + 2) {
+        let key = state[i];
+        if (key.startsWith("locked/")) { text = text + key.substring(7, key.length()) + " " + state[i + 1] + this.host.line(); }
+      }
+      this.files.replaceText(file, text);
+    }
+    if (update) { if (write == false) { this.changes(pins, state); } }
+    this.graph.copy(state, 0, options);
+    return true;
+  }
+
+  changes(pins: List<string>, state: List<string>): void {
+    for (let i = 0; i < state.length(); i = i + 2) {
+      let key = state[i];
+      if (key.startsWith("version/")) {
+        let name = key.substring(8, key.length());
+        let prior = this.config.get(pins, name, "");
+        let old = "-";
+        if (prior != "") { old = prior.substring(0, prior.indexOf(" ")); }
+        if (old != state[i + 1]) { console.log(name + " " + old + " -> " + state[i + 1]); }
+      }
+    }
+    for (let j = 0; j < pins.length(); j = j + 2) {
+      if (this.config.get(state, "version/" + pins[j], "") == "") {
+        let data = pins[j + 1];
+        console.log(pins[j] + " " + data.substring(0, data.indexOf(" ")) + " -> -");
+      }
+    }
+  }
+}

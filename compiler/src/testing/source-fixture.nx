@@ -1,0 +1,17 @@
+import { Host } from '../native/host.nx';
+import { Lexer } from '../syntax/lexer/lexer.nx';
+import { Parser } from '../syntax/parser/parser.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+
+// Supply the same parsed input and line separator used by compiler requests.
+class SourceFixture {
+  constructor(private host: Host, private lexer: Lexer, private parser: Parser) {}
+
+  line(): string { return this.host.line(); }
+
+  main(graph: SourceGraph, code: string): void {
+    let tokens = this.lexer.tokenize(code);
+    graph.begin("main.nx", "/main.nx", code);
+    graph.remember(tokens, this.parser.parse(tokens));
+  }
+}

@@ -1,0 +1,28 @@
+import { Test, Expect } from '@naxus/test';
+import { PackagePlan } from './package-plan.nx';
+
+class PackagePlanTest {
+  constructor(private plan: PackagePlan) {}
+
+  @Test("dependency and dependent selections share results without expanding siblings")
+  closure() {
+    let members = new List<string> {};
+    members.add("app"); members.add("/app");
+    members.add("lib"); members.add("/lib");
+    members.add("core"); members.add("/core");
+    members.add("other"); members.add("/other");
+    let edges = new List<int> {};
+    edges.add(0); edges.add(2);
+    edges.add(2); edges.add(4);
+    edges.add(6); edges.add(4);
+    let selected = new List<int> {};
+    for (let i = 0; i < members.length(); i = i + 1) { selected.add(0); }
+    Expect.equal(this.plan.select(members, edges, "lib...", selected), true);
+    Expect.equal(selected[0], 0);
+    Expect.equal(selected[2], 1);
+    Expect.equal(selected[4], 1);
+    Expect.equal(this.plan.select(members, edges, "...lib", selected), true);
+    Expect.equal(selected[0], 1);
+    Expect.equal(selected[6], 0);
+  }
+}

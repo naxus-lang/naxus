@@ -1,0 +1,37 @@
+import { Files } from '@naxus/io/files';
+import { Host } from '../native/host.nx';
+import { Manifest } from '../project/manifest.nx';
+import { Numbers } from '../codegen/llvm/numbers.nx';
+import { TokenTags } from '../syntax/lexer/token-tags.nx';
+import { NodeStream } from '../syntax/ast/node-stream.nx';
+import { SyntaxImage } from '../project/syntax-image.nx';
+
+class SyntaxStore {
+  constructor(private host: Host, private config: Manifest, private files: Files, private numbers: Numbers, private tokens: TokenTags, private nodes: NodeStream) {}
+
+  open(image: SyntaxImage, compiler: string, options: List<string>): boolean {
+    if (this.host.perform("pack-reset", "", "", 0) != 0) { return false; }
+    if (compiler == "") { return false; }
+    let root = this.config.storage(options);
+    if (this.host.perform("tree", root, this.config.cache(options), 0) != 0) { return false; }
+    let file = root + "/" + this.config.cache(options) + "/syntax";
+    if (this.host.perform("owned", file, "", 0) != 0) { return false; }
+    let prior = "";
+    if (this.host.exists(file)) { prior = this.files.readText(file); }
+    return image.open("syntax-v1-" + compiler, prior, this.tokens.tags(), this.nodes.tags());
+  }
+
+  publish(image: SyntaxImage, count: int, options: List<string>): boolean {
+    if (this.config.get(options, "/explain-cache", "") != "") {
+      console.log("syntax reused " + this.numbers.decimal(image.reused()) + " parsed " + this.numbers.decimal(count - image.reused()));
+    }
+    if (image.dirty() == false) { return true; }
+    let root = this.config.storage(options);
+    if (this.host.perform("tree", root, this.config.cache(options), 1) != 0) { return false; }
+    let dir = root + "/" + this.config.cache(options);
+    let stage = this.host.info("stage", dir);
+    if (stage == "") { return false; }
+    this.files.writeText(stage + "/naxus", image.content());
+    return this.host.perform("publish", dir + "/syntax", stage, 0) == 0;
+  }
+}

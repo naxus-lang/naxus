@@ -1,0 +1,151 @@
+import { DirectInputs } from './direct-inputs.nx';
+import { IrCache } from './ir-cache.nx';
+import { SemanticStore } from './semantic-store.nx';
+import { CheckedBodies } from '../semantic/body/checked-bodies.nx';
+import { SyntaxImage } from '../project/syntax-image.nx';
+import { SyntaxStore } from './syntax-store.nx';
+import { Diagnostic } from '../diagnostic/diagnostic.nx';
+import { Node } from '../syntax/ast/node.nx';
+import { Token } from '../syntax/lexer/token.nx';
+import { Declaration } from '../source/declaration.nx';
+import { ImportEdge } from '../source/import-edge.nx';
+import { AnalysisPolicy } from './analysis-policy.nx';
+import { Host } from '../native/host.nx';
+import { SyntaxCache } from '../source/syntax-cache.nx';
+import { Inspection } from '../cli/inspection.nx';
+import { Manifest } from '../project/manifest.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { Analysis } from '../analysis/analysis.nx';
+import { CheckedValue } from '../ir/checked-value.nx';
+import { DiagnosticRenderer } from '../cli/diagnostic-renderer.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { SourceFingerprint } from './source-fingerprint.nx';
+import { Editor } from '../analysis/editor.nx';
+import { FrontResult } from './front-result.nx';
+
+// Both entry points borrow the syntax cache. All other graph state belongs
+// to this invocation, including overlays, import indices and diagnostics.
+class FrontEnd {
+  constructor(private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private host: Host, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
+
+  finished(status: int): FrontResult {
+    return new FrontResult { status: status, root: -1, key: "", cached: "" };
+  }
+
+  validate(graph: SourceGraph, values: List<CheckedValue>, result: int, options: List<string>): int {
+    if (this.config.get(options, "/stack", "") != "") {
+      // Ordinary injected services lower to direct methods. The application
+      // runtime owns scoped providers and cannot use this placement.
+      if (values[result].op == "application") { console.log("stack DI unavailable for application runtime"); return 1; }
+    }
+    if (this.config.get(options, "/strict", "") != "") {
+      for (let f = 0; f < graph.size(); f = f + 1) {
+        let nodes = graph.nodes(f);
+        for (let n = 0; n < nodes.length(); n = n + 1) {
+          if (nodes[n].kind == NodeKind.ExternBlock) { console.log("extern disabled", graph.path(f)); return 1; }
+        }
+      }
+    }
+    return 0;
+  }
+
+  request(entry: string, packages: string, options: List<string>, syntax: SyntaxCache, values: List<CheckedValue>, command: string, file: string, cursor: int, mode: string): FrontResult {
+    let graph = new SourceGraph {
+      errors: new List<Diagnostic> {},
+      allTokens: new List<Token> {}, allNodes: new List<Node> {},
+      tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
+      paths: new List<string> {}, sources: new List<string> {}, complete: new List<int> {},
+      declarations: new List<Declaration> {}, edges: new List<ImportEdge> {},
+      inputs: new List<string> {}, inputIndex: new List<int> {}, inputFiles: new List<int> {},
+      pathIndex: new List<int> {}, declarationIndex: new List<int> {}, scoped: new List<int> {}, importIndex: new List<int> {},
+      firstImports: new List<int> {}, lastImports: new List<int> {}, nextImports: new List<int> {}
+    };
+    let image = new SyntaxImage {
+      priorRows: new List<string> {}, index: new List<int> {}, state: 0,
+      tokenTags: new List<Token> {}, nodeTags: new List<Node> {}, hits: 0
+    };
+    let timed = false;
+    if (this.config.get(options, "/timings", "") != "") { timed = true; }
+    let start = "";
+    if (timed) { start = this.host.info("clock", ""); }
+    let compiler = "";
+    let context = "";
+    if (this.config.get(options, "/cache", "") != "") {
+      if (this.config.get(options, "/entry-mode", "main") == "main") {
+        compiler = this.host.info("hash", this.host.info("self", ""));
+        context = this.fingerprint.context(packages, options, compiler);
+        if (syntax.persistent()) {
+          if (command == "compile") {
+            let verified = this.inputs.lookup(entry, context, options);
+            if (verified != "") {
+              if (timed) { console.log("timing load ns " + this.host.info("clock", start)); }
+              if (this.config.get(options, "/explain-cache", "") != "") {
+                console.log("impact none");
+                console.log("syntax skipped inputs verified");
+                console.log("semantic skipped IR hit");
+              }
+              this.ir.report(verified, options);
+              return new FrontResult { status: 0, root: -1, key: "", cached: verified };
+            }
+          }
+          this.store.open(image, compiler, options);
+        }
+      }
+    }
+    if (this.analysis.load(graph, entry, packages, options, syntax, image) == false) { return this.finished(1); }
+    if (timed) { console.log("timing load ns " + this.host.info("clock", start)); }
+    let suite = false;
+    if (this.config.get(options, "/suite", "") != "") { suite = true; }
+    let check = this.policy.needsCheck(command, mode, suite);
+    let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
+    let key = "";
+    let prior = "";
+    let records = new List<string> {};
+    if (compiler != "") {
+      key = this.fingerprint.fingerprint(graph, context, records);
+      if (key != "") {
+        if (syntax.persistent()) {
+          if (command == "compile") {
+            let module = this.ir.compiled(key, options);
+            if (module != "") {
+              if (this.config.get(options, "/explain-cache", "") != "") {
+                console.log("impact none");
+                console.log("semantic skipped IR hit");
+              }
+              if (image.enabled()) { this.store.publish(image, graph.size(), options); }
+              this.ir.report(module, options);
+              return new FrontResult { status: 0, root: -1, key: key, cached: module };
+            }
+          }
+          if (graph.hasScopedNames() == false) { prior = this.semantic.open(graph, key, records, options, cache); }
+        }
+      }
+    }
+    let result = -1;
+    if (check) {
+      let workers = this.config.number(this.config.get(options, "/workers", "1"), 64);
+      if (timed) { start = this.host.info("clock", ""); }
+      result = this.analysis.check(graph, values, workers, timed, cache);
+      if (timed) { console.log("timing check ns " + this.host.info("clock", start)); }
+      if (result < 0) { this.renderer.render(graph); return this.finished(1); }
+    }
+    if (command == "editor") {
+      if (mode == "diagnostics") { return this.finished(0); }
+      return this.finished(this.queries.query(graph, file, cursor, mode, packages));
+    }
+    if (command == "suite-check") { return this.finished(0); }
+    if (check == false) { return this.finished(this.inspection.sources(graph, command)); }
+    if (command == "graph") { return this.finished(this.inspection.graph(graph)); }
+    if (command == "layout") { return this.finished(this.inspection.layout(graph)); }
+    if (this.validate(graph, values, result, options) != 0) { return this.finished(1); }
+    if (key != "") {
+      this.fingerprint.explain(graph, key, options, records);
+      if (command == "compile") {
+        if (syntax.persistent()) { this.inputs.save(graph, key, options); }
+      }
+      if (cache.enabled()) { this.semantic.publish(cache, key, prior, graph.size(), options); }
+      if (image.enabled()) { this.store.publish(image, graph.size(), options); }
+    }
+    return new FrontResult { status: 0, root: result, key: key, cached: "" };
+  }
+}

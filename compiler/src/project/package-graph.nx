@@ -1,0 +1,216 @@
+import { Workspace } from './workspace.nx';
+import { Files } from '@naxus/io/files';
+import { Host } from '../native/host.nx';
+import { Manifest } from './manifest.nx';
+import { Versions } from './versions.nx';
+import { PackageStore } from './package-store.nx';
+
+class PackageGraph {
+  constructor(private workspace: Workspace, private config: Manifest, private store: PackageStore, private versions: Versions, private files: Files, private host: Host) {}
+
+  edges(owner: string, data: List<string>, state: List<string>, dev: boolean): string {
+    let row = "";
+    for (let i = 0; i < data.length(); i = i + 2) {
+      let key = data[i];
+      let name = "";
+      if (key.startsWith("dependencies/")) { name = key.substring(13, key.length()); }
+      if (dev) { if (key.startsWith("dev-dependencies/")) { name = key.substring(17, key.length()); } }
+      if (name != "") {
+        let rule = this.config.trim(data[i + 1]);
+        if (rule.startsWith("workspace:")) {
+          state.add("local/" + owner + ":" + name);
+          state.add("#" + rule.substring(10, rule.length()));
+        } else {
+          state.add("need/" + owner + ":" + name);
+          state.add(rule);
+          row = row + " " + name + "=" + rule;
+        }
+      }
+      if (owner != "") {
+        if (key.startsWith("paths/")) {
+          state.add("alias/" + owner + ":" + key.substring(6, key.length()));
+          state.add(data[i + 1]);
+        }
+      }
+    }
+    return row;
+  }
+
+  registry(line: string): string {
+    let prefix = "naxus-lock-v1 .naxus/packages ";
+    if (line.startsWith(prefix) == false) { return ""; }
+    let id = line.substring(prefix.length(), line.length());
+    if (this.config.validName(id) == false) { return ""; }
+    return id;
+  }
+
+  pins(text: string, pins: List<string>): boolean {
+    if (text == "") { return false; }
+    let start = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) == 10) {
+        let line = text.substring(start, i);
+        if (start == 0) {
+          if (line != "naxus-lock-v1 .naxus/packages") { if (this.registry(line) == "") { return false; } }
+        } else {
+          let space = line.indexOf(" ");
+          if (space < 1) { return false; }
+          let name = line.substring(0, space);
+          if (this.config.get(pins, name, "") != "") { return false; }
+          let data = line.substring(space + 1, line.length());
+          let end = data.indexOf(" ");
+          if (end < 1) { return false; }
+          if (this.versions.parts(data.substring(0, end)).length() != 3) { return false; }
+          if (data.length() < end + 65) { return false; }
+          pins.add(name);
+          pins.add(data);
+        }
+        start = i + 1;
+      }
+    }
+    return start == text.length();
+  }
+
+  copy(data: List<string>, start: int, result: List<string>): void {
+    for (let i = start; i < data.length(); i = i + 1) { result.add(data[i]); }
+  }
+
+  select(name: string, version: string, path: string, pin: string, state: List<string>, errors: List<string>): boolean {
+    let label = name + " " + version;
+    if (this.host.perform("directory", path, "", 0) != 0) { errors.add("offline missing " + label); return false; }
+    if (this.host.exists(path + "/naxus.toml") == false) { errors.add("offline missing manifest " + label); return false; }
+    let hash = this.store.digest(path, 0);
+    if (hash == "") { errors.add("invalid package " + label); return false; }
+    let data = new List<string> {};
+    if (this.config.read(path, data) == false) { errors.add("invalid manifest " + label); return false; }
+    let local = name.substring(name.indexOf("/") + 1, name.length());
+    if (this.config.get(data, "/name", "") != local) { errors.add("wrong name " + label); return false; }
+    if (this.config.get(data, "/version", "") != version) { errors.add("wrong version " + label); return false; }
+    let before = state.length();
+    let row = version + " " + hash + this.edges(name, data, state, false);
+    for (let i = before; i < state.length(); i = i + 2) {
+      if (state[i].startsWith("local/")) { errors.add("external workspace edge " + label); return false; }
+    }
+    if (pin != "") { if (row != pin) { errors.add("package mismatch " + label); return false; } }
+    state.add("version/" + name);
+    state.add(version);
+    state.add("package/" + name);
+    state.add(path);
+    state.add("locked/" + name);
+    state.add(row);
+    return true;
+  }
+
+
+  visit(owner: string, data: List<string>, dev: boolean, members: List<string>, state: List<string>, chain: string, depth: int): boolean {
+    if (depth > 128) { return false; }
+    let start = state.length();
+    this.edges(owner, data, state, dev);
+    let end = state.length();
+    for (let i = start; i < end; i = i + 2) {
+      if (state[i].startsWith("local/")) {
+        let id = state[i + 1];
+        if (chain.contains(id + "/")) { console.log("workspace cycle", chain + id); return false; }
+        if (this.config.get(state, "package/" + id, "") == "") {
+          let path = this.config.get(members, id.substring(1, id.length()), "");
+          if (path == "") { console.log("missing workspace member", id); return false; }
+          let child = new List<string> {};
+          if (this.config.read(path, child) == false) { return false; }
+          state.add("package/" + id);
+          state.add(path);
+          state.add("manifest/" + id);
+          state.add(this.host.info("hash", path + "/naxus.toml"));
+          if (this.visit(id, child, false, members, state, chain + id + "/", depth + 1) == false) { return false; }
+        }
+      }
+    }
+    return true;
+  }
+
+  locate(root: string, options: List<string>, members: List<string>): boolean {
+    let base = this.workspace.discover(root);
+    if (base == "") { return true; }
+    if (this.workspace.read(base, members) == false) { console.log("invalid workspace", base); return false; }
+    let name = this.config.get(options, "/name", "");
+    if (this.config.get(members, name, "") != root) {
+      if (this.config.get(options, "/root", "") == base) { console.log("select --package"); return false; }
+      return true;
+    }
+    options.add("/workspace");
+    options.add(base);
+    options.add("/cache-dir");
+    options.add(".naxus/cache/" + name);
+    options.add("/coverage-dir");
+    options.add(".naxus/coverage/" + name);
+    options.add("/out-dir");
+    options.add(".naxus/out/" + name + "/");
+    return true;
+  }
+
+  prepare(root: string, options: List<string>, dev: boolean, state: List<string>): boolean {
+    let members = new List<string> {};
+    if (this.locate(root, options, members) == false) { return false; }
+    if (this.config.get(options, "/workspace", "") == "") {
+      let empty = new List<string> {};
+      return this.visit("", options, dev, empty, state, "", 0);
+    }
+    return this.visit("", options, dev, members, state, "#" + this.config.get(options, "/name", "") + "/", 0);
+  }
+
+  // All member roots participate in a single lock. Local edges never enter the lock.
+  all(root: string, options: List<string>, state: List<string>): boolean {
+    let members = new List<string> {};
+    if (this.locate(root, options, members) == false) { return false; }
+    if (this.config.get(options, "/workspace", "") == "") {
+      let empty = new List<string> {};
+      return this.visit("", options, true, empty, state, "", 0);
+    }
+    for (let i = 0; i < members.length(); i = i + 2) {
+      let data = new List<string> {};
+      if (this.config.read(members[i + 1], data) == false) { return false; }
+      let branch = new List<string> {};
+      if (this.visit("", data, true, members, branch, "#" + members[i] + "/", 0) == false) { return false; }
+      for (let j = 0; j < branch.length(); j = j + 2) {
+        if (branch[j].startsWith("need/")) { state.add(branch[j]); state.add(branch[j + 1]); }
+      }
+    }
+    return true;
+  }
+
+  // Read only the pinned closure. Never enumerate candidates or start pm.
+  resolve(project: string, options: List<string>, dev: boolean): boolean {
+    let state = new List<string> {};
+    if (this.prepare(project, options, dev, state) == false) { return false; }
+    let root = this.config.storage(options);
+    let pins = new List<string> {};
+    let errors = new List<string> {};
+    let count = 0;
+    for (let i = 0; i < state.length(); i = i + 2) {
+      let key = state[i];
+      if (key.startsWith("need/")) {
+        if (count == 0) {
+          let file = root + "/naxus.lock";
+          if (this.host.exists(file)) {
+            if (this.pins(this.files.readText(file), pins) == false) { console.log("invalid naxus.lock"); return false; }
+          }
+        }
+        let name = key.substring(key.indexOf(":") + 1, key.length());
+        let pin = this.config.get(pins, name, "");
+        if (pin == "") { console.log("missing lock", name, state[i + 1]); return false; }
+        let version = pin.substring(0, pin.indexOf(" "));
+        if (this.versions.matches(state[i + 1], version) == false) { console.log("conflict", name, version); return false; }
+        if (this.config.get(state, "version/" + name, "") == "") {
+          if (count >= 128) { console.log("package count limit"); return false; }
+          count = count + 1;
+          if (this.host.perform("tree", root, ".naxus/packages/" + name, 0) != 0) { console.log("invalid package path", name); return false; }
+          if (this.select(name, version, root + "/.naxus/packages/" + name + "/" + version, pin, state, errors) == false) {
+            console.log(errors[errors.length() - 1]);
+            return false;
+          }
+        }
+      }
+    }
+    this.copy(state, 0, options);
+    return true;
+  }
+}

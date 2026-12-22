@@ -22,6 +22,7 @@ checksum = "sha256:a9a22f450d35f1f73cd61ab6a17c6f27d8f6051d56197395c1eb397f0c9bb
 # macOS arm64 の SDK バックエンドと開発用ツールに同じ LLVM を使う。
 
 [tasks.doctor]
+dir = "compiler"
 description = "ピン留めした Rust / LLVM 環境を検証"
 run = """
 set -eu
@@ -33,10 +34,12 @@ echo "doctor: OK"
 """
 
 [tasks.env-print]
+dir = "compiler"
 description = "mise 環境変数の確認"
 run = "mise env"
 
 [tasks.build]
+dir = "compiler"
 description = "naxus コンパイラ（Cargo）をビルド"
 run = """
 if [ "$(uname -sm)" = "Darwin arm64" ]; then python3 -B scripts/build-llvm.py; fi
@@ -44,14 +47,17 @@ cargo build --locked
 """
 
 [tasks.check]
+dir = "compiler"
 description = "構文クレートだけチェック（LLVM リンクなし・最速）"
 run = "cargo check -p naxus-syntax"
 
 [tasks.structure]
+dir = "compiler"
 description = "機能名または --package で実装と試験を検索（--json 対応）"
 run = 'python3 -B scripts/architecture/structure.py "$@"'
 
 [tasks.check-architecture]
+dir = "compiler"
 description = "依存方向、ビルド識別対象、Rust と Naxus のテスト登録を確認"
 run = """
 set -eu
@@ -63,6 +69,7 @@ python3 -B scripts/architecture/test-jobs.py
 """
 
 [tasks.check-frontend]
+dir = "compiler"
 description = "未完成・深い入力、循環、生成例を別プロセスで検査"
 run = """
 cargo build --locked
@@ -70,11 +77,13 @@ python3 -B scripts/architecture/test-frontend.py "$@"
 """
 
 [tasks.check-build-id]
+dir = "compiler"
 description = "LLVM のソースだけを変更し、増分キャッシュの失効を隔離コピーで検査"
 depends = ["build"]
 run = "python3 -B scripts/architecture/check-build-id.py"
 
 [tasks.compare-alpha]
+dir = "compiler"
 description = "指定した Alpha SDK の bin/naxus と同じ入力で IR と診断を比較"
 run = """
 cargo build --release --locked
@@ -82,20 +91,24 @@ python3 -B scripts/compare-alpha.py "$@"
 """
 
 [tasks.check-parser-project]
+dir = "compiler"
 description = "Naxus 製パーサーの単体テストと外部仕様テストを両モードで実行"
 depends = ["build"]
 run = "python3 -B scripts/architecture/test-parser.py"
 
 [tasks.check-examples]
+dir = "compiler"
 description = "全サンプルを型検査し、LLVM IR と失敗例の診断を検証"
 depends = ["build"]
 run = "bash scripts/check-examples.sh"
 
 [tasks.check-all]
+dir = "compiler"
 description = "コンパイラ全体を cargo check"
 run = "cargo check"
 
 [tasks.nx]
+dir = "compiler"
 description = "examples/main.nx → out/examples/main.ll（ビルド済みコンパイラ直叩き）"
 run = """
 set -eu
@@ -104,6 +117,7 @@ target/debug/naxus compile examples/main.nx
 """
 
 [tasks.graph]
+dir = "compiler"
 description = "examples/main.nx の DI グラフとアリーナ見積もり"
 run = """
 set -eu
@@ -112,6 +126,7 @@ target/debug/naxus graph examples/main.nx
 """
 
 [tasks.aot]
+dir = "compiler"
 description = "examples を clang + runtime/naxus_rt.c でネイティブ実行（console.log 含む例向け）"
 depends = ["nx"]
 run = """
@@ -127,16 +142,19 @@ test "${code}" -eq 0
 """
 
 [tasks.aot-pg-isolated]
+dir = "compiler"
 description = "一時 PostgreSQL でトランザクションを実行検証（既存 DB への接続なし）"
 depends = ["build"]
 run = "python3 scripts/test-pg-isolated.py"
 
 [tasks.aot-entries]
+dir = "compiler"
 description = "通常メソッドと HTTP / CLI の Interceptor、トランザクション、DI 起動と解放を AOT 検証"
 depends = ["build"]
 run = "python3 scripts/test-entries.py"
 
 [tasks.aot-compose]
+dir = "compiler"
 description = "コンパイル時デコレータの前後処理と戻り値を arena / stack で検証"
 depends = ["build"]
 run = """
@@ -155,6 +173,7 @@ cat out/examples/compose/arena.stdout
 """
 
 [tasks.aot-di-scopes]
+dir = "compiler"
 description = "親の配置を切り替えて子 DI の共有・分離・境界終了を実行検証"
 run = """
 set -eu
@@ -170,6 +189,7 @@ done
 """
 
 [tasks.lli]
+dir = "compiler"
 description = "out/examples/main.ll の llvm-as 検証（実行は mise run aot 推奨）"
 depends = ["nx"]
 run = """
@@ -180,6 +200,7 @@ echo '=> console.log を含む例は mise run aot を使ってください'
 """
 
 [tasks.test-nx]
+dir = "compiler"
 description = "examples/main.nx のコンパイルスモークテスト（ユーザー main の IR まで表示）"
 depends = ["nx"]
 run = """
@@ -189,6 +210,7 @@ echo '=> string: naxus（mise run aot → exit 0、stdout に naxus）'
 """
 
 [tasks.nx-http]
+dir = "compiler"
 description = "examples/http/main.nx → out/examples/http/main.ll"
 run = """
 set -eu
@@ -197,6 +219,7 @@ target/debug/naxus compile examples/http/main.nx
 """
 
 [tasks.aot-http]
+dir = "compiler"
 description = "Http.serve 例を AOT ビルドし curl で GET / を検証"
 depends = ["nx-http"]
 run = """
@@ -240,6 +263,7 @@ echo "aot-http: GET / => ${body}, GET /health => ${health}, GET /nope => ${nf}, 
 """
 
 [tasks.nx-bench]
+dir = "compiler"
 description = "examples/bench/main.nx → out/examples/bench/main.ll"
 run = """
 set -eu
@@ -248,6 +272,7 @@ target/debug/naxus compile examples/bench/main.nx
 """
 
 [tasks.aot-bench]
+dir = "compiler"
 description = "計算ループ例を AOT 実行（exit に和 50005000、time 表示）"
 depends = ["nx-bench"]
 run = """
@@ -271,6 +296,7 @@ echo "aot-bench: sum 1..10000 = 50005000 (shell exit ${code})"
 """
 
 [tasks.nx-pg]
+dir = "compiler"
 description = "examples/pg/main.nx → out/examples/pg/main.ll"
 run = """
 set -eu
@@ -279,6 +305,7 @@ target/debug/naxus compile examples/pg/main.nx
 """
 
 [tasks.pg-init]
+dir = "compiler"
 description = "examples/pg 用 users テーブル（127.0.0.1:5432 postgres DB）"
 run = """
 set -eu
@@ -295,6 +322,7 @@ echo "pg-init: users テーブルを用意しました"
 """
 
 [tasks.aot-pg]
+dir = "compiler"
 description = "examples/pg — @Transactional + from/select/many（要 pg-init と 127.0.0.1:5432）"
 depends = ["nx-pg"]
 run = """
@@ -335,6 +363,7 @@ echo "aot-pg: pg.from(users).select(users.id, users.name).many() + @Transactiona
 """
 
 [tasks.nx-kv]
+dir = "compiler"
 description = "examples/kv/main.nx → out/examples/kv/main.ll"
 run = """
 set -eu
@@ -343,6 +372,7 @@ target/debug/naxus compile examples/kv/main.nx
 """
 
 [tasks.aot-kv]
+dir = "compiler"
 description = "Kv.set/get/del 例を AOT 実行（stdout 2、exit 0）"
 depends = ["nx-kv"]
 run = """
@@ -362,6 +392,7 @@ echo "aot-kv: Kv probe => ${out}"
 """
 
 [tasks.nx-destructure]
+dir = "compiler"
 description = "examples/destructure/main.nx → out/examples/destructure/main.ll（分割代入）"
 run = """
 set -eu
@@ -371,6 +402,7 @@ target/debug/naxus compile examples/destructure/main.nx
 """
 
 [tasks.aot-destructure]
+dir = "compiler"
 description = "分割代入 — 3²+4²=25（exit 25）"
 depends = ["nx-destructure"]
 run = """
@@ -389,6 +421,7 @@ echo "aot-destructure: 分割代入 (3,4) => 25"
 """
 
 [tasks.nx-generics]
+dir = "compiler"
 description = "examples/generics/main.nx → out/examples/generics/main.ll（struct ジェネリクス）"
 run = """
 set -eu
@@ -398,6 +431,7 @@ target/debug/naxus compile examples/generics/main.nx
 """
 
 [tasks.aot-generics]
+dir = "compiler"
 description = "generics 例 — Box<Point> 経由で lengthSq=25（exit 25）"
 depends = ["nx-generics"]
 run = """
@@ -416,6 +450,7 @@ echo "aot-generics: Box<Point> (3,4) => x²+y² = 25"
 """
 
 [tasks.nx-struct]
+dir = "compiler"
 description = "examples/struct/main.nx → out/examples/struct/main.ll"
 run = """
 set -eu
@@ -424,6 +459,7 @@ target/debug/naxus compile examples/struct/main.nx
 """
 
 [tasks.aot-struct]
+dir = "compiler"
 description = "struct 例を AOT 実行（p.x²+p.y²=25、$? は 25）"
 depends = ["nx-struct"]
 run = """
@@ -442,6 +478,7 @@ echo "aot-struct: Point (3,4) => x²+y² = 25"
 """
 
 [tasks.nx-map]
+dir = "compiler"
 description = "examples/map/main.nx → out/examples/map/main.ll（std Map spike）"
 run = """
 set -eu
@@ -451,6 +488,7 @@ target/debug/naxus compile examples/map/main.nx
 """
 
 [tasks.aot-map]
+dir = "compiler"
 description = "組み込み Map + Point コピー例を AOT 実行（exit 225）"
 depends = ["nx-map"]
 run = """
@@ -469,6 +507,7 @@ echo "aot-map: string 上書き(×200) + lengthSq(25) => exit 225"
 """
 
 [tasks.nx-object]
+dir = "compiler"
 description = "examples/object/main.nx → out/examples/object/main.ll（実行時 object）"
 run = """
 set -eu
@@ -478,6 +517,7 @@ target/debug/naxus compile examples/object/main.nx
 """
 
 [tasks.aot-object]
+dir = "compiler"
 description = "実行時 object（チェーン・ムーブ・自動解放）を AOT 実行（exit 15）"
 depends = ["nx-object"]
 run = """
@@ -496,61 +536,75 @@ test "${code}" -eq 15
 """
 
 [tasks.aot-cqrs]
+dir = "compiler"
 description = "クラス合成・直接 DI と生成した Bus の AOT 検証（DB 検証は aot-pg-isolated）"
 depends = ["build"]
 run = "python3 scripts/test-cqrs.py"
 
 [tasks.aot-ownership]
+dir = "compiler"
 depends = ["build"]
 run = "python3 scripts/test-values.py ownership"
 
 [tasks.aot-returns]
+dir = "compiler"
 depends = ["build"]
 run = "python3 scripts/test-values.py returns"
 
 [tasks.aot-decimal]
+dir = "compiler"
 depends = ["build"]
 run = "python3 scripts/test-values.py decimal"
 
 [tasks.aot-enums]
+dir = "compiler"
 depends = ["build"]
 run = "python3 scripts/test-values.py enums"
 
 [tasks.check-determinism]
+dir = "compiler"
 depends = ["build"]
 run = "python3 scripts/check-determinism.py"
 
 [tasks.aot-generic-methods]
+dir = "compiler"
 depends = ["build"]
 run = "python3 scripts/test-values.py generic-methods"
 
 [tasks.aot-arrays]
+dir = "compiler"
 depends = ["build"]
 run = "python3 scripts/test-values.py arrays"
 
 [tasks.aot-numeric]
+dir = "compiler"
 depends = ["build"]
 run = "python3 scripts/test-values.py numeric"
 
 [tasks.aot-strings]
+dir = "compiler"
 depends = ["build"]
 run = "python3 scripts/test-values.py strings"
 
 [tasks.aot-compiler-mini]
+dir = "compiler"
 depends = ["build"]
 run = "python3 scripts/test-values.py compiler-mini"
 
 [tasks.aot-io]
+dir = "compiler"
 description = "ハンドル所有権、ファイル I/O、文字コードとファイル入力版 compiler-mini を AOT 検証"
 depends = ["build"]
 run = "python3 scripts/test-io.py"
 
 [tasks.check-incremental]
+dir = "compiler"
 description = "差分ビルドと全体ビルドの IR・診断を比較"
 depends = ["build"]
 run = "python3 scripts/check-incremental.py"
 
 [tasks.check-split]
+dir = "compiler"
 description = "分割 AOT と通常 AOT の実行結果とキャッシュの無効化を検証"
 run = """
 cargo build --release --locked
@@ -558,6 +612,7 @@ python3 -B scripts/check-split.py
 """
 
 [tasks.check-thinlto]
+dir = "compiler"
 description = "直接分割＋ThinLTO の実行結果とキャッシュを検証"
 run = """
 cargo build --release --locked
@@ -565,81 +620,98 @@ python3 -B scripts/check-split.py --thinlto
 """
 
 [tasks.build-self-hosting]
+dir = "compiler"
 depends = ["build"]
 run = "cargo build --locked -p naxus-syntax --example syntax-dump"
 
 [tasks.check-self-hosting]
+dir = "compiler"
 description = "部分構文解析器の実装全件を Rust と Debug・Release・ASan で照合"
 depends = ["build-self-hosting"]
 run = 'python3 -B scripts/check-self-hosting.py "$@"'
 
 [tasks.check-self-hosting-generated]
+dir = "compiler"
 description = "実装全件と固定例に seed 1500 の生成例を 1,000 件追加して照合"
 depends = ["build-self-hosting"]
 run = "python3 -B scripts/check-self-hosting.py --alpha-inputs --generated 1000"
 
 [tasks.check-parallel]
+dir = "compiler"
 run = """
 cargo build --release --locked
 python3 -B scripts/check-parallel.py
 """
 
 [tasks.check-layout]
+dir = "compiler"
 depends = ["build"]
 run = "python3 -B scripts/check-layout.py"
 
 [tasks.check-layout-generated]
+dir = "compiler"
 depends = ["build"]
 run = "python3 -B scripts/check-layout.py --generated"
 
 [tasks.aot-references]
+dir = "compiler"
 depends = ["build"]
 run = "python3 -B scripts/test-references.py"
 
 [tasks.check-borrows-generated]
+dir = "compiler"
 depends = ["build"]
 run = "python3 -B scripts/test-references.py --reject"
 
 [tasks.aot-allocators]
+dir = "compiler"
 depends = ["build"]
 run = "python3 -B scripts/test-allocators.py"
 
 [tasks.aot-ffi]
+dir = "compiler"
 description = "C ABI の往復と所有権を ASan・UBSan で検証"
 depends = ["build"]
 run = "python3 -B scripts/test-ffi.py"
 
 [tasks.aot-ffi-libpq]
+dir = "compiler"
 description = "DB に接続せず libpq の PGresult を直接読み取る"
 depends = ["build"]
 run = "python3 -B scripts/test-ffi.py --pq"
 
 [tasks.check-m20]
+dir = "compiler"
 description = "依存制約、ホスト ABI、AArch64 virt の起動を検証"
 depends = ["build"]
 run = "python3 -B scripts/check-m20.py"
 
 [tasks.check-m21]
+dir = "compiler"
 description = "Atomic、スレッド、並列操作、Channel と失敗時の解放を検証"
 depends = ["build"]
 run = "python3 -B scripts/check-m21.py"
 
 [tasks.check-m22]
+dir = "compiler"
 description = "クロージャ、Future、Task、資源解放、AArch64 virt を検証"
 depends = ["build"]
 run = "python3 -B scripts/check-m22.py"
 
 [tasks.check-m225]
+dir = "compiler"
 description = "イベント待機、期限、キャンセル、I/O、非同期列挙と仮想時計の検証"
 depends = ["build"]
 run = "python3 -B scripts/check-m225.py"
 
 [tasks.check-m23]
+dir = "compiler"
 description = "同期イベント配信、解除、演算子、診断とランタイム制約を検証"
 depends = ["build"]
 run = "python3 -B scripts/check-m23.py"
 
 [tasks.check-m24]
+dir = "compiler"
 description = "HTTP 構成、並列実行、購読、切断、WebSocket とリンク依存を検証"
 depends = ["build"]
 run = """
@@ -658,6 +730,7 @@ python3 -B scripts/test-web-tls.py
 """
 
 [tasks.aot-web-pg-isolated]
+dir = "compiler"
 description = "隔離した PostgreSQL で非同期プールと HTTP トランザクションを検証"
 depends = ["build"]
 run = """
@@ -667,35 +740,44 @@ python3 -B scripts/test-web-pg.py out/web/pg --multi
 """
 
 [tasks.check-m24-linux]
+dir = "compiler"
 description = "Docker の一時 Alpine Linux AArch64 環境で HTTP と隔離 PostgreSQL を検証"
 depends = ["build"]
 run = "python3 -B scripts/test-web-linux.py"
 
 [tasks.package-mise]
+dir = "compiler"
 description = "macOS arm64 用の mise 配布物と SHA-256 を生成"
-run = "python3 -B scripts/package-mise.py"
+run = "python3 -B ../.github/scripts/release/package-mise.py"
 
 [tasks.check-m25]
+dir = "compiler"
 description = "隔離した mise で SDK を導入し、CLI、LSP と HTTP をリポジトリ外で検証"
 depends = ["package-mise"]
-run = "python3 -B scripts/test-m25.py"
+run = """
+python3 -B ../.github/scripts/release/test-m25.py
+python3 -B ../.github/scripts/release/test-m25.py --self-hosted
+"""
 
 [tasks.package-vsix]
+dir = "compiler"
 description = "VS Code・Cursor 用 VSIX を検証し、配布用の SHA-256 を生成"
 run = """
-npm --prefix ../naxus-lsp/editors/vscode run package
-python3 -B ../naxus-lsp/scripts/check-vsix.py out/dist
+npm --prefix ../tools/lsp/editors/vscode run package
+python3 -B ../tools/lsp/scripts/check-vsix.py out/dist
 """
 
 [tasks.check-release]
+dir = "compiler"
 description = "mise 配布試験後に公開条件を模擬検証し、リリースノートを表示"
 depends = ["check-m25", "package-vsix"]
 run = """
-python3 -B scripts/test-release.py
-python3 -B scripts/release.py
+python3 -B ../.github/scripts/release/test-release.py
+python3 -B ../.github/scripts/release/release.py
 """
 
 [tasks.check-bootstrap]
+dir = "compiler"
 description = "Naxus 版の依存解決・型検査・LLVM 実行・資源解放を Rust 版と照合"
 depends = ["build-self-hosting"]
 run = """
@@ -708,31 +790,36 @@ python3 -B scripts/bootstrap/test-records.py
 """
 
 [tasks.check-bootstrap-stages]
+dir = "compiler"
 description = "SDK を隔離して Stage 2・3 の生成物と実行結果を Debug・Release で比較"
 depends = ["build"]
 run = "python3 -B scripts/bootstrap/test-stages.py"
 
 [tasks.check-bootstrap-applications]
+dir = "compiler"
 description = "Naxus 版で HTTP・WebSocket・SSE と一時 PostgreSQL を使う 10 件を実行"
 depends = ["build"]
 run = """
-(cd naxus-compiler && ../target/debug/naxus build && ../target/debug/naxus build --release)
-python3 -B scripts/bootstrap/test-applications.py naxus-compiler/out/debug/naxus
-python3 -B scripts/bootstrap/test-applications.py naxus-compiler/out/release/naxus --release
+(target/debug/naxus build && target/debug/naxus build --release)
+python3 -B scripts/bootstrap/test-applications.py out/debug/compiler
+python3 -B scripts/bootstrap/test-applications.py out/release/compiler --release
 """
 
 [tasks.survey-compat]
+dir = "compiler"
 description = "Rust と Naxus Debug・Release の受理、診断、IR 検証、実行結果を JSON に記録"
 depends = ["build"]
 run = """
-(cd naxus-compiler && ../target/debug/naxus build && ../target/debug/naxus build --release)
+(target/debug/naxus build && target/debug/naxus build --release)
 python3 -B -m scripts.compatibility.compat "$@"
 """
 
 [tasks.check-bootstrap-sdk]
+dir = "compiler"
 description = "隔離した mise に開発 SDK と公開 2 版を導入し、復旧と CLI の互換性を検査"
 run = "python3 -B scripts/bootstrap/check-sdk.py"
 
 [tasks.test-compiler]
+dir = "compiler"
 description = "Naxus 製コンパイラの単体・仕様試験と引数付き CLI の外部仕様を実行"
 run = "bash scripts/bootstrap/test-contracts.sh"

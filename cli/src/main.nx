@@ -1,0 +1,62 @@
+import { WorkspaceTasks } from './features/workspace/workspace-tasks.nx';
+import { Process } from '@naxus/process/process';
+import { Workspace } from 'compiler/project/workspace';
+import { Host } from 'compiler/native/host';
+import { Dispatch } from './features/dispatch/dispatch.nx';
+
+class App {
+  constructor(private tasks: WorkspaceTasks, private process: Process, private workspace: Workspace, private host: Host, private dispatch: Dispatch) {}
+
+  run() {
+    let args = this.process.args();
+    let dir = "";
+    let skip = 0;
+    let names = new List<string> {};
+    let dry = false;
+    let parsing = true;
+    for (; parsing; ) {
+      parsing = false;
+      if (skip < args.length()) {
+        if (args[skip] == "--package") {
+          if (args.length() < skip + 3) { return 2.0; }
+          names.add(args[skip + 1]);
+          skip = skip + 2;
+          parsing = true;
+        } else {
+          if (args[skip] == "--dry") {
+            if (args.length() < skip + 2) { return 2.0; }
+            dry = true;
+            skip = skip + 1;
+            parsing = true;
+          }
+        }
+      }
+    }
+    let cmd = "";
+    if (args.length() > skip) { cmd = args[skip]; }
+    let tool = this.dispatch.tool(cmd);
+    let file = this.host.info("sdk", "") + "/bin/naxus-" + tool;
+    if (dry == false) {
+      if (names.length() == 1) {
+        if (names[0].contains("...") == false) {
+          dir = this.workspace.member(".", names[0]);
+          if (dir == "") { console.log("invalid workspace package", names[0]); return 1.0; }
+        }
+      }
+    }
+    if (dir == "") {
+      if (this.tasks.supports(cmd)) {
+        let status = this.tasks.run(args, skip, names, dry, file);
+        if (status >= 0) { return double(status); }
+      } else { if (skip > 0) { return 2.0; } }
+    }
+    if (cmd == "lsp") { skip = skip + 1; }
+    if (cmd == "--help") {
+      console.log("naxus [--package <name>] <command>");
+      console.log("naxus [--dry] [--package <name|name...|...name>]... check|build|test");
+      console.log("naxus publish --to <directory|URL> | install --registry <directory|URL> | update --registry <directory|URL> | lsp");
+    }
+    if (this.host.perform("dispatch", file, dir, skip) != 0) { console.log("cannot start", file); return 1.0; }
+    return 0.0;
+  }
+}

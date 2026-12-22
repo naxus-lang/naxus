@@ -1,0 +1,101 @@
+import { Files } from '@naxus/io/files';
+import { Host } from '../native/host.nx';
+import { Manifest } from '../project/manifest.nx';
+import { Numbers } from '../codegen/llvm/numbers.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { CheckedBodies } from '../semantic/body/checked-bodies.nx';
+import { DependencyImpact } from './dependency-impact.nx';
+import { SourceFingerprint } from './source-fingerprint.nx';
+
+// Keep the exact input graph with its checked rows. IR and syntax publication
+// can succeed or fail independently and may belong to a different request.
+class SemanticStore {
+  constructor(private host: Host, private files: Files, private config: Manifest, private numbers: Numbers,
+              private impact: DependencyImpact, private fingerprint: SourceFingerprint) {}
+
+  // A decimal length avoids scanning each operation twice. Only consume
+  // complete rows so a damaged length cannot shift the following file IDs.
+  readRows(data: string, start: int, rows: List<string>): boolean {
+    let offset = start;
+    let end = data.length();
+    for (; offset < end;) {
+      let length = 0;
+      let first = offset;
+      for (; data.codePointAt(offset) != 58; offset = offset + 1) {
+        let c = data.codePointAt(offset);
+        if (c < 48) { return false; }
+        if (c > 57) { return false; }
+        length = length * 10 + c - 48;
+        if (length > end) { return false; }
+      }
+      if (offset == first) { return false; }
+      let next = offset + 1 + length;
+      if (next >= end) { return false; }
+      if (data.codePointAt(next) != 10) { return false; }
+      rows.add(data.substring(offset + 1, next));
+      offset = next + 1;
+    }
+    return offset == end;
+  }
+
+  open(graph: SourceGraph, key: string, records: List<string>, options: List<string>, cache: CheckedBodies): string {
+    let root = this.config.storage(options);
+    if (this.host.perform("tree", root, this.config.cache(options), 0) != 0) { return ""; }
+    let file = root + "/" + this.config.cache(options) + "/semantic";
+    if (this.host.perform("owned", file, "", 0) != 0) { return ""; }
+    if (this.host.exists(file)) {
+      let data = this.files.readText(file);
+      let split = data.indexOf(this.host.line());
+      if (split > 0) {
+        let prior = data.substring(0, split);
+        let reasons = new List<int> {};
+        let positions = new List<int> {};
+        let matches = false;
+        if (prior == key) { matches = true; }
+        let valid = matches;
+        if (matches == false) {
+          valid = this.impact.compare(graph, key.substring(0, 64), records, prior, reasons, positions) >= 0;
+        }
+        if (valid) {
+          let rows = new List<string> {};
+          if (this.readRows(data, split + 1, rows)) {
+            if (rows.length() == (split - 64) / 128) {
+              for (let f = 0; f < records.length(); f = f + 1) {
+                if (matches) { cache.prepare(rows[f]); }
+                else {
+                  if (reasons[f] == 0) { cache.prepare(rows[positions[f]]); }
+                  else { cache.prepare(""); }
+                }
+              }
+              return prior;
+            }
+          }
+        }
+      }
+    }
+    for (let f = 0; f < graph.size(); f = f + 1) { cache.prepare(""); }
+    return "";
+  }
+
+  publish(cache: CheckedBodies, key: string, prior: string, count: int, options: List<string>): boolean {
+    if (this.config.get(options, "/explain-cache", "") != "") {
+      console.log("semantic receivers reused " + this.numbers.decimal(cache.reused()) + " stored " + this.numbers.decimal(cache.count()));
+    }
+    if (cache.count() == 0) { return true; }
+    if (key == prior) { if (cache.count() == cache.reused()) { return true; } }
+    let root = this.config.storage(options);
+    if (this.host.perform("tree", root, this.config.cache(options), 1) != 0) { return false; }
+    let dir = root + "/" + this.config.cache(options);
+    let stage = this.host.info("stage", dir);
+    if (stage == "") { return false; }
+    let rows = new List<string> {};
+    let line = this.host.line();
+    rows.add(key + line);
+    for (let i = 0; i < count; i = i + 1) {
+      let row = cache.saved(i);
+      rows.add(this.numbers.decimal(row.length()) + ":" + row + line);
+    }
+    this.files.writeText(stage + "/naxus", this.fingerprint.join(rows, 0, rows.length()));
+    return this.host.perform("publish", dir + "/semantic", stage, 0) == 0;
+  }
+}

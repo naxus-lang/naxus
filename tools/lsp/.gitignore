@@ -1,0 +1,6 @@
+/target
+editors/vscode/out
+editors/vscode/node_modules
+*.vsix
+.DS_Store
+editors/vscode/LICENSE

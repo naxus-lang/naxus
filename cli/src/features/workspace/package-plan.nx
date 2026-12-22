@@ -1,0 +1,112 @@
+import { PackageGraph } from 'compiler/project/package-graph';
+import { Manifest } from 'compiler/project/manifest';
+import { Host } from 'compiler/native/host';
+import { Files } from '@naxus/io/files';
+
+// Member indices are offsets in Workspace.read's alternating name/path list.
+// Edges point from a consumer to its local dependency, including import aliases.
+class PackagePlan {
+  constructor(private graph: PackageGraph, private config: Manifest, private host: Host, private files: Files) {}
+
+  index(members: List<string>, name: string): int {
+    for (let i = 0; i < members.length(); i = i + 2) {
+      if (members[i] == name) { return i; }
+    }
+    return -1;
+  }
+
+  tests(path: string, suffix: string, depth: int): boolean {
+    if (depth > 64) { return true; }
+    if (this.host.perform("directory", path, "", 0) != 0) { return false; }
+    let entries = this.files.list(path);
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let item = entries[i];
+      if (item.isSymlink == false) {
+        if (item.isFile) { if (item.name.endsWith(suffix)) { return true; } }
+        if (item.isDirectory) { if (this.tests(path + "/" + item.name, suffix, depth + 1)) { return true; } }
+      }
+    }
+    return false;
+  }
+
+  runnable(path: string, data: List<string>, cmd: string, specs: boolean): boolean {
+    if (cmd == "test") {
+      if (this.tests(path + "/src", ".test.nx", 0)) { return true; }
+      if (specs) { return this.tests(path + "/spec", ".spec.nx", 0); }
+      return false;
+    }
+    // A library with no entry is compiled through its consumers. Never hide
+    // an explicitly configured entry that is missing or ambiguous.
+    if (this.config.get(data, "/entry", "") != "") { return true; }
+    if (this.host.exists(path + "/src/main.nx")) { return true; }
+    return this.host.exists(path + "/main.nx");
+  }
+
+  load(members: List<string>, cmd: string, specs: boolean, edges: List<int>, tasks: List<int>): boolean {
+    let dev = false;
+    if (cmd == "test") { dev = true; }
+    for (let i = 0; i < members.length(); i = i + 2) {
+      let path = members[i + 1];
+      let data = new List<string> {};
+      if (this.config.read(path, data) == false) { return false; }
+      let enabled = 0;
+      if (this.runnable(path, data, cmd, specs)) { enabled = 1; }
+      tasks.add(enabled);
+      tasks.add(0);
+      let links = new List<string> {};
+      this.graph.edges("", data, links, dev);
+      for (let j = 0; j < links.length(); j = j + 2) {
+        if (links[j].startsWith("local/")) {
+          let id = links[j + 1];
+          let target = this.index(members, id.substring(1, id.length()));
+          if (target < 0) { console.log("missing workspace member", id); return false; }
+          edges.add(i);
+          edges.add(target);
+        }
+      }
+    }
+    return true;
+  }
+
+  // A separate walk per selector keeps the union of upstream and downstream
+  // requests from inadvertently including siblings.
+  select(members: List<string>, edges: List<int>, raw: string, selected: List<int>): boolean {
+    let name = raw;
+    let direction = -1;
+    if (raw.startsWith("...")) { direction = 1; name = raw.substring(3, raw.length()); }
+    else { if (raw.endsWith("...")) { direction = 0; name = raw.substring(0, raw.length() - 3); } }
+    let start = this.index(members, name);
+    if (start < 0) { console.log("invalid workspace package", raw); return false; }
+    selected[start] = 1;
+    if (direction < 0) { return true; }
+    let seen = new List<int> {};
+    for (let i = 0; i < members.length(); i = i + 1) { seen.add(0); }
+    let queue = new List<int> {};
+    queue.add(start);
+    seen[start] = 1;
+    for (let k = 0; k < queue.length(); k = k + 1) {
+      for (let j = 0; j < edges.length(); j = j + 2) {
+        if (edges[j + direction] == queue[k]) {
+          let next = edges[j + 1 - direction];
+          if (seen[next] == 0) { seen[next] = 1; selected[next] = 1; queue.add(next); }
+        }
+      }
+    }
+    return true;
+  }
+
+  visit(i: int, members: List<string>, edges: List<int>, selected: List<int>, tasks: List<int>, order: List<int>, depth: int): boolean {
+    if (tasks[i + 1] == 2) { return true; }
+    if (tasks[i + 1] == 1) { console.log("workspace cycle", members[i]); return false; }
+    if (depth > 128) { console.log("workspace depth limit"); return false; }
+    tasks[i + 1] = 1;
+    for (let j = 0; j < edges.length(); j = j + 2) {
+      if (edges[j] == i) {
+        if (this.visit(edges[j + 1], members, edges, selected, tasks, order, depth + 1) == false) { return false; }
+      }
+    }
+    tasks[i + 1] = 2;
+    if (selected[i] == 1) { if (tasks[i] == 1) { order.add(i); } }
+    return true;
+  }
+}

@@ -1,0 +1,87 @@
+import { PackagePlan } from './package-plan.nx';
+import { Workspace } from 'compiler/project/workspace';
+import { Manifest } from 'compiler/project/manifest';
+import { Host } from 'compiler/native/host';
+import { Path } from '@naxus/path/path';
+
+class WorkspaceTasks {
+  constructor(private plan: PackagePlan, private workspace: Workspace, private config: Manifest, private paths: Path, private host: Host) {}
+
+  supports(cmd: string): boolean {
+    if (cmd == "build") { return true; }
+    if (cmd == "check") { return true; }
+    if (cmd == "test") { return true; }
+    return false;
+  }
+
+  // A negative result delegates a normal project invocation to the compiler.
+  run(args: List<string>, skip: int, names: List<string>, dry: boolean, file: string): int {
+    let cmd = args[skip];
+    let project = this.config.discover(".");
+    if (names.length() == 0) {
+      if (dry == false) {
+        if (project != "") { return -1; }
+      }
+    }
+    // A file query belongs to the source's project, even after --workers.
+    if (cmd == "check") {
+      for (let pos = skip + 1; pos < args.length(); pos = pos + 1) {
+        if (args[pos] == "--workers") { pos = pos + 1; }
+        else {
+          if (args[pos].startsWith("-") == false) {
+            if (skip == 0) { return -1; }
+            console.log("select a single package for a source file");
+            return 2;
+          }
+        }
+      }
+    }
+    let root = this.workspace.discover(".");
+    if (root == "") {
+      if (names.length() == 0) { if (dry == false) { return -1; } }
+      console.log("missing workspace");
+      return 1;
+    }
+    let members = new List<string> {};
+    if (this.workspace.read(root, members) == false) { console.log("invalid workspace", root); return 1; }
+    let specs = false;
+    for (let a = skip + 1; a < args.length(); a = a + 1) {
+      if (args[a] == "--all") { specs = true; }
+      if (args[a] == "--json") { return 2; }
+      if (args[a] == "--junit") { return 2; }
+    }
+    let edges = new List<int> {};
+    let tasks = new List<int> {};
+    let selected = new List<int> {};
+    let cwd = this.paths.canonical(".") + "/";
+    for (let i = 0; i < members.length(); i = i + 2) {
+      let include = 0;
+      if (names.length() == 0) {
+        if ((members[i + 1] + "/").startsWith(cwd)) { include = 1; }
+        if (project == members[i + 1]) { include = 1; }
+      }
+      selected.add(include);
+      selected.add(0);
+    }
+    if (this.plan.load(members, cmd, specs, edges, tasks) == false) { return 1; }
+    for (let j = 0; j < names.length(); j = j + 1) {
+      if (this.plan.select(members, edges, names[j], selected) == false) { return 1; }
+    }
+    let order = new List<int> {};
+    for (let k = 0; k < members.length(); k = k + 2) {
+      if (selected[k] == 1) {
+        if (this.plan.visit(k, members, edges, selected, tasks, order, 0) == false) { return 1; }
+      }
+    }
+    if (order.length() == 0) { console.log("no workspace tasks", cmd); return 1; }
+    for (let n = 0; n < order.length(); n = n + 1) {
+      let id = order[n];
+      console.log(members[id] + "#" + cmd);
+      if (dry == false) {
+        let status = this.host.perform("task", file, members[id + 1], skip);
+        if (status != 0) { console.log("failed", members[id], cmd); return status; }
+      }
+    }
+    return 0;
+  }
+}

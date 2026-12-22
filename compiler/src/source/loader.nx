@@ -1,0 +1,270 @@
+import { PackageImports } from './package-imports.nx';
+import { EditorSource } from './editor-source.nx';
+import { SourceParser } from './source-parser.nx';
+import { SyntaxImage } from '../project/syntax-image.nx';
+import { SyntaxCache } from './syntax-cache.nx';
+import { Node } from '../syntax/ast/node.nx';
+import { Path } from '@naxus/path/path';
+import { Files } from '@naxus/io/files';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { Token } from '../syntax/lexer/token.nx';
+import { Declaration } from './declaration.nx';
+import { SourceGraph } from './source-graph.nx';
+
+class Loader {
+  constructor(private imports: PackageImports, private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser) {}
+
+  declareType(graph: SourceGraph, id: int, source: string, token: Token, options: List<string>): boolean {
+    let name = source.substring(token.start, token.end);
+    let existing = graph.declarationId(name);
+    if (existing < 0) { return this.declare(graph, id, source, token); }
+    let owner = this.imports.owner(graph.path(id), options);
+    let next = 0;
+    let internal = name;
+    for (; existing >= 0; ) {
+      if (graph.spelling(existing) == name) {
+        let prior = graph.declaration(existing).file;
+        if (this.imports.owner(graph.path(prior), options) == owner) {
+          console.log("duplicate", name, graph.path(prior), graph.path(id));
+          return false;
+        }
+        if (graph.nodeAt(prior, graph.declarationRoot(prior)).kind == NodeKind.ExternBlock) {
+          return this.declare(graph, id, source, token);
+        }
+        internal = "nxpkg_" + internal;
+      }
+      existing = graph.scopedDeclaration(next);
+      next = next + 1;
+    }
+    return graph.declareScoped(new Declaration { file: id, name: internal, start: token.start, end: token.end });
+  }
+
+  declare(graph: SourceGraph, id: int, source: string, token: Token): boolean {
+    let name = source.substring(token.start, token.end);
+    return graph.declare(new Declaration { file: id, name: name, start: token.start, end: token.end });
+  }
+
+  expected(path: string): string {
+    if (path.endsWith("/main.nx")) { return "App"; }
+    let lower = "abcdefghijklmnopqrstuvwxyz";
+    let upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let first = true;
+    let result = "";
+    let start = this.paths.parent(path).length();
+    if (start > 1) { start = start + 1; }
+    for (let i = start; i < path.length() - 3; i = i + 1) {
+      let c = path.substring(i, i + 1);
+      if (c == "-") { first = true; }
+      else {
+        let pos = lower.indexOf(c);
+        if (pos < 0) { pos = upper.indexOf(c); }
+        if (pos < 0) { result = result + c; }
+        else {
+          if (first) { result = result + upper.substring(pos, pos + 1); }
+          else { result = result + lower.substring(pos, pos + 1); }
+        }
+        first = false;
+      }
+    }
+    return result;
+  }
+
+  resolveIn(directoryPath: string, path: string, packages: string, directory: boolean): string {
+    if (path.startsWith("@naxus/")) {
+      let rest = path.substring(7, path.length());
+      let parts = "/" + rest + "/";
+      if (parts.contains("/../")) { return ""; }
+      if (parts.contains("/./")) { return ""; }
+      if (parts.contains("//")) { return ""; }
+      if (parts.startsWith("/test/")) { return ""; }
+      if (directory == false) {
+        if (path.endsWith(".nx") == false) { return packages + "/" + path + ".nx"; }
+      }
+      return packages + "/" + path;
+    }
+    if (path.startsWith("/")) { return path; }
+    if (path.startsWith(".")) { return directoryPath + "/" + path; }
+    return "";
+  }
+
+  allowed(path: string): boolean {
+    if (path.endsWith(".test.nx")) { return false; }
+    if (path.endsWith(".spec.nx")) { return false; }
+    return path.endsWith(".nx");
+  }
+
+  configured(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, image: SyntaxImage): int {
+    return this.load(graph, input, packages, depth, options, syntax, image, false);
+  }
+
+  load(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, image: SyntaxImage, declarationOnly: boolean): int {
+    let previous = graph.completedInput(input);
+    if (previous >= 0) { return previous; }
+    let path = this.paths.canonical(input);
+    let suite = false;
+    for (let k = 0; k < options.length(); k = k + 2) {
+      if (options[k] == "/suite") { if (options[k + 1] == path) { suite = true; } }
+    }
+    if (suite == false) { if (this.allowed(path) == false) { console.log("missing", input); return -1; } }
+    let known = graph.find(path);
+    if (known >= 0) {
+      if (graph.loaded(known)) {
+        graph.rememberInput(input, known);
+        return known;
+      }
+      console.log("cycle", path);
+      return -1;
+    }
+    if (depth > 128) { console.log("import depth", path); return -1; }
+    let sourcePath = path;
+    let cursor = 0;
+    let inspect = -1;
+    for (let j = 0; j < options.length(); j = j + 2) {
+      if (this.parser.matches(options[j], "complete/", path)) {
+        let offset = options[j + 1];
+        for (let n = 0; n < offset.length(); n = n + 1) { cursor = cursor * 10 + offset.codePointAt(n) - 48; }
+      }
+      if (depth == 0) {
+        if (this.parser.matches(options[j], "inspect/", path)) {
+          let offset = options[j + 1];
+          inspect = 0;
+          for (let k = 0; k < offset.length(); k = k + 1) { inspect = inspect * 10 + offset.codePointAt(k) - 48; }
+        }
+      }
+      if (options[j] == "/diagnostics") { console.log("source", path); }
+      if (this.parser.matches(options[j], "buffer/", path)) { sourcePath = options[j + 1]; }
+    }
+    let source = this.files.readText(sourcePath);
+    for (let k = 0; k < options.length(); k = k + 2) {
+      if (this.parser.matches(options[k], "source/", path)) { source = options[k + 1]; }
+    }
+    if (cursor > 0) { source = this.editor.complete(source, cursor); }
+    let id = graph.begin(input, path, source);
+    // A failed decode may have built a prefix. Parse into fresh lists and
+    // expose only complete trees to declaration and import resolution.
+    let identity = "";
+    if (image.enabled()) {
+      identity = image.identity(path, source);
+      let savedTokens = new List<Token> {};
+      let savedNodes = new List<Node> {};
+      if (image.restore(identity, source.length(), savedTokens, savedNodes)) {
+        return this.resolve(graph, id, packages, depth, options, syntax, image, declarationOnly, suite, inspect, savedTokens, savedNodes);
+      }
+    }
+    let tokens = new List<Token> {};
+    let nodes = new List<Node> {};
+    if (this.parser.parse(path, sourcePath, source, suite, options, syntax, tokens, nodes) == false) { return -1; }
+    if (identity != "") { image.save(identity, tokens, nodes); }
+    return this.resolve(graph, id, packages, depth, options, syntax, image, declarationOnly, suite, inspect, tokens, nodes);
+  }
+
+  resolve(graph: SourceGraph, id: int, packages: string, depth: int, options: List<string>, syntax: SyntaxCache,
+          image: SyntaxImage, declarationOnly: boolean, suite: boolean, inspect: int, tokens: List<Token>, nodes: List<Node>): int {
+    let path = graph.path(id);
+    let source = graph.source(id);
+    graph.remember(tokens, nodes);
+    let root = nodes.length() - 1;
+    if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
+    if (nodes[root].kind == NodeKind.Decorated) { root = nodes[root].right; }
+    if (nodes[root].kind == NodeKind.ExternBlock) {
+      for (let j = nodes[root].left; j >= 0; j = nodes[j].left) {
+        let tag = nodes[nodes[j].right].token;
+        if (this.declare(graph, id, source, tokens[tag]) == false) { return -1; }
+      }
+    } else {
+      let identifier = tokens[nodes[root].token];
+      if (suite) {
+        for (let k = 0; k < nodes.length(); k = k + 1) {
+          if (nodes[k].kind == NodeKind.Invoke) {
+            if (graph.wordAt(id, k) == "equal") {
+              let count = 0;
+              for (let p = nodes[k].right; p >= 0; p = nodes[p].left) { count = count + 1; }
+              if (count != 2) { console.log("parse", tokens[nodes[k].token].start); return -1; }
+            }
+          }
+        }
+      } else {
+        if (source.substring(identifier.start, identifier.end) != this.expected(path)) {
+          console.log("expected", path, this.expected(path));
+          return -1;
+        }
+      }
+      for (let k = 0; k < options.length(); k = k + 2) {
+        if (options[k].startsWith("provider/")) {
+          if (options[k] == "provider/" + source.substring(identifier.start, identifier.end)) {
+            if (options[k + 1] != path) { console.log("ambiguous test provider", path); return -1; }
+          }
+        }
+      }
+      if (this.declareType(graph, id, source, identifier, options) == false) { return -1; }
+    }
+    if (declarationOnly) { graph.finish(id); return id; }
+    let directory = this.paths.parent(path);
+    let selected = -1;
+    if (inspect >= 0) { selected = this.editor.memberImport(graph, id, tokens, nodes, inspect); }
+    for (let i = 0; i < nodes.length(); i = i + 1) {
+      let visit = nodes[i].kind == NodeKind.Import;
+      if (selected >= 0) { visit = selected == i; }
+      if (visit) {
+        let token = tokens[nodes[i].token];
+        let spec = source.substring(token.start + 1, token.end - 1);
+        let builtin = false;
+        if (suite) { if (spec == "@naxus/test") { builtin = true; } }
+        if (builtin == false) {
+          let names = nodes[i].left;
+          let file = this.resolveIn(directory, spec, packages, names < 0);
+          file = this.imports.resolve(path, spec, file, names < 0, options);
+          if (file == "") { console.log("invalid", path, spec); return -1; }
+          if (names < 0) {
+            let entries = this.files.list(file);
+            for (let k = 0; k < entries.length(); k = k + 1) {
+              let entry = entries[k];
+              if (entry.isFile) {
+                if (this.allowed(entry.name)) {
+                  let child = this.configured(graph, file + "/" + entry.name, packages, depth + 1, options, syntax, image);
+                  if (child < 0) { return -1; }
+                  if (graph.connect(id, child, spec, "*", token.start, token.end) == false) { return -1; }
+                }
+              }
+            }
+          } else {
+            let target = -1;
+            let barrel = false;
+            if (spec == "@naxus/http") { barrel = true; }
+            if (spec == "@naxus/app") { barrel = true; }
+            if (barrel == false) {
+              target = this.load(graph, file, packages, depth + 1, options, syntax, image, selected >= 0);
+              if (target < 0) { return -1; }
+            }
+            for (let n = names; n >= 0; n = nodes[n].left) {
+              let key = tokens[nodes[nodes[n].right].token];
+              let name = source.substring(key.start, key.end);
+              if (barrel) {
+                let unit = "";
+                if (spec == "@naxus/app") {
+                  if (name == "Application") { unit = "application"; }
+                  if (name == "Module") { unit = "module"; }
+                } else {
+                  if (name == "HttpServer") { unit = "http-server"; }
+                  if (name == "ProvideHttp") { unit = "provide-http"; }
+                  if (name == "HttpOptions") { unit = "http-options"; }
+                  if (name == "Controller") { unit = "controller"; }
+                  if (name == "Get") { unit = "get"; }
+                  if (name == "Post") { unit = "post"; }
+                  if (name == "HttpRequest") { unit = "http-request"; }
+                  if (name == "HttpResponse") { unit = "http-response"; }
+                }
+                if (unit == "") { console.log("unknown export", spec, name); return -1; }
+                target = this.configured(graph, packages + "/" + spec + "/" + unit + ".nx", packages, depth + 1, options, syntax, image);
+                if (target < 0) { return -1; }
+              }
+              if (graph.connect(id, target, spec, name, key.start, key.end) == false) { return -1; }
+            }
+          }
+        }
+      }
+    }
+    graph.finish(id);
+    return id;
+  }
+}

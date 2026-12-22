@@ -1,0 +1,80 @@
+import { Files } from '@naxus/io/files';
+import { Host } from 'compiler/native/host';
+import { Manifest } from 'compiler/project/manifest';
+import { PackageStore } from 'compiler/project/package-store';
+
+class PackageImporter {
+  constructor(private files: Files, private host: Host, private config: Manifest, private store: PackageStore) {}
+
+  copyFile(source: string, target: string): void {
+    let reader = this.files.openRead(source);
+    let writer = this.files.openWrite(target);
+    let done = false;
+    for (; done == false; ) {
+      match (reader.read()) {
+        .Data(chunk) => { writer.write(chunk.data.slice(0, chunk.size)); }
+        .Eof => { done = true; }
+      }
+    }
+    writer.close();
+    reader.close();
+  }
+
+  copyTree(source: string, target: string, depth: int): boolean {
+    if (depth > 64) { return false; }
+    let entries = this.files.list(source);
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let item = entries[i];
+      if (item.isSymlink) { return false; }
+      let fromPath = source + "/" + item.name;
+      let toPath = target + "/" + item.name;
+      if (item.isDirectory) {
+        this.files.createDirectory(toPath);
+        if (this.copyTree(fromPath, toPath, depth + 1) == false) { return false; }
+      } else {
+        if (item.isFile == false) { return false; }
+        this.copyFile(fromPath, toPath);
+      }
+    }
+    return true;
+  }
+
+  // Publish a verified directory with exclusive rename. Never replace a cache entry.
+  materialize(root: string, name: string, version: string, source: string, expected: string): boolean {
+    let relative = ".naxus/packages/" + name;
+    let dir = root + "/" + relative;
+    let dest = dir + "/" + version;
+    if ((dest + "/").startsWith(source + "/")) { return false; }
+    if (this.host.perform("tree", root, relative, 1) != 0) { return false; }
+    if (this.host.perform("directory", dest, "", 0) == 0) {
+      if (this.store.digest(dest, 0) != expected) { return false; }
+      return true;
+    }
+    if (this.host.perform("absent", dest, "", 0) != 0) { return false; }
+    let stage = this.host.info("stage", dir);
+    if (stage == "") { return false; }
+    let temp = stage + "/package";
+    this.files.createDirectory(temp);
+    if (this.copyTree(source, temp, 0) == false) { return false; }
+    if (this.store.digest(temp, 0) != expected) { return false; }
+    return this.host.perform("swap", temp, dest, 0) == 0;
+  }
+
+  install(root: string, state: List<string>): boolean {
+    for (let i = 0; i < state.length(); i = i + 2) {
+      let key = state[i];
+      if (key.startsWith("locked/")) {
+        let name = key.substring(7, key.length());
+        let version = this.config.get(state, "version/" + name, "");
+        let source = this.config.get(state, "package/" + name, "");
+        let row = state[i + 1];
+        let hash = row.substring(version.length() + 1, version.length() + 65);
+        if (this.materialize(root, name, version, source, hash) == false) {
+          console.log("cannot install package", name, version);
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+}

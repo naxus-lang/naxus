@@ -1,0 +1,153 @@
+import { Host } from 'compiler/native/host';
+import { Workspace } from 'compiler/project/workspace';
+import { Versions } from 'compiler/project/versions';
+import { Files } from '@naxus/io/files';
+
+// A private mirror per invocation. Only verified selections reach the package store.
+class RemoteRegistry {
+  constructor(private host: Host, private files: Files, private workspace: Workspace, private versions: Versions) {}
+
+  open(project: string, url: string): string {
+    let root = this.workspace.discover(project);
+    if (root == "") { root = project; }
+    if (this.host.perform("tree", root, ".naxus", 1) != 0) { return ""; }
+    let stage = this.host.info("stage", root + "/.naxus");
+    if (stage == "") { return ""; }
+    let dir = stage + "/registry";
+    this.files.createDirectory(dir);
+    if (this.host.perform("download", url + "/v1/id", dir + "/.naxus-registry", 1) != 0) { return ""; }
+    return dir;
+  }
+
+  index(url: string, root: string, name: string): boolean {
+    let dir = root + "/" + name;
+    let file = dir + "/versions";
+    if (this.host.exists(file)) { return true; }
+    if (this.host.perform("tree", root, name, 1) != 0) { return false; }
+    if (this.host.perform("download", url + "/v1/" + name + "/versions", file, 1) != 0) { return false; }
+    let text = this.files.readText(file);
+    let start = 0;
+    let count = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) == 10) {
+        let version = text.substring(start, i);
+        count = count + 1;
+        if (count > 4096) { return false; }
+        if (this.versions.parts(version).length() != 3) { return false; }
+        if (this.host.perform("tree", dir, version, 1) != 0) { return false; }
+        start = i + 1;
+      }
+    }
+    if (start != text.length()) { return false; }
+    return true;
+  }
+
+  allowed(path: string): boolean {
+    if (path == "naxus.toml") { return true; }
+    if (path == "src") { return true; }
+    if (path.startsWith("src/") == false) { return false; }
+    let chars = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-";
+    let start = 4;
+    let depth = 0;
+    for (let i = 4; i <= path.length(); i = i + 1) {
+      let c = "/";
+      if (i < path.length()) { c = path.substring(i, i + 1); }
+      if (c == "/") {
+        let part = path.substring(start, i);
+        if (part == "") { return false; }
+        if (part == ".") { return false; }
+        if (part == "..") { return false; }
+        depth = depth + 1;
+        if (depth > 64) { return false; }
+        start = i + 1;
+      } else { if (chars.contains(c) == false) { return false; } }
+    }
+    return true;
+  }
+
+  fetch(url: string, root: string, name: string, version: string): boolean {
+    let base = url + "/v1/" + name;
+    let dir = root + "/" + name + "/" + version;
+    let file = dir + ".files";
+    if (this.host.exists(file)) { return true; }
+    if (this.host.perform("tree", root, name + "/" + version, 1) != 0) { return false; }
+    if (this.host.perform("download", base + "/" + version + "/files", file, 1) != 0) { return false; }
+    let text = this.files.readText(file);
+    let start = 0;
+    let count = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) == 10) {
+        let row = text.substring(start, i);
+        let space = row.indexOf(" ");
+        if (space < 1) { return false; }
+        let hash = row.substring(0, space);
+        let path = row.substring(space + 1, row.length());
+        count = count + 1;
+        if (count > 4096) { return false; }
+        if (this.allowed(path) == false) { return false; }
+        let dest = dir + "/" + path;
+        if (this.host.perform("absent", dest, "", 0) != 0) { return false; }
+        if (hash == "-") {
+          if (path == "naxus.toml") { return false; }
+          if (this.host.perform("tree", dir, path, 1) != 0) { return false; }
+        } else {
+          if (path == "src") { return false; }
+          if (hash.length() != 64) { return false; }
+          for (let j = 0; j < 64; j = j + 1) {
+            if ("0123456789abcdef".contains(hash.substring(j, j + 1)) == false) { return false; }
+          }
+          if (this.host.perform("download", base + "/blobs/" + hash, dest, 0) != 0) { return false; }
+          if (this.host.info("hash", dest) != hash) { return false; }
+        }
+        start = i + 1;
+      }
+    }
+    if (start != text.length()) { return false; }
+    if (this.host.perform("file", dir + "/naxus.toml", "", 0) != 0) { return false; }
+    if (this.host.perform("directory", dir + "/src", "", 0) != 0) { return false; }
+    return true;
+  }
+
+  collect(root: string, path: string, rows: List<string>): boolean {
+    if (this.allowed(path) == false) { return false; }
+    if (rows.length() >= 4096) { return false; }
+    let file = root + "/" + path;
+    if (this.host.perform("directory", file, "", 0) == 0) {
+      rows.add("- " + path);
+      let entries = this.files.list(file);
+      for (let i = 0; i < entries.length(); i = i + 1) {
+        if (entries[i].isSymlink) { return false; }
+        if (this.collect(root, path + "/" + entries[i].name, rows) == false) { return false; }
+      }
+    } else {
+      let hash = this.host.info("hash", file);
+      if (hash == "") { return false; }
+      rows.add(hash + " " + path);
+    }
+    return true;
+  }
+
+  publish(url: string, name: string, version: string, root: string): boolean {
+    let rows = new List<string> {};
+    if (this.collect(root, "naxus.toml", rows) == false) { return false; }
+    if (this.collect(root, "src", rows) == false) { return false; }
+    let base = url + "/v1/" + name;
+    let text = "";
+    for (let i = 0; i < rows.length(); i = i + 1) {
+      let row = rows[i];
+      text = text + row + this.host.line();
+      if (text.length() > 262144) { return false; }
+    }
+    for (let j = 0; j < rows.length(); j = j + 1) {
+      let item = rows[j];
+      if (item.startsWith("- ") == false) {
+        let dest = base + "/blobs/" + item.substring(0, 64);
+        if (this.host.perform("upload", dest, root + "/" + item.substring(65, item.length()), 0) != 0) { return false; }
+      }
+    }
+    let file = root + "/files";
+    this.files.writeText(file, text);
+    if (this.host.perform("upload", base + "/" + version + "/files", file, 1) != 0) { return false; }
+    return true;
+  }
+}

@@ -2,7 +2,7 @@
 
 This source preview does not bundle Rust crates, LLVM, Apple tools,
 OpenSSL, PostgreSQL or other language toolchains. Cargo fetches the
-following packages according to Cargo.lock. The license expressions come
+following packages according to compiler/Cargo.lock. The license expressions come
 from their package manifests.
 
 | Package | Version | License |
@@ -44,7 +44,7 @@ from their package manifests.
 ## Building and redistributing
 
 - The macOS arm64 SDK bundles a private backend built from LLVM 20.1.8
-  (Apache-2.0 WITH LLVM-exception, see [LLVM notices](backend/llvm/LICENSE-LLVM.txt)).
+  (Apache-2.0 WITH LLVM-exception, see [LLVM notices](compiler/backend/llvm/LICENSE-LLVM.txt)).
   The backend links the Homebrew zstd static library (BSD-3-Clause).
   The binary archive includes both notices under `licenses/`, with the
   zstd notice from the installation used to build the backend.

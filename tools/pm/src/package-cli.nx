@@ -1,0 +1,128 @@
+import { Registry } from './features/registry/registry.nx';
+import { Workspace } from 'compiler/project/workspace';
+import { Path } from '@naxus/path/path';
+import { Files } from '@naxus/io/files';
+import { Host } from 'compiler/native/host';
+import { Manifest } from 'compiler/project/manifest';
+import { PackageResolver } from './features/resolve/package-resolver.nx';
+
+class PackageCli {
+  constructor(private registry: Registry, private workspace: Workspace, private paths: Path, private files: Files, private host: Host, private config: Manifest, private resolver: PackageResolver) {}
+
+  handles(cmd: string): boolean {
+    if (cmd == "publish") { return true; }
+    if (cmd == "add") { return true; }
+    if (cmd == "remove") { return true; }
+    if (cmd == "install") { return true; }
+    if (cmd == "outdated") { return true; }
+    if (cmd == "update") { return true; }
+    return false;
+  }
+
+  run(args: List<string>, options: List<string>): int {
+    let cmd = args[0];
+    let root = this.config.discover(".");
+    if (root == "") {
+      let members = new List<string> {};
+      if (this.workspace.read(this.workspace.discover("."), members)) {
+        if (cmd == "install") { root = members[1]; }
+        if (cmd == "update") { root = members[1]; }
+        if (cmd == "outdated") { root = members[1]; }
+      }
+    }
+    if (root == "") { console.log("missing naxus.toml"); return 1; }
+    if (cmd == "publish") { return this.registry.publish(root, args); }
+    if (cmd == "add") { return this.edit(root, args, true); }
+    if (cmd == "remove") { return this.edit(root, args, false); }
+    if (args.length() != 1) {
+      if (cmd == "outdated") { return 2; }
+      if (args.length() != 3) { return 2; }
+      if (args[1] != "--from") { if (args[1] != "--registry") { return 2; } }
+      let mirror = "";
+      if (args[2].contains("://")) {
+        if (args[1] != "--registry") { return 2; }
+        mirror = this.registry.open(root, args[2]);
+        if (mirror == "") { console.log("cannot open registry"); return 1; }
+        options.add("/remote");
+        options.add(args[2]);
+      } else { mirror = this.paths.canonical(args[2]); }
+      if (this.host.perform("directory", mirror, "", 0) != 0) { console.log("missing package source", args[2]); return 1; }
+      if (args[1] == "--registry") {
+        let id = this.registry.identity(mirror);
+        if (id == "") { console.log("invalid registry"); return 1; }
+        options.add("/registry");
+        options.add(id);
+      }
+      options.add("/mirror");
+      options.add(mirror);
+    }
+    if (this.config.read(root, options) == false) { console.log("invalid naxus.toml", root); return 1; }
+    let write = true;
+    let update = true;
+    if (cmd == "outdated") { write = false; }
+    if (cmd == "install") { update = false; }
+    if (this.resolver.resolve(root, options, true, write, update) == false) {
+      console.log("cannot resolve naxus.lock");
+      return 1;
+    }
+    return 0;
+  }
+
+  edit(root: string, args: List<string>, add: boolean): int {
+    let count = 2;
+    if (add) { count = 3; }
+    let section = "dependencies";
+    if (args.length() != count) {
+      if (args.length() != count + 1) { return 2; }
+      if (args[count] != "--dev") { return 2; }
+      section = "dev-dependencies";
+    }
+    let name = args[1];
+    let key = section + "/" + name;
+    let rule = "1";
+    if (add) { rule = args[2]; }
+    let probe = new List<string> {};
+    probe.add(key);
+    probe.add(rule);
+    if (this.config.trim(rule) != rule) { return 2; }
+    if (this.config.dependencies(probe) == false) { console.log("invalid dependency", name); return 2; }
+
+    let file = root + "/naxus.toml";
+    let before = this.files.readText(file);
+    let options = new List<string> {};
+    let span = new List<int> {};
+    let locate = key;
+    if (add) { locate = "table/" + section; }
+    if (this.config.parse(root, before, options, locate, span) == false) { console.log("invalid naxus.toml"); return 1; }
+    let after = "";
+    if (add) {
+      let newline = this.host.line();
+      let first = before.indexOf(newline);
+      if (first > 0) { if (before.codePointAt(first - 1) == 13) { newline = before.substring(first - 1, first + 1); } }
+      let row = '"' + name + '" = "' + rule + '"' + newline;
+      if (span.length() == 0) {
+        after = before;
+        if (before.endsWith(this.host.line()) == false) { after = after + newline; }
+        after = after + "[" + section + "]" + newline + row;
+      } else {
+        let at = span[1];
+        if (at > before.length()) { after = before + newline + row; }
+        else { after = before.substring(0, at) + row + before.substring(at, before.length()); }
+      }
+    } else {
+      if (span.length() == 0) { console.log("missing dependency", name); return 1; }
+      after = before.substring(0, span[0]);
+      if (span[1] < before.length()) { after = after + before.substring(span[1], before.length()); }
+    }
+    let checked = new List<string> {};
+    let unused = new List<int> {};
+    if (this.config.parse(root, after, checked, "", unused) == false) {
+      console.log("dependency conflicts with naxus.toml", name);
+      return 1;
+    }
+    if (this.files.readText(file) != before) { console.log("naxus.toml changed"); return 1; }
+    this.files.replaceText(file, after);
+    console.log("updated naxus.toml; run naxus install");
+    return 0;
+  }
+}

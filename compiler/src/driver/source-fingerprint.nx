@@ -1,0 +1,54 @@
+import { Host } from '../native/host.nx';
+import { Manifest } from '../project/manifest.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { DependencyImpact } from './dependency-impact.nx';
+import { IrCache } from './ir-cache.nx';
+
+class SourceFingerprint {
+  constructor(private host: Host, private config: Manifest, private cache: IrCache, private impact: DependencyImpact) {}
+
+  // Bound copying when a project has many small feature files.
+  join(records: List<string>, start: int, end: int): string {
+    if (start == end) { return ""; }
+    if (start + 1 == end) { return records[start]; }
+    let middle = start + (end - start) / 2;
+    return this.join(records, start, middle) + this.join(records, middle, end);
+  }
+
+  context(packages: string, options: List<string>, compiler: string): string {
+    let key = compiler;
+    if (key == "") { return ""; }
+    key = this.host.info("digest", "imports-v1" + key + packages);
+    key = this.host.info("digest", key + this.config.get(options, "/mode", "debug"));
+    for (let k = 0; k < options.length(); k = k + 2) {
+      if (options[k].startsWith("/") == false) {
+        key = this.host.info("digest", key + options[k]);
+        key = this.host.info("digest", key + options[k + 1]);
+      }
+    }
+    return key;
+  }
+
+  fingerprint(graph: SourceGraph, context: string, records: List<string>): string {
+    let paths = new List<string> {};
+    for (let i = 0; i < graph.size(); i = i + 1) {
+      paths.add(this.host.info("digest", graph.path(i)));
+    }
+    for (let j = 0; j < graph.size(); j = j + 1) {
+      let body = this.host.info("digest", graph.source(j));
+      if (body == "") { return ""; }
+      // Resolution may change without a source edit (directory imports, symlinks).
+      for (let e = graph.firstImport(j); e >= 0; e = graph.nextImport(e)) {
+        body = this.host.info("digest", body + paths[graph.edge(e).target]);
+      }
+      records.add(paths[j] + body);
+    }
+    return context + this.join(records, 0, records.length());
+  }
+
+  explain(graph: SourceGraph, key: string, options: List<string>, records: List<string>): void {
+    if (this.config.get(options, "/explain-cache", "") != "") {
+      this.impact.explain(graph, key.substring(0, 64), records, this.cache.previous(options));
+    }
+  }
+}

@@ -1,0 +1,96 @@
+import { Manifest } from '../project/manifest.nx';
+import { Path } from '@naxus/path/path';
+
+class PackageImports {
+  constructor(private config: Manifest, private paths: Path) {}
+
+  owner(path: string, options: List<string>): string {
+    for (let i = 0; i < options.length(); i = i + 2) {
+      if (options[i].startsWith("package/")) {
+        if (path.startsWith(options[i + 1] + "/")) { return options[i].substring(8, options[i].length()); }
+      }
+    }
+    return "";
+  }
+
+  resolve(path: string, spec: string, resolved: string, directory: boolean, options: List<string>): string {
+    if (resolved != "") {
+      if (spec.startsWith("@naxus/")) { return resolved; }
+      if (this.config.get(options, "/workspace", "") == "") {
+        if (path.contains("/.naxus/packages/") == false) {
+          if (resolved.contains("/.naxus/") == false) {
+            if (this.config.get(options, "table/dependencies", "") == "") {
+              if (this.config.get(options, "table/dev-dependencies", "") == "") { return resolved; }
+            }
+          }
+        }
+      }
+    }
+    let root = this.config.get(options, "/root", "");
+    let store = this.config.storage(options) + "/.naxus/packages/";
+    let owner = this.owner(path, options);
+    if (path.startsWith(store)) {
+      if (owner == "") { return ""; }
+    }
+    let base = root;
+    if (owner != "") { base = this.config.get(options, "package/" + owner, ""); }
+    if (resolved != "") {
+      if (owner == "") {
+        if (this.paths.canonical(resolved).startsWith(store)) { return ""; }
+        if (this.config.get(options, "/workspace", "") != "") {
+          if (path.startsWith(root + "/")) {
+            if (this.paths.canonical(resolved).startsWith(root + "/") == false) { return ""; }
+          }
+        }
+        return resolved;
+      }
+      if (this.paths.canonical(resolved).startsWith(base + "/")) { return resolved; }
+      return "";
+    }
+    let parts = "/" + spec + "/";
+    if (parts.contains("/../")) { return ""; }
+    if (parts.contains("/./")) { return ""; }
+    if (parts.contains("//")) { return ""; }
+    let alias = "paths/";
+    if (owner != "") { alias = "alias/" + owner + ":"; }
+    let local = "local/" + owner + ":";
+    let edge = "need/" + owner + ":";
+    for (let i = 0; i < options.length(); i = i + 2) {
+      let key = options[i];
+      let prefix = "";
+      if (key.startsWith(alias)) { prefix = alias; }
+      if (key.startsWith(local)) { prefix = local; }
+      if (key.startsWith(edge)) { prefix = edge; }
+      if (prefix != "") {
+        let name = key.substring(prefix.length(), key.length());
+        if ((spec + "/").startsWith(name + "/")) {
+          let suffix = spec.substring(name.length(), spec.length());
+          let target = base + "/" + options[i + 1];
+          let boundary = base;
+          if (prefix != alias) {
+            let id = name;
+            if (prefix == local) { id = options[i + 1]; }
+            boundary = this.config.get(options, "package/" + id, "");
+            if (boundary == "") { return ""; }
+            target = boundary + "/src";
+            if (suffix == "") { if (directory == false) { suffix = "/index"; } }
+          }
+          target = target + suffix;
+          if (directory == false) { if (target.endsWith(".nx") == false) { target = target + ".nx"; } }
+          if (prefix != alias) { if (this.paths.canonical(target).startsWith(boundary + "/") == false) { return ""; } }
+          if (owner != "") { if (this.paths.canonical(target).startsWith(boundary + "/") == false) { return ""; } }
+          if (prefix == alias) {
+            if (owner == "") {
+              if (this.paths.canonical(target).startsWith(store)) { return ""; }
+              if (this.config.get(options, "/workspace", "") != "") {
+                if (this.paths.canonical(target).startsWith(root + "/") == false) { return ""; }
+              }
+            }
+          }
+          return target;
+        }
+      }
+    }
+    return "";
+  }
+}

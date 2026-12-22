@@ -1,0 +1,114 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/SublimeJson/master/JsonSchema.sublime-syntax.schema.json",
+  "name": "naxus",
+  "scopeName": "source.naxus",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#decorators" },
+    { "include": "#keywords" },
+    { "include": "#builtins" },
+    { "include": "#types" },
+    { "include": "#strings" },
+    { "include": "#numbers" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.naxus",
+          "match": "//.*$"
+        }
+      ]
+    },
+    "decorators": {
+      "patterns": [
+        {
+          "name": "keyword.other.decorator.builtin.naxus",
+          "match": "@decorator\\(\\)"
+        },
+        {
+          "name": "entity.name.function.decorator.naxus",
+          "match": "@[A-Za-z_]\\w*"
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "storage.type.enum.naxus",
+          "match": "\\benum(?=\\s+[A-Za-z_]\\w*\\s*\\{)"
+        },
+        {
+          "name": "keyword.control.match.naxus",
+          "match": "(?<![.\\w])match(?=\\s*\\([^;{}]*\\)\\s*\\{)"
+        },
+        {
+          "name": "keyword.control.naxus",
+          "match": "\\b(async|await|in|type|import|from|struct|view|class|object|namespace|constructor|private|extern|function|if|else|for|return|let|this|new|unsafe|mut|true|false|null)\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "storage.type.generic.naxus",
+          "match": "\\b(Future|AsyncStream|Observable|Subject|Task|Atomic|Mutex|Channel|List|Map|Array|Slice|Ref|MutRef|Ptr|NativeHandle)\\s*(?=<)"
+        },
+        {
+          "name": "storage.type.naxus",
+          "match": "\\b(void|double|int|u8|i32|u32|i64|u64|f32|decimal|boolean|string|native|CInt|CUInt|CSize|CStr|CBytes|CStrArray)\\b"
+        }
+      ]
+    },
+    "builtins": {
+      "patterns": [
+        {
+          "name": "support.function.builtin.naxus",
+          "match": "(?<![.\\w])(sizeOf|alignOf|offsetOf)(?=\\s*<)"
+        },
+        {
+          "name": "support.class.builtin.naxus",
+          "match": "\\b(Expect|Mock|TestApp|Task|Thread|ThreadPool|Parallel|MemoryOrder|Json|Http|Kv|Fields|Field|console|RoundingMode)\\b"
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.naxus",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.naxus",
+              "match": "\\\\."
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.naxus",
+          "begin": "'",
+          "end": "'",
+          "patterns": [
+            {
+              "name": "constant.character.escape.naxus",
+              "match": "\\\\."
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "keyword.operator.bitwise.naxus",
+          "match": "<<|>>|[&|^~%]"
+        },
+        {
+          "name": "constant.numeric.naxus",
+          "match": "\\b(0x[0-9a-fA-F]+|0b[01]+|[0-9]+(\\.[0-9]+)?m?)\\b"
+        }
+      ]
+    }
+  }
+}

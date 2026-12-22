@@ -1,0 +1,87 @@
+import { Files } from '@naxus/io/files';
+import { Host } from '../native/host.nx';
+import { nx_bootstrap_info } from '../native/bootstrap-ffi.nx';
+import { Manifest } from '../project/manifest.nx';
+
+class IrCache {
+  constructor(private host: Host, private files: Files, private manifest: Manifest) {}
+
+  // Explanations run while the source graph is alive, before publication.
+  // Inspect only an owned, complete IR/key pair and never create directories.
+  previous(options: List<string>): string {
+    let root = this.manifest.storage(options);
+    if (this.host.perform("tree", root, this.manifest.cache(options), 0) != 0) { return ""; }
+    let dir = root + "/" + this.manifest.cache(options);
+    let ir = dir + "/main.ll";
+    let stamp = dir + "/key";
+    if (this.host.perform("owned", stamp, "", 0) != 0) { return ""; }
+    if (this.host.perform("owned", ir, "", 0) != 0) { return ""; }
+    if (this.host.exists(stamp) == false) { return ""; }
+    let hash = this.host.info("hash", ir);
+    if (hash == "") { return ""; }
+    let prior = this.files.readText(stamp);
+    if (prior.endsWith(hash) == false) { return ""; }
+    return prior.substring(0, prior.length() - hash.length());
+  }
+
+  expected(stamp: string, key: string): string {
+    if (this.host.exists(stamp) == false) { return ""; }
+    let prior = this.files.readText(stamp);
+    if (prior.length() != key.length() + 64) { return ""; }
+    if (prior.startsWith(key) == false) { return ""; }
+    return prior.substring(key.length(), prior.length());
+  }
+
+  // Hash the bytes that will actually be returned. Another build may
+  // replace the file between ownership checks and reading.
+  match(ir: string, digest: string): string {
+    if (digest == "") { return ""; }
+    if (this.host.exists(ir) == false) { return ""; }
+    let source = this.files.readText(ir);
+    if (digest == this.host.info("digest", source)) { return source; }
+    return "";
+  }
+
+  // Native builds need the checked stream to select linker inputs.
+  // Stack placement and extern restrictions also require fresh validation.
+  compiled(key: string, options: List<string>): string {
+    if (this.manifest.get(options, "/stack", "") != "") { return ""; }
+    if (this.manifest.get(options, "/strict", "") != "") { return ""; }
+    let root = this.manifest.storage(options);
+    if (this.host.perform("tree", root, this.manifest.cache(options), 0) != 0) { return ""; }
+    let dir = root + "/" + this.manifest.cache(options);
+    let ir = dir + "/main.ll";
+    let stamp = dir + "/key";
+    if (this.host.perform("owned", stamp, "", 0) != 0) { return ""; }
+    let digest = this.expected(stamp, key);
+    if (digest == "") { return ""; }
+    if (this.host.perform("owned", ir, "", 0) != 0) { return ""; }
+    return this.match(ir, digest);
+  }
+
+  report(module: string, options: List<string>): void {
+    let report = false;
+    if (this.manifest.get(options, "/timings", "") != "") { report = true; }
+    if (this.manifest.get(options, "/explain-cache", "") != "") { report = true; }
+    if (report) {
+      if (module != "") { console.log("IR cache hit"); }
+      else { console.log("IR cache miss"); }
+    }
+  }
+
+  publish(dir: string, ir: string, stamp: string, key: string, source: string): string {
+    let stage = this.host.info("stage", dir);
+    if (stage == "") { return ""; }
+    this.files.writeText(stage + "/main.ll", source);
+    let digest = nx_bootstrap_info("publish-ir", ir, stage);
+    if (digest == "") {
+      // Previous SDK hosts expose only the status of publication.
+      digest = this.host.info("digest", source);
+      if (this.host.perform("publish", ir, stage, 1) != 0) { return ""; }
+    }
+    if (digest.length() != 64) { return ""; }
+    this.files.writeText(stage + "/naxus", key + digest);
+    if (this.host.perform("publish", stamp, stage, 0) != 0) { return ""; }
+    return source;
+  }
+}

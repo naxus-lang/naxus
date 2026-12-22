@@ -1,0 +1,396 @@
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { Diagnostic } from '../diagnostic/diagnostic.nx';
+import { Token } from '../syntax/lexer/token.nx';
+import { Node } from '../syntax/ast/node.nx';
+import { Declaration } from './declaration.nx';
+import { ImportEdge } from './import-edge.nx';
+
+object SourceGraph {
+  private paths: List<string>;
+  private sources: List<string>;
+  private complete: List<int>;
+  private declarations: List<Declaration>;
+  private edges: List<ImportEdge>;
+  private pathIndex: List<int>;
+  private inputs: List<string>;
+  private inputIndex: List<int>;
+  private inputFiles: List<int>;
+  // Declaration indices whose spelling also occurs in another package.
+  private scoped: List<int>;
+  private declarationIndex: List<int>;
+  private importIndex: List<int>;
+  // Imports from nested loads interleave in edges. The per-file chain retains
+  // their original order without copying paths and names for unrelated files.
+  private firstImports: List<int>;
+  private lastImports: List<int>;
+  private nextImports: List<int>;
+
+  // File-local indices in Node remain unchanged. Each syntax tree occupies
+  // one contiguous range, recorded before visiting its imports.
+  private allTokens: List<Token>;
+  private allNodes: List<Node>;
+  private tokenStarts: List<int>;
+  private nodeStarts: List<int>;
+
+  private errors: List<Diagnostic>;
+
+  report(issue: Diagnostic): void { this.errors.add(issue); }
+  errorCount(): int { return this.errors.length(); }
+  diagnostic(index: int): Diagnostic { return this.errors[index]; }
+
+  remember(tokens: List<Token>, nodes: List<Node>): void {
+    this.tokenStarts.add(this.allTokens.length());
+    this.nodeStarts.add(this.allNodes.length());
+    for (let i = 0; i < tokens.length(); i = i + 1) { this.allTokens.add(tokens[i]); }
+    for (let j = 0; j < nodes.length(); j = j + 1) { this.allNodes.add(nodes[j]); }
+  }
+
+  tokenAt(file: int, index: int): Token { return this.allTokens[this.tokenStarts[file] + index]; }
+
+  tokenCount(file: int): int {
+    let end = this.allTokens.length();
+    if (file + 1 < this.tokenStarts.length()) { end = this.tokenStarts[file + 1]; }
+    return end - this.tokenStarts[file];
+  }
+
+  // Large Unicode inputs benefit from slicing in order with a local
+  // cursor. ASCII spellings can be read on demand without scanning UTF-8.
+  tokenWords(file: int, minimum: int): List<string> {
+    let words = new List<string> {};
+    let source = this.sources[file];
+    let count = this.tokenCount(file);
+    if (this.scoped.length() == 0) {
+      if (count < minimum) { count = 0; }
+      else { if (source.byteOffset(source.length()) == source.length()) { count = 0; } }
+    }
+    let types = new List<int> {};
+    if (this.scoped.length() > 0) {
+      for (let i = 0; i < count; i = i + 1) { types.add(0); }
+      let last = this.lastNode(file);
+      for (let n = 0; n <= last; n = n + 1) {
+        let node = this.nodeAt(file, n);
+        if (node.token >= 0) {
+          if (this.typeUse(node.kind)) { types[node.token] = 1; }
+        }
+      }
+    }
+    for (let i = 0; i < count; i = i + 1) {
+      let token = this.allTokens[this.tokenStarts[file] + i];
+      let spelling = source.substring(token.start, token.end);
+      if (types.length() > 0) {
+        if (types[i] == 1) { spelling = this.symbol(file, spelling); }
+      }
+      words.add(spelling);
+    }
+    return words;
+  }
+
+  tokens(file: int): List<Token> {
+    let end = this.tokenStarts[file] + this.tokenCount(file);
+    let result = new List<Token> {};
+    for (let i = this.tokenStarts[file]; i < end; i = i + 1) { result.add(this.allTokens[i]); }
+    return result;
+  }
+
+  nodes(file: int): List<Node> {
+    let end = this.allNodes.length();
+    if (file + 1 < this.nodeStarts.length()) { end = this.nodeStarts[file + 1]; }
+    let result = new List<Node> {};
+    for (let i = this.nodeStarts[file]; i < end; i = i + 1) { result.add(this.allNodes[i]); }
+    return result;
+  }
+
+  // Constant-time access for cross-file semantic queries.
+  nodeAt(file: int, index: int): Node { return this.allNodes[this.nodeStarts[file] + index]; }
+
+  wordAt(file: int, index: int): string {
+    if (index < 0) { return ""; }
+    let key = this.nodeAt(file, index).token;
+    if (key < 0) { return ""; }
+    let token = this.allTokens[this.tokenStarts[file] + key];
+    let spelling = this.sources[file].substring(token.start, token.end);
+    if (this.scoped.length() > 0) {
+      if (this.typeUse(this.nodeAt(file, index).kind)) { return this.symbol(file, spelling); }
+    }
+    return spelling;
+  }
+
+  totalNodes(): int { return this.allNodes.length(); }
+
+  lastNode(file: int): int {
+    let end = this.allNodes.length();
+    if (file + 1 < this.nodeStarts.length()) { end = this.nodeStarts[file + 1]; }
+    return end - this.nodeStarts[file] - 1;
+  }
+
+  declarationRoot(file: int): int {
+    let root = this.lastNode(file);
+    if (this.nodeAt(file, root).kind == NodeKind.File) { return this.nodeAt(file, root).right; }
+    return root;
+  }
+
+  constructorType(file: int, field: string): string {
+    let root = this.lastNode(file);
+    if (this.nodeAt(file, root).kind == NodeKind.File) { root = this.nodeAt(file, root).right; }
+    if (this.nodeAt(file, root).kind == NodeKind.Decorated) { root = this.nodeAt(file, root).right; }
+    for (let p = this.nodeAt(file, root).left; p >= 0; p = this.nodeAt(file, p).left) {
+      let member = this.nodeAt(file, this.nodeAt(file, p).right);
+      if (member.kind == NodeKind.Constructor) {
+        for (let arg = member.left; arg >= 0; arg = this.nodeAt(file, arg).left) {
+          let param = this.nodeAt(file, arg).right;
+          if (this.wordAt(file, param) == field) { return this.wordAt(file, this.nodeAt(file, param).left); }
+        }
+      }
+    }
+    return "";
+  }
+
+  // Each index starts with 1024 bucket heads, then one previous link per
+  // entry in its source list. The key only narrows the search. Always check
+  // the full name and, for an import, the requesting file as well.
+  bucket(text: string, file: int): int {
+    let count = text.length();
+    let key = (file * 127 + count) % 1024;
+    let start = count - 7;
+    if (start < 0) { start = 0; }
+    for (let i = start; i < count; i = i + 1) {
+      key = (key * 37 + text.codePointAt(i)) % 1024;
+    }
+    return key;
+  }
+
+  rememberKey(index: List<int>, key: int, position: int): void {
+    if (index.length() == 0) {
+      for (let i = 0; i < 1024; i = i + 1) { index.add(-1); }
+    }
+    index.add(index[key]);
+    index[key] = position;
+  }
+
+  hasScopedNames(): boolean { return this.scoped.length() > 0; }
+
+  typeUse(kind: NodeKind): boolean {
+    if (kind == NodeKind.Type) { return true; }
+    if (kind == NodeKind.Class) { return true; }
+    if (kind == NodeKind.Object) { return true; }
+    if (kind == NodeKind.Struct) { return true; }
+    if (kind == NodeKind.Enum) { return true; }
+    if (kind == NodeKind.View) { return true; }
+    if (kind == NodeKind.Decorator) { return true; }
+    return false;
+  }
+
+  spelling(index: int): string {
+    let item = this.declarations[index];
+    return this.sources[item.file].substring(item.start, item.end);
+  }
+
+  // Bind only a declaration in this file or a direct import. Source offsets
+  // and original names remain available for editor queries and diagnostics.
+  symbol(file: int, name: string): string {
+    for (let i = 0; i < this.scoped.length(); i = i + 1) {
+      let index = this.scoped[i];
+      let item = this.declarations[index];
+      if (this.spelling(index) == name) {
+        if (item.file == file) { return item.name; }
+        for (let j = this.firstImports[file]; j >= 0; j = this.nextImports[j]) {
+          if (this.edges[j].declaration == index) { return item.name; }
+        }
+      }
+    }
+    return name;
+  }
+
+  scopedDeclaration(index: int): int {
+    if (index >= this.scoped.length()) { return -1; }
+    return this.scoped[index];
+  }
+
+  declareScoped(item: Declaration): boolean {
+    this.scoped.add(this.declarations.length());
+    return this.declare(item);
+  }
+
+  declarationId(name: string): int {
+    if (this.declarations.length() == 0) { return -1; }
+    let bucket = this.bucket(name, 0);
+    for (let k = this.declarationIndex[bucket]; k >= 0; k = this.declarationIndex[1024 + k]) {
+      if (this.declarations[k].name == name) { return k; }
+    }
+    return -1;
+  }
+
+  named(name: string): int {
+    let id = this.declarationId(name);
+    if (id < 0) { return -1; }
+    return this.declarations[id].file;
+  }
+
+  find(path: string): int {
+    if (this.paths.length() == 0) { return -1; }
+    let bucket = this.bucket(path, 0);
+    for (let i = this.pathIndex[bucket]; i >= 0; i = this.pathIndex[1024 + i]) {
+      if (this.paths[i] == path) { return i; }
+    }
+    return -1;
+  }
+
+  // A directory may gain its first file without any prior edge changing.
+  // Distinct spellings of the same file need fresh resolution as well.
+  directInputs(): boolean {
+    if (this.inputs.length() != this.paths.length()) { return false; }
+    for (let i = 1; i < this.paths.length(); i = i + 1) {
+      let path = this.paths[i];
+      let input = this.inputs[i];
+      if (input != path) {
+        let dot = input.indexOf("/./");
+        if (dot < 0) { return false; }
+        if (input.substring(0, dot) + input.substring(dot + 2, input.length()) != path) { return false; }
+      }
+    }
+    for (let j = 0; j < this.allNodes.length(); j = j + 1) {
+      if (this.allNodes[j].kind == NodeKind.Import) {
+        if (this.allNodes[j].left < 0) { return false; }
+      }
+    }
+    return true;
+  }
+
+  // A repeated spelling can reuse a completed load. New spellings still
+  // pass through canonicalization to resolve symlinks and detect cycles.
+  completedInput(input: string): int {
+    if (this.inputs.length() == 0) { return -1; }
+    let key = this.bucket(input, 0);
+    for (let i = this.inputIndex[key]; i >= 0; i = this.inputIndex[1024 + i]) {
+      if (this.inputs[i] == input) {
+        let file = this.inputFiles[i];
+        if (this.loaded(file)) { return file; }
+      }
+    }
+    return -1;
+  }
+
+  // Multiple import spellings may identify one canonical file. Never
+  // use the spelling index as a file id after registering an alias.
+  rememberInput(input: string, file: int): void {
+    this.rememberKey(this.inputIndex, this.bucket(input, 0), this.inputs.length());
+    this.inputs.add(input);
+    this.inputFiles.add(file);
+  }
+
+  begin(input: string, path: string, source: string): int {
+    let id = this.paths.length();
+    this.firstImports.add(-1);
+    this.lastImports.add(-1);
+    this.rememberKey(this.pathIndex, this.bucket(path, 0), id);
+    this.complete.add(0);
+    this.rememberInput(input, id);
+    this.paths.add(path);
+    this.sources.add(source);
+    return id;
+  }
+
+  finish(id: int): void { this.complete[id] = 1; }
+
+  loaded(id: int): boolean {
+    if (id < 0) { return false; }
+    if (id >= this.complete.length()) { return false; }
+    return this.complete[id] == 1;
+  }
+
+  path(id: int): string { return this.paths[id]; }
+  source(id: int): string { return this.sources[id]; }
+  size(): int { return this.paths.length(); }
+  firstImport(file: int): int { return this.firstImports[file]; }
+  nextImport(edge: int): int { return this.nextImports[edge]; }
+
+  importedFile(file: int, raw: string): int {
+    let name = this.symbol(file, raw);
+    let first = this.firstImports[file];
+    if (first < 0) { return -1; }
+    if (first == this.lastImports[file]) {
+      if (this.declarations[this.edges[first].declaration].name == name) { return this.edges[first].target; }
+      return -1;
+    }
+    let bucket = this.bucket(name, file);
+    for (let i = this.importIndex[bucket]; i >= 0; i = this.importIndex[1024 + i]) {
+      if (this.edges[i].origin == file) {
+        if (this.declarations[this.edges[i].declaration].name == name) { return this.edges[i].target; }
+      }
+    }
+    return -1;
+  }
+
+  count(): int { return this.edges.length(); }
+  edge(index: int): ImportEdge { return this.edges[index]; }
+
+  declaration(index: int): Declaration { return this.declarations[index]; }
+
+  references(target: int): List<ImportEdge> {
+    let result = new List<ImportEdge> {};
+    for (let i = 0; i < this.edges.length(); i = i + 1) {
+      if (this.edges[i].target == target) { result.add(this.edges[i]); }
+    }
+    return result;
+  }
+
+  declare(item: Declaration): boolean {
+    let existing = this.declarationId(item.name);
+    if (existing >= 0) {
+      console.log("duplicate", item.name, this.paths[this.declarations[existing].file], this.paths[item.file]);
+      return false;
+    }
+    this.rememberKey(this.declarationIndex, this.bucket(item.name, 0), this.declarations.length());
+    this.declarations.add(item);
+    return true;
+  }
+
+  connect(origin: int, target: int, path: string, name: string, start: int, end: int): boolean {
+    let selected = -1;
+    if (name == "*") {
+      // Wildcards retain the first declaration of the target in source order.
+      for (let i = 0; i < this.declarations.length(); i = i + 1) {
+        if (this.declarations[i].file == target) { selected = i; i = this.declarations.length(); }
+      }
+    } else {
+      selected = this.declarationId(this.symbol(target, name));
+      if (selected >= 0) {
+        if (this.declarations[selected].file != target) { selected = -1; }
+      }
+    }
+    if (selected < 0) {
+      console.log("unresolved", this.paths[origin], start, path, name);
+      return false;
+    }
+    if (this.scoped.length() > 0) {
+      let spelling = this.spelling(selected);
+      let local = this.declarationId(this.symbol(origin, spelling));
+      if (local >= 0) {
+        if (this.declarations[local].file == origin) {
+          if (origin != target) {
+            console.log("ambiguous import", spelling, this.paths[origin], this.paths[target]);
+            return false;
+          }
+        }
+      }
+      for (let k = this.firstImports[origin]; k >= 0; k = this.nextImports[k]) {
+        let prior = this.edges[k];
+        if (prior.target != target) {
+          if (this.spelling(prior.declaration) == spelling) {
+            console.log("ambiguous import", spelling, this.paths[prior.target], this.paths[target]);
+            return false;
+          }
+        }
+      }
+    }
+    let index = this.edges.length();
+    let previous = this.lastImports[origin];
+    this.rememberKey(this.importIndex, this.bucket(this.declarations[selected].name, origin), index);
+    this.edges.add(new ImportEdge { origin: origin, target: target, path: path, name: name, start: start, end: end, declaration: selected });
+    this.nextImports.add(-1);
+    if (previous < 0) { this.firstImports[origin] = index; }
+    else { this.nextImports[previous] = index; }
+    this.lastImports[origin] = index;
+    return true;
+  }
+}

@@ -1,0 +1,58 @@
+import { Manifest } from './manifest.nx';
+import { Host } from '../native/host.nx';
+import { Files } from '@naxus/io/files';
+import { Path } from '@naxus/path/path';
+
+class Workspace {
+  constructor(private config: Manifest, private files: Files, private paths: Path, private host: Host) {}
+
+  discover(start: string): string {
+    let dir = this.paths.canonical(start);
+    for (; dir != ""; ) {
+      if (this.host.exists(dir + "/naxus.workspace.toml")) { return dir; }
+      if (dir == "/") { return ""; }
+      dir = this.paths.parent(dir);
+    }
+    return "";
+  }
+
+  read(root: string, members: List<string>): boolean {
+    if (root == "") { return false; }
+    if (this.host.exists(root + "/naxus.toml")) { return false; }
+    if (this.discover(this.paths.parent(root)) != "") { return false; }
+    let text = this.files.readText(root + "/naxus.workspace.toml");
+    let parsed = new List<string> {};
+    let span = new List<int> {};
+    let header = 'name="workspace"' + this.host.line() + 'version="1"' + this.host.line();
+    if (this.config.parse(root, header + text, parsed, "", span) == false) { return false; }
+    for (let i = 4; i < parsed.length() - 2; i = i + 2) {
+      let key = parsed[i];
+      if (key != "table/members") {
+        if (key.startsWith("members/") == false) { return false; }
+        let name = key.substring(8, key.length());
+        let path = root + "/" + parsed[i + 1];
+        if ((path + "/").contains("/.naxus/")) { return false; }
+        if (this.paths.canonical(path) != path) { return false; }
+        if (this.paths.canonical(path + "/naxus.toml") != path + "/naxus.toml") { return false; }
+        if (this.host.exists(path + "/naxus.toml") == false) { return false; }
+        if (this.discover(path) != root) { return false; }
+        for (let j = 1; j < members.length(); j = j + 2) {
+          if ((path + "/").startsWith(members[j] + "/")) { return false; }
+          if ((members[j] + "/").startsWith(path + "/")) { return false; }
+        }
+        let data = new List<string> {};
+        if (this.config.read(path, data) == false) { return false; }
+        if (this.config.get(data, "/name", "") != name) { return false; }
+        members.add(name);
+        members.add(path);
+      }
+    }
+    return members.length() > 0;
+  }
+
+  member(start: string, name: string): string {
+    let members = new List<string> {};
+    if (this.read(this.discover(start), members) == false) { return ""; }
+    return this.config.get(members, name, "");
+  }
+}

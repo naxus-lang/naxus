@@ -1,0 +1,14 @@
+class Dispatch {
+  tool(cmd: string): string {
+    if (cmd == "add") { return "pm"; }
+    if (cmd == "remove") { return "pm"; }
+    if (cmd == "install") { return "pm"; }
+    if (cmd == "update") { return "pm"; }
+    if (cmd == "outdated") { return "pm"; }
+    if (cmd == "publish") { return "pm"; }
+    if (cmd == "lsp") { return "lsp"; }
+    if (cmd == "fmt") { return "fmt"; }
+    if (cmd == "lint") { return "lint"; }
+    return "compiler";
+  }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "naxus-lsp"
+version = "0.1.0"
+license = "Apache-2.0"
+edition = "2024"
+description = "Language Server for naxus (.nx)"
+
+[[bin]]
+name = "naxus-lsp"
+path = "src/main.rs"
+
+[dependencies]
+naxus-syntax = { path = "../../compiler/rust-compiler/crates/naxus-syntax", features = ["editor"] }
+tokio = { version = "1", features = ["io-std", "macros", "rt-multi-thread", "time"] }
+tower-lsp = "0.20"
+[workspace]

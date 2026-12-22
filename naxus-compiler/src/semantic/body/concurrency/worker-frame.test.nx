@@ -1,0 +1,38 @@
+import { Test, Expect } from '@naxus/test';
+import { WorkerFrame } from './worker-frame.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { LocalScope } from '../local-scope.nx';
+import { Local } from '../local.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { Token } from '../../../syntax/lexer/token.nx';
+
+class WorkerFrameTest {
+  @Test("a failed worker block restores its caller and skips the return expression")
+  abort() {
+    let syntax = new BodySyntax { source: "", words: new List<string> {}, tokens: new List<Token> {}, offset: -1, reason: "" };
+    let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
+    scope.bind("outer", 4);
+    scope.bind("saved", 8);
+    let outer = new List<Local> {};
+    scope.snapshot(2, outer);
+    scope.rewind(0);
+    scope.bind("worker", 9);
+    let frame = new WorkerFrame { index: 0, mode: "batch0", input: -1, start: 0,
+      sequence: 2, returned: 3, saved: 2, outer: outer };
+    let ops = new BodyOperators { reason: "" };
+    let request = new EvaluationRequest { name: "", input: -1 };
+    let out = new List<CheckedValue> {};
+    let nodes = new List<Node> {};
+    let step = frame.next(EvaluationAction.Block, -1, 0, request, nodes, syntax, scope, ops, out);
+    Expect.equal(step.index, -1);
+    Expect.equal(scope.size(), 2);
+    Expect.equal(scope.lookup("outer"), 4);
+    Expect.equal(scope.lookup("saved"), 8);
+    Expect.equal(scope.lookup("worker"), -1);
+    Expect.equal(out.length(), 0);
+  }
+}

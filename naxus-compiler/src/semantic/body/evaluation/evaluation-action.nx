@@ -10,6 +10,8 @@ enum EvaluationAction {
   Stream;
   TaskMap;
   Worker;
+  ObserverSink;
+  ObserverMap;
   Specialize;
   Forward;
   Address;

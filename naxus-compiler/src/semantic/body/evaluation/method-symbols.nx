@@ -1,5 +1,5 @@
 import { SourceGraph } from '../../../source/source-graph.nx';
-import { MethodStep } from './method-step.nx';
+import { MethodLoad } from './method-load.nx';
 
 // Short ASCII identifiers are packed. Longer spellings use negative interned
 // keys. Equal keys do not imply that a declaration is visible.
@@ -27,12 +27,12 @@ object MethodSymbols {
 
   // A straight-line scope only grows and cannot shadow an earlier local.
   // Reuse the first lookup, including its original visibility boundary.
-  load(key: int, start: int, end: int, loads: List<int>, steps: List<MethodStep>): int {
+  load(key: int, start: int, end: int, loads: List<int>, records: List<MethodLoad>): int {
     for (let j = 0; j < loads.length(); j = j + 2) {
       if (loads[j] == key) { return loads[j + 1]; }
     }
-    let slot = steps.length();
-    steps.add(new MethodStep { op: 5, left: key, right: end, cursor: start });
+    let slot = records.length();
+    records.add(new MethodLoad { slot: key, limit: end, cursor: start });
     loads.add(key);
     loads.add(slot);
     return slot;

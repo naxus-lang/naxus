@@ -1,0 +1,32 @@
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodySyntax } from '../body-syntax.nx';
+
+// One invocation owns this cursor. Multi-argument syntax is linked from
+// right to left. Consume the saved indices in source order. The remaining
+// count after take() is also the C declaration's reverse parameter index.
+object ArgumentCursor {
+  private args: List<int>;
+  private single: int;
+  private remaining: int;
+
+  begin(sequence: int, nodes: List<Node>, syntax: BodySyntax): int {
+    if (sequence < 0) { return 0; }
+    if (nodes[sequence].left < 0) {
+      this.single = nodes[sequence].right;
+      this.remaining = 1;
+    } else {
+      syntax.arguments(nodes, sequence, this.args);
+      this.remaining = this.args.length();
+    }
+    return this.remaining;
+  }
+
+  position(): int { return this.remaining; }
+
+  take(): int {
+    if (this.remaining == 0) { return -1; }
+    this.remaining = this.remaining - 1;
+    if (this.single >= 0) { return this.single; }
+    return this.args[this.remaining];
+  }
+}

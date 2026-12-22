@@ -1,3 +1,6 @@
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
 import { BatchLoop } from './batch-loop.nx';
 import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
 import { BodySyntax } from '../body-syntax.nx';
@@ -15,6 +18,7 @@ object WorkerFrame {
   private start: int;
   private sequence: int;
   private returned: int;
+  private saved: int;
   private outer: List<Local>;
 
   batchValue(index: int, nodes: List<Node>, syntax: BodySyntax): boolean {
@@ -90,6 +94,7 @@ object WorkerFrame {
     let fn = nodes[index];
     if (fn.kind != NodeKind.Lambda) { return syntax.fail(nodes, index, "expected worker callback"); }
     let saved = scope.size();
+    this.saved = saved;
     scope.snapshot(saved, this.outer);
     scope.rewind(0);
     let start = ops.emit(out, mode, "threads:begin", input, group);
@@ -136,13 +141,37 @@ object WorkerFrame {
     return saved;
   }
 
-  statements(): int { return this.sequence; }
-  expression(): int { return this.returned; }
+  // Resume the statement block and optional return expression in order.
+  // A failed child must still release the worker's shadow bindings.
+  next(previous: EvaluationAction, value: int, group: int, request: EvaluationRequest,
+      nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (previous == EvaluationAction.Worker) {
+      if (this.enter(group, nodes, syntax, scope, ops, out) < 0) {
+        this.restore(scope);
+        return request.done(-1);
+      }
+      if (this.sequence >= 0) { return request.next(EvaluationAction.Block, this.sequence, 1); }
+    } else {
+      if (value < 0) {
+        this.restore(scope);
+        return request.done(-1);
+      }
+    }
+    if (previous == EvaluationAction.Expression) { return request.done(this.finish(value, nodes, syntax, scope, ops, out)); }
+    if (this.returned >= 0) { return request.expr(this.returned); }
+    return request.done(this.finish(-1, nodes, syntax, scope, ops, out));
+  }
 
-  finish(saved: int, result: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+  restore(scope: LocalScope): void {
+    if (this.saved >= 0) {
+      scope.restore(this.outer);
+      scope.rewind(this.saved);
+    }
+  }
+
+  finish(result: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
     let kind = "void";
-    scope.restore(this.outer);
-    scope.rewind(saved);
+    this.restore(scope);
     if (result >= 0) { kind = out[result].typeName; }
     if (this.mode == "owned") {
       if (kind != out[this.input].typeName) { return syntax.fail(nodes, this.index, "expected returned ownership"); }

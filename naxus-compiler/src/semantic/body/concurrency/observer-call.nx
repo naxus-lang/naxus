@@ -1,3 +1,6 @@
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
 import { BodySyntax } from '../body-syntax.nx';
@@ -8,6 +11,7 @@ import { BodyOperators } from '../body-operators.nx';
 object ObserverCall {
   private argument: int;
   private width: int;
+  private checkedWidth: int;
   private operation: string;
   private index: int;
   private name: string;
@@ -56,8 +60,25 @@ object ObserverCall {
     return false;
   }
 
-  operand(): int { return this.argument; }
-  concurrency(): int { return this.width; }
+  // A mergeMap checks its width before requesting the callback. Both
+  // the width and the callback belong to this invocation across nesting.
+  next(value: int, target: int, owner: string, request: EvaluationRequest, nodes: List<Node>,
+      syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (value < 0) {
+      let status = this.prepare(target, owner, nodes, syntax, operators, out);
+      if (status != -2) { return request.done(status); }
+      if (this.width >= 0) { return request.expr(this.width); }
+    } else {
+      if (this.width < 0) { return request.done(this.finish(target, value, this.checkedWidth, nodes, syntax, operators, out)); }
+      this.checkedWidth = value;
+      this.width = -1;
+      if (this.argument < 0) { return request.done(syntax.fail(nodes, this.index, "expected callback")); }
+    }
+    if (this.needsValue()) { return request.expr(this.argument); }
+    if (this.subscribes()) { return request.next(EvaluationAction.ObserverSink, this.argument, -1); }
+    return request.next(EvaluationAction.ObserverMap, this.argument, -1);
+  }
+
   needsValue(): boolean {
     if (this.name == "take") { return true; }
     return this.sends();

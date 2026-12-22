@@ -1,3 +1,4 @@
+import { AwaitPlan } from './await-plan.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { BodyOperators } from '../body-operators.nx';
@@ -10,11 +11,13 @@ import { MappedTasks } from './mapped-tasks.nx';
 import { StreamLoop } from './stream-loop.nx';
 
 object TaskLoop {
+  private waiting: AwaitPlan;
   private stream: StreamLoop;
   private mapped: MappedTasks;
 
   next(action: EvaluationAction, value: int, request: EvaluationRequest, asynchronous: int, nodes: List<Node>,
       syntax: BodySyntax, scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (action == EvaluationAction.Wait) { return this.waiting.next(value, request, asynchronous, nodes, syntax, operators, out); }
     if (action == EvaluationAction.Iterate) { return this.stream.next(value, request, asynchronous, nodes, syntax, scope, operators, out); }
     return this.mapped.next(value, request, nodes, syntax, scope, operators, out);
   }

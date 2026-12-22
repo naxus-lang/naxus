@@ -106,8 +106,7 @@ local initializers and a return can be planned together. With a more complex
 prefix only the last expression is considered. A batch needs 64 candidates
 of at least 16 nodes each and 16,384 candidate nodes in total.
 
-1. [MethodEncoder](body/evaluation/method-encoder.nx) checks the stack
-   structure and assigns each [method](body/evaluation/method-job.nx) an
+1. [MethodEncoder](body/evaluation/method-encoder.nx) assigns each [method](body/evaluation/method-job.nx) an
    instruction range. Its [symbol table](body/evaluation/method-symbols.nx)
    identifies spellings. The lexer accepts nonzero ASCII identifier characters,
    so up to nine characters fit exactly in 63 bits as base-128 digits.
@@ -118,12 +117,15 @@ of at least 16 nodes each and 16,384 candidate nodes in total.
    because a planned body has one scope and duplicate declarations fall
    back to the ordinary evaluator.
 2. [MethodBatch](body/evaluation/method-batch.nx) runs inline at limit one.
-   Otherwise the fixed pool distributes [operand records](body/evaluation/method-step.nx)
-   across workers. Each record has a single writer. Workers read the frozen
-   declaration pairs to resolve a load, or convert the children of an add,
-   subtract or multiply after a binding to method-relative indices. The
-   sequence separating statements produces no checked value. Before the
-   first sequence both operands already share the method's initial base.
+   A fixed pool first verifies each method's frozen instruction range.
+   The worker owns the postfix stack depth, checks binding boundaries,
+   records the last potentially failing instruction and accepts a
+   comparison only at the end. Invalid results are filtered in declaration
+   order after the join. The next pass resolves [distinct loads](body/evaluation/method-load.nx)
+   against frozen declaration pairs, with a single writer per record.
+   Arithmetic operands come directly from the AST. Both children share
+   the current output base, which advances past each sequence node
+   without allocating an output slot or an extra operand record.
 3. [SignatureIndex](body/signature-index.nx) finds each plan by file and
    method. The caller checks the signature and active scope before
    [MethodProgram](body/evaluation/method-program.nx) appends checked
@@ -131,9 +133,8 @@ of at least 16 nodes each and 16,384 candidate nodes in total.
    targets are relative to the first output slot of the body. Unresolved
    loads produce a diagnostic at first use, preserving precedence for
    earlier errors such as an invalid shift.
-   [MethodEncoder](body/evaluation/method-encoder.nx) records the end
-   of the last potentially failing operation, including a computed shift
-   count or a radix literal that could overflow. An unresolved load
+   The encoder marks potentially failing operations, including computed
+   shift counts and radix literals that could overflow. An unresolved load
    extends this range to the entire body to preserve diagnostic order.
    [MethodBuffer](body/evaluation/method-buffer.nx) stages just this
    prefix. On success it resolves parameter slots and rebases relative
@@ -147,10 +148,11 @@ of at least 16 nodes each and 16,384 candidate nodes in total.
    the general evaluator. An inferred result is published only after success.
 
 The timing counters report structural plans before signature and scope
-validation. The body count is a subset of linear plans. The operand count
-includes prepared records even if a later check requires fallback. A
-return-only plan may have zero operand records. Final checked values,
-diagnostics and LLVM IR are published in declaration order.
+validation. The body count is a subset of linear plans. `operand steps`
+counts distinct load records and arithmetic relocations following a
+sequence. `load records` isolates the allocated records, which can include
+candidates that later fall back. A return-only plan needs no load records.
+Final checked values, diagnostics and LLVM IR retain declaration order.
 
 | Directory | Responsibilities |
 | --- | --- |
@@ -162,6 +164,15 @@ diagnostics and LLVM IR are published in declaration order.
 
 Three rules depend on when evaluation takes place.
 
+- [ArgumentCursor](body/calls/argument-cursor.nx) visits method, native
+  and C arguments in source order. Each call owns its cursor. Its remaining
+  count after each argument selects the corresponding reversed C parameter.
+  [NamedInvocation](body/calls/named-invocation.nx) resumes the selected
+  protocol after each child. The C string vector retains its linked order.
+- [TaskLoop](body/concurrency/task-loop.nx) drives await, mapping and stream
+  requests. [WorkerFrame](body/concurrency/worker-frame.nx) requests the
+  worker block before the optional return value and restores shadowed
+  locals on both success and failure.
 - [NativeSignature](body/calls/native-signature.nx) separates resources,
   values and effects. Check the declaration before evaluating native arguments.
   [FileCall](body/calls/file-call.nx) validates the handle before the line flag.

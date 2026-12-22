@@ -1,0 +1,37 @@
+import { ArgumentCursor } from './argument-cursor.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { Operand } from '../evaluation/operand.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { ForeignArguments } from './foreign-arguments.nx';
+import { ForeignCall } from './foreign-call.nx';
+import { NamedArguments } from './named-arguments.nx';
+import { NamedCall } from './named-call.nx';
+import { NativeArguments } from './native-arguments.nx';
+import { NativeSignature } from './native-signature.nx';
+
+// Lookup chooses the ABI once. Only the active protocol consumes the
+// cursor. cStrings keeps its own linked order, including null sentinels.
+object NamedInvocation {
+  private args: ArgumentCursor;
+  private native: NativeArguments;
+  private foreign: ForeignArguments;
+  private abi: ForeignCall;
+  private ordinary: NamedArguments;
+
+  step(kind: NamedCall, info: int, signature: NativeSignature, value: int, child: Operand,
+      depth: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>,
+      operators: BodyOperators, out: List<CheckedValue>): int {
+    if (kind == NamedCall.Native) {
+      if (value < 0) { return this.native.begin(signature, this.args, child, nodes, syntax, table, members, operators, out); }
+      return this.native.accept(value, this.args, child, nodes, syntax, operators, out);
+    }
+    let external = kind == NamedCall.Foreign;
+    if (kind == NamedCall.Strings) { external = true; }
+    if (external) { return this.foreign.step(value, this.args, child, info, this.abi, nodes, syntax, table, members, operators, out); }
+    return this.ordinary.step(value, child, kind, depth, nodes, syntax, table, members, operators, out);
+  }
+}

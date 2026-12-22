@@ -249,6 +249,7 @@ class App {
         assert report[report.index("body plans") + 1] == "96", report
         # Four distinct names and 114 arithmetic operations after the first binding.
         assert int(report[report.index("operand steps") + 1]) == 96 * (4 + 114), report
+        assert int(report[report.index("load records") + 1]) == 96 * 4, report
         assert dest.read_bytes() == baseline.read_bytes()
     for n in ("1", "4"):
         assert call("run", "--workers", n, "--release", cwd=project).splitlines() == ["230", "288"]

@@ -256,18 +256,20 @@ class Checker {
       let jobs = new List<MethodJob> {};
       let count = this.planner.collect(graph, jobs);
       let code = new List<int> {};
-      let steps = this.planner.plan(graph, jobs, count, plans, code, workers);
+      let records = this.planner.plan(graph, jobs, count, plans, code, workers);
       if (timed) {
         if (workers > 1) {
           let bodies = 0;
+          let operands = records.length();
           for (let p = 0; p < plans.length(); p = p + 1) {
             if (plans[p].parameters >= 0) { bodies = bodies + 1; }
+            operands = operands + plans[p].arithmetic;
           }
-          console.log("method jobs", count, "linear plans", plans.length(), "body plans", bodies, "operand steps", steps.length(), "worker limit", workers);
+          console.log("method jobs", count, "linear plans", plans.length(), "body plans", bodies, "operand steps", operands, "worker limit", workers, "load records", records.length());
         }
       }
       let signatures = new SignatureIndex {
-        plans: plans, code: code, steps: steps,
+        plans: plans, code: code, records: records,
         starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
       };
       if (this.objects.collect(graph, signatures, file, fields, values) == false) { return -1; }

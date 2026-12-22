@@ -1,6 +1,6 @@
 import { MethodSymbols } from './method-symbols.nx';
 import { MethodJob } from './method-job.nx';
-import { MethodStep } from './method-step.nx';
+import { MethodLoad } from './method-load.nx';
 import { SourceGraph } from '../../../source/source-graph.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { NodeKind } from '../../../syntax/ast/node-kind.nx';
@@ -40,7 +40,7 @@ class MethodEncoder {
       let tag = graph.tokenAt(file, node.token).kind;
       if (tag == TokenKind.Integer) { return 1; }
       if (tag != TokenKind.Identifier) { return 0; }
-      if (whole) { return 5; }
+      if (whole) { return 6; }
       return 1;
     }
     if (node.kind == NodeKind.Let) {
@@ -73,7 +73,7 @@ class MethodEncoder {
     return -1;
   }
 
-  encode(graph: SourceGraph, jobs: List<MethodJob>, plans: List<MethodJob>, code: List<int>, steps: List<MethodStep>, bindings: List<int>): void {
+  encode(graph: SourceGraph, jobs: List<MethodJob>, plans: List<MethodJob>, code: List<int>, records: List<MethodLoad>, bindings: List<int>): void {
     let current = -1;
     let source = "";
     for (let i = 0; i < jobs.length(); i = i + 1) {
@@ -104,33 +104,26 @@ class MethodEncoder {
           bindings.add(k - count);
         }
       }
-      this.body(graph, item, plans, code, steps, bindings, symbols, source, whole, start, count);
+      this.body(graph, item, plans, code, records, bindings, symbols, source, whole, start, count);
     }
   }
 
-  // Code follows AST order. 1 is an atom, 2 a final comparison, 3 a
-  // binding and 4 a sequence. Negative values denote binary operations.
-  // Entries >= 5 address resolved operand records. Before the first
-  // sequence the AST already has the correct relative operand positions.
-  body(graph: SourceGraph, item: MethodJob, plans: List<MethodJob>, code: List<int>, steps: List<MethodStep>,
+  // Encoded postfix order: 1 atom, 2 comparison, 3 binding, 4 sequence.
+  // Negative opcodes are binary. A checked binary (0) or literal (5)
+  // marks a possible diagnostic. Values >= 6 address distinct loads.
+  body(graph: SourceGraph, item: MethodJob, plans: List<MethodJob>, code: List<int>, records: List<MethodLoad>,
       bindings: List<int>, symbols: MethodSymbols, source: string, whole: boolean, start: int, count: int): boolean {
-    let depth = 0;
-    let result = 1;
+    let arithmetic = 0;
     let base = item.first;
     let offset = code.length();
-    let firstStep = steps.length();
-    let validationEnd = offset;
+    let firstLoad = records.length();
     let loads = new List<int> {};
     for (let n = 0; n < item.end - item.offset; n = n + 1) {
       let index = item.first + n;
       let node = graph.nodeAt(item.file, index);
       let op = this.instruction(graph, item.file, index, item.first, whole, node);
       if (op == 0) { return false; }
-      if (op == 2) {
-        if (item.offset + n + 1 != item.end) { return false; }
-        result = 2;
-      }
-      let named = op == 5;
+      let named = op == 6;
       if (op == 3) { named = true; }
       if (named) {
         let token = graph.tokenAt(item.file, node.token);
@@ -140,53 +133,37 @@ class MethodEncoder {
             spelling = spelling * 128 + source.codePointAt(pos);
           }
         } else { spelling = symbols.intern(source.substring(token.start, token.end)); }
-        if (op == 5) {
-          op = 5 + symbols.load(spelling, start, bindings.length(), loads, steps);
+        if (op == 6) {
+          op = 6 + symbols.load(spelling, start, bindings.length(), loads, records);
         } else {
-          if (depth != 1) { return false; }
           if (symbols.bind(spelling, index - base, start, bindings) == false) { return false; }
-          depth = 0;
         }
       }
       if (op == 4) {
-        if (depth != 0) { return false; }
         base = base + 1;
       }
       if (op == -1) {
-        if (whole) { if (this.mayReject(graph, item.file, node, source)) { validationEnd = code.length() + 1; } }
+        if (whole) { if (this.mayReject(graph, item.file, node, source)) { op = 0; } }
       }
       if (op == 1) {
-        depth = depth + 1;
         // An integer with at most 15 hex digits fits in a signed int.
         // Decimal literals retain their spelling and need no conversion.
         if (whole) {
           let literal = graph.tokenAt(item.file, node.token);
           if (literal.end - literal.start > 17) {
-            if (source.codePointAt(literal.start) == 48) { validationEnd = code.length() + 1; }
+            if (source.codePointAt(literal.start) == 48) { op = 5; }
           }
         }
       }
-      if (op >= 5) { depth = depth + 1; }
-      if (op < 0) {
-        if (depth < 2) { return false; }
-        depth = depth - 1;
-      }
-      if (op == 2) { depth = depth - 1; }
-      if (op < -1) {
-        if (base != item.first) {
-          let slot = steps.length();
-          steps.add(new MethodStep { op: op, left: node.left, right: node.right, cursor: base });
-          op = 5 + slot;
-        }
-      }
+      // The two AST children share the current base even after a let.
+      // No per-operator record is required to relocate these operands.
+      if (op < -1) { if (base != item.first) { arithmetic = arithmetic + 1; } }
       code.add(op);
     }
-    if (depth == 1) {
-      plans.add(new MethodJob { file: item.file, method: item.method, first: item.first,
-        offset: offset, end: code.length(), parameters: count, result: result,
-        validationEnd: validationEnd, firstStep: firstStep, endStep: steps.length() });
-      return true;
-    }
-    return false;
+    plans.add(new MethodJob { file: item.file, method: item.method, first: item.first,
+      offset: offset, end: code.length(), parameters: count, result: 1,
+      validationEnd: offset, firstLoad: firstLoad, endLoad: records.length(),
+      cursor: offset, depth: 0, opcode: 0, arithmetic: arithmetic });
+    return true;
   }
 }

@@ -43,8 +43,8 @@ class MethodPlanner {
     }
     let length = last.left - first + 1;
     if (length < 16) { return offset; }
-    jobs.add(new MethodJob { file: file, method: id, first: first,
-      offset: offset, end: offset + length, parameters: parameters, result: 1, validationEnd: 0, firstStep: 0, endStep: 0 });
+    jobs.add(new MethodJob { cursor: 0, depth: 0, opcode: 0, arithmetic: 0, file: file, method: id, first: first,
+      offset: offset, end: offset + length, parameters: parameters, result: 1, validationEnd: 0, firstLoad: 0, endLoad: 0 });
     return offset + length;
   }
 

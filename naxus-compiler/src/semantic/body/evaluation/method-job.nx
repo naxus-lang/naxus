@@ -11,6 +11,12 @@ struct MethodJob {
   // Exclusive instruction offset after the last operation that may
   // fail. Resolution failures can extend this range after planning.
   validationEnd: int;
-  firstStep: int;
-  endStep: int;
+  firstLoad: int;
+  endLoad: int;
+  // Count binary relocations after the first sequence for --timings.
+  arithmetic: int;
+  // Scratch fields private to the worker that checks this method.
+  cursor: int;
+  depth: int;
+  opcode: int;
 }

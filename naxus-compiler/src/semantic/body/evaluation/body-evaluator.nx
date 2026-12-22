@@ -1,3 +1,5 @@
+import { ArgumentCursor } from '../calls/argument-cursor.nx';
+import { NamedInvocation } from '../calls/named-invocation.nx';
 import { MethodProgram } from './method-program.nx';
 import { SignatureIndex } from '../signature-index.nx';
 import { MethodJob } from './method-job.nx';
@@ -237,7 +239,7 @@ object BodyEvaluator {
       } else {
         if (node.kind == NodeKind.Invoke) { value = this.invoke(nodes, syntax, members, site, out); }
         else {
-          if (node.kind == NodeKind.Await) { value = this.waitFor(nodes, syntax, members, node.left, out); }
+          if (node.kind == NodeKind.Await) { value = this.taskLoop(nodes, syntax, members, EvaluationAction.Wait, node.left, -1, out); }
           else {
             let plan = new CompoundExpression { index: site };
             let step = plan.begin(node, this.request, nodes, syntax, this.scope, this.table, members, this.operators, out);
@@ -265,6 +267,8 @@ object BodyEvaluator {
     if (action == EvaluationAction.Block) { return this.block(nodes, syntax, members, index, out, step.argument); }
     if (action == EvaluationAction.Effect) { return this.effect(nodes, syntax, members, index, out); }
     if (action == EvaluationAction.TaskMap) { return this.taskLoop(nodes, syntax, members, action, index, step.argument, out); }
+    if (action == EvaluationAction.ObserverSink) { return this.observer(nodes, syntax, members, index, true, out); }
+    if (action == EvaluationAction.ObserverMap) { return this.observer(nodes, syntax, members, index, false, out); }
     if (action == EvaluationAction.Worker) { return this.worker(nodes, syntax, members, index, this.request.operation(), this.request.source(), step.argument, out); }
     if (action == EvaluationAction.Specialize) { return this.genericCall(nodes, syntax, members, index, step.argument, out); }
     if (action == EvaluationAction.Forward) { return this.forward(nodes, syntax, members, index, step.argument, out); }
@@ -272,7 +276,7 @@ object BodyEvaluator {
     if (action == EvaluationAction.Atomic) { return this.arguments(nodes, syntax, members, action, index, step.argument, out); }
     if (action == EvaluationAction.Array) { return this.arrayLiteral(nodes, syntax, members, index, out); }
     if (action == EvaluationAction.Named) { return this.named(nodes, syntax, members, index, CallSite.Value, out); }
-    if (action == EvaluationAction.Wait) { return this.waitFor(nodes, syntax, members, index, out); }
+    if (action == EvaluationAction.Wait) { return this.taskLoop(nodes, syntax, members, action, index, -1, out); }
     if (action == EvaluationAction.Throw) { return this.raiseError(nodes, syntax, members, index, out); }
     if (action == EvaluationAction.Pattern) { return this.unpack(nodes, syntax, members, index, out); }
     if (action == EvaluationAction.Match) { return this.matchArms(nodes, syntax, members, index, out, false, step.argument); }
@@ -405,35 +409,17 @@ object BodyEvaluator {
   objectCall(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, text: string, target: int, kind: string, out: List<CheckedValue>): int {
     let method = this.table.member(members, kind, text);
     if (method < 0) { return syntax.fail(nodes, index, "unresolved method " + kind.substring(7, kind.length()) + "." + text); }
-    let plan = new MethodArguments { index: index, method: method, suffix: "$", chain: -1 };
-    if (members[method].typeName != "method") {
-      let step = plan.special(-1, this.request, this.owner, nodes, syntax, this.table, members, this.operators, out);
+    let args = new ArgumentCursor { args: new List<int> {}, remaining: 0, single: -1 };
+    let plan = new MethodArguments { index: index, method: method, suffix: "$", chain: -1, count: 0, args: args };
+    let value = -1;
+    for (; true;) {
+      let step = plan.next(value, target, this.request, this.owner, this.state.method(),
+        nodes, syntax, this.table, members, this.operators, out);
       if (step.action != EvaluationAction.Expression) { return this.evaluate(nodes, syntax, members, step, out); }
-      let message = this.expr(nodes, syntax, members, step.index, out);
-      if (message < 0) { return -1; }
-      let result = plan.special(message, this.request, this.owner, nodes, syntax, this.table, members, this.operators, out);
-      return result.index;
+      value = this.expr(nodes, syntax, members, step.index, out);
+      if (value < 0) { return -1; }
     }
-    let count = 0;
-    let sequence = nodes[index].right;
-    if (sequence >= 0) {
-      if (nodes[sequence].left < 0) {
-        let arg = this.expr(nodes, syntax, members, nodes[sequence].right, out);
-        if (arg < 0) { return -1; }
-        plan.push(arg, this.operators, out);
-        count = 1;
-      } else {
-        let args = new List<int> {};
-        syntax.arguments(nodes, sequence, args);
-        count = args.length();
-        for (let k = count - 1; k >= 0; k = k - 1) {
-          let value = this.expr(nodes, syntax, members, args[k], out);
-          if (value < 0) { return -1; }
-          plan.push(value, this.operators, out);
-        }
-      }
-    }
-    return plan.finish(target, count, this.owner, this.state.method(), nodes, syntax, this.table, members, this.operators, out);
+    return -1;
   }
 
   scalar(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, target: int, out: List<CheckedValue>): int {
@@ -463,37 +449,19 @@ object BodyEvaluator {
     let kind = lookup.resolve(site, this.statements.depth(), signature, nodes, syntax, this.table, members);
     if (kind == NamedCall.Invalid) { return -1; }
     let child = new Operand { index: -1 };
-    if (kind == NamedCall.Native) {
-      let native = new NativeArguments { index: index, name: name, args: new List<int> {}, cursor: 0, chain: -1, actual: "", expected: "", result: "" };
-      let result = native.begin(signature, child, nodes, syntax, this.table, members, this.operators, out);
-      for (; result == -2;) {
-        let value = this.expr(nodes, syntax, members, child.node(), out);
-        if (value < 0) { return -1; }
-        result = native.accept(value, child, nodes, syntax, this.operators, out);
-      }
-      return result;
-    }
-    let foreign = kind == NamedCall.Foreign;
-    if (kind == NamedCall.Strings) { foreign = true; }
-    if (foreign) {
-      let info = lookup.foreign();
-      let abi = new ForeignCall { index: index, info: info, argv: -1, count: -1, chain: -1 };
-      let args = new ForeignArguments { index: index, args: new List<int> {}, cursor: nodes[index].left, size: 0, chain: -1 };
-      let value = -1;
-      for (; true;) {
-        let result = args.step(value, child, info, abi, nodes, syntax, this.table, members, this.operators, out);
-        if (result != -2) { return result; }
-        value = this.expr(nodes, syntax, members, child.node(), out);
-        if (value < 0) { return -1; }
-      }
-      return -1;
-    }
+    let info = lookup.foreign();
+    let native = new NativeArguments { index: index, name: name, chain: -1, actual: "", expected: "", result: "" };
+    let abi = new ForeignCall { index: index, info: info, argv: -1, count: -1, chain: -1 };
+    let foreign = new ForeignArguments { index: index, cursor: nodes[index].left, size: 0, chain: -1 };
+    let args = new ArgumentCursor { args: new List<int> {}, remaining: 0, single: -1 };
     let file = new FileCall { index: index, name: name, flag: -1 };
     let builtin = new BuiltinCall { index: index, name: name, first: -1, second: -1 };
-    let call = new NamedArguments { index: index, first: -1, count: 0, file: file, builtin: builtin };
+    let ordinary = new NamedArguments { index: index, first: -1, count: 0, file: file, builtin: builtin };
+    let call = new NamedInvocation { args: args, native: native, foreign: foreign, abi: abi, ordinary: ordinary };
     let value = -1;
     for (; true;) {
-      let result = call.step(value, child, kind, this.statements.depth(), nodes, syntax, this.table, members, this.operators, out);
+      let result = call.step(kind, info, signature, value, child, this.statements.depth(),
+        nodes, syntax, this.table, members, this.operators, out);
       if (result != -2) { return result; }
       value = this.expr(nodes, syntax, members, child.node(), out);
       if (value < 0) { return -1; }
@@ -532,23 +500,12 @@ object BodyEvaluator {
     return -1;
   }
 
-  waitFor(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, out: List<CheckedValue>): int {
-    let plan = new AwaitPlan { index: index, group: -1, calls: new List<int> {}, remaining: 0 };
-    let value = -1;
-    for (; true;) {
-      let step = plan.next(value, this.request, this.state.asyncMode(), nodes, syntax, this.operators, out);
-      if (step.action == EvaluationAction.Complete) { return step.index; }
-      value = this.evaluate(nodes, syntax, members, step, out);
-      if (value < 0) { return -1; }
-    }
-    return -1;
-  }
-
   taskLoop(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, action: EvaluationAction, index: int, argument: int, out: List<CheckedValue>): int {
     let loop = new TaskGroup { group: argument, address: -1, start: -1, limit: -1, one: -1 };
     let mapped = new MappedTasks { index: index, group: argument, saved: -1, loop: loop };
     let stream = new StreamLoop { index: index, depth: argument, group: -1, start: -1, stream: -1, slot: -1, saved: -1 };
-    let plan = new TaskLoop { mapped: mapped, stream: stream };
+    let waiting = new AwaitPlan { index: index, group: -1, calls: new List<int> {}, remaining: 0 };
+    let plan = new TaskLoop { waiting: waiting, mapped: mapped, stream: stream };
     let value = -1;
     for (; true;) {
       let step = plan.next(action, value, this.request, this.state.asyncMode(), nodes, syntax, this.scope, this.operators, out);
@@ -562,36 +519,29 @@ object BodyEvaluator {
   worker(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, mode: string, input: int, group: int, out: List<CheckedValue>): int {
     let frame = new WorkerFrame {
       index: index, mode: mode, input: input, start: -1,
-      sequence: -1, returned: -1, outer: new List<Local> {}
+      sequence: -1, returned: -1, saved: -1, outer: new List<Local> {}
     };
-    let saved = frame.enter(group, nodes, syntax, this.scope, this.operators, out);
-    if (saved < 0) { return -1; }
-    if (frame.statements() >= 0) {
-      if (this.block(nodes, syntax, members, frame.statements(), out, 1) < 0) { return -1; }
+    let action = EvaluationAction.Worker;
+    let value = -1;
+    for (; true;) {
+      let step = frame.next(action, value, group, this.request, nodes, syntax, this.scope, this.operators, out);
+      if (step.action == EvaluationAction.Complete) { return step.index; }
+      action = step.action;
+      value = this.evaluate(nodes, syntax, members, step, out);
     }
-    let result = -1;
-    if (frame.expression() >= 0) {
-      result = this.expr(nodes, syntax, members, frame.expression(), out);
-      if (result < 0) { return -1; }
-    }
-    return frame.finish(saved, result, nodes, syntax, this.scope, this.operators, out);
+    return -1;
   }
 
   observe(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, target: int, out: List<CheckedValue>): int {
-    let call = new ObserverCall { index: index, name: syntax.word(nodes, index), argument: -1, width: -1, operation: "" };
-    let status = call.prepare(target, this.owner, nodes, syntax, this.operators, out);
-    if (status != -2) { return status; }
-    let width = -1;
-    if (call.concurrency() >= 0) {
-      width = this.expr(nodes, syntax, members, call.concurrency(), out);
-      if (width < 0) { return -1; }
-      if (call.operand() < 0) { return syntax.fail(nodes, index, "expected callback"); }
-    }
+    let call = new ObserverCall { index: index, name: syntax.word(nodes, index), argument: -1, width: -1, checkedWidth: -1, operation: "" };
     let value = -1;
-    if (call.needsValue()) { value = this.expr(nodes, syntax, members, call.operand(), out); }
-    else { value = this.observer(nodes, syntax, members, call.operand(), call.subscribes(), out); }
-    if (value < 0) { return -1; }
-    return call.finish(target, value, width, nodes, syntax, this.operators, out);
+    for (; true;) {
+      let step = call.next(value, target, this.owner, this.request, nodes, syntax, this.operators, out);
+      if (step.action == EvaluationAction.Complete) { return step.index; }
+      value = this.evaluate(nodes, syntax, members, step, out);
+      if (value < 0) { return -1; }
+    }
+    return -1;
   }
 
   observer(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, sink: boolean, out: List<CheckedValue>): int {

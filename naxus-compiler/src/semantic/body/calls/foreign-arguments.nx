@@ -1,3 +1,4 @@
+import { ArgumentCursor } from './argument-cursor.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { BodyOperators } from '../body-operators.nx';
@@ -10,36 +11,21 @@ import { ForeignCall } from './foreign-call.nx';
 // cStrings preserves the reverse syntax chain used by the C ABI.
 object ForeignArguments {
   private index: int;
-  private args: List<int>;
   private cursor: int;
   private size: int;
   private chain: int;
 
-  first(info: int, nodes: List<Node>, syntax: BodySyntax, members: List<Member>): int {
-    syntax.arguments(nodes, nodes[this.index].left, this.args);
-    this.cursor = this.args.length();
-    if (this.cursor != members[info].position) { return syntax.fail(nodes, this.index, "C function arity mismatch"); }
-    return this.next();
-  }
-
-  next(): int {
-    this.cursor = this.cursor - 1;
-    if (this.cursor < 0) { return -1; }
-    return this.args[this.cursor];
-  }
-
-  step(value: int, child: Operand, info: int, abi: ForeignCall, nodes: List<Node>, syntax: BodySyntax,
+  step(value: int, args: ArgumentCursor, child: Operand, info: int, abi: ForeignCall, nodes: List<Node>, syntax: BodySyntax,
       table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
     if (info < 0) { return this.strings(value, child, nodes, syntax, operators, out); }
-    let arg = -1;
     if (value < 0) {
-      arg = this.first(info, nodes, syntax, members);
-      if (syntax.message() != "") { return -1; }
+      let count = args.begin(nodes[this.index].left, nodes, syntax);
+      if (count != members[info].position) { return syntax.fail(nodes, this.index, "C function arity mismatch"); }
     } else {
-      let ty = abi.parameter(this.cursor, members, table);
+      let ty = abi.parameter(args.position(), members, table);
       if (abi.push(ty, value, nodes, syntax, table, members, operators, out) < 0) { return -1; }
-      arg = this.next();
     }
+    let arg = args.take();
     if (arg >= 0) { return child.request(arg); }
     return abi.finish(nodes, syntax, table, members, operators, out);
   }

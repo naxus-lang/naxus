@@ -1,0 +1,8 @@
+// Resolve one distinct load in the method's visible declarations.
+// A hit replaces the spelling with a relative slot or -(parameter + 1)
+// and sets limit to -1. A miss retains the original nonnegative limit.
+struct MethodLoad {
+  slot: int;
+  limit: int;
+  cursor: int;
+}

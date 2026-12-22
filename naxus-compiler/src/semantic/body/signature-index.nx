@@ -1,5 +1,5 @@
 import { MethodJob } from './evaluation/method-job.nx';
-import { MethodStep } from './evaluation/method-step.nx';
+import { MethodLoad } from './evaluation/method-load.nx';
 import { Member } from './member.nx';
 
 // Scoped to a single semantic pass. Only publish a completed receiver.
@@ -7,7 +7,7 @@ import { Member } from './member.nx';
 object SignatureIndex {
   private plans: List<MethodJob>;
   private code: List<int>;
-  private steps: List<MethodStep>;
+  private records: List<MethodLoad>;
 
   private starts: List<int>;
   private ends: List<int>;
@@ -41,16 +41,16 @@ object SignatureIndex {
   validationEnd(job: MethodJob): int {
     // The first unresolved use must report its original diagnostic.
     // Keep everything private until reaching it, including earlier errors.
-    for (let i = job.firstStep; i < job.endStep; i = i + 1) {
-      let step = this.steps[i];
-      if (step.op == 5) { if (step.right >= 0) { return job.end; } }
+    for (let i = job.firstLoad; i < job.endLoad; i = i + 1) {
+      let step = this.records[i];
+      if (step.limit >= 0) { return job.end; }
     }
     return job.validationEnd;
   }
 
   methodPlan(index: int): MethodJob { return this.plans[index]; }
   instruction(index: int): int { return this.code[index]; }
-  step(index: int): MethodStep { return this.steps[index]; }
+  load(index: int): MethodLoad { return this.records[index]; }
 
   // Layouts are grouped in declaration order. Repeated imports normally
   // match a contiguous run. A partial or reordered layout still checks

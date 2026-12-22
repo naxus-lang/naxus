@@ -43,19 +43,15 @@ object MethodProgram {
     for (let k = start; k < end; k = k + 1) {
       let i = job.first + k - job.offset;
       let op = signatures.instruction(k);
-      if (op >= 5) {
-        let step = signatures.step(op - 5);
-        if (step.op == 5) {
-          if (step.right >= 0) { return this.linear.undefined(i, nodes, syntax, operators, out); }
-          let slot = origin + step.left;
-          if (step.left < 0) {
-            slot = step.left;
-            if (relative == false) { slot = scope.slot(-1 - step.left); }
-          }
-          out.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "load", left: slot, right: -1 });
-        } else {
-          this.binary(step.op, origin + step.left, origin + step.right, out);
+      if (op >= 6) {
+        let load = signatures.load(op - 6);
+        if (load.limit >= 0) { return this.linear.undefined(i, nodes, syntax, operators, out); }
+        let slot = origin + load.slot;
+        if (load.slot < 0) {
+          slot = load.slot;
+          if (relative == false) { slot = scope.slot(-1 - load.slot); }
         }
+        out.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "load", left: slot, right: -1 });
         value = out.length() - 1;
       } else {
         if (op < -1) {

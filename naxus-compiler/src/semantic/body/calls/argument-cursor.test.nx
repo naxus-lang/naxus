@@ -1,0 +1,46 @@
+import { Test, Expect } from '@naxus/test';
+import { ArgumentCursor } from './argument-cursor.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Token } from '../../../syntax/lexer/token.nx';
+
+class ArgumentCursorTest {
+  @Test("empty and single argument lists distinguish node zero from exhaustion")
+  small() {
+    let syntax = new BodySyntax { source: "", words: new List<string> {}, tokens: new List<Token> {}, offset: -1, reason: "" };
+    let nodes = new List<Node> {};
+    nodes.add(new Node { kind: NodeKind.Atom, token: 0, left: -1, right: -1 });
+    nodes.add(new Node { kind: NodeKind.Sequence, token: -1, left: -1, right: 0 });
+    let empty = new ArgumentCursor { args: new List<int> {}, remaining: 0, single: -1 };
+    let one = new ArgumentCursor { args: new List<int> {}, remaining: 0, single: -1 };
+    Expect.equal(empty.begin(-1, nodes, syntax), 0);
+    Expect.equal(empty.take(), -1);
+    Expect.equal(one.begin(1, nodes, syntax), 1);
+    Expect.equal(one.take(), 0);
+    Expect.equal(one.position(), 0);
+    Expect.equal(one.take(), -1);
+  }
+
+  @Test("nested argument lists keep source order and independent reverse C positions")
+  nested() {
+    let syntax = new BodySyntax { source: "", words: new List<string> {}, tokens: new List<Token> {}, offset: -1, reason: "" };
+    let nodes = new List<Node> {};
+    nodes.add(new Node { kind: NodeKind.Sequence, token: -1, left: -1, right: 12 });
+    nodes.add(new Node { kind: NodeKind.Sequence, token: -1, left: 0, right: 15 });
+    nodes.add(new Node { kind: NodeKind.Sequence, token: -1, left: 1, right: 19 });
+    let outer = new ArgumentCursor { args: new List<int> {}, remaining: 0, single: -1 };
+    let inner = new ArgumentCursor { args: new List<int> {}, remaining: 0, single: -1 };
+    Expect.equal(outer.begin(2, nodes, syntax), 3);
+    Expect.equal(outer.take(), 12);
+    Expect.equal(inner.begin(1, nodes, syntax), 2);
+    Expect.equal(inner.take(), 12);
+    Expect.equal(inner.take(), 15);
+    Expect.equal(outer.position(), 2);
+    Expect.equal(outer.take(), 15);
+    Expect.equal(outer.position(), 1);
+    Expect.equal(outer.take(), 19);
+    Expect.equal(outer.position(), 0);
+    Expect.equal(outer.take(), -1);
+  }
+}

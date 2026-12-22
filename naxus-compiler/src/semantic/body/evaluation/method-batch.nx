@@ -2,7 +2,7 @@ import { MethodEncoder } from './method-encoder.nx';
 import { MethodPlanner } from './method-planner.nx';
 import { SourceGraph } from '../../../source/source-graph.nx';
 import { MethodJob } from './method-job.nx';
-import { MethodStep } from './method-step.nx';
+import { MethodLoad } from './method-load.nx';
 
 class MethodBatch {
   constructor(private planner: MethodPlanner, private encoder: MethodEncoder) {}
@@ -15,33 +15,63 @@ class MethodBatch {
     return jobs.length();
   }
 
-  // The encoder freezes the declaration pairs before the pool borrows
-  // them. Each output record has exactly one writer, even when many
-  // instructions share a load. The same callback runs inline at limit 1.
   plan(graph: SourceGraph, jobs: List<MethodJob>, count: int, plans: List<MethodJob>,
-      code: List<int>, workers: int): List<MethodStep> {
-    let steps = new List<MethodStep> {};
+      code: List<int>, workers: int): List<MethodLoad> {
+    let records = new List<MethodLoad> {};
     let pool = new ThreadPool(workers);
     if (count > 0) {
       let bindings = new List<int> {};
-      this.encoder.encode(graph, jobs, plans, code, steps, bindings);
-      pool.forEach(steps, step => {
-        for (; step.cursor < step.right;) {
-          if (step.op < 0) {
-            step.left = step.left - step.cursor;
-            step.right = step.right - step.cursor;
-            step.cursor = step.right;
+      let batch = new List<MethodJob> {};
+      this.encoder.encode(graph, jobs, batch, code, records, bindings);
+      // A method owns its stack depth and result status. The frozen code
+      // is borrowed for the duration of the join. Invalid shapes fall back
+      // to ordinary evaluation without publishing speculative diagnostics.
+      pool.forEach(batch, job => {
+        for (; job.cursor < job.end;) {
+          job.opcode = code[job.cursor];
+          if (job.opcode == 0) { job.validationEnd = job.cursor + 1; }
+          if (job.opcode == 5) { job.validationEnd = job.cursor + 1; }
+          if (job.opcode == 1) { job.depth = job.depth + 1; }
+          if (job.opcode >= 5) { job.depth = job.depth + 1; }
+          if (job.opcode <= 0) {
+            if (job.depth < 2) { job.result = 0; }
+            job.depth = job.depth - 1;
           }
-          if (step.op == 5) {
-            if (bindings[step.cursor] == step.left) {
-              step.left = bindings[step.cursor + 1];
-              step.right = 0 - 1;
-            }
+          if (job.opcode == 2) {
+            if (job.result != 0) { job.result = 2; }
+            if (job.cursor + 1 != job.end) { job.result = 0; }
+            job.depth = job.depth - 1;
           }
-          step.cursor = step.cursor + 2;
+          if (job.opcode == 3) {
+            if (job.depth != 1) { job.result = 0; }
+            job.depth = 0;
+          }
+          if (job.opcode == 4) {
+            if (job.depth != 0) { job.result = 0; }
+          }
+          job.cursor = job.cursor + 1;
+          if (job.cursor == job.end) {
+            if (job.depth != 1) { job.result = 0; }
+          }
         }
       });
+      // Filter in declaration order. No worker owns diagnostics or
+      // the string-bearing checked value stream.
+      for (let i = 0; i < batch.length(); i = i + 1) {
+        if (batch[i].result != 0) { plans.add(batch[i]); }
+      }
+      if (records.length() > 0) {
+        pool.forEach(records, step => {
+          for (; step.cursor < step.limit;) {
+            if (bindings[step.cursor] == step.slot) {
+              step.slot = bindings[step.cursor + 1];
+              step.limit = 0 - 1;
+            }
+            step.cursor = step.cursor + 2;
+          }
+        });
+      }
     }
-    return steps;
+    return records;
   }
 }

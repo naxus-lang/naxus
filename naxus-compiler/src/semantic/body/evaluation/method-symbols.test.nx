@@ -1,4 +1,4 @@
-import { MethodStep } from './method-step.nx';
+import { MethodLoad } from './method-load.nx';
 import { Test, Expect } from '@naxus/test';
 import { MethodSymbols } from './method-symbols.nx';
 
@@ -39,14 +39,14 @@ class MethodSymbolsTest {
   frontier() {
     let symbols = new MethodSymbols { names: new List<string> {} };
     let loads = new List<int> {};
-    let steps = new List<MethodStep> {};
-    Expect.equal(symbols.load(97, 4, 6, loads, steps), 0);
-    Expect.equal(symbols.load(97, 4, 8, loads, steps), 0);
-    Expect.equal(symbols.load(98, 4, 8, loads, steps), 1);
-    Expect.equal(steps.length(), 2);
-    Expect.equal(steps[0].cursor, 4);
-    Expect.equal(steps[0].right, 6);
-    Expect.equal(steps[1].right, 8);
+    let records = new List<MethodLoad> {};
+    Expect.equal(symbols.load(97, 4, 6, loads, records), 0);
+    Expect.equal(symbols.load(97, 4, 8, loads, records), 0);
+    Expect.equal(symbols.load(98, 4, 8, loads, records), 1);
+    Expect.equal(records.length(), 2);
+    Expect.equal(records[0].cursor, 4);
+    Expect.equal(records[0].limit, 6);
+    Expect.equal(records[1].limit, 8);
   }
 
   @Test("declaration ranges are independent even with the same spelling key")

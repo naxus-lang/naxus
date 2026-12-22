@@ -1,3 +1,4 @@
+import { ArgumentCursor } from './argument-cursor.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { BodyOperators } from '../body-operators.nx';
@@ -15,6 +16,22 @@ object MethodArguments {
   private method: int;
   private suffix: string;
   private chain: int;
+  private count: int;
+  private args: ArgumentCursor;
+
+  next(value: int, target: int, request: EvaluationRequest, owner: string, declaration: int,
+      nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>,
+      operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (members[this.method].typeName != "method") {
+      return this.special(value, request, owner, nodes, syntax, table, members, operators, out);
+    }
+    if (value < 0) {
+      this.count = this.args.begin(nodes[this.index].right, nodes, syntax);
+    } else { this.push(value, operators, out); }
+    let arg = this.args.take();
+    if (arg >= 0) { return request.expr(arg); }
+    return request.done(this.finish(target, this.count, owner, declaration, nodes, syntax, table, members, operators, out));
+  }
 
   special(value: int, request: EvaluationRequest, owner: string, nodes: List<Node>, syntax: BodySyntax,
       table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {

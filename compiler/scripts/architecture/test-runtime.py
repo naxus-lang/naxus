@@ -43,6 +43,22 @@ def check_examples(probe, work):
     for source in sorted((ROOT / "examples").rglob("main.nx")):
         if source == ROOT / "examples/di-scopes/invalid/main.nx":
             continue
+        if source == ROOT / "examples/browser/main.nx":
+            # The DOM entry is JS-only. Run both native link plans against the
+            # same portable search implementation exercised by test-browser.py.
+            (work / "search.nx").write_bytes(source.with_name("search.nx").read_bytes())
+            source = work / "main.nx"
+            source.write_text('import { Search } from "./search.nx";\n'
+                              'class App { constructor(private search: Search) {} '
+                              'run() { console.log(this.search.sum("京")); return 0.0; } }')
+        if source.parent in (ROOT / "examples/js", ROOT / "examples/js-calculation"):
+            # Native console output requires os, heap and runtime. Change only run's
+            # dependency contract in the temporary native fixture.
+            text = source.read_text()
+            contract = text.rindex("@Requires(")
+            source = work / "main.nx"
+            body = text.index(")", contract) + 1
+            source.write_text(text[:contract] + '@Requires("os", "heap", "runtime")' + text[body:])
         module = work / "combined.ll"
         units = work / f"units-{count}"
         for flags in (["-o", module], ["--emit-units", "4", "-o", units]):

@@ -1,0 +1,20 @@
+object Snapshot {
+  private html: string;
+  private js: string;
+  private mapText: string;
+  private prior: string;
+  private generation: int;
+
+  publish(html: string, js: string, mapText: string): void {
+    this.html = html;
+    this.js = js;
+    this.prior = this.mapText;
+    this.mapText = mapText;
+    this.generation = this.generation + 1;
+  }
+  page(): string { return this.html; }
+  moduleText(): string { return this.js; }
+  previous(): string { return this.prior; }
+  map(): string { return this.mapText; }
+  version(): int { return this.generation; }
+}

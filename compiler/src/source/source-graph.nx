@@ -42,6 +42,9 @@ object SourceGraph {
 
   // Optional instruction to locate when replaying a failed lowering.
   private probe: int;
+  // Reserve an unreachable instruction index to collect ranges in one pass.
+  tracePositions(): void { this.probe = 9223372036854775807; }
+  tracing(): boolean { return this.probe == 9223372036854775807; }
   locate(index: int): void { this.probe = index; }
   requested(): int { return this.probe; }
 

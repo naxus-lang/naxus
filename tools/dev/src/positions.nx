@@ -1,0 +1,35 @@
+// One successful compiler invocation. The first range covering an instruction
+// comes from its innermost expression. Later enclosing statements fill holes.
+object Positions {
+  private paths: List<string>;
+  private texts: List<string>;
+  private files: List<int>;
+  private offsets: List<int>;
+  private instructions: List<int>;
+  private generated: List<int>;
+  private prefix: int;
+  private moduleText: string;
+
+  source(path: string, text: string): void { this.paths.add(path); this.texts.add(text); }
+  count(): int { return this.paths.length(); }
+  path(file: int): string { return this.paths[file]; }
+  text(file: int): string { return this.texts[file]; }
+  range(file: int, first: int, end: int, offset: int): void {
+    for (; this.files.length() < end; ) { this.files.add(-1); this.offsets.add(0); }
+    for (let i = first; i < end; i = i + 1) {
+      if (this.files[i] < 0) { this.files[i] = file; this.offsets[i] = offset; }
+    }
+  }
+  point(index: int, offset: int): void {
+    if (index < this.files.length()) {
+      if (this.files[index] >= 0) { this.instructions.add(index); this.generated.add(offset); }
+    }
+  }
+  points(): int { return this.generated.length(); }
+  file(i: int): int { return this.files[this.instructions[i]]; }
+  original(i: int): int { return this.offsets[this.instructions[i]]; }
+  output(i: int): int { return this.prefix + this.generated[i]; }
+  prepend(count: int): void { this.prefix = count; }
+  finish(text: string): void { this.moduleText = text; }
+  js(): string { return this.moduleText; }
+}

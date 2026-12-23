@@ -18,7 +18,9 @@ class JsBuild {
     this.files.writeText(stage + "/main.mjs", module);
     if (this.projects.tree(base, dir, 0) == false) { return 1; }
     if (this.host.perform("publish-js", path, stage, 0) != 0) { console.log("cannot publish", target); return 1; }
-    console.log(target);
+    if (this.config.get(options, "/js-positions", "") != "") {
+      console.log("artifact", path, this.host.info("digest", module));
+    } else { console.log(target); }
     return 0;
   }
 }

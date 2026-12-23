@@ -1,0 +1,101 @@
+import { Positions } from './positions.nx';
+import { JsEmitter } from 'compiler/codegen/js/js-emitter';
+import { Path } from '@naxus/path/path';
+import { Numbers } from 'compiler/codegen/llvm/numbers';
+
+class SourceMap {
+  constructor(private strings: JsEmitter, private paths: Path, private numbers: Numbers) {}
+
+  vlq(delta: int): string {
+    let chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let value = delta * 2;
+    if (value < 0) { value = 1 - value; }
+    let encoded = "";
+    for (let more = true; more; ) {
+      let digit = value % 32;
+      value = value / 32;
+      more = value != 0;
+      if (more) { digit = digit + 32; }
+      encoded = encoded + chars.substring(digit, digit + 1);
+    }
+    return encoded;
+  }
+
+  // Source offsets are Unicode scalars. Source Map columns count UTF-16 units.
+  column(text: string, offset: int): int {
+    let n = 0;
+    for (let j = offset - 1; j >= 0; j = j - 1) {
+      let c = text.codePointAt(j);
+      if (c == 10) { return n; }
+      if (c == 13) { return n; }
+      if (c > 65535) { n = n + 1; }
+      n = n + 1;
+    }
+    return n;
+  }
+
+  lines(text: string, start: int, end: int): int {
+    let n = 0;
+    for (let j = start; j < end; j = j + 1) {
+      let c = text.codePointAt(j);
+      if (c == 10) { n = n + 1; }
+      if (c == 13) { if (text.codePointAt(j + 1) != 10) { n = n + 1; } }
+    }
+    return n;
+  }
+
+  encode(data: Positions): string {
+    let names = "";
+    let content = "";
+    let root = this.paths.canonical(".") + "/";
+    let count = 0;
+    let ids = new List<int> {};
+    for (let f = 0; f < data.count(); f = f + 1) { ids.add(-1); }
+    let mappings = "";
+    let lastFile = 0;
+    let lastLine = 0;
+    let lastColumn = 0;
+    let lastOffset = 0;
+    let js = data.js();
+    let at = 0;
+    for (let i = 0; i < data.points(); i = i + 1) {
+      let f = data.file(i);
+      let source = data.text(f);
+      let offset = data.original(i);
+      if (ids[f] < 0) {
+        ids[f] = count;
+        count = count + 1;
+        let name = data.path(f);
+        if (name.startsWith(root)) { name = name.substring(root.length(), name.length()); }
+        else {
+          let base = this.paths.parent(name);
+          name = "modules/" + this.numbers.decimal(f) + name.substring(base.length(), name.length());
+        }
+        if (names != "") { names = names + ","; content = content + ","; }
+        names = names + this.strings.quote(name);
+        content = content + this.strings.quote(source);
+      }
+      let file = ids[f];
+      let line = 0;
+      let start = 0;
+      if (file == lastFile) {
+        if (offset >= lastOffset) { start = lastOffset; line = lastLine; }
+      }
+      line = line + this.lines(source, start, offset);
+      let column = this.column(source, offset);
+      let pos = data.output(i);
+      let gap = this.lines(js, at, pos);
+      for (let j = 0; j < gap; j = j + 1) { mappings = mappings + ";"; }
+      // The emitter starts each instruction on a fresh generated line.
+      mappings = mappings + this.vlq(this.column(js, pos)) + this.vlq(file - lastFile)
+        + this.vlq(line - lastLine) + this.vlq(column - lastColumn);
+      lastFile = file;
+      lastLine = line;
+      lastColumn = column;
+      lastOffset = offset;
+      at = pos;
+    }
+    return '{"version":3,"file":"main.mjs","sources":[' + names + '],"sourcesContent":[' + content
+      + '],"names":[],"mappings":"' + mappings + '"}';
+  }
+}

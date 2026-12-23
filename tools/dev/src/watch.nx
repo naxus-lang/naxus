@@ -1,0 +1,65 @@
+import { Host } from 'compiler/native/host';
+import { Files } from '@naxus/io/files';
+import { Path } from '@naxus/path/path';
+
+class Watch {
+  constructor(private host: Host, private files: Files, private paths: Path) {}
+
+  // On failed resolution a new file may not belong to the last good graph.
+  // Scan source names only during recovery. Never follow directory symlinks.
+  recovery(dir: string): string {
+    let entries = this.files.list(dir);
+    let stamp = "";
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let entry = entries[i];
+      let name = entry.name;
+      let path = dir + "/" + name;
+      if (entry.isDirectory) {
+        if (name.startsWith(".") == false) {
+          if (name != "out") {
+            if (name != "node_modules") { stamp = stamp + this.recovery(path); }
+          }
+        }
+      }
+      if (entry.isFile) {
+        if (name.endsWith(".nx")) { stamp = stamp + path + this.host.info("hash", path); }
+        if (name == "naxus.toml") { stamp = stamp + path + this.host.info("hash", path); }
+      }
+    }
+    return this.host.info("digest", stamp);
+  }
+
+  fingerprint(inputs: List<string>, active: List<int>, failed: boolean): string {
+    let stamp = this.host.info("hash", "index.html") + "|" + this.host.info("hash", "naxus.toml")
+      + "|" + this.host.info("hash", "naxus.lock") + "|" + this.host.info("hash", "naxus.workspace.toml");
+    for (let i = 0; i < inputs.length(); i = i + 1) {
+      let path = inputs[i];
+      if (active[i] == 1) { stamp = stamp + "|" + this.host.info("hash", path); }
+    }
+    if (failed) { stamp = stamp + this.recovery("."); }
+    return this.host.info("digest", stamp);
+  }
+
+  replace(inputs: List<string>, active: List<int>, paths: List<string>): void {
+    let count = paths.length();
+    for (let j = 0; j < count; j = j + 1) {
+      let dir = this.paths.parent(paths[j]);
+      let looking = dir.startsWith("/");
+      for (; looking; dir = this.paths.parent(dir)) {
+        if (dir == "/") { looking = false; }
+        if (this.host.exists(dir + "/naxus.toml")) {
+          paths.add(dir + "/naxus.toml");
+          looking = false;
+        }
+      }
+    }
+    for (let i = 0; i < inputs.length(); i = i + 1) { active[i] = 0; }
+    for (let i = 0; i < paths.length(); i = i + 1) {
+      let seen = false;
+      for (let k = 0; k < inputs.length(); k = k + 1) {
+        if (inputs[k] == paths[i]) { active[k] = 1; seen = true; }
+      }
+      if (seen == false) { inputs.add(paths[i]); active.add(1); }
+    }
+  }
+}

@@ -1,5 +1,5 @@
-import { ModuleTarget } from './module-target.nx';
-import { DiagnosticRenderer } from '../cli/diagnostic-renderer.nx';
+import { ModuleTarget } from '../project/module-target.nx';
+import { DiagnosticRenderer } from '../diagnostic/diagnostic-renderer.nx';
 import { PackageImports } from './package-imports.nx';
 import { EditorSource } from './editor-source.nx';
 import { SourceParser } from './source-parser.nx';

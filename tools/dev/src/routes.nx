@@ -1,0 +1,48 @@
+import { Loopback } from './loopback.nx';
+import { Snapshot } from './snapshot.nx';
+import { Numbers } from 'compiler/codegen/llvm/numbers';
+
+class Routes {
+  constructor(private http: Loopback, private numbers: Numbers) {}
+
+  // Read the version from the original page, even if a build finished before
+  // this script was fetched. Network interruptions only postpone the next poll.
+  reload(): string {
+    return '(() => { const initial = document.currentScript.dataset.version;'
+      + 'async function poll(){try{const r=await fetch("/__naxus/version",{cache:"no-store"});'
+      + 'if(r.ok && await r.text()!==initial){location.reload();return 0;}}catch{}setTimeout(poll,150);}poll(); })();';
+  }
+
+  respond(port: string, page: Snapshot): int {
+    let target = this.http.target(port);
+    let version = this.numbers.decimal(page.version());
+    let mapUrl = "/__naxus/" + version + "/main.mjs.map";
+    if (target == "/index.html") { target = "/"; }
+    if (target == "/") {
+      let script = '<script src="/__naxus/reload.js" data-version="' + version + '"></script>';
+      let html = page.page();
+      if (page.version() == 0) { html = "<!doctype html><title>Naxus</title>Waiting for a successful build."; }
+      let pos = html.indexOf("</body>");
+      if (pos < 0) { pos = html.length(); }
+      this.http.reply("200 OK", "text/html", html.substring(0, pos) + script + html.substring(pos, html.length()), "");
+      return 0;
+    }
+    if (target == "/__naxus/version") { this.http.reply("200 OK", "text/plain", version, ""); return 0; }
+    if (target == "/__naxus/reload.js") { this.http.reply("200 OK", "text/javascript", this.reload(), ""); return 0; }
+    if (page.version() > 0) {
+      if (target == "/out/debug/main.mjs") {
+        this.http.reply("200 OK", "text/javascript", page.moduleText(), mapUrl);
+        return 0;
+      }
+      if (target == mapUrl) { this.http.reply("200 OK", "application/json", page.map(), ""); return 0; }
+      if (page.version() > 1) {
+        if (target == "/__naxus/" + this.numbers.decimal(page.version() - 1) + "/main.mjs.map") {
+          this.http.reply("200 OK", "application/json", page.previous(), "");
+          return 0;
+        }
+      }
+    }
+    this.http.reply("404 Not Found", "text/plain", "Not Found", "");
+    return 0;
+  }
+}

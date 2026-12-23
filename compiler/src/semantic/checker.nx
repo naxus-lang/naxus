@@ -212,6 +212,7 @@ class Checker {
             else { if (nodes[body].left < 0) {
               let folded = this.projection.fold(graph, first.left);
               if (folded != "") {
+                if (graph.tracing()) { console.log("file", file, "range", 0, 1, tokens[nodes[body].token].start); }
                 values.add(new CheckedValue { typeName: "string", op: folded, left: -1, right: -1, binary: BinaryOp.None });
                 return values.length() - 1;
               }
@@ -299,6 +300,9 @@ class Checker {
       return this.diagnostics.error(graph, file, offset, "expected return");
     }
     let result = this.expression(graph, file, tokens, nodes, members, stmt.left, values);
+    if (graph.tracing()) {
+      console.log("file", file, "range", 0, values.length(), tokens[nodes[body].token].start);
+    }
     if (result < 0) { return -1; }
     if (signature.right >= 0) {
       let expected = this.word(source, tokens[nodes[signature.right].token]);

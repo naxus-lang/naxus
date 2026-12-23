@@ -1,5 +1,5 @@
 import { SourceGraph } from './source-graph.nx';
-import { ModuleTarget } from './module-target.nx';
+import { ModuleTarget } from '../project/module-target.nx';
 import { Manifest } from '../project/manifest.nx';
 import { Path } from '@naxus/path/path';
 

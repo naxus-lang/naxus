@@ -2,3 +2,4 @@
 compiler = "compiler"
 cli = "cli"
 pm = "tools/pm"
+dev = "tools/dev"

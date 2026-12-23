@@ -1,0 +1,27 @@
+import { LocalGet } from '@naxus/http/local-get';
+import { Host } from 'compiler/native/host';
+import { Numbers } from 'compiler/codegen/llvm/numbers';
+
+// The SDK host owns the socket. One complete GET is handled per connection.
+class Loopback {
+  constructor(private get: LocalGet, private host: Host, private numbers: Numbers) {}
+
+  listen(port: int): int { return this.host.perform("listen", "", "", port); }
+  receive(timeout: int): int { return this.host.perform("receive", "", "", timeout); }
+
+  target(port: string): string {
+    let request = this.host.info("request", "");
+    let end = this.host.info("crlf", "");
+    return this.get.target(request, "127.0.0.1:" + port, end);
+  }
+
+  reply(status: string, mime: string, body: string, mapUrl: string): void {
+    let end = this.host.info("crlf", "");
+    let header = "HTTP/1.1 " + status + end + "Content-Type: " + mime + "; charset=utf-8" + end;
+    if (mapUrl != "") { header = header + "SourceMap: " + mapUrl + end; }
+    header = header + "Cache-Control: no-store" + end + "Connection: close" + end
+      + "Cross-Origin-Resource-Policy: same-origin" + end + "X-Content-Type-Options: nosniff" + end
+      + "Content-Length: " + this.numbers.decimal(body.byteOffset(body.length())) + end + end;
+    this.host.perform("send", header, body, 0);
+  }
+}

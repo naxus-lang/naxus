@@ -48,7 +48,9 @@ object MethodBody {
       result = this.returning(nodes, syntax, members, body, planned, signatures, out);
       if (result < 0) { return -1; }
     }
-    return this.eval.finish(members, boundary, result, out);
+    let finished = this.eval.finish(members, boundary, result, out);
+    if (finished >= 0) { this.eval.returned(nodes, syntax, body, out[finished].left, out); }
+    return finished;
   }
 
   // Only the ordered caller may publish the result or the first failure.

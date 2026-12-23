@@ -66,13 +66,14 @@ class JsEmitter {
     return new JsOutput { module: "", unsupported: index };
   }
 
-  emit(values: List<CheckedValue>, root: int): JsOutput {
+  emit(values: List<CheckedValue>, root: int, positions: boolean): JsOutput {
     if (root + 1 != values.length()) { return this.unsupported(root); }
     let lf = this.host.line();
     let main = "function main() {" + lf;
     let end = "}" + lf + "main();" + lf + "export {};" + lf;
     if (values[root].typeName == "string") {
       if (root != 0) { return this.unsupported(root); }
+      if (positions) { console.log("generated", root, main.length() + 2); }
       return new JsOutput { module: main + "  console.log(" + this.quote(values[root].op) + ");" + lf + end, unsupported: -1 };
     }
     if (values[root].typeName != "double") { return this.unsupported(root); }
@@ -117,10 +118,14 @@ class JsEmitter {
         if (v.typeName != "void") { if (this.scalar.scalar(v.typeName) == false) { return this.unsupported(i); } }
         if (op.startsWith("method:")) {
           if (v.left >= 0) { return this.unsupported(i); }
+          if (positions) { console.log("generated", i, code.length()); }
           code = code + "function m" + id + "(" + this.parameters(values, i) + ") {" + lf;
         } else {
           if (op == "finish") {
-            if (v.typeName != "void") { code = code + pad + "return " + b + ";" + lf; }
+            if (v.typeName != "void") {
+              if (positions) { console.log("generated", i, code.length() + pad.length()); }
+              code = code + pad + "return " + b + ";" + lf;
+            }
             code = code + "}" + lf;
           } else { known = false; }
         }
@@ -191,6 +196,7 @@ class JsEmitter {
         if (expr != "") { line = "const " + name + " = " + expr + ";"; }
         if (line != "") {
           if (line.startsWith("}")) { pad = pad.substring(2, pad.length()); }
+          if (positions) { console.log("generated", i, code.length() + pad.length()); }
           code = code + pad + line + lf;
           if (line.endsWith("{")) { pad = pad + "  "; }
         } else {
@@ -208,6 +214,9 @@ class JsEmitter {
       if (limit > root) { result = names[root]; }
       end = "  return " + result + ";" + lf + "}" + lf + "export const status = main();" + lf;
     }
+    // Prefixes are inserted after lowering. Offsets are Unicode scalars.
+    let bodyLength = 0;
+    if (positions) { bodyLength = code.length(); }
     if (strings.counts()) { code = this.helper("scalar-count") + code; }
     if (strings.slices()) { code = this.helper("substring") + code; }
     if (strings.offsets()) { code = this.helper("scalar-index") + code; }
@@ -217,6 +226,7 @@ class JsEmitter {
     if (decimals) { code = this.helper("format-double") + code; }
     if (helpers != "") { code = helpers + code; }
     if (state != "") { code = state + code; }
+    if (positions) { console.log("prefix", code.length() - bodyLength); }
     return new JsOutput { module: code + end, unsupported: -1 };
   }
 

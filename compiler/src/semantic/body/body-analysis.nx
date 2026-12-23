@@ -30,6 +30,7 @@ class BodyAnalysis {
 
   check(graph: SourceGraph, file: int, target: BodyTarget, signatures: SignatureIndex,
       declarations: List<int>, fields: List<Member>, nodes: List<Node>, syntax: BodySyntax, values: List<CheckedValue>): int {
+    if (graph.tracing()) { console.log("file", file); }
     let owner = target.owner;
     let table = new MemberTable { buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
     table.indexMembers(fields);

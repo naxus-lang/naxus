@@ -78,8 +78,22 @@ import { Operand } from './operand.nx';
 object BodyEvaluator {
   private probe: int;
 
+  tracing(): boolean { return this.probe == 9223372036854775807; }
+
   // Inner evaluations finish first, so the most specific expression wins.
   locate(nodes: List<Node>, syntax: BodySyntax, index: int, first: int, out: List<CheckedValue>): int {
+    if (this.tracing()) {
+      if (first < out.length()) {
+        for (let cursor = index; cursor >= 0; cursor = nodes[cursor].left) {
+          let key = nodes[cursor].token;
+          if (key >= 0) {
+            console.log("range", first, out.length(), syntax.token(key).start);
+            return 0;
+          }
+        }
+      }
+      return 0;
+    }
     if (this.probe < first) { return 0; }
     if (this.probe >= out.length()) { return 0; }
     if (index < 0) { return 0; }
@@ -118,6 +132,7 @@ object BodyEvaluator {
   begin(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, boundary: MethodBoundary, out: List<CheckedValue>): int {
     let first = out.length();
     let result = this.state.begin(index, boundary, nodes, syntax, this.table, members, this.scope, this.operators, out);
+    if (this.tracing()) { this.locate(nodes, syntax, index, first, out); }
     if (this.probe >= first) {
       if (this.probe < out.length()) {
         // Parameters are bound in source order, but the syntax sequence ends at the last.
@@ -137,6 +152,14 @@ object BodyEvaluator {
 
   finish(members: List<Member>, boundary: MethodBoundary, result: int, out: List<CheckedValue>): int {
     return this.state.finish(boundary, result, members, this.operators, out);
+  }
+
+  // A linear method plan can bypass expression evaluation. Map those remaining
+  // instructions, including its implicit finish, to the return statement.
+  returned(nodes: List<Node>, syntax: BodySyntax, body: int, first: int, out: List<CheckedValue>): void {
+    if (this.tracing()) {
+      if (body >= 0) { this.locate(nodes, syntax, body, first, out); }
+    }
   }
 
   terminal(nodes: List<Node>, syntax: BodySyntax, sequence: int): int {

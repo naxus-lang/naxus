@@ -1,0 +1,81 @@
+import { Process } from '@naxus/process/process';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { Errors } from 'compiler/diagnostic/errors';
+import { Manifest } from 'compiler/project/manifest';
+import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { Host } from 'compiler/native/host';
+import { Rebuild } from './rebuild.nx';
+import { Snapshot } from './snapshot.nx';
+import { Watch } from './watch.nx';
+import { Loopback } from './loopback.nx';
+import { Routes } from './routes.nx';
+
+class App {
+  constructor(private process: Process, private errors: Errors, private config: Manifest, private numbers: Numbers,
+    private host: Host, private rebuild: Rebuild, private watch: Watch, private http: Loopback, private routes: Routes) {}
+
+  update(page: Snapshot, inputs: List<string>, active: List<int>, before: string, failed: boolean): int {
+    let next = new Snapshot { html: "", js: "", mapText: "", prior: "", generation: 0 };
+    let paths = new List<string> {};
+    let ok = this.rebuild.build(next, paths);
+    if (this.watch.fingerprint(inputs, active, failed) != before) { return 2; }
+    if (ok == false) { console.log("Build failed. Waiting for changes."); return 1; }
+    this.watch.replace(inputs, active, paths);
+    page.publish(next.page(), next.moduleText(), next.map());
+    console.log("Reload " + this.numbers.decimal(page.version()));
+    return 0;
+  }
+
+  serve(port: string): int {
+    let page = new Snapshot { html: "", js: "", mapText: "", prior: "", generation: 0 };
+    let inputs = new List<string> {};
+    let active = new List<int> {};
+    let failed = true;
+    let prior = "";
+    let pending = this.watch.fingerprint(inputs, active, failed);
+    let clock = "";
+    for (; true; ) {
+      // Poll at most once per 50 ms even under continuous HTTP traffic.
+      let elapsed = this.config.number(this.host.info("clock", clock), 1000000000);
+      if (elapsed < 0) { elapsed = 1000000000; }
+      if (elapsed >= 50000000) {
+        let now = this.watch.fingerprint(inputs, active, failed);
+        // Two matching snapshots coalesce saves. A build invalidated by a
+        // concurrent edit does not advance the published fingerprint.
+        if (now != prior) {
+          if (now == pending) {
+            let status = this.update(page, inputs, active, now, failed);
+            if (status != 2) {
+              failed = status != 0;
+              prior = this.watch.fingerprint(inputs, active, failed);
+            }
+          }
+        }
+        pending = now;
+        clock = this.host.info("clock", "");
+      }
+      let ready = this.http.receive(75);
+      if (ready < 0) { return 0; }
+      if (ready > 0) { this.routes.respond(port, page); }
+    }
+    return 0;
+  }
+
+  @UseInterceptor(Errors)
+  run() {
+    let args = this.process.args();
+    let port = 4200;
+    if (args.length() != 1) {
+      if (args.length() != 3) { return 2.0; }
+      if (args[1] != "--port") { return 2.0; }
+      port = this.config.number(args[2], 65535);
+      if (port < 0) { return 2.0; }
+    }
+    if (this.host.exists("naxus.toml") == false) { console.log("expected naxus.toml in the application directory"); return 1.0; }
+    let actual = this.http.listen(port);
+    if (actual <= 0) { console.log("cannot listen on loopback"); return 1.0; }
+    let text = this.numbers.decimal(actual);
+    console.log("http://127.0.0.1:" + text + "/");
+    return double(this.serve(text));
+  }
+}

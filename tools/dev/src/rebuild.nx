@@ -1,0 +1,95 @@
+import { Host } from 'compiler/native/host';
+import { Manifest } from 'compiler/project/manifest';
+import { Files } from '@naxus/io/files';
+import { Positions } from './positions.nx';
+import { Snapshot } from './snapshot.nx';
+import { SourceMap } from './source-map.nx';
+
+class Rebuild {
+  constructor(private host: Host, private config: Manifest, private files: Files, private maps: SourceMap) {}
+
+  line(): string { return this.host.info("read-line", ""); }
+  number(): int { return this.config.number(this.line(), 2147483647); }
+
+  // Keep the compiler output private. Never mix a changed source with a prior module.
+  read(data: Positions, inputs: List<string>): boolean {
+    let file = -1;
+    for (let tag = this.line(); tag != ""; tag = this.line()) {
+      let known = false;
+      if (tag == "source") {
+        let path = this.line();
+        let digest = this.line();
+        if (this.host.info("hash", path) != digest) { return false; }
+        let source = this.files.readText(path);
+        if (this.host.info("digest", source) != digest) { return false; }
+        inputs.add(path);
+        data.source(path, source);
+        known = true;
+      }
+      if (tag == "file") { file = this.number(); known = true; }
+      if (tag == "range") {
+        let first = this.number();
+        let end = this.number();
+        let offset = this.number();
+        if (first < 0) { return false; }
+        if (file < 0) { return false; }
+        if (file >= data.count()) { return false; }
+        data.range(file, first, end, offset);
+        known = true;
+      }
+      if (tag == "generated") {
+        let index = this.number();
+        let pos = this.number();
+        if (index < 0) { return false; }
+        data.point(index, pos);
+        known = true;
+      }
+      if (tag == "prefix") { data.prepend(this.number()); known = true; }
+      if (tag == "artifact") {
+        let output = this.line();
+        let expected = this.line();
+        if (this.host.info("hash", output) != expected) { return false; }
+        let js = this.files.readText(output);
+        if (this.host.info("digest", js) != expected) { return false; }
+        data.finish(js);
+        return true;
+      }
+      if (known == false) { return false; }
+    }
+    return false;
+  }
+
+  // A failed check may already have emitted private position records.
+  diagnostic(): void {
+    let records = true;
+    for (let message = this.line(); message != ""; message = this.line()) {
+      let skip = 0;
+      if (records) {
+        if (message == "source") { skip = 2; }
+        if (message == "file") { skip = 1; }
+        if (message == "range") { skip = 3; }
+        if (message == "generated") { skip = 2; }
+        if (message == "prefix") { skip = 1; }
+      }
+      if (skip == 0) { records = false; console.log(message); }
+      for (let i = 0; i < skip; i = i + 1) { this.line(); }
+    }
+  }
+
+  build(next: Snapshot, inputs: List<string>): boolean {
+    if (this.host.info("hash", "index.html") == "") { console.log("missing index.html"); return false; }
+    let html = this.files.readText("index.html");
+    let compiler = this.host.info("sdk", "") + "/bin/naxus-compiler";
+    if (this.host.perform("capture", compiler, "--js-positions", 0) != 0) {
+      this.diagnostic();
+      return false;
+    }
+    let data = new Positions {
+      paths: new List<string> {}, texts: new List<string> {}, files: new List<int> {}, offsets: new List<int> {},
+      instructions: new List<int> {}, generated: new List<int> {}, prefix: 0, moduleText: ""
+    };
+    if (this.read(data, inputs) == false) { console.log("inconsistent JS build"); return false; }
+    next.publish(html, data.js(), this.maps.encode(data));
+    return true;
+  }
+}

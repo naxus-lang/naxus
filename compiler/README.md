@@ -27,7 +27,7 @@ the syntax cache.
 Semantic passes read file-local copies without parsing again. Small service
 files extract token text on demand. Large member tables use an additional
 index for point lookups by owner and name. All lookup chains compare full
-keys and preserve declaration precedence. The [CLI renderer](src/cli/diagnostic-renderer.nx)
+keys and preserve declaration precedence. The [diagnostic renderer](src/diagnostic/diagnostic-renderer.nx)
 formats semantic diagnostics in the original order.
 The [signature index](src/semantic/body/signature-index.nx) belongs to one
 semantic pass. It preserves overload order and retains inferred fields already

@@ -1,0 +1,45 @@
+// Strict origin-form GET for a single local HTTP/1.x request. Accept one Host
+// only, and never use a request target as a filesystem path.
+class LocalGet {
+  hostField(line: string): boolean {
+    if (line.length() < 5) { return false; }
+    let lower = "host";
+    let upper = "HOST";
+    for (let i = 0; i < 4; i = i + 1) {
+      let c = line.codePointAt(i);
+      if (c != lower.codePointAt(i)) { if (c != upper.codePointAt(i)) { return false; } }
+    }
+    return line.codePointAt(4) == 58;
+  }
+
+  target(request: string, authority: string, end: string): string {
+    if (request.startsWith("GET /") == false) { return ""; }
+    if (end.length() != 2) { return ""; }
+    let first = request.indexOf(end);
+    if (first < 14) { return ""; }
+    let line = request.substring(0, first);
+    let last = line.indexOf(" HTTP/1.");
+    if (last < 5) { return ""; }
+    if (last + 9 != first) { return ""; }
+    if (line.endsWith(".1") == false) { if (line.endsWith(".0") == false) { return ""; } }
+    let found = false;
+    let start = first + 2;
+    for (let i = start; i < request.length(); i = i + 1) {
+      if (request.codePointAt(i) == 13) {
+        if (request.codePointAt(i + 1) != 10) { return ""; }
+        if (i == start) {
+          if (found) { return line.substring(4, last); }
+          return "";
+        }
+        let field = request.substring(start, i);
+        if (this.hostField(field)) {
+          if (found) { return ""; }
+          if (field.substring(5, field.length()) != " " + authority) { return ""; }
+          found = true;
+        }
+        start = i + 2;
+      }
+    }
+    return "";
+  }
+}

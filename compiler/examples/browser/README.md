@@ -1,6 +1,6 @@
 # ブラウザで都市名を検索する
 
-M26.1.4 の Naxus 製開発 SDK を使います。[main.nx](main.nx) がイベントの登録と表示を担当し、[search.nx](search.nx) が部分一致した都市の得点を合計します。検索側はブラウザを使いません。
+M26.1.5 の Naxus 製開発 SDK を使います。[main.nx](main.nx) がイベントの登録と表示を担当し、[search.nx](search.nx) が部分一致した都市の得点を合計します。検索側はブラウザを使いません。
 
 ## 手元で試す
 
@@ -8,11 +8,14 @@ M26.1.4 の Naxus 製開発 SDK を使います。[main.nx](main.nx) がイベ�
 
 ```sh
 "$DEST/bin/naxus" check
-"$DEST/bin/naxus" build
-python3 -m http.server 8000 --bind 127.0.0.1
+"$DEST/bin/naxus" dev
 ```
 
-ブラウザで [検索画面](http://127.0.0.1:8000/) を開きます。確認後は Ctrl+C で静的配信を終了します。[index.html](index.html) が `<script type="module" src="./out/debug/main.mjs"></script>` で生成物を直接読み込みます。Release を確認するときは `build --release` を使い、読み込み先を `./out/release/main.mjs` に変更します。
+表示された URL（既定は [http://127.0.0.1:4200/](http://127.0.0.1:4200/)）を開きます。`dev --port 0` で空きポートを選択できます。終了は Ctrl+C です。Node.js は不要です。
+
+[index.html](index.html) は `./out/debug/main.mjs` を直接読み込みます。例として [search.nx](search.nx) の京都を 20 点から 25 点に変更して保存すると、同じタブが自動的に再読み込みされ、合計が 75 点、「京」の結果が 35 点になります。確認後は 20 点に戻します。エラーの詳細は端末に表示され、直前の正常な画面を維持します。修正後の再読み込みで入力はリセットされます。
+
+Source Map は開発サーバーの JS 応答ヘッダーから参照します。再読み込み用スクリプトは配信時の HTML に追加します。Release 用のアプリは `build --release` で生成し、公開用 HTML から `./out/release/main.mjs` を参照します。
 
 | 操作 | 表示される合計 |
 |---|---:|
@@ -30,6 +33,7 @@ python3 -m http.server 8000 --bind 127.0.0.1
 ```sh
 python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-browser.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"
 ```
 
-前者は Native と JS（照合用 Node.js）で同じ検索処理を実行し、型検査や依存制約も確認します。後者は一時的なループバック配信と個別のプロファイルを使い、Chrome または Chromium をヘッドレスで実行します。実行ファイルは `--chrome` または環境変数 `CHROME` で指定できます。実ブラウザが見つからなければ試験は失敗します。
+`test-js.py` は Native と JS（照合用 Node.js）で同じ検索処理を実行し、型検査や依存制約も確認します。`test-browser.py` は単発の読み込みを、`test-dev.py` は開発サーバーでの編集と復旧を同じタブで検査します。どちらも一時プロファイルで Chrome または Chromium をヘッドレスで実行します。実行ファイルは `--chrome` または環境変数 `CHROME` で指定できます。実ブラウザが見つからなければ試験は失敗します。

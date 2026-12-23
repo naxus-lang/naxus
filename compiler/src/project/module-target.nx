@@ -1,4 +1,4 @@
-import { Manifest } from '../project/manifest.nx';
+import { Manifest } from './manifest.nx';
 import { Path } from '@naxus/path/path';
 import { Host } from '../native/host.nx';
 

@@ -91,6 +91,9 @@ class ProjectCli {
       if (cmd == "run") { console.log("run requires a native application"); return 2; }
       if (build.links != "") { console.log("native links unsupported for js"); return 2; }
     }
+    if (this.config.get(options, "/js-positions", "") != "") {
+      if (this.config.javascript(options) == false) { console.log("expected target js"); return 2; }
+    }
     if (this.resolver.resolveProject(root, options, false, true) == false) {
       let missing = this.config.get(options, "/missing-error", "");
       if (missing != "") {

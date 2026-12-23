@@ -21,7 +21,7 @@ import { Manifest } from '../project/manifest.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { Analysis } from '../analysis/analysis.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
-import { DiagnosticRenderer } from '../cli/diagnostic-renderer.nx';
+import { DiagnosticRenderer } from '../diagnostic/diagnostic-renderer.nx';
 import { SourceGraph } from '../source/source-graph.nx';
 import { SourceFingerprint } from './source-fingerprint.nx';
 import { Editor } from '../analysis/editor.nx';
@@ -162,7 +162,15 @@ class FrontEnd {
     if (check) {
       let contracts = new List<DependencyContract> {};
       let js = this.config.javascript(options);
-      if (js) { graph.enableJs(packages); }
+      if (js) {
+        graph.enableJs(packages);
+        if (this.config.get(options, "/js-positions", "") != "") {
+          graph.tracePositions();
+          for (let f = 0; f < graph.size(); f = f + 1) {
+            console.log("source", graph.path(f), this.host.info("digest", graph.source(f)));
+          }
+        }
+      }
       if (this.requirements.collect(graph, js, contracts) == false) { this.renderer.render(graph); return this.finished(1); }
       let workers = this.config.number(this.config.get(options, "/workers", "1"), 64);
       if (timed) { start = this.host.info("clock", ""); }
@@ -183,7 +191,7 @@ class FrontEnd {
     let generated = "";
     let failure = -1;
     if (this.config.javascript(options)) {
-      let output = this.js.emit(values, result);
+      let output = this.js.emit(values, result, graph.tracing());
       generated = output.module;
       failure = output.unsupported;
     }

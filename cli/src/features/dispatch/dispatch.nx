@@ -6,6 +6,7 @@ class Dispatch {
     if (cmd == "update") { return "pm"; }
     if (cmd == "outdated") { return "pm"; }
     if (cmd == "publish") { return "pm"; }
+    if (cmd == "dev") { return "dev"; }
     if (cmd == "lsp") { return "lsp"; }
     if (cmd == "fmt") { return "fmt"; }
     if (cmd == "lint") { return "lint"; }

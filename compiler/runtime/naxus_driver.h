@@ -365,6 +365,10 @@ static int driver_stage(char *out, const char *dir) {
 
 #endif
 
+#ifdef NAXUS_DEV
+#include "naxus_dev.h"
+#endif
+
 const NaxusString *nx_bootstrap_info(const NaxusString *action, const NaxusString *value,
                                     const NaxusString *more) {
     static _Thread_local char buf[PATH_MAX];
@@ -372,6 +376,11 @@ const NaxusString *nx_bootstrap_info(const NaxusString *action, const NaxusStrin
     static const NaxusString empty = {"", 0};
     char op[PATH_MAX], path[PATH_MAX], other[PATH_MAX];
     if (!argument(op, action)) return &empty;
+#ifdef NAXUS_DEV
+    if (!strcmp(op, "read-line")) return capture_line();
+    if (!strcmp(op, "request")) return &dev_view;
+    if (!strcmp(op, "crlf")) { static const NaxusString crlf = {"\r\n", 2}; return &crlf; }
+#endif
     buf[0] = 0;
     if (!strcmp(op, "sdk")) {
         const char *root = getenv("NAXUS_SDK");
@@ -586,6 +595,18 @@ int64_t nx_bootstrap_fs(const NaxusString *action, const NaxusString *file,
 #endif
     char op[PATH_MAX], a[PATH_MAX], b[PATH_MAX], stamp[PATH_MAX];
     if (!argument(op, action)) return 1;
+#ifdef NAXUS_DEV
+    if (!strcmp(op, "listen")) return listen_local(index);
+    if (!strcmp(op, "receive")) return receive_local(index);
+    if (!strcmp(op, "send")) {
+        int failed = send_all(file) || send_all(more);
+        close(client);
+        client = -1;
+        return failed;
+    }
+    if (!strcmp(op, "capture"))
+        return !argument(a, file) || !argument(b, more) || capture_child(a, b);
+#endif
 #ifdef NAXUS_DAEMON
     if (!strcmp(op, "budget")) return budget;
     if (!strcmp(op, "next")) return next_request();

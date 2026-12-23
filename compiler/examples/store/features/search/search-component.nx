@@ -1,0 +1,44 @@
+import { Store } from '@naxus/store/store';
+import { SearchScope } from './search-scope.nx';
+import { SearchState } from './search-state.nx';
+import { SetQuery } from './set-query.nx';
+import { City } from './city.nx';
+import { SearchInputComponent } from './search-input-component.nx';
+
+@Component({
+  selector: "app-search",
+  scope: SearchScope,
+  templateUrl: "./search.html"
+})
+class SearchComponent {
+  constructor(private store: Store<SearchState>) {}
+
+  onInit(): void {
+    this.store.select(SearchState.keyword).subscribe(this, q => this.showQuery(q));
+    this.store.select(SearchState.results).subscribe(this, cities => this.showResults(cities));
+    this.store.select(SearchState.count).subscribe(this, n => this.showCount(n));
+  }
+
+  search(value: string): void {
+    this.store.dispatch(new SetQuery { value: value });
+  }
+
+  clear(): void {
+    this.search("");
+  }
+
+  showQuery(value: string): void {
+    console.log(value);
+  }
+
+  showResults(cities: List<City>): void {
+    for (let i = 0; i < cities.length(); i = i + 1) {
+      console.log(cities[i].id);
+      console.log(cities[i].name);
+    }
+  }
+
+  showCount(n: int): void {
+    console.log(n);
+  }
+}

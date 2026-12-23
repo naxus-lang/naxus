@@ -1,0 +1,43 @@
+import { Scoped } from '@naxus/di/scoped';
+import { State } from '@naxus/store/state';
+import { Action } from '@naxus/store/action';
+import { Selector } from '@naxus/store/selector';
+import { SearchScope } from './search-scope.nx';
+import { SetQuery } from './set-query.nx';
+import { City } from './city.nx';
+
+@State()
+@Scoped(SearchScope)
+class SearchState {
+  private query: string = "";
+
+  @Action(SetQuery)
+  setQuery(action: SetQuery): void {
+    this.query = action.value;
+  }
+
+  @Selector()
+  keyword(): string {
+    return this.query;
+  }
+
+  @Selector()
+  results(): List<City> {
+    let cities = new List<City> {};
+    if ("東京".contains(this.query)) {
+      cities.add(new City { id: 1, name: "東京" });
+    }
+    if ("京都".contains(this.query)) {
+      cities.add(new City { id: 2, name: "京都" });
+    }
+    if ("大阪".contains(this.query)) {
+      cities.add(new City { id: 3, name: "大阪" });
+    }
+    return cities;
+  }
+
+  @Selector()
+  count(): int {
+    return this.results().length();
+  }
+}

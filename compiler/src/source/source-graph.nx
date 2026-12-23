@@ -346,6 +346,16 @@ object SourceGraph {
 
   path(id: int): string { return this.paths[id]; }
   source(id: int): string { return this.sources[id]; }
+  private states: List<int>;
+  addState(file: int): void { this.states.add(file); }
+  isState(file: int): boolean {
+    for (let i = 0; i < this.states.length(); i = i + 1) {
+      if (this.states[i] == file) { return true; }
+    }
+    return false;
+  }
+  hasStates(): boolean { return this.states.length() > 0; }
+
   // Templates follow the completed .nx closure. They participate in diagnostics
   // without becoming modules, import edges or synthetic Naxus syntax trees.
   private templateOwners: List<int>;

@@ -86,7 +86,7 @@ class FrontEnd {
 
   request(entry: string, packages: string, options: List<string>, syntax: SyntaxCache, values: List<CheckedValue>, command: string, file: string, cursor: int, mode: string): FrontResult {
     let graph = new SourceGraph {
-      jsPackages: "", templateOwners: new List<int> {}, probe: -1,
+      jsPackages: "", states: new List<int> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
@@ -165,7 +165,7 @@ class FrontEnd {
     }
     let result = -1;
     let preserve = false;
-    let views = new ViewPlan { types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
+    let views = new ViewPlan { projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
       parts: new List<ViewPart> {}, uses: new List<TemplateUse> {}, active: new List<int> {}, root: -1 };
     if (check) {
       let contracts = new List<DependencyContract> {};

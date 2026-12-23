@@ -37,6 +37,23 @@ class ObjectFields {
       }
       fields.add(new Member { owner: "injected", name: key, typeName: "Object:" + dependency, position: target });
       dependencies.add(fields.length() - 1);
+      if (graph.isState(target)) {
+        let kind = "Object:" + dependency;
+        fields.add(new Member { owner: "store", name: kind, typeName: "", position: target });
+        let root = graph.nodeAt(target, graph.declarationRoot(target));
+        for (let p = root.left; p >= 0; p = graph.nodeAt(target, p).left) {
+          let n = graph.nodeAt(target, p).right;
+          let method = graph.nodeAt(target, n);
+          if (method.kind == NodeKind.Method) {
+            let params = graph.nodeAt(target, method.left).left;
+            if (params >= 0) {
+              let payload = graph.nodeAt(target, graph.nodeAt(target, params).right);
+              fields.add(new Member { owner: "action:" + kind, name: graph.wordAt(target, payload.left),
+                typeName: graph.wordAt(target, n), position: n });
+            }
+          }
+        }
+      }
     }
     return true;
   }
@@ -44,6 +61,7 @@ class ObjectFields {
   property(graph: SourceGraph, id: int, owner: string, source: string, tokens: List<Token>, nodes: List<Node>, item: Node, fields: List<Member>, members: List<Member>, dependencies: List<int>, service: boolean, requestScope: string, values: List<CheckedValue>): string {
     let kind = graph.symbol(id, this.bindings.typeName(source, tokens, nodes, item.left));
     let component = graph.component(id);
+    if (graph.isState(id)) { component = true; }
     if (service) {
       if (component == false) {
         if (tokens[item.token - 1].kind != TokenKind.Private) {

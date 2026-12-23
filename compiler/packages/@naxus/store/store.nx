@@ -1,0 +1,3 @@
+// Store<S> is bound to the imported @State declaration at injection.
+// dispatch(action), select(S.selector) and snapshot(S.selector) use its signatures.
+class Store {}

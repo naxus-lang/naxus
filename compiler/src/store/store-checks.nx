@@ -1,0 +1,210 @@
+import { SourceGraph } from '../source/source-graph.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+import { Diagnostics } from '../diagnostic/diagnostics.nx';
+import { NativeBindings } from '../semantic/body/native-bindings.nx';
+import { ComponentFields } from '../template/component-fields.nx';
+import { ViewPlan } from '../template/view-plan.nx';
+import { ViewType } from '../template/view-type.nx';
+
+// Resolve SDK identities and consume metadata on the request's private tree.
+// The normal object checker still checks the complete method bodies.
+class StoreChecks {
+  constructor(private diagnostics: Diagnostics, private types: NativeBindings, private fields: ComponentFields) {}
+
+  fail(g: SourceGraph, f: int, n: int, message: string): boolean {
+    this.diagnostics.error(g, f, g.tokenAt(f, g.nodeAt(f, n).token).start, message);
+    return false;
+  }
+
+  sdk(g: SourceGraph, f: int, name: string, path: string): boolean {
+    let file = g.importedFile(f, name);
+    if (file < 0) { return false; }
+    if (g.jsPackage(file) == false) { return false; }
+    return g.path(file).endsWith("/" + path + ".nx");
+  }
+
+  argument(g: SourceGraph, f: int, attr: int): int {
+    let args = g.nodeAt(f, attr).left;
+    if (args < 0) { return -2; }
+    let seq = g.nodeAt(f, args).left;
+    if (seq < 0) { return -1; }
+    if (g.nodeAt(f, seq).left >= 0) { return -2; }
+    let arg = g.nodeAt(f, seq).right;
+    if (g.nodeAt(f, arg).kind != NodeKind.Atom) { return -2; }
+    return arg;
+  }
+
+  declare(g: SourceGraph, f: int, plan: ViewPlan): boolean {
+    let root = g.declarationRoot(f);
+    let wrapper = g.nodeAt(f, root);
+    if (wrapper.kind != NodeKind.Decorated) { return true; }
+    let state = -1;
+    for (let p = wrapper.left; p >= 0; p = g.nodeAt(f, p).left) {
+      let attr = g.nodeAt(f, p).right;
+      if (g.wordAt(f, attr) == "State") {
+        if (state >= 0) { return this.fail(g, f, attr, "duplicate @State"); }
+        state = attr;
+      }
+    }
+    if (state < 0) { return true; }
+    if (this.sdk(g, f, "State", "store/state") == false) { return this.fail(g, f, state, "expected @naxus/store/state"); }
+    if (this.argument(g, f, state) != -1) { return this.fail(g, f, state, "expected @State()"); }
+    let scope = -1;
+    for (let p = wrapper.left; p >= 0; p = g.nodeAt(f, p).left) {
+      let attr = g.nodeAt(f, p).right;
+      if (attr != state) {
+        let error = "expected one @Scoped(Scope) on State";
+        if (g.wordAt(f, attr) != "Scoped") { return this.fail(g, f, attr, error); }
+        if (scope >= 0) { return this.fail(g, f, attr, error); }
+        if (this.sdk(g, f, "Scoped", "di/js/scoped") == false) { return this.fail(g, f, attr, error); }
+        let arg = this.argument(g, f, attr);
+        if (arg < 0) { return this.fail(g, f, attr, error); }
+        scope = g.importedFile(f, g.wordAt(f, arg));
+        if (scope < 0) { return this.fail(g, f, arg, error); }
+        if (g.nodeAt(scope, g.declarationRoot(scope)).kind != NodeKind.Class) { return this.fail(g, f, arg, error); }
+      }
+    }
+    let decl = g.nodeAt(f, wrapper.right);
+    if (decl.kind != NodeKind.Class) { return this.fail(g, f, state, "expected State class"); }
+    let hasValue = false;
+    let methods = new List<int> {};
+    let names = "|";
+    let actions = "|";
+    for (let p = decl.left; p >= 0; p = g.nodeAt(f, p).left) {
+      let n = g.nodeAt(f, p).right;
+      let member = g.nodeAt(f, n);
+      if (member.kind == NodeKind.Property) {
+        hasValue = true;
+        if (g.tokenAt(f, member.token - 1).kind != TokenKind.Private) { return this.fail(g, f, n, "expected private State field"); }
+        if (member.right < 0) { return this.fail(g, f, n, "expected initial State value"); }
+        if (this.fields.scalar(g.wordAt(f, member.left)) == false) { return this.fail(g, f, n, "expected scalar State field"); }
+      } else {
+        if (member.kind != NodeKind.Constructor) {
+          if (member.kind != NodeKind.Decorated) { return this.fail(g, f, n, "expected @Action or @Selector"); }
+          let attr = g.nodeAt(f, member.left).right;
+          if (g.nodeAt(f, member.left).left >= 0) { return this.fail(g, f, attr, "expected one State method decorator"); }
+          let method = g.nodeAt(f, member.right);
+          if (method.kind != NodeKind.Method) { return this.fail(g, f, attr, "expected synchronous State method"); }
+          let name = g.wordAt(f, member.right);
+          if (names.contains("|" + name + "|")) { return this.fail(g, f, member.right, "duplicate State method " + name); }
+          names = names + name + "|";
+          let sig = g.nodeAt(f, method.left);
+          let arg = this.argument(g, f, attr);
+          if (g.wordAt(f, attr) == "Selector") {
+            let error = "expected @Selector() with no parameters and a value result";
+            if (this.sdk(g, f, "Selector", "store/selector") == false) { return this.fail(g, f, attr, error); }
+            if (arg != -1) { return this.fail(g, f, attr, error); }
+            if (sig.left >= 0) { return this.fail(g, f, attr, error); }
+            let ty = this.types.typeName(g.source(f), g.tokens(f), g.nodes(f), sig.right);
+            if (this.fields.valid(g, f, ty) == false) { return this.fail(g, f, attr, error); }
+          } else {
+            let error = "expected @Action(T) with one matching struct parameter and void result";
+            if (g.wordAt(f, attr) != "Action") { return this.fail(g, f, attr, error); }
+            if (this.sdk(g, f, "Action", "store/action") == false) { return this.fail(g, f, attr, error); }
+            if (arg < 0) { return this.fail(g, f, attr, error); }
+            let ty = g.wordAt(f, arg);
+            let target = g.importedFile(f, ty);
+            if (target < 0) { return this.fail(g, f, arg, error); }
+            if (g.nodeAt(target, g.declarationRoot(target)).kind != NodeKind.Struct) { return this.fail(g, f, arg, error); }
+            if (this.types.signature(g.source(f), g.tokens(f), g.nodes(f), sig) != ty + "/void") { return this.fail(g, f, attr, error); }
+            if (actions.contains("|" + ty + "|")) { return this.fail(g, f, arg, "ambiguous Action " + ty); }
+            actions = actions + ty + "|";
+          }
+          methods.add(n);
+          g.replaceNode(f, n, method);
+        }
+      }
+    }
+    if (hasValue == false) { return this.fail(g, f, state, "expected an initial State field"); }
+    if (this.fields.check(g, f, wrapper.right, plan) == false) { return false; }
+    g.replaceNode(f, root, decl);
+    g.addState(f);
+    plan.declare(new ViewType { file: f, name: g.wordAt(f, root), selector: "", scope: scope, component: false });
+    return this.order(g, f, methods, plan);
+  }
+
+  // A selector can read its fields and other selectors, and construct local
+  // results. Resolve direct edges even in branches not taken on first use.
+  order(g: SourceGraph, f: int, methods: List<int>, plan: ViewPlan): boolean {
+    let state = g.wordAt(f, g.declarationRoot(f));
+    let done = "|";
+    let pending = -1;
+    for (let more = true; more; ) {
+      more = false;
+      pending = -1;
+      for (let p = methods.length() - 1; p >= 0; p = p - 1) {
+        let n = methods[p];
+        let method = g.nodeAt(f, n);
+        let name = g.wordAt(f, n);
+        if (done.contains("|" + name + "|") == false) {
+          let ready = true;
+          let selector = g.nodeAt(f, method.left).left < 0;
+          for (let j = method.left + 1; j <= method.right; j = j + 1) {
+            let item = g.nodeAt(f, j);
+            if (item.kind == NodeKind.Field) {
+              if (g.wordAt(f, item.left) == "this") {
+                if (g.constructorType(f, g.wordAt(f, j)) != "") { return this.fail(g, f, j, "State method cannot read injected services"); }
+              }
+            }
+            if (item.kind == NodeKind.Assign) {
+              if (g.nodeAt(f, item.left).kind != NodeKind.Atom) {
+                if (selector) { return this.fail(g, f, j, "Selector cannot mutate state"); }
+              }
+            }
+            if (item.kind == NodeKind.Call) { return this.fail(g, f, j, "unsupported State side effect"); }
+            if (item.kind == NodeKind.Invoke) {
+              let callee = g.wordAt(f, j);
+              if (g.wordAt(f, item.left) == "this") {
+                if (selector == false) { return this.fail(g, f, j, "Action cannot call State methods"); }
+                if (done.contains("|" + callee + "|") == false) { ready = false; pending = j; }
+                if (item.right >= 0) { return this.fail(g, f, j, "expected a Selector without arguments"); }
+              } else {
+                let local = false;
+                if (callee == "add") {
+                  for (let k = method.left + 1; k < j; k = k + 1) {
+                    if (g.nodeAt(f, k).kind == NodeKind.Let) {
+                      if (g.wordAt(f, k) == g.wordAt(f, item.left)) {
+                        let init = g.nodeAt(f, k).right;
+                        if (init >= 0) { if (g.nodeAt(f, init).kind == NodeKind.New) { local = true; } }
+                      }
+                    }
+                  }
+                }
+                if ("|length|contains|startsWith|endsWith|indexOf|substring|codePointAt|".contains("|" + callee + "|")) { local = true; }
+                if (local == false) { return this.fail(g, f, j, "unsupported State side effect"); }
+              }
+            }
+          }
+          if (ready) {
+            if (selector) { plan.project("method:" + state + "." + name + "$"); }
+            done = done + name + "|";
+            more = true;
+          }
+        }
+      }
+    }
+    if (pending >= 0) { return this.fail(g, f, pending, "unknown or cyclic Selector dependency"); }
+    return true;
+  }
+
+  injection(g: SourceGraph, f: int, type: int): boolean {
+    let name = g.wordAt(f, type);
+    let file = g.importedFile(f, name);
+    if (g.isState(file)) { return this.fail(g, f, type, "inject Store<" + name + "> instead of State"); }
+    if (name != "Store") { return true; }
+    if (this.sdk(g, f, name, "store/store") == false) {
+      if (g.nodeAt(f, type).left < 0) { return true; }
+      return this.fail(g, f, type, "expected @naxus/store/store");
+    }
+    let args = g.nodeAt(f, type).left;
+    let error = "expected Store<T> with one imported @State class";
+    if (args < 0) { return this.fail(g, f, type, error); }
+    let seq = g.nodeAt(f, args);
+    if (seq.left >= 0) { return this.fail(g, f, type, error); }
+    if (g.nodeAt(f, seq.right).left >= 0) { return this.fail(g, f, type, error); }
+    if (g.isState(g.importedFile(f, g.wordAt(f, seq.right))) == false) { return this.fail(g, f, seq.right, error); }
+    g.replaceNode(f, type, g.nodeAt(f, seq.right));
+    return true;
+  }
+}

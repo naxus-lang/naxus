@@ -1,5 +1,6 @@
 import { JsLiteral } from './js-literal.nx';
 import { JsViews } from './js-views.nx';
+import { JsStores } from './js-stores.nx';
 import { ViewPlan } from '../../template/view-plan.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { JsOutput } from './js-output.nx';
@@ -11,7 +12,7 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 import { Host } from '../../native/host.nx';
 
 class JsEmitter {
-  constructor(private literal: JsLiteral, private views: JsViews, private files: Files, private host: Host, private scalar: JsScalar) {}
+  constructor(private stores: JsStores, private literal: JsLiteral, private views: JsViews, private files: Files, private host: Host, private scalar: JsScalar) {}
 
   quote(text: string): string { return this.literal.quote(text); }
 
@@ -81,6 +82,20 @@ class JsEmitter {
     let linked = "|";
     let initial = new List<string> {};
     let mounted = plan.entry() >= 0;
+    let stores = false;
+    let rows = "|";
+    if (mounted) {
+      rows = this.stores.rows(graph);
+      if (graph.hasStates()) {
+        for (let i = 0; i < root; i = i + 1) {
+          if (values[i].op.startsWith("static:Object:")) {
+            let owner = this.views.owner(plan, values[i].op);
+            if (owner >= 0) { if (graph.isState(plan.item(owner).file)) { stores = true; } }
+          }
+        }
+      }
+    }
+    let collections = false;
     let channels = false;
     let instance = false;
     let division = false;
@@ -116,6 +131,11 @@ class JsEmitter {
                 if (v.typeName == "Observable:int") { valid = true; }
                 if (op == "rx:subscribe:self") { valid = true; }
               }
+            }
+            if (mounted) {
+              if (v.typeName.startsWith("Selection:")) { valid = true; }
+              if (v.typeName.startsWith("List:")) { valid = true; }
+              if (rows.contains("|" + v.typeName + "|")) { valid = true; }
             }
             if (valid == false) { return this.unsupported(i); }
           }
@@ -157,7 +177,8 @@ class JsEmitter {
           if (owner < 0) { state = state + "let " + name + " = " + zero + ";" + lf; }
           else {
             init = zero;
-            name = this.views.slot(plan, owner, name);
+            if (graph.isState(plan.item(owner).file)) { name = "c." + name; }
+            else { name = this.views.slot(plan, owner, name); }
           }
           known = true;
         }
@@ -181,6 +202,38 @@ class JsEmitter {
             if (events.contains("|" + values[v.left].typeName + "|")) {
               if (v.right == 0) { expr = a + ".type"; }
             }
+          }
+        }
+        if (mounted) {
+          if (op == "row") { expr = "[]"; }
+          if (op == "field slot") { name = a; known = true; }
+          if (op == "insert") {
+            line = a + "[" + ids.decimal(values[v.left].right) + "] = " + b + ";";
+            name = a;
+          }
+          if (op == "extract") {
+            if (rows.contains("|" + values[v.left].typeName + "|")) { expr = a + "[" + ids.decimal(v.right) + "]"; }
+          }
+          if (op == "list") { expr = "[]"; }
+          if (op == "transfer") { if (v.typeName.startsWith("List:")) { known = true; } }
+          if (op == "push") { line = a + ".push(" + b + ");"; }
+          if (op == "length") { expr = "BigInt(" + a + ".length)"; }
+          if (op == "address") {
+            collections = true;
+            name = a + "[nxIndex(" + a + ", " + b + ")]";
+            known = true;
+          }
+          let select = op.startsWith("select:");
+          if (op.startsWith("sample:")) { select = true; }
+          if (select) {
+            let owner = this.views.owner(plan, op);
+            let target = this.method(values, op);
+            if (owner < 0) { return this.unsupported(i); }
+            if (target < 0) { return this.unsupported(i); }
+            let item = plan.item(owner);
+            let read = ".select(";
+            if (op.startsWith("sample:")) { read = ".snapshot("; }
+            expr = this.stores.ref(item.file, item.scope) + read + "'v" + ids.decimal(target) + "')";
           }
         }
         if (op == "range") { name = a + ", " + b; known = true; }
@@ -235,7 +288,9 @@ class JsEmitter {
           let call = symbol + "(" + this.arguments(values, names, v.right) + ")";
           if (v.typeName == "void") { line = call + ";"; } else { expr = call; }
         }
-        if (op.startsWith("invoke:")) {
+        let invoke = op.startsWith("invoke:");
+        if (op.startsWith("action:")) { invoke = true; }
+        if (invoke) {
           let target = this.method(values, op);
           if (target < 0) { return this.unsupported(i); }
           let args = this.arguments(values, names, v.right);
@@ -246,6 +301,18 @@ class JsEmitter {
             }
           }
           let call = "m" + ids.decimal(target) + "(" + args + ")";
+          if (stores) {
+            let owner = this.views.owner(plan, op);
+            if (owner >= 0) {
+              let item = plan.item(owner);
+              if (graph.isState(item.file)) {
+                if (op.startsWith("invoke:")) { call = "c.v" + ids.decimal(target); }
+                else {
+                  call = this.stores.ref(item.file, item.scope) + ".dispatch(m" + ids.decimal(target) + ", " + this.arguments(values, names, v.right) + ")";
+                }
+              }
+            }
+          }
           if (v.typeName == "void") { line = call + ";"; } else { expr = call; }
         }
         if (expr != "") { line = "const " + name + " = " + expr + ";"; }
@@ -281,6 +348,11 @@ class JsEmitter {
     if (division) { code = this.helper("divide") + code; }
     if (decimals) { code = this.helper("format-double") + code; }
     if (mounted) { code = this.views.emit(graph, plan, values, initial, lf) + code; }
+    if (stores) {
+      collections = true;
+      helpers = this.files.readText(this.host.info("sdk", "") + "/packages/@naxus/store/selection.mjs") + helpers;
+    }
+    if (collections) { helpers = this.helper("nxValues") + helpers; }
     if (channels) { helpers = this.helper("nxChannel") + helpers; }
     if (helpers != "") { code = helpers + code; }
     if (state != "") { code = state + code; }

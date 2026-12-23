@@ -1,0 +1,3 @@
+struct SetQuery {
+  value: string;
+}

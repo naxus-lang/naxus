@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import subprocess
 import sys
@@ -257,6 +258,27 @@ def exercise(server, root, packages):
                                            contentChanges=[dict(text=text.replace("123", "query"))]))
         assert not wait(html) and html.read_text() == saved
         print("Template and child input UTF-16 overlay and recovery passed")
+    if analyzer and (packages / "@naxus/store/store.nx").is_file():
+        example = Path(__file__).resolve().parents[3] / "compiler/examples/store"
+        feature = root / "store"
+        shutil.copytree(example, feature, ignore=shutil.ignore_patterns("out", ".naxus"))
+        component = feature / "features/search/search-component.nx"
+        source = component.read_text()
+        assert not opened(component, source)
+        broken = source.replace("this.store.select(SearchState.count)", 'let label = "𠮷"; this.store.select(SearchState.missing)')
+        diagnostics.pop(component.as_uri(), None)
+        send("textDocument/didChange", dict(textDocument=dict(uri=component.as_uri(), version=2),
+                                            contentChanges=[dict(text=broken)]))
+        issues = wait(component)
+        assert issues and "Selector reference" in issues[0]["message"], issues
+        line = next(i for i, row in enumerate(broken.splitlines()) if "missing" in row)
+        column = len(broken.splitlines()[line].split("missing")[0].encode("utf-16-le")) // 2
+        assert issues[0]["range"]["start"] == dict(line=line, character=column), issues
+        diagnostics.pop(component.as_uri(), None)
+        send("textDocument/didChange", dict(textDocument=dict(uri=component.as_uri(), version=3),
+                                            contentChanges=[dict(text=source)]))
+        assert not wait(component) and component.read_text() == source
+        print("Store selector UTF-16 overlay and recovery passed")
     send("shutdown", None, True)
     send("exit", None)
 

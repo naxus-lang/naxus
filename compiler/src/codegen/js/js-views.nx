@@ -1,3 +1,4 @@
+import { JsStores } from './js-stores.nx';
 import { ViewPlan } from '../../template/view-plan.nx';
 import { ViewPart } from '../../template/view-part.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
@@ -9,7 +10,7 @@ import { JsLiteral } from './js-literal.nx';
 // Input and handler identities are resolved before lowering. Never interpolate
 // raw expressions or source identifiers into JavaScript.
 class JsViews {
-  constructor(private literal: JsLiteral, private types: NativeBindings) {}
+  constructor(private stores: JsStores, private literal: JsLiteral, private types: NativeBindings) {}
 
   id(n: int): string {
     let numbers = new IntegerLiteral { text: "" };
@@ -167,7 +168,7 @@ class JsViews {
   }
 
   emit(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, initial: List<string>, lf: string): string {
-    let code = "";
+    let code = this.stores.emit(g, plan, values, initial, -1, lf);
     for (let k = 0; k < plan.count(); k = k + 1) {
       let view = plan.item(k);
       let f = view.file;
@@ -176,6 +177,7 @@ class JsViews {
         if (view.scope >= 0) {
           code = code + "  c.scopes = {...c.scopes, s" + this.id(view.scope) + ": {owner: c}};" + lf;
         }
+        if (view.scope >= 0) { code = code + this.stores.emit(g, plan, values, initial, view.scope, lf); }
         let connect = "";
         for (let i = 0; i < initial.length(); i = i + 1) {
           if (initial[i] != "") {
@@ -183,6 +185,7 @@ class JsViews {
             let item = plan.item(owner);
             let include = item.file == f;
             if (item.component == false) { if (item.scope == view.scope) { include = true; } }
+            if (g.isState(item.file)) { include = false; }
             if (include) {
               let name = "v" + this.id(i);
               code = code + "  " + this.slot(plan, owner, name) + " = " + initial[i] + ";" + lf;

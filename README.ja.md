@@ -36,6 +36,8 @@ python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 
 [親子コンポーネントの検索例](compiler/examples/components/)は、外部 HTML を使って同じ型の入力欄を二つ生成します。画面単位の DI、入力と通知、購読の解除を確認できます。
 
+[状態管理の検索例](compiler/examples/store/)は画面単位の `Store<SearchState>` から検索語、都市の一覧と件数を導出します。App は親子コンポーネントの例と共通です。ブラウザのコンソールで変化した値を確認できます。
+
 [ブラウザのサンプル](compiler/examples/browser/README.md)では単一の `main.mjs` を HTML から直接読み込みます。サンプルのディレクトリで `"$DEST/bin/naxus" dev` を実行すると、Node.js なしで変更の監視、再ビルド、自動再読み込みができます。`"$DEST/bin/naxus" debug --stdio` で専用の Chrome を起動し、JSON Lines でデバッグ操作を送れます。`test-browser.py`、`test-dev.py`、`test-debug.py` は Chrome または Chromium をヘッドレスで実行します。必要に応じて環境変数 `CHROME` に実行ファイルを指定してください。`test-js.py` では同じ検索処理を Native と JS（照合用 Node.js）で確認します。
 
 ルートでの `check`、`build`、`test` は対象のあるパッケージを依存順に実行します。`--package pm...` は pm と依存先、`--package ...compiler` は compiler と依存元を選びます。`--package` を繰り返すと選択結果をまとめます。コマンドの前に `--dry` を付けると実行順だけを表示します。

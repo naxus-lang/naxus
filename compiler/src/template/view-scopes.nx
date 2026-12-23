@@ -1,3 +1,4 @@
+import { StoreChecks } from '../store/store-checks.nx';
 import { SourceGraph } from '../source/source-graph.nx';
 import { Diagnostics } from '../diagnostic/diagnostics.nx';
 import { Node } from '../syntax/ast/node.nx';
@@ -8,7 +9,7 @@ import { ViewPlan } from './view-plan.nx';
 // Component scopes outlive run(). Resolve each constructor against the
 // component tree, before passing ordinary service bodies to the shared checker.
 class ViewScopes {
-  constructor(private diagnostics: Diagnostics) {}
+  constructor(private diagnostics: Diagnostics, private stores: StoreChecks) {}
 
   fail(g: SourceGraph, file: int, n: int, message: string): boolean {
     this.diagnostics.error(g, file, g.tokenAt(file, g.nodeAt(file, n).token).start, message);
@@ -124,6 +125,7 @@ class ViewScopes {
       if (ctor.kind == NodeKind.Constructor) {
         for (let k = ctor.left; k >= 0; k = g.nodeAt(file, k).left) {
           let arg = g.nodeAt(file, k).right;
+          if (this.stores.injection(g, file, g.nodeAt(file, arg).left) == false) { return false; }
           let typeName = g.wordAt(file, g.nodeAt(file, arg).left);
           let id = g.importedFile(file, typeName);
           if (file != 0) {
@@ -136,12 +138,14 @@ class ViewScopes {
               if (file != 0) { return this.fail(g, file, arg, "use a component tag instead of injecting " + typeName); }
               if (plan.entry() >= 0) { return this.fail(g, file, arg, "cannot retain a mounted component in App"); }
             } else {
-              let ok = false;
-              if (owner >= 0) {
-                if (plan.item(owner).component) { ok = this.covered(plan, file, item.scope); }
-                else { if (plan.item(owner).scope == item.scope) { ok = true; } }
+              if (item.scope >= 0) {
+                let ok = false;
+                if (owner >= 0) {
+                  if (plan.item(owner).component) { ok = this.covered(plan, file, item.scope); }
+                  else { ok = plan.item(owner).scope == item.scope; }
+                }
+                if (ok == false) { return this.fail(g, file, arg, "missing DI scope " + g.wordAt(item.scope, g.declarationRoot(item.scope)) + " for " + typeName); }
               }
-              if (ok == false) { return this.fail(g, file, arg, "missing DI scope " + g.wordAt(item.scope, g.declarationRoot(item.scope)) + " for " + typeName); }
             }
           }
         }
@@ -170,6 +174,7 @@ class ViewScopes {
       }
     }
     for (let f = 0; f < g.size(); f = f + 1) {
+      if (this.stores.declare(g, f, plan) == false) { return false; }
       if (this.service(g, f, plan) == false) { return false; }
     }
     for (let f = 0; f < g.size(); f = f + 1) {

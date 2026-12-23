@@ -25,7 +25,7 @@ class ObserverFrameTest {
     let frame = new ObserverFrame { index: 2, start: -1, saved: 0, outer: new List<Local> {} };
     let ops = new BodyOperators { reason: "", jobLimit: 16 };
     let out = new List<CheckedValue> {};
-    Expect.equal(frame.enter(nodes, syntax, scope, ops, out), 0);
+    Expect.equal(frame.enter(nodes, syntax, scope, ops, "int", out), 0);
     Expect.equal(scope.lookup("item"), 0);
     Expect.equal(scope.lookup("other"), -1);
     Expect.equal(frame.finish(-1, false, nodes, syntax, scope, ops, out), -1);

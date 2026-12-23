@@ -24,6 +24,9 @@ class CheckedEffects {
     if (op == "argv") { return "|os|runtime|"; }
     if (op == "application") { return "|os|heap|runtime|"; }
     if (op.startsWith("kv:")) { return "|os|heap|runtime|"; }
+    if (op.startsWith("action:")) { return "|heap|runtime|"; }
+    if (op.startsWith("select:")) { return "|heap|runtime|"; }
+    if (op.startsWith("sample:")) { return "|heap|runtime|"; }
     if (op.startsWith("rx:")) { return "|heap|runtime|"; }
     if (op == "list") { return "|heap|runtime|"; }
     if (op == "object") { return "|heap|runtime|"; }
@@ -77,6 +80,9 @@ class CheckedEffects {
         if (missing != "") { return "requires " + missing + " (" + op + ")"; }
       }
       let call = op.startsWith("invoke:");
+      if (op.startsWith("action:")) { call = true; }
+      if (op.startsWith("select:")) { call = true; }
+      if (op.startsWith("sample:")) { call = true; }
       if (op.startsWith("listen:")) { call = true; }
       if (op.startsWith("borrow:")) { call = true; }
       let prefix = 7;

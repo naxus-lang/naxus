@@ -1,0 +1,44 @@
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+
+// Only injected Store<S> receivers have these bindings. Resolve the concrete
+// handler at check time so neither a type token nor a method name crosses into JS.
+object StoreCall {
+  private index: int;
+  private target: int;
+
+  dispatch(value: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let kind = out[this.target].typeName;
+    let payload = out[value].typeName;
+    let binding = table.member(members, "action:" + kind, payload);
+    if (binding < 0) { return syntax.fail(nodes, this.index, "no Action handler for " + payload + " in " + kind.substring(7, kind.length())); }
+    let param = ops.emit(out, payload, "argument", value, -1);
+    let key = kind.substring(7, kind.length()) + "." + members[binding].typeName + "$." + payload;
+    return ops.emit(out, "void", "action:" + key, this.target, param);
+  }
+
+  read(arg: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let name = syntax.word(nodes, this.index);
+    let kind = out[this.target].typeName;
+    let owner = kind.substring(7, kind.length());
+    let error = "expected Selector reference on " + owner;
+    if (name != "select") {
+      if (name != "snapshot") { return syntax.fail(nodes, this.index, "expected dispatch, select or snapshot"); }
+    }
+    if (nodes[arg].kind != NodeKind.Field) { return syntax.fail(nodes, arg, error); }
+    if (nodes[nodes[arg].left].kind != NodeKind.Atom) { return syntax.fail(nodes, arg, error); }
+    if (syntax.word(nodes, nodes[arg].left) != owner) { return syntax.fail(nodes, arg, error); }
+    let selector = syntax.word(nodes, arg);
+    let signature = table.member(members, kind + "." + selector, "$");
+    if (signature < 0) { return syntax.fail(nodes, arg, error); }
+    let result = members[signature].typeName;
+    let key = owner + "." + selector + "$";
+    if (name == "select") { return ops.emit(out, "Selection:" + result, "select:" + key, this.target, -1); }
+    return ops.emit(out, result, "sample:" + key, this.target, -1);
+  }
+}

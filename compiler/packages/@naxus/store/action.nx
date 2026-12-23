@@ -1,0 +1,4 @@
+@decorator()
+class Action {
+  constructor(message: ClassRef) {}
+}

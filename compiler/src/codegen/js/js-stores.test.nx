@@ -1,0 +1,28 @@
+import { Test, Expect } from '@naxus/test';
+import { JsStores } from './js-stores.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+
+class JsStoresTest {
+  constructor(private stores: JsStores) {}
+
+  @Test("a store reference follows the DI boundary of the state declaration")
+  scope() {
+    Expect.equal(this.stores.ref(9, -1), "store9");
+    Expect.equal(this.stores.ref(9, 4), "c.scopes.s4.store9");
+    Expect.equal(this.stores.ref(10, 4), "c.scopes.s4.store10");
+  }
+
+  @Test("selector inputs deduplicate field reads and resolve forward calls to method slots")
+  inputs() {
+    let code = new List<CheckedValue> {};
+    code.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "static:Object:S.x", left: -1, right: -1 });
+    code.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "method:S.sum$", left: -1, right: -1 });
+    code.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "load", left: 0, right: -1 });
+    code.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "load", left: 0, right: -1 });
+    code.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "invoke:S.count$", left: -1, right: -1 });
+    code.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "finish", left: 1, right: 4 });
+    code.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "method:S.count$", left: -1, right: -1 });
+    Expect.equal(this.stores.inputs(code, 1), "'v0', 'v6', ");
+  }
+}

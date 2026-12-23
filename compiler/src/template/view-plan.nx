@@ -7,6 +7,12 @@ import { SourceGraph } from '../source/source-graph.nx';
 
 // Per request. Only templates reachable from a typed mount generate factories.
 object ViewPlan {
+  // Qualified methods, ordered once by the State dependency checker.
+  private projections: List<string>;
+  project(method: string): void { this.projections.add(method); }
+  projectionCount(): int { return this.projections.length(); }
+  projection(i: int): string { return this.projections[i]; }
+
   private types: List<ViewType>;
   private bindings: List<ViewBinding>;
   private parts: List<ViewPart>;

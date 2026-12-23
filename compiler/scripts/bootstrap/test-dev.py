@@ -428,6 +428,19 @@ def template_edits(sdk, tmp, name='templates'):
         subprocess.run([cli, 'build', '--release'], cwd=app, env=env, check=True)
         assert js == (app / 'out/release/main.mjs').read_bytes() == (app / 'out/debug/main.mjs').read_bytes()
         assert all(token not in js for token in (b'sourceMappingURL', b'__naxus', b'location.reload', str(tmp).encode()))
+        if name == 'store':
+            state = app / 'features/search/search-state.nx'
+            original = state.read_text()
+            state.write_text(original.replace('return this.query;', 'return this.keyword();'))
+            until(lambda: 'cyclic Selector' in log.read_text())
+            assert get(path) == (url, js)
+            state.write_text(original.replace('大阪', '大阪市'))
+            until(lambda: 'Reload 2' in log.read_text())
+            new_url, new_js = get(path)
+            assert new_url == '/__naxus/2/main.mjs.map' and new_js != js
+            assert '大阪市'.encode() in new_js
+            print('Store: selector recovery, State reload, Source Map header and JS equality passed')
+            return
         if name == 'components':
             html.write_text(valid.replace('="first"', '="1"'))
             until(lambda: 'expected string, got int' in log.read_text())
@@ -466,3 +479,4 @@ if __name__ == '__main__':
         save_during_build(options.sdk.resolve(), Path(tmp).resolve())
         template_edits(options.sdk.resolve(), Path(tmp).resolve())
         template_edits(options.sdk.resolve(), Path(tmp).resolve(), 'components')
+        template_edits(options.sdk.resolve(), Path(tmp).resolve(), 'store')

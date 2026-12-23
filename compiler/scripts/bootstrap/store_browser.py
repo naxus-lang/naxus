@@ -1,0 +1,150 @@
+"""Exercise Store<S> through emitted code, not a test-only application API."""
+from pathlib import Path
+import shutil
+from component_browser import OBSERVE
+from js_browser import PROFILES, cli
+
+EXAMPLE = Path(__file__).resolve().parents[2] / 'examples/store'
+TRACE = """
+const realStore = nxStore;
+const observed = [];
+nxStore = (initial, plan) => {
+  const record = {actions:0, changes:0, evaluations:[0,0,0], notifications:[0,0,0], active:new Set(), seen:[]};
+  observed.push(record);
+  const store = realStore(initial, plan.map(([key, project, deps], i) =>
+    [key, s => { record.evaluations[i]++; return project(s); }, deps]));
+  const keys = plan.map(p => p[0]);
+  record.snapshot = () => [store.snapshot(keys[0]), store.snapshot(keys[1]).map(row => row[0]), store.snapshot(keys[2])];
+  const select = store.select, dispatch = store.dispatch;
+  store.dispatch = (reduce, action) => {
+    record.actions++;
+    const before = store.snapshot(keys[0]);
+    dispatch(reduce, action);
+    if (before !== store.snapshot(keys[0])) record.changes++;
+  };
+  store.select = key => ({subscribe(owner, send) {
+    const entry = {calls:0};
+    record.active.add(entry);
+    owner.off.push(() => record.active.delete(entry));
+    const i = keys.indexOf(key);
+    select(key).subscribe(owner, value => {
+      entry.calls++;
+      if (!owner.live) throw Error("stale subscriber");
+      if (owner.children.length || owner.host.id) {
+        record.notifications[i]++;
+        if (!i) record.seen.push(record.snapshot());
+      }
+      send(value);
+    });
+  }});
+  return store;
+};
+"""
+CHECK = 'if (!window.finished) throw Error("Store checks incomplete");'
+
+
+def verify(sdk, chrome, work, server, run):
+    shutil.copytree(EXAMPLE, work, ignore=shutil.ignore_patterns('out', '.naxus'))
+    page = work / 'index.html'
+    page.write_text(page.read_text().replace('</main>', '</main><main id="other"></main>'))
+    entry = work / 'main.nx'
+    entry.write_text(entry.read_text().replace('return 0.0;', 'this.ui.mount<SearchComponent>("other"); this.ui.unmount("absent"); return 0.0;'))
+    folder = work / 'features/search'
+    saved = None
+    for profile, flags in PROFILES:
+        cli(sdk, work, 'build', *flags)
+        path = work / 'out' / profile / 'main.mjs'
+        js = path.read_bytes()
+        assert saved is None or saved == js
+        saved = js
+        assert b'window.finished' not in js and b'observed' not in js
+        assert list(path.parent.rglob('*.mjs')) == [path]
+        run(chrome, server, work, profile, 'scoped Store', action=CHECK, observe=OBSERVE,
+            before=TRACE, after=(folder / 'store.test.js').read_text())
+    source = folder / 'search-state.nx'
+    source.write_text(source.read_text().replace('@Scoped(SearchScope)', ''))
+    cli(sdk, work, 'build')
+    run(chrome, server, work, 'debug', 'app Store', action=CHECK, observe=OBSERVE, after="""
+{
+  const input = document.querySelector("input");
+  input.value = "京";
+  input.dispatchEvent(new Event("input"));
+  nxUnmount("search");
+  nxMount("search");
+  for (const id of ["search", "other"]) {
+    window.trace.length = 0;
+    document.getElementById(id).querySelector("button").click();
+    if (JSON.stringify(window.trace) !== '["京","2"]') throw Error("lost shared state");
+    nxUnmount(id);
+  }
+  window.finished = true;
+}
+""")
+    # Add an application-wide State next to the screen-local one. Both
+    # consume SetQuery; each dispatch must reach exactly its typed receiver.
+    source.write_text((EXAMPLE / 'features/search/search-state.nx').read_text())
+    original_entry = entry.read_bytes()
+    (folder / 'history.nx').write_text("""import { State } from '@naxus/store/state';
+import { Action } from '@naxus/store/action';
+import { Selector } from '@naxus/store/selector';
+import { SetQuery } from './set-query.nx';
+@State()
+class History {
+  private last: string = "";
+  private saves: int = 0;
+  @Action(SetQuery)
+  save(action: SetQuery): void {
+    this.last = action.value;
+    this.saves = this.saves + 1;
+  }
+  @Selector()
+  width(): int { return this.recent().length(); }
+  @Selector()
+  recent(): string { return this.last; }
+  @Selector()
+  total(): int { return this.saves; }
+}
+""")
+    parent = folder / 'search-component.nx'
+    parent.write_text("import { History } from './history.nx';\n" + parent.read_text()
+                      .replace('constructor(', 'constructor(private history: Store<History>, ')
+                      .replace('  onInit()', '''  save(): void {
+    this.history.dispatch(new SetQuery { value: this.store.snapshot(SearchState.keyword) });
+  }
+
+  audit(): void {
+    console.log(this.history.snapshot(History.recent));
+    console.log(this.history.snapshot(History.width));
+    console.log(this.history.snapshot(History.total));
+    console.log(this.store.snapshot(SearchState.keyword));
+  }
+
+  onInit()'''))
+    html = folder / 'search.html'
+    html.write_text(html.read_text() + '<button (click)="save()">save</button><button (click)="audit()">audit</button>')
+    cli(sdk, work, 'build')
+    assert entry.read_bytes() == original_entry
+    run(chrome, server, work, 'debug', 'two typed Store targets', action=CHECK, observe=OBSERVE, after="""
+{
+  const a = document.getElementById("search"), b = document.getElementById("other");
+  const audit = (root, expected) => {
+    window.trace.length = 0;
+    root.lastElementChild.click();
+    if (JSON.stringify(window.trace) !== JSON.stringify(expected)) throw Error(JSON.stringify(window.trace));
+  };
+  const input = a.querySelector("input");
+  input.value = "京𠮷";
+  input.dispatchEvent(new Event("input"));
+  audit(a, ["","0","0","京𠮷"]);
+  audit(b, ["","0","0",""]);
+  a.lastElementChild.previousElementSibling.click();
+  audit(b, ["京𠮷","2","1",""]);
+  a.lastElementChild.previousElementSibling.click();
+  audit(a, ["京𠮷","2","2","京𠮷"]);
+  b.lastElementChild.previousElementSibling.click();
+  audit(a, ["","0","3","京𠮷"]);
+  nxUnmount("search");
+  nxUnmount("other");
+  window.finished = true;
+}
+""")

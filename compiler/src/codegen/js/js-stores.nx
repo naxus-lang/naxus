@@ -1,0 +1,94 @@
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { ViewPlan } from '../../template/view-plan.nx';
+
+// Use checked instruction indices for field slots, selector results and
+// handler functions. Store identities are local to a generated application.
+class JsStores {
+  id(i: int): string {
+    let ids = new IntegerLiteral { text: "" };
+    return ids.decimal(i);
+  }
+
+  ref(file: int, scope: int): string {
+    if (scope < 0) { return "store" + this.id(file); }
+    return "c.scopes.s" + this.id(scope) + ".store" + this.id(file);
+  }
+
+  rows(g: SourceGraph): string {
+    let types = "|";
+    for (let f = 0; f < g.size(); f = f + 1) {
+      let root = g.declarationRoot(f);
+      if (g.nodeAt(f, root).kind == NodeKind.Struct) { types = types + g.wordAt(f, root) + "|"; }
+    }
+    return types;
+  }
+
+  find(values: List<CheckedValue>, key: string): int {
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].op == key) { return i; }
+    }
+    return -1;
+  }
+
+  // There is no runtime dependency discovery. Both the field loads and
+  // calls to other selectors are resolved by the shared body checker.
+  inputs(values: List<CheckedValue>, start: int): string {
+    let deps = "";
+    for (let k = start + 1; values[k].op != "finish"; k = k + 1) {
+      let item = values[k];
+      let slot = -1;
+      if (item.op == "load") {
+        if (values[item.left].op.startsWith("static:Object:")) { slot = item.left; }
+      }
+      if (item.op.startsWith("invoke:")) {
+        slot = this.find(values, "method:" + item.op.substring(7, item.op.length()));
+      }
+      if (slot >= 0) {
+        let key = "'v" + this.id(slot) + "'";
+        if (deps.contains(key) == false) { deps = deps + key + ", "; }
+      }
+    }
+    return deps;
+  }
+
+  create(plan: ViewPlan, values: List<CheckedValue>, initial: List<string>, name: string): string {
+    let fields = "";
+    let prefix = "static:Object:" + name + ".";
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].op.startsWith(prefix)) { fields = fields + "v" + this.id(i) + ": " + initial[i] + ", "; }
+    }
+    // An imported declaration with no DI path owns no storage.
+    if (fields == "") { return ""; }
+    let projections = "";
+    for (let j = 0; j < plan.projectionCount(); j = j + 1) {
+      let method = plan.projection(j);
+      if (method.startsWith("method:" + name + ".")) {
+        let slot = this.find(values, method);
+        let id = this.id(slot);
+        projections = projections + "['v" + id + "', m" + id + ", [" + this.inputs(values, slot) + "]], ";
+      }
+    }
+    return "nxStore({" + fields + "}, [" + projections + "])";
+  }
+
+  emit(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, initial: List<string>, scope: int, lf: string): string {
+    let code = "";
+    for (let j = 0; j < plan.count(); j = j + 1) {
+      let item = plan.item(j);
+      if (item.scope == scope) {
+        if (g.isState(item.file)) {
+          let create = this.create(plan, values, initial, item.name);
+          if (create != "") {
+            let prefix = "  ";
+            if (scope < 0) { prefix = "const "; }
+            code = code + prefix + this.ref(item.file, scope) + " = " + create + ";" + lf;
+          }
+        }
+      }
+    }
+    return code;
+  }
+}

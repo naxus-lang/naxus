@@ -31,6 +31,7 @@ import { NativeSignature } from '../calls/native-signature.nx';
 import { ReceiverArguments } from '../calls/receiver-arguments.nx';
 import { ReceiverOperation } from '../calls/receiver-operation.nx';
 import { ReceiverPlan } from '../calls/receiver-plan.nx';
+import { StoreCall } from '../calls/store-call.nx';
 import { SpecialReceiver } from '../calls/special-receiver.nx';
 import { Specialization } from '../calls/specialization.nx';
 import { AwaitPlan } from '../concurrency/await-plan.nx';
@@ -351,8 +352,8 @@ object BodyEvaluator {
     if (action == EvaluationAction.Block) { return this.block(nodes, syntax, members, index, out, step.argument); }
     if (action == EvaluationAction.Effect) { return this.effect(nodes, syntax, members, index, out); }
     if (action == EvaluationAction.TaskMap) { return this.taskLoop(nodes, syntax, members, action, index, step.argument, out); }
-    if (action == EvaluationAction.ObserverSink) { return this.observer(nodes, syntax, members, index, true, out); }
-    if (action == EvaluationAction.ObserverMap) { return this.observer(nodes, syntax, members, index, false, out); }
+    if (action == EvaluationAction.ObserverSink) { return this.observer(nodes, syntax, members, index, true, "int", out); }
+    if (action == EvaluationAction.ObserverMap) { return this.observer(nodes, syntax, members, index, false, "int", out); }
     if (action == EvaluationAction.Worker) { return this.worker(nodes, syntax, members, index, this.request.operation(), this.request.source(), step.argument, out); }
     if (action == EvaluationAction.Specialize) { return this.genericCall(nodes, syntax, members, index, step.argument, out); }
     if (action == EvaluationAction.Forward) { return this.forward(nodes, syntax, members, index, step.argument, out); }
@@ -492,6 +493,17 @@ object BodyEvaluator {
       if (out[payload].typeName != expected) { return syntax.fail(nodes, arg, "emit expected " + expected + ", got " + out[payload].typeName); }
       return this.operators.emit(out, "void", "rx:emit", target, payload);
     }
+    if (kind.startsWith("Selection:")) {
+      let seq = nodes[index].right;
+      if (text != "subscribe") { return syntax.fail(nodes, index, "expected subscribe"); }
+      if (seq < 0) { return syntax.fail(nodes, index, "missing Selector callback"); }
+      let owner = syntax.single(nodes, nodes[seq].left);
+      if (owner < 0) { return syntax.fail(nodes, index, "expected component owner"); }
+      if (syntax.word(nodes, owner) != "this") { return syntax.fail(nodes, owner, "expected component owner"); }
+      let callback = this.observer(nodes, syntax, members, nodes[seq].right, true, kind.substring(10, kind.length()), out);
+      if (callback < 0) { return -1; }
+      return this.operators.emit(out, "void", "rx:subscribe:self", target, callback);
+    }
     if (kind == "Observable:int") { return this.observe(nodes, syntax, members, index, target, out); }
     if (kind == "Subscription:int") { return this.observe(nodes, syntax, members, index, target, out); }
     let plan = new ReceiverPlan { index: index, first: -1, second: -1, view: "" };
@@ -511,6 +523,17 @@ object BodyEvaluator {
   }
 
   objectCall(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, text: string, target: int, kind: string, out: List<CheckedValue>): int {
+    if (this.table.member(members, "store", kind) >= 0) {
+      let arg = syntax.single(nodes, nodes[index].right);
+      if (arg < 0) { return syntax.fail(nodes, index, "expected one Store argument"); }
+      let call = new StoreCall { index: index, target: target };
+      if (text == "dispatch") {
+        let payload = this.expr(nodes, syntax, members, arg, out);
+        if (payload < 0) { return -1; }
+        return call.dispatch(payload, nodes, syntax, this.table, members, this.operators, out);
+      }
+      return call.read(arg, nodes, syntax, this.table, members, this.operators, out);
+    }
     let method = this.table.member(members, kind, text);
     if (method < 0) { return syntax.fail(nodes, index, "unresolved method " + kind.substring(7, kind.length()) + "." + text); }
     let args = new ArgumentCursor { args: new List<int> {}, remaining: 0, single: -1 };
@@ -648,9 +671,9 @@ object BodyEvaluator {
     return -1;
   }
 
-  observer(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, sink: boolean, out: List<CheckedValue>): int {
+  observer(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, sink: boolean, input: string, out: List<CheckedValue>): int {
     let frame = new ObserverFrame { index: index, start: -1, saved: 0, outer: new List<Local> {} };
-    let body = frame.enter(nodes, syntax, this.scope, this.operators, out);
+    let body = frame.enter(nodes, syntax, this.scope, this.operators, input, out);
     if (body < 0) { return -1; }
     let result = -1;
     if (sink) { result = this.effect(nodes, syntax, members, body, out); }

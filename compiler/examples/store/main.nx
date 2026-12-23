@@ -1,0 +1,11 @@
+import { BrowserApplication } from '@naxus/browser/browser-application';
+import { SearchComponent } from './features/search/search-component.nx';
+
+class App {
+  constructor(private ui: BrowserApplication) {}
+
+  run() {
+    this.ui.mount<SearchComponent>("search");
+    return 0.0;
+  }
+}

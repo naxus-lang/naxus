@@ -13,14 +13,14 @@ object ObserverFrame {
   private saved: int;
   private outer: List<Local>;
 
-  enter(nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): int {
+  enter(nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, operators: BodyOperators, input: string, out: List<CheckedValue>): int {
     let index = this.index;
     let fn = nodes[index];
     if (fn.kind != NodeKind.Lambda) { return syntax.fail(nodes, index, "expected observer lambda"); }
     let key = syntax.single(nodes, fn.left);
     if (key < 0) { return syntax.fail(nodes, index, "expected one parameter"); }
     let saved = scope.size();
-    let start = operators.emit(out, "int", "rx:input", -1, -1);
+    let start = operators.emit(out, input, "rx:input", -1, -1);
     this.saved = saved;
     this.start = start;
     scope.snapshot(saved, this.outer);

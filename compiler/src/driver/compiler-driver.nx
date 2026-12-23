@@ -33,6 +33,7 @@ class CompilerDriver {
     let command = args[0];
     if (command == "parse-tree") { return this.workers.worker(args[1]); }
     let jobs = this.config.number(this.config.get(options, "/jobs", "1"), 64);
+    if (command == "locate-import") { jobs = 1; }
     if (jobs > 1) {
       if (this.workers.prepare(args[1], packages, options, jobs) == false) { return 1; }
     }

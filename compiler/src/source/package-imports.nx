@@ -1,3 +1,4 @@
+import { SourceGraph } from './source-graph.nx';
 import { ModuleTarget } from './module-target.nx';
 import { Manifest } from '../project/manifest.nx';
 import { Path } from '@naxus/path/path';
@@ -12,6 +13,38 @@ class PackageImports {
       }
     }
     return "";
+  }
+
+  // Unfinished files, in discovery order, are the active DFS stack.
+  // Edges to these files are not connected until their imports succeed.
+  route(graph: SourceGraph, spec: string, packages: string, options: List<string>): string {
+    let result = this.config.get(options, "/name", "app");
+    let last = result;
+    for (let i = 0; i < graph.size(); i = i + 1) {
+      if (graph.loaded(i) == false) {
+        let path = graph.path(i);
+        let name = this.owner(path, options);
+        if (name.startsWith("#")) { name = name.substring(1, name.length()); }
+        if (path.startsWith(packages + "/@naxus/")) {
+          let tail = path.substring(packages.length() + 8, path.length());
+          name = "@naxus/" + tail.substring(0, (tail + "/").indexOf("/"));
+        }
+        if (name != "") {
+          if (name != last) { result = result + " -> " + name; last = name; }
+        }
+      }
+    }
+    let next = spec.substring(0, (spec + "/").indexOf("/"));
+    if (next.startsWith("@")) {
+      if (spec.length() > next.length()) {
+        let tail = spec.substring(next.length() + 1, spec.length());
+        next = next + "/" + tail.substring(0, (tail + "/").indexOf("/"));
+      }
+    }
+    if (spec.startsWith(".") == false) {
+      if (next != "") { if (next != last) { result = result + " -> " + next; } }
+    }
+    return result;
   }
 
   resolve(path: string, spec: string, resolved: string, directory: boolean, options: List<string>): string {
@@ -72,7 +105,12 @@ class PackageImports {
             let id = name;
             if (prefix == local) { id = options[i + 1]; }
             boundary = this.config.get(options, "package/" + id, "");
-            if (boundary == "") { return ""; }
+            if (boundary == "") {
+              if (id != this.config.get(options, "/missing-name", "")) { return ""; }
+              options.add("/located");
+              options.add(id);
+              return this.config.get(options, "/missing-error", "");
+            }
             let keyBase = "module/" + id + ":target.";
             target = this.targets.select(boundary, name, this.config.get(options, keyBase + "native/src", ""), this.config.get(options, keyBase + "js/src", ""), "src", options);
             if (target.startsWith("NX26")) { return target; }

@@ -1,9 +1,10 @@
-"""Exercise M26.1.1–2 through the public self-hosted SDK, including workspace dispatch."""
+"""Exercise M26.1.1–3 through the public self-hosted SDK, including workspace dispatch."""
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from js_modules import verify_modules
 
 
 def verify(sdk, folder):
@@ -291,7 +292,7 @@ def verify(sdk, folder):
     for file, source, line, col, op in [
         (leaf, 'class Leaf {\n  work(): double {\n    let xs = new List<int> {};\n    return 0.0;}}', 3, 14, 'list'),
         (entry, 'class App {\n  run(){\n    let s="𠮷"; let a=new List<int> {};return 0.0;}}', 3, 22, 'list'),
-        (entry, 'class App {\n  private count: int;\n  run(){return 0.0;}}', 2, 11, 'static:Object:App.count'),
+        (entry, 'class App {\n  private count = new Subject<int>();\n  run(){return 0.0;}}', 2, 11, 'static:Object:App.count'),
         (entry, 'class App {\n  worker(n:int,a:List<int>):int{return a.length();}\n  run(){return 0.0;}}', 2, 16, 'parameter'),
         (entry, 'class App {\n  run(){\n    let a=[1,2];return 0.0;}}', 3, 11, 'array'),
     ]:
@@ -365,6 +366,7 @@ def sdk_inputs(installed, w):
 
 
 if __name__ == '__main__':
+    verify_modules(Path(sys.argv[1]).resolve())
     with TemporaryDirectory(prefix='naxus-js-') as tmp:
         verify(Path(sys.argv[1]).resolve(), Path(tmp).resolve())
     with TemporaryDirectory(prefix='naxus-js-inputs-') as tmp:

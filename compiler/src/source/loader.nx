@@ -95,6 +95,14 @@ class Loader {
     return path.endsWith(".nx");
   }
 
+  importError(graph: SourceGraph, id: int, start: int, spec: string, packages: string, options: List<string>, error: string): int {
+    this.renderer.display(graph, id, start, error);
+    let dependency = spec;
+    if (error.startsWith("NX2615")) { dependency = ""; }
+    console.log("dependency path: " + this.imports.route(graph, dependency, packages, options));
+    return -1;
+  }
+
   configured(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, image: SyntaxImage): int {
     return this.load(graph, input, packages, depth, options, syntax, image, false);
   }
@@ -228,10 +236,12 @@ class Loader {
               }
             }
           }
+          if (file != "") {
+            if (file.startsWith("NX26") == false) { file = this.targets.guard(file, options); }
+          }
           if (file == "") { file = "NX2612 invalid import or undeclared dependency " + spec; }
           if (file.startsWith("NX26")) {
-            this.renderer.display(graph, id, token.start, file);
-            return -1;
+            return this.importError(graph, id, token.start, spec, packages, options, file);
           }
           let barrel = false;
           if (spec == "@naxus/http") { barrel = true; }
@@ -240,8 +250,7 @@ class Loader {
             if (spec.startsWith("/") == false) {
               if (barrel == false) {
                 if (this.targets.present(file, names < 0) == false) {
-                  this.renderer.display(graph, id, token.start, "NX2613 missing module source " + spec + " at " + file);
-                  return -1;
+                  return this.importError(graph, id, token.start, spec, packages, options, "NX2613 missing module source " + spec + " at " + file);
                 }
               }
             }
@@ -252,7 +261,11 @@ class Loader {
               let entry = entries[k];
               if (entry.isFile) {
                 if (this.allowed(entry.name)) {
-                  let child = this.configured(graph, file + "/" + entry.name, packages, depth + 1, options, syntax, image);
+                  let childPath = this.targets.guard(file + "/" + entry.name, options);
+                  if (childPath.startsWith("NX26")) {
+                    return this.importError(graph, id, token.start, spec, packages, options, childPath);
+                  }
+                  let child = this.configured(graph, childPath, packages, depth + 1, options, syntax, image);
                   if (child < 0) { return -1; }
                   if (graph.connect(id, child, spec, "*", token.start, token.end) == false) { return -1; }
                 }

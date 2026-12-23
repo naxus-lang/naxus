@@ -91,7 +91,23 @@ class ProjectCli {
       if (cmd == "run") { console.log("run requires a native application"); return 2; }
       if (build.links != "") { console.log("native links unsupported for js"); return 2; }
     }
-    if (this.resolver.resolve(root, options, false) == false) { return 1; }
+    if (this.resolver.resolveProject(root, options, false, true) == false) {
+      let missing = this.config.get(options, "/missing-error", "");
+      if (missing != "") {
+        if (entry == "") { entry = this.config.entry(root, options); }
+        if (entry != "") {
+          let probe = new List<string> {};
+          probe.add("locate-import");
+          probe.add(entry);
+          this.driver.request(probe, sdk + "/packages", 0, options, syntax);
+        }
+        if (this.config.get(options, "/located", "") == "") {
+          console.log(this.config.get(options, "/missing-manifest", ""), missing);
+          console.log("dependency path: " + this.config.get(options, "/missing-route", ""));
+        }
+      }
+      return 1;
+    }
     if (cmd == "compile") { if (entry == "") { return 2; } }
     if (entry == "") { entry = this.config.entry(root, options); }
     if (entry == "") { console.log("missing or ambiguous entry"); return 1; }

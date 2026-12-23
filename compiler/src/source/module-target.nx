@@ -1,9 +1,10 @@
 import { Manifest } from '../project/manifest.nx';
+import { Path } from '@naxus/path/path';
 import { Host } from '../native/host.nx';
 
 // Resolution is request-local. A failed selection never falls back to another target.
 class ModuleTarget {
-  constructor(private config: Manifest, private host: Host) {}
+  constructor(private paths: Path, private config: Manifest, private host: Host) {}
 
   select(base: string, name: string, native: string, js: string, fallback: string, options: List<string>): string {
     let src = native;
@@ -12,11 +13,49 @@ class ModuleTarget {
     if (this.config.javascript(options)) { src = js; requested = "js"; available = "native"; }
     if (native == "") { if (js == "") { src = fallback; } }
     if (src == "") { return "NX2604 " + name + " does not support target " + requested + " (supported: " + available + ")"; }
+    let other = js;
+    if (requested == "js") { other = native; }
+    if (other != "") { if (other != src) { this.exclude(base, src, other, options); } }
     if (src == ".") { return base; }
     if (this.host.perform("tree", base, src, 0) != 0) { return "NX2605 unsafe implementation directory " + base + "/" + src; }
     let dir = base + "/" + src;
     if (this.host.perform("directory", dir, "", 0) != 0) { return "NX2606 missing implementation directory " + dir; }
     return dir;
+  }
+
+  // Only the inactive subtree is excluded. Sibling directories remain
+  // available for common code, and nested roots use the more specific one.
+  exclude(base: string, src: string, other: string, options: List<string>): boolean {
+    let key = "/excluded/" + base;
+    if (this.config.get(options, key, "") != "") { return true; }
+    let excluded = this.paths.canonical(base + "/" + other);
+    if (excluded == "") { return true; }
+    let selected = this.paths.canonical(base + "/" + src);
+    if (selected == excluded) { return true; }
+    options.add(key);
+    options.add(excluded + "/");
+    if (selected.startsWith(excluded + "/")) {
+      options.add("/included/" + base);
+      options.add(selected + "/");
+    }
+    return true;
+  }
+
+  guard(path: string, options: List<string>): string {
+    let canonical = "";
+    for (let i = 0; i < options.length(); i = i + 2) {
+      if (options[i].startsWith("/excluded/")) {
+        if (canonical == "") { canonical = this.paths.canonical(path) + "/"; }
+        let other = options[i + 1];
+        if (canonical.startsWith(other)) {
+          let base = options[i].substring(10, options[i].length());
+          let selected = this.config.get(options, "/included/" + base, "");
+          if (selected == "") { return "NX2615 import from inactive implementation " + path; }
+          if (canonical.startsWith(selected) == false) { return "NX2615 import from inactive implementation " + path; }
+        }
+      }
+    }
+    return path;
   }
 
   present(path: string, directory: boolean): boolean {

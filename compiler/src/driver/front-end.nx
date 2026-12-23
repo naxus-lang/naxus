@@ -126,6 +126,9 @@ class FrontEnd {
       }
     }
     if (this.analysis.load(graph, entry, packages, options, syntax, image) == false) { return this.finished(1); }
+    // A failed package preflight may only locate an import. Never check,
+    // cache or emit a partial package closure.
+    if (command == "locate-import") { return this.finished(1); }
     if (timed) { console.log("timing load ns " + this.host.info("clock", start)); }
     let suite = false;
     if (this.config.get(options, "/suite", "") != "") { suite = true; }

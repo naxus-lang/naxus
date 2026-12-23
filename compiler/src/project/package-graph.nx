@@ -181,8 +181,47 @@ class PackageGraph {
     return true;
   }
 
-  // Read only the pinned closure. Never enumerate candidates or start pm.
+  // A declared dependency need not be imported. Recover its manifest path
+  // from earlier edges only on failure, without maintaining parent tables.
+  missing(state: List<string>, index: int, options: List<string>, message: string, locate: boolean): boolean {
+    if (locate == false) { console.log(message); return false; }
+    let key = state[index];
+    let owner = key.substring(5, key.indexOf(":"));
+    let name = key.substring(key.indexOf(":") + 1, key.length());
+    let source = this.config.get(options, "/root", "");
+    if (owner != "") { source = this.config.get(state, "package/" + owner, source); }
+    let route = name;
+    for (let i = index - 2; i >= 0; i = i - 2) {
+      if (owner != "") {
+        let edge = state[i];
+        let start = 0;
+        if (edge.startsWith("local/")) { if (state[i + 1] == owner) { start = 6; } }
+        if (edge.startsWith("need/")) { if (edge.endsWith(":" + owner)) { start = 5; } }
+        if (start > 0) {
+          if (owner.startsWith("#")) { owner = owner.substring(1, owner.length()); }
+          route = owner + " -> " + route;
+          owner = edge.substring(start, edge.indexOf(":"));
+        }
+      }
+    }
+    this.copy(state, 0, options);
+    options.add("/missing-name");
+    options.add(name);
+    options.add("/missing-manifest");
+    options.add(source + "/naxus.toml");
+    options.add("/missing-error");
+    options.add(message);
+    options.add("/missing-route");
+    options.add(this.config.get(options, "/name", "app") + " -> " + route);
+    return false;
+  }
+
   resolve(project: string, options: List<string>, dev: boolean): boolean {
+    return this.resolveProject(project, options, dev, false);
+  }
+
+  // Read only the pinned closure. Never enumerate candidates or start pm.
+  resolveProject(project: string, options: List<string>, dev: boolean, locate: boolean): boolean {
     let state = new List<string> {};
     if (this.prepare(project, options, dev, state) == false) { return false; }
     let root = this.config.storage(options);
@@ -200,7 +239,7 @@ class PackageGraph {
         }
         let name = key.substring(key.indexOf(":") + 1, key.length());
         let pin = this.config.get(pins, name, "");
-        if (pin == "") { console.log("NX2611 missing lock: run naxus install for", name, state[i + 1]); return false; }
+        if (pin == "") { return this.missing(state, i, options, "NX2611 missing lock: run naxus install for " + name + " " + state[i + 1], locate); }
         let version = pin.substring(0, pin.indexOf(" "));
         if (this.versions.matches(state[i + 1], version) == false) { console.log("conflict", name, version); return false; }
         if (this.config.get(state, "version/" + name, "") == "") {
@@ -208,7 +247,9 @@ class PackageGraph {
           count = count + 1;
           if (this.host.perform("tree", root, ".naxus/packages/" + name, 0) != 0) { console.log("invalid package path", name); return false; }
           if (this.select(name, version, root + "/.naxus/packages/" + name + "/" + version, pin, state, errors) == false) {
-            console.log(errors[errors.length() - 1]);
+            let message = errors[errors.length() - 1];
+            if (message.startsWith("NX2610")) { return this.missing(state, i, options, message, locate); }
+            console.log(message);
             return false;
           }
         }

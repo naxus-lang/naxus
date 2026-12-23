@@ -87,6 +87,9 @@ class JsEmitter {
     for (let k = 0; k < root; k = k + 1) {
       if (values[k].op == "finish") { entry = k + 1; }
     }
+    // Checked static slots are keyed by declaration, not by import or call site.
+    // Keep their initialization separate from both method bodies and the entry.
+    let state = "";
     let code = "";
     let division = false;
     let decimals = false;
@@ -118,6 +121,13 @@ class JsEmitter {
             if (v.typeName != "void") { code = code + pad + "return " + b + ";" + lf; }
             code = code + "}" + lf;
           } else { known = false; }
+        }
+        if (op.startsWith("static:")) {
+          let zero = "0";
+          if (v.typeName == "int") { zero = "0n"; }
+          else { if (v.typeName != "double") { return this.unsupported(i); } }
+          state = state + "let " + name + " = " + zero + ";" + lf;
+          known = true;
         }
         if (op == "parameter") { known = true; }
         if (op == "argument") { known = true; }
@@ -186,6 +196,7 @@ class JsEmitter {
     if (shifts) { code = this.helper("shift") + code; }
     if (division) { code = this.helper("divide") + code; }
     if (decimals) { code = this.helper("format-double") + code; }
+    if (state != "") { code = state + code; }
     return new JsOutput { module: code + end, unsupported: -1 };
   }
 

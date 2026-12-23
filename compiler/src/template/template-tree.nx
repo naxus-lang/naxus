@@ -11,6 +11,15 @@ object TemplateTree {
   private reason: string;
   private offset: int;
 
+  attribute(owner: int, kind: string, name: string): int {
+    for (let j = owner + 1; j < this.count(); j = j + 1) {
+      let p = this.parts[j];
+      if (p.owner != owner) { return -1; }
+      if ("|element|literal|text|if|for|".contains("|" + p.kind + "|")) { return -1; }
+      if (p.kind == kind) { if (this.name(j) == name) { return j; } }
+    }
+    return -1;
+  }
   id(): int { return this.file; }
   count(): int { return this.parts.length(); }
   part(i: int): TemplatePart { return this.parts[i]; }

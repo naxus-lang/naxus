@@ -1,0 +1,5 @@
+struct Profile {
+  name: string;
+  city: string;
+  enabled: boolean;
+}

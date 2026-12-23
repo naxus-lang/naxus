@@ -27,7 +27,7 @@ def until(probe, seconds=10):
 
 
 @contextmanager
-def tab(exe, profile, url):
+def tab(exe, profile, url, *, commands=False):
     # Chrome's remote debugging pipe uses descriptors 3 and 4, with NUL framing.
     r, send = os.pipe()
     receive, w = os.pipe()
@@ -86,7 +86,10 @@ def tab(exe, profile, url):
             assert 'exceptionDetails' not in result, result
             return result['result'].get('value')
 
-        yield evaluate
+        if commands:
+            yield evaluate, lambda method, **params: call(method, session, **params)
+        else:
+            yield evaluate
     finally:
         os.close(send)
         os.close(receive)
@@ -395,7 +398,7 @@ def template_edits(sdk, tmp, name='templates'):
     shutil.copytree(Path(__file__).resolve().parents[2] / 'examples' / name, app,
                     ignore=shutil.ignore_patterns('out', '.naxus'))
     (app / 'index.html').write_text('<!doctype html><body></body>')
-    html = app / 'features/search/search.html'
+    html = app / ('features/profile/profile.html' if name == 'forms' else 'features/search/search.html')
     valid = html.read_text()
     html.unlink()
     log = tmp / (name + '.log')
@@ -445,6 +448,16 @@ def template_edits(sdk, tmp, name='templates'):
             assert '大阪市'.encode() in new_js
             print('Store: selector recovery, State reload, Source Map header and JS equality passed')
             return
+        if name == 'forms':
+            html.write_text(valid.replace('[(value)]="query"', '[(value)]="agree"'))
+            until(lambda: 'expected string, got boolean' in log.read_text())
+            assert get(path) == (url, js)
+            html.write_text(valid.replace('氏名', 'お名前'))
+            until(lambda: 'Reload 2' in log.read_text())
+            new_url, new_js = get(path)
+            assert new_url == '/__naxus/2/main.mjs.map' and 'お名前'.encode() in new_js
+            print('Forms: HTML error recovery, Source Map header and JS equality passed')
+            return
         if name == 'components':
             html.write_text(valid.replace('="first"', '="1"'))
             until(lambda: 'expected string, got int' in log.read_text())
@@ -484,3 +497,4 @@ if __name__ == '__main__':
         template_edits(options.sdk.resolve(), Path(tmp).resolve())
         template_edits(options.sdk.resolve(), Path(tmp).resolve(), 'components')
         template_edits(options.sdk.resolve(), Path(tmp).resolve(), 'store')
+        template_edits(options.sdk.resolve(), Path(tmp).resolve(), 'forms')

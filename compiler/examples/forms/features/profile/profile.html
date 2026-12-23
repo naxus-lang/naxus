@@ -1,0 +1,25 @@
+<form [formGroup]="profile" [storeForm]="ProfileState.editForm" (submit)="save($event)">
+  <label>氏名 <input formControlName="name" required minlength="2" maxlength="50"></label>
+  @if (profile.controls.name.touched) {
+    @if (profile.controls.name.error == "required") { <small>氏名は必須です。</small> }
+  }
+  <label>都道府県
+    <select formControlName="city" required>
+      <option value="">選択してください</option>
+      <option value="13">東京都</option>
+      <option value="27">大阪府</option>
+    </select>
+  </label>
+  <label><input type="checkbox" formControlName="enabled">有効</label>
+  @if (profile.invalid) {
+    <p>氏名を2〜50文字で入力し、都道府県を選択してください。</p>
+  }
+  <button type="submit" [disabled]="profile.invalid">保存</button>
+  <button type="button" (click)="reset()">リセット</button>
+  <button type="button" (click)="load()">読み込み</button>
+</form>
+<p>保存済み {{ saved }}</p>
+<label>メモ <textarea [formControl]="note"></textarea></label>
+<label>検索 <input [(value)]="query"></label>
+<label><input type="checkbox" [(checked)]="agree">同意</label>
+<p>{{ query }} {{ agree }}</p>

@@ -1,0 +1,206 @@
+import { ViewPlan } from './view-plan.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { NativeBindings } from '../semantic/body/native-bindings.nx';
+import { TemplateTree } from './template-tree.nx';
+import { TemplateScope } from './template-scope.nx';
+import { TemplateExpressions } from './template-expressions.nx';
+import { BrowserTypes } from './browser-types.nx';
+
+class TemplateForms {
+  constructor(private types: NativeBindings, private expressions: TemplateExpressions) {}
+
+  controlType(t: TemplateTree, owner: int): string {
+    let tag = t.name(owner);
+    if (tag == "textarea") { return "string"; }
+    if (tag == "select") { if (t.attribute(owner, "fixed", "multiple") < 0) { return "string"; } }
+    if (tag == "input") {
+      let k = t.attribute(owner, "fixed", "type");
+      if (k < 0) { return "string"; }
+      if (t.value(k) == "checkbox") { return "boolean"; }
+      if ("|text|search|password|".contains("|" + t.value(k) + "|")) { return "string"; }
+    }
+    return "";
+  }
+
+  container(t: TemplateTree, owner: int): int {
+    for (let k = owner; k >= 0; k = t.part(k).owner) {
+      if (t.name(k) == "form") { return k; }
+    }
+    return -1;
+  }
+
+  group(g: SourceGraph, f: int, t: TemplateTree, owner: int): string {
+    for (let k = owner; k >= 0; k = t.part(k).owner) {
+      let group = t.attribute(k, "property", "formGroup");
+      if (group < 0) { if (t.name(k) == "form") { return ""; } }
+      if (group >= 0) {
+        for (let n = g.nodeAt(f, g.declarationRoot(f)).left; n >= 0; n = g.nodeAt(f, n).left) {
+          let field = g.nodeAt(f, n).right;
+          if (g.nodeAt(f, field).kind == NodeKind.Property) {
+            if (g.wordAt(f, field) == t.value(group)) {
+              let ty = this.types.typeName(g.source(f), g.tokens(f), g.nodes(f), g.nodeAt(f, field).left);
+              if (ty.startsWith("FormGroup:")) { return ty.substring(10, ty.length()); }
+            }
+          }
+        }
+        return "";
+      }
+    }
+    return "";
+  }
+
+  exclusive(t: TemplateTree, i: int, name: string, native: boolean): boolean {
+    let owner = t.part(i).owner;
+    for (let j = owner + 1; j < t.count(); j = j + 1) {
+      let p = t.part(j);
+      if (p.owner != owner) { return true; }
+      if (j != i) {
+        let key = t.name(j);
+        let conflict = false;
+        if (p.kind == "event") {
+          if (key == name + "Change") { conflict = true; }
+          if (native) { if (key == "input") { conflict = true; } if (key == "change") { conflict = true; } }
+        } else {
+          if (key == name) { conflict = true; }
+          if (native) { if (key == "formControl") { conflict = true; } if (key == "formControlName") { conflict = true; } }
+        }
+        if (conflict) { return t.fail(p.key, "duplicate form binding " + name); }
+      }
+    }
+    return true;
+  }
+
+  twoWay(t: TemplateTree, i: int, f: int, scope: TemplateScope, child: int, plan: ViewPlan): boolean {
+    let p = t.part(i);
+    let name = t.name(i);
+    let expected = "";
+    if (child >= 0) {
+      let input = plan.lookup(child, name);
+      let output = plan.lookup(child, name + "Change");
+      let error = "expected matching input and output " + name + "Change";
+      if (input < 0) { return t.fail(p.key, error); }
+      if (output < 0) { return t.fail(p.key, error); }
+      if (plan.binding(input).output) { return t.fail(p.key, error); }
+      if (plan.binding(output).output == false) { return t.fail(p.key, error); }
+      expected = plan.binding(input).typeName;
+      if (expected != plan.binding(output).typeName) { return t.fail(p.key, error); }
+    } else {
+      expected = this.controlType(t, p.owner);
+      let key = "value";
+      if (expected == "boolean") { key = "checked"; }
+      if (name != key) { expected = ""; }
+      if (expected == "") { return t.fail(p.key, "unsupported two-way property " + name); }
+    }
+    if (this.exclusive(t, i, name, child < 0) == false) { return false; }
+    let field = t.word(false);
+    let actual = scope.resolve(t, i, p.value, field, false);
+    if (actual == "") { return false; }
+    t.skip();
+    let writable = t.code() < 0;
+    if (t.use(t.useCount() - 1).source != f) { writable = false; }
+    if (plan.lookup(f, field) >= 0) { writable = false; }
+    if (writable == false) { return t.fail(p.value, "expected writable component field"); }
+    if (actual != expected) { return t.fail(p.value, name + " expected " + expected + ", got " + actual); }
+    return true;
+  }
+
+  native(g: SourceGraph, f: int, t: TemplateTree, i: int, scope: TemplateScope, browser: BrowserTypes): boolean {
+    let p = t.part(i);
+    let tag = t.name(p.owner);
+    let name = t.name(i);
+    let kind = p.kind;
+    if (kind == "property") {
+      if (name == "formGroup") {
+        if (this.container(t, t.part(p.owner).owner) >= 0) { return t.fail(p.key, "nested form"); }
+        if (tag != "form") { return t.fail(p.key, "expected form element"); }
+        let ty = scope.resolve(t, i, p.value, t.value(i), false);
+        if (ty.startsWith("FormGroup:") == false) { return t.fail(p.value, "expected FormGroup"); }
+        if (t.use(t.useCount() - 1).source != f) { return t.fail(p.value, "expected component form"); }
+        return true;
+      }
+      if (name == "storeForm") {
+        if (t.attribute(p.owner, "property", "formGroup") < 0) { return t.fail(p.key, "expected formGroup"); }
+        let model = this.group(g, f, t, p.owner);
+        if (tag != "form") { return t.fail(p.key, "expected form element"); }
+        if (model == "") { return t.fail(p.key, "expected formGroup"); }
+        let state = t.word(false);
+        let file = g.importedFile(f, state);
+        if (file < 0) { return t.fail(p.value, "expected imported State"); }
+        if (t.expect(".") == false) { return false; }
+        let key = t.cursor();
+        let selector = t.word(false);
+        if (t.code() >= 0) { return t.fail(t.cursor(), "expected State.selector"); }
+        let root = g.nodeAt(file, g.declarationRoot(file));
+        if (root.kind != NodeKind.Decorated) { return t.fail(p.value, "expected State"); }
+        let read = -1;
+        let write = -1;
+        for (let j = g.nodeAt(file, root.right).left; j >= 0; j = g.nodeAt(file, j).left) {
+          let wrapper = g.nodeAt(file, j).right;
+          let item = g.nodeAt(file, wrapper);
+          if (item.kind == NodeKind.Decorated) {
+            let m = g.nodeAt(file, item.right);
+            if (m.kind == NodeKind.Method) {
+              let sig = this.types.signature(g.source(file), g.tokens(file), g.nodes(file), g.nodeAt(file, m.left));
+              if (sig == model) { if (g.wordAt(file, item.right) == selector) { read = wrapper; } }
+              if (sig == model + "/void") { write = wrapper; }
+            }
+          }
+        }
+        if (g.importedFile(file, model) != g.importedFile(f, model)) { read = -1; }
+        if (read < 0) { return t.fail(key, "expected Selector returning " + model); }
+        if (write < 0) { return t.fail(key, "expected Action for " + model); }
+        t.bind(i, key, file, read, model);
+        t.bind(i, key, file, write, model);
+        return true;
+      }
+    }
+    let control = false;
+    if (kind == "property") { if (name == "formControl") { control = true; } }
+    if (kind == "fixed") { if (name == "formControlName") { control = true; } }
+    if (control) {
+      if (t.attribute(p.owner, "property", "disabled") >= 0) { return t.fail(p.key, "use control.disable() or enable()"); }
+      let ty = this.controlType(t, p.owner);
+      if (ty == "") { return t.fail(p.key, "unsupported form control"); }
+      let key = "value";
+      if (ty == "boolean") { key = "checked"; }
+      if (this.exclusive(t, i, key, true) == false) { return false; }
+      if (kind == "property") {
+        let actual = scope.resolve(t, i, p.value, t.value(i), false);
+        if (actual != "FormControl:" + ty) { return t.fail(p.value, "expected FormControl:" + ty); }
+        return true;
+      }
+      let block = scope.block(t, p.owner);
+      for (let k = i - 1; k >= 0; k = k - 1) {
+        if (t.name(k) == "formControlName") {
+          if (t.value(k) == t.value(i)) {
+            if (scope.block(t, t.part(k).owner) == block) {
+              if (this.container(t, t.part(k).owner) == this.container(t, p.owner)) { return t.fail(p.value, "duplicate form control"); }
+            }
+          }
+        }
+      }
+      let model = this.group(g, f, t, p.owner);
+      if (model == "") { return t.fail(p.key, "expected enclosing formGroup"); }
+      let actual = this.expressions.field(g, f, t, i, browser, model, p.value, t.value(i));
+      if (actual != ty) { return t.fail(p.value, "expected " + ty + " control"); }
+      return true;
+    }
+    if (kind == "event") {
+      if (name == "submit") {
+        if (t.attribute(p.owner, "property", "formGroup") < 0) { return t.fail(p.key, "expected formGroup"); }
+        let model = this.group(g, f, t, p.owner);
+        if (tag != "form") { return t.fail(p.key, "expected form element"); }
+        if (model == "") { return t.fail(p.key, "expected formGroup"); }
+        return this.expressions.handler(g, f, t, i, scope, browser, model);
+      }
+      if (name == "valueChange") {
+        if (t.attribute(p.owner, "event", "input") >= 0) { return t.fail(p.key, "duplicate form event"); }
+        if (this.controlType(t, p.owner) != "string") { return t.fail(p.key, "expected text or select"); }
+        if (t.attribute(p.owner, "property", "value") < 0) { return t.fail(p.key, "expected [value]"); }
+        return this.expressions.handler(g, f, t, i, scope, browser, "string");
+      }
+    }
+    return t.fail(p.key, "unsupported form binding");
+  }
+}

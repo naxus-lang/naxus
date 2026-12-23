@@ -97,7 +97,7 @@ class StoreChecks {
             if (arg != -1) { return this.fail(g, f, attr, error); }
             if (sig.left >= 0) { return this.fail(g, f, attr, error); }
             let ty = this.types.typeName(g.source(f), g.tokens(f), g.nodes(f), sig.right);
-            if (this.fields.valid(g, f, ty) == false) { return this.fail(g, f, attr, error); }
+            if (this.fields.valid(g, f, ty) == false) { if (this.fields.model(g, f, ty) == false) { return this.fail(g, f, attr, error); } }
           } else {
             let error = "expected @Action(T) with one matching struct parameter and void result";
             if (g.wordAt(f, attr) != "Action") { return this.fail(g, f, attr, error); }

@@ -41,6 +41,8 @@ class NativeBindings {
       }
       return "Array:u8:" + digits;
     }
+    if (name == "FormGroup") { return this.reference("FormGroup:", source, tokens, nodes, node.left); }
+    if (name == "FormControl") { return this.reference("FormControl:", source, tokens, nodes, node.left); }
     if (name == "EventEmitter") { return this.reference("EventEmitter:", source, tokens, nodes, node.left); }
     if (name == "Subject") { return this.reference("Observable:", source, tokens, nodes, node.left); }
     if (name == "Observable") { return this.reference("Observable:", source, tokens, nodes, node.left); }

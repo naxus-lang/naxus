@@ -54,6 +54,82 @@ class JsStores {
     return deps;
   }
 
+  // Specialize only a complete scalar product with exactly one projection
+  // and one inverse Action. Any computation, alias or extra method keeps
+  // the normal transactional Store. Walk the three declarations in lockstep.
+  product(g: SourceGraph, f: int, method: int, action: int, model: string): boolean {
+    let nodes = g.nodes(f);
+    let methods = 0;
+    let fields = 0;
+    for (let k = nodes[g.declarationRoot(f)].left; k >= 0; k = nodes[k].left) {
+      if (nodes[nodes[k].right].kind == NodeKind.Method) { methods = methods + 1; }
+      else { fields = fields + 1; }
+    }
+    if (methods != 2) { return false; }
+    let body = nodes[nodes[method].right].left;
+    if (body < 0) { return false; }
+    if (nodes[body].left >= 0) { return false; }
+    let ret = nodes[nodes[body].right];
+    if (ret.kind != NodeKind.Return) { return false; }
+    let row = nodes[ret.left];
+    if (row.kind != NodeKind.New) { return false; }
+    let read = row.right;
+    let write = nodes[nodes[action].right].left;
+    let param = g.wordAt(f, nodes[nodes[nodes[action].left].left].right);
+    let file = g.importedFile(f, model);
+    let seen = "|";
+    for (let k = g.nodeAt(file, g.declarationRoot(file)).left; k >= 0; k = g.nodeAt(file, k).left) {
+      if (read < 0) { return false; }
+      if (write < 0) { return false; }
+      let key = g.wordAt(file, g.nodeAt(file, k).right);
+      let init = nodes[read].right;
+      if (nodes[init].kind != NodeKind.Initializer) { return false; }
+      if (g.wordAt(f, init) != key) { return false; }
+      let src = nodes[init].left;
+      if (nodes[src].kind != NodeKind.Field) { return false; }
+      if (nodes[nodes[src].left].kind != NodeKind.Atom) { return false; }
+      if (g.wordAt(f, nodes[src].left) != "this") { return false; }
+      let slot = g.wordAt(f, src);
+      if (seen.contains("|" + slot + "|")) { return false; }
+      seen = seen + slot + "|";
+      let stmt = nodes[nodes[write].right];
+      if (stmt.kind != NodeKind.Statement) { return false; }
+      let assign = nodes[stmt.left];
+      if (assign.kind != NodeKind.Assign) { return false; }
+      if (nodes[assign.left].kind != NodeKind.Field) { return false; }
+      if (nodes[assign.right].kind != NodeKind.Field) { return false; }
+      if (nodes[nodes[assign.left].left].kind != NodeKind.Atom) { return false; }
+      if (nodes[nodes[assign.right].left].kind != NodeKind.Atom) { return false; }
+      if (g.wordAt(f, nodes[assign.left].left) != "this") { return false; }
+      if (g.wordAt(f, assign.left) != slot) { return false; }
+      if (g.wordAt(f, nodes[assign.right].left) != param) { return false; }
+      if (g.wordAt(f, assign.right) != key) { return false; }
+      fields = fields - 1;
+      read = nodes[read].left;
+      write = nodes[write].left;
+    }
+    if (fields != 0) { return false; }
+    if (write >= 0) { return false; }
+    return read < 0;
+  }
+
+  direct(g: SourceGraph, plan: ViewPlan, file: int): boolean {
+    for (let k = 0; k < plan.length(); k = k + 1) {
+      let p = plan.part(k);
+      if (p.name == "storeForm") {
+        if (p.kind == "property") {
+          if (p.limit == p.first + 2) {
+            if (plan.enabled(p.file)) {
+              let read = plan.use(p.first);
+              if (read.source == file) { return this.product(g, file, read.declaration, plan.use(p.first + 1).declaration, read.typeName); }
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   create(plan: ViewPlan, values: List<CheckedValue>, initial: List<string>, name: string): string {
     let fields = "";
     let prefix = "static:Object:" + name + ".";
@@ -82,6 +158,7 @@ class JsStores {
         if (g.isState(item.file)) {
           let create = this.create(plan, values, initial, item.name);
           if (create != "") {
+            if (this.direct(g, plan, item.file)) { create = "nxProductStore" + create.substring(7, create.length()); }
             let prefix = "  ";
             if (scope < 0) { prefix = "const "; }
             code = code + prefix + this.ref(item.file, scope) + " = " + create + ";" + lf;

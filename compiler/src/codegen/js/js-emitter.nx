@@ -96,6 +96,7 @@ class JsEmitter {
       }
     }
     let collections = false;
+    let forms = false;
     let channels = false;
     let instance = false;
     let division = false;
@@ -126,6 +127,8 @@ class JsEmitter {
             if (op.startsWith("static:")) { if (v.typeName.startsWith("List:")) { valid = true; } }
             if (events.contains("|" + v.typeName + "|")) { valid = true; }
             if (plan.count() > 0) {
+              if (v.typeName.startsWith("FormGroup:")) { valid = true; forms = true; }
+              if (v.typeName.startsWith("FormControl:")) { valid = true; forms = true; }
               if (v.typeName.startsWith("EventEmitter:")) { valid = true; }
               if (mounted) {
                 if (v.typeName == "Observable:int") { valid = true; }
@@ -182,6 +185,8 @@ class JsEmitter {
           }
           known = true;
         }
+        if (op.startsWith("form.get:")) { expr = a + "." + op.substring(9, op.length()); }
+        if (op.startsWith("form:")) { line = a + "." + op.substring(5, op.length()) + "(" + b + ");"; }
         if (op == "rx:emit") { line = a + ".next(" + b + ");"; }
         if (mounted) {
           if (op == "rx:next") { line = a + ".next(" + b + ");"; }
@@ -352,6 +357,19 @@ class JsEmitter {
     if (division) { code = this.helper("divide") + code; }
     if (decimals) { code = this.helper("format-double") + code; }
     if (mounted) {
+      let controls = forms;
+      let formStore = false;
+      for (let k = 0; k < plan.length(); k = k + 1) {
+        let p = plan.part(k);
+        if (plan.enabled(p.file)) {
+          if (p.kind == "twoWay") { controls = true; }
+          if (p.kind == "event") { if (p.name == "valueChange") { controls = true; } }
+          if (p.kind == "property") { if (p.name == "storeForm") { formStore = true; } }
+        }
+      }
+      if (controls) { helpers = this.helper("nxInput") + helpers; }
+      if (forms) { helpers = this.files.readText(this.host.info("sdk", "") + "/packages/@naxus/forms/forms.mjs") + helpers; }
+      if (formStore) { helpers = this.files.readText(this.host.info("sdk", "") + "/packages/@naxus/store-forms/connect.mjs") + helpers; }
       if (this.views.blocks(plan)) {
         helpers = this.helper("nxBlocks") + helpers;
         if (positions) {

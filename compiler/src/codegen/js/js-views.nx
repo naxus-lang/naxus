@@ -87,7 +87,7 @@ class JsViews {
       let u = plan.use(i);
       let token = text.substring(u.start, u.end);
       if (u.source == p.file) {
-        result = result + "c." + this.field(plan, values, p.file, token);
+        result = result + "c." + this.field(plan, values, p.file, g.wordAt(p.file, u.declaration));
       } else {
         if (u.source == p.html) {
           let decl = plan.part(this.base(plan, p.file) + u.declaration);
@@ -119,6 +119,42 @@ class JsViews {
     return result;
   }
 
+  // Slots follow the same declaration order as struct construction.
+  form(g: SourceGraph, f: int, ty: string, key: string): string {
+    let model = ty.substring(ty.indexOf(":") + 1, ty.length());
+    if (ty.startsWith("FormControl:")) {
+      for (let j = g.nodeAt(f, g.declarationRoot(f)).left; j >= 0; j = g.nodeAt(f, j).left) {
+        let field = g.nodeAt(f, j).right;
+        if (g.nodeAt(f, field).kind == NodeKind.Property) {
+          if (key.endsWith("." + g.wordAt(f, field))) {
+            let init = g.nodeAt(f, g.nodeAt(f, field).right);
+            let token = g.wordAt(f, g.nodeAt(f, init.right).right);
+            return "new NxControl(" + this.operand(token, model) + ")";
+          }
+        }
+      }
+    }
+    let file = g.importedFile(f, model);
+    let slots = "";
+    for (let k = g.nodeAt(file, g.declarationRoot(file)).left; k >= 0; k = g.nodeAt(file, k).left) {
+      let field = g.nodeAt(file, k).right;
+      let initial = "''";
+      if (g.wordAt(file, g.nodeAt(file, field).left) == "boolean") { initial = "false"; }
+      slots = initial + "," + slots;
+    }
+    return "new NxGroup([" + slots + "])";
+  }
+
+  paired(plan: ViewPlan, base: int, p: ViewPart, kind: string, name: string): int {
+    for (let j = base + p.owner + 1; j < plan.length(); j = j + 1) {
+      let b = plan.part(j);
+      if (b.file != p.file) { return -1; }
+      if (b.owner != p.owner) { return -1; }
+      if (b.kind == kind) { if (b.name == name) { return j; } }
+    }
+    return -1;
+  }
+
   child(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, p: ViewPart, owner: string): string {
     let inputs = "";
     let outputs = "";
@@ -130,6 +166,10 @@ class JsViews {
             let key = this.field(plan, values, p.child, b.name);
             let value = this.expr(g, plan, values, b);
             if (b.kind == "fixed") { value = this.literal.quote(b.value); }
+            if (b.kind == "twoWay") {
+              let output = this.field(plan, values, p.child, b.name + "Change");
+              outputs = outputs + output + ": nxWrite(" + owner + ", () => " + value + ", e => " + value + " = e),";
+            }
             if (b.kind == "event") { outputs = outputs + key + ": nxHandle(" + owner + ", " + value + "),"; }
             else { inputs = inputs + key + ": " + value + ","; }
           }
@@ -195,37 +235,93 @@ class JsViews {
           if (p.child >= 0) { children = children + "  " + this.child(g, plan, values, p, owner) + lf; }
         } else {
           if (child == false) {
-            let value = this.expr(g, plan, values, p);
-            if ("|if|for|".contains("|" + p.kind + "|")) {
-              let row = "r" + this.id(p.index);
-              let call = "nxBranch(" + owner + ", " + name + ", () => " + value;
-              let alt = "else";
-              if (p.kind == "for") {
-                alt = "empty";
-                let track = this.expr(g, plan, values, plan.part(j + 1));
-                call = "nxRepeat(" + owner + ", " + name + ", " + this.id(j + 1) + ", () => " + value + ", " + row + " => " + track;
-              }
-              nodes = nodes + "  const " + name + " = " + parent + ".appendChild(document.createComment(''));" + lf;
-              call = call + ", (v, " + row + ") => {" + lf + this.dom(g, plan, values, f, lf, p.index) + "  }";
-              let paired = this.next(plan, base, p);
-              if (paired >= 0) {
-                if (plan.part(paired).kind == alt) {
-                  call = call + ", v => {" + lf + this.dom(g, plan, values, f, lf, plan.part(paired).index) + "  }";
+            let special = false;
+            if (p.kind == "property") {
+              if (p.name == "storeForm") { special = true; }
+            }
+            let value = "";
+            if (special == false) { value = this.expr(g, plan, values, p); }
+            if (special) {
+              let read = plan.use(p.first);
+              let write = plan.use(p.first + 1);
+              let state = plan.item(plan.find(read.source));
+              let store = this.stores.ref(read.source, state.scope);
+              let selector = this.method(g, plan, values, read.source, read.declaration);
+              let action = this.method(g, plan, values, write.source, write.declaration);
+              let group = plan.part(this.paired(plan, base, p, "property", "formGroup"));
+              let target = this.expr(g, plan, values, group);
+              bindings = bindings + "  nxConnect(" + owner + ", " + target + ", " + store + ", 'v" + selector.substring(1, selector.length()) + "', " + action + ");" + lf;
+            }
+            if (p.kind == "twoWay") {
+              bindings = bindings + "  const " + name + " = nxInput(" + owner + ", " + parent + ", " + key + ", () => " + value + ", e => " + value + " = e);" + lf;
+              updates = updates + "    " + name + "();" + lf;
+            }
+            if (p.kind == "property") {
+              if (p.name == "value") {
+                let event = this.paired(plan, base, p, "event", "valueChange");
+                if (event >= 0) {
+                  special = true;
+                  let handler = this.expr(g, plan, values, plan.part(event));
+                  bindings = bindings + "  const " + name + " = nxInput(" + owner + ", " + parent + ", " + key + ", () => " + value + ", " + handler + ");" + lf;
+                  updates = updates + "    " + name + "();" + lf;
                 }
               }
-              bindings = bindings + "  let update" + name + ";" + lf;
-              children = children + "  update" + name + " = " + call + ");" + lf + "  update" + name + "();" + lf;
-              updates = updates + "    update" + name + "?.();" + lf;
+              if (p.name == "formGroup") {
+                special = true;
+                let handler = "null";
+                let submit = this.paired(plan, base, p, "event", "submit");
+                if (submit >= 0) { handler = this.expr(g, plan, values, plan.part(submit)); }
+                bindings = bindings + "  nxGroup(" + owner + ", " + parent + ", " + value + ", " + handler + ");" + lf;
+              }
+              if (p.name == "formControl") {
+                special = true;
+                bindings = bindings + "  nxControl(" + owner + ", " + parent + ", " + value + ");" + lf;
+              }
             }
-            if (p.kind == "literal") { nodes = nodes + "  " + parent + ".append(" + this.literal.quote(p.value) + ");" + lf; }
-            if (p.kind == "fixed") { nodes = nodes + "  " + parent + ".setAttribute(" + key + ", " + this.literal.quote(p.value) + ");" + lf; }
-            if (p.kind == "text") {
-              nodes = nodes + "  const " + name + " = " + parent + ".appendChild(document.createTextNode(''));" + lf;
-              updates = updates + "    nxText(last, " + this.id(p.index) + ", " + name + ", String(" + value + "));" + lf;
+            if (p.kind == "fixed") {
+              if (p.name == "formControlName") {
+                special = true;
+                let a = p.owner;
+                for (; plan.part(base + a).name != "form"; ) { a = plan.part(base + a).owner; }
+                bindings = bindings + "  nxControl(" + owner + ", " + parent + ", n" + this.id(a) + ".nxGroup.controls" + value + ");" + lf;
+              }
             }
-            if (p.kind == "property") { updates = updates + "    nxProperty(" + parent + ", " + key + ", " + value + ");" + lf; }
-            if (p.kind == "attribute") { updates = updates + "    nxAttribute(last, " + this.id(p.index) + ", " + parent + ", " + key + ", " + value + ");" + lf; }
-            if (p.kind == "event") { bindings = bindings + "  nxListen(" + owner + ", " + parent + ", " + key + ", " + value + ");" + lf; }
+            if (p.kind == "event") {
+              if (p.name == "submit") { special = true; }
+              if (p.name == "valueChange") { special = true; }
+            }
+            if (special == false) {
+              if ("|if|for|".contains("|" + p.kind + "|")) {
+                let row = "r" + this.id(p.index);
+                let call = "nxBranch(" + owner + ", " + name + ", () => " + value;
+                let alt = "else";
+                if (p.kind == "for") {
+                  alt = "empty";
+                  let track = this.expr(g, plan, values, plan.part(j + 1));
+                  call = "nxRepeat(" + owner + ", " + name + ", " + this.id(j + 1) + ", () => " + value + ", " + row + " => " + track;
+                }
+                nodes = nodes + "  const " + name + " = " + parent + ".appendChild(document.createComment(''));" + lf;
+                call = call + ", (v, " + row + ") => {" + lf + this.dom(g, plan, values, f, lf, p.index) + "  }";
+                let paired = this.next(plan, base, p);
+                if (paired >= 0) {
+                  if (plan.part(paired).kind == alt) {
+                    call = call + ", v => {" + lf + this.dom(g, plan, values, f, lf, plan.part(paired).index) + "  }";
+                  }
+                }
+                bindings = bindings + "  let update" + name + ";" + lf;
+                children = children + "  update" + name + " = " + call + ");" + lf + "  update" + name + "();" + lf;
+                updates = updates + "    update" + name + "?.();" + lf;
+              }
+              if (p.kind == "literal") { nodes = nodes + "  " + parent + ".append(" + this.literal.quote(p.value) + ");" + lf; }
+              if (p.kind == "fixed") { nodes = nodes + "  " + parent + ".setAttribute(" + key + ", " + this.literal.quote(p.value) + ");" + lf; }
+              if (p.kind == "text") {
+                nodes = nodes + "  const " + name + " = " + parent + ".appendChild(document.createTextNode(''));" + lf;
+                updates = updates + "    nxText(last, " + this.id(p.index) + ", " + name + ", String(" + value + "));" + lf;
+              }
+              if (p.kind == "property") { updates = updates + "    nxProperty(" + parent + ", " + key + ", " + value + ");" + lf; }
+              if (p.kind == "attribute") { updates = updates + "    nxAttribute(last, " + this.id(p.index) + ", " + parent + ", " + key + ", " + value + ");" + lf; }
+              if (p.kind == "event") { bindings = bindings + "  nxListen(" + owner + ", " + parent + ", " + key + ", " + value + ");" + lf; }
+            }
           }
         }
       }
@@ -258,7 +354,10 @@ class JsViews {
             if (g.isState(item.file)) { include = false; }
             if (include) {
               let name = "v" + this.id(i);
-              code = code + "  " + this.slot(plan, owner, name) + " = " + initial[i] + ";" + lf;
+              let init = initial[i];
+              if (values[i].typeName.startsWith("FormGroup:")) { init = this.form(g, f, values[i].typeName, values[i].op); }
+              if (values[i].typeName.startsWith("FormControl:")) { init = this.form(g, f, values[i].typeName, values[i].op); }
+              code = code + "  " + this.slot(plan, owner, name) + " = " + init + ";" + lf;
               if (values[i].typeName.startsWith("EventEmitter:")) {
                 connect = connect + "  if (outputs." + name + ") c." + name + ".subscribe(c, outputs." + name + ");" + lf;
               }

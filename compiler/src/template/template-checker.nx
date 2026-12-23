@@ -1,3 +1,4 @@
+import { TemplateForms } from './template-forms.nx';
 import { ViewPlan } from './view-plan.nx';
 import { SourceGraph } from '../source/source-graph.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
@@ -11,7 +12,7 @@ import { TemplateExpressions } from './template-expressions.nx';
 import { BrowserTypes } from './browser-types.nx';
 
 class TemplateChecker {
-  constructor(private types: NativeBindings, private diagnostics: Diagnostics, private expressions: TemplateExpressions) {}
+  constructor(private forms: TemplateForms, private types: NativeBindings, private diagnostics: Diagnostics, private expressions: TemplateExpressions) {}
 
   declarations(g: SourceGraph, f: int, scope: TemplateScope): void {
     let nodes = g.nodes(f);
@@ -75,6 +76,7 @@ class TemplateChecker {
           for (let j = i + 1; j < t.count(); j = j + 1) {
             let p = t.part(j);
             if (p.owner == i) {
+              if (p.kind == "twoWay") { if (t.name(j) == b.name) { found = true; } }
               if (p.kind == "property") { if (t.name(j) == b.name) { found = true; } }
               if (p.kind == "fixed") { if (t.name(j) == b.name) { found = true; } }
             }
@@ -91,6 +93,7 @@ class TemplateChecker {
     let kind = p.kind;
     let child = -1;
     if (p.owner >= 0) { child = children[p.owner]; }
+    if (kind == "twoWay") { return this.forms.twoWay(t, i, f, scope, child, plan); }
     if (child >= 0) {
       let name = t.name(i);
       if (kind == "literal") { t.range(p.value, p.valueEnd); t.skip(); if (t.code() < 0) { return true; } }
@@ -140,6 +143,11 @@ class TemplateChecker {
     if (kind == "text") { named = false; }
     if (named) {
       let tag = t.name(p.owner);
+      let form = false;
+      if (kind == "property") { if ("|storeForm|formGroup|formControl|".contains("|" + name + "|")) { form = true; } }
+      if (kind == "fixed") { if (name == "formControlName") { form = true; } }
+      if (kind == "event") { if ("|submit|valueChange|".contains("|" + name + "|")) { form = true; } }
+      if (form) { return this.forms.native(g, f, t, i, scope, browser); }
       let group = kind;
       if (kind == "fixed") { group = "attribute"; }
       target = tag + "." + name;

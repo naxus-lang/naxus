@@ -9,6 +9,39 @@ class TemplateExpressions {
   constructor(private types: NativeBindings) {}
 
   field(g: SourceGraph, f: int, t: TemplateTree, i: int, browser: BrowserTypes, ty: string, start: int, name: string): string {
+    if (ty.startsWith("FormGroup:")) {
+      if (name == "controls") {
+        let controls = "Controls:" + ty.substring(10, ty.length());
+        t.bind(i, start, -1, -1, controls);
+        return controls;
+      }
+    }
+    if (ty.startsWith("Controls:")) {
+      let source = g.importedFile(f, ty.substring(9, ty.length()));
+      if (source >= 0) {
+        for (let k = g.nodeAt(source, g.declarationRoot(source)).left; k >= 0; k = g.nodeAt(source, k).left) {
+          let field = g.nodeAt(source, k).right;
+          if (g.wordAt(source, field) == name) {
+            let kind = "FormControl:" + g.wordAt(source, g.nodeAt(source, field).left);
+            t.bind(i, start, source, field, kind);
+            return kind;
+          }
+        }
+      }
+    }
+    if (ty.startsWith("FormControl:")) {
+      if (name == "error") { t.bind(i, start, -1, -1, "string"); return "string"; }
+    }
+    let form = ty.startsWith("FormGroup:");
+    if (ty.startsWith("FormControl:")) { form = true; }
+    if (form) {
+      if ("|valid|invalid|dirty|touched|disabled|".contains("|" + name + "|")) { t.bind(i, start, -1, -1, "boolean"); return "boolean"; }
+      if (name == "value") {
+        let result = ty.substring(ty.indexOf(":") + 1, ty.length());
+        t.bind(i, start, -1, -1, result);
+        return result;
+      }
+    }
     if (ty.startsWith("#")) {
       let property = browser.target("property", ty.substring(1, ty.length()), name);
       if (property != "") { t.bind(i, start, -1, -1, property); return property; }

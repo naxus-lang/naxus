@@ -1,0 +1,11 @@
+import { BrowserApplication } from '@naxus/browser/browser-application';
+import { ProfileComponent } from './features/profile/profile-component.nx';
+
+class App {
+  constructor(private ui: BrowserApplication) {}
+
+  run() {
+    this.ui.mount<ProfileComponent>("profile");
+    return 0.0;
+  }
+}

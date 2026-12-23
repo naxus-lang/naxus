@@ -176,6 +176,31 @@ class ViewScopes {
     for (let f = 0; f < g.size(); f = f + 1) {
       if (this.dependencies(g, f, plan) == false) { return false; }
     }
+    for (let i = 0; i < plan.length(); i = i + 1) {
+      let p = plan.part(i);
+      if (p.kind == "property") {
+        if (p.name == "storeForm") {
+          if (p.limit == p.first + 2) {
+            let state = plan.use(p.first).source;
+            let injected = false;
+            let f = p.file;
+            for (let k = g.nodeAt(f, g.declarationRoot(f)).left; k >= 0; k = g.nodeAt(f, k).left) {
+              let ctor = g.nodeAt(f, g.nodeAt(f, k).right);
+              if (ctor.kind == NodeKind.Constructor) {
+                for (let j = ctor.left; j >= 0; j = g.nodeAt(f, j).left) {
+                  let type = g.nodeAt(f, g.nodeAt(f, j).right).left;
+                  if (g.importedFile(f, g.wordAt(f, type)) == state) { injected = g.isState(state); }
+                }
+              }
+            }
+            if (injected == false) {
+              this.diagnostics.error(g, p.html, p.start, "expected injected Store for storeForm");
+              return false;
+            }
+          }
+        }
+      }
+    }
     return true;
   }
 }

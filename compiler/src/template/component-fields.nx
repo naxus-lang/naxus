@@ -17,6 +17,21 @@ class ComponentFields {
     return false;
   }
 
+  model(g: SourceGraph, f: int, ty: string): boolean {
+    let file = g.importedFile(f, ty);
+    if (file < 0) { return false; }
+    let root = g.nodeAt(file, g.declarationRoot(file));
+    if (root.kind != NodeKind.Struct) { return false; }
+    if (root.left < 0) { return false; }
+    for (let k = root.left; k >= 0; k = g.nodeAt(file, k).left) {
+      let field = g.nodeAt(file, g.nodeAt(file, k).right);
+      if (field.kind != NodeKind.Property) { return false; }
+      let name = this.types.typeName(g.source(file), g.tokens(file), g.nodes(file), field.left);
+      if (name != "string") { if (name != "boolean") { return false; } }
+    }
+    return true;
+  }
+
   valid(g: SourceGraph, f: int, ty: string): boolean {
     if (this.scalar(ty)) { return true; }
     if (ty.startsWith("List:") == false) { return false; }
@@ -91,6 +106,7 @@ class ComponentFields {
     let nodes = g.nodes(f);
     let tokens = g.tokens(f);
     let source = g.source(f);
+    let forms = "|";
     for (let m = nodes[root].left; m >= 0; m = nodes[m].left) {
       let id = nodes[m].right;
       let index = id;
@@ -112,29 +128,55 @@ class ComponentFields {
       if (item.kind == NodeKind.Property) {
         let ty = this.types.typeName(source, tokens, nodes, item.left);
         let start = tokens[item.token].start;
-        if (this.valid(g, f, ty) == false) {
-          this.diagnostics.error(g, f, start, "expected a scalar or List<T> component field");
-          return false;
-        }
-        if (item.right >= 0) {
+        let form = ty.startsWith("FormGroup:");
+        if (ty.startsWith("FormControl:")) { form = true; }
+        if (form) {
+          forms = forms + g.wordAt(f, index) + "|";
+          if (item.right < 0) { return this.fail(g, f, index, "expected form initializer"); }
           let init = nodes[item.right];
-          let actual = "";
-          if (init.kind == NodeKind.Atom) {
-            let tag = tokens[init.token].kind;
-            if (tag == TokenKind.Integer) { actual = "int"; }
-            if (tag == TokenKind.Number) { actual = "double"; }
-            if (tag == TokenKind.True) { actual = "boolean"; }
-            if (tag == TokenKind.False) { actual = "boolean"; }
-            if (tag == TokenKind.StringLiteral) { actual = "string"; }
+          if (init.kind != NodeKind.NewCall) { return this.fail(g, f, index, "expected new " + ty); }
+          if (this.types.typeName(source, tokens, nodes, init.left) != ty) { return this.fail(g, f, index, "mismatched form initializer"); }
+          if (ty.startsWith("FormGroup:")) {
+            if (init.right >= 0) { return this.fail(g, f, index, "expected empty FormGroup constructor"); }
+            if (this.model(g, f, ty.substring(10, ty.length())) == false) { return this.fail(g, f, index, "expected imported form struct of string or boolean fields"); }
+          } else {
+            let bad = "expected one matching string or boolean literal";
+            if (init.right < 0) { return this.fail(g, f, index, bad); }
+            if (nodes[init.right].left >= 0) { return this.fail(g, f, index, bad); }
+            let value = nodes[nodes[init.right].right];
+            if (value.kind != NodeKind.Atom) { return this.fail(g, f, index, bad); }
+            let token = tokens[value.token].kind;
+            let expected = "";
+            if (token == TokenKind.StringLiteral) { expected = "FormControl:string"; }
+            if (token == TokenKind.True) { expected = "FormControl:boolean"; }
+            if (token == TokenKind.False) { expected = "FormControl:boolean"; }
+            if (ty != expected) { return this.fail(g, f, index, bad); }
           }
-          if (init.kind == NodeKind.New) {
-            if (ty.startsWith("List:")) {
-              if (init.right < 0) { actual = this.types.typeName(source, tokens, nodes, init.left); }
-            }
-          }
-          if (actual != ty) {
-            this.diagnostics.error(g, f, start, "expected " + ty + " literal or empty list initializer");
+        } else {
+          if (this.valid(g, f, ty) == false) {
+            this.diagnostics.error(g, f, start, "expected a scalar or List<T> component field");
             return false;
+          }
+          if (item.right >= 0) {
+            let init = nodes[item.right];
+            let actual = "";
+            if (init.kind == NodeKind.Atom) {
+              let tag = tokens[init.token].kind;
+              if (tag == TokenKind.Integer) { actual = "int"; }
+              if (tag == TokenKind.Number) { actual = "double"; }
+              if (tag == TokenKind.True) { actual = "boolean"; }
+              if (tag == TokenKind.False) { actual = "boolean"; }
+              if (tag == TokenKind.StringLiteral) { actual = "string"; }
+            }
+            if (init.kind == NodeKind.New) {
+              if (ty.startsWith("List:")) {
+                if (init.right < 0) { actual = this.types.typeName(source, tokens, nodes, init.left); }
+              }
+            }
+            if (actual != ty) {
+              this.diagnostics.error(g, f, start, "expected " + ty + " literal or empty list initializer");
+              return false;
+            }
           }
         }
       }
@@ -145,6 +187,7 @@ class ComponentFields {
         if (nodes[left].kind == NodeKind.Field) {
           if (g.wordAt(f, nodes[left].left) == "this") {
             let name = g.wordAt(f, left);
+            if (forms.contains("|" + name + "|")) { return this.fail(g, f, left, "cannot replace form control"); }
             if (plan.lookup(f, name) >= 0) { return this.fail(g, f, left, "read-only binding " + name); }
           }
         }

@@ -1,0 +1,98 @@
+await (async () => {
+  const same = (a, b) => {
+    if (JSON.stringify(a) !== JSON.stringify(b)) throw Error(JSON.stringify([a,b]));
+  };
+  const form = document.querySelector("form");
+  const group = form.nxGroup;
+  const [name, city, enabled, submit, reset, load] = form.elements;
+  const [note, query, agree] = document.querySelectorAll("main > label textarea, main > label input");
+  const fire = (node, type) => node.dispatchEvent(new Event(type, {cancelable:true}));
+  const value = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+  let writes = 0;
+  Object.defineProperty(name, "value", {...value, set(v) { writes++; value.set.call(this,v); }});
+  const edit = v => { value.set.call(name,v); fire(name,"input"); };
+  same([group.invalid,group.dirty,group.touched,submit.disabled,note.value],[true,false,false,true,"初期値"]);
+  fire(form,"submit");
+  same([saved.length,group.touched],[0,true]);
+  name.focus();
+  fire(name,"compositionstart");
+  edit("とう");
+  same([group.value[0], dispatches, writes],["",0,0]);
+  fire(form,"submit");
+  same(saved,[]);
+  if (external) external(["外部","",false]);
+  await Promise.resolve();
+  same(name.value,"とう");
+  value.set.call(name,"東京");
+  fire(name,"compositionend");
+  fire(name,"input");
+  same([group.value[0],dispatches,writes],["東京",external ? 1 : 0,0]);
+  name.setSelectionRange(0,2,"backward");
+  city.value = "13";
+  fire(city,"change");
+  enabled.click();
+  fire(form,"submit");
+  await Promise.resolve();
+  same(saved,[["東京","13",true]]);
+  same([group.dirty,group.valid,submit.disabled,writes],[true,true,false,0]);
+  same([document.activeElement === name,name.selectionDirection],[true,"backward"]);
+  const count = dispatches;
+  edit("東京");
+  group.setValue(group.value);
+  same([dispatches,writes],[count,0]);
+  (external || (v=>group.setValue(v)))(["大阪","27",false]);
+  await Promise.resolve();
+  same([name.value,city.value,enabled.checked,writes,name.selectionStart,name.selectionEnd,name.selectionDirection],
+       ["大阪","27",false,1,0,2,"backward"]);
+  same(saved[0],["東京","13",true]);
+  if (external) same(dispatches,count);
+  edit("𠮷");
+  same(group.invalid,true);
+  edit("𠮷野");
+  same(group.valid,true);
+  fire(name,"compositionstart");
+  edit("とう");
+  reset.click();
+  fire(name,"compositionend");
+  await Promise.resolve();
+  same([group.value,group.touched,group.dirty,name.value],[["","",false],false,false,""]);
+  load.click();
+  same(group.value,["東京","13",true]);
+  group.disable();
+  fire(form,"submit");
+  same([name.disabled, saved.length],[true,1]);
+  group.enable();
+  query.value = "メモ";
+  fire(query,"input");
+  agree.click();
+  await Promise.resolve();
+  same(document.querySelector("main > p:last-child").textContent,"メモ true");
+  const detached = group.value;
+  detached[0] = "変更";
+  same(group.value,["東京","13",true]);
+  if (external) {
+    const before = snapshot();
+    before[0] = "変更";
+    same(snapshot(),group.value);
+    let notifications = 0;
+    subscriber(model => {
+      notifications++;
+      model[0] = "変更";
+      let rejected = false;
+      try { external(["再入","",false]); }
+      catch (error) { rejected = error.message === "Reentrant Store dispatch"; }
+      same(rejected,true);
+    });
+    edit("大阪");
+    edit("東京");
+    same(notifications,3);
+    same(snapshot(),group.value);
+  }
+  const prior = dispatches;
+  nxDestroy(nxRoots.get("profile"));
+  edit("古い");
+  fire(form,"submit");
+  external?.(["更新","",false]);
+  same([dispatches,saved.length,group.value],[prior,1,["東京","13",true]]);
+  window.finished = true;
+})();

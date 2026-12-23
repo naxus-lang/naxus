@@ -1,0 +1,31 @@
+import { Store } from '@naxus/store/store';
+import { ProfileState } from './profile-state.nx';
+import { Profile } from './profile.nx';
+
+@Component({
+  selector: "app-profile",
+  templateUrl: "./profile.html"
+})
+class ProfileComponent {
+  profile: FormGroup<Profile> = new FormGroup<Profile>();
+  note: FormControl<string> = new FormControl<string>("初期値");
+  query: string = "";
+  agree: boolean = false;
+  saved: string = "";
+
+  constructor(private store: Store<ProfileState>) {}
+
+  save(value: Profile): void {
+    this.saved = value.name;
+    console.log(value.city);
+    if (value.enabled) { console.log("enabled"); }
+  }
+
+  reset(): void {
+    this.profile.reset();
+  }
+
+  load(): void {
+    this.profile.setValue(new Profile { name: "東京", city: "13", enabled: true });
+  }
+}

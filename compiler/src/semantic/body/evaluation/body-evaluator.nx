@@ -483,6 +483,22 @@ object BodyEvaluator {
     if (kind == "string") { return this.scalar(nodes, syntax, members, index, target, out); }
     if (kind == "Ref:string") { return this.scalar(nodes, syntax, members, index, this.operators.emit(out, "string", "load", target, -1), out); }
     if (kind == "decimal") { return this.scalar(nodes, syntax, members, index, target, out); }
+    let form = kind.startsWith("FormGroup:");
+    if (kind.startsWith("FormControl:")) { form = true; }
+    if (form) {
+      if (text == "setValue") {
+        let arg = syntax.single(nodes, nodes[index].right);
+        if (arg < 0) { return syntax.fail(nodes, index, "expected one form value"); }
+        let payload = this.expr(nodes, syntax, members, arg, out);
+        if (payload < 0) { return -1; }
+        if (out[payload].typeName != kind.substring(kind.indexOf(":") + 1, kind.length())) { return syntax.fail(nodes, arg, "mismatched form value"); }
+        return this.operators.emit(out, "void", "form:setValue", target, payload);
+      }
+      if (nodes[index].right < 0) {
+        if ("|reset|disable|enable|".contains("|" + text + "|")) { return this.operators.emit(out, "void", "form:" + text, target, -1); }
+      }
+      return syntax.fail(nodes, index, "expected reset, enable, disable or setValue");
+    }
     if (kind.startsWith("EventEmitter:")) {
       let arg = syntax.single(nodes, nodes[index].right);
       if (text != "emit") { return syntax.fail(nodes, index, "expected emit"); }

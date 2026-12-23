@@ -44,6 +44,16 @@ class SourceMap {
     return n;
   }
 
+  // Track diagnostics use template scalar offsets, separate from JS breakpoints.
+  track(site: int, path: string, offset: int): string {
+    let root = this.paths.canonical(".") + "/";
+    let name = path;
+    if (name.startsWith(root)) { name = name.substring(root.length(), name.length()); }
+    else { name = "modules/" + this.numbers.decimal(site) + path.substring(this.paths.parent(path).length(), path.length()); }
+    return '{"id":' + this.numbers.decimal(site) + ',"path":' + this.strings.quote(name)
+      + ',"offset":' + this.numbers.decimal(offset) + "}";
+  }
+
   encode(data: Positions): string {
     let names = "";
     let identifiers = "";
@@ -120,6 +130,6 @@ class SourceMap {
     }
     return '{"version":3,"file":"main.mjs","sources":[' + names + '],"sourcesContent":[' + content
       + '],"names":[' + identifiers + '],"mappings":"' + mappings
-      + '","x_naxus":{"slots":[' + slots + '],"symbols":[' + symbols + ']}}';
+      + '","x_naxus":{"slots":[' + slots + '],"symbols":[' + symbols + '],"tracks":[' + data.trackSites() + ']}}';
   }
 }

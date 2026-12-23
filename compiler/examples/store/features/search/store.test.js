@@ -69,7 +69,8 @@
     const actual = takeWrites();
     same(actual, expected);
     mutations.push(...observer.takeRecords());
-    same(mutations.some(r => r.type === "childList"), false);
+    same(mutations.some(r => r.type === "childList" && nodes.some(n => n === r.target ||
+      [...r.removedNodes, ...r.addedNodes].includes(n))), false);
     same(mutations.filter(r => r.target === total).length, expected[2]);
     mutations = [];
     return actual;
@@ -77,13 +78,31 @@
   box.focus();
   const countWrites = [1,0,1,0,1,0,1];
   const diff = (values, old) => values.map((v,j) => v - old[j]);
+  const names = ["", "東京", "京都", "大阪"];
+  const list = () => root.host.querySelector("ul");
+  const items = () => [...root.host.querySelectorAll("li")];
+  same(items().map(n => n.textContent), names.slice(1));
   for (const [i, [q, ids, expected]] of steps.entries()) {
     const before = [a.evaluations.slice(), a.notifications.slice(), a.snapshot()];
+    const prior = items(), container = list(), blank = root.host.querySelectorAll("p")[2];
     if (q) search(q); else clear();
     if (q) box.setSelectionRange(0, 1);
     await Promise.resolve();
     const actual = checkView(q, ids.length, [q ? 0 : 1, Number(q !== before[2][0]), countWrites[i], Number(q !== before[2][0])]);
     if (q) same([document.activeElement === box, box.selectionStart, box.selectionEnd], [true,0,1]);
+    same(items().map(n => n.textContent), ids.map(id => names[id]));
+    if (container && ids.length) same(list() === container, true);
+    if (!ids.length) {
+      same(list(), null);
+      const message = root.host.querySelectorAll("p")[2];
+      same(message.textContent, "該当する都市はありません。");
+      if (blank) same(message === blank, true);
+    }
+    for (const [j, id] of before[2][1].entries()) {
+      const index = ids.indexOf(Number(id));
+      same(index < 0 ? !prior[j].isConnected : items()[index] === prior[j], true);
+    }
+    for (const li of items()) same(calls.get(li.firstChild), 1);
     const evaluated = diff(a.evaluations, before[0]);
     const changed = a.snapshot().map((v,j) => +(json(v) !== json(before[2][j])));
     const notified = diff(a.notifications, before[1]);

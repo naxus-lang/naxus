@@ -28,7 +28,7 @@ def verify(sdk, work, editor=True):
         (html, 'searchFirst($event)', 'absent($event)', 'absent', 'unknown handler'),
         (html, 'searchFirst($event)', 'searchFirst(true)', 'true', 'expected string, got boolean'),
         (html, '<h1>都市名検索</h1>', '<app-search></app-search>', 'app-search', 'recursive component'),
-        (html, '<h1>都市名検索</h1>', '@if (true) { <p>京</p> }', 'true', 'fixed template'),
+        (html, '<h1>都市名検索</h1>', '@if (first) { <p>京</p> }', 'first', 'expected boolean'),
         (child, 'this.searched.emit(value)', 'this.searched.emit(123)', '123', 'emit expected string'),
         (child, 'this.draft = value;', 'this.value = value;', 'value = value', 'read-only binding'),
         (child, 'disabled: boolean = false', 'disabled: boolean', 'disabled:', 'requires a default'),

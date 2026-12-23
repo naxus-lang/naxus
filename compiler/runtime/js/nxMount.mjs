@@ -20,7 +20,8 @@ function nxInvalidate(c) {
 
 function nxPropagate(c) {
   for (const slot of c.children) {
-    if (slot.current?.live) nxInputs(slot.current, slot.values(), false);
+    if (slot.prepare) slot.prepare();
+    else if (slot.current?.live) nxInputs(slot.current, slot.values(), false);
   }
 }
 
@@ -82,7 +83,7 @@ function nxDestroy(c) {
   }
   for (let i = c.children.length - 1; i >= 0; i--) {
     const slot = c.children[i];
-    release(() => nxDestroy(slot.current));
+    release(slot.dispose ?? (() => nxDestroy(slot.current)));
   }
   c.children.length = 0;
   while (c.off.length) release(c.off.pop());
@@ -133,9 +134,9 @@ function nxHandle(c, action) {
     if (!c.live) return;
     try {
       action(event);
-      nxPropagate(c);
+      nxPropagate(c.component ?? c);
     } finally {
-      nxInvalidate(c);
+      nxInvalidate(c.component ?? c);
     }
   };
 }

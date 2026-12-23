@@ -67,6 +67,15 @@ class Rebuild {
         data.range(file, first, end, offset);
         known = true;
       }
+      if (tag == "track") {
+        let site = this.number();
+        let path = this.line();
+        let offset = this.number();
+        if (site < 0) { return false; }
+        if (offset < 0) { return false; }
+        data.addTrack(this.maps.track(site, path, offset));
+        known = true;
+      }
       if (tag == "generated") {
         let index = this.number();
         let pos = this.number();
@@ -102,6 +111,7 @@ class Rebuild {
         if (message == "binding") { skip = 4; }
         if (message == "parameter") { skip = 4; }
         if (message == "range") { skip = 3; }
+        if (message == "track") { skip = 3; }
         if (message == "generated") { skip = 2; }
         if (message == "prefix") { skip = 1; }
       }
@@ -120,7 +130,7 @@ class Rebuild {
     }
     let data = new Positions {
       symbols: new List<Symbol> {}, ends: new List<int> {}, paths: new List<string> {}, texts: new List<string> {}, files: new List<int> {}, offsets: new List<int> {},
-      instructions: new List<int> {}, generated: new List<int> {}, prefix: 0, moduleText: ""
+      instructions: new List<int> {}, generated: new List<int> {}, prefix: 0, tracks: "", moduleText: ""
     };
     if (this.read(data, inputs) == false) { console.log("inconsistent JS build"); return false; }
     next.publish(html, data.js(), this.maps.encode(data));

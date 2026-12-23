@@ -53,6 +53,19 @@ object StoragePlan {
   assign(index: int, frame: OperandFrame, value: int, owner: string, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope,
       table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
     if (frame.second() >= 0) {
+      // Only component list fields accept a value snapshot. Local lists
+      // retain their ownership rules and inputs remain read-only.
+      let slot = frame.second();
+      if (out[slot].typeName.startsWith("List:")) {
+        if (out[slot].typeName == out[value].typeName) {
+          let field = table.member(members, "view-list:" + owner, syntax.word(nodes, nodes[index].left));
+          if (field >= 0) {
+            if (members[field].position == slot) {
+              return this.request.done(operators.emit(out, out[slot].typeName, "store", slot, value));
+            }
+          }
+        }
+      }
       let assignment = new Assignment { index: index };
       return this.request.done(assignment.store(frame.second(), value, nodes, syntax, operators, out));
     }

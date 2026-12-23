@@ -19,6 +19,9 @@ def verify(sdk, work, editor=True):
     js = work / 'out/debug/main.mjs'
     saved = js.read_bytes()
     cases = [
+        (parent, 'this.results = cities;', 'this.results = this.count;', 'assignment type mismatch'),
+        (parent, 'this.results = cities;', 'let copy = new List<City> {}; copy = cities;',
+         'unsupported collection assignment'),
         (parent, 'value: value', 'value: 1', 'field type mismatch'),
         (parent, 'new SetQuery { value: value }', 'new City { id: 1, name: value }', 'no Action handler'),
         (parent, 'Store<SearchState>', 'Store<City>', 'expected Store<T>'),

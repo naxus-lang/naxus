@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from time import perf_counter
 
+import blocks_browser
 import component_browser
 import store_browser
 from js_browser import CASES, PROFILES, cli, sample
@@ -155,6 +156,7 @@ if __name__ == '__main__':
             verify(args.sdk.resolve(), args.chrome, Path(tmp).resolve() / 'app', server)
             component_browser.verify(args.sdk.resolve(), args.chrome, Path(tmp).resolve() / 'components', server, run)
             store_browser.verify(args.sdk.resolve(), args.chrome, Path(tmp).resolve() / "store", server, run)
+            blocks_browser.verify(args.sdk.resolve(), args.chrome, Path(tmp).resolve() / "blocks", server, run)
         finally:
             server.shutdown()
             worker.join()

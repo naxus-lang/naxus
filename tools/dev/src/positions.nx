@@ -12,6 +12,12 @@ object Positions {
   private instructions: List<int>;
   private generated: List<int>;
   private prefix: int;
+  private tracks: string;
+  addTrack(record: string): void {
+    if (this.tracks != "") { this.tracks = this.tracks + ","; }
+    this.tracks = this.tracks + record;
+  }
+  trackSites(): string { return this.tracks; }
   private moduleText: string;
 
   bind(kind: string, slot: int, name: string, ty: string, detail: int): void {

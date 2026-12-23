@@ -12,6 +12,7 @@ import { SearchInputComponent } from './search-input-component.nx';
 })
 class SearchComponent {
   query: string = "";
+  results: List<City> = new List<City> {};
   count: int = 0;
 
   constructor(private store: Store<SearchState>) {}
@@ -36,6 +37,7 @@ class SearchComponent {
   }
 
   showResults(cities: List<City>): void {
+    this.results = cities;
     for (let i = 0; i < cities.length(); i = i + 1) {
       console.log(cities[i].id);
       console.log(cities[i].name);

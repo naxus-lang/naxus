@@ -164,10 +164,6 @@ class ViewScopes {
         for (let j = 0; j < plan.length(); j = j + 1) {
           let p = plan.part(j);
           if (plan.enabled(p.file)) {
-            if ("|if|for|".contains("|" + p.kind + "|")) {
-              this.diagnostics.error(g, p.html, p.start, "mount requires a fixed template");
-              return false;
-            }
             if (p.child >= 0) { if (plan.enabled(p.child) == false) { plan.enable(p.child); more = true; } }
           }
         }

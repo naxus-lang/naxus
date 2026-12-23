@@ -195,7 +195,11 @@ class JsEmitter {
         if (op == "argument") { known = true; }
         if (op.startsWith("literal:")) { name = this.quote(op.substring(8, op.length())); known = true; }
         if (op == "local") { line = "let " + name + " = " + a + ";"; }
-        if (op == "store") { line = a + " = " + b + ";"; name = a; }
+        if (op == "store") {
+          if (v.typeName.startsWith("List:")) { b = "nxValueCopy(" + b + ")"; collections = true; }
+          line = a + " = " + b + ";";
+          name = a;
+        }
         if (op == "load") { expr = a; }
         if (op == "extract") {
           if (v.left >= 0) {
@@ -347,6 +351,19 @@ class JsEmitter {
     if (shifts) { code = this.helper("shift") + code; }
     if (division) { code = this.helper("divide") + code; }
     if (decimals) { code = this.helper("format-double") + code; }
+    if (mounted) {
+      if (this.views.blocks(plan)) {
+        helpers = this.helper("nxBlocks") + helpers;
+        if (positions) {
+          for (let k = 0; k < plan.length(); k = k + 1) {
+            let part = plan.part(k);
+            if (part.kind == "track") {
+              if (plan.enabled(part.file)) { console.log("track", k, graph.path(part.html), part.start); }
+            }
+          }
+        }
+      }
+    }
     if (mounted) { code = this.views.emit(graph, plan, values, initial, lf) + code; }
     if (stores) {
       collections = true;

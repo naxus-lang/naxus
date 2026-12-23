@@ -118,6 +118,11 @@ class ObjectFields {
       let state = new Member { owner: "state:" + owner, name: key, typeName: kind, position: slot };
       fields.add(state);
       members.add(state);
+      if (graph.component(id)) {
+        if (kind.startsWith("List:")) {
+          fields.add(new Member { owner: "view-list:" + owner, name: key, typeName: kind, position: slot });
+        }
+      }
     }
     if (component) { return kind; }
     let supported = false;

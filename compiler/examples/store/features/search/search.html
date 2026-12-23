@@ -2,4 +2,13 @@
 <app-search-input [value]="query" (searched)="search($event)"></app-search-input>
 <p [attr.data-query]="query">検索語「{{ query }}」</p>
 <p>検索結果 {{ count }} 件</p>
+@if (count > 0) {
+  <ul>
+    @for (city of results; track city.id) {
+      <li>{{ city.name }}</li>
+    }
+  </ul>
+} @else {
+  <p>該当する都市はありません。</p>
+}
 <button type="button" (click)="clear()">検索条件をクリア</button>

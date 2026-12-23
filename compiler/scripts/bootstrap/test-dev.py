@@ -429,6 +429,10 @@ def template_edits(sdk, tmp, name='templates'):
         assert js == (app / 'out/release/main.mjs').read_bytes() == (app / 'out/debug/main.mjs').read_bytes()
         assert all(token not in js for token in (b'sourceMappingURL', b'__naxus', b'location.reload', str(tmp).encode()))
         if name == 'store':
+            tracks = mapping['x_naxus']['tracks']
+            assert len(tracks) == 1 and tracks[0]['path'] == 'features/search/search.html', tracks
+            assert tracks[0]['offset'] == valid.index('city.id'), tracks
+            assert f", {tracks[0]['id']}, () => ".encode() in js
             state = app / 'features/search/search-state.nx'
             original = state.read_text()
             state.write_text(original.replace('return this.query;', 'return this.keyword();'))

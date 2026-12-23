@@ -1,9 +1,10 @@
+import { ScreenPaths } from './screen-paths.nx';
 import { Loopback } from './loopback.nx';
 import { Snapshot } from './snapshot.nx';
 import { Numbers } from 'compiler/codegen/llvm/numbers';
 
 class Routes {
-  constructor(private http: Loopback, private numbers: Numbers) {}
+  constructor(private screens: ScreenPaths, private http: Loopback, private numbers: Numbers) {}
 
   // Read the version from the original page, even if a build finished before
   // this script was fetched. Network interruptions only postpone the next poll.
@@ -15,16 +16,30 @@ class Routes {
 
   respond(port: string, page: Snapshot): int {
     let target = this.http.target(port);
+    let query = target.indexOf("?");
+    if (query >= 0) { target = target.substring(0, query); }
     let version = this.numbers.decimal(page.version());
     let mapUrl = "/__naxus/" + version + "/main.mjs.map";
     if (target == "/index.html") { target = "/"; }
-    if (target == "/") {
+    let htmlStatus = "";
+    if (target == "/") { htmlStatus = "200 OK"; }
+    if (htmlStatus == "") {
+      if (target.startsWith("/")) {
+        if (this.screens.reserved(target) == false) {
+          if (page.routes() != "") {
+            if (this.screens.known(page.routes(), target)) { htmlStatus = "200 OK"; }
+            else { if (this.http.document()) { htmlStatus = "404 Not Found"; } }
+          }
+        }
+      }
+    }
+    if (htmlStatus != "") {
       let script = '<script src="/__naxus/reload.js" data-version="' + version + '"></script>';
       let html = page.page();
       if (page.version() == 0) { html = "<!doctype html><title>Naxus</title>Waiting for a successful build."; }
       let pos = html.indexOf("</body>");
       if (pos < 0) { pos = html.length(); }
-      this.http.reply("200 OK", "text/html", html.substring(0, pos) + script + html.substring(pos, html.length()), "");
+      this.http.reply(htmlStatus, "text/html", html.substring(0, pos) + script + html.substring(pos, html.length()), "");
       return 0;
     }
     if (target == "/__naxus/version") { this.http.reply("200 OK", "text/plain", version, ""); return 0; }

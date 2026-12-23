@@ -232,16 +232,31 @@ class JsViews {
         let key = this.literal.quote(p.name);
         if (p.kind == "element") {
           nodes = nodes + "  const " + name + " = nxElement(" + parent + ", " + key + ");" + lf;
+          if (p.name == "router-outlet") { children = children + "  nxOutlet(c, " + name + ");" + lf; }
           if (p.child >= 0) { children = children + "  " + this.child(g, plan, values, p, owner) + lf; }
         } else {
           if (child == false) {
             let special = false;
-            if (p.kind == "property") {
-              if (p.name == "storeForm") { special = true; }
-            }
             let value = "";
+            let connect = false;
+            if (p.kind == "property") {
+              if (p.name == "routerLink") {
+                let route = this.id(plan.use(p.first).declaration);
+                let params = this.paired(plan, base, p, "property", "routerParams");
+                bindings = bindings + "  nxLink(" + owner + ", " + parent + ");" + lf;
+                if (params < 0) {
+                  nodes = nodes + "  " + parent + ".href = nxHref(" + route + ");" + lf;
+                } else {
+                  let model = this.expr(g, plan, values, plan.part(params));
+                  updates = updates + "    nxAttribute(last, " + this.id(p.index) + ", " + parent + ", 'href', nxHref(" + route + ", " + model + "));" + lf;
+                }
+                special = true;
+              }
+              if (p.name == "routerParams") { special = true; }
+              if (p.name == "storeForm") { special = true; connect = true; }
+            }
             if (special == false) { value = this.expr(g, plan, values, p); }
-            if (special) {
+            if (connect) {
               let read = plan.use(p.first);
               let write = plan.use(p.first + 1);
               let state = plan.item(plan.find(read.source));
@@ -374,6 +389,14 @@ class JsViews {
         if (init >= 0) { code = code + "  m" + this.id(init) + "(c);" + lf; }
         code = code + this.dom(g, plan, values, f, lf, -1) + "}" + lf;
       }
+    }
+    if (g.routeCount() > 0) {
+      code = code + "const nxRoutes = [" + lf;
+      for (let i = 0; i < g.routeCount(); i = i + 1) {
+        let edge = g.route(i);
+        code = code + "  [" + this.literal.quote(edge.pattern) + ", view" + this.id(edge.screen) + "]," + lf;
+      }
+      code = code + "].map(nxPattern);" + lf;
     }
     return code + "const nxRoot = view" + this.id(plan.entry()) + ";" + lf;
   }

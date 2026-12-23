@@ -15,19 +15,19 @@ class App {
     private host: Host, private rebuild: Rebuild, private watch: Watch, private http: Loopback, private routes: Routes) {}
 
   update(page: Snapshot, inputs: List<string>, active: List<int>, before: string, failed: boolean): int {
-    let next = new Snapshot { html: "", js: "", mapText: "", prior: "", generation: 0 };
+    let next = new Snapshot { html: "", js: "", mapText: "", prior: "", patterns: "", generation: 0 };
     let paths = new List<string> {};
     let ok = this.rebuild.build(next, paths);
     if (this.watch.fingerprint(inputs, active, failed) != before) { return 2; }
     if (ok == false) { console.log("Build failed. Waiting for changes."); return 1; }
     this.watch.replace(inputs, active, paths);
-    page.publish(next.page(), next.moduleText(), next.map());
+    page.publish(next.page(), next.moduleText(), next.map(), next.routes());
     console.log("Reload " + this.numbers.decimal(page.version()));
     return 0;
   }
 
   serve(port: string): int {
-    let page = new Snapshot { html: "", js: "", mapText: "", prior: "", generation: 0 };
+    let page = new Snapshot { html: "", js: "", mapText: "", prior: "", patterns: "", generation: 0 };
     let inputs = new List<string> {};
     let active = new List<int> {};
     let failed = true;

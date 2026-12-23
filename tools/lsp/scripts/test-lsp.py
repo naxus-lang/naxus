@@ -279,6 +279,27 @@ def exercise(server, root, packages):
                                             contentChanges=[dict(text=source)]))
         assert not wait(component) and component.read_text() == source
         print("Store selector UTF-16 overlay and recovery passed")
+    if analyzer and (packages / "@naxus/router/router.nx").is_file():
+        example = Path(__file__).resolve().parents[3] / "compiler/examples/browser-routing"
+        feature = root / "routing"
+        shutil.copytree(example, feature, ignore=shutil.ignore_patterns("out", ".naxus"))
+        component = feature / "app/app-component.nx"
+        assert not opened(component, component.read_text())
+        html = feature / "app/app.html"
+        saved = html.read_text()
+        text = '<p>𠮷</p><a [routerLink]="Unknown">link</a><router-outlet></router-outlet>'
+        send("textDocument/didOpen", dict(textDocument=dict(
+            uri=html.as_uri(), text=text, languageId="html", version=1)))
+        while not diagnostics.get(html.as_uri()):
+            read()
+        issue = diagnostics.pop(html.as_uri())[0]
+        column = len(text.split("Unknown")[0].encode("utf-16-le")) // 2
+        assert "route is not registered" in issue["message"], issue
+        assert issue["range"]["start"] == dict(line=0, character=column), issue
+        send("textDocument/didChange", dict(textDocument=dict(uri=html.as_uri(), version=2),
+                                            contentChanges=[dict(text=saved)]))
+        assert not wait(html) and html.read_text() == saved
+        print("Router link UTF-16 overlay and recovery passed")
     send("shutdown", None, True)
     send("exit", None)
 

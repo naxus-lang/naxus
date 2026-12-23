@@ -1,0 +1,22 @@
+import { ActivatedRoute } from '@naxus/router/activated-route';
+import { Router } from '@naxus/router/router';
+import { ArticleRoute } from './article-route.nx';
+import { ArticleParams } from './article-params.nx';
+import { HomeRoute } from '../home/home-route.nx';
+
+@Component({ selector: "app-article", templateUrl: "./article.html" })
+class ArticleComponent {
+  id: int = 0;
+  source: string = "";
+
+  constructor(private route: ActivatedRoute<ArticleRoute>, private router: Router) {}
+
+  onInit(): void {
+    this.id = this.route.params.id;
+    this.source = this.route.query("from");
+  }
+
+  home(): void {
+    this.router.replace<HomeRoute>();
+  }
+}

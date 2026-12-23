@@ -37,6 +37,29 @@ class ObjectFields {
       }
       fields.add(new Member { owner: "injected", name: key, typeName: "Object:" + dependency, position: target });
       dependencies.add(fields.length() - 1);
+      if (graph.routeCount() > 0) {
+        if (graph.jsPackage(target)) {
+          if (graph.path(target).endsWith("/router/router.nx")) {
+            fields.add(new Member { owner: "router", name: "Object:" + dependency, typeName: "", position: target });
+            for (let r = 0; r < graph.routeCount() - 1; r = r + 1) {
+              let route = graph.route(r);
+              let model = "";
+              if (route.params >= 0) { model = graph.wordAt(route.params, graph.declarationRoot(route.params)); }
+              fields.add(new Member { owner: "destination", name: graph.wordAt(route.file, graph.declarationRoot(route.file)), typeName: model, position: r });
+            }
+          }
+          if (graph.path(target).endsWith("/router/activated-route.nx")) {
+            for (let r = 0; r < graph.routeCount(); r = r + 1) {
+              let route = graph.route(r);
+              if (route.screen == id) {
+                let model = "";
+                if (route.params >= 0) { model = graph.wordAt(route.params, graph.declarationRoot(route.params)); }
+                fields.add(new Member { owner: "activeRoute", name: "Object:" + dependency, typeName: model, position: r });
+              }
+            }
+          }
+        }
+      }
       if (graph.isState(target)) {
         let kind = "Object:" + dependency;
         fields.add(new Member { owner: "store", name: kind, typeName: "", position: target });

@@ -19,6 +19,14 @@ object ViewPlan {
   private uses: List<TemplateUse>;
   private active: List<int>;
   private root: int;
+  private shell: int;
+  private table: int;
+  private outlet: int;
+  configure(file: int, node: int): void { this.shell = file; this.table = node; }
+  host(): int { return this.shell; }
+  routes(): int { return this.table; }
+  hasOutlet(): boolean { return this.outlet == 1; }
+  display(): void { this.outlet = 1; }
 
   declare(item: ViewType): void { this.types.add(item); }
   count(): int { return this.types.length(); }

@@ -1,0 +1,62 @@
+// Each compiled pattern is split once. A dynamic segment has a type and a
+// zero-based struct slot. Static segments win at the first difference.
+function nxPattern([path, create]) {
+  const parts = path.split("/").slice(1);
+  return {parts, create, rank: parts.map(p => p.startsWith(":") ? "0" : "1").join("")};
+}
+
+function nxSegment(text) {
+  if (!text || text === "." || text === ".." || /[\/\\\x00-\x1f\x7f]/.test(text)) return false;
+  return true;
+}
+
+function nxMatch(path) {
+  if (path === "/index.html") path = "/";
+  if (path.length > 1 && !path.endsWith("//") && path.endsWith("/")) path = path.slice(0, -1);
+  const parts = path.split("/").slice(1);
+  const missing = {path, create: nxRoutes[nxRoutes.length - 1].create, params: []};
+  if (path.includes(".") || ["out", "__naxus"].includes(parts[0])) return missing;
+  let best = "", match = missing;
+  next: for (let k = 0; k < nxRoutes.length - 1; k++) {
+    const {parts: pattern, rank, create} = nxRoutes[k];
+    if (pattern.length !== parts.length || rank <= best) continue;
+    const params = [];
+    for (let i = 0; i < parts.length; i++) {
+      const key = pattern[i], value = parts[i];
+      if (!key.startsWith(":")) {
+        if (key !== value) continue next;
+      } else {
+        let decoded;
+        if (key[1] === "i") {
+          if (!/^-?[0-9]{1,19}$/.test(value)) continue next;
+          decoded = BigInt(value);
+          if (BigInt.asIntN(64, decoded) !== decoded) continue next;
+        } else {
+          try { decoded = decodeURIComponent(value); } catch { continue next; }
+          if (!nxSegment(decoded)) continue next;
+        }
+        params[Number(key.slice(2))] = decoded;
+      }
+    }
+    best = rank;
+    match = {path, create, params, index: k};
+  }
+  return match;
+}
+
+function nxHref(index, params) {
+  const path = "/" + nxRoutes[index].parts.map(key => {
+    if (!key.startsWith(":")) return key;
+    const value = String(params[Number(key.slice(2))]);
+    if (!nxSegment(value)) throw Error("Invalid route segment");
+    return encodeURIComponent(value).replaceAll(".", "%2E");
+  }).join("/");
+  if (params && nxMatch(path).index !== index) throw Error("Shadowed route");
+  return path;
+}
+
+function nxNavigate(owner, index, replace, params) {
+  if (owner.live) nxVisit(new URL(nxHref(index, params), location.origin), replace);
+}
+
+function nxQuery(name) { return new URLSearchParams(location.search).get(name) ?? ""; }

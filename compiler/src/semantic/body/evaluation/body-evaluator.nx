@@ -539,6 +539,40 @@ object BodyEvaluator {
   }
 
   objectCall(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, text: string, target: int, kind: string, out: List<CheckedValue>): int {
+    if (kind == "Object:Router") {
+      if (this.table.member(members, "router", kind) >= 0) {
+        if (text != "navigate") { if (text != "replace") { return syntax.fail(nodes, index, "expected navigate or replace"); } }
+        let args = nodes[index].right;
+        if (args < 0) { return syntax.fail(nodes, index, "expected route type"); }
+        let packed = nodes[args];
+        if (packed.kind != NodeKind.Arguments) { return syntax.fail(nodes, index, "expected route type"); }
+        let route = this.table.member(members, "destination", syntax.word(nodes, packed.right));
+        if (route < 0) { return syntax.fail(nodes, index, "route is not registered"); }
+        let expected = members[route].typeName;
+        let payload = -1;
+        if (expected == "") {
+          if (packed.left >= 0) { return syntax.fail(nodes, index, "unexpected route parameters"); }
+        } else {
+          let arg = syntax.single(nodes, packed.left);
+          if (arg < 0) { return syntax.fail(nodes, index, "expected " + expected); }
+          payload = this.expr(nodes, syntax, members, arg, out);
+          if (payload < 0) { return -1; }
+          if (out[payload].typeName != expected) { return syntax.fail(nodes, arg, "expected " + expected); }
+        }
+        return this.operators.emit(out, "void", "router." + text, members[route].position, payload);
+      }
+    }
+    if (kind == "Object:ActivatedRoute") {
+      if (this.table.member(members, "activeRoute", kind) >= 0) {
+        let arg = syntax.single(nodes, nodes[index].right);
+        if (text != "query") { return syntax.fail(nodes, index, "expected query"); }
+        if (arg < 0) { return syntax.fail(nodes, index, "expected query key"); }
+        let key = this.expr(nodes, syntax, members, arg, out);
+        if (key < 0) { return -1; }
+        if (out[key].typeName != "string") { return syntax.fail(nodes, arg, "expected string"); }
+        return this.operators.emit(out, "string", "router.query", target, key);
+      }
+    }
     if (this.table.member(members, "store", kind) >= 0) {
       let arg = syntax.single(nodes, nodes[index].right);
       if (arg < 0) { return syntax.fail(nodes, index, "expected one Store argument"); }

@@ -185,6 +185,17 @@ class JsEmitter {
           }
           known = true;
         }
+        if (op == "router.params") { expr = "c.route.params"; }
+        if (op == "router.query") { expr = "nxQuery(" + b + ")"; }
+        if (op.startsWith("router.")) {
+          let replace = "";
+          if (op == "router.navigate") { replace = "false"; }
+          if (op == "router.replace") { replace = "true"; }
+          if (replace != "") {
+            if (b != "") { b = ", " + b; }
+            line = "nxNavigate(c, " + ids.decimal(v.left) + ", " + replace + b + ");";
+          }
+        }
         if (op.startsWith("form.get:")) { expr = a + "." + op.substring(9, op.length()); }
         if (op.startsWith("form:")) { line = a + "." + op.substring(5, op.length()) + "(" + b + ");"; }
         if (op == "rx:emit") { line = a + ".next(" + b + ");"; }
@@ -365,6 +376,12 @@ class JsEmitter {
           if (p.kind == "twoWay") { controls = true; }
           if (p.kind == "event") { if (p.name == "valueChange") { controls = true; } }
           if (p.kind == "property") { if (p.name == "storeForm") { formStore = true; } }
+        }
+      }
+      if (graph.routeCount() > 0) {
+        helpers = this.helper("nxHistory") + this.files.readText(this.host.info("sdk", "") + "/packages/@naxus/router/router.mjs") + helpers;
+        if (positions) {
+          for (let r = 0; r < graph.routeCount() - 1; r = r + 1) { console.log("route", graph.route(r).pattern); }
         }
       }
       if (controls) { helpers = this.helper("nxInput") + helpers; }

@@ -1,3 +1,4 @@
+import { RouteChecks } from '../routing/route-checks.nx';
 import { ViewPlan } from './view-plan.nx';
 import { ViewType } from './view-type.nx';
 import { ViewScopes } from './view-scopes.nx';
@@ -17,7 +18,7 @@ import { TemplateParser } from './template-parser.nx';
 import { TemplateChecker } from './template-checker.nx';
 
 class Templates {
-  constructor(private scopes: ViewScopes, private files: Files, private paths: Path, private host: Host, private diagnostics: Diagnostics,
+  constructor(private routing: RouteChecks, private scopes: ViewScopes, private files: Files, private paths: Path, private host: Host, private diagnostics: Diagnostics,
     private fields: ComponentFields, private parser: TemplateParser, private checker: TemplateChecker) {}
 
   fail(g: SourceGraph, f: int, n: int, reason: string): string {
@@ -47,10 +48,15 @@ class Templates {
       if (name == "template") { return this.fail(g, f, n, "inline templates are disabled; use templateUrl"); }
       if (seen.contains("|" + name + "|")) { return this.fail(g, f, n, "duplicate " + name); }
       seen = seen + name + "|";
+      if (name == "routes") {
+        if (plan.host() >= 0) { return this.fail(g, f, n, "expected one route table"); }
+        plan.configure(f, n);
+      }
       if (name == "scope") {
         scope = this.scopes.marker(g, f, item.left);
         if (scope < 0) { return this.fail(g, f, n, "expected directly imported scope class"); }
-      } else {
+      }
+      if ("|routes|scope|".contains("|" + name + "|") == false) {
         if (name != "templateUrl") {
           if (name != "selector") { if (name != "styleUrl") { return this.fail(g, f, n, "unknown property " + name); } }
         }
@@ -130,6 +136,7 @@ class Templates {
         }
       }
     }
+    if (plan.host() >= 0) { if (this.routing.table(g, plan) == false) { return false; } }
     for (let k = 0; k < paths.length(); k = k + 1) {
       if (this.load(g, plan.item(k).file, paths[k], schema, options, plan) == false) { return false; }
     }

@@ -3,9 +3,12 @@ object Snapshot {
   private js: string;
   private mapText: string;
   private prior: string;
+  private patterns: string;
+  routes(): string { return this.patterns; }
   private generation: int;
 
-  publish(html: string, js: string, mapText: string): void {
+  publish(html: string, js: string, mapText: string, routes: string): void {
+    this.patterns = routes;
     this.html = html;
     this.js = js;
     this.prior = this.mapText;

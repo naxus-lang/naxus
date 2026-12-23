@@ -1,0 +1,2 @@
+// navigate<T>(params?) and replace<T>(params?) resolve T in the mounted route table.
+class Router {}

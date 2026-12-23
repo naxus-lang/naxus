@@ -35,6 +35,7 @@ python3 -B compiler/scripts/bootstrap/test-driver.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-templates.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-browser.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-routing.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-debug.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
@@ -48,6 +49,8 @@ The [external template example](compiler/examples/templates/) uses `@Component` 
 The [component search example](compiler/examples/components/) mounts a fixed external template with two instances of the same input component. It demonstrates scoped DI, typed inputs and outputs, and automatic cleanup of listeners and subscriptions.
 
 The [Store example](compiler/examples/store/) derives the query, matching cities and count from a scoped `Store<SearchState>`. It updates the query, attribute, input and count directly. The console shows which selectors changed. The application entry point is identical to the component example.
+
+The [routing example](compiler/examples/browser-routing/) maps typed routes to screens in an external HTML shell. Run `naxus dev` there and open `/articles/123?from=home` to try direct navigation and reloads.
 
 The [browser example](compiler/examples/browser/) loads a single generated `main.mjs` directly in HTML. Run `"$DEST/bin/naxus" dev` in that directory for loopback HTTP, source maps and automatic page reloads. Run `"$DEST/bin/naxus" debug --stdio` for a dedicated Chrome session with JSON Lines commands. Browser development does not require Node.js. The browser tests run Chrome or Chromium headlessly. Set `CHROME` to the executable path if needed. The JS test uses Node.js to compare the same search function with Native.
 

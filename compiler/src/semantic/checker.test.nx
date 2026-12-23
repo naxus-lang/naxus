@@ -1,3 +1,4 @@
+import { RouteTarget } from '../source/route-target.nx';
 import { SourceFixture } from '../testing/source-fixture.nx';
 import { Test, Expect } from '@naxus/test';
 import { SourceGraph } from '../source/source-graph.nx';
@@ -16,7 +17,7 @@ class CheckerTest {
   @Test("report the first unresolved identifier in Unicode scalars after a newline")
   position() {
     let graph = new SourceGraph {
-      jsPackages: "", states: new List<int> {}, templateOwners: new List<int> {}, probe: -1,
+      jsPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},

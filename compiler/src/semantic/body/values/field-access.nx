@@ -53,6 +53,15 @@ object FieldAccess {
       if ("|valid|invalid|dirty|touched|disabled|".contains("|" + text + "|")) { return ops.emit(out, "boolean", "form.get:" + text, base, -1); }
       return syntax.fail(nodes, index, "unknown form property");
     }
+    if (ty == "Object:ActivatedRoute") {
+      let active = table.member(members, "activeRoute", ty);
+      if (active >= 0) {
+        if (text == "params") {
+          if (members[active].typeName != "") { return ops.emit(out, members[active].typeName, "router.params", base, -1); }
+        }
+        return syntax.fail(nodes, index, "unknown route property");
+      }
+    }
     if (out[base].typeName.startsWith("Object:")) {
       let slot = ops.privateField(table, members, current, text, base, out);
       if (slot < 0) { return syntax.fail(nodes, index, ops.message()); }

@@ -1,0 +1,8 @@
+// A checked screen edge. Dynamic segments carry the struct slot, not a field name.
+struct RouteTarget {
+  file: int;
+  screen: int;
+  params: int;
+  pattern: string;
+  path: string;
+}

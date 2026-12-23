@@ -1,3 +1,4 @@
+import { RouteTarget } from './route-target.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { Diagnostic } from '../diagnostic/diagnostic.nx';
 import { Token } from '../syntax/lexer/token.nx';
@@ -346,6 +347,18 @@ object SourceGraph {
 
   path(id: int): string { return this.paths[id]; }
   source(id: int): string { return this.sources[id]; }
+  private routes: List<RouteTarget>;
+  addRoute(edge: RouteTarget): void { this.routes.add(edge); }
+  routeCount(): int { return this.routes.length(); }
+  route(i: int): RouteTarget { return this.routes[i]; }
+  routeIndex(file: int): int {
+    if (file >= 0) {
+      for (let i = 0; i < this.routes.length(); i = i + 1) {
+        if (this.routes[i].file == file) { return i; }
+      }
+    }
+    return -1;
+  }
   private states: List<int>;
   addState(file: int): void { this.states.add(file); }
   isState(file: int): boolean {

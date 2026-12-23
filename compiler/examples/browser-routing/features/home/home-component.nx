@@ -1,0 +1,12 @@
+import { Router } from '@naxus/router/router';
+import { ArticleRoute } from '../article/article-route.nx';
+import { ArticleParams } from '../article/article-params.nx';
+
+@Component({ selector: "app-home", templateUrl: "./home.html" })
+class HomeComponent {
+  constructor(private router: Router) {}
+
+  open(): void {
+    this.router.navigate<ArticleRoute>(new ArticleParams { id: 123 });
+  }
+}

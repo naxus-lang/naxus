@@ -1,0 +1,269 @@
+import { SourceGraph } from '../source/source-graph.nx';
+import { RouteTarget } from '../source/route-target.nx';
+import { ViewPlan } from '../template/view-plan.nx';
+import { Node } from '../syntax/ast/node.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+import { IntegerLiteral } from '../semantic/types/integer-literal.nx';
+import { Diagnostics } from '../diagnostic/diagnostics.nx';
+
+class RouteChecks {
+  constructor(private diagnostics: Diagnostics) {}
+
+  fail(g: SourceGraph, f: int, n: int, message: string): boolean {
+    let offset = 0;
+    if (n >= 0) {
+      let token = g.nodeAt(f, n).token;
+      if (token >= 0) { offset = g.tokenAt(f, token).start; }
+    }
+    this.diagnostics.error(g, f, offset, message);
+    return false;
+  }
+
+  sdk(g: SourceGraph, file: int, name: string, module: string): boolean {
+    let target = g.importedFile(file, name);
+    if (target < 0) { return false; }
+    if (g.jsPackage(target) == false) { return false; }
+    return g.path(target).endsWith("/router/" + module + ".nx");
+  }
+
+  metadata(g: SourceGraph, file: int, name: string, module: string): int {
+    if (file < 0) { return -1; }
+    if (this.sdk(g, file, name, module) == false) { return -1; }
+    let wrapper = g.nodeAt(file, g.declarationRoot(file));
+    if (wrapper.kind != NodeKind.Decorated) { return -1; }
+    let decl = g.nodeAt(file, wrapper.right);
+    if (decl.kind != NodeKind.Class) { return -1; }
+    if (decl.left >= 0) { return -1; }
+    let attr = g.nodeAt(file, wrapper.left);
+    if (attr.left >= 0) { return -1; }
+    if (g.wordAt(file, attr.right) != name) { return -1; }
+    let args = g.nodeAt(file, attr.right).left;
+    if (args < 0) { return -1; }
+    let seq = g.nodeAt(file, args).left;
+    if (seq < 0) { return -1; }
+    let arg = g.nodeAt(file, seq);
+    if (arg.left >= 0) { return -1; }
+    let obj = g.nodeAt(file, arg.right);
+    if (obj.kind != NodeKind.Anonymous) { return -1; }
+    return obj.left;
+  }
+
+  // The ordered sequence of fixed segments determines precedence. Two
+  // identical shapes cannot be distinguished by parameter names or types.
+  shape(path: string): string {
+    let result = "";
+    let field = false;
+    for (let i = 0; i < path.length(); i = i + 1) {
+      let c = path.substring(i, i + 1);
+      if (c == "/") { field = false; }
+      if (field == false) { result = result + c; }
+      if (c == ":") { field = true; }
+    }
+    return result;
+  }
+
+  pattern(g: SourceGraph, path: string, model: int): string {
+    if (path.startsWith("/") == false) { return ""; }
+    if (path == "/") { if (model < 0) { return "/"; } return ""; }
+    if (path.endsWith("/")) { return ""; }
+    let fields = new List<int> {};
+    if (model >= 0) {
+      let decl = g.nodeAt(model, g.declarationRoot(model));
+      if (decl.kind != NodeKind.Struct) { return ""; }
+      for (let k = decl.left; k >= 0; k = g.nodeAt(model, k).left) { fields.add(g.nodeAt(model, k).right); }
+      if (fields.length() == 0) { return ""; }
+    }
+    let ids = new IntegerLiteral { text: "" };
+    let result = "";
+    let seen = "|";
+    let count = 0;
+    let start = 1;
+    for (let i = 1; i <= path.length(); i = i + 1) {
+      let c = "/";
+      if (i < path.length()) { c = path.substring(i, i + 1); }
+      if (c == "/") {
+        if (i == start) { return ""; }
+        let part = path.substring(start, i);
+        if (part.startsWith(":")) {
+          let name = part.substring(1, part.length());
+          if (seen.contains("|" + name + "|")) { return ""; }
+          seen = seen + name + "|";
+          let slot = "";
+          for (let j = 0; j < fields.length(); j = j + 1) {
+            let n = fields[j];
+            if (g.wordAt(model, n) == name) {
+              let field = g.nodeAt(model, n);
+              if (field.kind != NodeKind.Property) { return ""; }
+              if (g.nodeAt(model, field.left).left >= 0) { return ""; }
+              let ty = g.wordAt(model, field.left);
+              if (ty == "int") { slot = ":i"; }
+              if (ty == "string") { slot = ":s"; }
+              if (slot == "") { return ""; }
+              slot = slot + ids.decimal(fields.length() - j - 1);
+            }
+          }
+          if (slot == "") { return ""; }
+          part = slot;
+          count = count + 1;
+        }
+        result = result + "/" + part;
+        start = i + 1;
+      } else {
+        let ok = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-".contains(c);
+        if (i == start) { if (c == ":") { ok = true; } }
+        if (ok == false) { return ""; }
+      }
+    }
+    if (count != fields.length()) { return ""; }
+    return result;
+  }
+
+  entry(g: SourceGraph, table: int, key: int, screen: int): boolean {
+    let file = g.importedFile(table, g.wordAt(table, key));
+    let fields = this.metadata(g, file, "Route", "route");
+    if (fields < 0) { return this.fail(g, table, key, "expected directly imported @Route class"); }
+    let path = "";
+    let site = -1;
+    let model = -1;
+    for (let k = fields; k >= 0; k = g.nodeAt(file, k).left) {
+      let n = g.nodeAt(file, k).right;
+      let name = g.wordAt(file, n);
+      let item = g.nodeAt(file, n);
+      if (item.kind != NodeKind.Initializer) { return this.fail(g, file, n, "expected named route option"); }
+      let value = g.nodeAt(file, item.left);
+      if (value.kind != NodeKind.Atom) { return this.fail(g, file, n, "expected static route option"); }
+      if (name == "path") {
+        if (site >= 0) { return this.fail(g, file, n, "duplicate route path"); }
+        site = item.left;
+        if (g.tokenAt(file, value.token).kind != TokenKind.StringLiteral) { return this.fail(g, file, site, "expected literal path"); }
+        let raw = g.wordAt(file, site);
+        path = raw.substring(1, raw.length() - 1);
+      } else {
+        if (name != "params") { return this.fail(g, file, n, "unknown route option " + name); }
+        if (model >= 0) { return this.fail(g, file, n, "duplicate params"); }
+        model = g.importedFile(file, g.wordAt(file, item.left));
+        if (model < 0) { return this.fail(g, file, item.left, "expected imported route params"); }
+      }
+    }
+    if (site < 0) { return this.fail(g, table, key, "missing route path"); }
+    let pattern = this.pattern(g, path, model);
+    if (pattern == "") { return this.fail(g, file, site, "invalid route path or mismatched route parameters (int or string)"); }
+    let shape = this.shape(path);
+    if (shape == "/out") { return this.fail(g, file, site, "reserved route path"); }
+    if (shape == "/__naxus") { return this.fail(g, file, site, "reserved route path"); }
+    if (shape.startsWith("/__naxus/")) { return this.fail(g, file, site, "reserved route path"); }
+    if (shape.startsWith("/out/")) { return this.fail(g, file, site, "reserved route path"); }
+    for (let k = 0; k < g.routeCount(); k = k + 1) {
+      let other = g.route(k);
+      if (other.path == path) { return this.fail(g, file, site, "duplicate route " + path); }
+      if (this.shape(other.path) == shape) { return this.fail(g, file, site, "ambiguous route " + path); }
+    }
+    g.addRoute(new RouteTarget { file: file, screen: screen, params: model, pattern: pattern, path: path });
+    return true;
+  }
+
+  table(g: SourceGraph, plan: ViewPlan): boolean {
+    let f = plan.host();
+    let node = g.nodeAt(f, plan.routes()).left;
+    let table = g.importedFile(f, g.wordAt(f, node));
+    let fields = this.metadata(g, table, "Routes", "routes");
+    if (g.nodeAt(f, node).kind != NodeKind.Atom) { fields = -1; }
+    if (fields < 0) { return this.fail(g, f, plan.routes(), "expected directly imported @Routes class"); }
+    let list = new List<int> {};
+    for (let k = fields; k >= 0; k = g.nodeAt(table, k).left) { list.add(g.nodeAt(table, k).right); }
+    let fallback = -1;
+    let home = false;
+    for (let j = list.length() - 1; j >= 0; j = j - 1) {
+      let n = list[j];
+      let item = g.nodeAt(table, n);
+      if (item.kind != NodeKind.Initializer) { return this.fail(g, table, n, "expected route mapping"); }
+      let screen = g.importedFile(table, g.wordAt(table, item.left));
+      if (g.nodeAt(table, item.left).kind != NodeKind.Atom) { screen = -1; }
+      if (plan.find(screen) < 0) { return this.fail(g, table, item.left, "expected imported component"); }
+      for (let b = 0; b < plan.size(); b = b + 1) {
+        if (plan.binding(b).file == screen) {
+          if (plan.binding(b).required) { return this.fail(g, table, item.left, "missing required route input " + plan.binding(b).name); }
+        }
+      }
+      if (g.wordAt(table, n) == "notFound") {
+        if (fallback >= 0) { return this.fail(g, table, n, "duplicate notFound"); }
+        fallback = screen;
+      } else {
+        if (this.entry(g, table, n, screen) == false) { return false; }
+        if (g.route(g.routeCount() - 1).path == "/") { home = true; }
+      }
+    }
+    if (home == false) { return this.fail(g, f, node, "missing route /"); }
+    if (fallback < 0) { return this.fail(g, f, node, "missing notFound"); }
+    g.addRoute(new RouteTarget { file: -1, screen: fallback, params: -1, pattern: "", path: "" });
+    for (let i = 0; i < g.routeCount() - 1; i = i + 1) {
+      let file = g.route(i).file;
+      let root = g.declarationRoot(file);
+      g.replaceNode(file, root, g.nodeAt(file, g.nodeAt(file, root).right));
+    }
+    let root = g.declarationRoot(table);
+    g.replaceNode(table, root, g.nodeAt(table, g.nodeAt(table, root).right));
+    return true;
+  }
+
+  injections(g: SourceGraph, f: int, plan: ViewPlan): boolean {
+    let router = this.sdk(g, f, "Router", "router");
+    let active = this.sdk(g, f, "ActivatedRoute", "activated-route");
+    if (router == false) { if (active == false) { return true; } }
+    let decl = g.nodeAt(f, g.declarationRoot(f));
+    if (decl.kind != NodeKind.Class) { return true; }
+    for (let j = decl.left; j >= 0; j = g.nodeAt(f, j).left) {
+      let ctor = g.nodeAt(f, g.nodeAt(f, j).right);
+      if (ctor.kind == NodeKind.Constructor) {
+        for (let k = ctor.left; k >= 0; k = g.nodeAt(f, k).left) {
+          let arg = g.nodeAt(f, g.nodeAt(f, k).right).left;
+          let name = g.wordAt(f, arg);
+          let check = false;
+          if (router) { if (name == "Router") { check = true; } }
+          if (active) { if (name == "ActivatedRoute") { check = true; } }
+          if (check) {
+            if (g.component(f) == false) { return this.fail(g, f, arg, "inject router in component only"); }
+            let args = g.nodeAt(f, arg).left;
+            if (name == "ActivatedRoute") {
+              let error = "expected ActivatedRoute<T> for this route component";
+              if (args < 0) { return this.fail(g, f, arg, error); }
+              let seq = g.nodeAt(f, args);
+              if (seq.left >= 0) { return this.fail(g, f, arg, error); }
+              if (g.nodeAt(f, seq.right).left >= 0) { return this.fail(g, f, arg, error); }
+              let route = g.routeIndex(g.importedFile(f, g.wordAt(f, seq.right)));
+              if (route < 0) { return this.fail(g, f, arg, error); }
+              if (g.route(route).screen != f) { return this.fail(g, f, arg, error); }
+              for (let r = 0; r < g.routeCount(); r = r + 1) {
+                if (r != route) { if (g.route(r).screen == f) { return this.fail(g, f, arg, error); } }
+              }
+              for (let p = 0; p < plan.length(); p = p + 1) {
+                if (plan.part(p).child == f) { return this.fail(g, f, arg, error); }
+              }
+              let model = g.route(route).params;
+              if (model >= 0) {
+                if (g.importedFile(f, g.wordAt(model, g.declarationRoot(model))) != model) { return this.fail(g, f, arg, "import route params directly"); }
+              }
+            } else { if (args >= 0) { return this.fail(g, f, arg, "unexpected Router type argument"); } }
+          }
+        }
+      }
+    }
+    if (router) {
+      for (let i = 0; i < g.lastNode(f); i = i + 1) {
+        let call = g.nodeAt(f, i);
+        if (call.kind == NodeKind.GenericInvoke) {
+          if (g.nodeAt(f, call.left).kind == NodeKind.Field) {
+            if (g.constructorType(f, g.wordAt(f, call.left)) == "Router") {
+              let packed = g.nodeAt(f, call.right);
+              if (g.nodeAt(f, packed.right).left >= 0) { return this.fail(g, f, i, "expected one route type"); }
+              if (g.routeIndex(g.importedFile(f, g.wordAt(f, packed.right))) < 0) { return this.fail(g, f, packed.right, "route is not registered"); }
+              g.replaceNode(f, i, new Node { kind: NodeKind.Invoke, token: call.token, left: call.left, right: call.right });
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+}

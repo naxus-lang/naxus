@@ -1,0 +1,3 @@
+// ActivatedRoute<T>.params is the checked record for the current screen.
+// query(name) returns the first value or an empty string.
+class ActivatedRoute {}

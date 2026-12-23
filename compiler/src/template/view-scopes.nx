@@ -1,3 +1,4 @@
+import { RouteChecks } from '../routing/route-checks.nx';
 import { StoreChecks } from '../store/store-checks.nx';
 import { SourceGraph } from '../source/source-graph.nx';
 import { Diagnostics } from '../diagnostic/diagnostics.nx';
@@ -9,7 +10,7 @@ import { ViewPlan } from './view-plan.nx';
 // Component scopes outlive run(). Resolve each constructor against the
 // component tree, before passing ordinary service bodies to the shared checker.
 class ViewScopes {
-  constructor(private diagnostics: Diagnostics, private stores: StoreChecks) {}
+  constructor(private routing: RouteChecks, private diagnostics: Diagnostics, private stores: StoreChecks) {}
 
   fail(g: SourceGraph, file: int, n: int, message: string): boolean {
     this.diagnostics.error(g, file, g.tokenAt(file, g.nodeAt(file, n).token).start, message);
@@ -93,7 +94,7 @@ class ViewScopes {
 
   // Walk back to every possible parent. A shared child may have multiple
   // parents. A single unbound path is an error, even if the first path binds.
-  covered(plan: ViewPlan, file: int, scope: int): boolean {
+  covered(g: SourceGraph, plan: ViewPlan, file: int, scope: int): boolean {
     let queue = new List<int> {};
     queue.add(file);
     for (let j = 0; j < queue.length(); j = j + 1) {
@@ -108,6 +109,12 @@ class ViewScopes {
             let seen = false;
             for (let q = 0; q < queue.length(); q = q + 1) { if (queue[q] == p.file) { seen = true; } }
             if (seen == false) { queue.add(p.file); }
+          }
+        }
+        for (let i = 0; i < g.routeCount(); i = i + 1) {
+          if (g.route(i).screen == f) {
+            parent = true;
+            if (plan.item(plan.find(plan.host())).scope != scope) { return false; }
           }
         }
         if (parent == false) { return false; }
@@ -131,6 +138,14 @@ class ViewScopes {
           if (file != 0) {
             if (typeName == "BrowserApplication") { return this.fail(g, file, arg, "mount from App only"); }
           }
+          if (plan.host() < 0) {
+            if (typeName == "Router") {
+              if (this.routing.sdk(g, file, typeName, "router")) { return this.fail(g, file, arg, "missing route table"); }
+            }
+            if (typeName == "ActivatedRoute") {
+              if (this.routing.sdk(g, file, typeName, "activated-route")) { return this.fail(g, file, arg, "missing route table"); }
+            }
+          }
           let target = plan.find(id);
           if (target >= 0) {
             let item = plan.item(target);
@@ -141,7 +156,7 @@ class ViewScopes {
               if (item.scope >= 0) {
                 let ok = false;
                 if (owner >= 0) {
-                  if (plan.item(owner).component) { ok = this.covered(plan, file, item.scope); }
+                  if (plan.item(owner).component) { ok = this.covered(g, plan, file, item.scope); }
                   else { ok = plan.item(owner).scope == item.scope; }
                 }
                 if (ok == false) { return this.fail(g, file, arg, "missing DI scope " + g.wordAt(item.scope, g.declarationRoot(item.scope)) + " for " + typeName); }
@@ -156,6 +171,11 @@ class ViewScopes {
 
   check(g: SourceGraph, plan: ViewPlan): boolean {
     if (this.mounts(g, plan) == false) { return false; }
+    if (plan.host() >= 0) {
+      if (plan.host() != plan.entry()) { return this.fail(g, plan.host(), plan.routes(), "routes require mounted root"); }
+      if (plan.hasOutlet() == false) { return this.fail(g, plan.host(), plan.routes(), "missing router-outlet"); }
+      for (let i = 0; i < g.routeCount(); i = i + 1) { plan.enable(g.route(i).screen); }
+    }
     if (plan.count() == 0) { return true; }
     if (plan.entry() >= 0) {
       plan.enable(plan.entry());
@@ -174,6 +194,7 @@ class ViewScopes {
       if (this.service(g, f, plan) == false) { return false; }
     }
     for (let f = 0; f < g.size(); f = f + 1) {
+      if (plan.host() >= 0) { if (this.routing.injections(g, f, plan) == false) { return false; } }
       if (this.dependencies(g, f, plan) == false) { return false; }
     }
     for (let i = 0; i < plan.length(); i = i + 1) {

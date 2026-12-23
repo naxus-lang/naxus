@@ -24,10 +24,11 @@ class Rebuild {
   }
 
   // Keep the compiler output private. Never mix a changed source with a prior module.
-  read(data: Positions, inputs: List<string>): boolean {
+  read(data: Positions, inputs: List<string>, patterns: List<string>): boolean {
     let file = -1;
     for (let tag = this.line(); tag != ""; tag = this.line()) {
       let known = false;
+      if (tag == "route") { patterns.add(this.line()); known = true; }
       if (tag == "template") {
         let path = this.line();
         if (this.host.info("hash", path) != this.line()) { return false; }
@@ -104,6 +105,8 @@ class Rebuild {
     for (let message = this.line(); message != ""; message = this.line()) {
       let skip = 0;
       if (records) {
+        if (message == "route") { skip = 1; }
+        if (message == "template") { skip = 2; }
         if (message == "source") { skip = 2; }
         if (message == "file") { skip = 1; }
         if (message == "method") { skip = 2; }
@@ -132,8 +135,11 @@ class Rebuild {
       symbols: new List<Symbol> {}, ends: new List<int> {}, paths: new List<string> {}, texts: new List<string> {}, files: new List<int> {}, offsets: new List<int> {},
       instructions: new List<int> {}, generated: new List<int> {}, prefix: 0, tracks: "", moduleText: ""
     };
-    if (this.read(data, inputs) == false) { console.log("inconsistent JS build"); return false; }
-    next.publish(html, data.js(), this.maps.encode(data));
+    let patterns = new List<string> {};
+    if (this.read(data, inputs, patterns) == false) { console.log("inconsistent JS build"); return false; }
+    let routes = "";
+    for (let i = 0; i < patterns.length(); i = i + 1) { routes = routes + patterns[i] + "|"; }
+    next.publish(html, data.js(), this.maps.encode(data), routes);
     return true;
   }
 }

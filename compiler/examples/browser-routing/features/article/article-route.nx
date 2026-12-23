@@ -1,0 +1,5 @@
+import { Route } from '@naxus/router/route';
+import { ArticleParams } from './article-params.nx';
+
+@Route({ path: "/articles/:id", params: ArticleParams })
+class ArticleRoute {}

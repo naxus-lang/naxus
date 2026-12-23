@@ -93,6 +93,9 @@ class TemplateChecker {
     let kind = p.kind;
     let child = -1;
     if (p.owner >= 0) { child = children[p.owner]; }
+    if (p.owner >= 0) {
+      if (t.name(p.owner) == "router-outlet") { return t.fail(p.start, "expected empty router-outlet"); }
+    }
     if (kind == "twoWay") { return this.forms.twoWay(t, i, f, scope, child, plan); }
     if (child >= 0) {
       let name = t.name(i);
@@ -127,6 +130,16 @@ class TemplateChecker {
     if (kind == "empty") { return true; }
     let name = t.name(i);
     if (kind == "element") {
+      if (name == "router-outlet") {
+        if (children[i] != -1) { return t.fail(p.key, "reserved router-outlet"); }
+        if (plan.host() != f) { return t.fail(p.key, "router-outlet requires routes on root"); }
+        if (plan.hasOutlet()) { return t.fail(p.key, "duplicate router-outlet"); }
+        for (let a = p.owner; a >= 0; a = t.part(a).owner) {
+          if (t.part(a).kind != "element") { return t.fail(p.key, "expected fixed router-outlet"); }
+        }
+        plan.display();
+        return true;
+      }
       if (children[i] == -2) { return t.fail(p.key, "ambiguous component selector " + name); }
       if (children[i] >= 0) { return this.childInput(t, i, children[i], plan); }
       if (plan.item(plan.find(f)).selector == name) { return t.fail(p.key, "recursive component " + name); }
@@ -143,6 +156,44 @@ class TemplateChecker {
     if (kind == "text") { named = false; }
     if (named) {
       let tag = t.name(p.owner);
+      if (tag == "a") {
+        if (kind == "fixed") {
+          if ("|target|download|rel|".contains("|" + name + "|")) { return true; }
+          if (name == "href") {
+            let url = t.value(i);
+            if (url.startsWith("/")) { return true; }
+            if (url.startsWith("#")) { return true; }
+            if (url.startsWith("https://")) { return true; }
+            if (url.startsWith("http://")) { return true; }
+            return t.fail(p.value, "expected absolute path, fragment or HTTP URL");
+          }
+        }
+        if (kind == "property") {
+          if (name == "routerLink") {
+            if (t.attribute(p.owner, "fixed", "href") >= 0) { return t.fail(p.key, "routerLink conflicts with href"); }
+            let route = g.routeIndex(g.importedFile(f, t.value(i)));
+            if (route < 0) { return t.fail(p.value, "route is not registered"); }
+            if (g.route(route).params >= 0) {
+              if (t.attribute(p.owner, "property", "routerParams") < 0) { return t.fail(p.value, "missing routerParams"); }
+            }
+            t.bindRange(i, p.value, p.valueEnd, f, route, "route");
+            return true;
+          }
+          if (name == "routerParams") {
+            let link = t.attribute(p.owner, "property", "routerLink");
+            if (link < 0) { return t.fail(p.key, "missing routerLink"); }
+            let route = g.routeIndex(g.importedFile(f, t.value(link)));
+            if (route < 0) { return t.fail(t.part(link).value, "route is not registered"); }
+            let model = g.route(route).params;
+            if (model < 0) { return t.fail(p.key, "unexpected routerParams"); }
+            let ty = this.expressions.expression(g, f, t, i, scope, browser, "");
+            if (ty == "") { return false; }
+            if (t.code() >= 0) { return t.fail(t.cursor(), "unexpected token"); }
+            if (g.importedFile(f, ty) != model) { return t.fail(p.value, "expected " + g.wordAt(model, g.declarationRoot(model))); }
+            return true;
+          }
+        }
+      }
       let form = false;
       if (kind == "property") { if ("|storeForm|formGroup|formControl|".contains("|" + name + "|")) { form = true; } }
       if (kind == "fixed") { if (name == "formControlName") { form = true; } }

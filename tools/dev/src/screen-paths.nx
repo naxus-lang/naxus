@@ -1,0 +1,131 @@
+// Match the compiler's private segment descriptors only. Never use request
+// text as a filesystem path or allow the fallback to shadow SDK resources.
+class ScreenPaths {
+  reserved(path: string): boolean {
+    if (path.contains(".")) { return true; }
+    if (path == "/out") { return true; }
+    if (path.startsWith("/out/")) { return true; }
+    if (path == "/__naxus") { return true; }
+    if (path.startsWith("/__naxus/")) { return true; }
+    if (path.startsWith("//")) { return true; }
+    if (path.contains("\\")) { return true; }
+    return false;
+  }
+
+  integer(value: string): boolean {
+    let start = 0;
+    let limit = "9223372036854775807";
+    if (value.startsWith("-")) { start = 1; limit = "9223372036854775808"; }
+    let length = value.length() - start;
+    if (length < 1) { return false; }
+    if (length > 19) { return false; }
+    let cmp = 0;
+    for (let i = 0; i < length; i = i + 1) {
+      let c = value.codePointAt(start + i);
+      if (c < 48) { return false; }
+      if (c > 57) { return false; }
+      if (cmp == 0) { cmp = c - limit.codePointAt(i); }
+    }
+    if (length == 19) { if (cmp > 0) { return false; } }
+    return true;
+  }
+
+  hex(c: int): int {
+    if (c >= 48) { if (c <= 57) { return c - 48; } }
+    if (c >= 65) { if (c <= 70) { return c - 55; } }
+    if (c >= 97) { if (c <= 102) { return c - 87; } }
+    return -1;
+  }
+
+  segment(value: string): boolean {
+    if (value == "") { return false; }
+    let rest = 0;
+    let low = 128;
+    let high = 191;
+    let dots = 0;
+    let length = 0;
+    for (let i = 0; i < value.length(); i = i + 1) {
+      let c = value.codePointAt(i);
+      if (c == 37) {
+        if (i + 2 >= value.length()) { return false; }
+        let a = this.hex(value.codePointAt(i + 1));
+        let b = this.hex(value.codePointAt(i + 2));
+        if (a < 0) { return false; }
+        if (b < 0) { return false; }
+        c = a * 16 + b;
+        i = i + 2;
+      }
+      length = length + 1;
+      if (c == 46) { dots = dots + 1; }
+      if (rest > 0) {
+        if (c < low) { return false; }
+        if (c > high) { return false; }
+        rest = rest - 1;
+        low = 128;
+        high = 191;
+      } else {
+        if (c < 32) { return false; }
+        if (c == 47) { return false; }
+        if (c == 92) { return false; }
+        if (c >= 127) {
+          if (c < 194) { return false; }
+          if (c > 244) { return false; }
+          rest = 1;
+          if (c >= 224) { rest = 2; }
+          if (c >= 240) { rest = 3; }
+          if (c == 224) { low = 160; }
+          if (c == 237) { high = 159; }
+          if (c == 240) { low = 144; }
+          if (c == 244) { high = 143; }
+        }
+      }
+    }
+    if (dots == length) { if (length <= 2) { return false; } }
+    return rest == 0;
+  }
+
+  matches(pattern: string, path: string): boolean {
+    let pos = 1;
+    let start = 1;
+    for (let i = 1; i <= pattern.length(); i = i + 1) {
+      let end = i == pattern.length();
+      if (end == false) { end = pattern.codePointAt(i) == 47; }
+      if (end) {
+        if (pos >= path.length()) { return false; }
+        let key = pattern.substring(start, i);
+        let next = pos;
+        for (let more = true; more; ) {
+          if (next == path.length()) { more = false; }
+          else {
+            if (path.codePointAt(next) == 47) { more = false; }
+            else { next = next + 1; }
+          }
+        }
+        let part = path.substring(pos, next);
+        if (key.startsWith(":i")) {
+          if (this.integer(part) == false) { return false; }
+        } else {
+          if (key.startsWith(":s")) {
+            if (this.segment(part) == false) { return false; }
+          } else { if (key != part) { return false; } }
+        }
+        start = i + 1;
+        pos = next + 1;
+      }
+    }
+    return pos == path.length() + 1;
+  }
+
+  known(patterns: string, path: string): boolean {
+    let normalized = path;
+    if (path.endsWith("/")) { normalized = path.substring(0, path.length() - 1); }
+    let start = 0;
+    for (let i = 0; i < patterns.length(); i = i + 1) {
+      if (patterns.codePointAt(i) == 124) {
+        if (this.matches(patterns.substring(start, i), normalized)) { return true; }
+        start = i + 1;
+      }
+    }
+    return false;
+  }
+}

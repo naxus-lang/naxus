@@ -15,6 +15,15 @@ class Loopback {
     return this.get.target(request, "127.0.0.1:" + port, end);
   }
 
+  document(): boolean {
+    let request = this.host.info("request", "");
+    let end = this.host.info("crlf", "");
+    if (request.contains(end + "Sec-Fetch-Dest: document" + end)) { return true; }
+    if (request.contains(end + "Sec-Fetch-Dest: ")) { return false; }
+    if (request.contains(end + "Accept: text/html")) { return true; }
+    return request.contains(end + "accept: text/html");
+  }
+
   reply(status: string, mime: string, body: string, mapUrl: string): void {
     let end = this.host.info("crlf", "");
     let header = "HTTP/1.1 " + status + end + "Content-Type: " + mime + "; charset=utf-8" + end;

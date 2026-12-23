@@ -19,6 +19,7 @@ class CheckedEffects {
       if (js) { return ""; }
       return "|os|";
     }
+    if (op.startsWith("js:")) { return "|runtime|"; }
     if (op == "argc") { return "|os|runtime|"; }
     if (op == "argv") { return "|os|runtime|"; }
     if (op == "application") { return "|os|heap|runtime|"; }
@@ -76,6 +77,7 @@ class CheckedEffects {
         if (missing != "") { return "requires " + missing + " (" + op + ")"; }
       }
       let call = op.startsWith("invoke:");
+      if (op.startsWith("listen:")) { call = true; }
       if (op.startsWith("borrow:")) { call = true; }
       let prefix = 7;
       if (op.startsWith("task:add:")) { call = true; prefix = 9; }

@@ -1,0 +1,51 @@
+import { SourceGraph } from '../../../source/source-graph.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+
+object JsBinding {
+  private index: int;
+
+  // Runtime symbols are identifiers from the SDK, never paths or JS expressions.
+  resolve(graph: SourceGraph, file: int, wrapper: Node): string {
+    if (graph.jsPackage(file) == false) { return ""; }
+    let method = graph.nodeAt(file, this.index);
+    if (graph.nodeAt(file, method.right).left >= 0) { return ""; }
+    let list = graph.nodeAt(file, wrapper.left);
+    if (list.left >= 0) { return ""; }
+    if (graph.wordAt(file, list.right) != "JsRuntime") { return ""; }
+    let attr = graph.nodeAt(file, list.right);
+    if (attr.left < 0) { return ""; }
+    let args = graph.nodeAt(file, attr.left).left;
+    if (args < 0) { return ""; }
+    let arg = graph.nodeAt(file, args);
+    if (arg.left >= 0) { return ""; }
+    let atom = graph.nodeAt(file, arg.right);
+    if (atom.kind != NodeKind.Atom) { return ""; }
+    if (graph.tokenAt(file, atom.token).kind != TokenKind.Identifier) { return ""; }
+    return "js:" + graph.wordAt(file, arg.right);
+  }
+
+  // Keep the resolved edge for dependency checking, without invoking it now.
+  handler(owner: string, nodes: List<Node>, syntax: BodySyntax, table: MemberTable,
+      members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    let arg = this.index;
+    let node = nodes[arg];
+    let error = "expected this.method with signature (): void";
+    if (node.kind != NodeKind.Field) { return syntax.fail(nodes, arg, error); }
+    if (nodes[node.left].kind != NodeKind.Atom) { return syntax.fail(nodes, arg, error); }
+    if (syntax.token(nodes[node.left].token).kind != TokenKind.This) { return syntax.fail(nodes, arg, error); }
+    let receiver = owner;
+    if (receiver == "") { receiver = "Object:App"; }
+    let scope = receiver + "." + syntax.word(nodes, arg);
+    let result = table.member(members, scope, "$");
+    if (result < 0) { return syntax.fail(nodes, arg, error); }
+    if (members[result].typeName != "void") { return syntax.fail(nodes, arg, error); }
+    return operators.emit(out, "void", "listen:" + scope.substring(7, scope.length()) + "$", -1, -1);
+  }
+}

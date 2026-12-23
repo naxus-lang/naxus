@@ -32,6 +32,14 @@ object SourceGraph {
   private tokenStarts: List<int>;
   private nodeStarts: List<int>;
 
+  // Set only for the installed SDK on JS requests, never for user modules.
+  private jsPackages: string;
+  enableJs(packages: string): void { this.jsPackages = packages + "/@naxus/"; }
+  jsPackage(file: int): boolean {
+    if (this.jsPackages == "") { return false; }
+    return this.paths[file].startsWith(this.jsPackages);
+  }
+
   // Optional instruction to locate when replaying a failed lowering.
   private probe: int;
   locate(index: int): void { this.probe = index; }

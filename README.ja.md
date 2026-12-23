@@ -23,10 +23,13 @@ python3 -B compiler/scripts/bootstrap/build-workspace.py "$SEED" "$DEST"
 python3 -B compiler/scripts/bootstrap/test-workspace.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-driver.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-browser.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 ```
 
 [JavaScript のサンプル](compiler/examples/js/README.md)では、アプリの `naxus.toml` で `target = "js"` を指定し、文字列の連結と出力を含む ES Module を生成します。
+
+[ブラウザのサンプル](compiler/examples/browser/README.md)では単一の `main.mjs` を HTML から直接読み込みます。`test-browser.py` は Chrome または Chromium をヘッドレスで実行します。必要に応じて環境変数 `CHROME` に実行ファイルを指定してください。`test-js.py` では同じ検索処理を Native と JS（照合用 Node.js）で確認します。
 
 ルートでの `check`、`build`、`test` は対象のあるパッケージを依存順に実行します。`--package pm...` は pm と依存先、`--package ...compiler` は compiler と依存元を選びます。`--package` を繰り返すと選択結果をまとめます。コマンドの前に `--dry` を付けると実行順だけを表示します。
 

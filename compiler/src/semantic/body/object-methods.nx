@@ -1,3 +1,4 @@
+import { JsBinding } from './calls/js-binding.nx';
 import { ScalarBodies } from './scalar-bodies.nx';
 import { CheckedBodies } from './checked-bodies.nx';
 import { BodySyntax } from './body-syntax.nx';
@@ -473,6 +474,20 @@ class ObjectMethods {
         let contextual = this.signature(graph, signatures, cache, id, owner, source, tokens, nodes, i, fields, members, dependencies, objectImports, service, values);
         if (contextual < 0) { return false; }
         if (contextual > 0) { reusable = false; }
+        if (ordinal > 0) {
+          let wrapper = nodes[declarations[ordinal - 1]];
+          if (wrapper.kind == NodeKind.Decorated) {
+            if (wrapper.right == i) {
+              // A matched SDK declaration consumes its wrapper as well.
+              let binding = new JsBinding { index: i };
+              let operation = binding.resolve(graph, id, wrapper);
+              if (operation != "") {
+                kind = operation;
+                ordinal = ordinal - 1;
+              }
+            }
+          }
+        }
       }
       if (item.kind == NodeKind.Decorated) {
         if (item.right != entryIndex) {

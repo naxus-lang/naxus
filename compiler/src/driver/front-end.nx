@@ -80,7 +80,7 @@ class FrontEnd {
 
   request(entry: string, packages: string, options: List<string>, syntax: SyntaxCache, values: List<CheckedValue>, command: string, file: string, cursor: int, mode: string): FrontResult {
     let graph = new SourceGraph {
-      probe: -1,
+      jsPackages: "", probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
@@ -162,6 +162,7 @@ class FrontEnd {
     if (check) {
       let contracts = new List<DependencyContract> {};
       let js = this.config.javascript(options);
+      if (js) { graph.enableJs(packages); }
       if (this.requirements.collect(graph, js, contracts) == false) { this.renderer.render(graph); return this.finished(1); }
       let workers = this.config.number(this.config.get(options, "/workers", "1"), 64);
       if (timed) { start = this.host.info("clock", ""); }

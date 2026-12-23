@@ -91,6 +91,8 @@ class JsEmitter {
     // Keep their initialization separate from both method bodies and the entry.
     let state = "";
     let code = "";
+    let helpers = "";
+    let linked = "|";
     let division = false;
     let decimals = false;
     let pad = "  ";
@@ -163,6 +165,23 @@ class JsEmitter {
         if (op == "loop") { line = "while (true) {"; }
         if (op == "test") { line = "if (!(" + b + ")) break;"; }
         if (op == "repeat") { line = "}"; }
+        if (op.startsWith("listen:")) {
+          let target = this.method(values, op);
+          if (target < 0) { return this.unsupported(i); }
+          name = "m" + ids.decimal(target);
+          known = true;
+        }
+        if (op.startsWith("js:")) {
+          let symbol = op.substring(3, op.length());
+          if (linked.contains("|" + symbol + "|") == false) {
+            let source = this.helper(symbol);
+            if (source == "") { return this.unsupported(i); }
+            helpers = helpers + source + lf;
+            linked = linked + symbol + "|";
+          }
+          let call = symbol + "(" + this.arguments(values, names, v.right) + ")";
+          if (v.typeName == "void") { line = call + ";"; } else { expr = call; }
+        }
         if (op.startsWith("invoke:")) {
           let target = this.method(values, op);
           if (target < 0) { return this.unsupported(i); }
@@ -196,6 +215,7 @@ class JsEmitter {
     if (shifts) { code = this.helper("shift") + code; }
     if (division) { code = this.helper("divide") + code; }
     if (decimals) { code = this.helper("format-double") + code; }
+    if (helpers != "") { code = helpers + code; }
     if (state != "") { code = state + code; }
     return new JsOutput { module: code + end, unsupported: -1 };
   }

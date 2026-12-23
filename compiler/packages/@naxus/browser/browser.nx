@@ -1,0 +1,20 @@
+// SDK declarations. Only referenced bindings contribute code to the ES module.
+class Browser {
+  @JsRuntime(nxInputValue)
+  inputValue(id: string): string {}
+
+  @JsRuntime(nxSetValue)
+  setValue(id: string, value: string): void {}
+
+  @JsRuntime(nxSetText)
+  setText(id: string, value: string): void {}
+
+  @JsRuntime(nxSetText)
+  setInt(id: string, value: int): void {}
+
+  @JsRuntime(nxOnInput)
+  onInput(id: string, handler: JsHandler): void {}
+
+  @JsRuntime(nxOnClick)
+  onClick(id: string, handler: JsHandler): void {}
+}

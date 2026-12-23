@@ -1,10 +1,11 @@
-"""Exercise M26.1.1–3 through the public self-hosted SDK, including workspace dispatch."""
+"""Exercise M26.1.1–4 through the public self-hosted SDK, including workspace dispatch."""
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from js_modules import verify_modules
+from js_browser import verify_browser_bindings
 
 
 def verify(sdk, folder):
@@ -367,6 +368,7 @@ def sdk_inputs(installed, w):
 
 if __name__ == '__main__':
     verify_modules(Path(sys.argv[1]).resolve())
+    verify_browser_bindings(Path(sys.argv[1]).resolve())
     with TemporaryDirectory(prefix='naxus-js-') as tmp:
         verify(Path(sys.argv[1]).resolve(), Path(tmp).resolve())
     with TemporaryDirectory(prefix='naxus-js-inputs-') as tmp:

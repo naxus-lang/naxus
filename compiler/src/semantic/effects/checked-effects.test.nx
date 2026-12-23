@@ -16,6 +16,7 @@ class CheckedEffectsTest {
     Expect.equal(this.effects.needs("binary", false), "");
     Expect.equal(this.effects.needs("log", false), "|os|");
     Expect.equal(this.effects.needs("log", true), "");
+    Expect.equal(this.effects.needs("js:nxOnInput", true), "|runtime|");
     Expect.equal(this.effects.needs("c:call:read", false), "|os|heap|runtime|");
     Expect.equal(this.effects.display("Worker.work$.int"), "Worker.work");
   }

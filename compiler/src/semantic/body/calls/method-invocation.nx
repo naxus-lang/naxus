@@ -53,6 +53,9 @@ object MethodInvocation {
       }
       return syntax.fail(nodes, index, "method requires an explicit return type " + text);
     }
+    if (members[method].typeName.startsWith("js:")) {
+      return ops.emit(out, members[result].typeName, members[method].typeName, target, chain);
+    }
     let operation = "invoke:";
     if (members[result].typeName == kind) { operation = "borrow:"; }
     return ops.emit(out, members[result].typeName, operation + scope.substring(7, scope.length()) + suffix, target, chain);

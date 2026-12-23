@@ -1,0 +1,25 @@
+import { Browser } from '@naxus/browser/browser';
+import { Search } from './search.nx';
+
+class App {
+  constructor(private browser: Browser, private search: Search) {}
+
+  render(): void {
+    let query = this.browser.inputValue("query");
+    this.browser.setText("term", query);
+    this.browser.setInt("total", this.search.sum(query));
+  }
+
+  clear(): void {
+    this.browser.setValue("query", "");
+    this.render();
+  }
+
+  @Requires("runtime")
+  run() {
+    this.browser.onInput("query", this.render);
+    this.browser.onClick("clear", this.clear);
+    this.render();
+    return 0.0;
+  }
+}

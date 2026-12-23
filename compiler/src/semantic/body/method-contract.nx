@@ -28,7 +28,10 @@ object MethodContract {
     }
     if (nodes[item.left].token >= 0) { return false; }
     let declaration = table.member(members, this.owner, syntax.word(nodes, index));
-    if (declaration >= 0) { if (members[declaration].typeName == "callback") { return false; } }
+    if (declaration >= 0) {
+      if (members[declaration].typeName == "callback") { return false; }
+      if (members[declaration].typeName.startsWith("js:")) { return false; }
+    }
     return true;
   }
 

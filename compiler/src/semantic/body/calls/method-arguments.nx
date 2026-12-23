@@ -1,3 +1,4 @@
+import { JsBinding } from './js-binding.nx';
 import { ArgumentCursor } from './argument-cursor.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { Node } from '../../../syntax/ast/node.nx';
@@ -22,14 +23,33 @@ object MethodArguments {
   next(value: int, target: int, request: EvaluationRequest, owner: string, declaration: int,
       nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>,
       operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
-    if (members[this.method].typeName != "method") {
-      return this.special(value, request, owner, nodes, syntax, table, members, operators, out);
+    let kind = members[this.method].typeName;
+    if (kind != "method") {
+      if (kind.startsWith("js:") == false) {
+        return this.special(value, request, owner, nodes, syntax, table, members, operators, out);
+      }
     }
     if (value < 0) {
       this.count = this.args.begin(nodes[this.index].right, nodes, syntax);
+      if (kind != "method") {
+        let signature = members[this.method - 1];
+        if (this.count != signature.position) {
+          return request.done(syntax.fail(nodes, this.index, "invalid argument count for " + members[this.method].name));
+        }
+      }
     } else { this.push(value, operators, out); }
     let arg = this.args.take();
-    if (arg >= 0) { return request.expr(arg); }
+    if (arg >= 0) {
+      if (kind == "method") { return request.expr(arg); }
+      if (this.args.position() != 0) { return request.expr(arg); }
+      // SDK signatures are not overloaded. Only a final JsHandler accepts a method reference.
+      if (members[this.method - 1].name.endsWith(".JsHandler") == false) { return request.expr(arg); }
+      let binding = new JsBinding { index: arg };
+      let handler = binding.handler(owner, nodes, syntax, table, members, operators, out);
+      if (handler < 0) { return request.done(-1); }
+      this.suffix = this.suffix + ".JsHandler";
+      this.chain = operators.emit(out, "void", "argument", handler, this.chain);
+    }
     return request.done(this.finish(target, this.count, owner, declaration, nodes, syntax, table, members, operators, out));
   }
 

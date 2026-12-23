@@ -1,0 +1,9 @@
+class Search {
+  sum(query: string): int {
+    let total = 0;
+    if ("東京".contains(query)) { total = total + 10; }
+    if ("京都".contains(query)) { total = total + 20; }
+    if ("大阪".contains(query)) { total = total + 40; }
+    return total;
+  }
+}

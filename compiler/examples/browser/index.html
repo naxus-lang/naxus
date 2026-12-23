@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>都市別の得点検索</title>
+<link rel="icon" href="data:,">
+<main>
+  <h1>都市別の得点検索</h1>
+  <p>東京 10点、京都 20点、大阪 40点</p>
+  <label>都市名 <input id="query" autocomplete="off"></label>
+  <button id="clear" type="button">クリア</button>
+  <p>検索語「<span id="term"></span>」の合計は <output id="total" for="query"></output> 点です。</p>
+</main>
+<script type="module" src="./out/debug/main.mjs"></script>
+</html>

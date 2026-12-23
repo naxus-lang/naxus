@@ -1,0 +1,208 @@
+import { ViewPlan } from '../../template/view-plan.nx';
+import { ViewPart } from '../../template/view-part.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { NativeBindings } from '../../semantic/body/native-bindings.nx';
+import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
+import { JsLiteral } from './js-literal.nx';
+
+// Input and handler identities are resolved before lowering. Never interpolate
+// raw expressions or source identifiers into JavaScript.
+class JsViews {
+  constructor(private literal: JsLiteral, private types: NativeBindings) {}
+
+  id(n: int): string {
+    let numbers = new IntegerLiteral { text: "" };
+    return numbers.decimal(n);
+  }
+
+  owner(plan: ViewPlan, op: string): int {
+    if (plan.entry() < 0) { return -1; }
+    let start = 7;
+    if (op.startsWith("static:Object:")) { start = 14; }
+    let end = op.indexOf(".");
+    if (end <= start) { return -1; }
+    return plan.named(op.substring(start, end));
+  }
+
+  slot(plan: ViewPlan, owner: int, name: string): string {
+    let item = plan.item(owner);
+    if (item.component) { return "c." + name; }
+    return "c.scopes.s" + this.id(item.scope) + "." + name;
+  }
+
+  lookup(values: List<CheckedValue>, key: string): int {
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].op == key) { return i; }
+    }
+    return -1;
+  }
+
+  field(plan: ViewPlan, values: List<CheckedValue>, f: int, name: string): string {
+    let key = "static:Object:" + plan.item(plan.find(f)).name + "." + name;
+    return "v" + this.id(this.lookup(values, key));
+  }
+
+  method(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, f: int, n: int): string {
+    let suffix = "$";
+    let sig = g.nodeAt(f, g.nodeAt(f, n).left);
+    let args = "";
+    for (let k = sig.left; k >= 0; k = g.nodeAt(f, k).left) {
+      let param = g.nodeAt(f, g.nodeAt(f, k).right);
+      args = "." + this.types.typeName(g.source(f), g.tokens(f), g.nodes(f), param.left) + args;
+    }
+    let key = "method:" + plan.item(plan.find(f)).name + "." + g.wordAt(f, n) + suffix + args;
+    return "m" + this.id(this.lookup(values, key));
+  }
+
+  operand(token: string, ty: string): string {
+    if (ty == "operator") {
+      if (token == "==") { return " === "; }
+      if (token == "!=") { return " !== "; }
+      if (token == ",") { return ", "; }
+      if (token == ">") { return " > "; }
+      if (token == ">=") { return " >= "; }
+      if (token == "<") { return " < "; }
+      return " <= ";
+    }
+    if (token == "$event") { return "e"; }
+    if (ty == "int") { return "BigInt.asIntN(64, BigInt(" + this.literal.quote(token) + "))"; }
+    if (token == "true") { return "true"; }
+    if (token == "false") { return "false"; }
+    let quote = token.codePointAt(0);
+    let quoted = quote == 34;
+    if (quote == 39) { quoted = true; }
+    if (quoted) { return this.literal.quote(token.substring(1, token.length() - 1)); }
+    return "[" + this.literal.quote(token) + "]";
+  }
+
+  expr(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, p: ViewPart): string {
+    let result = "";
+    let text = g.source(p.html);
+    let limit = p.limit;
+    if (p.kind == "event") { limit = limit - 1; }
+    for (let i = p.first; i < limit; i = i + 1) {
+      let u = plan.use(i);
+      let token = text.substring(u.start, u.end);
+      if (u.source == p.file) {
+        result = result + "c." + this.field(plan, values, p.file, token);
+      } else {
+        if (u.source == p.html) {
+          let ref = p.index;
+          for (let k = 0; k < plan.length(); k = k + 1) {
+            let item = plan.part(k);
+            if (item.file == p.file) { if (item.index == u.declaration) { ref = item.owner; } }
+          }
+          result = result + "n" + this.id(ref);
+        } else {
+          result = result + this.operand(token, u.typeName);
+        }
+      }
+    }
+    if (p.kind == "event") {
+      let method = this.method(g, plan, values, p.file, plan.use(limit).declaration);
+      if (result != "") { result = ", " + result; }
+      return "e => " + method + "(c" + result + ")";
+    }
+    return result;
+  }
+
+  child(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, p: ViewPart): string {
+    let inputs = "";
+    let outputs = "";
+    for (let j = 0; j < plan.length(); j = j + 1) {
+      let b = plan.part(j);
+      if (b.file == p.file) {
+        if (b.owner == p.index) {
+          if (b.kind != "literal") {
+            let key = this.field(plan, values, p.child, b.name);
+            let value = this.expr(g, plan, values, b);
+            if (b.kind == "fixed") { value = this.literal.quote(b.value); }
+            if (b.kind == "event") { outputs = outputs + key + ": nxHandle(c, " + value + "),"; }
+            else { inputs = inputs + key + ": " + value + ","; }
+          }
+        }
+      }
+    }
+    return "nxChild(c, n" + this.id(p.index) + ", view" + this.id(p.child) + ", () => ({" + inputs + "}), {" + outputs + "});";
+  }
+
+  dom(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, f: int, lf: string): string {
+    let nodes = "";
+    let bindings = "";
+    let children = "";
+    let base = -1;
+    for (let j = 0; j < plan.length(); j = j + 1) {
+      let p = plan.part(j);
+      if (p.file == f) {
+        if (base < 0) { base = j; }
+        let parent = "c.host";
+        let child = false;
+        if (p.owner >= 0) {
+          parent = "n" + this.id(p.owner);
+          if (plan.part(base + p.owner).child >= 0) { child = true; }
+        }
+        let name = "n" + this.id(p.index);
+        let key = this.literal.quote(p.name);
+        if (p.kind == "element") {
+          nodes = nodes + "  const " + name + " = nxElement(" + parent + ", " + key + ");" + lf;
+          if (p.child >= 0) { children = children + "  " + this.child(g, plan, values, p) + lf; }
+        } else {
+          if (child == false) {
+            let value = this.expr(g, plan, values, p);
+            if (p.kind == "literal") { nodes = nodes + "  " + parent + ".append(" + this.literal.quote(p.value) + ");" + lf; }
+            if (p.kind == "fixed") { nodes = nodes + "  " + parent + ".setAttribute(" + key + ", " + this.literal.quote(p.value) + ");" + lf; }
+            if (p.kind == "text") {
+              nodes = nodes + "  const " + name + " = " + parent + ".appendChild(document.createTextNode(''));" + lf;
+              bindings = bindings + "  " + name + ".data = String(" + value + ");" + lf;
+            }
+            if (p.kind == "property") { bindings = bindings + "  " + parent + "[" + key + "] = " + value + ";" + lf; }
+            if (p.kind == "attribute") { bindings = bindings + "  " + parent + ".setAttribute(" + key + ", " + value + ");" + lf; }
+            if (p.kind == "event") { bindings = bindings + "  nxListen(c, " + parent + ", " + key + ", " + value + ");" + lf; }
+          }
+        }
+      }
+    }
+    return nodes + bindings + children;
+  }
+
+  emit(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, initial: List<string>, lf: string): string {
+    let code = "";
+    for (let k = 0; k < plan.count(); k = k + 1) {
+      let view = plan.item(k);
+      let f = view.file;
+      if (plan.enabled(f)) {
+        code = code + "function view" + this.id(f) + "(c, inputs, outputs) {" + lf;
+        if (view.scope >= 0) {
+          code = code + "  c.scopes = {...c.scopes, s" + this.id(view.scope) + ": {owner: c}};" + lf;
+        }
+        let connect = "";
+        for (let i = 0; i < initial.length(); i = i + 1) {
+          if (initial[i] != "") {
+            let owner = this.owner(plan, values[i].op);
+            let item = plan.item(owner);
+            let include = item.file == f;
+            if (item.component == false) { if (item.scope == view.scope) { include = true; } }
+            if (include) {
+              let name = "v" + this.id(i);
+              code = code + "  " + this.slot(plan, owner, name) + " = " + initial[i] + ";" + lf;
+              if (values[i].typeName.startsWith("EventEmitter:")) {
+                connect = connect + "  if (outputs." + name + ") c." + name + ".subscribe(c, outputs." + name + ");" + lf;
+              }
+            }
+          }
+        }
+        let prefix = "method:" + view.name + ".";
+        let changes = this.lookup(values, prefix + "onChanges$");
+        let init = this.lookup(values, prefix + "onInit$");
+        let destroy = this.lookup(values, prefix + "onDestroy$");
+        if (changes >= 0) { code = code + "  c.change = m" + this.id(changes) + ";" + lf; }
+        if (destroy >= 0) { code = code + "  c.destroy = m" + this.id(destroy) + ";" + lf; }
+        code = code + connect + "  nxInputs(c, inputs, true);" + lf;
+        if (init >= 0) { code = code + "  m" + this.id(init) + "(c);" + lf; }
+        code = code + this.dom(g, plan, values, f, lf) + "}" + lf;
+      }
+    }
+    return code + "const nxRoot = view" + this.id(plan.entry()) + ";" + lf;
+  }
+}

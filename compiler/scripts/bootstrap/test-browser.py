@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from time import perf_counter
 
+import component_browser
 from js_browser import CASES, PROFILES, cli, sample
 
 # Observe writes before module evaluation. A duplicate render could otherwise
@@ -62,7 +63,7 @@ class Fixture(BaseHTTPRequestHandler):
         pass
 
 
-def run(chrome, server, work, profile, test, expected_error='', action=SEARCH):
+def run(chrome, server, work, profile, test, expected_error='', action=SEARCH, before='', after='', observe=''):
     url = f'/out/{profile}/main.mjs'
     page = (work / 'index.html').read_text().replace('/debug/', f'/{profile}/')
     assert page.count('<script') == 1 and f'<script type="module" src=".{url}"></script>' in page
@@ -86,9 +87,9 @@ window.addEventListener("load", () => {{
 }});
 </script>'''
     # Capture initial mutation records before the first task. The application
-    # itself is the unmodified output of the SDK.
-    page = page.replace('<script type="module"', OBSERVE + '<script type="module"') + check
-    server.files = {'/': ('text/html', page.encode()), url: ('text/javascript', (work / url[1:]).read_bytes())}
+    # itself is unmodified except for explicit lifecycle instrumentation.
+    page = page.replace('<script type="module"', OBSERVE + observe + '<script type="module"') + check
+    server.files = {'/': ('text/html', page.encode()), url: ('text/javascript', before.encode() + (work / url[1:]).read_bytes() + after.encode())}
     with TemporaryDirectory(prefix='naxus-chrome-') as folder:
         started = perf_counter()
         result = subprocess.run([chrome, '--headless', '--disable-background-networking', '--disable-sync',
@@ -97,7 +98,7 @@ window.addEventListener("load", () => {{
                                  f'http://127.0.0.1:{server.server_port}/'],
                                 capture_output=True, timeout=35, text=True)
         assert result.returncode == 0 and '<body data-result="passed">' in result.stdout, (
-            test, result.stdout[:950], result.stderr[-500:])
+            test, result.stdout[result.stdout.find('<body'):][:950], result.stderr[-500:])
         print(profile, test, 'passed', len(server.files[url][1]), 'B',
               round(1000 * (perf_counter() - started), 1), 'ms including Chrome process')
 
@@ -149,6 +150,7 @@ if __name__ == '__main__':
         worker.start()
         try:
             verify(args.sdk.resolve(), args.chrome, Path(tmp).resolve() / 'app', server)
+            component_browser.verify(args.sdk.resolve(), args.chrome, Path(tmp).resolve() / 'components', server, run)
         finally:
             server.shutdown()
             worker.join()

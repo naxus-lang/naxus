@@ -1,0 +1,45 @@
+import { SearchService } from './search-service.nx';
+import { SearchEvents } from './search-events.nx';
+
+@Component({
+  selector: "app-search-input",
+  templateUrl: "./search-input.html"
+})
+class SearchInputComponent {
+  @Input({ required: true })
+  value: string;
+
+  @Input()
+  disabled: boolean = false;
+
+  @Output()
+  searched: EventEmitter<string> = new EventEmitter<string>();
+
+  draft: string = "";
+  received: int = 0;
+
+  constructor(private service: SearchService, private events: SearchEvents) {}
+
+  onChanges(): void {
+    this.draft = this.value;
+  }
+
+  onInit(): void {
+    this.events.updated().subscribe(this, n => this.record(n));
+  }
+
+  record(n: int): void {
+    this.received = this.received + 1;
+  }
+
+  change(value: string): void {
+    this.draft = value;
+    this.searched.emit(value);
+  }
+
+  report(): void {
+    console.log(this.service.total());
+    console.log(this.draft);
+    console.log(this.received);
+  }
+}

@@ -390,15 +390,15 @@ fi
         server.wait(timeout=5)
 
 
-def template_edits(sdk, tmp):
-    app = tmp / 'templates'
-    shutil.copytree(Path(__file__).resolve().parents[2] / 'examples/templates', app,
+def template_edits(sdk, tmp, name='templates'):
+    app = tmp / name
+    shutil.copytree(Path(__file__).resolve().parents[2] / 'examples' / name, app,
                     ignore=shutil.ignore_patterns('out', '.naxus'))
     (app / 'index.html').write_text('<!doctype html><body></body>')
     html = app / 'features/search/search.html'
     valid = html.read_text()
     html.unlink()
-    log = tmp / 'templates.log'
+    log = tmp / (name + '.log')
     env = dict(os.environ, PATH='/usr/bin:/bin')
     cli = sdk / 'bin/naxus'
     with log.open('w') as output:
@@ -427,6 +427,18 @@ def template_edits(sdk, tmp):
         assert valid not in mapping['sourcesContent']
         subprocess.run([cli, 'build', '--release'], cwd=app, env=env, check=True)
         assert js == (app / 'out/release/main.mjs').read_bytes() == (app / 'out/debug/main.mjs').read_bytes()
+        assert all(token not in js for token in (b'sourceMappingURL', b'__naxus', b'location.reload', str(tmp).encode()))
+        if name == 'components':
+            html.write_text(valid.replace('="first"', '="1"'))
+            until(lambda: 'expected string, got int' in log.read_text())
+            assert get(path) == (url, js)
+            html.write_text(valid.replace('都市名検索', '都道府県検索'))
+            until(lambda: 'Reload 2' in log.read_text())
+            new_url, new_js = get(path)
+            assert new_url == '/__naxus/2/main.mjs.map' and new_js != js
+            assert '都道府県検索'.encode() in new_js
+            print('Mounted search: HTML reload, preservation on error, Source Map header and JS equality passed')
+            return
         html.write_text('<input [value]="count">')
         until(lambda: 'expected string, got int' in log.read_text())
         assert 'search.html\n1\n17\n' in log.read_text(), log.read_text()
@@ -453,3 +465,4 @@ if __name__ == '__main__':
         verify(options.sdk.resolve(), options.chrome, Path(tmp).resolve())
         save_during_build(options.sdk.resolve(), Path(tmp).resolve())
         template_edits(options.sdk.resolve(), Path(tmp).resolve())
+        template_edits(options.sdk.resolve(), Path(tmp).resolve(), 'components')

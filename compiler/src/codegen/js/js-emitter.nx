@@ -1,3 +1,7 @@
+import { JsLiteral } from './js-literal.nx';
+import { JsViews } from './js-views.nx';
+import { ViewPlan } from '../../template/view-plan.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
 import { JsOutput } from './js-output.nx';
 import { JsText } from './js-text.nx';
 import { Files } from '@naxus/io/files';
@@ -7,28 +11,9 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 import { Host } from '../../native/host.nx';
 
 class JsEmitter {
-  constructor(private files: Files, private host: Host, private scalar: JsScalar) {}
+  constructor(private literal: JsLiteral, private views: JsViews, private files: Files, private host: Host, private scalar: JsScalar) {}
 
-  // Checked string values are already decoded. Escape only for JS syntax.
-  quote(text: string): string {
-    let digits = "0123456789abcdef";
-    let out = '"';
-    let start = 0;
-    for (let i = 0; i < text.length(); i = i + 1) {
-      let c = text.codePointAt(i);
-      let escape = "";
-      if (c < 32) { escape = "\u00" + digits.substring(c / 16, c / 16 + 1) + digits.substring(c % 16, c % 16 + 1); }
-      if (c == 34) { escape = '\"'; }
-      if (c == 92) { escape = "\\"; }
-      if (c == 8232) { escape = "\u2028"; }
-      if (c == 8233) { escape = "\u2029"; }
-      if (escape != "") {
-        out = out + text.substring(start, i) + escape;
-        start = i + 1;
-      }
-    }
-    return out + text.substring(start, text.length()) + '"';
-  }
+  quote(text: string): string { return this.literal.quote(text); }
 
   method(values: List<CheckedValue>, op: string): int {
     let key = "method:" + op.substring(7, op.length());
@@ -66,7 +51,7 @@ class JsEmitter {
     return new JsOutput { module: "", unsupported: index };
   }
 
-  emit(values: List<CheckedValue>, root: int, positions: boolean, events: string): JsOutput {
+  emit(values: List<CheckedValue>, root: int, positions: boolean, events: string, graph: SourceGraph, plan: ViewPlan): JsOutput {
     if (root + 1 != values.length()) { return this.unsupported(root); }
     let lf = this.host.line();
     let main = "function main() {" + lf;
@@ -94,6 +79,10 @@ class JsEmitter {
     let code = "";
     let helpers = "";
     let linked = "|";
+    let initial = new List<string> {};
+    let mounted = plan.entry() >= 0;
+    let channels = false;
+    let instance = false;
     let division = false;
     let decimals = false;
     let pad = "  ";
@@ -109,6 +98,7 @@ class JsEmitter {
       let b = "";
       if (v.left >= 0) { if (v.left < i) { a = names[v.left]; } }
       if (v.right >= 0) { if (v.right < i) { b = names[v.right]; } }
+      let init = "";
       let known = true;
       let receiver = false;
       if (op == "self") { receiver = true; }
@@ -120,19 +110,37 @@ class JsEmitter {
             let valid = false;
             if (op.startsWith("static:")) { if (v.typeName.startsWith("List:")) { valid = true; } }
             if (events.contains("|" + v.typeName + "|")) { valid = true; }
+            if (plan.count() > 0) {
+              if (v.typeName.startsWith("EventEmitter:")) { valid = true; }
+              if (mounted) {
+                if (v.typeName == "Observable:int") { valid = true; }
+                if (op == "rx:subscribe:self") { valid = true; }
+              }
+            }
             if (valid == false) { return this.unsupported(i); }
           }
         }
         if (op.startsWith("method:")) {
           if (v.left >= 0) { return this.unsupported(i); }
           if (positions) { console.log("generated", i, code.length()); }
-          code = code + "function m" + id + "(" + this.parameters(values, i) + ") {" + lf;
+          let params = this.parameters(values, i);
+          instance = false;
+          if (mounted) {
+            let owner = this.views.owner(plan, op);
+            if (owner >= 0) {
+              if (params != "") { params = ", " + params; }
+              params = "c" + params;
+              if (plan.item(owner).component) { instance = true; }
+            }
+          }
+          code = code + "function m" + id + "(" + params + ") {" + lf;
         } else {
           if (op == "finish") {
             if (v.typeName != "void") {
               if (positions) { console.log("generated", i, code.length() + pad.length()); }
               code = code + pad + "return " + b + ";" + lf;
             }
+            instance = false;
             code = code + "}" + lf;
           } else { known = false; }
         }
@@ -143,8 +151,24 @@ class JsEmitter {
           if (v.typeName == "boolean") { zero = "false"; }
           if (v.typeName.startsWith("List:")) { zero = "[]"; }
           if (v.left >= 0) { zero = a; }
-          state = state + "let " + name + " = " + zero + ";" + lf;
+          if (v.typeName == "Observable:int") { zero = "nxChannel()"; channels = true; }
+          if (v.typeName.startsWith("EventEmitter:")) { zero = "nxChannel()"; channels = true; }
+          let owner = this.views.owner(plan, op);
+          if (owner < 0) { state = state + "let " + name + " = " + zero + ";" + lf; }
+          else {
+            init = zero;
+            name = this.views.slot(plan, owner, name);
+          }
           known = true;
+        }
+        if (op == "rx:emit") { line = a + ".next(" + b + ");"; }
+        if (mounted) {
+          if (op == "rx:next") { line = a + ".next(" + b + ");"; }
+          if (instance) {
+            if (op == "rx:input") { line = "const cb" + id + " = " + name + " => {"; }
+            if (op == "rx:callback") { name = "cb" + ids.decimal(v.left); line = "};"; }
+            if (op == "rx:subscribe:self") { line = a + ".subscribe(c, " + b + ");"; }
+          }
         }
         if (op == "parameter") { known = true; }
         if (op == "argument") { known = true; }
@@ -191,6 +215,13 @@ class JsEmitter {
           let target = this.method(values, op);
           if (target < 0) { return this.unsupported(i); }
           name = "m" + ids.decimal(target);
+          let owner = this.views.owner(plan, op);
+          if (owner >= 0) {
+            let view = plan.item(owner);
+            let context = "c";
+            if (view.component == false) { context = "c.scopes.s" + ids.decimal(view.scope) + ".owner"; }
+            name = "nxBound(" + context + ", " + name + ")";
+          }
           known = true;
         }
         if (op.startsWith("js:")) {
@@ -207,7 +238,14 @@ class JsEmitter {
         if (op.startsWith("invoke:")) {
           let target = this.method(values, op);
           if (target < 0) { return this.unsupported(i); }
-          let call = "m" + ids.decimal(target) + "(" + this.arguments(values, names, v.right) + ")";
+          let args = this.arguments(values, names, v.right);
+          if (mounted) {
+            if (this.views.owner(plan, op) >= 0) {
+              if (args != "") { args = ", " + args; }
+              args = "c" + args;
+            }
+          }
+          let call = "m" + ids.decimal(target) + "(" + args + ")";
           if (v.typeName == "void") { line = call + ";"; } else { expr = call; }
         }
         if (expr != "") { line = "const " + name + " = " + expr + ";"; }
@@ -224,6 +262,7 @@ class JsEmitter {
         }
         names.add(name);
       }
+      if (mounted) { initial.add(init); }
     }
     if (entry == limit) { code = code + main; }
     if (status) {
@@ -241,6 +280,8 @@ class JsEmitter {
     if (shifts) { code = this.helper("shift") + code; }
     if (division) { code = this.helper("divide") + code; }
     if (decimals) { code = this.helper("format-double") + code; }
+    if (mounted) { code = this.views.emit(graph, plan, values, initial, lf) + code; }
+    if (channels) { helpers = this.helper("nxChannel") + helpers; }
     if (helpers != "") { code = helpers + code; }
     if (state != "") { code = state + code; }
     if (positions) { console.log("prefix", code.length() - bodyLength); }

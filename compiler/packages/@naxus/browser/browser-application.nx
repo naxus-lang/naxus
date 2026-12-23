@@ -1,0 +1,8 @@
+// mount<T> resolves its root component at compile time. Only the host id crosses the JS boundary.
+class BrowserApplication {
+  @JsRuntime(nxMount)
+  mount(id: string): void {}
+
+  @JsRuntime(nxUnmount)
+  unmount(id: string): void {}
+}

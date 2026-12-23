@@ -224,8 +224,14 @@ def exercise(server, root, packages):
         html = page / "search.html"
         saved = "<p>{{ query }}</p>"
         html.write_text(saved)
-        source = '@Component({templateUrl:"./search.html"}) class App { query: string = ""; run(){return 0.0;} }'
-        assert not opened(entry, source)
+        (page / "search-field.nx").write_text(
+            '@Component({selector:"app-field", templateUrl:"./field.html"}) '
+            'class SearchField { @Input({required:true}) value: string; }')
+        (page / "field.html").write_text('<p>{{ value }}</p>')
+        source = ("import { SearchField } from './search-field.nx';\n"
+                  '@Component({templateUrl:"./search.html"}) class App { query: string = ""; run(){return 0.0;} }')
+        issues = opened(entry, source)
+        assert not issues, issues
         text = "<p>京</p>\r\n<p>京𠮷 {{ query }} / {{ qurey }}</p>"
         send("textDocument/didOpen", dict(textDocument=dict(
             uri=html.as_uri(), text=text, languageId="html", version=1)))
@@ -238,7 +244,19 @@ def exercise(server, root, packages):
         send("textDocument/didChange", dict(textDocument=dict(uri=html.as_uri(), version=2),
                                            contentChanges=[dict(text=text.replace("qurey", "query"))]))
         assert not wait(html) and html.read_text() == saved
-        print("Template UTF-16 overlay and recovery passed")
+        text = '<p>京𠮷</p><app-field [value]="123"></app-field>'
+        diagnostics.pop(html.as_uri(), None)
+        send("textDocument/didChange", dict(textDocument=dict(uri=html.as_uri(), version=3),
+                                           contentChanges=[dict(text=text)]))
+        issue = wait(html)[0]
+        column = len(text.split("123")[0].encode("utf-16-le")) // 2
+        assert "expected string, got int" in issue["message"], issue
+        assert issue["range"]["start"] == dict(line=0, character=column), issue
+        diagnostics.pop(html.as_uri(), None)
+        send("textDocument/didChange", dict(textDocument=dict(uri=html.as_uri(), version=4),
+                                           contentChanges=[dict(text=text.replace("123", "query"))]))
+        assert not wait(html) and html.read_text() == saved
+        print("Template and child input UTF-16 overlay and recovery passed")
     send("shutdown", None, True)
     send("exit", None)
 

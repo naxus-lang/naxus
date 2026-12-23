@@ -1,0 +1,8 @@
+// Declaration identity is the file, even for equal selectors in distinct features.
+struct ViewType {
+  file: int;
+  name: string;
+  selector: string;
+  scope: int;
+  component: boolean;
+}

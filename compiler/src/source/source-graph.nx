@@ -156,6 +156,11 @@ object SourceGraph {
     }
   }
 
+  // Consume checked component metadata on this request's private syntax only.
+  replaceNode(file: int, index: int, node: Node): void {
+    this.allNodes[this.nodeStarts[file] + index] = node;
+  }
+
   totalNodes(): int { return this.allNodes.length(); }
 
   lastNode(file: int): int {
@@ -362,6 +367,8 @@ object SourceGraph {
     }
     return names;
   }
+  componentCount(): int { return this.templateOwners.length(); }
+  componentFile(i: int): int { return this.templateOwners[i]; }
   component(file: int): boolean {
     for (let i = 0; i < this.templateOwners.length(); i = i + 1) {
       if (this.templateOwners[i] == file) { return true; }

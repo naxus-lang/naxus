@@ -1,3 +1,4 @@
+import { ViewPlan } from './view-plan.nx';
 import { SourceGraph } from '../source/source-graph.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { TokenKind } from '../syntax/lexer/token-kind.nx';
@@ -33,9 +34,16 @@ class TemplateChecker {
     }
   }
 
-  check(g: SourceGraph, f: int, tree: TemplateTree, browser: BrowserTypes): boolean {
+  check(g: SourceGraph, f: int, tree: TemplateTree, browser: BrowserTypes, plan: ViewPlan): boolean {
     let scope = new TemplateScope { names: new List<TemplateSymbol> {}, methods: new List<TemplateSymbol> {} };
     this.declarations(g, f, scope);
+    let children = new List<int> {};
+    for (let i = 0; i < tree.count(); i = i + 1) {
+      let target = -1;
+      let p = tree.part(i);
+      if (p.kind == "element") { target = plan.child(g, f, tree.name(i)); }
+      children.add(target);
+    }
     // Element references are visible throughout their own lexical block.
     for (let i = 0; i < tree.count(); i = i + 1) {
       let p = tree.part(i);
@@ -49,23 +57,76 @@ class TemplateChecker {
     for (let i = 0; i < tree.count(); i = i + 1) {
       let p = tree.part(i);
       tree.range(p.value, p.valueEnd);
-      if (this.binding(g, f, tree, i, scope, browser) == false) {
+      if (this.binding(g, f, tree, i, scope, browser, plan, children) == false) {
         this.diagnostics.error(g, tree.id(), tree.location(), tree.message());
         return false;
+      }
+    }
+    plan.save(f, tree, children);
+    return true;
+  }
+
+  childInput(t: TemplateTree, i: int, target: int, plan: ViewPlan): boolean {
+    for (let k = 0; k < plan.size(); k = k + 1) {
+      let b = plan.binding(k);
+      if (b.file == target) {
+        if (b.required) {
+          let found = false;
+          for (let j = i + 1; j < t.count(); j = j + 1) {
+            let p = t.part(j);
+            if (p.owner == i) {
+              if (p.kind == "property") { if (t.name(j) == b.name) { found = true; } }
+              if (p.kind == "fixed") { if (t.name(j) == b.name) { found = true; } }
+            }
+          }
+          if (found == false) { return t.fail(t.part(i).key, "missing required input " + b.name); }
+        }
       }
     }
     return true;
   }
 
-  binding(g: SourceGraph, f: int, t: TemplateTree, i: int, scope: TemplateScope, browser: BrowserTypes): boolean {
+  binding(g: SourceGraph, f: int, t: TemplateTree, i: int, scope: TemplateScope, browser: BrowserTypes, plan: ViewPlan, children: List<int>): boolean {
     let p = t.part(i);
     let kind = p.kind;
+    let child = -1;
+    if (p.owner >= 0) { child = children[p.owner]; }
+    if (child >= 0) {
+      let name = t.name(i);
+      if (kind == "literal") { t.range(p.value, p.valueEnd); t.skip(); if (t.code() < 0) { return true; } }
+      if (kind == "event") {
+        let n = plan.lookup(child, name);
+        if (n >= 0) {
+          if (plan.binding(n).output) { return this.expressions.handler(g, f, t, i, scope, browser, plan.binding(n).typeName); }
+        }
+        return t.fail(p.key, "unknown output " + name);
+      }
+      if (kind != "property") { if (kind != "fixed") { return t.fail(p.start, "expected child input or output"); } }
+      let k = plan.lookup(child, name);
+      if (k < 0) { return t.fail(p.key, "unknown input " + name); }
+      if (plan.binding(k).output) { return t.fail(p.key, "expected input " + name); }
+      for (let j = p.owner + 1; j < i; j = j + 1) {
+        if (t.name(j) == name) { return t.fail(p.key, "duplicate input " + name); }
+      }
+      let ty = "string";
+      if (kind == "property") {
+        ty = this.expressions.expression(g, f, t, i, scope, browser, "");
+        if (ty == "") { return false; }
+        if (t.code() >= 0) { return t.fail(t.cursor(), "unexpected token in expression"); }
+      }
+      let expected = plan.binding(k).typeName;
+      if (ty != expected) { return t.fail(p.value, name + " expected " + expected + ", got " + ty); }
+      return true;
+    }
     if (kind == "literal") { return true; }
     if (kind == "reference") { return true; }
     if (kind == "else") { return true; }
     if (kind == "empty") { return true; }
     let name = t.name(i);
     if (kind == "element") {
+      if (children[i] == -2) { return t.fail(p.key, "ambiguous component selector " + name); }
+      if (children[i] >= 0) { return this.childInput(t, i, children[i], plan); }
+      if (plan.item(plan.find(f)).selector == name) { return t.fail(p.key, "recursive component " + name); }
       if (browser.includes("element", name)) { return true; }
       return t.fail(p.key, "unsupported element " + name);
     }

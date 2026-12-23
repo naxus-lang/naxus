@@ -1,3 +1,8 @@
+import { ViewPlan } from '../template/view-plan.nx';
+import { ViewType } from '../template/view-type.nx';
+import { ViewBinding } from '../template/view-binding.nx';
+import { ViewPart } from '../template/view-part.nx';
+import { TemplateUse } from '../template/template-use.nx';
 import { Templates } from '../template/templates.nx';
 import { DependencyContract } from '../semantic/effects/dependency-contract.nx';
 import { CheckedEffects } from '../semantic/effects/checked-effects.nx';
@@ -160,6 +165,8 @@ class FrontEnd {
     }
     let result = -1;
     let preserve = false;
+    let views = new ViewPlan { types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
+      parts: new List<ViewPart> {}, uses: new List<TemplateUse> {}, active: new List<int> {}, root: -1 };
     if (check) {
       let contracts = new List<DependencyContract> {};
       let js = this.config.javascript(options);
@@ -173,7 +180,7 @@ class FrontEnd {
         }
       }
       if (this.requirements.collect(graph, js, contracts) == false) { this.renderer.render(graph); return this.finished(1); }
-      if (this.templates.check(graph, js, packages, options) == false) { this.renderer.render(graph); return this.finished(1); }
+      if (this.templates.check(graph, js, packages, options, views) == false) { this.renderer.render(graph); return this.finished(1); }
       let workers = this.config.number(this.config.get(options, "/workers", "1"), 64);
       if (timed) { start = this.host.info("clock", ""); }
       preserve = contracts.length() > 0;
@@ -193,7 +200,7 @@ class FrontEnd {
     let generated = "";
     let failure = -1;
     if (this.config.javascript(options)) {
-      let output = this.js.emit(values, result, graph.tracing(), graph.eventTypes());
+      let output = this.js.emit(values, result, graph.tracing(), graph.eventTypes(), graph, views);
       generated = output.module;
       failure = output.unsupported;
     }

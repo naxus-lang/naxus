@@ -1,0 +1,7 @@
+struct ViewBinding {
+  file: int;
+  name: string;
+  typeName: string;
+  output: boolean;
+  required: boolean;
+}

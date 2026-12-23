@@ -1,0 +1,88 @@
+import { ViewType } from './view-type.nx';
+import { ViewPart } from './view-part.nx';
+import { ViewBinding } from './view-binding.nx';
+import { TemplateTree } from './template-tree.nx';
+import { TemplateUse } from './template-use.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+
+// Per request. Only templates reachable from a typed mount generate factories.
+object ViewPlan {
+  private types: List<ViewType>;
+  private bindings: List<ViewBinding>;
+  private parts: List<ViewPart>;
+  private uses: List<TemplateUse>;
+  private active: List<int>;
+  private root: int;
+
+  declare(item: ViewType): void { this.types.add(item); }
+  count(): int { return this.types.length(); }
+  item(i: int): ViewType { return this.types[i]; }
+  find(file: int): int {
+    for (let i = 0; i < this.types.length(); i = i + 1) {
+      if (this.types[i].file == file) { return i; }
+    }
+    return -1;
+  }
+  named(name: string): int {
+    for (let i = 0; i < this.types.length(); i = i + 1) {
+      if (this.types[i].name == name) { return i; }
+    }
+    return -1;
+  }
+  child(g: SourceGraph, f: int, tag: string): int {
+    if (tag.contains("-") == false) { return -1; }
+    let found = -1;
+    for (let e = g.firstImport(f); e >= 0; e = g.nextImport(e)) {
+      let target = g.edge(e).target;
+      let i = this.find(target);
+      if (i >= 0) {
+        if (this.types[i].selector == tag) {
+          if (found >= 0) { if (found != target) { return -2; } }
+          found = target;
+        }
+      }
+    }
+    return found;
+  }
+  add(binding: ViewBinding): void { this.bindings.add(binding); }
+  size(): int { return this.bindings.length(); }
+  binding(i: int): ViewBinding { return this.bindings[i]; }
+  lookup(f: int, name: string): int {
+    for (let i = 0; i < this.bindings.length(); i = i + 1) {
+      if (this.bindings[i].file == f) { if (this.bindings[i].name == name) { return i; } }
+    }
+    return -1;
+  }
+
+  mount(file: int): void { this.root = file; }
+  entry(): int { return this.root; }
+  enable(f: int): void { this.active.add(f); }
+  enabled(f: int): boolean {
+    for (let i = 0; i < this.active.length(); i = i + 1) {
+      if (this.active[i] == f) { return true; }
+    }
+    return false;
+  }
+  save(f: int, tree: TemplateTree, children: List<int>): void {
+    let cursor = 0;
+    for (let i = 0; i < tree.count(); i = i + 1) {
+      let p = tree.part(i);
+      let first = this.uses.length();
+      for (let more = cursor < tree.useCount(); more; ) {
+        let u = tree.use(cursor);
+        more = false;
+        if (u.part == i) {
+          this.uses.add(u);
+          cursor = cursor + 1;
+          more = cursor < tree.useCount();
+        }
+      }
+      this.parts.add(new ViewPart { file: f, html: tree.id(), index: i, owner: p.owner,
+        kind: p.kind, name: tree.name(i), value: tree.value(i), child: children[i],
+        start: p.value, first: first, limit: this.uses.length() });
+    }
+  }
+  length(): int { return this.parts.length(); }
+  part(i: int): ViewPart { return this.parts[i]; }
+  use(i: int): TemplateUse { return this.uses[i]; }
+}

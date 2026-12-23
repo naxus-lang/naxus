@@ -41,6 +41,7 @@ class NativeBindings {
       }
       return "Array:u8:" + digits;
     }
+    if (name == "EventEmitter") { return this.reference("EventEmitter:", source, tokens, nodes, node.left); }
     if (name == "Subject") { return this.reference("Observable:", source, tokens, nodes, node.left); }
     if (name == "Observable") { return this.reference("Observable:", source, tokens, nodes, node.left); }
     if (name == "Ref") { return this.reference("Ref:", source, tokens, nodes, node.left); }

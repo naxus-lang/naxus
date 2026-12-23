@@ -1,3 +1,5 @@
+import { ViewPlan } from './view-plan.nx';
+import { ViewBinding } from './view-binding.nx';
 import { SourceGraph } from '../source/source-graph.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { TokenKind } from '../syntax/lexer/token-kind.nx';
@@ -25,13 +27,88 @@ class ComponentFields {
     return g.nodeAt(target, g.declarationRoot(target)).kind == NodeKind.Struct;
   }
 
-  check(g: SourceGraph, f: int, root: int): boolean {
+  fail(g: SourceGraph, f: int, id: int, message: string): boolean {
+    this.diagnostics.error(g, f, g.tokenAt(f, g.nodeAt(f, id).token).start, message);
+    return false;
+  }
+
+  binding(g: SourceGraph, f: int, wrapper: int, plan: ViewPlan): boolean {
+    let item = g.nodeAt(f, wrapper);
+    let seq = g.nodeAt(f, item.left);
+    let attr = g.nodeAt(f, seq.right);
+    let tag = g.wordAt(f, seq.right);
+    let id = item.right;
+    let field = g.nodeAt(f, id);
+    let name = g.wordAt(f, id);
+    if (field.left < 0) { return this.fail(g, f, id, "expected explicit binding type"); }
+    if (seq.left >= 0) { return this.fail(g, f, id, "expected one field decorator"); }
+    if (attr.left < 0) { return this.fail(g, f, id, "expected decorator arguments"); }
+    if (g.tokenAt(f, field.token - 1).kind == TokenKind.Private) { return this.fail(g, f, id, "expected public component binding"); }
+    if (plan.lookup(f, name) >= 0) { return this.fail(g, f, id, "duplicate binding " + name); }
+    let args = g.nodeAt(f, attr.left).left;
+    let ty = this.types.typeName(g.source(f), g.tokens(f), g.nodes(f), field.left);
+    let required = false;
+    if (tag == "Input") {
+      if (args >= 0) {
+        let arg = g.nodeAt(f, args);
+        let meta = g.nodeAt(f, arg.right);
+        let message = "expected @Input({ required: true })";
+        if (arg.left >= 0) { return this.fail(g, f, id, message); }
+        if (meta.kind != NodeKind.Anonymous) { return this.fail(g, f, id, message); }
+        if (meta.left < 0) { return this.fail(g, f, id, message); }
+        let option = g.nodeAt(f, meta.left);
+        if (option.left >= 0) { return this.fail(g, f, id, message); }
+        if (g.wordAt(f, option.right) != "required") { return this.fail(g, f, id, message); }
+        let flag = g.nodeAt(f, option.right).left;
+        if (flag < 0) { return this.fail(g, f, id, message); }
+        if (g.nodeAt(f, flag).kind != NodeKind.Atom) { return this.fail(g, f, id, message); }
+        if (g.wordAt(f, flag) != "true") { return this.fail(g, f, id, message); }
+        required = true;
+      }
+      if (required == false) { if (field.right < 0) { return this.fail(g, f, id, "optional input requires a default"); } }
+    } else {
+      if (tag != "Output") { return this.fail(g, f, seq.right, "unknown field decorator " + tag); }
+      if (args >= 0) { return this.fail(g, f, id, "expected @Output()"); }
+      if ("|click|input|".contains("|" + name + "|")) { return this.fail(g, f, id, "output conflicts with DOM event " + name); }
+      let message = "expected matching EventEmitter<T> initializer";
+      if (ty.startsWith("EventEmitter:") == false) { return this.fail(g, f, id, message); }
+      if (field.right < 0) { return this.fail(g, f, id, message); }
+      let init = g.nodeAt(f, field.right);
+      if (init.kind != NodeKind.NewCall) { return this.fail(g, f, id, message); }
+      if (init.right >= 0) { return this.fail(g, f, id, message); }
+      if (this.types.typeName(g.source(f), g.tokens(f), g.nodes(f), init.left) != ty) { return this.fail(g, f, id, message); }
+      ty = ty.substring(13, ty.length());
+    }
+    if (this.scalar(ty) == false) { return this.fail(g, f, id, "expected scalar binding type"); }
+    let output = false;
+    if (tag == "Output") { output = true; }
+    plan.add(new ViewBinding { file: f, name: name, typeName: ty, output: output, required: required });
+    g.replaceNode(f, wrapper, field);
+    return true;
+  }
+
+  check(g: SourceGraph, f: int, root: int, plan: ViewPlan): boolean {
     let nodes = g.nodes(f);
     let tokens = g.tokens(f);
     let source = g.source(f);
     for (let m = nodes[root].left; m >= 0; m = nodes[m].left) {
       let id = nodes[m].right;
-      let item = nodes[id];
+      let index = id;
+      if (nodes[id].kind == NodeKind.Decorated) {
+        if (nodes[nodes[id].right].kind == NodeKind.Property) {
+          if (this.binding(g, f, id, plan) == false) { return false; }
+          if (g.wordAt(f, nodes[nodes[id].left].right) == "Input") { index = nodes[id].right; }
+        }
+      }
+      let item = nodes[index];
+      if (item.kind == NodeKind.Method) {
+        if ("|onChanges|onInit|onDestroy|".contains("|" + g.wordAt(f, id) + "|")) {
+          if (this.types.signature(source, tokens, nodes, nodes[item.left]) != "void") { return this.fail(g, f, id, "expected synchronous lifecycle method (): void"); }
+        }
+      }
+      if (item.kind == NodeKind.AsyncMethod) {
+        if ("|onChanges|onInit|onDestroy|".contains("|" + g.wordAt(f, id) + "|")) { return this.fail(g, f, id, "expected synchronous lifecycle method (): void"); }
+      }
       if (item.kind == NodeKind.Property) {
         let ty = this.types.typeName(source, tokens, nodes, item.left);
         let start = tokens[item.token].start;
@@ -58,6 +135,17 @@ class ComponentFields {
           if (actual != ty) {
             this.diagnostics.error(g, f, start, "expected " + ty + " literal or empty list initializer");
             return false;
+          }
+        }
+      }
+    }
+    for (let i = 0; i < root; i = i + 1) {
+      if (nodes[i].kind == NodeKind.Assign) {
+        let left = nodes[i].left;
+        if (nodes[left].kind == NodeKind.Field) {
+          if (g.wordAt(f, nodes[left].left) == "this") {
+            let name = g.wordAt(f, left);
+            if (plan.lookup(f, name) >= 0) { return this.fail(g, f, left, "read-only binding " + name); }
           }
         }
       }

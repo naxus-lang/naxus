@@ -99,6 +99,7 @@ class TemplateExpressions {
     } else {
       if (left.startsWith("List:")) { t.fail(op, "cannot compare lists"); return ""; }
     }
+    t.bind(i, op, -1, -1, "operator");
     t.skip();
     let start = t.cursor();
     let right = this.operand(g, f, t, i, scope, browser, eventType);
@@ -125,10 +126,13 @@ class TemplateExpressions {
         let arg = this.expression(g, f, t, i, scope, browser, ty);
         if (arg == "") { return false; }
         if (arg == ty) {
-          if (g.browserEvent(f, ty) == false) { return t.fail(sites[sites.length() - 1], "import " + ty + " from @naxus/browser"); }
+          if (ty.endsWith("Event")) {
+            if (g.browserEvent(f, ty) == false) { return t.fail(sites[sites.length() - 1], "import " + ty + " from @naxus/browser"); }
+          }
         }
         args = args + arg + "/";
         more = t.take(",");
+        if (more) { t.bind(i, t.cursor() - 1, -1, -1, "operator"); }
       }
       if (t.expect(")") == false) { return false; }
     }

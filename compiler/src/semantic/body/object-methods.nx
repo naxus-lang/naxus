@@ -30,6 +30,16 @@ class ObjectMethods {
 
   collect(graph: SourceGraph, signatures: SignatureIndex, cache: CheckedBodies, file: int, members: List<Member>, values: List<CheckedValue>): boolean {
     if (this.bindings.collect(graph, file, members) == false) { return this.reject(graph, file, 0, "invalid native bindings"); }
+    // Template children have no constructor edge from their parent. Check
+    // each component body with a separate member table and shared signatures.
+    for (let i = 0; i < graph.componentCount(); i = i + 1) {
+      let f = graph.componentFile(i);
+      if (f != file) {
+        let local = new List<Member> {};
+        let ty = "Object:" + graph.wordAt(f, graph.declarationRoot(f));
+        if (this.readMethods(graph, signatures, cache, f, ty, local, values, -1, true) == false) { return false; }
+      }
+    }
     // The entry has already resolved each injected service to a unique file.
     // Only ordinary classes use this shortcut. Objects and decorated services
     // still need field visibility, scopes and interceptor checks.

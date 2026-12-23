@@ -482,6 +482,16 @@ object BodyEvaluator {
     if (kind == "string") { return this.scalar(nodes, syntax, members, index, target, out); }
     if (kind == "Ref:string") { return this.scalar(nodes, syntax, members, index, this.operators.emit(out, "string", "load", target, -1), out); }
     if (kind == "decimal") { return this.scalar(nodes, syntax, members, index, target, out); }
+    if (kind.startsWith("EventEmitter:")) {
+      let arg = syntax.single(nodes, nodes[index].right);
+      if (text != "emit") { return syntax.fail(nodes, index, "expected emit"); }
+      if (arg < 0) { return syntax.fail(nodes, index, "emit expects one value"); }
+      let payload = this.expr(nodes, syntax, members, arg, out);
+      if (payload < 0) { return -1; }
+      let expected = kind.substring(13, kind.length());
+      if (out[payload].typeName != expected) { return syntax.fail(nodes, arg, "emit expected " + expected + ", got " + out[payload].typeName); }
+      return this.operators.emit(out, "void", "rx:emit", target, payload);
+    }
     if (kind == "Observable:int") { return this.observe(nodes, syntax, members, index, target, out); }
     if (kind == "Subscription:int") { return this.observe(nodes, syntax, members, index, target, out); }
     let plan = new ReceiverPlan { index: index, first: -1, second: -1, view: "" };

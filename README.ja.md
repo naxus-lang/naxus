@@ -32,7 +32,9 @@ python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 
 [JavaScript のサンプル](compiler/examples/js/README.md)では、アプリの `naxus.toml` で `target = "js"` を指定し、文字列の連結と出力を含む ES Module を生成します。
 
-[外部テンプレートの検索例](compiler/examples/templates/)では、`@Component` の `templateUrl` で HTML を指定します。`check` と `build` がテキスト・属性・プロパティ・イベントを検査し、HTML の行と列を報告します。埋め込みは使用できません。描画処理の生成は後続工程です。
+[外部テンプレートの検索例](compiler/examples/templates/)では、`@Component` の `templateUrl` で HTML を指定します。`check` と `build` がテキスト・属性・プロパティ・イベントを検査し、HTML の行と列を報告します。埋め込みは使用できません。この例では型検査までを行います。
+
+[親子コンポーネントの検索例](compiler/examples/components/)は、外部 HTML を使って同じ型の入力欄を二つ生成します。画面単位の DI、入力と通知、購読の解除を確認できます。
 
 [ブラウザのサンプル](compiler/examples/browser/README.md)では単一の `main.mjs` を HTML から直接読み込みます。サンプルのディレクトリで `"$DEST/bin/naxus" dev` を実行すると、Node.js なしで変更の監視、再ビルド、自動再読み込みができます。`"$DEST/bin/naxus" debug --stdio` で専用の Chrome を起動し、JSON Lines でデバッグ操作を送れます。`test-browser.py`、`test-dev.py`、`test-debug.py` は Chrome または Chromium をヘッドレスで実行します。必要に応じて環境変数 `CHROME` に実行ファイルを指定してください。`test-js.py` では同じ検索処理を Native と JS（照合用 Node.js）で確認します。
 

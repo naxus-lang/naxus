@@ -1,0 +1,28 @@
+import { SearchScope } from './search-scope.nx';
+import { SearchService } from './search-service.nx';
+import { SearchEvents } from './search-events.nx';
+import { SearchInputComponent } from './search-input-component.nx';
+
+@Component({
+  selector: "app-search",
+  scope: SearchScope,
+  templateUrl: "./search.html"
+})
+class SearchComponent {
+  first: string = "";
+  second: string = "大阪";
+
+  constructor(private service: SearchService, private events: SearchEvents) {}
+
+  searchFirst(value: string): void {
+    this.first = value;
+    this.service.search(value);
+    this.events.publish(this.service.total());
+  }
+
+  searchSecond(value: string): void {
+    this.second = value;
+    this.service.search(value);
+    this.events.publish(this.service.total());
+  }
+}

@@ -3,6 +3,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import component_diagnostics
 from tempfile import TemporaryDirectory
 
 
@@ -118,3 +119,4 @@ def verify(sdk, work):
 if __name__ == '__main__':
     with TemporaryDirectory() as folder:
         verify(Path(sys.argv[1]).resolve(), Path(folder).resolve() / 'app')
+        component_diagnostics.verify(Path(sys.argv[1]).resolve(), Path(folder).resolve() / 'components')

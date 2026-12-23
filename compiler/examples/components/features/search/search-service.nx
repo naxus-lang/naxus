@@ -1,0 +1,16 @@
+import { Scoped } from '@naxus/di/scoped';
+import { SearchScope } from './search-scope.nx';
+
+@Scoped(SearchScope)
+class SearchService {
+  private count: int;
+
+  search(value: string): void {
+    this.count = this.count + 1;
+    console.log(value);
+  }
+
+  total(): int {
+    return this.count;
+  }
+}

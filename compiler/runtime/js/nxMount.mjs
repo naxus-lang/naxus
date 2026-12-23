@@ -1,0 +1,96 @@
+// A slot belongs to its containing template. Recreating the view keeps the
+// host position but none of the previous instance's fields or callbacks.
+const nxRoots = new Map();
+
+function nxDestroy(c) {
+  if (!c || !c.live) return;
+  c.live = false;
+  let failure;
+  function release(fn) {
+    try { fn(); } catch (error) { failure ??= error; }
+  }
+  for (let i = c.children.length - 1; i >= 0; i--) {
+    const slot = c.children[i];
+    release(() => nxDestroy(slot.current));
+  }
+  c.children.length = 0;
+  while (c.off.length) release(c.off.pop());
+  if (c.destroy) release(() => c.destroy(c));
+  c.host.replaceChildren();
+  c.host = c.scopes = c.change = c.destroy = c.bound = null;
+  if (failure) throw failure;
+}
+
+function nxInputs(c, values, initial) {
+  if (!c.live) return;
+  let changed = false;
+  for (const key of Object.keys(values)) {
+    if (initial || !Object.is(c[key], values[key])) {
+      c[key] = values[key];
+      changed = true;
+    }
+  }
+  if (changed && c.change) c.change(c);
+}
+
+function nxCreate(slot) {
+  if (slot.current?.live || (slot.parent && !slot.parent.live)) return;
+  const c = slot.current = {
+    live: true, host: slot.host, children: [], off: [],
+    scopes: slot.parent?.scopes ?? {}
+  };
+  try {
+    slot.create(c, slot.values(), slot.outputs);
+  } catch (error) {
+    nxDestroy(c);
+    throw error;
+  }
+}
+
+function nxChild(parent, host, create, values, outputs) {
+  const slot = {parent, host, create, values, outputs};
+  parent.children.push(slot);
+  nxCreate(slot);
+}
+
+function nxHandle(c, action) {
+  return event => {
+    if (!c.live) return;
+    action(event);
+    for (const slot of c.children) nxInputs(slot.current, slot.values(), false);
+  };
+}
+
+function nxListen(c, node, type, action) {
+  const listener = nxHandle(c, action);
+  node.addEventListener(type, listener);
+  c.off.push(() => node.removeEventListener(type, listener));
+}
+
+// Keep the DOM's (target, type, callback) identity rule per instance,
+// including when several instances listen to one external element.
+function nxBound(c, method) {
+  return {listen(node, type) {
+    if (!c.live) return;
+    const bound = c.bound ??= [];
+    if (bound.some(b => b.node === node && b.type === type && b.method === method)) return;
+    nxListen(c, node, type, () => method(c));
+    bound.push({node, type, method});
+  }};
+}
+
+function nxElement(parent, tag) {
+  const element = document.createElement(tag);
+  parent.appendChild(element);
+  return element;
+}
+
+function nxMount(id) {
+  const host = document.getElementById(id);
+  if (!host) throw new Error("Missing element #" + id);
+  if (nxRoots.has(id)) throw new Error("Already mounted #" + id);
+  const slot = {host, create: nxRoot, values: () => ({}), outputs: {}};
+  host.replaceChildren();
+  nxCreate(slot);
+  nxRoots.set(id, slot.current);
+}

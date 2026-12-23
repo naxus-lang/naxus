@@ -47,6 +47,19 @@ class ParserTest {
     Expect.equal(nodes[nodes[decl.left].right].kind, NodeKind.Property);
   }
 
+  @Test("field decorators retain the property and its type argument")
+  componentOutput() {
+    let tokens = this.lexer.tokenize("@Component() class A { @Output() done: EventEmitter<string> = new EventEmitter<string>(); }");
+    let nodes = this.parser.parse(tokens);
+    let decl = nodes[nodes[nodes.length() - 1].right];
+    let binding = nodes[nodes[decl.left].right];
+    Expect.equal(binding.kind, NodeKind.Decorated);
+    let property = nodes[binding.right];
+    Expect.equal(property.kind, NodeKind.Property);
+    Expect.equal(nodes[property.right].kind, NodeKind.NewCall);
+    Expect.equal(nodes[nodes[nodes[property.left].left].right].kind, NodeKind.Type);
+  }
+
   @Test("destructuring stores the pattern and the field literal separately")
   patternFields() {
     let tokens = this.lexer.tokenize("class A { run() { let {y, x} = {x: 1, y: 2}; } }");

@@ -1,0 +1,22 @@
+class JsLiteral {
+  // Checked string values are already decoded. Escape only for JS syntax.
+  quote(text: string): string {
+    let digits = "0123456789abcdef";
+    let out = '"';
+    let start = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      let c = text.codePointAt(i);
+      let escape = "";
+      if (c < 32) { escape = "\u00" + digits.substring(c / 16, c / 16 + 1) + digits.substring(c % 16, c % 16 + 1); }
+      if (c == 34) { escape = '\"'; }
+      if (c == 92) { escape = "\\"; }
+      if (c == 8232) { escape = "\u2028"; }
+      if (c == 8233) { escape = "\u2029"; }
+      if (escape != "") {
+        out = out + text.substring(start, i) + escape;
+        start = i + 1;
+      }
+    }
+    return out + text.substring(start, text.length()) + '"';
+  }
+}

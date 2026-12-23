@@ -245,6 +245,7 @@ object ParseSession {
     let hasCtor = false;
     for (; tokens[this.pos].kind != TokenKind.RBrace; ) {
       let member = -1;
+      let attrs = this.decorators(tokens, nodes);
       let field = tokens[this.pos].kind == TokenKind.Private;
       if (field) { this.pos = this.pos + 1; }
       else {
@@ -266,14 +267,18 @@ object ParseSession {
         }
         this.expect(tokens, TokenKind.Semi);
         member = this.append(nodes, NodeKind.Property, key, ty, init);
+        if (attrs >= 0) {
+          if (attributes < 0) { throw new SyntaxError { phase: "parse", offset: tokens[key].start }; }
+          member = this.decorate(nodes, attrs, member);
+        }
       } else {
         if (tokens[this.pos].kind == TokenKind.Constructor) {
           if (kind == NodeKind.Object) { throw new SyntaxError { phase: "parse", offset: tokens[this.pos].start }; }
+          if (attrs >= 0) { throw new SyntaxError { phase: "parse", offset: tokens[this.pos].start }; }
           if (hasCtor) { throw new SyntaxError { phase: "parse", offset: tokens[this.pos].start }; }
           member = this.ctor(tokens, nodes);
           hasCtor = true;
         } else {
-          let attrs = this.decorators(tokens, nodes);
           let method = this.method(tokens, nodes);
           member = this.decorate(nodes, attrs, method);
         }

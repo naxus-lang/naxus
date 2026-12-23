@@ -1,3 +1,6 @@
+import { ViewPlan } from './view-plan.nx';
+import { ViewType } from './view-type.nx';
+import { ViewScopes } from './view-scopes.nx';
 import { Path } from '@naxus/path/path';
 import { Files } from '@naxus/io/files';
 import { Host } from '../native/host.nx';
@@ -14,7 +17,7 @@ import { TemplateParser } from './template-parser.nx';
 import { TemplateChecker } from './template-checker.nx';
 
 class Templates {
-  constructor(private files: Files, private paths: Path, private host: Host, private diagnostics: Diagnostics,
+  constructor(private scopes: ViewScopes, private files: Files, private paths: Path, private host: Host, private diagnostics: Diagnostics,
     private fields: ComponentFields, private parser: TemplateParser, private checker: TemplateChecker) {}
 
   fail(g: SourceGraph, f: int, n: int, reason: string): string {
@@ -22,7 +25,7 @@ class Templates {
     return "";
   }
 
-  metadata(g: SourceGraph, f: int, attr: int): string {
+  metadata(g: SourceGraph, f: int, attr: int, root: int, plan: ViewPlan): string {
     let args = g.nodeAt(f, attr).left;
     let list = -1;
     if (args >= 0) { list = g.nodeAt(f, args).left; }
@@ -33,6 +36,8 @@ class Templates {
     if (obj.kind != NodeKind.Anonymous) { return this.fail(g, f, attr, "expected a metadata object"); }
     let seen = "|";
     let path = "";
+    let selector = "";
+    let scope = -1;
     let key = attr;
     for (let p = obj.left; p >= 0; p = g.nodeAt(f, p).left) {
       let n = g.nodeAt(f, p).right;
@@ -40,17 +45,26 @@ class Templates {
       if (item.kind != NodeKind.Initializer) { return this.fail(g, f, n, "expected named property"); }
       let name = g.wordAt(f, n);
       if (name == "template") { return this.fail(g, f, n, "inline templates are disabled; use templateUrl"); }
-      if (name != "templateUrl") {
-        if (name != "selector") { if (name != "styleUrl") { return this.fail(g, f, n, "unknown property " + name); } }
-      }
       if (seen.contains("|" + name + "|")) { return this.fail(g, f, n, "duplicate " + name); }
       seen = seen + name + "|";
-      let value = g.nodeAt(f, item.left);
-      if (value.kind != NodeKind.Atom) { return this.fail(g, f, n, "expected string literal"); }
-      if (g.tokenAt(f, value.token).kind != TokenKind.StringLiteral) { return this.fail(g, f, n, "expected string literal"); }
-      let raw = g.wordAt(f, item.left);
-      if (raw.length() <= 2) { return this.fail(g, f, n, "empty " + name); }
-      if (name == "templateUrl") { path = raw.substring(1, raw.length() - 1); key = item.left; }
+      if (name == "scope") {
+        scope = this.scopes.marker(g, f, item.left);
+        if (scope < 0) { return this.fail(g, f, n, "expected directly imported scope class"); }
+      } else {
+        if (name != "templateUrl") {
+          if (name != "selector") { if (name != "styleUrl") { return this.fail(g, f, n, "unknown property " + name); } }
+        }
+        let value = g.nodeAt(f, item.left);
+        if (value.kind != NodeKind.Atom) { return this.fail(g, f, n, "expected string literal"); }
+        if (g.tokenAt(f, value.token).kind != TokenKind.StringLiteral) { return this.fail(g, f, n, "expected string literal"); }
+        let raw = g.wordAt(f, item.left);
+        if (raw.length() <= 2) { return this.fail(g, f, n, "empty " + name); }
+        if (name == "selector") {
+          selector = raw.substring(1, raw.length() - 1);
+          if (this.valid(selector) == false) { return this.fail(g, f, n, "expected lowercase hyphenated selector"); }
+        }
+        if (name == "templateUrl") { path = raw.substring(1, raw.length() - 1); key = item.left; }
+      }
     }
     if (path == "") { return this.fail(g, f, attr, "missing templateUrl"); }
     if (path.endsWith(".html") == false) { return this.fail(g, f, key, "expected a relative .html file"); }
@@ -59,13 +73,24 @@ class Templates {
     let full = this.paths.canonical(dir + "/" + path);
     if (full.startsWith(dir + "/") == false) { return this.fail(g, f, key, "missing or external template " + path); }
     if (this.host.exists(full) == false) { return this.fail(g, f, key, "missing template " + path); }
+    plan.declare(new ViewType { file: f, name: g.wordAt(f, root), selector: selector, scope: scope, component: true });
     return full;
   }
 
-  load(g: SourceGraph, f: int, attr: int, root: int, schema: string, options: List<string>): boolean {
-    let path = this.metadata(g, f, attr);
-    if (path == "") { return false; }
-    if (this.fields.check(g, f, root) == false) { return false; }
+  valid(tag: string): boolean {
+    if (tag.indexOf("-") <= 0) { return false; }
+    if (tag.endsWith("-")) { return false; }
+    for (let i = 0; i < tag.length(); i = i + 1) {
+      let c = tag.codePointAt(i);
+      let ok = c == 45;
+      if (c >= 97) { if (c <= 122) { ok = true; } }
+      if (i > 0) { if (c >= 48) { if (c <= 57) { ok = true; } } }
+      if (ok == false) { return false; }
+    }
+    return true;
+  }
+
+  load(g: SourceGraph, f: int, path: string, schema: string, options: List<string>, plan: ViewPlan): boolean {
     let input = path;
     for (let j = 0; j < options.length(); j = j + 2) {
       if (options[j] == "buffer/" + path) { input = options[j + 1]; }
@@ -81,10 +106,11 @@ class Templates {
       return false;
     }
     let browser = new BrowserTypes { schema: schema };
-    return this.checker.check(g, f, tree, browser);
+    return this.checker.check(g, f, tree, browser, plan);
   }
 
-  check(g: SourceGraph, js: boolean, packages: string, options: List<string>): boolean {
+  check(g: SourceGraph, js: boolean, packages: string, options: List<string>, plan: ViewPlan): boolean {
+    let paths = new List<string> {};
     let schema = "";
     for (let f = 0; f < g.size(); f = f + 1) {
       let wrapper = g.nodeAt(f, g.declarationRoot(f));
@@ -96,11 +122,18 @@ class Templates {
             if (g.nodeAt(f, wrapper.right).kind != NodeKind.Class) { this.fail(g, f, attr, "expected class"); return false; }
             if (g.nodeAt(f, wrapper.left).left >= 0) { this.fail(g, f, attr, "expected one component decorator"); return false; }
             if (schema == "") { schema = this.files.readText(packages + "/@naxus/browser/template.types"); }
-            if (this.load(g, f, attr, wrapper.right, schema, options) == false) { return false; }
+            let path = this.metadata(g, f, attr, wrapper.right, plan);
+            if (path == "") { return false; }
+            if (this.fields.check(g, f, wrapper.right, plan) == false) { return false; }
+            paths.add(path);
           }
         }
       }
     }
+    for (let k = 0; k < paths.length(); k = k + 1) {
+      if (this.load(g, plan.item(k).file, paths[k], schema, options, plan) == false) { return false; }
+    }
+    if (js) { return this.scopes.check(g, plan); }
     return true;
   }
 }

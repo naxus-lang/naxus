@@ -1,0 +1,11 @@
+class SearchEvents {
+  private updates = new Subject<int>();
+
+  updated(): Observable<int> {
+    return this.updates;
+  }
+
+  publish(count: int): void {
+    this.updates.next(count);
+  }
+}

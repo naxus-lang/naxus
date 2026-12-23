@@ -104,10 +104,10 @@ class Loader {
   }
 
   configured(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, image: SyntaxImage): int {
-    return this.load(graph, input, packages, depth, options, syntax, image, false);
+    return this.load(graph, input, packages, depth, options, syntax, image, false, -1, 0);
   }
 
-  load(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, image: SyntaxImage, declarationOnly: boolean): int {
+  load(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, image: SyntaxImage, declarationOnly: boolean, origin: int, importOffset: int): int {
     let previous = graph.completedInput(input);
     if (previous >= 0) { return previous; }
     let path = this.paths.canonical(input);
@@ -122,7 +122,8 @@ class Loader {
         graph.rememberInput(input, known);
         return known;
       }
-      console.log("cycle", path);
+      if (origin >= 0) { this.renderer.display(graph, origin, importOffset, "import cycle: " + path); }
+      else { console.log("cycle", path); }
       return -1;
     }
     if (depth > 128) { console.log("import depth", path); return -1; }
@@ -274,7 +275,7 @@ class Loader {
           } else {
             let target = -1;
             if (barrel == false) {
-              target = this.load(graph, file, packages, depth + 1, options, syntax, image, selected >= 0);
+              target = this.load(graph, file, packages, depth + 1, options, syntax, image, selected >= 0, id, token.start);
               if (target < 0) { return -1; }
             }
             for (let n = names; n >= 0; n = nodes[n].left) {

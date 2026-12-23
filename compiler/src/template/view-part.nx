@@ -1,0 +1,14 @@
+// Preserve the checked declaration and reference ranges across HTML files.
+struct ViewPart {
+  file: int;
+  html: int;
+  index: int;
+  owner: int;
+  kind: string;
+  name: string;
+  value: string;
+  child: int;
+  start: int;
+  first: int;
+  limit: int;
+}

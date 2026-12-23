@@ -20,7 +20,7 @@ class App {
 
 ## Self-hosted development workspace
 
-The [workspace](naxus.workspace.toml) builds the [CLI](cli), [compiler](compiler), [development server](tools/dev) and [package manager](tools/pm) separately. The [language server](tools/lsp) still uses Cargo. On macOS arm64, use an existing self-hosted development SDK as the seed and a new directory as the destination.
+The [workspace](naxus.workspace.toml) builds the [CLI](cli), [compiler](compiler), [development server](tools/dev), [debugger](tools/debug) and [package manager](tools/pm) separately. The [language server](tools/lsp) still uses Cargo. On macOS arm64, use an existing self-hosted development SDK as the seed and a new directory as the destination.
 
 ```sh
 cargo build --locked --release --manifest-path tools/lsp/Cargo.toml
@@ -35,13 +35,14 @@ python3 -B compiler/scripts/bootstrap/test-driver.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-browser.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-debug.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 ```
 
 
 The [JavaScript example](compiler/examples/js/) sets `target = "js"` in the application manifest and emits an ES module that joins and prints strings.
 
-The [browser example](compiler/examples/browser/) loads a single generated `main.mjs` directly in HTML. Run `"$DEST/bin/naxus" dev` in that directory for loopback HTTP, source maps and automatic page reloads. Browser development does not require Node.js. The browser tests run Chrome or Chromium headlessly. Set `CHROME` to the executable path if needed. The JS test uses Node.js to compare the same search function with Native.
+The [browser example](compiler/examples/browser/) loads a single generated `main.mjs` directly in HTML. Run `"$DEST/bin/naxus" dev` in that directory for loopback HTTP, source maps and automatic page reloads. Run `"$DEST/bin/naxus" debug --stdio` for a dedicated Chrome session with JSON Lines commands. Browser development does not require Node.js. The browser tests run Chrome or Chromium headlessly. Set `CHROME` to the executable path if needed. The JS test uses Node.js to compare the same search function with Native.
 
 At the root, `check`, `build` and `test` run applicable tasks in dependency order. Inside a package, they target that package. Use `--package pm...` to include its dependencies or `--package ...compiler` to include consumers of the compiler. Repeat `--package` to combine selections. Put `--dry` before the command to preview the order.
 

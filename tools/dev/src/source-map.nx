@@ -46,6 +46,19 @@ class SourceMap {
 
   encode(data: Positions): string {
     let names = "";
+    let identifiers = "";
+    let symbols = "";
+    let slots = "";
+    for (let s = 0; s < data.size(); s = s + 1) {
+      let item = data.symbol(s);
+      if (s > 0) { identifiers = identifiers + ","; symbols = symbols + ","; }
+      identifiers = identifiers + this.strings.quote(item.name);
+      symbols = symbols + '{"slot":' + this.numbers.decimal(item.slot)
+        + ',"kind":"' + item.kind + '","type":' + this.strings.quote(item.typeName)
+        + ',"detail":' + this.numbers.decimal(item.detail) + ',"end":' + this.numbers.decimal(data.end(s)) + "}";
+    }
+    let symbol = 0;
+    let lastSymbol = 0;
     let content = "";
     let root = this.paths.canonical(".") + "/";
     let count = 0;
@@ -89,6 +102,16 @@ class SourceMap {
       // The emitter starts each instruction on a fresh generated line.
       mappings = mappings + this.vlq(this.column(js, pos)) + this.vlq(file - lastFile)
         + this.vlq(line - lastLine) + this.vlq(column - lastColumn);
+      let slot = data.instruction(i);
+      if (i > 0) { slots = slots + ","; }
+      slots = slots + this.numbers.decimal(slot);
+      symbol = data.nextSymbol(symbol, slot);
+      if (symbol < data.size()) {
+        if (data.symbol(symbol).slot == slot) {
+          mappings = mappings + this.vlq(symbol - lastSymbol);
+          lastSymbol = symbol;
+        }
+      }
       lastFile = file;
       lastLine = line;
       lastColumn = column;
@@ -96,6 +119,7 @@ class SourceMap {
       at = pos;
     }
     return '{"version":3,"file":"main.mjs","sources":[' + names + '],"sourcesContent":[' + content
-      + '],"names":[],"mappings":"' + mappings + '"}';
+      + '],"names":[' + identifiers + '],"mappings":"' + mappings
+      + '","x_naxus":{"slots":[' + slots + '],"symbols":[' + symbols + ']}}';
   }
 }

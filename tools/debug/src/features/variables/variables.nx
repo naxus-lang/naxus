@@ -1,0 +1,120 @@
+import { Protocol } from '../session/protocol.nx';
+import { Session } from '../session/session.nx';
+import { Stack } from '../stack/stack.nx';
+import { Index } from '../source-map/index.nx';
+import { Mapping } from '../source-map/mapping.nx';
+import { JsonFields } from '@naxus/io/json-fields';
+
+class Variables {
+  constructor(private cdp: Protocol, private json: JsonFields, private maps: Mapping, private stack: Stack) {}
+
+  // Only inspect own data properties. No evaluation, getters or global objects.
+  inspect(s: Session, frame: string, values: List<string>): void {
+    let chain = this.json.field(frame, "scopeChain");
+    for (let i = 0; i < chain.length(); i = i + 1) {
+      let scope = this.json.item(chain, i);
+      let kind = this.json.field(scope, "type");
+      let read = false;
+      if (kind == '"block"') { read = true; }
+      if (kind == '"local"') { read = true; }
+      if (read) {
+        let handle = this.json.field(this.json.field(scope, "object"), "objectId");
+        if (handle != "") {
+          let props = this.cdp.call(s, "Runtime.getProperties", '{"ownProperties":true,"objectId":' + handle + '}');
+          values.add(this.json.field(props, "result"));
+        }
+      }
+      if (scope == "") { i = chain.length(); }
+    }
+  }
+
+  value(values: List<string>, key: string): string {
+    for (let i = 0; i < values.length(); i = i + 1) {
+      let props = values[i];
+      for (let j = 0; j < props.length(); j = j + 1) {
+        let prop = this.json.item(props, j);
+        if (prop == "") { j = props.length(); }
+        else {
+          if (this.json.field(prop, "name") == '"v' + key + '"') { return this.json.field(prop, "value"); }
+        }
+      }
+    }
+    return "";
+  }
+
+  format(remote: string, ty: string): string {
+    let kind = this.json.field(remote, "type");
+    let value = this.json.field(remote, "value");
+    let special = this.json.field(remote, "unserializableValue");
+    let ok = ',"available":true,"value":';
+    if (ty == '"int"') {
+      if (kind == '"bigint"') {
+        let exact = this.json.text(special);
+        if (exact.endsWith("n")) { return ok + '"' + exact.substring(0, exact.length() - 1) + '"'; }
+      }
+    }
+    if (ty == '"double"') {
+      if (kind == '"number"') {
+        if (special != "") { return ok + special; }
+        if (value != "") { return ok + value; }
+      }
+    }
+    if (kind == '"string"') { if (ty == kind) { if (value != "") { return ok + value; } } }
+    if (ty == '"boolean"') {
+      if (kind == ty) { if (value != "") { return ok + value; } }
+      if (value == "0") { return ok + "false"; }
+      if (value == "1") { return ok + "true"; }
+    }
+    return ',"available":false,"reason":"unavailable"';
+  }
+
+  binding(sym: string, name: string, slot: int, values: List<string>): string {
+    let key = this.json.field(sym, "slot");
+    let start = this.maps.number(key);
+    let end = this.maps.number(this.json.field(sym, "end"));
+    if (end > 0) { if (slot >= end) { return ""; } }
+    let detail = this.json.field(sym, "detail");
+    let scope = "local";
+    let ty = this.json.field(sym, "type");
+    let value = "";
+    if (this.json.field(sym, "kind") == '"parameter"') {
+      scope = "parameter";
+      // Before the incoming argument has been copied, only its input slot is valid.
+      if (slot <= start) { key = detail; }
+    } else {
+      if (slot < start) { return ""; }
+      if (detail != "0") { scope = "block"; }
+      if (slot == start) { value = ',"available":false,"reason":"uninitialized"'; }
+    }
+    if (value == "") { value = this.format(this.value(values, key), ty); }
+    return '{"name":' + name + ',"type":' + ty + ',"scope":"' + scope + '"' + value + "}";
+  }
+
+  list(s: Session, index: Index, n: int): string {
+    let frame = this.stack.frame(s, n);
+    let point = this.stack.lookup(s, index, frame);
+    if (point < 0) { return ""; }
+    let method = this.stack.method(index, frame);
+    if (method < 0) { return ""; }
+    let stop = s.number();
+    let values = new List<string> {};
+    this.inspect(s, frame, values);
+    if (s.paused() == false) { return ""; }
+    if (stop != s.number()) { return ""; }
+    let rows = "";
+    let symbols = index.symbols();
+    for (let i = method + 1; i < symbols.length(); i = i + 1) {
+      let sym = this.json.item(symbols, i);
+      if (this.json.field(sym, "kind") == '"method"') { sym = ""; }
+      if (sym == "") { i = symbols.length(); }
+      else {
+        let item = this.binding(sym, this.json.item(index.names(), i), index.at(point).slot, values);
+        if (item != "") {
+          if (rows != "") { rows = rows + ","; }
+          rows = rows + item;
+        }
+      }
+    }
+    return "[" + rows + "]";
+  }
+}

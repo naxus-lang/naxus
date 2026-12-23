@@ -1,0 +1,54 @@
+// Chrome frame IDs stay private. A pause number expires on resume.
+object Session {
+  private sequence: int;
+  private target: string;
+  private base: string;
+  private script: string;
+  private mapUrl: string;
+  private generation: int;
+  private pending: int;
+  private frames: string;
+  private stop: int;
+  private announce: int;
+  private stepping: string;
+  private origin: string;
+  private budget: int;
+  private closed: int;
+
+  next(): int { this.sequence = this.sequence + 1; return this.sequence; }
+  attach(id: string): void { this.target = id; }
+  id(): string { return this.target; }
+  address(url: string): void { this.base = url; }
+  url(): string { return this.base; }
+  version(): int { return this.generation; }
+  file(): string { return this.script; }
+  map(): string { return this.mapUrl; }
+  changed(): boolean { return this.pending != 0; }
+  loaded(n: int): void { this.generation = n; this.pending = 0; }
+  load(script: string, url: string): void {
+    this.script = script;
+    this.mapUrl = url;
+    this.pending = 1;
+    this.resume();
+    this.stepping = "";
+  }
+  pause(frames: string): void {
+    this.frames = frames;
+    this.stop = this.stop + 1;
+    this.announce = 1;
+  }
+  resume(): void { this.frames = ""; this.announce = 0; }
+  paused(): boolean { return this.frames.length() > 0; }
+  number(): int { return this.stop; }
+  stack(): string { return this.frames; }
+  notify(): boolean { return this.announce != 0; }
+  reported(): void { this.announce = 0; this.stepping = ""; }
+  step(cmd: string, location: string): void { this.stepping = cmd; this.origin = location; this.budget = 128; }
+  mode(): string { return this.stepping; }
+  previous(): string { return this.origin; }
+  more(): boolean { this.budget = this.budget - 1; return this.budget > 0; }
+  close(): void { this.closed = 1; }
+  lost(): void { this.closed = 2; }
+  failed(): boolean { return this.closed == 2; }
+  done(): boolean { return this.closed != 0; }
+}

@@ -1,0 +1,23 @@
+import { Test, Expect } from '@naxus/test';
+import { Mapping } from './mapping.nx';
+import { Index } from './index.nx';
+import { Point } from './point.nx';
+
+class MappingTest {
+  constructor(private maps: Mapping) {}
+
+  @Test("reset the source index and keep generated-only rows unmapped")
+  rows() {
+    let index = new Index { rows: new List<Point> {}, count: 0, identifiers: "", bindings: "" };
+    let fields = '{"sources":["x.nx"],"x_naxus":{"slots":[7,10]},"mappings":';
+    Expect.equal(this.maps.decode(index, fields + '";EACGA;EADH"}'), true);
+    Expect.equal(index.find(0, 10), -1);
+    Expect.equal(index.find(1, 1), -1);
+    Expect.equal(index.find(1, 14), 0);
+    Expect.equal(index.at(0).column, 4);
+    Expect.equal(index.at(1).line, 1);
+    Expect.equal(index.at(1).slot, 10);
+    Expect.equal(this.maps.decode(index, fields + '"g"}'), false);
+    Expect.equal(index.size(), 0);
+  }
+}

@@ -1,3 +1,4 @@
+import { BlockAction } from '../statements/block-action.nx';
 import { ArgumentCursor } from '../calls/argument-cursor.nx';
 import { NamedInvocation } from '../calls/named-invocation.nx';
 import { MethodProgram } from './method-program.nx';
@@ -132,7 +133,16 @@ object BodyEvaluator {
   begin(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, boundary: MethodBoundary, out: List<CheckedValue>): int {
     let first = out.length();
     let result = this.state.begin(index, boundary, nodes, syntax, this.table, members, this.scope, this.operators, out);
-    if (this.tracing()) { this.locate(nodes, syntax, index, first, out); }
+    if (this.tracing()) {
+      this.locate(nodes, syntax, index, first, out);
+      if (result >= 0) {
+        console.log("method", first, this.owner.substring(7, this.owner.length()) + "." + syntax.word(nodes, index));
+        for (let k = 0; k < this.scope.size(); k = k + 1) {
+          let slot = this.scope.slot(k);
+          console.log("parameter", slot, this.scope.name(k), out[slot].typeName, out[slot].left);
+        }
+      }
+    }
     if (this.probe >= first) {
       if (this.probe < out.length()) {
         // Parameters are bound in source order, but the syntax sequence ends at the last.
@@ -186,6 +196,12 @@ object BodyEvaluator {
     return this.state.transfer(last, result, nodes, syntax, this.table, members, this.operators, out);
   }
 
+  closeBindings(saved: int, end: int): void {
+    for (let k = saved; k < this.scope.size(); k = k + 1) {
+      console.log("unbind", this.scope.slot(k), end);
+    }
+  }
+
   // Visit statements in source order. An error cannot leak unsafe depth.
   block(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, sequence: int, out: List<CheckedValue>, depth: int): int {
     if (sequence < 0) { return 0; }
@@ -195,6 +211,13 @@ object BodyEvaluator {
     for (; walk.size() > 0;) {
       let first = out.length();
       let step = walk.pop();
+      // The exit continuation still owns the active bindings before rewind.
+      if (this.tracing()) {
+        if (step.saved >= 0) {
+          if (step.action == BlockAction.Restore) { this.closeBindings(step.saved, first); }
+          if (step.action == BlockAction.FinishLoop) { this.closeBindings(step.saved, first); }
+        }
+      }
       let child = this.statements.next(step, walk, this.state, nodes, syntax, this.scope, this.operators, out);
       let value = this.evaluate(nodes, syntax, members, child, out);
       if (child.action == EvaluationAction.Expression) {
@@ -357,7 +380,11 @@ object BodyEvaluator {
     if (step.action == EvaluationAction.Complete) { return step.index; }
     let value = this.evaluate(nodes, syntax, members, step, out);
     if (value < 0) { return -1; }
-    return plan.finish(value, nodes, syntax, this.scope, this.table, members, this.operators, out);
+    let slot = plan.finish(value, nodes, syntax, this.scope, this.table, members, this.operators, out);
+    if (this.tracing()) {
+      if (slot >= 0) { console.log("binding", slot, syntax.word(nodes, index), out[slot].typeName, depth); }
+    }
+    return slot;
   }
 
   // Every nested call owns a fresh operand frame.

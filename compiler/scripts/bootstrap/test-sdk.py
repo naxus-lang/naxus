@@ -74,17 +74,17 @@ def build_daemon(work, sdk):
     (sdk / "lib/naxus-daemon-v1").write_text(digest(daemon) + "\n")
 
 
-def build_dev(sdk):
+def build_browser_tool(sdk, tool):
     # Keep the loopback socket and child transport out of other SDK tools.
     driver = sdk / "bin/naxus-compiler"
-    with TemporaryDirectory(prefix="naxus-dev-") as tmp:
+    with TemporaryDirectory(prefix=f"naxus-{tool}-") as tmp:
         ir = Path(tmp) / "main.ll"
         subprocess.run([driver, "compile", "src/main.nx", "-o", ir],
-                       cwd=ROOT.parent / "tools/dev", env=dict(os.environ, NAXUS_SDK=str(sdk)), check=True)
+                       cwd=ROOT.parent / "tools" / tool, env=dict(os.environ, NAXUS_SDK=str(sdk)), check=True)
         subprocess.run(["/usr/bin/clang", "-O2", "-Wl,-reproducible", "-Wl,-dead_strip",
-                        "-DNAXUS_DEV", "-Wno-override-module", ir, sdk / "runtime/naxus_bootstrap.c",
+                        f"-DNAXUS_{tool.upper()}", "-Wno-override-module", ir, sdk / "runtime/naxus_bootstrap.c",
                         *[sdk / f"lib/libnaxus_{group}.a" for group in ("host", "core")],
-                        "-liconv", "-o", sdk / "bin/naxus-dev"], check=True)
+                        "-liconv", "-o", sdk / f"bin/naxus-{tool}"], check=True)
 
 
 def build_tools(sdk):
@@ -97,7 +97,8 @@ def build_tools(sdk):
         subprocess.run([driver, "build", "--release"], cwd=project, env=env, check=True)
         product = ROOT.parent / ".naxus/out" / project.name / "release" / project.name
         shutil.copy2(product, binary / tool)
-    build_dev(sdk)
+    for tool in ("dev", "debug"):
+        build_browser_tool(sdk, tool)
     subprocess.run([binary / "naxus", "--package", "pm", "check"], cwd=ROOT.parent, env=env, check=True)
 
 

@@ -1,6 +1,10 @@
+import { Symbol } from './symbol.nx';
+
 // One successful compiler invocation. The first range covering an instruction
 // comes from its innermost expression. Later enclosing statements fill holes.
 object Positions {
+  private symbols: List<Symbol>;
+  private ends: List<int>;
   private paths: List<string>;
   private texts: List<string>;
   private files: List<int>;
@@ -9,6 +13,28 @@ object Positions {
   private generated: List<int>;
   private prefix: int;
   private moduleText: string;
+
+  bind(kind: string, slot: int, name: string, ty: string, detail: int): void {
+    this.symbols.add(new Symbol { slot: slot, name: name, kind: kind, typeName: ty, detail: detail });
+    this.ends.add(0);
+  }
+  unbind(slot: int, end: int): void {
+    for (let i = this.symbols.length() - 1; i >= 0; i = i - 1) {
+      if (this.symbols[i].slot == slot) { this.ends[i] = end; i = 0; }
+    }
+  }
+  size(): int { return this.symbols.length(); }
+  // Declarations and generated instructions are both in IR order. Some
+  // declarations have no emitted point (notably the main wrapper).
+  nextSymbol(first: int, slot: int): int {
+    for (let i = first; i < this.symbols.length(); i = i + 1) {
+      if (this.symbols[i].slot >= slot) { return i; }
+    }
+    return this.symbols.length();
+  }
+  symbol(i: int): Symbol { return this.symbols[i]; }
+  end(i: int): int { return this.ends[i]; }
+  instruction(i: int): int { return this.instructions[i]; }
 
   source(path: string, text: string): void { this.paths.add(path); this.texts.add(text); }
   count(): int { return this.paths.length(); }

@@ -32,3 +32,16 @@ Use `--port 0` for an available loopback port.
 Run `python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"` from the
 repository root with Chrome installed. The test edits a temporary project,
 keeps the same tab open and independently decodes the served map.
+
+## Debug symbols
+
+The private build stream also carries method (instruction and source name),
+parameter (local slot, name, type and incoming slot), binding (local slot,
+name, type and lexical depth) and unbind (slot and exclusive end) records.
+The [symbol table](src/symbol.nx) follows declaration order. Mapped declaration
+points can have a fifth, delta-encoded name field. The version 3 map includes
+an optional `x_naxus` object. Its `slots` are parallel to mapping segments,
+and its `symbols` are parallel to `names`. A method starts a new group.
+A zero end means the enclosing method's end. The [debugger](../debug/)
+uses the extension to distinguish incoming arguments from mutable copies,
+and to exclude out-of-scope bindings even if the generated JS retains them.

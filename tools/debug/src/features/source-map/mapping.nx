@@ -1,0 +1,103 @@
+import { Point } from './point.nx';
+import { Index } from './index.nx';
+import { Session } from '../session/session.nx';
+import { Host } from 'compiler/native/host';
+import { Manifest } from 'compiler/project/manifest';
+import { JsonFields } from '@naxus/io/json-fields';
+import { Numbers } from 'compiler/codegen/llvm/numbers';
+
+class Mapping {
+  constructor(private host: Host, private json: JsonFields, private config: Manifest, private numbers: Numbers) {}
+
+  number(value: string): int { return this.config.number(value, 2147483647); }
+
+  load(s: Session, index: Index): int {
+    let url = s.map();
+    if (url.startsWith("/__naxus/") == false) { return 0; }
+    let suffix = "/main.mjs.map";
+    if (url.endsWith(suffix) == false) { return 0; }
+    let version = this.number(url.substring(9, url.length() - suffix.length()));
+    if (version < 1) { return 0; }
+    let base = s.url();
+    let authority = base.substring(7, base.length() - 1);
+    let port = authority.substring(10, authority.length());
+    let end = this.host.info("crlf", "");
+    let header = "GET " + url + " HTTP/1.1" + end + "Host: " + authority + end + "Connection: close" + end + end;
+    let response = this.host.query("exchange", header, port);
+    if (response.startsWith("HTTP/1.1 200 ") == false) { return 0; }
+    let body = response.indexOf(end + end);
+    if (body < 0) { return 0; }
+    if (this.decode(index, response.substring(body + 4, response.length())) == false) { return 0; }
+    return version;
+  }
+
+  decode(index: Index, data: string): boolean {
+    let sources = this.json.field(data, "sources");
+    let extra = this.json.field(data, "x_naxus");
+    let slots = this.json.field(extra, "slots");
+    index.reset(this.json.field(data, "names"), this.json.field(extra, "symbols"));
+    let text = this.json.text(this.json.field(data, "mappings"));
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let file = 0;
+    let line = 1;
+    let col = 1;
+    let row = 0;
+    let offset = 0;
+    let field = 0;
+    let value = 0;
+    let factor = 1;
+    let cursor = 1;
+    for (let i = 0; i <= text.length(); i = i + 1) {
+      let token = ";";
+      if (i < text.length()) { token = text.substring(i, i + 1); }
+      if (token == ";") {
+        if (factor != 1) { return false; }
+        if (field > 0) {
+          if (field < 4) { return false; }
+          if (field > 5) { return false; }
+          let path = this.json.item(sources, file);
+          let stop = this.json.end(slots, cursor);
+          if (stop <= cursor) { return false; }
+          let slot = this.number(slots.substring(cursor, stop));
+          cursor = stop + 1;
+          if (slot < 0) { return false; }
+          if (path == "") { return false; }
+          index.add(new Point { row: row, offset: offset, file: path, line: line, column: col, slot: slot });
+        }
+        field = 0;
+        row = row + 1;
+      } else {
+        let digit = alphabet.indexOf(token);
+        if (digit < 0) { return false; }
+        value = value + (digit % 32) * factor;
+        if (digit >= 32) {
+          factor = factor * 32;
+          if (factor > 1073741824) { return false; }
+        } else {
+          let delta = value / 2;
+          if (value % 2 == 1) { delta = 0 - delta; }
+          if (field == 0) { offset = delta; }
+          if (field == 1) { file = file + delta; }
+          if (field == 2) { line = line + delta; }
+          if (field == 3) { col = col + delta; }
+          field = field + 1;
+          value = 0;
+          factor = 1;
+        }
+      }
+    }
+    return index.size() > 0;
+  }
+
+  lookup(s: Session, index: Index, loc: string): int {
+    if (this.json.field(loc, "scriptId") != s.file()) { return -1; }
+    return index.find(this.number(this.json.field(loc, "lineNumber")), this.number(this.json.field(loc, "columnNumber")));
+  }
+
+  position(index: Index, i: int): string {
+    if (i < 0) { return "null"; }
+    let point = index.at(i);
+    return '{"file":' + point.file + ',"line":' + this.numbers.decimal(point.line)
+      + ',"column":' + this.numbers.decimal(point.column) + '}';
+  }
+}

@@ -1,0 +1,55 @@
+import { Session } from '../session/session.nx';
+import { Index } from '../source-map/index.nx';
+import { Mapping } from '../source-map/mapping.nx';
+import { JsonFields } from '@naxus/io/json-fields';
+import { Numbers } from 'compiler/codegen/llvm/numbers';
+
+class Stack {
+  constructor(private json: JsonFields, private numbers: Numbers, private maps: Mapping) {}
+
+  frame(s: Session, n: int): string {
+    return this.json.item(this.json.field(s.stack(), "callFrames"), n);
+  }
+
+  lookup(s: Session, index: Index, frame: string): int {
+    return this.maps.lookup(s, index, this.json.field(frame, "location"));
+  }
+
+  // Symbols follow semantic declaration order. mN is unique within a script,
+  // including overloaded methods and identically named declarations.
+  method(index: Index, frame: string): int {
+    let name = this.json.text(this.json.field(frame, "functionName"));
+    let symbols = index.symbols();
+    for (let i = 0; i < symbols.length(); i = i + 1) {
+      let sym = this.json.item(symbols, i);
+      if (sym == "") { return -1; }
+      if (this.json.field(sym, "kind") == '"method"') {
+        if (name == "m" + this.json.field(sym, "slot")) { return i; }
+        if (name == "main") { if (this.json.item(index.names(), i) == '"App.run"') { return i; } }
+      }
+    }
+    return -1;
+  }
+
+  describe(s: Session, index: Index, i: int, frame: string): string {
+    let position = this.lookup(s, index, frame);
+    let name = "null";
+    if (position >= 0) {
+      let method = this.method(index, frame);
+      if (method >= 0) { name = this.json.item(index.names(), method); }
+    }
+    return '{"frame":' + this.numbers.decimal(i) + ',"function":' + name
+      + ',"source":' + this.maps.position(index, position) + '}';
+  }
+
+  list(s: Session, index: Index): string {
+    let rows = "";
+    for (let i = 0; i < 1024; i = i + 1) {
+      let frame = this.frame(s, i);
+      if (frame == "") { return "[" + rows + "]"; }
+      if (i > 0) { rows = rows + ","; }
+      rows = rows + this.describe(s, index, i, frame);
+    }
+    return "[" + rows + "]";
+  }
+}

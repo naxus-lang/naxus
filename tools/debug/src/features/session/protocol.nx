@@ -1,0 +1,74 @@
+import { Session } from './session.nx';
+import { Host } from 'compiler/native/host';
+import { JsonFields } from '@naxus/io/json-fields';
+import { Numbers } from 'compiler/codegen/llvm/numbers';
+
+class Protocol {
+  constructor(private host: Host, private json: JsonFields, private numbers: Numbers) {}
+
+  event(s: Session, msg: string): void {
+    if (this.json.field(msg, "sessionId") == s.id()) {
+      let method = this.json.text(this.json.field(msg, "method"));
+      if (method == "Debugger.scriptParsed") {
+        let script = this.json.field(msg, "params");
+        if (this.json.text(this.json.field(script, "url")) == s.url() + "out/debug/main.mjs") {
+          s.load(this.json.field(script, "scriptId"), this.json.text(this.json.field(script, "sourceMapURL")));
+        }
+      }
+      if (method == "Debugger.paused") { s.pause(this.json.field(msg, "params")); }
+      if (method == "Debugger.resumed") { s.resume(); }
+      if (method == "Inspector.detached") { s.lost(); }
+    }
+  }
+
+  receive(s: Session, wait: string): string {
+    let ch = this.host.perform("poll", wait, "", 10000);
+    if (ch < 0) {
+      if (ch == -2) { s.lost(); } else { s.close(); }
+      return "";
+    }
+    if (ch == 0) {
+      if (wait != "") { s.lost(); }
+      return "";
+    }
+    let msg = this.host.info("message", "");
+    if (ch == 1) { return msg; }
+    if (ch == 3) {
+      if (msg.startsWith("http://127.0.0.1:")) { if (s.url() == "") { s.address(msg); } }
+      if (msg.startsWith("Build failed.")) { console.log('{"event":"buildFailed"}'); }
+      return "";
+    }
+    if (this.json.field(msg, "id") != "") { return msg; }
+    this.event(s, msg);
+    return "";
+  }
+
+  call(s: Session, method: string, params: string): string {
+    let id = this.numbers.decimal(s.next());
+    let extra = "";
+    if (s.id() != "") { extra = ',"sessionId":' + s.id(); }
+    let msg = '{"id":' + id + ',"method":"' + method + '","params":' + params + extra + '}';
+    if (this.host.perform("packet", msg, "", 0) != 0) { s.lost(); return ""; }
+    for (; s.done() == false; ) {
+      let packet = this.receive(s, "reply");
+      if (this.json.field(packet, "id") == id) { return this.json.field(packet, "result"); }
+    }
+    return "";
+  }
+
+  connect(s: Session, headless: int): boolean {
+    if (this.host.perform("start", this.host.info("sdk", "") + "/bin/naxus-dev", "", headless) != 0) { return false; }
+    for (; s.url() == ""; ) {
+      this.receive(s, "startup");
+      if (s.done()) { return false; }
+    }
+    let created = this.call(s, "Target.createTarget", '{"url":"about:blank"}');
+    let target = this.json.field(created, "targetId");
+    if (target == "") { return false; }
+    let result = this.call(s, "Target.attachToTarget", '{"targetId":' + target + ',"flatten":true}');
+    s.attach(this.json.field(result, "sessionId"));
+    if (s.id() == "") { return false; }
+    if (this.call(s, "Debugger.enable", "{}") == "") { return false; }
+    return this.call(s, "Page.navigate", '{"url":"' + s.url() + '"}').length() > 0;
+  }
+}

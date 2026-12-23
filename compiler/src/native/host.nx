@@ -3,6 +3,7 @@ import { nx_bootstrap_info, nx_bootstrap_fs } from './bootstrap-ffi.nx';
 // The platform returns a borrowed view. Copy it at this method boundary.
 class Host {
   info(op: string, value: string): string { return nx_bootstrap_info(op, value, ""); }
+  query(op: string, value: string, more: string): string { return nx_bootstrap_info(op, value, more); }
   perform(op: string, file: string, argument: string, mode: int): int {
     return nx_bootstrap_fs(op, file, argument, mode);
   }

@@ -1,0 +1,36 @@
+import { Breakpoint } from './features/breakpoints/breakpoint.nx';
+import { Commands } from './features/session/commands.nx';
+import { Index } from './features/source-map/index.nx';
+import { Point } from './features/source-map/point.nx';
+import { Registry } from './features/breakpoints/registry.nx';
+import { Process } from '@naxus/process/process';
+import { Session } from './features/session/session.nx';
+import { Protocol } from './features/session/protocol.nx';
+
+class App {
+  constructor(private commands: Commands, private process: Process, private cdp: Protocol) {}
+
+  run() {
+    let args = this.process.args();
+    if (args.length() < 2) { return 2.0; }
+    if (args[1] != "--stdio") { return 2.0; }
+    let mode = 0;
+    if (args.length() > 2) {
+      if (args.length() != 3) { return 2.0; }
+      if (args[2] != "--headless") { return 2.0; }
+      mode = 1;
+    }
+    let s = new Session { sequence: 0, target: "", base: "", script: "", mapUrl: "", generation: 0, pending: 0,
+      frames: "", stop: 0, announce: 0, stepping: "", origin: "", budget: 0, closed: 0 };
+    let index = new Index { rows: new List<Point> {}, count: 0, identifiers: "", bindings: "" };
+    let registry = new Registry { rows: new List<Breakpoint> {} };
+    if (this.cdp.connect(s, mode) == false) { console.log('{"event":"error","error":"startup"}'); return 1.0; }
+    for (; s.done() == false; ) {
+      this.commands.update(s, index, registry);
+      let line = this.cdp.receive(s, "");
+      if (line != "") { console.log(this.commands.reply(s, index, registry, line)); }
+    }
+    if (s.failed()) { console.log('{"event":"disconnected"}'); return 1.0; }
+    return 0.0;
+  }
+}

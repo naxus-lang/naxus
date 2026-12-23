@@ -1,3 +1,4 @@
+import { Symbol } from './symbol.nx';
 import { Host } from 'compiler/native/host';
 import { Manifest } from 'compiler/project/manifest';
 import { Files } from '@naxus/io/files';
@@ -10,6 +11,17 @@ class Rebuild {
 
   line(): string { return this.host.info("read-line", ""); }
   number(): int { return this.config.number(this.line(), 2147483647); }
+
+  binding(data: Positions, kind: string): boolean {
+    let slot = this.number();
+    let name = this.line();
+    let ty = this.line();
+    let detail = this.number();
+    if (slot < 0) { return false; }
+    if (detail < 0) { return false; }
+    data.bind(kind, slot, name, ty, detail);
+    return true;
+  }
 
   // Keep the compiler output private. Never mix a changed source with a prior module.
   read(data: Positions, inputs: List<string>): boolean {
@@ -27,6 +39,18 @@ class Rebuild {
         known = true;
       }
       if (tag == "file") { file = this.number(); known = true; }
+      if (tag == "method") {
+        let slot = this.number();
+        data.bind(tag, slot, this.line(), "", 0);
+        known = true;
+      }
+      if (tag == "unbind") {
+        let slot = this.number();
+        data.unbind(slot, this.number());
+        known = true;
+      }
+      if (tag == "binding") { known = this.binding(data, tag); }
+      if (tag == "parameter") { known = this.binding(data, tag); }
       if (tag == "range") {
         let first = this.number();
         let end = this.number();
@@ -67,6 +91,10 @@ class Rebuild {
       if (records) {
         if (message == "source") { skip = 2; }
         if (message == "file") { skip = 1; }
+        if (message == "method") { skip = 2; }
+        if (message == "unbind") { skip = 2; }
+        if (message == "binding") { skip = 4; }
+        if (message == "parameter") { skip = 4; }
         if (message == "range") { skip = 3; }
         if (message == "generated") { skip = 2; }
         if (message == "prefix") { skip = 1; }
@@ -85,7 +113,7 @@ class Rebuild {
       return false;
     }
     let data = new Positions {
-      paths: new List<string> {}, texts: new List<string> {}, files: new List<int> {}, offsets: new List<int> {},
+      symbols: new List<Symbol> {}, ends: new List<int> {}, paths: new List<string> {}, texts: new List<string> {}, files: new List<int> {}, offsets: new List<int> {},
       instructions: new List<int> {}, generated: new List<int> {}, prefix: 0, moduleText: ""
     };
     if (this.read(data, inputs) == false) { console.log("inconsistent JS build"); return false; }

@@ -1,0 +1,107 @@
+// Read raw JSON values without rounding numbers or decoding and re-escaping
+// strings. Missing or malformed fields are distinct from the token null.
+class JsonFields {
+  space(text: string, start: int): int {
+    for (let i = start; i < text.length(); i = i + 1) {
+      let c = text.codePointAt(i);
+      if (c != 32) { if (c != 9) { if (c != 10) { if (c != 13) { return i; } } } }
+    }
+    return text.length();
+  }
+
+  quoted(text: string, start: int): int {
+    if (text.codePointAt(start) != 34) { return -1; }
+    for (let i = start + 1; i < text.length(); i = i + 1) {
+      let c = text.codePointAt(i);
+      if (c == 34) { return i + 1; }
+      if (c < 32) { return -1; }
+      if (c == 92) {
+        i = i + 1;
+        if (i >= text.length()) { return -1; }
+        if (text.codePointAt(i) == 117) {
+          if (i + 4 >= text.length()) { return -1; }
+          for (let k = 0; k < 4; k = k + 1) {
+            i = i + 1;
+            if ("0123456789abcdefABCDEF".contains(text.substring(i, i + 1)) == false) { return -1; }
+          }
+        } else {
+          if (text.codePointAt(i) != 92) {
+            if ('"/bfnrt'.contains(text.substring(i, i + 1)) == false) { return -1; }
+          }
+        }
+      }
+    }
+    return -1;
+  }
+
+  // Skip nested values. Only ASCII field names are matched. Keep the
+  // original representation of non-ASCII strings and escaped code points.
+  end(text: string, start: int): int {
+    let depth = 0;
+    for (let i = start; i < text.length(); i = i + 1) {
+      let c = text.codePointAt(i);
+      if (c == 34) {
+        let next = this.quoted(text, i);
+        if (next < 0) { return -1; }
+        if (depth == 0) { return next; }
+        i = next - 1;
+      } else {
+        if (c == 123) { depth = depth + 1; }
+        if (c == 91) { depth = depth + 1; }
+        if (depth == 0) {
+          if (c == 44) { return i; }
+          if (c == 93) { return i; }
+          if (c == 125) { return i; }
+          if (c <= 32) { return i; }
+        }
+        if (c == 125) { depth = depth - 1; if (depth == 0) { return i + 1; } }
+        if (c == 93) { depth = depth - 1; if (depth == 0) { return i + 1; } }
+      }
+    }
+    if (depth != 0) { return -1; }
+    return text.length();
+  }
+
+  field(text: string, name: string): string {
+    let start = this.space(text, 0);
+    if (start >= text.length()) { return ""; }
+    if (text.codePointAt(start) != 123) { return ""; }
+    for (let i = this.space(text, start + 1); i < text.length(); ) {
+      let key = this.quoted(text, i);
+      if (key < 0) { return ""; }
+      let colon = this.space(text, key);
+      if (colon >= text.length()) { return ""; }
+      if (text.codePointAt(colon) != 58) { return ""; }
+      let value = this.space(text, colon + 1);
+      let end = this.end(text, value);
+      if (end <= value) { return ""; }
+      if (text.substring(i + 1, key - 1) == name) { return text.substring(value, end); }
+      let next = this.space(text, end);
+      if (next >= text.length()) { return ""; }
+      if (text.codePointAt(next) != 44) { return ""; }
+      i = this.space(text, next + 1);
+    }
+    return "";
+  }
+
+  item(text: string, index: int): string {
+    if (text.startsWith("[") == false) { return ""; }
+    let i = this.space(text, 1);
+    for (let n = 0; n <= index; n = n + 1) {
+      let end = this.end(text, i);
+      if (end <= i) { return ""; }
+      if (n == index) { return text.substring(i, end); }
+      let next = this.space(text, end);
+      if (next >= text.length()) { return ""; }
+      if (text.codePointAt(next) != 44) { return ""; }
+      i = this.space(text, next + 1);
+    }
+    return "";
+  }
+
+  text(value: string): string {
+    if (value.length() < 2) { return ""; }
+    if (value.startsWith('"') == false) { return ""; }
+    return value.substring(1, value.length() - 1);
+  }
+}

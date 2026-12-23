@@ -1,0 +1,91 @@
+import { Registry } from './registry.nx';
+import { Index } from '../source-map/index.nx';
+import { Mapping } from '../source-map/mapping.nx';
+import { Session } from '../session/session.nx';
+import { Protocol } from '../session/protocol.nx';
+import { JsonFields } from '@naxus/io/json-fields';
+import { Numbers } from 'compiler/codegen/llvm/numbers';
+
+class Breakpoints {
+  constructor(private json: JsonFields, private numbers: Numbers, private cdp: Protocol, private maps: Mapping) {}
+
+  remove(s: Session, handle: string): boolean {
+    if (handle == "") { return true; }
+    return this.cdp.call(s, "Debugger.removeBreakpoint", '{"breakpointId":' + handle + '}').length() > 0;
+  }
+
+  resolve(s: Session, index: Index, registry: Registry, id: int): boolean {
+    let spec = registry.spec(id);
+    let file = this.json.field(spec, "file");
+    let line = this.maps.number(this.json.field(spec, "line"));
+    let column = this.maps.number(this.json.field(spec, "column"));
+    registry.bind(id, "", "null");
+    for (let i = 0; i < index.size(); i = i + 1) {
+      let point = index.at(i);
+      let match = false;
+      if (point.file == file) {
+        if (point.line == line) {
+          if (column == 0) { match = true; }
+          if (column == point.column) { match = true; }
+        }
+      }
+      if (match) {
+        let params = '{"location":{"scriptId":' + s.file() + ',"lineNumber":' + this.numbers.decimal(point.row)
+          + ',"columnNumber":' + this.numbers.decimal(point.offset) + '}}';
+        let result = this.cdp.call(s, "Debugger.setBreakpoint", params);
+        let handle = this.json.field(result, "breakpointId");
+        if (handle != "") {
+          let actual = this.json.field(result, "actualLocation");
+          if (this.maps.lookup(s, index, actual) == i) {
+            registry.bind(id, handle, '{"source":' + this.maps.position(index, i) + ',"generated":' + actual + '}');
+            return true;
+          }
+          this.remove(s, handle);
+        }
+      }
+    }
+    return false;
+  }
+
+  describe(r: Registry, i: int): string {
+    return '{"breakpoint":' + this.numbers.decimal(i + 1) + ',"requested":' + r.spec(i) + ',"actual":' + r.actual(i) + '}';
+  }
+
+  list(r: Registry): string {
+    let rows = "";
+    for (let i = 0; i < r.size(); i = i + 1) {
+      if (r.spec(i) != "") {
+        if (rows != "") { rows = rows + ","; }
+        rows = rows + this.describe(r, i);
+      }
+    }
+    return "[" + rows + "]";
+  }
+
+  add(s: Session, index: Index, r: Registry, request: string): string {
+    let file = this.json.field(request, "file");
+    let line = this.maps.number(this.json.field(request, "line"));
+    let col = this.json.field(request, "column");
+    if (line < 1) { return ""; }
+    if (this.json.text(file) == "") { return ""; }
+    if (col == "") { col = "0"; }
+    else { if (this.maps.number(col) < 1) { return ""; } }
+    let spec = '{"file":' + file + ',"line":' + this.numbers.decimal(line) + ',"column":' + col + '}';
+    for (let k = 0; k < r.size(); k = k + 1) {
+      if (r.spec(k) == spec) { return this.describe(r, k); }
+    }
+    let i = r.add(spec);
+    if (this.resolve(s, index, r, i)) { return this.describe(r, i); }
+    r.drop(i);
+    return "";
+  }
+
+  clear(s: Session, r: Registry, id: int): boolean {
+    if (id < 0) { return false; }
+    if (id >= r.size()) { return false; }
+    if (r.spec(id) == "") { return false; }
+    if (this.remove(s, r.handle(id)) == false) { return false; }
+    r.drop(id);
+    return true;
+  }
+}

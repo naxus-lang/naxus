@@ -1,6 +1,6 @@
 # ブラウザで都市名を検索する
 
-M26.1.5 の Naxus 製開発 SDK を使います。[main.nx](main.nx) がイベントの登録と表示を担当し、[search.nx](search.nx) が部分一致した都市の得点を合計します。検索側はブラウザを使いません。
+M26.1.6 の Naxus 製開発 SDK を使います。[main.nx](main.nx) がイベントの登録と表示を担当し、[search.nx](search.nx) が部分一致した都市の得点を合計します。検索側はブラウザを使いません。
 
 ## 手元で試す
 
@@ -24,6 +24,16 @@ Source Map は開発サーバーの JS 応答ヘッダーから参照します�
 | 東京 | 10 |
 | 札幌 | 0 |
 
+## .nx の位置で停止する
+
+`"$DEST/bin/naxus" debug --stdio` で専用の Chrome と開発サーバーを起動します。`ready` が届いたら次の1行を送ります。
+
+```json
+{"id":1,"command":"break","file":"main.nx","line":10,"column":46}
+```
+
+入力欄に「京」を入力します。`paused` が届いたら `{"id":2,"command":"stepInto"}` で `Search.sum` に入ります。次の停止中に `{"id":3,"command":"variables","frame":0}` を送ると引数 `query` を確認できます。`{"id":4,"command":"continue"}` で計算を再開します。終了は `{"id":5,"command":"quit"}` です。
+
 ## 実装と試験
 
 [Browser](../../packages/@naxus/browser/browser.nx) をコンストラクタに注入します。`onInput("query", this.render)` と `onClick("clear", this.clear)` は引数なしで戻り値が `void` のメソッドを登録します。入力値はイベント発生時に読み取ります。クリア時は値の変更後に明示的に再表示します。
@@ -34,6 +44,7 @@ Source Map は開発サーバーの JS 応答ヘッダーから参照します�
 python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-browser.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-debug.py "$DEST"
 ```
 
-`test-js.py` は Native と JS（照合用 Node.js）で同じ検索処理を実行し、型検査や依存制約も確認します。`test-browser.py` は単発の読み込みを、`test-dev.py` は開発サーバーでの編集と復旧を同じタブで検査します。どちらも一時プロファイルで Chrome または Chromium をヘッドレスで実行します。実行ファイルは `--chrome` または環境変数 `CHROME` で指定できます。実ブラウザが見つからなければ試験は失敗します。
+`test-js.py` は Native と JS（照合用 Node.js）で同じ検索処理を実行し、型検査や依存制約も確認します。`test-browser.py` は単発の読み込みを、`test-dev.py` は開発サーバーでの編集と復旧を同じタブで検査します。`test-debug.py` は CLI 経由の停止、ステップ、変数取得、再開を確認します。ブラウザ試験は一時プロファイルで Chrome または Chromium をヘッドレスで実行します。実行ファイルは環境変数 `CHROME` で指定できます。実ブラウザが見つからなければ試験は失敗します。

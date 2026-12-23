@@ -365,6 +365,9 @@ static int driver_stage(char *out, const char *dir) {
 
 #endif
 
+#ifdef NAXUS_DEBUG
+#include "naxus_debug.h"
+#endif
 #ifdef NAXUS_DEV
 #include "naxus_dev.h"
 #endif
@@ -376,6 +379,11 @@ const NaxusString *nx_bootstrap_info(const NaxusString *action, const NaxusStrin
     static const NaxusString empty = {"", 0};
     char op[PATH_MAX], path[PATH_MAX], other[PATH_MAX];
     if (!argument(op, action)) return &empty;
+#ifdef NAXUS_DEBUG
+    if (!strcmp(op, "message")) return &message;
+    if (!strcmp(op, "exchange") && argument(path, more)) return debug_exchange(value, atoi(path));
+    if (!strcmp(op, "crlf")) { static const NaxusString crlf = {"\r\n", 2}; return &crlf; }
+#endif
 #ifdef NAXUS_DEV
     if (!strcmp(op, "read-line")) return capture_line();
     if (!strcmp(op, "request")) return &dev_view;
@@ -595,6 +603,11 @@ int64_t nx_bootstrap_fs(const NaxusString *action, const NaxusString *file,
 #endif
     char op[PATH_MAX], a[PATH_MAX], b[PATH_MAX], stamp[PATH_MAX];
     if (!argument(op, action)) return 1;
+#ifdef NAXUS_DEBUG
+    if (!strcmp(op, "start")) return !argument(a, file) || debug_start(a, index);
+    if (!strcmp(op, "poll")) return debug_poll(file->len != 0, index);
+    if (!strcmp(op, "packet")) return debug_write(writer, file->data, file->len) || debug_write(writer, "", 1);
+#endif
 #ifdef NAXUS_DEV
     if (!strcmp(op, "listen")) return listen_local(index);
     if (!strcmp(op, "receive")) return receive_local(index);

@@ -1,0 +1,27 @@
+import { Test, Expect } from '@naxus/test';
+import { Request } from './request.nx';
+import { JsonFields } from '@naxus/io/json-fields';
+
+class RequestTest {
+  constructor(private request: Request, private json: JsonFields) {}
+
+  @Test("reject malformed or ambiguous debugger commands before dispatch")
+  commands() {
+    Expect.equal(this.request.valid('{"id":2, "command":"quit"}'), true);
+    Expect.equal(this.request.valid('{"id":2, "command":"quit"'), false);
+    Expect.equal(this.request.valid('{"id":1,"id":2}'), false);
+    Expect.equal(this.request.valid('{"id":01}'), false);
+    Expect.equal(this.request.valid('{"id":1} {}'), false);
+    Expect.equal(this.request.valid('{"id":2,}'), false);
+  }
+
+  @Test("CDP values preserve quoted delimiters and nested arrays")
+  tokens() {
+    let msg = '{"data":[{"id":87,"text":"],}"},null],"id":9}';
+    Expect.equal(this.json.field(msg, "id"), "9");
+    let values = this.json.field(msg, "data");
+    Expect.equal(this.json.item(values, 1), "null");
+    Expect.equal(this.json.item(values, 2), "");
+    Expect.equal(this.json.field(this.json.item(values, 0), "text"), '"],}"');
+  }
+}

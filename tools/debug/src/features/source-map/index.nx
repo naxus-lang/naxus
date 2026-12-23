@@ -1,0 +1,34 @@
+import { Point } from './point.nx';
+
+// The compiler emits at most one mapped instruction per JS line. Reuse
+// storage on reload, never look past the current generation's point count.
+object Index {
+  private rows: List<Point>;
+  private count: int;
+  private identifiers: string;
+  private bindings: string;
+
+  reset(names: string, symbols: string): void {
+    this.count = 0;
+    this.identifiers = names;
+    this.bindings = symbols;
+  }
+  names(): string { return this.identifiers; }
+  symbols(): string { return this.bindings; }
+  add(point: Point): void {
+    if (this.count == this.rows.length()) { this.rows.add(point); }
+    else { this.rows[this.count] = point; }
+    this.count = this.count + 1;
+  }
+  at(i: int): Point { return this.rows[i]; }
+  size(): int { return this.count; }
+  find(row: int, column: int): int {
+    for (let i = 0; i < this.count; i = i + 1) {
+      if (this.rows[i].row > row) { return -1; }
+      if (this.rows[i].row == row) {
+        if (this.rows[i].offset <= column) { return i; }
+      }
+    }
+    return -1;
+  }
+}

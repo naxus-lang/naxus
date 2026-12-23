@@ -1,0 +1,40 @@
+import { Protocol } from '../session/protocol.nx';
+import { Session } from '../session/session.nx';
+import { Index } from '../source-map/index.nx';
+import { Mapping } from '../source-map/mapping.nx';
+import { Stack } from '../stack/stack.nx';
+import { JsonFields } from '@naxus/io/json-fields';
+
+class Stepping {
+  constructor(private cdp: Protocol, private maps: Mapping, private stack: Stack, private json: JsonFields) {}
+
+  position(s: Session, index: Index): string {
+    return this.maps.position(index, this.stack.lookup(s, index, this.stack.frame(s, 0)));
+  }
+
+  move(s: Session, cmd: string): boolean {
+    let before = s.number();
+    if (this.cdp.call(s, "Debugger." + cmd, "{}") == "") { return false; }
+    if (before == s.number()) { s.resume(); }
+    return true;
+  }
+
+  // Never skip a user breakpoint, exception or an explicit pause. Skip
+  // runtime helpers and duplicate source points only during a source step.
+  skip(s: Session, index: Index): boolean {
+    if (s.mode() == "") { return false; }
+    if (this.json.field(s.stack(), "reason") != '"step"') { return false; }
+    if (this.json.item(this.json.field(s.stack(), "hitBreakpoints"), 0) != "") { return false; }
+    if (s.more() == false) { return false; }
+    let point = this.position(s, index);
+    if (point == "null") {
+      let location = this.json.field(this.stack.frame(s, 0), "location");
+      if (this.json.field(location, "scriptId") != s.file()) { return false; }
+      let row = this.maps.number(this.json.field(location, "lineNumber"));
+      if (index.size() > 0) { if (row < index.at(0).row) { return this.move(s, "stepOut"); } }
+      return this.move(s, "stepOver");
+    }
+    if (point == s.previous()) { return this.move(s, s.mode()); }
+    return false;
+  }
+}

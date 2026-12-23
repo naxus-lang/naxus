@@ -1,0 +1,9 @@
+// slot is the IR index used in mN/vN. detail is a parameter's incoming
+// slot or a local's lexical depth. End is exclusive, zero means method end.
+struct Symbol {
+  slot: int;
+  name: string;
+  kind: string;
+  typeName: string;
+  detail: int;
+}

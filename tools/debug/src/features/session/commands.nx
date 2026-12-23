@@ -1,0 +1,118 @@
+import { Request } from './request.nx';
+import { Session } from './session.nx';
+import { Protocol } from './protocol.nx';
+import { Index } from '../source-map/index.nx';
+import { Mapping } from '../source-map/mapping.nx';
+import { Breakpoints } from '../breakpoints/breakpoints.nx';
+import { Registry } from '../breakpoints/registry.nx';
+import { Stack } from '../stack/stack.nx';
+import { Stepping } from '../stepping/stepping.nx';
+import { Variables } from '../variables/variables.nx';
+import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { JsonFields } from '@naxus/io/json-fields';
+
+class Commands {
+  constructor(private request: Request, private cdp: Protocol, private maps: Mapping, private stops: Breakpoints, private stack: Stack,
+    private stepping: Stepping, private variables: Variables, private numbers: Numbers, private json: JsonFields) {}
+
+  context(s: Session): string {
+    let stop = "null";
+    if (s.paused()) { stop = this.numbers.decimal(s.number()); }
+    return ',"generation":' + this.numbers.decimal(s.version()) + ',"pauseId":' + stop;
+  }
+
+  // Publish one generation and rebind only against the script Chrome loaded.
+  update(s: Session, index: Index, r: Registry): void {
+    if (s.changed()) {
+      let generation = this.maps.load(s, index);
+      s.loaded(generation);
+      if (generation == 0) {
+        index.reset("[]", "[]");
+        console.log('{"event":"error","error":"map-unavailable"}');
+      }
+      for (let i = 0; i < r.size(); i = i + 1) {
+        if (r.spec(i) != "") { this.stops.resolve(s, index, r, i); }
+      }
+      if (generation > 0) {
+        console.log('{"event":"ready","url":"' + s.url() + '"' + this.context(s) + ',"breakpoints":' + this.stops.list(r) + '}');
+      }
+    }
+    for (; s.notify(); ) {
+      if (this.stepping.skip(s, index) == false) {
+        let top = this.stack.describe(s, index, 0, this.stack.frame(s, 0));
+        console.log('{"event":"paused"' + this.context(s) + ',"frame":' + top + '}');
+        s.reported();
+      }
+    }
+  }
+
+  error(code: string): string { return ',"ok":false,"error":"' + code + '"'; }
+
+  execute(s: Session, index: Index, r: Registry, line: string): string {
+    let cmd = this.json.text(this.json.field(line, "command"));
+    let ok = ',"ok":true';
+    if (cmd == "quit") { s.close(); return ok; }
+    if (cmd == "status") { return ok + ',"url":"' + s.url() + '"'; }
+    let generation = this.json.field(line, "generation");
+    if (generation != "") { if (generation != this.numbers.decimal(s.version())) { return this.error("stale-generation"); } }
+    let pause = this.json.field(line, "pauseId");
+    if (pause != "") {
+      if (s.paused() == false) { return this.error("stale-pause"); }
+      if (pause != this.numbers.decimal(s.number())) { return this.error("stale-pause"); }
+    }
+    if (cmd == "breakpoints") { return ok + ',"breakpoints":' + this.stops.list(r); }
+    if (cmd == "clear") {
+      let id = this.maps.number(this.json.field(line, "breakpoint"));
+      if (this.stops.clear(s, r, id - 1)) { return ok; }
+      return this.error("unknown-breakpoint");
+    }
+    if (s.version() == 0) { return this.error("not-ready"); }
+    if (cmd == "break") {
+      let row = this.stops.add(s, index, r, line);
+      if (row == "") { return this.error("unresolved-position"); }
+      return ok + ',"result":' + row;
+    }
+    if (cmd == "pause") {
+      if (s.paused()) { return this.error("already-paused"); }
+      if (this.cdp.call(s, "Debugger.pause", "{}") == "") { return this.error("pause-failed"); }
+      return ok;
+    }
+    if (cmd == "continue") {
+      if (s.paused()) {
+        s.reported();
+        if (this.stepping.move(s, "resume") == false) { return this.error("resume-failed"); }
+      }
+      return ok;
+    }
+    let step = false;
+    if (cmd == "stepInto") { step = true; }
+    if (cmd == "stepOver") { step = true; }
+    if (cmd == "stepOut") { step = true; }
+    if (step == false) {
+      if (cmd != "stack") { if (cmd != "variables") { return this.error("unknown-command"); } }
+    }
+    if (s.paused() == false) { return this.error("not-paused"); }
+    if (cmd == "stack") { return ok + ',"frames":' + this.stack.list(s, index); }
+    if (cmd == "variables") {
+      let frame = this.json.field(line, "frame");
+      if (frame == "") { frame = "0"; }
+      let n = this.maps.number(frame);
+      if (n < 0) { return this.error("invalid-frame"); }
+      let items = this.variables.list(s, index, n);
+      if (items == "") { return this.error("unmapped-frame"); }
+      return ok + ',"frame":' + frame + ',"variables":' + items;
+    }
+    s.step(cmd, this.stepping.position(s, index));
+    if (this.stepping.move(s, cmd)) { return ok; }
+    s.reported();
+    return this.error("step-failed");
+  }
+
+  reply(s: Session, index: Index, r: Registry, line: string): string {
+    if (this.request.valid(line) == false) { return '{"id":null,"ok":false,"error":"invalid-request"}'; }
+    let id = this.maps.number(this.json.field(line, "id"));
+    if (id < 0) { return '{"id":null,"ok":false,"error":"invalid-request"}'; }
+    let result = this.execute(s, index, r, line);
+    return '{"id":' + this.numbers.decimal(id) + this.context(s) + result + '}';
+  }
+}

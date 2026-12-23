@@ -122,3 +122,6 @@ mise.local.toml
 __pycache__/
 /compiler/.naxus/
 /compiler/out/
+
+# Browser debugger workspace sources
+!tools/debug/

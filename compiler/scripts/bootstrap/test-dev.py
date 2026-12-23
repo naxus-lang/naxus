@@ -97,7 +97,8 @@ def tab(exe, profile, url):
             chrome.wait(timeout=5)
 
 
-def decode(mapping):
+def decode(mapping, names=None, named=None):
+    name = 0
     alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
     source = line = column = 0
     points = {}
@@ -115,12 +116,18 @@ def decode(mapping):
                 if not n & 32:
                     numbers.append(-(value >> 1) if value & 1 else value >> 1)
                     shift = value = 0
-            assert shift == 0 and len(numbers) == 4
+            assert shift == 0 and len(numbers) in (4, 5)
+            if len(numbers) == 5:
+                name += numbers[4]
+                if names is not None:
+                    assert 0 <= name < len(names)
             generated += numbers[0]
             source += numbers[1]
             line += numbers[2]
             column += numbers[3]
             points[row, generated] = source, line, column
+            if named is not None and len(numbers) == 5:
+                named[row, generated] = name
     return points
 
 
@@ -129,7 +136,14 @@ def check_map(js, data, root):
     assert set(data['sources']) == {'main.nx', 'search.nx'}
     for path, text in zip(data['sources'], data['sourcesContent']):
         assert text.encode() == (root / path).read_bytes()
-    points = decode(data['mappings'])
+    named = {}
+    points = decode(data['mappings'], data['names'], named)
+    assert {'App.render', 'Search.sum', 'query', 'total'} <= {data['names'][i] for i in named.values()}
+    for point, slot in zip(points, data['x_naxus']['slots']):
+        if point in named:
+            assert data['x_naxus']['symbols'][named[point]]['slot'] == slot
+    assert {'App.render', 'Search.sum', 'query', 'total'} <= set(data['names'])
+    assert len(points) == len(data['x_naxus']['slots'])
     lines = js.decode().splitlines()
     for generated, source, token in [('nxSetText("term",', 'main.nx', 'setText'),
                                       ('nxOnInput("query",', 'main.nx', 'onInput'),

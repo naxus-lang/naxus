@@ -1,0 +1,20 @@
+import { Breakpoint } from './breakpoint.nx';
+
+// Stable CLI IDs survive reloads. Chrome breakpoint IDs are script-specific.
+object Registry {
+  private rows: List<Breakpoint>;
+
+  add(spec: string): int {
+    this.rows.add(new Breakpoint { spec: spec, handle: "", actual: "null" });
+    return this.rows.length() - 1;
+  }
+  size(): int { return this.rows.length(); }
+  spec(i: int): string { return this.rows[i].spec; }
+  handle(i: int): string { return this.rows[i].handle; }
+  actual(i: int): string { return this.rows[i].actual; }
+  bind(i: int, id: string, actual: string): void {
+    let spec = this.spec(i);
+    this.rows[i] = new Breakpoint { spec: spec, handle: id, actual: actual };
+  }
+  drop(i: int): void { this.rows[i] = new Breakpoint { spec: "", handle: "", actual: "null" }; }
+}

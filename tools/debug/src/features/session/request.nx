@@ -1,0 +1,43 @@
+import { JsonFields } from '@naxus/io/json-fields';
+
+// CLI requests are flat objects with string or unsigned decimal fields.
+// Check the complete envelope before executing a command, including quit.
+class Request {
+  constructor(private json: JsonFields) {}
+
+  valid(line: string): boolean {
+    let first = this.json.space(line, 0);
+    if (first >= line.length()) { return false; }
+    if (line.codePointAt(first) != 123) { return false; }
+    let seen = "|";
+    for (let i = this.json.space(line, first + 1); i < line.length(); ) {
+      let key = this.json.quoted(line, i);
+      if (key < 0) { return false; }
+      let name = line.substring(i + 1, key - 1);
+      if (name.contains("|")) { return false; }
+      if (seen.contains("|" + name + "|")) { return false; }
+      seen = seen + name + "|";
+      let colon = this.json.space(line, key);
+      if (colon >= line.length()) { return false; }
+      if (line.codePointAt(colon) != 58) { return false; }
+      let start = this.json.space(line, colon + 1);
+      if (start >= line.length()) { return false; }
+      let stop = this.json.end(line, start);
+      if (stop <= start) { return false; }
+      if (line.codePointAt(start) != 34) {
+        if (stop > start + 1) { if (line.codePointAt(start) == 48) { return false; } }
+        for (let k = start; k < stop; k = k + 1) {
+          let digit = line.codePointAt(k);
+          if (digit < 48) { return false; }
+          if (digit > 57) { return false; }
+        }
+      }
+      let next = this.json.space(line, stop);
+      if (next >= line.length()) { return false; }
+      if (line.codePointAt(next) == 125) { return this.json.space(line, next + 1) == line.length(); }
+      if (line.codePointAt(next) != 44) { return false; }
+      i = this.json.space(line, next + 1);
+    }
+    return false;
+  }
+}

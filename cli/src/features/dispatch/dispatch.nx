@@ -7,6 +7,7 @@ class Dispatch {
     if (cmd == "outdated") { return "pm"; }
     if (cmd == "publish") { return "pm"; }
     if (cmd == "dev") { return "dev"; }
+    if (cmd == "debug") { return "debug"; }
     if (cmd == "lsp") { return "lsp"; }
     if (cmd == "fmt") { return "fmt"; }
     if (cmd == "lint") { return "lint"; }

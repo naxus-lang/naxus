@@ -1,0 +1,8 @@
+struct Point {
+  row: int;
+  offset: int;
+  file: string;
+  line: int;
+  column: int;
+  slot: int;
+}

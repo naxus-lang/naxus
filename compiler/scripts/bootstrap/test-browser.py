@@ -100,6 +100,8 @@ window.addEventListener("load", () => {{
                                 capture_output=True, timeout=35, text=True)
         assert result.returncode == 0 and '<body data-result="passed">' in result.stdout, (
             test, result.stdout[result.stdout.find('<body'):][:950], result.stderr[-500:])
+        if 'DOM metrics ' in result.stdout:
+            print(profile, result.stdout.split('<!--DOM metrics ')[1].split('-->')[0])
         print(profile, test, 'passed', len(server.files[url][1]), 'B',
               round(1000 * (perf_counter() - started), 1), 'ms including Chrome process')
 

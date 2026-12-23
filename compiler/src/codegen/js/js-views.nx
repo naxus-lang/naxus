@@ -131,6 +131,7 @@ class JsViews {
   dom(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, f: int, lf: string): string {
     let nodes = "";
     let bindings = "";
+    let updates = "";
     let children = "";
     let base = -1;
     for (let j = 0; j < plan.length(); j = j + 1) {
@@ -155,14 +156,17 @@ class JsViews {
             if (p.kind == "fixed") { nodes = nodes + "  " + parent + ".setAttribute(" + key + ", " + this.literal.quote(p.value) + ");" + lf; }
             if (p.kind == "text") {
               nodes = nodes + "  const " + name + " = " + parent + ".appendChild(document.createTextNode(''));" + lf;
-              bindings = bindings + "  " + name + ".data = String(" + value + ");" + lf;
+              updates = updates + "    nxText(last, " + this.id(p.index) + ", " + name + ", String(" + value + "));" + lf;
             }
-            if (p.kind == "property") { bindings = bindings + "  " + parent + "[" + key + "] = " + value + ";" + lf; }
-            if (p.kind == "attribute") { bindings = bindings + "  " + parent + ".setAttribute(" + key + ", " + value + ");" + lf; }
+            if (p.kind == "property") { updates = updates + "    nxProperty(" + parent + ", " + key + ", " + value + ");" + lf; }
+            if (p.kind == "attribute") { updates = updates + "    nxAttribute(last, " + this.id(p.index) + ", " + parent + ", " + key + ", " + value + ");" + lf; }
             if (p.kind == "event") { bindings = bindings + "  nxListen(c, " + parent + ", " + key + ", " + value + ");" + lf; }
           }
         }
       }
+    }
+    if (updates != "") {
+      bindings = bindings + "  const last = [];" + lf + "  c.render = () => {" + lf + updates + "  };" + lf + "  c.render();" + lf;
     }
     return nodes + bindings + children;
   }

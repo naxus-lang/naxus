@@ -1,3 +1,5 @@
 <h1>都市名検索</h1>
-<app-search-input (searched)="search($event)"></app-search-input>
+<app-search-input [value]="query" (searched)="search($event)"></app-search-input>
+<p [attr.data-query]="query">検索語「{{ query }}」</p>
+<p>検索結果 {{ count }} 件</p>
 <button type="button" (click)="clear()">検索条件をクリア</button>

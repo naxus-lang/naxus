@@ -1,2 +1,2 @@
-<label>都市名 <input #keyword (input)="change(keyword.value)"></label>
+<label>都市名 <input #keyword [value]="value" (input)="change(keyword.value)"></label>
 <button type="button" (click)="report()">検索語と件数をコンソールで確認</button>

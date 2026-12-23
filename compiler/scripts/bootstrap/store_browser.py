@@ -6,6 +6,24 @@ from js_browser import PROFILES, cli
 
 EXAMPLE = Path(__file__).resolve().parents[2] / 'examples/store'
 TRACE = """
+// Count calls even for equal values. Keep the native setter for test input.
+const calls = new WeakMap();
+const hit = node => calls.set(node, (calls.get(node) || 0) + 1);
+function intercept(proto, key) {
+  const descriptor = Object.getOwnPropertyDescriptor(proto, key);
+  Object.defineProperty(proto, key, {...descriptor, set(value) {
+    hit(this);
+    descriptor.set.call(this, value);
+  }});
+  return descriptor.set;
+}
+const typeValue = intercept(HTMLInputElement.prototype, "value");
+intercept(CharacterData.prototype, "data");
+const attribute = Element.prototype.setAttribute;
+Element.prototype.setAttribute = function(key, value) {
+  if (key === "data-query") hit(this);
+  return attribute.call(this, key, value);
+};
 const realStore = nxStore;
 const observed = [];
 nxStore = (initial, plan) => {
@@ -69,6 +87,11 @@ def verify(sdk, chrome, work, server, run):
   const input = document.querySelector("input");
   input.value = "京";
   input.dispatchEvent(new Event("input"));
+  await Promise.resolve();
+  const shared = document.getElementById("other");
+  if (shared.querySelector("input").value !== "京" ||
+      shared.querySelector("p").dataset.query !== "京" ||
+      shared.querySelectorAll("p")[1].textContent !== "検索結果 2 件") throw Error("stale shared view");
   nxUnmount("search");
   nxMount("search");
   for (const id of ["search", "other"]) {
@@ -80,6 +103,24 @@ def verify(sdk, chrome, work, server, run):
   window.finished = true;
 }
 """)
+    # A child's onInit runs after the parent has created its fixed nodes.
+    child = folder / 'search-input-component.nx'
+    original_child = child.read_text()
+    child.write_text("import { SetQuery } from './set-query.nx';\n" + original_child.replace(
+        'onInit(): void {', 'onInit(): void { this.store.dispatch(new SetQuery { value: "大阪" });'))
+    cli(sdk, work, 'build')
+    run(chrome, server, work, 'debug', 'child dispatch during mount', action=CHECK, observe=OBSERVE, after="""
+{
+  await Promise.resolve();
+  const root = document.getElementById("search");
+  if (root.querySelector("input").value !== "大阪" || root.querySelector("p").dataset.query !== "大阪" ||
+      root.querySelectorAll("p")[1].textContent !== "検索結果 1 件") throw Error("stale parent");
+  nxUnmount("search");
+  nxUnmount("other");
+  window.finished = true;
+}
+""")
+    child.write_text(original_child)
     # Add an application-wide State next to the screen-local one. Both
     # consume SetQuery; each dispatch must reach exactly its typed receiver.
     source.write_text((EXAMPLE / 'features/search/search-state.nx').read_text())

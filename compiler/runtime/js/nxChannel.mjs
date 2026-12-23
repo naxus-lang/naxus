@@ -5,7 +5,10 @@ function nxChannel() {
   return {
     subscribe(owner, action) {
       if (!owner.live) return;
-      const handler = value => { if (owner.live) action(value); };
+      const handler = value => {
+        if (!owner.live) return;
+        try { action(value); } finally { owner.invalidate?.(); }
+      };
       handlers.add(handler);
       owner.off.push(() => handlers.delete(handler));
     },

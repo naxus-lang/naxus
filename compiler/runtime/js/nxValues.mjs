@@ -19,6 +19,12 @@ function nxIndex(list, index) {
 }
 
 function nxOwnSubscription(owner, entries, entry) {
+  if (owner.invalidate) {
+    const send = entry.send;
+    entry.send = value => {
+      try { send(value); } finally { owner.invalidate?.(); }
+    };
+  }
   entries.add(entry);
   owner.off.push(() => entries.delete(entry));
 }

@@ -17,7 +17,7 @@
   const child = root.children[0];
   const send = (slot, value) => {
     const input = slot.host.querySelector("input");
-    input.value = value;
+    typeValue.call(input, value);
     input.dispatchEvent(new Event("input"));
   };
   const report = slot => slot.host.querySelector("button").click();
@@ -41,8 +41,54 @@
     ["名古屋", [], ["名古屋"]],
     ["", [1,2,3], initial]
   ];
-  for (const [q, ids, expected] of steps) {
+  const targets = () => {
+    const [term, total] = root.host.querySelectorAll("p");
+    return [root.host.querySelector("input"), term.childNodes[1], total.childNodes[1], term];
+  };
+  const nodes = targets();
+  const [box, term, total, paragraph] = nodes;
+  const takeWrites = () => nodes.map(node => {
+    const count = calls.get(node) || 0;
+    calls.delete(node);
+    return count;
+  });
+  const metrics = [["initial", takeWrites()]];
+  same(metrics[0][1], [0,1,1,1]);
+  // Positive control for same-value assignments.
+  box.value = box.value;
+  term.data = term.data;
+  total.data = total.data;
+  paragraph.setAttribute("data-query", "");
+  same(takeWrites(), [1,1,1,1]);
+  let mutations = [];
+  const observer = new MutationObserver(records => mutations.push(...records));
+  observer.observe(root.host, {subtree:true, characterData:true, childList:true, attributes:true});
+  const checkView = (q, n, expected) => {
+    same(targets().every((node, i) => node === nodes[i]), true);
+    same([box.value, term.data, total.data, paragraph.dataset.query], [q,q,String(n),q]);
+    const actual = takeWrites();
+    same(actual, expected);
+    mutations.push(...observer.takeRecords());
+    same(mutations.some(r => r.type === "childList"), false);
+    same(mutations.filter(r => r.target === total).length, expected[2]);
+    mutations = [];
+    return actual;
+  };
+  box.focus();
+  const countWrites = [1,0,1,0,1,0,1];
+  const diff = (values, old) => values.map((v,j) => v - old[j]);
+  for (const [i, [q, ids, expected]] of steps.entries()) {
+    const before = [a.evaluations.slice(), a.notifications.slice(), a.snapshot()];
     if (q) search(q); else clear();
+    if (q) box.setSelectionRange(0, 1);
+    await Promise.resolve();
+    const actual = checkView(q, ids.length, [q ? 0 : 1, Number(q !== before[2][0]), countWrites[i], Number(q !== before[2][0])]);
+    if (q) same([document.activeElement === box, box.selectionStart, box.selectionEnd], [true,0,1]);
+    const evaluated = diff(a.evaluations, before[0]);
+    const changed = a.snapshot().map((v,j) => +(json(v) !== json(before[2][j])));
+    const notified = diff(a.notifications, before[1]);
+    metrics.push([q, actual, evaluated, changed, notified]);
+    if (q === "大阪") same([evaluated, changed, notified], [[1,1,1],[1,1,0],[1,1,0]]);
     same(trace(), expected);
     same(a.snapshot(), [q, ids, ids.length]);
     report(child);
@@ -54,10 +100,33 @@
   // Every callback sees the entire newly committed version, even the first.
   same(a.seen, [["",[1,2,3],3], ...steps.filter(s => s[2].length).map(([q, ids]) => [q,ids,ids.length])]);
 
+  document.body.appendChild(document.createComment("DOM metrics " + json(metrics)));
+  search("東京");
+  search("京");
+  search("大阪");
+  await Promise.resolve();
+  checkView("大阪", 1, [0,1,1,1]);
+  search("京");
+  search("大阪");
+  await Promise.resolve();
+  checkView("大阪", 1, [0,0,0,0]);
+  const special = '<b>"&𠮷</b>';
+  search(special);
+  await Promise.resolve();
+  checkView(special, 0, [0,1,1,1]);
+  clear();
+  await Promise.resolve();
+  checkView("", 3, [1,1,1,1]);
+  observer.disconnect();
+  trace();
+  const priorCalls = original.calls;
+  const otherBox = other.host.querySelector("input");
+  same([otherBox.value, other.host.querySelector("p").dataset.query, calls.get(otherBox)], ["","",undefined]);
   for (let i = 0; i < 100; i++) {
     const old = child.current;
     const input = child.host.querySelector("input");
     const previous = [...a.active][3];
+    const writesBefore = calls.get(input);
     nxDestroy(old);
     nxDestroy(old);
     same(a.active.size, 3);
@@ -69,6 +138,9 @@
     same(a.actions, before + 1);
     same(trace(), i ? initial : []);
     nxCreate(child);
+    await Promise.resolve();
+    same(calls.get(input), writesBefore);
+    same([old.render, old.invalidate, child.host.querySelector("input").value], [null,null,""]);
     same(a.active.size, 4);
     same(a.active.has(original), false);
     report(child);
@@ -79,15 +151,31 @@
     same(trace(), ["京", "2"]);
     same([...a.active][3].calls, 2);
   }
-  same(original.calls, 5);
+  same(original.calls, priorCalls);
   same(b.actions, 0);
+  const detached = [term, total, paragraph].map(node => calls.get(node));
   nxUnmount("search");
+  await Promise.resolve();
+  same([term, total, paragraph].map(node => calls.get(node)), detached);
+  same(nxPending.size, 0);
   same(a.active.size, 0);
   nxMount("search");
   same(trace(), initial);
   nxUnmount("search");
   nxUnmount("other");
   same([observed[2].active.size, b.active.size, window.listeners], [0,0,0]);
+
+  // Failed initial render releases its subscriptions and queued work.
+  const broken = {host:document.createElement("div"), values:() => ({}), outputs:{},
+    create(c) {
+      c.render = () => { throw Error("stale render"); };
+      nxListen(c, c.host, "click", () => {});
+      c.invalidate();
+      throw Error("initialization");
+    }};
+  throws(() => nxCreate(broken), "initialization");
+  await Promise.resolve();
+  same([broken.current.live, broken.current.render, nxPending.size, window.listeners], [false,null,0,0]);
 
   // Exercise the same library independently of generated component methods.
   const make = realStore;

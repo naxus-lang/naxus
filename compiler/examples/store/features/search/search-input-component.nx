@@ -6,6 +6,9 @@ import { SearchState } from './search-state.nx';
   templateUrl: "./search-input.html"
 })
 class SearchInputComponent {
+  @Input({ required: true })
+  value: string;
+
   @Output()
   searched: EventEmitter<string> = new EventEmitter<string>();
 

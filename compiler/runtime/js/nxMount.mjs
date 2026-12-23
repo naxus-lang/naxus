@@ -2,9 +2,80 @@
 // host position but none of the previous instance's fields or callbacks.
 const nxRoots = new Map();
 
+// Resolve input changes before writing. A nested output can invalidate an
+// earlier owner again, but each surviving view writes only its final values.
+const nxPending = new Set();
+let nxScheduled = false;
+
+function nxInvalidate(c) {
+  // Before the first render there is nothing to refresh. Once a child is
+  // attached its initialization can already change a parent's shared State.
+  if (!c.live || (!c.render && !c.children.length)) return;
+  nxPending.add(c);
+  if (!nxScheduled) {
+    nxScheduled = true;
+    queueMicrotask(nxFlush);
+  }
+}
+
+function nxPropagate(c) {
+  for (const slot of c.children) {
+    if (slot.current?.live) nxInputs(slot.current, slot.values(), false);
+  }
+}
+
+function nxFlush() {
+  const views = new Set();
+  let failure;
+  try {
+    let repeated = 0;
+    while (nxPending.size) {
+      if (repeated === 100) {
+        nxPending.clear();
+        throw new Error("Unstable component inputs");
+      }
+      const batch = [...nxPending];
+      nxPending.clear();
+      let revisited = false;
+      for (const c of batch) {
+        if (!c.live) continue;
+        if (views.has(c)) revisited = true;
+        views.add(c);
+        try { nxPropagate(c); } catch (error) { failure ??= error; }
+      }
+      if (revisited) repeated++;
+    }
+  } finally {
+    nxScheduled = false;
+  }
+  for (const c of views) {
+    if (!c.live) continue;
+    try { c.render?.(); } catch (error) { failure ??= error; }
+  }
+  if (failure) throw failure;
+}
+
+function nxText(last, index, node, value) {
+  if (last[index] === value) return;
+  node.data = value;
+  last[index] = value;
+}
+
+function nxAttribute(last, index, node, key, value) {
+  if (last[index] === value) return;
+  node.setAttribute(key, value);
+  last[index] = value;
+}
+
+function nxProperty(node, key, value) {
+  if (!Object.is(node[key], value)) node[key] = value;
+}
+
 function nxDestroy(c) {
   if (!c || !c.live) return;
   c.live = false;
+  nxPending.delete(c);
+  c.render = c.invalidate = null;
   let failure;
   function release(fn) {
     try { fn(); } catch (error) { failure ??= error; }
@@ -30,7 +101,10 @@ function nxInputs(c, values, initial) {
       changed = true;
     }
   }
-  if (changed && c.change) c.change(c);
+  if (changed) {
+    nxInvalidate(c);
+    if (c.change) c.change(c);
+  }
 }
 
 function nxCreate(slot) {
@@ -39,6 +113,7 @@ function nxCreate(slot) {
     live: true, host: slot.host, children: [], off: [],
     scopes: slot.parent?.scopes ?? {}
   };
+  c.invalidate = () => nxInvalidate(c);
   try {
     slot.create(c, slot.values(), slot.outputs);
   } catch (error) {
@@ -56,8 +131,12 @@ function nxChild(parent, host, create, values, outputs) {
 function nxHandle(c, action) {
   return event => {
     if (!c.live) return;
-    action(event);
-    for (const slot of c.children) nxInputs(slot.current, slot.values(), false);
+    try {
+      action(event);
+      nxPropagate(c);
+    } finally {
+      nxInvalidate(c);
+    }
   };
 }
 

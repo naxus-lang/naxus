@@ -11,6 +11,9 @@ import { SearchInputComponent } from './search-input-component.nx';
   templateUrl: "./search.html"
 })
 class SearchComponent {
+  query: string = "";
+  count: int = 0;
+
   constructor(private store: Store<SearchState>) {}
 
   onInit(): void {
@@ -28,6 +31,7 @@ class SearchComponent {
   }
 
   showQuery(value: string): void {
+    this.query = value;
     console.log(value);
   }
 
@@ -39,6 +43,7 @@ class SearchComponent {
   }
 
   showCount(n: int): void {
+    this.count = n;
     console.log(n);
   }
 }

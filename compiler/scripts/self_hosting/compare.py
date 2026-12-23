@@ -35,7 +35,7 @@ def sources():
 
 def alpha_sources():
     directory = "examples/compiler-mini/self"
-    listing = subprocess.check_output(["git", "ls-tree", "--name-only", ALPHA, directory + "/"])
+    listing = subprocess.check_output(["git", "ls-tree", "--full-tree", "--name-only", ALPHA, directory + "/"])
     paths = [p for p in listing.decode().splitlines() if p.endswith(".nx") and not p.endswith("/input.nx")]
     if len(paths) != 10:
         raise ValueError("expected all ten Alpha implementation files")

@@ -1,0 +1,36 @@
+// The packaged browser schema is read only when a component is present.
+object BrowserTypes {
+  private schema: string;
+
+  includes(group: string, name: string): boolean {
+    let prefix = "|" + group + "|";
+    let start = this.schema.indexOf(prefix);
+    if (start < 0) { return false; }
+    let end = start + prefix.length();
+    for (; end < this.schema.length(); end = end + 1) {
+      if (this.schema.codePointAt(end) == 10) { return this.schema.substring(start + prefix.length() - 1, end).contains("|" + name + "|"); }
+    }
+    return false;
+  }
+  lookup(kind: string, tag: string, name: string): string {
+    let prefix = "|" + kind + ":" + tag + "." + name + "=";
+    let start = this.schema.indexOf(prefix);
+    if (start < 0) { return ""; }
+    start = start + prefix.length();
+    for (let i = start; i < this.schema.length(); i = i + 1) {
+      if (this.schema.codePointAt(i) == 124) { return this.schema.substring(start, i); }
+    }
+    return "";
+  }
+  target(kind: string, tag: string, name: string): string {
+    if (kind == "attribute") {
+      if (name.startsWith("data-")) { if (name.length() > 5) { return "string"; } }
+      if (name.startsWith("aria-")) { if (name.length() > 5) { return "string"; } }
+      if (this.includes("attribute", name)) { return "string"; }
+      return "";
+    }
+    let ty = this.lookup(kind, tag, name);
+    if (ty != "") { return ty; }
+    return this.lookup(kind, "*", name);
+  }
+}

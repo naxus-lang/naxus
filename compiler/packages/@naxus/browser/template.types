@@ -1,0 +1,13 @@
+|element|label|input|button|p|ul|ol|li|div|span|main|section|article|form|header|footer|h1|h2|h3|h4|h5|h6|textarea|select|option|small|strong|em|br|hr|a|nav|aside|table|thead|tbody|tr|th|td|fieldset|legend|output|summary|details|b|i|pre|code|img|
+|attribute|id|class|title|role|lang|dir|name|placeholder|for|type|value|alt|tabindex|autocomplete|checked|disabled|readonly|required|multiple|selected|hidden|autofocus|
+|property:input.value=string|
+|property:input.checked=boolean|
+|property:input.disabled=boolean|
+|property:button.disabled=boolean|
+|property:textarea.value=string|
+|property:textarea.disabled=boolean|
+|property:select.value=string|
+|property:select.disabled=boolean|
+|event:input.input=InputEvent|
+|event:textarea.input=InputEvent|
+|event:*.click=MouseEvent|

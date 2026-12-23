@@ -234,7 +234,8 @@ class Checker {
       }
       let fields = new List<Member> {};
       if (this.layouts.collect(graph, file, fields) == false) { return -1; }
-      this.layouts.describe(fields, values);
+      // Component row declarations supply template types, not native storage descriptors.
+      if (graph.component(file) == false) { this.layouts.describe(fields, values); }
       let tokenWords = graph.tokenWords(file, 0);
       for (let m = members; m >= 0; m = nodes[m].left) {
         let ctor = nodes[nodes[m].right];

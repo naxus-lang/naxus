@@ -1,0 +1,87 @@
+import { TemplateSymbol } from './template-symbol.nx';
+import { TemplateTree } from './template-tree.nx';
+
+object TemplateScope {
+  private names: List<TemplateSymbol>;
+  private methods: List<TemplateSymbol>;
+
+  field(name: string, ty: string, file: int, node: int): void {
+    this.names.add(new TemplateSymbol { name: name, typeName: ty, file: file, node: node, scope: -2 });
+  }
+  method(name: string, signature: string, file: int, node: int): void {
+    this.methods.add(new TemplateSymbol { name: name, typeName: signature, file: file, node: node, scope: -2 });
+  }
+  block(t: TemplateTree, parent: int): int {
+    let p = parent;
+    for (; p >= 0; p = t.part(p).owner) {
+      if (t.part(p).kind != "element") { return p; }
+    }
+    return -1;
+  }
+  local(t: TemplateTree, i: int, ty: string, parent: int): boolean {
+    let name = t.name(i);
+    let owner = this.block(t, parent);
+    for (let n = 0; n < this.names.length(); n = n + 1) {
+      if (this.names[n].scope == owner) {
+        if (this.names[n].name == name) { return t.fail(t.part(i).key, "duplicate local " + name); }
+      }
+    }
+    this.names.add(new TemplateSymbol { name: name, typeName: ty, file: t.id(), node: i, scope: owner });
+    return true;
+  }
+  resolve(t: TemplateTree, i: int, start: int, name: string, explicit: boolean): string {
+    let owner = -2;
+    if (explicit == false) { owner = this.block(t, t.part(i).owner); }
+    for (; owner >= -2; ) {
+      for (let j = this.names.length() - 1; j >= 0; j = j - 1) {
+        let entry = this.names[j];
+        if (entry.scope == owner) {
+          if (entry.name == name) {
+            t.bind(i, start, entry.file, entry.node, entry.typeName);
+            return entry.typeName;
+          }
+        }
+      }
+      if (owner < 0) { owner = owner - 1; }
+      else { owner = this.block(t, t.part(owner).owner); }
+    }
+    t.fail(start, "unknown name " + name);
+    return "";
+  }
+  // NativeBindings.signature encodes the ordered parameters followed by the result.
+  // Prefer a complete overload match before locating the first incompatible argument.
+  handler(t: TemplateTree, i: int, start: int, end: int, name: string, args: string, sites: List<int>): boolean {
+    let candidate = "";
+    let matches = 0;
+    for (let j = 0; j < this.methods.length(); j = j + 1) {
+      let item = this.methods[j];
+      if (item.name == name) {
+        matches = matches + 1;
+        candidate = item.typeName;
+        if (candidate == args + "void") {
+          t.bindRange(i, start, end, item.file, item.node, "void");
+          return true;
+        }
+        if (candidate.startsWith(args)) {
+          let result = candidate.substring(args.length(), candidate.length());
+          if (result.contains("/") == false) { return t.fail(start, "handler " + name + " must return void"); }
+        }
+      }
+    }
+    if (matches == 0) { return t.fail(start, "unknown handler " + name); }
+    if (matches > 1) { return t.fail(start, "no matching overload for " + name); }
+    let expected = candidate;
+    let actual = args;
+    for (let k = 0; k < sites.length(); k = k + 1) {
+      let sep = expected.indexOf("/");
+      if (sep < 0) { return t.fail(sites[k], "unexpected argument for " + name); }
+      let want = expected.substring(0, sep);
+      let split = actual.indexOf("/");
+      let got = actual.substring(0, split);
+      if (want != got) { return t.fail(sites[k], name + " expected " + want + ", got " + got); }
+      expected = expected.substring(sep + 1, expected.length());
+      actual = actual.substring(split + 1, actual.length());
+    }
+    return t.fail(start, "missing argument for " + name);
+  }
+}

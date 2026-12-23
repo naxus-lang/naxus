@@ -1,0 +1,41 @@
+import { Test, Expect } from '@naxus/test';
+import { TemplateTree } from './template-tree.nx';
+import { TemplatePart } from './template-part.nx';
+import { TemplateUse } from './template-use.nx';
+import { TemplateParser } from './template-parser.nx';
+
+class TemplateParserTest {
+  constructor(private parser: TemplateParser) {}
+
+  @Test("retain scalar ranges, ordering and row ownership")
+  ranges() {
+    let text = '<ul>@for (city of results; track city.id) {<li>京𠮷{{ city.name }}</li>}</ul>';
+    let tree = new TemplateTree { file: 3, text: text, parts: new List<TemplatePart> {},
+      uses: new List<TemplateUse> {}, pos: 0, limit: text.length(), reason: "", offset: 0 };
+    Expect.equal(this.parser.parse(tree), true);
+    Expect.equal(tree.count(), 6);
+    Expect.equal(tree.part(0).end, text.length());
+    Expect.equal(tree.name(1), "city");
+    Expect.equal(tree.value(1), "results");
+    Expect.equal(tree.value(2), "city.id");
+    Expect.equal(tree.part(3).owner, 1);
+    Expect.equal(tree.part(5).owner, 3);
+    Expect.equal(tree.part(5).value, text.indexOf("city.name"));
+    Expect.equal(tree.part(5).valueEnd, text.indexOf("city.name") + 9);
+  }
+
+  @Test("distinguish adjacent attribute names and expressions from event handlers")
+  targets() {
+    let text = '<input #term [value]=" query " (input)="search(term.value)">';
+    let tree = new TemplateTree { file: 4, text: text, parts: new List<TemplatePart> {},
+      uses: new List<TemplateUse> {}, pos: 0, limit: text.length(), reason: "", offset: 0 };
+    Expect.equal(this.parser.parse(tree), true);
+    Expect.equal(tree.name(1), "term");
+    Expect.equal(tree.name(2), "value");
+    Expect.equal(tree.value(2), "query");
+    Expect.equal(tree.name(3), "input");
+    Expect.equal(tree.value(3), "search(term.value)");
+    Expect.equal(tree.part(3).owner, 0);
+    Expect.equal(tree.part(3).end, text.length() - 1);
+  }
+}

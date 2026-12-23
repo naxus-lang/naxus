@@ -341,7 +341,42 @@ object SourceGraph {
 
   path(id: int): string { return this.paths[id]; }
   source(id: int): string { return this.sources[id]; }
-  size(): int { return this.paths.length(); }
+  // Templates follow the completed .nx closure. They participate in diagnostics
+  // without becoming modules, import edges or synthetic Naxus syntax trees.
+  private templateOwners: List<int>;
+  size(): int { return this.complete.length(); }
+  browserEvent(file: int, name: string): boolean {
+    let target = this.importedFile(file, name);
+    if (target < 0) { return false; }
+    if (this.jsPackage(target) == false) { return false; }
+    if (name == "InputEvent") { return this.path(target).endsWith("/browser/input-event.nx"); }
+    if (name == "MouseEvent") { return this.path(target).endsWith("/browser/mouse-event.nx"); }
+    return false;
+  }
+  eventTypes(): string {
+    let names = "|";
+    for (let i = 0; i < this.templateOwners.length(); i = i + 1) {
+      let f = this.templateOwners[i];
+      if (this.browserEvent(f, "InputEvent")) { names = names + "InputEvent|"; }
+      if (this.browserEvent(f, "MouseEvent")) { names = names + "MouseEvent|"; }
+    }
+    return names;
+  }
+  component(file: int): boolean {
+    for (let i = 0; i < this.templateOwners.length(); i = i + 1) {
+      if (this.templateOwners[i] == file) { return true; }
+    }
+    return false;
+  }
+  attachTemplate(owner: int, path: string, source: string): int {
+    let id = this.paths.length();
+    this.paths.add(path);
+    this.sources.add(source);
+    this.templateOwners.add(owner);
+    let wrapper = this.declarationRoot(owner);
+    this.allNodes[this.nodeStarts[owner] + wrapper] = this.nodeAt(owner, this.nodeAt(owner, wrapper).right);
+    return id;
+  }
   firstImport(file: int): int { return this.firstImports[file]; }
   nextImport(edge: int): int { return this.nextImports[edge]; }
 

@@ -1,0 +1,111 @@
+import { SourceGraph } from '../source/source-graph.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+import { NativeBindings } from '../semantic/body/native-bindings.nx';
+import { Diagnostics } from '../diagnostic/diagnostics.nx';
+import { TemplateTree } from './template-tree.nx';
+import { TemplateScope } from './template-scope.nx';
+import { TemplateSymbol } from './template-symbol.nx';
+import { TemplateExpressions } from './template-expressions.nx';
+import { BrowserTypes } from './browser-types.nx';
+
+class TemplateChecker {
+  constructor(private types: NativeBindings, private diagnostics: Diagnostics, private expressions: TemplateExpressions) {}
+
+  declarations(g: SourceGraph, f: int, scope: TemplateScope): void {
+    let nodes = g.nodes(f);
+    let tokens = g.tokens(f);
+    let source = g.source(f);
+    for (let p = nodes[g.declarationRoot(f)].left; p >= 0; p = nodes[p].left) {
+      let n = nodes[p].right;
+      if (nodes[n].kind == NodeKind.Decorated) { n = nodes[n].right; }
+      let item = nodes[n];
+      if (item.kind == NodeKind.Property) {
+        if (tokens[item.token - 1].kind != TokenKind.Private) {
+          scope.field(g.wordAt(f, n), this.types.typeName(source, tokens, nodes, item.left), f, n);
+        }
+      }
+      if (item.kind == NodeKind.Method) {
+        if (nodes[item.left].token < 0) {
+          scope.method(g.wordAt(f, n), this.types.signature(source, tokens, nodes, nodes[item.left]), f, n);
+        }
+      }
+    }
+  }
+
+  check(g: SourceGraph, f: int, tree: TemplateTree, browser: BrowserTypes): boolean {
+    let scope = new TemplateScope { names: new List<TemplateSymbol> {}, methods: new List<TemplateSymbol> {} };
+    this.declarations(g, f, scope);
+    // Element references are visible throughout their own lexical block.
+    for (let i = 0; i < tree.count(); i = i + 1) {
+      let p = tree.part(i);
+      if (p.kind == "reference") {
+        if (scope.local(tree, i, "#" + tree.name(p.owner), p.owner) == false) {
+          this.diagnostics.error(g, tree.id(), tree.location(), tree.message());
+          return false;
+        }
+      }
+    }
+    for (let i = 0; i < tree.count(); i = i + 1) {
+      let p = tree.part(i);
+      tree.range(p.value, p.valueEnd);
+      if (this.binding(g, f, tree, i, scope, browser) == false) {
+        this.diagnostics.error(g, tree.id(), tree.location(), tree.message());
+        return false;
+      }
+    }
+    return true;
+  }
+
+  binding(g: SourceGraph, f: int, t: TemplateTree, i: int, scope: TemplateScope, browser: BrowserTypes): boolean {
+    let p = t.part(i);
+    let kind = p.kind;
+    if (kind == "literal") { return true; }
+    if (kind == "reference") { return true; }
+    if (kind == "else") { return true; }
+    if (kind == "empty") { return true; }
+    let name = t.name(i);
+    if (kind == "element") {
+      if (browser.includes("element", name)) { return true; }
+      return t.fail(p.key, "unsupported element " + name);
+    }
+    let expected = "";
+    let target = "";
+    if (kind == "if") { expected = "boolean"; target = "@if"; }
+    let named = true;
+    if (kind == "if") { named = false; }
+    if (kind == "for") { named = false; }
+    if (kind == "track") { named = false; }
+    if (kind == "text") { named = false; }
+    if (named) {
+      let tag = t.name(p.owner);
+      let group = kind;
+      if (kind == "fixed") { group = "attribute"; }
+      target = tag + "." + name;
+      expected = browser.target(group, tag, name);
+      if (expected == "") { return t.fail(p.key, "unknown " + group + " " + target); }
+      if (kind == "fixed") { return true; }
+      if (kind == "event") { return this.expressions.handler(g, f, t, i, scope, browser, expected); }
+    }
+    let ty = this.expressions.expression(g, f, t, i, scope, browser, "");
+    if (ty == "") { return false; }
+    if (t.code() >= 0) { return t.fail(t.cursor(), "unexpected token in expression"); }
+    if (kind == "for") {
+      if (ty.startsWith("List:") == false) { return t.fail(p.value, "expected List<T>, got " + ty); }
+      return scope.local(t, i, ty.substring(5, ty.length()), i);
+    }
+    if (kind == "track") {
+      if (ty == "string") { return true; }
+      if (ty == "int") { return true; }
+      return t.fail(p.value, "expected string or int key, got " + ty);
+    }
+    if (kind == "text") {
+      if (ty == "string") { return true; }
+      if (ty == "int") { return true; }
+      if (ty == "boolean") { return true; }
+      return t.fail(p.value, "cannot display " + ty + " as text");
+    }
+    if (ty != expected) { return t.fail(p.value, target + " expected " + expected + ", got " + ty); }
+    return true;
+  }
+}

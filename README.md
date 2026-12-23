@@ -33,6 +33,7 @@ python3 -B compiler/scripts/bootstrap/build-workspace.py "$SEED" "$DEST"
 python3 -B compiler/scripts/bootstrap/test-workspace.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-driver.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-templates.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-browser.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-debug.py "$DEST"
@@ -41,6 +42,8 @@ python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 
 
 The [JavaScript example](compiler/examples/js/) sets `target = "js"` in the application manifest and emits an ES module that joins and prints strings.
+
+The [external template example](compiler/examples/templates/) uses `@Component` with a relative `templateUrl`. Both `check` and `build` check text, attributes, properties and events against the component and report errors in the HTML file. Inline templates are rejected. Rendering is a later milestone.
 
 The [browser example](compiler/examples/browser/) loads a single generated `main.mjs` directly in HTML. Run `"$DEST/bin/naxus" dev` in that directory for loopback HTTP, source maps and automatic page reloads. Run `"$DEST/bin/naxus" debug --stdio` for a dedicated Chrome session with JSON Lines commands. Browser development does not require Node.js. The browser tests run Chrome or Chromium headlessly. Set `CHROME` to the executable path if needed. The JS test uses Node.js to compare the same search function with Native.
 

@@ -1,0 +1,125 @@
+import { TemplatePart } from './template-part.nx';
+import { TemplateUse } from './template-use.nx';
+
+object TemplateTree {
+  private file: int;
+  private text: string;
+  private parts: List<TemplatePart>;
+  private uses: List<TemplateUse>;
+  private pos: int;
+  private limit: int;
+  private reason: string;
+  private offset: int;
+
+  id(): int { return this.file; }
+  count(): int { return this.parts.length(); }
+  part(i: int): TemplatePart { return this.parts[i]; }
+  name(i: int): string { return this.text.substring(this.parts[i].key, this.parts[i].keyEnd); }
+  value(i: int): string { return this.text.substring(this.parts[i].value, this.parts[i].valueEnd); }
+  add(kind: string, owner: int, start: int, key: int, keyEnd: int, value: int, valueEnd: int): int {
+    let id = this.parts.length();
+    this.parts.add(new TemplatePart { kind: kind, owner: owner, start: start, end: this.pos,
+      key: key, keyEnd: keyEnd, value: value, valueEnd: valueEnd });
+    return id;
+  }
+  close(i: int): void {
+    let p = this.parts[i];
+    this.parts[i] = new TemplatePart { kind: p.kind, owner: p.owner, start: p.start, end: this.pos,
+      key: p.key, keyEnd: p.keyEnd, value: p.value, valueEnd: p.valueEnd };
+  }
+  bind(i: int, start: int, file: int, decl: int, ty: string): void {
+    this.bindRange(i, start, this.pos, file, decl, ty);
+  }
+  bindRange(i: int, start: int, end: int, file: int, decl: int, ty: string): void {
+    this.uses.add(new TemplateUse { part: i, start: start, end: end, source: file, declaration: decl, typeName: ty });
+  }
+  use(i: int): TemplateUse { return this.uses[i]; }
+  useCount(): int { return this.uses.length(); }
+  cursor(): int { return this.pos; }
+  message(): string { return this.reason; }
+  location(): int { return this.offset; }
+  fail(start: int, message: string): boolean {
+    if (this.reason == "") { this.offset = start; this.reason = message; }
+    return false;
+  }
+  range(start: int, end: int): void {
+    this.pos = start;
+    this.limit = end;
+    this.reason = "";
+  }
+  code(): int {
+    if (this.pos >= this.limit) { return -1; }
+    return this.text.codePointAt(this.pos);
+  }
+  step(): void { if (this.pos < this.limit) { this.pos = this.pos + 1; } }
+  since(start: int): string { return this.text.substring(start, this.pos); }
+  at(token: string): boolean {
+    let end = this.pos + token.length();
+    if (end > this.limit) { return false; }
+    if (this.text.substring(this.pos, end) == token) { return true; }
+    return false;
+  }
+  take(token: string): boolean {
+    if (this.at(token) == false) { return false; }
+    this.pos = this.pos + token.length();
+    return true;
+  }
+  expect(token: string): boolean {
+    if (this.take(token)) { return true; }
+    return this.fail(this.pos, "expected " + token);
+  }
+  space(): boolean {
+    let c = this.code();
+    if (c == 32) { return true; }
+    if (c == 9) { return true; }
+    if (c == 13) { return true; }
+    return c == 10;
+  }
+  skip(): void { for (; this.space(); ) { this.step(); } }
+  digit(): boolean {
+    let c = this.code();
+    if (c < 48) { return false; }
+    return c <= 57;
+  }
+  letter(): boolean {
+    let c = this.code();
+    if (c == 95) { return true; }
+    if (c >= 65) { if (c <= 90) { return true; } }
+    if (c >= 97) { return c <= 122; }
+    return false;
+  }
+  word(html: boolean): string {
+    let start = this.pos;
+    if (this.letter() == false) { return ""; }
+    for (let more = true; more; ) {
+      this.step();
+      more = this.letter();
+      if (this.digit()) { more = true; }
+      if (html) { if (this.code() == 45) { more = true; } }
+    }
+    return this.since(start);
+  }
+  // Delimiters inside a quoted expression literal do not end a block.
+  until(stop: string, quoted: boolean): int {
+    this.skip();
+    let end = this.pos;
+    for (; this.at(stop) == false; ) {
+      let c = this.code();
+      if (c < 0) { this.fail(this.pos, "expected " + stop); return -1; }
+      if (quoted) {
+        let literal = c == 34;
+        if (c == 39) { literal = true; }
+        if (literal) {
+          this.step();
+          for (; this.code() != c; ) {
+            if (this.code() < 0) { this.fail(this.pos, "unterminated string"); return -1; }
+            this.step();
+          }
+        }
+      }
+      if (this.space() == false) { end = this.pos + 1; }
+      this.step();
+    }
+    return end;
+  }
+}

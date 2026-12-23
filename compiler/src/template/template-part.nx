@@ -1,0 +1,12 @@
+// Indices are local to one template. Every offset is a Unicode scalar boundary.
+// Static children and bindings share the same owner and source order.
+struct TemplatePart {
+  kind: string;
+  owner: int;
+  start: int;
+  end: int;
+  key: int;
+  keyEnd: int;
+  value: int;
+  valueEnd: int;
+}

@@ -1,0 +1,13 @@
+<label>都市名<input #keyword [value]="query" (input)="search(keyword.value)"></label>
+<button type="button" (click)="clear()">クリア</button>
+<p [attr.data-query]="query">検索語「{{ query }}」</p>
+<p>検索結果 {{ count }} 件</p>
+@if (count > 0) {
+  <ul>
+    @for (city of results; track city.id) {
+      <li>{{ city.name }}</li>
+    }
+  </ul>
+} @else {
+  <p>該当する都市はありません。</p>
+}

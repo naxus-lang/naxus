@@ -35,7 +35,7 @@ def snapshot(work):
     sdk = work / "SDK 日本"
     (sdk / "lib").mkdir(parents=True)
     shutil.copyfile(ROOT / "target/backend/libnaxus_llvm.dylib", sdk / "lib/libnaxus_llvm.dylib")
-    for folder, suffixes in (("runtime", {".h", ".c", ".S", ".mjs"}), ("packages/@naxus", {".nx", ".c", ".toml"})):
+    for folder, suffixes in (("runtime", {".h", ".c", ".S", ".mjs"}), ("packages/@naxus", {".nx", ".c", ".toml", ".types"})):
         for file in (ROOT / folder).rglob("*"):
             if file.suffix in suffixes and file.is_file():
                 target = sdk / file.relative_to(ROOT)

@@ -386,7 +386,8 @@ class ObjectMethods {
     }
     let fields = new List<Member> {};
     if (this.layouts.collectMethods(graph, id, fields, signatures) == false) { return false; }
-    this.layouts.describe(fields, values);
+    // Component row declarations supply template types, not native storage descriptors.
+    if (graph.component(id) == false) { this.layouts.describe(fields, values); }
     // Object imports are declared by layouts before any signatures. Keep
     // their original positions as fields grows with methods and parameters.
     let objectImports = new List<int> {};
@@ -554,8 +555,10 @@ class ObjectMethods {
     if (signatures.emitted(id, owner)) { return this.publish(owner, members, signatureStart, values); }
     for (let j = 0; j < fields.length(); j = j + 1) {
       if (fields[j].owner == owner) {
-        if (fields[j].typeName == "string") {
-          values.add(new CheckedValue { binary: BinaryOp.None, typeName: owner, op: "string field", left: -1, right: fields[j].position });
+        if (service == false) {
+          if (fields[j].typeName == "string") {
+            values.add(new CheckedValue { binary: BinaryOp.None, typeName: owner, op: "string field", left: -1, right: fields[j].position });
+          }
         }
         if (fields[j].typeName == "handle:IoFile") {
           values.add(new CheckedValue { binary: BinaryOp.None, typeName: owner, op: "file field", left: -1, right: fields[j].position });

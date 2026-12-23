@@ -1,3 +1,4 @@
+import { Templates } from '../template/templates.nx';
 import { DependencyContract } from '../semantic/effects/dependency-contract.nx';
 import { CheckedEffects } from '../semantic/effects/checked-effects.nx';
 import { Requirements } from '../semantic/effects/requirements.nx';
@@ -30,7 +31,7 @@ import { FrontResult } from './front-result.nx';
 // Both entry points borrow the syntax cache. All other graph state belongs
 // to this invocation, including overlays, import indices and diagnostics.
 class FrontEnd {
-  constructor(private effects: CheckedEffects, private requirements: Requirements, private js: JsEmitter, private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private host: Host, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
+  constructor(private templates: Templates, private effects: CheckedEffects, private requirements: Requirements, private js: JsEmitter, private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private host: Host, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
 
   finished(status: int): FrontResult {
     return new FrontResult { status: status, root: -1, key: "", module: "" };
@@ -80,7 +81,7 @@ class FrontEnd {
 
   request(entry: string, packages: string, options: List<string>, syntax: SyntaxCache, values: List<CheckedValue>, command: string, file: string, cursor: int, mode: string): FrontResult {
     let graph = new SourceGraph {
-      jsPackages: "", probe: -1,
+      jsPackages: "", templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
@@ -172,6 +173,7 @@ class FrontEnd {
         }
       }
       if (this.requirements.collect(graph, js, contracts) == false) { this.renderer.render(graph); return this.finished(1); }
+      if (this.templates.check(graph, js, packages, options) == false) { this.renderer.render(graph); return this.finished(1); }
       let workers = this.config.number(this.config.get(options, "/workers", "1"), 64);
       if (timed) { start = this.host.info("clock", ""); }
       preserve = contracts.length() > 0;
@@ -191,7 +193,7 @@ class FrontEnd {
     let generated = "";
     let failure = -1;
     if (this.config.javascript(options)) {
-      let output = this.js.emit(values, result, graph.tracing());
+      let output = this.js.emit(values, result, graph.tracing(), graph.eventTypes());
       generated = output.module;
       failure = output.unsupported;
     }

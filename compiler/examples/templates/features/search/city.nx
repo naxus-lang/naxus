@@ -1,0 +1,4 @@
+struct City {
+  id: int;
+  name: string;
+}

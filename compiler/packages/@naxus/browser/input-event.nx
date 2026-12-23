@@ -1,0 +1,2 @@
+// Event shape available to checked browser templates.
+struct InputEvent { type: string; }

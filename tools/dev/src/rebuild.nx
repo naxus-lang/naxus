@@ -28,6 +28,12 @@ class Rebuild {
     let file = -1;
     for (let tag = this.line(); tag != ""; tag = this.line()) {
       let known = false;
+      if (tag == "template") {
+        let path = this.line();
+        if (this.host.info("hash", path) != this.line()) { return false; }
+        inputs.add(path);
+        known = true;
+      }
       if (tag == "source") {
         let path = this.line();
         let digest = this.line();

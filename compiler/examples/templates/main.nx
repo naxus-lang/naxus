@@ -1,0 +1,10 @@
+import { SearchComponent } from './features/search/search-component.nx';
+
+class App {
+  constructor(private page: SearchComponent) {}
+
+  run() {
+    this.page.clear();
+    return 0.0;
+  }
+}

@@ -1,3 +1,7 @@
+import { BodyOperators } from './body-operators.nx';
+import { LocalScope } from './local-scope.nx';
+import { Local } from './local.nx';
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
 import { Node } from '../../syntax/ast/node.nx';
 import { Token } from '../../syntax/lexer/token.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
@@ -39,18 +43,25 @@ class ObjectFields {
 
   property(graph: SourceGraph, id: int, owner: string, source: string, tokens: List<Token>, nodes: List<Node>, item: Node, fields: List<Member>, members: List<Member>, dependencies: List<int>, service: boolean, requestScope: string, values: List<CheckedValue>): string {
     let kind = graph.symbol(id, this.bindings.typeName(source, tokens, nodes, item.left));
+    let component = graph.component(id);
     if (service) {
-      if (item.right >= 0) {
-        let init = nodes[item.right];
-        if (init.kind != NodeKind.NewCall) { this.reject(graph, id, 0, "unsupported service initializer"); return ""; }
-        if (this.bindings.typeName(source, tokens, nodes, init.left) != "Observable:int") { this.reject(graph, id, 0, "expected subject"); return ""; }
-        if (init.right >= 0) { this.reject(graph, id, 0, "unexpected arguments"); return ""; }
-        kind = "Observable:int";
-      }
-      if (kind != "Observable:int") {
-      if (kind != "int") {
-        if (kind != "double") { this.reject(graph, id, tokens[item.token].start, "unsupported service field"); return ""; }
-      }
+      if (component == false) {
+        if (tokens[item.token - 1].kind != TokenKind.Private) {
+          this.reject(graph, id, tokens[item.token].start, "public field requires @Component");
+          return "";
+        }
+        if (item.right >= 0) {
+          let init = nodes[item.right];
+          if (init.kind != NodeKind.NewCall) { this.reject(graph, id, 0, "unsupported service initializer"); return ""; }
+          if (this.bindings.typeName(source, tokens, nodes, init.left) != "Observable:int") { this.reject(graph, id, 0, "expected subject"); return ""; }
+          if (init.right >= 0) { this.reject(graph, id, 0, "unexpected arguments"); return ""; }
+          kind = "Observable:int";
+        }
+        if (kind != "Observable:int") {
+          if (kind != "int") {
+            if (kind != "double") { this.reject(graph, id, tokens[item.token].start, "unsupported service field"); return ""; }
+          }
+        }
       }
       let key = this.bindings.word(source, tokens, item);
       let marker = "static:" + owner + "." + key;
@@ -67,17 +78,30 @@ class ObjectFields {
         }
       }
       if (slot < 0) {
+        let initial = -1;
+        if (component) {
+          if (item.right >= 0) {
+            let init = nodes[item.right];
+            if (init.kind == NodeKind.Atom) {
+              let ops = new BodyOperators { reason: "", jobLimit: 0 };
+              let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
+              initial = ops.atom(tokens[init.token].kind, this.bindings.word(source, tokens, init), owner, scope, values);
+              if (initial < 0) { this.reject(graph, id, tokens[init.token].start, ops.message()); return ""; }
+            }
+          }
+        }
         slot = values.length();
         if (graph.requested() == slot) {
           this.reject(graph, id, tokens[item.token].start, "instruction site");
           return "";
         }
-        values.add(new CheckedValue { binary: BinaryOp.None, typeName: kind, op: marker, left: -1, right: offset });
+        values.add(new CheckedValue { binary: BinaryOp.None, typeName: kind, op: marker, left: initial, right: offset });
       }
       let state = new Member { owner: "state:" + owner, name: key, typeName: kind, position: slot };
       fields.add(state);
       members.add(state);
     }
+    if (component) { return kind; }
     let supported = false;
     if (kind == "Observable:int") { supported = true; }
     if (kind == "int") { supported = true; }

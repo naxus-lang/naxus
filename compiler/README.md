@@ -17,6 +17,12 @@ path can reuse a completed load. A new spelling still goes through canonical
 path resolution, including symlinks. The loader checks unfinished dependencies
 for cycles. The import chains preserve source order independently of lookup.
 
+The [template checker](src/template/) attaches external HTML to the request
+after resolving the Naxus import graph. It keeps scalar ranges and resolved
+uses separate from the common instruction stream. The [browser schema](packages/@naxus/browser/template.types)
+defines the supported targets. The [search example](examples/templates/)
+and [SDK tests](scripts/bootstrap/test-templates.py) cover the static checks.
+
 [Analysis](src/analysis/analysis.nx) exposes loading and semantic checking
 as separate phases over a caller-owned graph. The [driver policy](src/driver/analysis-policy.nx)
 selects the last phase for CLI and editor requests. Load failures already

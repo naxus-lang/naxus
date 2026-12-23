@@ -66,7 +66,7 @@ class JsEmitter {
     return new JsOutput { module: "", unsupported: index };
   }
 
-  emit(values: List<CheckedValue>, root: int, positions: boolean): JsOutput {
+  emit(values: List<CheckedValue>, root: int, positions: boolean, events: string): JsOutput {
     if (root + 1 != values.length()) { return this.unsupported(root); }
     let lf = this.host.line();
     let main = "function main() {" + lf;
@@ -115,7 +115,14 @@ class JsEmitter {
       if (op == "service") { receiver = true; }
       if (receiver) { names.add(""); }
       else {
-        if (v.typeName != "void") { if (this.scalar.scalar(v.typeName) == false) { return this.unsupported(i); } }
+        if (v.typeName != "void") {
+          if (this.scalar.scalar(v.typeName) == false) {
+            let valid = false;
+            if (op.startsWith("static:")) { if (v.typeName.startsWith("List:")) { valid = true; } }
+            if (events.contains("|" + v.typeName + "|")) { valid = true; }
+            if (valid == false) { return this.unsupported(i); }
+          }
+        }
         if (op.startsWith("method:")) {
           if (v.left >= 0) { return this.unsupported(i); }
           if (positions) { console.log("generated", i, code.length()); }
@@ -132,7 +139,10 @@ class JsEmitter {
         if (op.startsWith("static:")) {
           let zero = "0";
           if (v.typeName == "int") { zero = "0n"; }
-          else { if (v.typeName != "double") { return this.unsupported(i); } }
+          if (v.typeName == "string") { zero = '""'; }
+          if (v.typeName == "boolean") { zero = "false"; }
+          if (v.typeName.startsWith("List:")) { zero = "[]"; }
+          if (v.left >= 0) { zero = a; }
           state = state + "let " + name + " = " + zero + ";" + lf;
           known = true;
         }
@@ -142,6 +152,13 @@ class JsEmitter {
         if (op == "local") { line = "let " + name + " = " + a + ";"; }
         if (op == "store") { line = a + " = " + b + ";"; name = a; }
         if (op == "load") { expr = a; }
+        if (op == "extract") {
+          if (v.left >= 0) {
+            if (events.contains("|" + values[v.left].typeName + "|")) {
+              if (v.right == 0) { expr = a + ".type"; }
+            }
+          }
+        }
         if (op == "range") { name = a + ", " + b; known = true; }
         if (op.startsWith("text:")) { expr = strings.call(op, v.typeName, a, b); }
         if (op == "same") { expr = "Number(" + a + " === " + b + ")"; }

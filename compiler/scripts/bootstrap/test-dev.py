@@ -390,6 +390,60 @@ fi
         server.wait(timeout=5)
 
 
+def template_edits(sdk, tmp):
+    app = tmp / 'templates'
+    shutil.copytree(Path(__file__).resolve().parents[2] / 'examples/templates', app,
+                    ignore=shutil.ignore_patterns('out', '.naxus'))
+    (app / 'index.html').write_text('<!doctype html><body></body>')
+    html = app / 'features/search/search.html'
+    valid = html.read_text()
+    html.unlink()
+    log = tmp / 'templates.log'
+    env = dict(os.environ, PATH='/usr/bin:/bin')
+    cli = sdk / 'bin/naxus'
+    with log.open('w') as output:
+        server = subprocess.Popen([cli, 'dev', '--port', '0'], cwd=app, env=env,
+                                  stdout=output, stderr=subprocess.STDOUT)
+    try:
+        until(lambda: 'Build failed' in log.read_text())
+        port = int(log.read_text().splitlines()[0].rsplit(':', 1)[1].strip('/'))
+
+        def get(path):
+            client = HTTPConnection('127.0.0.1', port, timeout=3)
+            client.request('GET', path)
+            response = client.getresponse()
+            body = response.read()
+            client.close()
+            assert response.status == 200, (path, response.status)
+            return response.getheader('SourceMap'), body
+
+        html.write_text(valid)
+        until(lambda: 'Reload 1' in log.read_text())
+        path = '/out/debug/main.mjs'
+        url, js = get(path)
+        assert url == '/__naxus/1/main.mjs.map'
+        mapping = json.loads(get(url)[1])
+        assert all(not name.endswith('.html') for name in mapping['sources'])
+        assert valid not in mapping['sourcesContent']
+        subprocess.run([cli, 'build', '--release'], cwd=app, env=env, check=True)
+        assert js == (app / 'out/release/main.mjs').read_bytes() == (app / 'out/debug/main.mjs').read_bytes()
+        html.write_text('<input [value]="count">')
+        until(lambda: 'expected string, got int' in log.read_text())
+        assert 'search.html\n1\n17\n' in log.read_text(), log.read_text()
+        assert get(path) == (url, js)
+        html.write_text(valid + '<p>{{ count }}</p>')
+        until(lambda: 'Reload 2' in log.read_text())
+        assert get(path) == ('/__naxus/2/main.mjs.map', js)
+        html.unlink()
+        until(lambda: log.read_text().count('Build failed') >= 3)
+        html.write_text(valid)
+        until(lambda: 'Reload 3' in log.read_text())
+        print('External template edits, missing files and recovery passed')
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
+
+
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('sdk', type=Path)
@@ -398,3 +452,4 @@ if __name__ == '__main__':
     with TemporaryDirectory() as tmp:
         verify(options.sdk.resolve(), options.chrome, Path(tmp).resolve())
         save_during_build(options.sdk.resolve(), Path(tmp).resolve())
+        template_edits(options.sdk.resolve(), Path(tmp).resolve())

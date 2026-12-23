@@ -1,0 +1,214 @@
+import { TemplateTree } from './template-tree.nx';
+
+class TemplateParser {
+  attribute(t: TemplateTree, parent: int): boolean {
+    let start = t.cursor();
+    let kind = "fixed";
+    let close = "";
+    if (t.take("[")) {
+      kind = "property";
+      close = "]";
+      if (t.take("attr.")) { kind = "attribute"; }
+    } else {
+      if (t.take("(")) { kind = "event"; close = ")"; }
+      else { if (t.take("#")) { kind = "reference"; } }
+    }
+    let key = t.cursor();
+    let html = true;
+    if (kind == "reference") { html = false; }
+    let name = t.word(html);
+    if (name == "") { return t.fail(key, "expected attribute or binding name"); }
+    let keyEnd = t.cursor();
+    if (close != "") { if (t.expect(close) == false) { return false; } }
+    for (let i = parent + 1; i < t.count(); i = i + 1) {
+      if (t.part(i).kind == kind) {
+        if (t.name(i) == name) { return t.fail(key, "duplicate " + kind + " " + name); }
+      }
+    }
+    t.skip();
+    let first = t.cursor();
+    let end = first;
+    if (t.take("=")) {
+      if (kind == "reference") { return t.fail(key, "expected a bare element reference"); }
+      t.skip();
+      let quote = t.cursor();
+      if (t.code() != 34) { if (t.code() != 39) { return t.fail(quote, "expected quoted value"); } }
+      t.step();
+      let delimiter = t.since(quote);
+      if (kind != "fixed") { t.skip(); }
+      first = t.cursor();
+      if (kind == "fixed") {
+        for (; t.at(delimiter) == false; ) {
+          if (t.code() < 0) { return t.fail(quote, "unterminated attribute"); }
+          if (t.at("{{")) { return t.fail(t.cursor(), "use [attr." + name + "] or [" + name + "]"); }
+          t.step();
+        }
+        end = t.cursor();
+      } else {
+        end = t.until(delimiter, false);
+        if (end <= first) { return t.fail(first, "expected binding expression"); }
+      }
+      t.step();
+    } else {
+      if (kind != "fixed") { if (kind != "reference") { return t.fail(first, "expected ="); } }
+    }
+    t.add(kind, parent, start, key, keyEnd, first, end);
+    return true;
+  }
+
+  element(t: TemplateTree, parent: int, start: int): int {
+    let key = t.cursor();
+    let tag = t.word(true);
+    if (tag == "") { t.fail(key, "expected element name"); return -2; }
+    let id = t.add("element", parent, start, key, t.cursor(), 0, 0);
+    t.skip();
+    for (; t.at(">") == false; ) {
+      if (t.take("/>")) { t.close(id); return parent; }
+      if (this.attribute(t, id) == false) { return -2; }
+      t.skip();
+    }
+    t.step();
+    if ("|area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr|".contains("|" + tag + "|")) {
+      t.close(id);
+      return parent;
+    }
+    return id;
+  }
+
+  block(t: TemplateTree, parent: int, start: int, previous: string): int {
+    let key = t.cursor();
+    let kind = t.word(false);
+    let keyEnd = t.cursor();
+    t.skip();
+    if (kind == "else") {
+      if (previous != "if") { t.fail(key, "expected @if before @else"); return -2; }
+    } else {
+      if (kind == "empty") {
+        if (previous != "for") { t.fail(key, "expected @for before @empty"); return -2; }
+      } else {
+        if (kind != "if") { if (kind != "for") { t.fail(key, "unknown block " + kind); return -2; } }
+        if (t.expect("(") == false) { return -2; }
+        t.skip();
+      }
+    }
+    let first = t.cursor();
+    if (kind == "for") {
+      key = first;
+      if (t.word(false) == "") { t.fail(key, "expected row variable"); return -2; }
+      keyEnd = t.cursor();
+      t.skip();
+      if (t.expect("of") == false) { return -2; }
+      if (t.space() == false) { t.fail(t.cursor(), "expected space after of"); return -2; }
+      t.skip();
+      first = t.cursor();
+      let end = t.until(";", true);
+      if (end < 0) { return -2; }
+      let row = t.add(kind, parent, start, key, keyEnd, first, end);
+      t.step();
+      t.skip();
+      let track = t.cursor();
+      if (t.expect("track") == false) { return -2; }
+      if (t.space() == false) { t.fail(t.cursor(), "expected space after track"); return -2; }
+      t.skip();
+      first = t.cursor();
+      end = t.until(")", true);
+      if (end < 0) { return -2; }
+      t.add("track", row, track, track, track + 5, first, end);
+      t.step();
+      t.skip();
+      if (t.expect("{") == false) { return -2; }
+      return row;
+    }
+    let end = first;
+    if (kind == "if") {
+      end = t.until(")", true);
+      if (end < 0) { return -2; }
+      t.step();
+      t.skip();
+    }
+    if (t.expect("{") == false) { return -2; }
+    return t.add(kind, parent, start, key, keyEnd, first, end);
+  }
+
+  boundary(t: TemplateTree): boolean {
+    if (t.code() < 0) { return true; }
+    if (t.code() == 60) { return true; }
+    if (t.code() == 125) { return true; }
+    if (t.code() == 64) { return true; }
+    return t.at("{{");
+  }
+
+  closing(t: TemplateTree, parent: int): boolean {
+    let key = t.cursor();
+    let tag = t.word(true);
+    if (parent < 0) { return t.fail(key, "unexpected closing tag"); }
+    if (t.part(parent).kind != "element") { return t.fail(key, "unclosed block"); }
+    if (t.name(parent) != tag) { return t.fail(key, "expected closing tag " + t.name(parent)); }
+    t.skip();
+    if (t.expect(">") == false) { return false; }
+    t.close(parent);
+    return true;
+  }
+
+  interpolation(t: TemplateTree, parent: int, start: int): boolean {
+    t.skip();
+    let first = t.cursor();
+    let end = t.until("}}", true);
+    if (end <= first) { return t.fail(first, "expected text expression"); }
+    t.take("}}");
+    t.add("text", parent, start, first, end, first, end);
+    return true;
+  }
+
+  // The owner chain doubles as a stack. No recursion on untrusted HTML.
+  // Whitespace and comments preserve the preceding block for @else or @empty.
+  parse(t: TemplateTree): boolean {
+    let parent = -1;
+    let previous = "";
+    for (; t.code() >= 0; ) {
+      let start = t.cursor();
+      if (t.take("<!--")) {
+        for (; t.take("-->") == false; ) {
+          if (t.code() < 0) { return t.fail(start, "unterminated comment"); }
+          t.step();
+        }
+      } else {
+        if (this.boundary(t) == false) {
+          for (; this.boundary(t) == false; ) {
+            if (t.space() == false) { previous = ""; }
+            t.step();
+          }
+          t.add("literal", parent, start, start, start, start, t.cursor());
+        } else {
+          let last = previous;
+          previous = "";
+          if (t.take("}")) {
+            if (parent < 0) { return t.fail(start, "unexpected }"); }
+            previous = t.part(parent).kind;
+            if (previous == "element") { return t.fail(start, "unclosed element " + t.name(parent)); }
+            t.close(parent);
+            parent = t.part(parent).owner;
+          } else {
+            parent = this.markup(t, parent, start, last);
+            if (parent == -2) { return false; }
+          }
+        }
+      }
+    }
+    if (parent >= 0) { return t.fail(t.part(parent).start, "unclosed " + t.name(parent)); }
+    return true;
+  }
+
+  // Return the new parent, -1 for the root, or -2 after a diagnostic.
+  markup(t: TemplateTree, parent: int, start: int, previous: string): int {
+    if (t.take("</")) {
+      if (this.closing(t, parent) == false) { return -2; }
+      return t.part(parent).owner;
+    }
+    if (t.take("<")) { return this.element(t, parent, start); }
+    if (t.take("@")) { return this.block(t, parent, start, previous); }
+    if (t.expect("{{") == false) { return -2; }
+    if (this.interpolation(t, parent, start) == false) { return -2; }
+    return parent;
+  }
+}

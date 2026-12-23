@@ -1,0 +1,19 @@
+import { City } from './city.nx';
+
+@Component({
+  selector: "app-search",
+  templateUrl: "./search.html"
+})
+class SearchComponent {
+  query: string = "";
+  count: int = 0;
+  results: List<City> = new List<City> {};
+
+  search(value: string): void {
+    this.query = value;
+  }
+
+  clear(): void {
+    this.query = "";
+  }
+}

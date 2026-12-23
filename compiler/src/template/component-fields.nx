@@ -1,0 +1,67 @@
+import { SourceGraph } from '../source/source-graph.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+import { NativeBindings } from '../semantic/body/native-bindings.nx';
+import { Diagnostics } from '../diagnostic/diagnostics.nx';
+
+class ComponentFields {
+  constructor(private types: NativeBindings, private diagnostics: Diagnostics) {}
+
+  scalar(ty: string): boolean {
+    if (ty == "string") { return true; }
+    if (ty == "int") { return true; }
+    if (ty == "boolean") { return true; }
+    if (ty == "double") { return true; }
+    return false;
+  }
+
+  valid(g: SourceGraph, f: int, ty: string): boolean {
+    if (this.scalar(ty)) { return true; }
+    if (ty.startsWith("List:") == false) { return false; }
+    let row = ty.substring(5, ty.length());
+    if (this.scalar(row)) { return true; }
+    let target = g.importedFile(f, row);
+    if (target < 0) { return false; }
+    return g.nodeAt(target, g.declarationRoot(target)).kind == NodeKind.Struct;
+  }
+
+  check(g: SourceGraph, f: int, root: int): boolean {
+    let nodes = g.nodes(f);
+    let tokens = g.tokens(f);
+    let source = g.source(f);
+    for (let m = nodes[root].left; m >= 0; m = nodes[m].left) {
+      let id = nodes[m].right;
+      let item = nodes[id];
+      if (item.kind == NodeKind.Property) {
+        let ty = this.types.typeName(source, tokens, nodes, item.left);
+        let start = tokens[item.token].start;
+        if (this.valid(g, f, ty) == false) {
+          this.diagnostics.error(g, f, start, "expected a scalar or List<T> component field");
+          return false;
+        }
+        if (item.right >= 0) {
+          let init = nodes[item.right];
+          let actual = "";
+          if (init.kind == NodeKind.Atom) {
+            let tag = tokens[init.token].kind;
+            if (tag == TokenKind.Integer) { actual = "int"; }
+            if (tag == TokenKind.Number) { actual = "double"; }
+            if (tag == TokenKind.True) { actual = "boolean"; }
+            if (tag == TokenKind.False) { actual = "boolean"; }
+            if (tag == TokenKind.StringLiteral) { actual = "string"; }
+          }
+          if (init.kind == NodeKind.New) {
+            if (ty.startsWith("List:")) {
+              if (init.right < 0) { actual = this.types.typeName(source, tokens, nodes, init.left); }
+            }
+          }
+          if (actual != ty) {
+            this.diagnostics.error(g, f, start, "expected " + ty + " literal or empty list initializer");
+            return false;
+          }
+        }
+      }
+    }
+    return true;
+  }
+}

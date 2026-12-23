@@ -1,0 +1,139 @@
+import { TemplateTree } from './template-tree.nx';
+import { TemplateScope } from './template-scope.nx';
+import { BrowserTypes } from './browser-types.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { NativeBindings } from '../semantic/body/native-bindings.nx';
+
+class TemplateExpressions {
+  constructor(private types: NativeBindings) {}
+
+  field(g: SourceGraph, f: int, t: TemplateTree, i: int, browser: BrowserTypes, ty: string, start: int, name: string): string {
+    if (ty.startsWith("#")) {
+      let property = browser.target("property", ty.substring(1, ty.length()), name);
+      if (property != "") { t.bind(i, start, -1, -1, property); return property; }
+    } else {
+      if (ty == "InputEvent") { if (name == "type") { t.bind(i, start, -1, -1, "string"); return "string"; } }
+      if (ty == "MouseEvent") { if (name == "type") { t.bind(i, start, -1, -1, "string"); return "string"; } }
+      let target = g.importedFile(f, ty);
+      if (target >= 0) {
+        let root = g.nodeAt(target, g.declarationRoot(target));
+        if (root.kind == NodeKind.Struct) {
+          for (let p = root.left; p >= 0; p = g.nodeAt(target, p).left) {
+            let n = g.nodeAt(target, p).right;
+            let item = g.nodeAt(target, n);
+            if (item.kind == NodeKind.Property) {
+              if (g.wordAt(target, n) == name) {
+                let result = this.types.typeName(g.source(target), g.tokens(target), g.nodes(target), item.left);
+                if (result != "") { t.bind(i, start, target, n, result); return result; }
+              }
+            }
+          }
+        }
+      }
+    }
+    t.fail(start, "unknown field " + ty + "." + name);
+    return "";
+  }
+
+  operand(g: SourceGraph, f: int, t: TemplateTree, i: int, scope: TemplateScope, browser: BrowserTypes, eventType: string): string {
+    t.skip();
+    let start = t.cursor();
+    if (t.digit()) {
+      for (; t.digit(); ) { t.step(); }
+      t.bind(i, start, -1, -1, "int");
+      return "int";
+    }
+    let quote = t.code();
+    let quoted = quote == 34;
+    if (quote == 39) { quoted = true; }
+    if (quoted) {
+      t.step();
+      for (; t.code() != quote; ) {
+        if (t.code() < 0) { t.fail(start, "unterminated string"); return ""; }
+        t.step();
+      }
+      t.step();
+      t.bind(i, start, -1, -1, "string");
+      return "string";
+    }
+    let ty = "";
+    if (t.take("$event")) {
+      if (eventType == "") { t.fail(start, "$event is only available in events"); return ""; }
+      ty = eventType;
+      t.bind(i, start, -1, -1, ty);
+    } else {
+      let explicit = t.take("this.");
+      if (explicit) { start = t.cursor(); }
+      let name = t.word(false);
+      if (name == "") { t.fail(start, "expected expression"); return ""; }
+      if (explicit == false) {
+        if (name == "true") { ty = "boolean"; }
+        if (name == "false") { ty = "boolean"; }
+      }
+      if (ty == "") { ty = scope.resolve(t, i, start, name, explicit); }
+      else { t.bind(i, start, -1, -1, ty); }
+    }
+    if (ty == "") { return ""; }
+    for (; t.take("."); ) {
+      let key = t.cursor();
+      let field = t.word(false);
+      if (field == "") { t.fail(key, "expected field name"); return ""; }
+      ty = this.field(g, f, t, i, browser, ty, key, field);
+      if (ty == "") { return ""; }
+    }
+    return ty;
+  }
+
+  expression(g: SourceGraph, f: int, t: TemplateTree, i: int, scope: TemplateScope, browser: BrowserTypes, eventType: string): string {
+    let left = this.operand(g, f, t, i, scope, browser, eventType);
+    if (left == "") { return ""; }
+    t.skip();
+    let op = t.cursor();
+    let equal = t.take("==");
+    if (equal == false) { equal = t.take("!="); }
+    if (equal == false) {
+      if (t.take(">") == false) { if (t.take("<") == false) { return left; } }
+      t.take("=");
+      if (left != "int") { if (left != "double") { t.fail(op, "expected numeric comparison"); return ""; } }
+    } else {
+      if (left.startsWith("List:")) { t.fail(op, "cannot compare lists"); return ""; }
+    }
+    t.skip();
+    let start = t.cursor();
+    let right = this.operand(g, f, t, i, scope, browser, eventType);
+    if (right != left) { t.fail(start, "expected " + left + ", got " + right); return ""; }
+    t.skip();
+    return "boolean";
+  }
+
+  handler(g: SourceGraph, f: int, t: TemplateTree, i: int, scope: TemplateScope, browser: BrowserTypes, ty: string): boolean {
+    t.take("this.");
+    let start = t.cursor();
+    let name = t.word(false);
+    if (name == "") { return t.fail(start, "expected handler name"); }
+    let end = t.cursor();
+    t.skip();
+    if (t.expect("(") == false) { return false; }
+    t.skip();
+    let args = "";
+    let sites = new List<int> {};
+    if (t.take(")") == false) {
+      for (let more = true; more; ) {
+        t.skip();
+        sites.add(t.cursor());
+        let arg = this.expression(g, f, t, i, scope, browser, ty);
+        if (arg == "") { return false; }
+        if (arg == ty) {
+          if (g.browserEvent(f, ty) == false) { return t.fail(sites[sites.length() - 1], "import " + ty + " from @naxus/browser"); }
+        }
+        args = args + arg + "/";
+        more = t.take(",");
+      }
+      if (t.expect(")") == false) { return false; }
+    }
+    t.skip();
+    if (t.code() >= 0) { return t.fail(t.cursor(), "expected one handler call"); }
+    return scope.handler(t, i, start, end, name, args, sites);
+  }
+}

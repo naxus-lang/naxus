@@ -214,6 +214,31 @@ def exercise(server, root, packages):
     assert len(errors) == 1, errors
     assert errors[0]["range"] == dict(start=dict(line=1, character=36),
                                       end=dict(line=1, character=37)), errors
+    if analyzer and (packages / "@naxus/browser/template.types").is_file():
+        # The disk copy has no astral character. Resolve the HTML diagnostic
+        # against the overlay from this revision, then clear it on correction.
+        page = root / "browser"
+        page.mkdir()
+        (page / "naxus.toml").write_text('name="page"\nversion="1"\ntarget="js"\nentry="main.nx"\n')
+        entry = page / "main.nx"
+        html = page / "search.html"
+        saved = "<p>{{ query }}</p>"
+        html.write_text(saved)
+        source = '@Component({templateUrl:"./search.html"}) class App { query: string = ""; run(){return 0.0;} }'
+        assert not opened(entry, source)
+        text = "<p>京</p>\r\n<p>京𠮷 {{ query }} / {{ qurey }}</p>"
+        send("textDocument/didOpen", dict(textDocument=dict(
+            uri=html.as_uri(), text=text, languageId="html", version=1)))
+        while not diagnostics.get(html.as_uri()):
+            read()
+        issue = diagnostics[html.as_uri()][0]
+        assert "qurey" in issue["message"], issue
+        assert issue["range"]["start"] == dict(line=1, character=24), issue
+        diagnostics.pop(html.as_uri())
+        send("textDocument/didChange", dict(textDocument=dict(uri=html.as_uri(), version=2),
+                                           contentChanges=[dict(text=text.replace("qurey", "query"))]))
+        assert not wait(html) and html.read_text() == saved
+        print("Template UTF-16 overlay and recovery passed")
     send("shutdown", None, True)
     send("exit", None)
 

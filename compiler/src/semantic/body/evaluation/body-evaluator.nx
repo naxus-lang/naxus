@@ -76,6 +76,20 @@ import { Operand } from './operand.nx';
 // Keep evaluation in source order. The rule objects borrow this
 // session's syntax, bindings and IR, and never call back into the evaluator.
 object BodyEvaluator {
+  private probe: int;
+
+  // Inner evaluations finish first, so the most specific expression wins.
+  locate(nodes: List<Node>, syntax: BodySyntax, index: int, first: int, out: List<CheckedValue>): int {
+    if (this.probe < first) { return 0; }
+    if (this.probe >= out.length()) { return 0; }
+    if (index < 0) { return 0; }
+    if (nodes[index].kind == NodeKind.New) {
+      let key = nodes[nodes[index].left].token;
+      if (key > 0) { return syntax.failAt(syntax.token(key - 1).start, "instruction site"); }
+    }
+    return syntax.fail(nodes, index, "instruction site");
+  }
+
   private statements: StatementPlan;
   private receivers: SpecialReceiver;
   private flow: OperandFlow;
@@ -102,7 +116,23 @@ object BodyEvaluator {
   }
 
   begin(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, boundary: MethodBoundary, out: List<CheckedValue>): int {
-    return this.state.begin(index, boundary, nodes, syntax, this.table, members, this.scope, this.operators, out);
+    let first = out.length();
+    let result = this.state.begin(index, boundary, nodes, syntax, this.table, members, this.scope, this.operators, out);
+    if (this.probe >= first) {
+      if (this.probe < out.length()) {
+        // Parameters are bound in source order, but the syntax sequence ends at the last.
+        let params = nodes[nodes[index].left].left;
+        for (let i = out.length() - 1; i >= first; i = i - 1) {
+          if (out[i].op == "parameter") {
+            if (params < 0) { return syntax.fail(nodes, index, "instruction site"); }
+            if (i == this.probe) { return syntax.fail(nodes, nodes[params].right, "instruction site"); }
+            params = nodes[params].left;
+          }
+        }
+        return syntax.fail(nodes, index, "instruction site");
+      }
+    }
+    return result;
   }
 
   finish(members: List<Member>, boundary: MethodBoundary, result: int, out: List<CheckedValue>): int {
@@ -140,6 +170,7 @@ object BodyEvaluator {
     walk.enter(sequence, depth, nodes, syntax, this.scope);
     let saved = this.statements.depth();
     for (; walk.size() > 0;) {
+      let first = out.length();
       let step = walk.pop();
       let child = this.statements.next(step, walk, this.state, nodes, syntax, this.scope, this.operators, out);
       let value = this.evaluate(nodes, syntax, members, child, out);
@@ -147,6 +178,7 @@ object BodyEvaluator {
         value = this.statements.accept(step, child.index, value, walk, this.state, nodes, syntax,
           this.scope, this.table, members, this.operators, out);
       }
+      if (this.probe >= 0) { if (this.locate(nodes, syntax, step.index, first, out) < 0) { return -1; } }
       if (value < 0) { this.statements.restore(saved); return -1; }
     }
     return 0;
@@ -223,13 +255,18 @@ object BodyEvaluator {
   // Nested calls may reuse the stack's handoff fields. Copy both before
   // descending and resume only the frames above this expression's base.
   expr(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, out: List<CheckedValue>): int {
+    let initial = out.length();
     let base = this.stack.size();
     let next = index;
     let value = -1;
     for (; true;) {
       let result = this.stack.advance(next, value, base, this.statements.offset(),
         nodes, syntax, this.scope, this.table, members, this.operators, out);
-      if (result != -2) { return result; }
+      if (result != -2) {
+        if (this.probe >= 0) { if (this.locate(nodes, syntax, index, initial, out) < 0) { return -1; } }
+        return result;
+      }
+      let first = out.length();
       let site = this.stack.site();
       let receiver = this.stack.receiver();
       let node = nodes[site];
@@ -248,6 +285,7 @@ object BodyEvaluator {
         }
         if (value == -2) { this.stack.suspend(site, -1); next = node.left; }
       }
+      if (this.probe >= 0) { if (this.locate(nodes, syntax, site, first, out) < 0) { return -1; } }
     }
     return -1;
   }
@@ -316,8 +354,14 @@ object BodyEvaluator {
     let node = nodes[index];
     let kind = syntax.typeName(nodes, node.left);
     let collection = new CollectionAccess { index: index };
+    let first = out.length();
     let storage = collection.create(kind, nodes, syntax, this.table, members, this.operators, out);
-    if (storage == -2) { return this.aggregate(nodes, syntax, members, index, kind, node.right, out); }
+    if (storage == -2) {
+      storage = this.aggregate(nodes, syntax, members, index, kind, node.right, out);
+      if (this.probe >= 0) { if (this.locate(nodes, syntax, index, first, out) < 0) { return -1; } }
+      return storage;
+    }
+    if (this.probe >= 0) { if (this.locate(nodes, syntax, index, first, out) < 0) { return -1; } }
     if (storage < 0) { return -1; }
     // Only maps accept entries. Empty collections need no argument buffer.
     if (node.right < 0) { return storage; }

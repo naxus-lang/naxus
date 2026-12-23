@@ -68,6 +68,10 @@ class ObjectFields {
       }
       if (slot < 0) {
         slot = values.length();
+        if (graph.requested() == slot) {
+          this.reject(graph, id, tokens[item.token].start, "instruction site");
+          return "";
+        }
         values.add(new CheckedValue { binary: BinaryOp.None, typeName: kind, op: marker, left: -1, right: offset });
       }
       let state = new Member { owner: "state:" + owner, name: key, typeName: kind, position: slot };

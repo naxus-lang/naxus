@@ -36,7 +36,7 @@ class FrontEnd {
     return new FrontResult { status: status, root: -1, key: "", module: "" };
   }
 
-  validate(graph: SourceGraph, values: List<CheckedValue>, result: int, options: List<string>, module: string): int {
+  validate(graph: SourceGraph, values: List<CheckedValue>, result: int, options: List<string>, failure: int, preserve: boolean): int {
     if (this.config.javascript(options)) {
       for (let file = 0; file < graph.size(); file = file + 1) {
         let index = graph.lastNode(file);
@@ -47,15 +47,18 @@ class FrontEnd {
           return 1;
         }
       }
-      if (module == "") {
-        let start = 0;
-        let nodes = graph.nodes(0);
-        for (let n = 0; n < nodes.length(); n = n + 1) {
-          if (nodes[n].kind == NodeKind.Method) {
-            if (graph.wordAt(0, n) == "run") { start = graph.tokenAt(0, nodes[n].token).start; }
-          }
-        }
-        this.renderer.display(graph, 0, start, "NX2603 unsupported JS entry: expected scalar operations and a string result or return 0.0");
+      if (failure >= 0) {
+        // Recheck only the failure path. Successful builds need no per-value source map.
+        let index = failure;
+        let message = "NX2603 unsupported JS operation: " + values[index].op + " (" + values[index].typeName + ")";
+        graph.locate(index);
+        let replay = new List<CheckedValue> {};
+        let fresh = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
+        this.analysis.check(graph, replay, this.config.number(this.config.get(options, "/workers", "1"), 64), false, fresh, preserve);
+        if (graph.errorCount() > 0) {
+          let issue = graph.diagnostic(0);
+          this.renderer.display(graph, issue.file, issue.start, message);
+        } else { this.renderer.display(graph, 0, 0, message); }
         return 1;
       }
     }
@@ -77,6 +80,7 @@ class FrontEnd {
 
   request(entry: string, packages: string, options: List<string>, syntax: SyntaxCache, values: List<CheckedValue>, command: string, file: string, cursor: int, mode: string): FrontResult {
     let graph = new SourceGraph {
+      probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
@@ -151,13 +155,15 @@ class FrontEnd {
       }
     }
     let result = -1;
+    let preserve = false;
     if (check) {
       let contracts = new List<DependencyContract> {};
       let js = this.config.javascript(options);
       if (this.requirements.collect(graph, js, contracts) == false) { this.renderer.render(graph); return this.finished(1); }
       let workers = this.config.number(this.config.get(options, "/workers", "1"), 64);
       if (timed) { start = this.host.info("clock", ""); }
-      result = this.analysis.check(graph, values, workers, timed, cache, contracts.length() > 0);
+      preserve = contracts.length() > 0;
+      result = this.analysis.check(graph, values, workers, timed, cache, preserve);
       if (timed) { console.log("timing check ns " + this.host.info("clock", start)); }
       if (result < 0) { this.renderer.render(graph); return this.finished(1); }
       if (this.effects.check(graph, contracts, values, result, js) == false) { this.renderer.render(graph); return this.finished(1); }
@@ -171,8 +177,13 @@ class FrontEnd {
     if (command == "graph") { return this.finished(this.inspection.graph(graph)); }
     if (command == "layout") { return this.finished(this.inspection.layout(graph)); }
     let generated = "";
-    if (this.config.javascript(options)) { generated = this.js.emit(values, result); }
-    if (this.validate(graph, values, result, options, generated) != 0) { return this.finished(1); }
+    let failure = -1;
+    if (this.config.javascript(options)) {
+      let output = this.js.emit(values, result);
+      generated = output.module;
+      failure = output.unsupported;
+    }
+    if (this.validate(graph, values, result, options, failure, preserve) != 0) { return this.finished(1); }
     if (key != "") {
       this.fingerprint.explain(graph, key, options, records);
       if (command == "compile") {

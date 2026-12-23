@@ -32,6 +32,11 @@ object SourceGraph {
   private tokenStarts: List<int>;
   private nodeStarts: List<int>;
 
+  // Optional instruction to locate when replaying a failed lowering.
+  private probe: int;
+  locate(index: int): void { this.probe = index; }
+  requested(): int { return this.probe; }
+
   private errors: List<Diagnostic>;
 
   report(issue: Diagnostic): void { this.errors.add(issue); }

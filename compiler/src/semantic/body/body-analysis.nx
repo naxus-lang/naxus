@@ -49,7 +49,7 @@ class BodyAnalysis {
     let scalar = new ScalarArguments { request: scalarRequest };
     let flow = new OperandFlow { storage: storage, scalar: scalar };
     let evaluator = new BodyEvaluator {
-      flow: flow,
+      probe: graph.requested(), flow: flow,
       receivers: receivers,
       statements: statements,
       request: request,

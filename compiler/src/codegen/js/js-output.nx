@@ -1,0 +1,2 @@
+// On failure the checked instruction index lets the driver request a source site.
+struct JsOutput { module: string; unsupported: int; }

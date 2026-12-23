@@ -1,0 +1,45 @@
+// A single module records only the helpers referenced by its checked calls.
+object JsText {
+  private count: int;
+  private offset: int;
+  private slice: int;
+  private bytes: int;
+
+  counts(): boolean { return this.count == 1; }
+  offsets(): boolean { return this.offset == 1; }
+  slices(): boolean { return this.slice == 1; }
+  boundaries(): boolean { return this.bytes == 1; }
+
+  call(op: string, kind: string, a: string, b: string): string {
+    if (op == "text:concat") { return a + " + " + b; }
+    if (op == "text:starts_with") { return a + ".startsWith(" + b + ")"; }
+    if (op == "text:ends_with") { return a + ".endsWith(" + b + ")"; }
+    if (op == "text:index_of") {
+      if (kind == "boolean") { return a + ".includes(" + b + ")"; }
+      this.count = 1;
+      return "scalarCount(" + a + ", " + a + ".indexOf(" + b + "))";
+    }
+    if (op == "text:length") {
+      this.count = 1;
+      return "scalarCount(" + a + ")";
+    }
+    if (op == "text:code_point_at") {
+      this.offset = 1;
+      return "BigInt(" + a + ".codePointAt(scalarOffset(" + a + ", " + b + ")) ?? -1)";
+    }
+    if (op == "text:substring") {
+      this.offset = 1;
+      this.slice = 1;
+      return "substring(" + a + ", " + b + ")";
+    }
+    if (op == "text:scalar_index") {
+      this.bytes = 1;
+      return "utf8Boundary(" + a + ", " + b + ", true)";
+    }
+    if (op == "text:byte_offset") {
+      this.bytes = 1;
+      return "utf8Boundary(" + a + ", " + b + ", false)";
+    }
+    return "";
+  }
+}

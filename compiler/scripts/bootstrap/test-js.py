@@ -1,4 +1,4 @@
-"""Exercise M26.1.1 through the public self-hosted SDK, including workspace dispatch."""
+"""Exercise M26.1.1–2 through the public self-hosted SDK, including workspace dispatch."""
 from pathlib import Path
 import shutil
 import subprocess
@@ -99,13 +99,75 @@ def verify(sdk, folder):
         call(*package, 'build')
         trap = subprocess.run(['node', js], capture_output=True, timeout=10)
         assert trap.returncode and b'RangeError' in trap.stderr, (expr, trap.stderr)
+    # Only the harness adapts the module's numerical result to a process exit.
+    def parity(body, stdout, status=0):
+        entry.write_text('class App {\n' + body + '\n}')
+        for target in ('native', 'js'):
+            select(target)
+            call(*package, 'check')
+            call(*package, 'build')
+            command = [native] if target == 'native' else [
+                'node', '--input-type=module', '-e',
+                'const m=await import(process.argv[1]);process.exitCode=(m.status ?? 0)|0;', js.as_uri()]
+            result = subprocess.run(command, capture_output=True, timeout=10)
+            assert (result.stdout, result.returncode, result.stderr) == (stdout.encode(), status, b''), (
+                target, body, result)
+
+    parity('run(){let n=9223372036854775807; let low=n+1; console.log(low);'
+           'console.log(low-1);console.log(n*2);console.log(low/(0-2));'
+           'console.log((0-7)/3);console.log((0-7)%3);console.log(7%(0-3));'
+           'console.log(9007199254740993-9007199254740992);return 0.0;}',
+           '-9223372036854775808\n9223372036854775807\n-2\n4611686018427387904\n-2\n-1\n1\n1\n')
+    parity('run(){let n=1;console.log(n<<63);console.log((0-5)>>1);'
+           'console.log(5&3);console.log(5|3);console.log(5^3);return 0.0;}',
+           '-9223372036854775808\n-3\n1\n7\n6\n')
+    assert 'function shift(' in js.read_text() and 'function divide(' not in js.read_text()
+    parity('run(){let s="";console.log(s.length());console.log(s.indexOf(""));'
+           'console.log(s.codePointAt(0));console.log(s.byteOffset(0));console.log(s.scalarIndex(0));'
+           'console.log(s.substring(0,0));return 0.0;}', '0\n0\n-1\n0\n0\n\n')
+    parity('run(){let s="A𠮷界é";console.log(s.length());console.log(s.substring(1,3));'
+           'console.log(s.codePointAt(1));console.log(s.codePointAt(5));'
+           'console.log(s.byteOffset(2));console.log(s.scalarIndex(3));console.log(s.scalarIndex(5));'
+           'console.log(s.byteOffset(5));console.log(s.scalarIndex(11));'
+           'console.log(s.indexOf("界"));console.log(s.indexOf("x"));'
+           'console.log(s.substring(5,5));console.log(s.byteOffset(0-1));'
+           'console.log(s.scalarIndex(9223372036854775807));return 0.0;}',
+           '5\n𠮷界\n134071\n-1\n5\n-1\n2\n11\n5\n2\n-1\n\n-1\n-1\n')
+    call(*package, 'build', '--release')
+    assert (out / 'release/main.mjs').read_bytes() == js.read_bytes()
+    parity('run(){let s="𠮷";if(s.startsWith("𠮷")){if(s.endsWith("")){'
+           'if(s.contains("𠮷")){if(s+"é"=="𠮷é"){console.log(s);}}}}return 0.0;}', '𠮷\n')
+    assert 'function ' not in js.read_text().split('function main')[0]
+    parity('mark(n:int):int{console.log(n);return n;} pair(a:int,b:int):int{return a*10+b;}'
+           'run(){let x=1;let old=x;x=this.pair(this.mark(x),this.mark(2));'
+           'console.log(old);console.log(x);console.log(this.mark(3)-this.mark(4));'
+           'for(let i=0;i<2;i=i+1){if(i==1){console.log(this.mark(5));}}return 0.0;}',
+           '1\n2\n1\n12\n3\n4\n-1\n5\n5\n')
+    parity('run(){return 1.0;}', '', 1)
+    parity('run(){if(true){return 7.0;}return 0.0;}', '', 7)
+    parity('value():double{return 3.5;} run(){return this.value();}', '', 3)
+    assert 'process.' not in js.read_text()
+    for body in ('let s="𠮷";console.log(s.substring(0,2));',
+                 'let n=64;console.log(1<<n);', 'let n=0-1;console.log(1>>n);',
+                 'let n=0;console.log(1/n);', 'let n=0;console.log(1%n);',
+                 'let n=0-9223372036854775807-1;console.log(n/(0-1));',
+                 'let n=0-9223372036854775807-1;console.log(n%(0-1));'):
+        entry.write_text('class App {run(){' + body + 'return 0.0;}}')
+        for target in ('native', 'js'):
+            select(target)
+            call(*package, 'build')
+            result = subprocess.run([native] if target == 'native' else ['node', js],
+                                    capture_output=True, timeout=10)
+            assert result.returncode != 0 and not result.stdout, (target, body, result)
+            if target == 'js':
+                assert b'RangeError' in result.stderr, result.stderr
     entry.write_text('class App {run(){return "ok";}}')
     call(*package, 'build')
     # compile retains its standalone LLVM contract even in a JS application.
     call('compile', 'main.nx', '-o', 'probe.ll', cwd=app)
     assert 'define' in (app / 'probe.ll').read_text()
     prior = js.read_bytes()
-    for code, reason in [('return 1.0;', 'NX2603'), ('return missing;', 'missing'),
+    for code, reason in [('let xs=new List<int> {};return 0.0;', 'NX2603'), ('return missing;', 'missing'),
                          ('return 0.0;', 'NX2620')]:
         prefix = '@Requires("os") ' if reason == 'NX2620' else ''
         entry.write_text(prefix + 'class App { run() { ' + code + ' } }')
@@ -208,6 +270,45 @@ def verify(sdk, folder):
     call(*package, 'build', error='Worker.work requires os')
     worker.write_text('class Worker { @Requires() work(): double {return 1.0;} }')
     call(*package, 'build')
+    for target in ('js', 'native'):
+        select(target)
+        worker.write_text('import { Leaf } from "./leaf.nx"; class Worker { '
+                          'constructor(private leaf: Leaf) {} work(): double {return this.leaf.work();} }')
+        leaf.write_text('class Leaf { work(): double {let a="a";let b=a;let c=a+b;return 1.0;} }')
+        for cmd in ('check', 'build'):
+            call(*package, cmd, error='App.run -> Worker.work -> Leaf.work requires heap')
+        leaf.write_text('class Leaf {work(): double {return 0.0;}}')
+        call(*package, 'check')
+        call(*package, 'build')
+        assert execute(target) == b''
+    select('js')
+    entry.write_text('import { Worker } from "./worker.nx"; class App { '
+                     'constructor(private worker: Worker) {} run(){console.log(this.worker.work());return 0.0;} }')
+    leaf.write_text('class Leaf {work(): double {return 9.0;}}')
+    call(*package, 'build')
+    assert execute('js') == b'9\n'
+    saved = js.read_bytes()
+    for file, source, line, col, op in [
+        (leaf, 'class Leaf {\n  work(): double {\n    let xs = new List<int> {};\n    return 0.0;}}', 3, 14, 'list'),
+        (entry, 'class App {\n  run(){\n    let s="𠮷"; let a=new List<int> {};return 0.0;}}', 3, 22, 'list'),
+        (entry, 'class App {\n  private count: int;\n  run(){return 0.0;}}', 2, 11, 'static:Object:App.count'),
+        (entry, 'class App {\n  worker(n:int,a:List<int>):int{return a.length();}\n  run(){return 0.0;}}', 2, 16, 'parameter'),
+        (entry, 'class App {\n  run(){\n    let a=[1,2];return 0.0;}}', 3, 11, 'array'),
+    ]:
+        file.write_text(source)
+        for cmd in ('check', 'build'):
+            call(*package, cmd, error=f'{file}\n{line}\n{col}\nNX2603 unsupported JS operation: {op}')
+        assert js.read_bytes() == saved
+    predicates = ('class App { @Requires() run(){if(this.matches("A𠮷")){console.log("ok");}return 0.0;} '
+                  'matches(s:string):boolean{if(s.startsWith("A")){if(s.endsWith("𠮷")){'
+                  'return s.contains("𠮷");}}return false;} }')
+    entry.write_text(predicates)
+    call(*package, 'build')
+    assert execute('js') == b'ok\n'
+    entry.write_text(predicates.replace('s.contains("𠮷")', 's.indexOf("𠮷")==1'))
+    for cmd in ('check', 'build'):
+        call(*package, cmd, error='App.run -> App.matches requires runtime (text:index_of)')
+    select('native')
     entry.write_text('class App { @Requires("os","runtime") join(text: string): string {'
                      'let alias=text;return alias+alias;} run(){return 0.0;} }')
     call(*package, 'check', error='App.join requires heap')

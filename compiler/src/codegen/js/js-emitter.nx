@@ -1,3 +1,5 @@
+import { JsOutput } from './js-output.nx';
+import { JsText } from './js-text.nx';
 import { Files } from '@naxus/io/files';
 import { JsScalar } from './js-scalar.nx';
 import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
@@ -60,17 +62,25 @@ class JsEmitter {
 
   // Only checked scalar values are exposed. Numeric IDs keep source identifiers
   // and overload suffixes out of the generated JavaScript namespace.
-  emit(values: List<CheckedValue>, root: int): string {
-    if (root + 1 != values.length()) { return ""; }
+  unsupported(index: int): JsOutput {
+    return new JsOutput { module: "", unsupported: index };
+  }
+
+  emit(values: List<CheckedValue>, root: int): JsOutput {
+    if (root + 1 != values.length()) { return this.unsupported(root); }
     let lf = this.host.line();
     let main = "function main() {" + lf;
     let end = "}" + lf + "main();" + lf + "export {};" + lf;
     if (values[root].typeName == "string") {
-      if (root != 0) { return ""; }
-      return main + "  console.log(" + this.quote(values[root].op) + ");" + lf + end;
+      if (root != 0) { return this.unsupported(root); }
+      return new JsOutput { module: main + "  console.log(" + this.quote(values[root].op) + ");" + lf + end, unsupported: -1 };
     }
-    if (values[root].typeName != "double") { return ""; }
-    if (values[root].op != "0.0") { return ""; }
+    if (values[root].typeName != "double") { return this.unsupported(root); }
+    let limit = root;
+    let status = false;
+    if (values[root].op != "0.0") { limit = root + 1; status = true; }
+    let strings = new JsText { count: 0, offset: 0, slice: 0, bytes: 0 };
+    let shifts = false;
     let names = new List<string> {};
     let ids = new IntegerLiteral { text: "" };
     let entry = 0;
@@ -81,7 +91,7 @@ class JsEmitter {
     let division = false;
     let decimals = false;
     let pad = "  ";
-    for (let i = 0; i < root; i = i + 1) {
+    for (let i = 0; i < limit; i = i + 1) {
       if (i == entry) { code = code + main; }
       let v = values[i];
       let op = v.op;
@@ -99,9 +109,9 @@ class JsEmitter {
       if (op == "service") { receiver = true; }
       if (receiver) { names.add(""); }
       else {
-        if (v.typeName != "void") { if (this.scalar.scalar(v.typeName) == false) { return ""; } }
+        if (v.typeName != "void") { if (this.scalar.scalar(v.typeName) == false) { return this.unsupported(i); } }
         if (op.startsWith("method:")) {
-          if (v.left >= 0) { return ""; }
+          if (v.left >= 0) { return this.unsupported(i); }
           code = code + "function m" + id + "(" + this.parameters(values, i) + ") {" + lf;
         } else {
           if (op == "finish") {
@@ -115,14 +125,16 @@ class JsEmitter {
         if (op == "local") { line = "let " + name + " = " + a + ";"; }
         if (op == "store") { line = a + " = " + b + ";"; name = a; }
         if (op == "load") { expr = a; }
-        if (op == "text:concat") { expr = a + " + " + b; }
+        if (op == "range") { name = a + ", " + b; known = true; }
+        if (op.startsWith("text:")) { expr = strings.call(op, v.typeName, a, b); }
         if (op == "same") { expr = "Number(" + a + " === " + b + ")"; }
         if (op == "different") { expr = "Number(" + a + " !== " + b + ")"; }
         if (op == "truth") { expr = "Boolean(" + a + ")"; }
         if (op == "binary") {
           let symbol = this.scalar.operator(v.binary);
-          if (symbol == "") { return ""; }
+          if (symbol == "") { return this.unsupported(i); }
           expr = this.scalar.binary(v, values[v.left].typeName, a, b);
+          if (expr.startsWith("shift(")) { shifts = true; }
           if (expr.startsWith("divide(")) { division = true; }
         }
         if (op == "log") {
@@ -132,7 +144,7 @@ class JsEmitter {
           line = "console.log(" + text + ");";
         }
         if (op == "return") {
-          if (i >= entry) { if (values[v.left].op != "0.0") { return ""; } }
+          if (i >= entry) { if (values[v.left].op != "0.0") { status = true; } }
           line = "return " + a + ";";
         }
         if (op == "if") { line = "if (" + a + ") {"; }
@@ -143,7 +155,7 @@ class JsEmitter {
         if (op == "repeat") { line = "}"; }
         if (op.startsWith("invoke:")) {
           let target = this.method(values, op);
-          if (target < 0) { return ""; }
+          if (target < 0) { return this.unsupported(i); }
           let call = "m" + ids.decimal(target) + "(" + this.arguments(values, names, v.right) + ")";
           if (v.typeName == "void") { line = call + ";"; } else { expr = call; }
         }
@@ -155,16 +167,26 @@ class JsEmitter {
         } else {
           if (known == false) {
             name = this.scalar.literal(v);
-            if (name == "") { return ""; }
+            if (name == "") { return this.unsupported(i); }
           }
         }
         names.add(name);
       }
     }
-    if (entry == root) { code = code + main; }
+    if (entry == limit) { code = code + main; }
+    if (status) {
+      let result = "0";
+      if (limit > root) { result = names[root]; }
+      end = "  return " + result + ";" + lf + "}" + lf + "export const status = main();" + lf;
+    }
+    if (strings.counts()) { code = this.helper("scalar-count") + code; }
+    if (strings.slices()) { code = this.helper("substring") + code; }
+    if (strings.offsets()) { code = this.helper("scalar-index") + code; }
+    if (strings.boundaries()) { code = this.helper("utf8") + code; }
+    if (shifts) { code = this.helper("shift") + code; }
     if (division) { code = this.helper("divide") + code; }
     if (decimals) { code = this.helper("format-double") + code; }
-    return code + end;
+    return new JsOutput { module: code + end, unsupported: -1 };
   }
 
   helper(name: string): string {

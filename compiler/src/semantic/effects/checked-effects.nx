@@ -28,6 +28,10 @@ class CheckedEffects {
     if (op == "object") { return "|heap|runtime|"; }
     if (op == "push") { return "|heap|runtime|"; }
     if (op == "text:concat") { if (js) { return "|heap|"; } return "|heap|runtime|"; }
+    if (js) {
+      if (op == "text:starts_with") { return ""; }
+      if (op == "text:ends_with") { return ""; }
+    }
     if (op == "text:substring") { return "|heap|runtime|"; }
     if (op.startsWith("text:")) { return "|runtime|"; }
     if (op.startsWith("map:")) { return "|heap|runtime|"; }
@@ -63,6 +67,10 @@ class CheckedEffects {
       // Observer bodies occur inline between rx:input and rx:callback.
       // Queued tasks instead carry the selected method in their opcode.
       let needs = this.needs(op, js);
+      // contains shares the indexOf opcode but does not convert a JS offset.
+      if (js) {
+        if (op == "text:index_of") { if (values[i].typeName == "boolean") { needs = ""; } }
+      }
       if (needs != "") {
         let missing = this.rules.missing(allowed, needs);
         if (missing != "") { return "requires " + missing + " (" + op + ")"; }

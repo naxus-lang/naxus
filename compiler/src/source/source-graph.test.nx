@@ -14,6 +14,7 @@ class SourceGraphTest {
   @Test("a matching bucket cannot resolve a different path or a still-loading file")
   paths() {
     let graph = new SourceGraph {
+      probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
@@ -38,6 +39,7 @@ class SourceGraphTest {
   @Test("alternate spellings do not shift later file ids or expose unfinished files")
   aliases() {
     let graph = new SourceGraph {
+      probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
@@ -63,6 +65,7 @@ class SourceGraphTest {
   @Test("interleaved imports keep per-file order and lookup scope")
   imports() {
     let graph = new SourceGraph {
+      probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
@@ -94,6 +97,7 @@ class SourceGraphTest {
   @Test("file-local token and node offsets survive appending another tree")
   trees() {
     let graph = new SourceGraph {
+      probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},

@@ -10,6 +10,9 @@ class CheckedEffectsTest {
     Expect.equal(this.effects.needs("threads:spawn", false), "|os|heap|runtime|");
     Expect.equal(this.effects.needs("rx:subscribe:self", false), "|heap|runtime|");
     Expect.equal(this.effects.needs("text:concat", true), "|heap|");
+    Expect.equal(this.effects.needs("text:starts_with", true), "");
+    Expect.equal(this.effects.needs("text:ends_with", false), "|runtime|");
+    Expect.equal(this.effects.needs("text:index_of", true), "|runtime|");
     Expect.equal(this.effects.needs("binary", false), "");
     Expect.equal(this.effects.needs("log", false), "|os|");
     Expect.equal(this.effects.needs("log", true), "");

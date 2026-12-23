@@ -1,0 +1,25 @@
+import { Test, Expect } from '@naxus/test';
+import { JsText } from './js-text.nx';
+
+class JsTextTest {
+  @Test("string predicates need no scalar or UTF-8 helpers")
+  predicates() {
+    let text = new JsText { count: 0, offset: 0, slice: 0, bytes: 0 };
+    Expect.equal(text.call("text:index_of", "boolean", "s", "t"), "s.includes(t)");
+    Expect.equal(text.counts(), false);
+    Expect.equal(text.call("text:index_of", "int", "s", "t"), "scalarCount(s, s.indexOf(t))");
+    Expect.equal(text.counts(), true);
+    Expect.equal(text.offsets(), false);
+    Expect.equal(text.boundaries(), false);
+  }
+
+  @Test("substring requests both bounds conversion and range checks")
+  bounds() {
+    let text = new JsText { count: 0, offset: 0, slice: 0, bytes: 0 };
+    Expect.equal(text.call("text:substring", "string", "s", "i, j"), "substring(s, i, j)");
+    Expect.equal(text.slices(), true);
+    Expect.equal(text.offsets(), true);
+    Expect.equal(text.counts(), false);
+    Expect.equal(text.boundaries(), false);
+  }
+}

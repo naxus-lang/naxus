@@ -22,6 +22,11 @@ class JsScalar {
     if (op == BinaryOp.GreaterEqual) { return ">="; }
     if (op == BinaryOp.Equal) { return "==="; }
     if (op == BinaryOp.NotEqual) { return "!=="; }
+    if (op == BinaryOp.BitAnd) { return "&"; }
+    if (op == BinaryOp.BitOr) { return "|"; }
+    if (op == BinaryOp.BitXor) { return "^"; }
+    if (op == BinaryOp.ShiftLeft) { return "<<"; }
+    if (op == BinaryOp.ShiftRight) { return ">>"; }
     return "";
   }
 
@@ -50,6 +55,8 @@ class JsScalar {
     let op = this.operator(v.binary);
     let expression = a + " " + op + " " + b;
     if (v.typeName == "int") {
+      if (op == "<<") { return "shift(" + a + ", " + b + ", false)"; }
+      if (op == ">>") { return "shift(" + a + ", " + b + ", true)"; }
       if (op == "/") { return "divide(" + a + ", " + b + ", false)"; }
       if (op == "%") { return "divide(" + a + ", " + b + ", true)"; }
       return "BigInt.asIntN(64, " + expression + ")";

@@ -406,6 +406,15 @@ class JsEmitter {
       code = this.views.emit(graph, plan, values, initial, lf, sites) + code;
       if (sites.length() > 0) { helpers = this.helper("nxLiteral") + helpers; }
       if (positions) {
+        if (stores) { this.stores.positions(graph, plan, values); }
+        for (let j = 0; j < plan.length(); j = j + 1) {
+          let part = plan.part(j);
+          if (plan.enabled(part.file)) {
+            let mapped = "|text|attribute|property|twoWay|for|if|".contains("|" + part.kind + "|");
+            if (part.name == "formControlName") { mapped = true; }
+            if (mapped) { console.log("dom", part.file, part.index, graph.path(part.html), part.start); }
+          }
+        }
         for (let k = 0; k < plan.count(); k = k + 1) {
           let view = plan.item(k);
           if (view.component) {

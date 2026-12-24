@@ -30,6 +30,7 @@ class Mapping {
     let data = response.substring(body + 4, response.length());
     if (this.decode(index, data) == false) { return 0; }
     if (s.enabled()) { s.declare(this.json.field(this.json.field(data, "x_naxus"), "components")); }
+    if (s.tracing()) { s.traceNames(this.json.field(this.json.field(data, "x_naxus"), "trace")); }
     return version;
   }
 

@@ -1,0 +1,15 @@
+// Retain the summary even after the more detailed event ring wraps.
+struct TraceAction {
+  id: int;
+  start: int;
+  parent: int;
+  store: int;
+  declaration: int;
+  method: int;
+  revision: int;
+  result: string;
+  fields: string;
+  selectors: string;
+  deliveries: string;
+  flush: int;
+}

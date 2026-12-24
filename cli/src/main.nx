@@ -53,7 +53,7 @@ class App {
     if (cmd == "lsp") { skip = skip + 1; }
     if (cmd == "--help") {
       console.log("naxus dev [--port 0..65535]");
-      console.log("naxus debug --stdio [--headless] [--components]");
+      console.log("naxus debug --stdio [--headless] [--components] [--trace-state]");
       console.log("naxus [--package <name>] <command>");
       console.log("naxus [--dry] [--package <name|name...|...name>]... check|build|test");
       console.log("naxus publish --to <directory|URL> | install --registry <directory|URL> | update --registry <directory|URL> | lsp");

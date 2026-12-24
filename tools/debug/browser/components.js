@@ -13,8 +13,14 @@
     const view = phase === 0 ? factory.slice(4) : 0;
     // Only the last field may contain spaces. CDP quotes the entire packet.
     send(`${++seq} ${Math.floor(now())} ${phase} ${id} ${parent} ${view} ${host}`);
-    if (phase === 3 || phase === 5) ids.delete(token);
+    if (phase === 0) observe.state?.("create", token, id, view);
+    if (phase === 1) observe.state?.("ready");
+    if (phase === 3 || phase === 5) {
+      observe.state?.("destroy", token);
+      ids.delete(token);
+    }
   };
+  if (typeof installStateTrace === "function") observe.state = installStateTrace(send, now);
   Object.defineProperty(globalThis, Symbol.for("naxus.components"), {value: observe});
   send("ready");
 })();

@@ -101,7 +101,7 @@ class NxGroup {
   enable() { this.disabled = false; for (const control of this.controls) control.enable(); }
 }
 
-function nxControl(owner, node, control) {
+function nxControl(owner, node, control, index) {
   if (control.paint) throw Error("Control already bound");
   const key = typeof control.value === "boolean" ? "checked" : "value";
   control.required = node.required;
@@ -110,9 +110,9 @@ function nxControl(owner, node, control) {
   control.fixedDisabled = node.disabled;
   control.disabled = control.group?.disabled || node.disabled || control.disabled;
   control.validate();
-  const render = nxInput(owner, node, key, () => control.value, value => control.edit(value), control);
+  const render = nxInput(owner, node, key, () => control.value, value => control.edit(value), control, index);
   control.paint = force => {
-    nxProperty(node, "disabled", control.disabled);
+    nxProperty(node, "disabled", control.disabled, index, owner);
     render(force);
   };
   control.composing = render.composing;

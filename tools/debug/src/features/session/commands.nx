@@ -1,3 +1,4 @@
+import { History } from '../trace/history.nx';
 import { Components } from '../components/components.nx';
 import { Request } from './request.nx';
 import { Session } from './session.nx';
@@ -13,7 +14,7 @@ import { Numbers } from 'compiler/codegen/llvm/numbers';
 import { JsonFields } from '@naxus/io/json-fields';
 
 class Commands {
-  constructor(private request: Request, private components: Components, private cdp: Protocol, private maps: Mapping, private stops: Breakpoints, private stack: Stack,
+  constructor(private history: History, private request: Request, private components: Components, private cdp: Protocol, private maps: Mapping, private stops: Breakpoints, private stack: Stack,
     private stepping: Stepping, private variables: Variables, private numbers: Numbers, private json: JsonFields) {}
 
   context(s: Session): string {
@@ -68,6 +69,9 @@ class Commands {
       return this.error("unknown-breakpoint");
     }
     if (s.version() == 0) { return this.error("not-ready"); }
+    if (cmd == "stores") { return this.history.reply(s, line, cmd); }
+    if (cmd == "actionHistory") { return this.history.reply(s, line, cmd); }
+    if (cmd == "traceHistory") { return this.history.reply(s, line, cmd); }
     if (cmd == "components") { return this.components.reply(s, line, false); }
     if (cmd == "componentHistory") { return this.components.reply(s, line, true); }
     if (cmd == "break") {

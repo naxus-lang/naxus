@@ -3,12 +3,14 @@
 const nxRoots = new Map();
 
 const nxTrace = globalThis[Symbol.for("naxus.components")];
+// The debugger side receives only empty tokens, slot IDs and decisions.
+const nxWatch = typeof nxTrace?.state === "function" ? nxTrace.state : null;
 function nxMark(c, phase, slot, factory) {
   try {
     if (slot) {
       const p = slot.parent;
       nxTrace(phase, c.token = {}, (p?.component ?? p)?.token, (factory ?? slot.create).name, p ? "" : c.host.id);
-    } else if (c.token) nxTrace(phase, c.token);
+    } else if (c.token && !c.component) nxTrace(phase, c.token);
   } catch {}
 }
 
@@ -21,6 +23,7 @@ function nxInvalidate(c) {
   // Before the first render there is nothing to refresh. Once a child is
   // attached its initialization can already change a parent's shared State.
   if (!c.live || (!c.render && !c.children.length)) return;
+  if (nxWatch) nxWatch("queue", c.token, nxPending.has(c));
   nxPending.add(c);
   if (!nxScheduled) {
     nxScheduled = true;
@@ -31,17 +34,19 @@ function nxInvalidate(c) {
 function nxPropagate(c) {
   for (const slot of c.children) {
     if (slot.prepare) slot.prepare();
-    else if (slot.current?.live) nxInputs(slot.current, slot.values(), false);
+    else if (slot.current?.live) nxInputs(slot.current, slot.values(), false, c);
   }
 }
 
 function nxFlush() {
+  if (nxWatch) nxWatch("flush");
   const views = new Set();
   let failure;
   try {
     let repeated = 0;
     while (nxPending.size) {
       if (repeated === 100) {
+        if (nxWatch) nxWatch("unstable");
         nxPending.clear();
         throw new Error("Unstable component inputs");
       }
@@ -49,43 +54,64 @@ function nxFlush() {
       nxPending.clear();
       let revisited = false;
       for (const c of batch) {
-        if (!c.live) continue;
+        if (!c.live) {
+          if (nxWatch) nxWatch("skippedView", c.token);
+          continue;
+        }
         if (views.has(c)) revisited = true;
         views.add(c);
-        try { nxPropagate(c); } catch (error) { failure ??= error; }
+        try { nxPropagate(c); } catch (error) {
+          if (nxWatch) nxWatch("propagationFailed", c.token);
+          failure ??= error;
+        }
       }
       if (revisited) repeated++;
     }
   } finally {
     nxScheduled = false;
+    if (nxWatch) nxWatch("paint");
   }
   for (const c of views) {
-    if (!c.live) continue;
-    try { c.render?.(); } catch (error) { failure ??= error; }
+    if (!c.live) {
+      if (nxWatch) nxWatch("skippedView", c.token);
+      continue;
+    }
+    if (nxWatch) nxWatch("render", c.token);
+    try { c.render?.(); } catch (error) {
+      if (nxWatch) nxWatch("renderFailed", c.token);
+      failure ??= error;
+    }
   }
+  if (nxWatch) nxWatch("flushed");
   if (failure) throw failure;
 }
 
-function nxText(last, index, node, value) {
+function nxText(last, index, node, value, owner) {
   if (last[index] === value) return;
   node.data = value;
+  if (nxWatch) nxWatch("text", owner.token, index);
   last[index] = value;
 }
 
-function nxAttribute(last, index, node, key, value) {
+function nxAttribute(last, index, node, key, value, owner) {
   if (last[index] === value) return;
   node.setAttribute(key, value);
+  if (nxWatch) nxWatch("attribute", owner.token, index);
   last[index] = value;
 }
 
-function nxProperty(node, key, value) {
-  if (!Object.is(node[key], value)) node[key] = value;
+function nxProperty(node, key, value, index, owner) {
+  if (!Object.is(node[key], value)) {
+    node[key] = value;
+    if (nxWatch) nxWatch("property", owner.token, index);
+  }
 }
 
 function nxDestroy(c) {
   if (!c || !c.live) return;
   c.live = false;
   if (nxTrace) nxMark(c, 2);
+  if (nxWatch && !c.component && nxPending.has(c)) nxWatch("cancel", c.token);
   nxPending.delete(c);
   c.render = c.invalidate = null;
   let failure;
@@ -105,7 +131,7 @@ function nxDestroy(c) {
   if (failure) throw failure;
 }
 
-function nxInputs(c, values, initial) {
+function nxInputs(c, values, initial, parent) {
   if (!c.live) return;
   let changed = false;
   for (const key of Object.keys(values)) {
@@ -115,6 +141,7 @@ function nxInputs(c, values, initial) {
     }
   }
   if (changed) {
+    if (nxWatch && !initial) nxWatch("input", c.token, parent?.token);
     nxInvalidate(c);
     if (c.change) c.change(c);
   }
@@ -147,11 +174,13 @@ function nxChild(parent, host, create, values, outputs) {
 function nxHandle(c, action) {
   return event => {
     if (!c.live) return;
+    if (nxWatch) nxWatch("event", c.token);
     try {
       action(event);
       nxPropagate(c.component ?? c);
     } finally {
       nxInvalidate(c.component ?? c);
+      if (nxWatch) nxWatch("eventEnd");
     }
   };
 }

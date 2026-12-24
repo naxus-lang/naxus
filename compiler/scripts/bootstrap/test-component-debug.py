@@ -56,15 +56,17 @@ addEventListener("load", async () => {
 
 
 @contextmanager
-def session(sdk, app, enabled=True):
+def session(sdk, app, enabled=True, trace=False, driver=DRIVER):
     with HTTPServer(("127.0.0.1", 0), DEBUG["Fixture"]) as page:
         page.commands, page.observed = Queue(), Queue()
         html = app / "index.html"
-        html.write_text(html.read_text() + DRIVER.replace("PORT", str(page.server_port)))
+        html.write_text(html.read_text() + driver.replace("PORT", str(page.server_port)))
         thread = Thread(target=page.serve_forever, daemon=True)
         thread.start()
         args = [sdk / "bin/naxus", "debug", "--stdio", "--headless"]
-        if enabled:
+        if trace:
+            args.append("--trace-state")
+        elif enabled:
             args.append("--components")
         with subprocess.Popen(args, cwd=app, env=ENV, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                               stderr=subprocess.DEVNULL, bufsize=0) as proc:

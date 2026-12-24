@@ -307,7 +307,7 @@ exec "$TEST_CHROME" "$@"
         info = work.parent / 'child'
         chrome = env.get('CHROME') or '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
         child_env = dict(env, CHROME=str(launcher), CHILD_INFO=str(info), TEST_CHROME=chrome)
-        for extra in ([], ["--components"]):
+        for extra in ([], ["--components"], ["--trace-state"]):
             with subprocess.Popen(args + extra, cwd=work, env=child_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                   stderr=subprocess.DEVNULL, bufsize=0) as proc:
                 try:

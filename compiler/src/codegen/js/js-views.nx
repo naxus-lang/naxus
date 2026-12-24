@@ -316,7 +316,7 @@ class JsViews {
                   else { nodes = nodes + "  " + parent + ".href = nxHref(" + route + ");" + lf; }
                 } else {
                   let model = this.expr(g, plan, values, plan.part(params));
-                  updates = updates + "    nxAttribute(last, " + this.id(p.index) + ", " + parent + ", 'href', nxHref(" + route + ", " + model + "));" + lf;
+                  updates = updates + "    nxAttribute(last, " + this.id(p.index) + ", " + parent + ", 'href', nxHref(" + route + ", " + model + "), " + owner + ");" + lf;
                 }
                 special = true;
               }
@@ -337,7 +337,7 @@ class JsViews {
             }
             if (p.kind == "twoWay") {
               if (claim) { bindings = bindings + "  if (nxEdited(" + parent + ")) " + value + " = " + parent + ".value;" + lf; }
-              bindings = bindings + "  const " + name + " = nxInput(" + owner + ", " + parent + ", " + key + ", () => " + value + ", e => " + value + " = e);" + lf;
+              bindings = bindings + "  const " + name + " = nxInput(" + owner + ", " + parent + ", " + key + ", () => " + value + ", e => " + value + " = e, null, " + this.id(p.index) + ");" + lf;
               updates = updates + "    " + name + "();" + lf;
             }
             if (p.kind == "property") {
@@ -347,7 +347,7 @@ class JsViews {
                   special = true;
                   let handler = this.expr(g, plan, values, plan.part(event));
                   if (claim) { bindings = bindings + "  if (nxEdited(" + parent + ")) (" + handler + ")(" + parent + ".value);" + lf; }
-                  bindings = bindings + "  const " + name + " = nxInput(" + owner + ", " + parent + ", " + key + ", () => " + value + ", " + handler + ");" + lf;
+                  bindings = bindings + "  const " + name + " = nxInput(" + owner + ", " + parent + ", " + key + ", () => " + value + ", " + handler + ", null, " + this.id(p.index) + ");" + lf;
                   updates = updates + "    " + name + "();" + lf;
                 }
               }
@@ -360,7 +360,7 @@ class JsViews {
               }
               if (p.name == "formControl") {
                 special = true;
-                bindings = bindings + "  nxControl(" + owner + ", " + parent + ", " + value + ");" + lf;
+                bindings = bindings + "  nxControl(" + owner + ", " + parent + ", " + value + ", " + this.id(p.index) + ");" + lf;
               }
             }
             if (p.kind == "fixed") {
@@ -370,7 +370,7 @@ class JsViews {
                 for (; plan.part(base + a).name != "form"; ) { a = plan.part(base + a).owner; }
                 let adapter = "nxControl";
                 if (claim) { adapter = "nxClaimControl"; }
-                bindings = bindings + "  " + adapter + "(" + owner + ", " + parent + ", n" + this.id(a) + ".nxGroup.controls" + value + ");" + lf;
+                bindings = bindings + "  " + adapter + "(" + owner + ", " + parent + ", n" + this.id(a) + ".nxGroup.controls" + value + ", " + this.id(p.index) + ");" + lf;
               }
             }
             if (p.kind == "event") {
@@ -420,10 +420,10 @@ class JsViews {
                 if (p.kind == "text") { nodes = nodes + "  const " + name + " = " + parent + ".appendChild(document.createTextNode(''));" + lf; }
               }
               if (p.kind == "text") {
-                updates = updates + "    nxText(last, " + this.id(p.index) + ", " + name + ", String(" + value + "));" + lf;
+                updates = updates + "    nxText(last, " + this.id(p.index) + ", " + name + ", String(" + value + "), " + owner + ");" + lf;
               }
-              if (p.kind == "property") { updates = updates + "    nxProperty(" + parent + ", " + key + ", " + value + ");" + lf; }
-              if (p.kind == "attribute") { updates = updates + "    nxAttribute(last, " + this.id(p.index) + ", " + parent + ", " + key + ", " + value + ");" + lf; }
+              if (p.kind == "property") { updates = updates + "    nxProperty(" + parent + ", " + key + ", " + value + ", " + this.id(p.index) + ", " + owner + ");" + lf; }
+              if (p.kind == "attribute") { updates = updates + "    nxAttribute(last, " + this.id(p.index) + ", " + parent + ", " + key + ", " + value + ", " + owner + ");" + lf; }
               if (p.kind == "event") { bindings = bindings + "  nxListen(" + owner + ", " + parent + ", " + key + ", " + value + ");" + lf; }
             }
           }

@@ -1,7 +1,26 @@
+import { TraceAction } from '../trace/trace-action.nx';
+import { TraceRow } from '../trace/trace-row.nx';
+import { TraceLog } from '../trace/trace-log.nx';
 import { ComponentEvent } from '../components/component-event.nx';
 
 // Chrome frame IDs stay private. A pause number expires on resume.
 object Session {
+  private log: TraceLog;
+  tracing(): boolean { return this.log.on(); }
+  traceMap(): string { return this.log.map(); }
+  traceNames(data: string): void { this.log.declare(data); }
+  traceComplete(): boolean { return this.log.complete(); }
+  traceGap(): void { this.log.incomplete(); }
+  traceCount(): int { return this.log.latest(); }
+  dispatched(): int { return this.log.dispatched(); }
+  flushed(): int { return this.log.flushed(); }
+  active(): int { return this.log.active(); }
+  at(index: int): TraceRow { return this.log.at(index); }
+  traceRow(id: int): TraceRow { return this.log.row(id); }
+  action(id: int): TraceAction { return this.log.action(id); }
+  save(a: TraceAction): void { this.log.put(a); }
+  accept(r: TraceRow): boolean { return this.log.accept(r); }
+
   private sequence: int;
   private target: string;
   private base: string;
@@ -83,6 +102,7 @@ object Session {
   load(script: string, url: string, context: string): void {
     this.contextId = context;
     this.epochId = this.epochId + 1;
+    this.log.reset();
     this.serial = 0;
     this.total = 0;
     this.count = 0;

@@ -1,0 +1,15 @@
+// One validated record from the private, fixed-width observer protocol.
+struct TraceRow {
+  kind: string;
+  seq: int;
+  ms: int;
+  action: int;
+  store: int;
+  instance: int;
+  declaration: int;
+  key: int;
+  detail: int;
+  flush: int;
+  region: int;
+  eventId: int;
+}

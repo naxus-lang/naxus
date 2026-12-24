@@ -6,7 +6,7 @@ function nxWrite(owner, read, write) {
   };
 }
 
-function nxInput(owner, node, key, read, write, control) {
+function nxInput(owner, node, key, read, write, control, index) {
   const text = key === "value" && node.localName !== "select";
   const notify = nxWrite(owner, read, write);
   let composing = false, original, ignoreEnd = false;
@@ -20,13 +20,17 @@ function nxInput(owner, node, key, read, write, control) {
       composing = false;
       ignoreEnd = true;
     }
-    if (composing) return;
+    if (composing) {
+      if (nxWatch) nxWatch("composing", owner.token, index);
+      return;
+    }
     const value = read();
     if (Object.is(node[key], value)) return;
     const keep = text && node === document.activeElement && node.selectionStart != null;
     const start = keep && node.selectionStart, end = keep && node.selectionEnd;
     const direction = keep && node.selectionDirection;
     node[key] = value;
+    if (nxWatch) nxWatch("property", owner.token, index);
     if (keep) node.setSelectionRange(start, end, direction);
   }
   function commit(event) {

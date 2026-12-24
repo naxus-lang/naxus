@@ -33,6 +33,7 @@ python3 -B compiler/scripts/bootstrap/test-hmr.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-debug.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-component-debug.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-state-debug.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 ```
 
@@ -56,7 +57,7 @@ python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 
 [ブラウザのサンプル](compiler/examples/browser/README.md)では単一の `main.mjs` を HTML から直接読み込みます。サンプルのディレクトリで `"$DEST/bin/naxus" dev` を実行すると、Node.js なしで変更の監視、再ビルド、自動再読み込みができます。`"$DEST/bin/naxus" debug --stdio` で専用の Chrome を起動し、JSON Lines でデバッグ操作を送れます。`test-browser.py`、`test-dev.py`、`test-debug.py` は Chrome または Chromium をヘッドレスで実行します。必要に応じて環境変数 `CHROME` に実行ファイルを指定してください。`test-js.py` では同じ検索処理を Native と JS（照合用 Node.js）で確認します。
 
-`naxus debug --stdio --components` を使うと、[専用タブのコンポーネントの親子関係と生存期間](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#コンポーネントの親子関係と生存期間)を確認できます。
+`naxus debug --stdio --components` を使うと、[専用タブのコンポーネントの親子関係と生存期間](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#コンポーネントの親子関係と生存期間)を確認できます。`naxus debug --stdio --trace-state` では、[Action から DOM への書き込みまで](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#状態と描画)を追跡できます。
 
 ルートでの `check`、`build`、`test` は対象のあるパッケージを依存順に実行します。`--package pm...` は pm と依存先、`--package ...compiler` は compiler と依存元を選びます。`--package` を繰り返すと選択結果をまとめます。コマンドの前に `--dry` を付けると実行順だけを表示します。
 

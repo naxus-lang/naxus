@@ -1,0 +1,111 @@
+import { TraceAction } from './trace-action.nx';
+import { TraceRow } from './trace-row.nx';
+
+// All IDs are page-local. Only live scopes and subscriptions outlive the rings.
+object TraceLog {
+  private enabled: int;
+  private valid: int;
+  private names: string;
+  private rows: List<TraceRow>;
+  private actions: List<TraceAction>;
+  private live: List<TraceRow>;
+  private size: int;
+  private total: int;
+  private count: int;
+  private finished: int;
+  private lastStore: int;
+  private lastSub: int;
+
+  on(): boolean { return this.enabled == 1; }
+  reset(): void {
+    this.valid = 1;
+    this.names = "";
+    this.size = 0;
+    this.total = 0;
+    this.count = 0;
+    this.finished = 0;
+    this.lastStore = 0;
+    this.lastSub = 0;
+  }
+  declare(data: string): void { this.names = data; }
+  map(): string { return this.names; }
+  complete(): boolean { return this.valid == 1; }
+  incomplete(): void { this.valid = 0; }
+  latest(): int { return this.total; }
+  dispatched(): int { return this.count; }
+  flushed(): int { return this.finished; }
+  active(): int { return this.size; }
+  at(index: int): TraceRow { return this.live[index]; }
+  row(id: int): TraceRow { return this.rows[(id - 1) % 16384]; }
+  action(id: int): TraceAction { return this.actions[(id - 1) % 4096]; }
+  put(a: TraceAction): void {
+    let slot = (a.id - 1) % 4096;
+    if (slot == this.actions.length()) { this.actions.add(a); }
+    else { this.actions[slot] = a; }
+    if (a.id > this.count) { this.count = a.id; }
+  }
+  add(r: TraceRow): void {
+    if (this.size == this.live.length()) { this.live.add(r); }
+    else { this.live[this.size] = r; }
+    this.size = this.size + 1;
+  }
+  find(store: int, sub: int): int {
+    for (let i = this.size - 1; i >= 0; i = i - 1) {
+      if (this.live[i].store == store) {
+        if (sub == 0) { if (this.live[i].kind != "subscribe") { return i; } }
+        else {
+          if (this.live[i].kind == "subscribe") { if (this.live[i].detail == sub) { return i; } }
+        }
+      }
+    }
+    return -1;
+  }
+  // Store rows keep the current revision. Subscription rows keep the owner.
+  accept(r: TraceRow): boolean {
+    if (r.seq != this.total + 1) { return false; }
+    if (r.kind == "dispatch") {
+      if (r.action != this.count + 1) { return false; }
+    } else { if (r.action > this.count) { return false; } }
+    if ("|store|product|".contains("|" + r.kind + "|")) {
+      if (r.store != this.lastStore + 1) { return false; }
+      this.lastStore = r.store;
+      this.add(r);
+    } else {
+      if (r.store > 0) {
+        let index = this.find(r.store, 0);
+        if (index < 0) { return false; }
+        let old = this.at(index);
+        if (old.declaration != r.declaration) { return false; }
+        if (r.kind == "commit") {
+          if (r.detail != old.detail + 1) { return false; }
+          this.live[index] = new TraceRow { kind: old.kind, seq: old.seq, ms: old.ms, action: 0,
+            store: old.store, instance: old.instance, declaration: old.declaration, key: 0,
+            detail: r.detail, flush: 0, region: 0, eventId: 0 };
+        }
+        if (r.kind == "subscribe") {
+          if (r.detail != this.lastSub + 1) { return false; }
+          this.lastSub = r.detail;
+          this.add(r);
+        }
+        if ("|initialNotify|notify|patchNotify|unsubscribe|initialFailed|".contains("|" + r.kind + "|")) {
+          if (r.detail == 0) { return false; }
+          index = this.find(r.store, r.detail);
+          if (index < 0) { return false; }
+          if (this.at(index).key != r.key) { return false; }
+          if (this.at(index).instance != r.instance) { return false; }
+        }
+        if ("|release|unsubscribe|initialFailed|".contains("|" + r.kind + "|")) {
+          this.size = this.size - 1;
+          if (index != this.size) { this.live[index] = this.live[this.size]; }
+        }
+      }
+    }
+    if (r.kind == "flushed") { this.finished = r.flush; }
+    if (r.kind == "unstable") { this.finished = r.flush; }
+    let slot = this.total % 16384;
+    if (slot == this.rows.length()) { this.rows.add(r); }
+    else { this.rows[slot] = r; }
+    this.total = r.seq;
+    return true;
+  }
+}

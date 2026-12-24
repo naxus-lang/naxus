@@ -1,0 +1,142 @@
+import { TraceAction } from './trace-action.nx';
+import { TraceRow } from './trace-row.nx';
+import { Session } from '../session/session.nx';
+import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { JsonFields } from '@naxus/io/json-fields';
+
+class Trace {
+  constructor(private numbers: Numbers, private json: JsonFields) {}
+
+  n(value: int): string { return this.numbers.decimal(value); }
+  name(s: Session, key: string): string {
+    let value = this.json.field(s.traceMap(), key);
+    if (value == "") { s.traceGap(); return "null"; }
+    return value;
+  }
+  field(s: Session, r: TraceRow): string {
+    if (r.kind == "slot") { return this.name(s, "p" + this.n(r.declaration) + "_" + this.n(r.key)); }
+    return this.name(s, "v" + this.n(r.key));
+  }
+  join(list: string, value: string): string {
+    if (list == "") { return value; }
+    if (value == "") { return list; }
+    return list + "," + value;
+  }
+  selector(s: Session, r: TraceRow): string {
+    return '{"name":' + this.name(s, "m" + this.n(r.key)) + ',"result":"' + r.kind + '"}';
+  }
+  delivery(s: Session, r: TraceRow): string {
+    return '"selector":' + this.name(s, "m" + this.n(r.key)) + ',"subscriptionId":' + this.n(r.detail);
+  }
+
+  // Build the summary incrementally, including nested dispatch. No reference
+  // to an expired detail record is needed to read a retained Action.
+  record(s: Session, r: TraceRow): boolean {
+    let kind = r.kind;
+    let tag = "|" + kind + "|";
+    if (kind == "") { return false; }
+    if (kind.contains("|")) { return false; }
+    let allowed = "|store|product|release|dispatch|field|slot|evaluate|initial|equal|skipped|changed|direct|patch|commit|snapshot|"
+      + "subscribe|initialNotify|initialFailed|notify|patchNotify|unsubscribe|committed|unchanged|reentrantRejected|actionFailed|selectorFailed|deliveryFailed|"
+      + "event|eventBatch|skippedView|input|invalidate|merged|cancelled|flush|render|flushed|unstable|propagationFailed|renderFailed|"
+      + "text|attribute|property|composing|row|branch|attach|reuse|move|remove|";
+    if (allowed.contains(tag) == false) { return false; }
+    if (r.store == 0) {
+      if ("|store|product|release|dispatch|field|slot|evaluate|initial|equal|skipped|changed|direct|patch|commit|snapshot|subscribe|initialNotify|initialFailed|notify|patchNotify|unsubscribe|".contains(tag)) { return false; }
+    }
+    if (s.accept(r) == false) { return false; }
+    if (kind == "dispatch") {
+      let revision = 0;
+      for (let k = 0; k < s.active(); k = k + 1) {
+        let live = s.at(k);
+        if (live.kind != "subscribe") { if (live.store == r.store) { revision = live.detail; } }
+      }
+      s.save(new TraceAction { id: r.action, start: r.seq, parent: r.detail, store: r.store, declaration: r.declaration,
+        method: r.key, revision: revision, result: "running", fields: "", selectors: "", deliveries: "", flush: 0 });
+      return true;
+    }
+    if (r.action == 0) { return true; }
+    if (r.action <= s.dispatched() - 4096) { return true; }
+    let a = s.action(r.action);
+    let fields = a.fields;
+    let selectors = a.selectors;
+    let deliveries = a.deliveries;
+    let status = a.result;
+    let revision = a.revision;
+    let flush = a.flush;
+    if ("|field|slot|".contains(tag)) { fields = this.join(fields, this.field(s, r)); }
+    else {
+      if ("|skipped|changed|equal|direct|patch|".contains(tag)) {
+        selectors = this.join(selectors, this.selector(s, r));
+      } else {
+        if ("|notify|patchNotify|".contains(tag)) {
+          deliveries = this.join(deliveries, '{"instance":' + this.n(r.instance) + ',' + this.delivery(s, r) + '}');
+        } else {
+          if ("|commit|committed|unchanged|actionFailed|selectorFailed|deliveryFailed|reentrantRejected|".contains(tag)) {
+            revision = r.detail;
+            status = kind;
+            if (kind == "commit") { status = "delivering"; }
+          } else {
+            if ("|invalidate|merged|eventBatch|".contains(tag)) { flush = r.flush; }
+            else { return true; }
+          }
+        }
+      }
+    }
+    if (fields.length() + selectors.length() + deliveries.length() > 8192) { return false; }
+    s.save(new TraceAction { id: a.id, start: a.start, parent: a.parent, store: a.store, declaration: a.declaration,
+      method: a.method, revision: revision, result: status, fields: fields, selectors: selectors, deliveries: deliveries, flush: flush });
+    return s.traceComplete();
+  }
+
+  // Parse integers once. Never echo arbitrary CDP text or accept a partial row.
+  packet(s: Session, text: string): boolean {
+    if (text.length() > 4096) { return false; }
+    if (text.endsWith(";") == false) { return false; }
+    let values = new List<int> {};
+    let first = 1;
+    let kind = "";
+    let column = 0;
+    let value = 0;
+    for (let i = 1; i < text.length(); i = i + 1) {
+      let ch = text.codePointAt(i);
+      if (kind == "") {
+        if (ch == 32) {
+          if (first == i) { return false; }
+          kind = text.substring(first, i);
+          first = i + 1;
+        } else {
+          if (ch < 65) { return false; }
+          if (ch > 122) { return false; }
+        }
+      } else {
+        if (ch == 32) { ch = -1; }
+        if (ch == 59) { ch = -2; }
+        if (ch < 0) {
+          if (first == i) { return false; }
+          if (column >= 11) { return false; }
+          if (values.length() == column) { values.add(value); } else { values[column] = value; }
+          value = 0;
+          first = i + 1;
+          column = column + 1;
+          if (ch == -2) {
+            if (column != 11) { return false; }
+            let row = new TraceRow { kind: kind, seq: values[0], ms: values[1], action: values[2], store: values[3],
+              instance: values[4], declaration: values[5], key: values[6], detail: values[7], flush: values[8],
+              region: values[9], eventId: values[10] };
+            if (this.record(s, row) == false) { return false; }
+            column = 0;
+            kind = "";
+          }
+        } else {
+          if (ch < 48) { return false; }
+          if (ch > 57) { return false; }
+          if (value > 214748364) { return false; }
+          if (value == 214748364) { if (ch > 55) { return false; } }
+          value = value * 10 + (ch - 48);
+        }
+      }
+    }
+    return first == text.length();
+  }
+}

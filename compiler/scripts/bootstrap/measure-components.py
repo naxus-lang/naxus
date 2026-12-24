@@ -125,8 +125,14 @@ def browser(stack, root, args, base, name, report):
     ev, send = stack.enter_context(ROUTING["tab"](args.chrome, root / name, base + "/",
                                                   commands=True, on_event=event))
     report["chrome"] = send("Browser.getVersion")["result"]["product"]
-    if name == "on":
+    if name in ("on", "trace", "immediate"):
         source = (args.candidate / "lib/naxus-components.js").read_text()
+        if name in ("trace", "immediate"):
+            observer = (args.candidate / "lib/naxus-state.js").read_text()
+            if name == "immediate":
+                assert "packet.length >= 3000" in observer
+                observer = observer.replace("packet.length >= 3000", "packet.length > 0")
+            source = observer + source
         send("Runtime.enable")
         send("Runtime.addBinding", name="__naxusComponent")
         send("Page.addScriptToEvaluateOnNewDocument", source="((ORIGIN)=>{" + source + "})(" + json.dumps(base) + ")")
@@ -135,7 +141,10 @@ def browser(stack, root, args, base, name, report):
     def navigate(kind):
         prior = ev("performance.timeOrigin")
         send("Page.navigate", url=url + kind)
-        ROUTING["until"](lambda: ev(f'performance.timeOrigin !== {prior} && document.querySelectorAll("li").length === 6'))
+        condition = 'document.querySelectorAll("li").length === 6'
+        if kind in ("forms", "store"):
+            condition = '!!window.editBatch'
+        ROUTING["until"](lambda: ev(f'performance.timeOrigin !== {prior} && {condition}'))
 
     def paint():
         navigate("paint")
@@ -166,7 +175,17 @@ def browser(stack, root, args, base, name, report):
         assert isinstance(elapsed, (float, int)), elapsed
         return {"round_trip_us": elapsed}
 
-    return navigate, paint, sample, memory, counts, burst, visit
+    def edits(kind, n):
+        before = counts.copy()
+        if kind == "search":
+            ev(f'sample("search",{n}); void 0')
+        else:
+            ev(f'editBatch("{kind}",{n}); void 0')
+        us = ev("result")
+        assert isinstance(us, (float, int)), us
+        return {"us": us, "packets": counts[0] - before[0], "bytes": counts[1] - before[1]}
+
+    return navigate, paint, sample, memory, counts, burst, visit, edits
 
 
 def transport(args, root, report):
@@ -209,12 +228,15 @@ def measure(args):
     with TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0), ROUTING["Fixture"]) as server:
         root = Path(tmp)
         server.files = builds(args, root, report)
+        if args.state:
+            import state_measure
+            state_measure.fixtures(args, root, server.files, report, ROUTING)
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
             with ExitStack() as stack:
                 tabs = {key: browser(stack, root, args, "http://127.0.0.1:" + str(server.server_port), key, report)
-                        for key in ("old", "off", "on")}
+                        for key in (("old", "off", "on", "trace") if args.state else ("old", "off", "on"))}
                 series(args, {"paint-" + k: t[1] for k, t in tabs.items()}, report, min(args.runs, 42))
                 for t in tabs.values():
                     t[0]("loop")
@@ -234,10 +256,17 @@ def measure(args):
                     mark = tabs["on"][4][0]
                     series(args, {case + "-" + k: t[5] for k, t in tabs.items()}, report, min(args.runs, 60))
                     assert tabs["on"][4][0] - mark == (min(args.runs, 60) + args.warmup) * 5 * 4 * size
+                if args.state:
+                    base = "http://127.0.0.1:" + str(server.server_port)
+                    state_measure.compare(args, root, report, stack, tabs, base, browser, series)
         finally:
             server.shutdown()
             thread.join()
-        transport(args, root, report)
+        if args.state:
+            state_measure.transport(args, root, report, DEBUG, series)
+            state_measure.deltas(report)
+        else:
+            transport(args, root, report)
     args.output.write_text(json.dumps(report, indent=2))
 
 
@@ -249,4 +278,5 @@ if __name__ == "__main__":
     parser.add_argument("--chrome", default=os.environ.get("CHROME") or HMR["CHROME"])
     parser.add_argument("--runs", type=int, default=120)
     parser.add_argument("--warmup", type=int, default=10)
+    parser.add_argument("--state", action="store_true", help="also measure Store traces and per-event transport")
     measure(parser.parse_args())

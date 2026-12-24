@@ -35,6 +35,7 @@ function nxRegion(parent, before, create, row) {
       v.first = host.firstChild;
       v.last = host.lastChild;
       before.before(host);
+      if (nxWatch) nxWatch("attach", v.token);
       v.off.push(() => {
         let node = v.first;
         while (node) {
@@ -43,9 +44,11 @@ function nxRegion(parent, before, create, row) {
           if (node === v.last) break;
           node = next;
         }
+        if (nxWatch) nxWatch("remove", v.token);
       });
     }
   };
+  if (nxWatch) v.token = nxWatch("region", parent.token, !!row);
   try {
     create(v, row);
     return v;
@@ -98,6 +101,7 @@ function nxMove(view, before) {
     if (node === view.last) break;
     node = next;
   }
+  if (nxWatch) nxWatch("move", view.token);
 }
 
 function nxRelease(rows) {
@@ -191,8 +195,10 @@ function nxRepeat(parent, before, site, read, track, create, empty) {
     try {
       for (const [key, index] of keys) {
         let view = order[index];
-        if (view) view.render?.();
-        else {
+        if (view) {
+          if (nxWatch) nxWatch("reuse", view.token);
+          view.render?.();
+        } else {
           if (next < index) next = index;
           while (next < order.length && !order[next]) next++;
           view = nxRegion(parent, order[next]?.first ?? before, create, {value: values[index]});

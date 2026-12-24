@@ -1,0 +1,173 @@
+import { Trace } from './trace.nx';
+import { TraceRow } from './trace-row.nx';
+import { Session } from '../session/session.nx';
+import { Manifest } from 'compiler/project/manifest';
+import { JsonFields } from '@naxus/io/json-fields';
+
+class History {
+  constructor(private trace: Trace, private config: Manifest, private json: JsonFields) {}
+  n(i: int): string { return this.trace.n(i); }
+  id(i: int): string {
+    if (i == 0) { return "null"; }
+    return this.n(i);
+  }
+  state(s: Session, file: int): string { return this.trace.name(s, "s" + this.n(file)); }
+  action(s: Session, index: int): string {
+    let a = s.action(index);
+    let expired = "false";
+    if (a.start <= s.traceCount() - 16384) { expired = "true"; }
+    let render = "none";
+    let flush = "";
+    if (a.flush > 0) {
+      render = "pending";
+      if (a.flush <= s.flushed()) { render = "finished"; }
+      flush = this.n(a.flush);
+    }
+    let changed = "";
+    if (a.result == "committed") { changed = a.fields; }
+    if (a.result == "delivering") { changed = a.fields; }
+    if (a.result == "deliveryFailed") { changed = a.fields; }
+    return '{"actionId":' + this.n(index) + ',"parentActionId":' + this.id(a.parent)
+      + ',"store":' + this.n(a.store) + ',"state":' + this.state(s, a.declaration)
+      + ',"type":' + this.trace.name(s, "m" + this.n(a.method)) + ',"result":"' + a.result
+      + '","revision":' + this.n(a.revision) + ',"changedFields":[' + changed + '],"selectors":[' + a.selectors
+      + '],"deliveries":[' + a.deliveries + '],"flushes":[' + flush + '],"renderStatus":"' + render
+      + '","firstSeq":' + this.n(a.start) + ',"detailsExpired":' + expired + '}';
+  }
+  stores(s: Session): string {
+    let rows = "";
+    for (let i = 0; i < s.active(); i = i + 1) {
+      let item = s.at(i);
+      if (item.kind != "subscribe") {
+        let scope = "app";
+        if (item.instance > 0) { scope = "scoped"; }
+        let subscriptions = "";
+        let count = 0;
+        for (let j = 0; j < s.active(); j = j + 1) {
+          let sub = s.at(j);
+          if (sub.store == item.store) {
+            if (sub.kind == "subscribe") {
+              count = count + 1;
+              subscriptions = this.trace.join(subscriptions, '{"instance":' + this.n(sub.instance)
+                + ',' + this.trace.delivery(s, sub) + '}');
+            }
+          }
+        }
+        rows = this.trace.join(rows, '{"id":' + this.n(item.store) + ',"declaration":' + this.n(item.declaration)
+          + ',"type":' + this.state(s, item.declaration) + ',"scope":"' + scope + '","owner":' + this.id(item.instance)
+          + ',"implementation":"' + item.kind + '","revision":' + this.n(item.detail) + ',"subscriptions":'
+          + this.n(count) + ',"subscribers":[' + subscriptions + ']}');
+      }
+    }
+    return ',"sequence":' + this.n(s.traceCount()) + ',"stores":[' + rows + ']';
+  }
+  event(s: Session, r: TraceRow): string {
+    let event = r.kind;
+    let tag = "|" + event + "|";
+    let more = "";
+    if (r.action > 0) { more = more + ',"actionId":' + this.n(r.action); }
+    if (r.instance > 0) { more = more + ',"instance":' + this.n(r.instance); }
+    if (r.store > 0) { more = more + ',"store":' + this.n(r.store); }
+    if (r.flush > 0) { more = more + ',"flushId":' + this.n(r.flush); }
+    if (r.region > 0) { more = more + ',"regionId":' + this.n(r.region); }
+    if (r.eventId > 0) { more = more + ',"eventId":' + this.n(r.eventId); }
+    if (event == "dispatch") {
+      more = more + ',"type":' + this.trace.name(s, "m" + this.n(r.key)) + ',"parentActionId":' + this.id(r.detail);
+    }
+    if ("|store|product|release|dispatch|".contains(tag)) { more = more + ',"state":' + this.state(s, r.declaration); }
+    if ("|field|slot|".contains(tag)) {
+      event = "fieldChanged";
+      more = more + ',"field":' + this.trace.field(s, r);
+    }
+    if ("|initial|changed|equal|skipped|direct|patch|".contains(tag)) {
+      event = "selector";
+      more = more + ',"result":"' + r.kind + '"';
+    }
+    if ("|evaluate|selector|snapshot|".contains("|" + event + "|")) {
+      more = more + ',"name":' + this.trace.name(s, "m" + this.n(r.key));
+    }
+    if ("|subscribe|unsubscribe|notify|initialNotify|patchNotify|initialFailed|".contains(tag)) {
+      more = more + ',' + this.trace.delivery(s, r);
+    }
+    if (event == "input") { more = more + ',"fromInstance":' + this.id(r.detail); }
+    if (event == "flushed") {
+      more = more + ',"writes":' + this.n(r.key) + ',"structures":' + this.n(r.detail);
+    }
+    if (event == "commit") { more = more + ',"revision":' + this.n(r.detail); }
+    if (event == "merged") { event = "invalidate"; more = more + ',"merged":true'; }
+    if ("|text|attribute|property|composing|".contains(tag)) {
+      if (event != "composing") { event = "domWrite"; }
+      more = more + ',"kind":"' + r.kind + '","binding":' + this.n(r.key) + ',"source":'
+        + this.trace.name(s, "d" + this.n(r.declaration) + "_" + this.n(r.key));
+    }
+    return '{"seq":' + this.n(r.seq) + ',"ms":' + this.n(r.ms) + ',"event":"' + event + '"' + more + '}';
+  }
+
+  page(s: Session, begin: int, end: int, actions: boolean, filter: int, flush: int): string {
+    if (begin >= end) { return ""; }
+    if (end > begin + 1) {
+      let mid = begin + (end - begin) / 2;
+      return this.trace.join(this.page(s, begin, mid, actions, filter, flush), this.page(s, mid, end, actions, filter, flush));
+    }
+    if (actions) { return this.action(s, begin); }
+    let r = s.traceRow(begin);
+    // Include the shared batch as context. Do not assign its writes to one Action.
+    if (filter > 0) {
+      if (r.action != filter) {
+        if (flush == 0) { return ""; }
+        if (r.flush != flush) { return ""; }
+      }
+    }
+    return this.event(s, r);
+  }
+
+  reply(s: Session, line: string, cmd: string): string {
+    if (s.tracing() == false) { return ',"ok":false,"error":"trace-disabled"'; }
+    let expected = this.json.field(line, "epoch");
+    let epoch = this.n(s.epoch());
+    if (expected != "") {
+      if (expected != epoch) { return ',"ok":false,"error":"stale-epoch","epoch":' + epoch; }
+    }
+    let body = "";
+    if (cmd == "stores") { body = this.stores(s); }
+    else {
+      let actions = false; if (cmd == "actionHistory") { actions = true; }
+      let latest = s.traceCount();
+      let oldest = latest - 16383;
+      let key = "events";
+      if (actions) { latest = s.dispatched(); oldest = latest - 4095; key = "actions"; }
+      if (oldest < 1) { oldest = 1; }
+      let after = this.json.field(line, "after");
+      let limit = this.json.field(line, "limit");
+      let match = this.json.field(line, "actionId");
+      let filter = 0;
+      let flush = 0;
+      if (match != "") {
+        if (actions) { return ',"ok":false,"error":"invalid-filter"'; }
+        filter = this.config.number(match, s.dispatched());
+        if (filter < 1) { return ',"ok":false,"error":"unknown-action"'; }
+        if (filter <= s.dispatched() - 4096) { return ',"ok":false,"error":"expired-action"'; }
+        let a = s.action(filter);
+        flush = a.flush;
+        if (after == "") { after = this.n(a.start - 1); }
+      }
+      if (after == "") { after = "0"; }
+      if (limit == "") { limit = "100"; }
+      let cursor = this.config.number(after, latest);
+      let count = this.config.number(limit, 1000);
+      if (cursor < 0) { return ',"ok":false,"error":"invalid-cursor"'; }
+      if (count < 1) { return ',"ok":false,"error":"invalid-limit"'; }
+      let first = cursor + 1;
+      if (first < oldest) { first = oldest; }
+      let end = first + count;
+      if (end > latest + 1) { end = latest + 1; }
+      body = ',"oldest":' + this.n(oldest) + ',"latest":' + this.n(latest) + ',"next":' + this.n(end - 1)
+        + ',"lost":' + this.n(first - cursor - 1) + ',"' + key + '":[' + this.page(s, first, end, actions, filter, flush) + ']';
+    }
+    let complete = "false";
+    if (s.traceComplete()) {
+      if (s.complete()) { if (s.traceMap() != "") { complete = "true"; } }
+    }
+    return ',"ok":true,"epoch":' + epoch + ',"complete":' + complete + body;
+  }
+}

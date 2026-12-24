@@ -1,3 +1,4 @@
+import { Trace } from '../trace/trace.nx';
 import { Components } from '../components/components.nx';
 import { Files } from '@naxus/io/files';
 import { JsLiteral } from 'compiler/codegen/js/js-literal';
@@ -8,7 +9,7 @@ import { Numbers } from 'compiler/codegen/llvm/numbers';
 
 class Protocol {
   constructor(private host: Host, private json: JsonFields, private numbers: Numbers,
-    private components: Components, private files: Files, private strings: JsLiteral) {}
+    private trace: Trace, private components: Components, private files: Files, private strings: JsLiteral) {}
 
   event(s: Session, msg: string): void {
     if (this.json.field(msg, "sessionId") == s.id()) {
@@ -34,7 +35,13 @@ class Protocol {
             if (payload == "ready") {
               if (s.installed() == "") { s.observer(id); }
             } else {
-              if (id == s.context()) { this.components.receive(s, payload); }
+              if (id == s.context()) {
+                if (payload.startsWith("!")) {
+                  if (s.tracing()) {
+                    if (s.traceComplete()) { if (this.trace.packet(s, payload) == false) { s.traceGap(); } }
+                  }
+                } else { this.components.receive(s, payload); }
+              }
             }
           }
         }
@@ -96,6 +103,11 @@ class Protocol {
     if (s.enabled()) {
       let observer = this.files.readText(this.host.info("sdk", "") + "/lib/naxus-components.js");
       if (observer == "") { return false; }
+      if (s.tracing()) {
+        let extra = this.files.readText(this.host.info("sdk", "") + "/lib/naxus-state.js");
+        if (extra == "") { return false; }
+        observer = extra + observer;
+      }
       let origin = this.strings.quote(s.url().substring(0, s.url().length() - 1));
       let body = "((ORIGIN) => {" + observer + "})(" + origin + ")";
       if (this.call(s, "Page.enable", "{}") == "") { return false; }

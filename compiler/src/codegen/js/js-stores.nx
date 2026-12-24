@@ -150,6 +150,63 @@ class JsStores {
     return "nxStore({" + fields + "}, [" + projections + "])";
   }
 
+  // Private map entries only. The checked slots are unique within one module.
+  positions(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>): void {
+    for (let j = 0; j < plan.count(); j = j + 1) {
+      let item = plan.item(j);
+      if (g.isState(item.file)) {
+        let file = this.id(item.file);
+        let field = "static:Object:" + item.name + ".";
+        let method = "method:" + item.name + ".";
+        let active = false;
+        for (let i = 0; i < values.length(); i = i + 1) {
+          let op = values[i].op;
+          if (op.startsWith(field)) {
+            if (active == false) { console.log("trace", "s" + file, item.name); active = true; }
+            console.log("trace", "v" + this.id(i), op.substring(field.length(), op.length()));
+          }
+          if (op.startsWith(method)) {
+            let end = op.indexOf("$");
+            if (end > method.length()) {
+              let name = op.substring(method.length(), end);
+              if (end + 2 < op.length()) { name = op.substring(end + 2, op.length()); }
+              console.log("trace", "m" + this.id(i), name);
+            }
+          }
+        }
+        // The inverse projection can permute State fields. Use exactly the
+        // initializer order proved by product(), never field declaration order.
+        if (active) {
+          if (this.direct(g, plan, item.file)) {
+            for (let k = 0; k < plan.length(); k = k + 1) {
+              let p = plan.part(k);
+              if (p.name == "storeForm") {
+                if (p.kind == "property") {
+                  if (plan.enabled(p.file)) {
+                    let read = plan.use(p.first);
+                    if (read.source == item.file) {
+                      let nodes = g.nodes(item.file);
+                      let body = nodes[nodes[read.declaration].right].left;
+                      let row = nodes[nodes[nodes[body].right].left];
+                      // The AST stores initializer lists last-to-first.
+                      let index = 0;
+                      for (let r = row.right; r >= 0; r = nodes[r].left) { index = index + 1; }
+                      for (let r = row.right; r >= 0; r = nodes[r].left) {
+                        index = index - 1;
+                        console.log("trace", "p" + file + "_" + this.id(index), g.wordAt(item.file, nodes[nodes[r].right].left));
+                      }
+                      k = plan.length();
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+
   emit(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, initial: List<string>, scope: int, lf: string): string {
     let code = "";
     for (let j = 0; j < plan.count(); j = j + 1) {
@@ -159,6 +216,9 @@ class JsStores {
           let create = this.create(plan, values, initial, item.name);
           if (create != "") {
             if (this.direct(g, plan, item.file)) { create = "nxProductStore" + create.substring(7, create.length()); }
+            let args = ", " + this.id(item.file);
+            if (scope >= 0) { args = args + ", c.token"; }
+            create = create.substring(0, create.length() - 1) + args + ")";
             let prefix = "  ";
             if (scope < 0) { prefix = "const "; }
             code = code + prefix + this.ref(item.file, scope) + " = " + create + ";" + lf;

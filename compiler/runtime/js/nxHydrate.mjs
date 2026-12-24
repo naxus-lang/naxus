@@ -124,11 +124,11 @@ function nxEdited(node) {
 
 // nxConnect has already delivered the latest Store snapshot. Only a real
 // pre-attach edit takes precedence over that value, never the SSR default.
-function nxClaimControl(owner, node, control) {
+function nxClaimControl(owner, node, control, index) {
   if (typeof control.value === "string" && nxEdited(node)) control.edit(node.value);
   if (typeof control.value === "boolean" && node.checked !== node.defaultChecked &&
       !node.disabled && !node.readOnly) control.edit(node.checked);
-  nxControl(owner, node, control);
+  nxControl(owner, node, control, index);
 }
 
 // Attach in capture, before the original event reaches the target. A pending

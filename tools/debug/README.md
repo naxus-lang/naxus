@@ -44,6 +44,31 @@ new epoch even when the build generation stays the same. See the
 [contract](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#コンポーネントの親子関係と生存期間)
 for pagination, incomplete streams and ID scope.
 
+## State and rendering
+
+Run `naxus debug --stdio --trace-state` in the [city search example](../../compiler/examples/store/).
+This enables component history too. After the initial render, send the first
+request. Paste 東京, then replace it with 大阪 in the dedicated tab. Send the
+second request and use the returned Action ID in the third.
+
+```jsonl
+{"id":1,"command":"stores"}
+{"id":2,"command":"actionHistory","after":0}
+{"id":3,"command":"traceHistory","actionId":2}
+```
+
+The list changes and the count is evaluated but stays equal. The count
+subscriber receives no update. The count text has no `domWrite`. Several
+Actions can share a flush. Use `next` as the next `after` even on empty
+filtered pages. Re-read an in-progress Action after resuming. The
+[contract](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#状態と描画)
+covers failures, retention and page changes.
+
+[State tracing](src/features/trace/) validates the [observer](browser/state.js)
+packets and resolves slots from the loaded module's map. It retains 4,096
+Action summaries and 16,384 events independently of live subscriptions.
+The observer gets no input, payload, exception text, row key or DOM handle.
+
 ## Boundaries
 
 - [Session](src/features/session/) owns CDP request IDs, events and JSON Lines.
@@ -75,3 +100,7 @@ The test uses only the product CLI to debug. Node.js and MCP are unnecessary.
 Run `python3 -B compiler/scripts/bootstrap/test-component-debug.py "$DEST"`
 for component ownership, failures, history and reloads. Compare two local
 SDKs with `python3 -B compiler/scripts/bootstrap/measure-components.py "$SEED" "$DEST" /tmp/components.json`.
+
+Run `python3 -B compiler/scripts/bootstrap/test-state-debug.py "$DEST"`
+for Store and render tracing. Compare the previous SDK and the candidate with
+`python3 -B compiler/scripts/bootstrap/measure-components.py "$SEED" "$DEST" /tmp/trace.json --state --runs 240 --warmup 12`.

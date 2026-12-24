@@ -26,5 +26,7 @@ function nxOwnSubscription(owner, entries, entry) {
     };
   }
   entries.add(entry);
-  owner.off.push(() => entries.delete(entry));
+  owner.off.push(() => {
+    if (entries.delete(entry) && entry.trace) nxWatch("unsubscribe", entry.trace);
+  });
 }

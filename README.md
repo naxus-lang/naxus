@@ -43,6 +43,7 @@ python3 -B compiler/scripts/bootstrap/test-hmr.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-debug.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-component-debug.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-state-debug.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 ```
 
@@ -63,7 +64,7 @@ Run `naxus dev` in the [site example](compiler/examples/site/) and edit the head
 
 The [browser example](compiler/examples/browser/) loads a single generated `main.mjs` directly in HTML. Run `"$DEST/bin/naxus" dev` in that directory for loopback HTTP, source maps and automatic page reloads. Run `"$DEST/bin/naxus" debug --stdio` for a dedicated Chrome session with JSON Lines commands. Browser development does not require Node.js. The browser tests run Chrome or Chromium headlessly. Set `CHROME` to the executable path if needed. The JS test uses Node.js to compare the same search function with Native.
 
-Use [component observation](tools/debug/README.md#component-lifetime) with `naxus debug --stdio --components` to inspect ownership and lifetime in that session.
+Use [component observation](tools/debug/README.md#component-lifetime) with `naxus debug --stdio --components` to inspect ownership and lifetime in that session. Run `naxus debug --stdio --trace-state` to [trace Store updates through DOM writes](tools/debug/README.md#state-and-rendering).
 
 At the root, `check`, `build` and `test` run applicable tasks in dependency order. Inside a package, they target that package. Use `--package pm...` to include its dependencies or `--package ...compiler` to include consumers of the compiler. Repeat `--package` to combine selections. Put `--dry` before the command to preview the order.
 

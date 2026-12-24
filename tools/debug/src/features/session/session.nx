@@ -1,3 +1,5 @@
+import { ComponentEvent } from '../components/component-event.nx';
+
 // Chrome frame IDs stay private. A pause number expires on resume.
 object Session {
   private sequence: int;
@@ -15,6 +17,59 @@ object Session {
   private budget: int;
   private closed: int;
 
+  // A reload (including the same build) invalidates every instance ID.
+  private observing: int;
+  private contextId: string;
+  private observerId: string;
+  private epochId: int;
+  private declarations: string;
+  private intact: int;
+  private serial: int;
+  private total: int;
+  private count: int;
+  private instances: List<ComponentEvent>;
+  private history: List<ComponentEvent>;
+
+  enabled(): boolean { return this.observing == 1; }
+  observer(id: string): void { this.observerId = id; }
+  installed(): string { return this.observerId; }
+  expire(): void {
+    this.observerId = "";
+    this.contextId = "";
+    this.generation = 0;
+    this.pending = 0;
+    this.resume();
+    this.stepping = "";
+  }
+  context(): string { return this.contextId; }
+  epoch(): int { return this.epochId; }
+  declare(names: string): void { this.declarations = names; }
+  types(): string { return this.declarations; }
+  incomplete(): void { this.intact = 0; }
+  complete(): boolean { return this.intact == 1; }
+  lastInstance(): int { return this.serial; }
+  latest(): int { return this.total; }
+  oldest(): int { if (this.total > 4096) { return this.total - 4095; } return 1; }
+  record(seq: int): ComponentEvent { return this.history[(seq - 1) % 4096]; }
+  append(row: ComponentEvent): void {
+    if (row.phase == 0) { this.serial = row.instance; }
+    let slot = this.total % 4096;
+    if (slot == this.history.length()) { this.history.add(row); }
+    else { this.history[slot] = row; }
+    this.total = this.total + 1;
+  }
+  size(): int { return this.count; }
+  instance(i: int): ComponentEvent { return this.instances[i]; }
+  put(i: int, row: ComponentEvent): void {
+    if (i == this.instances.length()) { this.instances.add(row); }
+    else { this.instances[i] = row; }
+    if (i == this.count) { this.count = i + 1; }
+  }
+  remove(i: int): void {
+    this.count = this.count - 1;
+    if (i != this.count) { this.instances[i] = this.instances[this.count]; }
+  }
+
   next(): int { this.sequence = this.sequence + 1; return this.sequence; }
   attach(id: string): void { this.target = id; }
   id(): string { return this.target; }
@@ -25,7 +80,14 @@ object Session {
   map(): string { return this.mapUrl; }
   changed(): boolean { return this.pending != 0; }
   loaded(n: int): void { this.generation = n; this.pending = 0; }
-  load(script: string, url: string): void {
+  load(script: string, url: string, context: string): void {
+    this.contextId = context;
+    this.epochId = this.epochId + 1;
+    this.serial = 0;
+    this.total = 0;
+    this.count = 0;
+    this.intact = 1;
+    this.declarations = "";
     this.script = script;
     this.mapUrl = url;
     this.pending = 1;

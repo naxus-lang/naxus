@@ -406,6 +406,12 @@ class JsEmitter {
       code = this.views.emit(graph, plan, values, initial, lf, sites) + code;
       if (sites.length() > 0) { helpers = this.helper("nxLiteral") + helpers; }
       if (positions) {
+        for (let k = 0; k < plan.count(); k = k + 1) {
+          let view = plan.item(k);
+          if (view.component) {
+            if (plan.enabled(view.file)) { console.log("component", view.file, view.name); }
+          }
+        }
         for (let i = 0; i < sites.length(); i = i + 1) {
           let part = plan.part(sites[i]);
           console.log("literal", graph.path(part.file), graph.path(part.html), part.index, i, part.start, part.value.length());

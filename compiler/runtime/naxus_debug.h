@@ -44,7 +44,17 @@ static void debug_cleanup(void) {
     free(reply.data);
     debug_reap(browser);
     debug_reap(server);
-    if (*profile) removefile(profile, NULL, REMOVEFILE_RECURSIVE);
+    // Chrome helpers may still be replacing temporary files as the browser
+    // exits. Retry only while the original private directory still exists.
+    struct stat dir, current;
+    if (*profile && !lstat(profile, &dir) && S_ISDIR(dir.st_mode)) {
+        for (int i = 0; i < 10; ++i) {
+            if (!removefile(profile, NULL, REMOVEFILE_RECURSIVE)) break;
+            usleep(20000);
+            if (lstat(profile, &current) || current.st_ino != dir.st_ino ||
+                current.st_dev != dir.st_dev || !S_ISDIR(current.st_mode)) break;
+        }
+    }
 }
 
 // Move all private descriptors above Chrome's child endpoints 3 and 4.

@@ -21,6 +21,29 @@ before inspecting the next frame. Send `{"id":9,"command":"quit"}` to exit.
 See the [CLI contract](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#ブラウザデバッガー)
 for the events, lifetime and restrictions.
 
+## Component lifetime
+
+Start `naxus debug --stdio --components` in the [site example](../../compiler/examples/site/).
+After the home page appears, request its ownership tree.
+
+```json
+{"id":1,"command":"components"}
+```
+
+Use the returned `epoch` and `sequence` as the cursor. If they are 1 and
+10, open the second navigation link and request the subsequent events.
+
+```json
+{"id":2,"command":"componentHistory","epoch":1,"after":10,"limit":100}
+```
+
+The shell and appearance control survive. The old screen and its children
+are destroyed. Returning home creates new instances. Both commands work at
+a breakpoint and report the events received so far. A full reload starts a
+new epoch even when the build generation stays the same. See the
+[contract](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#コンポーネントの親子関係と生存期間)
+for pagination, incomplete streams and ID scope.
+
 ## Boundaries
 
 - [Session](src/features/session/) owns CDP request IDs, events and JSON Lines.
@@ -31,6 +54,12 @@ for the events, lifetime and restrictions.
   local server using the script's SourceMap header reported by Chrome.
   It decodes the v3 mappings emitted by [dev](../dev/), one segment per
   mapped line. It does not load arbitrary URLs or read local source files.
+- [Components](src/features/components/) combines declarations from that
+  map with lifecycle records from the [observer](browser/components.js).
+  It is installed only on opt-in, before navigation. The observer assigns
+  IDs to opaque tokens in a WeakMap. It never receives the component,
+  its State, a DOM node or a callback. Only the latest 4,096 events are
+  retained. The live set is independent of that limit.
 - [Breakpoints](src/features/breakpoints/) retain source requests while
   replacing script-specific handles. A resolved Chrome location must map back
   to the chosen point. [Stepping](src/features/stepping/) bounds automatic
@@ -43,3 +72,6 @@ for the events, lifetime and restrictions.
 Run `python3 -B compiler/scripts/bootstrap/test-debug.py "$DEST"` at the
 repository root. The temporary HTML fixture supplies input and reads the DOM.
 The test uses only the product CLI to debug. Node.js and MCP are unnecessary.
+Run `python3 -B compiler/scripts/bootstrap/test-component-debug.py "$DEST"`
+for component ownership, failures, history and reloads. Compare two local
+SDKs with `python3 -B compiler/scripts/bootstrap/measure-components.py "$SEED" "$DEST" /tmp/components.json`.

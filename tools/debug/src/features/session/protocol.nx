@@ -1,10 +1,14 @@
+import { Components } from '../components/components.nx';
+import { Files } from '@naxus/io/files';
+import { JsLiteral } from 'compiler/codegen/js/js-literal';
 import { Session } from './session.nx';
 import { Host } from 'compiler/native/host';
 import { JsonFields } from '@naxus/io/json-fields';
 import { Numbers } from 'compiler/codegen/llvm/numbers';
 
 class Protocol {
-  constructor(private host: Host, private json: JsonFields, private numbers: Numbers) {}
+  constructor(private host: Host, private json: JsonFields, private numbers: Numbers,
+    private components: Components, private files: Files, private strings: JsLiteral) {}
 
   event(s: Session, msg: string): void {
     if (this.json.field(msg, "sessionId") == s.id()) {
@@ -12,7 +16,27 @@ class Protocol {
       if (method == "Debugger.scriptParsed") {
         let script = this.json.field(msg, "params");
         if (this.json.text(this.json.field(script, "url")) == s.url() + "out/debug/main.mjs") {
-          s.load(this.json.field(script, "scriptId"), this.json.text(this.json.field(script, "sourceMapURL")));
+          let context = this.json.field(script, "executionContextId");
+          let accept = true;
+          if (s.enabled()) { if (context != s.installed()) { accept = false; } }
+          if (accept) {
+            s.load(this.json.field(script, "scriptId"), this.json.text(this.json.field(script, "sourceMapURL")), context);
+          }
+        }
+      }
+      if (method == "Runtime.executionContextsCleared") { if (s.enabled()) { s.expire(); } }
+      if (method == "Runtime.bindingCalled") {
+        let packet = this.json.field(msg, "params");
+        if (this.json.field(packet, "name") == '"__naxusComponent"') {
+          if (s.enabled()) {
+            let id = this.json.field(packet, "executionContextId");
+            let payload = this.json.text(this.json.field(packet, "payload"));
+            if (payload == "ready") {
+              if (s.installed() == "") { s.observer(id); }
+            } else {
+              if (id == s.context()) { this.components.receive(s, payload); }
+            }
+          }
         }
       }
       if (method == "Debugger.paused") { s.pause(this.json.field(msg, "params")); }
@@ -69,6 +93,16 @@ class Protocol {
     s.attach(this.json.field(result, "sessionId"));
     if (s.id() == "") { return false; }
     if (this.call(s, "Debugger.enable", "{}") == "") { return false; }
+    if (s.enabled()) {
+      let observer = this.files.readText(this.host.info("sdk", "") + "/lib/naxus-components.js");
+      if (observer == "") { return false; }
+      let origin = this.strings.quote(s.url().substring(0, s.url().length() - 1));
+      let body = "((ORIGIN) => {" + observer + "})(" + origin + ")";
+      if (this.call(s, "Page.enable", "{}") == "") { return false; }
+      if (this.call(s, "Runtime.enable", "{}") == "") { return false; }
+      if (this.call(s, "Runtime.addBinding", '{"name":"__naxusComponent"}') == "") { return false; }
+      if (this.call(s, "Page.addScriptToEvaluateOnNewDocument", '{"source":' + this.strings.quote(body) + '}') == "") { return false; }
+    }
     return this.call(s, "Page.navigate", '{"url":"' + s.url() + '"}').length() > 0;
   }
 }

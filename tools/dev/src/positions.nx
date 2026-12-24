@@ -12,6 +12,12 @@ object Positions {
   private instructions: List<int>;
   private generated: List<int>;
   private prefix: int;
+  private components: string;
+  addComponent(record: string): void {
+    if (this.components != "") { this.components = this.components + ","; }
+    this.components = this.components + record;
+  }
+  declarations(): string { return this.components; }
   private tracks: string;
   addTrack(record: string): void {
     if (this.tracks != "") { this.tracks = this.tracks + ","; }

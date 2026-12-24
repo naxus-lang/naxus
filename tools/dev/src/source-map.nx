@@ -54,6 +54,10 @@ class SourceMap {
       + ',"offset":' + this.numbers.decimal(offset) + "}";
   }
 
+  component(id: int, name: string): string {
+    return '"view' + this.numbers.decimal(id) + '":' + this.strings.quote(name);
+  }
+
   encode(data: Positions): string {
     let names = "";
     let identifiers = "";
@@ -130,6 +134,7 @@ class SourceMap {
     }
     return '{"version":3,"file":"main.mjs","sources":[' + names + '],"sourcesContent":[' + content
       + '],"names":[' + identifiers + '],"mappings":"' + mappings
-      + '","x_naxus":{"slots":[' + slots + '],"symbols":[' + symbols + '],"tracks":[' + data.trackSites() + ']}}';
+      + '","x_naxus":{"slots":[' + slots + '],"symbols":[' + symbols + '],"tracks":[' + data.trackSites()
+      + '],"components":{' + data.declarations() + '}}}';
   }
 }

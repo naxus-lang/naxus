@@ -1,0 +1,9 @@
+// No Chrome handles, app references or user data. Phase codes match nxMark.
+struct ComponentEvent {
+  instance: int;
+  parent: int;
+  host: string;
+  view: int;
+  phase: int;
+  ms: int;
+}

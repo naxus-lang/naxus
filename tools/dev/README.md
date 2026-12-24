@@ -46,6 +46,11 @@ A zero end means the enclosing method's end. The [debugger](../debug/)
 uses the extension to distinguish incoming arguments from mutable copies,
 and to exclude out-of-scope bindings even if the generated JS retains them.
 
+With position output enabled, each reachable component contributes a
+`component` record with its file number and declaration name. The map's
+`x_naxus.components` associates generated factory names with these names
+for this one build. Runtime instance IDs belong to the debugger session.
+
 ## Hot Module Replacement
 
 `naxus dev` automatically updates isolated text in fixed elements in the

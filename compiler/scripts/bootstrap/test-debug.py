@@ -112,7 +112,7 @@ class Client:
         return {v['name']: v for v in rows}
 
 
-def parity(cli, work, env, port):
+def parity(cli, work, env, port, routing=False):
     outputs = []
     for profile, args in [('debug', []), ('release', ['--release'])]:
         subprocess.run([cli, 'build', *args], cwd=work, env=env, check=True, stdout=subprocess.PIPE, timeout=30)
@@ -127,6 +127,9 @@ def parity(cli, work, env, port):
     js = response.read()
     conn.close()
     assert outputs[0] == outputs[1] == js
+    if routing:
+        # The router reserves the literal __naxus path segment.
+        js = js.replace(b'["out", "__naxus"]', b"")
     for marker in (b'__naxus', b'Debugger.', b'sourceMappingURL', b'location.reload', b'x_naxus'):
         assert marker not in js
 
@@ -304,25 +307,29 @@ exec "$TEST_CHROME" "$@"
         info = work.parent / 'child'
         chrome = env.get('CHROME') or '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
         child_env = dict(env, CHROME=str(launcher), CHILD_INFO=str(info), TEST_CHROME=chrome)
-        with subprocess.Popen(args, cwd=work, env=child_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, bufsize=0) as proc:
-            try:
-                client = Client(proc)
-                ready = client.event('ready')
-                pid, arg = info.read_text().splitlines()
-                assert arg.startswith('--user-data-dir=/private/tmp/naxus-chrome-')
-                profile = Path(arg.split('=', 1)[1])
-                assert profile.is_dir() and int(pid) > 1
-                os.kill(int(pid), signal.SIGTERM)
-                client.event('disconnected')
-                assert proc.wait(timeout=8) == 1
-                assert not profile.exists()
-                with socket.socket() as sock:
-                    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-                    sock.bind(('127.0.0.1', urlsplit(ready['url']).port))
-            finally:
-                if proc.poll() is None:
-                    proc.terminate()
+        for extra in ([], ["--components"]):
+            with subprocess.Popen(args + extra, cwd=work, env=child_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                  stderr=subprocess.DEVNULL, bufsize=0) as proc:
+                try:
+                    client = Client(proc)
+                    ready = client.event('ready')
+                    if extra:
+                        state = client.call("components")
+                        assert state["complete"] and not state["components"], state
+                    pid, arg = info.read_text().splitlines()
+                    assert arg.startswith('--user-data-dir=/private/tmp/naxus-chrome-')
+                    profile = Path(arg.split('=', 1)[1])
+                    assert profile.is_dir() and int(pid) > 1
+                    os.kill(int(pid), signal.SIGTERM)
+                    client.event('disconnected')
+                    assert proc.wait(timeout=8) == 1
+                    assert not profile.exists()
+                    with socket.socket() as sock:
+                        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                        sock.bind(('127.0.0.1', urlsplit(ready['url']).port))
+                finally:
+                    if proc.poll() is None:
+                        proc.terminate()
         print('Chrome startup failure, disconnect, profile cleanup and stdin EOF passed')
 
 

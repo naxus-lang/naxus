@@ -77,6 +77,8 @@ def build_daemon(work, sdk):
 def build_browser_tool(sdk, tool):
     # Keep the loopback socket and child transport out of other SDK tools.
     driver = sdk / "bin/naxus-compiler"
+    if tool == "debug":
+        shutil.copy2(ROOT.parent / "tools/debug/browser/components.js", sdk / "lib/naxus-components.js")
     if tool == "dev":
         browser = ROOT.parent / "tools/dev/browser"
         client = (browser / "literals.js").read_text() + (browser / "client.js").read_text()

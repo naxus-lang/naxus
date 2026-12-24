@@ -20,7 +20,7 @@ function nxLocation(moveFocus) {
         route.create(c, {}, {});
       };
       try {
-        nxCreate(slot);
+        nxCreate(slot, route.create);
         focus ??= slot.host;
       } catch (error) { failure ??= error; }
     }

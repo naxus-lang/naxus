@@ -27,7 +27,9 @@ class Mapping {
     if (response.startsWith("HTTP/1.1 200 ") == false) { return 0; }
     let body = response.indexOf(end + end);
     if (body < 0) { return 0; }
-    if (this.decode(index, response.substring(body + 4, response.length())) == false) { return 0; }
+    let data = response.substring(body + 4, response.length());
+    if (this.decode(index, data) == false) { return 0; }
+    if (s.enabled()) { s.declare(this.json.field(this.json.field(data, "x_naxus"), "components")); }
     return version;
   }
 

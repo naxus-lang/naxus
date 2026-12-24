@@ -1,0 +1,149 @@
+import { Session } from '../session/session.nx';
+import { ComponentEvent } from './component-event.nx';
+import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { Manifest } from 'compiler/project/manifest';
+import { JsonFields } from '@naxus/io/json-fields';
+
+class Components {
+  constructor(private numbers: Numbers, private config: Manifest, private json: JsonFields) {}
+
+  find(s: Session, id: int): int {
+    for (let i = s.size() - 1; i >= 0; i = i - 1) {
+      if (s.instance(i).instance == id) { return i; }
+    }
+    return -1;
+  }
+
+  // A broken stream freezes at its last consistent prefix until reload.
+  receive(s: Session, text: string): void {
+    if (s.complete()) { if (this.accept(s, text) == false) { s.incomplete(); } }
+  }
+
+  accept(s: Session, text: string): boolean {
+    if (text.length() > 4096) { return false; }
+    let parts = new List<int> {};
+    let start = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) == 32) {
+        let value = this.config.number(text.substring(start, i), 2147483647);
+        if (value < 0) { return false; }
+        parts.add(value);
+        start = i + 1;
+        if (parts.length() == 6) { i = text.length(); }
+      }
+    }
+    if (parts.length() != 6) { return false; }
+    if (parts[0] != s.latest() + 1) { return false; }
+    let phase = parts[2];
+    let id = parts[3];
+    if (phase > 5) { return false; }
+    if (id < 1) { return false; }
+    let slot = s.size();
+    let parent = parts[4];
+    let view = parts[5];
+    let host = text.substring(start, text.length());
+    let since = parts[1];
+    if (phase == 0) {
+      if (id != s.lastInstance() + 1) { return false; }
+      if (this.json.field(s.types(), "view" + this.numbers.decimal(view)) == "") { return false; }
+      if (parent != 0) {
+        // Consecutive siblings inherit the same host. Avoid walking a long
+        // repeated list for each child.
+        let owner = -1;
+        if (slot > 0) {
+          if (s.instance(slot - 1).parent == parent) { owner = slot - 1; }
+        }
+        if (owner < 0) { owner = this.find(s, parent); }
+        if (owner < 0) { return false; }
+        host = s.instance(owner).host;
+      }
+    } else {
+      slot = this.find(s, id);
+      if (slot < 0) { return false; }
+      let prior = s.instance(slot);
+      parent = prior.parent;
+      view = prior.view;
+      host = prior.host;
+      since = prior.ms;
+      if (phase == 1) { if (prior.phase != 0) { return false; } }
+      if (phase == 4) { if (prior.phase != 0) { return false; } }
+      if (phase == 2) { if (prior.phase == 2) { return false; } }
+      if (phase == 3) { if (prior.phase != 2) { return false; } }
+      if (phase == 5) { if (prior.phase != 2) { return false; } }
+    }
+    s.append(new ComponentEvent { instance: id, parent: parent, host: host, view: view, phase: phase, ms: parts[1] });
+    if (phase == 3) { s.remove(slot); return true; }
+    if (phase == 5) { s.remove(slot); return true; }
+    s.put(slot, new ComponentEvent { instance: id, parent: parent, host: host, view: view, phase: phase, ms: since });
+    return true;
+  }
+
+  name(phase: int): string {
+    if (phase == 0) { return "creating"; }
+    if (phase == 1) { return "created"; }
+    if (phase == 2) { return "destroying"; }
+    if (phase == 3) { return "destroyed"; }
+    if (phase == 4) { return "createFailed"; }
+    return "destroyFailed";
+  }
+
+  describe(s: Session, row: ComponentEvent): string {
+    let parent = "null";
+    if (row.parent > 0) { parent = this.numbers.decimal(row.parent); }
+    let view = this.numbers.decimal(row.view);
+    let ty = this.json.field(s.types(), "view" + view);
+    if (ty == "") { ty = "null"; }
+    // The host is the untouched tail of a JSON-escaped CDP string.
+    return ',"parent":' + parent + ',"host":"' + row.host + '","declaration":' + view + ',"type":' + ty;
+  }
+
+  // Split large snapshots and history pages to avoid quadratic string copies.
+  rows(s: Session, start: int, end: int, history: boolean): string {
+    if (start >= end) { return ""; }
+    if (start + 1 < end) {
+      let mid = start + (end - start) / 2;
+      return this.rows(s, start, mid, history) + "," + this.rows(s, mid, end, history);
+    }
+    if (history) {
+      let item = s.record(start);
+      return '{"seq":' + this.numbers.decimal(start) + ',"event":"' + this.name(item.phase)
+        + '","instance":' + this.numbers.decimal(item.instance) + ',"ms":' + this.numbers.decimal(item.ms)
+        + this.describe(s, item) + '}';
+    }
+    let row = s.instance(start);
+    let state = this.name(row.phase);
+    if (row.phase == 1) { state = "live"; }
+    return '{"id":' + this.numbers.decimal(row.instance) + this.describe(s, row)
+      + ',"state":"' + state + '","sinceMs":' + this.numbers.decimal(row.ms) + '}';
+  }
+
+  reply(s: Session, line: string, history: boolean): string {
+    if (s.enabled() == false) { return ',"ok":false,"error":"components-disabled"'; }
+    let epoch = this.numbers.decimal(s.epoch());
+    let expected = this.json.field(line, "epoch");
+    if (expected != "") {
+      if (expected != epoch) { return ',"ok":false,"error":"stale-epoch","epoch":' + epoch; }
+    }
+    let complete = "false";
+    if (s.complete()) { if (s.types() != "") { complete = "true"; } }
+    let prefix = ',"ok":true,"epoch":' + epoch + ',"complete":' + complete;
+    let latest = this.numbers.decimal(s.latest());
+    if (history == false) {
+      return prefix + ',"sequence":' + latest + ',"components":[' + this.rows(s, 0, s.size(), false) + ']';
+    }
+    let after = this.json.field(line, "after");
+    let limit = this.json.field(line, "limit");
+    if (after == "") { after = "0"; }
+    if (limit == "") { limit = "100"; }
+    let cursor = this.config.number(after, s.latest());
+    let count = this.config.number(limit, 1000);
+    if (cursor < 0) { return ',"ok":false,"error":"invalid-cursor"'; }
+    if (count < 1) { return ',"ok":false,"error":"invalid-limit"'; }
+    let first = cursor + 1;
+    if (first < s.oldest()) { first = s.oldest(); }
+    let end = first + count;
+    if (end > s.latest() + 1) { end = s.latest() + 1; }
+    return prefix + ',"oldest":' + this.numbers.decimal(s.oldest()) + ',"latest":' + latest
+      + ',"lost":' + this.numbers.decimal(first - cursor - 1) + ',"events":[' + this.rows(s, first, end, true) + ']';
+  }
+}

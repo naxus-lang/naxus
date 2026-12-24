@@ -1,3 +1,4 @@
+import { ComponentEvent } from './features/components/component-event.nx';
 import { Breakpoint } from './features/breakpoints/breakpoint.nx';
 import { Commands } from './features/session/commands.nx';
 import { Index } from './features/source-map/index.nx';
@@ -15,13 +16,21 @@ class App {
     if (args.length() < 2) { return 2.0; }
     if (args[1] != "--stdio") { return 2.0; }
     let mode = 0;
-    if (args.length() > 2) {
-      if (args.length() != 3) { return 2.0; }
-      if (args[2] != "--headless") { return 2.0; }
-      mode = 1;
+    let components = 0;
+    for (let i = 2; i < args.length(); i = i + 1) {
+      if (args[i] == "--headless") {
+        if (mode == 1) { return 2.0; }
+        mode = 1;
+      } else {
+        if (args[i] != "--components") { return 2.0; }
+        if (components == 1) { return 2.0; }
+        components = 1;
+      }
     }
     let s = new Session { sequence: 0, target: "", base: "", script: "", mapUrl: "", generation: 0, pending: 0,
-      frames: "", stop: 0, announce: 0, stepping: "", origin: "", budget: 0, closed: 0 };
+      frames: "", stop: 0, announce: 0, stepping: "", origin: "", budget: 0, closed: 0,
+      observing: components, contextId: "", observerId: "", epochId: 0, declarations: "", intact: 1, serial: 0, total: 0, count: 0,
+      instances: new List<ComponentEvent> {}, history: new List<ComponentEvent> {} };
     let index = new Index { rows: new List<Point> {}, count: 0, identifiers: "", bindings: "" };
     let registry = new Registry { rows: new List<Breakpoint> {} };
     if (this.cdp.connect(s, mode) == false) { console.log('{"event":"error","error":"startup"}'); return 1.0; }

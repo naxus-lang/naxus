@@ -1,3 +1,4 @@
+import { Components } from '../components/components.nx';
 import { Request } from './request.nx';
 import { Session } from './session.nx';
 import { Protocol } from './protocol.nx';
@@ -12,7 +13,7 @@ import { Numbers } from 'compiler/codegen/llvm/numbers';
 import { JsonFields } from '@naxus/io/json-fields';
 
 class Commands {
-  constructor(private request: Request, private cdp: Protocol, private maps: Mapping, private stops: Breakpoints, private stack: Stack,
+  constructor(private request: Request, private components: Components, private cdp: Protocol, private maps: Mapping, private stops: Breakpoints, private stack: Stack,
     private stepping: Stepping, private variables: Variables, private numbers: Numbers, private json: JsonFields) {}
 
   context(s: Session): string {
@@ -67,6 +68,8 @@ class Commands {
       return this.error("unknown-breakpoint");
     }
     if (s.version() == 0) { return this.error("not-ready"); }
+    if (cmd == "components") { return this.components.reply(s, line, false); }
+    if (cmd == "componentHistory") { return this.components.reply(s, line, true); }
     if (cmd == "break") {
       let row = this.stops.add(s, index, r, line);
       if (row == "") { return this.error("unresolved-position"); }

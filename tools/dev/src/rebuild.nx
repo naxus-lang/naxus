@@ -83,6 +83,14 @@ class Rebuild {
         sites.add(new LiteralSite { source: source, path: path, part: part, slot: slot, start: start, size: size });
         known = true;
       }
+      if (tag == "component") {
+        let id = this.number();
+        let name = this.line();
+        if (id < 0) { return false; }
+        if (name == "") { return false; }
+        data.addComponent(this.maps.component(id, name));
+        known = true;
+      }
       if (tag == "track") {
         let site = this.number();
         let path = this.line();
@@ -130,6 +138,7 @@ class Rebuild {
         if (message == "parameter") { skip = 4; }
         if (message == "range") { skip = 3; }
         if (message == "literal") { skip = 6; }
+        if (message == "component") { skip = 2; }
         if (message == "track") { skip = 3; }
         if (message == "generated") { skip = 2; }
         if (message == "prefix") { skip = 1; }
@@ -149,7 +158,7 @@ class Rebuild {
     }
     let data = new Positions {
       symbols: new List<Symbol> {}, ends: new List<int> {}, paths: new List<string> {}, texts: new List<string> {}, files: new List<int> {}, offsets: new List<int> {},
-      instructions: new List<int> {}, generated: new List<int> {}, prefix: 0, tracks: "", moduleText: ""
+      instructions: new List<int> {}, generated: new List<int> {}, prefix: 0, tracks: "", components: "", moduleText: ""
     };
     let patterns = new List<string> {};
     if (this.read(data, inputs, patterns, sites) == false) { console.log("inconsistent JS build"); return false; }

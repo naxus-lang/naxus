@@ -2,6 +2,16 @@
 // host position but none of the previous instance's fields or callbacks.
 const nxRoots = new Map();
 
+const nxTrace = globalThis[Symbol.for("naxus.components")];
+function nxMark(c, phase, slot, factory) {
+  try {
+    if (slot) {
+      const p = slot.parent;
+      nxTrace(phase, c.token = {}, (p?.component ?? p)?.token, (factory ?? slot.create).name, p ? "" : c.host.id);
+    } else if (c.token) nxTrace(phase, c.token);
+  } catch {}
+}
+
 // Resolve input changes before writing. A nested output can invalidate an
 // earlier owner again, but each surviving view writes only its final values.
 const nxPending = new Set();
@@ -75,6 +85,7 @@ function nxProperty(node, key, value) {
 function nxDestroy(c) {
   if (!c || !c.live) return;
   c.live = false;
+  if (nxTrace) nxMark(c, 2);
   nxPending.delete(c);
   c.render = c.invalidate = null;
   let failure;
@@ -88,8 +99,9 @@ function nxDestroy(c) {
   c.children.length = 0;
   while (c.off.length) release(c.off.pop());
   if (c.destroy) release(() => c.destroy(c));
-  c.host.replaceChildren();
+  try { c.host.replaceChildren(); } catch (e) { if (nxTrace) nxMark(c, 5); throw e; }
   c.host = c.scopes = c.change = c.destroy = c.bound = null;
+  if (nxTrace) nxMark(c, failure ? 5 : 3);
   if (failure) throw failure;
 }
 
@@ -108,16 +120,19 @@ function nxInputs(c, values, initial) {
   }
 }
 
-function nxCreate(slot) {
+function nxCreate(slot, factory) {
   if (slot.current?.live || (slot.parent && !slot.parent.live)) return;
   const c = slot.current = {
     live: true, host: slot.host, children: [], off: [],
     scopes: slot.parent?.scopes ?? {}
   };
   c.invalidate = () => nxInvalidate(c);
+  if (nxTrace) nxMark(c, 0, slot, factory);
   try {
     slot.create(c, slot.values(), slot.outputs);
+    if (nxTrace && c.live) nxMark(c, 1);
   } catch (error) {
+    if (nxTrace && c.live) nxMark(c, 4);
     nxDestroy(c);
     throw error;
   }

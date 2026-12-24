@@ -27,7 +27,7 @@ def until(probe, seconds=10):
 
 
 @contextmanager
-def tab(exe, profile, url, *, commands=False):
+def tab(exe, profile, url, *, commands=False, on_event=None):
     # Chrome's remote debugging pipe uses descriptors 3 and 4, with NUL framing.
     r, send = os.pipe()
     receive, w = os.pipe()
@@ -59,6 +59,8 @@ def tab(exe, profile, url, *, commands=False):
                 buf += chunk
             event, buf = buf.split(b'\0', 1)
             obj = json.loads(event)
+            if on_event and 'method' in obj:
+                on_event(obj)
             if obj.get('id') == seq:
                 return obj
 
@@ -353,6 +355,7 @@ def save_during_build(sdk, tmp):
     initial = search.read_text()
     wrapper = tmp / 'wrapper/bin'
     wrapper.mkdir(parents=True)
+    (wrapper.parent / "lib").symlink_to(sdk / "lib", target_is_directory=True)
     compiler = wrapper / 'naxus-compiler'
     compiler.write_text('''#!/bin/sh
 export NAXUS_SDK="$REAL_SDK"

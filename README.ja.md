@@ -29,6 +29,7 @@ python3 -B compiler/scripts/bootstrap/test-routing.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-platform.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-hydration.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-site.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-hmr.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-debug.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
@@ -49,6 +50,8 @@ python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 [ルーティングの例](compiler/examples/browser-routing/)では、機能ごとのルート型を `@Routes` で画面に結び付けます。`naxus dev` で `/articles/123?from=home` を直接開き、履歴移動、再読み込み、画面の再生成を確認できます。
 
 [統合例](compiler/examples/site/)は検索、表示設定、コード例の選択を機能別に実装しています。「Store 一覧」で検索し、配色とコード例を変更して紹介ページから戻ると、検索だけが初期化されます。
+
+[統合例](compiler/examples/site/)で `naxus dev` を起動し、`features/home/home.html` の見出しを編集すると、検索語や選択を維持したまま固定文言を更新します。対象外の変更はページ全体を再読み込みします。[HMR の適用範囲](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#ブラウザ開発サーバー)
 
 [ブラウザのサンプル](compiler/examples/browser/README.md)では単一の `main.mjs` を HTML から直接読み込みます。サンプルのディレクトリで `"$DEST/bin/naxus" dev` を実行すると、Node.js なしで変更の監視、再ビルド、自動再読み込みができます。`"$DEST/bin/naxus" debug --stdio` で専用の Chrome を起動し、JSON Lines でデバッグ操作を送れます。`test-browser.py`、`test-dev.py`、`test-debug.py` は Chrome または Chromium をヘッドレスで実行します。必要に応じて環境変数 `CHROME` に実行ファイルを指定してください。`test-js.py` では同じ検索処理を Native と JS（照合用 Node.js）で確認します。
 

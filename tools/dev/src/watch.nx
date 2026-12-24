@@ -41,7 +41,7 @@ class Watch {
     return this.host.info("digest", stamp);
   }
 
-  replace(inputs: List<string>, active: List<int>, paths: List<string>): void {
+  manifests(paths: List<string>): void {
     let count = paths.length();
     for (let j = 0; j < count; j = j + 1) {
       let dir = this.paths.parent(paths[j]);
@@ -54,6 +54,9 @@ class Watch {
         }
       }
     }
+  }
+
+  replace(inputs: List<string>, active: List<int>, paths: List<string>): void {
     for (let i = 0; i < inputs.length(); i = i + 1) { active[i] = 0; }
     for (let i = 0; i < paths.length(); i = i + 1) {
       let seen = false;

@@ -82,10 +82,11 @@ def diagnostics(sdk, app):
 
 
 @contextmanager
-def serve(sdk, app):
+def serve(sdk, app, *, debugger=False):
     log = app.parent / 'dev.log'
     with log.open('w') as output:
-        proc = subprocess.Popen([sdk / 'bin/naxus', 'dev', '--port', '0'], cwd=app,
+        command = [sdk / 'bin/naxus-dev', 'debug'] if debugger else [sdk / 'bin/naxus', 'dev']
+        proc = subprocess.Popen([*command, '--port', '0'], cwd=app,
                                 env=dict(os.environ, PATH='/usr/bin:/bin'), stdout=output, stderr=subprocess.STDOUT)
     try:
         until(lambda: 'Reload 1' in log.read_text() or 'failed' in log.read_text() or proc.poll() is not None)
@@ -239,7 +240,7 @@ window.repeat = n => {
 """
 
 
-def lifecycle(sdk, chrome, app, linked):
+def prepare_lifecycle(app, linked):
     profile = app / 'features/profile'
     shutil.copytree(EXAMPLES / 'forms/features/profile', profile, dirs_exist_ok=True, ignore=IGNORE)
     if not linked:
@@ -270,6 +271,10 @@ class ArticleRoute {}
                     '<a [routerLink]="ArticleRoute" [routerParams]="city">{{ city.name }}</a>'))
     entry = app / 'main.nx'
     entry.write_text(entry.read_text().replace('return 0.0;', 'this.ui.unmount("unused"); this.ui.mount<AppComponent>("other"); return 0.0;'))
+
+
+def lifecycle(sdk, chrome, app, linked):
+    prepare_lifecycle(app, linked)
     cli(sdk, app, 'build', '--release')
     if linked:
         with serve(sdk, app) as base:

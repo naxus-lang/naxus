@@ -1,3 +1,4 @@
+import { LiteralSite } from './literal-site.nx';
 import { Symbol } from './symbol.nx';
 import { Host } from 'compiler/native/host';
 import { Manifest } from 'compiler/project/manifest';
@@ -24,7 +25,7 @@ class Rebuild {
   }
 
   // Keep the compiler output private. Never mix a changed source with a prior module.
-  read(data: Positions, inputs: List<string>, patterns: List<string>): boolean {
+  read(data: Positions, inputs: List<string>, patterns: List<string>, sites: List<LiteralSite>): boolean {
     let file = -1;
     for (let tag = this.line(); tag != ""; tag = this.line()) {
       let known = false;
@@ -66,6 +67,20 @@ class Rebuild {
         if (file < 0) { return false; }
         if (file >= data.count()) { return false; }
         data.range(file, first, end, offset);
+        known = true;
+      }
+      if (tag == "literal") {
+        let source = this.line();
+        let path = this.line();
+        let part = this.number();
+        let slot = this.number();
+        let start = this.number();
+        let size = this.number();
+        if (part < 0) { return false; }
+        if (slot != sites.length()) { return false; }
+        if (start < 0) { return false; }
+        if (size < 1) { return false; }
+        sites.add(new LiteralSite { source: source, path: path, part: part, slot: slot, start: start, size: size });
         known = true;
       }
       if (tag == "track") {
@@ -114,6 +129,7 @@ class Rebuild {
         if (message == "binding") { skip = 4; }
         if (message == "parameter") { skip = 4; }
         if (message == "range") { skip = 3; }
+        if (message == "literal") { skip = 6; }
         if (message == "track") { skip = 3; }
         if (message == "generated") { skip = 2; }
         if (message == "prefix") { skip = 1; }
@@ -123,7 +139,7 @@ class Rebuild {
     }
   }
 
-  build(next: Snapshot, inputs: List<string>): boolean {
+  build(next: Snapshot, inputs: List<string>, sites: List<LiteralSite>): boolean {
     if (this.host.info("hash", "index.html") == "") { console.log("missing index.html"); return false; }
     let html = this.files.readText("index.html");
     let compiler = this.host.info("sdk", "") + "/bin/naxus-compiler";
@@ -136,7 +152,7 @@ class Rebuild {
       instructions: new List<int> {}, generated: new List<int> {}, prefix: 0, tracks: "", moduleText: ""
     };
     let patterns = new List<string> {};
-    if (this.read(data, inputs, patterns) == false) { console.log("inconsistent JS build"); return false; }
+    if (this.read(data, inputs, patterns, sites) == false) { console.log("inconsistent JS build"); return false; }
     let routes = "";
     for (let i = 0; i < patterns.length(); i = i + 1) { routes = routes + patterns[i] + "|"; }
     next.publish(html, data.js(), this.maps.encode(data), routes);

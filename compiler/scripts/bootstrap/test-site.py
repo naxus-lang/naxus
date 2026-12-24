@@ -134,11 +134,29 @@ def development(sdk, chrome, app, js):
             ev('document.querySelector("app-appearance button").click()')
             assert ev('document.querySelector("[data-theme]").dataset.theme') == 'light'
             assert ev('document.querySelector("code").textContent.includes("List<int>")')
+            ev('window.box=document.querySelector("input"); box.value="Store 一覧";'
+               'box.dispatchEvent(new Event("input"))')
+            assert ev('document.querySelectorAll("li").length') == 2
+            ev('window.rowsBefore=[...document.querySelectorAll("li")]')
             html.write_text(original.replace('ドキュメント', '{{ absent }}'))
             until(lambda: 'Build failed' in log.read_text())
             assert get(module) == (source_map, body)
             html.write_text(original.replace('ドキュメント', '記事一覧'))
             until(lambda: ev('document.querySelector("h1")?.textContent') == '記事一覧')
+            assert ev('Number(sessionStorage.loads)') == 1
+            assert ev('document.querySelector("[data-theme]").dataset.theme') == 'light'
+            assert ev('document.querySelector("code").textContent.includes("List<int>")')
+            assert ev('box === document.querySelector("input") && box.value === "Store 一覧"')
+            ev('box.value="一覧 Store"; box.dispatchEvent(new Event("input"))')
+            assert ev('[...document.querySelectorAll("li")].every((n,i)=>n===rowsBefore[1-i])')
+            assert ev('document.querySelector("h1").textContent') == '記事一覧'
+            ev('document.links[1].click(); history.back()')
+            until(lambda: ev('document.querySelector("h1")?.textContent') == '記事一覧')
+            assert ev('document.querySelectorAll("li").length') == 6
+            assert ev('document.querySelector("[data-theme]").dataset.theme') == 'light'
+            html.write_text(original.replace('ドキュメント', '<strong>記事一覧</strong>'))
+            until(lambda: ev('document.querySelector("h1 strong")?.textContent') == '記事一覧')
+            assert ev('Number(sessionStorage.loads)') == 2
             assert ev('document.querySelector("[data-theme]").dataset.theme') == 'dark'
             assert ev('document.querySelector(".choices button").disabled')
             html.write_text(original)

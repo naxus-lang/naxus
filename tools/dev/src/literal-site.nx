@@ -1,0 +1,10 @@
+// Slot numbers are local to a module. Identity includes both declarations
+// and the checked position in the template, independent of generated names.
+struct LiteralSite {
+  source: string;
+  path: string;
+  part: int;
+  slot: int;
+  start: int;
+  size: int;
+}

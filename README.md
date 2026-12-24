@@ -39,6 +39,7 @@ python3 -B compiler/scripts/bootstrap/test-routing.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-platform.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-hydration.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-site.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-hmr.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-debug.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
@@ -56,6 +57,8 @@ The [Store example](compiler/examples/store/) derives the query, matching cities
 The [routing example](compiler/examples/browser-routing/) maps typed routes to screens in an external HTML shell. Run `naxus dev` there and open `/articles/123?from=home` to try direct navigation and reloads.
 
 The [site example](compiler/examples/site/) combines a scoped document search with app-wide appearance and code selection. Try `Store 一覧`, change the theme, then visit the About page and go back. Search resets while both choices survive.
+
+Run `naxus dev` in the [site example](compiler/examples/site/) and edit the heading in `features/home/home.html`. Compatible static text updates preserve the current page. Other edits trigger a full reload. [Development server and HMR](tools/dev/README.md#hot-module-replacement)
 
 The [browser example](compiler/examples/browser/) loads a single generated `main.mjs` directly in HTML. Run `"$DEST/bin/naxus" dev` in that directory for loopback HTTP, source maps and automatic page reloads. Run `"$DEST/bin/naxus" debug --stdio` for a dedicated Chrome session with JSON Lines commands. Browser development does not require Node.js. The browser tests run Chrome or Chromium headlessly. Set `CHROME` to the executable path if needed. The JS test uses Node.js to compare the same search function with Native.
 

@@ -1,10 +1,12 @@
+import { HotRoutes } from './hot-routes.nx';
+import { HotState } from './hot-state.nx';
 import { ScreenPaths } from './screen-paths.nx';
 import { Loopback } from './loopback.nx';
 import { Snapshot } from './snapshot.nx';
 import { Numbers } from 'compiler/codegen/llvm/numbers';
 
 class Routes {
-  constructor(private screens: ScreenPaths, private http: Loopback, private numbers: Numbers) {}
+  constructor(private updates: HotRoutes, private screens: ScreenPaths, private http: Loopback, private numbers: Numbers) {}
 
   // Read the version from the original page, even if a build finished before
   // this script was fetched. Network interruptions only postpone the next poll.
@@ -14,7 +16,7 @@ class Routes {
       + 'if(r.ok && await r.text()!==initial){location.reload();return 0;}}catch{}setTimeout(poll,150);}poll(); })();';
   }
 
-  respond(port: string, page: Snapshot): int {
+  respond(port: string, page: Snapshot, hot: HotState): int {
     let target = this.http.target(port);
     let query = target.indexOf("?");
     if (query >= 0) { target = target.substring(0, query); }
@@ -37,10 +39,19 @@ class Routes {
       let script = '<script src="/__naxus/reload.js" data-version="' + version + '"></script>';
       let html = page.page();
       if (page.version() == 0) { html = "<!doctype html><title>Naxus</title>Waiting for a successful build."; }
+      if (hot.enabled()) {
+        let document = this.updates.document(html, hot, version);
+        if (document != "") { this.http.reply(htmlStatus, "text/html", document, ""); return 0; }
+      }
       let pos = html.indexOf("</body>");
       if (pos < 0) { pos = html.length(); }
       this.http.reply(htmlStatus, "text/html", html.substring(0, pos) + script + html.substring(pos, html.length()), "");
       return 0;
+    }
+    if (hot.enabled()) {
+      if (target.startsWith("/__naxus/hmr")) {
+        if (this.updates.respond(target, page, hot, version)) { return 0; }
+      }
     }
     if (target == "/__naxus/version") { this.http.reply("200 OK", "text/plain", version, ""); return 0; }
     if (target == "/__naxus/reload.js") { this.http.reply("200 OK", "text/javascript", this.reload(), ""); return 0; }

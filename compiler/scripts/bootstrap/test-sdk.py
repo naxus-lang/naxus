@@ -77,6 +77,10 @@ def build_daemon(work, sdk):
 def build_browser_tool(sdk, tool):
     # Keep the loopback socket and child transport out of other SDK tools.
     driver = sdk / "bin/naxus-compiler"
+    if tool == "dev":
+        browser = ROOT.parent / "tools/dev/browser"
+        client = (browser / "literals.js").read_text() + (browser / "client.js").read_text()
+        (sdk / "lib/naxus-hmr.js").write_text("(() => {\n" + client + "})();\n")
     with TemporaryDirectory(prefix=f"naxus-{tool}-") as tmp:
         ir = Path(tmp) / "main.ll"
         subprocess.run([driver, "compile", "src/main.nx", "-o", ir],

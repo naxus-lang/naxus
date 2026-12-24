@@ -401,7 +401,17 @@ class JsEmitter {
         }
       }
     }
-    if (mounted) { code = this.views.emit(graph, plan, values, initial, lf) + code; }
+    if (mounted) {
+      let sites = new List<int> {};
+      code = this.views.emit(graph, plan, values, initial, lf, sites) + code;
+      if (sites.length() > 0) { helpers = this.helper("nxLiteral") + helpers; }
+      if (positions) {
+        for (let i = 0; i < sites.length(); i = i + 1) {
+          let part = plan.part(sites[i]);
+          console.log("literal", graph.path(part.file), graph.path(part.html), part.index, i, part.start, part.value.length());
+        }
+      }
+    }
     if (stores) {
       collections = true;
       helpers = this.files.readText(this.host.info("sdk", "") + "/packages/@naxus/store/selection.mjs") + helpers;

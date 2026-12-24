@@ -1,3 +1,8 @@
+import { HotText } from './hot-text.nx';
+import { Files } from '@naxus/io/files';
+import { LiteralSite } from './literal-site.nx';
+import { HotState } from './hot-state.nx';
+import { HotUpdates } from './hot-updates.nx';
 import { Process } from '@naxus/process/process';
 import { UseInterceptor } from '@naxus/di/use-interceptor';
 import { Errors } from 'compiler/diagnostic/errors';
@@ -12,21 +17,43 @@ import { Routes } from './routes.nx';
 
 class App {
   constructor(private process: Process, private errors: Errors, private config: Manifest, private numbers: Numbers,
-    private host: Host, private rebuild: Rebuild, private watch: Watch, private http: Loopback, private routes: Routes) {}
+    private host: Host, private rebuild: Rebuild, private watch: Watch, private http: Loopback, private routes: Routes,
+    private files: Files, private updates: HotUpdates) {}
 
-  update(page: Snapshot, inputs: List<string>, active: List<int>, before: string, failed: boolean): int {
+  update(page: Snapshot, inputs: List<string>, active: List<int>, before: string, failed: boolean, hot: HotState): int {
     let next = new Snapshot { html: "", js: "", mapText: "", prior: "", patterns: "", generation: 0 };
     let paths = new List<string> {};
-    let ok = this.rebuild.build(next, paths);
+    let sites = new List<LiteralSite> {};
+    let values = new List<HotText> {};
+    let ok = this.rebuild.build(next, paths, sites);
+    let key = "";
+    if (ok) {
+      this.watch.manifests(paths);
+      if (hot.enabled()) {
+        if (this.updates.entry(next.page()) != "") { key = this.updates.shape(paths, sites, values); }
+      }
+    }
     if (this.watch.fingerprint(inputs, active, failed) != before) { return 2; }
     if (ok == false) { console.log("Build failed. Waiting for changes."); return 1; }
     this.watch.replace(inputs, active, paths);
+    if (hot.enabled()) { this.updates.publish(hot, next, page.version() + 1, key, values); }
     page.publish(next.page(), next.moduleText(), next.map(), next.routes());
-    console.log("Reload " + this.numbers.decimal(page.version()));
+    let action = "Reload ";
+    if (hot.changes() != "") { action = "HMR "; }
+    console.log(action + this.numbers.decimal(page.version()));
     return 0;
   }
 
-  serve(port: string): int {
+  serve(port: string, enabled: boolean): int {
+    let epoch = "";
+    let client = "";
+    if (enabled) {
+      epoch = this.host.info("clock", "");
+      client = this.files.readText(this.host.info("sdk", "") + "/lib/naxus-hmr.js");
+      if (client == "") { console.log("missing development client"); return 1; }
+    }
+    let hot = new HotState { session: epoch, client: client, shape: "", texts: new List<HotText> {},
+      delta: "", maps: new List<HotText> {} };
     let page = new Snapshot { html: "", js: "", mapText: "", prior: "", patterns: "", generation: 0 };
     let inputs = new List<string> {};
     let active = new List<int> {};
@@ -44,7 +71,7 @@ class App {
         // concurrent edit does not advance the published fingerprint.
         if (now != prior) {
           if (now == pending) {
-            let status = this.update(page, inputs, active, now, failed);
+            let status = this.update(page, inputs, active, now, failed, hot);
             if (status != 2) {
               failed = status != 0;
               prior = this.watch.fingerprint(inputs, active, failed);
@@ -56,7 +83,7 @@ class App {
       }
       let ready = this.http.receive(75);
       if (ready < 0) { return 0; }
-      if (ready > 0) { this.routes.respond(port, page); }
+      if (ready > 0) { this.routes.respond(port, page, hot); }
     }
     return 0;
   }
@@ -76,6 +103,8 @@ class App {
     if (actual <= 0) { console.log("cannot listen on loopback"); return 1.0; }
     let text = this.numbers.decimal(actual);
     console.log("http://127.0.0.1:" + text + "/");
-    return double(this.serve(text));
+    let enabled = true;
+    if (args[0] == "debug") { enabled = false; }
+    return double(this.serve(text, enabled));
   }
 }

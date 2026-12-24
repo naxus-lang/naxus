@@ -1,0 +1,75 @@
+import { HotText } from './hot-text.nx';
+import { Host } from 'compiler/native/host';
+import { Files } from '@naxus/io/files';
+import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { JsLiteral } from 'compiler/codegen/js/js-literal';
+import { LiteralSite } from './literal-site.nx';
+import { HotState } from './hot-state.nx';
+import { Snapshot } from './snapshot.nx';
+
+class HotUpdates {
+  constructor(private host: Host, private files: Files, private strings: JsLiteral, private numbers: Numbers) {}
+
+  // Restrict the initial client to the documented, single module tag.
+  entry(html: string): string {
+    let entry = '<script type="module" src="/out/debug/main.mjs"></script>';
+    if (html.contains(entry) == false) { entry = '<script type="module" src="./out/debug/main.mjs"></script>'; }
+    let pos = html.indexOf(entry);
+    if (pos < 0) { return ""; }
+    if (html.substring(0, pos).contains("out/debug/main.mjs")) { return ""; }
+    if (html.substring(pos + entry.length(), html.length()).contains("out/debug/main.mjs")) { return ""; }
+    return entry;
+  }
+
+  // Hash every segment outside eligible literal ranges separately. Includes
+  // whitespace, event expressions, control flow, track, and all attributes.
+  shape(paths: List<string>, sites: List<LiteralSite>, values: List<HotText>): string {
+    if (sites.length() == 0) { return ""; }
+    let key = this.host.info("hash", "index.html") + "|" + this.host.info("hash", "naxus.toml")
+      + "|" + this.host.info("hash", "naxus.lock") + "|" + this.host.info("hash", "naxus.workspace.toml");
+    for (let k = 0; k < sites.length(); k = k + 1) { values.add(new HotText { text: "" }); }
+    let count = 0;
+    for (let i = 0; i < paths.length(); i = i + 1) {
+      let path = paths[i];
+      key = key + "|" + this.host.info("digest", path);
+      if (path.endsWith(".html")) {
+        let text = this.files.readText(path);
+        let pos = 0;
+        for (let k = 0; k < sites.length(); k = k + 1) {
+          let site = sites[k];
+          if (site.path == path) {
+            if (site.slot != k) { return ""; }
+            if (site.start < pos) { return ""; }
+            if (site.size < 1) { return ""; }
+            let end = site.start + site.size;
+            if (end > text.length()) { return ""; }
+            key = key + ":" + this.host.info("digest", text.substring(pos, site.start))
+              + ":" + this.host.info("digest", site.source) + ":" + this.numbers.decimal(site.part)
+              + ":" + this.numbers.decimal(k);
+            values[k] = new HotText { text: this.strings.quote(text.substring(site.start, end)) };
+            count = count + 1;
+            pos = end;
+          }
+        }
+        key = key + "|" + this.host.info("digest", text.substring(pos, text.length()));
+      } else { key = key + "|" + this.host.info("hash", path); }
+    }
+    if (count != sites.length()) { return ""; }
+    return this.host.info("digest", key);
+  }
+
+  publish(state: HotState, next: Snapshot, generation: int, key: string, values: List<HotText>): void {
+    let changes = "";
+    if (state.matches(key)) {
+      for (let i = 0; i < values.length(); i = i + 1) {
+        let before = state.get(i);
+        if (before != values[i].text) {
+          if (changes != "") { changes = changes + ","; }
+          changes = changes + "[" + this.numbers.decimal(i) + "," + before + "," + values[i].text + "]";
+        }
+      }
+      changes = "[" + changes + "]";
+    }
+    state.commit(key, values, changes, generation, next.map());
+  }
+}

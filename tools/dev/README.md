@@ -1,7 +1,7 @@
 # Browser development server
 
 Build the [self-hosted development SDK](../../README.md#self-hosted-development-workspace).
-Its `build_dev` step links the Naxus tool with the private `NAXUS_DEV` host.
+Its `build_browser_tool` step links the Naxus tool with the private `NAXUS_DEV` host.
 A standalone workspace build without that host cannot listen on a socket.
 Run `naxus dev` from the [browser example](../../compiler/examples/browser/).
 Use `--port 0` for an available loopback port.
@@ -45,3 +45,34 @@ and its `symbols` are parallel to `names`. A method starts a new group.
 A zero end means the enclosing method's end. The [debugger](../debug/)
 uses the extension to distinguish incoming arguments from mutable copies,
 and to exclude out-of-scope bindings even if the generated JS retains them.
+
+## Hot Module Replacement
+
+`naxus dev` automatically updates isolated text in fixed elements in the
+[site example](../../compiler/examples/site/). Keep the standard module tag
+with `src="/out/debug/main.mjs"` or `src="./out/debug/main.mjs"`. Unsupported
+entry markup and applications with server routes use the reload script.
+The debugger launches the private server in reload mode to rebind breakpoints.
+
+- Each private `literal` record has six fields in order. They are the declaring
+  source path, template path, template part index, module slot, and the start
+  and length of the text in Unicode scalars.
+- [HotUpdates](src/hot-updates.nx) compares the declaring paths and checked
+  positions, slot layout, remaining HTML segments and other inputs. Each
+  successful publication can replace only its immediate predecessor.
+- [HotRoutes](src/hot-routes.nx) pins the module and its map to the server
+  session and generation. [HotState](src/hot-state.nx) retains up to 128
+  generations of maps. A document reloads before applying its 128th update.
+- The SDK bundles [literals.js](browser/literals.js) and [client.js](browser/client.js)
+  into `lib/naxus-hmr.js`. The page installs the private hook before the
+  application starts. Each view owns the cleanup of its text references.
+  Updating the definition also affects future mounts. A failed update
+  rolls back writes and reloads the page.
+
+Run the live Chrome tests and the alternating comparison from the repository
+root. Supply the previous SDK as `SEED` and the new SDK as `DEST`.
+
+```sh
+python3 -B compiler/scripts/bootstrap/test-hmr.py "$DEST"
+python3 -B compiler/scripts/bootstrap/measure-hmr.py "$SEED" /tmp/naxus-hmr.json --candidate "$DEST"
+```

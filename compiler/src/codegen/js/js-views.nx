@@ -242,7 +242,27 @@ class JsViews {
     return initial;
   }
 
-  dom(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, f: int, lf: string, scope: int, claim: boolean): string {
+  // Only a sole, nonblank text child in a fixed element. Parts before
+  // the text can be attributes or bindings, but never another child.
+  standalone(plan: ViewPlan, base: int, p: ViewPart): boolean {
+    if (p.owner < 0) { return false; }
+    let tag = plan.part(base + p.owner).name;
+    if ("|textarea|option|select|script|style|title|router-outlet|".contains("|" + tag + "|")) { return false; }
+    let end = base + p.index;
+    if (end + 1 < plan.length()) {
+      let next = plan.part(end + 1);
+      if (next.file == p.file) { if (next.owner == p.owner) { return false; } }
+    }
+    for (let k = base + p.owner + 1; k < end; k = k + 1) {
+      if ("|element|literal|text|if|for|".contains("|" + plan.part(k).kind + "|")) { return false; }
+    }
+    for (let k = 0; k < p.value.length(); k = k + 1) {
+      if (p.value.codePointAt(k) > 32) { return true; }
+    }
+    return false;
+  }
+
+  dom(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, f: int, lf: string, scope: int, claim: boolean, sites: List<int>): string {
     let owner = "c";
     if (scope >= 0) { owner = "v"; }
     let slots = "";
@@ -368,11 +388,11 @@ class JsViews {
                   call = "nxRepeat(" + owner + ", " + name + ", " + this.id(j + 1) + ", () => " + value + ", " + row + " => " + track;
                 }
                 nodes = nodes + "  const " + name + " = " + parent + ".appendChild(document.createComment(''));" + lf;
-                call = call + ", (v, " + row + ") => {" + lf + this.dom(g, plan, values, f, lf, p.index, false) + "  }";
+                call = call + ", (v, " + row + ") => {" + lf + this.dom(g, plan, values, f, lf, p.index, false, sites) + "  }";
                 let paired = this.next(plan, base, p);
                 if (paired >= 0) {
                   if (plan.part(paired).kind == alt) {
-                    call = call + ", v => {" + lf + this.dom(g, plan, values, f, lf, plan.part(paired).index, false) + "  }";
+                    call = call + ", v => {" + lf + this.dom(g, plan, values, f, lf, plan.part(paired).index, false, sites) + "  }";
                   }
                 }
                 bindings = bindings + "  let update" + name + ";" + lf;
@@ -388,7 +408,14 @@ class JsViews {
                   nodes = nodes + "    " + name + " = h.text(" + parent + ", " + this.id(p.index) + ");" + lf;
                 }
               } else {
-                if (p.kind == "literal") { nodes = nodes + "  " + parent + ".append(" + this.literal.quote(p.value) + ");" + lf; }
+                if (p.kind == "literal") {
+                  let single = false;
+                  if (scope < 0) { if (g.hasServerRoutes() == false) { single = this.standalone(plan, base, p); } }
+                  if (single) {
+                    nodes = nodes + "  nxLiteral(c, " + parent + ", " + this.id(sites.length()) + ", " + this.literal.quote(p.value) + ");" + lf;
+                    sites.add(j);
+                  } else { nodes = nodes + "  " + parent + ".append(" + this.literal.quote(p.value) + ");" + lf; }
+                }
                 if (p.kind == "fixed") { nodes = nodes + "  " + parent + ".setAttribute(" + key + ", " + this.literal.quote(p.value) + ");" + lf; }
                 if (p.kind == "text") { nodes = nodes + "  const " + name + " = " + parent + ".appendChild(document.createTextNode(''));" + lf; }
               }
@@ -412,7 +439,7 @@ class JsViews {
     return nodes + bindings + children;
   }
 
-  emit(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, initial: List<string>, lf: string): string {
+  emit(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, initial: List<string>, lf: string, sites: List<int>): string {
     let code = this.stores.emit(g, plan, values, initial, -1, lf);
     for (let k = 0; k < plan.count(); k = k + 1) {
       let view = plan.item(k);
@@ -453,7 +480,7 @@ class JsViews {
         if (destroy >= 0) { code = code + "  c.destroy = m" + this.id(destroy) + ";" + lf; }
         code = code + connect + "  nxInputs(c, inputs, true);" + lf;
         if (init >= 0) { code = code + "  m" + this.id(init) + "(c);" + lf; }
-        code = code + this.dom(g, plan, values, f, lf, -1, claim) + "}" + lf;
+        code = code + this.dom(g, plan, values, f, lf, -1, claim, sites) + "}" + lf;
       }
     }
     if (g.routeCount() > 0) {

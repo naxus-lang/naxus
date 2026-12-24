@@ -71,7 +71,7 @@ static int debug_start(char *dev, int headless) {
     sigaction(SIGTERM, &action, NULL);
     posix_spawn_file_actions_t acts;
     if (posix_spawn_file_actions_init(&acts)) return 1;
-    char *args[] = {dev, "dev", "--port", "0", NULL};
+    char *args[] = {dev, "debug", "--port", "0", NULL};
     int err = posix_spawn_file_actions_adddup2(&acts, log[1], STDOUT_FILENO) ||
               posix_spawn_file_actions_addopen(&acts, STDIN_FILENO, "/dev/null", O_RDONLY, 0) ||
               posix_spawn(&server, dev, &acts, NULL, args, environ);

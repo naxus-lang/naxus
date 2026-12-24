@@ -1,0 +1,59 @@
+import { HotUpdates } from './hot-updates.nx';
+import { Manifest } from 'compiler/project/manifest';
+import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { Loopback } from './loopback.nx';
+import { HotState } from './hot-state.nx';
+import { Snapshot } from './snapshot.nx';
+
+class HotRoutes {
+  constructor(private updates: HotUpdates, private config: Manifest, private numbers: Numbers, private http: Loopback) {}
+
+  // Pin the entry URL to the same session and generation as the document.
+  // Unrecognised entry markup keeps the ordinary reload client.
+  document(html: string, state: HotState, version: string): string {
+    if (state.ready() == false) { return ""; }
+    let entry = this.updates.entry(html);
+    if (entry == "") { return ""; }
+    let at = html.indexOf(entry);
+    let base = "/__naxus/hmr/" + state.epoch() + "/" + version;
+    return html.substring(0, at) + '<script src="/__naxus/hmr.js" data-session="' + state.epoch()
+      + '" data-version="' + version + '" data-applied="' + version + '"></script>'
+      + '<script type="module" src="' + base + '/out/debug/main.mjs"></script>'
+      + html.substring(at + entry.length(), html.length());
+  }
+
+  respond(target: string, page: Snapshot, state: HotState, version: string): boolean {
+    if (target == "/__naxus/hmr.js") {
+      this.http.reply("200 OK", "text/javascript", state.script(), "");
+      return true;
+    }
+    let base = "/__naxus/hmr/" + state.epoch() + "/";
+    if (target.startsWith(base) == false) { return false; }
+    let suffix = target.substring(base.length(), target.length());
+    if (suffix == version + "/out/debug/main.mjs") {
+      if (page.version() == 0) { return false; }
+      this.http.reply("200 OK", "text/javascript", page.moduleText(), base + version + "/main.mjs.map");
+      return true;
+    }
+    if (suffix.endsWith("/main.mjs.map")) {
+      let n = this.config.number(suffix.substring(0, suffix.indexOf("/")), 2147483647);
+      if (n < 1) { return false; }
+      if (suffix != this.numbers.decimal(n) + "/main.mjs.map") { return false; }
+      let data = state.mapAt(n, page.version());
+      if (data == "") { return false; }
+      this.http.reply("200 OK", "application/json", data, "");
+      return true;
+    }
+    let from = this.config.number(suffix, 2147483647);
+    if (from < 1) { return false; }
+    let response = "reload";
+    if (from == page.version()) { response = "="; }
+    if (from == page.version() - 1) {
+      if (state.changes() != "") {
+        response = '{"from":' + this.numbers.decimal(from) + ',"to":' + version + ',"changes":' + state.changes() + "}";
+      }
+    }
+    this.http.reply("200 OK", "text/plain", response, "");
+    return true;
+  }
+}

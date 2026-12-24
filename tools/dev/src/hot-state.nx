@@ -1,0 +1,44 @@
+import { HotText } from './hot-text.nx';
+
+// One process, one successful transition and a bounded history of maps.
+// Never advance this state while compiling or on a superseded build.
+object HotState {
+  private session: string;
+  private client: string;
+  private shape: string;
+  private texts: List<HotText>;
+  private delta: string;
+  private maps: List<HotText>;
+
+  enabled(): boolean { if (this.session == "") { return false; } return true; }
+  ready(): boolean { if (this.shape == "") { return false; } return true; }
+  epoch(): string { return this.session; }
+  script(): string { return this.client; }
+  changes(): string { return this.delta; }
+  matches(key: string): boolean {
+    if (key == "") { return false; }
+    if (this.shape == key) { return true; } return false;
+  }
+  get(slot: int): string { return this.texts[slot].text; }
+
+  commit(key: string, values: List<HotText>, update: string, generation: int, mapText: string): void {
+    this.shape = key;
+    this.delta = update;
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (i == this.texts.length()) { this.texts.add(values[i]); }
+      else { this.texts[i] = values[i]; }
+    }
+    // A full-reload-only page keeps just Snapshot's current/previous maps.
+    let retained = "";
+    if (key != "") { retained = mapText; }
+    let pos = (generation - 1) % 128;
+    if (pos == this.maps.length()) { this.maps.add(new HotText { text: retained }); }
+    else { this.maps[pos] = new HotText { text: retained }; }
+  }
+  mapAt(generation: int, current: int): string {
+    if (generation < 1) { return ""; }
+    if (generation > current) { return ""; }
+    if (current - generation >= 128) { return ""; }
+    return this.maps[(generation - 1) % 128].text;
+  }
+}

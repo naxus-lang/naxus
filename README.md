@@ -44,6 +44,7 @@ python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-debug.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-component-debug.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-state-debug.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-browser-debug.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 ```
 
@@ -63,6 +64,8 @@ The [site example](compiler/examples/site/) combines a scoped document search wi
 Run `naxus dev` in the [site example](compiler/examples/site/) and edit the heading in `features/home/home.html`. Compatible static text updates preserve the current page. Other edits trigger a full reload. [Development server and HMR](tools/dev/README.md#hot-module-replacement)
 
 The [browser example](compiler/examples/browser/) loads a single generated `main.mjs` directly in HTML. Run `"$DEST/bin/naxus" dev` in that directory for loopback HTTP, source maps and automatic page reloads. Run `"$DEST/bin/naxus" debug --stdio` for a dedicated Chrome session with JSON Lines commands. Browser development does not require Node.js. The browser tests run Chrome or Chromium headlessly. Set `CHROME` to the executable path if needed. The JS test uses Node.js to compare the same search function with Native.
+
+Use [browser commands](tools/debug/README.md#browser-commands) with `naxus debug` or `naxus debug --headless` to drive Chrome, check conditions and inspect HTTP requests.
 
 Use [component observation](tools/debug/README.md#component-lifetime) with `naxus debug --stdio --components` to inspect ownership and lifetime in that session. Run `naxus debug --stdio --trace-state` to [trace Store updates through DOM writes](tools/debug/README.md#state-and-rendering).
 

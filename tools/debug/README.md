@@ -21,6 +21,33 @@ before inspecting the next frame. Send `{"id":9,"command":"quit"}` to exit.
 See the [CLI contract](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#ブラウザデバッガー)
 for the events, lifetime and restrictions.
 
+## Browser commands
+
+In [store](../../compiler/examples/store/), start `naxus debug --headless`
+or omit `--headless` for a visible window. Both use JSON Lines and include
+component, state and network observation. Keep stdin open. After the
+`ready` event, send one request at a time using its generation and epoch.
+
+```jsonl
+{"id":1,"command":"wait","selector":"#search input","condition":"visible"}
+{"id":2,"command":"fill","selector":"#search input","text":"東京","generation":1,"epoch":1,"operationId":1}
+{"id":3,"command":"assert","selector":"#search li","condition":"count","expected":1}
+{"id":4,"command":"diff"}
+{"id":5,"command":"quit"}
+```
+
+Use `wait` for asynchronous results. Match responses by ID even when a
+breakpoint interrupts input. Choose increasing operation IDs across reloads.
+Check the outcome before retrying an interrupted command. Use a separate
+process per independent session. Each owns a temporary profile and server.
+
+The [browser helper](browser/browser.js) runs in an isolated world.
+Use test data only. The debugger limits intercepted requests to the dev
+origin. Only enable `--api-port PORT` for a trusted HTTP test API on
+127.0.0.1. This is a per-target restriction, not a system firewall.
+Legacy `--stdio` sessions keep the previous observation and network behavior.
+See the [command reference](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#ブラウザ操作と通信).
+
 ## Component lifetime
 
 Start `naxus debug --stdio --components` in the [site example](../../compiler/examples/site/).
@@ -81,7 +108,7 @@ The observer gets no input, payload, exception text, row key or DOM handle.
   mapped line. It does not load arbitrary URLs or read local source files.
 - [Components](src/features/components/) combines declarations from that
   map with lifecycle records from the [observer](browser/components.js).
-  It is installed only on opt-in, before navigation. The observer assigns
+  Observation begins before navigation when enabled. The observer assigns
   IDs to opaque tokens in a WeakMap. It never receives the component,
   its State, a DOM node or a callback. Only the latest 4,096 events are
   retained. The live set is independent of that limit.
@@ -104,3 +131,8 @@ SDKs with `python3 -B compiler/scripts/bootstrap/measure-components.py "$SEED" "
 Run `python3 -B compiler/scripts/bootstrap/test-state-debug.py "$DEST"`
 for Store and render tracing. Compare the previous SDK and the candidate with
 `python3 -B compiler/scripts/bootstrap/measure-components.py "$SEED" "$DEST" /tmp/trace.json --state --runs 240 --warmup 12`.
+
+Run `python3 -B compiler/scripts/bootstrap/test-browser-debug.py "$DEST"` for
+product-driven Chrome input, independent DOM and server observations, pause
+handling, replay after a fix and history limits. Append `headed` for the
+visible window smoke test.

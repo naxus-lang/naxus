@@ -1,3 +1,4 @@
+import { Browser } from '../browser/browser.nx';
 import { History } from '../trace/history.nx';
 import { Components } from '../components/components.nx';
 import { Request } from './request.nx';
@@ -14,13 +15,15 @@ import { Numbers } from 'compiler/codegen/llvm/numbers';
 import { JsonFields } from '@naxus/io/json-fields';
 
 class Commands {
-  constructor(private history: History, private request: Request, private components: Components, private cdp: Protocol, private maps: Mapping, private stops: Breakpoints, private stack: Stack,
+  constructor(private browser: Browser, private history: History, private request: Request, private components: Components, private cdp: Protocol, private maps: Mapping, private stops: Breakpoints, private stack: Stack,
     private stepping: Stepping, private variables: Variables, private numbers: Numbers, private json: JsonFields) {}
 
   context(s: Session): string {
     let stop = "null";
     if (s.paused()) { stop = this.numbers.decimal(s.number()); }
-    return ',"generation":' + this.numbers.decimal(s.version()) + ',"pauseId":' + stop;
+    let page = "";
+    if (s.pageOn()) { page = ',"epoch":' + this.numbers.decimal(s.epoch()); }
+    return page + ',"generation":' + this.numbers.decimal(s.version()) + ',"pauseId":' + stop;
   }
 
   // Publish one generation and rebind only against the script Chrome loaded.
@@ -96,7 +99,10 @@ class Commands {
     if (cmd == "stepOver") { step = true; }
     if (cmd == "stepOut") { step = true; }
     if (step == false) {
-      if (cmd != "stack") { if (cmd != "variables") { return this.error("unknown-command"); } }
+      if (cmd != "stack") { if (cmd != "variables") {
+        if (s.pageOn()) { return this.browser.execute(s, cmd, line); }
+        return this.error("unknown-command");
+      } }
     }
     if (s.paused() == false) { return this.error("not-paused"); }
     if (cmd == "stack") { return ok + ',"frames":' + this.stack.list(s, index); }
@@ -119,7 +125,11 @@ class Commands {
     if (this.request.valid(line) == false) { return '{"id":null,"ok":false,"error":"invalid-request"}'; }
     let id = this.maps.number(this.json.field(line, "id"));
     if (id < 0) { return '{"id":null,"ok":false,"error":"invalid-request"}'; }
+    if (s.pagePending()) {
+      if (s.pageId() == this.numbers.decimal(id)) { return '{"id":null,"ok":false,"error":"request-in-flight"}'; }
+    }
     let result = this.execute(s, index, r, line);
+    if (result == "") { return ""; }
     return '{"id":' + this.numbers.decimal(id) + this.context(s) + result + '}';
   }
 }

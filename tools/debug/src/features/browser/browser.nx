@@ -1,0 +1,246 @@
+import { Network } from './network.nx';
+import { Session } from '../session/session.nx';
+import { Host } from 'compiler/native/host';
+import { Manifest } from 'compiler/project/manifest';
+import { JsonFields } from '@naxus/io/json-fields';
+import { Numbers } from 'compiler/codegen/llvm/numbers';
+
+class Browser {
+  constructor(private host: Host, private config: Manifest, private json: JsonFields,
+    private numbers: Numbers, private network: Network) {}
+  n(i: int): string { return this.numbers.decimal(i); }
+  error(reason: string): string { return ',"ok":false,"error":"' + reason + '"'; }
+  mutates(cmd: string): boolean {
+    return "|click|fill|compose|commit|press|select|reload|".contains("|" + cmd + "|");
+  }
+  send(s: Session, method: string, params: string, stage: int): int {
+    let id = this.n(s.next());
+    let packet = '{"id":' + id + ',"sessionId":' + s.id() + ',"method":"' + method + '","params":' + params + '}';
+    if (this.host.perform("packet", packet, "", 0) != 0) { s.lost(); return 0; }
+    if (stage > 0) { s.pageSent(id, stage); }
+    return 0;
+  }
+
+  // A response is emitted exactly once, even when a navigation wins a race
+  // with input. The next operation cannot reuse an expired operation number.
+  finish(s: Session, error: string, result: string): int {
+    if (s.pagePending() == false) { return 0; }
+    let body = ',"ok":true';
+    if (error != "") { body = this.error(error); }
+    if (this.mutates(s.pageCmd())) {
+      if (error == "operation-unknown") { s.pageBlock(); }
+      let op = ',"operationId":' + this.n(s.pageLast());
+      s.pageRecord('{"command":"' + s.pageCmd() + '","epoch":' + this.n(s.epoch()) + op + body + '}');
+      body = body + op;
+    }
+    console.log('{"id":' + s.pageId() + body + result + '}');
+    s.pageClear();
+    return 0;
+  }
+  http(s: Session): void {
+    let id = s.pageWaiting();
+    if (id < s.pageOldest()) {
+      this.finish(s, "history-expired", "");
+    } else {
+      let status = "";
+      if (id <= s.pageLatest()) {
+        let row = s.pageRow(id);
+        if (row.result != "pending") {
+          if (row.result == "success") { status = row.code; }
+          else { if (row.result == "http-error") { status = row.code; } else { status = "null"; } }
+        }
+      }
+      if (status == "") {
+        if (s.pageCmd() == "assert") { this.finish(s, "not-finished", ""); }
+      } else {
+        if (status == s.pageArg()) { this.finish(s, "", ""); }
+        else { this.finish(s, "unexpected-status", ',"actual":' + status); }
+      }
+    }
+  }
+  stopWait(s: Session): void {
+    if (s.pageStep() == 1) {
+      this.send(s, "Runtime.callFunctionOn", '{"executionContextId":' + s.pageContext()
+        + ',"functionDeclaration":"function(){globalThis.__nxCancel()}"}', 0);
+    }
+  }
+  tick(s: Session): int {
+    if (s.pagePending() == false) { return 0; }
+    if (s.pageWaiting() > 0) { this.http(s); if (s.pagePending() == false) { return 0; } }
+    let elapsed = this.config.number(this.host.info("clock", s.pageStarted()), 2147483647);
+    if (elapsed < 0) { elapsed = 2147483647; }
+    if (s.paused()) { s.pageClock(this.host.info("clock", ""), s.pageRemaining()); return 0; }
+    if (elapsed >= 1000000) {
+      let left = s.pageRemaining() - elapsed / 1000000;
+      s.pageClock(this.host.info("clock", ""), left);
+      if (left <= 0) {
+        if (s.pageCmd() == "wait") { this.stopWait(s); }
+        let reason = "timeout";
+        if (this.mutates(s.pageCmd())) { reason = "operation-unknown"; }
+        this.finish(s, reason, "");
+      }
+    }
+    return 0;
+  }
+  diff(s: Session): string {
+    let start = s.pageCursor();
+    if (start > s.traceCount()) { return this.error("stale-epoch"); }
+    if (start < s.traceCount() - 16384) {
+      s.pageCheckpoint(s.traceCount(), s.dispatched());
+      return this.error("history-expired");
+    }
+    let writes = 0;
+    for (let i = start + 1; i <= s.traceCount(); i = i + 1) {
+      let event = s.traceRow(i).kind;
+      if ("|text|attribute|property|".contains("|" + event + "|")) { writes = writes + 1; }
+    }
+    let complete = "true";
+    if (s.traceComplete() == false) { complete = "false"; }
+    if (s.pageComplete() == false) { complete = "false"; }
+    let result = ',"ok":true,"actions":' + this.n(s.dispatched() - s.pageDispatched())
+      + ',"writes":' + this.n(writes) + ',"requests":' + this.n(s.pageLatest() - s.pageRequests()) + ',"complete":' + complete;
+    s.pageCheckpoint(s.traceCount(), s.dispatched());
+    return result;
+  }
+  execute(s: Session, cmd: string, line: string): string {
+    if (cmd == "") { return this.error("unknown-command"); }
+    if (cmd.contains("|")) { return this.error("unknown-command"); }
+    let epoch = this.json.field(line, "epoch");
+    if (epoch != "") { if (epoch != this.n(s.epoch())) { return this.error("stale-epoch"); } }
+    if (cmd == "networkHistory") { return this.network.history(s, line, true); }
+    if (cmd == "operationHistory") { return this.network.history(s, line, false); }
+    if (cmd == "diff") { return this.diff(s); }
+    if (cmd == "cancel") {
+      if (s.pageCmd() != "wait") { return this.error("not-waiting"); }
+      this.stopWait(s);
+      this.finish(s, "cancelled", "");
+      return ',"ok":true';
+    }
+    if (this.mutates(cmd) == false) {
+      if ("|find|inspect|assert|wait|".contains("|" + cmd + "|") == false) { return this.error("unknown-command"); }
+    }
+    if (s.paused()) { return this.error("paused"); }
+    if (s.pagePending()) { return this.error("busy"); }
+    if (s.pageContext() == "") { return this.error("not-ready"); }
+    if (line.length() > 8192) { return this.error("request-too-large"); }
+    if (this.json.field(line, "elementId") != "") { if (epoch == "") { return this.error("epoch-required"); } }
+    let op = 0;
+    if (this.mutates(cmd)) {
+      if (s.pageBlocked()) { if (cmd != "reload") { return this.error("reload-required"); } }
+      if (epoch == "") { return this.error("epoch-required"); }
+      if (this.json.field(line, "generation") == "") { return this.error("generation-required"); }
+      op = this.config.number(this.json.field(line, "operationId"), 2147483647);
+      if (op < 1) { return this.error("invalid-operation"); }
+      if (op <= s.pageLast()) { return this.error("duplicate-operation"); }
+    }
+    let arg = "";
+    if ("|fill|compose|commit|".contains("|" + cmd + "|")) {
+      arg = this.json.field(line, "text");
+      if (arg.startsWith('"') == false) { return this.error("invalid-text"); }
+    }
+    if (cmd == "press") {
+      arg = this.json.text(this.json.field(line, "key"));
+      if (arg.contains("|")) { return this.error("invalid-key"); }
+      if ("|Tab|Enter|Escape|Backspace|ArrowDown|ArrowUp|ArrowLeft|ArrowRight|".contains("|" + arg + "|") == false) { return this.error("invalid-key"); }
+    }
+    let timeout = 5000;
+    let raw = this.json.field(line, "timeoutMs");
+    if (raw != "") {
+      timeout = this.config.number(raw, 30000);
+      if (timeout < 1) { return this.error("invalid-timeout"); }
+    }
+    let condition = this.json.field(line, "condition");
+    if (condition == '"http"') {
+      if (cmd != "assert") { if (cmd != "wait") { return this.error("invalid-condition"); } }
+      let code = this.json.field(line, "expected");
+      if (this.config.number(code, 599) < 100) { return this.error("invalid-status"); }
+      let id = this.config.number(this.json.field(line, "networkId"), 2147483647);
+      if (id < 1) { return this.error("invalid-network-id"); }
+      s.pageBegin(this.json.field(line, "id"), cmd, 0, code);
+      s.pageClock(this.host.info("clock", ""), timeout);
+      s.pageWaitFor(id);
+      this.http(s);
+      return "";
+    }
+    s.pageBegin(this.json.field(line, "id"), cmd, op, arg);
+    s.pageClock(this.host.info("clock", ""), timeout);
+    if (cmd == "reload") {
+      this.send(s, "Page.reload", "{}", 4);
+    } else {
+      // Pass values as data. They must never become debugger script source.
+      this.send(s, "Runtime.callFunctionOn", '{"executionContextId":' + s.pageContext()
+        + ',"functionDeclaration":"function(q){return globalThis.__nxInspect(q)}","arguments":[{"value":' + line + '}]'
+        + ',"returnByValue":true,"awaitPromise":true,"silent":true}', 1);
+    }
+    return "";
+  }
+  key(s: Session, key: string, down: boolean): void {
+    let code = 9;
+    if (key == "Enter") { code = 13; }
+    if (key == "Escape") { code = 27; }
+    if (key == "Backspace") { code = 8; }
+    if (key == "ArrowLeft") { code = 37; }
+    if (key == "ArrowUp") { code = 38; }
+    if (key == "ArrowRight") { code = 39; }
+    if (key == "ArrowDown") { code = 40; }
+    let kind = "keyUp";
+    let stage = 4;
+    let text = "";
+    if (down) {
+      kind = "keyDown";
+      stage = 3;
+      if (key == "Enter") { text = ',"text":"\r"'; }
+    }
+    this.send(s, "Input.dispatchKeyEvent", '{"type":"' + kind + '","key":"' + key + '","code":"' + key
+      + '","windowsVirtualKeyCode":' + this.n(code) + text + '}', stage);
+  }
+  // Stages 1..4 wait for inspection, mouse down, key down and final
+  // acknowledgement respectively. Only the pending CDP ID may advance them.
+  reply(s: Session, msg: string): int {
+    if (s.pagePending() == false) { return 0; }
+    if (this.json.field(msg, "id") != s.pageAwaiting()) { return 0; }
+    let data = this.json.field(msg, "result");
+    if (data == "") { this.finish(s, "operation-unknown", ""); return 0; }
+    if (s.pageStep() == 4) {
+      if (s.pageCmd() == "reload") { s.pageBlock(); }
+      this.finish(s, "", "");
+      return 0;
+    }
+    if (s.pageStep() == 3) { this.key(s, s.pageArg(), false); return 0; }
+    if (s.pageStep() == 2) {
+      this.send(s, "Input.dispatchMouseEvent", '{"type":"mouseReleased",' + s.pageArg() + '}', 4);
+      return 0;
+    }
+    let value = this.json.field(this.json.field(data, "result"), "value");
+    if (value.startsWith("{") == false) { this.finish(s, "inspection-failed", ""); return 0; }
+    let error = this.json.text(this.json.field(value, "error"));
+    if (error != "") { this.finish(s, error, ""); return 0; }
+    if (s.pageCmd() == "click") {
+      let coords = '"x":' + this.json.field(value, "x") + ',"y":' + this.json.field(value, "y") + ',"button":"left","clickCount":1';
+      s.pageArgumentForRelease(coords);
+      this.send(s, "Input.dispatchMouseEvent", '{"type":"mousePressed","buttons":1,' + coords + '}', 2);
+      return 0;
+    }
+    if (s.pageCmd() == "compose") {
+      this.send(s, "Input.imeSetComposition", '{"text":' + s.pageArg() + ',"selectionStart":0,"selectionEnd":0}', 4);
+      return 0;
+    }
+    if (s.pageCmd() == "commit") {
+      this.send(s, "Input.insertText", '{"text":' + s.pageArg() + '}', 4);
+      return 0;
+    }
+    if (s.pageCmd() == "fill") {
+      if (s.pageArg() == '""') {
+        s.pageArgumentForRelease("Backspace");
+        this.key(s, "Backspace", true);
+      } else { this.send(s, "Input.insertText", '{"text":' + s.pageArg() + '}', 4); }
+      return 0;
+    }
+    if (s.pageCmd() == "press") { this.key(s, s.pageArg(), true); return 0; }
+    if (this.json.field(value, "matched") == "false") { this.finish(s, "assertion-failed", ""); return 0; }
+    if (s.pageCmd() == "find") { this.finish(s, "", ',"result":' + value); return 0; }
+    if (s.pageCmd() == "inspect") { this.finish(s, "", ',"result":' + value); return 0; }
+    this.finish(s, "", "");
+    return 0;
+  }
+}

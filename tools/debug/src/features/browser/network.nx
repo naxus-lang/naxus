@@ -1,0 +1,109 @@
+import { Session } from '../session/session.nx';
+import { Exchange } from './exchange.nx';
+import { Manifest } from 'compiler/project/manifest';
+import { JsonFields } from '@naxus/io/json-fields';
+import { Numbers } from 'compiler/codegen/llvm/numbers';
+
+class Network {
+  constructor(private config: Manifest, private json: JsonFields, private numbers: Numbers) {}
+  n(i: int): string { return this.numbers.decimal(i); }
+  status(data: string): string {
+    let value = this.json.field(data, "status");
+    if (this.config.number(value, 599) < 100) { return "null"; }
+    return value;
+  }
+  find(s: Session, id: string): int {
+    if (s.pageActive() == 0) { return 0; }
+    for (let i = s.pageLatest(); i >= s.pageOldest(); i = i - 1) {
+      if (s.pageRow(i).token == id) { return i; }
+    }
+    return 0;
+  }
+  event(s: Session, base: string, method: string, p: string): int {
+    let id = this.json.field(p, "requestId");
+    if (id == "") { return 0; }
+    if (method == "Network.requestWillBeSent") {
+      let type = this.json.field(p, "type");
+      if (type != '"Fetch"') { if (type != '"XHR"') { return 0; } }
+      if (this.json.field(p, "frameId") != s.pageMain()) { return 0; }
+      let request = this.json.field(p, "request");
+      let url = this.json.text(this.json.field(request, "url"));
+      let prev = 0;
+      let redirect = this.json.field(p, "redirectResponse");
+      if (redirect != "") {
+        prev = this.find(s, id);
+        if (prev > 0) {
+          s.pageUpdate(prev, this.status(redirect), "redirect");
+        } else { s.pageIncomplete(); }
+      }
+      if (url.startsWith(base + "__naxus/")) { return 0; }
+      let verb = this.json.text(this.json.field(request, "method"));
+      if (verb.contains("|")) { verb = "OTHER"; }
+      if ("|GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|".contains("|" + verb + "|") == false) { verb = "OTHER"; }
+      let origin = "other";
+      if (url.startsWith(base)) { origin = "same"; }
+      if (s.api() != "") { if (url.startsWith(s.api())) { origin = "api"; } }
+      s.pageAppend(new Exchange { token: id, verb: verb, kind: type, origin: origin, code: "null", result: "pending", previous: prev });
+      return 0;
+    }
+    if (method != "Network.responseReceived") {
+      if (method != "Network.loadingFailed") { if (method != "Network.loadingFinished") { return 0; } }
+    }
+    let seq = this.find(s, id);
+    if (seq == 0) { return 0; }
+    let row = s.pageRow(seq);
+    if (method == "Network.responseReceived") { s.pageUpdate(seq, this.status(this.json.field(p, "response")), "pending"); return 0; }
+    if (method == "Network.loadingFailed") {
+      let reason = "network-error";
+      if (this.json.field(p, "canceled") == "true") { reason = "cancelled"; }
+      if (this.json.field(p, "errorText") == '"net::ERR_BLOCKED_BY_CLIENT"') { reason = "blocked"; }
+      if (this.json.field(p, "blockedReason") != "") { reason = "blocked"; }
+      s.pageUpdate(seq, row.code, reason);
+      return 0;
+    }
+    let code = this.config.number(row.code, 599);
+    if (code < 200) { s.pageUpdate(seq, row.code, "unknown"); s.pageIncomplete(); return 0; }
+    if (code >= 400) { s.pageUpdate(seq, row.code, "http-error"); return 0; }
+    if (code >= 300) { s.pageUpdate(seq, row.code, "redirect"); return 0; }
+    s.pageUpdate(seq, row.code, "success");
+    return 0;
+  }
+  history(s: Session, line: string, network: boolean): string {
+    let count = s.pageSize();
+    let first = 1;
+    if (count > 1024) { first = count - 1023; }
+    let key = "operations";
+    let complete = "true";
+    if (network) {
+      count = s.pageLatest();
+      first = s.pageOldest();
+      key = "requests";
+      if (s.pageComplete() == false) { complete = "false"; }
+    }
+    let after = 0;
+    let limit = 20;
+    let raw = this.json.field(line, "after");
+    if (raw != "") { after = this.config.number(raw, count); }
+    raw = this.json.field(line, "limit");
+    if (raw != "") { limit = this.config.number(raw, 100); }
+    if (after < 0) { return ',"ok":false,"error":"invalid-after"'; }
+    if (limit < 1) { return ',"ok":false,"error":"invalid-limit"'; }
+    let dropped = 0;
+    if (after < first - 1) { dropped = first - 1 - after; after = first - 1; }
+    let rows = "";
+    let last = after;
+    if (limit > count - after) { limit = count - after; }
+    for (let i = after + 1; i <= after + limit; i = i + 1) {
+      if (rows != "") { rows = rows + ","; }
+      if (network) {
+        let item = s.pageRow(i);
+        rows = rows + '{"networkId":' + this.n(i) + ',"resourceType":' + item.kind
+          + ',"origin":"' + item.origin + '","method":"' + item.verb + '","status":' + item.code
+          + ',"outcome":"' + item.result + '","previous":' + this.n(item.previous) + '}';
+      } else { rows = rows + s.pageOperation(i); }
+      last = i;
+    }
+    return ',"ok":true,"sequence":' + this.n(last) + ',"latest":' + this.n(count) + ',"complete":' + complete
+      + ',"dropped":' + this.n(dropped) + ',"' + key + '":[' + rows + ']';
+  }
+}

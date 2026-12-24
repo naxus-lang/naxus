@@ -11,6 +11,7 @@ class RequestTest {
     Expect.equal(this.request.valid('{"id":2, "command":"quit"'), false);
     Expect.equal(this.request.valid('{"id":1,"id":2}'), false);
     Expect.equal(this.request.valid('{"id":01}'), false);
+    Expect.equal(this.request.valid('{"id":2,"command":"find","comm\u0061nd":"click"}'), false);
     Expect.equal(this.request.valid('{"id":1} {}'), false);
     Expect.equal(this.request.valid('{"id":2,}'), false);
   }

@@ -78,6 +78,7 @@ def build_browser_tool(sdk, tool):
     # Keep the loopback socket and child transport out of other SDK tools.
     driver = sdk / "bin/naxus-compiler"
     if tool == "debug":
+        shutil.copy2(ROOT.parent / "tools/debug/browser/browser.js", sdk / "lib/naxus-browser.js")
         shutil.copy2(ROOT.parent / "tools/debug/browser/state.js", sdk / "lib/naxus-state.js")
         shutil.copy2(ROOT.parent / "tools/debug/browser/components.js", sdk / "lib/naxus-components.js")
     if tool == "dev":

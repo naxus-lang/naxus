@@ -1,0 +1,10 @@
+// Retain only the in-flight Chrome ID and bounded, non-sensitive metadata.
+struct Exchange {
+  token: string;
+  verb: string;
+  kind: string;
+  origin: string;
+  code: string;
+  result: string;
+  previous: int;
+}

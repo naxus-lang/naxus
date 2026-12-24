@@ -14,6 +14,10 @@ class Request {
       let key = this.json.quoted(line, i);
       if (key < 0) { return false; }
       let name = line.substring(i + 1, key - 1);
+      // An escaped key could alias command or operationId after JS decoding.
+      for (let x = 0; x < name.length(); x = x + 1) {
+        if (name.codePointAt(x) == 92) { return false; }
+      }
       if (name.contains("|")) { return false; }
       if (seen.contains("|" + name + "|")) { return false; }
       seen = seen + name + "|";

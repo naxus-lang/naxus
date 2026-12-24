@@ -1,3 +1,5 @@
+import { Operation } from '../browser/operation.nx';
+import { Exchange } from '../browser/exchange.nx';
 import { TraceAction } from '../trace/trace-action.nx';
 import { TraceRow } from '../trace/trace-row.nx';
 import { TraceLog } from '../trace/trace-log.nx';
@@ -133,4 +135,121 @@ object Session {
   lost(): void { this.closed = 2; }
   failed(): boolean { return this.closed == 2; }
   done(): boolean { return this.closed != 0; }
+
+  // Browser commands, operation replay guard and navigation-scoped network ring.
+
+  private apiBase: string;
+  api(): string { return this.apiBase; }
+  private interactive: int;
+  private isolatedWorld: string;
+  private mainFrame: string;
+  private pendingPacket: string;
+  private pendingRequest: string;
+  private pendingCommand: string;
+  private inputStage: int;
+  private inputArgument: string;
+  private timerStart: string;
+  private remainingMs: int;
+  private lastOperation: int;
+  private operationCount: int;
+  private operations: List<Operation>;
+  private requests: List<Exchange>;
+  private requestCount: int;
+  private inFlight: int;
+  private waitingFor: int;
+  private blocked: int;
+  private networkGap: int;
+  private traceCursor: int;
+  private actionCursor: int;
+  private requestCursor: int;
+
+  pageOn(): boolean { return this.interactive == 1; }
+  pageContext(): string { return this.isolatedWorld; }
+  pageInstall(id: string): void { this.isolatedWorld = id; }
+  pageMain(): string { return this.mainFrame; }
+  pageNavigate(id: string): void {
+    this.mainFrame = id;
+    this.isolatedWorld = "";
+    this.requestCount = 0;
+    this.inFlight = 0;
+    this.blocked = 0;
+    this.networkGap = 0;
+    this.traceCursor = 0;
+    this.actionCursor = 0;
+    this.requestCursor = 0;
+  }
+  pageCursor(): int { return this.traceCursor; }
+  pageDispatched(): int { return this.actionCursor; }
+  pageRequests(): int { return this.requestCursor; }
+  pageCheckpoint(seq: int, actions: int): void {
+    this.traceCursor = seq;
+    this.actionCursor = actions;
+    this.requestCursor = this.requestCount;
+  }
+  pageBlock(): void { this.blocked = 1; }
+  pageBlocked(): boolean { return this.blocked == 1; }
+  pageWaiting(): int { return this.waitingFor; }
+  pageWaitFor(id: int): void { this.waitingFor = id; }
+  pagePending(): boolean { return this.pendingRequest.length() > 0; }
+  pageId(): string { return this.pendingRequest; }
+  pageCmd(): string { return this.pendingCommand; }
+  pageAwaiting(): string { return this.pendingPacket; }
+  pageStep(): int { return this.inputStage; }
+  pageArg(): string { return this.inputArgument; }
+  pageArgumentForRelease(value: string): void { this.inputArgument = value; }
+  pageStarted(): string { return this.timerStart; }
+  pageRemaining(): int { return this.remainingMs; }
+  pageClock(now: string, ms: int): void { this.timerStart = now; this.remainingMs = ms; }
+  pageLast(): int { return this.lastOperation; }
+  pageBegin(id: string, cmd: string, op: int, arg: string): void {
+    this.pendingRequest = id;
+    this.pendingCommand = cmd;
+    this.inputArgument = arg;
+    if (op > 0) { this.lastOperation = op; }
+  }
+  pageSent(id: string, stage: int): void { this.pendingPacket = id; this.inputStage = stage; }
+  pageClear(): void {
+    this.pendingRequest = "";
+    this.inputArgument = "";
+    this.pendingPacket = "";
+    this.pendingCommand = "";
+    this.inputStage = 0;
+    this.waitingFor = 0;
+  }
+  pageRecord(row: string): void {
+    let i = this.operationCount % 1024;
+    if (i == this.operations.length()) { this.operations.add(new Operation { data: row }); }
+    else { this.operations[i] = new Operation { data: row }; }
+    this.operationCount = this.operationCount + 1;
+  }
+  pageSize(): int { return this.operationCount; }
+  pageOperation(seq: int): string { return this.operations[(seq - 1) % 1024].data; }
+  pageActive(): int { return this.inFlight; }
+  pageLatest(): int { return this.requestCount; }
+  pageIncomplete(): void { this.networkGap = 1; }
+  pageComplete(): boolean { return this.networkGap == 0; }
+  pageOldest(): int { if (this.requestCount > 2048) { return this.requestCount - 2047; } return 1; }
+  pageRow(seq: int): Exchange { return this.requests[(seq - 1) % 2048]; }
+  pageUpdate(seq: int, status: string, result: string): void {
+    let row = this.pageRow(seq);
+    let token = "";
+    if (result == "pending") { token = row.token; } else { this.inFlight = this.inFlight - 1; }
+    this.requests[(seq - 1) % 2048] = new Exchange { token: token, verb: row.verb, kind: row.kind,
+      origin: row.origin, code: status, result: result, previous: row.previous };
+  }
+  pageAppend(item: Exchange): void {
+    let i = this.requestCount % 2048;
+    if (i == this.requests.length()) { this.requests.add(item); }
+    else {
+      if (this.requestCount >= 2048) {
+        if (this.requests[i].token != "") {
+          this.pageIncomplete();
+          this.inFlight = this.inFlight - 1;
+        }
+      }
+      this.requests[i] = item;
+    }
+    this.inFlight = this.inFlight + 1;
+    this.requestCount = this.requestCount + 1;
+  }
 }

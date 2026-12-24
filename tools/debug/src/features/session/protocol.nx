@@ -1,3 +1,5 @@
+import { Browser } from '../browser/browser.nx';
+import { Network } from '../browser/network.nx';
 import { Trace } from '../trace/trace.nx';
 import { Components } from '../components/components.nx';
 import { Files } from '@naxus/io/files';
@@ -8,12 +10,53 @@ import { JsonFields } from '@naxus/io/json-fields';
 import { Numbers } from 'compiler/codegen/llvm/numbers';
 
 class Protocol {
-  constructor(private host: Host, private json: JsonFields, private numbers: Numbers,
+  constructor(private browser: Browser, private network: Network, private host: Host, private json: JsonFields, private numbers: Numbers,
     private trace: Trace, private components: Components, private files: Files, private strings: JsLiteral) {}
+
+  disconnected(s: Session): void { this.browser.finish(s, "operation-unknown", ""); }
 
   event(s: Session, msg: string): void {
     if (this.json.field(msg, "sessionId") == s.id()) {
       let method = this.json.text(this.json.field(msg, "method"));
+      if (s.pageOn()) {
+        let params = this.json.field(msg, "params");
+        if (method == "Page.frameNavigated") {
+          let frame = this.json.field(params, "frame");
+          if (this.json.field(frame, "parentId") == "") { s.pageNavigate(this.json.field(frame, "id")); }
+        }
+        if (method == "Runtime.executionContextsCleared") {
+          this.browser.finish(s, "navigation", "");
+          s.pageInstall("");
+        }
+        if (method == "Runtime.executionContextCreated") {
+          let context = this.json.field(params, "context");
+          if (this.json.field(context, "name") == '"naxus-inspect"') {
+            if (this.json.field(this.json.field(context, "auxData"), "frameId") == s.pageMain()) {
+              s.pageInstall(this.json.field(context, "id"));
+            }
+          }
+        }
+        if (method.startsWith("Network.")) { this.network.event(s, s.url(), method, params); }
+        if (method == "Fetch.requestPaused") {
+          let req = this.json.field(params, "request");
+          let target = this.json.text(this.json.field(req, "url"));
+          let rid = this.json.field(params, "requestId");
+          let allowed = target.startsWith(s.url());
+          if (s.api() != "") {
+            if (target.startsWith(s.api())) {
+              let kind = this.json.field(params, "resourceType");
+              if (kind == '"Fetch"') { allowed = true; }
+              if (kind == '"XHR"') { allowed = true; }
+              if (kind == '"Preflight"') { allowed = true; }
+            }
+          }
+          if (allowed) {
+            this.browser.send(s, "Fetch.continueRequest", '{"requestId":' + rid + '}', 0);
+          } else {
+            this.browser.send(s, "Fetch.failRequest", '{"requestId":' + rid + ',"errorReason":"BlockedByClient"}', 0);
+          }
+        }
+      }
       if (method == "Debugger.scriptParsed") {
         let script = this.json.field(msg, "params");
         if (this.json.text(this.json.field(script, "url")) == s.url() + "out/debug/main.mjs") {
@@ -53,7 +96,12 @@ class Protocol {
   }
 
   receive(s: Session, wait: string): string {
-    let ch = this.host.perform("poll", wait, "", 10000);
+    let timeout = 10000;
+    if (s.pagePending()) {
+      this.browser.tick(s);
+      if (wait == "") { timeout = 25; }
+    }
+    let ch = this.host.perform("poll", wait, "", timeout);
     if (ch < 0) {
       if (ch == -2) { s.lost(); } else { s.close(); }
       return "";
@@ -69,7 +117,16 @@ class Protocol {
       if (msg.startsWith("Build failed.")) { console.log('{"event":"buildFailed"}'); }
       return "";
     }
-    if (this.json.field(msg, "id") != "") { return msg; }
+    if (this.json.field(msg, "id") != "") {
+      if (s.pageOn()) {
+        if (this.json.field(msg, "sessionId") == s.id()) { this.browser.reply(s, msg); }
+        if (wait == "") { return ""; }
+      }
+      return msg;
+    }
+    if (this.json.field(msg, "method") == '"Target.detachedFromTarget"') {
+      if (this.json.field(this.json.field(msg, "params"), "sessionId") == s.id()) { s.lost(); }
+    }
     this.event(s, msg);
     return "";
   }
@@ -112,6 +169,15 @@ class Protocol {
       let body = "((ORIGIN) => {" + observer + "})(" + origin + ")";
       if (this.call(s, "Page.enable", "{}") == "") { return false; }
       if (this.call(s, "Runtime.enable", "{}") == "") { return false; }
+      if (s.pageOn()) {
+        let helper = this.files.readText(this.host.info("sdk", "") + "/lib/naxus-browser.js");
+        if (helper == "") { return false; }
+        let source = "((ORIGIN) => {" + helper + "})(" + origin + ")";
+        if (this.call(s, "Page.addScriptToEvaluateOnNewDocument", '{"worldName":"naxus-inspect","source":' + this.strings.quote(source) + '}') == "") { return false; }
+        if (this.call(s, "Network.enable", '{"maxPostDataSize":0}') == "") { return false; }
+        if (this.call(s, "Network.setBypassServiceWorker", '{"bypass":true}') == "") { return false; }
+        if (this.call(s, "Fetch.enable", '{"patterns":[{"urlPattern":"*"}]}') == "") { return false; }
+      }
       if (this.call(s, "Runtime.addBinding", '{"name":"__naxusComponent"}') == "") { return false; }
       if (this.call(s, "Page.addScriptToEvaluateOnNewDocument", '{"source":' + this.strings.quote(body) + '}') == "") { return false; }
     }

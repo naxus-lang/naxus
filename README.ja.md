@@ -34,6 +34,7 @@ python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-debug.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-component-debug.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-state-debug.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-browser-debug.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 ```
 
@@ -56,6 +57,8 @@ python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 [統合例](compiler/examples/site/)で `naxus dev` を起動し、`features/home/home.html` の見出しを編集すると、検索語や選択を維持したまま固定文言を更新します。対象外の変更はページ全体を再読み込みします。[HMR の適用範囲](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#ブラウザ開発サーバー)
 
 [ブラウザのサンプル](compiler/examples/browser/README.md)では単一の `main.mjs` を HTML から直接読み込みます。サンプルのディレクトリで `"$DEST/bin/naxus" dev` を実行すると、Node.js なしで変更の監視、再ビルド、自動再読み込みができます。`"$DEST/bin/naxus" debug --stdio` で専用の Chrome を起動し、JSON Lines でデバッグ操作を送れます。`test-browser.py`、`test-dev.py`、`test-debug.py` は Chrome または Chromium をヘッドレスで実行します。必要に応じて環境変数 `CHROME` に実行ファイルを指定してください。`test-js.py` では同じ検索処理を Native と JS（照合用 Node.js）で確認します。
+
+`naxus debug` または `naxus debug --headless` で、[ブラウザ操作と通信](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#ブラウザ操作と通信)の確認、状態と描画の観測ができます。
 
 `naxus debug --stdio --components` を使うと、[専用タブのコンポーネントの親子関係と生存期間](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#コンポーネントの親子関係と生存期間)を確認できます。`naxus debug --stdio --trace-state` では、[Action から DOM への書き込みまで](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#状態と描画)を追跡できます。
 

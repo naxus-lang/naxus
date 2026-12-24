@@ -305,6 +305,7 @@ class JsEmitter {
             helpers = helpers + source + lf;
             linked = linked + symbol + "|";
           }
+          if (symbol == "nxMount") { if (graph.hasServerRoutes()) { symbol = "nxMountServer"; } }
           let call = symbol + "(" + this.arguments(values, names, v.right) + ")";
           if (v.typeName == "void") { line = call + ";"; } else { expr = call; }
         }
@@ -379,6 +380,7 @@ class JsEmitter {
         }
       }
       if (graph.routeCount() > 0) {
+        if (graph.hasServerRoutes()) { helpers = this.helper("nxHydrate") + helpers; }
         helpers = this.helper("nxHistory") + this.files.readText(this.host.info("sdk", "") + "/packages/@naxus/router/router.mjs") + helpers;
         if (positions) {
           for (let r = 0; r < graph.routeCount() - 1; r = r + 1) { console.log("route", graph.route(r).pattern); }

@@ -1,0 +1,25 @@
+import { AppScope } from '@naxus/di/app-scope';
+import { RequestScope } from './request-scope.nx';
+import { RequestState } from './request-state.nx';
+import { ServerViews } from './server-views.nx';
+
+class App {
+  constructor(private scope: AppScope, private views: ServerViews) {}
+
+  run() {
+    this.scope.withScope<RequestScope>(a => {
+      a.resolve<RequestState>().select(13);
+      this.scope.withScope<RequestScope>(b => {
+        console.log(b.resolve<RequestState>().current());
+        b.resolve<RequestState>().select(27);
+        console.log(this.views.renderArticleRoute(b.resolve<RequestState>().read(), ""));
+      });
+      console.log(this.views.renderArticleRoute(a.resolve<RequestState>().read(), ""));
+    });
+    this.scope.withScope<RequestScope>(c => {
+      console.log(c.resolve<RequestState>().current());
+      console.log(this.views.renderArticleRoute(c.resolve<RequestState>().read(), ""));
+    });
+    return 0.0;
+  }
+}

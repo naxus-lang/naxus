@@ -41,6 +41,21 @@ object SourceGraph {
     return this.paths[file].startsWith(this.jsPackages);
   }
 
+  // Only a direct import of the SDK declaration enables static predicates.
+  // An ordinary native tool is neither a browser nor an SSR renderer.
+  private platformFile: int;
+  private platformRole: string;
+  setPlatform(file: int, role: string): void {
+    this.platformFile = file;
+    this.platformRole = role;
+  }
+
+  platform(file: int): string {
+    if (this.platformFile < 0) { return ""; }
+    if (this.importedFile(file, "Platform") != this.platformFile) { return ""; }
+    return this.platformRole;
+  }
+
   // Optional instruction to locate when replaying a failed lowering.
   private probe: int;
   // Reserve an unreachable instruction index to collect ranges in one pass.
@@ -349,6 +364,17 @@ object SourceGraph {
   source(id: int): string { return this.sources[id]; }
   private routes: List<RouteTarget>;
   addRoute(edge: RouteTarget): void { this.routes.add(edge); }
+  stampRoute(index: int, stamp: string): void {
+    let edge = this.routes[index];
+    this.routes[index] = new RouteTarget { file: edge.file, screen: edge.screen, params: edge.params,
+      pattern: edge.pattern, path: edge.path, server: edge.server, stamp: stamp };
+  }
+  hasServerRoutes(): boolean {
+    for (let i = 0; i < this.routes.length(); i = i + 1) {
+      if (this.routes[i].server) { return true; }
+    }
+    return false;
+  }
   routeCount(): int { return this.routes.length(); }
   route(i: int): RouteTarget { return this.routes[i]; }
   routeIndex(file: int): int {

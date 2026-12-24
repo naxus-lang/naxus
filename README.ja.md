@@ -26,10 +26,14 @@ python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-templates.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-browser.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-routing.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-platform.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-hydration.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-debug.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 ```
+
+[SSR の試作](compiler/scripts/bootstrap/fixtures/hydration)は、上記の `test-hydration.py` がルーティング例の一時コピーで実行します。検査済みの外部 HTML から Native の描画用ソースを生成し、要求スコープと Chrome の初回操作・離脱を確認します。`python3 -B compiler/scripts/bootstrap/measure-hydration.py "$DEST" /tmp/naxus-hydration.json` で比較用の生データを保存できます。いずれも Chrome が必要です。
 
 [JavaScript のサンプル](compiler/examples/js/README.md)では、アプリの `naxus.toml` で `target = "js"` を指定し、文字列の連結と出力を含む ES Module を生成します。
 

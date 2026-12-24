@@ -1,0 +1,14 @@
+import { CommentsComponent } from './comments-component.nx';
+import { CommentState } from './comment-state.nx';
+import { Comment } from './comment.nx';
+import { Store } from '@naxus/store/store';
+
+@Component({ selector: "app-article", templateUrl: "./article.html" })
+class ArticleComponent {
+  query: string = "";
+  constructor(private store: Store<CommentState>) {}
+
+  load(): void {
+    this.store.dispatch(new Comment { text: "下書き" });
+  }
+}

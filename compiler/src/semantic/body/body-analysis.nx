@@ -46,7 +46,7 @@ class BodyAnalysis {
     let statementsRequest = new EvaluationRequest { name: "", input: -1 };
     let statements = new StatementPlan { request: statementsRequest, unsafeDepth: 0, statementStart: 0 };
     let receiversRequest = new EvaluationRequest { name: "", input: -1 };
-    let receivers = new SpecialReceiver { request: receiversRequest };
+    let receivers = new SpecialReceiver { request: receiversRequest, platform: graph.platform(file) };
     let storageRequest = new EvaluationRequest { name: "", input: -1 };
     let storage = new StoragePlan { request: storageRequest };
     let scalarRequest = new EvaluationRequest { name: "", input: -1 };

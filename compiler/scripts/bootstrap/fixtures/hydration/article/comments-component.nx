@@ -1,0 +1,15 @@
+import { Comment } from './comment.nx';
+import { CommentState } from './comment-state.nx';
+import { Store } from '@naxus/store/store';
+
+@Component({ selector: "app-comments", templateUrl: "./comments.html" })
+class CommentsComponent {
+  form: FormGroup<Comment> = new FormGroup<Comment>();
+  saved: string = "";
+  constructor(private store: Store<CommentState>) {}
+
+  save(value: Comment): void {
+    this.saved = value.text;
+    console.log(value.text);
+  }
+}

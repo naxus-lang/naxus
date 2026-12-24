@@ -1,0 +1,47 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+
+class RenderPlatform {
+  resolve(graph: SourceGraph, packages: string, js: boolean): boolean {
+    let platform = graph.find(packages + "/@naxus/platform/platform.nx");
+    if (platform < 0) { return false; }
+    let role = "native";
+    if (js) { role = "browser"; }
+    else {
+      let renderer = graph.find(packages + "/@naxus/ssr/server-renderer.nx");
+      if (renderer >= 0) {
+        if (this.injects(graph, renderer)) { role = "server"; }
+      }
+    }
+    graph.setPlatform(platform, role);
+    return true;
+  }
+
+  // Follow constructor edges only. A mere import of a renderer is insufficient.
+  injects(graph: SourceGraph, target: int): boolean {
+    let pending = new List<int> {};
+    let seen = new List<int> {};
+    for (let i = 0; i < graph.size(); i = i + 1) { seen.add(0); }
+    pending.add(0);
+    seen[0] = 1;
+    for (let j = 0; j < pending.length(); j = j + 1) {
+      let file = pending[j];
+      let root = graph.nodeAt(file, graph.declarationRoot(file));
+      if (root.kind == NodeKind.Decorated) { root = graph.nodeAt(file, root.right); }
+      if (root.kind == NodeKind.Class) {
+        for (let k = root.left; k >= 0; k = graph.nodeAt(file, k).left) {
+          let ctor = graph.nodeAt(file, graph.nodeAt(file, k).right);
+          if (ctor.kind == NodeKind.Constructor) {
+            for (let a = ctor.left; a >= 0; a = graph.nodeAt(file, a).left) {
+              let ty = graph.nodeAt(file, graph.nodeAt(file, a).right).left;
+              let dep = graph.importedFile(file, graph.wordAt(file, ty));
+              if (dep == target) { return true; }
+              if (dep >= 0) { if (seen[dep] == 0) { seen[dep] = 1; pending.add(dep); } }
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+}

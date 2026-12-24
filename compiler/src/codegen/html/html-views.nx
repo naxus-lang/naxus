@@ -1,0 +1,200 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { ViewPlan } from '../../template/view-plan.nx';
+import { ViewPart } from '../../template/view-part.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
+import { Host } from '../../native/host.nx';
+
+// Prototype transport: a typed native method per opted-in route. Parameters
+// are direct public bindings in first-use order, never an instance or service.
+class HtmlViews {
+  constructor(private diagnostics: Diagnostics, private host: Host) {}
+
+  // Naxus literals are raw. Keep quotes, backslashes and source line breaks
+  // out of the generated single-quoted literal as HTML character references.
+  fixed(text: string): string {
+    let result = "";
+    let start = 0;
+    let numbers = new IntegerLiteral { text: "" };
+    for (let i = 0; i < text.length(); i = i + 1) {
+      let c = text.codePointAt(i);
+      let encode = c < 32;
+      if (c == 34) { encode = true; }
+      if (c == 38) { encode = true; }
+      if (c == 39) { encode = true; }
+      if (c == 60) { encode = true; }
+      if (c == 62) { encode = true; }
+      if (c == 92) { encode = true; }
+      if (encode) {
+        result = result + text.substring(start, i) + "&#" + numbers.decimal(c) + ";";
+        start = i + 1;
+      }
+    }
+    return result + text.substring(start, text.length());
+  }
+
+  reject(g: SourceGraph, p: ViewPart): string {
+    this.diagnostics.error(g, p.html, p.start, "SSR prototype: unsupported " + p.kind + " " + p.name);
+    return "";
+  }
+
+  close(tag: string): string {
+    if ("|br|hr|img|input|".contains("|" + tag + "|")) { return ""; }
+    return "</" + tag + ">";
+  }
+
+  // Use the same checked owner chain as JS emission. No HTML reparsing.
+  fragment(g: SourceGraph, plan: ViewPlan, file: int, args: List<string>, data: List<string>, body: string, child: boolean): string {
+    let html = "";
+    let base = -1;
+    let parent = -1;
+    let open = false;
+    for (let i = 0; i < plan.length(); i = i + 1) {
+      let p = plan.part(i);
+      if (p.file == file) {
+        if (base < 0) { base = i; }
+        if (p.owner >= 0) {
+          if (plan.part(base + p.owner).child >= 0) { return this.reject(g, p); }
+        }
+        let element = false;
+        if (p.kind == "element") { element = true; }
+        let content = element;
+        if (p.kind == "text") { content = true; }
+        if (p.kind == "literal") { content = true; }
+        if (content) {
+          if (open) { html = html + ">"; open = false; }
+          for (; parent > p.owner; ) {
+            let prior = plan.part(base + parent);
+            html = html + this.close(prior.name);
+            parent = prior.owner;
+          }
+        }
+        let handled = false;
+        if (element) {
+          if ("|table|tr|td|th|thead|tbody|textarea|select|option|pre|".contains("|" + p.name + "|")) { return this.reject(g, p); }
+          parent = p.index;
+          html = html + "<" + p.name;
+          open = true;
+          if ("|input|form|button|".contains("|" + p.name + "|")) {
+            let ids = new IntegerLiteral { text: "" };
+            html = html + ' data-nx-node="' + ids.decimal(file) + "-" + ids.decimal(p.index) + '"';
+          }
+          if (p.name == "form") { html = html + ' method="dialog" novalidate'; }
+          if (p.child >= 0) {
+            if (child) { return this.reject(g, p); }
+            if (file == plan.host()) { return this.reject(g, p); }
+            for (let j = base; j < i; j = j + 1) {
+              if (plan.part(j).child == p.child) { return this.reject(g, p); }
+            }
+            html = html + ">" + this.fragment(g, plan, p.child, args, data, "", true);
+            open = false;
+          }
+          if (p.name == "router-outlet") { html = html + ">" + body; open = false; }
+          handled = true;
+        }
+        if (p.kind == "literal") { html = html + this.fixed(p.value); handled = true; }
+        if (p.kind == "fixed") {
+          if ("|method|novalidate|data-nx-node|".contains("|" + p.name + "|")) { return this.reject(g, p); }
+          if (p.name == "type") {
+            if (p.value == "password") { return this.reject(g, p); }
+          }
+          if (p.name != "formControlName") { html = html + " " + p.name + '="' + this.fixed(p.value) + '"'; }
+          handled = true;
+        }
+        if (p.kind == "event") { handled = true; }
+        if (p.kind == "reference") { handled = true; }
+        if (p.kind == "property") {
+          if (p.name == "formGroup") { handled = true; }
+          if (p.name == "storeForm") { handled = true; }
+          if (p.name == "routerLink") {
+            let target = g.route(plan.use(p.first).declaration);
+            if (target.params >= 0) { return this.reject(g, p); }
+            html = html + ' href="' + target.path + '"';
+            handled = true;
+          }
+        }
+        let binding = false;
+        if (p.kind == "text") { binding = true; }
+        if (p.kind == "attribute") { binding = true; }
+        if (p.name == "value") {
+          if (p.kind == "twoWay") { binding = true; }
+          if (p.kind == "property") { binding = true; }
+        }
+        if (binding) {
+          if (file == plan.host()) { return this.reject(g, p); }
+          if (p.limit != p.first + 1) { return this.reject(g, p); }
+          let u = plan.use(p.first);
+          if (u.source != file) { return this.reject(g, p); }
+          let field = g.wordAt(file, u.declaration);
+          let ids = new IntegerLiteral { text: "" };
+          let name = "value_" + ids.decimal(file) + "_" + field;
+          let arg = name + ": " + u.typeName;
+          let known = false;
+          for (let k = 0; k < args.length(); k = k + 1) { if (args[k] == arg) { known = true; } }
+
+          let expr = "";
+          if (u.typeName == "int") { expr = "this.html.decimal(" + name + ")"; }
+          if (u.typeName == "string") {
+            let attribute = "true";
+            if (p.kind == "text") { attribute = "false"; }
+            expr = "this.html.escape(" + name + ", " + attribute + ")";
+          }
+          if (expr == "") { return this.reject(g, p); }
+          if (known == false) {
+            let seed = expr;
+            if (u.typeName == "string") { seed = "this.html.escape(" + name + ", true)"; }
+            let numbers = new IntegerLiteral { text: "" };
+            data.add(' data-nx-v' + numbers.decimal(file) + "-" + numbers.decimal(u.declaration) + '="' + "' + " + seed + " + '" + '"');
+            args.add(arg);
+          }
+          let insertion = "' + " + expr + " + '";
+          if (p.kind == "text") { html = html + "<!--nx-->" + insertion + "<!--/nx-->"; }
+          else { html = html + " " + p.name + '="' + insertion + '"'; }
+          handled = true;
+        }
+        if (handled == false) { return this.reject(g, p); }
+      }
+    }
+    if (open) { html = html + ">"; }
+    for (; parent >= 0; ) {
+      let prior = plan.part(base + parent);
+      html = html + this.close(prior.name);
+      parent = prior.owner;
+    }
+    return html;
+  }
+
+  emit(g: SourceGraph, plan: ViewPlan): string {
+    let lf = this.host.line();
+    let code = "";
+    let numbers = new IntegerLiteral { text: "" };
+    for (let r = 0; r < g.routeCount(); r = r + 1) {
+      let route = g.route(r);
+      if (route.server) {
+        let args = new List<string> {};
+        let data = new List<string> {};
+        let body = this.fragment(g, plan, route.screen, args, data, "", false);
+        if (g.errorCount() > 0) { return ""; }
+        let html = this.fragment(g, plan, plan.host(), args, data, body, false);
+        if (g.errorCount() > 0) { return ""; }
+        let params = "";
+        let seed = '<template data-nx-route="' + numbers.decimal(r) + '"';
+        for (let k = 0; k < args.length(); k = k + 1) {
+          if (k > 0) { params = params + ", "; }
+          params = params + args[k];
+          seed = seed + data[k];
+        }
+        // A route index alone can point to a different page after a rebuild.
+        let stamp = this.host.info("digest", "ssr1|" + route.path + "|" + params + "|" + seed + "|" + html);
+        g.stampRoute(r, stamp);
+        seed = seed + ' data-nx-version="' + stamp + '"';
+        let name = g.wordAt(route.file, g.declarationRoot(route.file));
+        code = code + "  render" + name + "(" + params + "): string {" + lf
+          + "    return '" + seed + "></template>" + html + "';" + lf + "  }" + lf;
+      }
+    }
+    if (code == "") { return ""; }
+    return "import { ServerRenderer } from '@naxus/ssr/server-renderer';" + lf
+      + "class ServerViews {" + lf + "  constructor(private html: ServerRenderer) {}" + lf + code + "}";
+  }
+}

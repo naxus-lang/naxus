@@ -1,0 +1,15 @@
+import { Scoped } from '@naxus/di/scoped';
+import { RequestScope } from './request-scope.nx';
+
+@Scoped(RequestScope)
+class RequestState {
+  private city: int;
+
+  select(id: int): void { this.city = id; }
+  current(): int { return this.city; }
+  read(): string {
+    if (this.city == 13) { return "東京"; }
+    if (this.city == 27) { return "大阪"; }
+    return "";
+  }
+}

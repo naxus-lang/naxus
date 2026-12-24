@@ -1,0 +1,1 @@
+struct Comment { text: string; }

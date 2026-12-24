@@ -1,3 +1,6 @@
+import { RenderPlatform } from '../semantic/di/render-platform.nx';
+import { HtmlViews } from '../codegen/html/html-views.nx';
+import { ConstantBranches } from '../ir/constant-branches.nx';
 import { RouteTarget } from '../source/route-target.nx';
 import { ViewPlan } from '../template/view-plan.nx';
 import { ViewType } from '../template/view-type.nx';
@@ -37,7 +40,7 @@ import { FrontResult } from './front-result.nx';
 // Both entry points borrow the syntax cache. All other graph state belongs
 // to this invocation, including overlays, import indices and diagnostics.
 class FrontEnd {
-  constructor(private templates: Templates, private effects: CheckedEffects, private requirements: Requirements, private js: JsEmitter, private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private host: Host, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
+  constructor(private platforms: RenderPlatform, private html: HtmlViews, private branches: ConstantBranches, private templates: Templates, private effects: CheckedEffects, private requirements: Requirements, private js: JsEmitter, private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private host: Host, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
 
   finished(status: int): FrontResult {
     return new FrontResult { status: status, root: -1, key: "", module: "" };
@@ -87,7 +90,7 @@ class FrontEnd {
 
   request(entry: string, packages: string, options: List<string>, syntax: SyntaxCache, values: List<CheckedValue>, command: string, file: string, cursor: int, mode: string): FrontResult {
     let graph = new SourceGraph {
-      jsPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
+      platformFile: -1, platformRole: "", jsPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
@@ -164,6 +167,7 @@ class FrontEnd {
         }
       }
     }
+    let renderSource = "";
     let result = -1;
     let preserve = false;
     let views = new ViewPlan { projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
@@ -180,6 +184,7 @@ class FrontEnd {
           }
         }
       }
+      let platform = this.platforms.resolve(graph, packages, js);
       if (this.requirements.collect(graph, js, contracts) == false) { this.renderer.render(graph); return this.finished(1); }
       if (this.templates.check(graph, js, packages, options, views) == false) { this.renderer.render(graph); return this.finished(1); }
       let workers = this.config.number(this.config.get(options, "/workers", "1"), 64);
@@ -189,6 +194,11 @@ class FrontEnd {
       if (timed) { console.log("timing check ns " + this.host.info("clock", start)); }
       if (result < 0) { this.renderer.render(graph); return this.finished(1); }
       if (this.effects.check(graph, contracts, values, result, js) == false) { this.renderer.render(graph); return this.finished(1); }
+      if (platform) { this.branches.fold(values); }
+      if (graph.hasServerRoutes()) {
+        renderSource = this.html.emit(graph, views);
+        if (graph.errorCount() > 0) { this.renderer.render(graph); return this.finished(1); }
+      }
     }
     if (command == "editor") {
       if (mode == "diagnostics") { return this.finished(0); }
@@ -206,6 +216,10 @@ class FrontEnd {
       failure = output.unsupported;
     }
     if (this.validate(graph, values, result, options, failure, preserve) != 0) { return this.finished(1); }
+    if (this.config.get(options, "/ssr-source", "") != "") {
+      if (renderSource == "") { console.log("expected a RenderMode.Server route"); return this.finished(1); }
+      console.log(renderSource);
+    }
     if (key != "") {
       this.fingerprint.explain(graph, key, options, records);
       if (command == "compile") {

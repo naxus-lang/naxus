@@ -1,0 +1,57 @@
+import { BinaryOp } from './binary-op.nx';
+import { CheckedValue } from './checked-value.nx';
+
+// Both arms have passed type and effect checks. Keep instruction indices
+// stable for source positions and declaration slots. A folded boolean has
+// no emitted instruction in either backend.
+class ConstantBranches {
+  literal(value: CheckedValue): boolean {
+    if (value.typeName != "boolean") { return false; }
+    if (value.op == "true") { return true; }
+    if (value.op == "false") { return true; }
+    return false;
+  }
+
+  fold(values: List<CheckedValue>): void {
+    let skip = -1;
+    let unused = new CheckedValue { typeName: "boolean", op: "false", binary: BinaryOp.None, left: -1, right: -1 };
+    for (let i = 0; i < values.length(); i = i + 1) {
+      let v = values[i];
+      if (skip >= 0) {
+        if (v.left == skip) {
+          if (v.op == "else") { skip = -1; }
+          if (v.op == "end") { skip = -1; }
+        }
+        values[i] = unused;
+      } else {
+        if (v.op == "binary") {
+          let comparison = v.binary == BinaryOp.Equal;
+          if (v.binary == BinaryOp.NotEqual) { comparison = true; }
+          if (comparison) {
+            if (this.literal(values[v.left])) {
+              if (this.literal(values[v.right])) {
+                let result = "false";
+                let same = false;
+                if (values[v.left].op == values[v.right].op) { same = true; }
+                if (same == (v.binary == BinaryOp.Equal)) { result = "true"; }
+                values[i] = new CheckedValue { typeName: "boolean", op: result, binary: BinaryOp.None, left: -1, right: -1 };
+              }
+            }
+          }
+        }
+        if (v.op == "if") {
+          if (this.literal(values[v.left])) {
+            values[i] = values[v.left];
+            if (values[i].op == "false") { skip = i; }
+          }
+        }
+        if (v.op == "else") {
+          if (this.literal(values[v.left])) { values[i] = unused; skip = v.left; }
+        }
+        if (v.op == "end") {
+          if (this.literal(values[v.left])) { values[i] = unused; }
+        }
+      }
+    }
+  }
+}

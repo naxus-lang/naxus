@@ -18,6 +18,7 @@ class ScalarBodies {
 
   eligible(graph: SourceGraph, file: int, nodes: List<Node>, declarations: List<int>, owner: string, fields: List<Member>): boolean {
     if (file == 0) { return false; }
+    if (graph.platform(file) != "") { return false; }
     if (nodes[graph.declarationRoot(file)].kind != NodeKind.Class) { return false; }
     for (let e = graph.firstImport(file); e >= 0; e = graph.nextImport(e)) {
       let target = graph.edge(e).target;

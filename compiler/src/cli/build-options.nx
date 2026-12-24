@@ -51,6 +51,12 @@ class BuildOptions {
         i = args.length();
         found = true;
       }
+      if (flag == "--ssr-source") {
+        if (cmd != "check") { return this.error(2); }
+        options.add("/ssr-source");
+        options.add("yes");
+        found = true;
+      }
       if (flag == "--js-positions") {
         if (cmd != "build") { return this.error(2); }
         options.add("/js-positions");

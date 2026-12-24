@@ -16,6 +16,19 @@ import { JsonCall } from './json-call.nx';
 // Local slots precede builtin names. Only enum payloads and non-identifier atoms request a child.
 object SpecialReceiver {
   private request: EvaluationRequest;
+  private platform: string;
+
+  predicate(index: int, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {
+    let name = syntax.word(nodes, index);
+    let expected = "";
+    if (name == "isServer") { expected = "server"; }
+    if (name == "isBrowser") { expected = "browser"; }
+    if (expected == "") { return syntax.fail(nodes, index, "expected Platform.isServer() or Platform.isBrowser()"); }
+    if (nodes[index].right >= 0) { return syntax.fail(nodes, index, "Platform predicate expects no arguments"); }
+    let result = "false";
+    if (this.platform == expected) { result = "true"; }
+    return ops.emit(out, "boolean", result, -1, -1);
+  }
 
   begin(index: int, caller: string, nodes: List<Node>, syntax: BodySyntax,
       scope: LocalScope, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
@@ -64,6 +77,9 @@ object SpecialReceiver {
     }
     let diagnostic = "";
     if (local == -1) {
+      if (owner == "Platform") {
+        if (this.platform != "") { return this.request.done(this.predicate(index, nodes, syntax, operators, out)); }
+      }
       let issue = new CallDiagnostics { method: syntax.tokenWord(node.token) };
       diagnostic = issue.builtin(owner);
       if (owner == "Kv") {

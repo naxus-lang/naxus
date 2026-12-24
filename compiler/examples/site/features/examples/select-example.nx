@@ -1,0 +1,3 @@
+struct SelectExample {
+  id: int;
+}

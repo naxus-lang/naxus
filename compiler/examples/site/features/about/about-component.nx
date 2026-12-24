@@ -1,0 +1,2 @@
+@Component({ selector: "app-about", templateUrl: "./about.html" })
+class AboutComponent {}

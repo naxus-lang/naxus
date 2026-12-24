@@ -1,0 +1,4 @@
+struct CodeLine {
+  number: int;
+  text: string;
+}

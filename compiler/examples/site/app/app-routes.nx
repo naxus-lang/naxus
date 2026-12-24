@@ -1,0 +1,13 @@
+import { Routes } from '@naxus/router/routes';
+import { HomeRoute } from '../features/home/home-route.nx';
+import { HomeComponent } from '../features/home/home-component.nx';
+import { AboutRoute } from '../features/about/about-route.nx';
+import { AboutComponent } from '../features/about/about-component.nx';
+import { NotFoundComponent } from '../features/not-found/not-found-component.nx';
+
+@Routes({
+  HomeRoute: HomeComponent,
+  AboutRoute: AboutComponent,
+  notFound: NotFoundComponent
+})
+class AppRoutes {}

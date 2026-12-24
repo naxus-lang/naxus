@@ -1,0 +1,25 @@
+import { Store } from '@naxus/store/store';
+import { AppRoutes } from './app-routes.nx';
+import { HomeRoute } from '../features/home/home-route.nx';
+import { AboutRoute } from '../features/about/about-route.nx';
+import { AppearanceComponent } from '../features/appearance/appearance-component.nx';
+import { AppearanceState } from '../features/appearance/appearance-state.nx';
+
+@Component({
+  selector: "app-root",
+  templateUrl: "./app.html",
+  routes: AppRoutes
+})
+class AppComponent {
+  theme: string = "dark";
+
+  constructor(private appearance: Store<AppearanceState>) {}
+
+  onInit(): void {
+    this.appearance.select(AppearanceState.theme).subscribe(this, value => this.applyTheme(value));
+  }
+
+  applyTheme(value: string): void {
+    this.theme = value;
+  }
+}

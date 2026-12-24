@@ -1,0 +1,22 @@
+import { Scoped } from '@naxus/di/scoped';
+import { State } from '@naxus/store/state';
+import { Action } from '@naxus/store/action';
+import { Selector } from '@naxus/store/selector';
+import { SearchScope } from './search-scope.nx';
+import { FilterDocs } from './filter-docs.nx';
+
+@State()
+@Scoped(SearchScope)
+class SearchState {
+  private query: string = "";
+
+  @Action(FilterDocs)
+  filter(action: FilterDocs): void {
+    this.query = action.query;
+  }
+
+  @Selector()
+  keyword(): string {
+    return this.query;
+  }
+}

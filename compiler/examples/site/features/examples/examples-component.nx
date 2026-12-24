@@ -1,0 +1,43 @@
+import { CodeLine } from './code-line.nx';
+import { Store } from '@naxus/store/store';
+import { ExamplesState } from './examples-state.nx';
+import { SelectExample } from './select-example.nx';
+
+@Component({ selector: "app-examples", templateUrl: "./examples.html" })
+class ExamplesComponent {
+  selected: int = 1;
+  lines: List<CodeLine> = new List<CodeLine> {};
+
+  constructor(private store: Store<ExamplesState>) {}
+
+  onInit(): void {
+    this.store.select(ExamplesState.current).subscribe(this, id => this.show(id));
+  }
+
+  select(id: int): void {
+    this.store.dispatch(new SelectExample { id: id });
+  }
+
+  show(id: int): void {
+    this.selected = id;
+    let code = new List<CodeLine> {};
+    if (id == 1) {
+      code.add(new CodeLine { number: 1, text: "let answer = 6 * 7;" });
+      code.add(new CodeLine { number: 2, text: "console.log(answer);" });
+    }
+    if (id == 2) {
+      code.add(new CodeLine { number: 1, text: "class App {" });
+      code.add(new CodeLine { number: 2, text: "  run() {" });
+      code.add(new CodeLine { number: 3, text: "    console.log(42);" });
+      code.add(new CodeLine { number: 4, text: "    return 0.0;" });
+      code.add(new CodeLine { number: 5, text: "  }" });
+      code.add(new CodeLine { number: 6, text: "}" });
+    }
+    if (id == 3) {
+      code.add(new CodeLine { number: 1, text: "let ids = new List<int> {};" });
+      code.add(new CodeLine { number: 2, text: "ids.add(42);" });
+      code.add(new CodeLine { number: 3, text: "console.log(ids[0]);" });
+    }
+    this.lines = code;
+  }
+}

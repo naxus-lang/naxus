@@ -1,0 +1,101 @@
+class DocumentSearch {
+  size(): int { return 6; }
+
+  title(id: int): string {
+    if (id == 1) { return "テンプレート"; }
+    if (id == 2) { return "Store 入門"; }
+    if (id == 3) { return "フォーム"; }
+    if (id == 4) { return "ルーティング"; }
+    if (id == 5) { return "依存性注入"; }
+    if (id == 6) { return "コンポーネント"; }
+    return "";
+  }
+
+  summary(id: int): string {
+    if (id == 1) { return "Store で一覧を表示"; }
+    if (id == 2) { return "一覧と件数の管理"; }
+    if (id == 3) { return "入力値の検証と保存"; }
+    if (id == 4) { return "画面遷移と履歴"; }
+    if (id == 5) { return "サービスの共有"; }
+    if (id == 6) { return "親子の入力と通知"; }
+    return "";
+  }
+
+  index(): List<string> {
+    let entries = new List<string> {};
+    for (let id = 1; id <= this.size(); id = id + 1) {
+      entries.add(this.fold(this.title(id)));
+      entries.add(this.fold(this.summary(id)));
+    }
+    return entries;
+  }
+
+  fold(value: string): string {
+    let lower = "abcdefghijklmnopqrstuvwxyz";
+    let result = "";
+    let start = 0;
+    let n = value.length();
+    for (let i = 0; i < n; i = i + 1) {
+      let c = value.codePointAt(i);
+      if (c >= 65) {
+        if (c <= 90) {
+          result = result + value.substring(start, i) + lower.substring(c - 65, c - 64);
+          start = i + 1;
+        }
+      }
+    }
+    return result + value.substring(start, n);
+  }
+
+  space(c: int): boolean {
+    if (c == 32) { return true; }
+    if (c == 12288) { return true; }
+    if (c >= 9) { return c <= 13; }
+    return false;
+  }
+
+  words(query: string): List<string> {
+    let terms = new List<string> {};
+    let value = this.fold(query);
+    let start = 0;
+    let n = value.length();
+    for (let i = 0; i < n; i = i + 1) {
+      if (this.space(value.codePointAt(i))) {
+        if (i > start) { terms.add(value.substring(start, i)); }
+        start = i + 1;
+      }
+    }
+    if (n > start) { terms.add(value.substring(start, n)); }
+    return terms;
+  }
+
+  matches(title: string, summary: string, terms: List<string>): boolean {
+    for (let i = 0; i < terms.length(); i = i + 1) {
+      if (title.contains(terms[i]) == false) {
+        if (summary.contains(terms[i]) == false) { return false; }
+      }
+    }
+    return true;
+  }
+
+  find(entries: List<string>, query: string): List<int> {
+    let terms = this.words(query);
+    let first = "";
+    if (terms.length() > 0) { first = terms[0]; }
+    let hits = new List<int> {};
+    let rest = new List<int> {};
+    let id = 1;
+    for (let i = 0; i < entries.length(); i = i + 2) {
+      let title = entries[i];
+      if (this.matches(title, entries[i + 1], terms)) {
+        if (title.contains(first)) { hits.add(id); }
+        else { rest.add(id); }
+      }
+      id = id + 1;
+    }
+    for (let j = 0; j < rest.length(); j = j + 1) {
+      hits.add(rest[j]);
+    }
+    return hits;
+  }
+}

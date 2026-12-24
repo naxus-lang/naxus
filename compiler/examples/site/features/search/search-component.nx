@@ -1,0 +1,41 @@
+import { Store } from '@naxus/store/store';
+import { Document } from './document.nx';
+import { DocumentSearch } from './document-search.nx';
+import { SearchState } from './search-state.nx';
+import { SearchScope } from './search-scope.nx';
+import { FilterDocs } from './filter-docs.nx';
+
+@Component({ selector: "app-search", scope: SearchScope, templateUrl: "./search.html" })
+class SearchComponent {
+  private entries: List<string> = new List<string> {};
+  query: string = "";
+  results: List<Document> = new List<Document> {};
+  count: int = 0;
+
+  constructor(private store: Store<SearchState>, private search: DocumentSearch) {}
+
+  onInit(): void {
+    this.entries = this.search.index();
+    this.store.select(SearchState.keyword).subscribe(this, q => this.update(q));
+  }
+
+  filter(value: string): void {
+    this.store.dispatch(new FilterDocs { query: value });
+  }
+
+  clear(): void {
+    this.filter("");
+  }
+
+  update(query: string): void {
+    this.query = query;
+    let ids = this.search.find(this.entries, query);
+    let rows = new List<Document> {};
+    for (let i = 0; i < ids.length(); i = i + 1) {
+      let id = ids[i];
+      rows.add(new Document { id: id, title: this.search.title(id), summary: this.search.summary(id) });
+    }
+    this.results = rows;
+    this.count = this.results.length();
+  }
+}

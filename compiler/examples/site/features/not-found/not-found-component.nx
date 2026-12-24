@@ -1,0 +1,2 @@
+@Component({ selector: "app-not-found", templateUrl: "./not-found.html" })
+class NotFoundComponent {}

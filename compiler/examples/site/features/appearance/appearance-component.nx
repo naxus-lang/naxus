@@ -1,0 +1,24 @@
+import { Store } from '@naxus/store/store';
+import { AppearanceState } from './appearance-state.nx';
+import { SetLight } from './set-light.nx';
+
+@Component({ selector: "app-appearance", templateUrl: "./appearance.html" })
+class AppearanceComponent {
+  label: string = "";
+
+  constructor(private store: Store<AppearanceState>) {}
+
+  onInit(): void {
+    this.store.select(AppearanceState.isLight).subscribe(this, light => this.show(light));
+  }
+
+  show(light: boolean): void {
+    this.label = "ライトに変更";
+    if (light) { this.label = "ダークに変更"; }
+  }
+
+  toggle(): void {
+    let light = this.store.snapshot(AppearanceState.isLight);
+    this.store.dispatch(new SetLight { value: light == false });
+  }
+}

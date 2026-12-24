@@ -1,0 +1,5 @@
+import { SearchComponent } from '../search/search-component.nx';
+import { ExamplesComponent } from '../examples/examples-component.nx';
+
+@Component({ selector: "app-home", templateUrl: "./home.html" })
+class HomeComponent {}

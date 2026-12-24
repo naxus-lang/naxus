@@ -1,0 +1,25 @@
+import { State } from '@naxus/store/state';
+import { Action } from '@naxus/store/action';
+import { Selector } from '@naxus/store/selector';
+import { SetLight } from './set-light.nx';
+
+@State()
+class AppearanceState {
+  private light: boolean = false;
+
+  @Action(SetLight)
+  setLight(action: SetLight): void {
+    this.light = action.value;
+  }
+
+  @Selector()
+  theme(): string {
+    if (this.light) { return "light"; }
+    return "dark";
+  }
+
+  @Selector()
+  isLight(): boolean {
+    return this.light;
+  }
+}

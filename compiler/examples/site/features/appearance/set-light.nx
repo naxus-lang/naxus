@@ -1,0 +1,3 @@
+struct SetLight {
+  value: boolean;
+}

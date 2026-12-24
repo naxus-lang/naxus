@@ -1,0 +1,5 @@
+struct Document {
+  id: int;
+  title: string;
+  summary: string;
+}

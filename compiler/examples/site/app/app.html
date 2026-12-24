@@ -1,0 +1,11 @@
+<div [attr.data-theme]="theme">
+  <header>
+    <strong>Naxus</strong>
+    <nav>
+      <a [routerLink]="HomeRoute">ホーム</a>
+      <a [routerLink]="AboutRoute">紹介</a>
+    </nav>
+    <app-appearance></app-appearance>
+  </header>
+  <main><router-outlet></router-outlet></main>
+</div>

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Naxus ドキュメント検索</title>
+  <style>
+    * { box-sizing: border-box }
+    body { margin: 0; font: 16px/1.65 system-ui, sans-serif }
+    [data-theme] {
+      color-scheme: dark;
+      --page: #10161e;
+      --surface: #18222e;
+      --ink: #eff5fb;
+      --muted: #acbdcf;
+      --line: #354357;
+      --accent: #7ce2c8;
+      min-height: 100vh;
+      padding: 0 max(5vw, (100vw - 68rem) / 2) 3rem;
+      color: var(--ink);
+      background: var(--page);
+    }
+    [data-theme="light"] {
+      color-scheme: light;
+      --page: #f5f7fa;
+      --surface: white;
+      --ink: #192535;
+      --muted: #46586d;
+      --line: #cbd5df;
+      --accent: #006953;
+    }
+    header, nav, .controls, .choices { display: flex; align-items: center; gap: .6rem }
+    header { padding: 1.25rem 0; border-bottom: 1px solid var(--line); flex-wrap: wrap }
+    header strong { font-size: 1.4rem; color: var(--accent); margin-right: 1rem }
+    nav { gap: 1.2rem }
+    a { color: inherit; text-underline-offset: .25em }
+    app-appearance { margin-left: auto }
+    h1 { font-size: clamp(1.6rem, 4vw, 2.4rem); margin: 2rem 0 1.25rem }
+    h2 { font-size: 1.15rem; margin: 0 0 1rem }
+    .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem }
+    app-search, app-examples { min-width: 0 }
+    section { padding: clamp(1rem, 3vw, 1.65rem); background: var(--surface); border: 1px solid var(--line); border-radius: .85rem }
+    input, button { font: inherit; font-size: .92rem; color: inherit; background: var(--page); padding: .55rem .8rem; border: 1px solid var(--line); border-radius: .45rem }
+    button { cursor: pointer; white-space: nowrap }
+    button:hover, input:focus, button:focus-visible { border-color: var(--accent) }
+    button:disabled { background: var(--accent); color: var(--page); cursor: default; opacity: 1 }
+    label { flex: 1; min-width: 0; font-size: .85rem; color: var(--muted) }
+    input { display: block; width: 100%; margin-top: .25rem; color: var(--ink) }
+    .controls { align-items: end }
+    .choices { flex-wrap: wrap }
+    [role="status"], li span { font-size: .9rem; color: var(--muted) }
+    ul { margin: 0; padding: 0; list-style: none }
+    li { padding: .8rem 0; border-top: 1px solid var(--line) }
+    li span { display: block }
+    pre { margin: 1.25rem 0 0; padding: 1.25rem; overflow: auto; background: var(--page); border-radius: .55rem; color: var(--accent); font: .95rem/1.8 ui-monospace, monospace }
+    @media (max-width: 48rem) { .columns { grid-template-columns: 1fr } }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/out/debug/main.mjs"></script>
+</body>
+</html>

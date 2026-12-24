@@ -1,0 +1,10 @@
+<section>
+  <h2>コード例</h2>
+  <div class="choices">
+    <button type="button" [disabled]="selected == 1" (click)="select(1)">基本構文</button>
+    <button type="button" [disabled]="selected == 2" (click)="select(2)">クラス</button>
+    <button type="button" [disabled]="selected == 3" (click)="select(3)">コレクション</button>
+  </div>
+  <pre><code>@for (line of lines; track line.number) {{{ line.text }}
+}</code></pre>
+</section>

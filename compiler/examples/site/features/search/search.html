@@ -1,0 +1,19 @@
+<section>
+  <h2>記事を検索</h2>
+  <div class="controls">
+    <label>検索語
+      <input type="search" placeholder="Store 一覧" [value]="query" (valueChange)="filter($event)">
+    </label>
+    <button type="button" (click)="clear()">クリア</button>
+  </div>
+  <p role="status">検索結果 {{ count }} 件</p>
+  @if (count > 0) {
+    <ul>
+      @for (doc of results; track doc.id) {
+        <li><strong>{{ doc.title }}</strong><span>{{ doc.summary }}</span></li>
+      }
+    </ul>
+  } @else {
+    <p>該当する記事はありません。</p>
+  }
+</section>

@@ -1,3 +1,4 @@
+import { JsLive } from './js-live.nx';
 import { Test, Expect } from '@naxus/test';
 import { JsStores } from './js-stores.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
@@ -23,6 +24,10 @@ class JsStoresTest {
     code.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "invoke:S.count$", left: -1, right: -1 });
     code.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "finish", left: 1, right: 4 });
     code.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "method:S.count$", left: -1, right: -1 });
-    Expect.equal(this.stores.inputs(code, 1), "'v0', 'v6', ");
+    let marks = new List<int> {};
+    for (let i = 0; i < code.length(); i = i + 1) { marks.add(1); }
+    let live = new JsLive { files: new List<int> {}, heads: new List<int> {}, symbols: new List<int> {}, marks: marks, queue: new List<int> {} };
+    live.number(false);
+    Expect.equal(this.stores.inputs(code, live, 1), "'v0', 'v6', ");
   }
 }

@@ -1,3 +1,4 @@
+import { JsLive } from './js-live.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
@@ -35,7 +36,7 @@ class JsStores {
 
   // There is no runtime dependency discovery. Both the field loads and
   // calls to other selectors are resolved by the shared body checker.
-  inputs(values: List<CheckedValue>, start: int): string {
+  inputs(values: List<CheckedValue>, live: JsLive, start: int): string {
     let deps = "";
     for (let k = start + 1; values[k].op != "finish"; k = k + 1) {
       let item = values[k];
@@ -47,7 +48,7 @@ class JsStores {
         slot = this.find(values, "method:" + item.op.substring(7, item.op.length()));
       }
       if (slot >= 0) {
-        let key = "'v" + this.id(slot) + "'";
+        let key = "'v" + this.id(live.slot(slot)) + "'";
         if (deps.contains(key) == false) { deps = deps + key + ", "; }
       }
     }
@@ -130,11 +131,14 @@ class JsStores {
     return false;
   }
 
-  create(plan: ViewPlan, values: List<CheckedValue>, initial: List<string>, name: string): string {
+  create(plan: ViewPlan, values: List<CheckedValue>, live: JsLive, initial: List<string>, name: string): string {
     let fields = "";
     let prefix = "static:Object:" + name + ".";
-    for (let i = 0; i < values.length(); i = i + 1) {
-      if (values[i].op.startsWith(prefix)) { fields = fields + "v" + this.id(i) + ": " + initial[i] + ", "; }
+    for (let j = 0; j < live.declarations(); j = j + 1) {
+      let i = live.declaration(j);
+      if (values[i].op.startsWith(prefix)) {
+        if (initial[i] != "") { fields = fields + "v" + this.id(live.slot(i)) + ": " + initial[i] + ", "; }
+      }
     }
     // An imported declaration with no DI path owns no storage.
     if (fields == "") { return ""; }
@@ -143,34 +147,36 @@ class JsStores {
       let method = plan.projection(j);
       if (method.startsWith("method:" + name + ".")) {
         let slot = this.find(values, method);
-        let id = this.id(slot);
-        projections = projections + "['v" + id + "', m" + id + ", [" + this.inputs(values, slot) + "]], ";
+        let id = this.id(live.slot(slot));
+        projections = projections + "['v" + id + "', m" + id + ", [" + this.inputs(values, live, slot) + "]], ";
       }
     }
     return "nxStore({" + fields + "}, [" + projections + "])";
   }
 
   // Private map entries only. The checked slots are unique within one module.
-  positions(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>): void {
+  positions(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive): void {
     for (let j = 0; j < plan.count(); j = j + 1) {
       let item = plan.item(j);
       if (g.isState(item.file)) {
-        let file = this.id(item.file);
+        let file = this.id(live.file(item.file));
         let field = "static:Object:" + item.name + ".";
         let method = "method:" + item.name + ".";
         let active = false;
-        for (let i = 0; i < values.length(); i = i + 1) {
-          let op = values[i].op;
+        for (let k = 0; k < live.declarations(); k = k + 1) {
+          let i = live.declaration(k);
+          let op = "";
+          if (live.has(i)) { op = values[i].op; }
           if (op.startsWith(field)) {
             if (active == false) { console.log("trace", "s" + file, item.name); active = true; }
-            console.log("trace", "v" + this.id(i), op.substring(field.length(), op.length()));
+            console.log("trace", "v" + this.id(live.slot(i)), op.substring(field.length(), op.length()));
           }
           if (op.startsWith(method)) {
             let end = op.indexOf("$");
             if (end > method.length()) {
               let name = op.substring(method.length(), end);
               if (end + 2 < op.length()) { name = op.substring(end + 2, op.length()); }
-              console.log("trace", "m" + this.id(i), name);
+              console.log("trace", "m" + this.id(live.slot(i)), name);
             }
           }
         }
@@ -207,21 +213,24 @@ class JsStores {
     }
   }
 
-  emit(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, initial: List<string>, scope: int, lf: string): string {
+  emit(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive, initial: List<string>, scope: int, lf: string, kinds: List<int>): string {
     let code = "";
     for (let j = 0; j < plan.count(); j = j + 1) {
       let item = plan.item(j);
       if (item.scope == scope) {
         if (g.isState(item.file)) {
-          let create = this.create(plan, values, initial, item.name);
+          let create = this.create(plan, values, live, initial, item.name);
           if (create != "") {
-            if (this.direct(g, plan, item.file)) { create = "nxProductStore" + create.substring(7, create.length()); }
-            let args = ", " + this.id(item.file);
+            if (this.direct(g, plan, item.file)) {
+              kinds[1] = 1;
+              create = "nxProductStore" + create.substring(7, create.length());
+            } else { kinds[0] = 1; }
+            let args = ", " + this.id(live.file(item.file));
             if (scope >= 0) { args = args + ", c.token"; }
             create = create.substring(0, create.length() - 1) + args + ")";
             let prefix = "  ";
             if (scope < 0) { prefix = "const "; }
-            code = code + prefix + this.ref(item.file, scope) + " = " + create + ";" + lf;
+            code = code + prefix + this.ref(live.file(item.file), live.file(scope)) + " = " + create + ";" + lf;
           }
         }
       }

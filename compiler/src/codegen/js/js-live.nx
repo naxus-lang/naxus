@@ -1,0 +1,86 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+
+// Keep the checked IR immutable and map its retained slots to JS names.
+// The index and work list are local to one emission.
+object JsLive {
+  private files: List<int>;
+  private heads: List<int>;
+  private symbols: List<int>;
+  private marks: List<int>;
+  private queue: List<int>;
+
+  index(g: SourceGraph, values: List<CheckedValue>): void {
+    for (let i = 0; i < values.length(); i = i + 1) {
+      this.marks.add(0);
+      let op = values[i].op;
+      let symbol = op.startsWith("method:");
+      if (op.startsWith("static:")) { symbol = true; }
+      if (symbol) {
+        g.rememberKey(this.heads, g.bucket(op, 0), this.symbols.length());
+        this.symbols.add(i);
+      }
+    }
+  }
+
+  find(g: SourceGraph, values: List<CheckedValue>, key: string): int {
+    if (this.heads.length() == 0) { return -1; }
+    for (let j = this.heads[g.bucket(key, 0)]; j >= 0; j = this.heads[1024 + j]) {
+      let i = this.symbols[j];
+      if (values[i].op == key) { return i; }
+    }
+    return -1;
+  }
+
+  // Enumerate declarations without walking instructions in unused bodies.
+  declarations(): int { return this.symbols.length(); }
+  declaration(j: int): int { return this.symbols[j]; }
+
+  has(i: int): boolean { return this.marks[i] > 0; }
+
+  // Number the retained instructions in source order. Only the private
+  // positions stream needs the skipped intervals; source ranges stay in IR order.
+  number(positions: boolean): void {
+    let next = 1;
+    let start = -1;
+    for (let i = 0; i < this.marks.length(); i = i + 1) {
+      if (this.has(i)) {
+        if (start >= 0) {
+          if (positions) { console.log("omit", start, i); }
+          start = -1;
+        }
+        this.marks[i] = next;
+        next = next + 1;
+      } else { if (start < 0) { start = i; } }
+    }
+  }
+
+  slot(i: int): int {
+    if (i < 0) { return i; }
+    if (this.marks[i] == 0) { return i; }
+    return this.marks[i] - 1;
+  }
+
+  // File references share one namespace, independent of unused imports.
+  file(f: int): int {
+    if (f < 0) { return f; }
+    for (let i = 0; i < this.files.length(); i = i + 1) {
+      if (this.files[i] == f) { return i + 1; }
+    }
+    this.files.add(f);
+    return this.files.length();
+  }
+  mark(i: int): void { this.marks[i] = 1; }
+  count(): int { return this.queue.length(); }
+  item(i: int): int { return this.queue[i]; }
+
+  require(g: SourceGraph, values: List<CheckedValue>, key: string): void {
+    let i = this.find(g, values, key);
+    if (i >= 0) {
+      if (this.has(i) == false) {
+        this.mark(i);
+        if (key.startsWith("method:")) { this.queue.add(i); }
+      }
+    }
+  }
+}

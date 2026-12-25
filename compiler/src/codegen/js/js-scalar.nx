@@ -1,7 +1,9 @@
+import { JsLiteral } from './js-literal.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 
 class JsScalar {
+  constructor(private literals: JsLiteral) {}
   scalar(kind: string): boolean {
     if (kind == "int") { return true; }
     if (kind == "double") { return true; }
@@ -47,7 +49,7 @@ class JsScalar {
       }
       if (c > 57) { return ""; }
     }
-    if (v.typeName == "int") { return "BigInt.asIntN(64, BigInt('" + text + "'))"; }
+    if (v.typeName == "int") { return this.literals.integer(text); }
     return "Number('" + text + "')";
   }
 

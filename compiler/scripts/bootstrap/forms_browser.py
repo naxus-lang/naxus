@@ -55,7 +55,8 @@ def verify(sdk, chrome, work, server, run):
   save(value:'''))
     html.write_text(initial[4] + '<output>{{ total }}</output>')
     cli(sdk, work, 'build', '--release')
-    assert ' = nxProductStore(' not in (work / 'out/release/main.mjs').read_text()
+    fallback = (work / 'out/release/main.mjs').read_text()
+    assert 'function nxStore(' in fallback and 'nxProductStore' not in fallback
     run(chrome, server, work, 'release', 'two roots, normalization and unchanged count',
         action='if (!window.finished) throw Error("Store fallback incomplete");',
         after=(folder / 'shared.test.js').read_text())
@@ -73,7 +74,8 @@ def verify(sdk, chrome, work, server, run):
             js = path.read_bytes()
             assert previous is None or js == previous
             previous = js
-            assert (b'function nxStore(' in js) == linked
+            assert (b'function nxProductStore(' in js) == linked
+            assert b'function nxStore(' not in js
             assert list(path.parent.rglob('*.mjs')) == [path]
             run(chrome, server, work, profile, 'Store forms' if linked else 'local forms',
                 action='if (!window.finished) throw Error("forms checks incomplete");',

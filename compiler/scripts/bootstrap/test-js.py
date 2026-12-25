@@ -5,6 +5,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from js_modules import verify_modules
+from js_reachability import verify_reachability
 from js_browser import verify_browser_bindings
 
 
@@ -367,6 +368,7 @@ def sdk_inputs(installed, w):
 
 
 if __name__ == '__main__':
+    verify_reachability(Path(sys.argv[1]).resolve())
     verify_modules(Path(sys.argv[1]).resolve())
     verify_browser_bindings(Path(sys.argv[1]).resolve())
     with TemporaryDirectory(prefix='naxus-js-') as tmp:

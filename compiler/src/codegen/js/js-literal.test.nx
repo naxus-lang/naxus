@@ -1,0 +1,14 @@
+import { Test, Expect } from '@naxus/test';
+import { JsLiteral } from './js-literal.nx';
+
+class JsLiteralTest {
+  constructor(private literal: JsLiteral) {}
+
+  @Test("short JS integers use exact BigInts and keep conversion when required")
+  integers() {
+    Expect.equal(this.literal.integer("0"), "0n");
+    Expect.equal(this.literal.integer("9007199254740993"), "9007199254740993n");
+    Expect.equal(this.literal.integer("007"), 'BigInt.asIntN(64,BigInt("007"))');
+    Expect.equal(this.literal.integer("9223372036854775808"), 'BigInt.asIntN(64,BigInt("9223372036854775808"))');
+  }
+}

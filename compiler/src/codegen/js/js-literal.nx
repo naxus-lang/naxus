@@ -1,4 +1,23 @@
 class JsLiteral {
+  // Short nonnegative decimal tokens fit signed int64. Keep conversion for
+  // leading zeros, other spellings and values that require wrapping.
+  integer(text: string): string {
+    let short = false;
+    if (text.length() > 0) {
+      if (text.length() < 19) {
+        short = true;
+        if (text.length() > 1) { if (text.startsWith("0")) { short = false; } }
+        for (let i = 0; i < text.length(); i = i + 1) {
+          let digit = text.codePointAt(i);
+          if (digit < 48) { short = false; }
+          if (digit > 57) { short = false; }
+        }
+      }
+    }
+    if (short) { return text + "n"; }
+    return "BigInt.asIntN(64,BigInt(" + this.quote(text) + "))";
+  }
+
   // Checked string values are already decoded. Escape only for JS syntax.
   quote(text: string): string {
     let digits = "0123456789abcdef";

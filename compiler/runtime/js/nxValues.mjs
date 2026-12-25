@@ -9,15 +9,6 @@ function nxValueEqual(a, b) {
   return true;
 }
 
-function nxValueCopy(value) {
-  return Array.isArray(value) ? value.map(nxValueCopy) : value;
-}
-
-function nxIndex(list, index) {
-  if (index < 0n || index >= list.length) throw new RangeError("List index out of bounds");
-  return index;
-}
-
 function nxOwnSubscription(owner, entries, entry) {
   if (owner.invalidate) {
     const send = entry.send;

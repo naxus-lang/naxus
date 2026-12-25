@@ -93,20 +93,6 @@ function nxText(last, index, node, value, owner) {
   last[index] = value;
 }
 
-function nxAttribute(last, index, node, key, value, owner) {
-  if (last[index] === value) return;
-  node.setAttribute(key, value);
-  if (nxWatch) nxWatch("attribute", owner.token, index);
-  last[index] = value;
-}
-
-function nxProperty(node, key, value, index, owner) {
-  if (!Object.is(node[key], value)) {
-    node[key] = value;
-    if (nxWatch) nxWatch("property", owner.token, index);
-  }
-}
-
 function nxDestroy(c) {
   if (!c || !c.live) return;
   c.live = false;
@@ -165,12 +151,6 @@ function nxCreate(slot, factory) {
   }
 }
 
-function nxChild(parent, host, create, values, outputs) {
-  const slot = {parent, host, create, values, outputs};
-  parent.children.push(slot);
-  nxCreate(slot);
-}
-
 function nxHandle(c, action) {
   return event => {
     if (!c.live) return;
@@ -189,18 +169,6 @@ function nxListen(c, node, type, action) {
   const listener = nxHandle(c, action);
   node.addEventListener(type, listener);
   c.off.push(() => node.removeEventListener(type, listener));
-}
-
-// Keep the DOM's (target, type, callback) identity rule per instance,
-// including when several instances listen to one external element.
-function nxBound(c, method) {
-  return {listen(node, type) {
-    if (!c.live) return;
-    const bound = c.bound ??= [];
-    if (bound.some(b => b.node === node && b.type === type && b.method === method)) return;
-    nxListen(c, node, type, () => method(c));
-    bound.push({node, type, method});
-  }};
 }
 
 function nxElement(parent, tag) {

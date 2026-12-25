@@ -1,3 +1,5 @@
+import { JsReachability } from './js-reachability.nx';
+import { JsLive } from './js-live.nx';
 import { JsLiteral } from './js-literal.nx';
 import { JsViews } from './js-views.nx';
 import { JsStores } from './js-stores.nx';
@@ -12,35 +14,27 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 import { Host } from '../../native/host.nx';
 
 class JsEmitter {
-  constructor(private stores: JsStores, private literal: JsLiteral, private views: JsViews, private files: Files, private host: Host, private scalar: JsScalar) {}
+  constructor(private reach: JsReachability, private stores: JsStores, private literal: JsLiteral, private views: JsViews, private files: Files, private host: Host, private scalar: JsScalar) {}
 
   quote(text: string): string { return this.literal.quote(text); }
-
-  method(values: List<CheckedValue>, op: string): int {
-    let key = "method:" + op.substring(7, op.length());
-    for (let i = 0; i < values.length(); i = i + 1) {
-      if (values[i].op == key) { return i; }
-    }
-    return -1;
-  }
 
   arguments(values: List<CheckedValue>, names: List<string>, index: int): string {
     let args = "";
     for (let i = index; i >= 0; i = values[i].right) {
-      if (args != "") { args = ", " + args; }
+      if (args != "") { args = "," + args; }
       args = names[values[i].left] + args;
     }
     return args;
   }
 
-  parameters(values: List<CheckedValue>, start: int): string {
+  parameters(values: List<CheckedValue>, live: JsLive, start: int): string {
     let ids = new IntegerLiteral { text: "" };
     let args = "";
     for (let i = start + 1; i < values.length(); i = i + 1) {
       if (values[i].op == "finish") { return args; }
       if (values[i].op == "parameter") {
-        if (args != "") { args = args + ", "; }
-        args = args + "v" + ids.decimal(i);
+        if (args != "") { args = args + ","; }
+        args = args + "v" + ids.decimal(live.slot(i));
       }
     }
     return args;
@@ -74,6 +68,33 @@ class JsEmitter {
     for (let k = 0; k < root; k = k + 1) {
       if (values[k].op == "finish") { entry = k + 1; }
     }
+    let live = new JsLive { files: new List<int> {}, heads: new List<int> {}, symbols: new List<int> {}, marks: new List<int> {}, queue: new List<int> {} };
+    this.reach.analyze(graph, plan, values, entry, live);
+    live.number(positions);
+    let stores = false;
+    // Register files deterministically before validating any unused bodies.
+    if (plan.entry() >= 0) {
+      for (let j = 0; j < plan.count(); j = j + 1) {
+        let view = plan.item(j);
+        if (plan.enabled(view.file)) { live.file(view.file); live.file(view.scope); }
+      }
+      for (let k = 0; k < live.declarations(); k = k + 1) {
+        let j = live.declaration(k);
+        if (live.has(j)) {
+          if (values[j].op.startsWith("static:Object:")) {
+            let owner = this.views.owner(plan, values[j].op);
+            if (owner >= 0) {
+              let item = plan.item(owner);
+              live.file(item.file);
+              live.file(item.scope);
+              if (graph.isState(item.file)) { stores = true; }
+            }
+          }
+        }
+      }
+    }
+    // Dead bodies still pass through target validation, without linking helpers.
+    let unused = new JsText { count: 0, offset: 0, slice: 0, bytes: 0 };
     // Checked static slots are keyed by declaration, not by import or call site.
     // Keep their initialization separate from both method bodies and the entry.
     let state = "";
@@ -82,31 +103,24 @@ class JsEmitter {
     let linked = "|";
     let initial = new List<string> {};
     let mounted = plan.entry() >= 0;
-    let stores = false;
     let rows = "|";
-    if (mounted) {
-      rows = this.stores.rows(graph);
-      if (graph.hasStates()) {
-        for (let i = 0; i < root; i = i + 1) {
-          if (values[i].op.startsWith("static:Object:")) {
-            let owner = this.views.owner(plan, values[i].op);
-            if (owner >= 0) { if (graph.isState(plan.item(owner).file)) { stores = true; } }
-          }
-        }
-      }
-    }
+    if (mounted) { rows = this.stores.rows(graph); }
+    let bound = false;
+    let indexed = false;
     let collections = false;
     let forms = false;
     let channels = false;
     let instance = false;
     let division = false;
     let decimals = false;
-    let pad = "  ";
     for (let i = 0; i < limit; i = i + 1) {
       if (i == entry) { code = code + main; }
+      let emit = live.has(i);
+      let mapped = false;
+      if (emit) { mapped = positions; }
       let v = values[i];
       let op = v.op;
-      let id = ids.decimal(i);
+      let id = ids.decimal(live.slot(i));
       let name = "v" + id;
       let line = "";
       let expr = "";
@@ -127,8 +141,8 @@ class JsEmitter {
             if (op.startsWith("static:")) { if (v.typeName.startsWith("List:")) { valid = true; } }
             if (events.contains("|" + v.typeName + "|")) { valid = true; }
             if (plan.count() > 0) {
-              if (v.typeName.startsWith("FormGroup:")) { valid = true; forms = true; }
-              if (v.typeName.startsWith("FormControl:")) { valid = true; forms = true; }
+              if (v.typeName.startsWith("FormGroup:")) { valid = true; if (emit) { forms = true; } }
+              if (v.typeName.startsWith("FormControl:")) { valid = true; if (emit) { forms = true; } }
               if (v.typeName.startsWith("EventEmitter:")) { valid = true; }
               if (mounted) {
                 if (v.typeName == "Observable:int") { valid = true; }
@@ -143,212 +157,227 @@ class JsEmitter {
             if (valid == false) { return this.unsupported(i); }
           }
         }
-        if (op.startsWith("method:")) {
-          if (v.left >= 0) { return this.unsupported(i); }
-          if (positions) { console.log("generated", i, code.length()); }
-          let params = this.parameters(values, i);
-          instance = false;
-          if (mounted) {
-            let owner = this.views.owner(plan, op);
-            if (owner >= 0) {
-              if (params != "") { params = ", " + params; }
-              params = "c" + params;
-              if (plan.item(owner).component) { instance = true; }
-            }
-          }
-          code = code + "function m" + id + "(" + params + ") {" + lf;
-        } else {
-          if (op == "finish") {
-            if (v.typeName != "void") {
-              if (positions) { console.log("generated", i, code.length() + pad.length()); }
-              code = code + pad + "return " + b + ";" + lf;
-            }
+        // These checked operations have no further target restrictions. Do not
+        // construct JS expressions for them when their body is unreachable.
+        let skip = false;
+        if (emit == false) {
+          if (op.startsWith("static:")) { skip = true; }
+          if (op.startsWith("form:")) { skip = true; }
+          if (op.startsWith("form.get:")) { skip = true; }
+          if ("|load|store|parameter|argument|local|return|log|if|else|end|".contains("|" + op + "|")) { skip = true; }
+        }
+        if (skip) { names.add(""); }
+        else {
+          if (op.startsWith("method:")) {
+            if (v.left >= 0) { return this.unsupported(i); }
+            if (mapped) { console.log("generated", i, code.length()); }
+            let params = "";
+            if (emit) { params = this.parameters(values, live, i); }
             instance = false;
-            code = code + "}" + lf;
-          } else { known = false; }
-        }
-        if (op.startsWith("static:")) {
-          let zero = "0";
-          if (v.typeName == "int") { zero = "0n"; }
-          if (v.typeName == "string") { zero = '""'; }
-          if (v.typeName == "boolean") { zero = "false"; }
-          if (v.typeName.startsWith("List:")) { zero = "[]"; }
-          if (v.left >= 0) { zero = a; }
-          if (v.typeName == "Observable:int") { zero = "nxChannel()"; channels = true; }
-          if (v.typeName.startsWith("EventEmitter:")) { zero = "nxChannel()"; channels = true; }
-          let owner = this.views.owner(plan, op);
-          if (owner < 0) { state = state + "let " + name + " = " + zero + ";" + lf; }
-          else {
-            init = zero;
-            if (graph.isState(plan.item(owner).file)) { name = "c." + name; }
-            else { name = this.views.slot(plan, owner, name); }
-          }
-          known = true;
-        }
-        if (op == "router.params") { expr = "c.route.params"; }
-        if (op == "router.query") { expr = "nxQuery(" + b + ")"; }
-        if (op.startsWith("router.")) {
-          let replace = "";
-          if (op == "router.navigate") { replace = "false"; }
-          if (op == "router.replace") { replace = "true"; }
-          if (replace != "") {
-            if (b != "") { b = ", " + b; }
-            line = "nxNavigate(c, " + ids.decimal(v.left) + ", " + replace + b + ");";
-          }
-        }
-        if (op.startsWith("form.get:")) { expr = a + "." + op.substring(9, op.length()); }
-        if (op.startsWith("form:")) { line = a + "." + op.substring(5, op.length()) + "(" + b + ");"; }
-        if (op == "rx:emit") { line = a + ".next(" + b + ");"; }
-        if (mounted) {
-          if (op == "rx:next") { line = a + ".next(" + b + ");"; }
-          if (instance) {
-            if (op == "rx:input") { line = "const cb" + id + " = " + name + " => {"; }
-            if (op == "rx:callback") { name = "cb" + ids.decimal(v.left); line = "};"; }
-            if (op == "rx:subscribe:self") { line = a + ".subscribe(c, " + b + ");"; }
-          }
-        }
-        if (op == "parameter") { known = true; }
-        if (op == "argument") { known = true; }
-        if (op.startsWith("literal:")) { name = this.quote(op.substring(8, op.length())); known = true; }
-        if (op == "local") { line = "let " + name + " = " + a + ";"; }
-        if (op == "store") {
-          if (v.typeName.startsWith("List:")) { b = "nxValueCopy(" + b + ")"; collections = true; }
-          line = a + " = " + b + ";";
-          name = a;
-        }
-        if (op == "load") { expr = a; }
-        if (op == "extract") {
-          if (v.left >= 0) {
-            if (events.contains("|" + values[v.left].typeName + "|")) {
-              if (v.right == 0) { expr = a + ".type"; }
+            if (mounted) {
+              let owner = this.views.owner(plan, op);
+              if (owner >= 0) {
+                if (params != "") { params = "," + params; }
+                params = "c" + params;
+                if (plan.item(owner).component) { instance = true; }
+              }
             }
+            if (emit) { code = code + "function m" + id + "(" + params + ") {" + lf; }
+          } else {
+            if (op == "finish") {
+              if (v.typeName != "void") {
+                if (mapped) { console.log("generated", i, code.length()); }
+                if (emit) { code = code + "return " + b + ";" + lf; }
+              }
+              instance = false;
+              if (emit) { code = code + "}" + lf; }
+            } else { known = false; }
           }
-        }
-        if (mounted) {
-          if (op == "row") { expr = "[]"; }
-          if (op == "field slot") { name = a; known = true; }
-          if (op == "insert") {
-            line = a + "[" + ids.decimal(values[v.left].right) + "] = " + b + ";";
-            name = a;
-          }
-          if (op == "extract") {
-            if (rows.contains("|" + values[v.left].typeName + "|")) { expr = a + "[" + ids.decimal(v.right) + "]"; }
-          }
-          if (op == "list") { expr = "[]"; }
-          if (op == "transfer") { if (v.typeName.startsWith("List:")) { known = true; } }
-          if (op == "push") { line = a + ".push(" + b + ");"; }
-          if (op == "length") { expr = "BigInt(" + a + ".length)"; }
-          if (op == "address") {
-            collections = true;
-            name = a + "[nxIndex(" + a + ", " + b + ")]";
+          if (op.startsWith("static:")) {
+            let zero = "0";
+            if (v.typeName == "int") { zero = "0n"; }
+            if (v.typeName == "string") { zero = '""'; }
+            if (v.typeName == "boolean") { zero = "false"; }
+            if (v.typeName.startsWith("List:")) { zero = "[]"; }
+            if (v.left >= 0) { zero = a; }
+            if (v.typeName == "Observable:int") { zero = "nxChannel()"; if (emit) { channels = true; } }
+            if (v.typeName.startsWith("EventEmitter:")) { zero = "nxChannel()"; if (emit) { channels = true; } }
+            let owner = this.views.owner(plan, op);
+            if (owner < 0) { if (emit) { state = state + "let " + name + " = " + zero + ";" + lf; } }
+            else {
+              if (emit) { init = zero; }
+              if (graph.isState(plan.item(owner).file)) { name = "c." + name; }
+              else { name = this.views.slot(plan, live, owner, name); }
+            }
             known = true;
           }
-          let select = op.startsWith("select:");
-          if (op.startsWith("sample:")) { select = true; }
-          if (select) {
-            let owner = this.views.owner(plan, op);
-            let target = this.method(values, op);
-            if (owner < 0) { return this.unsupported(i); }
-            if (target < 0) { return this.unsupported(i); }
-            let item = plan.item(owner);
-            let read = ".select(";
-            if (op.startsWith("sample:")) { read = ".snapshot("; }
-            expr = this.stores.ref(item.file, item.scope) + read + "'v" + ids.decimal(target) + "')";
-          }
-        }
-        if (op == "range") { name = a + ", " + b; known = true; }
-        if (op.startsWith("text:")) { expr = strings.call(op, v.typeName, a, b); }
-        if (op == "same") { expr = "Number(" + a + " === " + b + ")"; }
-        if (op == "different") { expr = "Number(" + a + " !== " + b + ")"; }
-        if (op == "truth") { expr = "Boolean(" + a + ")"; }
-        if (op == "binary") {
-          let symbol = this.scalar.operator(v.binary);
-          if (symbol == "") { return this.unsupported(i); }
-          expr = this.scalar.binary(v, values[v.left].typeName, a, b);
-          if (expr.startsWith("shift(")) { shifts = true; }
-          if (expr.startsWith("divide(")) { division = true; }
-        }
-        if (op == "log") {
-          let text = a;
-          if (values[v.left].typeName == "int") { text = "String(" + a + ")"; }
-          if (values[v.left].typeName == "double") { decimals = true; text = "formatDouble(" + a + ")"; }
-          line = "console.log(" + text + ");";
-        }
-        if (op == "return") {
-          if (i >= entry) { if (values[v.left].op != "0.0") { status = true; } }
-          line = "return " + a + ";";
-        }
-        if (op == "if") { line = "if (" + a + ") {"; }
-        if (op == "else") { line = "} else {"; }
-        if (op == "end") { line = "}"; }
-        if (op == "loop") { line = "while (true) {"; }
-        if (op == "test") { line = "if (!(" + b + ")) break;"; }
-        if (op == "repeat") { line = "}"; }
-        if (op.startsWith("listen:")) {
-          let target = this.method(values, op);
-          if (target < 0) { return this.unsupported(i); }
-          name = "m" + ids.decimal(target);
-          let owner = this.views.owner(plan, op);
-          if (owner >= 0) {
-            let view = plan.item(owner);
-            let context = "c";
-            if (view.component == false) { context = "c.scopes.s" + ids.decimal(view.scope) + ".owner"; }
-            name = "nxBound(" + context + ", " + name + ")";
-          }
-          known = true;
-        }
-        if (op.startsWith("js:")) {
-          let symbol = op.substring(3, op.length());
-          if (linked.contains("|" + symbol + "|") == false) {
-            let source = this.helper(symbol);
-            if (source == "") { return this.unsupported(i); }
-            helpers = helpers + source + lf;
-            linked = linked + symbol + "|";
-          }
-          if (symbol == "nxMount") { if (graph.hasServerRoutes()) { symbol = "nxMountServer"; } }
-          let call = symbol + "(" + this.arguments(values, names, v.right) + ")";
-          if (v.typeName == "void") { line = call + ";"; } else { expr = call; }
-        }
-        let invoke = op.startsWith("invoke:");
-        if (op.startsWith("action:")) { invoke = true; }
-        if (invoke) {
-          let target = this.method(values, op);
-          if (target < 0) { return this.unsupported(i); }
-          let args = this.arguments(values, names, v.right);
-          if (mounted) {
-            if (this.views.owner(plan, op) >= 0) {
-              if (args != "") { args = ", " + args; }
-              args = "c" + args;
+          if (op == "router.params") { expr = "c.route.params"; }
+          if (op == "router.query") { expr = "nxQuery(" + b + ")"; }
+          if (op.startsWith("router.")) {
+            let replace = "";
+            if (op == "router.navigate") { replace = "false"; }
+            if (op == "router.replace") { replace = "true"; }
+            if (replace != "") {
+              if (b != "") { b = ", " + b; }
+              line = "nxNavigate(c, " + ids.decimal(v.left) + ", " + replace + b + ");";
             }
           }
-          let call = "m" + ids.decimal(target) + "(" + args + ")";
-          if (stores) {
-            let owner = this.views.owner(plan, op);
-            if (owner >= 0) {
-              let item = plan.item(owner);
-              if (graph.isState(item.file)) {
-                if (op.startsWith("invoke:")) { call = "c.v" + ids.decimal(target); }
-                else {
-                  call = this.stores.ref(item.file, item.scope) + ".dispatch(m" + ids.decimal(target) + ", " + this.arguments(values, names, v.right) + ")";
-                }
+          if (op.startsWith("form.get:")) { expr = a + "." + op.substring(9, op.length()); }
+          if (op.startsWith("form:")) { line = a + "." + op.substring(5, op.length()) + "(" + b + ");"; }
+          if (op == "rx:emit") { line = a + ".next(" + b + ");"; }
+          if (mounted) {
+            if (op == "rx:next") { line = a + ".next(" + b + ");"; }
+            if (instance) {
+              if (op == "rx:input") { line = "const cb" + id + " = " + name + " => {"; }
+              if (op == "rx:callback") { name = "cb" + ids.decimal(live.slot(v.left)); line = "};"; }
+              if (op == "rx:subscribe:self") { line = a + ".subscribe(c, " + b + ");"; }
+            }
+          }
+          if (op == "parameter") { known = true; }
+          if (op == "argument") { known = true; }
+          if (op.startsWith("literal:")) { name = this.quote(op.substring(8, op.length())); known = true; }
+          if (op == "local") { line = "let " + name + "=" + a + ";"; }
+          if (op == "store") {
+            if (v.typeName.startsWith("List:")) { b = "nxValueCopy(" + b + ")"; if (emit) { collections = true; } }
+            line = a + "=" + b + ";";
+            name = a;
+          }
+          if (op == "load") { expr = a; }
+          if (op == "extract") {
+            if (v.left >= 0) {
+              if (events.contains("|" + values[v.left].typeName + "|")) {
+                if (v.right == 0) { expr = a + ".type"; }
               }
             }
           }
-          if (v.typeName == "void") { line = call + ";"; } else { expr = call; }
-        }
-        if (expr != "") { line = "const " + name + " = " + expr + ";"; }
-        if (line != "") {
-          if (line.startsWith("}")) { pad = pad.substring(2, pad.length()); }
-          if (positions) { console.log("generated", i, code.length() + pad.length()); }
-          code = code + pad + line + lf;
-          if (line.endsWith("{")) { pad = pad + "  "; }
-        } else {
-          if (known == false) {
-            name = this.scalar.literal(v);
-            if (name == "") { return this.unsupported(i); }
+          if (mounted) {
+            if (op == "row") { expr = "[]"; }
+            if (op == "field slot") { name = a; known = true; }
+            if (op == "insert") {
+              line = a + "[" + ids.decimal(values[v.left].right) + "] = " + b + ";";
+              name = a;
+            }
+            if (op == "extract") {
+              if (rows.contains("|" + values[v.left].typeName + "|")) { expr = a + "[" + ids.decimal(v.right) + "]"; }
+            }
+            if (op == "list") { expr = "[]"; }
+            if (op == "transfer") { if (v.typeName.startsWith("List:")) { known = true; } }
+            if (op == "push") { line = a + ".push(" + b + ");"; }
+            if (op == "length") { expr = "BigInt(" + a + ".length)"; }
+            if (op == "address") {
+              if (emit) { indexed = true; }
+              name = a + "[nxIndex(" + a + ", " + b + ")]";
+              known = true;
+            }
+            let select = op.startsWith("select:");
+            if (op.startsWith("sample:")) { select = true; }
+            if (select) {
+              let owner = this.views.owner(plan, op);
+              let target = live.find(graph, values, "method:" + op.substring(7, op.length()));
+              if (owner < 0) { return this.unsupported(i); }
+              if (target < 0) { return this.unsupported(i); }
+              let item = plan.item(owner);
+              let read = ".select(";
+              if (op.startsWith("sample:")) { read = ".snapshot("; }
+              expr = this.stores.ref(live.file(item.file), live.file(item.scope)) + read + "'v" + ids.decimal(live.slot(target)) + "')";
+            }
           }
+          if (op == "range") { name = a + ", " + b; known = true; }
+          if (op.startsWith("text:")) {
+            if (emit) { expr = strings.call(op, v.typeName, a, b); }
+            else { expr = unused.call(op, v.typeName, a, b); }
+          }
+          if (op == "same") { expr = "Number(" + a + " === " + b + ")"; }
+          if (op == "different") { expr = "Number(" + a + " !== " + b + ")"; }
+          if (op == "truth") { expr = "Boolean(" + a + ")"; }
+          if (op == "binary") {
+            let symbol = this.scalar.operator(v.binary);
+            if (symbol == "") { return this.unsupported(i); }
+            expr = this.scalar.binary(v, values[v.left].typeName, a, b);
+            if (expr.startsWith("shift(")) { if (emit) { shifts = true; } }
+            if (expr.startsWith("divide(")) { if (emit) { division = true; } }
+          }
+          if (op == "log") {
+            let text = a;
+            if (values[v.left].typeName == "int") { text = "String(" + a + ")"; }
+            if (values[v.left].typeName == "double") { if (emit) { decimals = true; } text = "formatDouble(" + a + ")"; }
+            line = "console.log(" + text + ");";
+          }
+          if (op == "return") {
+            if (i >= entry) { if (values[v.left].op != "0.0") { status = true; } }
+            line = "return " + a + ";";
+          }
+          if (op == "if") { line = "if (" + a + ") {"; }
+          if (op == "else") { line = "} else {"; }
+          if (op == "end") { line = "}"; }
+          if (op == "loop") { line = "while (true) {"; }
+          if (op == "test") { line = "if (!(" + b + ")) break;"; }
+          if (op == "repeat") { line = "}"; }
+          if (op.startsWith("listen:")) {
+            let target = live.find(graph, values, "method:" + op.substring(7, op.length()));
+            if (target < 0) { return this.unsupported(i); }
+            name = "m" + ids.decimal(live.slot(target));
+            let owner = this.views.owner(plan, op);
+            if (owner >= 0) {
+              let view = plan.item(owner);
+              let context = "c";
+              if (view.component == false) { context = "c.scopes.s" + ids.decimal(live.file(view.scope)) + ".owner"; }
+              if (emit) { bound = true; }
+              name = "nxBound(" + context + ", " + name + ")";
+            }
+            known = true;
+          }
+          if (op.startsWith("js:")) {
+            let symbol = op.substring(3, op.length());
+            if (linked.contains("|" + symbol + "|") == false) {
+              let source = this.helper(symbol);
+              if (source == "") { return this.unsupported(i); }
+              if (emit) { helpers = helpers + source + lf; }
+              if (emit) { linked = linked + symbol + "|"; }
+            }
+            if (symbol == "nxMount") { if (graph.hasServerRoutes()) { symbol = "nxMountServer"; } }
+            let call = symbol + "(" + this.arguments(values, names, v.right) + ")";
+            if (v.typeName == "void") { line = call + ";"; } else { expr = call; }
+          }
+          let invoke = op.startsWith("invoke:");
+          if (op.startsWith("action:")) { invoke = true; }
+          if (invoke) {
+            let target = live.find(graph, values, "method:" + op.substring(7, op.length()));
+            if (target < 0) { return this.unsupported(i); }
+            let args = this.arguments(values, names, v.right);
+            if (mounted) {
+              if (this.views.owner(plan, op) >= 0) {
+                if (args != "") { args = "," + args; }
+                args = "c" + args;
+              }
+            }
+            let call = "m" + ids.decimal(live.slot(target)) + "(" + args + ")";
+            if (stores) {
+              let owner = this.views.owner(plan, op);
+              if (owner >= 0) {
+                let item = plan.item(owner);
+                if (graph.isState(item.file)) {
+                  if (op.startsWith("invoke:")) { call = "c.v" + ids.decimal(live.slot(target)); }
+                  else {
+                    call = this.stores.ref(live.file(item.file), live.file(item.scope)) + ".dispatch(m" + ids.decimal(live.slot(target)) + ", " + this.arguments(values, names, v.right) + ")";
+                  }
+                }
+              }
+            }
+            if (v.typeName == "void") { line = call + ";"; } else { expr = call; }
+          }
+          if (expr != "") { line = "const " + name + "=" + expr + ";"; }
+          if (line != "") {
+            if (mapped) { console.log("generated", i, code.length()); }
+            if (emit) { code = code + line + lf; }
+          } else {
+            if (known == false) {
+              name = this.scalar.literal(v);
+              if (name == "") { return this.unsupported(i); }
+            }
+          }
+          names.add(name);
         }
-        names.add(name);
       }
       if (mounted) { initial.add(init); }
     }
@@ -370,10 +399,23 @@ class JsEmitter {
     if (decimals) { code = this.helper("format-double") + code; }
     if (mounted) {
       let controls = forms;
+      let property = forms;
+      let attribute = false;
+      let children = false;
+      let branch = false;
+      let repeat = false;
       let formStore = false;
       for (let k = 0; k < plan.length(); k = k + 1) {
         let p = plan.part(k);
         if (plan.enabled(p.file)) {
+          if (p.child >= 0) { children = true; }
+          if (p.kind == "if") { branch = true; }
+          if (p.kind == "for") { repeat = true; }
+          if (p.kind == "attribute") { attribute = true; }
+          if (p.kind == "property") {
+            if (p.name == "routerParams") { attribute = true; }
+            property = true;
+          }
           if (p.kind == "twoWay") { controls = true; }
           if (p.kind == "event") { if (p.name == "valueChange") { controls = true; } }
           if (p.kind == "property") { if (p.name == "storeForm") { formStore = true; } }
@@ -389,36 +431,47 @@ class JsEmitter {
       if (controls) { helpers = this.helper("nxInput") + helpers; }
       if (forms) { helpers = this.files.readText(this.host.info("sdk", "") + "/packages/@naxus/forms/forms.mjs") + helpers; }
       if (formStore) { helpers = this.files.readText(this.host.info("sdk", "") + "/packages/@naxus/store-forms/connect.mjs") + helpers; }
-      if (this.views.blocks(plan)) {
+      if (bound) { helpers = this.helper("nxBound") + helpers; }
+      if (children) { helpers = this.helper("nxChild") + helpers; }
+      if (attribute) { helpers = this.helper("nxAttribute") + helpers; }
+      if (property) { helpers = this.helper("nxProperty") + helpers; }
+      if (repeat) { helpers = this.helper("nxRepeat") + helpers; }
+      if (branch) { helpers = this.helper("nxBranch") + helpers; }
+      if (repeat) { branch = true; }
+      if (branch) {
         helpers = this.helper("nxBlocks") + helpers;
         if (positions) {
           for (let k = 0; k < plan.length(); k = k + 1) {
             let part = plan.part(k);
             if (part.kind == "track") {
-              if (plan.enabled(part.file)) { console.log("track", k, graph.path(part.html), part.start); }
+              if (plan.enabled(part.file)) { console.log("track", this.views.track(plan, k), graph.path(part.html), part.start); }
             }
           }
         }
       }
     }
+    // Link exactly the store implementations selected by the emitted factories.
+    let kinds = new List<int> {};
     if (mounted) {
+      kinds.add(0);
+      kinds.add(0);
       let sites = new List<int> {};
-      code = this.views.emit(graph, plan, values, initial, lf, sites) + code;
+      code = this.views.emit(graph, plan, values, live, initial, lf, sites, kinds) + code;
       if (sites.length() > 0) { helpers = this.helper("nxLiteral") + helpers; }
       if (positions) {
-        if (stores) { this.stores.positions(graph, plan, values); }
+        if (stores) { this.stores.positions(graph, plan, values, live); }
         for (let j = 0; j < plan.length(); j = j + 1) {
           let part = plan.part(j);
           if (plan.enabled(part.file)) {
             let mapped = "|text|attribute|property|twoWay|for|if|".contains("|" + part.kind + "|");
             if (part.name == "formControlName") { mapped = true; }
-            if (mapped) { console.log("dom", part.file, part.index, graph.path(part.html), part.start); }
+            if (mapped) { console.log("dom", live.file(part.file), part.index, graph.path(part.html), part.start); }
           }
         }
         for (let k = 0; k < plan.count(); k = k + 1) {
           let view = plan.item(k);
           if (view.component) {
-            if (plan.enabled(view.file)) { console.log("component", view.file, view.name); }
+            if (plan.enabled(view.file)) { console.log("component", live.file(view.file), view.name); }
           }
         }
         for (let i = 0; i < sites.length(); i = i + 1) {
@@ -428,10 +481,16 @@ class JsEmitter {
       }
     }
     if (stores) {
-      collections = true;
-      helpers = this.files.readText(this.host.info("sdk", "") + "/packages/@naxus/store/selection.mjs") + helpers;
+      let packages = this.host.info("sdk", "") + "/packages/@naxus/";
+      helpers = this.helper("nxValues") + helpers;
+      if (kinds[0] == 1) {
+        collections = true;
+        helpers = this.files.readText(packages + "store/selection.mjs") + helpers;
+      }
+      if (kinds[1] == 1) { helpers = this.files.readText(packages + "store-forms/product.mjs") + helpers; }
     }
-    if (collections) { helpers = this.helper("nxValues") + helpers; }
+    if (indexed) { helpers = this.helper("nxIndex") + helpers; }
+    if (collections) { helpers = this.helper("nxValueCopy") + helpers; }
     if (channels) { helpers = this.helper("nxChannel") + helpers; }
     if (helpers != "") { code = helpers + code; }
     if (state != "") { code = state + code; }

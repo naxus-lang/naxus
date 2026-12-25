@@ -119,6 +119,11 @@ class Rebuild {
         data.addTrack(this.maps.track(site, path, offset));
         known = true;
       }
+      if (tag == "omit") {
+        let first = this.number();
+        if (data.omit(first, this.number()) == false) { return false; }
+        known = true;
+      }
       if (tag == "generated") {
         let index = this.number();
         let pos = this.number();
@@ -133,6 +138,7 @@ class Rebuild {
         if (this.host.info("hash", output) != expected) { return false; }
         let js = this.files.readText(output);
         if (this.host.info("digest", js) != expected) { return false; }
+        data.compact();
         data.finish(js);
         return true;
       }
@@ -161,6 +167,7 @@ class Rebuild {
         if (message == "dom") { skip = 4; }
         if (message == "component") { skip = 2; }
         if (message == "track") { skip = 3; }
+        if (message == "omit") { skip = 2; }
         if (message == "generated") { skip = 2; }
         if (message == "prefix") { skip = 1; }
       }
@@ -178,8 +185,8 @@ class Rebuild {
       return false;
     }
     let data = new Positions {
-      symbols: new List<Symbol> {}, ends: new List<int> {}, paths: new List<string> {}, texts: new List<string> {}, files: new List<int> {}, offsets: new List<int> {},
-      instructions: new List<int> {}, generated: new List<int> {}, prefix: 0, tracks: "", trace: "", components: "", moduleText: ""
+      retained: 0, symbols: new List<Symbol> {}, ends: new List<int> {}, paths: new List<string> {}, texts: new List<string> {}, files: new List<int> {}, offsets: new List<int> {},
+      omitted: new List<int> {}, instructions: new List<int> {}, generated: new List<int> {}, prefix: 0, tracks: "", trace: "", components: "", moduleText: ""
     };
     let patterns = new List<string> {};
     if (this.read(data, inputs, patterns, sites) == false) { console.log("inconsistent JS build"); return false; }

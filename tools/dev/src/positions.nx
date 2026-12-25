@@ -3,6 +3,7 @@ import { Symbol } from './symbol.nx';
 // One successful compiler invocation. The first range covering an instruction
 // comes from its innermost expression. Later enclosing statements fill holes.
 object Positions {
+  private retained: int;
   private symbols: List<Symbol>;
   private ends: List<int>;
   private paths: List<string>;
@@ -11,6 +12,49 @@ object Positions {
   private offsets: List<int>;
   private instructions: List<int>;
   private generated: List<int>;
+  private omitted: List<int>;
+
+  omit(first: int, end: int): boolean {
+    if (first < 0) { return false; }
+    if (end <= first) { return false; }
+    let n = this.omitted.length();
+    if (n > 0) { if (first < this.omitted[n - 1]) { return false; } }
+    this.omitted.add(first);
+    this.omitted.add(end);
+    return true;
+  }
+
+  // The end of a lexical scope is exclusive, including when it lies
+  // inside a skipped interval. Keep source locations indexed by original IR.
+  slot(index: int): int {
+    let result = index;
+    for (let j = 0; j < this.omitted.length(); j = j + 2) {
+      let first = this.omitted[j];
+      let end = this.omitted[j + 1];
+      if (index <= first) { return result; }
+      if (index < end) { return result - (index - first); }
+      result = result - (end - first);
+    }
+    return result;
+  }
+
+  compact(): void {
+    if (this.omitted.length() > 0) {
+      this.retained = 0;
+      for (let i = 0; i < this.symbols.length(); i = i + 1) {
+        let sym = this.symbols[i];
+        let id = this.slot(sym.slot);
+        if (id < this.slot(sym.slot + 1)) {
+          let detail = sym.detail;
+          if (sym.kind == "parameter") { detail = this.slot(detail); }
+          this.symbols[this.retained] = new Symbol { slot: id, kind: sym.kind, name: sym.name, typeName: sym.typeName, detail: detail };
+          this.ends[this.retained] = this.slot(this.ends[i]);
+          this.retained = this.retained + 1;
+        }
+      }
+    }
+  }
+
   private prefix: int;
   private trace: string;
   addTrace(record: string): void {
@@ -35,24 +79,25 @@ object Positions {
   bind(kind: string, slot: int, name: string, ty: string, detail: int): void {
     this.symbols.add(new Symbol { slot: slot, name: name, kind: kind, typeName: ty, detail: detail });
     this.ends.add(0);
+    this.retained = this.retained + 1;
   }
   unbind(slot: int, end: int): void {
     for (let i = this.symbols.length() - 1; i >= 0; i = i - 1) {
       if (this.symbols[i].slot == slot) { this.ends[i] = end; i = 0; }
     }
   }
-  size(): int { return this.symbols.length(); }
+  size(): int { return this.retained; }
   // Declarations and generated instructions are both in IR order. Some
   // declarations have no emitted point (notably the main wrapper).
   nextSymbol(first: int, slot: int): int {
-    for (let i = first; i < this.symbols.length(); i = i + 1) {
+    for (let i = first; i < this.retained; i = i + 1) {
       if (this.symbols[i].slot >= slot) { return i; }
     }
-    return this.symbols.length();
+    return this.retained;
   }
   symbol(i: int): Symbol { return this.symbols[i]; }
   end(i: int): int { return this.ends[i]; }
-  instruction(i: int): int { return this.instructions[i]; }
+  instruction(i: int): int { return this.slot(this.instructions[i]); }
 
   source(path: string, text: string): void { this.paths.add(path); this.texts.add(text); }
   count(): int { return this.paths.length(); }

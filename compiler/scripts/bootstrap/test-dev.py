@@ -336,8 +336,9 @@ def verify(sdk, chrome, tmp):
             map_url, js = get('/out/debug/main.mjs')
             assert js.startswith(b'let '), js[:60]
             data = json.loads(get(map_url)[1])
-            row = next(i for i, text in enumerate(js.decode().splitlines()) if 'nxSetText("term",' in text)
-            file, line, col = decode(data['mappings'])[row, 2]
+            call = 'nxSetText("term",'
+            row, text = next((i, t) for i, t in enumerate(js.decode().splitlines()) if call in t)
+            file, line, col = decode(data['mappings'])[row, text.index(call)]
             assert data['sources'][file] == 'main.nx'
             assert data['sourcesContent'][file].splitlines()[line][col:].startswith('setText')
         print('initial failure, new dependency, static state and automatic recovery passed')
@@ -385,7 +386,8 @@ fi
         c.request('GET', '/out/debug/main.mjs')
         response = c.getresponse()
         assert response.getheader('SourceMap') == '/__naxus/2/main.mjs.map'
-        assert b"BigInt('27')" in response.read()
+        js = response.read()
+        assert b" + 27n" in js and b" + 23n" not in js
         c.close()
         time.sleep(.4)
         assert 'Reload 3' not in log.read_text()
@@ -438,7 +440,7 @@ def template_edits(sdk, tmp, name='templates'):
             tracks = mapping['x_naxus']['tracks']
             assert len(tracks) == 1 and tracks[0]['path'] == 'features/search/search.html', tracks
             assert tracks[0]['offset'] == valid.index('city.id'), tracks
-            assert f", {tracks[0]['id']}, () => ".encode() in js
+            assert f",{tracks[0]['id']},()=>".encode() in js
             state = app / 'features/search/search-state.nx'
             original = state.read_text()
             state.write_text(original.replace('return this.query;', 'return this.keyword();'))

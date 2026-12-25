@@ -1,0 +1,118 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { ViewPlan } from '../../template/view-plan.nx';
+import { JsLive } from './js-live.nx';
+import { JsViews } from './js-views.nx';
+
+class JsReachability {
+  constructor(private views: JsViews) {}
+
+  roots(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive): void {
+    for (let j = 0; j < plan.count(); j = j + 1) {
+      let view = plan.item(j);
+      if (view.component) {
+        if (plan.enabled(view.file)) {
+          let prefix = "method:" + view.name + ".";
+          live.require(g, values, prefix + "onInit$");
+          live.require(g, values, prefix + "onChanges$");
+          live.require(g, values, prefix + "onDestroy$");
+        }
+      }
+    }
+    for (let i = 0; i < plan.length(); i = i + 1) {
+      let p = plan.part(i);
+      if (plan.enabled(p.file)) {
+        let limit = p.limit;
+        if (p.kind == "event") {
+          limit = limit - 1;
+          live.require(g, values, this.views.methodKey(g, plan, p.file, plan.use(limit).declaration));
+        }
+        let connect = false;
+        if (p.kind == "property") { if (p.name == "storeForm") { connect = true; } }
+        for (let k = p.first; k < limit; k = k + 1) {
+          let u = plan.use(k);
+          if (connect) { live.require(g, values, this.views.methodKey(g, plan, u.source, u.declaration)); }
+          else {
+            if (u.source == p.file) {
+              live.require(g, values, this.views.fieldKey(plan, p.file, g.wordAt(p.file, u.declaration)));
+            }
+          }
+        }
+        if (p.owner >= 0) {
+          let child = plan.part(i - p.index + p.owner).child;
+          if (child >= 0) {
+            if (p.kind != "literal") {
+              live.require(g, values, this.views.fieldKey(plan, child, p.name));
+              if (p.kind == "twoWay") { live.require(g, values, this.views.fieldKey(plan, child, p.name + "Change")); }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  // A live store evaluates all projections at creation and on changes.
+  // Preserve their order, dependencies and possible failures.
+  state(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive, owner: int): void {
+    let name = plan.item(owner).name;
+    let field = "static:Object:" + name + ".";
+    for (let k = 0; k < live.declarations(); k = k + 1) {
+      let i = live.declaration(k);
+      if (values[i].op.startsWith(field)) { live.mark(i); }
+    }
+    let prefix = "method:" + name + ".";
+    for (let j = 0; j < plan.projectionCount(); j = j + 1) {
+      let key = plan.projection(j);
+      if (key.startsWith(prefix)) { live.require(g, values, key); }
+    }
+  }
+
+  body(g: SourceGraph, values: List<CheckedValue>, live: JsLive, start: int): void {
+    for (let i = start; i < values.length(); i = i + 1) {
+      let v = values[i];
+      let op = v.op;
+      if (op.startsWith("static:") == false) {
+        live.mark(i);
+        // Other operands can be immediate numbers, including slot IDs of unrelated fields.
+        let field = false;
+        if (op == "load") { field = true; }
+        if (op == "store") { field = true; }
+        if (op == "rx:next") { field = true; }
+        if (op == "rx:subscribe:self") { field = true; }
+        if (field) {
+          if (values[v.left].op.startsWith("static:")) { live.mark(v.left); }
+        }
+        if (op == "finish") { i = values.length(); }
+        let call = op.startsWith("invoke:");
+        if (op.startsWith("action:")) { call = true; }
+        if (op.startsWith("select:")) { call = true; }
+        if (op.startsWith("sample:")) { call = true; }
+        if (op.startsWith("listen:")) { call = true; }
+        if (call) { live.require(g, values, "method:" + op.substring(7, op.length())); }
+      }
+    }
+  }
+
+  analyze(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, entry: int, live: JsLive): void {
+    live.index(g, values);
+    let active = new List<int> {};
+    if (plan.entry() >= 0) {
+      this.roots(g, plan, values, live);
+      for (let j = 0; j < plan.count(); j = j + 1) { active.add(0); }
+    }
+    this.body(g, values, live, entry);
+    for (let j = 0; j < live.count(); j = j + 1) {
+      let i = live.item(j);
+      if (g.hasStates()) {
+        let owner = this.views.owner(plan, values[i].op);
+        if (owner >= 0) {
+          if (active[owner] == 0) {
+            active[owner] = 1;
+            if (g.isState(plan.item(owner).file)) { this.state(g, plan, values, live, owner); }
+          }
+        }
+      }
+      this.body(g, values, live, i + 1);
+    }
+  }
+}

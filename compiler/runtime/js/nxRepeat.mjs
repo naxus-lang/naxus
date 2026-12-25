@@ -48,6 +48,42 @@ function nxMove(view, before) {
   if (nxWatch) nxWatch("move", view.token);
 }
 
+// Safari without moveBefore spends most of a list reversal updating markers
+// when rows are detached from the front. Firefox has the opposite cost.
+function nxSafariReverse(order, before, focused) {
+  const parent = before.parentNode;
+  if (parent.localName !== "ul" || globalThis.navigator?.vendor !== "Apple Computer, Inc." ||
+      !/Version\/[\d.]+ Safari\//.test(navigator.userAgent)) return false;
+
+  // No new rows, multi-node ranges or custom-element lifecycle callbacks.
+  for (let i = 0; i < order.length; i++) {
+    const view = order[i];
+    if (!view || view.index !== order.length - 1 - i || view.first !== view.last ||
+        view.first.localName !== "li") return false;
+    const row = view.first;
+    if (row.hasAttribute("is") || row.querySelector("[is],iframe,object,embed")) return false;
+    for (const child of row.getElementsByTagName("*")) {
+      if (child.localName.includes("-") && customElements.get(child.localName)) return false;
+    }
+  }
+
+  // Keep the same LIS anchor (old row zero) unless an input owns focus.
+  // Defer the prefix so it cannot inflate marker work on the other side.
+  const pin = focused ? order.indexOf(focused) : order.length - 1;
+  const anchor = order[pin].first;
+  if (!focused) {
+    for (let i = 0; i < pin; i++) nxMove(order[i], anchor);
+    return true;
+  }
+  for (let i = 0; i < pin; i++) parent.removeChild(order[i].first);
+  try {
+    for (let i = pin + 1; i < order.length; i++) nxMove(order[i], before);
+  } finally {
+    for (let i = 0; i < pin; i++) nxMove(order[i], anchor);
+  }
+  return true;
+}
+
 function nxRelease(rows) {
   let failure;
   for (const view of [...rows.values()].reverse()) {
@@ -102,6 +138,7 @@ function nxRepeat(parent, before, site, read, track, create, empty) {
     }
     nxDestroy(placeholder);
     placeholder = null;
+    const sameSize = rows.size === values.length;
     for (const [key, view] of rows) {
       if (!keys.has(key)) {
         rows.delete(key);
@@ -121,13 +158,16 @@ function nxRepeat(parent, before, site, read, track, create, empty) {
     }
     if (reordered) {
       const focused = nxFocused(order, before.parentNode);
-      const stable = !focused && nxStable(order);
-      let cursor = before;
-      for (let i = order.length - 1; i >= 0; i--) {
-        const view = order[i];
-        if (!view) continue;
-        if (focused ? view !== focused : !stable[i]) nxMove(view, cursor);
-        cursor = view.first;
+      if (before.parentNode.moveBefore || !sameSize ||
+          !nxSafariReverse(order, before, focused)) {
+        const stable = !focused && nxStable(order);
+        let cursor = before;
+        for (let i = order.length - 1; i >= 0; i--) {
+          const view = order[i];
+          if (!view) continue;
+          if (focused ? view !== focused : !stable[i]) nxMove(view, cursor);
+          cursor = view.first;
+        }
       }
     }
     // Record the committed order before invoking any fallible child hooks.

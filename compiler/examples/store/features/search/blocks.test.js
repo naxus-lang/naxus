@@ -73,6 +73,65 @@
     await update([]);
     await update(initial);
   }
+  // Exercise the Safari-only single-node fallback even in the Chrome suite.
+  // Mask the user agent only in this test and keep the native path above.
+  {
+    const list = document.body.appendChild(document.createElement("ul"));
+    const end = list.appendChild(document.createComment(""));
+    const owner = {children: [], scopes: {}};
+    let values = [0, 1, 2, 3, 4, 5];
+    const render = nxRepeat(owner, end, 1, () => values, row => row.value, (v, row) => {
+      const li = nxElement(v.host, "li");
+      li.id = "row" + row.value;
+      nxElement(li, "input").value = String(row.value);
+      v.attach();
+    });
+    render();
+    const rows = Array.from(list.children);
+    const inserted = [], detached = [];
+    Object.defineProperty(list, "moveBefore", {value: undefined});
+    list.insertBefore = function(node, ref) {
+      inserted.push(rows.indexOf(node));
+      return Node.prototype.insertBefore.call(this, node, ref);
+    };
+    list.removeChild = function(node) {
+      detached.push(rows.indexOf(node));
+      return Node.prototype.removeChild.call(this, node);
+    };
+    const reverse = () => {
+      inserted.length = detached.length = 0;
+      values.reverse();
+      render();
+      check(values.every((key, i) => list.children[i] === rows[key] &&
+        rows[key].firstChild.value === String(key)), "reversal identity");
+    };
+    try {
+      Object.defineProperty(navigator, "vendor", {value:"Apple Computer, Inc.", configurable:true});
+      Object.defineProperty(navigator, "userAgent", {value:"Version/27.3 Safari/605.1.15", configurable:true});
+      reverse();
+      check(inserted.join() === "5,4,3,2,1" && !detached.length, "reverse from tail");
+      const input = rows[2].firstChild;
+      input.focus();
+      input.setSelectionRange(0, 1);
+      reverse();
+      check(detached.join() === "0,1" && inserted.join() === "3,4,5,0,1" &&
+        document.activeElement === input && input.selectionEnd === 1, "pinned input");
+      input.blur();
+      customElements.define("nx-life-test", class extends HTMLElement {});
+      const child = rows[0].appendChild(document.createElement("nx-life-test"));
+      reverse();
+      check(inserted.join() === "1,2,3,4,5", "custom element retains default path");
+      child.remove();
+      Object.defineProperty(navigator, "userAgent", {value:"Firefox/162.0", configurable:true});
+      reverse();
+      check(inserted.join() === "4,3,2,1,0", "non-Safari fallback");
+    } finally {
+      delete navigator.userAgent;
+      delete navigator.vendor;
+      owner.children[0].dispose();
+      list.remove();
+    }
+  }
   // A failing initial render must not retain an earlier row or its child.
   const broken = {host:document.createElement("div"), values:() => ({}), outputs:{},
     create(c) {

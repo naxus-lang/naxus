@@ -75,7 +75,7 @@ class HtmlViews {
           parent = p.index;
           html = html + "<" + p.name;
           open = true;
-          if ("|input|form|button|".contains("|" + p.name + "|")) {
+          if (plan.webPart(i).numbered) {
             let ids = new IntegerLiteral { text: "" };
             html = html + ' data-nx-node="' + ids.decimal(file) + "-" + ids.decimal(p.index) + '"';
           }

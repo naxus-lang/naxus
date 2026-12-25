@@ -1,8 +1,12 @@
+import { BrowserTypes } from './browser-types.nx';
+import { WebPart } from './web-part.nx';
+import { HtmlPart } from './html-part.nx';
+import { UiNode } from './ui-node.nx';
 import { ViewType } from './view-type.nx';
 import { ViewPart } from './view-part.nx';
 import { ViewBinding } from './view-binding.nx';
 import { TemplateTree } from './template-tree.nx';
-import { TemplateUse } from './template-use.nx';
+import { UiExpression } from './ui-expression.nx';
 import { SourceGraph } from '../source/source-graph.nx';
 
 // Per request. Only templates reachable from a typed mount generate factories.
@@ -15,8 +19,10 @@ object ViewPlan {
 
   private types: List<ViewType>;
   private bindings: List<ViewBinding>;
-  private parts: List<ViewPart>;
-  private uses: List<TemplateUse>;
+  private nodes: List<UiNode>;
+  private markup: List<HtmlPart>;
+  private web: List<WebPart>;
+  private uses: List<UiExpression>;
   private active: List<int>;
   private root: int;
   private shell: int;
@@ -77,26 +83,63 @@ object ViewPlan {
     }
     return false;
   }
-  save(f: int, tree: TemplateTree, children: List<int>): void {
+  // The three tables share one dense slot. Only the Web projection below
+  // uses the old value-start convention for existing diagnostics and maps.
+  node(i: int): UiNode { return this.nodes[i]; }
+  htmlPart(i: int): HtmlPart { return this.markup[i]; }
+  webPart(i: int): WebPart { return this.web[i]; }
+  part(i: int): ViewPart {
+    let n = this.nodes[i];
+    let h = this.markup[i];
+    return new ViewPart { file: n.file, html: n.html, index: n.index, owner: n.owner,
+      kind: h.kind, handler: n.handler, name: h.name, value: h.value, child: n.child,
+      start: n.value, first: n.first, limit: n.limit };
+  }
+
+  save(f: int, tree: TemplateTree, children: List<int>, browser: BrowserTypes): void {
+    let base = this.nodes.length();
     let cursor = 0;
     for (let i = 0; i < tree.count(); i = i + 1) {
       let p = tree.part(i);
       let first = this.uses.length();
+      let handler = -1;
       for (let more = cursor < tree.useCount(); more; ) {
         let u = tree.use(cursor);
         more = false;
         if (u.part == i) {
+          if (u.kind == "call") { handler = this.uses.length(); }
           this.uses.add(u);
           cursor = cursor + 1;
           more = cursor < tree.useCount();
         }
       }
-      this.parts.add(new ViewPart { file: f, html: tree.id(), index: i, owner: p.owner,
-        kind: p.kind, name: tree.name(i), value: tree.value(i), child: children[i],
-        start: p.value, first: first, limit: this.uses.length() });
+      let name = tree.name(i);
+      let lifetime = -1;
+      let target = -1;
+      let tag = "";
+      if (p.owner >= 0) {
+        let parent = this.nodes[base + p.owner];
+        lifetime = parent.lifetime;
+        if ("|if|else|for|empty|".contains("|" + parent.role + "|")) { lifetime = p.owner; }
+        target = parent.child;
+        tag = this.markup[base + p.owner].name;
+      }
+      let input = -1;
+      let output = -1;
+      if (target >= 0) {
+        if (p.kind == "event") { output = this.lookup(target, name); }
+        if ("|property|fixed|twoWay|".contains("|" + p.kind + "|")) { input = this.lookup(target, name); }
+        if (p.kind == "twoWay") { output = this.lookup(target, name + "Change"); }
+      }
+      let role = tree.role(i, name, tag, children[i], target);
+      this.nodes.add(new UiNode { file: f, html: tree.id(), index: i, owner: p.owner, lifetime: lifetime,
+        child: children[i], role: role, input: input, output: output, start: p.start, end: p.end,
+        key: p.key, keyEnd: p.keyEnd, value: p.value, valueEnd: p.valueEnd,
+        first: first, limit: this.uses.length(), handler: handler });
+      this.markup.add(new HtmlPart { kind: p.kind, name: name, value: tree.value(i) });
+      this.web.add(browser.lower(tree, i, name, target));
     }
   }
-  length(): int { return this.parts.length(); }
-  part(i: int): ViewPart { return this.parts[i]; }
-  use(i: int): TemplateUse { return this.uses[i]; }
+  length(): int { return this.nodes.length(); }
+  use(i: int): UiExpression { return this.uses[i]; }
 }

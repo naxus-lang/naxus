@@ -20,32 +20,24 @@ class JsReachability {
       }
     }
     for (let i = 0; i < plan.length(); i = i + 1) {
-      let p = plan.part(i);
-      if (plan.enabled(p.file)) {
-        let limit = p.limit;
-        if (p.kind == "event") {
-          limit = limit - 1;
-          live.require(g, values, this.views.methodKey(g, plan, p.file, plan.use(limit).declaration));
-        }
-        let connect = false;
-        if (p.kind == "property") { if (p.name == "storeForm") { connect = true; } }
-        for (let k = p.first; k < limit; k = k + 1) {
+      let n = plan.node(i);
+      if (plan.enabled(n.file)) {
+        for (let k = n.first; k < n.limit; k = k + 1) {
           let u = plan.use(k);
-          if (connect) { live.require(g, values, this.views.methodKey(g, plan, u.source, u.declaration)); }
-          else {
-            if (u.source == p.file) {
-              live.require(g, values, this.views.fieldKey(plan, p.file, g.wordAt(p.file, u.declaration)));
-            }
+          if ("|call|selector|action|".contains("|" + u.kind + "|")) {
+            live.require(g, values, this.views.methodKey(g, plan, u.source, u.declaration));
+          }
+          if (u.kind == "field") {
+            live.require(g, values, this.views.fieldKey(plan, n.file, g.wordAt(n.file, u.declaration)));
           }
         }
-        if (p.owner >= 0) {
-          let child = plan.part(i - p.index + p.owner).child;
-          if (child >= 0) {
-            if (p.kind != "literal") {
-              live.require(g, values, this.views.fieldKey(plan, child, p.name));
-              if (p.kind == "twoWay") { live.require(g, values, this.views.fieldKey(plan, child, p.name + "Change")); }
-            }
-          }
+        if (n.input >= 0) {
+          let input = plan.binding(n.input);
+          live.require(g, values, this.views.fieldKey(plan, input.file, input.name));
+        }
+        if (n.output >= 0) {
+          let output = plan.binding(n.output);
+          live.require(g, values, this.views.fieldKey(plan, output.file, output.name));
         }
       }
     }

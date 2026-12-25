@@ -1,0 +1,23 @@
+// (file, index) identifies a declaration within this request. html indexes
+// the immutable SourceGraph snapshot, including any editor overlay. Owner
+// and lifetime are local indices. Source order is also sibling order.
+struct UiNode {
+  file: int;
+  html: int;
+  index: int;
+  owner: int;
+  lifetime: int;
+  child: int;
+  role: string;
+  input: int;
+  output: int;
+  start: int;
+  end: int;
+  key: int;
+  keyEnd: int;
+  value: int;
+  valueEnd: int;
+  first: int;
+  limit: int;
+  handler: int;
+}

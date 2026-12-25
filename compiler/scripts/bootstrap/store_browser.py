@@ -27,7 +27,7 @@ Element.prototype.setAttribute = function(key, value) {
 const realStore = nxStore;
 const observed = [];
 nxStore = (initial, plan) => {
-  const record = {actions:0, changes:0, evaluations:[0,0,0], notifications:[0,0,0], active:new Set(), seen:[]};
+  const record = {actions:0, changes:0, evaluations:[0,0,0], notifications:[0,0,0], active:new Set(), seen:[], order:[]};
   observed.push(record);
   const store = realStore(initial, plan.map(([key, project, deps], i) =>
     [key, s => { record.evaluations[i]++; return project(s); }, deps]));
@@ -36,6 +36,7 @@ nxStore = (initial, plan) => {
   const select = store.select, dispatch = store.dispatch;
   store.dispatch = (reduce, action) => {
     record.actions++;
+    record.replay ??= () => dispatch(reduce, action);
     const before = store.snapshot(keys[0]);
     dispatch(reduce, action);
     if (before !== store.snapshot(keys[0])) record.changes++;
@@ -47,6 +48,7 @@ nxStore = (initial, plan) => {
     const i = keys.indexOf(key);
     select(key).subscribe(owner, value => {
       entry.calls++;
+      record.order.push([[...record.active].indexOf(entry), nxPending.size > 0]);
       if (!owner.live) throw Error("stale subscriber");
       if (owner.children.length || owner.host.id) {
         record.notifications[i]++;
@@ -79,6 +81,8 @@ def verify(sdk, chrome, work, server, run):
         assert list(path.parent.rglob('*.mjs')) == [path]
         run(chrome, server, work, profile, 'scoped Store', action=CHECK, observe=OBSERVE,
             before=TRACE, after=(folder / 'store.test.js').read_text())
+        run(chrome, server, work, profile, 'city identity and delivery order', action=CHECK,
+            observe=OBSERVE, before=TRACE, after=(folder / 'city.test.js').read_text())
     source = folder / 'search-state.nx'
     source.write_text(source.read_text().replace('@Scoped(SearchScope)', ''))
     cli(sdk, work, 'build')

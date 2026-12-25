@@ -150,8 +150,8 @@ class TemplateForms {
         if (g.importedFile(file, model) != g.importedFile(f, model)) { read = -1; }
         if (read < 0) { return t.fail(key, "expected Selector returning " + model); }
         if (write < 0) { return t.fail(key, "expected Action for " + model); }
-        t.bind(i, key, file, read, model);
-        t.bind(i, key, file, write, model);
+        t.bind("selector", i, key, file, read, model);
+        t.bind("action", i, key, file, write, "void");
         return true;
       }
     }

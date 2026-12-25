@@ -1,3 +1,6 @@
+import { WebPart } from '../template/web-part.nx';
+import { HtmlPart } from '../template/html-part.nx';
+import { UiNode } from '../template/ui-node.nx';
 import { RenderPlatform } from '../semantic/di/render-platform.nx';
 import { HtmlViews } from '../codegen/html/html-views.nx';
 import { ConstantBranches } from '../ir/constant-branches.nx';
@@ -5,8 +8,7 @@ import { RouteTarget } from '../source/route-target.nx';
 import { ViewPlan } from '../template/view-plan.nx';
 import { ViewType } from '../template/view-type.nx';
 import { ViewBinding } from '../template/view-binding.nx';
-import { ViewPart } from '../template/view-part.nx';
-import { TemplateUse } from '../template/template-use.nx';
+import { UiExpression } from '../template/ui-expression.nx';
 import { Templates } from '../template/templates.nx';
 import { DependencyContract } from '../semantic/effects/dependency-contract.nx';
 import { CheckedEffects } from '../semantic/effects/checked-effects.nx';
@@ -171,7 +173,8 @@ class FrontEnd {
     let result = -1;
     let preserve = false;
     let views = new ViewPlan { projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
-      parts: new List<ViewPart> {}, uses: new List<TemplateUse> {}, active: new List<int> {}, root: -1, shell: -1, table: -1, outlet: 0 };
+      nodes: new List<UiNode> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
+      uses: new List<UiExpression> {}, active: new List<int> {}, root: -1, shell: -1, table: -1, outlet: 0 };
     if (check) {
       let contracts = new List<DependencyContract> {};
       let js = this.config.javascript(options);

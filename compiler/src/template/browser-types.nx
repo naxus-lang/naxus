@@ -1,3 +1,5 @@
+import { TemplateTree } from './template-tree.nx';
+import { WebPart } from './web-part.nx';
 // The packaged browser schema is read only when a component is present.
 object BrowserTypes {
   private schema: string;
@@ -32,5 +34,44 @@ object BrowserTypes {
     let ty = this.lookup(kind, tag, name);
     if (ty != "") { return ty; }
     return this.lookup(kind, "*", name);
+  }
+
+  eventField(ty: string, name: string): string {
+    if (name == "type") {
+      if (ty == "InputEvent") { return "string"; }
+      if (ty == "MouseEvent") { return "string"; }
+    }
+    return "";
+  }
+
+  operation(tree: TemplateTree, i: int, name: string, target: int): string {
+    if (target >= 0) { return ""; }
+    let p = tree.part(i);
+    if (p.kind == "attribute") { return "nxAttribute"; }
+    if (p.kind == "twoWay") { return "nxInput"; }
+    if (p.kind == "property") {
+      if (name == "storeForm") { return "nxConnect"; }
+      if (name == "formGroup") { return "nxGroup"; }
+      if (name == "formControl") { return "nxControl"; }
+      if (name == "routerLink") { return "nxLink"; }
+      if (name == "routerParams") { return "params"; }
+      if (name == "value") {
+        if (tree.attribute(p.owner, "event", "valueChange") >= 0) { return "nxInput"; }
+      }
+      return "nxProperty";
+    }
+    if (p.kind == "event") {
+      if (name == "valueChange") { return "commit"; }
+      if (name == "submit") { return "submit"; }
+      return "nxListen";
+    }
+    if (p.kind == "fixed") { if (name == "formControlName") { return "nxControl"; } }
+    return "";
+  }
+
+  lower(tree: TemplateTree, i: int, name: string, target: int): WebPart {
+    let numbered = false;
+    if (tree.part(i).kind == "element") { numbered = "|input|form|button|".contains("|" + name + "|"); }
+    return new WebPart { operation: this.operation(tree, i, name, target), eventType: tree.eventType(i), numbered: numbered };
   }
 }

@@ -63,7 +63,7 @@ class TemplateChecker {
         return false;
       }
     }
-    plan.save(f, tree, children);
+    plan.save(f, tree, children, browser);
     return true;
   }
 
@@ -176,7 +176,7 @@ class TemplateChecker {
             if (g.route(route).params >= 0) {
               if (t.attribute(p.owner, "property", "routerParams") < 0) { return t.fail(p.value, "missing routerParams"); }
             }
-            t.bindRange(i, p.value, p.valueEnd, f, route, "route");
+            t.bindRange("route", i, p.value, p.valueEnd, f, route, "route");
             return true;
           }
           if (name == "routerParams") {

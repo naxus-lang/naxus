@@ -1,11 +1,13 @@
 import { TemplatePart } from './template-part.nx';
-import { TemplateUse } from './template-use.nx';
+import { UiExpression } from './ui-expression.nx';
 
 object TemplateTree {
   private file: int;
   private text: string;
   private parts: List<TemplatePart>;
-  private uses: List<TemplateUse>;
+  private uses: List<UiExpression>;
+  private argument: int;
+  private eventTypes: List<string>;
   private pos: int;
   private limit: int;
   private reason: string;
@@ -20,6 +22,38 @@ object TemplateTree {
     }
     return -1;
   }
+  role(i: int, name: string, tag: string, child: int, target: int): string {
+    let kind = this.parts[i].kind;
+    if (kind == "element") {
+      if (child >= 0) { return "child"; }
+      if ("|h1|h2|h3|h4|h5|h6|".contains("|" + name + "|")) { return "heading"; }
+      if (name == "p") { return "paragraph"; }
+      if (name == "ul") { return "list"; }
+      if (name == "ol") { return "list"; }
+      if (name == "li") { return "item"; }
+      if (name == "input") {
+        let k = this.attribute(i, "fixed", "type");
+        if (k < 0) { return "textInput"; }
+        if (this.value(k) == "text") { return "textInput"; }
+      }
+      if (name == "label") { return "label"; }
+      if (name == "button") { return "button"; }
+      return "element";
+    }
+    if (target >= 0) {
+      if (kind == "event") { return "output"; }
+      if (kind == "twoWay") { return "twoWay"; }
+      if (kind != "literal") { return "input"; }
+    }
+    if (kind == "event") {
+      if (name == "valueChange") { return "commit"; }
+      if (tag == "input") { if (name == "input") { return "edit"; } }
+      if (tag == "button") { if (name == "click") { return "activate"; } }
+    }
+    if (kind == "property") { if (name == "value") { return "writeValue"; } }
+    return kind;
+  }
+
   id(): int { return this.file; }
   count(): int { return this.parts.length(); }
   part(i: int): TemplatePart { return this.parts[i]; }
@@ -36,13 +70,26 @@ object TemplateTree {
     this.parts[i] = new TemplatePart { kind: p.kind, owner: p.owner, start: p.start, end: this.pos,
       key: p.key, keyEnd: p.keyEnd, value: p.value, valueEnd: p.valueEnd };
   }
-  bind(i: int, start: int, file: int, decl: int, ty: string): void {
-    this.bindRange(i, start, this.pos, file, decl, ty);
+  event(i: int, ty: string): void {
+    for (; this.eventTypes.length() < i; ) { this.eventTypes.add(""); }
+    this.eventTypes.add(ty);
   }
-  bindRange(i: int, start: int, end: int, file: int, decl: int, ty: string): void {
-    this.uses.add(new TemplateUse { part: i, start: start, end: end, source: file, declaration: decl, typeName: ty });
+  eventType(i: int): string {
+    if (i >= this.eventTypes.length()) { return ""; }
+    return this.eventTypes[i];
   }
-  use(i: int): TemplateUse { return this.uses[i]; }
+  bind(kind: string, i: int, start: int, file: int, decl: int, ty: string): void {
+    // Form directives can resolve the complete value without advancing the cursor.
+    let end = this.pos;
+    if (end == start) { end = this.parts[i].valueEnd; }
+    this.bindRange(kind, i, start, end, file, decl, ty);
+  }
+  bindRange(kind: string, i: int, start: int, end: int, file: int, decl: int, ty: string): void {
+    this.uses.add(new UiExpression { kind: kind, token: this.text.substring(start, end), argument: this.argument,
+      part: i, start: start, end: end, source: file, declaration: decl, typeName: ty });
+    if (kind == "separator") { this.argument = this.argument + 1; }
+  }
+  use(i: int): UiExpression { return this.uses[i]; }
   useCount(): int { return this.uses.length(); }
   cursor(): int { return this.pos; }
   message(): string { return this.reason; }
@@ -53,6 +100,7 @@ object TemplateTree {
   }
   range(start: int, end: int): void {
     this.pos = start;
+    this.argument = 0;
     this.limit = end;
     this.reason = "";
   }

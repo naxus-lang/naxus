@@ -12,7 +12,7 @@ class TemplateExpressions {
     if (ty.startsWith("FormGroup:")) {
       if (name == "controls") {
         let controls = "Controls:" + ty.substring(10, ty.length());
-        t.bind(i, start, -1, -1, controls);
+        t.bind("form", i, start, -1, -1, controls);
         return controls;
       }
     }
@@ -23,31 +23,36 @@ class TemplateExpressions {
           let field = g.nodeAt(source, k).right;
           if (g.wordAt(source, field) == name) {
             let kind = "FormControl:" + g.wordAt(source, g.nodeAt(source, field).left);
-            t.bind(i, start, source, field, kind);
+            t.bind("control", i, start, source, field, kind);
             return kind;
           }
         }
       }
     }
     if (ty.startsWith("FormControl:")) {
-      if (name == "error") { t.bind(i, start, -1, -1, "string"); return "string"; }
+      if (name == "error") { t.bind("form", i, start, -1, -1, "string"); return "string"; }
     }
     let form = ty.startsWith("FormGroup:");
     if (ty.startsWith("FormControl:")) { form = true; }
     if (form) {
-      if ("|valid|invalid|dirty|touched|disabled|".contains("|" + name + "|")) { t.bind(i, start, -1, -1, "boolean"); return "boolean"; }
+      if ("|valid|invalid|dirty|touched|disabled|".contains("|" + name + "|")) { t.bind("form", i, start, -1, -1, "boolean"); return "boolean"; }
       if (name == "value") {
         let result = ty.substring(ty.indexOf(":") + 1, ty.length());
-        t.bind(i, start, -1, -1, result);
+        t.bind("form", i, start, -1, -1, result);
         return result;
       }
     }
     if (ty.startsWith("#")) {
       let property = browser.target("property", ty.substring(1, ty.length()), name);
-      if (property != "") { t.bind(i, start, -1, -1, property); return property; }
+      if (property != "") {
+        let operation = "property";
+        if (name == "value") { operation = "readCurrent"; }
+        t.bind(operation, i, start, -1, -1, property);
+        return property;
+      }
     } else {
-      if (ty == "InputEvent") { if (name == "type") { t.bind(i, start, -1, -1, "string"); return "string"; } }
-      if (ty == "MouseEvent") { if (name == "type") { t.bind(i, start, -1, -1, "string"); return "string"; } }
+      let payload = browser.eventField(ty, name);
+      if (payload != "") { t.bind("eventField", i, start, -1, -1, payload); return payload; }
       let target = g.importedFile(f, ty);
       if (target >= 0) {
         let root = g.nodeAt(target, g.declarationRoot(target));
@@ -58,7 +63,7 @@ class TemplateExpressions {
             if (item.kind == NodeKind.Property) {
               if (g.wordAt(target, n) == name) {
                 let result = this.types.typeName(g.source(target), g.tokens(target), g.nodes(target), item.left);
-                if (result != "") { t.bind(i, start, target, n, result); return result; }
+                if (result != "") { t.bind("member", i, start, target, n, result); return result; }
               }
             }
           }
@@ -74,7 +79,7 @@ class TemplateExpressions {
     let start = t.cursor();
     if (t.digit()) {
       for (; t.digit(); ) { t.step(); }
-      t.bind(i, start, -1, -1, "int");
+      t.bind("literal", i, start, -1, -1, "int");
       return "int";
     }
     let quote = t.code();
@@ -87,14 +92,14 @@ class TemplateExpressions {
         t.step();
       }
       t.step();
-      t.bind(i, start, -1, -1, "string");
+      t.bind("literal", i, start, -1, -1, "string");
       return "string";
     }
     let ty = "";
     if (t.take("$event")) {
       if (eventType == "") { t.fail(start, "$event is only available in events"); return ""; }
       ty = eventType;
-      t.bind(i, start, -1, -1, ty);
+      t.bind("payload", i, start, -1, -1, ty);
     } else {
       let explicit = t.take("this.");
       if (explicit) { start = t.cursor(); }
@@ -105,7 +110,7 @@ class TemplateExpressions {
         if (name == "false") { ty = "boolean"; }
       }
       if (ty == "") { ty = scope.resolve(t, i, start, name, explicit); }
-      else { t.bind(i, start, -1, -1, ty); }
+      else { t.bind("literal", i, start, -1, -1, ty); }
     }
     if (ty == "") { return ""; }
     for (; t.take("."); ) {
@@ -132,7 +137,7 @@ class TemplateExpressions {
     } else {
       if (left.startsWith("List:")) { t.fail(op, "cannot compare lists"); return ""; }
     }
-    t.bind(i, op, -1, -1, "operator");
+    t.bind("compare", i, op, -1, -1, "boolean");
     t.skip();
     let start = t.cursor();
     let right = this.operand(g, f, t, i, scope, browser, eventType);
@@ -142,6 +147,7 @@ class TemplateExpressions {
   }
 
   handler(g: SourceGraph, f: int, t: TemplateTree, i: int, scope: TemplateScope, browser: BrowserTypes, ty: string): boolean {
+    t.event(i, ty);
     t.take("this.");
     let start = t.cursor();
     let name = t.word(false);
@@ -165,7 +171,7 @@ class TemplateExpressions {
         }
         args = args + arg + "/";
         more = t.take(",");
-        if (more) { t.bind(i, t.cursor() - 1, -1, -1, "operator"); }
+        if (more) { t.bind("separator", i, t.cursor() - 1, -1, -1, "void"); }
       }
       if (t.expect(")") == false) { return false; }
     }

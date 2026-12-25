@@ -1,0 +1,15 @@
+// Declaration is a node in source, or a reference/row in the template itself.
+// A node's range is an ordered, typed expression stream. Member operations
+// consume the previous value. A comparison separates its two member chains.
+// Argument numbers are zero-based. The call carries the resolved overload.
+struct UiExpression {
+  kind: string;
+  token: string;
+  argument: int;
+  part: int;
+  start: int;
+  end: int;
+  source: int;
+  declaration: int;
+  typeName: string;
+}

@@ -1,7 +1,14 @@
+import { BrowserTypes } from './browser-types.nx';
+import { WebPart } from './web-part.nx';
+import { HtmlPart } from './html-part.nx';
+import { UiNode } from './ui-node.nx';
+import { ViewBinding } from './view-binding.nx';
+import { ViewType } from './view-type.nx';
+import { ViewPlan } from './view-plan.nx';
 import { Test, Expect } from '@naxus/test';
 import { TemplateTree } from './template-tree.nx';
 import { TemplatePart } from './template-part.nx';
-import { TemplateUse } from './template-use.nx';
+import { UiExpression } from './ui-expression.nx';
 import { TemplateParser } from './template-parser.nx';
 
 class TemplateParserTest {
@@ -11,7 +18,8 @@ class TemplateParserTest {
   ranges() {
     let text = '<ul>@for (city of results; track city.id) {<li>京𠮷{{ city.name }}</li>}</ul>';
     let tree = new TemplateTree { file: 3, text: text, parts: new List<TemplatePart> {},
-      uses: new List<TemplateUse> {}, pos: 0, limit: text.length(), reason: "", offset: 0 };
+      uses: new List<UiExpression> {}, argument: 0, eventTypes: new List<string> {},
+      pos: 0, limit: text.length(), reason: "", offset: 0 };
     Expect.equal(this.parser.parse(tree), true);
     Expect.equal(tree.count(), 6);
     Expect.equal(tree.part(0).end, text.length());
@@ -28,7 +36,8 @@ class TemplateParserTest {
   targets() {
     let text = '<input #term [value]=" query " (input)="search(term.value)">';
     let tree = new TemplateTree { file: 4, text: text, parts: new List<TemplatePart> {},
-      uses: new List<TemplateUse> {}, pos: 0, limit: text.length(), reason: "", offset: 0 };
+      uses: new List<UiExpression> {}, argument: 0, eventTypes: new List<string> {},
+      pos: 0, limit: text.length(), reason: "", offset: 0 };
     Expect.equal(this.parser.parse(tree), true);
     Expect.equal(tree.name(1), "term");
     Expect.equal(tree.name(2), "value");
@@ -37,5 +46,68 @@ class TemplateParserTest {
     Expect.equal(tree.value(3), "search(term.value)");
     Expect.equal(tree.part(3).owner, 0);
     Expect.equal(tree.part(3).end, text.length() - 1);
+  }
+
+  @Test("project checked nodes without losing ownership, source ranges or event arguments")
+  projection() {
+    let text = '<p id="京𠮷">@if (count > 0) {<input #q (input)="edit(q.value, count)">}</p>';
+    let tree = new TemplateTree { file: 9, text: text, parts: new List<TemplatePart> {},
+      uses: new List<UiExpression> {}, argument: 0, eventTypes: new List<string> {},
+      pos: 0, limit: text.length(), reason: "", offset: 0 };
+    Expect.equal(this.parser.parse(tree), true);
+    let plan = new ViewPlan { projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
+      nodes: new List<UiNode> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
+      uses: new List<UiExpression> {}, active: new List<int> {}, root: -1, shell: -1, table: -1, outlet: 0 };
+    let children = new List<int> {};
+    for (let i = 0; i < tree.count(); i = i + 1) { children.add(-1); }
+    let test = tree.part(2).value;
+    tree.bindRange("field", 2, test, test + 5, 7, 25, "int");
+    tree.bindRange("compare", 2, test + 6, test + 7, -1, -1, "boolean");
+    tree.bindRange("literal", 2, test + 8, test + 9, -1, -1, "int");
+    let call = tree.part(5).value;
+    tree.event(5, "InputEvent");
+    tree.bindRange("reference", 5, call + 5, call + 6, 9, 4, "#input");
+    tree.bindRange("readCurrent", 5, call + 7, call + 12, -1, -1, "string");
+    tree.bindRange("separator", 5, call + 12, call + 13, -1, -1, "void");
+    tree.bindRange("field", 5, call + 14, call + 19, 7, 25, "int");
+    tree.bindRange("call", 5, call, call + 4, 7, 31, "void");
+    let browser = new BrowserTypes { schema: "" };
+    plan.save(7, tree, children, browser);
+    Expect.equal(plan.length(), tree.count());
+    for (let i = 0; i < tree.count(); i = i + 1) {
+      let p = plan.part(i);
+      let n = plan.node(i);
+      let raw = tree.part(i);
+      Expect.equal(p.index, i);
+      Expect.equal(p.file, 7);
+      Expect.equal(p.html, 9);
+      Expect.equal(p.kind, raw.kind);
+      Expect.equal(p.owner, raw.owner);
+      Expect.equal(p.start, raw.value);
+      Expect.equal(p.name, tree.name(i));
+      Expect.equal(p.value, tree.value(i));
+      Expect.equal(text.substring(n.key, n.keyEnd), p.name);
+      Expect.equal(text.substring(n.value, n.valueEnd), p.value);
+      Expect.equal(n.start, raw.start);
+      Expect.equal(n.end, raw.end);
+      for (let j = p.first; j < p.limit; j = j + 1) {
+        let u = plan.use(j);
+        Expect.equal(u.part, i);
+        Expect.equal(text.substring(u.start, u.end), u.token);
+      }
+    }
+    Expect.equal(plan.node(0).role, "paragraph");
+    Expect.equal(plan.htmlPart(1).value, "京𠮷");
+    Expect.equal(plan.use(1).typeName, "boolean");
+    Expect.equal(plan.node(3).role, "textInput");
+    Expect.equal(plan.webPart(3).numbered, true);
+    Expect.equal(plan.node(5).lifetime, 2);
+    Expect.equal(plan.node(5).role, "edit");
+    Expect.equal(plan.webPart(5).operation, "nxListen");
+    Expect.equal(plan.webPart(5).eventType, "InputEvent");
+    Expect.equal(plan.use(plan.node(5).handler).declaration, 31);
+    Expect.equal(plan.use(3).declaration, 4);
+    Expect.equal(plan.use(4).argument, 0);
+    Expect.equal(plan.use(6).argument, 1);
   }
 }

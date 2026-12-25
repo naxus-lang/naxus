@@ -37,7 +37,9 @@ object TemplateScope {
         let entry = this.names[j];
         if (entry.scope == owner) {
           if (entry.name == name) {
-            t.bind(i, start, entry.file, entry.node, entry.typeName);
+            let kind = "field";
+            if (entry.scope != -2) { kind = t.part(entry.node).kind; }
+            t.bind(kind, i, start, entry.file, entry.node, entry.typeName);
             return entry.typeName;
           }
         }
@@ -59,7 +61,7 @@ object TemplateScope {
         matches = matches + 1;
         candidate = item.typeName;
         if (candidate == args + "void") {
-          t.bindRange(i, start, end, item.file, item.node, "void");
+          t.bindRange("call", i, start, end, item.file, item.node, "void");
           return true;
         }
         if (candidate.startsWith(args)) {

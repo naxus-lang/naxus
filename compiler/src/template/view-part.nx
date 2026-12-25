@@ -9,6 +9,7 @@ struct ViewPart {
   value: string;
   child: int;
   start: int;
+  handler: int;
   first: int;
   limit: int;
 }

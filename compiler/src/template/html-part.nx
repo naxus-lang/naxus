@@ -1,0 +1,7 @@
+// Original spelling, including fixed attributes and whitespace. Dynamic
+// values refer to the expression range of the corresponding UiNode.
+struct HtmlPart {
+  kind: string;
+  name: string;
+  value: string;
+}

@@ -12,7 +12,7 @@ import { Diagnostics } from '../diagnostic/diagnostics.nx';
 import { ComponentFields } from './component-fields.nx';
 import { TemplateTree } from './template-tree.nx';
 import { TemplatePart } from './template-part.nx';
-import { TemplateUse } from './template-use.nx';
+import { UiExpression } from './ui-expression.nx';
 import { BrowserTypes } from './browser-types.nx';
 import { TemplateParser } from './template-parser.nx';
 import { TemplateChecker } from './template-checker.nx';
@@ -106,7 +106,8 @@ class Templates {
     let file = g.attachTemplate(f, path, text);
     if (g.tracing()) { console.log("template", path, this.host.info("digest", text)); }
     let tree = new TemplateTree { file: file, text: text, parts: new List<TemplatePart> {},
-      uses: new List<TemplateUse> {}, pos: 0, limit: text.length(), reason: "", offset: 0 };
+      uses: new List<UiExpression> {}, argument: 0, eventTypes: new List<string> {},
+      pos: 0, limit: text.length(), reason: "", offset: 0 };
     if (this.parser.parse(tree) == false) {
       this.diagnostics.error(g, file, tree.location(), tree.message());
       return false;

@@ -1,0 +1,7 @@
+// DOM operation and event payload selected by the Web checker. A claimed
+// element uses the component file and local index as its hydration key.
+struct WebPart {
+  operation: string;
+  eventType: string;
+  numbered: boolean;
+}

@@ -1,0 +1,9 @@
+import { AppRoutes } from './app-routes.nx';
+import { HomeRoute } from '../features/home/home-route.nx';
+
+@Component({
+  selector: "app-root",
+  templateUrl: "./app.html",
+  routes: AppRoutes
+})
+class AppComponent {}

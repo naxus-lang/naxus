@@ -1,0 +1,26 @@
+<h1>{{ slug }}</h1>
+<p role="status">{{ message }}</p>
+@if (version > 0) {
+  <p>編集中の版 {{ version }}</p>
+  <label>タイトル<input id="title" [(value)]="title" [disabled]="busy"></label>
+  <label>概要<input id="description" [(value)]="description" [disabled]="busy"></label>
+  <label>本文<textarea id="body" [(value)]="body" [disabled]="busy"></textarea></label>
+  @if (conflict) {
+    <section>
+      <h2>最新版 {{ latestVersion }}</h2>
+      <h3>{{ latestTitle }}</h3>
+      <p>{{ latestDescription }}</p>
+      <pre>{{ latestBody }}</pre>
+      <button type="button" (click)="useLatest()">下書きを破棄して最新版を使う</button>
+      <button type="button" (click)="keepDraft()">最新版を基に下書きの編集を続ける</button>
+    </section>
+  } @else {
+    @if (uncertain) {
+      <button type="button" [disabled]="busy" (click)="load()">保存結果を再取得</button>
+    } @else {
+      <button type="button" [disabled]="busy" (click)="save()">保存</button>
+    }
+  }
+} @else {
+  <button type="button" [disabled]="busy" (click)="load()">再取得</button>
+}

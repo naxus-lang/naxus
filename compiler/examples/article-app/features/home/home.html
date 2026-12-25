@@ -1,0 +1,8 @@
+<h1>記事一覧</h1>
+<p>{{ message }}</p>
+<ul>
+  @for (article of articles; track article.slug) {
+    <li><a [routerLink]="ArticleRoute" [routerParams]="article">{{ article.slug }}</a></li>
+  }
+</ul>
+<button type="button" (click)="reload()">一覧を再取得</button>

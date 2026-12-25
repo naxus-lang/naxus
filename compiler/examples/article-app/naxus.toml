@@ -1,0 +1,5 @@
+name = "article-app"
+version = "0.1.0"
+type = "application"
+target = "js"
+entry = "main.nx"

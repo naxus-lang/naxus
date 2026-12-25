@@ -1,0 +1,175 @@
+import { ActivatedRoute } from '@naxus/router/activated-route';
+import { HttpClient } from '@naxus/browser/http-client';
+import { Store } from '@naxus/store/store';
+import { ArticleRoute } from './article-route.nx';
+import { ArticleParams } from './article-params.nx';
+import { ArticleScope } from './article-scope.nx';
+import { ArticleState } from './article-state.nx';
+import { Snapshot } from './snapshot.nx';
+
+@Component({ selector: "app-article", scope: ArticleScope, templateUrl: "./article.html" })
+class ArticleComponent {
+  slug: string = "";
+  title: string = "";
+  description: string = "";
+  body: string = "";
+  version: int = 0;
+  latestTitle: string = "";
+  latestDescription: string = "";
+  latestBody: string = "";
+  latestVersion: int = 0;
+  ticket: int = 0;
+  busy: boolean = false;
+  uncertain: boolean = false;
+  conflict: boolean = false;
+  message: string = "";
+
+  constructor(private route: ActivatedRoute<ArticleRoute>, private http: HttpClient, private store: Store<ArticleState>) {}
+
+  onInit(): void {
+    this.slug = this.route.params.slug;
+    this.store.select(ArticleState.savedTitle).subscribe(this, t => this.setTitle(t));
+    this.store.select(ArticleState.savedDescription).subscribe(this, d => this.setDescription(d));
+    this.store.select(ArticleState.savedBody).subscribe(this, b => this.setBody(b));
+    this.store.select(ArticleState.savedVersion).subscribe(this, v => this.setVersion(v));
+    this.load();
+  }
+
+  setTitle(value: string): void { this.latestTitle = value; }
+  setDescription(value: string): void { this.latestDescription = value; }
+  setBody(value: string): void { this.latestBody = value; }
+  setVersion(value: int): void { this.latestVersion = value; }
+
+  load(): void {
+    if (this.busy == false) {
+      this.busy = true;
+      this.message = "取得中";
+      this.ticket = this.http.request("GET", "/api/articles/" + this.http.segment(this.slug), "", this.loaded);
+    }
+  }
+
+  valid(): boolean {
+    let t = this.ticket;
+    if (this.http.count(t) != 1) { return false; }
+    if (this.http.kind(t, 0, "slug") != "string") { return false; }
+    if (this.http.text(t, 0, "slug") != this.slug) { return false; }
+    if (this.http.kind(t, 0, "version") != "int") { return false; }
+    if (this.http.integer(t, 0, "version") < 1) { return false; }
+    if (this.http.kind(t, 0, "title") != "string") { return false; }
+    if (this.http.kind(t, 0, "description") != "string") { return false; }
+    if (this.http.kind(t, 0, "body") != "string") { return false; }
+    return true;
+  }
+
+  receive(): void {
+    let t = this.ticket;
+    this.store.dispatch(new Snapshot {
+      title: this.http.text(t, 0, "title"),
+      description: this.http.text(t, 0, "description"),
+      body: this.http.text(t, 0, "body"),
+      version: this.http.integer(t, 0, "version")
+    });
+  }
+
+  useLatest(): void {
+    this.title = this.latestTitle;
+    this.description = this.latestDescription;
+    this.body = this.latestBody;
+    this.version = this.latestVersion;
+    this.conflict = false;
+    this.message = "取得済み";
+  }
+
+  matches(): boolean {
+    if (this.title != this.latestTitle) { return false; }
+    if (this.description != this.latestDescription) { return false; }
+    if (this.body != this.latestBody) { return false; }
+    return true;
+  }
+
+  loaded(): void {
+    this.busy = false;
+    if (this.valid()) {
+      this.receive();
+      this.uncertain = false;
+      if (this.version == 0) {
+        this.useLatest();
+      } else {
+        if (this.latestVersion == this.version) {
+          this.message = "更新は未反映です。再保存できます";
+        } else {
+          this.conflict = true;
+          this.message = "競合しています。最新版を確認してください";
+          if (this.latestVersion == this.version + 1) {
+            if (this.matches()) {
+              this.useLatest();
+              this.message = "保存内容と最新版の一致を確認しました";
+            }
+          }
+        }
+      }
+    } else {
+      this.message = "取得できません。接続を確認してください";
+      if (this.http.status(this.ticket) == 404) { this.message = "記事が見つかりません"; }
+    }
+  }
+
+  keepDraft(): void {
+    this.version = this.latestVersion;
+    this.conflict = false;
+    this.message = "最新版を基に下書きを確認してから保存してください";
+  }
+
+  payload(): string {
+    return "{" + this.http.quote("slug") + ":" + this.http.quote(this.slug)
+      + "," + this.http.quote("title") + ":" + this.http.quote(this.title)
+      + "," + this.http.quote("description") + ":" + this.http.quote(this.description)
+      + "," + this.http.quote("body") + ":" + this.http.quote(this.body)
+      + "," + this.http.quote("version") + ":" + this.http.decimal(this.version) + "}";
+  }
+
+  canSave(): boolean {
+    if (this.busy) { return false; }
+    if (this.uncertain) { return false; }
+    if (this.conflict) { return false; }
+    if (this.version == 0) { return false; }
+    return true;
+  }
+
+  save(): void {
+    if (this.canSave()) {
+      if (this.title == "") {
+        this.message = "タイトルを入力してください";
+      } else {
+        this.busy = true;
+        this.message = "保存中";
+        this.ticket = this.http.request("POST", "/api/articles/update", this.payload(), this.saved);
+      }
+    }
+  }
+
+  saved(): void {
+    this.busy = false;
+    this.uncertain = true;
+    this.message = "保存結果が不明です。再取得してください";
+    let status = this.http.status(this.ticket);
+    if (status == 400) {
+      this.uncertain = false;
+      this.message = "入力が拒否されました";
+    }
+    if (status == 409) { this.load(); }
+    if (status == 500) { this.message = "更新エラーです。再取得してください"; }
+    if (status == 200) {
+      if (this.valid()) {
+        this.receive();
+        if (this.latestVersion == this.version + 1) {
+          if (this.matches()) {
+            this.uncertain = false;
+            this.version = this.latestVersion;
+            this.message = "保存しました";
+          }
+        }
+      }
+    }
+  }
+}

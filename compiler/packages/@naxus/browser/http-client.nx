@@ -1,0 +1,32 @@
+// Same-origin JSON requests. Response fields live only during done().
+class HttpClient {
+  @JsRuntime(nxHttpRequest)
+  request(method: string, url: string, body: string, done: JsHandler): int {}
+
+  @JsRuntime(nxHttpCancel)
+  cancel(ticket: int): void {}
+
+  @JsRuntime(nxHttpStatus)
+  status(ticket: int): int {}
+
+  @JsRuntime(nxHttpCount)
+  count(ticket: int): int {}
+
+  @JsRuntime(nxHttpText)
+  text(ticket: int, row: int, key: string): string {}
+
+  @JsRuntime(nxHttpInt)
+  integer(ticket: int, row: int, key: string): int {}
+
+  @JsRuntime(nxHttpKind)
+  kind(ticket: int, row: int, key: string): string {}
+
+  @JsRuntime(nxHttpQuote)
+  quote(value: string): string {}
+
+  @JsRuntime(nxHttpDecimal)
+  decimal(value: int): string {}
+
+  @JsRuntime(nxHttpSegment)
+  segment(value: string): string {}
+}

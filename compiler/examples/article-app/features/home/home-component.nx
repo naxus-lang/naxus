@@ -1,0 +1,36 @@
+import { HttpClient } from '@naxus/browser/http-client';
+import { ArticleRoute } from '../article/article-route.nx';
+import { ArticleParams } from '../article/article-params.nx';
+
+@Component({ selector: "app-home", templateUrl: "./home.html" })
+class HomeComponent {
+  ticket: int = 0;
+  message: string = "読み込み中";
+  articles: List<ArticleParams> = new List<ArticleParams> {};
+
+  constructor(private http: HttpClient) {}
+
+  onInit(): void { this.reload(); }
+
+  reload(): void {
+    this.http.cancel(this.ticket);
+    this.ticket = this.http.request("GET", "/api/articles", "", this.loaded);
+  }
+
+  loaded(): void { this.read(); }
+
+  read(): int {
+    let count = this.http.count(this.ticket);
+    this.message = "一覧を取得できませんでした";
+    if (count < 0) { return 0; }
+    let rows = new List<ArticleParams> {};
+    for (let i = 0; i < count; i = i + 1) {
+      if (this.http.kind(this.ticket, i, "slug") != "string") { return 0; }
+      rows.add(new ArticleParams { slug: this.http.text(this.ticket, i, "slug") });
+    }
+    this.articles = rows;
+    this.message = "記事はありません";
+    if (count > 0) { this.message = ""; }
+    return 1;
+  }
+}

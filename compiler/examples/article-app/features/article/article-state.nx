@@ -1,0 +1,35 @@
+import { Scoped } from '@naxus/di/scoped';
+import { State } from '@naxus/store/state';
+import { Action } from '@naxus/store/action';
+import { Selector } from '@naxus/store/selector';
+import { ArticleScope } from './article-scope.nx';
+import { Snapshot } from './snapshot.nx';
+
+@State()
+@Scoped(ArticleScope)
+class ArticleState {
+  private title: string = "";
+  private description: string = "";
+  private body: string = "";
+  private version: int = 0;
+
+  @Action(Snapshot)
+  accept(row: Snapshot): void {
+    this.title = row.title;
+    this.description = row.description;
+    this.body = row.body;
+    this.version = row.version;
+  }
+
+  @Selector()
+  savedTitle(): string { return this.title; }
+
+  @Selector()
+  savedDescription(): string { return this.description; }
+
+  @Selector()
+  savedBody(): string { return this.body; }
+
+  @Selector()
+  savedVersion(): int { return this.version; }
+}

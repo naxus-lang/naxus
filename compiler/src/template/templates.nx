@@ -1,3 +1,4 @@
+import { CssParser } from './css-parser.nx';
 import { RouteChecks } from '../routing/route-checks.nx';
 import { ViewPlan } from './view-plan.nx';
 import { ViewType } from './view-type.nx';
@@ -26,7 +27,7 @@ class Templates {
     return "";
   }
 
-  metadata(g: SourceGraph, f: int, attr: int, root: int, plan: ViewPlan): string {
+  metadata(g: SourceGraph, f: int, attr: int, root: int, plan: ViewPlan, sheets: List<string>): string {
     let args = g.nodeAt(f, attr).left;
     let list = -1;
     if (args >= 0) { list = g.nodeAt(f, args).left; }
@@ -37,6 +38,7 @@ class Templates {
     if (obj.kind != NodeKind.Anonymous) { return this.fail(g, f, attr, "expected a metadata object"); }
     let seen = "|";
     let path = "";
+    let style = "";
     let selector = "";
     let scope = -1;
     let key = attr;
@@ -49,7 +51,6 @@ class Templates {
       if (seen.contains("|" + name + "|")) { return this.fail(g, f, n, "duplicate " + name); }
       seen = seen + name + "|";
       if (g.desktop()) {
-        if (name == "styleUrl") { return this.fail(g, f, n, "desktop CSS is unsupported"); }
         if (name == "routes") { return this.fail(g, f, n, "desktop routing is unsupported"); }
       }
       if (name == "routes") {
@@ -73,6 +74,18 @@ class Templates {
           selector = raw.substring(1, raw.length() - 1);
           if (this.valid(selector) == false) { return this.fail(g, f, n, "expected lowercase hyphenated selector"); }
         }
+        if (g.desktop()) {
+          if (name == "styleUrl") {
+            let css = raw.substring(1, raw.length() - 1);
+            if (css.startsWith("/")) { return this.fail(g, f, n, "expected a relative .css file"); }
+            if (css.endsWith(".css") == false) { return this.fail(g, f, n, "expected a relative .css file"); }
+            let folder = this.paths.parent(g.path(f));
+            let sheet = this.paths.canonical(folder + "/" + css);
+            if (sheet.startsWith(folder + "/") == false) { return this.fail(g, f, n, "missing or external desktop CSS " + css); }
+            if (this.host.exists(sheet) == false) { return this.fail(g, f, n, "missing desktop CSS " + css); }
+            style = sheet;
+          }
+        }
         if (name == "templateUrl") { path = raw.substring(1, raw.length() - 1); key = item.left; }
       }
     }
@@ -83,6 +96,7 @@ class Templates {
     let full = this.paths.canonical(dir + "/" + path);
     if (full.startsWith(dir + "/") == false) { return this.fail(g, f, key, "missing or external template " + path); }
     if (this.host.exists(full) == false) { return this.fail(g, f, key, "missing template " + path); }
+    sheets.add(style);
     plan.declare(new ViewType { file: f, name: g.wordAt(f, root), selector: selector, scope: scope, component: true });
     return full;
   }
@@ -122,6 +136,7 @@ class Templates {
 
   check(g: SourceGraph, js: boolean, packages: string, options: List<string>, plan: ViewPlan): boolean {
     let paths = new List<string> {};
+    let sheets = new List<string> {};
     let schemaPath = "/@naxus/browser/template.types";
     if (g.desktop()) { schemaPath = "/@naxus/desktop/template.types"; }
     let schema = "";
@@ -135,7 +150,7 @@ class Templates {
             if (g.nodeAt(f, wrapper.right).kind != NodeKind.Class) { this.fail(g, f, attr, "expected class"); return false; }
             if (g.nodeAt(f, wrapper.left).left >= 0) { this.fail(g, f, attr, "expected one component decorator"); return false; }
             if (schema == "") { schema = this.files.readText(packages + schemaPath); }
-            let path = this.metadata(g, f, attr, wrapper.right, plan);
+            let path = this.metadata(g, f, attr, wrapper.right, plan, sheets);
             if (path == "") { return false; }
             if (this.fields.check(g, f, wrapper.right, plan) == false) { return false; }
             paths.add(path);
@@ -148,6 +163,24 @@ class Templates {
       if (this.load(g, plan.item(k).file, paths[k], schema, options, plan) == false) { return false; }
     }
     if (g.desktop()) {
+      for (let i = 0; i < sheets.length(); i = i + 1) {
+        let path = sheets[i];
+        if (path != "") {
+          let input = path;
+          for (let j = 0; j < options.length(); j = j + 2) {
+            if (options[j] == "buffer/" + path) { input = options[j + 1]; }
+            if (options[j] == "/diagnostics") { console.log("source", path); }
+          }
+          let text = this.files.readText(input);
+          let file = g.attachSource(path, text);
+          if (g.tracing()) { console.log("template", path, this.host.info("digest", text)); }
+          let parser = new CssParser { text: text, pos: 0, error: 0, reason: "" };
+          if (parser.parse(plan, plan.item(i).file, file) == false) {
+            this.diagnostics.error(g, file, parser.location(), parser.message());
+            return false;
+          }
+        }
+      }
       if (this.scopes.check(g, plan) == false) { return false; }
       if (plan.entry() < 0) { this.diagnostics.error(g, 0, 0, "expected mount<Component>()"); return false; }
     }

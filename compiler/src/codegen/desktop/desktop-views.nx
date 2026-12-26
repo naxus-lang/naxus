@@ -1,3 +1,4 @@
+import { DesktopStyles } from './desktop-styles.nx';
 import { DesktopSymbols } from './desktop-symbols.nx';
 import { Literals } from '../llvm/literals.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
@@ -5,10 +6,10 @@ import { ViewPlan } from '../../template/view-plan.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { Diagnostics } from '../../diagnostic/diagnostics.nx';
 
-// Phase 1 accepts a fixed root and one child. Bind only explicitly supported
-// roles and typed operand shapes. In particular no Web operation is emitted.
+// One fixed root. Each direct child owns the slots of a distinct type.
+// Only explicitly supported roles and operand shapes reach the adapter.
 class DesktopViews {
-  constructor(private sym: DesktopSymbols, private literals: Literals, private diagnostics: Diagnostics) {}
+  constructor(private styles: DesktopStyles, private sym: DesktopSymbols, private literals: Literals, private diagnostics: Diagnostics) {}
 
   fail(g: SourceGraph, p: ViewPlan, i: int): string {
     let n = p.node(i);
@@ -130,7 +131,10 @@ class DesktopViews {
 
   render(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>, file: int, data: List<string>): string {
     let code = "define internal void @render" + this.sym.id(file) + "(ptr %c) uwtable { ";
-    let child = -1;
+    if (file != p.entry()) {
+      // Skip the entire subtree, including styles, while detached.
+      code = code + "%active = call i1 @ui_attached(ptr %c, i32 " + this.sym.id(file) + ") br i1 %active, label %draw, label %skip skip: ret void draw: ";
+    }
     let alternate = -1;
     let branched = false;
     for (let i = 0; i < p.length(); i = i + 1) {
@@ -147,13 +151,37 @@ class DesktopViews {
         if (role == "label") { kind = 3; }
         if (role == "textInput") { kind = 4; }
         if (role == "button") { kind = 5; }
-        if (kind > 0) { line = this.element(p, v, i, kind, data); }
+        if (role == "element") {
+          if (h.name != "div") { return this.fail(g, p, i); }
+          if (n.owner >= 0) { return this.fail(g, p, i); }
+          kind = 7;
+        }
+        if (parent == "element") {
+          if ("|fixed|literal|button|textInput|paragraph|".contains("|" + role + "|") == false) { return this.fail(g, p, i); }
+        }
+        if (kind > 0) {
+          line = this.element(p, v, i, kind, data);
+          if (line == "") { return this.fail(g, p, i); }
+          let style = this.styles.emit(g, p, i, parent, data);
+          if (style == "") { return ""; }
+          line = line + style;
+          if (parent == "element") {
+            data.add(this.literals.literal("@flexChild." + this.sym.id(i), "flex-child"));
+            line = line + "call void @ui_style(ptr %c, ptr @flexChild." + this.sym.id(i) + ", i32 1) ";
+          }
+        }
         if (role == "child") {
           if (file != p.entry()) { return this.fail(g, p, i); }
-          if (child >= 0) { return this.fail(g, p, i); }
           if (n.owner >= 0) { return this.fail(g, p, i); }
-          child = n.child;
-          line = "call void @render" + this.sym.id(child) + "(ptr %c) ";
+          for (let j = 0; j < i; j = j + 1) {
+            let prior = p.node(j);
+            if (prior.file == file) {
+              if (prior.role == "child") {
+                if (prior.child == n.child) { return this.fail(g, p, i); }
+              }
+            }
+          }
+          line = "call void @render" + this.sym.id(n.child) + "(ptr %c) ";
         }
         if (role == "if") {
           if (branched) { return this.fail(g, p, i); }
@@ -186,6 +214,9 @@ class DesktopViews {
           if ("|track|item|literal|".contains("|" + role + "|") == false) { return this.fail(g, p, i); }
         }
         if (role == "fixed") {
+          if (h.name == "class") {
+            if ("|element|button|textInput|heading|paragraph|label|".contains("|" + parent + "|")) { line = " "; }
+          }
           if (h.name == "type") { if (parent == "button") { if (h.value == "button") { line = " "; } } }
         }
         if (role == "attribute") { if (h.name == "data-query") { if (parent == "paragraph") { line = " "; } } }

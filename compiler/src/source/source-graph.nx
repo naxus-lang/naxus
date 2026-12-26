@@ -434,10 +434,14 @@ object SourceGraph {
     }
     return false;
   }
-  attachTemplate(owner: int, path: string, source: string): int {
+  attachSource(path: string, source: string): int {
     let id = this.paths.length();
     this.paths.add(path);
     this.sources.add(source);
+    return id;
+  }
+  attachTemplate(owner: int, path: string, source: string): int {
+    let id = this.attachSource(path, source);
     this.templateOwners.add(owner);
     let wrapper = this.declarationRoot(owner);
     this.allNodes[this.nodeStarts[owner] + wrapper] = this.nodeAt(owner, this.nodeAt(owner, wrapper).right);

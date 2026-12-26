@@ -1,5 +1,5 @@
-|element|label|input|button|p|ul|li|h1|
-|attribute|type|
+|element|div|label|input|button|p|ul|li|h1|
+|attribute|class|type|
 |property:input.value=string|
 |event:input.input=InputEvent|
 |event:button.click=MouseEvent|

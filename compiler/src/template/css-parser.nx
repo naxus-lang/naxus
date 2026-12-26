@@ -1,0 +1,132 @@
+import { CssRule } from './css-rule.nx';
+import { ViewPlan } from './view-plan.nx';
+
+object CssParser {
+  private text: string;
+  private pos: int;
+  private error: int;
+  private reason: string;
+
+  location(): int { return this.error; }
+  message(): string { return this.reason; }
+  fail(at: int, reason: string): boolean {
+    this.error = at;
+    this.reason = "desktop CSS: " + reason;
+    return false;
+  }
+  code(): int {
+    if (this.pos >= this.text.length()) { return -1; }
+    return this.text.codePointAt(this.pos);
+  }
+  step(): void { this.pos = this.pos + 1; }
+  space(): boolean {
+    for (; this.code() >= 0; ) {
+      let c = this.code();
+      if (c != 32) { if (c != 9) { if (c != 10) { if (c != 13) { if (c != 12) { return true; } } } } }
+      this.step();
+    }
+    return true;
+  }
+
+  nameChar(c: int): boolean {
+    if (c >= 97) { if (c <= 122) { return true; } }
+    if (c >= 65) { if (c <= 90) { return true; } }
+    if (c >= 48) { if (c <= 57) { return true; } }
+    if (c == 95) { return true; }
+    return c == 45;
+  }
+  word(): string {
+    let start = this.pos;
+    for (; this.nameChar(this.code()); ) { this.step(); }
+    return this.text.substring(start, this.pos);
+  }
+  number(raw: string, base: int): int {
+    if (raw == "") { return -1; }
+    let value = 0;
+    for (let i = 0; i < raw.length(); i = i + 1) {
+      let c = raw.codePointAt(i);
+      let digit = c - 48;
+      if (c >= 65) { digit = c - 55; }
+      if (c >= 97) { digit = c - 87; }
+      if (digit < 0) { return -1; }
+      if (digit >= base) { return -1; }
+      value = value * base + digit;
+      if (value > 16777215) { return -1; }
+    }
+    return value;
+  }
+  decode(key: string, raw: string): int {
+    if (key == "display") { if (raw == "flex") { return 1; } return -1; }
+    if (key == "overflow-y") {
+      if (raw == "auto") { return 1; }
+      if (raw == "scroll") { return 2; }
+      if (raw == "clip") { return 3; }
+      return -1;
+    }
+    if (key == "flex-direction") { if (raw == "row") { return 1; } if (raw == "column") { return 2; } return -1; }
+    if ("|flex-grow|flex-shrink|".contains("|" + key + "|")) { return this.number(raw, 10); }
+    if (key == "flex") { if (raw == "1") { return 1; } return -1; }
+    if (key == "font-family") { if (raw == "system-ui") { return 1; } return -1; }
+    if ("|color|background-color|".contains("|" + key + "|")) {
+      if (raw == "white") { return 16777215; }
+      if (raw == "black") { return 0; }
+      if (raw.startsWith("#")) { if (raw.length() == 7) { return this.number(raw.substring(1, 7), 16); } }
+      return -1;
+    }
+    let value = -1;
+    if (raw.endsWith("px")) { value = this.number(raw.substring(0, raw.length() - 2), 10); }
+    if (raw == "0") { value = 0; }
+    if (value > 4096) { return -1; }
+    if (value == 0) { if ("|width|height|font-size|".contains("|" + key + "|")) { return -1; } }
+    return value;
+  }
+
+  parse(plan: ViewPlan, owner: int, file: int): boolean {
+    this.space();
+    for (; this.code() >= 0; ) {
+      let start = this.pos;
+      let cls = this.code() == 46;
+      if (cls) { this.step(); }
+      let first = this.code();
+      let name = this.word();
+      if (name == "") { return this.fail(start, "unsupported selector"); }
+      if (first < 65) { return this.fail(start, "unsupported selector"); }
+      if (cls == false) {
+        if ("|div|input|button|h1|p|label|".contains("|" + name + "|") == false) { return this.fail(start, "unsupported selector"); }
+      }
+      let selector = this.text.substring(start, this.pos);
+      this.space();
+      if (this.code() != 123) { return this.fail(start, "unsupported selector"); }
+      this.step();
+      this.space();
+      for (; this.code() != 125; ) {
+        let at = this.pos;
+        if (this.code() < 0) { return this.fail(at, "expected }"); }
+        let key = this.word();
+        if ("|display|overflow-y|flex-direction|flex|flex-grow|flex-shrink|flex-basis|width|height|min-width|min-height|padding|gap|color|background-color|font-size|font-family|".contains("|" + key + "|") == false) {
+          return this.fail(at, "unsupported property " + key);
+        }
+        this.space();
+        if (this.code() != 58) { return this.fail(this.pos, "expected :"); }
+        this.step();
+        this.space();
+        let from = this.pos;
+        if (this.code() == 35) { this.step(); }
+        this.word();
+        let raw = this.text.substring(from, this.pos);
+        let value = this.decode(key, raw);
+        this.space();
+        if (value < 0) { return this.fail(from, "unsupported value for " + key); }
+        if (this.code() != 125) {
+          if (this.code() != 59) { return this.fail(from, "unsupported value for " + key); }
+          this.step();
+          this.space();
+        }
+        plan.style(new CssRule { owner: owner, source: file, offset: at, selector: selector, property: key, value: value });
+      }
+      this.step();
+      this.space();
+    }
+    return true;
+  }
+}

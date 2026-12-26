@@ -1,3 +1,4 @@
+import { CssRule } from './css-rule.nx';
 import { BrowserTypes } from './browser-types.nx';
 import { WebPart } from './web-part.nx';
 import { HtmlPart } from './html-part.nx';
@@ -16,6 +17,11 @@ object ViewPlan {
   project(method: string): void { this.projections.add(method); }
   projectionCount(): int { return this.projections.length(); }
   projection(i: int): string { return this.projections[i]; }
+
+  private rules: List<CssRule>;
+  style(rule: CssRule): void { this.rules.add(rule); }
+  ruleCount(): int { return this.rules.length(); }
+  rule(i: int): CssRule { return this.rules[i]; }
 
   private types: List<ViewType>;
   private bindings: List<ViewBinding>;

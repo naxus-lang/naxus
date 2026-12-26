@@ -1,0 +1,94 @@
+import { ViewPlan } from '../../template/view-plan.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+import { Literals } from '../llvm/literals.nx';
+import { DesktopSymbols } from './desktop-symbols.nx';
+
+// Only static selectors. Resolve once, with tag declarations before classes
+// and source order within each group. The adapter receives no selector text.
+class DesktopStyles {
+  constructor(private diagnostics: Diagnostics, private literals: Literals, private sym: DesktopSymbols) {}
+
+  matches(p: ViewPlan, i: int, selector: string): boolean {
+    if (selector == p.htmlPart(i).name) { return true; }
+    if (selector.startsWith(".") == false) { return false; }
+    let n = p.node(i);
+    for (let j = i + 1; j < p.length(); j = j + 1) {
+      let u = p.node(j);
+      if (u.file != n.file) { return false; }
+      if (u.owner != n.index) { return false; }
+      if (u.role == "fixed") {
+        if (p.htmlPart(j).name == "class") {
+          let raw = p.htmlPart(j).value;
+          let from = 0;
+          for (let k = 0; k < raw.length(); k = k + 1) {
+            if (raw.codePointAt(k) <= 32) {
+              let token = "." + raw.substring(from, k); if (token == selector) { return true; }
+              from = k + 1;
+            }
+          }
+          let last = "." + raw.substring(from, raw.length()); if (last == selector) { return true; } return false;
+        }
+      }
+    }
+    return false;
+  }
+
+  allowed(key: string, panel: boolean, child: boolean): boolean {
+    if (panel) { return "|display|overflow-y|flex-direction|height|min-height|padding|gap|".contains("|" + key + "|"); }
+    if ("|flex|flex-grow|flex-shrink|flex-basis|".contains("|" + key + "|")) { return child; }
+    return "|width|height|min-width|min-height|font-size|font-family|color|background-color|".contains("|" + key + "|");
+  }
+
+  emit(g: SourceGraph, p: ViewPlan, i: int, parent: string, data: List<string>): string {
+    let n = p.node(i);
+    let panel = false; if (p.htmlPart(i).name == "div") { panel = true; }
+    let child = false; if (parent == "element") { child = true; }
+    let display = false;
+    let direction = 1;
+    let sized = false;
+    let overflow = -1;
+    let code = " ";
+    for (let rank = 0; rank < 2; rank = rank + 1) {
+      for (let j = 0; j < p.ruleCount(); j = j + 1) {
+        let r = p.rule(j);
+        if (r.owner == n.file) {
+          if (r.selector.startsWith(".") == (rank == 1)) {
+            if (this.matches(p, i, r.selector)) {
+              if (this.allowed(r.property, panel, child) == false) {
+                this.diagnostics.error(g, r.source, r.offset, "desktop CSS: unsupported property for " + p.htmlPart(i).name + ": " + r.property);
+                return "";
+              }
+              if (r.property == "display") { display = true; }
+              if (r.property == "height") { sized = true; }
+              if (r.property == "flex-direction") { direction = r.value; }
+              if (r.property == "overflow-y") { overflow = j; }
+              let symbol = "@css." + this.sym.id(i) + "." + this.sym.id(j);
+              data.add(this.literals.literal(symbol, r.property));
+              code = code + "call void @ui_style(ptr %c, ptr " + symbol + ", i32 " + this.sym.id(r.value) + ") ";
+            }
+          }
+        }
+      }
+    }
+    if (panel) {
+      // Check the winning declarations after both specificity levels.
+      if (overflow >= 0) {
+        let rule = p.rule(overflow);
+        if (direction != 2) {
+          this.diagnostics.error(g, rule.source, rule.offset, "desktop CSS: overflow-y requires flex-direction: column");
+          return "";
+        }
+        if (sized == false) {
+          this.diagnostics.error(g, rule.source, rule.offset, "desktop CSS: overflow-y requires height");
+          return "";
+        }
+      }
+      if (display == false) {
+        this.diagnostics.error(g, n.html, n.key, "desktop div requires display: flex");
+        return "";
+      }
+    }
+    return code;
+  }
+}

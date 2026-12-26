@@ -1,3 +1,4 @@
+import { CssRule } from './css-rule.nx';
 import { BrowserTypes } from './browser-types.nx';
 import { WebPart } from './web-part.nx';
 import { HtmlPart } from './html-part.nx';
@@ -55,7 +56,7 @@ class TemplateParserTest {
       uses: new List<UiExpression> {}, argument: 0, eventTypes: new List<string> {},
       pos: 0, limit: text.length(), reason: "", offset: 0 };
     Expect.equal(this.parser.parse(tree), true);
-    let plan = new ViewPlan { projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
+    let plan = new ViewPlan { rules: new List<CssRule> {}, projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
       nodes: new List<UiNode> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
       uses: new List<UiExpression> {}, active: new List<int> {}, root: -1, shell: -1, table: -1, outlet: 0 };
     let children = new List<int> {};

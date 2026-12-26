@@ -1,3 +1,4 @@
+import { CssRule } from '../template/css-rule.nx';
 import { DesktopEmitter } from '../codegen/desktop/desktop-emitter.nx';
 import { WebPart } from '../template/web-part.nx';
 import { HtmlPart } from '../template/html-part.nx';
@@ -186,7 +187,7 @@ class FrontEnd {
     let renderSource = "";
     let result = -1;
     let preserve = false;
-    let views = new ViewPlan { projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
+    let views = new ViewPlan { rules: new List<CssRule> {}, projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
       nodes: new List<UiNode> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
       uses: new List<UiExpression> {}, active: new List<int> {}, root: -1, shell: -1, table: -1, outlet: 0 };
     if (check) {

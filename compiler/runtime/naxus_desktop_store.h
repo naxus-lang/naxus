@@ -16,7 +16,7 @@ enum {
   NXQuit = -7
 };
 @interface NXBinding : NSObject
-@property int owner, slot;
+@property int owner, slot, receiver;
 @property NXMethod method;
 @property(strong) NSMutableSet *deps;
 @end
@@ -53,7 +53,9 @@ enum {
   for (NXBinding *b in _subscriptions.reverseObjectEnumerator.allObjects)
     if (b.owner == owner)
       [_subscriptions removeObjectIdenticalTo:b];
-  [_outputs removeAllObjects];
+  for (NSNumber *slot in _outputs.allKeys)
+    if ([(NXBinding *)_outputs[slot] owner] == owner)
+      [_outputs removeObjectForKey:slot];
 }
 @end
 
@@ -99,6 +101,15 @@ id ui_get(NXScope *s, int slot) { return s.values[@(slot)]; }
 void ui_set(NXScope *s, int slot, id value) {
   s.values[@(slot)] = [value copy];
 }
+_Bool ui_attached(NXScope *s, int owner) {
+  return s.owners[@(owner)] != nil;
+}
+// A null target selects the whole sibling group. Repeating a transition
+// must not re-run hooks or register duplicate observers.
+_Bool ui_transition(NXScope *s, int owner, NSNumber *target, _Bool attach) {
+  return (!target || [target isEqual:@(owner)]) &&
+         ui_attached(s, owner) != attach;
+}
 void ui_attach(NXScope *s, int owner) {
   s.owners[@(owner)] = @(++s.generation);
 }
@@ -118,15 +129,25 @@ _Bool ui_input(NXScope *s, int owner, int to, int from) {
   }
   return 0;
 }
-void ui_connect(NXScope *s, int slot, NXMethod output) {
+void ui_bind_output(NXScope *s, int owner, int receiver, int slot,
+                    NXMethod output) {
   NXBinding *b = [NXBinding new];
+  b.owner = owner;
+  b.receiver = receiver;
   b.method = output;
   s.outputs[@(slot)] = b;
 }
 void ui_emit(NXScope *s, int slot, id arg) {
   NXBinding *b = s.outputs[@(slot)];
-  if (b)
+  if (!b || !ui_attached(s, b.receiver))
+    return;
+  @try {
     b.method(s, arg);
+  } @finally {
+    // An output also runs a parent handler, even when its Store dispatch
+    // leaves every selector equal. Match the parent invalidation in nxHandle.
+    ui_schedule(s, b.receiver);
+  }
 }
 void ui_project(NXScope *s, int slot, NXMethod eval) {
   NXBinding *b = [NXBinding new];

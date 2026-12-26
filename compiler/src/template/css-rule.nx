@@ -1,0 +1,9 @@
+// A checked declaration in component scope. Offsets are Unicode code points.
+struct CssRule {
+  owner: int;
+  source: int;
+  offset: int;
+  selector: string;
+  property: string;
+  value: int;
+}

@@ -1,5 +1,5 @@
 // Private macOS adapter for the SDK's Phase 1 desktop code generator.
-@import AppKit;
+#import "naxus_macos_loop.h"
 #import "naxus_desktop_store.h"
 
 @interface NXPart : NSObject
@@ -605,17 +605,7 @@ void ui_rows(NXScreen *s, int owner, int index, NSArray *rows, int key,
       app.status = 1;
     [app.screens removeObjectIdenticalTo:screen];
     if (!app.screens.count) {
-      [NSApp stop:nil];
-      [NSApp postEvent:[NSEvent otherEventWithType:NSEventTypeApplicationDefined
-                                          location:NSZeroPoint
-                                     modifierFlags:0
-                                         timestamp:0
-                                      windowNumber:0
-                                           context:nil
-                                           subtype:0
-                                             data1:0
-                                             data2:0]
-               atStart:YES];
+      nx_mac_stop();
     }
   };
   [s start];
@@ -659,13 +649,9 @@ void ui_rows(NXScreen *s, int owner, int index, NSArray *rows, int key,
 
 int ui_run(NXEntry entry) {
   @autoreleasepool {
-    [NSApplication sharedApplication];
-    [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
     NXApplication *app = [NXApplication new];
     app.entry = entry;
-    NSApp.delegate = app;
-    [NSApp run];
-    NSApp.delegate = nil;
+    nx_mac_run(app);
     return app.status;
   }
 }

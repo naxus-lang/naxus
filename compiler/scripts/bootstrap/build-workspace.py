@@ -30,12 +30,15 @@ def build(seed, destination, server):
         SDK["build_archives"](sdk)
         # Private AppKit adapter for the local macOS development SDK.
         for opt, suffix in ((0, "_debug"), (2, "")):
-            obj = work / "desktop.o"
-            subprocess.run(["/usr/bin/clang", "-fobjc-arc", "-fmodules",
-                            f"-fmodules-cache-path={work / 'modules'}", f"-O{opt}",
-                            "-c", sdk / "runtime/naxus_desktop.m", "-o", obj], check=True)
+            objects = []
+            for unit in ("desktop", "platform_macos"):
+                obj = work / f"{unit}.o"
+                subprocess.run(["/usr/bin/clang", "-fobjc-arc", "-fmodules",
+                                f"-fmodules-cache-path={work / 'modules'}", f"-O{opt}",
+                                "-c", sdk / f"runtime/naxus_{unit}.m", "-o", obj], check=True)
+                objects.append(obj)
             subprocess.run(["/usr/bin/ar", "rcs", sdk / f"lib/libnaxus_desktop{suffix}.a",
-                            obj], check=True)
+                            *objects], check=True)
         binary = sdk / "bin"
         shutil.copy2(server, binary / "naxus-lsp")
         shutil.copy2(ROOT / "tools/lsp/LICENSE", sdk / "licenses/LICENSE-LSP")

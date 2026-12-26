@@ -1,3 +1,4 @@
+import { Diagnostic } from '../../diagnostic/diagnostic.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { DependencyContract } from './dependency-contract.nx';
 import { Requirements } from './requirements.nx';
@@ -110,6 +111,23 @@ class CheckedEffects {
   }
 
   check(g: SourceGraph, contracts: List<DependencyContract>, values: List<CheckedValue>, root: int, js: boolean): boolean {
+    // Ordinary LLVM bodies have a list-of-records decoder only. Service
+    // bodies use the separate request-scoped app:decode operation.
+    if (js == false) {
+      for (let n = 0; n < root; n = n + 1) {
+        let isRecordDecode = false;
+        if (values[n].op == "json:envelope") {
+          g.report(new Diagnostic { file: 0, start: 0, message: "envelope encoding requires JS" });
+          return false;
+        }
+        if (values[n].op == "json:record") { isRecordDecode = true; }
+        if (values[n].op == "json:strict") { isRecordDecode = true; }
+        if (isRecordDecode) {
+          g.report(new Diagnostic { file: 0, start: 0, message: "record JSON decode requires JS or an HTTP service" });
+          return false;
+        }
+      }
+    }
     if (contracts.length() == 0) { return true; }
     let headers = new List<int> {};
     let entry = 0;

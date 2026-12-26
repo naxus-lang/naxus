@@ -1,0 +1,10 @@
+import { HttpRouter } from './http-router.nx';
+
+@decorator()
+class Head {
+  constructor(path: string) {}
+
+  describe() {
+    return new RouteRole { method: "HEAD", path: "path", router: "HttpRouter", binding: "auto" };
+  }
+}

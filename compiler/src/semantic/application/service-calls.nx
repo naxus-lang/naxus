@@ -40,6 +40,33 @@ class ServiceCalls {
     return found;
   }
 
+  // The web adapter reads five ordered slots. Check the layout as well
+  // as the name so a local declaration cannot change the runtime ABI.
+  cookieField(g: SourceGraph, file: int, name: string, pos: int, kind: string): boolean {
+    if (this.ir.field(g, file, name) != pos) { return false; }
+    let field = this.decl.find(g, file, this.decl.body(g, file), name);
+    if (field < 0) { return false; }
+    if (g.nodeAt(file, field).kind == NodeKind.Optional) { return false; }
+    if (this.ir.typeOf(g, file, g.nodeAt(file, field).left) != kind) { return false; }
+    return true;
+  }
+
+  cookieOptions(g: SourceGraph, kind: string): boolean {
+    if (kind != "CookieOptions") { return false; }
+    let file = g.named(kind);
+    if (file < 0) { return false; }
+    let root = this.decl.inner(g, file, this.decl.root(g, file));
+    if (g.nodeAt(file, root).kind != NodeKind.Struct) { return false; }
+    let size = 0;
+    for (let p = this.decl.body(g, file); p >= 0; p = g.nodeAt(file, p).left) { size = size + 1; }
+    if (size != 5) { return false; }
+    if (this.cookieField(g, file, "path", 0, "string") == false) { return false; }
+    if (this.cookieField(g, file, "domain", 1, "string") == false) { return false; }
+    if (this.cookieField(g, file, "maxAge", 2, "int") == false) { return false; }
+    if (this.cookieField(g, file, "httpOnly", 3, "boolean") == false) { return false; }
+    return this.cookieField(g, file, "secure", 4, "boolean");
+  }
+
   builtin(g: SourceGraph, generic: string, owner: string, key: string, args: List<int>, count: int, first: int, out: List<CheckedValue>): int {
     if (owner == "console") {
       if (key != "log") { return -1; }
@@ -47,6 +74,42 @@ class ServiceCalls {
       return this.ir.emit(out, "void", "log", first, -1);
     }
     if (owner == "Json") {
+      if (key == "isObjectOrArray") {
+        if (generic != "") { return -1; }
+        if (count != 1) { return -1; }
+        if (out[first].typeName != "string") { return -1; }
+        return this.ir.one(out, "boolean", "json_container", first);
+      }
+      if (key == "decodePatch") {
+        if (count != 1) { return -1; }
+        if (out[first].typeName != "string") { return -1; }
+        return this.ir.input(g, out, generic, first, -1);
+      }
+      if (key == "inputState") {
+        if (count != 2) { return -1; }
+        let name = out[args[0]].op;
+        if (name.startsWith("text:") == false) { return -1; }
+        let file = g.named(out[first].typeName);
+        if (file < 0) { return -1; }
+        if (g.nodeAt(file, this.decl.inner(g, file, this.decl.root(g, file))).kind != NodeKind.Struct) { return -1; }
+        let field = name.substring(5, name.length());
+        let member = this.decl.find(g, file, this.decl.body(g, file), field);
+        if (member < 0) { return -1; }
+        if (g.nodeAt(file, member).kind != NodeKind.Optional) { return -1; }
+        if (this.ir.typeOf(g, file, g.nodeAt(file, member).left) != "string") { return -1; }
+        let value = this.ir.two(out, "string", "get", first, this.ir.number(out, this.ir.field(g, file, field)));
+        return this.ir.one(out, "string", "input_state", value);
+      }
+      if (key == "decodeInput") {
+        if (count != 2) { return -1; }
+        if (out[first].typeName != "string") { return -1; }
+        if (out[args[0]].op.startsWith("text:") == false) { return -1; }
+        return this.ir.input(g, out, generic, first, args[0]);
+      }
+      if (key == "peekDecodeError") {
+        if (count != 0) { return -1; }
+        return this.ir.zero(out, "string", "decode_error");
+      }
       if (key == "peekDecodeOk") { return this.ir.zero(out, "boolean", "valid"); }
       if (count != 1) { return -1; }
       if (key == "encode") { return this.ir.codec(g, out, out[first].typeName, first, false); }
@@ -54,7 +117,53 @@ class ServiceCalls {
       return -1;
     }
     if (owner == "Http") {
+      if (key == "empty") {
+        if (count != 0) { return -1; }
+        return this.ir.zero(out, "HttpResponse", "empty_response");
+      }
+      if (key == "redirect") {
+        if (count == 3) {
+          if (out[first].typeName != "string") { return -1; }
+          if (out[args[1]].typeName != "string") { return -1; }
+          if (out[args[0]].typeName != "string") { return -1; }
+          return this.ir.three(out, "HttpResponse", "redirect_query", first, args[1], args[0]);
+        }
+        if (count != 1) { return -1; }
+        if (out[first].typeName != "string") { return -1; }
+        return this.ir.one(out, "HttpResponse", "redirect", first);
+      }
+      if (key == "clearCookie") {
+        if (count != 2) { return -1; }
+        if (out[first].typeName != "string") { return -1; }
+        if (this.cookieOptions(g, out[args[0]].typeName) == false) { return -1; }
+        return this.ir.two(out, "void", "clear_cookie", first, args[0]);
+      }
+      if (key == "setCookie") {
+        if (count != 3) { return -1; }
+        if (out[first].typeName != "string") { return -1; }
+        if (out[args[1]].typeName != "string") { return -1; }
+        if (this.cookieOptions(g, out[args[0]].typeName)) {
+          return this.ir.three(out, "void", "set_scoped_cookie", first, args[1], args[0]);
+        }
+        if (out[args[0]].typeName != "boolean") { return -1; }
+        return this.ir.three(out, "void", "set_cookie", first, args[1], args[0]);
+      }
+      if (count == 1) {
+        if (out[first].typeName == "string") {
+          if (key == "param") { return this.ir.one(out, "string", "path_param", first); }
+          if (key == "cookie") { return this.ir.one(out, "string", "cookie", first); }
+          if (key == "byteLength") { return this.ir.one(out, "int", "byte_length", first); }
+        }
+        if (key == "isJson") {
+          if (out[first].typeName != "HttpRequest") { return -1; }
+          return this.ir.one(out, "boolean", "is_json", first);
+        }
+      }
       if (count != 1) { return -1; }
+      if (key == "queryValues") {
+        if (out[first].typeName != "string") { return -1; }
+        return this.ir.one(out, "Http:QueryValues", "query_values", first);
+      }
       if (key == "parseQuery") { return this.ir.one(out, "Map", "query", first); }
       let status = "200.0";
       let body = first;
@@ -98,14 +207,58 @@ class ServiceCalls {
       if (key == "send") { return this.ir.two(out, "void", "ws_send", first, this.ir.number(out, 0)); }
       if (key == "sendBytes") { return this.ir.two(out, "void", "ws_send", first, this.ir.number(out, 1)); }
     }
+    if (ty == "Http:QueryValues") {
+      if (key == "valid") {
+        if (count != 0) { return -1; }
+        return this.ir.one(out, "boolean", "query_valid", receiver);
+      }
+      if (key == "at") {
+        if (count != 2) { return -1; }
+        if (out[first].typeName != "string") { return -1; }
+        if (out[args[0]].typeName != "int") { return -1; }
+        return this.ir.three(out, "string", "query_at", receiver, first, args[0]);
+      }
+      if (count != 1) { return -1; }
+      if (out[first].typeName != "string") { return -1; }
+      if (key == "count") { return this.ir.two(out, "int", "query_count", receiver, first); }
+      if (key == "first") { return this.ir.two(out, "string", "query_first", receiver, first); }
+      if (key == "hasNul") { return this.ir.two(out, "boolean", "query_nul", receiver, first); }
+      if (key == "integer") { return this.ir.two(out, "int", "query_int", receiver, first); }
+      if (key == "integerStatus") { return this.ir.two(out, "string", "query_status", receiver, first); }
+      return -1;
+    }
     if (ty == "Map") {
       if (key != "get") { return -1; }
       if (count != 1) { return -1; }
       if (out[first].typeName != "string") { return -1; }
       return this.ir.two(out, "string", "lookup", receiver, first);
     }
+    if (ty == "List:string") {
+      if (key == "add") {
+        if (count != 1) { return -1; }
+        if (out[first].typeName != "string") { return -1; }
+        return this.ir.two(out, "void", "push_text", receiver, first);
+      }
+    }
+    if (ty == "string") {
+      if (key == "length") { if (count == 0) { return this.ir.one(out, "int", "text_length", receiver); } }
+      if (key == "substring") {
+        if (count != 2) { return -1; }
+        if (out[first].typeName != "int") { return -1; }
+        if (out[args[0]].typeName != "int") { return -1; }
+        return this.ir.three(out, "string", "text_slice", receiver, first, args[0]);
+      }
+      if (key == "codePointAt") {
+        if (count != 1) { return -1; }
+        if (out[first].typeName != "int") { return -1; }
+        return this.ir.two(out, "int", "code_point", receiver, first);
+      }
+    }
     if (ty.startsWith("List:")) {
-      if (key == "length") { return this.ir.one(out, "int", "length", receiver); }
+      if (key == "length") {
+        if (count != 0) { return -1; }
+        return this.ir.one(out, "int", "length", receiver);
+      }
     }
     if (ty == "Reader") {
       if (key == "readLine") { return this.ir.one(out, "LineRead", "read", receiver); }

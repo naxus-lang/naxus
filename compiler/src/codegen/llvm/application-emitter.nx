@@ -85,6 +85,18 @@ class ApplicationEmitter {
         header = header + "@text" + id + " = private unnamed_addr constant {ptr, i64} {ptr @bytes" + id + ", i64 " + this.id(literal.byteOffset(literal.length())) + "} ";
         name = "ptrtoint (ptr @text" + id + " to i64)";
       }
+      if (op == "tree") {
+        let data = "";
+        for (let k = v.left; k < n; k = k + 1) {
+          if (data != "") { data = data + ", "; }
+          let child = values[k].right;
+          let nested = "i64 0, ptr null";
+          if (child >= 0) { nested = "i64 " + this.id(values[child].right) + ", ptr @tree" + this.id(child); }
+          data = data + "{ptr, i64, i64, ptr} {ptr @text" + this.id(k) + ", i64 " + this.id(values[k].left) + ", " + nested + "}";
+        }
+        header = header + "@tree" + id + " = private constant [" + this.id(v.right) + " x {ptr, i64, i64, ptr}] [" + data + "] ";
+        name = "ptrtoint (ptr @tree" + id + " to i64)";
+      }
       if (op == "schema") {
         let data = "";
         for (let k = v.left; k < n; k = k + 1) {

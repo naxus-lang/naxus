@@ -60,9 +60,18 @@ class ServiceIr {
     let name = g.wordAt(f, node);
     if (node < 0) { return ""; }
     let args = g.nodeAt(f, node).left;
-    if (args < 0) { return name; }
+    if (args < 0) {
+      if (name == "QueryValues") { return "Http:QueryValues"; }
+      return name;
+    }
     if (name == "Map") { return "Map"; }
-    if (name == "List") { return "List:" + g.wordAt(f, g.nodeAt(f, args).right); }
+    if (name == "List") {
+      if (g.nodeAt(f, args).left >= 0) { return ""; }
+      let item = g.nodeAt(f, args).right;
+      if (item < 0) { return ""; }
+      if (g.nodeAt(f, item).left >= 0) { return ""; }
+      return "List:" + g.wordAt(f, item);
+    }
     return "";
   }
 
@@ -101,11 +110,134 @@ class ServiceIr {
     return this.emit(out, row, "schema", start, fields.length());
   }
 
+  // Emit immutable child descriptors before their parent. Flat PostgreSQL
+  // projections and the existing request decoder keep their three-word ABI.
+  tree(g: SourceGraph, row: string, path: string, out: List<CheckedValue>): int {
+    if (path.contains("|" + row + "|")) { return -1; }
+    let f = g.named(row);
+    if (f < 0) { return -1; }
+    let root = this.decl.inner(g, f, this.decl.root(g, f));
+    if (g.nodeAt(f, root).kind != NodeKind.Struct) { return -1; }
+    for (let n = 0; n < out.length(); n = n + 1) {
+      if (out[n].op == "tree") { if (out[n].typeName == row) { return n; } }
+    }
+    let keys = new List<string> {};
+    let codes = new List<int> {};
+    let children = new List<int> {};
+    for (let p = this.decl.body(g, f); p >= 0; p = g.nodeAt(f, p).left) {
+      let index = g.nodeAt(f, p).right;
+      let item = g.nodeAt(f, index);
+      let ty = this.typeOf(g, f, item.left);
+      let code = -1;
+      let child = -1;
+      if (ty == "string") { code = 0; }
+      if (ty == "int") { code = 1; }
+      if (ty == "double") { code = 2; }
+      if (ty == "boolean") { code = 3; }
+      if (ty == "List:string") { code = 4; }
+      if (item.kind == NodeKind.Optional) {
+        if (code != 0) { return -1; }
+        code = 8;
+      }
+      if (code < 0) {
+        code = 6;
+        if (ty.startsWith("List:")) { code = 7; ty = ty.substring(5, ty.length()); }
+        child = this.tree(g, ty, path + row + "|", out);
+        if (child < 0) { return -1; }
+      }
+      keys.add(g.wordAt(f, index));
+      codes.add(code);
+      children.add(child);
+    }
+    if (keys.length() == 0) { return -1; }
+    let start = out.length();
+    for (let i = keys.length() - 1; i >= 0; i = i - 1) {
+      this.emit(out, "string", "text:" + keys[i], codes[i], children[i]);
+    }
+    return this.emit(out, row, "tree", start, keys.length());
+  }
+
+  copyRecord(g: SourceGraph, out: List<CheckedValue>, value: int): int {
+    let row = out[value].typeName;
+    let file = g.named(row);
+    if (file < 0) { return value; }
+    let decl = this.decl.inner(g, file, this.decl.root(g, file));
+    if (g.nodeAt(file, decl).kind != NodeKind.Struct) { return value; }
+    let fields = this.tree(g, row, "|", out);
+    if (fields < 0) { return -1; }
+    return this.three(out, row, "copy_record", value, fields, this.number(out, out[fields].right));
+  }
+
+  putRecord(g: SourceGraph, out: List<CheckedValue>, list: int, index: int, value: int): int {
+    if (value < 0) { return -1; }
+    let row = out[value].typeName;
+    if (out[list].typeName != "List:" + row) { return -1; }
+    let fields = this.tree(g, row, "|", out);
+    if (fields < 0) { return -1; }
+    let chain = this.arg(out, -1, list);
+    let op = "app:push_record";
+    if (index >= 0) {
+      op = "app:replace_record";
+      chain = this.arg(out, chain, index);
+    }
+    chain = this.arg(out, this.arg(out, chain, value), fields);
+    return this.emit(out, "void", op, this.arg(out, chain, this.number(out, out[fields].right)), -1);
+  }
+
+  // The default is a checked path, not an implicit conversion for every list.
+  input(g: SourceGraph, out: List<CheckedValue>, row: string, body: int, optional: int): int {
+    let fields = this.tree(g, row, "|", out);
+    if (fields < 0) { return -1; }
+    let patch = optional < 0;
+    if (patch) {
+      if (out[fields].right != 1) { return -1; }
+      optional = this.text(out, "");
+    }
+    let choice = out[optional].op;
+    let flat = false;
+    if (patch == false) {
+      if (choice == "text:") {
+        if (out[fields].right > 0) { flat = out[out[fields].left].left == 0; }
+      }
+    }
+    let found = false; if (choice == "text:") { found = true; }
+    for (let i = out[fields].left; i < fields; i = i + 1) {
+      if (flat) {
+        if (out[i].left != 0) { return -1; }
+      } else {
+        if (out[i].left != 6) { return -1; }
+        let nested = out[i].right;
+        for (let j = out[nested].left; j < nested; j = j + 1) {
+          if (patch) {
+            if (out[j].left != 8) { return -1; }
+          } else {
+            if (out[j].left != 0) {
+              if (out[j].left != 4) { return -1; }
+              let name = out[j].op;
+              if (choice == out[i].op + "." + name.substring(5, name.length())) { found = true; }
+            }
+          }
+        }
+      }
+    }
+    if (found == false) { return -1; }
+    let chain = this.arg(out, this.arg(out, -1, body), fields);
+    chain = this.arg(out, chain, this.number(out, out[fields].right));
+    return this.emit(out, row, "app:decode_input", this.arg(out, chain, optional), -1);
+  }
+
   codec(g: SourceGraph, out: List<CheckedValue>, row: string, value: int, decode: boolean): int {
     if (value < 0) { return -1; }
     let ty = row;
     let list = 0;
     if (ty.startsWith("List:")) { ty = ty.substring(5, ty.length()); list = 1; }
+    if (decode == false) {
+      if (list == 0) {
+        let fields = this.tree(g, ty, "|", out);
+        if (fields < 0) { return -1; }
+        return this.three(out, "string", "encode_tree", value, fields, this.number(out, out[fields].right));
+      }
+    }
     let schema = this.schema(g, ty, out);
     if (schema < 0) { return -1; }
     let size = this.number(out, out[schema].right);
@@ -115,7 +247,9 @@ class ServiceIr {
       return this.three(out, row, "decode", value, schema, size);
     }
     for (let i = out[schema].left; i < schema; i = i + 1) {
-      if (out[i].left > 3) { return -1; }
+      // A request-local string list owns Text views, not an array of records.
+      if (out[i].left > 4) { return -1; }
+      if (out[i].left == 4) { if (list != 0) { return -1; } }
     }
     let args = this.arg(out, this.arg(out, this.arg(out, -1, value), schema), size);
     return this.emit(out, "string", "app:encode", this.arg(out, args, this.number(out, list)), -1);

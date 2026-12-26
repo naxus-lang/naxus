@@ -24,11 +24,25 @@ object GenericReceiver {
     let text = syntax.word(nodes, index);
     if (value >= 0) {
       if (frame.typeName() == "") { return request.done(value); }
+      if (text == "encodePatch") {
+        if (frame.first() < 0) {
+          frame.saveFirst(value);
+          return request.expr(nodes[nodes[node.right].left].right);
+        }
+        let patch = new JsonCall { index: index };
+        return request.done(patch.patch(frame.typeName(), frame.first(), value, nodes, syntax, members, operators, out));
+      }
       if (frame.first() >= 0) {
         if (out[value].typeName != "int") { return request.done(syntax.fail(nodes, index, "expected int capacity")); }
         return request.done(operators.emit(out, "List:" + frame.typeName(), "region:list", frame.first(), value));
       }
       let json = new JsonCall { index: index };
+      if (text == "encodeFields") {
+        return request.done(json.fields(frame.typeName(), value, nodes, syntax, members, operators, out));
+      }
+      if (text == "encodeEnvelope") {
+        return request.done(json.envelope(frame.typeName(), value, nodes, syntax, members, operators, out));
+      }
       return request.done(json.decode(frame.typeName(), value, nodes, syntax, members, operators, out));
     }
     let region = scope.lookup(receiver);
@@ -49,12 +63,37 @@ object GenericReceiver {
       }
     }
     if (receiver == "Json") {
-      if (text != "decode") { return request.done(syntax.fail(nodes, index, "expected Json.decode")); }
+      if (text == "encodePatch") {
+        let arguments = nodes[node.right];
+        if (arguments.left < 0) { return request.done(syntax.fail(nodes, index, "expected values and modes")); }
+        let first = nodes[arguments.left].left;
+        if (first < 0) { return request.done(syntax.fail(nodes, index, "expected values and modes")); }
+        if (nodes[first].left >= 0) { return request.done(syntax.fail(nodes, index, "expected values and modes")); }
+        frame.saveType(syntax.typeName(nodes, arguments.right));
+        return request.expr(nodes[first].right);
+      }
+      if (text != "decodeStrict") {
+        if (text != "encodeEnvelope") {
+          if (text != "encodeFields") {
+            if (text != "decode") { return request.done(syntax.fail(nodes, index, "expected Json.decode")); }
+          }
+        }
+      }
       let packed = nodes[node.right];
       if (packed.left < 0) { return request.done(syntax.fail(nodes, index, "expected JSON text")); }
       if (nodes[packed.left].left >= 0) { return request.done(syntax.fail(nodes, index, "expected one argument")); }
       frame.saveType(syntax.typeName(nodes, packed.right));
-      if (frame.typeName().startsWith("List:") == false) { return request.done(syntax.fail(nodes, index, "expected a list of records")); }
+      if (text == "encodeFields") { return request.expr(nodes[packed.left].right); }
+      if (text == "encodeEnvelope") { return request.expr(nodes[packed.left].right); }
+      if (text == "decodeStrict") {
+        frame.saveType("Wire:" + frame.typeName());
+        return request.expr(nodes[packed.left].right);
+      }
+      if (frame.typeName().startsWith("List:") == false) {
+        if (table.listRow(members, frame.typeName()) == false) {
+          return request.done(syntax.fail(nodes, index, "expected a list of records or a string-list record"));
+        }
+      }
       return request.expr(nodes[packed.left].right);
     }
     if (owner != "") { return request.done(syntax.fail(nodes, index, "unsupported generic caller")); }

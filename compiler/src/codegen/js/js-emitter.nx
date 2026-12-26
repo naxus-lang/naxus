@@ -108,6 +108,9 @@ class JsEmitter {
     else {
       for (let r = 0; r < values.length(); r = r + 1) {
         if (values[r].op.startsWith("layout:!")) { rows = rows + values[r].typeName + "|"; }
+        // In a standalone JS program there is no component graph to register
+        // the checked string rows used by the envelope and its modes.
+        if (values[r].op == "json:envelope") { rows = rows + values[values[r].left].typeName + "|"; }
       }
     }
     let bound = false;
@@ -159,6 +162,10 @@ class JsEmitter {
               if (v.typeName.startsWith("List:")) { valid = true; }
             }
             if (v.typeName == "List:string") { valid = true; }
+            if (v.typeName.startsWith("Wire:")) { valid = true; }
+            if (v.typeName.startsWith("List:Wire:")) { valid = true; }
+            if (v.typeName == "Json:Text") { valid = true; }
+            if (v.typeName == "Json:Params") { valid = true; }
             if (rows.contains("|" + v.typeName + "|")) { valid = true; }
             if (valid == false) { return this.unsupported(i); }
           }
@@ -197,7 +204,12 @@ class JsEmitter {
               }
               instance = false;
               if (emit) { code = code + "}" + lf; }
-            } else { known = op.startsWith("layout:!"); }
+            } else {
+              known = op.startsWith("layout:!");
+              if (mounted == false) {
+                if (op.startsWith("layout:")) { known = rows.contains("|" + v.typeName + "|"); }
+              }
+            }
           }
           if (op.startsWith("static:")) {
             let zero = "0";
@@ -242,9 +254,16 @@ class JsEmitter {
           if (op == "parameter") { known = true; }
           if (op == "argument") { known = true; }
           if (op.startsWith("literal:")) { name = this.quote(op.substring(8, op.length())); known = true; }
-          if (op == "local") { line = "let " + name + "=" + a + ";"; }
+          if (op == "local") {
+            if (v.typeName.startsWith("Wire:")) {
+              if (values[v.left].op != "json:strict") { a = "nxValueCopy(" + a + ")"; if (emit) { collections = true; } }
+            }
+            line = "let " + name + "=" + a + ";";
+          }
           if (op == "store") {
-            if (v.typeName.startsWith("List:")) { b = "nxValueCopy(" + b + ")"; if (emit) { collections = true; } }
+            let copy = v.typeName.startsWith("List:");
+            if (v.typeName.startsWith("Wire:")) { copy = true; }
+            if (copy) { b = "nxValueCopy(" + b + ")"; if (emit) { collections = true; } }
             line = a + "=" + b + ";";
             name = a;
           }
@@ -264,10 +283,65 @@ class JsEmitter {
           }
           if (op == "extract") {
             if (rows.contains("|" + values[v.left].typeName + "|")) { expr = a + "[" + ids.decimal(v.right) + "]"; }
+            if (values[v.left].typeName.startsWith("Wire:")) { expr = a + "[" + ids.decimal(v.right) + "]"; }
           }
           if (op == "list") { expr = "[]"; }
+          if (op.startsWith("json field:")) { known = true; }
+          if (op.startsWith("json schema:")) { known = true; }
+          if (op == "json:present") { expr = a + "!==null"; }
+          if (op == "json:entries") { expr = "(" + a + "??[])"; }
+          if (op == "json:null") { expr = a + "===null"; }
+          if (op == "json:text") { expr = "(" + a + '??"")'; }
+          if (op == "json:envelope") {
+            if (emit) {
+              if (linked.contains("|nxJsonEnvelope|") == false) {
+                let source = this.helper("nxJsonEnvelope");
+                if (source == "") { return this.unsupported(i); }
+                helpers = helpers + source + lf;
+                linked = linked + "nxJsonEnvelope|";
+              }
+            }
+            let schema = values[v.right].op;
+            let modes = "";
+            if (values[v.right].left >= 0) { modes = "," + names[values[v.right].left]; }
+            expr = "nxJsonEnvelope(" + a + "," + schema.substring(12, schema.length()) + modes + ")";
+          }
+          if (op == "json:strict") {
+            if (emit) {
+              if (linked.contains("|nxJsonStrict|") == false) {
+                let source = this.helper("nxJsonStrict");
+                if (source == "") { return this.unsupported(i); }
+                helpers = helpers + source + lf;
+                linked = linked + "nxJsonStrict|";
+              }
+            }
+            let schema = values[v.right].op;
+            line = "const {value:" + name + ",error:e" + id + "}=nxJsonStrict(" + a + "," + schema.substring(12, schema.length()) + ");";
+          }
+          if (op == "json:record") {
+            let keys = "";
+            for (let p = v.right; p >= 0; p = values[p].right) {
+              if (keys != "") { keys = keys + ","; }
+              let field = values[p].op;
+              keys = keys + this.quote(field.substring(11, field.length()));
+            }
+            if (emit) {
+              if (linked.contains("|nxJsonRecord|") == false) {
+                let source = this.helper("nxJsonRecord");
+                if (source == "") { return this.unsupported(i); }
+                helpers = helpers + source + lf;
+                linked = linked + "nxJsonRecord|";
+              }
+            }
+            line = "const {value:" + name + ",error:e" + id + "}=nxJsonRecord(" + a + ",[" + keys + "]);";
+          }
+          if (op == "json:ok") { expr = a + "!==null"; }
+          if (op == "json:error") { expr = "e" + ids.decimal(live.slot(v.left)); }
           if (op == "transfer") { if (v.typeName.startsWith("List:")) { known = true; } }
-          if (op == "push") { line = a + ".push(" + b + ");"; }
+          if (op == "push") {
+            if (values[v.right].typeName.startsWith("Wire:")) { b = "nxValueCopy(" + b + ")"; if (emit) { collections = true; } }
+            line = a + ".push(" + b + ");";
+          }
           if (op == "length") { expr = "BigInt(" + a + ".length)"; }
           if (op == "address") {
             if (emit) { indexed = true; }
@@ -335,6 +409,16 @@ class JsEmitter {
           }
           if (op.startsWith("js:")) {
             let symbol = op.substring(3, op.length());
+            if (symbol == "nxHttpWrite") {
+              if (emit) {
+                if (linked.contains("|nxHttpRequest|") == false) {
+                  let transport = this.helper("nxHttpRequest");
+                  if (transport == "") { return this.unsupported(i); }
+                  helpers = helpers + transport + lf;
+                  linked = linked + "nxHttpRequest|";
+                }
+              }
+            }
             if (linked.contains("|" + symbol + "|") == false) {
               let source = this.helper(symbol);
               if (source == "") { return this.unsupported(i); }

@@ -43,6 +43,14 @@ object FieldAccess {
     let index = this.index;
     let base = value;
     let ty = out[base].typeName;
+    if (ty == "Json:Params") {
+      if (text == "present") { return ops.emit(out, "boolean", "json:present", base, -1); }
+      if (text == "entries") { return ops.emit(out, "List:Wire:$Param", "json:entries", base, -1); }
+    }
+    if (ty == "Json:Text") {
+      if (text == "isNull") { return ops.emit(out, "boolean", "json:null", base, -1); }
+      if (text == "text") { return ops.emit(out, "string", "json:text", base, -1); }
+    }
     let form = ty.startsWith("FormGroup:");
     if (ty.startsWith("FormControl:")) {
       if (text == "error") { return ops.emit(out, "string", "form.get:error", base, -1); }

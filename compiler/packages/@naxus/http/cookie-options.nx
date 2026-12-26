@@ -1,0 +1,9 @@
+// Native HttpServer. maxAge is in seconds, 0 selects a session cookie.
+// An empty domain omits Domain. TLS always implies Secure.
+struct CookieOptions {
+  path: string;
+  domain: string;
+  maxAge: int;
+  httpOnly: boolean;
+  secure: boolean;
+}

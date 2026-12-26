@@ -1,6 +1,89 @@
 #include "naxus_application.h"
 #include "naxus_web.h"
 
+#include <strings.h>
+
+Word nx_app_set_cookie(Context *c, Word name, Word value, Word http_only) {
+    if (!nx_web_set_cookie(text(name), text(value), http_only != 0)) nx_app_abort(c);
+    return 0;
+}
+
+static Word scoped_cookie(Context *c, Word name, Word value, Word options, int clear) {
+    const Word *fields = (const Word *)options;
+    if (!fields || !nx_web_cookie(text(name), text(value), text(fields[0]), text(fields[1]),
+                                  (int64_t)fields[2], fields[3] != 0, fields[4] != 0, clear))
+        nx_app_abort(c);
+    return 0;
+}
+
+Word nx_app_set_scoped_cookie(Context *c, Word name, Word value, Word options) {
+    return scoped_cookie(c, name, value, options, 0);
+}
+
+Word nx_app_clear_cookie(Context *c, Word name, Word options) {
+    return scoped_cookie(c, name, 0, options, 1);
+}
+
+Word nx_app_empty_response(Context *c) {
+    if (!nx_web_empty()) nx_app_abort(c);
+    c->response->status = 200;
+    return (Word)c->response;
+}
+
+Word nx_app_redirect(Context *c, Word target) {
+    if (!nx_web_location(text(target))) nx_app_abort(c);
+    c->response->status = 302;
+    return (Word)c->response;
+}
+
+Word nx_app_redirect_query(Context *c, Word path, Word key, Word value) {
+    if (!nx_web_location_query(text(path), text(key), text(value))) nx_app_abort(c);
+    c->response->status = 302;
+    return (Word)c->response;
+}
+
+Word nx_app_cookie(Context *c, Word name) {
+    const Text *header = nx_web_header("cookie");
+    if (!header || !name || !text(name)->len) return nx_app_string(c, "");
+    const char *p = header->data, *end = p + header->len;
+    const char *value = NULL;
+    size_t len = 0;
+    while (p < end) {
+        while (p < end && (*p == ' ' || *p == '\t')) ++p;
+        const char *next = memchr(p, ';', end - p);
+        const char *stop = next ? next : end;
+        const char *eq = memchr(p, '=', stop - p);
+        if (eq && (size_t)(eq - p) == text(name)->len && !memcmp(p, bytes(name), eq - p)) {
+            if (value) return nx_app_string(c, "");
+            value = eq + 1;
+            len = stop - value;
+        }
+        p = next ? next + 1 : end;
+    }
+    if (!value) return nx_app_string(c, "");
+    Text view = {value, len};
+    return (Word)nx_app_keep(c, naxus_string_dup(&view), naxus_string_free);
+}
+
+Word nx_app_byte_length(Context *c, Word value) {
+    if (!value) nx_app_abort(c);
+    return text(value)->len;
+}
+
+Word nx_app_is_json(Context *c, Word request) {
+    if ((const Request *)request != c->request || !request) return 0;
+    Text key = {"content-type", 12};
+    const Text *type = naxus_map_get_string(c->request->headers, &key);
+    if (!type || type->len < 16 || strncasecmp(type->data, "application/json", 16)) return 0;
+    const char *p = type->data + 16, *end = type->data + type->len;
+    while (p < end && (*p == ' ' || *p == '\t')) ++p;
+    if (p == end) return 1;
+    if (*p++ != ';') return 0;
+    while (p < end && (*p == ' ' || *p == '\t')) ++p;
+    return (end - p == 13 && !strncasecmp(p, "charset=utf-8", 13)) ||
+           (end - p == 15 && !strncasecmp(p, "charset=\"utf-8\"", 15));
+}
+
 Word nx_app_cancel(Context *c) {
     if (nx_web_cancelled()) nx_app_abort(c);
     return 0;

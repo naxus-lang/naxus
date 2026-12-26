@@ -1,13 +1,8 @@
 // Private macOS adapter for the SDK's Phase 1 desktop code generator.
 #import "naxus_macos_loop.h"
-#import "naxus_desktop_store.h"
+#import "naxus_ui_tree.h"
 
-@interface NXPart : NSObject
-@property(strong) NSMutableDictionary<NSString *, NSNumber *> *style;
-@property int owner, event, kind;
-@property(strong) NSNumber *generation;
-@property(strong) id key;
-@property(copy) NSString *text, *attribute;
+@interface NXPart : NXElement
 @property(strong) NSControl *control;
 @property(strong) NSView *viewport;
 @end
@@ -231,11 +226,10 @@
 }
 @end
 
-@interface NXScreen : NXScope <NSWindowDelegate, NSTextFieldDelegate>
+@interface NXScreen : NXTree <NSWindowDelegate, NSTextFieldDelegate>
 @property NXEntry entry;
 @property(strong) NSWindow *window;
 @property(strong) NSMutableDictionary *parts;
-@property(strong) NSMutableArray<NXPart *> *draft;
 @property(strong) NSMutableArray *queue;
 @property(copy) NSArray *layoutKeys;
 @property(copy) NSArray<NSControl *> *focusOrder;
@@ -246,31 +240,6 @@
 - (void)flush;
 - (void)send:(int)event part:(NXPart *)part value:(id)value;
 @end
-
-static void appendPart(NXScreen *s, int owner, id key, int kind, NSString *text,
-                       NSString *attribute, int event) {
-  if (!s.owners[@(owner)])
-    return;
-  NXPart *p = [NXPart new];
-  p.key = key;
-  p.kind = kind;
-  p.owner = owner;
-  p.generation = s.owners[@(owner)];
-  p.text = text ?: @"";
-  p.attribute = attribute;
-  p.event = event;
-  [s.draft addObject:p];
-}
-void ui_element(NXScreen *s, int owner, int index, int kind, NSString *text,
-                NSString *attribute, int event) {
-  appendPart(s, owner, @(index), kind, text, attribute, event);
-}
-void ui_rows(NXScreen *s, int owner, int index, NSArray *rows, int key,
-             int label) {
-  for (NSArray *row in rows)
-    appendPart(s, owner, @[ @(index), row[key] ], 6, [row[label] description],
-               nil, 0);
-}
 
 #import "naxus_desktop_style.h"
 
@@ -300,11 +269,6 @@ void ui_rows(NXScreen *s, int owner, int index, NSArray *rows, int key,
 }
 - (void)detach:(int)owner {
   [super detach:owner];
-  for (id key in self.parts.allKeys) {
-    NXPart *p = self.parts[key];
-    if (p.owner == owner)
-      [self remove:p];
-  }
   if (!self.closing) {
     NSMutableArray *remaining = [NSMutableArray new];
     for (NSControl *control in self.focusOrder)
@@ -313,7 +277,13 @@ void ui_rows(NXScreen *s, int owner, int index, NSArray *rows, int key,
     [self updateFocusOrder:remaining];
   }
 }
-- (void)remove:(NXPart *)p {
+- (NXElement *)createElement {
+  return [NXPart new];
+}
+- (void)retire:(NXElement *)element {
+  NXPart *p = self.parts[element.key];
+  if (!p)
+    return;
   NSControl *control = p.control;
   control.target = nil;
   control.action = NULL;
@@ -389,30 +359,37 @@ void ui_rows(NXScreen *s, int owner, int index, NSArray *rows, int key,
                            : [NSFont systemFontOfSize:15];
   return label;
 }
+- (void)collect:(NXElement *)parent into:(NSMutableArray *)ordered {
+  for (NXElement *child in parent.children) {
+    if (child.kind <= 7)
+      [ordered addObject:child];
+    [self collect:child into:ordered];
+  }
+}
 - (void)render {
   self.draft = [NSMutableArray new];
-  if (self.entry(self, NXRender, nil))
-    [NSException raise:NSInternalInconsistencyException format:@"render"];
-  NSMutableSet *next = [NSMutableSet new];
-  for (NXPart *p in self.draft) {
-    if ([next containsObject:p.key]) {
-      self.draft = nil;
-      [NSException raise:NSInvalidArgumentException
-                  format:@"duplicate desktop key"];
-    }
-    [next addObject:p.key];
+  @try {
+    if (self.entry(self, NXRender, nil))
+      [NSException raise:NSInternalInconsistencyException format:@"render"];
+    NSString *error = [self commitTree];
+    if (error)
+      [NSException raise:NSInvalidArgumentException format:@"%@", error];
+    NSMutableArray<NXPart *> *ordered = [NSMutableArray new];
+    [self collect:self.root into:ordered];
+    [self present:ordered];
+  } @finally {
+    self.draft = nil;
   }
-  for (id key in self.parts.allKeys)
-    if (![next containsObject:key])
-      [self remove:self.parts[key]];
+}
+- (void)present:(NSArray<NXPart *> *)ordered {
   NSView *content = self.window.contentView;
   NSView *container = content;
   NSMutableArray *focus = [NSMutableArray new];
   BOOL styled = NO;
-  for (NXPart *part in self.draft)
+  for (NXPart *part in ordered)
     if (part.style)
       styled = YES;
-  for (NXPart *p in self.draft) {
+  for (NXPart *p in ordered) {
     NXPart *prior = self.parts[p.key];
     if (p.kind == 7) {
       p.viewport = prior.viewport ?: makeViewport(p);
@@ -429,8 +406,6 @@ void ui_rows(NXScreen *s, int owner, int index, NSArray *rows, int key,
     if (p.kind == 4 || p.kind == 5)
       [focus addObject:c];
     self.parts[p.key] = p;
-    if (p.attribute && ![prior.attribute isEqual:p.attribute])
-      NX_UI_TRACE(self, "write", 3);
     if (!prior)
       [container addSubview:c];
     if (p.kind == 5) {
@@ -451,10 +426,9 @@ void ui_rows(NXScreen *s, int owner, int index, NSArray *rows, int key,
       applyStyle(p);
     c.autoresizingMask = styled ? NSViewNotSizable : NSViewWidthSizable | NSViewMinYMargin;
   }
-  self.layoutKeys = styled ? [self.draft valueForKey:@"key"] : nil;
-  layoutParts(self.draft, content.bounds);
+  self.layoutKeys = styled ? [ordered valueForKey:@"key"] : nil;
+  layoutParts(ordered, content.bounds);
   [self updateFocusOrder:focus];
-  self.draft = nil;
 }
 - (void)schedule {
   if (self.scheduled || self.closing)
@@ -493,8 +467,7 @@ void ui_rows(NXScreen *s, int owner, int index, NSArray *rows, int key,
   @try {
     self.entry(self, NXDestroy, nil);
   } @finally {
-    for (NXPart *p in self.parts.allValues)
-      [self remove:p];
+    [self clearTree];
     [self.subscriptions removeAllObjects];
     [self.outputs removeAllObjects];
     [self.owners removeAllObjects];
@@ -526,7 +499,7 @@ void ui_rows(NXScreen *s, int owner, int index, NSArray *rows, int key,
       if (frame[1] != NSNull.null) {
         NXPart *p = frame[1];
         if (![self.owners[@(p.owner)] isEqual:p.generation] ||
-            [self.parts[p.key] control] != p.control)
+            self.parts[p.key] != p)
           continue;
       }
       @try {

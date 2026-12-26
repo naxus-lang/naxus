@@ -1,7 +1,7 @@
 // Private AppKit adapter. The compiler resolves selectors and validates values.
 // Frames use logical coordinates. AppKit owns backing-scale conversion.
 void ui_style(NXScreen *screen, const char *key, int value) {
-  NXPart *part = screen.draft.lastObject;
+  NXElement *part = screen.draft.lastObject;
   if (!part.style)
     part.style = [NSMutableDictionary new];
   // Expand in cascade order so later longhands can override the shorthand.

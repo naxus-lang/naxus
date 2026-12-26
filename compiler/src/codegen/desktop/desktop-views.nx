@@ -91,6 +91,18 @@ class DesktopViews {
     return "%rows" + id + " = call ptr @ui_get(ptr %c, i32 " + this.sym.id(slot) + ") call void @ui_rows(ptr %c, i32 " + this.sym.id(n.file) + ", i32 " + id + ", ptr %rows" + id + ", i32 " + this.sym.id(key) + ", i32 " + this.sym.id(label) + ") ";
   }
 
+  // ViewPlan owners are template-local. Top-level child nodes belong to
+  // the host passed by the caller, not to the window root.
+  parentId(p: ViewPlan, i: int): string {
+    let n = p.node(i);
+    if (n.owner < 0) { return "%host"; }
+    return this.sym.id(i - n.index + n.owner);
+  }
+
+  group(p: ViewPlan, i: int, kind: int): string {
+    return "call void @ui_group(ptr %c, i32 " + this.sym.id(p.node(i).file) + ", i32 " + this.sym.id(i) + ", i32 " + this.parentId(p, i) + ", i32 " + this.sym.id(kind) + ") ";
+  }
+
   element(p: ViewPlan, v: List<CheckedValue>, i: int, kind: int, data: List<string>): string {
     let n = p.node(i);
     let id = this.sym.id(i);
@@ -126,14 +138,14 @@ class DesktopViews {
         }
       }
     }
-    return code + "call void @ui_element(ptr %c, i32 " + this.sym.id(n.file) + ", i32 " + id + ", i32 " + this.sym.id(kind) + ", ptr " + text + ", ptr " + attr + ", i32 " + event + ") ";
+    return code + "call void @ui_element(ptr %c, i32 " + this.sym.id(n.file) + ", i32 " + id + ", i32 " + this.parentId(p, i) + ", i32 " + this.sym.id(kind) + ", ptr " + text + ", ptr " + attr + ", i32 " + event + ") ";
   }
 
   render(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>, file: int, data: List<string>): string {
-    let code = "define internal void @render" + this.sym.id(file) + "(ptr %c) uwtable { ";
+    let code = "define internal void @render" + this.sym.id(file) + "(ptr %c, i32 %host) uwtable { ";
     if (file != p.entry()) {
       // Skip the entire subtree, including styles, while detached.
-      code = code + "%active = call i1 @ui_attached(ptr %c, i32 " + this.sym.id(file) + ") br i1 %active, label %draw, label %skip skip: ret void draw: ";
+      code = code + "%active = call i1 @ui_attached(ptr %c, i32 " + this.sym.id(file) + ") br i1 %active, label %draw, label %skip skip: ret void draw: call void @ui_group(ptr %c, i32 " + this.sym.id(file) + ", i32 %host, i32 -1, i32 8) ";
     }
     let alternate = -1;
     let branched = false;
@@ -181,7 +193,7 @@ class DesktopViews {
               }
             }
           }
-          line = "call void @render" + this.sym.id(n.child) + "(ptr %c) ";
+          line = "call void @render" + this.sym.id(n.child) + "(ptr %c, i32 " + this.sym.id(i) + ") ";
         }
         if (role == "if") {
           if (branched) { return this.fail(g, p, i); }
@@ -198,18 +210,24 @@ class DesktopViews {
             let slot = this.sym.field(v, p, file, first.token);
             if (slot < 0) { return this.fail(g, p, i); }
             alternate = i;
-            line = "%count = call ptr @ui_get(ptr %c, i32 " + this.sym.id(slot) + ") %cond = call i1 @ui_positive(ptr %count) br i1 %cond, label %yes, label %no yes: ";
+            line = "%count = call ptr @ui_get(ptr %c, i32 " + this.sym.id(slot) + ") %cond = call i1 @ui_positive(ptr %count) br i1 %cond, label %yes, label %no yes: " + this.group(p, i, 9);
           }
         }
         if (role == "else") {
           if (alternate < 0) { return this.fail(g, p, i); }
           if (p.node(alternate).role != "if") { return this.fail(g, p, i); }
-          line = "br label %after no: ";
+          line = "br label %after no: " + this.group(p, i, 9);
         }
-        if (role == "for") { if (parent == "list") { line = this.rows(g, p, v, i); } }
+        if (role == "for") {
+          if (parent == "list") {
+            line = this.rows(g, p, v, i);
+            if (line == "") { return this.fail(g, p, i); }
+            line = this.group(p, i, 11) + line;
+          }
+        }
         if (role == "item") { if (parent == "for") { line = " "; } }
         if (role == "track") { if (parent == "for") { line = " "; } }
-        if (role == "list") { line = " "; }
+        if (role == "list") { line = this.group(p, i, 10); }
         if (parent == "for") {
           if ("|track|item|literal|".contains("|" + role + "|") == false) { return this.fail(g, p, i); }
         }

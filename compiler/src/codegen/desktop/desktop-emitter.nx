@@ -12,7 +12,7 @@ class DesktopEmitter {
   declarations(): string {
     let values = "declare ptr @ui_string(ptr,i64) declare ptr @ui_int(i64) declare ptr @ui_list() declare ptr @ui_concat(ptr,ptr) declare ptr @ui_insert(ptr,i32,ptr) declare ptr @ui_field(ptr,i32) declare ptr @ui_at(ptr,ptr) declare void @ui_push(ptr,ptr) declare ptr @ui_length(ptr) declare ptr @ui_contains(ptr,ptr) declare ptr @ui_add(ptr,ptr) declare ptr @ui_less(ptr,ptr) declare i1 @ui_truth(ptr) declare i1 @ui_positive(ptr) declare void @ui_log(ptr) ";
     let store = "declare ptr @ui_get(ptr,i32) declare void @ui_set(ptr,i32,ptr) declare void @ui_project(ptr,i32,ptr) declare void @ui_dep(ptr,i32) declare void @ui_subscribe(ptr,i32,i32,ptr) declare void @ui_action(ptr,ptr,ptr) declare void @ui_emit(ptr,i32,ptr) declare void @ui_bind_output(ptr,i32,i32,i32,ptr) declare i1 @ui_attached(ptr,i32) declare i1 @ui_transition(ptr,i32,ptr,i1) ";
-    let ui = "declare void @ui_style(ptr,ptr,i32) declare void @ui_element(ptr,i32,i32,i32,ptr,ptr,i32) declare void @ui_rows(ptr,i32,i32,ptr,i32,i32) declare i32 @ui_run(ptr) declare void @ui_attach(ptr,i32) declare void @ui_detach(ptr,i32) declare i1 @ui_input(ptr,i32,i32,i32) declare void @ui_schedule(ptr,i32) ";
+    let ui = "declare void @ui_style(ptr,ptr,i32) declare void @ui_group(ptr,i32,i32,i32,i32) declare void @ui_element(ptr,i32,i32,i32,i32,ptr,ptr,i32) declare void @ui_rows(ptr,i32,i32,ptr,i32,i32) declare i32 @ui_run(ptr) declare void @ui_attach(ptr,i32) declare void @ui_detach(ptr,i32) declare i1 @ui_input(ptr,i32,i32,i32) declare void @ui_schedule(ptr,i32) ";
     return values + store + ui;
   }
 
@@ -204,7 +204,7 @@ class DesktopEmitter {
     }
     let destroy = detach + "call void @ui_detach(ptr %c, i32 " + this.sym.id(root) + ") " + this.call(v, p, root, "onDestroy") + clearRoot;
     code = code + "define internal i32 @desktop_event(ptr %c, i32 %event, ptr %arg) uwtable { switch i32 %event, label %invalid [ i32 -1, label %mount i32 -2, label %attach i32 -3, label %detach i32 -4, label %destroy i32 -5, label %close i32 -7, label %close i32 -6, label %render " + cases + "] ";
-    code = code + "mount: " + mount + init + "br label %attach attach: " + attach + "ret i32 0 detach: " + detach + "ret i32 0 destroy: " + destroy + "ret i32 0 close: ret i32 12 render: call void @render" + this.sym.id(root) + "(ptr %c) ret i32 0 ";
+    code = code + "mount: " + mount + init + "br label %attach attach: " + attach + "ret i32 0 detach: " + detach + "ret i32 0 destroy: " + destroy + "ret i32 0 close: ret i32 12 render: call void @render" + this.sym.id(root) + "(ptr %c, i32 -1) ret i32 0 ";
     code = code + actions + "propagate: " + inputs + "ret i32 0 invalid: ret i32 1 } ";
     for (let i = 0; i < data.length(); i = i + 1) { code = code + data[i]; }
     return code + "define i32 @main() { %exit = call i32 @ui_run(ptr @desktop_event) ret i32 %exit }";

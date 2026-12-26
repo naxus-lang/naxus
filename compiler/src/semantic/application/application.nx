@@ -144,7 +144,7 @@ class Application {
     return this.ir.emit(out, "void", "hook", target, -1);
   }
 
-  route(g: SourceGraph, f: int, decorated: int, router: int, prefix: string, out: List<CheckedValue>): int {
+  route(g: SourceGraph, f: int, decorated: int, router: int, prefix: string, dynamic: boolean, out: List<CheckedValue>): int {
     let verb = "";
     let path = "";
     let stream = "";
@@ -162,6 +162,9 @@ class Application {
       }
     }
     if (verb == "") { return -1; }
+    if (router < 0) {
+      if (path.contains("/:") != dynamic) { return 0; }
+    }
     for (let j = 0; j < out.length(); j = j + 1) {
       if (out[j].op == "route") { if (out[j].typeName == verb + " " + path) { return -1; } }
     }
@@ -177,6 +180,7 @@ class Application {
     let binding = 0;
     if (kind == "int") { binding = 1; }
     if (kind == "string") { binding = 2; }
+    if (kind == "HttpRequest") { if (path.contains("/:")) { binding = 3; } }
     let uri = this.ir.text(out, path);
     let http = this.ir.text(out, verb);
     let request = this.ir.zero(out, "HttpRequest", "request");
@@ -205,7 +209,9 @@ class Application {
     let args = new List<int> {};
     if (kind == "HttpRequest") { args.add(request); }
     if (kind == "WebSocketConnection") { args.add(this.ir.emit(out, kind, "num:0", -1, -1)); }
-    if (binding > 0) { args.add(this.ir.two(out, kind, "parameter", uri, this.ir.number(out, binding))); }
+    if (binding > 0) {
+      if (binding < 3) { args.add(this.ir.two(out, kind, "parameter", uri, this.ir.number(out, binding))); }
+    }
     let response = this.body.invoke(g, f, method, args, out);
     if (response < 0) { return -1; }
     if (kind == "WebSocketConnection") { this.ir.zero(out, "void", "ws_close"); }
@@ -216,7 +222,7 @@ class Application {
     return this.ir.emit(out, "void", "end", test, -1);
   }
 
-  routes(g: SourceGraph, f: int, out: List<CheckedValue>): int {
+  routes(g: SourceGraph, f: int, dynamic: boolean, out: List<CheckedValue>): int {
     let root = this.decl.root(g, f);
     let annotation = this.decl.attribute(g, f, root, "Controller");
     let prefix = this.decl.literal(g.wordAt(f, this.decl.argument(g, f, annotation)));
@@ -226,8 +232,9 @@ class Application {
       router = g.named(g.wordAt(f, this.decl.argument(g, f, custom)));
       if (router < 0) { return -1; }
     }
-    // AST sequences are stored in reverse. Register routes in source order
-    // so that a later /:parameter cannot shadow an earlier static path.
+    // Keep custom routing and fallback together. For the default router
+    // collect literal routes across controllers before parameterized ones.
+    if (router >= 0) { if (dynamic) { return 0; } }
     let methods = new List<int> {};
     for (let j = this.decl.body(g, f); j >= 0; j = g.nodeAt(f, j).left) {
       let member = g.nodeAt(f, j).right;
@@ -236,7 +243,7 @@ class Application {
     let count = methods.length();
     if (count < 1) { return -1; }
     for (let i = count - 1; i >= 0; i = i - 1) {
-      if (this.route(g, f, methods[i], router, prefix, out) < 0) { return -1; }
+      if (this.route(g, f, methods[i], router, prefix, dynamic, out) < 0) { return -1; }
     }
     if (router >= 0) {
       let req = this.ir.zero(out, "HttpRequest", "request");
@@ -285,8 +292,10 @@ class Application {
         } else { controllers.add(target); }
       }
       if (controllers.length() < 1) { return -1; }
-      for (let j = controllers.length() - 1; j >= 0; j = j - 1) {
-        if (this.routes(g, controllers[j], out) < 0) { return -1; }
+      for (let phase = 0; phase < 2; phase = phase + 1) {
+        for (let j = controllers.length() - 1; j >= 0; j = j - 1) {
+          if (this.routes(g, controllers[j], phase == 1, out) < 0) { return -1; }
+        }
       }
     }
     return this.ir.emit(out, "Application", "application", -1, -1);

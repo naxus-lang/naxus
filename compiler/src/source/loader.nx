@@ -291,8 +291,12 @@ class Loader {
                   if (name == "ProvideHttp") { unit = "provide-http"; }
                   if (name == "HttpOptions") { unit = "http-options"; }
                   if (name == "Controller") { unit = "controller"; }
+                  if (name == "Head") { unit = "head"; }
+                  if (name == "CookieOptions") { unit = "cookie-options"; }
                   if (name == "Get") { unit = "get"; }
                   if (name == "Post") { unit = "post"; }
+                  if (name == "Put") { unit = "put"; }
+                  if (name == "Delete") { unit = "delete"; }
                   if (name == "HttpRequest") { unit = "http-request"; }
                   if (name == "HttpResponse") { unit = "http-response"; }
                 }

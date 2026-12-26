@@ -113,12 +113,86 @@ class Layouts {
     }
   }
 
+  // Strict decodes have their own checked layout. Never advertise these
+  // non-scalar records to the ordinary LLVM row or storage paths.
+  strictUse(g: SourceGraph, file: int, owner: string): boolean {
+    let nodes = g.nodes(file);
+    for (let i = 0; i < nodes.length(); i = i + 1) {
+      if (nodes[i].kind == NodeKind.GenericInvoke) {
+        let wire = false; if (g.wordAt(file, i) == "decodeStrict") { wire = true; }
+        if (g.wordAt(file, i) == "encodePatch") { wire = true; }
+        if (g.wordAt(file, i) == "encodeEnvelope") { wire = true; }
+        if (wire) {
+          if (g.wordAt(file, nodes[i].left) == "Json") {
+            if (g.wordAt(file, nodes[nodes[i].right].right) == owner) { return true; }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  wire(g: SourceGraph, file: int, owner: string, path: string, members: List<Member>): boolean {
+    if (file < 0) { return false; }
+    if (path.contains("|" + owner + "|")) { return false; }
+    let root = g.declarationRoot(file);
+    let nodes = g.nodes(file);
+    if (nodes[root].kind != NodeKind.Struct) { return false; }
+    if (nodes[root].right >= 0) { return false; }
+    let record = "Wire:" + owner;
+    for (let i = 0; i < members.length(); i = i + 1) {
+      if (members[i].owner == record) { return true; }
+    }
+    let pos = 0;
+    for (let i = 0; i < root; i = i + 1) {
+      let item = nodes[i];
+      let field = item.kind == NodeKind.Property;
+      if (item.kind == NodeKind.Optional) { field = true; }
+      if (field) {
+        let key = g.wordAt(file, i);
+        let ty = this.bindings.typeName(g.source(file), g.tokens(file), nodes, item.left);
+        if (ty == "") { return false; }
+        if (item.kind == NodeKind.Optional) {
+          if (ty == "string") { ty = "Json:Text"; }
+          else {
+            if (ty != "JsonParams") { return false; }
+            ty = "Json:Params";
+            members.add(new Member { owner: "Wire:$Param", name: "key", typeName: "string", position: 0 });
+            members.add(new Member { owner: "Wire:$Param", name: "kind", typeName: "string", position: 1 });
+            members.add(new Member { owner: "Wire:$Param", name: "value", typeName: "string", position: 2 });
+          }
+        } else {
+          if ("|string|boolean|int|List:string|".contains("|" + ty + "|") == false) {
+            let list = ty.startsWith("List:");
+            if (list) { ty = ty.substring(5, ty.length()); }
+            if (this.wire(g, g.importedFile(file, ty), ty, path + owner + "|", members) == false) { return false; }
+            ty = "Wire:" + ty;
+            if (list) { ty = "List:" + ty; }
+          }
+        }
+        for (let j = 0; j < members.length(); j = j + 1) {
+          if (members[j].owner == record) { if (members[j].name == key) { return false; } }
+        }
+        members.add(new Member { owner: record, name: key, typeName: ty, position: pos });
+        pos = pos + 1;
+      }
+    }
+    return pos > 0;
+  }
+
   imported(graph: SourceGraph, binding: ImportEdge, members: List<Member>): boolean {
     // Classes and native declarations cannot contribute a row layout.
     let top = graph.declarationRoot(binding.target);
     let category = graph.nodeAt(binding.target, top).kind;
     if (category == NodeKind.Class) { return true; }
     if (category == NodeKind.ExternBlock) { return true; }
+    if (category == NodeKind.Struct) {
+      if (this.strictUse(graph, binding.origin, binding.name)) {
+        if (this.wire(graph, binding.target, binding.name, "|", members)) { return true; }
+        this.diagnostics.error(graph, binding.origin, binding.start, "invalid strict JSON schema " + binding.name);
+        return false;
+      }
+    }
     // Object imports need only the declaration, even for a large body.
     if (category == NodeKind.Object) {
       let name = graph.declaration(binding.declaration).name;
@@ -265,6 +339,11 @@ class Layouts {
             }
           }
           this.scalarTags(graph, binding.target, members, members.length() - position);
+          // Optional fields are absent from an ordinary row. Do not let a
+          // flat wire projection silently discard them.
+          if (optional) {
+            members.add(new Member { owner: "layout:optional", name: owner, typeName: "", position: 0 });
+          }
         }
       }
     }

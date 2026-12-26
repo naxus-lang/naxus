@@ -1,3 +1,5 @@
+#include "naxus_integer.h"
+#include "naxus_wire.h"
 #include <ctype.h>
 #include <limits.h>
 #include <stdint.h>
@@ -83,6 +85,18 @@ static void json_free(NaxusJsonValue *v) {
     free(v);
 }
 
+static int read_hex_unit(const char **input, unsigned *unit) {
+    unsigned code = 0;
+    for (int i = 0; i < 4; ++i) {
+        unsigned char d = (unsigned char)**input;
+        if (!isxdigit(d)) return 0;
+        code = code * 16 + (isdigit(d) ? d - '0' : tolower(d) - 'a' + 10);
+        (*input)++;
+    }
+    *unit = code;
+    return 1;
+}
+
 static int parse_string(const char **inp, char **out) {
     const char *p = *inp;
     if (*p != '"') {
@@ -100,21 +114,26 @@ static int parse_string(const char **inp, char **out) {
         if (c == '\\') {
             c = *p++;
             if (c == 'u') {
-                unsigned code = 0;
-                for (int j = 0; j < 4; ++j) {
-                    unsigned char digit = (unsigned char)*p;
-                    if (!isxdigit(digit)) { free(buf); return 0; }
-                    code = code * 16 + (isdigit(digit) ? digit - '0' : tolower(digit) - 'a' + 10);
-                    p++;
-                }
-                if (code == 0 || (code >= 0xd800 && code <= 0xdfff)) { free(buf); return 0; }
+                unsigned code;
+                if (!read_hex_unit(&p, &code) || !code) { free(buf); return 0; }
+                if (code >= 0xd800 && code <= 0xdbff) {
+                    if (p[0] != '\\' || p[1] != 'u') { free(buf); return 0; }
+                    p += 2;
+                    unsigned low;
+                    if (!read_hex_unit(&p, &low) || low < 0xdc00 || low > 0xdfff) {
+                        free(buf);
+                        return 0;
+                    }
+                    code = 0x10000 + ((code - 0xd800) << 10) + low - 0xdc00;
+                } else if (code >= 0xdc00 && code <= 0xdfff) { free(buf); return 0; }
                 if (len + 4 >= cap) {
                     cap *= 2;
                     char *next = realloc(buf, cap);
                     if (!next) { free(buf); return 0; }
                     buf = next;
                 }
-                if (code >= 2048) buf[len++] = 0xe0 | (code >> 12);
+                if (code >= 65536) buf[len++] = 0xf0 | (code >> 18);
+                if (code >= 2048) buf[len++] = (code >= 65536 ? 0x80 : 0xe0) | ((code >> 12) & 63);
                 if (code >= 128) {
                     buf[len++] = (code >= 2048 ? 0x80 : 0xc0) | ((code >> 6) & 63);
                     c = 0x80 | (code & 63);
@@ -324,6 +343,7 @@ static NaxusJsonValue *parse_value(const char **inp) {
     if (strncmp(p, "true", 4) == 0) {
         *inp = p + 4;
         NaxusJsonValue *v = json_new();
+        if (!v) return NULL;
         v->kind = NX_JSON_BOOL;
         v->as.boolean = 1;
         return v;
@@ -331,6 +351,7 @@ static NaxusJsonValue *parse_value(const char **inp) {
     if (strncmp(p, "false", 5) == 0) {
         *inp = p + 5;
         NaxusJsonValue *v = json_new();
+        if (!v) return NULL;
         v->kind = NX_JSON_BOOL;
         v->as.boolean = 0;
         return v;
@@ -395,6 +416,15 @@ NaxusJsonValue *naxus_json_parse_value(const char *text) {
 
 void naxus_json_free(NaxusJsonValue *v) {
     json_free(v);
+}
+
+int naxus_json_duplicate_key(const NaxusJsonValue *obj, const char *key) {
+    if (!obj || obj->kind != NX_JSON_OBJECT) return 0;
+    int seen = 0;
+    for (size_t i = 0; i < obj->as.obj.len; i++) {
+        if (!strcmp(obj->as.obj.keys[i], key) && seen++) return 1;
+    }
+    return 0;
 }
 
 static const NaxusJsonValue *object_get(const NaxusJsonValue *obj, const char *key) {
@@ -651,12 +681,16 @@ extern NaxusString *naxus_string_from_owned_cstr(char *);
 
 static void write_byte(JsonWriter *w, char byte) {
     if (w->len == w->cap) {
-        if (w->cap > (size_t)-1 / 2) abort();
-        w->cap = w->cap ? 2 * w->cap : 128;
-        w->data = realloc(w->data, w->cap);
-        if (!w->data) abort();
+        // Keep the old buffer until growth succeeds. A failed writer stays
+        // failed, so an allocation failure can never publish a JSON prefix.
+        if (w->cap > SIZE_MAX / 2) { w->len = SIZE_MAX; return; }
+        size_t capacity = w->cap ? 2 * w->cap : 128;
+        char *next = realloc(w->data, capacity);
+        if (!next) { w->len = SIZE_MAX; return; }
+        w->data = next;
+        w->cap = capacity;
     }
-    w->data[w->len++] = byte;
+    if (w->len != SIZE_MAX) w->data[w->len++] = byte;
 }
 
 static void write_text(JsonWriter *w, const char *text) {
@@ -679,41 +713,89 @@ static void write_quoted(JsonWriter *w, const NaxusString *s) {
     write_byte(w, '"');
 }
 
-NaxusString *naxus_json_encode(void *value, int list, const JsonField *fields, size_t n) {
+int naxus_json_exact_int(const NaxusJsonValue *v, int64_t *out) {
+    return v && v->kind == NX_JSON_NUMBER &&
+           nx_decimal(v->as.str, strlen(v->as.str), out) == NX_EXACT;
+}
+
+static int write_record(JsonWriter *w, const char *row, const JsonField *flat,
+                        const WireField *tree, size_t count) {
+    if (!row) return 0;
+    write_byte(w, '{');
+    for (size_t i = 0; i < count; ++i) {
+        if (i) write_byte(w, ',');
+        write_quoted(w, tree ? tree[i].key : flat[i].key);
+        write_byte(w, ':');
+        const void *slot = row + (tree ? i * sizeof(uintptr_t) : flat[i].offset);
+        int kind = tree ? (int)tree[i].kind : flat[i].kind;
+        char number[64];
+        switch (kind) {
+        case NX_INT: {
+            int64_t v;
+            memcpy(&v, slot, sizeof v);
+            snprintf(number, sizeof number, "%lld", (long long)v);
+            write_text(w, number);
+            break;
+        }
+        case NX_DOUBLE: {
+            double v;
+            memcpy(&v, slot, sizeof v);
+            snprintf(number, sizeof number, "%.17g", v);
+            write_text(w, isfinite(v) ? number : "null");
+            break;
+        }
+        case NX_BOOL:
+            write_text(w, *(const unsigned char *)slot ? "true" : "false");
+            break;
+        default: {
+            void *ptr;
+            memcpy(&ptr, slot, sizeof ptr);
+            if (!ptr && kind == NX_NULLABLE_TEXT) { write_text(w, "null"); break; }
+            if (!ptr) return 0;
+            if (kind == NX_TEXT || kind == NX_NULLABLE_TEXT) write_quoted(w, ptr);
+            else if (tree && kind == NX_RECORD) {
+                if (!write_record(w, ptr, NULL, tree[i].child, tree[i].count)) return 0;
+            } else if (kind == NX_STRINGS || (tree && kind == NX_ROWS)) {
+                long long n = naxus_list_ptr_len(ptr);
+                write_byte(w, '[');
+                for (long long k = 0; k < n; ++k) {
+                    void *item = naxus_list_ptr_get(ptr, k);
+                    if (!item) return 0;
+                    if (k) write_byte(w, ',');
+                    if (kind == NX_STRINGS) write_quoted(w, item);
+                    else if (!write_record(w, item, NULL, tree[i].child, tree[i].count)) return 0;
+                }
+                write_byte(w, ']');
+            } else return 0;
+        }
+        }
+    }
+    write_byte(w, '}');
+    return w->len != SIZE_MAX;
+}
+
+static NaxusString *encode_records(void *value, int list, const JsonField *flat,
+                                   const WireField *tree, size_t n) {
     JsonWriter w = {0};
     long long len = list ? naxus_list_ptr_len(value) : 1;
     if (list) write_byte(&w, '[');
     for (long long i = 0; i < len; ++i) {
         if (i) write_byte(&w, ',');
-        write_byte(&w, '{');
         const char *row = list ? naxus_list_ptr_get(value, i) : value;
-        for (size_t j = 0; j < n; ++j) {
-            const void *field = row + fields[j].offset;
-            if (j) write_byte(&w, ',');
-            write_quoted(&w, fields[j].key);
-            write_byte(&w, ':');
-            char number[64];
-            switch (fields[j].kind) {
-            case 0: write_quoted(&w, *(const NaxusString *const *)field); break;
-            case 1:
-                snprintf(number, sizeof number, "%lld", *(const long long *)field);
-                write_text(&w, number);
-                break;
-            case 2: {
-                double d = *(const double *)field;
-                snprintf(number, sizeof number, "%.17g", d);
-                write_text(&w, isfinite(d) ? number : "null");
-                break;
-            }
-            case 3: write_text(&w, *(const unsigned char *)field ? "true" : "false"); break;
-            default: abort();
-            }
-        }
-        write_byte(&w, '}');
+        if (!write_record(&w, row, flat, tree, n)) { free(w.data); return NULL; }
     }
     if (list) write_byte(&w, ']');
     write_byte(&w, 0);
+    if (w.len == SIZE_MAX) { free(w.data); return NULL; }
     return naxus_string_from_owned_cstr(w.data);
+}
+
+NaxusString *naxus_json_encode(void *value, int list, const JsonField *fields, size_t n) {
+    return encode_records(value, list, fields, NULL, n);
+}
+
+NaxusString *naxus_json_encode_tree(void *value, const WireField *tree, size_t n) {
+    return encode_records(value, 0, NULL, tree, n);
 }
 
 NaxusString *naxus_json_quote(const NaxusString *s) {

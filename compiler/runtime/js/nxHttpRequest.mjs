@@ -1,11 +1,27 @@
 // Keep the response scoped to its callback, including nested requests.
-function nxHttpRequest(method, url, body, done) {
+function nxHttpRequest(method, url, body, done, headers) {
   const owner = done.owner;
   if (owner && !owner.live) return 0n;
   const pending = nxHttpRequest.pending ??= new Map();
   const ticket = nxHttpRequest.next = (nxHttpRequest.next ?? 0n) + 1n;
   const controller = new AbortController();
-  const state = {status: 0n, rows: null, cancel};
+  // Only the legacy row readers need a normalized array. A typed reader
+  // must see the original root and every wire key, including duplicates.
+  let rows;
+  const state = {
+    status: 0n, raw: "", type: "", cancel,
+    get rows() {
+      if (rows !== undefined) return rows;
+      if (this.status < 200n || this.status >= 300n) return null;
+      rows = null;
+      try {
+        const value = JSON.parse(this.raw);
+        const items = Array.isArray(value) ? value : [value];
+        if (items.every(r => r && typeof r === "object" && !Array.isArray(r))) rows = items;
+      } catch { /* Malformed JSON retains the HTTP status. */ }
+      return rows;
+    }
+  };
   pending.set(ticket, state);
   const timer = setTimeout(() => controller.abort(), 15000);
   if (owner) owner.off.push(cancel);
@@ -25,16 +41,14 @@ function nxHttpRequest(method, url, body, done) {
     try {
       const response = await fetch(url, {
         method, mode: "same-origin", redirect: "error", cache: "no-store",
-        signal: controller.signal, headers: {"Content-Type": "application/json"},
+        signal: controller.signal, credentials: "same-origin",
+        headers: headers ?? {"Content-Type": "application/json"},
         body: method === "GET" || method === "HEAD" ? undefined : body
       });
       const raw = await response.text();
       state.status = BigInt(response.status);
-      if (response.ok) {
-        const data = JSON.parse(raw);
-        const rows = Array.isArray(data) ? data : [data];
-        if (rows.every(r => r && typeof r === "object" && !Array.isArray(r))) state.rows = rows;
-      }
+      state.raw = raw;
+      state.type = response.headers?.get("content-type")?.split(";", 1)[0].trim().toLowerCase() ?? "";
     } catch {
       // Network loss or timeout keeps status zero. Malformed JSON keeps the HTTP status.
     }

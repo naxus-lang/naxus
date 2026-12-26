@@ -3,11 +3,21 @@ class HttpClient {
   @JsRuntime(nxHttpRequest)
   request(method: string, url: string, body: string, done: JsHandler): int {}
 
+  // Same-origin writes with XSRF-TOKEN. Empty body means no entity.
+  @JsRuntime(nxHttpWrite)
+  write(method: string, url: string, body: string, done: JsHandler): int {}
+
   @JsRuntime(nxHttpCancel)
   cancel(ticket: int): void {}
 
   @JsRuntime(nxHttpStatus)
   status(ticket: int): int {}
+
+  @JsRuntime(nxHttpBody)
+  body(ticket: int): string {}
+
+  @JsRuntime(nxHttpContentType)
+  contentType(ticket: int): string {}
 
   @JsRuntime(nxHttpCount)
   count(ticket: int): int {}
@@ -26,6 +36,9 @@ class HttpClient {
 
   @JsRuntime(nxHttpDecimal)
   decimal(value: int): string {}
+
+  @JsRuntime(nxHttpQueryPart)
+  queryPart(value: string): string {}
 
   @JsRuntime(nxHttpSegment)
   segment(value: string): string {}

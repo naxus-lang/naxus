@@ -30,7 +30,9 @@ object Assignment {
       }
     }
 
-    if (kind.contains(":")) { return syntax.fail(nodes, index, "unsupported collection assignment"); }
+    if (kind.contains(":")) {
+      if (kind.startsWith("Wire:") == false) { return syntax.fail(nodes, index, "unsupported collection assignment"); }
+    }
     return operators.emit(out, kind, "store", slot, rhs);
   }
 }

@@ -112,6 +112,9 @@ struct Client {
   Stack context;
   void *stack;
   Resource resource[4];
+  char *fields;
+  int redirect, empty;
+  size_t field_bytes;
   void *headers;
   char *data;
   size_t size, cap, offset;
@@ -362,6 +365,156 @@ const NaxusString *nx_web_header(const char *key) {
   NaxusString k = {key, strlen(key)};
   return naxus_map_get_string(thread->current->headers, &k);
 }
+// Copy each line while the controller still owns the argument strings.
+// No arbitrary header text, and no join of multiple Set-Cookie fields.
+static int unreserved_token(const NaxusString *s) {
+  if (!s || !s->len || s->len > 2048) return 0;
+  for (size_t i = 0; i < s->len; i++) {
+    unsigned char v = s->data[i];
+    if (v >= 127 || !v || (!isalnum(v) && !strchr("-_.~", v))) return 0;
+  }
+  return 1;
+}
+
+// Buffer complete fields per request. An abort before reply() drops the
+// entire batch. Location and Set-Cookie are the only supported additions.
+static int append_field(Client *c, const char *line, size_t len) {
+  if (len > 8192 - c->field_bytes) return 0;
+  char *fields = realloc(c->fields, c->field_bytes + len);
+  if (!fields) return 0;
+  c->fields = fields;
+  memcpy(fields + c->field_bytes, line, len);
+  c->field_bytes += len;
+  return 1;
+}
+
+static void drop_fields(Client *c) {
+  free(c->fields);
+  c->fields = NULL;
+  c->field_bytes = 0;
+  c->redirect = c->empty = 0;
+}
+
+static int path_char(unsigned char ch) {
+  return ch && ch < 127 && (isalnum(ch) || strchr("-._~/", ch));
+}
+
+static int local_path(const NaxusString *path, int query) {
+  if (!path || !path->len || path->len > 2048 || path->data[0] != '/') return 0;
+  const char *s = path->data;
+  if (path->len > 1 && s[1] == '/') return 0;
+  int in_query = 0;
+  for (size_t i = 1; i < path->len; i++) {
+    unsigned char ch = s[i];
+    if (path_char(ch)) continue;
+    if (query && ch == '?') { in_query = 1; continue; }
+    if (!in_query || !ch) return 0;
+    if (strchr("=&+", ch)) continue;
+    if (ch != '%' || i + 2 >= path->len || !isxdigit((unsigned char)s[i + 1]) ||
+        !isxdigit((unsigned char)s[i + 2])) return 0;
+    i += 2;
+  }
+  return 1;
+}
+
+int nx_web_empty(void) {
+  if (!nx_web_active()) return 0;
+  Client *c = thread->current;
+  if (c->redirect || c->empty) return 0;
+  c->empty = 1;
+  return 1;
+}
+
+int nx_web_location(const NaxusString *target) {
+  if (!nx_web_active() || !local_path(target, 1)) return 0;
+  Client *c = thread->current;
+  if (c->redirect || c->empty) return 0;
+  char line[2070];
+  int n = snprintf(line, sizeof line, "Location: %.*s\r\n", (int)target->len, target->data);
+  if (n <= 0 || (size_t)n >= sizeof line || !append_field(c, line, (size_t)n)) return 0;
+  c->redirect = 1;
+  return 1;
+}
+
+// Encode one decoded query value. It cannot extend the chosen path or
+// introduce a second parameter. The resulting target uses the same byte cap.
+int nx_web_location_query(const NaxusString *path, const NaxusString *key,
+                          const NaxusString *value) {
+  static const char hex[] = "0123456789ABCDEF";
+  char buf[2048];
+  if (!local_path(path, 0) || !unreserved_token(key) || !value ||
+      path->len + key->len + 2 > sizeof buf) return 0;
+  size_t n = path->len;
+  memcpy(buf, path->data, n);
+  buf[n++] = '?';
+  memcpy(buf + n, key->data, key->len);
+  n += key->len;
+  buf[n++] = '=';
+  for (size_t i = 0; i < value->len; ++i) {
+    unsigned char ch = value->data[i];
+    if (path_char(ch) && ch != '/') {
+      if (n == sizeof buf) return 0;
+      buf[n++] = ch;
+    } else {
+      if (n > sizeof buf - 3) return 0;
+      buf[n++] = '%';
+      buf[n++] = hex[ch >> 4];
+      buf[n++] = hex[ch & 15];
+    }
+  }
+  const NaxusString target = {buf, n};
+  return nx_web_location(&target);
+}
+
+static int cookie_domain(const NaxusString *domain) {
+  if (!domain || domain->len > 253) return 0;
+  if (!domain->len) return 1;
+  size_t label = 0;
+  for (size_t i = 0; i < domain->len; i++) {
+    unsigned char ch = domain->data[i];
+    if (ch == '.') {
+      if (!label || domain->data[i - 1] == '-') return 0;
+      label = 0;
+    } else {
+      if (ch >= 127 || (!isalnum(ch) && !(label && ch == '-'))) return 0;
+      if (++label > 63) return 0;
+    }
+  }
+  return label && domain->data[domain->len - 1] != '-';
+}
+
+int nx_web_cookie(const NaxusString *name, const NaxusString *value,
+                  const NaxusString *path, const NaxusString *domain,
+                  int64_t seconds, int http_only, int secure, int clear) {
+  if (!nx_web_active() || !unreserved_token(name) || (!clear && !unreserved_token(value)) ||
+      !local_path(path, 0) || !cookie_domain(domain) || seconds < 0 || seconds > INT32_MAX)
+    return 0;
+  Client *c = thread->current;
+#ifdef NX_WEB_TLS
+  if (c->tls) secure = 1;
+#endif
+  char age[80] = "";
+  if (clear)
+    strcpy(age, "; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT");
+  else if (seconds)
+    snprintf(age, sizeof age, "; Max-Age=%lld", (long long)seconds);
+  char line[6700];
+  int n = snprintf(line, sizeof line,
+                   "Set-Cookie: %.*s=%.*s; Path=%.*s%s%.*s; SameSite=Lax%s%s%s\r\n",
+                   (int)name->len, name->data, clear ? 0 : (int)value->len,
+                   clear ? "" : value->data, (int)path->len, path->data,
+                   domain->len ? "; Domain=" : "", (int)domain->len,
+                   domain->len ? domain->data : "", http_only ? "; HttpOnly" : "",
+                   secure ? "; Secure" : "", age);
+  return n > 0 && (size_t)n < sizeof line && append_field(c, line, (size_t)n);
+}
+
+int nx_web_set_cookie(const NaxusString *name, const NaxusString *value, int http_only) {
+  static const NaxusString root = {"/", 1}, host = {"", 0};
+  return nx_web_cookie(name, value, &root, &host, 0, http_only, 0, 0);
+}
+
+
 int nx_web_stream(int status) {
   if (!nx_web_active() || nx_web_cancelled())
     return -1;
@@ -633,7 +786,8 @@ static int headers(Client *c, Parsed *r) {
     }
     NaxusString k = {p, strlen(p)}, value = {v, strlen(v)};
     if (naxus_map_get_string(c->headers, &k) &&
-        (!strncmp(p, "sec-websocket-", 14) || !strcmp(p, "origin")))
+        (!strncmp(p, "sec-websocket-", 14) || !strcmp(p, "origin") ||
+         !strcmp(p, "cookie") || !strcmp(p, "x-xsrf-token") || !strcmp(p, "content-type")))
       return 400;
     if (naxus_map_set_string(c->headers, &k, &value) != 0)
       return 503;
@@ -692,7 +846,24 @@ static int reply(Client *c, Response *out, int code, int keep, int head) {
   char buf[1280];
   int k;
   const char *connection = keep ? "keep-alive" : "close";
-  if (code == 204 || code == 304) {
+  if (c->redirect && code < 500 && code != 302)
+    return reply(c, NULL, 500, 0, 0);
+  if (c->empty && code < 500 && (code != 200 || !out || out->body || out->type))
+    return reply(c, NULL, 500, 0, 0);
+  if (c->empty && code == 200) {
+    k = snprintf(buf, sizeof buf,
+                 "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: %s\r\n\r\n",
+                 connection);
+  } else if (c->redirect && code == 302) {
+    n = 0;
+    k = snprintf(buf, sizeof buf,
+                 "HTTP/1.1 302 Found\r\nContent-Length: 0\r\nConnection: %s\r\n\r\n",
+                 connection);
+  } else if (code == 204) {
+    n = 0;
+    k = snprintf(buf, sizeof buf, "HTTP/1.1 204 No Content\r\nConnection: %s\r\n\r\n",
+                 connection);
+  } else if (code == 304) {
     n = 0;
     k = snprintf(buf, sizeof buf,
                  "HTTP/1.1 %d \r\nContent-Type: %.*s\r\nConnection: %s\r\n\r\n",
@@ -706,6 +877,12 @@ static int reply(Client *c, Response *out, int code, int keep, int head) {
   }
   if (k <= 0 || k >= (int)sizeof buf)
     return 0;
+  if (c->field_bytes && code < 500) {
+    if (write_bytes(c, buf, k - 2) < 0 ||
+        write_bytes(c, c->fields, c->field_bytes) < 0) return 0;
+    memcpy(buf, "\r\n", 2);
+    k = 2;
+  }
   if (head)
     n = 0;
   if (n && n <= sizeof buf - k) {
@@ -752,6 +929,7 @@ static void handle_request(void) {
     c->closed = 1;
   if (busy)
     atomic_fetch_sub(&s->busy, 1);
+  drop_fields(c);
   naxus_string_free(out.body);
   naxus_string_free(out.type);
   if (c->headers)

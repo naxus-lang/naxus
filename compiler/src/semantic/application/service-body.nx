@@ -82,6 +82,15 @@ class ServiceBody {
   create(g: SourceGraph, f: int, index: int, frame: int, out: List<CheckedValue>): int {
     let node = g.nodeAt(f, index);
     let kind = g.wordAt(f, node.left);
+    if (kind == "List") {
+      if (node.right >= 0) { return -1; }
+      let list = this.ir.typeOf(g, f, node.left);
+      if (list.startsWith("List:") == false) { return -1; }
+      if (list != "List:string") {
+        if (this.ir.tree(g, list.substring(5, list.length()), "|", out) < 0) { return -1; }
+      }
+      return this.ir.zero(out, list, "rows");
+    }
     let file = g.named(kind);
     if (file < 0) { return -1; }
     let root = this.decl.inner(g, file, this.decl.root(g, file));
@@ -102,11 +111,28 @@ class ServiceBody {
     for (let j = initializers.length() - 1; j >= 0; j = j - 1) {
       let init = initializers[j];
       let name = g.wordAt(f, init);
+      for (let earlier = j + 1; earlier < initializers.length(); earlier = earlier + 1) {
+        if (g.wordAt(f, initializers[earlier]) == name) { return -1; }
+      }
       let field = this.decl.find(g, file, fields, name);
       if (field < 0) { return -1; }
       let value = this.expr(g, f, g.nodeAt(f, init).left, frame, out);
       if (value < 0) { return -1; }
-      if (this.ir.typeOf(g, file, g.nodeAt(file, field).left) != out[value].typeName) { return -1; }
+      let expected = this.ir.typeOf(g, file, g.nodeAt(file, field).left);
+      if (expected != out[value].typeName) {
+        if (out[value].typeName != "null") { return -1; }
+        if (expected != "string") { return -1; }
+        if (g.nodeAt(file, field).kind != NodeKind.Optional) { return -1; }
+      }
+      if (out[value].typeName.startsWith("List:")) {
+        if (out[value].op != "app:rows") { return -1; }
+      }
+      // A named child can own a mutable list. Only a fresh row
+      // initializer can be installed directly in its parent.
+      if (out[value].op != "app:row") {
+        value = this.ir.copyRecord(g, out, value);
+        if (value < 0) { return -1; }
+      }
       if (name == "status") { status = value; }
       if (name == "body") { body = value; }
       if (name == "contentType") { mime = value; }
@@ -200,6 +226,15 @@ class ServiceBody {
       return this.ir.two(out, ty.substring(5, ty.length()), "at", base, pos);
     }
     if (item.kind == NodeKind.Assign) {
+      let dest = g.nodeAt(f, item.left);
+      if (dest.kind == NodeKind.Index) {
+        let list = this.expr(g, f, dest.left, frame, out);
+        if (list < 0) { return -1; }
+        let pos = this.expr(g, f, dest.right, frame, out);
+        if (pos < 0) { return -1; }
+        if (out[pos].typeName != "int") { return -1; }
+        return this.ir.putRecord(g, out, list, pos, this.expr(g, f, item.right, frame, out));
+      }
       let key = g.wordAt(f, item.left);
       if (g.nodeAt(f, item.left).kind == NodeKind.Field) { key = "this." + key; }
       let value = this.expr(g, f, item.right, frame, out);
@@ -222,7 +257,13 @@ class ServiceBody {
       if (right < 0) { return -1; }
       let kind = out[left].typeName;
       if (out[right].typeName != kind) { if (out[right].typeName != "null") { return -1; } }
-      if (text == "+") { if (kind == "int") { return this.ir.emit(out, "int", "add", left, right); } }
+      if (text == "+") {
+        if (kind == "int") { return this.ir.emit(out, "int", "add", left, right); }
+        if (kind == "string") {
+          if (out[right].typeName != "string") { return -1; }
+          return this.ir.two(out, "string", "text_concat", left, right);
+        }
+      }
       if (text == "<") { return this.ir.emit(out, "boolean", "cmp:slt", left, right); }
       if (text != "==") { if (text != "!=") { return -1; } }
       let equal = -1;
@@ -310,6 +351,14 @@ class ServiceBody {
     if (receiver < 0) { return -1; }
     let ty = out[receiver].typeName;
     if (ty.startsWith("Service:") == false) {
+      if (ty.startsWith("List:")) {
+        if (ty != "List:string") {
+          if (key == "add") {
+            if (count != 1) { return -1; }
+            return this.ir.putRecord(g, out, receiver, -1, first);
+          }
+        }
+      }
       return this.calls.receiver(ty, receiver, key, args, count, first, out);
     }
     let name = ty.substring(8, ty.length());
@@ -477,6 +526,10 @@ class ServiceBody {
       if (value < 0) { return -1; }
       if (item.left >= 0) {
         if (this.ir.typeOf(g, f, item.left) != out[value].typeName) { return -1; }
+      }
+      if (out[value].op == "app:at") {
+        value = this.ir.copyRecord(g, out, value);
+        if (value < 0) { return -1; }
       }
       return this.ir.bind(out, frame, g.wordAt(f, n), value);
     }

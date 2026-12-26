@@ -17,6 +17,14 @@ int nx_web_wait(int fd, short events, int64_t until);
 int nx_web_write(const void *p, size_t n);
 int nx_web_read(void *p, size_t n);
 int nx_web_stream(int status);
+int nx_web_empty(void);
+int nx_web_location(const NaxusString *target);
+int nx_web_location_query(const NaxusString *path, const NaxusString *key,
+                          const NaxusString *value);
+int nx_web_cookie(const NaxusString *name, const NaxusString *value,
+                  const NaxusString *path, const NaxusString *domain,
+                  int64_t seconds, int http_only, int secure, int clear);
+int nx_web_set_cookie(const NaxusString *name, const NaxusString *value, int http_only);
 const NaxusString *nx_web_header(const char *key);
 void **nx_web_resource(int index, void (*release)(void *));
 void nx_web_fail(int status);

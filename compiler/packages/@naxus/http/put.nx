@@ -1,0 +1,10 @@
+import { HttpRouter } from './http-router.nx';
+
+@decorator()
+class Put {
+  constructor(path: string) {}
+
+  describe() {
+    return new RouteRole { method: "PUT", path: "path", router: "HttpRouter", binding: "request" };
+  }
+}

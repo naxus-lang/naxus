@@ -9,23 +9,159 @@ object JsonCall {
 
   peek(text: string, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {
     let index = this.index;
-    if (text != "peekDecodeOk") { return syntax.fail(nodes, index, "unknown JSON operation"); }
+    if (text != "peekDecodeOk") {
+      if (text != "peekDecodeError") { return syntax.fail(nodes, index, "unknown JSON operation"); }
+    }
     if (nodes[index].right >= 0) { return syntax.fail(nodes, index, "expected no arguments"); }
     let previous = out.length() - 1;
     if (previous >= 0) {
       if (out[previous].op == "local") { previous = out[previous].left; }
       if (previous >= 0) {
+        let record = false;
+        if (out[previous].op == "json:record") { record = true; }
+        if (out[previous].op == "json:strict") { record = true; }
+        if (record) {
+          if (text == "peekDecodeError") { return ops.emit(out, "string", "json:error", previous, -1); }
+          return ops.emit(out, "boolean", "json:ok", previous, -1);
+        }
+        if (text == "peekDecodeError") { return syntax.fail(nodes, index, "expected preceding record decode"); }
         if (out[previous].op == "json:decode") { return ops.emit(out, "boolean", "json:ok", previous, -1); }
       }
     }
     return syntax.fail(nodes, index, "expected preceding decode");
   }
 
+  // Only declared identifiers and checked type names enter the descriptor.
+  schema(kind: string, members: List<Member>): string {
+    let fields = "";
+    for (let i = 0; i < members.length(); i = i + 1) {
+      let field = members[i];
+      if (field.owner == kind) {
+        let ty = field.typeName;
+        let child = "null";
+        if (ty.startsWith("Wire:")) { child = this.schema(ty, members); }
+        if (ty.startsWith("List:Wire:")) { child = this.schema(ty.substring(5, ty.length()), members); }
+        if (fields != "") { fields = fields + ","; }
+        fields = fields + '["' + field.name + '","' + ty + '",' + child + "]";
+      }
+    }
+    return "[" + fields + "]";
+  }
+
+  // Project two ordinary string rows (values and modes) by field name.
+  // Neither row is allowed to introduce keys outside the optional schema.
+  patch(kind: string, input: int, modes: int, nodes: List<Node>, syntax: BodySyntax, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let row = out[input].typeName;
+    if (row != out[modes].typeName) { return syntax.fail(nodes, this.index, "patch rows must match"); }
+    let child = "";
+    let key = "";
+    for (let i = 0; i < members.length(); i = i + 1) {
+      if (members[i].owner == "Wire:" + kind) {
+        if (key != "") { return syntax.fail(nodes, this.index, "expected one patch field"); }
+        key = members[i].name;
+        child = members[i].typeName;
+      }
+    }
+    if (child.startsWith("Wire:") == false) { return syntax.fail(nodes, this.index, "expected a patch record"); }
+    let fields = "";
+    let count = 0;
+    for (let i = 0; i < members.length(); i = i + 1) {
+      if (members[i].owner == child) { count = count + 1; }
+      if (members[i].owner == row) {
+        let field = members[i];
+        let match = false;
+        if (field.typeName == "string") {
+          for (let j = 0; j < members.length(); j = j + 1) {
+            if (members[j].owner == child) {
+              if (members[j].name == field.name) {
+                if (members[j].typeName == "Json:Text") { match = true; }
+              }
+            }
+          }
+        }
+        if (match == false) { return syntax.fail(nodes, this.index, "expected an optional text patch field"); }
+        if (fields != "") { fields = fields + ","; }
+        fields = fields + '"' + field.name + '"';
+        count = count - 1;
+      }
+    }
+    if (fields == "") { return syntax.fail(nodes, this.index, "expected patch fields"); }
+    if (count != 0) { return syntax.fail(nodes, this.index, "missing patch field"); }
+    let descriptor = '["' + key + '",[' + fields + ']]';
+    return ops.emit(out, "string", "json:envelope", input, ops.emit(out, "void", "json schema:" + descriptor, modes, -1));
+  }
+
+  // A flat row uses its ordinary declared slots, with no wrapper key.
+  fields(kind: string, input: int, nodes: List<Node>, syntax: BodySyntax, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    if (out[input].typeName != kind) { return syntax.fail(nodes, this.index, "expected the declared request type"); }
+    let keys = "";
+    for (let i = 0; i < members.length(); i = i + 1) {
+      let field = members[i];
+      if (field.owner == "layout:optional") {
+        if (field.name == kind) { return syntax.fail(nodes, this.index, "expected required text fields"); }
+      }
+      if (field.owner == kind) {
+        if (field.typeName != "string") { return syntax.fail(nodes, this.index, "expected required text fields"); }
+        if (keys != "") { keys = keys + ","; }
+        keys = keys + '"' + field.name + '"';
+      }
+    }
+    if (keys == "") { return syntax.fail(nodes, this.index, "expected a flat text record"); }
+    let schema = ops.emit(out, "void", "json schema:[null,[" + keys + "]]", -1, -1);
+    return ops.emit(out, "string", "json:envelope", input, schema);
+  }
+
+  // Project one ordinary row into a declared, single-field envelope.
+  // Keep the list in the row's ownership slot until serialization finishes.
+  envelope(kind: string, input: int, nodes: List<Node>, syntax: BodySyntax, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let root = "Wire:" + kind;
+    let row = out[input].typeName;
+    let key = "";
+    let fields = "";
+    let count = 0;
+    for (let i = 0; i < members.length(); i = i + 1) {
+      let field = members[i];
+      if (field.owner == root) {
+        if (key != "") { return syntax.fail(nodes, this.index, "expected one envelope field"); }
+        if (field.typeName != "Wire:" + row) { return syntax.fail(nodes, this.index, "unexpected envelope value type"); }
+        key = field.name;
+      }
+      if (field.owner == "Wire:" + row) {
+        if (field.typeName != "string") {
+          if (field.typeName != "List:string") { return syntax.fail(nodes, this.index, "expected string or string list"); }
+        }
+        if (fields != "") { fields = fields + ","; }
+        fields = fields + '"' + field.name + '"';
+        count = count + 1;
+      }
+    }
+    if (key == "") { return syntax.fail(nodes, this.index, "expected an envelope schema"); }
+    if (count == 0) { return syntax.fail(nodes, this.index, "expected a record"); }
+    let descriptor = '["' + key + '",[' + fields + ']]';
+    return ops.emit(out, "string", "json:envelope", input, ops.emit(out, "void", "json schema:" + descriptor, -1, -1));
+  }
+
   decode(kind: string, input: int, nodes: List<Node>, syntax: BodySyntax, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
     let index = this.index;
-    let row = kind.substring(5, kind.length());
     if (out[input].typeName != "string") { return syntax.fail(nodes, index, "expected JSON string"); }
+    if (kind.startsWith("Wire:")) {
+      let schema = this.schema(kind, members);
+      if (schema == "[]") { return syntax.fail(nodes, index, "expected strict JSON record"); }
+      return ops.emit(out, kind, "json:strict", input, ops.emit(out, "void", "json schema:" + schema, -1, -1));
+    }
     let chain = -1;
+    if (kind.startsWith("List:") == false) {
+      // The wire key and the declared slot are independent of the JSON key order.
+      for (let i = members.length() - 1; i >= 0; i = i - 1) {
+        let field = members[i];
+        if (field.owner == kind) {
+          if (field.typeName != "List:string") { return syntax.fail(nodes, index, "expected required string list fields"); }
+          chain = ops.emit(out, "void", "json field:" + field.name, -1, chain);
+        }
+      }
+      return ops.emit(out, kind, "json:record", input, chain);
+    }
+    let row = kind.substring(5, kind.length());
     let owns = false;
     for (let j = members.length() - 1; j >= 0; j = j - 1) {
       let member = members[j];

@@ -118,12 +118,45 @@
 }
 @end
 
-@interface NXInput : NSTextField <NSDraggingDestination>
+// Both editors own their transient state. A model write never emits input.
+@protocol NXEditing
+- (BOOL)applyModel:(NSString *)text;
+- (void)disconnectInput;
+@end
+
+@interface NXInput : NSTextField <NSDraggingDestination, NXEditing>
 @property(strong) NXFieldEditor *inputEditor;
 @property(nonatomic) BOOL dropTarget;
 @end
 
 @implementation NXInput
+- (BOOL)applyModel:(NSString *)text {
+  NSTextView *editor = (id)self.currentEditor;
+  if (editor.hasMarkedText)
+    return NO;
+  [self.inputEditor resetHistory];
+  self.stringValue = text;
+  if (editor && ![editor.string isEqual:text])
+    editor.string = text;
+  return YES;
+}
+- (void)disconnectInput {
+  [self unregisterDraggedTypes];
+  self.dropTarget = NO;
+  NXFieldEditor *editor = self.inputEditor;
+  editor.committed = nil;
+  editor.beforeInput = nil;
+  // Keep the editor lookup valid while AppKit ends this editing session.
+  if (self.currentEditor) {
+    [self.window makeFirstResponder:nil];
+    [self.window endEditingFor:nil];
+  }
+  self.delegate = nil;
+  self.stringValue = @"";
+  editor.string = @"";
+  [editor resetHistory];
+  self.inputEditor = nil;
+}
 - (void)setDropTarget:(BOOL)flag {
   if (_dropTarget != flag) {
     _dropTarget = flag;
@@ -286,22 +319,7 @@ void ui_rows(NXScreen *s, int owner, int index, NSArray *rows, int key,
   control.action = NULL;
   control.nextKeyView = nil;
   if (p.kind == 4) {
-    NXInput *field = (NXInput *)control;
-    [field unregisterDraggedTypes];
-    field.dropTarget = NO;
-    NXFieldEditor *editor = field.inputEditor;
-    editor.committed = nil;
-    editor.beforeInput = nil;
-    // Keep the editor lookup valid while AppKit ends this editing session.
-    if (field.currentEditor) {
-      [self.window makeFirstResponder:nil];
-      [self.window endEditingFor:nil];
-    }
-    field.delegate = nil;
-    field.stringValue = @"";
-    editor.string = @"";
-    [editor resetHistory];
-    field.inputEditor = nil;
+    [(id<NXEditing>)control disconnectInput];
   }
   [control removeFromSuperview];
   [p.viewport removeFromSuperview];
@@ -351,9 +369,15 @@ void ui_rows(NXScreen *s, int owner, int index, NSArray *rows, int key,
 }
 - (NSControl *)make:(NXPart *)p {
   if (p.kind == 4) {
+#ifdef NX_UI_COMPARISON_INPUT
+    NSControl<NXEditing> *input = [NX_UI_COMPARISON_INPUT new];
+    input.target = self;
+    input.action = @selector(changed:);
+#else
     NXInput *input = [NXInput new];
     input.delegate = self;
     [input registerForDraggedTypes:@[NSPasteboardTypeString]];
+#endif
     return input;
   }
   if (p.kind == 5)
@@ -414,18 +438,13 @@ void ui_rows(NXScreen *s, int owner, int index, NSArray *rows, int key,
       if (![button.title isEqual:p.text])
         button.title = p.text;
     } else if (![c.stringValue isEqual:p.text]) {
-      NSTextView *editor = p.kind == 4 ? (NSTextView *)c.currentEditor : nil;
-      if (!editor.hasMarkedText) {
-        if (p.kind == 4) {
-          // A model replacement invalidates ranges in this field alone.
-          [((NXInput *)c).inputEditor resetHistory];
+      if (p.kind == 4) {
+        if ([(id<NXEditing>)c applyModel:p.text])
           NX_UI_TRACE(self, "write", 0);
-        }
+      } else {
         if (p.kind == 2)
           NX_UI_TRACE(self, "paragraph", [p.key integerValue]);
         c.stringValue = p.text;
-        if (editor && ![editor.string isEqual:p.text])
-          editor.string = p.text;
       }
     }
     if (!prior)

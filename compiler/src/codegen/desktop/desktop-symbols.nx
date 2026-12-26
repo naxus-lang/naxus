@@ -1,0 +1,42 @@
+import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { ViewPlan } from '../../template/view-plan.nx';
+
+// Slots are private to one checked module. No source identifier is interpolated
+// into an LLVM symbol, and no expression or source text is evaluated at runtime.
+class DesktopSymbols {
+  id(n: int): string {
+    let digits = new IntegerLiteral { text: "" };
+    return digits.decimal(n);
+  }
+
+  find(v: List<CheckedValue>, key: string): int {
+    for (let i = 0; i < v.length(); i = i + 1) {
+      if (v[i].op == key) { return i; }
+    }
+    return -1;
+  }
+
+  field(v: List<CheckedValue>, plan: ViewPlan, file: int, name: string): int {
+    return this.find(v, "static:Object:" + plan.item(plan.find(file)).name + "." + name);
+  }
+
+  method(v: List<CheckedValue>, plan: ViewPlan, file: int, name: string): int {
+    return this.find(v, "method:" + plan.item(plan.find(file)).name + "." + name + "$");
+  }
+
+  owner(plan: ViewPlan, key: string): int {
+    let end = key.indexOf(".");
+    if (end < 8) { return -1; }
+    let target = plan.named(key.substring(7, end));
+    if (target < 0) { return -1; }
+    return plan.item(target).file;
+  }
+
+  selector(plan: ViewPlan, key: string): boolean {
+    for (let i = 0; i < plan.projectionCount(); i = i + 1) {
+      if (key == plan.projection(i)) { return true; }
+    }
+    return false;
+  }
+}

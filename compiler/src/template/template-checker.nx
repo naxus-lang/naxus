@@ -63,7 +63,7 @@ class TemplateChecker {
         return false;
       }
     }
-    plan.save(f, tree, children, browser);
+    plan.save(f, tree, children, browser, g.desktop() == false);
     return true;
   }
 

@@ -96,7 +96,7 @@ object ViewPlan {
       start: n.value, first: n.first, limit: n.limit };
   }
 
-  save(f: int, tree: TemplateTree, children: List<int>, browser: BrowserTypes): void {
+  save(f: int, tree: TemplateTree, children: List<int>, browser: BrowserTypes, web: boolean): void {
     let base = this.nodes.length();
     let cursor = 0;
     for (let i = 0; i < tree.count(); i = i + 1) {
@@ -137,7 +137,7 @@ object ViewPlan {
         key: p.key, keyEnd: p.keyEnd, value: p.value, valueEnd: p.valueEnd,
         first: first, limit: this.uses.length(), handler: handler });
       this.markup.add(new HtmlPart { kind: p.kind, name: name, value: tree.value(i) });
-      this.web.add(browser.lower(tree, i, name, target));
+      if (web) { this.web.add(browser.lower(tree, i, name, target)); }
     }
   }
   length(): int { return this.nodes.length(); }

@@ -1,0 +1,157 @@
+import { DesktopSymbols } from './desktop-symbols.nx';
+import { Literals } from '../llvm/literals.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { ViewPlan } from '../../template/view-plan.nx';
+
+// Direct LLVM for the Phase 1 subset. Object arguments are borrowed for a
+// single event pool. The runtime retains only assigned fields and snapshots.
+class DesktopMethods {
+  constructor(private sym: DesktopSymbols, private literals: Literals) {}
+
+  ref(n: int): string {
+    if (n < 0) { return "null"; }
+    return "%v" + this.sym.id(n);
+  }
+
+  constant(op: string, ty: string, name: string, data: List<string>): string {
+    if (op.startsWith("literal:")) {
+      let text = op.substring(8, op.length());
+      data.add(this.literals.literal(name, text));
+      return "call ptr @ui_string(ptr " + name + ", i64 " + this.sym.id(text.byteOffset(text.length())) + ") ";
+    }
+    if (ty == "int") {
+      if (op.length() == 0) { return ""; }
+      for (let k = 0; k < op.length(); k = k + 1) {
+        if (op.codePointAt(k) < 48) { return ""; }
+        if (op.codePointAt(k) > 57) { return ""; }
+      }
+      return "call ptr @ui_int(i64 " + op + ") ";
+    }
+    return "";
+  }
+
+  operation(v: List<CheckedValue>, plan: ViewPlan, i: int, owner: int, data: List<string>): string {
+    let x = v[i];
+    let op = x.op;
+    let a = this.ref(x.left);
+    let b = this.ref(x.right);
+    let key = this.sym.id(i);
+    let left = this.sym.id(x.left);
+    let dest = this.ref(i) + " = ";
+    if (op == "parameter") { return dest + "freeze ptr %arg "; }
+    if (op == "local") { return "store ptr " + a + ", ptr " + this.ref(i) + " "; }
+    if (op == "load") {
+      if (v[x.left].op.startsWith("static:")) { return dest + "call ptr @ui_get(ptr %c, i32 " + left + ") "; }
+      if (v[x.left].op == "address") { return dest + "freeze ptr " + a + " "; }
+      if (v[x.left].op == "local") { return dest + "load ptr, ptr " + a + " "; }
+      return "";
+    }
+    if (op == "store") {
+      if (v[x.left].op.startsWith("static:")) { return "call void @ui_set(ptr %c, i32 " + left + ", ptr " + b + ") "; }
+      if (v[x.left].op == "local") { return "store ptr " + b + ", ptr " + a + " "; }
+      return "";
+    }
+    if (op == "list") { return dest + "call ptr @ui_list() "; }
+    if (op == "row") { return dest + "call ptr @ui_list() "; }
+    if (op == "insert") {
+      let slot = v[x.left];
+      return dest + "call ptr @ui_insert(ptr " + this.ref(slot.left) + ", i32 " + this.sym.id(slot.right) + ", ptr " + b + ") ";
+    }
+    if (op == "extract") { return dest + "call ptr @ui_field(ptr " + a + ", i32 " + this.sym.id(x.right) + ") "; }
+    if (op == "address") { return dest + "call ptr @ui_at(ptr " + a + ", ptr " + b + ") "; }
+    if (op == "push") { return "call void @ui_push(ptr " + a + ", ptr " + b + ") "; }
+    if (op == "length") { if (v[x.left].typeName.startsWith("List:")) { return dest + "call ptr @ui_length(ptr " + a + ") "; } }
+    if (op == "text:index_of") {
+      if (x.typeName == "boolean") { return dest + "call ptr @ui_contains(ptr " + a + ", ptr " + b + ") "; }
+    }
+    if (op == "binary") {
+      if (v[x.left].typeName != "int") { return ""; }
+      if (x.binary == BinaryOp.Add) { return dest + "call ptr @ui_add(ptr " + a + ", ptr " + b + ") "; }
+      if (x.binary == BinaryOp.Less) { return dest + "call ptr @ui_less(ptr " + a + ", ptr " + b + ") "; }
+    }
+    if (op == "if") { return "%test" + key + " = call i1 @ui_truth(ptr " + a + ") br i1 %test" + key + ", label %yes" + key + ", label %no" + key + " yes" + key + ": "; }
+    if (op == "else") { return "br label %done" + left + " no" + left + ": "; }
+    if (op == "end") { return "br label %done" + left + " done" + left + ": "; }
+    if (op == "loop") { return "br label %loop" + key + " loop" + key + ": "; }
+    if (op == "test") { return "%more" + left + " = call i1 @ui_truth(ptr " + b + ") br i1 %more" + left + ", label %body" + left + ", label %exit" + left + " body" + left + ": "; }
+    if (op == "repeat") { return "br label %loop" + left + " exit" + left + ": "; }
+    if (op == "log") { return "call void @ui_log(ptr " + a + ") "; }
+    if (op == "argument") {
+      if (x.right >= 0) { return ""; }
+      return dest + "freeze ptr " + a + " ";
+    }
+    if (op == "rx:emit") {
+      if (v[x.left].typeName.startsWith("EventEmitter:")) {
+        return "call void @ui_emit(ptr %c, i32 " + this.sym.id(v[x.left].left) + ", ptr " + b + ") ";
+      }
+    }
+    if (op == "rx:subscribe:self") {
+      let selection = v[x.left].op;
+      if (selection.startsWith("select:") == false) { return ""; }
+      let slot = this.sym.find(v, "method:" + selection.substring(7, selection.length()));
+      if (slot < 0) { return ""; }
+      return "call void @ui_subscribe(ptr %c, i32 " + this.sym.id(owner) + ", i32 " + this.sym.id(slot) + ", ptr @cb" + this.sym.id(x.right) + ") ";
+    }
+    if (op.startsWith("invoke:")) {
+      let method = "method:" + op.substring(7, op.length());
+      let slot = this.sym.find(v, method);
+      if (slot < 0) { return ""; }
+      if (this.sym.selector(plan, method)) { return dest + "call ptr @ui_get(ptr %c, i32 " + this.sym.id(slot) + ") "; }
+      return dest + "call ptr @m" + this.sym.id(slot) + "(ptr %c, ptr " + b + ") ";
+    }
+    if (op.startsWith("sample:")) {
+      let slot = this.sym.find(v, "method:" + op.substring(7, op.length()));
+      if (slot < 0) { return ""; }
+      return dest + "call ptr @ui_get(ptr %c, i32 " + this.sym.id(slot) + ") ";
+    }
+    if (op.startsWith("action:")) {
+      let slot = this.sym.find(v, "method:" + op.substring(7, op.length()));
+      if (slot < 0) { return ""; }
+      return "call void @ui_action(ptr %c, ptr @m" + this.sym.id(slot) + ", ptr " + b + ") ";
+    }
+    if ("|service|self|transfer|field slot|".contains("|" + op + "|")) { return " "; }
+    if (op.startsWith("select:")) { return " "; }
+    let literal = this.constant(op, x.typeName, "@s" + key, data);
+    if (literal != "") { return dest + literal; }
+    return "";
+  }
+
+  emit(v: List<CheckedValue>, plan: ViewPlan, start: int, data: List<string>): string {
+    let owner = this.sym.owner(plan, v[start].op);
+    let body = "define internal ptr @m" + this.sym.id(start) + "(ptr %c, ptr %arg) uwtable { ";
+    // Reserve local slots once per call, including declarations in loops.
+    for (let i = start + 1; v[i].op != "finish"; i = i + 1) {
+      if (v[i].op == "local") { body = body + this.ref(i) + " = alloca ptr "; }
+    }
+    let nested = "";
+    let params = 0;
+    for (let i = start + 1; i < v.length(); i = i + 1) {
+      let x = v[i];
+      if (x.op == "finish") { return body + "ret ptr " + this.ref(x.right) + " } "; }
+      if (nested != "") {
+        if (x.op == "local") { return ""; }
+        if (x.op == "load") { if (v[x.left].op == "local") { return ""; } }
+        if (x.op == "store") { if (v[x.left].op == "local") { return ""; } }
+      }
+      if (x.op == "parameter") { params = params + 1; if (params > 1) { return ""; } }
+      if (x.op == "rx:input") {
+        if (nested != "") { return ""; }
+        nested = body;
+        body = this.ref(i) + " = freeze ptr %arg ";
+      } else {
+        if (x.op == "rx:callback") {
+          if (nested == "") { return ""; }
+          data.add("define internal ptr @cb" + this.sym.id(i) + "(ptr %c, ptr %arg) uwtable { " + body + "ret ptr null } ");
+          body = nested;
+          nested = "";
+        } else {
+          let line = this.operation(v, plan, i, owner, data);
+          if (line == "") { return ""; }
+          body = body + line;
+        }
+      }
+    }
+    return "";
+  }
+}

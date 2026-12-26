@@ -72,7 +72,7 @@ class TemplateParserTest {
     tree.bindRange("field", 5, call + 14, call + 19, 7, 25, "int");
     tree.bindRange("call", 5, call, call + 4, 7, 31, "void");
     let browser = new BrowserTypes { schema: "" };
-    plan.save(7, tree, children, browser);
+    plan.save(7, tree, children, browser, true);
     Expect.equal(plan.length(), tree.count());
     for (let i = 0; i < tree.count(); i = i + 1) {
       let p = plan.part(i);

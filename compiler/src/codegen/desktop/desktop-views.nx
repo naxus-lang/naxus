@@ -1,0 +1,222 @@
+import { DesktopSymbols } from './desktop-symbols.nx';
+import { Literals } from '../llvm/literals.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { ViewPlan } from '../../template/view-plan.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+
+// Phase 1 accepts a fixed root and one child. Bind only explicitly supported
+// roles and typed operand shapes. In particular no Web operation is emitted.
+class DesktopViews {
+  constructor(private sym: DesktopSymbols, private literals: Literals, private diagnostics: Diagnostics) {}
+
+  fail(g: SourceGraph, p: ViewPlan, i: int): string {
+    let n = p.node(i);
+    this.diagnostics.error(g, n.html, n.key, "unsupported desktop binding: " + n.role);
+    return "";
+  }
+
+  field(v: List<CheckedValue>, p: ViewPlan, i: int): int {
+    let n = p.node(i);
+    if (n.limit != n.first + 1) { return -1; }
+    let u = p.use(n.first);
+    if (u.kind != "field") { return -1; }
+    return this.sym.field(v, p, n.file, u.token);
+  }
+
+  column(g: SourceGraph, p: ViewPlan, i: int, loop: int): int {
+    let n = p.node(i);
+    if (n.limit != n.first + 2) { return -1; }
+    let row = p.use(n.first);
+    if (row.kind != "for") { return -1; }
+    if (row.declaration != loop) { return -1; }
+    let u = p.use(n.first + 1);
+    if (u.kind != "member") { return -1; }
+    let index = -1;
+    for (let k = g.nodeAt(u.source, g.declarationRoot(u.source)).left; k >= 0; k = g.nodeAt(u.source, k).left) {
+      if (index >= 0) { index = index + 1; }
+      if (g.nodeAt(u.source, k).right == u.declaration) { index = 0; }
+    }
+    return index;
+  }
+
+  handler(v: List<CheckedValue>, p: ViewPlan, i: int): int {
+    let n = p.node(i);
+    if (n.handler < 0) { return -1; }
+    let suffix = "$";
+    if (n.role == "edit") {
+      if (n.limit != n.first + 3) { return -1; }
+      let ref = p.use(n.first);
+      if (ref.kind != "reference") { return -1; }
+      if (p.node(i - n.index + ref.declaration).owner != n.owner) { return -1; }
+      if (p.use(n.first + 1).kind != "readCurrent") { return -1; }
+      suffix = "$.string";
+    } else {
+      if (n.role == "output") {
+        if (n.limit != n.first + 2) { return -1; }
+        if (p.use(n.first).kind != "payload") { return -1; }
+        suffix = "$." + p.use(n.first).typeName;
+      } else { if (n.limit != n.first + 1) { return -1; } }
+    }
+    return this.sym.find(v, "method:" + p.item(p.find(n.file)).name + "." + p.use(n.handler).token + suffix);
+  }
+
+  rows(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>, i: int): string {
+    let n = p.node(i);
+    let slot = this.field(v, p, i);
+    if (slot < 0) { return ""; }
+    let key = -1;
+    let label = -1;
+    let item = -1;
+    for (let j = i + 1; j < p.length(); j = j + 1) {
+      let node = p.node(j);
+      if (node.file == n.file) {
+        if (node.owner == n.index) {
+          if (node.role == "track") { key = this.column(g, p, j, n.index); }
+          if (node.role == "item") { if (item >= 0) { return ""; } item = node.index; }
+        }
+        if (item >= 0) {
+          if (node.owner == item) {
+            if (node.role != "text") { return ""; }
+            if (label >= 0) { return ""; }
+            label = this.column(g, p, j, n.index);
+          }
+        }
+      }
+    }
+    if (key < 0) { return ""; }
+    if (label < 0) { return ""; }
+    let id = this.sym.id(i);
+    return "%rows" + id + " = call ptr @ui_get(ptr %c, i32 " + this.sym.id(slot) + ") call void @ui_rows(ptr %c, i32 " + this.sym.id(n.file) + ", i32 " + id + ", ptr %rows" + id + ", i32 " + this.sym.id(key) + ", i32 " + this.sym.id(label) + ") ";
+  }
+
+  element(p: ViewPlan, v: List<CheckedValue>, i: int, kind: int, data: List<string>): string {
+    let n = p.node(i);
+    let id = this.sym.id(i);
+    let code = "";
+    let text = "null";
+    let attr = "null";
+    let event = "0";
+    for (let j = i + 1; j < p.length(); j = j + 1) {
+      let u = p.node(j);
+      if (u.file == n.file) {
+        if (u.owner == n.index) {
+          let key = this.sym.id(j);
+          let part = "%part" + key;
+          let append = false;
+          if (u.role == "literal") {
+            let raw = p.htmlPart(j).value;
+            data.add(this.literals.literal("@t" + key, raw));
+            code = code + part + " = call ptr @ui_string(ptr @t" + key + ", i64 " + this.sym.id(raw.byteOffset(raw.length())) + ") ";
+            append = true;
+          }
+          if ("|text|writeValue|attribute|".contains("|" + u.role + "|")) {
+            let slot = this.field(v, p, j);
+            if (slot < 0) { return ""; }
+            code = code + part + " = call ptr @ui_get(ptr %c, i32 " + this.sym.id(slot) + ") ";
+            if (u.role == "attribute") { attr = part; } else { append = true; }
+          }
+          if (append) {
+            code = code + "%txt" + key + " = call ptr @ui_concat(ptr " + text + ", ptr " + part + ") ";
+            text = "%txt" + key;
+          }
+          if (u.role == "activate") { event = key; }
+          if (u.role == "edit") { event = key; }
+        }
+      }
+    }
+    return code + "call void @ui_element(ptr %c, i32 " + this.sym.id(n.file) + ", i32 " + id + ", i32 " + this.sym.id(kind) + ", ptr " + text + ", ptr " + attr + ", i32 " + event + ") ";
+  }
+
+  render(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>, file: int, data: List<string>): string {
+    let code = "define internal void @render" + this.sym.id(file) + "(ptr %c) uwtable { ";
+    let child = -1;
+    let alternate = -1;
+    let branched = false;
+    for (let i = 0; i < p.length(); i = i + 1) {
+      let n = p.node(i);
+      if (n.file == file) {
+        let h = p.htmlPart(i);
+        let role = n.role;
+        let parent = "";
+        if (n.owner >= 0) { parent = p.node(i - n.index + n.owner).role; }
+        let line = "";
+        let kind = 0;
+        if (role == "heading") { kind = 1; }
+        if (role == "paragraph") { kind = 2; }
+        if (role == "label") { kind = 3; }
+        if (role == "textInput") { kind = 4; }
+        if (role == "button") { kind = 5; }
+        if (kind > 0) { line = this.element(p, v, i, kind, data); }
+        if (role == "child") {
+          if (file != p.entry()) { return this.fail(g, p, i); }
+          if (child >= 0) { return this.fail(g, p, i); }
+          if (n.owner >= 0) { return this.fail(g, p, i); }
+          child = n.child;
+          line = "call void @render" + this.sym.id(child) + "(ptr %c) ";
+        }
+        if (role == "if") {
+          if (branched) { return this.fail(g, p, i); }
+          branched = true;
+          if (n.owner >= 0) { return this.fail(g, p, i); }
+          if (n.limit == n.first + 3) {
+            let first = p.use(n.first);
+            let last = p.use(n.first + 2);
+            if (first.kind != "field") { return this.fail(g, p, i); }
+            if (first.typeName != "int") { return this.fail(g, p, i); }
+            if (p.use(n.first + 1).token != ">") { return this.fail(g, p, i); }
+            if (last.kind != "literal") { return this.fail(g, p, i); }
+            if (last.token != "0") { return this.fail(g, p, i); }
+            let slot = this.sym.field(v, p, file, first.token);
+            if (slot < 0) { return this.fail(g, p, i); }
+            alternate = i;
+            line = "%count = call ptr @ui_get(ptr %c, i32 " + this.sym.id(slot) + ") %cond = call i1 @ui_positive(ptr %count) br i1 %cond, label %yes, label %no yes: ";
+          }
+        }
+        if (role == "else") {
+          if (alternate < 0) { return this.fail(g, p, i); }
+          if (p.node(alternate).role != "if") { return this.fail(g, p, i); }
+          line = "br label %after no: ";
+        }
+        if (role == "for") { if (parent == "list") { line = this.rows(g, p, v, i); } }
+        if (role == "item") { if (parent == "for") { line = " "; } }
+        if (role == "track") { if (parent == "for") { line = " "; } }
+        if (role == "list") { line = " "; }
+        if (parent == "for") {
+          if ("|track|item|literal|".contains("|" + role + "|") == false) { return this.fail(g, p, i); }
+        }
+        if (role == "fixed") {
+          if (h.name == "type") { if (parent == "button") { if (h.value == "button") { line = " "; } } }
+        }
+        if (role == "attribute") { if (h.name == "data-query") { if (parent == "paragraph") { line = " "; } } }
+        if (role == "literal") {
+          if ("|heading|paragraph|label|button|".contains("|" + parent + "|")) { line = " "; }
+          else {
+            line = " ";
+            for (let k = 0; k < h.value.length(); k = k + 1) { if (h.value.codePointAt(k) > 32) { return this.fail(g, p, i); } }
+          }
+        }
+        if (role == "text") { if ("|item|heading|paragraph|label|button|".contains("|" + parent + "|")) { line = " "; } }
+        if ("|input|output|edit|activate|writeValue|reference|".contains("|" + role + "|")) { line = " "; }
+        if (line == "") { return this.fail(g, p, i); }
+        code = code + line;
+        if (role == "else") {
+          // End the alternate immediately after its last descendant.
+          alternate = i;
+        }
+        if (alternate >= 0) {
+          if (p.node(alternate).role == "else") {
+            let inside = false;
+            if (i + 1 < p.length()) {
+              let next = p.node(i + 1);
+              if (next.file == file) { if (next.owner >= p.node(alternate).index) { inside = true; } }
+            }
+            if (inside == false) { code = code + "br label %after after: "; alternate = -1; }
+          }
+        }
+      }
+    }
+    if (alternate >= 0) { return this.fail(g, p, alternate); }
+    return code + "ret void } ";
+  }
+}

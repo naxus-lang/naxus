@@ -20,8 +20,8 @@ class StoreChecks {
   sdk(g: SourceGraph, f: int, name: string, path: string): boolean {
     let file = g.importedFile(f, name);
     if (file < 0) { return false; }
-    if (g.jsPackage(file) == false) { return false; }
-    return g.path(file).endsWith("/" + path + ".nx");
+    if (g.desktop()) { if (path == "di/js/scoped") { return g.uiDeclaration(file, "di/scoped"); } }
+    return g.uiDeclaration(file, path);
   }
 
   argument(g: SourceGraph, f: int, attr: int): int {

@@ -27,10 +27,11 @@ class ViewScopes {
   }
 
   mounts(g: SourceGraph, plan: ViewPlan): boolean {
-    let app = g.importedFile(0, "BrowserApplication");
-    if (app < 0) { return true; }
-    if (g.jsPackage(app) == false) { return true; }
-    if (g.path(app).endsWith("/browser/browser-application.nx") == false) { return true; }
+    let name = "BrowserApplication";
+    let path = "browser/browser-application";
+    if (g.desktop()) { name = "DesktopApplication"; path = "desktop/desktop-application"; }
+    let app = g.importedFile(0, name);
+    if (g.uiDeclaration(app, path) == false) { return true; }
     let unmount = -1;
     for (let i = 0; i < g.lastNode(0); i = i + 1) {
       let call = g.nodeAt(0, i);
@@ -38,13 +39,16 @@ class ViewScopes {
       if (call.kind == NodeKind.GenericInvoke) { invoke = true; }
       if (invoke) {
         if (g.wordAt(0, i) == "unmount") {
-          if (g.constructorType(0, g.wordAt(0, call.left)) == "BrowserApplication") { unmount = i; }
+          if (g.constructorType(0, g.wordAt(0, call.left)) == name) { unmount = i; }
         }
         if (g.wordAt(0, i) == "mount") {
           let receiver = g.nodeAt(0, call.left);
           if (receiver.kind == NodeKind.Field) {
-            if (g.constructorType(0, g.wordAt(0, call.left)) == "BrowserApplication") {
-              if (call.kind != NodeKind.GenericInvoke) { return this.fail(g, 0, i, "expected mount<Component>(id)"); }
+            if (g.constructorType(0, g.wordAt(0, call.left)) == name) {
+              if (call.kind != NodeKind.GenericInvoke) {
+                if (g.desktop()) { return this.fail(g, 0, i, "expected mount<Component>()"); }
+                return this.fail(g, 0, i, "expected mount<Component>(id)");
+              }
               let args = g.nodeAt(0, call.right);
               let root = g.importedFile(0, g.wordAt(0, args.right));
               if (plan.find(root) < 0) { return this.fail(g, 0, i, "expected directly imported component"); }
@@ -77,8 +81,9 @@ class ViewScopes {
     let origin = g.importedFile(f, "Scoped");
     let error = "expected @Scoped with one imported scope class";
     if (origin < 0) { return this.fail(g, f, seq.right, error); }
-    if (g.path(origin).endsWith("/di/js/scoped.nx") == false) { return this.fail(g, f, seq.right, error); }
-    if (g.jsPackage(origin) == false) { return this.fail(g, f, seq.right, error); }
+    let scoped = "di/js/scoped";
+    if (g.desktop()) { scoped = "di/scoped"; }
+    if (g.uiDeclaration(origin, scoped) == false) { return this.fail(g, f, seq.right, error); }
     if (seq.left >= 0) { return this.fail(g, f, seq.right, error); }
     if (attr.left < 0) { return this.fail(g, f, seq.right, error); }
     let args = g.nodeAt(f, attr.left).left;
@@ -136,6 +141,7 @@ class ViewScopes {
           let typeName = g.wordAt(file, g.nodeAt(file, arg).left);
           let id = g.importedFile(file, typeName);
           if (file != 0) {
+            if (g.uiDeclaration(id, "desktop/desktop-application")) { return this.fail(g, file, arg, "mount from App only"); }
             if (typeName == "BrowserApplication") { return this.fail(g, file, arg, "mount from App only"); }
           }
           if (plan.host() < 0) {

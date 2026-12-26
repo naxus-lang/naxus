@@ -19,6 +19,13 @@ class NativeBuild {
     return this.linked(sdk, destination, level, ir, inputs + extra);
   }
 
+  desktop(sdk: string, level: int): string {
+    let dir = this.sdkResolver.resolve(sdk);
+    if (dir == "") { return ""; }
+    if (level == 0) { return dir + "/lib/libnaxus_desktop_debug.a"; }
+    return dir + "/lib/libnaxus_desktop.a";
+  }
+
   inputs(sdk: string, level: int, values: List<CheckedValue>): string {
     let root = this.sdkResolver.resolve(sdk);
     if (root == "") { console.log("missing SDK"); return ""; }

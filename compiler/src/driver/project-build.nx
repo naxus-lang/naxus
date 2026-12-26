@@ -76,7 +76,7 @@ class ProjectBuild {
     return this.cache.publish(dir, ir, stamp, key, this.emitter.configured(values, result, workers, timed));
   }
 
-  build(args: List<string>, key: string, level: int, values: List<CheckedValue>, result: int, options: List<string>): int {
+  build(args: List<string>, key: string, level: int, values: List<CheckedValue>, result: int, options: List<string>, generated: string): int {
     let root = this.manifest.storage(options);
     let mode = this.manifest.get(options, "/mode", "debug");
     let dir = this.profile(options, mode);
@@ -84,10 +84,12 @@ class ProjectBuild {
     let exe = root + "/" + target;
     if (this.tree(root, dir, 1) == false) { return 1; }
     if (this.host.perform("owned", exe, "", 0) != 0) { console.log("unmanaged output", exe); return 1; }
-    let ir = this.compile(key, options, values, result);
+    let ir = generated;
+    if (ir == "") { ir = this.compile(key, options, values, result); }
     if (ir == "") { return 1; }
     let extra = this.manifest.get(options, "/links", "");
     let inputs = this.native.inputs(args[2], level, values);
+    if (generated != "") { inputs = this.native.desktop(args[2], level); }
     if (inputs == "") { return 1; }
     let cacheDir = root + "/" + this.manifest.cache(options);
     let record = cacheDir + "/native-" + mode;

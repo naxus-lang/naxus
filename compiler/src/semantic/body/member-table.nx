@@ -178,6 +178,15 @@ object MemberTable {
 
   escapes(members: List<Member>, value: int, out: List<CheckedValue>): boolean {
     if (this.member(members, "layout:view", out[value].typeName) >= 0) { return true; }
+    if (this.listRow(members, out[value].typeName)) {
+      if (out[value].op == "insert") { return false; }
+      if (out[value].op.startsWith("invoke:")) { return false; }
+      if (out[value].op != "load") { return true; }
+      let local = out[value].left;
+      if (out[local].op != "local") { return true; }
+      if (out[out[local].left].op == "parameter") { return true; }
+      return false;
+    }
     if (this.pointee(out[value].typeName) == "") { return false; }
     for (let n = value; n >= 0; n = out[n].left) {
       if (out[n].op == "parameter") { if (this.pointee(out[n].typeName) == "") { return true; } return false; }
@@ -201,6 +210,22 @@ object MemberTable {
       if (members[j].owner == ty) { if (members[j].typeName != "i32") { return ""; } }
     }
     return "i64";
+  }
+
+  // Only ordinary records own their list fields across calls. Object lists
+  // still live in the allocating frame and must never escape it.
+  listRow(members: List<Member>, kind: string): boolean {
+    if (kind.contains(":")) { return false; }
+    if (kind == "int") { return false; }
+    if (kind == "string") { return false; }
+    if (kind == "double") { return false; }
+    if (kind == "boolean") { return false; }
+    for (let i = this.first(kind); i >= 0; i = this.next(i)) {
+      if (members[i].owner == kind) {
+        if (members[i].typeName == "List:string") { return true; }
+      }
+    }
+    return false;
   }
 
   // A local list field has a separate cleanup slot and cannot escape yet.

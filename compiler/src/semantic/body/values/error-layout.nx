@@ -17,6 +17,7 @@ object ErrorLayout {
   // requires checking the offset expression separately from the literal.
   validate(kind: string, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>): int {
     let index = this.index;
+    if (table.listRow(members, kind)) { return syntax.fail(nodes, index, "unsupported error fields"); }
     if (kind == "IoError") {
       let operation = table.member(members, kind, "operation");
       let path = table.member(members, kind, "path");

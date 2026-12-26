@@ -47,6 +47,7 @@ object GenericCall {
     let index = this.index;
     let method = this.method;
     if (kind.contains(":")) { return syntax.fail(nodes, index, "unsupported generic resource"); }
+    if (table.listRow(members, kind)) { return syntax.fail(nodes, index, "unsupported generic resource"); }
     let actual = kind;
     let required = syntax.typeName(nodes, ty);
     if (nodes[ty].left >= 0) {

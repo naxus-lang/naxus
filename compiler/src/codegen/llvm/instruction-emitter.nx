@@ -35,7 +35,14 @@ class InstructionEmitter {
     if (op == "argument") { return ""; }
     if (op == "range") { return ""; }
     if (op == "field slot") { return ""; }
-    if (op == "row") { return ""; }
+    if (op == "row") {
+      let row = values[index].typeName;
+      if (this.records.moves(rows, row)) {
+        let slot = this.records.owner(values, index, operands);
+        return "call void @drop." + row + "(ptr " + slot + ") " + this.records.disown(values, index, operands);
+      }
+      return "";
+    }
     if (op == "threads:end") { return ""; }
     if (op.startsWith("threads:")) { return this.workers.instruction(values, index, operands, rows); }
     if (op == "argc") { return operands[index] + " = call i64 @nx_process_count() "; }
@@ -113,7 +120,13 @@ class InstructionEmitter {
     let a = operands[v.left];
     let kind = this.format.typeName(v.typeName, rows);
     let source = values[v.left].typeName;
-    if (op == "return") { return "store " + kind + " " + a + ", ptr %answer br label %return dead" + id + ": "; }
+    if (op == "return") {
+      let move = "";
+      if (this.records.owns(rows, v.typeName)) {
+        if (this.records.moves(rows, v.typeName)) { move = this.records.disown(values, v.left, operands); }
+      }
+      return move + "store " + kind + " " + a + ", ptr %answer br label %return dead" + id + ": ";
+    }
     if (op == "truth") {
       if (source == "int") { return assign + "icmp ne i64 " + a + ", 0 "; }
       return assign + "fcmp one double " + a + ", 0.0 ";
@@ -122,7 +135,14 @@ class InstructionEmitter {
     if (op == "different") { return "%same" + id + " = call double @naxus_string_eq(ptr " + a + ", ptr " + operands[v.right] + ") " + assign + "fsub double 1.0, %same" + id + " "; }
     if (op == "object address") { return assign + "getelementptr i64, ptr " + a + ", i64 " + this.format.id(v.right) + " "; }
     if (op == "local") {
-      if (this.records.owns(rows, v.typeName)) { return this.cleanup.storeRecord(name, a, id, v.typeName); }
+      if (this.records.owns(rows, v.typeName)) {
+        if (this.records.moves(rows, v.typeName)) {
+          let store = "store " + kind + " " + a + ", ptr " + name + " ";
+          if (values[v.left].op == "parameter") { return store; }
+          return "call void @drop." + v.typeName + "(ptr " + name + ") " + store + this.records.disown(values, v.left, operands);
+        }
+        return this.cleanup.storeRecord(name, a, id, v.typeName);
+      }
       if (v.typeName == "string") {
         let reset = "store [3 x i64] zeroinitializer, ptr %cursor" + id + " ";
         if (v.right == -2) {
@@ -406,6 +426,15 @@ class InstructionEmitter {
     if (op == "insert") {
       let field = values[v.left];
       let ty = values[v.right].typeName;
+      if (this.records.moves(rows, v.typeName)) {
+        let row = this.records.owner(values, index, operands);
+        let slot = "%field" + id;
+        let address = slot + " = getelementptr " + kind + ", ptr " + row + ", i32 0, i32 " + this.format.id(field.right) + " ";
+        let store = "store " + this.format.typeName(ty, rows) + " " + b + ", ptr " + slot + " ";
+        if (ty == "string") { store = this.cleanup.storeString(slot, b, id); }
+        if (ty == "List:string") { store = store + "store ptr null, ptr %owned" + this.format.id(v.right) + " "; }
+        return address + store + assign + "load " + kind + ", ptr " + row + " ";
+      }
       if (ty.startsWith("Array:")) {
         let array = this.format.arrayType(ty);
         return "%field" + id + " = load " + array + ", ptr " + b + " " + assign + "insertvalue " + kind + " " + operands[field.left] + ", " + array + " %field" + id + ", " + this.format.id(field.right) + " ";

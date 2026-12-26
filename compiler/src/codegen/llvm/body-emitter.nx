@@ -154,6 +154,7 @@ class BodyEmitter {
       let id = prefix + pairs.substring(digitStart, pair + 2);
       let name = "%v" + id;
       let op = values[i].op;
+      if (op.startsWith("layout:!")) { lists = true; strings = true; fallible = true; }
       // A borrowed list parameter can be indexed without a local allocation.
       if (op == "parameter") { if (values[i].typeName.startsWith("List:")) { lists = true; } }
       let general = false;
@@ -488,6 +489,9 @@ class BodyEmitter {
           if (this.format.typeName(value.typeName, rows).startsWith("%row.")) { name = "%v" + id; }
         }
         if (op == "row") {
+          if (this.records.moves(rows, value.typeName)) {
+            this.storage.invocation(slotParts, rows, value, methodStart, id, frame);
+          }
           header = header + this.format.row(rows, value.typeName, value.left);
           name = "zeroinitializer";
         }

@@ -32,7 +32,13 @@ object StoragePlan {
     }
     let address = new StorageAddress { index: index };
     let write = action == EvaluationAction.WriteAddress;
-    if (node.kind == NodeKind.Atom) { return this.request.done(address.local(nodes, syntax, scope, out)); }
+    if (node.kind == NodeKind.Atom) {
+      let slot = address.local(nodes, syntax, scope, out);
+      if (slot >= 0) {
+        if (table.listRow(members, out[slot].typeName)) { return this.request.done(syntax.fail(nodes, index, "unsupported owning record address")); }
+      }
+      return this.request.done(slot);
+    }
     if (node.kind == NodeKind.Index) {
       if (value < 0) { return this.request.next(EvaluationAction.Element, index, -1); }
       return this.request.done(address.element(value, write, nodes, syntax, table, members, scope, out));
@@ -56,6 +62,9 @@ object StoragePlan {
       // Only component list fields accept a value snapshot. Local lists
       // retain their ownership rules and inputs remain read-only.
       let slot = frame.second();
+      if (table.listRow(members, out[slot].typeName)) {
+        return this.request.done(syntax.fail(nodes, index, "cannot replace owning record"));
+      }
       if (out[slot].typeName.startsWith("List:")) {
         if (out[slot].typeName == out[value].typeName) {
           let field = table.member(members, "view-list:" + owner, syntax.word(nodes, nodes[index].left));

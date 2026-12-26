@@ -105,6 +105,11 @@ class JsEmitter {
     let mounted = plan.entry() >= 0;
     let rows = "|";
     if (mounted) { rows = this.stores.rows(graph); }
+    else {
+      for (let r = 0; r < values.length(); r = r + 1) {
+        if (values[r].op.startsWith("layout:!")) { rows = rows + values[r].typeName + "|"; }
+      }
+    }
     let bound = false;
     let indexed = false;
     let collections = false;
@@ -152,8 +157,9 @@ class JsEmitter {
             if (mounted) {
               if (v.typeName.startsWith("Selection:")) { valid = true; }
               if (v.typeName.startsWith("List:")) { valid = true; }
-              if (rows.contains("|" + v.typeName + "|")) { valid = true; }
             }
+            if (v.typeName == "List:string") { valid = true; }
+            if (rows.contains("|" + v.typeName + "|")) { valid = true; }
             if (valid == false) { return this.unsupported(i); }
           }
         }
@@ -191,7 +197,7 @@ class JsEmitter {
               }
               instance = false;
               if (emit) { code = code + "}" + lf; }
-            } else { known = false; }
+            } else { known = op.startsWith("layout:!"); }
           }
           if (op.startsWith("static:")) {
             let zero = "0";
@@ -250,25 +256,25 @@ class JsEmitter {
               }
             }
           }
+          if (op == "row") { expr = "[]"; }
+          if (op == "field slot") { name = a; known = true; }
+          if (op == "insert") {
+            line = a + "[" + ids.decimal(values[v.left].right) + "] = " + b + ";";
+            name = a;
+          }
+          if (op == "extract") {
+            if (rows.contains("|" + values[v.left].typeName + "|")) { expr = a + "[" + ids.decimal(v.right) + "]"; }
+          }
+          if (op == "list") { expr = "[]"; }
+          if (op == "transfer") { if (v.typeName.startsWith("List:")) { known = true; } }
+          if (op == "push") { line = a + ".push(" + b + ");"; }
+          if (op == "length") { expr = "BigInt(" + a + ".length)"; }
+          if (op == "address") {
+            if (emit) { indexed = true; }
+            name = a + "[nxIndex(" + a + ", " + b + ")]";
+            known = true;
+          }
           if (mounted) {
-            if (op == "row") { expr = "[]"; }
-            if (op == "field slot") { name = a; known = true; }
-            if (op == "insert") {
-              line = a + "[" + ids.decimal(values[v.left].right) + "] = " + b + ";";
-              name = a;
-            }
-            if (op == "extract") {
-              if (rows.contains("|" + values[v.left].typeName + "|")) { expr = a + "[" + ids.decimal(v.right) + "]"; }
-            }
-            if (op == "list") { expr = "[]"; }
-            if (op == "transfer") { if (v.typeName.startsWith("List:")) { known = true; } }
-            if (op == "push") { line = a + ".push(" + b + ");"; }
-            if (op == "length") { expr = "BigInt(" + a + ".length)"; }
-            if (op == "address") {
-              if (emit) { indexed = true; }
-              name = a + "[nxIndex(" + a + ", " + b + ")]";
-              known = true;
-            }
             let select = op.startsWith("select:");
             if (op.startsWith("sample:")) { select = true; }
             if (select) {

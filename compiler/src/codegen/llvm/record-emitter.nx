@@ -1,7 +1,8 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
 import { Numbers } from './numbers.nx';
 
-// Local rows and boxed list elements each own
-// a separate copy of every string, including when the source is in that list.
+// Copyable rows duplicate their strings, even for a source in the same list.
+// A row that owns lists has a destructor but no copy or push routine.
 class RecordEmitter {
   constructor(private numbers: Numbers) {}
 
@@ -18,11 +19,33 @@ class RecordEmitter {
     return false;
   }
 
+  moves(rows: List<string>, name: string): boolean {
+    let marker = "move:" + name;
+    for (let i = 0; i < rows.length(); i = i + 1) {
+      if (rows[i] == marker) { return true; }
+    }
+    return false;
+  }
+
+  // A chain of inserts has a single initialized owner. Calls have their
+  // own result slot, and a local load borrows its existing storage.
+  owner(values: List<CheckedValue>, index: int, operands: List<string>): string {
+    let source = index;
+    for (; values[source].op == "insert"; ) { source = values[values[source].left].left; }
+    if (values[source].op == "load") { return operands[values[source].left]; }
+    return "%resultRow" + this.numbers.decimal(source);
+  }
+
+  disown(values: List<CheckedValue>, index: int, operands: List<string>): string {
+    return "store %row." + values[index].typeName + " zeroinitializer, ptr " + this.owner(values, index, operands) + " ";
+  }
+
   definition(name: string, fields: string): string {
     let ty = "%row." + name;
     let types = "";
     let drop = "";
     let copy = "";
+    let moving = false;
     let index = 0;
     for (let i = 0; i < fields.length(); i = i + 1) {
       let id = this.numbers.decimal(index);
@@ -37,6 +60,11 @@ class RecordEmitter {
         copy = copy + "%ok" + id + " = icmp ne ptr %dup" + id + ", null br i1 %ok" + id + ", label %next" + id + ", label %rollback next" + id + ": ";
       } else {
         let field = "i64";
+        if (fields.codePointAt(i) == 108) {
+          moving = true;
+          field = "ptr";
+          drop = address + "%old" + id + " = load ptr, ptr %slot" + id + " call void @naxus_list_string_free(ptr %old" + id + ") " + drop;
+        }
         if (fields.codePointAt(i) == 112) { field = "ptr"; }
         if (fields.codePointAt(i) == 118) { field = "{ ptr, i64 }"; }
         if (fields.codePointAt(i) == 102) { field = "float"; }
@@ -67,6 +95,7 @@ class RecordEmitter {
     if (drop == "") { return result; }
     // Keeping the drop out of line also bounds live fields at error joins.
     result = result + "define internal void @drop." + name + "(ptr %row) noinline { " + drop + "ret void } ";
+    if (moving) { return result; }
     // Clear all fields first so rollback can use the normal drop operation.
     result = result + "define internal ptr @copy." + name + "(" + ty + " %source) { ";
     result = result + "%row = call ptr @malloc(i64 ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64)) ";

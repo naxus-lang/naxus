@@ -60,13 +60,17 @@ object MethodContract {
     if (result == "void") { return 0; }
     if (result.startsWith("List:")) {
       let element = result.substring(5, result.length());
+      if (table.listRow(members, element)) { return this.reject("unsupported list of owning records"); }
       if (table.simple(members, element) == false) { return this.reject("unsupported list result"); }
       return 0;
     }
+    if (result == this.owner) { return 0; }
+    if (result.startsWith("Object:")) {
+      if (table.transferable(members, result)) { return 0; }
+      return this.reject("unsupported object ownership transfer " + result);
+    }
     if (table.simple(members, result)) { return 0; }
     if (result.startsWith("Array:u8:")) { return 0; }
-    if (result == this.owner) { return 0; }
-    if (table.transferable(members, result)) { return 0; }
     return this.reject("unsupported result " + result);
   }
 
@@ -93,6 +97,7 @@ object MethodContract {
       if (scope.lookup(param.name) != -1) { return this.reject("duplicate parameter"); }
       if (param.typeName.startsWith("List:")) {
         let element = param.typeName.substring(5, param.typeName.length());
+        if (table.listRow(members, element)) { return this.reject("unsupported list of owning records"); }
         if (table.simple(members, element) == false) { return this.reject("unsupported list parameter " + element); }
       } else {
         if (param.typeName.startsWith("Object:") == false) {

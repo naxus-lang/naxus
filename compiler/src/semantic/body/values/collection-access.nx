@@ -15,7 +15,9 @@ object CollectionAccess {
     let index = this.index;
     let node = nodes[index];
     if (kind.startsWith("List:")) {
-      let width = table.width(members, kind.substring(5, kind.length()));
+      let element = kind.substring(5, kind.length());
+      if (table.listRow(members, element)) { return syntax.fail(nodes, index, "unsupported list of owning records"); }
+      let width = table.width(members, element);
       if (kind == "List:string") { width = 1; }
       if (width < 1) { return syntax.fail(nodes, index, "invalid list element"); }
       if (node.right >= 0) { return syntax.fail(nodes, index, "invalid list initializer"); }

@@ -23,6 +23,7 @@ def main():
     check("test-sdk.py", args.current, args.archives, "--keep", args.destination)
     check("test-driver.py", args.destination)
     check("test-workspace.py", args.destination)
+    check("test-list-fields.py", args.destination)
     check("test-daemon.py", args.destination)
     check("test-suites.py", args.destination / "bin/naxus")
 

@@ -50,13 +50,20 @@ class FunctionEmitter {
         // enter %return and must still duplicate their borrowed values.
         piece = piece + "store ptr null, ptr %saved" + this.format.id(value.right) + " br label %move move: br label %mergeText return: %value = load ptr, ptr %answer ";
       } else {
+        if (this.records.owns(rows, value.typeName)) {
+          if (this.records.moves(rows, value.typeName)) { piece = piece + this.records.disown(values, value.right, operands); }
+        }
         piece = piece + "store " + ty + " " + operands[value.right] + ", ptr %answer br label %return return: %value = load " + ty + ", ptr %answer ";
       }
       let result = "%value";
       if (this.records.owns(rows, value.typeName)) {
-        piece = piece + this.cleanup.storeRecord("%recordOut", "%value", "result" + id, value.typeName);
-        piece = piece + "%copiedRow = load " + ty + ", ptr %recordOut ";
-        result = "%copiedRow";
+        if (this.records.moves(rows, value.typeName)) {
+          piece = piece + "call void @drop." + value.typeName + "(ptr %recordOut) store " + ty + " %value, ptr %recordOut ";
+        } else {
+          piece = piece + this.cleanup.storeRecord("%recordOut", "%value", "result" + id, value.typeName);
+          piece = piece + "%copiedRow = load " + ty + ", ptr %recordOut ";
+          result = "%copiedRow";
+        }
       }
       if (value.typeName.startsWith("Array:")) {
         let array = this.format.arrayType(value.typeName);

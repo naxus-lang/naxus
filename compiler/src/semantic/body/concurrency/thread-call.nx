@@ -35,6 +35,7 @@ object ThreadCall {
       } else {
         if (name != "spawnMut") { return syntax.fail(nodes, index, "unsupported spawn"); }
         if (table.width(members, ty) <= 0) { return syntax.fail(nodes, index, "expected struct"); }
+        if (table.listRow(members, ty)) { return syntax.fail(nodes, index, "unsupported owning record transfer"); }
         mode = "mut";
       }
       scope.lend(input);

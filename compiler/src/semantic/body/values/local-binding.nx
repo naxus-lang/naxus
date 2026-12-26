@@ -1,3 +1,4 @@
+import { Member } from '../member.nx';
 import { BodySyntax } from '../body-syntax.nx';
 import { BodyOperators } from '../body-operators.nx';
 import { LocalScope } from '../local-scope.nx';
@@ -11,7 +12,7 @@ object LocalBinding {
   private methodIndex: int;
   private statementStart: int;
 
-  bind(index: int, name: string, value: int, depth: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+  bind(index: int, name: string, value: int, depth: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
     let node = nodes[index];
     let kind = out[value].typeName;
     if (node.left >= 0) {
@@ -30,6 +31,20 @@ object LocalBinding {
     if (op.startsWith("rx:pipe:")) { return scope.bind(name, value); }
     if (kind.startsWith("C:")) {
       if (op.startsWith("c:call:") == false) { return syntax.fail(nodes, index, "cannot copy C resource"); }
+    }
+    if (table.listRow(members, kind)) {
+      if (op != "insert") {
+        if (op.startsWith("invoke:") == false) {
+          if (depth > 0) { return syntax.fail(nodes, index, "unsupported conditional record move"); }
+          if (op != "load") { return syntax.fail(nodes, index, "expected owned record"); }
+          let source = out[value].left;
+          if (out[source].op != "local") { return syntax.fail(nodes, index, "expected owned record"); }
+          if (out[out[source].left].op == "parameter") { return syntax.fail(nodes, index, "cannot move borrowed record"); }
+          let moved = scope.move(source, name);
+          if (moved < 0) { return syntax.fail(nodes, index, "expected owned record"); }
+          return moved;
+        }
+      }
     }
     if (table.ownedLocal(kind, op)) {
       let init = nodes[node.right].kind;

@@ -27,7 +27,7 @@ object LocalInitializer {
       if (slot < 0) { return -1; }
       return scope.bind(this.name, slot);
     }
-    return this.binding.bind(this.index, this.name, value, this.depth, nodes, syntax, table, scope, operators, out);
+    return this.binding.bind(this.index, this.name, value, this.depth, nodes, syntax, table, members, scope, operators, out);
   }
 
   begin(request: EvaluationRequest, owner: string, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope,

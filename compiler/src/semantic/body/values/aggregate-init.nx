@@ -77,6 +77,11 @@ object AggregateInit {
       let address = ops.emit(out, out[value].typeName, "object address", row, member.position);
       ops.emit(out, out[value].typeName, "store", address, value);
     } else {
+      if (member.typeName == "List:string") {
+        if (out[value].op != "list") {
+          if (out[value].op.startsWith("invoke:") == false) { return syntax.fail(nodes, field, "expected fresh list field"); }
+        }
+      }
       let slot = ops.emit(out, this.kind, "field slot", row, member.position);
       row = ops.emit(out, this.kind, "insert", slot, value);
     }
@@ -94,6 +99,7 @@ object AggregateInit {
       if (owned) { return FieldSource.Construct; }
     } else {
       if (list) {
+        if (this.isObject == 0) { return FieldSource.Expression; }
         if (kind != NodeKind.Atom) { syntax.fail(nodes, field, "expected owned list"); return FieldSource.Invalid; }
         return FieldSource.Transfer;
       }

@@ -23,6 +23,7 @@ class Layouts {
           let payload = "";
           let inline = false;
           let owned = false;
+          let lists = false;
           if (field.typeName != "") {
             if (field.typeName.startsWith("payload:") == false) { inline = true; }
           }
@@ -37,6 +38,7 @@ class Layouts {
                 if (kind == "string") { owned = true; layout = layout + "s"; }
                 else {
                   let code = "i";
+                  if (kind == "List:string") { lists = true; code = "l"; }
                   if (kind.startsWith("Ref:")) { code = "p"; }
                   if (kind == "SliceInt") { code = "v"; }
                   if (kind == "boolean") { code = "b"; }
@@ -62,6 +64,8 @@ class Layouts {
           if (layout.contains("b")) { inline = true; }
           if (inline) { description = "inline:" + layout; }
           if (owned) { description = "layout:" + layout; }
+          // A move-only layout owns lists. Never lower it as a copyable row.
+          if (lists) { description = "layout:!" + layout; }
           if (description != "") {
             let seen = false;
             // Layouts are emitted between methods. A finish instruction
@@ -177,8 +181,17 @@ class Layouts {
       if (seen == false) {
         let position = 0;
         let payload = "";
+        let listField = -1;
+        let optional = false;
         for (let i = 0; i < root; i = i + 1) {
           let item = nodes[i];
+          if (item.kind == NodeKind.Optional) {
+            optional = true;
+            if (this.bindings.word(source, tokens, nodes[item.left]) == "List") {
+              this.diagnostics.error(graph, binding.target, tokens[item.token].start, "unsupported optional list field");
+              return false;
+            }
+          }
           let field = item.kind == NodeKind.Property;
           if (item.kind == NodeKind.Variant) { field = true; }
           if (field) {
@@ -207,6 +220,13 @@ class Layouts {
               if (kind == "") { invalid = true; }
               if (nodes[item.left].left >= 0) {
                 if (kind.startsWith("Array:u8:") == false) { invalid = true; }
+                if (kind == "List:string") {
+                  if (nodes[root].kind == NodeKind.Struct) {
+                    if (parameter == "") {
+                      if (root == top) { invalid = false; listField = key.start; }
+                    }
+                  }
+                }
                 if (nodes[root].kind == NodeKind.View) {
                   if (kind.startsWith("Ref:")) { invalid = false; }
                   if (kind == "SliceInt") { invalid = false; }
@@ -231,6 +251,19 @@ class Layouts {
           }
         }
         if (nodes[root].kind == NodeKind.Struct) {
+          if (listField >= 0) {
+            for (let j = members.length() - position; j < members.length(); j = j + 1) {
+              let ty = members[j].typeName;
+              let valid = this.plain(ty);
+              if (ty == "List:string") { valid = true; }
+              if (ty == "string") { valid = true; }
+              if (optional) { valid = false; }
+              if (valid == false) {
+                this.diagnostics.error(graph, binding.target, listField, "unsupported field in list-bearing struct " + owner);
+                return false;
+              }
+            }
+          }
           this.scalarTags(graph, binding.target, members, members.length() - position);
         }
       }

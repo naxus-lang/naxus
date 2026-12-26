@@ -80,7 +80,12 @@ class BodyPreparation {
         let layout = values[r];
         rows.add("owned:" + layout.typeName);
         rows.add(layout.typeName);
-        definitions = definitions + this.records.definition(layout.typeName, layout.op.substring(7, layout.op.length()));
+        let start = 7;
+        if (layout.op.startsWith("layout:!")) {
+          rows.add("move:" + layout.typeName);
+          start = 8;
+        }
+        definitions = definitions + this.records.definition(layout.typeName, layout.op.substring(start, layout.op.length()));
       }
     }
     return definitions;

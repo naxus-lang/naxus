@@ -14,6 +14,12 @@ class SlotEmitter {
     let owned = false;
     let storage = name + " = alloca " + this.format.typeName(value.typeName, rows) + " ";
     if (this.records.owns(rows, value.typeName)) {
+      if (values[value.left].op == "parameter") {
+        if (this.records.moves(rows, value.typeName)) {
+          frame.reserve(slotParts, methodStart, storage);
+          return false;
+        }
+      }
       let ty = this.format.typeName(value.typeName, rows);
       storage = storage + "store " + ty + " zeroinitializer, ptr " + name + " ";
       let release = "call void @drop." + value.typeName + "(ptr " + name + ") ";

@@ -83,6 +83,19 @@ class ObjectFields {
 
   property(graph: SourceGraph, id: int, owner: string, source: string, tokens: List<Token>, nodes: List<Node>, item: Node, fields: List<Member>, members: List<Member>, dependencies: List<int>, service: boolean, requestScope: string, values: List<CheckedValue>): string {
     let kind = graph.symbol(id, this.bindings.typeName(source, tokens, nodes, item.left));
+    // A field can introduce a list type without a local constructor.
+    // Reject implicit copies here as well, including component state.
+    if (kind.startsWith("List:")) {
+      let element = kind.substring(5, kind.length());
+      for (let k = 0; k < fields.length(); k = k + 1) {
+        if (fields[k].owner == element) {
+          if (fields[k].typeName == "List:string") {
+            this.reject(graph, id, tokens[item.token].start, "unsupported list of owning records");
+            return "";
+          }
+        }
+      }
+    }
     let component = graph.component(id);
     if (graph.isState(id)) { component = true; }
     if (service) {

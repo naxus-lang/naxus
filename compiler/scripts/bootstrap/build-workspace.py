@@ -31,7 +31,7 @@ def build(seed, destination, server):
         # Private AppKit adapter for the local macOS development SDK.
         for opt, suffix in ((0, "_debug"), (2, "")):
             objects = []
-            for unit in ("desktop", "platform_macos"):
+            for unit in ("desktop", "platform_macos", "graphics_macos"):
                 obj = work / f"{unit}.o"
                 subprocess.run(["/usr/bin/clang", "-fobjc-arc", "-fmodules",
                                 f"-fmodules-cache-path={work / 'modules'}", f"-O{opt}",

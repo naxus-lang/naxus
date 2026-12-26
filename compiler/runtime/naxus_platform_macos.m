@@ -129,6 +129,19 @@
   NSApp.mainMenu = bar;
   [self start];
 }
+- (void)installContent {
+  NXMacWindow *window = (NXMacWindow *)self.window;
+  self.first = [[NSTextField alloc] initWithFrame:NSMakeRect(24, 98, 390, 28)];
+  self.second = [[NSTextField alloc] initWithFrame:NSMakeRect(24, 40, 390, 28)];
+  window.top = self.first;
+  window.bottom = self.second;
+  self.first.nextKeyView = self.second;
+  self.second.nextKeyView = self.first;
+  for (NSTextField *f in @[ self.first, self.second ]) {
+    f.delegate = self;
+    [self.window.contentView addSubview:f];
+  }
+}
 - (void)start {
   NXPlatform platform = state.platform;
   state = (NXWindowState){.platform = platform};
@@ -144,23 +157,15 @@
   self.window.releasedWhenClosed = NO;
   self.window.title = @"Naxus M31.1";
   self.window.delegate = self;
-  self.first = [[NSTextField alloc] initWithFrame:NSMakeRect(24, 98, 390, 28)];
-  self.second = [[NSTextField alloc] initWithFrame:NSMakeRect(24, 40, 390, 28)];
-  window.top = self.first;
-  window.bottom = self.second;
-  self.first.nextKeyView = self.second;
-  self.second.nextKeyView = self.first;
-  for (NSTextField *f in @[ self.first, self.second ]) {
-    f.delegate = self;
-    [self.window.contentView addSubview:f];
-  }
+  [self installContent];
   if (platform.background)
     [window orderBack:nil];
   else {
     [window makeKeyAndOrderFront:nil];
     [NSApp activate];
   }
-  [window makeFirstResponder:self.first];
+  if (self.first)
+    [window makeFirstResponder:self.first];
   [window display];
   [self opened];
   dispatch_group_t group = dispatch_group_create();

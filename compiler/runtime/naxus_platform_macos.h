@@ -12,6 +12,7 @@
 @property(strong) NSTextField *first, *second;
 - (int)run:(NXPlatform)platform;
 - (void)start;
+- (void)installContent;
 - (void)opened;
 - (void)accepted;
 - (void)completed;

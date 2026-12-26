@@ -47,12 +47,19 @@ class CompilerDriver {
     if (this.config.javascript(options)) {
       if (command == "project") { return this.js.build(outcome.module, options); }
     }
+    if (this.config.javascript(options) == false) {
+      if (outcome.module != "") {
+        if (command == "compile") { return this.output.save(args[3], outcome.module, options); }
+        if (command == "build") { return this.native.generate(args[2], args[3], level, outcome.module, values, "|" + this.native.desktop(args[2], level)); }
+        if (command == "split") { console.log("desktop split build is unsupported"); return 1; }
+      }
+    }
     if (command == "split") {
       if (this.config.get(options, "/no-runtime", "") != "") { return 2; }
       return this.split.write(args[1], args[3], level, args[4], values, result);
     }
     if (command == "test-build") { return this.tests.generate(args[2], args[3], level, args[4], values, result); }
-    if (command == "project") { return this.projects.build(args, outcome.key, level, values, result, options); }
+    if (command == "project") { return this.projects.build(args, outcome.key, level, values, result, options, outcome.module); }
     if (command == "build") { return this.native.build(args[2], args[3], level, this.emitter.emit(values, result), values); }
     if (command == "compile") { return this.output.write(args[3], outcome.key, options, values, result); }
     return 0;

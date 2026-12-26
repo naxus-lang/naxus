@@ -1,0 +1,4 @@
+// The compiler binds mount<T>() to the native root and the AppKit event loop.
+class DesktopApplication {
+  mount(): void {}
+}

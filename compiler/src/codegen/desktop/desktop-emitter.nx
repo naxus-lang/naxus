@@ -1,0 +1,170 @@
+import { DesktopMethods } from './desktop-methods.nx';
+import { DesktopViews } from './desktop-views.nx';
+import { DesktopSymbols } from './desktop-symbols.nx';
+import { ViewPlan } from '../../template/view-plan.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+
+class DesktopEmitter {
+  constructor(private methods: DesktopMethods, private views: DesktopViews, private sym: DesktopSymbols, private diagnostics: Diagnostics) {}
+
+  declarations(): string {
+    let values = "declare ptr @ui_string(ptr,i64) declare ptr @ui_int(i64) declare ptr @ui_list() declare ptr @ui_concat(ptr,ptr) declare ptr @ui_insert(ptr,i32,ptr) declare ptr @ui_field(ptr,i32) declare ptr @ui_at(ptr,ptr) declare void @ui_push(ptr,ptr) declare ptr @ui_length(ptr) declare ptr @ui_contains(ptr,ptr) declare ptr @ui_add(ptr,ptr) declare ptr @ui_less(ptr,ptr) declare i1 @ui_truth(ptr) declare i1 @ui_positive(ptr) declare void @ui_log(ptr) ";
+    let store = "declare ptr @ui_get(ptr,i32) declare void @ui_set(ptr,i32,ptr) declare void @ui_project(ptr,i32,ptr) declare void @ui_dep(ptr,i32) declare void @ui_subscribe(ptr,i32,i32,ptr) declare void @ui_action(ptr,ptr,ptr) declare void @ui_emit(ptr,i32,ptr) declare void @ui_connect(ptr,i32,ptr) ";
+    let ui = "declare void @ui_element(ptr,i32,i32,i32,ptr,ptr,i32) declare void @ui_rows(ptr,i32,i32,ptr,i32,i32) declare i32 @ui_run(ptr) declare void @ui_attach(ptr,i32) declare void @ui_detach(ptr,i32) declare i1 @ui_input(ptr,i32,i32,i32) declare void @ui_schedule(ptr,i32) ";
+    return values + store + ui;
+  }
+
+  call(v: List<CheckedValue>, p: ViewPlan, file: int, name: string): string {
+    let k = this.sym.method(v, p, file, name);
+    if (k < 0) { return ""; }
+    return "call ptr @m" + this.sym.id(k) + "(ptr %c, ptr null) ";
+  }
+
+  fields(v: List<CheckedValue>, name: string, data: List<string>): string {
+    let code = " ";
+    for (let i = 0; i < v.length(); i = i + 1) {
+      let x = v[i];
+      if (x.op.startsWith("static:Object:" + name + ".")) {
+        let id = this.sym.id(i);
+        let init = "";
+        if (x.left >= 0) { init = this.methods.constant(v[x.left].op, x.typeName, "@s" + id, data); }
+        else {
+          if (x.typeName.startsWith("List:")) { init = "call ptr @ui_list() "; }
+          if (x.typeName == "string") { init = this.methods.constant("literal:", "string", "@s" + id, data); }
+          if (x.typeName.startsWith("EventEmitter:")) { init = "call ptr @ui_int(i64 " + id + ") "; }
+        }
+        if (init == "") { return ""; }
+        code = code + "%init" + id + " = " + init + "call void @ui_set(ptr %c, i32 " + id + ", ptr %init" + id + ") ";
+      }
+    }
+    return code;
+  }
+
+  projections(v: List<CheckedValue>, p: ViewPlan): string {
+    let code = "";
+    for (let i = 0; i < p.projectionCount(); i = i + 1) {
+      let k = this.sym.find(v, p.projection(i));
+      if (k < 0) { return ""; }
+      let id = this.sym.id(k);
+      code = code + "call void @ui_project(ptr %c, i32 " + id + ", ptr @m" + id + ") ";
+      for (let j = k + 1; v[j].op != "finish"; j = j + 1) {
+        let x = v[j];
+        let dep = -1;
+        if (x.op == "load") { if (v[x.left].op.startsWith("static:")) { dep = x.left; } }
+        if (x.op.startsWith("invoke:")) { dep = this.sym.find(v, "method:" + x.op.substring(7, x.op.length())); }
+        if (dep >= 0) { code = code + "call void @ui_dep(ptr %c, i32 " + this.sym.id(dep) + ") "; }
+      }
+    }
+    return code;
+  }
+
+  fail(g: SourceGraph, message: string): string {
+    this.diagnostics.error(g, 0, 0, "unsupported desktop " + message);
+    return "";
+  }
+
+  emit(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>, result: int): string {
+    let data = new List<string> {};
+    let code = this.declarations();
+    let root = p.entry();
+    let mount = "";
+    let child = -1;
+    let state = -1;
+    let last = -1;
+    for (let i = 0; i < v.length(); i = i + 1) {
+      if (v[i].op.startsWith("method:")) {
+        if (v[i].left >= 0) { return this.fail(g, "shared method body"); }
+        let body = this.methods.emit(v, p, i, data);
+        if (body == "") { return this.fail(g, v[i].op); }
+        code = code + body;
+      }
+      if (v[i].op == "finish") { last = i; }
+    }
+    if (last < 0) { return this.fail(g, "entry"); }
+    if (result != last + 3) { return this.fail(g, "entry: expected mount followed by return 0.0"); }
+    if (v[result - 1].op != "invoke:DesktopApplication.mount$") { return this.fail(g, "entry"); }
+    if (v[result].op != "0.0") { return this.fail(g, "exit value"); }
+    let attach = "";
+    let clearChild = "";
+    let clearRoot = "";
+    let init = "";
+    for (let i = 0; i < p.count(); i = i + 1) {
+      let item = p.item(i);
+      let fields = this.fields(v, item.name, data);
+      if (fields == "") { return this.fail(g, "initializer in " + item.name); }
+      if (item.component) {
+        if (p.enabled(item.file) == false) { return this.fail(g, "unmounted component"); }
+        let render = this.views.render(g, p, v, item.file, data);
+        if (render == "") { return ""; }
+        code = code + render;
+        let clear = "";
+        for (let k = 0; k < v.length(); k = k + 1) {
+          if (v[k].op.startsWith("static:Object:" + item.name + ".")) {
+            clear = clear + "call void @ui_set(ptr %c, i32 " + this.sym.id(k) + ", ptr null) ";
+          }
+        }
+        if (item.file == root) { clearRoot = clear; } else { clearChild = clear; }
+        let owner = "call void @ui_attach(ptr %c, i32 " + this.sym.id(item.file) + ") " + fields;
+        if (item.file == root) { init = owner + this.call(v, p, root, "onInit"); }
+        else { child = item.file; attach = owner; }
+      } else {
+        if (g.isState(item.file) == false) { return this.fail(g, "service"); }
+        if (state >= 0) { return this.fail(g, "multiple stores"); }
+        if (item.scope < 0) { return this.fail(g, "unscoped store"); }
+        if (item.scope != p.item(p.find(root)).scope) { return this.fail(g, "nested store scope"); }
+        state = item.file;
+        mount = fields + this.projections(v, p);
+      }
+    }
+    let cases = "";
+    let actions = "";
+    let inputs = "";
+    let changed = "false";
+    for (let i = 0; i < p.length(); i = i + 1) {
+      let n = p.node(i);
+      if (n.role == "input") {
+        let from = this.views.field(v, p, i);
+        let to = this.sym.field(v, p, child, p.binding(n.input).name);
+        if (from < 0) { return this.views.fail(g, p, i); }
+        if (to < 0) { return this.views.fail(g, p, i); }
+        let seq = this.sym.id(i);
+        inputs = inputs + "%input" + seq + " = call i1 @ui_input(ptr %c, i32 " + this.sym.id(child) + ", i32 " + this.sym.id(to) + ", i32 " + this.sym.id(from) + ") ";
+        inputs = inputs + "%change" + seq + " = or i1 " + changed + ", %input" + seq + " ";
+        changed = "%change" + seq;
+      }
+      if ("|edit|activate|output|".contains("|" + n.role + "|")) {
+        let handler = this.views.handler(v, p, i);
+        if (handler < 0) { return this.views.fail(g, p, i); }
+        let target = "@m" + this.sym.id(handler);
+        if (n.role == "output") {
+          let slot = this.sym.field(v, p, child, p.binding(n.output).name);
+          if (slot < 0) { return this.views.fail(g, p, i); }
+          attach = attach + "call void @ui_connect(ptr %c, i32 " + this.sym.id(slot) + ", ptr " + target + ") ";
+        } else {
+          let id = this.sym.id(i);
+          cases = cases + "i32 " + id + ", label %e" + id + " ";
+          actions = actions + "e" + id + ": call ptr " + target + "(ptr %c, ptr %arg) call void @ui_schedule(ptr %c, i32 " + this.sym.id(n.file) + ") br label %propagate ";
+        }
+      }
+    }
+    let detach = "";
+    if (child >= 0) {
+      let hook = this.call(v, p, child, "onChanges");
+      if (hook != "") {
+        inputs = inputs + "br i1 " + changed + ", label %changed, label %ready changed: " + hook + "br label %ready ready: ";
+      }
+      code = code + "define internal void @inputs(ptr %c) uwtable { " + inputs + "ret void } ";
+      inputs = "call void @inputs(ptr %c) ";
+      attach = attach + inputs + this.call(v, p, child, "onInit");
+      detach = "call void @ui_detach(ptr %c, i32 " + this.sym.id(child) + ") " + this.call(v, p, child, "onDestroy") + clearChild;
+    }
+    let destroy = detach + "call void @ui_detach(ptr %c, i32 " + this.sym.id(root) + ") " + this.call(v, p, root, "onDestroy") + clearRoot;
+    code = code + "define internal i32 @desktop_event(ptr %c, i32 %event, ptr %arg) uwtable { switch i32 %event, label %invalid [ i32 -1, label %mount i32 -2, label %attach i32 -3, label %detach i32 -4, label %destroy i32 -5, label %close i32 -7, label %close i32 -6, label %render " + cases + "] ";
+    code = code + "mount: " + mount + init + "br label %attach attach: " + attach + "ret i32 0 detach: " + detach + "ret i32 0 destroy: " + destroy + "ret i32 0 close: ret i32 12 render: call void @render" + this.sym.id(root) + "(ptr %c) ret i32 0 ";
+    code = code + actions + "propagate: " + inputs + "ret i32 0 invalid: ret i32 1 } ";
+    for (let i = 0; i < data.length(); i = i + 1) { code = code + data[i]; }
+    return code + "define i32 @main() { %exit = call i32 @ui_run(ptr @desktop_event) ret i32 %exit }";
+  }
+}

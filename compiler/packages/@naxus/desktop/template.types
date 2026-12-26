@@ -1,0 +1,5 @@
+|element|label|input|button|p|ul|li|h1|
+|attribute|type|
+|property:input.value=string|
+|event:input.input=InputEvent|
+|event:button.click=MouseEvent|

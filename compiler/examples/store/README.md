@@ -18,3 +18,16 @@ python3 -B compiler/scripts/bootstrap/test-templates.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-browser.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"
 ```
+
+## macOS の実証版
+
+M31.1.1 は Apple Silicon Mac の開発 SDK が対象です。Web は従来どおり [main.nx](main.nx) から起動します。Native 用には [desktop-main.nx](desktop-main.nx) を隔離先の main.nx とし、同じ features/search の .nx 6件と .html 2件を使います。naxus.toml から target = "js" を外すと既存の Native 対象になります。
+
+開発 SDK を [build-workspace.py](../../scripts/bootstrap/build-workspace.py) で作成し、隣接する naxus-benchmarks で次を実行します。
+
+```sh
+export NAXUS_SDK=/absolute/path/to/development-sdk
+python3 -B benchmarks/desktop-city/run.py --manual
+```
+
+初期表示、京、大阪、札幌、クリアの順に検索件数は3、2、1、0、3件になります。確認ボタンは現在の検索語と件数を端末に出力します。実証版のため入力内容もログに出ます。日本語変換中の操作は[実機確認手順](https://github.com/naxus-lang/naxus-benchmarks/tree/48049cf376f785cc3f1171f1e67f30ad44a972b2/benchmarks/desktop-city)で別に記録します。

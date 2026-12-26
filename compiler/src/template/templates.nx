@@ -48,6 +48,10 @@ class Templates {
       if (name == "template") { return this.fail(g, f, n, "inline templates are disabled; use templateUrl"); }
       if (seen.contains("|" + name + "|")) { return this.fail(g, f, n, "duplicate " + name); }
       seen = seen + name + "|";
+      if (g.desktop()) {
+        if (name == "styleUrl") { return this.fail(g, f, n, "desktop CSS is unsupported"); }
+        if (name == "routes") { return this.fail(g, f, n, "desktop routing is unsupported"); }
+      }
       if (name == "routes") {
         if (plan.host() >= 0) { return this.fail(g, f, n, "expected one route table"); }
         plan.configure(f, n);
@@ -118,6 +122,8 @@ class Templates {
 
   check(g: SourceGraph, js: boolean, packages: string, options: List<string>, plan: ViewPlan): boolean {
     let paths = new List<string> {};
+    let schemaPath = "/@naxus/browser/template.types";
+    if (g.desktop()) { schemaPath = "/@naxus/desktop/template.types"; }
     let schema = "";
     for (let f = 0; f < g.size(); f = f + 1) {
       let wrapper = g.nodeAt(f, g.declarationRoot(f));
@@ -125,10 +131,10 @@ class Templates {
         for (let a = wrapper.left; a >= 0; a = g.nodeAt(f, a).left) {
           let attr = g.nodeAt(f, a).right;
           if (g.wordAt(f, attr) == "Component") {
-            if (js == false) { this.fail(g, f, attr, "requires target js"); return false; }
+            if (js == false) { if (g.desktop() == false) { this.fail(g, f, attr, "requires target js"); return false; } }
             if (g.nodeAt(f, wrapper.right).kind != NodeKind.Class) { this.fail(g, f, attr, "expected class"); return false; }
             if (g.nodeAt(f, wrapper.left).left >= 0) { this.fail(g, f, attr, "expected one component decorator"); return false; }
-            if (schema == "") { schema = this.files.readText(packages + "/@naxus/browser/template.types"); }
+            if (schema == "") { schema = this.files.readText(packages + schemaPath); }
             let path = this.metadata(g, f, attr, wrapper.right, plan);
             if (path == "") { return false; }
             if (this.fields.check(g, f, wrapper.right, plan) == false) { return false; }
@@ -140,6 +146,10 @@ class Templates {
     if (plan.host() >= 0) { if (this.routing.table(g, plan) == false) { return false; } }
     for (let k = 0; k < paths.length(); k = k + 1) {
       if (this.load(g, plan.item(k).file, paths[k], schema, options, plan) == false) { return false; }
+    }
+    if (g.desktop()) {
+      if (this.scopes.check(g, plan) == false) { return false; }
+      if (plan.entry() < 0) { this.diagnostics.error(g, 0, 0, "expected mount<Component>()"); return false; }
     }
     if (js) { return this.scopes.check(g, plan); }
     return true;

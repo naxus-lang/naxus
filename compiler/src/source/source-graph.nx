@@ -33,7 +33,17 @@ object SourceGraph {
   private tokenStarts: List<int>;
   private nodeStarts: List<int>;
 
-  // Set only for the installed SDK on JS requests, never for user modules.
+  // Match the exact SDK declaration for the selected renderer.
+  private desktopPackages: string;
+  enableDesktop(packages: string): void { this.desktopPackages = packages + "/@naxus/"; }
+  desktop(): boolean { if (this.desktopPackages == "") { return false; } return true; }
+  uiDeclaration(file: int, path: string): boolean {
+    let base = this.jsPackages;
+    if (this.desktop()) { base = this.desktopPackages; }
+    if (base == "") { return false; }
+    if (file < 0) { return false; }
+    if (this.paths[file] == base + path + ".nx") { return true; } return false;
+  }
   private jsPackages: string;
   enableJs(packages: string): void { this.jsPackages = packages + "/@naxus/"; }
   jsPackage(file: int): boolean {

@@ -1,0 +1,11 @@
+import { DesktopApplication } from '@naxus/desktop/desktop-application';
+import { SearchComponent } from './features/search/search-component.nx';
+
+class App {
+  constructor(private ui: DesktopApplication) {}
+
+  run() {
+    this.ui.mount<SearchComponent>();
+    return 0.0;
+  }
+}

@@ -1,0 +1,132 @@
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { CallTarget } from '../../ir/call-target.nx';
+import { ConstantBranches } from '../../ir/constant-branches.nx';
+
+// Keep the emitted module and the link plan on the same checked stream.
+// Run after type and effect checking. Never renumber slots or probe IDs.
+class NativeReachability {
+  constructor(private targets: CallTarget, private branches: ConstantBranches) {}
+
+  visit(values: List<CheckedValue>, start: int, queue: List<int>, live: List<int>, headers: List<int>): void {
+    let stop = values.length();
+    for (let i = start; i < stop; i = i + 1) {
+      let op = values[i].op;
+      if (op == "finish") { stop = i; }
+      let symbol = this.targets.symbol(op);
+      if (symbol != "") {
+        let name = "method:" + symbol;
+        for (let k = 0; k < headers.length(); k = k + 1) {
+          let method = headers[k];
+          if (values[method].op == name) {
+            // A specialized header may share a previous method's code.
+            if (live[method] == 0) { live[method] = 1; }
+            let body = method;
+            if (values[method].left >= 0) { body = values[method].left; }
+            if (live[body] != 2) {
+              live[body] = 2;
+              queue.add(body + 1);
+            }
+          }
+        }
+      }
+    }
+  }
+
+  needed(values: List<CheckedValue>, root: int): boolean {
+    if (values[root].typeName == "string") { return false; }
+    if (values[root].op == "application") { return values[root].left < root; }
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].op.startsWith("link-source:")) { return true; }
+    }
+    return false;
+  }
+
+  prepare(values: List<CheckedValue>): void {
+    let end = values.length() - 1;
+    if (values[end].op == "application") {
+      // Keep the scoped control flow separate from the ordinary methods.
+      // Each request call is a root of the native call graph.
+      let start = values[end].left;
+      let methods = new List<CheckedValue> {};
+      for (let i = start; i < end; i = i + 1) { methods.add(values[i]); }
+      for (let i = 0; i < start; i = i + 1) {
+        if (values[i].op.startsWith("request:")) { methods.add(values[i]); }
+      }
+      this.prune(methods);
+      for (let i = start; i < end; i = i + 1) { values[i] = methods[i - start]; }
+    } else { this.prune(values); }
+  }
+
+  // Layouts are emitted outside method bodies. An orphaned owned row
+  // would still generate copy, push and drop functions in Debug. Keep
+  // composite types, payloads and encoded operands conservatively.
+  metadata(op: string): boolean {
+    if (op == "string field") { return true; }
+    if (op == "file field") { return true; }
+    return op.startsWith("layout:");
+  }
+
+  referenced(values: List<CheckedValue>, kept: List<int>, name: string): boolean {
+    // The unwind path can reference this type implicitly.
+    if (name == "IoError") { return true; }
+    for (let i = 0; i < kept.length(); i = i + 1) {
+      let index = kept[i];
+      let op = values[index].op;
+      if (this.metadata(op) == false) {
+        if (values[index].typeName.contains(name)) { return true; }
+      }
+      if (op.contains(name)) { return true; }
+    }
+    return false;
+  }
+
+  prune(values: List<CheckedValue>): void {
+    this.branches.fold(values);
+    let headers = new List<int> {};
+    let live = new List<int> {};
+    let entry = 0;
+    for (let i = 0; i < values.length(); i = i + 1) {
+      live.add(0);
+      if (values[i].op == "finish") { entry = i + 1; }
+      if (values[i].op.startsWith("method:")) {
+        headers.add(i);
+        if (values[i].left >= 0) { entry = i + 1; }
+      }
+    }
+    let queue = new List<int> {};
+    queue.add(entry);
+    for (let i = 0; i < queue.length(); i = i + 1) {
+      this.visit(values, queue[i], queue, live, headers);
+    }
+    let unused = new CheckedValue { typeName: "boolean", op: "false", binary: BinaryOp.None, left: -1, right: -1 };
+    for (let k = 0; k < headers.length(); k = k + 1) {
+      let start = headers[k];
+      if (live[start] == 0) {
+        let end = start;
+        if (values[start].left < 0) {
+          for (; values[end].op != "finish"; end = end + 1) {}
+        } else { if (values[start].right >= 0) { end = start + 1; } }
+        for (let j = start; j <= end; j = j + 1) { values[j] = unused; }
+      }
+    }
+    // Skip the pruned bodies on subsequent scans, and check all
+    // destructor slots of the same owner together.
+    let kept = new List<int> {};
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].op != "false") { kept.add(i); }
+    }
+    let previous = "";
+    let keep = true;
+    for (let i = 0; i < kept.length(); i = i + 1) {
+      let index = kept[i];
+      if (this.metadata(values[index].op)) {
+        if (previous != values[index].typeName) {
+          previous = values[index].typeName;
+          keep = this.referenced(values, kept, previous);
+        }
+        if (keep == false) { values[index] = unused; }
+      }
+    }
+  }
+}

@@ -1,0 +1,5 @@
+struct SelectSource {
+  table: string;
+  alias: string;
+  optional: boolean;
+}

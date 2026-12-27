@@ -1,0 +1,68 @@
+import { PQconnectdb, PQstatus, PQexec, PQexecParams, PQresultStatus, PQtransactionStatus, PQntuples, PQnfields, PQfname, PQftype, PQgetisnull, PQgetlength, PQgetvalue, PQescapeIdentifier, PQparameterStatus } from '@naxus/orm/pg-ffi';
+
+class App {
+  run() {
+    let options = "dbname=postgres user=postgres " + "application_name=nx_direct";
+    let db = PQconnectdb("host=/private/naxus-test-socket " + options);
+    if (db == null) { return 1.0; }
+    if (int(PQstatus(db)) != 0) { return 2.0; }
+    let encoding = PQparameterStatus(db, "client_encoding");
+    if (encoding == null) { return 3.0; }
+    if (cCopy(encoding) != "UTF8") { return 4.0; }
+
+    let identifier = "bound" + "ary";
+    let quoted = PQescapeIdentifier(db, identifier, CSize(identifier.length()));
+    if (quoted == null) { return 5.0; }
+    let table = "";
+    unsafe { table = cCopyOwned(quoted); }
+    if (table != '"boundary"') { return 6.0; }
+
+    let first = PQexec(db, "BEGIN");
+    if (first == null) { return 7.0; }
+    if (int(PQresultStatus(first)) != 1) { return 8.0; }
+    let hostile = "雪'); DROP TABLE boundary; --" + "終";
+    let query = "INSERT INTO " + table + " (id,note) VALUES (1,$1) RETURNING note";
+    let discard = PQexecParams(db, query, CInt(1), null, cStrings(hostile), null, null, CInt(0));
+    if (discard == null) { return 9.0; }
+    if (int(PQresultStatus(discard)) != 2) { return 10.0; }
+    let n = PQgetlength(discard, CInt(0), CInt(0));
+    let data = PQgetvalue(discard, CInt(0), CInt(0));
+    unsafe {
+      if (int(cByteAt(data, 0)) != 233) { return 11.0; }
+      if (cCopyBytes(data, int(n)) != hostile) { return 12.0; }
+    }
+    let undo = PQexec(db, "ROLLBACK");
+    if (undo == null) { return 13.0; }
+    if (int(PQresultStatus(undo)) != 1) { return 14.0; }
+
+    let second = PQexecParams(db, "BEGIN", CInt(0), null, null, null, null, CInt(0));
+    if (second == null) { return 15.0; }
+    if (int(PQresultStatus(second)) != 1) { return 16.0; }
+    let tag = "日";
+    let count = 5;
+    let insert = PQexecParams(db, "INSERT INTO boundary VALUES (1,$1,ARRAY[$2,$3,$4,$5])", CInt(count), null,
+      cStrings(null, tag, "a" + ",b", "", tag), null, null, CInt(0));
+    if (insert == null) { return 17.0; }
+    if (int(PQresultStatus(insert)) != 1) { return 18.0; }
+    let rows = PQexec(db, "SELECT note, tags, tags[1], tags[3] FROM boundary WHERE id = 1");
+    if (rows == null) { return 19.0; }
+    if (int(PQntuples(rows)) != 1) { return 20.0; }
+    if (int(PQnfields(rows)) != 4) { return 21.0; }
+    let name = PQfname(rows, CInt(1));
+    if (name == null) { return 22.0; }
+    if (cCopy(name) != "tags") { return 23.0; }
+    if (PQftype(rows, CInt(0)) != CUInt(25)) { return 24.0; }
+    if (int(PQgetisnull(rows, CInt(0), CInt(0))) != 1) { return 25.0; }
+    if (int(PQgetisnull(rows, CInt(0), CInt(3))) != 0) { return 26.0; }
+    if (int(PQgetlength(rows, CInt(0), CInt(3))) != 0) { return 27.0; }
+    if (int(PQgetlength(rows, CInt(0), CInt(2))) != 3) { return 28.0; }
+    let len = PQgetlength(rows, CInt(0), CInt(1));
+    let bytes = PQgetvalue(rows, CInt(0), CInt(1));
+    unsafe { console.log(cCopyBytes(bytes, int(len))); }
+    let done = PQexec(db, "COMMIT");
+    if (done == null) { return 29.0; }
+    if (int(PQresultStatus(done)) != 1) { return 30.0; }
+    if (int(PQtransactionStatus(db)) != 0) { return 31.0; }
+    return 0.0;
+  }
+}

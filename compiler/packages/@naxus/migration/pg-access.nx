@@ -1,0 +1,42 @@
+import { PgReader } from '@naxus/orm/pg-reader';
+import { PgMigration } from './pg-migration.nx';
+import { PgJournal } from './pg-journal.nx';
+
+class PgAccess {
+  constructor(private migration: PgMigration, private journal: PgJournal) {}
+
+  development(op: string): boolean {
+    if (op == "dev") { return true; }
+    if (op == "push") { return true; }
+    if (op == "reset") { return true; }
+    return false;
+  }
+
+  readOnly(op: string): boolean {
+    if (op == "pull") { return true; }
+    if (op == "diff") { return true; }
+    if (op == "status") { return true; }
+    if (op == "create") { return true; }
+    return false;
+  }
+
+  identity(space: string, op: string): string {
+    if (this.readOnly(op)) {
+      let reader = new PgReader { schema: space };
+      return this.journal.guard() + "WHERE EXISTS (" + this.migration.inspection(reader.allowed()) + ") " +
+        "AND NOT EXISTS (SELECT FROM pg_class c WHERE c.relnamespace=n.oid AND c.relkind='r' AND " +
+        "(has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE') OR has_any_column_privilege(c.oid,'INSERT,UPDATE')))";
+    }
+    let dev = "NOT starts_with(current_database()::text,'naxus_dev_')";
+    if (this.development(op)) { dev = "starts_with(current_database()::text,'naxus_dev_')"; }
+    if (op == "rolled-back") { dev = "true"; }
+    if (op == "resolved") { dev = "true"; }
+    if (op == "baseline") { dev = "true"; }
+    return this.journal.guard() + "WHERE current_user=session_user AND current_setting('server_encoding')='UTF8' " +
+      "AND starts_with(current_user::text,'naxus_migrate_') AND NOT starts_with(current_database()::text,'naxus_shadow_') " +
+      "AND has_database_privilege(current_database(),'CREATE') AND " + dev +
+      " AND EXISTS (SELECT FROM pg_roles WHERE rolname=current_user AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)) " +
+      "AND NOT EXISTS (SELECT FROM pg_namespace s WHERE s.nspname=$1 AND s.nspowner<>current_user::regrole) " +
+      "AND NOT EXISTS (SELECT FROM pg_class c JOIN pg_namespace s ON c.relnamespace=s.oid WHERE s.nspname=$1 AND c.relowner<>current_user::regrole)";
+  }
+}

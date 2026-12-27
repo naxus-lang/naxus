@@ -26,10 +26,10 @@ class FramePlanTest {
   workers() {
     let plan = new FramePlan { entry: "", normal: "", trap: "", release: "", unwind: "" };
     let slots = new List<string> {};
-    plan.prependWorker(-1, "entry");
+    plan.prependDrop(-1, "entry");
     plan.begin();
     plan.own(slots, 1, "pool", "free", "abort");
-    plan.prependWorker(1, "method,");
+    plan.prependDrop(1, "method,");
     Expect.equal(plan.methodCleanup(), "method,free");
     Expect.equal(plan.methodUnwind(), "method,abort");
     plan.begin();

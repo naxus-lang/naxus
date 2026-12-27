@@ -1,0 +1,82 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { IntegerLiteral } from '../types/integer-literal.nx';
+import { Member } from '../body/member.nx';
+import { ConstantSyntax } from './constant-syntax.nx';
+
+// Only literal fields and the key/ordinal of a mapping are scalar constants.
+// The descriptor itself and the mapped struct never become runtime values.
+class ConstantFields {
+  constructor(private syntax: ConstantSyntax) {}
+
+  check(g: SourceGraph, f: int, expr: int, record: int, argument: string, key: string, ordinal: string,
+      path: string, name: string, position: int, members: List<Member>): boolean {
+    let decl = g.nodeAt(record, g.declarationRoot(record));
+    let expected = 0;
+    for (let p = decl.left; p >= 0; p = g.nodeAt(record, p).left) {
+      let field = g.nodeAt(record, p).right;
+      let item = g.nodeAt(record, field);
+      if (item.kind != NodeKind.Property) { return false; }
+      let target = g.wordAt(record, field);
+      for (let prior = g.nodeAt(record, p).left; prior >= 0; prior = g.nodeAt(record, prior).left) {
+        if (g.wordAt(record, g.nodeAt(record, prior).right) == target) { return false; }
+      }
+      let ty = g.wordAt(record, item.left);
+      if (this.syntax.simple(g, record, item.left, ty) == false) { return false; }
+      if (ty == g.wordAt(record, decl.right)) { ty = argument; }
+      let found = -1;
+      let total = 0;
+      for (let q = g.nodeAt(f, expr).right; q >= 0; q = g.nodeAt(f, q).left) {
+        total = total + 1;
+        let init = g.nodeAt(f, q).right;
+        if (g.nodeAt(f, init).kind != NodeKind.Initializer) { return false; }
+        if (g.wordAt(f, init) == target) {
+          if (found >= 0) { return false; }
+          found = g.nodeAt(f, init).left;
+        }
+      }
+      if (found < 0) { return false; }
+      if (g.nodeAt(f, found).kind != NodeKind.Atom) { return false; }
+      let actual = this.syntax.literal(g, f, found);
+      let value = g.wordAt(f, found);
+      if (key != "") {
+        if (value == ordinal) {
+          let digits = new IntegerLiteral { text: "" };
+          actual = "int";
+          value = digits.decimal(position);
+        } else {
+          if (value == key) { actual = "string"; value = '"' + name + '"'; }
+        }
+      }
+      if (actual != ty) { return false; }
+      if (path != "") {
+        members.add(new Member { owner: "scalar:" + path, name: target, typeName: actual + ":" + value, position: position });
+      }
+      expected = expected + 1;
+      if (g.nodeAt(record, p).left < 0) { if (expected != total) { return false; } }
+    }
+    return true;
+  }
+
+  infer(g: SourceGraph, source: int, call: int, wrapper: int): string {
+    let f = this.syntax.namespaceFile(g, source, call);
+    if (f < 0) { return ""; }
+    if (g.nodeAt(source, call).right >= 0) { return ""; }
+    let method = this.syntax.method(g, f, g.wordAt(source, call));
+    if (method < 0) { return ""; }
+    let signature = g.nodeAt(f, g.nodeAt(f, method).left);
+    if (signature.token >= 0) { return ""; }
+    if (signature.left >= 0) { return ""; }
+    if (signature.right < 0) { return ""; }
+    let expr = this.syntax.allocation(g, f, method);
+    if (expr < 0) { return ""; }
+    let ty = this.syntax.single(g, f, g.nodeAt(f, signature.right).left);
+    let kind = g.wordAt(f, ty);
+    if ("|string|int|double|decimal|boolean|".contains("|" + kind + "|") == false) { return ""; }
+    if (this.syntax.typeFile(g, f, signature.right, "", kind) != wrapper) { return ""; }
+    if (this.syntax.typeFile(g, f, g.nodeAt(f, expr).left, "", kind) != wrapper) { return ""; }
+    let ignored = new List<Member> {};
+    if (this.check(g, f, expr, wrapper, kind, "", "", "", "", 0, ignored) == false) { return ""; }
+    return kind;
+  }
+}

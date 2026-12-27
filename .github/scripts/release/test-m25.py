@@ -11,8 +11,10 @@ import sys
 
 root = Path(__file__).resolve().parents[3] / 'compiler'
 version = subprocess.check_output([root/'out/sdk-target/release/naxus', '--version'], text=True).split()[1]
-published = sys.argv[1:] == ['--self-hosted']
-archive = root/'out'/('dist' if published else 'seed-dist')/f'naxus-{version}-macos-arm64.tar.gz'
+local = sys.argv[1:] == ['--local']
+published = local or sys.argv[1:] == ['--self-hosted']
+directory = 'local-dist' if local else 'dist' if published else 'seed-dist'
+archive = root/'out'/directory/f'naxus-{version}-macos-arm64.tar.gz'
 digest = archive.with_suffix('.gz.sha256').read_text().split()[0]
 assert hashlib.sha256(archive.read_bytes()).hexdigest() == digest
 mise = shutil.which('mise')
@@ -76,7 +78,7 @@ with TemporaryDirectory() as temp:
             run(nx, 'check', cwd=workspace/name)
             run(nx, 'test', '--all', cwd=workspace/name)
         assert run(nx, 'run', cwd=workspace/'hello') == 'Hello, Naxus!'
-        for test in ('test-workspace.py', 'test-driver.py'):
+        for test in ('test-workspace.py', 'test-driver.py', 'test-pg-sdk.py'):
             subprocess.run([sys.executable, '-B', root/'scripts/bootstrap'/test, sdk], check=True)
         print('Self-hosted SDK installation, LSP, projects and workspace OK')
         sys.exit(0)

@@ -40,7 +40,7 @@ class BodyAnalysis {
     let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
     let operators = new BodyOperators { reason: "", jobLimit: signatures.expansionLimit() };
     let contract = new MethodContract { owner: owner, reason: "" };
-    let stack = new ExpressionStack { owner: owner, frames: new List<ExpressionFrame> {}, depth: 0, pending: -1, target: -1 };
+    let stack = new ExpressionStack { owner: owner, frames: new List<ExpressionFrame> {}, depth: 0, pending: -1, target: -1, mapped: -1, constants: table.member(fields, "layout:constants", "") };
     let state = new MethodState { owner: owner, contract: contract, resultType: target.resultType, asynchronous: target.asynchronous, methodIndex: -1 };
     let request = new EvaluationRequest { name: "", input: -1 };
     let statementsRequest = new EvaluationRequest { name: "", input: -1 };

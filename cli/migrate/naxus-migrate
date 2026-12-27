@@ -1,0 +1,17 @@
+#!/bin/sh
+# Build an isolated entry with the SDK that dispatched this command. Only
+# declaration-aware development commands load a trusted local source file.
+set -eu
+sdk=$(CDPATH= cd -P "$(dirname "$0")/.." && pwd -P)
+work=$(mktemp -d "${TMPDIR:-/tmp}/naxus-migrate.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+trap 'exit 1' HUP INT TERM
+cp -R "$sdk"/lib/migrate/. "$work/"
+case "${1-} ${2-}" in
+  "migrate diff"|"migrate dev"|"db push")
+    test -f migrations/schema.nx && test ! -L migrations/schema.nx || { echo 'missing migrations/schema.nx' >&2; exit 2; }
+    cp migrations/schema.nx "$work/schema.nx"
+    ;;
+esac
+"$sdk/bin/naxus-compiler" build "$work/main.nx" "$sdk" "$work/out"
+"$work/out/naxus" "$@"

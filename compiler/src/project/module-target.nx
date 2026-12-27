@@ -63,6 +63,33 @@ class ModuleTarget {
     return this.host.exists(path);
   }
 
+  // SDK and package graph declarations use the same selected source root.
+  // Bind by canonical declaration path, independently of import spelling.
+  libraries(src: string, prefix: string, data: List<string>, options: List<string>): string {
+    if (src.startsWith("NX26")) { return src; }
+    if (this.config.javascript(options)) { return src; }
+    let count = data.length();
+    for (let i = 0; i < count; i = i + 2) {
+      let key = data[i];
+      if (key.startsWith(prefix)) {
+        let file = this.paths.canonical(src) + "/" + key.substring(prefix.length(), key.length());
+        let library = data[i + 1];
+        let path = this.paths.canonical(file);
+        if (path != file) { return "NX2616 invalid native link source " + file; }
+        if (this.host.exists(file) == false) { return "NX2616 missing native link source " + file; }
+        let tag = "/native-library/" + path;
+        let prior = this.config.get(options, tag, "");
+        if (prior == "") {
+          options.add(tag);
+          options.add(library);
+        } else {
+          if (prior != library) { return "NX2616 conflicting native links for " + file; }
+        }
+      }
+    }
+    return src;
+  }
+
   official(packages: string, spec: string, options: List<string>): string {
     let rest = spec.substring(7, spec.length());
     let name = rest.substring(0, (rest + "/").indexOf("/"));
@@ -79,6 +106,7 @@ class ModuleTarget {
     if (this.config.get(data, "/type", "") != "module") { return invalid; }
     if (this.config.get(data, "/name", "") != name) { return invalid; }
     let src = this.select(base, "@naxus/" + name, this.config.get(data, "target.native/src", ""), this.config.get(data, "target.js/src", ""), ".", options);
+    src = this.libraries(src, "target.native.links/", data, options);
     options.add("/sdk-manifest/" + manifest);
     options.add(this.host.info("hash", manifest));
     options.add(key);

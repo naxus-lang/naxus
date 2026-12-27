@@ -1,0 +1,159 @@
+import { Files } from '@naxus/io/files';
+import { SchemaColumn } from './schema-column.nx';
+
+// Produce ordinary nominal structs. Presence and SQL NULL are independent of the payload.
+class RowTypes {
+  constructor(private files: Files) {}
+
+  // The SDK reads PascalCase symbols from kebab-case filenames.
+  stem(table: string): string {
+    let upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let lower = "abcdefghijklmnopqrstuvwxyz";
+    let result = "";
+    for (let i = 0; i < table.length(); i = i + 1) {
+      let ch = table.substring(i, i + 1);
+      let at = upper.indexOf(ch);
+      if (at >= 0) {
+        if (i > 0) { result = result + "-"; }
+        ch = lower.substring(at, at + 1);
+      }
+      result = result + ch;
+    }
+    return result;
+  }
+
+  // The separator cannot occur in validated identifiers or in our templates.
+  source(path: string, code: string): void {
+    let file = this.files.openWrite(path);
+    let start = 0;
+    for (let i = 0; i < code.length(); i = i + 1) {
+      if (code.codePointAt(i) == 124) {
+        file.writeLine(code.substring(start, i));
+        start = i + 1;
+      }
+    }
+    file.close();
+  }
+
+  nativeType(c: SchemaColumn): string {
+    if (c.sql == "integer") { return "int"; }
+    if (c.sql == "text[]") { return "List<string>"; }
+    return "string";
+  }
+
+  optional(c: SchemaColumn, mode: string): boolean {
+    if (mode == "Read") { return false; }
+    if (mode == "Update") { return true; }
+    if (c.nullable) { return true; }
+    if (c.generation != "") { return true; }
+    return false;
+  }
+
+  empty(c: SchemaColumn): string {
+    if (c.sql == "integer") { return "0"; }
+    if (c.sql == "text[]") { return "new List<string> {}"; }
+    return '""';
+  }
+
+  copy(c: SchemaColumn, value: string): string {
+    if (c.sql == "text[]") { return "this.copyItems(" + value + ")"; }
+    return value;
+  }
+
+  record(mode: string, name: string, fields: List<SchemaColumn>): string {
+    let code = "struct " + name + " {|";
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let c = fields[i];
+      code = code + "  " + c.name + ": " + this.nativeType(c) + ";|";
+      if (this.optional(c, mode)) { code = code + "  " + c.name + "__present: boolean;|"; }
+      if (c.nullable) { code = code + "  " + c.name + "__null: boolean;|"; }
+    }
+    return code + "}|";
+  }
+
+  // A fresh insert takes only required values. A fresh update has no assignments.
+  method(mode: string, name: string, fields: List<SchemaColumn>, change: string, clear: boolean): string {
+    let args = "";
+    let action = "create" + mode;
+    let body = "    return new " + name + " {|";
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let c = fields[i];
+      let key = c.name;
+      let value = this.empty(c);
+      let present = "false";
+      let nulls = "false";
+      if (change == "") {
+        if (this.optional(c, mode) == false) {
+          if (args != "") { args = args + ", "; }
+          args = args + key + ": " + this.nativeType(c);
+          value = this.copy(c, key);
+        }
+      } else {
+        if (change == key) {
+          args = "row: " + name;
+          present = "true";
+          if (clear) {
+            action = "clear" + mode + "_" + key;
+            nulls = "true";
+          } else {
+            action = "set" + mode + "_" + key;
+            args = args + ", value: " + this.nativeType(c);
+            value = this.copy(c, "value");
+          }
+        } else {
+          value = this.copy(c, "row." + key);
+          present = "row." + key + "__present";
+          nulls = "row." + key + "__null";
+        }
+      }
+      body = body + "      " + key + ": " + value + ",|";
+      if (this.optional(c, mode)) { body = body + "      " + key + "__present: " + present + ",|"; }
+      if (c.nullable) { body = body + "      " + key + "__null: " + nulls + ",|"; }
+    }
+    return "  " + action + "(" + args + "): " + name + " {|" + body + "    };|  }|";
+  }
+
+  methods(mode: string, name: string, fields: List<SchemaColumn>): string {
+    let code = this.method(mode, name, fields, "", false);
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let c = fields[i];
+      if (this.optional(c, mode)) {
+        code = code + this.method(mode, name, fields, c.name, false);
+        if (c.nullable) { code = code + this.method(mode, name, fields, c.name, true); }
+      }
+    }
+    return code;
+  }
+
+  write(directory: string, table: string, fields: List<SchemaColumn>): void {
+    let writable = new List<SchemaColumn> {};
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      if (fields[i].generation != "serial") { writable.add(fields[i]); }
+    }
+    let stem = this.stem(table);
+    let path = directory + "/" + stem;
+    this.source(path + "-read.nx", this.record("Read", table + "Read", fields));
+    this.source(path + "-insert.nx", this.record("Insert", table + "Insert", writable));
+    this.source(path + "-update.nx", this.record("Update", table + "Update", writable));
+    let code = "import { " + table + "Insert } from './" + stem + "-insert.nx';|";
+    code = code + "import { " + table + "Update } from './" + stem + "-update.nx';|";
+    code = code + "class " + table + "Writes {|";
+    code = code + this.factories(writable);
+    this.source(path + "-writes.nx", code + "}|");
+  }
+
+  factories(writable: List<SchemaColumn>): string {
+    let table = writable[0].table;
+    let code = "";
+    let lists = false;
+    for (let i = 0; i < writable.length(); i = i + 1) {
+      if (writable[i].sql == "text[]") { lists = true; }
+    }
+    if (lists) {
+      code = code + "  copyItems(items: List<string>): List<string> {|    let result = new List<string> {};|    for (let i = 0; i < items.length(); i = i + 1) { result.add(items[i]); }|    return result;|  }|";
+    }
+    code = code + this.methods("Insert", table + "Insert", writable);
+    code = code + this.methods("Update", table + "Update", writable);
+    return code;
+  }
+}

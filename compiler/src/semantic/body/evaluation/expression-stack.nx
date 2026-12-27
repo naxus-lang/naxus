@@ -1,5 +1,7 @@
 import { LocalScope } from '../local-scope.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
+import { ConstantAccess } from '../values/constant-access.nx';
+import { RecordFields } from '../calls/record-fields.nx';
 import { NodeKind } from '../../../syntax/ast/node-kind.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { BodyOperators } from '../body-operators.nx';
@@ -18,6 +20,13 @@ object ExpressionStack {
   private depth: int;
   private pending: int;
   private target: int;
+  private mapped: int;
+  private constants: int;
+
+  hasConstants(): boolean { return this.constants >= 0; }
+
+  mappedField(): int { return this.mapped; }
+  mapField(member: int): void { this.mapped = member; }
 
   site(): int { return this.pending; }
   receiver(): int { return this.target; }
@@ -44,7 +53,7 @@ object ExpressionStack {
           if (value < 0) { this.rewind(base); return syntax.fail(nodes, next, operators.message()); }
         } else {
           if (node.kind == NodeKind.Field) {
-            value = this.field(next, node, nodes, syntax, table, members, operators, out);
+            value = this.field(next, node, nodes, syntax, scope, table, members, operators, out);
           } else {
             let binary = node.kind == NodeKind.Binary;
             if (node.kind == NodeKind.Shift) { binary = true; }
@@ -63,7 +72,17 @@ object ExpressionStack {
         let frame = this.pop();
         let parent = nodes[frame.node];
         if (parent.kind == NodeKind.Invoke) { return this.defer(frame.node, value); }
-        let result = this.resume(frame, parent, value, statementStart, nodes, syntax, table, members, operators, out);
+        let result = -3;
+        if (parent.kind == NodeKind.Field) {
+          if (this.depth > base) {
+            if (out[value].typeName.startsWith("$mapped$")) {
+              let access = new FieldAccess { index: frame.node };
+              result = access.nullTest(this.frames[this.depth - 1].node, value, nodes, syntax, table, members, operators, out);
+              if (result >= 0) { this.depth = this.depth - 1; }
+            }
+          }
+        }
+        if (result == -3) { result = this.resume(frame, parent, value, statementStart, nodes, syntax, table, members, operators, out); }
         if (result == -2) {
           this.suspend(frame.node, value);
           next = parent.right;
@@ -113,7 +132,12 @@ object ExpressionStack {
       if (result < 0) { return syntax.fail(nodes, frame.node, operators.message()); }
       return result;
     }
-    if (out[value].typeName.startsWith("C:handle:")) {
+    let pointer = out[value].typeName.startsWith("C:");
+    if (out[value].typeName.startsWith("Pointer:")) { pointer = true; }
+    if (pointer) {
+      if (syntax.word(nodes, frame.node) == "!=") {
+        if (syntax.word(nodes, parent.right) == "null") { return operators.emit(out, "boolean", "c:present", value, -1); }
+      }
       if (syntax.word(nodes, frame.node) == "==") {
         if (syntax.word(nodes, parent.right) == "null") { return operators.emit(out, "boolean", "c:null", value, -1); }
       }
@@ -121,9 +145,22 @@ object ExpressionStack {
     return -2;
   }
 
-  field(index: int, node: Node, nodes: List<Node>, syntax: BodySyntax,
+  field(index: int, node: Node, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope,
       table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (this.constants >= 0) {
+      let constant = new ConstantAccess { index: index };
+      let result = constant.read(nodes, syntax, scope, table, members, operators, out);
+      if (result != -2) { return result; }
+    }
     if (nodes[node.left].kind != NodeKind.Atom) { return -2; }
+    if (this.mapped >= 0) {
+      if (syntax.word(nodes, node.left) == "Field") {
+        let fields = new RecordFields { index: index };
+        let field = members[this.mapped];
+        let nullable = table.member(members, "nullable:" + field.owner, field.name) >= 0;
+        return fields.attribute(syntax.word(nodes, index), field, nullable, nodes, syntax, operators, out);
+      }
+    }
     let access = new FieldAccess { index: index };
     return access.qualified(syntax.word(nodes, index), node.left, this.owner, nodes, syntax, table, members, operators, out);
   }

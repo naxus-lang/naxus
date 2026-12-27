@@ -1,3 +1,4 @@
+import { RequestCalls } from './request-calls.nx';
 import { ServiceCalls } from './service-calls.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
@@ -9,7 +10,7 @@ import { Queries } from './queries.nx';
 // Specialize controller and provider calls at their declared argument types.
 // Name resolution stays in the declaring file even when a call is inlined.
 class ServiceBody {
-  constructor(private calls: ServiceCalls, private ir: ServiceIr, private decl: Declarations, private sql: Queries) {}
+  constructor(private calls: ServiceCalls, private ir: ServiceIr, private decl: Declarations, private sql: Queries, private native: RequestCalls) {}
 
   method(g: SourceGraph, f: int, key: string, args: List<int>, out: List<CheckedValue>): int {
     return this.calls.method(g, f, key, args, out);
@@ -305,7 +306,12 @@ class ServiceBody {
     let generic = "";
     let seq = node.right;
     if (node.kind == NodeKind.Call) {
-      if (key != "naxus_string_eq") { return -1; }
+      if (key != "naxus_string_eq") {
+        if (out[0].op == "command") { return -1; }
+        let inputs = new List<int> {};
+        if (this.bindArgs(g, f, node.left, frame, out, inputs) < 0) { return -1; }
+        return this.native.named(g, f, n, inputs, out);
+      }
       let pair = new List<int> {};
       if (this.bindArgs(g, f, node.left, frame, out, pair) != 2) { return -1; }
       return this.ir.two(out, "boolean", "equal", pair[1], pair[0]);
@@ -340,12 +346,8 @@ class ServiceBody {
     if (count < 0) { return -1; }
     let first = -1;
     if (count >= 1) { first = args[count - 1]; }
-    let builtin = false;
+    let builtin = this.native.scoped(owner);
     if (owner == "console") { builtin = true; }
-    if (owner == "Json") { builtin = true; }
-    if (owner == "Http") { builtin = true; }
-    if (owner == "Task") { builtin = true; }
-    if (owner == "Sse") { builtin = true; }
     if (builtin) { return this.calls.builtin(g, generic, owner, key, args, count, first, out); }
     let receiver = this.expr(g, f, node.left, frame, out);
     if (receiver < 0) { return -1; }
@@ -377,8 +379,15 @@ class ServiceBody {
     if (name == "Pg") { return this.sql.call(g, out, key, name, generic, args); }
     if (name == "CommandDb") { return this.sql.call(g, out, key, name, generic, args); }
     if (name == "QueryDb") { return this.sql.call(g, out, key, name, generic, args); }
-    if (key == "execute") { return this.dispatch(g, service, args, out); }
+    if (key == "execute") {
+      if (this.decl.attribute(g, service, this.decl.root(g, service), "Commands") >= 0) { return this.dispatch(g, service, args, out); }
+      if (this.decl.attribute(g, service, this.decl.root(g, service), "Queries") >= 0) { return this.dispatch(g, service, args, out); }
+    }
     let selected = this.method(g, service, key, args, out);
+    if (selected < 0) { return -1; }
+    if (out[0].op != "command") {
+      if (this.native.ordinary(g, service)) { return this.native.method(g, service, selected, args, out); }
+    }
     return this.invoke(g, service, selected, args, out);
   }
 

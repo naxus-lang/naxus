@@ -199,6 +199,15 @@ object BodyOperators {
   }
 
   loadLocal(ref: int, out: List<CheckedValue>): int {
+    // Check the storage identity, also after a conditional scope is restored.
+    if (out[ref].typeName.startsWith("C:handle:")) {
+      for (let i = ref + 1; i < out.length(); i = i + 1) {
+        if (out[i].right == ref) {
+          if (out[i].typeName == "native-store") { return this.reject("native handle already moved"); }
+        }
+      }
+    }
+    if (out[ref].typeName.startsWith("const:")) { return this.reject("cannot use a constant alias as a runtime value"); }
     if (out[ref].op == "rx:input") { return ref; }
     if (out[ref].op.startsWith("rx:pipe:")) { return ref; }
     if (out[ref].op == "atomic slot") { return this.reject("use atomic load"); }

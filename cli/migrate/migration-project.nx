@@ -1,0 +1,88 @@
+import { Files } from '@naxus/io/files';
+import { Host } from './native/host.nx';
+import { MigrationText } from '@naxus/migration/migration-text';
+import { MigrationVersion } from '@naxus/migration/migration-version';
+import { MigrationFile } from '@naxus/migration/migration-file';
+import { SchemaChecks } from '@naxus/schema/schema-checks';
+
+class MigrationProject {
+  constructor(private io: Files, private host: Host, private text: MigrationText, private checks: SchemaChecks) {}
+
+  schema(file: string, lines: List<string>): void {
+    let out = this.io.openWrite(file);
+    out.writeLine("import { PgSchema } from '@naxus/schema/pg-schema';");
+    out.writeLine("import { SchemaColumn } from '@naxus/schema/schema-column';");
+    out.writeLine("import { SchemaKey } from '@naxus/schema/schema-key';");
+    out.writeLine("");
+    out.writeLine("class Schema {");
+    out.writeLine("  constructor(private schema: PgSchema) {}");
+    out.writeLine("  define(columns: List<SchemaColumn>, keys: List<SchemaKey>): void {");
+    for (let j = 0; j < lines.length(); j = j + 1) { out.writeLine(lines[j]); }
+    out.writeLine("  }");
+    out.writeLine("}");
+    out.close();
+  }
+
+  init(space: string): string {
+    if (this.checks.identifier(space) == false) { return "namespace"; }
+    if (space.startsWith("pg_")) { return "namespace"; }
+    if (space == "public") { return "namespace"; }
+    if (space == "information_schema") { return "namespace"; }
+    if (space == "naxus_migration") { return "namespace"; }
+    this.io.createDirectory("migrations");
+    this.io.createDirectory("migrations/versions");
+    this.io.createDirectory("migrations/drafts");
+    this.io.writeText("migrations/namespace", space);
+    this.io.writeText("migrations/approved", "");
+    this.io.writeText("migrations/review", "");
+    let lines = new List<string> {};
+    lines.add('    columns.add(this.schema.column("Example", "id", "integer", false, "serial"));');
+    lines.add('    columns.add(this.schema.column("Example", "label", "text", false, ""));');
+    lines.add('    keys.add(this.schema.key("Example", "example_pk", "primary", "id", ""));');
+    this.schema("migrations/schema.nx", lines);
+    return "ok";
+  }
+
+  load(pins: List<MigrationVersion>, files: List<MigrationFile>): string {
+    if (this.host.perform("directory", "migrations/versions", "", 0) != 0) { return "history-missing"; }
+    if (this.host.perform("regular", "migrations/approved", "", 0) != 0) { return "history-missing"; }
+    let lines = new List<string> {};
+    this.text.split(this.io.readText("migrations/approved"), 10, lines);
+    let names = this.io.list("migrations/versions");
+    if (names.length() != lines.length()) { return "history-length"; }
+    for (let i = 0; i < lines.length(); i = i + 1) {
+      let parts = new List<string> {};
+      this.text.split(lines[i], 32, parts);
+      if (parts.length() != 4) { return "history-format"; }
+      if (parts[3] != "transaction") { return "nontransactional"; }
+      let id = parts[0];
+      if (this.text.version(id) == false) { return "history-version"; }
+      let parent = parts[1];
+      if (parent == "-") { parent = ""; }
+      let path = "migrations/versions/" + id + ".sql";
+      if (this.host.perform("regular", path, "", 0) != 0) { return "history-missing"; }
+      let sql = this.io.readText(path);
+      if (this.host.info("hash", path) != parts[2]) { return "history-checksum"; }
+      if (this.host.info("digest", sql) != parts[2]) { return "history-checksum"; }
+      pins.add(new MigrationVersion { version: id, parent: parent, sha256: parts[2] });
+      files.add(new MigrationFile { version: id, sql: sql });
+    }
+    return "";
+  }
+
+  draft(version: string, pins: List<MigrationVersion>, sql: List<string>): string {
+    if (sql.length() == 0) { return "unchanged"; }
+    let parent = "-";
+    for (let j = 0; j < pins.length(); j = j + 1) {
+      if (pins[j].version == version) { return "history-duplicate"; }
+      parent = pins[j].version;
+    }
+    let file = "migrations/drafts/" + version + ".sql";
+    let out = this.io.openWrite(file);
+    for (let j = 0; j < sql.length(); j = j + 1) { out.writeLine(sql[j]); }
+    out.close();
+    console.log("draft " + file);
+    console.log(version + " " + parent + " " + this.host.info("hash", file) + " transaction");
+    return "ok";
+  }
+}

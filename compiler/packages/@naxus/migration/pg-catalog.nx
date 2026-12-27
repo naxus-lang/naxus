@@ -1,0 +1,103 @@
+import { CatalogEntry } from './catalog-entry.nx';
+import { SchemaChecks } from '@naxus/schema/schema-checks';
+
+// Run only with search_path = pg_catalog. Return text fields separately:
+// expressions, quoted identifiers and predicates may contain any delimiter.
+class PgCatalog {
+  constructor(private checks: SchemaChecks) {}
+
+  entry(row: List<string>): CatalogEntry {
+    let detail = row[6];
+    if (this.checks.identifier(row[1]) == false) { detail = "identifier " + detail; }
+    if (row[2] != "") {
+      if (this.checks.identifier(row[2]) == false) { detail = "identifier " + detail; }
+    }
+    let third = row[5];
+    if (row[0] == "column") {
+      if (row[3] == "integer") {
+        if (third != "") {
+          if (third != "serial") {
+            // pg_get_expr renders a negative int4 constant as '-1'::integer.
+            let value = third;
+            if (value.startsWith("'-")) {
+              if (value.endsWith("'::integer")) { value = value.substring(1, value.length() - 10); }
+            }
+            if (this.checks.integerDefault(value)) { third = value; }
+            else { detail = "integer default " + third + " " + detail; }
+          }
+        }
+      }
+    }
+    return new CatalogEntry { kind: row[0], table: row[1], name: row[2], first: row[3],
+      second: row[4], third: third, extra: detail };
+  }
+
+  columns(): string {
+    return "SELECT 'column', t.relname, a.attname, " +
+      "CASE WHEN typ='timestamp(3) without time zone' THEN 'timestamp(3)' ELSE typ END," +
+      "CASE WHEN a.attnotnull THEN 'required' ELSE 'nullable' END," +
+      "CASE WHEN serial THEN 'serial' ELSE expr END," +
+      "CASE WHEN a.attgenerated<>'' OR a.attidentity<>'' OR a.attinhcount<>0 OR a.attcollation<>y.typcollation " +
+      "OR typ NOT IN ('integer','bigint','text','text[]','timestamp without time zone','timestamp(6) without time zone','timestamp(3) without time zone') " +
+      "OR NOT (serial OR (seq IS NULL AND (expr='' OR typ='integer' OR (typ='timestamp(3) without time zone' AND expr='CURRENT_TIMESTAMP')))) " +
+      "THEN concat('column ',typ,' ',expr,' ',a.attgenerated,a.attidentity,' ',a.attcollation::regcollation,' ',seq) ELSE '' END " +
+      "FROM tabs t JOIN pg_attribute a ON a.attrelid=t.oid JOIN pg_type y ON y.oid=a.atttypid " +
+      "LEFT JOIN pg_attrdef d ON d.adrelid=t.oid AND d.adnum=a.attnum " +
+      "CROSS JOIN LATERAL (SELECT format_type(a.atttypid,a.atttypmod) typ, coalesce(pg_get_expr(d.adbin,t.oid),'') expr," +
+      "pg_get_serial_sequence(t.oid::regclass::text,a.attname) seq) v " +
+      "CROSS JOIN LATERAL (SELECT coalesce(typ='integer' AND a.attnotnull AND expr=format('nextval(%L::regclass)',seq) " +
+      "AND EXISTS (SELECT FROM pg_sequence s WHERE s.seqrelid=seq::regclass AND s.seqtypid='integer'::regtype " +
+      "AND s.seqstart=1 AND s.seqincrement=1 AND s.seqmin=1 AND s.seqmax=2147483647 AND s.seqcache=1 AND NOT s.seqcycle),false) serial) g " +
+      "WHERE a.attnum>0 AND NOT a.attisdropped";
+  }
+
+  indexes(): string {
+    return "SELECT CASE WHEN i.indisprimary THEN 'primary' WHEN i.indisunique THEN 'unique' ELSE 'index' END," +
+      "t.relname, x.relname, coalesce(a.attname,''), coalesce(b.attname,''), coalesce(c.attname,''), " +
+      "CASE WHEN m.amname='btree' AND i.indisvalid AND i.indisready AND i.indislive AND i.indimmediate " +
+      "AND NOT i.indnullsnotdistinct AND i.indpred IS NULL AND i.indexprs IS NULL AND i.indnatts=i.indnkeyatts " +
+      "AND i.indnkeyatts IN (1,2,3) AND i.indoption[0]=0 AND (i.indnkeyatts=1 OR i.indoption[1]=0) " +
+      "AND (i.indnkeyatts<3 OR (i.indoption[2]=0 AND i.indcollation[2]=c.attcollation " +
+      "AND pg_get_indexdef(x.oid,3,true)=quote_ident(c.attname))) " +
+      "AND NOT i.indisexclusion AND x.reloptions IS NULL AND NOT i.indisreplident AND NOT i.indisclustered AND x.reltablespace=0 " +
+      "AND NOT EXISTS (SELECT FROM pg_constraint k WHERE k.conindid=x.oid AND k.contype IN ('u','x')) " +
+      "AND pg_get_indexdef(x.oid,1,true)=quote_ident(a.attname) " +
+      "AND (i.indnkeyatts=1 OR pg_get_indexdef(x.oid,2,true)=quote_ident(b.attname)) " +
+      "AND NOT EXISTS (SELECT FROM unnest(i.indclass) op JOIN pg_opclass p ON p.oid=op WHERE NOT p.opcdefault) " +
+      "AND i.indcollation[0]=a.attcollation AND (i.indnkeyatts=1 OR i.indcollation[1]=b.attcollation) " +
+      "THEN '' ELSE concat(pg_get_indexdef(x.oid),' ',i.indisvalid,' ',i.indisready,' ',i.indisreplident,' ',i.indisclustered) END " +
+      "FROM tabs t JOIN pg_index i ON i.indrelid=t.oid JOIN pg_class x ON x.oid=i.indexrelid JOIN pg_am m ON m.oid=x.relam " +
+      "LEFT JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=i.indkey[0] " +
+      "LEFT JOIN pg_attribute b ON b.attrelid=t.oid AND b.attnum=i.indkey[1] " +
+      "LEFT JOIN pg_attribute c ON c.attrelid=t.oid AND c.attnum=i.indkey[2]";
+  }
+
+  constraints(): string {
+    return "SELECT CASE WHEN k.contype='f' THEN 'foreign' ELSE 'constraint' END,t.relname,k.conname," +
+      "coalesce(a.attname,''),coalesce(r.relname,''),coalesce(b.attname,'')," +
+      "CASE WHEN k.contype='f' AND r.relnamespace=t.relnamespace AND cardinality(k.conkey)=1 " +
+      "AND k.confdeltype='c' AND k.confupdtype='c' AND k.confmatchtype='s' " +
+      "AND k.convalidated AND k.conenforced AND NOT k.condeferrable THEN '' ELSE pg_get_constraintdef(k.oid) END " +
+      "FROM tabs t JOIN pg_constraint k ON k.conrelid=t.oid LEFT JOIN pg_class r ON r.oid=k.confrelid " +
+      "LEFT JOIN pg_attribute a ON a.attrelid=t.oid AND a.attnum=k.conkey[1] " +
+      "LEFT JOIN pg_attribute b ON b.attrelid=r.oid AND b.attnum=k.confkey[1] " +
+      "WHERE k.contype<>'p' AND NOT (k.contype='n' AND k.convalidated AND k.conenforced)";
+  }
+
+  sql(): string {
+    return "WITH ns AS (SELECT oid,nspname FROM pg_namespace WHERE nspname=$1), " +
+      "rels AS (SELECT c.* FROM pg_class c JOIN ns ON c.relnamespace=ns.oid)," +
+      "tabs AS (SELECT * FROM rels WHERE relkind='r')," +
+      "items(kind,owner_name,item_name,a,b,c,detail) AS (" +
+      "SELECT 'schema'::text,nspname::text,''::text,''::text,''::text,''::text,''::text FROM ns UNION ALL " +
+      "SELECT 'table',relname,'','','','',CASE WHEN relpersistence='p' AND reltablespace=0 AND NOT (relrowsecurity OR relispartition OR relhassubclass) " +
+      "AND reloptions IS NULL AND NOT EXISTS (SELECT FROM pg_inherits WHERE inhrelid=t.oid) THEN '' " +
+      "ELSE concat('special table ',relpersistence,' ',relrowsecurity,' ',relispartition,' ',reltablespace,' ',reloptions) END FROM tabs t UNION ALL " +
+      this.columns() + " UNION ALL " + this.indexes() + " UNION ALL " + this.constraints() + " UNION ALL " +
+      "SELECT 'trigger',t.relname,g.tgname,'','','',pg_get_triggerdef(g.oid) FROM tabs t JOIN pg_trigger g ON g.tgrelid=t.oid WHERE NOT g.tgisinternal UNION ALL " +
+      "SELECT 'relation',r.relname,'','','','',CASE WHEN r.relkind IN ('m','v') THEN concat(r.relkind,' ',pg_get_viewdef(r.oid)) ELSE r.relkind::text END " +
+      "FROM rels r WHERE r.relkind NOT IN ('r','i','I') AND NOT (r.relkind='S' AND EXISTS " +
+      "(SELECT FROM pg_depend WHERE classid='pg_class'::regclass AND objid=r.oid AND deptype IN ('a','i'))) ) " +
+      "SELECT * FROM items " + 'ORDER BY kind COLLATE "C",owner_name COLLATE "C",item_name COLLATE "C"';
+  }
+}

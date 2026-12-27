@@ -1,0 +1,156 @@
+import { SchemaColumn } from '@naxus/schema/schema-column';
+import { SchemaKey } from '@naxus/schema/schema-key';
+import { SchemaChecks } from '@naxus/schema/schema-checks';
+import { RowTypes } from '@naxus/schema/row-types';
+import { PgShape } from './pg-shape.nx';
+
+class PgQueries {
+  constructor(private checks: SchemaChecks, private rows: RowTypes, private shape: PgShape) {}
+
+  // Optional fields change the shape of the statement. Only the payload is
+  // bound. Serial columns have no write path, even for ON CONFLICT.
+  assignments(table: string, target: string, fields: List<SchemaColumn>, insert: boolean): string {
+    let method = "assign(row: " + table + "Update";
+    let mode = "Update";
+    if (insert) { method = "values(row: " + table + "Insert"; mode = "Insert"; }
+    let code = "  " + method + ", sql: PgSql): string {|    let parts = '';|";
+    if (insert) { code = code + "    let names = '';|"; }
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let c = fields[i];
+      if (c.generation != "serial") {
+        let optional = this.rows.optional(c, mode);
+        let indent = "    ";
+        let key = "row." + c.name;
+        if (optional) {
+          code = code + "    if (" + key + "__present) {|";
+          indent = "      ";
+        }
+        let missing = "false";
+        if (c.nullable) { missing = key + "__null"; }
+        code = code + indent + "if (parts != '') { parts = parts + ', ';";
+        if (insert) { code = code + " names = names + ', ';"; }
+        code = code + " }|";
+        let prefix = this.shape.literal(this.shape.quote(c.name) + " = ") + " + ";
+        if (insert) {
+          code = code + indent + "names = names + " + this.shape.literal(this.shape.quote(c.name)) + ";|";
+          prefix = "";
+        }
+        code = code + indent + "parts = parts + " + prefix + this.shape.bind(c, key, missing) + ";|";
+        if (optional) { code = code + "    }|"; }
+      }
+    }
+    if (insert) {
+      code = code + "    if (names == '') { return 'INSERT INTO " + target + " DEFAULT VALUES'; }|";
+      return code + "    return 'INSERT INTO " + target + " (' + names + ') VALUES (' + parts + ')';|  }|";
+    }
+    return code + "    if (parts == '') { throw new PgIndexError { phase: 'empty update', offset: 0 }; }|    return parts;|  }|";
+  }
+
+  end(suffix: string): string {
+    return "    if (this.returning == 1) {|      statement = statement + '" + suffix + "';|" +
+      "    } else {|      if (this.returning != 0) { throw new PgIndexError { phase: 'returning', offset: this.returning }; }|    }|" +
+      "    sql.send(d, statement);|    if (this.returning == 1) { this.expect(d); }|    return statement;|  }|";
+  }
+
+  byKey(table: string, target: string, fields: List<SchemaColumn>, k: SchemaKey, columns: string): string {
+    let key = k.first;
+    let names = this.shape.quote(k.first);
+    if (k.second != "") {
+      key = key + "__" + k.second;
+      names = names + ", " + this.shape.quote(k.second);
+    }
+    if (k.third != "") {
+      key = key + "__" + k.third;
+      names = names + ", " + this.shape.quote(k.third);
+    }
+    let condition = "";
+    let params = "";
+    for (let i = 0; i < 3; i = i + 1) {
+      let column = k.first;
+      let arg = "first";
+      if (i == 1) { column = k.second; arg = "second"; }
+      if (i == 2) { column = k.third; arg = "third"; }
+      for (let j = 0; j < fields.length(); j = j + 1) {
+        let c = fields[j];
+        if (c.name == column) {
+          params = params + ", " + arg + ": " + this.shape.native(c);
+          if (condition != "") { condition = condition + " + ' AND ' + "; }
+          condition = condition + this.shape.literal(this.shape.quote(column) + " = ") + " + " + this.shape.bind(c, arg, "false");
+        }
+      }
+    }
+    let conflict = " ON CONFLICT (" + names + ") DO ";
+    let start = "): string {|    let sql = new PgSql { args: new List<string> {} };|";
+    let finish = this.end(" RETURNING " + columns);
+    let insert = "(d: PgData, row: " + table + "Insert";
+    let code = "  ignore_" + key + insert + start + "    let statement = this.values(row, sql) + '" + conflict + "NOTHING';|" + finish;
+    code = code + "  upsert_" + key + insert + ", patch: " + table + "Update" + start +
+      "    let base = this.values(row, sql);|    let statement = base + '" + conflict + "UPDATE SET ' + this.assign(patch, sql);|" + finish;
+    let filter = "    let predicate = " + condition + ";|";
+    code = code + "  select_" + key + "(d: PgData" + params + start + filter +
+      "    let query = 'SELECT " + columns + " FROM " + target + " WHERE ' + predicate;|" +
+      "    sql.send(d, query);|    this.expect(d);|    return query;|  }|";
+    code = code + "  update_" + key + "(d: PgData, patch: " + table + "Update" + params + start +
+      "    let changes = this.assign(patch, sql);|" + filter +
+      "    let statement = 'UPDATE " + target + " SET ' + changes + ' WHERE ' + predicate;|" + finish;
+    code = code + "  delete_" + key + "(d: PgData" + params + start + filter +
+      "    let statement = 'DELETE FROM " + target + " WHERE ' + predicate;|" + finish;
+    return code;
+  }
+
+  write(directory: string, space: string, table: string, fields: List<SchemaColumn>, keys: List<SchemaKey>): void {
+    let stem = this.rows.stem(table);
+    let target = this.shape.ref(space, table);
+    let code = "import { " + table + "Insert } from './" + stem + "-insert.nx';|";
+    code = code + "import { " + table + "Update } from './" + stem + "-update.nx';|";
+    code = code + "import { PgIndexError } from '@naxus/orm/pg-index-error';|";
+    code = code + this.shape.header(table + "Query", table + "Read", "returning: int");
+    code = code + "  schema(): string { return '" + space + "'; }|";
+    let writable = new List<SchemaColumn> {};
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      if (fields[i].generation != "serial") { writable.add(fields[i]); }
+    }
+    code = code + this.rows.factories(writable);
+    code = code + this.shape.reader(table + "Read", fields);
+    code = code + this.assignments(table, target, fields, true) + this.assignments(table, target, fields, false);
+    let columns = "";
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      if (i > 0) { columns = columns + ", "; }
+      columns = columns + this.shape.quote(fields[i].name);
+    }
+    let suffix = " RETURNING " + columns;
+    code = code + "  insert(d: PgData, row: " + table + "Insert): string {|    let sql = new PgSql { args: new List<string> {} };|    let statement = this.values(row, sql);|" + this.end(suffix);
+    let emitted = new List<string> {};
+    for (let i = 0; i < keys.length(); i = i + 1) {
+      let k = keys[i];
+      if (k.table == table) {
+        let unique = false;
+        if (k.kind == "primary") { unique = true; }
+        if (k.kind == "unique") { unique = true; }
+        let signature = k.first + "." + k.second + "." + k.third;
+        for (let j = 0; j < emitted.length(); j = j + 1) {
+          if (emitted[j] == signature) { unique = false; }
+        }
+        if (unique) {
+          emitted.add(signature);
+          code = code + this.byKey(table, target, fields, k, columns);
+        }
+      }
+    }
+    this.rows.source(directory + "/" + stem + "-query.nx", code + "}|");
+  }
+
+  emit(space: string, columns: List<SchemaColumn>, keys: List<SchemaKey>, directory: string): boolean {
+    let tables = new List<string> {};
+    let error = this.checks.validate(space, columns, keys, tables);
+    if (error != "") { console.log(error); return false; }
+    for (let i = 0; i < tables.length(); i = i + 1) {
+      let fields = new List<SchemaColumn> {};
+      for (let j = 0; j < columns.length(); j = j + 1) {
+        if (columns[j].table == tables[i]) { fields.add(columns[j]); }
+      }
+      this.write(directory, space, tables[i], fields, keys);
+    }
+    return true;
+  }
+}

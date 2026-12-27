@@ -1,16 +1,17 @@
+import { Manifest } from '../../project/manifest.nx';
 import { Host } from '../host.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { nx_bootstrap_link } from '../bootstrap-ffi.nx';
 
 class ClangLinker {
-  constructor(private host: Host) {}
+  constructor(private host: Host, private manifest: Manifest) {}
 
   desktop(root: string, level: int): string {
     if (level == 0) { return root + "/lib/libnaxus_desktop_debug.a"; }
     return root + "/lib/libnaxus_desktop.a";
   }
 
-  inputs(root: string, level: int, values: List<CheckedValue>): string {
+  inputs(root: string, level: int, values: List<CheckedValue>, options: List<string>): string {
     let runtime = root + "/runtime/naxus_";
     let list = "";
     let io = "";
@@ -34,8 +35,19 @@ class ClangLinker {
     let pool = "";
     let files = "";
     let desktop = false;
+    let libraries = new List<string> {};
     for (let i = 0; i < values.length(); i = i + 1) {
       let op = values[i].op;
+      if (op.startsWith("link-source:")) {
+        if (values[i].typeName == "void") {
+          let key = "/native-library/" + op.substring(12, op.length());
+          let name = this.manifest.get(options, key, "");
+          if (name != "") {
+            if (this.manifest.libraryName(name) == false) { return ""; }
+            libraries.add("-l" + name);
+          }
+        }
+      }
       if (op == "application") {
         application = runtime + "application.c";
         list = runtime + "list.c";
@@ -129,10 +141,30 @@ class ClangLinker {
       inputs = inputs + "|" + this.desktop(root, level);
     }
     if (io != "") { inputs = inputs + "|-liconv"; }
+    // Preserve first-use order. An existing SDK runtime may already
+    // require the same library. Match a whole argument in the link plan.
+    for (let j = 0; j < libraries.length(); j = j + 1) {
+      let arg = "|" + libraries[j];
+      if ((inputs + "|").contains(arg + "|") == false) { inputs = inputs + arg; }
+    }
     return inputs;
   }
 
   link(objectPath: string, dir: string, level: int, inputs: string): int {
-    return nx_bootstrap_link(objectPath, dir + "/naxus", level, inputs);
+    let status = nx_bootstrap_link(objectPath, dir + "/naxus", level, inputs);
+    // The host rejects unsupported libraries before spawning clang.
+    // Include the requested names even when clang produced no diagnostic.
+    if (status != 0) {
+      let plan = inputs + "|";
+      let start = 0;
+      for (let i = 0; i < plan.length(); i = i + 1) {
+        if (plan.codePointAt(i) == 124) {
+          let item = plan.substring(start, i);
+          if (item.startsWith("-l")) { console.log("native link failed, requested library", item.substring(2, item.length())); }
+          start = i + 1;
+        }
+      }
+    }
+    return status;
   }
 }

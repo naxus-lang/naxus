@@ -1,0 +1,10 @@
+import { IoError } from '@naxus/io/io-error';
+import { Interceptor } from '@naxus/di/interceptor';
+
+@Interceptor()
+class MigrationErrors {
+  error(e: IoError): double {
+    console.log(e.operation); console.log(e.path);
+    return 2.0;
+  }
+}

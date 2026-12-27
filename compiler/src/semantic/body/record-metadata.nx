@@ -1,0 +1,132 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+import { Member } from './member.nx';
+
+// A wire or ordinary layout may omit fields. Metadata always follows the
+// source. Only a mapped nullable row needs extra slots for null flags.
+class RecordMetadata {
+  constructor(private diagnostics: Diagnostics) {}
+
+  collect(g: SourceGraph, file: int, specialized: int, members: List<Member>): boolean {
+    if (g.source(file).contains("Fields") == false) { return true; }
+    let query = false;
+    let maps = new List<string> {};
+    for (let j = 0; j < g.lastNode(file); j = j + 1) {
+      let item = g.nodeAt(file, j);
+      if (item.kind == NodeKind.GenericInvoke) {
+        if (g.wordAt(file, item.left) == "Fields") {
+          query = true;
+          if (g.wordAt(file, j) == "map") {
+            maps.add(g.wordAt(file, g.nodeAt(file, item.right).right));
+          }
+        }
+      }
+    }
+    if (query == false) { return true; }
+    // The ordinary layout pass has already substituted type arguments
+    // for closed generic records. Never describe an open template.
+    let end = members.length();
+    for (let j = specialized; j < end; j = j + 1) {
+      let field = members[j];
+      if (field.position == 0) {
+        if (field.owner.contains("$")) {
+          let name = field.owner;
+          let width = 0;
+          let storage = name;
+          for (let k = j; k < end; k = k + 1) {
+            let item = members[k];
+            if (item.owner != name) { k = end; }
+            else {
+              if (this.scalar(item.typeName) == false) { storage = ""; }
+              members.add(new Member { owner: "fields:" + name, name: item.name, typeName: item.typeName, position: width });
+              width = width + 1;
+            }
+          }
+          members.add(new Member { owner: "layout:fields", name: name, typeName: storage, position: width });
+        }
+      }
+    }
+    for (let edge = g.firstImport(file); edge >= 0; edge = g.nextImport(edge)) {
+      let binding = g.edge(edge);
+      let f = binding.target;
+      let root = g.declarationRoot(f);
+      if (g.nodeAt(f, root).kind == NodeKind.Decorated) { root = g.nodeAt(f, root).right; }
+      if (g.nodeAt(f, root).kind == NodeKind.Struct) {
+        if (g.nodeAt(f, root).right < 0) {
+          let map = false;
+          for (let k = 0; k < maps.length(); k = k + 1) {
+            // A generic body is expanded after binding its type argument.
+            if (maps[k] == binding.name) { map = true; }
+            if (g.importedFile(file, maps[k]) < 0) { map = true; }
+          }
+          if (this.record(g, f, root, binding.name, map, members) == false) { return false; }
+        }
+      }
+    }
+    return true;
+  }
+
+  scalar(ty: string): boolean {
+    return "|string|int|double|decimal|boolean|".contains("|" + ty + "|");
+  }
+
+  record(g: SourceGraph, f: int, root: int, name: string, map: boolean, members: List<Member>): boolean {
+    let owner = "fields:" + name;
+    let start = members.length();
+    let optional = false;
+    let scalar = true;
+    let position = 0;
+    for (let j = 0; j < root; j = j + 1) {
+      let entry = g.nodeAt(f, j);
+      let include = entry.kind == NodeKind.Property;
+      if (entry.kind == NodeKind.Optional) { include = true; }
+      if (include) {
+        let key = g.wordAt(f, j);
+        for (let k = start; k < members.length(); k = k + 1) {
+          if (members[k].name == key) {
+            this.diagnostics.error(g, f, g.tokenAt(f, entry.token).start, "duplicate member " + name + "." + key);
+            return false;
+          }
+        }
+        let ty = g.wordAt(f, entry.left);
+        if (ty == "i64") { ty = "int"; }
+        if (this.scalar(ty) == false) { scalar = false; }
+        members.add(new Member { owner: owner, name: key, typeName: ty, position: position });
+        if (entry.kind == NodeKind.Optional) {
+          optional = true;
+          members.add(new Member { owner: "nullable:" + owner, name: key, typeName: ty, position: position });
+        }
+        position = position + 1;
+      }
+    }
+    let storage = name;
+    if (scalar == false) { storage = ""; }
+    if (map) {
+      if (optional) {
+        if (scalar) { storage = this.layout(name, owner, start, members); }
+      }
+    }
+    members.add(new Member { owner: "layout:fields", name: name, typeName: storage, position: position });
+    return true;
+  }
+
+  layout(name: string, owner: string, start: int, members: List<Member>): string {
+    let mapped = "$mapped$" + name;
+    let end = members.length();
+    for (let i = start; i < end; i = i + 1) {
+      let field = members[i];
+      if (field.owner == owner) {
+        let key = field.name;
+        let nullable = false;
+        if (i + 1 < end) { if (members[i + 1].owner != owner) { nullable = true; } }
+        if (nullable) { key = "$" + key; }
+        members.add(new Member { owner: mapped, name: key, typeName: field.typeName, position: members.length() - end });
+        if (nullable) {
+          members.add(new Member { owner: mapped, name: "$null$" + field.name, typeName: "boolean", position: members.length() - end });
+        }
+      }
+    }
+    return mapped;
+  }
+}

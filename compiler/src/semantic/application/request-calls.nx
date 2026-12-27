@@ -1,0 +1,137 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { IntegerLiteral } from '../types/integer-literal.nx';
+import { Member } from '../body/member.nx';
+import { NativeBindings } from '../body/native-bindings.nx';
+import { Declarations } from './declarations.nx';
+import { ServiceIr } from './service-ir.nx';
+
+// Only values representable in both ABIs cross a request boundary. Handles,
+// borrowed C storage, and request-owned records stay with their own caller.
+class RequestCalls {
+  constructor(private ir: ServiceIr, private decl: Declarations, private bindings: NativeBindings) {}
+
+  scalar(kind: string): boolean {
+    if (kind == "string") { return true; }
+    if (kind == "int") { return true; }
+    if (kind == "boolean") { return true; }
+    if (kind == "double") { return true; }
+    return false;
+  }
+
+  // Application providers with fields, lifecycle hooks or service-specific
+  // signatures still use the scoped evaluator. Ordinary services are checked
+  // as a whole so private calls and overloads share one signature table.
+  scoped(owner: string): boolean {
+    if (owner == "Http") { return true; }
+    if (owner == "Json") { return true; }
+    if (owner == "Sse") { return true; }
+    if (owner == "Task") { return true; }
+    return false;
+  }
+
+  ordinary(g: SourceGraph, f: int): boolean {
+    let state = new List<int> {};
+    return this.service(g, f, state, 0);
+  }
+
+  service(g: SourceGraph, f: int, state: List<int>, depth: int): boolean {
+    if (f < 0) { return false; }
+    if (depth > 32) { return false; }
+    for (; state.length() <= f; ) { state.add(0); }
+    if (state[f] == 1) { return false; }
+    if (state[f] == 2) { return true; }
+    state[f] = 1;
+    let root = this.decl.root(g, f);
+    if (g.nodeAt(f, root).kind != NodeKind.Class) { return false; }
+    // A scalar signature can hide a request dependency such as a cookie.
+    // Keep the entire receiver on the scoped path, including its callers.
+    for (let n = 0; n < root; n = n + 1) {
+      let item = g.nodeAt(f, n);
+      let invoke = item.kind == NodeKind.Invoke;
+      if (item.kind == NodeKind.GenericInvoke) { invoke = true; }
+      if (invoke) { if (this.scoped(g.wordAt(f, item.left))) { return false; } }
+    }
+    for (let p = this.decl.body(g, f); p >= 0; p = g.nodeAt(f, p).left) {
+      let method = g.nodeAt(f, g.nodeAt(f, p).right);
+      if (method.kind == NodeKind.Constructor) {
+        for (let k = method.left; k >= 0; k = g.nodeAt(f, k).left) {
+          let param = g.nodeAt(f, g.nodeAt(f, k).right);
+          let target = g.importedFile(f, g.wordAt(f, param.left));
+          if (this.service(g, target, state, depth + 1) == false) { return false; }
+        }
+      } else {
+        if (method.kind != NodeKind.Method) { return false; }
+        if (this.signature(g, f, method.left) == false) { return false; }
+      }
+    }
+    state[f] = 2;
+    return true;
+  }
+
+  signature(g: SourceGraph, f: int, index: int): boolean {
+    let sig = g.nodeAt(f, index);
+    if (sig.token >= 0) { return false; }
+    let result = this.ir.typeOf(g, f, sig.right);
+    if (result != "void") { if (this.scalar(result) == false) { return false; } }
+    for (let k = sig.left; k >= 0; k = g.nodeAt(f, k).left) {
+      let param = g.nodeAt(f, g.nodeAt(f, k).right);
+      if (this.scalar(this.ir.typeOf(g, f, param.left)) == false) { return false; }
+    }
+    return true;
+  }
+
+  // bindArgs has already evaluated every argument once, left to right.
+  // Its list is in reverse order. The call chain restores source order.
+  record(f: int, n: int, symbol: string, kind: string, args: List<int>, out: List<CheckedValue>): int {
+    let chain = -1;
+    for (let j = 0; j < args.length(); j = j + 1) { chain = this.ir.arg(out, chain, args[j]); }
+    let origin = this.ir.emit(out, "void", "request-origin", f, n);
+    return this.ir.emit(out, kind, "request:" + symbol, chain, origin);
+  }
+
+  method(g: SourceGraph, f: int, n: int, args: List<int>, out: List<CheckedValue>): int {
+    let sig = g.nodeAt(f, g.nodeAt(f, n).left);
+    let kind = this.ir.typeOf(g, f, sig.right);
+    let symbol = g.wordAt(f, this.decl.root(g, f)) + "." + g.wordAt(f, n) + "$";
+    for (let j = args.length() - 1; j >= 0; j = j - 1) { symbol = symbol + "." + out[args[j]].typeName; }
+    return this.record(f, n, symbol, kind, args, out);
+  }
+
+  integer(kind: string): boolean {
+    if (kind == "i32") { return true; }
+    if (kind == "u32") { return true; }
+    if (kind == "u64") { return true; }
+    return false;
+  }
+
+  // Direct C calls are checked by the same argument and conversion operators
+  // as a call in a normal method. No C pointer is exposed as a request word.
+  named(g: SourceGraph, f: int, n: int, args: List<int>, out: List<CheckedValue>): int {
+    let name = g.wordAt(f, n);
+    let kind = "";
+    if (name == "int") { kind = "int"; }
+    if (name == "CInt") { kind = "i32"; }
+    if (name == "CUInt") { kind = "u32"; }
+    if (name == "CSize") { kind = "u64"; }
+    if (kind == "") {
+      let members = new List<Member> {};
+      if (this.bindings.collect(g, f, members) == false) { return -1; }
+      for (let j = 0; j < members.length(); j = j + 1) {
+        if (members[j].owner == "c:func") {
+          if (members[j].name == name) { kind = members[j].typeName; }
+        }
+      }
+      if (this.integer(kind) == false) { return -1; }
+    }
+    for (let j = 0; j < args.length(); j = j + 1) {
+      let ty = out[args[j]].typeName;
+      if (this.scalar(ty) == false) {
+        if (this.integer(ty) == false) { return -1; }
+      }
+    }
+    let numbers = new IntegerLiteral { text: "" };
+    return this.record(f, n, "$request." + numbers.decimal(out.length()), kind, args, out);
+  }
+}

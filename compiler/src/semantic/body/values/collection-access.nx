@@ -15,12 +15,23 @@ object CollectionAccess {
     let index = this.index;
     let node = nodes[index];
     if (kind.startsWith("List:")) {
+      if (node.right >= 0) { return syntax.fail(nodes, index, "invalid list initializer"); }
       let element = kind.substring(5, kind.length());
+      // Nullable mappings have a physical slot for each null bit. The
+      // element stride and the list copy/drop functions must use that row.
+      let layout = table.member(members, "layout:fields", element);
+      if (layout >= 0) {
+        if (members[layout].typeName.startsWith("$mapped$")) {
+          element = members[layout].typeName;
+          let size = table.width(members, element);
+          if (size < 1) { return syntax.fail(nodes, index, "invalid mapped list element"); }
+          return ops.emit(out, "List:" + element, "list", size, -1);
+        }
+      }
       if (table.listRow(members, element)) { return syntax.fail(nodes, index, "unsupported list of owning records"); }
       let width = table.width(members, element);
       if (kind == "List:string") { width = 1; }
       if (width < 1) { return syntax.fail(nodes, index, "invalid list element"); }
-      if (node.right >= 0) { return syntax.fail(nodes, index, "invalid list initializer"); }
       return ops.emit(out, kind, "list", width, -1);
     }
     if (kind.startsWith("Array:")) {

@@ -1,0 +1,82 @@
+import { PgMigration } from '@naxus/migration/pg-migration';
+import { MigrationFile } from '@naxus/migration/migration-file';
+import { MigrationVersion } from '@naxus/migration/migration-version';
+import { PgSchema } from '@naxus/schema/pg-schema';
+import { SchemaColumn } from '@naxus/schema/schema-column';
+import { SchemaKey } from '@naxus/schema/schema-key';
+import { Files } from '@naxus/io/files';
+
+class App {
+  constructor(private schema: PgSchema, private migration: PgMigration, private io: Files) {}
+
+  run() {
+    let columns = new List<SchemaColumn> {};
+    let keys = new List<SchemaKey> {};
+    let space = "library";
+    let mode = this.io.readText("mode");
+    if (mode == "public") { space = "public"; }
+    // Begin declaration.
+    if (mode == "cycle") {
+      columns.add(this.schema.column("Shelf", "book", "integer", true, ""));
+      columns.add(this.schema.column("Book", "id", "integer", false, "serial"));
+      columns.add(this.schema.column("Book", "shelf", "integer", true, ""));
+      columns.add(this.schema.column("Book", "code", "text", false, ""));
+      columns.add(this.schema.column("Book", "tags", "text[]", true, ""));
+      columns.add(this.schema.column("Book", "placed", "timestamp(3)", false, "CURRENT_TIMESTAMP"));
+      keys.add(this.schema.foreign("Book", "book_fk", "shelf", "Shelf", "id", "CASCADE", "CASCADE", "owner", "books"));
+      keys.add(this.schema.foreign("Shelf", "shelf_fk", "book", "Book", "id", "CASCADE", "CASCADE", "first", "home"));
+      keys.add(this.schema.key("Book", "book_code", "unique", "code", "shelf"));
+      keys.add(this.schema.key("Book", "book_tags", "index", "tags", ""));
+      keys.add(this.schema.key("Book", "book_pk", "primary", "id", ""));
+    }
+    if (mode == "cycle") {
+      columns.add(this.schema.column("Shelf", "id", "integer", false, ""));
+      keys.add(this.schema.key("Shelf", "shelf_pk", "primary", "id", ""));
+    } else {
+      let title = "title";
+      if (mode == "invalid") { title = "bad;"; }
+      let sqlType = "text";
+      if (mode == "integer") { sqlType = "integer"; }
+      if (mode == "time") { sqlType = "timestamp(3)"; }
+      columns.add(this.schema.column("Shelf", title, sqlType, false, ""));
+      if (mode == "unique") { keys.add(this.schema.key("Shelf", "title_key", "unique", title, "")); }
+      if (mode == "default") {
+        columns.add(this.schema.column("Shelf", "rank", "integer", false, this.io.readText("value")));
+      }
+      if (mode == "triple") {
+        columns.add(this.schema.column("Shelf", "floor", "integer", false, ""));
+        columns.add(this.schema.column("Shelf", "rank", "integer", true, ""));
+        keys.add(this.schema.key("Shelf", "location", "unique", "title", "floor", "rank"));
+      }
+      if (mode == "extend") { columns.add(this.schema.column("Shelf", "note", "text", true, "")); }
+    }
+    // End declaration.
+    let versions = new List<MigrationVersion> {};
+    let files = new List<MigrationFile> {};
+    let count = this.io.readText("count");
+    if (count != "0") {
+      versions.add(new MigrationVersion { version: "v1", parent: "", sha256: this.io.readText("pin1") });
+      files.add(new MigrationFile { version: "v1", sql: this.io.readText("v1.sql") });
+    }
+    if (count == "2") {
+      versions.add(new MigrationVersion { version: this.io.readText("version"), parent: this.io.readText("parent"), sha256: this.io.readText("pin2") });
+      if (mode != "missing") {
+        files.add(new MigrationFile { version: this.io.readText("file"), sql: this.io.readText("v2.sql") });
+      }
+    }
+    let report = new List<string> {};
+    let sql = new List<string> {};
+    let approvals = new List<string> {};
+    approvals.add(this.io.readText("first"));
+    approvals.add(this.io.readText("second"));
+    approvals.add(this.io.readText("third"));
+    let status = this.migration.diff(this.io.readText("live"), this.io.readText("shadow"),
+      space, columns, keys, versions, files, approvals, report, sql);
+    console.log(status);
+    for (let j = 0; j < report.length(); j = j + 1) { console.log(report[j]); }
+    let out = this.io.openWrite("candidate.sql");
+    for (let j = 0; j < sql.length(); j = j + 1) { out.writeLine(sql[j]); }
+    out.close();
+    return 0.0;
+  }
+}

@@ -1,0 +1,79 @@
+import { PgSchema } from '@naxus/schema/pg-schema';
+import { SchemaColumn } from '@naxus/schema/schema-column';
+import { SchemaKey } from '@naxus/schema/schema-key';
+import { PgQueries } from '@naxus/orm/generate/pg-queries';
+import { PgSelect } from '@naxus/orm/generate/pg-select';
+import { SelectPart } from '@naxus/orm/generate/select-part';
+import { PgShape } from '@naxus/orm/generate/pg-shape';
+
+class App {
+  constructor(private schema: PgSchema, private queries: PgQueries, private select: PgSelect, private shape: PgShape) {}
+
+  run() {
+    let columns = new List<SchemaColumn> {};
+    let keys = new List<SchemaKey> {};
+    columns.add(this.schema.column("Book", "id", "integer", false, "serial"));
+    columns.add(this.schema.column("Book", "label", "text", false, ""));
+    columns.add(this.schema.column("Book", "shelf", "integer", false, ""));
+    columns.add(this.schema.column("Book", "notes", "text", true, ""));
+    columns.add(this.schema.column("Book", "keywords", "text[]", true, ""));
+    columns.add(this.schema.column("Book", "added", "timestamp(3)", false, "CURRENT_TIMESTAMP"));
+    columns.add(this.schema.column("Shelf", "id", "integer", false, ""));
+    columns.add(this.schema.column("Shelf", "caption", "text", false, ""));
+    columns.add(this.schema.column("Shelf", "parent", "integer", true, ""));
+    columns.add(this.schema.column("Credit", "owner", "integer", false, ""));
+    columns.add(this.schema.column("Credit", "book", "integer", false, ""));
+    keys.add(this.schema.key("Book", "book_pk", "primary", "id", ""));
+    keys.add(this.schema.key("Book", "book_code", "unique", "shelf", "label"));
+    keys.add(this.schema.key("Book", "labels", "index", "label", ""));
+    keys.add(this.schema.key("Shelf", "shelf_pk", "primary", "id", ""));
+    keys.add(this.schema.key("Shelf", "shelf_title", "unique", "caption", ""));
+    keys.add(this.schema.key("Credit", "credit_pk", "primary", "owner", "book"));
+    keys.add(this.schema.foreign("Book", "placed", "shelf", "Shelf", "id", "CASCADE", "CASCADE", "location", "books"));
+    keys.add(this.schema.foreign("Shelf", "inside", "parent", "Shelf", "id", "CASCADE", "CASCADE", "outerShelf", "children"));
+    if (this.schema.emit("Order", columns, keys, "generated") == false) { return 1.0; }
+    if (this.queries.emit("Order", columns, keys, "generated") == false) { return 2.0; }
+
+    let page = new List<SelectPart> {};
+    page.add(this.select.join("s", "books", "b", true));
+    page.add(this.select.field("s", "id", "number"));
+    page.add(this.select.field("s", "caption", "caption"));
+    page.add(this.select.field("b", "label", "title"));
+    page.add(this.select.field("b", "id", "bookId"));
+    page.add(this.select.order("s", "caption", true));
+    page.add(this.select.order("b", "label", false));
+    page.add(this.select.page());
+    if (this.select.emit("Order", columns, keys, "Shelf", "s", "Shelves", page, "generated") == false) { return 3.0; }
+
+    let lookup = new List<SelectPart> {};
+    lookup.add(this.select.join("b", "location", "s", false));
+    lookup.add(this.select.join("s", "outerShelf", "p", true));
+    lookup.add(this.select.field("b", "label", "title"));
+    lookup.add(this.select.field("s", "caption", "location"));
+    lookup.add(this.select.field("p", "caption", "parent"));
+    lookup.add(this.select.where("s", "id", ">="));
+    lookup.add(this.select.where("b", "label", "="));
+    if (this.select.emit("Order", columns, keys, "Book", "b", "FindBook", lookup, "generated") == false) { return 4.0; }
+
+    let stats = new List<SelectPart> {};
+    stats.add(this.select.field("b", "shelf", "shelf"));
+    stats.add(this.select.count("b", "id", "copies"));
+    stats.add(this.select.sum("b", "id", "total"));
+    stats.add(this.select.havingCount(">"));
+    stats.add(this.select.order("b", "shelf", false));
+    if (this.select.emit("Order", columns, keys, "Book", "b", "Stats", stats, "generated") == false) { return 5.0; }
+
+    let occupied = new List<SelectPart> {};
+    occupied.add(this.select.count("s", "id", "occupied"));
+    occupied.add(this.select.exists("s", "books"));
+    occupied.add(this.select.where("s", "id", ">"));
+    if (this.select.emit("Order", columns, keys, "Shelf", "s", "Occupied", occupied, "generated") == false) { return 6.0; }
+
+    let direct = new List<SchemaColumn> {};
+    direct.add(this.schema.column("", "price", "numeric", false, ""));
+    direct.add(this.schema.column("", "ok", "boolean", false, ""));
+    direct.add(this.schema.column("", "tags", "text[]", true, ""));
+    if (this.shape.direct("generated", "Offer", direct) == false) { return 7.0; }
+    return 0.0;
+  }
+}

@@ -17,6 +17,12 @@ object LocalBinding {
     let kind = out[value].typeName;
     if (node.left >= 0) {
       let expected = syntax.typeName(nodes, node.left);
+      if (expected == "CBytes") { expected = "C:bytes"; }
+      if (expected == "CStr") { expected = "C:str"; }
+      if (kind == "$mapped$" + expected) { expected = kind; }
+      if (expected.startsWith("List:")) {
+        if (kind == "List:$mapped$" + expected.substring(5, expected.length())) { expected = kind; }
+      }
       if (kind != expected) {
         if (this.owner == "") { return syntax.failAt(this.statementStart, "class App.run(): 型注釈 " + expected + " と式の型 " + kind + " が一致しません"); }
         return syntax.fail(nodes, index, "initializer type mismatch");

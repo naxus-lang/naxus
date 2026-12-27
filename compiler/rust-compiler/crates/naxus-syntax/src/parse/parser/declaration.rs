@@ -382,8 +382,20 @@ impl Parser {
             decorators = self.parse_decorators()?;
         }
         let mut fns = Vec::new();
+        let mut transfers = Vec::new();
         while self.check(&Token::Extern) {
             let mut f = self.parse_extern_function()?;
+            // ADR 0067. Rust can read a shared declaration file, but cannot
+            // lower a transfer as a normal borrowed C call (different ABI).
+            if let [d] = decorators.as_slice()
+                && f.c_abi
+                && matches!(d.name.as_str(), "TakeOrOpen" | "Store")
+                && matches!(d.args.as_slice(), [Expr::String(target)] if !target.is_empty())
+            {
+                transfers.push((f, d.clone()));
+                decorators = self.parse_decorators()?;
+                continue;
+            }
             for d in &decorators {
                 match (f.c_abi, d.name.as_str(), d.args.as_slice()) {
                     (true, "BorrowedFrom", [Expr::String(name)]) if f.borrowed_from.is_none() => {
@@ -413,6 +425,7 @@ impl Parser {
         Ok(FileDecl::Extern {
             resources,
             functions: fns,
+            transfers,
         })
     }
 

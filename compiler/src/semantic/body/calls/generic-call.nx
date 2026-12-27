@@ -86,7 +86,16 @@ object GenericCall {
     }
     let expected = syntax.typeName(nodes, signature.right);
     if (expected == parameter) { expected = inferred; }
-    if (table.scalarField(members, expected) == false) { return syntax.fail(nodes, method, "expected scalar result"); }
+    if (table.scalarField(members, expected) == false) {
+      let body = nodes[nodes[method].right].left;
+      if (nodes[body].left >= 0) { return syntax.fail(nodes, method, "expected scalar guard result"); }
+      if (expected != "string") {
+        if (table.width(members, expected) < 1) {
+          if (table.member(members, "layout:fields", expected) < 0) { return syntax.fail(nodes, method, "expected value result"); }
+        }
+        if (table.listRow(members, expected)) { return syntax.fail(nodes, method, "unsupported generic resource"); }
+      }
+    }
     let typeSlot = ops.emit(out, inferred, "type argument", -1, -1);
     scope.bind("$" + parameter, typeSlot);
     this.result = expected;

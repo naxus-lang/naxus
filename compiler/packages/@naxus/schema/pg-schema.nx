@@ -1,0 +1,64 @@
+import { SchemaColumn } from './schema-column.nx';
+import { SchemaKey } from './schema-key.nx';
+import { RowTypes } from './row-types.nx';
+import { SchemaChecks } from './schema-checks.nx';
+
+class PgSchema {
+  constructor(private rows: RowTypes, private checks: SchemaChecks) {}
+
+  column(table: string, name: string, sql: string, nullable: boolean, generation: string): SchemaColumn {
+    return new SchemaColumn { table: table, name: name, sql: sql, nullable: nullable, generation: generation };
+  }
+
+  key(table: string, name: string, kind: string, first: string, second: string): SchemaKey {
+    return this.key(table, name, kind, first, second, "");
+  }
+
+  key(table: string, name: string, kind: string, first: string, second: string, third: string): SchemaKey {
+    return new SchemaKey { table: table, name: name, kind: kind, first: first, second: second, third: third,
+      target: "", reference: "", onDelete: "", onUpdate: "", forward: "", inverse: "" };
+  }
+
+  foreign(table: string, name: string, column: string, target: string, reference: string,
+          onDelete: string, onUpdate: string, forward: string, inverse: string): SchemaKey {
+    return new SchemaKey { table: table, name: name, kind: "foreign", first: column, second: "", third: "",
+      target: target, reference: reference, onDelete: onDelete, onUpdate: onUpdate, forward: forward, inverse: inverse };
+  }
+
+  // Resolve edges only after collecting all tables. Preserve declared column and key order.
+  emit(space: string, columns: List<SchemaColumn>, keys: List<SchemaKey>, directory: string): boolean {
+    let tables = new List<string> {};
+    let error = this.checks.validate(space, columns, keys, tables);
+    if (error != "") { console.log(error); return false; }
+    for (let i = 0; i < tables.length(); i = i + 1) {
+      let table = tables[i];
+      console.log("table|" + space + "|" + table);
+      let fields = new List<SchemaColumn> {};
+      for (let j = 0; j < columns.length(); j = j + 1) {
+        let field = columns[j];
+        if (field.table == table) {
+          fields.add(field);
+          let nulls = "required";
+          if (field.nullable) { nulls = "nullable"; }
+          console.log("column|" + table + "|" + field.name + "|" + field.sql + "|" + nulls + "|" + field.generation);
+        }
+      }
+      for (let k = 0; k < keys.length(); k = k + 1) {
+        let key = keys[k];
+        if (key.table == table) {
+          let prefix = key.kind + "|" + table + "|" + key.name + "|" + key.first;
+          if (key.kind == "foreign") {
+            console.log(prefix + "|" + key.target + "|" + key.reference + "|" + key.onDelete + "|" + key.onUpdate);
+            console.log("relation|" + key.name + "|" + key.forward + "|" + key.inverse);
+          } else {
+            if (key.second != "") { prefix = prefix + "," + key.second; }
+            if (key.third != "") { prefix = prefix + "," + key.third; }
+            console.log(prefix + "|btree|asc");
+          }
+        }
+      }
+      this.rows.write(directory, table, fields);
+    }
+    return true;
+  }
+}

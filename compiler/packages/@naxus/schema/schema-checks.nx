@@ -1,0 +1,170 @@
+import { SchemaColumn } from './schema-column.nx';
+import { SchemaKey } from './schema-key.nx';
+
+class SchemaChecks {
+  identifier(name: string): boolean {
+    if (name == "") { return false; }
+    if (name.length() > 63) { return false; }
+    for (let i = 0; i < name.length(); i = i + 1) {
+      if (name.codePointAt(i) > 127) { return false; }
+      let letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+      if (i > 0) { letters = letters + "0123456789"; }
+      if (letters.contains(name.substring(i, i + 1)) == false) { return false; }
+    }
+    return true;
+  }
+
+  // Accept one canonical decimal spelling per PostgreSQL int4, never a SQL expression.
+  integerDefault(value: string): boolean {
+    if (value == "0") { return true; }
+    let start = 0;
+    let limit = 2147483647;
+    if (value.startsWith("-")) { start = 1; limit = limit + 1; }
+    if (value.length() <= start) { return false; }
+    if (value.length() > start + 10) { return false; }
+    if (value.codePointAt(start) == 48) { return false; }
+    let n = 0;
+    for (let i = start; i < value.length(); i = i + 1) {
+      let digit = value.codePointAt(i) - 48;
+      if (digit < 0) { return false; }
+      if (digit > 9) { return false; }
+      n = n * 10 + digit;
+    }
+    return n <= limit;
+  }
+
+  typeOf(cs: List<SchemaColumn>, table: string, name: string): string {
+    for (let i = 0; i < cs.length(); i = i + 1) {
+      if (cs[i].table == table) {
+        if (cs[i].name == name) { return cs[i].sql; }
+      }
+    }
+    return "";
+  }
+
+  unique(keys: List<SchemaKey>, table: string, name: string): boolean {
+    for (let i = 0; i < keys.length(); i = i + 1) {
+      let k = keys[i];
+      if (k.table == table) {
+        if (k.first == name) {
+          if (k.second == "") {
+            if (k.kind == "primary") { return true; }
+            if (k.kind == "unique") { return true; }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  validate(space: string, cs: List<SchemaColumn>, keys: List<SchemaKey>, tables: List<string>): string {
+    if (this.identifier(space) == false) { return "invalid namespace"; }
+    if (cs.length() == 0) { return "empty schema"; }
+    for (let i = 0; i < cs.length(); i = i + 1) {
+      let c = cs[i];
+      if (this.identifier(c.table) == false) { return "invalid table"; }
+      if ("ABCDEFGHIJKLMNOPQRSTUVWXYZ".contains(c.table.substring(0, 1)) == false) { return "expected PascalCase table"; }
+      if (c.table.contains("_")) { return "expected PascalCase table"; }
+      if (this.identifier(c.name) == false) { return "invalid column"; }
+      if (c.name.contains("__")) { return "reserved column"; }
+      let known = false;
+      for (let j = 0; j < i; j = j + 1) {
+        if (cs[j].table == c.table) {
+          known = true;
+          if (cs[j].name == c.name) { return "duplicate column " + c.name; }
+        }
+      }
+      if (known == false) { tables.add(c.table); }
+      if (c.sql != "integer") {
+        if (c.sql != "text") {
+          if (c.sql != "text[]") {
+            if (c.sql != "timestamp(3)") { return "unsupported type"; }
+          }
+        }
+      }
+      if (c.generation == "serial") {
+        if (c.sql != "integer") { return "invalid serial"; }
+        if (c.nullable) { return "nullable serial"; }
+      } else {
+        if (c.generation == "CURRENT_TIMESTAMP") {
+          if (c.sql != "timestamp(3)") { return "invalid timestamp default"; }
+        } else {
+          if (c.generation != "") {
+            if (c.sql != "integer") { return "unsupported default"; }
+            if (this.integerDefault(c.generation) == false) { return "unsupported default"; }
+          }
+        }
+      }
+    }
+    for (let i = 0; i < tables.length(); i = i + 1) {
+      let writable = false;
+      for (let j = 0; j < cs.length(); j = j + 1) {
+        if (cs[j].table == tables[i]) {
+          if (cs[j].generation != "serial") { writable = true; }
+        }
+      }
+      if (writable == false) { return "no writable columns"; }
+    }
+    let aliases = new List<string> {};
+    for (let i = 0; i < keys.length(); i = i + 1) {
+      let k = keys[i];
+      if (this.identifier(k.name) == false) { return "invalid key"; }
+      for (let j = 0; j < i; j = j + 1) {
+        if (keys[j].name == k.name) { return "duplicate key"; }
+        if (k.kind == "primary") {
+          if (keys[j].kind == "primary") {
+            if (keys[j].table == k.table) { return "duplicate primary"; }
+          }
+        }
+      }
+      let sql = this.typeOf(cs, k.table, k.first);
+      if (sql == "") { return "unknown column " + k.first; }
+      if (k.second != "") {
+        if (k.first == k.second) { return "repeated column"; }
+        if (this.typeOf(cs, k.table, k.second) == "") { return "unknown column " + k.second; }
+      }
+      if (k.third != "") {
+        if (k.second == "") { return "missing second column"; }
+        if (k.first == k.third) { return "repeated column"; }
+        if (k.second == k.third) { return "repeated column"; }
+        if (this.typeOf(cs, k.table, k.third) == "") { return "unknown column " + k.third; }
+      }
+      if (k.kind == "primary") {
+        for (let j = 0; j < cs.length(); j = j + 1) {
+          if (cs[j].table == k.table) {
+            if (cs[j].nullable) {
+              if (cs[j].name == k.first) { return "nullable primary key"; }
+              if (cs[j].name == k.second) { return "nullable primary key"; }
+              if (cs[j].name == k.third) { return "nullable primary key"; }
+            }
+          }
+        }
+      }
+      if (k.kind == "foreign") {
+        if (k.second != "") { return "unsupported composite reference"; }
+        if (sql != this.typeOf(cs, k.target, k.reference)) { return "invalid reference"; }
+        if (this.unique(keys, k.target, k.reference) == false) { return "nonunique reference"; }
+        if (k.onDelete != "CASCADE") { return "unsupported delete"; }
+        if (k.onUpdate != "CASCADE") { return "unsupported update"; }
+        if (this.identifier(k.forward) == false) { return "invalid relation"; }
+        if (this.identifier(k.inverse) == false) { return "invalid relation"; }
+        if (this.typeOf(cs, k.table, k.forward) != "") { return "relation shadows column"; }
+        if (this.typeOf(cs, k.target, k.inverse) != "") { return "relation shadows column"; }
+        aliases.add(k.table + "." + k.forward);
+        aliases.add(k.target + "." + k.inverse);
+      } else {
+        if (k.kind != "primary") {
+          if (k.kind != "unique") {
+            if (k.kind != "index") { return "invalid key kind"; }
+          }
+        }
+      }
+    }
+    for (let i = 0; i < aliases.length(); i = i + 1) {
+      for (let j = 0; j < i; j = j + 1) {
+        if (aliases[i] == aliases[j]) { return "duplicate relation " + aliases[i]; }
+      }
+    }
+    return "";
+  }
+}

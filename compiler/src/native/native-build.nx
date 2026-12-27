@@ -8,13 +8,13 @@ import { SdkResolver } from './sdk/sdk-resolver.nx';
 class NativeBuild {
   constructor(private files: Files, private paths: Path, private sdkResolver: SdkResolver, private llvm: LlvmBackend, private linker: ClangLinker) {}
 
-  build(sdk: string, destination: string, level: int, ir: string, values: List<CheckedValue>): int {
+  build(sdk: string, destination: string, level: int, ir: string, values: List<CheckedValue>, options: List<string>): int {
     this.files.createDirectory(destination);
-    return this.generate(sdk, destination, level, ir, values, "");
+    return this.generate(sdk, destination, level, ir, values, "", options);
   }
 
-  generate(sdk: string, destination: string, level: int, ir: string, values: List<CheckedValue>, extra: string): int {
-    let inputs = this.inputs(sdk, level, values);
+  generate(sdk: string, destination: string, level: int, ir: string, values: List<CheckedValue>, extra: string, options: List<string>): int {
+    let inputs = this.inputs(sdk, level, values, options);
     if (inputs == "") { return 1; }
     return this.linked(sdk, destination, level, ir, inputs + extra);
   }
@@ -25,10 +25,10 @@ class NativeBuild {
     return this.linker.desktop(dir, level);
   }
 
-  inputs(sdk: string, level: int, values: List<CheckedValue>): string {
+  inputs(sdk: string, level: int, values: List<CheckedValue>, options: List<string>): string {
     let root = this.sdkResolver.resolve(sdk);
     if (root == "") { console.log("missing SDK"); return ""; }
-    return this.linker.inputs(root, level, values);
+    return this.linker.inputs(root, level, values, options);
   }
 
   linked(sdk: string, destination: string, level: int, ir: string, inputs: string): int {

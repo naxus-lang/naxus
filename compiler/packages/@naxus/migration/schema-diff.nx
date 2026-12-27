@@ -1,0 +1,101 @@
+import { SchemaColumn } from '@naxus/schema/schema-column';
+import { SchemaKey } from '@naxus/schema/schema-key';
+import { CatalogEntry } from './catalog-entry.nx';
+
+class SchemaDiff {
+  declaration(space: string, tables: List<string>, columns: List<SchemaColumn>, keys: List<SchemaKey>,
+              target: List<CatalogEntry>): string {
+    target.add(new CatalogEntry { kind: "schema", table: space, name: "", first: "", second: "", third: "", extra: "" });
+    for (let i = 0; i < tables.length(); i = i + 1) {
+      target.add(new CatalogEntry { kind: "table", table: tables[i], name: "", first: "", second: "", third: "", extra: "" });
+    }
+    for (let i = 0; i < columns.length(); i = i + 1) {
+      let c = columns[i];
+      let nulls = "required";
+      if (c.nullable) { nulls = "nullable"; }
+      target.add(new CatalogEntry { kind: "column", table: c.table, name: c.name, first: c.sql,
+        second: nulls, third: c.generation, extra: "" });
+    }
+    for (let i = 0; i < keys.length(); i = i + 1) {
+      let k = keys[i];
+      let b = k.second;
+      let c = k.third;
+      if (k.kind == "foreign") {
+        b = k.target;
+        c = k.reference;
+      } else {
+        for (let j = 0; j < tables.length(); j = j + 1) {
+          if (tables[j] == k.name) { return "relation-name"; }
+        }
+      }
+      target.add(new CatalogEntry { kind: k.kind, table: k.table, name: k.name, first: k.first,
+        second: b, third: c, extra: "" });
+    }
+    return "";
+  }
+
+  find(items: List<CatalogEntry>, kind: string, table: string, name: string): int {
+    for (let i = 0; i < items.length(); i = i + 1) {
+      let item = items[i];
+      if (item.kind == kind) {
+        if (item.table == table) {
+          if (item.name == name) { return i; }
+        }
+      }
+    }
+    return -1;
+  }
+
+  same(x: CatalogEntry, y: CatalogEntry): boolean {
+    if (x.first != y.first) { return false; }
+    if (x.second != y.second) { return false; }
+    if (x.third != y.third) { return false; }
+    if (x.extra != y.extra) { return false; } return true;
+  }
+
+  label(x: CatalogEntry): string {
+    if (x.name == "") { return x.kind + " " + x.table; }
+    return x.kind + " " + x.table + "." + x.name;
+  }
+
+  details(x: CatalogEntry): string {
+    return "[" + x.first + "," + x.second + "," + x.third + "," + x.extra + "]";
+  }
+
+  // Changes are always relative to reviewed history, never to a drifted live database.
+  drift(history: List<CatalogEntry>, live: List<CatalogEntry>, report: List<string>): boolean {
+    for (let i = 0; i < history.length(); i = i + 1) {
+      let x = history[i];
+      let j = this.find(live, x.kind, x.table, x.name);
+      if (j < 0) {
+        report.add("drift missing " + this.label(x));
+      } else {
+        if (this.same(x, live[j]) == false) {
+          report.add("drift changed " + this.label(x) + " " + this.details(x) + " -> " + this.details(live[j]));
+        }
+      }
+    }
+    for (let i = 0; i < live.length(); i = i + 1) {
+      let x = live[i];
+      if (this.find(history, x.kind, x.table, x.name) < 0) {
+        report.add("drift extra " + this.label(x) + " " + this.details(x));
+      }
+    }
+    return report.length() != 0;
+  }
+
+  // A removal paired with an addition in the same scope requires hand-written SQL.
+  ambiguous(x: CatalogEntry, history: List<CatalogEntry>, target: List<CatalogEntry>): boolean {
+    for (let i = 0; i < target.length(); i = i + 1) {
+      let y = target[i];
+      if (x.kind == y.kind) {
+        let scope = false; if (x.table == y.table) { scope = true; }
+        if (x.kind == "table") { scope = true; }
+        if (scope) {
+          if (this.find(history, y.kind, y.table, y.name) < 0) { return true; }
+        }
+      }
+    }
+    return false;
+  }
+}

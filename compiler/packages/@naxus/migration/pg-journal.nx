@@ -1,0 +1,122 @@
+import { MigrationVersion } from './migration-version.nx';
+import { PgReplay } from './pg-replay.nx';
+
+// One managed namespace per database. The counter and each new attempt are
+// advanced atomically. Deleting even the last attempt must leave a gap.
+class PgJournal {
+  constructor(private replay: PgReplay) {}
+
+  setup(): string {
+    return "CREATE SCHEMA naxus_migration; REVOKE ALL ON SCHEMA naxus_migration FROM PUBLIC; " +
+      "CREATE TABLE naxus_migration.control(singleton boolean PRIMARY KEY CHECK(singleton), space text NOT NULL, total bigint NOT NULL); " +
+      "CREATE TABLE naxus_migration.history(seq bigint PRIMARY KEY, version text NOT NULL, parent text NOT NULL, " +
+      "sha256 text NOT NULL, attempt integer NOT NULL, state text NOT NULL, started timestamptz NOT NULL DEFAULT clock_timestamp(), " +
+      "finished timestamptz, failure text NOT NULL, token uuid UNIQUE NOT NULL, seal bytea NOT NULL, UNIQUE(version,attempt), " +
+      "CHECK(state IN ('started','applied','baseline','failed','rolled-back','resolved')), " +
+      "CHECK((state='started')=(finished IS NULL))); " +
+      "REVOKE ALL ON ALL TABLES IN SCHEMA naxus_migration FROM PUBLIC; " +
+      "GRANT USAGE ON SCHEMA naxus_migration TO naxus_observer; " +
+      "GRANT SELECT ON ALL TABLES IN SCHEMA naxus_migration TO naxus_observer";
+  }
+
+  // The schema, both tables and ordinary triggers are outside the application's
+  // control. A partial or foreign installation is not an empty journal.
+  guard(): string {
+    return "SELECT CASE WHEN n.oid IS NULL THEN 'empty' WHEN NOT EXISTS (" +
+      "SELECT FROM pg_roles WHERE oid=n.nspowner AND starts_with(rolname,'naxus_migrate_')) " +
+      "OR (SELECT count(*) FROM pg_class c WHERE c.relnamespace=n.oid AND c.relkind='r' AND c.relpersistence='p' " +
+      "AND NOT c.relrowsecurity AND c.relowner=n.nspowner AND c.relname IN ('control','history') " +
+      "AND NOT EXISTS (SELECT FROM pg_trigger t WHERE t.tgrelid=c.oid AND NOT t.tgisinternal))<>2 THEN 'invalid' " +
+      "ELSE pg_get_userbyid(n.nspowner)::text END, current_database()::text, current_user::text " +
+      "FROM (VALUES(1)) x LEFT JOIN pg_namespace n ON n.nspname='naxus_migration' ";
+  }
+
+  // Detect a damaged row even when its state is another legal state.
+  // This is an integrity check, not protection against the database owner.
+  seal(state: string, finished: string, failure: string): string {
+    return "pg_catalog.sha256(convert_to(jsonb_build_array(seq,version,parent,sha256,attempt," +
+      state + ",started," + finished + "," + failure + ",token)::text,'UTF8'))";
+  }
+
+  read(): string {
+    return "SELECT version,parent,sha256,attempt::text,state,failure, " +
+      "CASE WHEN started IS NOT NULL AND ((state='started')=(finished IS NULL)) AND seq=row_number() OVER(ORDER BY seq) " +
+      "AND seal=" + this.seal("state", "finished", "failure") +
+      " THEN token::text ELSE 'invalid' END FROM naxus_migration.history ORDER BY seq";
+  }
+
+  verify(pins: List<MigrationVersion>, rows: List<string>, state: List<string>, report: List<string>): int {
+    let pos = 0;
+    let attempt = 1;
+    let last = "";
+    for (let i = 0; i < rows.length(); i = i + 7) {
+      if (pos >= pins.length()) { return -1; }
+      if (last == "failed") { return -1; }
+      if (last == "started") { return -1; }
+      let v = pins[pos];
+      if (v.version != rows[i]) { return -1; }
+      if (v.parent != rows[i + 1]) { return -1; }
+      if (v.sha256 != rows[i + 2]) { return -1; }
+      if (this.replay.size(attempt) != rows[i + 3]) { return -1; }
+      if (rows[i + 6] == "invalid") { return -1; }
+      last = rows[i + 4];
+      let failure = rows[i + 5];
+      report.add(last + " " + v.version + " attempt " + rows[i + 3] + " " + failure);
+      if (last == "rolled-back") {
+        attempt = attempt + 1;
+      } else {
+        if (last == "failed") {
+          if (failure == "") { return -1; }
+        } else {
+          if (last == "started") {
+            if (failure != "") { return -1; }
+          } else {
+            if (last == "baseline") {
+              if (i != 0) { return -1; }
+            } else {
+              if (last != "applied") { if (last != "resolved") { return -1; } }
+            }
+            if (last != "resolved") { if (failure != "") { return -1; } }
+            pos = pos + 1;
+            attempt = 1;
+          }
+        }
+      }
+    }
+    state.add(last);
+    state.add(this.replay.size(attempt));
+    return pos;
+  }
+
+  start(): string {
+    return "WITH next AS (UPDATE naxus_migration.control SET total=total+1 WHERE singleton RETURNING total), " +
+      "entry AS (SELECT total AS seq,$1::text AS version,$2::text AS parent,$3::text AS sha256,$4::integer AS attempt," +
+      "'started'::text AS state,statement_timestamp() AS started,NULL::timestamptz AS finished,''::text AS failure,gen_random_uuid() AS token FROM next) " +
+      "INSERT INTO naxus_migration.history SELECT entry.*," + this.seal("state", "finished", "failure") +
+      " FROM entry RETURNING token::text";
+  }
+
+  finish(status: string): string {
+    let condition = "state='started'";
+    let failure = "$3::text";
+    if (status == "rolled-back") { condition = "state IN ('failed','started')"; failure = "failure"; }
+    if (status == "resolved") { condition = "state IN ('failed','started')"; failure = "failure"; }
+    let end = "coalesce(finished,statement_timestamp())";
+    let value = "'" + status + "'::text";
+    return "UPDATE naxus_migration.history SET finished=" + end + ",state=" + value + ",failure=" + failure +
+      ",seal=" + this.seal(value, end, failure) + " WHERE version=$1 AND attempt=$2::integer AND " + condition +
+      " AND seq=(SELECT total FROM naxus_migration.control) AND seal=" + this.seal("state", "finished", "failure") + " RETURNING seq";
+  }
+
+  reconcile(witness: List<string>, rows: List<string>, state: List<string>, pending: boolean): string {
+    if (witness.length() < 3) { return "no-witness"; }
+    if (witness.length() % 3 != 0) { return "no-witness"; }
+    if (rows.length() < 7) { return "history-gap"; }
+    if (rows[rows.length() - 1] != witness[witness.length() - 1]) { return "different-attempt"; }
+    if (state[0] == "failed") { return "interrupted"; }
+    if (state[0] == "started") { return "interrupted"; }
+    if (state[0] != "applied") { if (state[0] != "baseline") { return "unknown"; } }
+    if (pending) { return "recovered-pending"; }
+    return "recovered";
+  }
+}

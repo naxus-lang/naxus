@@ -1,0 +1,11 @@
+import { NativeResource } from '@naxus/io/native-resource';
+import { RequestPermit } from '@naxus/http/request-io';
+
+@NativeResource("free")
+extern type Message;
+extern "C" function strdup(s: CStr): NativeHandle<Message>?;
+extern "C" function free(m: NativeHandle<Message>): void;
+@TakeOrOpen("strdup")
+extern "C" function nx_web_take(p: NativeHandle<RequestPermit>, key: CStr): NativeHandle<Message>?;
+@Store("nx_web_take")
+extern "C" function nx_web_store(p: NativeHandle<RequestPermit>, m: NativeHandle<Message>): void;

@@ -15,6 +15,20 @@ class ManifestTest {
     Expect.equal(this.manifest.dependencies(options), true);
   }
 
+  @Test("native link declarations bind quoted FFI files to simple library names")
+  nativeLinks() {
+    let options = new List<string> {};
+    let section = "target.native.links";
+    Expect.equal(this.manifest.pair(options, section, '"db/driver-ffi.nx" = "pq"'), true);
+    Expect.equal(this.manifest.pair(options, section, '"db/driver-ffi.nx" = "crypto"'), false);
+    Expect.equal(this.manifest.pair(options, section, '"../driver-ffi.nx" = "pq"'), false);
+    Expect.equal(this.manifest.pair(options, section, '"driver.nx" = "pq"'), false);
+    Expect.equal(this.manifest.pair(options, section, '"driver-ffi.nx" = "-lpq"'), false);
+    Expect.equal(this.manifest.pair(options, section, '"driver-ffi.nx" = "pq|-lfoo"'), false);
+    Expect.equal(this.manifest.pair(options, section, '"driver-ffi.nx" = "/tmp/lib.a"'), false);
+    Expect.equal(this.manifest.section("target.js.links"), false);
+  }
+
   @Test("accepts the inclusive limit and rejects larger or malformed values")
   boundedNumber() {
     Expect.equal(this.manifest.number("0", 64), 0);

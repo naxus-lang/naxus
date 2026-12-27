@@ -1,0 +1,153 @@
+import { CatalogEntry } from './catalog-entry.nx';
+import { MigrationAction } from './migration-action.nx';
+import { PgDdl } from './pg-ddl.nx';
+import { SchemaDiff } from './schema-diff.nx';
+
+class PgPlan {
+  constructor(private diff: SchemaDiff, private ddl: PgDdl) {}
+
+  phase(kind: string): int {
+    if (kind == "schema") { return 0; }
+    if (kind == "table") { return 1; }
+    if (kind == "column") { return 2; }
+    if (kind == "primary") { return 3; }
+    if (kind == "unique") { return 4; }
+    if (kind == "index") { return 5; }
+    if (kind == "foreign") { return 6; }
+    return -1;
+  }
+
+  changed(x: CatalogEntry, other: List<CatalogEntry>): boolean {
+    let i = this.diff.find(other, x.kind, x.table, x.name);
+    if (i < 0) { return true; }
+    return this.diff.same(x, other[i]) == false;
+  }
+
+  // Release inbound references before touching their supporting key or type.
+  rebuild(x: CatalogEntry, history: List<CatalogEntry>, target: List<CatalogEntry>): boolean {
+    if (x.kind != "foreign") { return false; }
+    for (let i = 0; i < history.length(); i = i + 1) {
+      let h = history[i];
+      let match = false;
+      if (h.table == x.second) {
+        if (h.first == x.third) {
+          if (h.kind == "primary") { match = true; }
+          if (h.kind == "unique") { match = true; }
+        }
+      }
+      if (h.kind == "column") {
+        if (h.table == x.table) { if (h.name == x.first) { match = true; } }
+        if (h.table == x.second) { if (h.name == x.third) { match = true; } }
+        let j = this.diff.find(target, h.kind, h.table, h.name);
+        if (j >= 0) { if (target[j].first == h.first) { match = false; } }
+      }
+      if (match) { if (this.changed(h, target)) { return true; } }
+    }
+    return false;
+  }
+
+  // Opaque definitions may occupy a different catalog class from the
+  // declaration. In particular, tables, views and indexes share a namespace.
+  conflicts(x: CatalogEntry, y: CatalogEntry): boolean {
+    if (x.table == y.table) {
+      if (x.kind == "table") { return true; }
+      if (x.name == y.name) {
+        if (x.kind == y.kind) { return true; }
+        if (x.kind == "constraint") {
+          if (y.kind == "foreign") { return true; }
+          if (y.kind == "primary") { return true; }
+        }
+      }
+    }
+    let occupied = "";
+    if (x.kind == "relation") { occupied = x.table; }
+    if (x.kind == "unique") { occupied = x.name; }
+    if (x.kind == "index") { occupied = x.name; }
+    if (x.kind == "primary") { occupied = x.name; }
+    if (occupied == "") { return false; }
+    if (y.kind == "table") { if (occupied == y.table) { return true; } }
+    if (this.phase(y.kind) >= 3) {
+      if (y.kind != "foreign") { if (occupied == y.name) { return true; } }
+    }
+    return false;
+  }
+
+  build(space: string, history: List<CatalogEntry>, target: List<CatalogEntry>,
+        report: List<string>, actions: List<MigrationAction>): boolean {
+    let blocked = false;
+    let opaque = false;
+    let destructive = false;
+    for (let i = 0; i < history.length(); i = i + 1) {
+      let x = history[i];
+      if (x.extra != "") {
+        opaque = true;
+        report.add("preserve " + this.diff.label(x) + " " + x.extra);
+        for (let j = 0; j < target.length(); j = j + 1) {
+          if (this.conflicts(x, target[j])) {
+            report.add("manual opaque-conflict " + this.diff.label(target[j]));
+            blocked = true;
+          }
+        }
+      }
+    }
+    for (let phase = 6; phase >= 1; phase = phase - 1) {
+      for (let i = 0; i < history.length(); i = i + 1) {
+        let x = history[i];
+        if (this.phase(x.kind) == phase) {
+          let drop = this.rebuild(x, history, target);
+          let old = this.diff.find(target, x.kind, x.table, x.name);
+          if (old < 0) {
+            drop = true;
+            if (this.diff.ambiguous(x, history, target)) {
+              report.add("manual possible-rename " + this.diff.label(x));
+              blocked = true;
+            }
+          } else {
+            if (phase > 2) { if (this.diff.same(x, target[old]) == false) { drop = true; } }
+          }
+          if (x.extra != "") { drop = false; }
+          if (x.kind == "column") {
+            if (this.diff.find(target, "table", x.table, "") < 0) { drop = false; }
+          }
+          if (drop) {
+            destructive = true;
+            actions.add(this.ddl.remove(space, x));
+          }
+        }
+      }
+    }
+    for (let phase = 0; phase <= 6; phase = phase + 1) {
+      for (let i = 0; i < target.length(); i = i + 1) {
+        let x = target[i];
+        if (this.phase(x.kind) == phase) {
+          let old = this.diff.find(history, x.kind, x.table, x.name);
+          let add = old < 0;
+          if (old >= 0) {
+            let prior = history[old];
+            if (prior.extra == "") {
+              if (this.diff.same(prior, x) == false) {
+                if (phase == 2) {
+                  destructive = true;
+                  let reason = this.ddl.change(space, prior, x, actions);
+                  if (reason != "") {
+                    report.add("manual " + reason + " " + this.diff.label(x));
+                    blocked = true;
+                  }
+                } else { add = true; }
+              }
+              if (this.rebuild(x, history, target)) { add = true; }
+            }
+          }
+          if (add) { actions.add(this.ddl.add(space, x, history)); }
+        }
+      }
+    }
+    if (opaque) {
+      if (destructive) {
+        report.add("manual opaque-dependency");
+        blocked = true;
+      }
+    }
+    return blocked;
+  }
+}

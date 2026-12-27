@@ -1,3 +1,4 @@
+import { ForeignLoans } from './foreign-loans.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { BodyOperators } from '../body-operators.nx';
@@ -20,7 +21,9 @@ object BuiltinCall {
     let index = this.index;
     let args = nodes[index].left;
     let name = this.name;
-    if (name == "CInt") { name = "i32"; }
+    if (name == "CInt") { return this.unary(args, nodes, syntax); }
+    if (name == "CUInt") { return this.unary(args, nodes, syntax); }
+    if (name == "CSize") { return this.unary(args, nodes, syntax); }
     if (name == "i64") { name = "int"; }
     this.name = name;
     if (name == "nx_process_count") {
@@ -38,7 +41,12 @@ object BuiltinCall {
       return 2;
     }
     if (unsafeDepth > 0) {
-      if (name == "ptrAdd") {
+      if (name == "cCopyOwned") { return this.unary(args, nodes, syntax); }
+      let pair = false;
+      if (name == "ptrAdd") { pair = true; }
+      if (name == "cByteAt") { pair = true; }
+      if (name == "cCopyBytes") { pair = true; }
+      if (pair) {
         if (args < 0) { return syntax.fail(nodes, index, "missing arguments"); }
         let prev = nodes[args].left;
         if (prev < 0) { return syntax.fail(nodes, index, "missing offset"); }
@@ -82,6 +90,35 @@ object BuiltinCall {
     let name = this.name;
     if (name == "nx_process_count") { return operators.emit(out, "int", "argc", -1, -1); }
     let kind = out[a].typeName;
+    let target = "";
+    if (name == "CInt") { target = "i32"; }
+    if (name == "CUInt") { target = "u32"; }
+    if (name == "CSize") { target = "u64"; }
+    if (target != "") {
+      if (table.bits(kind) == 0) { return syntax.fail(nodes, index, "expected integer for C conversion"); }
+      operators.emit(out, "void", "c:range:" + target, a, -1);
+      if (kind == target) { return a; }
+      return operators.emit(out, target, "cast", a, -1);
+    }
+    if (name == "cCopyOwned") {
+      if (kind.startsWith("C:handle:") == false) { return syntax.fail(nodes, index, "expected C handle"); }
+      if (out[a].op != "load") { return syntax.fail(nodes, index, "expected local C handle"); }
+      return operators.emit(out, "string", "c:copy", a, -1);
+    }
+    if (kind == "C:bytes") {
+      let loans = new ForeignLoans { index: index };
+      if (loans.pending(a, -1, out) == false) { return syntax.fail(nodes, index, "C byte argument invalidated"); }
+    }
+    if (name == "cCopyBytes") {
+      if (kind != "C:bytes") { return syntax.fail(nodes, index, "expected C bytes"); }
+      if (out[b].typeName != "int") { return syntax.fail(nodes, index, "expected byte count"); }
+      return operators.emit(out, "string", "c:bytes", a, b);
+    }
+    if (name == "cByteAt") {
+      if (kind != "C:bytes") { return syntax.fail(nodes, index, "expected C bytes"); }
+      if (out[b].typeName != "int") { return syntax.fail(nodes, index, "expected byte offset"); }
+      return operators.emit(out, "u8", "c:byte", a, b);
+    }
     if (name == "nx_process_arg") {
       if (kind != "int") { return syntax.fail(nodes, index, "expected argument index"); }
       return operators.emit(out, "string", "argv", a, -1);
@@ -101,6 +138,7 @@ object BuiltinCall {
       return syntax.fail(nodes, index, "expected int or string");
     }
     if (name == "addressOf") {
+      if (kind.startsWith("MutRef:Array:u8:")) { return operators.emit(out, "Pointer:u8", "load", a, -1); }
       if (kind.startsWith("MutRef:Array:int:") == false) { return syntax.fail(nodes, index, "expected mutable array"); }
       return operators.emit(out, "Pointer:int", "load", a, -1);
     }

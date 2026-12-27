@@ -88,7 +88,7 @@ class ProjectBuild {
     if (ir == "") { ir = this.compile(key, options, values, result); }
     if (ir == "") { return 1; }
     let extra = this.manifest.get(options, "/links", "");
-    let inputs = this.native.inputs(args[2], level, values);
+    let inputs = this.native.inputs(args[2], level, values, options);
     if (generated != "") { inputs = this.native.desktop(args[2], level); }
     if (inputs == "") { return 1; }
     let cacheDir = root + "/" + this.manifest.cache(options);

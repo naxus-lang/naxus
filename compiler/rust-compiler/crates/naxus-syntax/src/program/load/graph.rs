@@ -1,5 +1,20 @@
 use super::*;
 
+fn handle_names(f: &FunctionAst) -> impl Iterator<Item = String> + '_ {
+    f.params
+        .iter()
+        .map(|p| &p.type_name)
+        .chain([&f.return_type_name])
+        .filter_map(|ty| {
+            let (base, mut args) = split_angle_type(ty.trim_end_matches('?'))?;
+            if base == "NativeHandle" && args.len() == 1 {
+                args.pop()
+            } else {
+                None
+            }
+        })
+}
+
 impl ImportGraph {
     pub(super) fn visit(
         &mut self,
@@ -22,7 +37,7 @@ impl ImportGraph {
             .into());
         }
 
-        let unit = loader.load_source_detailed(&canonical)?;
+        let mut unit = loader.load_source_detailed(&canonical)?;
         let mut imports = HashSet::new();
         match &unit.decl {
             FileDecl::Class(class) => {
@@ -73,7 +88,40 @@ impl ImportGraph {
             FileDecl::Extern {
                 resources: tags,
                 functions: fns,
+                transfers,
             } => {
+                if !transfers.is_empty() {
+                    // Skip only the handles used exclusively by unsupported transfers.
+                    // An ordinary C declaration using the same type still needs it.
+                    let mut only: HashSet<_> = transfers
+                        .iter()
+                        .flat_map(|(f, _)| handle_names(f))
+                        .collect();
+                    for name in fns.iter().flat_map(handle_names) {
+                        only.remove(&name);
+                    }
+                    for (_, attr) in tags {
+                        only.remove(attr.name.as_str());
+                    }
+                    unit.imports.retain_mut(|import| {
+                        if import.names.is_empty() {
+                            return true;
+                        }
+                        import.names.retain(|name| !only.contains(name.as_str()));
+                        !import.names.is_empty()
+                    });
+                    for (f, _) in transfers {
+                        if self
+                            .ffi
+                            .files
+                            .insert(f.name.clone(), canonical.clone())
+                            .is_some()
+                        {
+                            return Err(format!("extern 関数名が重複しています: {}", f.name).into());
+                        }
+                        self.ffi.transfers.insert(f.name.clone());
+                    }
+                }
                 if !is_ffi_file(&canonical) {
                     return Err(format!(
                         "{}: extern 専用ファイル名は `*-self.ffi.nx` にしてください",
@@ -145,6 +193,15 @@ impl ImportGraph {
                         edges.push(name.clone());
                     }
                     if is_ffi_file(&resolved) {
+                        if self.ffi.transfers.contains(name)
+                            && self.ffi.files.get(name) == Some(&resolved)
+                        {
+                            return Err(format!(
+                                "{}: {name} の所有権移転には Naxus 製コンパイラが必要です",
+                                path.display()
+                            )
+                            .into());
+                        }
                         if self.ffi.files.get(name) != Some(&resolved) {
                             return Err(format!(
                                 "{}: import {{ {name} }} は {} に extern 宣言がありません",
@@ -176,25 +233,15 @@ impl ImportGraph {
         if let FileDecl::Extern {
             resources: tags,
             functions,
+            ..
         } = &unit.decl
         {
             for (_, dec) in tags {
                 require_import(&dec.name)?;
             }
-            for f in functions {
-                for ty in f
-                    .params
-                    .iter()
-                    .map(|p| &p.type_name)
-                    .chain([&f.return_type_name])
-                {
-                    if let Some((base, args)) = split_angle_type(ty.trim_end_matches('?'))
-                        && base == "NativeHandle"
-                        && let [tag] = args.as_slice()
-                        && !tags.iter().any(|(t, _)| t == tag)
-                    {
-                        require_import(tag)?;
-                    }
+            for tag in functions.iter().flat_map(handle_names) {
+                if !tags.iter().any(|(t, _)| t == &tag) {
+                    require_import(&tag)?;
                 }
             }
         }

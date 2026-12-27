@@ -1,0 +1,7 @@
+import { SchemaColumn } from '@naxus/schema/schema-column';
+import { SchemaKey } from '@naxus/schema/schema-key';
+
+// Deployment deliberately has no project code.
+class Schema {
+  define(columns: List<SchemaColumn>, keys: List<SchemaKey>): void {}
+}

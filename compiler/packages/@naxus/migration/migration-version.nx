@@ -1,0 +1,6 @@
+// Pins come from the reviewed manifest, independently of the SQL files.
+struct MigrationVersion {
+  version: string;
+  parent: string;
+  sha256: string;
+}

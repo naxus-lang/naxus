@@ -1,0 +1,5 @@
+struct MigrationAction {
+  sql: string;
+  probe: string;
+  risk: string;
+}

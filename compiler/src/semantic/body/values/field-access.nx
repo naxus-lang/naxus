@@ -1,6 +1,7 @@
 import { BodySyntax } from '../body-syntax.nx';
 import { BodyOperators } from '../body-operators.nx';
 import { MemberTable } from '../member-table.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
 import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
@@ -8,6 +9,25 @@ import { Member } from '../member.nx';
 
 object FieldAccess {
   private index: int;
+
+  // Consume the enclosing comparison only when it tests a mapped nullable
+  // field. Ordinary field access must never expose its placeholder.
+  nullTest(parent: int, value: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable,
+      members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let test = nodes[parent];
+    if (test.kind != NodeKind.Binary) { return -3; }
+    if (test.left != this.index) { return -3; }
+    if (nodes[test.right].kind != NodeKind.Atom) { return -3; }
+    if (syntax.token(nodes[test.right].token).kind != TokenKind.Null) { return -3; }
+    let op = syntax.word(nodes, parent);
+    if (op != "==") { if (op != "!=") { return -3; } }
+    let flag = table.member(members, out[value].typeName, "$null$" + syntax.word(nodes, this.index));
+    if (flag < 0) { return -3; }
+    let bit = ops.emit(out, "boolean", "extract", value, members[flag].position);
+    if (op == "==") { return bit; }
+    let yes = ops.emit(out, "boolean", "true", -1, -1);
+    return ops.operation(table, members, test, syntax, bit, yes, out);
+  }
 
   // -2 means the receiver still needs evaluation. -1 is a diagnostic.
   qualified(text: string, left: int, current: string, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {

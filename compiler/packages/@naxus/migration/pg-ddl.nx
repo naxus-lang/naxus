@@ -1,0 +1,151 @@
+import { SchemaChecks } from '@naxus/schema/schema-checks';
+import { CatalogEntry } from './catalog-entry.nx';
+import { MigrationAction } from './migration-action.nx';
+import { SchemaDiff } from './schema-diff.nx';
+
+// SQL fragments come only from validated names, supported types and fixed clauses.
+// No opaque catalog text may enter a statement or a data check.
+class PgDdl {
+  constructor(private diff: SchemaDiff, private checks: SchemaChecks) {}
+
+  defaultValue(x: CatalogEntry): string {
+    if (x.first == "integer") {
+      if (this.checks.integerDefault(x.third)) { return x.third; }
+    }
+    if (x.third == "CURRENT_TIMESTAMP") { return "CURRENT_TIMESTAMP"; }
+    return "";
+  }
+
+  quote(name: string): string { return '"' + name + '"'; }
+  path(space: string, name: string): string { return this.quote(space) + "." + this.quote(name); }
+
+  safe(sql: string): MigrationAction {
+    return new MigrationAction { sql: sql + ";", probe: "", risk: "" };
+  }
+
+  checked(sql: string, probe: string, risk: string): MigrationAction {
+    return new MigrationAction { sql: sql + ";", probe: probe, risk: risk };
+  }
+
+  field(x: CatalogEntry): string {
+    let sql = x.first;
+    if (x.third == "serial") { sql = "serial"; }
+    let value = this.defaultValue(x);
+    if (value != "") { sql = sql + " DEFAULT " + value; }
+    if (x.second == "required") { sql = sql + " NOT NULL"; }
+    return this.quote(x.name) + " " + sql;
+  }
+
+  remove(space: string, x: CatalogEntry): MigrationAction {
+    let table = this.path(space, x.table);
+    let alter = "ALTER TABLE " + table;
+    if (x.kind == "table") {
+      return this.checked("DROP TABLE " + table, "FROM " + table, "rows");
+    }
+    if (x.kind == "column") {
+      let field = this.quote(x.name);
+      return this.checked(alter + " DROP COLUMN " + field, "FROM " + table + " WHERE " + field + " IS NOT NULL", "values");
+    }
+    if (x.kind == "index") { return this.safe("DROP INDEX " + this.path(space, x.name)); }
+    if (x.kind == "unique") { return this.safe("DROP INDEX " + this.path(space, x.name)); }
+    return this.safe(alter + " DROP CONSTRAINT " + this.quote(x.name));
+  }
+
+  add(space: string, x: CatalogEntry, history: List<CatalogEntry>): MigrationAction {
+    if (x.kind == "schema") { return this.safe("CREATE SCHEMA " + this.quote(space)); }
+    let table = this.path(space, x.table);
+    if (x.kind == "table") { return this.safe("CREATE TABLE " + table + " ()"); }
+    let alter = "ALTER TABLE " + table + " ADD ";
+    let existing = this.diff.find(history, "table", x.table, "") >= 0;
+    if (x.kind == "column") {
+      let add = alter + "COLUMN " + this.field(x);
+      if (existing) {
+        if (x.second == "required") {
+          if (x.third == "") { return this.checked(add, "FROM " + table, "backfill"); }
+        }
+      }
+      return this.safe(add);
+    }
+    let first = this.quote(x.first);
+    let fields = first;
+    let predicate = first + " IS NOT NULL";
+    let known = this.diff.find(history, "column", x.table, x.first) >= 0;
+    let constraint = alter + "CONSTRAINT " + this.quote(x.name);
+    if (x.kind == "foreign") {
+      let ref = this.path(space, x.second);
+      let key = this.quote(x.third);
+      let fk = constraint + " FOREIGN KEY (" + first + ") REFERENCES " + ref + " (" + key + ") ON DELETE CASCADE ON UPDATE CASCADE";
+      if (known) {
+        if (this.diff.find(history, "column", x.second, x.third) < 0) {
+          return this.checked(fk, "FROM " + table + " WHERE " + predicate, "missing-parent");
+        }
+        return this.checked(fk, "FROM " + table + " s WHERE s." + predicate +
+          " AND NOT EXISTS (SELECT FROM " + ref + " r WHERE r." + key + "=s." + first + ")", "orphan");
+      }
+      return this.safe(fk);
+    }
+    if (x.second != "") {
+      let second = this.quote(x.second);
+      fields = fields + ", " + second;
+      predicate = predicate + " AND " + second + " IS NOT NULL";
+      if (this.diff.find(history, "column", x.table, x.second) < 0) { known = false; }
+    }
+    if (x.third != "") {
+      let third = this.quote(x.third);
+      fields = fields + ", " + third;
+      predicate = predicate + " AND " + third + " IS NOT NULL";
+      if (this.diff.find(history, "column", x.table, x.third) < 0) { known = false; }
+    }
+    let index = "INDEX " + this.quote(x.name) + " ON " + table + " (" + fields + ")";
+    if (x.kind == "index") { return this.safe("CREATE " + index); }
+    let sql = "CREATE UNIQUE " + index;
+    if (x.kind == "primary") { sql = constraint + " PRIMARY KEY (" + fields + ")"; }
+    if (existing == false) { return this.safe(sql); }
+    if (known == false) { return this.checked(sql, "FROM " + table, "new-key-data"); }
+    return this.checked(sql, "FROM " + table + " WHERE " + predicate + " GROUP BY " + fields + " HAVING count(*)>1", "duplicate");
+  }
+
+  change(space: string, old: CatalogEntry, x: CatalogEntry, actions: List<MigrationAction>): string {
+    let table = this.path(space, x.table);
+    let col = this.quote(x.name);
+    let alter = "ALTER TABLE " + table + " ALTER COLUMN " + col;
+    if (old.third != x.third) {
+      if (old.third == "serial") { return "owned-sequence"; }
+      if (x.third == "serial") { return "owned-sequence"; }
+      if (old.third != "") { actions.add(this.safe(alter + " DROP DEFAULT")); }
+    }
+    if (old.first != x.first) {
+      let using = col + "::" + x.first;
+      let bad = "";
+      if (old.first == "integer") {
+        if (x.first == "text") { bad = using + "::integer <> " + col; }
+      }
+      if (old.first == "text") {
+        if (x.first == "integer") {
+          bad = "CASE WHEN pg_input_is_valid(" + col + ",'integer') THEN " + using + "::text <> " + col + " ELSE true END";
+        }
+      }
+      if (old.first == "bigint") {
+        if (x.first == "integer") { bad = col + " NOT BETWEEN -2147483648 AND 2147483647"; }
+      }
+      if (old.first.startsWith("timestamp")) {
+        if (x.first == "timestamp(3)") { bad = col + " <> " + using; }
+      }
+      if (bad == "") { return "conversion"; }
+      actions.add(this.checked(alter + " TYPE " + x.first + " USING " + using,
+        "FROM " + table + " WHERE " + col + " IS NOT NULL AND (" + bad + ")", "conversion"));
+    }
+    if (old.third != x.third) {
+      let value = this.defaultValue(x);
+      if (value != "") { actions.add(this.safe(alter + " SET DEFAULT " + value)); }
+    }
+    if (old.second != x.second) {
+      if (x.second == "nullable") {
+        actions.add(this.safe(alter + " DROP NOT NULL"));
+      } else {
+        actions.add(this.checked(alter + " SET NOT NULL", "FROM " + table + " WHERE " + col + " IS NULL", "null"));
+      }
+    }
+    return "";
+  }
+}

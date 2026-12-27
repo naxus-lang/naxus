@@ -1,0 +1,22 @@
+import { Files } from '@naxus/io/files';
+import { Definition } from './definition.nx';
+
+// A control for iteration and file I/O, independent of Schema.table.
+class App {
+  constructor(private files: Files) {}
+
+  run() {
+    let columns = new List<Definition> {};
+    columns.add(new Definition { name: "id", sqlType: "integer PRIMARY KEY" });
+    columns.add(new Definition { name: "note", sqlType: "text" });
+    columns.add(new Definition { name: "tags", sqlType: "text[]" });
+    let ddl = "CREATE TABLE boundary (";
+    for (let i = 0; i < columns.length(); i = i + 1) {
+      if (i != 0) { ddl = ddl + ", "; }
+      ddl = ddl + columns[i].name + " " + columns[i].sqlType;
+    }
+    this.files.writeText("migration.sql", ddl + ");");
+    console.log(this.files.readText("migration.sql"));
+    return 0.0;
+  }
+}

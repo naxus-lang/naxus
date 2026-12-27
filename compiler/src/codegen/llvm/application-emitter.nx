@@ -1,11 +1,12 @@
 import { CheckedValue } from '../../ir/checked-value.nx';
+import { RequestEmitter } from './request-emitter.nx';
 import { LlvmFormat } from './llvm-format.nx';
 import { Literals } from './literals.nx';
 
 // Service operations lower to direct calls. There is no runtime AST or
 // instruction dispatcher. Values at the LP64 request boundary occupy one word.
 class ApplicationEmitter {
-  constructor(private fmt: LlvmFormat, private literals: Literals) {}
+  constructor(private fmt: LlvmFormat, private literals: Literals, private requests: RequestEmitter) {}
 
   id(n: int): string { return this.fmt.id(n); }
 
@@ -17,6 +18,7 @@ class ApplicationEmitter {
     let b = "";
     if (v.left >= 0) { if (v.left < names.length()) { a = names[v.left]; } }
     if (v.right >= 0) { if (v.right < names.length()) { b = names[v.right]; } }
+    if (op.startsWith("request:")) { return this.requests.invoke(v, id, names, values); }
     if (op.startsWith("app:")) {
       let args = "";
       for (let p = v.left; p >= 0; p = values[p].right) {
@@ -61,15 +63,22 @@ class ApplicationEmitter {
     return "";
   }
 
-  emit(values: List<CheckedValue>): string {
+  emit(values: List<CheckedValue>, end: int, native: string, ioError: boolean): string {
     let names = new List<string> {};
-    let header = "declare void @naxus_console_log(double) declare void @naxus_console_log_int(i64) declare void @naxus_console_log_string(ptr) ";
+    let header = "";
+    if (native == "") { header = "declare void @naxus_console_log(double) declare void @naxus_console_log_int(i64) declare void @naxus_console_log_string(ptr) "; }
     let slots = "";
     let code = "";
     let setup = "";
     let server = "";
     let shutdown = "";
-    for (let n = 0; n < values.length(); n = n + 1) {
+    let failure = "";
+    if (native != "") {
+      header = header + "declare void @nx_app_abort(ptr) declare ptr @nx_app_keep(ptr, ptr, ptr) ";
+      slots = "%failed = alloca { i1, ptr, i64, i32, i1 } store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed ";
+      failure = this.requests.failure(ioError);
+    }
+    for (let n = 0; n < end; n = n + 1) {
       let v = values[n];
       let op = v.op;
       let id = this.id(n);
@@ -77,6 +86,7 @@ class ApplicationEmitter {
       if (op == "frame") { slots = slots + "%slot" + id + " = alloca i64 store i64 0, ptr %slot" + id + " "; }
       if (op.startsWith("slot:")) { slots = slots + "%slot" + id + " = alloca i64 "; }
       if (op.startsWith("num:")) { name = op.substring(4, op.length()); }
+      if (op.startsWith("request:")) { if (v.typeName == "void") { name = "0"; } }
       if (op == "alias") { name = names[v.left]; }
       if (op.startsWith("float:")) { name = "bitcast (double " + op.substring(6, op.length()) + " to i64)"; }
       if (op.startsWith("text:")) {
@@ -133,7 +143,7 @@ class ApplicationEmitter {
       names.add(name);
       code = code + this.instructions(v, n, names, values);
     }
-    let body = "define i64 @nx_application_body(ptr %ctx) { entry: " + slots + code + "ret i64 0 } ";
+    let body = native + "define i64 @nx_application_body(ptr %ctx) { entry: " + slots + code + "ret i64 0 " + failure + "} ";
     if (server == "") {
       return header + body + "declare i64 @nx_app_invoke(ptr, ptr) define i32 @main() { %word = call i64 @nx_app_invoke(ptr null, ptr null) %status = trunc i64 %word to i32 ret i32 %status }";
     }

@@ -113,6 +113,7 @@ class PackageImports {
             }
             let keyBase = "module/" + id + ":target.";
             target = this.targets.select(boundary, name, this.config.get(options, keyBase + "native/src", ""), this.config.get(options, keyBase + "js/src", ""), "src", options);
+            target = this.targets.libraries(target, keyBase + "native.links/", options, options);
             if (target.startsWith("NX26")) { return target; }
             if (suffix == "") { if (directory == false) { suffix = "/index"; } }
           }

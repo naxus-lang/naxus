@@ -1,0 +1,2 @@
+extern "C" function strlen(s: CStr): CSize;
+extern "C" function strcmp(a: CStr, b: CStr): CInt;

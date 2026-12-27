@@ -38,6 +38,28 @@ visibility boundary. Worker and observer callbacks save the active prefix
 before reusing its slots. [ObjectFields](body/object-fields.nx) checks fields
 and injection during declaration processing.
 
+### Record metadata and namespace constants
+
+[RecordMetadata](body/record-metadata.nx) reads concrete struct declarations
+before method evaluation. Field positions follow the source even when the
+ordinary row omits optional fields. [RecordFields](body/calls/record-fields.nx)
+checks the receiver and type argument, emits metadata lookups and selects
+the matching conversion expression. During a mapping, the expression stack
+holds the current member. The evaluator uses the ordinary aggregate store
+and list cleanup paths. A nullable mapped row has an internal value slot
+and a null flag for each nullable member. The value slot alone never
+determines whether a value is missing.
+
+[NamespaceConstants](constants/namespace-constants.nx) checks the imported
+constructor and its generic spread against declarations in the defining
+files. [ConstantFields](constants/constant-fields.nx) infers the source row
+from descriptor return types and validates the mapped scalar initializers.
+[ConstantAccess](body/values/constant-access.nx) resolves qualified paths
+and lexical aliases. Only a checked scalar becomes a literal. The existing
+[projection fold](application/projection.nx) uses the same declarations.
+Run [the native SDK checks](../../scripts/bootstrap/test-record-fields.py)
+with the SDK directory as the argument.
+
 ### Evaluating a method
 
 [BodyEvaluator](body/evaluation/body-evaluator.nx) drives the expression
@@ -93,6 +115,20 @@ order. [NamedLookup](body/calls/named-lookup.nx) selects the ABI and
 enum payloads and computed receivers. [Specialization](body/calls/specialization.nx)
 and [ForwardingCall](body/calls/forwarding-call.nx) restore the caller's
 bindings when a nested result fails.
+
+### Synchronous C calls
+
+[NativeBindings](body/native-bindings.nx) resolves the names in
+`@CountedBy` and `@BorrowedFrom` against the declaration. The stored positions
+count from the end, matching the argument chain. Both ordinary arguments and
+the elements of `cStrings` use [ArgumentCursor](body/calls/argument-cursor.nx)
+to evaluate expressions once in source order.
+
+[ForeignCall](body/calls/foreign-call.nx) keeps the owner's local slot on
+borrowed results. [ForeignLoans](body/calls/foreign-loans.nx) checks null
+guards, later uses and calls nested inside the same argument list. The
+[block walk](body/statements/block-walk.nx) releases inner handles in reverse
+order on scope exit. The LLVM frame also covers early exits and failures.
 
 ### Worker boundaries
 
@@ -203,6 +239,8 @@ Resolve constructor-injected methods and match the entry interceptor to an error
 For HTTP and database entries, [Application](application/application.nx) resolves providers and routes in declaration order.
 [ServiceBody](application/service-body.nx) checks handlers and delegates receiver and overload selection to [ServiceCalls](application/service-calls.nx). [Queries](application/queries.nx) resolves SQL projections.
 [ServiceIr](application/service-ir.nx) records their types, arguments and schemas for code generation.
+
+[RequestCalls](application/request-calls.nx) selects ordinary services with scalar signatures and records arguments in source order. [RequestMethods](application/request-methods.nx) checks each service with ObjectMethods and uses the ordinary C argument and conversion checks for direct calls. The application root separates the request instructions from a single method section with its own operand indices. Both sections remain visible to effect checking and library selection.
 
 - [Application declarations](application/declarations.nx), [Schema projections](application/projection.nx), [Entry and injected calls](checker.nx), [Method signatures](body/object-methods.nx), [Call diagnostics](body/call-diagnostics.nx), [Constructor scope checks](di/scope-dependencies.nx), [Error overloads](di/handlers.nx), [Typed instructions](../ir/checked-value.nx)
 - [Injected methods](../../scripts/bootstrap/test-codegen.py), [Recursive error dispatch](../../scripts/bootstrap/test-effects.py), [SourceGraph and allocation failures](../../scripts/bootstrap/test-records.py)

@@ -1,0 +1,117 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
+import { IntegerLiteral } from '../../types/integer-literal.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+import { LocalScope } from '../local-scope.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+
+// Expand only closed declarations. There is no run-time type table.
+object RecordFields {
+  private index: int;
+
+  number(n: int, ops: BodyOperators, out: List<CheckedValue>): int {
+    let literal = new IntegerLiteral { text: "" };
+    return ops.emit(out, "int", literal.decimal(n), -1, -1);
+  }
+
+  attribute(key: string, field: Member, nullable: boolean, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {
+    if (key == "index") { return this.number(field.position, ops, out); }
+    if (key == "nullable") {
+      if (nullable) { return ops.emit(out, "boolean", "true", -1, -1); }
+      return ops.emit(out, "boolean", "false", -1, -1);
+    }
+    if (key == "name") { return ops.emit(out, "string", "literal:" + field.name, -1, -1); }
+    if (key == "kind") { return ops.emit(out, "string", "literal:" + field.typeName, -1, -1); }
+    return syntax.fail(nodes, this.index, "unknown Field attribute");
+  }
+
+  isValue(nodes: List<Node>, syntax: BodySyntax): boolean {
+    let node = nodes[this.index];
+    if (node.kind != NodeKind.Invoke) { return false; }
+    if (nodes[node.left].kind != NodeKind.Atom) { return false; }
+    if (syntax.word(nodes, node.left) != "Field") { return false; }
+    if (syntax.word(nodes, this.index) == "value") { return true; }
+    return false;
+  }
+
+  // Keep unselected expressions out of the evaluator, including the missing
+  // predicate on required fields. The ordinary initializer checks the result.
+  branch(kind: string, nodes: List<Node>, syntax: BodySyntax, args: List<int>): int {
+    syntax.arguments(nodes, nodes[this.index].right, args);
+    if (args.length() != 6) { return syntax.fail(nodes, this.index, "expected six Field.value arguments"); }
+    if (kind == "string") { return args[4]; }
+    if (kind == "int") { return args[3]; }
+    if (kind == "double") { return args[2]; }
+    if (kind == "decimal") { return args[1]; }
+    if (kind == "boolean") { return args[0]; }
+    return syntax.fail(nodes, this.index, "unsupported Field.value type " + kind);
+  }
+
+  expand(request: EvaluationRequest, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope,
+      table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    let index = this.index;
+    let packed = nodes[nodes[index].right];
+    if (nodes[packed.right].kind != NodeKind.Type) { return request.done(syntax.fail(nodes, index, "expected one struct type")); }
+    let kind = syntax.typeName(nodes, packed.right);
+    let binding = scope.lookup("$" + kind);
+    if (binding >= 0) { kind = out[binding].typeName; }
+    let key = syntax.word(nodes, index);
+    let layout = table.member(members, "layout:fields", kind);
+    let width = 0;
+    if (layout >= 0) { width = members[layout].position; }
+    let owner = "fields:" + kind;
+    if (width == 0) { return request.done(syntax.fail(nodes, index, "Fields requires a concrete struct")); }
+    if (key == "count") {
+      if (packed.left >= 0) { return request.done(syntax.fail(nodes, index, "expected Fields.count without arguments")); }
+      return request.done(this.number(width, ops, out));
+    }
+    let arg = syntax.single(nodes, packed.left);
+    if (arg < 0) { return request.done(syntax.fail(nodes, index, "expected one Fields argument")); }
+    if (key == "map") {
+      if (members[layout].typeName == "") { return request.done(syntax.fail(nodes, index, "unsupported Fields.map field type")); }
+      return request.next(EvaluationAction.FieldMap, index, arg);
+    }
+    if (key != "kind") {
+      if (key != "name") { return request.done(syntax.fail(nodes, index, "unknown Fields operation")); }
+    }
+    if (nodes[arg].kind == NodeKind.Atom) {
+      if (syntax.token(nodes[arg].token).kind == TokenKind.Identifier) {
+        let slot = scope.lookup(syntax.word(nodes, arg));
+        if (slot >= 0) {
+          if (out[slot].typeName == "int") {
+            let column = ops.loadLocal(slot, out);
+            if (column < 0) { return request.done(syntax.fail(nodes, arg, ops.message())); }
+            return request.done(this.lookup(column, owner, key, nodes, syntax, table, members, ops, out));
+          }
+        }
+      }
+    }
+    return request.done(syntax.fail(nodes, arg, "expected int variable for Fields index"));
+  }
+
+  lookup(column: int, owner: string, key: string, nodes: List<Node>, syntax: BodySyntax,
+      table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let empty = ops.emit(out, "string", "literal:", -1, -1);
+    let result = ops.emit(out, "string", "local", empty, -1);
+    for (let j = table.first(owner); j >= 0; j = table.next(j)) {
+      let field = members[j];
+      if (field.owner == owner) {
+        let pos = this.number(field.position, ops, out);
+        let equal = ops.integer(TokenKind.Eq, "int", column, pos, out);
+        let label = ops.emit(out, "void", "if", equal, -1);
+        let text = this.attribute(key, field, false, nodes, syntax, ops, out);
+        ops.emit(out, "string", "store", result, text);
+        ops.emit(out, "void", "else", label, -1);
+        ops.emit(out, "void", "end", label, -1);
+      }
+    }
+    return ops.emit(out, "string", "load", result, -1);
+  }
+}

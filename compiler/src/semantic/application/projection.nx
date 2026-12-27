@@ -1,13 +1,28 @@
+import { ConstantSyntax } from '../constants/constant-syntax.nx';
+import { NamespaceConstants } from '../constants/namespace-constants.nx';
+import { Member } from '../body/member.nx';
 import { Declarations } from './declarations.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 
-// Fold an immediately consumed generic projection. Only references to the
-// same table can be passed to a Column<Name, ?> rest parameter.
+// Fold an immediately consumed generic projection using the same checked
+// constructor, inferred fields and file identities as ordinary expressions.
 class Projection {
-  constructor(private decl: Declarations) {}
+  constructor(private decl: Declarations, private constants: NamespaceConstants, private syntax: ConstantSyntax) {}
 
-  fold(g: SourceGraph, expression: int): string {
+  resolve(g: SourceGraph, expr: int, alias: string, binding: int): int {
+    let item = g.nodeAt(0, expr);
+    if (item.kind == NodeKind.Atom) {
+      if (g.wordAt(0, expr) == alias) { return binding; }
+      return -1;
+    }
+    if (item.kind != NodeKind.Field) { return -1; }
+    if (g.nodeAt(0, item.left).kind != NodeKind.Atom) { return -1; }
+    if (g.wordAt(0, item.left) == alias) { return -1; }
+    return expr;
+  }
+
+  fold(g: SourceGraph, expression: int, prefix: int): string {
     let end = g.nodeAt(0, expression);
     if (end.kind != NodeKind.Invoke) { return ""; }
     if (end.right >= 0) { return ""; }
@@ -15,42 +30,87 @@ class Projection {
     if (selection.kind != NodeKind.Invoke) { return ""; }
     let open = g.nodeAt(0, selection.left);
     if (open.kind != NodeKind.Invoke) { return ""; }
-    let table = this.decl.single(g, 0, open.right);
+    let ref = this.decl.single(g, 0, open.right);
+    if (ref < 0) { return ""; }
+    let alias = "";
+    let binding = -1;
+    if (prefix >= 0) {
+      let local = this.decl.single(g, 0, prefix);
+      if (local < 0) { return ""; }
+      let stmt = g.nodeAt(0, local);
+      if (stmt.kind != NodeKind.Let) { return ""; }
+      if (stmt.left >= 0) { return ""; }
+      if (stmt.right < 0) { return ""; }
+      alias = g.wordAt(0, local);
+      binding = this.resolve(g, stmt.right, alias, -1);
+      if (binding < 0) { return ""; }
+    }
+    let table = this.resolve(g, ref, alias, binding);
     if (table < 0) { return ""; }
-    let args = this.decl.table(g, 0, table);
-    if (args < 0) { return ""; }
-    let source = g.named(g.wordAt(0, g.nodeAt(0, table).left));
-    let schema = g.nodeAt(source, args);
-    let identifier = this.decl.literal(g.wordAt(source, this.decl.single(g, source, schema.left)));
+    let namespace = g.wordAt(0, g.nodeAt(0, table).left);
+    let source = g.importedFile(0, namespace);
+    if (source < 0) { return ""; }
+    if (g.nodeAt(source, g.declarationRoot(source)).kind != NodeKind.Namespace) { return ""; }
+    let path = namespace + "." + g.wordAt(0, table);
+    if (binding >= 0) {
+      if (g.wordAt(0, g.nodeAt(0, binding).left) != namespace) { return ""; }
+      if (g.wordAt(0, binding) != g.wordAt(0, table)) { return ""; }
+    }
+    let fields = new List<Member> {};
+    if (this.constants.collect(g, source, namespace, fields) == false) { return ""; }
+    let output = -1;
+    let mapped = -1;
+    let label = "";
+    let identifier = "";
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let info = fields[i];
+      if (info.owner == "result:" + path) { output = info.position; label = info.name; }
+      if (info.owner == "mapped:" + path) { mapped = info.position; }
+      if (info.owner == "scalar:" + path) {
+        identifier = this.decl.literal(info.typeName.substring(7, info.typeName.length()));
+      }
+    }
+    if (output < 0) { return ""; }
+    if (mapped < 0) { return ""; }
     if (identifier == "") { return ""; }
     let factory = g.named(this.decl.dependency(g, 0, g.wordAt(0, open.left)));
     if (factory < 0) { return ""; }
     let method = this.decl.find(g, factory, this.decl.body(g, factory), g.wordAt(0, selection.left));
     if (method < 0) { return ""; }
     let init = g.nodeAt(factory, method);
-    if (g.nodeAt(factory, init.left).kind != NodeKind.TypeParams) { return ""; }
-    let signature = g.nodeAt(factory, g.nodeAt(factory, init.left).right);
+    if (init.kind != NodeKind.Method) { return ""; }
+    let types = g.nodeAt(factory, init.left);
+    if (types.kind != NodeKind.TypeParams) { return ""; }
+    let nameParam = g.wordAt(factory, init.left);
+    let rowParam = g.wordAt(factory, this.decl.single(g, factory, types.left));
+    if (rowParam == "") { return ""; }
+    if (rowParam == nameParam) { return ""; }
+    let signature = g.nodeAt(factory, types.right);
     let param = this.decl.single(g, factory, signature.left);
     if (param < 0) { return ""; }
-    if (g.wordAt(factory, g.nodeAt(factory, param).left) != "PgTable") { return ""; }
-    let ret = this.decl.single(g, factory, g.nodeAt(factory, init.right).left);
-    if (ret < 0) { return ""; }
-    if (g.nodeAt(factory, ret).kind != NodeKind.Return) { return ""; }
-    let created = g.nodeAt(factory, g.nodeAt(factory, ret).left);
-    if (created.kind != NodeKind.New) { return ""; }
+    if (this.syntax.typeFile(g, factory, g.nodeAt(factory, param).left, nameParam, rowParam) != output) { return ""; }
+    let allocation = this.syntax.allocation(g, factory, method);
+    if (allocation < 0) { return ""; }
+    let created = g.nodeAt(factory, allocation);
     let ty = g.wordAt(factory, created.left);
     if (ty != g.wordAt(factory, signature.right)) { return ""; }
-    let f = g.named(ty);
+    let f = g.importedFile(factory, ty);
     if (f < 0) { return ""; }
+    let objectDecl = g.nodeAt(f, g.declarationRoot(f));
+    if (objectDecl.kind != NodeKind.Object) { return ""; }
+    let nameType = this.syntax.firstOfTwo(g, f, objectDecl.right);
+    if (nameType < 0) { return ""; }
     let members = this.decl.body(g, f);
     let select = this.decl.find(g, f, members, g.wordAt(0, end.left));
     let finish = this.decl.find(g, f, members, g.wordAt(0, expression));
     if (select < 0) { return ""; }
     if (finish < 0) { return ""; }
+    if (g.nodeAt(f, select).kind != NodeKind.Method) { return ""; }
+    if (g.nodeAt(f, finish).kind != NodeKind.Method) { return ""; }
     let rest = this.decl.single(g, f, g.nodeAt(f, g.nodeAt(f, select).left).left);
     if (rest < 0) { return ""; }
     if (g.nodeAt(f, rest).kind != NodeKind.Spread) { return ""; }
-    if (g.wordAt(f, g.nodeAt(f, rest).left) != "Column") { return ""; }
+    if (this.syntax.typeFile(g, f, g.nodeAt(f, rest).left, g.wordAt(f, nameType), "?") != mapped) { return ""; }
     let statements = g.nodeAt(f, g.nodeAt(f, select).right).left;
     if (statements < 0) { return ""; }
     let returned = g.nodeAt(f, g.nodeAt(f, statements).right);
@@ -58,6 +118,7 @@ class Projection {
     if (g.wordAt(f, returned.left) != "this") { return ""; }
     let write = this.decl.single(g, f, g.nodeAt(f, statements).left);
     if (write < 0) { return ""; }
+    if (g.nodeAt(f, write).left < 0) { return ""; }
     let assign = g.nodeAt(f, g.nodeAt(f, write).left);
     if (assign.kind != NodeKind.Assign) { return ""; }
     let join = g.nodeAt(f, assign.right);
@@ -69,10 +130,16 @@ class Projection {
       let column = g.nodeAt(0, p).right;
       let item = g.nodeAt(0, column);
       if (item.kind != NodeKind.Field) { return ""; }
-      if (this.decl.table(g, 0, item.left) != args) { return ""; }
-      if (g.named(g.wordAt(0, g.nodeAt(0, item.left).left)) != source) { return ""; }
+      let owner = this.resolve(g, item.left, alias, binding);
+      if (owner < 0) { return ""; }
+      if (g.wordAt(0, g.nodeAt(0, owner).left) != namespace) { return ""; }
+      if (g.wordAt(0, owner) != g.wordAt(0, table)) { return ""; }
       let key = g.wordAt(0, column);
-      if (this.decl.find(g, source, g.nodeAt(source, schema.right).left, key) < 0) { return ""; }
+      let found = false;
+      for (let j = 0; j < fields.length(); j = j + 1) {
+        if (fields[j].owner == "inferred:" + path) { if (fields[j].name == key) { found = true; } }
+      }
+      if (found == false) { return ""; }
       if (columns != "") { columns = separator + columns; }
       columns = key + columns;
     }
@@ -85,11 +152,13 @@ class Projection {
     if (g.wordAt(f, tail.left) != g.wordAt(f, local)) { return ""; }
     let text = g.nodeAt(f, local).right;
     if (g.wordAt(f, text) != "+") { return ""; }
+    if (g.nodeAt(f, text).kind != NodeKind.Binary) { return ""; }
     let outer = g.nodeAt(f, text);
     if (g.wordAt(f, outer.right) != g.wordAt(f, assign.left)) { return ""; }
     if (g.wordAt(f, outer.left) != "+") { return ""; }
     let left = g.nodeAt(f, outer.left);
-    if (g.wordAt(f, left.left) != "sqlIdentifier") { return ""; }
+    if (g.wordAt(f, left.left) != label) { return ""; }
+    if (g.nodeAt(f, left.left).kind != NodeKind.Field) { return ""; }
     let field = g.wordAt(f, g.nodeAt(f, left.left).left);
     let sourceField = this.decl.find(g, factory, created.right, field);
     if (sourceField < 0) { return ""; }

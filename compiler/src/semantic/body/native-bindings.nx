@@ -47,6 +47,7 @@ class NativeBindings {
     if (name == "Subject") { return this.reference("Observable:", source, tokens, nodes, node.left); }
     if (name == "Observable") { return this.reference("Observable:", source, tokens, nodes, node.left); }
     if (name == "Ref") { return this.reference("Ref:", source, tokens, nodes, node.left); }
+    if (name == "Ptr") { return this.reference("Pointer:", source, tokens, nodes, node.left); }
     if (name == "MutRef") { return this.reference("MutRef:", source, tokens, nodes, node.left); }
     if (name == "Slice") {
       if (this.reference("", source, tokens, nodes, node.left) == "int") { return "SliceInt"; }
@@ -87,11 +88,143 @@ class NativeBindings {
     if (nodes[index].kind == NodeKind.Nullable) { return this.abi(source, tokens, nodes, nodes[index].left); }
     let ty = this.typeName(source, tokens, nodes, index);
     if (ty == "CInt") { return "i32"; }
+    if (ty == "CUInt") { return "u32"; }
+    if (ty == "CBytes") { return "C:bytes"; }
     if (ty == "CSize") { return "u64"; }
     if (ty == "CStr") { return "C:str"; }
     if (ty == "CStrArray") { return "C:argv"; }
     if (ty.startsWith("handle:")) { return "C:" + ty; }
     return ty;
+  }
+
+  // The parameter list and the call's argument chain share a reverse index.
+  // Resolve attribute names here, where the original tokens are still available.
+  contract(source: string, tokens: List<Token>, nodes: List<Node>, item: Node, name: string, result: string, members: List<Member>): boolean {
+    let take = "";
+    let store = "";
+    let borrowed = "";
+    let array = "";
+    let size = "";
+    for (let a = nodes[item.right].left; a >= 0; a = nodes[a].left) {
+      let attr = nodes[nodes[a].right];
+      let key = this.word(source, tokens, attr);
+      if (attr.left < 0) { return false; }
+      let args = nodes[attr.left].left;
+      if (args < 0) { return false; }
+      let last = nodes[nodes[args].right];
+      if (tokens[last.token].kind != TokenKind.StringLiteral) { return false; }
+      let text = this.word(source, tokens, last);
+      let prev = nodes[args].left;
+      let storage = false;
+      if (key == "TakeOrOpen") { storage = true; }
+      if (key == "Store") { storage = true; }
+      if (storage) {
+        if (prev >= 0) { return false; }
+        if (nodes[item.right].left != a) { return false; }
+        if (nodes[a].left >= 0) { return false; }
+        let target = text.substring(1, text.length() - 1);
+        if (target == "") { return false; }
+        if (key == "Store") { store = target; }
+        else { take = target; }
+      } else {
+        if (key == "BorrowedFrom") {
+          if (borrowed != "") { return false; }
+          if (prev >= 0) { return false; }
+          borrowed = text.substring(1, text.length() - 1);
+          if (borrowed == "") { return false; }
+        } else {
+          if (key != "CountedBy") { return false; }
+          if (array != "") { return false; }
+          if (prev < 0) { return false; }
+          if (nodes[prev].left >= 0) { return false; }
+          let first = nodes[nodes[prev].right];
+          if (tokens[first.token].kind != TokenKind.StringLiteral) { return false; }
+          let literal = this.word(source, tokens, first);
+          array = literal.substring(1, literal.length() - 1);
+          size = text.substring(1, text.length() - 1);
+          if (size == "") { return false; }
+          if (array == "") { return false; }
+        }
+      }
+    }
+    let loan = false;
+    if (result == "C:str") { loan = true; }
+    if (result == "C:bytes") { loan = true; }
+    if (loan) { if (borrowed == "") { return false; } }
+    else { if (borrowed != "") { return false; } }
+    let sig = nodes[item.left];
+    let position = 0;
+    for (let k = sig.left; k >= 0; k = nodes[k].left) {
+      let param = nodes[nodes[k].right];
+      let ty = this.abi(source, tokens, nodes, param.left);
+      if (ty == "") { return false; }
+      let label = this.word(source, tokens, param);
+      if (label == borrowed) {
+        if (ty.startsWith("C:handle:") == false) { return false; }
+        members.add(new Member { owner: "c:borrow", name: name, typeName: ty, position: position });
+        borrowed = "";
+      }
+      if (label == array) {
+        if (ty != "C:argv") { return false; }
+        members.add(new Member { owner: "c:array", name: name, typeName: ty, position: position });
+        array = "";
+      }
+      if (label == size) {
+        if (ty != "i32") { if (ty != "u32") { if (ty != "int") { if (ty != "u64") { return false; } } } }
+        members.add(new Member { owner: "c:count", name: name, typeName: ty, position: position });
+        size = "";
+      }
+      if (nodes[param.left].kind == NodeKind.Nullable) {
+        if (ty != "C:argv") { if (ty != "C:str") { if (ty != "C:bytes") { return false; } } }
+        ty = ty + "?";
+      }
+      members.add(new Member { owner: "c:param", name: name, typeName: ty, position: position });
+      position = position + 1;
+    }
+    if (borrowed != "") { return false; }
+    if (array != "") { return false; }
+    if (size != "") { return false; }
+    if (take != "") {
+      if (position != 2) { return false; }
+      if (result.startsWith("C:handle:") == false) { return false; }
+      if (nodes[sig.right].kind != NodeKind.Nullable) { return false; }
+      if (members[members.length() - 1].typeName.startsWith("C:handle:") == false) { return false; }
+      if (members[members.length() - 2].typeName != "C:str") { return false; }
+      // Only a declared CStr -> NativeHandle<T>? factory in this block.
+      let found = false;
+      for (let i = 0; i < nodes.length(); i = i + 1) {
+        if (nodes[i].kind == NodeKind.ExternFunction) {
+          if (this.word(source, tokens, nodes[i]) == take) {
+            if (nodes[i].right < 0) { return false; }
+            if (this.word(source, tokens, nodes[nodes[i].right]) != '"C"') { return false; }
+            if (nodes[nodes[i].right].left >= 0) { return false; }
+            let make = nodes[nodes[i].left];
+            if (nodes[make.right].kind != NodeKind.Nullable) { return false; }
+            if (this.abi(source, tokens, nodes, make.right) != result) { return false; }
+            if (make.left < 0) { return false; }
+            if (nodes[make.left].left >= 0) { return false; }
+            if (this.typeName(source, tokens, nodes, nodes[nodes[make.left].right].left) != "CStr") { return false; }
+            found = true;
+          }
+        }
+      }
+      if (found == false) { return false; }
+      members.add(new Member { owner: "c:take", name: name, typeName: take, position: -1 });
+    }
+    if (store != "") {
+      if (result != "void") { return false; }
+      if (position != 2) { return false; }
+      if (members[members.length() - 1].typeName.startsWith("C:handle:") == false) { return false; }
+      if (members[members.length() - 2].typeName.startsWith("C:handle:") == false) { return false; }
+      members.add(new Member { owner: "c:store", name: name, typeName: store, position: -1 });
+    }
+    if (result == "C:argv") { return false; }
+    if (nodes[sig.right].kind == NodeKind.Nullable) {
+      if (loan == false) { if (result.startsWith("C:handle:") == false) { return false; } }
+      members.add(new Member { owner: "c:nullable", name: name, typeName: result, position: -1 });
+    }
+    members.add(new Member { owner: "c:func", name: name, typeName: result, position: position });
+    return true;
   }
 
   foreign(graph: SourceGraph, target: int, name: string, members: List<Member>): boolean {
@@ -106,20 +239,16 @@ class NativeBindings {
             if (this.word(source, tokens, nodes[item.right]) != '"C"') { return false; }
             let sig = nodes[item.left];
             let result = this.abi(source, tokens, nodes, sig.right);
-            let count = 0;
-            for (let k = sig.left; k >= 0; k = nodes[k].left) {
-              let param = nodes[nodes[k].right];
-              let ty = this.abi(source, tokens, nodes, param.left);
-              if (ty == "") { return false; }
-              members.add(new Member { owner: "c:param", name: name, typeName: ty, position: count });
-              count = count + 1;
-            }
+            if (result == "") { return false; }
+            members.add(new Member { owner: "c:source", name: name, typeName: graph.path(target), position: n });
+            if (this.contract(source, tokens, nodes, item, name, result, members) == false) { return false; }
             if (result.startsWith("C:handle:")) {
               let found = false;
               for (let j = 0; j < nodes.length(); j = j + 1) {
                 let decl = nodes[j];
                 if (decl.kind == NodeKind.ExternType) {
                   if ("C:handle:" + this.word(source, tokens, decl) == result) {
+                    if (decl.left < 0) { return false; }
                     let attr = nodes[nodes[decl.left].right];
                     if (this.word(source, tokens, attr) != "NativeResource") { return false; }
                     if (attr.left < 0) { return false; }
@@ -134,6 +263,7 @@ class NativeBindings {
                       if (nodes[m].kind == NodeKind.ExternFunction) {
                         if (this.word(source, tokens, nodes[m]) == drop) {
                           if (nodes[m].right < 0) { return false; }
+                          if (this.word(source, tokens, nodes[nodes[m].right]) != '"C"') { return false; }
                           if ("C:" + this.signature(source, tokens, nodes, nodes[nodes[m].left]) != result + "/void") { return false; }
                           found = true;
                           members.add(new Member { owner: "c:drop", name: result, typeName: drop, position: j });
@@ -145,7 +275,6 @@ class NativeBindings {
               }
               if (found == false) { return false; }
             }
-            members.add(new Member { owner: "c:func", name: name, typeName: result, position: count });
           }
         }
       }

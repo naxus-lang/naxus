@@ -1,0 +1,4 @@
+struct Definition {
+  name: string;
+  sqlType: string;
+}

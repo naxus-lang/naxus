@@ -1,4 +1,5 @@
 """Build a relocatable Apple Silicon SDK. No installer or changes to user config."""
+import argparse
 import gzip
 import hashlib
 import json
@@ -11,6 +12,12 @@ import runpy
 import shutil
 from tempfile import TemporaryDirectory
 
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--local-seed-sdk', type=Path,
+                    help='start from a trusted self-hosted SDK and write a local test archive only')
+seed = parser.parse_args().local_seed_sdk
+if seed:
+    seed = seed.resolve(strict=True)
 ROOT = Path(__file__).resolve().parents[3] / 'compiler'
 os.chdir(ROOT)
 lsp = ROOT.parent / 'tools/lsp'
@@ -121,8 +128,9 @@ pack(archive, files)
 
 # Only the self-hosted SDK goes to out/dist. Keep the Rust seed for
 # regression tests and compare the two self-hosted stages before packaging.
-subprocess.run(['cargo', 'build', '--locked', '--bin', 'naxus'], check=True)
-work = runpy.run_path('scripts/bootstrap/test-stages.py')['main']()
+if not seed:
+    subprocess.run(['cargo', 'build', '--locked', '--bin', 'naxus'], check=True)
+work = runpy.run_path('scripts/bootstrap/test-stages.py')['main'](seed)
 sdk_tools = runpy.run_path('scripts/bootstrap/test-sdk.py')
 with TemporaryDirectory(dir=ROOT/'out') as folder:
     sdk = Path(folder)/'sdk'
@@ -130,11 +138,21 @@ with TemporaryDirectory(dir=ROOT/'out') as folder:
     for source in sdk.rglob('*'):
         if source.is_file():
             files[source.relative_to(sdk).as_posix()] = source
+    # The on-demand Migration entry is a POSIX script. Only this exact
+    # source can be packaged without a Mach-O signature.
+    launcher = sdk/'bin/naxus-migrate'
+    source = ROOT.parent/'cli/migrate/naxus-migrate'
+    if (source.is_symlink() or launcher.is_symlink() or not os.access(launcher, os.X_OK)
+            or launcher.read_bytes() != source.read_bytes() or not source.read_bytes().startswith(b'#!/bin/sh\n')):
+        raise SystemExit('Invalid Migration launcher')
+    subprocess.run(['/bin/sh', '-n', launcher], check=True)
     for binary in (sdk/'bin').iterdir():
-        subprocess.run(['codesign', '--verify', '--strict', binary], check=True)
+        if binary != launcher:
+            subprocess.run(['codesign', '--verify', '--strict', binary], check=True)
     for tool, expected in [('naxus', f'naxus {version} (self-hosted)'), ('naxus-pm', f'pm {version}')]:
         assert subprocess.check_output([sdk/'bin'/tool, '--version'], text=True).strip() == expected
-    shutil.copytree(sdk/'bin', ROOT/'out/self-hosted/bin', dirs_exist_ok=True)
-    release = ROOT/'out/dist'/archive.name
+    if not seed:
+        shutil.copytree(sdk/'bin', ROOT/'out/self-hosted/bin', dirs_exist_ok=True)
+    release = ROOT/'out'/('local-dist' if seed else 'dist')/archive.name
     release.parent.mkdir(exist_ok=True)
     pack(release, files)

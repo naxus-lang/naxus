@@ -1,0 +1,4 @@
+struct PgIndexError {
+  phase: string;
+  offset: int;
+}

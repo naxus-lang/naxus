@@ -14,6 +14,16 @@ struct Client;
 struct Client *nx_web_local_waiter(void);
 void nx_web_wake_local(struct Client *waiter);
 int nx_web_wait(int fd, short events, int64_t until);
+// Request-local native I/O. 1 reads, 2 writes, 3 either. All deadlines
+// are absolute monotonic milliseconds. Cleanup has its own short ceiling.
+int nx_web_wait_io(int fd, int direction, int64_t until);
+int nx_web_wait_cleanup(int fd, int direction, int64_t until);
+void *nx_web_acquire(int64_t slot, int64_t limit, int64_t pending, int64_t until);
+void nx_web_release(void *permit);
+void *nx_web_take(void *permit, const char *key, void *(*open)(const char *),
+                  void (*drop)(void *));
+void nx_web_store(void *permit, void *value);
+int nx_web_waiting(int64_t slot);
 int nx_web_write(const void *p, size_t n);
 int nx_web_read(void *p, size_t n);
 int nx_web_stream(int status);

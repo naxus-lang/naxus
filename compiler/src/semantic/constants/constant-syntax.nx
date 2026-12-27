@@ -1,0 +1,103 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
+
+// Read a declaration in its defining file. An absent child is never a
+// wildcard and a name in an unrelated file is never a fallback.
+class ConstantSyntax {
+  single(g: SourceGraph, f: int, seq: int): int {
+    if (seq < 0) { return -1; }
+    if (g.nodeAt(f, seq).left >= 0) { return -1; }
+    return g.nodeAt(f, seq).right;
+  }
+
+  firstOfTwo(g: SourceGraph, f: int, seq: int): int {
+    if (seq < 0) { return -1; }
+    return this.single(g, f, g.nodeAt(f, seq).left);
+  }
+
+  simple(g: SourceGraph, f: int, ty: int, name: string): boolean {
+    if (ty < 0) { return false; }
+    let item = g.nodeAt(f, ty);
+    if (item.kind != NodeKind.Type) { return false; }
+    if (item.left >= 0) { return false; }
+    if (g.wordAt(f, ty) == name) { return true; }
+    return false;
+  }
+
+  typeFile(g: SourceGraph, f: int, ty: int, first: string, last: string): int {
+    if (ty < 0) { return -1; }
+    let node = g.nodeAt(f, ty);
+    if (node.kind != NodeKind.Type) { return -1; }
+    if (node.left < 0) { return -1; }
+    if (this.simple(g, f, g.nodeAt(f, node.left).right, last) == false) { return -1; }
+    if (first == "") {
+      if (g.nodeAt(f, node.left).left >= 0) { return -1; }
+    } else {
+      if (this.simple(g, f, this.firstOfTwo(g, f, node.left), first) == false) { return -1; }
+    }
+    let file = g.importedFile(f, g.wordAt(f, ty));
+    if (file < 0) { return -1; }
+    let decl = g.nodeAt(file, g.declarationRoot(file));
+    if (decl.kind != NodeKind.Struct) { return -1; }
+    if (decl.right < 0) { return -1; }
+    let prior = g.nodeAt(file, decl.right).left;
+    if (first == "") {
+      if (prior >= 0) { return -1; }
+    } else {
+      if (prior < 0) { return -1; }
+      if (g.nodeAt(file, prior).left >= 0) { return -1; }
+      if (g.wordAt(file, prior) == g.wordAt(file, decl.right)) { return -1; }
+    }
+    return file;
+  }
+
+  namespaceFile(g: SourceGraph, f: int, call: int): int {
+    if (call < 0) { return -1; }
+    let item = g.nodeAt(f, call);
+    if (item.kind != NodeKind.Invoke) { return -1; }
+    if (g.nodeAt(f, item.left).kind != NodeKind.Atom) { return -1; }
+    let name = g.wordAt(f, item.left);
+    if (g.wordAt(f, g.declarationRoot(f)) == name) { return f; }
+    let file = g.importedFile(f, name);
+    if (file < 0) { return -1; }
+    if (g.nodeAt(file, g.declarationRoot(file)).kind != NodeKind.Namespace) { return -1; }
+    return file;
+  }
+
+  method(g: SourceGraph, f: int, name: string): int {
+    let result = -1;
+    for (let p = g.nodeAt(f, g.declarationRoot(f)).left; p >= 0; p = g.nodeAt(f, p).left) {
+      let item = g.nodeAt(f, p).right;
+      if (g.wordAt(f, item) == name) {
+        if (result >= 0) { return -1; }
+        if (g.nodeAt(f, item).kind != NodeKind.Method) { return -1; }
+        result = item;
+      }
+    }
+    return result;
+  }
+
+  allocation(g: SourceGraph, f: int, method: int): int {
+    let block = g.nodeAt(f, method).right;
+    let stmt = this.single(g, f, g.nodeAt(f, block).left);
+    if (stmt < 0) { return -1; }
+    if (g.nodeAt(f, stmt).kind != NodeKind.Return) { return -1; }
+    let expr = g.nodeAt(f, stmt).left;
+    if (expr < 0) { return -1; }
+    if (g.nodeAt(f, expr).kind != NodeKind.New) { return -1; }
+    return expr;
+  }
+
+  literal(g: SourceGraph, f: int, expr: int): string {
+    let node = g.nodeAt(f, expr);
+    if (node.kind != NodeKind.Atom) { return ""; }
+    let token = g.tokenAt(f, node.token).kind;
+    if (token == TokenKind.Integer) { return "int"; }
+    if (token == TokenKind.Number) { return "double"; }
+    if (token == TokenKind.StringLiteral) { return "string"; }
+    if (token == TokenKind.True) { return "boolean"; }
+    if (token == TokenKind.False) { return "boolean"; }
+    return "";
+  }
+}

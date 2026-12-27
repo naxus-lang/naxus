@@ -131,7 +131,10 @@ object MemberTable {
           if (item.typeName != "int") {
             if (item.typeName != "handle:IoFile") {
               if (item.typeName.startsWith("List:") == false) {
-                if (item.typeName != "string") {
+                let text = false;
+                if (item.typeName == "string") { text = true; }
+                if (item.typeName == "decimal") { text = true; }
+                if (text == false) {
                   if (this.scalarField(members, item.typeName) == false) {
                     if (kind.startsWith("Object:") == false) {
                       if (kind.contains("$") == false) {
@@ -201,6 +204,9 @@ object MemberTable {
     if (ty == "void") { return "void"; }
     if (ty == "i32") { return "i32"; }
     if (ty == "u64") { return "i64"; }
+    if (ty == "int") { return "i64"; }
+    if (ty == "u32") { return "i32"; }
+    if (ty.startsWith("Pointer:")) { return "ptr"; }
     if (ty.startsWith("C:")) { return "ptr"; }
     if (this.pointee(ty) != "") { return "ptr"; }
     if (this.member(members, "layout:c", ty) < 0) { return ""; }
@@ -266,7 +272,7 @@ object MemberTable {
     if (kind == "Observable:int") { return false; }
     if (kind == "Subscription:int") { return false; }
     if (kind.startsWith("C:")) { return false; }
-    if (kind == "Pointer:int") { return false; }
+    if (kind.startsWith("Pointer:")) { return false; }
     if (op == "threads:join") { return false; }
     if (op == "region:map") { return false; }
     if (op == "region:list") { return false; }

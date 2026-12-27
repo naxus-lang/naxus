@@ -1,0 +1,69 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { LocalScope } from '../local-scope.nx';
+import { Member } from '../member.nx';
+import { MemberTable } from '../member-table.nx';
+
+object ConstantAccess {
+  private index: int;
+
+  // A constant can be qualified or named by a block-local alias. Never
+  // interpret a field of an ordinary local as a namespace member.
+  path(at: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable,
+      members: List<Member>, out: List<CheckedValue>): string {
+    let node = nodes[at];
+    if (node.kind == NodeKind.Atom) {
+      let slot = scope.lookup(syntax.word(nodes, at));
+      if (slot < 0) { return ""; }
+      let kind = out[slot].typeName;
+      if (kind.startsWith("const:")) { return kind.substring(6, kind.length()); }
+      return "";
+    }
+    if (node.kind != NodeKind.Field) { return ""; }
+    if (nodes[node.left].kind != NodeKind.Atom) { return ""; }
+    let receiver = syntax.word(nodes, node.left);
+    if (scope.lookup(receiver) != -1) { return ""; }
+    let field = table.member(members, "namespace:" + receiver, syntax.word(nodes, at));
+    if (field < 0) { return ""; }
+    return members[field].typeName;
+  }
+
+  alias(nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable,
+      members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let name = this.path(nodes[this.index].right, nodes, syntax, scope, table, members, out);
+    if (name == "") { return -2; }
+    if (nodes[this.index].left >= 0) { return syntax.fail(nodes, this.index, "unexpected constant alias annotation"); }
+    let slot = ops.emit(out, "const:" + name, "type argument", -1, -1);
+    return scope.bind(syntax.word(nodes, this.index), slot);
+  }
+
+  read(nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable,
+      members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    let base = nodes[index].left;
+    let path = this.path(base, nodes, syntax, scope, table, members, out);
+    if (path == "") {
+      if (nodes[base].kind == NodeKind.Field) {
+        path = this.path(nodes[base].left, nodes, syntax, scope, table, members, out);
+        if (path != "") { path = path + "." + syntax.word(nodes, base); }
+      }
+    }
+    if (path == "") {
+      if (this.path(index, nodes, syntax, scope, table, members, out) == "") { return -2; }
+      return syntax.fail(nodes, index, "cannot use a namespace constant as a runtime value");
+    }
+    let field = table.member(members, "scalar:" + path, syntax.word(nodes, index));
+    if (field < 0) { return syntax.fail(nodes, index, "expected a constant scalar field"); }
+    let literal = members[field].typeName;
+    let split = literal.indexOf(":");
+    let ty = literal.substring(0, split);
+    let raw = literal.substring(split + 1, literal.length());
+    if (ty == "int") { return ops.atom(TokenKind.Integer, raw, "", scope, out); }
+    if (ty == "string") { return ops.atom(TokenKind.StringLiteral, raw, "", scope, out); }
+    return ops.emit(out, ty, raw, -1, -1);
+  }
+}

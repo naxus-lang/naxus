@@ -83,7 +83,11 @@ pub fn file(file: &SourceFile) -> Supported {
         FileDecl::Extern {
             resources,
             functions,
+            transfers,
         } => {
+            if !transfers.is_empty() {
+                return Err("native transfer");
+            }
             for (name, attr) in resources {
                 decorators(std::slice::from_ref(attr))?;
                 println!("extern type {name}");

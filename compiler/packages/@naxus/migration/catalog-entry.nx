@@ -1,0 +1,12 @@
+// Columns store type, nullability and default. Indexes store ordered columns.
+// Foreign keys store source column, referenced table and referenced column.
+// A nonempty extra is opaque and must never be used as SQL.
+struct CatalogEntry {
+  kind: string;
+  table: string;
+  name: string;
+  first: string;
+  second: string;
+  third: string;
+  extra: string;
+}

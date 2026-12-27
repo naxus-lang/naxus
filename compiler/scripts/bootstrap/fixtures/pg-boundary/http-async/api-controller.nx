@@ -1,0 +1,38 @@
+import { Controller, Get, Post, HttpRequest, HttpResponse } from '@naxus/http';
+import { nx_web_waiting } from '@naxus/http/request-io';
+import { PgRequest } from '@naxus/orm/async/pg-request';
+
+@Controller("/api")
+class ApiController {
+  constructor(private db: PgRequest) {}
+
+  @Get("/health")
+  health() { return Http.ok("ok"); }
+
+  @Get("/queue")
+  queue() {
+    let count = int(nx_web_waiting(0));
+    if (count == 0) { return Http.ok("empty"); }
+    if (count == 1) { return Http.ok("one"); }
+    if (count == 2) { return Http.ok("full"); }
+    return Http.badRequest("unexpected");
+  }
+
+  @Post("/save")
+  async save(req: HttpRequest) {
+    req.signal.throwIfAborted();
+    let info = "host=/private/naxus-test-socket dbname=postgres user=postgres application_name=nx_async";
+    if (req.body == "other-settings") { info = info + " application_name=wrong"; }
+    let sql = "INSERT INTO commands(note) VALUES ($1)";
+    let ms = 10000;
+    if (req.body == "timeout") { ms = 150; }
+    if (req.body == "unknown") { ms = 200; }
+    let acquire = 2400;
+    if (req.body == "expire") { acquire = 180; }
+    let result = this.db.execute(info, 2, 2, acquire, ms, sql, req.body);
+    if (result == "busy") { return new HttpResponse { status: 503.0, body: result, contentType: "" }; }
+    if (result == "cancelled") { return new HttpResponse { status: 503.0, body: result, contentType: "" }; }
+    if (result != "committed") { return new HttpResponse { status: 500.0, body: result, contentType: "" }; }
+    return Http.ok(result);
+  }
+}

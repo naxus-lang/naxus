@@ -1,0 +1,126 @@
+import { SchemaChecks } from '@naxus/schema/schema-checks';
+import { SchemaColumn } from '@naxus/schema/schema-column';
+import { RowTypes } from '@naxus/schema/row-types';
+import { PgSql } from '@naxus/orm/pg-sql';
+
+// All names have passed SchemaChecks.identifier. Quote each component,
+// including aliases. Single quotes delimit the generated Naxus literals.
+class PgShape {
+  constructor(private checks: SchemaChecks, private rows: RowTypes) {}
+
+  typeName(name: string): boolean {
+    if (this.checks.identifier(name) == false) { return false; }
+    if (name.contains("_")) { return false; }
+    return "ABCDEFGHIJKLMNOPQRSTUVWXYZ".contains(name.substring(0, 1));
+  }
+
+  output(fields: List<SchemaColumn>, name: string): boolean {
+    if (this.checks.identifier(name) == false) { return false; }
+    if (name.contains("__")) { return false; }
+    for (let j = 0; j < fields.length(); j = j + 1) {
+      if (fields[j].name == name) { return false; }
+    }
+    return true;
+  }
+
+  // For direct SQL the application declares a row without supplying SQL to
+  // this generator. The server must still return this shape for empty results.
+  direct(directory: string, name: string, fields: List<SchemaColumn>): boolean {
+    if (this.typeName(name) == false) { return false; }
+    if (fields.length() == 0) { return false; }
+    let seen = new List<SchemaColumn> {};
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let c = fields[i];
+      if (this.output(seen, c.name) == false) { return false; }
+      if (this.oid(c) == "") { return false; }
+      seen.add(c);
+    }
+    this.write(directory, name, fields, "");
+    return true;
+  }
+
+  write(directory: string, name: string, fields: List<SchemaColumn>, method: string): void {
+    let row = name + "Row";
+    let record = "struct " + row + " {|";
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let c = fields[i];
+      record = record + "  " + c.name + ": " + this.native(c) + ";|";
+      if (c.nullable) { record = record + "  " + c.name + "__null: boolean;|"; }
+    }
+    this.rows.source(directory + "/" + this.rows.stem(row) + ".nx", record + "}|");
+    let code = this.header(name, row, "index: int") + this.reader(row, fields) + method +
+      "  next(d: PgData): " + row + " {|    let item = this.read(d, this.index);|    this.index = this.index + 1;|    return item;|  }|}|";
+    this.rows.source(directory + "/" + this.rows.stem(name) + ".nx", code);
+  }
+
+  quote(name: string): string { return '"' + name + '"'; }
+
+  ref(owner: string, name: string): string {
+    return this.quote(owner) + "." + this.quote(name);
+  }
+
+  literal(text: string): string { return "'" + text + "'"; }
+
+  header(type: string, row: string, state: string): string {
+    return "import { PgData } from '@naxus/orm/pg-data';|" +
+      "import { PgSql } from '@naxus/orm/pg-sql';|" +
+      "import { " + row + " } from './" + this.rows.stem(row) + ".nx';|" +
+      "object " + type + " {|  private " + state + ";|";
+  }
+
+  native(c: SchemaColumn): string {
+    if (c.sql == "bigint") { return "int"; }
+    if (c.sql == "boolean") { return "boolean"; }
+    return this.rows.nativeType(c);
+  }
+
+  bind(c: SchemaColumn, value: string, missing: string): string {
+    let expr = value;
+    if (this.native(c) == "int") { expr = "sql.integer(" + value + ")"; }
+    if (c.sql == "text[]") { expr = "sql.array(" + value + ")"; }
+    return "sql.bind(" + this.literal(c.sql) + ", " + expr + ", " + missing + ")";
+  }
+
+  oid(c: SchemaColumn): string {
+    if (c.sql == "integer") { return "23"; }
+    if (c.sql == "bigint") { return "20"; }
+    if (c.sql == "timestamp(3)") { return "1114"; }
+    if (c.sql == "text[]") { return "1009"; }
+    if (c.sql == "text") { return "25"; }
+    if (c.sql == "boolean") { return "16"; }
+    if (c.sql == "numeric") { return "1700"; }
+    return "";
+  }
+
+  // Check the requested decoder as well as the server result. This protects
+  // callers who accidentally use two different generated queries on one data object.
+  reader(row: string, fields: List<SchemaColumn>): string {
+    let sql = new PgSql { args: new List<string> {} };
+    let expect = "  expect(d: PgData): void {|";
+    let read = "  read(d: PgData, index: int): " + row + " {|";
+    read = read + "    d.checkWidth(" + sql.integer(fields.length()) + ");|";
+    let body = "    return new " + row + " {|";
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let c = fields[i];
+      let col = sql.integer(i);
+      let name = this.literal(c.name);
+      let nullable = "false";
+      if (c.nullable) { nullable = "true"; }
+      let signature = name + ", " + this.oid(c) + ", " + nullable;
+      read = read + "    d.checkColumn(" + col + ", " + signature + ");|";
+      let cell = "d.cell(index, " + col + ")";
+      let expr = cell + ".text";
+      if (c.sql == "boolean") { expr = cell + ".flag"; }
+      if (this.native(c) == "int") { expr = cell + ".integer"; }
+      if (c.sql == "text[]") {
+        expr = "d.strings(index, " + col + ")";
+        expect = expect + "    d.expectStrings(" + name + ", " + nullable + ");|";
+      } else {
+        expect = expect + "    d.expect(" + signature + ");|";
+      }
+      body = body + "      " + c.name + ": " + expr + ",|";
+      if (c.nullable) { body = body + "      " + c.name + "__null: " + cell + ".missing,|"; }
+    }
+    return expect + "  }|" + read + body + "    };|  }|";
+  }
+}

@@ -1,0 +1,3 @@
+struct TagRow {
+  tags: List<string>;
+}

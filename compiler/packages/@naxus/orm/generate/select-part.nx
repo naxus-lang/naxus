@@ -1,0 +1,7 @@
+// Query declarations are build inputs, never populated from HTTP strings.
+struct SelectPart {
+  kind: string;
+  source: string;
+  name: string;
+  value: string;
+}

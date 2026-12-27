@@ -1,0 +1,6 @@
+struct PgColumn {
+  name: string;
+  oid: int;
+  strings: boolean;
+  nullable: boolean;
+}

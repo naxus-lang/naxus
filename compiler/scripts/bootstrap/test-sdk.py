@@ -95,7 +95,21 @@ def build_browser_tool(sdk, tool):
                         "-liconv", "-o", sdk / f"bin/naxus-{tool}"], check=True)
 
 
+def install_migration(sdk):
+    # Compile only on use. Ordinary SDK tools do not require libpq.
+    source = ROOT.parent / "cli/migrate"
+    dest = sdk / "lib/migrate"
+    dest.mkdir(exist_ok=True)
+    for f in source.glob("*.nx"):
+        shutil.copy2(f, dest / f.name)
+    (dest / "native").mkdir(exist_ok=True)
+    for name in ("host.nx", "bootstrap-ffi.nx"):
+        shutil.copy2(ROOT / "src/native" / name, dest / "native" / name)
+    shutil.copy2(source / "naxus-migrate", sdk / "bin/naxus-migrate")
+
+
 def build_tools(sdk):
+    install_migration(sdk)
     binary = sdk / "bin"
     driver = binary / "naxus-compiler"
     shutil.copy2(binary / "naxus", driver)

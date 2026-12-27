@@ -1,0 +1,9 @@
+struct PgCell {
+  text: string;
+  integer: int;
+  flag: boolean;
+  number: double;
+  missing: boolean;
+  start: int;
+  count: int;
+}

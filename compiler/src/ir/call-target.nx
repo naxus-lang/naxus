@@ -1,0 +1,16 @@
+// Method references in the checked stream. Observer callbacks are inline,
+// while scheduled tasks and error handlers carry the selected symbol.
+class CallTarget {
+  symbol(op: string): string {
+    if (op.startsWith("request:")) { return op.substring(8, op.length()); }
+    if (op.startsWith("invoke:")) { return op.substring(7, op.length()); }
+    if (op.startsWith("borrow:")) { return op.substring(7, op.length()); }
+    if (op.startsWith("action:")) { return op.substring(7, op.length()); }
+    if (op.startsWith("select:")) { return op.substring(7, op.length()); }
+    if (op.startsWith("sample:")) { return op.substring(7, op.length()); }
+    if (op.startsWith("listen:")) { return op.substring(7, op.length()); }
+    if (op.startsWith("task:add:")) { return op.substring(9, op.length()); }
+    if (op.startsWith("recover:")) { return op.substring(8, op.length()); }
+    return "";
+  }
+}

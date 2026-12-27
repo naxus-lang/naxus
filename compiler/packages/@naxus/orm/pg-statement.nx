@@ -1,0 +1,16 @@
+struct PgStatement {
+  sql: string;
+  size: int;
+  first: string;
+  second: string;
+  v3: string;
+  v4: string;
+  v5: string;
+  v6: string;
+  v7: string;
+  v8: string;
+  v9: string;
+  v10: string;
+  protocol: string;
+  nulls: int;
+}

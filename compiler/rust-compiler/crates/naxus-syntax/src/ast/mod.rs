@@ -61,6 +61,10 @@ pub enum FileDecl {
     Extern {
         resources: Vec<(String, Decorator)>,
         functions: Vec<FunctionAst>,
+        /// Only the self-hosted Native compiler implements transfer of ownership.
+        /// Keep these declarations separate from the ordinary C ABI.
+        #[cfg_attr(feature = "serialization", serde(default))]
+        transfers: Vec<(FunctionAst, Decorator)>,
     },
 }
 

@@ -1,0 +1,312 @@
+"""Compare generated SQL, nominal types and real results on a private PostgreSQL cluster."""
+from http.client import HTTPConnection
+from pathlib import Path
+from runpy import run_path
+from shutil import copytree
+from tempfile import TemporaryDirectory
+import os
+import socket
+import subprocess
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+PG = run_path(str(ROOT / 'scripts/test-web-pg.py'))
+SOURCE = Path(__file__).parent / 'fixtures/pg-queries'
+DDL = """
+CREATE SCHEMA "Order";
+CREATE TABLE "Order"."Shelf"(id int PRIMARY KEY, caption text NOT NULL UNIQUE,
+    parent int REFERENCES "Order"."Shelf" ON DELETE CASCADE ON UPDATE CASCADE);
+CREATE TABLE "Order"."Book"(id serial PRIMARY KEY, label text NOT NULL,
+    shelf int NOT NULL REFERENCES "Order"."Shelf" ON DELETE CASCADE ON UPDATE CASCADE,
+    notes text, keywords text[], added timestamp(3) NOT NULL DEFAULT CURRENT_TIMESTAMP);
+CREATE UNIQUE INDEX book_code ON "Order"."Book"(shelf,label);
+CREATE INDEX labels ON "Order"."Book"(label);
+CREATE TABLE "Order"."Credit"(owner int, book int, PRIMARY KEY(owner,book));
+CREATE TABLE widths(result text PRIMARY KEY);
+CREATE ROLE reader LOGIN;
+ALTER ROLE reader SET log_statement = 'all';
+GRANT USAGE ON SCHEMA "Order" TO reader;
+GRANT SELECT ON ALL TABLES IN SCHEMA "Order" TO reader;
+INSERT INTO "Order"."Shelf" VALUES(1,'A',NULL),(2,'B',NULL),(3,'C',4),(4,'D',NULL);
+INSERT INTO "Order"."Book"(label,shelf) VALUES('b',3),('a',3),('c',1);
+"""
+RETURN = ' RETURNING "id", "label", "shelf", "notes", "keywords", "added"'
+INSERT = 'INSERT INTO "Order"."Book" ("label", "shelf") VALUES ($1::text, $2::integer)'
+CONFLICT = ' ON CONFLICT ("shelf", "label") DO '
+CREDIT = ('INSERT INTO "Order"."Credit" ("owner", "book") VALUES ($1::integer, $2::integer)'
+          ' ON CONFLICT ("owner", "book") DO NOTHING RETURNING "owner", "book"')
+FIND = ('SELECT "b"."label" AS "title", "s"."caption" AS "location", "p"."caption" AS "parent"'
+        ' FROM "Order"."Book" AS "b" INNER JOIN "Order"."Shelf" AS "s" ON "b"."shelf" = "s"."id"'
+        ' LEFT JOIN "Order"."Shelf" AS "p" ON "s"."parent" = "p"."id"'
+        ' WHERE "s"."id" >= $1::integer AND "b"."label" = $2::text')
+CASES = {
+    'insert': ('INSERT INTO "Order"."Book" ("label", "shelf", "notes", "keywords", "added")'
+               ' VALUES ($1::text, $2::integer, $3::text, $4::text[], $5::timestamp(3))' + RETURN),
+    'read-key': ('SELECT "id", "label", "shelf", "notes", "keywords", "added" FROM "Order"."Book"'
+                 ' WHERE "shelf" = $1::integer AND "label" = $2::text'),
+    'batch': 'SELECT "owner", "book" FROM "Order"."Credit" WHERE "owner" = $1::integer AND "book" = $2::integer',
+    'widths': '',
+    'duplicate': 'duplicate/23505',
+    'ignore': INSERT + CONFLICT + 'NOTHING' + RETURN,
+    'upsert': INSERT + CONFLICT + 'UPDATE SET "notes" = $3::text' + RETURN,
+    'update': ('UPDATE "Order"."Book" SET "notes" = NULL::text, "keywords" = $1::text[]'
+               ' WHERE "shelf" = $2::integer AND "label" = $3::text' + RETURN),
+    'clear': ('UPDATE "Order"."Book" SET "keywords" = NULL::text[]'
+              ' WHERE "shelf" = $1::integer AND "label" = $2::text' + RETURN),
+    'undo': 'rolled-back/',
+    'remove': 'DELETE FROM "Order"."Book" WHERE "shelf" = $1::integer AND "label" = $2::text' + RETURN,
+    'credit': CREDIT, 'again': CREDIT, 'prepare': '',
+    'direct': 'SELECT $1::numeric AS price, true AS ok, $2::text[] AS tags',
+    'direct-name': 'column/', 'direct-type': 'column/', 'direct-null': 'null/', 'direct-element': 'element/',
+    'read-page': ('WITH "__page" AS (SELECT "s".* FROM "Order"."Shelf" AS "s" ORDER BY "s"."caption" DESC,'
+                  ' "s"."id" LIMIT $1::bigint OFFSET $2::bigint) SELECT "s"."id" AS "number",'
+                  ' "s"."caption" AS "caption", "b"."label" AS "title", "b"."id" AS "bookId"'
+                  ' FROM "__page" AS "s" LEFT JOIN "Order"."Book" AS "b" ON "s"."id" = "b"."shelf"'
+                  ' ORDER BY "s"."caption" DESC, "s"."id", "b"."label" ASC'),
+    'read-find': FIND, 'read-empty': FIND,
+    'read-stats': ('SELECT "b"."shelf" AS "shelf", count("b"."id") AS "copies", sum("b"."id") AS "total"'
+                   ' FROM "Order"."Book" AS "b" GROUP BY "b"."shelf" HAVING count(*) > $1::bigint'
+                   ' ORDER BY "b"."shelf" ASC'),
+    'read-count': ('SELECT count("s"."id") AS "occupied" FROM "Order"."Shelf" AS "s"'
+                   ' WHERE EXISTS (SELECT 1 FROM "Order"."Book" AS "__match" WHERE "s"."id" = "__match"."shelf")'
+                   ' AND "s"."id" > $1::integer'),
+}
+CONTROLLER = """import { Controller, Post, HttpRequest } from '@naxus/http';
+import { Queries } from './queries.nx';
+@Controller("/api")
+class ApiController {
+  constructor(private queries: Queries) {}
+  @Post("/check")
+  async check(req: HttpRequest) {
+    let result = this.queries.check(req.body);
+    return Http.ok(result);
+  }
+}
+"""
+
+
+def compile_app(sdk, flags, root, src, out):
+    subprocess.run([sdk/'bin/naxus-compiler', 'build', src, sdk, out, *flags], cwd=root, check=True, timeout=60)
+    return root / out / 'naxus'
+
+
+def generate(sdk, flags, root):
+    out = root / 'generated'
+    out.mkdir()
+    app = compile_app(sdk, flags, root, SOURCE/'main.nx', 'generator')
+    subprocess.run([app], cwd=root, check=True, stdout=subprocess.DEVNULL, timeout=15)
+    assert 'PQconnect' not in (root/'generator/main.ll').read_text()
+    assert 'title__null: boolean' in (out/'shelves-row.nx').read_text()
+    assert 'bookId__null: boolean' in (out/'shelves-row.nx').read_text()
+    assert 'location__null' not in (out/'find-book-row.nx').read_text()
+    assert 'total__null: boolean' in (out/'stats-row.nx').read_text()
+    assert 'copies: int' in (out/'stats-row.nx').read_text()
+    assert 'ignore_caption(' in (out/'shelf-query.nx').read_text()
+    return out
+
+
+def triple_page(sdk, flags, root):
+    # Keep id unique for the foreign keys, but use all three fields for paging.
+    source = (SOURCE/'main.nx').read_text().replace(
+        'keys.add(this.schema.key("Shelf", "shelf_pk", "primary", "id", ""));',
+        '''columns.add(this.schema.column("Shelf", "aisle", "integer", false, ""));
+    keys.add(this.schema.key("Shelf", "shelf_id", "unique", "id", ""));
+    keys.add(this.schema.key("Shelf", "shelf_pk", "primary", "id", "caption", "aisle"));''')
+    for include in (False, True):
+        page = root/('triples' if include else 'partial')
+        out = page/'generated'
+        out.mkdir(parents=True)
+        entry = page/'main.nx'
+        field = 'page.add(this.select.field("s", "aisle", "aisle"));' if include else ''
+        entry.write_text(source.replace('page.add(this.select.page());', field + 'page.add(this.select.page());'))
+        exe = compile_app(sdk, flags, page, entry, 'all' if include else 'missing')
+        result = subprocess.run([exe], cwd=page, capture_output=True, timeout=15)
+        assert result.returncode == (0 if include else 3), result
+        assert (out/'shelves.nx').exists() == include
+    query = (out/'shelves.nx').read_text()
+    assert query.count('"s"."id", "s"."caption", "s"."aisle"') == 2
+    assert 'let key2 = d.cell(start, 4).text;' in query and 'd.cell(i, 4).text != key2' in query
+    assert 'select_id__caption__aisle(' in (out/'shelf-query.nx').read_text()
+    print('triple parent key required in projection, ordering and row boundaries')
+
+
+def invalid_plans(sdk, root):
+    source = (SOURCE/'main.nx').read_text()
+    for i, (old, new, status) in enumerate([
+        ('"s", "books", "b", true', '"s", "books", "b", false', 3),
+        ('"s", "books", "b", true', '"s", "missing", "b", true', 3),
+        ('"s", "books", "b", true', '"s", "books", "s", true', 3),
+        ('"s", "id", "number"', '"s", "parent", "number"', 3),
+        ('"s", "id", "number"', '"s", "id", "title"', 3),
+        ('"b", "label", "title"', '"b", "label", "bad name"', 3),
+        ('"s", "caption", "caption"', '"s", "label", "caption"', 3),
+        ('"b", "label", "="', '"b", "label", "= x"', 4),
+        ('"b", "id", "total"', '"b", "label", "total"', 5),
+        ('"b", "shelf", false', '"b", "label", false', 5),
+        ('"price", "numeric"', '"price", "unsupported"', 7),
+    ]):
+        work = root/f'invalid{i}'
+        (work/'generated').mkdir(parents=True)
+        assert old in source
+        (work/'main.nx').write_text(source.replace(old, new))
+        gen = compile_app(sdk, [], work, work/'main.nx', 'program')
+        result = subprocess.run([gen], cwd=work, text=True, capture_output=True, timeout=15)
+        assert result.returncode == status, (new, result)
+        name = {3: 'shelves', 4: 'find-book', 5: 'stats', 7: 'offer'}[status]
+        assert not (work/'generated'/f'{name}.nx').exists()
+    print('11 invalid declarations rejected before query output', flush=True)
+
+
+def check_types(sdk, root, entry, fixture, program):
+    for old, new, reason in [
+        ('ignore_owner__book', 'ignore_owner', 'unresolved method'),
+        ('ignore_owner__book', 'ignore_book', 'unresolved method'),
+        ('ignore_shelf__label', 'ignore_label', 'unresolved method'),
+        ('upsert_shelf__label', 'upsert_shelf', 'unresolved method'),
+        ('ignore_shelf__label', 'ignore_notes', 'unresolved method'),
+        ('ignore_owner__book(d, credit)', 'ignore_owner__book(d, row)', 'BookInsert'),
+        ('bind(d, 1, label)', 'bind(d, label, 1)', 'String'),
+        ('bind(d, 2, 1)', 'bind(d, 2)', 'no matching overload'),
+        ('.read(d, i).caption', '.read(d, i).shelf', 'unknown field'),
+        ('found.location != "C"', 'found.location__null', 'unknown field'),
+        ('group.copies != 2', 'group.copies__null', 'unknown field'),
+    ]:
+        assert old in program
+        fixture.write_text(program.replace(old, new))
+        result = subprocess.run([sdk/'bin/naxus-compiler', 'compile', entry, sdk/'packages', 'bad.ll'],
+                                cwd=root, text=True, capture_output=True, timeout=30)
+        assert result.returncode == 1 and reason in result.stdout + result.stderr, (new, result)
+        assert not (root/'bad.ll').exists()
+        print('rejected', new, reason)
+    fixture.write_text(program)
+
+
+def build(sdk, flags, root, generated, workers, port):
+    src = root/'src'
+    code = (SOURCE/'queries.nx').read_text().replace('host=/private/naxus-test-socket ', '')
+    if workers:
+        copytree(ROOT/'examples/web', src)
+        code = code.replace('PgSync', 'PgAsync').replace('orm/pg-sync', 'orm/async/pg-async')
+        code = code.replace('run(d, schema, rollback)', 'run(d, schema, rollback, 2, 2, 2000, 2000)')
+        (src/'api-controller.nx').write_text(CONTROLLER)
+        for file, old, new in [('main', 'listen(19084)', f'listen({port})'),
+                               ('http-config', 'limits(4,', f'limits({workers},')]:
+            path = src / (file + '.nx')
+            assert old in path.read_text()
+            path.write_text(path.read_text().replace(old, new))
+    else:
+        src.mkdir()
+        (src/'main.nx').write_text("""import { Queries } from './queries.nx';
+class App {
+  constructor(private queries: Queries) {}
+  run() {
+""" + ''.join(f'    console.log(this.queries.check("{key}"));\n' for key in CASES) +
+            '    return 0.0;\n  }\n}\n')
+    copytree(generated, src/'generated')
+    fixture = src/'queries.nx'
+    fixture.write_text(code)
+    app = compile_app(sdk, flags, root, src/'main.nx', 'out')
+    ir = (root/'out/main.ll').read_text()
+    for symbol in ('PQsendPrepare', 'PQsendQueryPrepared', 'PQclear', 'PQfinish'):
+        assert '@' + symbol + '(' in ir
+    for symbol in ('nxpq_run', 'nx_app_select', 'nx_app_begin', 'PgSchema', 'PgQueries', 'PgShape'):
+        assert symbol not in ir
+    if not workers:
+        check_types(sdk, root, src/'main.nx', fixture, code)
+        # Trigger the guard before a connection can be acquired. A missing guard
+        # returns "unexpected" and leaves the probe with a zero exit status.
+        entry = src/'main.nx'
+        setup = entry.read_text().split('    console.log(')[0]
+        for key in ('too-many', 'empty-update', 'bad-mode'):
+            entry.write_text(setup + f'    console.log(this.queries.check("{key}"));\n    return 0.0;\n  }}\n}}\n')
+            probe = compile_app(sdk, flags, root, entry, key)
+            result = subprocess.run([probe], cwd=root, capture_output=True, text=True, timeout=5)
+            assert result.returncode > 0 and 'unhandled error' in result.stderr + result.stdout, result
+        print('parameter limit, empty update and invalid returning mode rejected before connection', flush=True)
+    return app
+
+
+def http(app, root, env, sql, port):
+    server = subprocess.Popen([app], env=env, cwd=root)
+    try:
+        def send(key):
+            conn = HTTPConnection('127.0.0.1', port, timeout=6)
+            try:
+                conn.request('POST', '/api/check', key)
+                reply = conn.getresponse()
+                value = reply.read().decode()
+                assert reply.status == 200, (key, reply.status, value)
+                return value
+            finally:
+                conn.close()
+
+        def ready():
+            assert server.poll() is None
+            try:
+                with socket.create_connection(('127.0.0.1', port), timeout=1):
+                    return True
+            except ConnectionRefusedError:
+                return False
+
+        PG['eventually'](ready)
+        for key, want in CASES.items():
+            got = send(key)
+            assert got == want, (key, got, want)
+        sql('GRANT UPDATE(id) ON "Order"."Book" TO reader')
+        assert send('read-count') == 'denied/'
+        sql('REVOKE UPDATE(id) ON "Order"."Book" FROM reader')
+        assert send('read-count') == CASES['read-count']
+    finally:
+        server.terminate()
+        server.wait(timeout=5)
+
+
+def verify(sdk, flags, root):
+    generated = generate(sdk, flags, root)
+    triple_page(sdk, flags, root)
+    if not flags:
+        invalid_plans(sdk, root)
+    with PG['cluster'](52544) as (env, sql):
+        sql(DDL)
+        log = Path(env['PGHOST'])/'server.log'
+        print('queries', sql('SHOW server_version'), flags, flush=True)
+        for workers in (0, 1, 4):
+            work = root/str(workers)
+            work.mkdir()
+            sql('TRUNCATE "Order"."Credit", widths')
+            with socket.socket() as reserve:
+                reserve.bind(('127.0.0.1', 0))
+                port = reserve.getsockname()[1]
+                app = build(sdk, flags, work, generated, workers, port)
+            if workers:
+                http(app, work, env, sql, port)
+            else:
+                lines = subprocess.check_output([app], env=env, cwd=work, text=True, timeout=20).splitlines()
+                assert len(lines) == len(CASES), lines
+                for key, got in zip(CASES, lines):
+                    assert got == CASES[key], (key, got, CASES[key])
+            PG['eventually'](lambda: sql("SELECT count(*) FROM pg_stat_activity WHERE application_name='nx_queries'") == '0')
+            assert sql('SELECT * FROM "Order"."Credit" ORDER BY owner,book') == '1|6\n1|7\n3|5\n5|8'
+            assert sql('SELECT count(*) FROM "Order"."Book"') == '3'
+            expected_widths = [''.join(str(j) for j in range(1, n+1)) for n in range(11)]
+            assert sql("SELECT string_agg(result, ',' ORDER BY length(result)) FROM widths") == ','.join(expected_widths)
+            # Each mode must execute exactly one page statement, even with multiple children.
+            expected = (0, 1, 4).index(workers) + 1
+            statements = log.read_text()
+            assert statements.count('execute <unnamed>: ' + CASES['read-page']) == expected
+            # One application statement per successful read. The checkout policy
+            # query and transaction setup are counted separately.
+            executed = [line.split('execute <unnamed>: ')[1] for line in statements.splitlines()
+                        if 'execute <unnamed>: ' in line and '"Order".' in line]
+            reads = [v for k, v in CASES.items() if k.startswith('read-')]
+            assert executed == reads + (reads + [CASES['read-count']]) * (expected - 1), executed
+            print('workers', workers, len(CASES), 'query cases, one page SQL, two parents, three rows, release OK', flush=True)
+
+
+if __name__ == '__main__':
+    if not __debug__:
+        raise SystemExit('requires assertions')
+    sdk = Path(sys.argv[1]).resolve(strict=True)
+    os.environ['NAXUS_SDK'] = str(sdk)
+    with TemporaryDirectory() as tmp:
+        verify(sdk, sys.argv[2:], Path(tmp).resolve())

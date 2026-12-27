@@ -8,7 +8,7 @@ import { Emitter } from '../codegen/llvm/emitter.nx';
 class TestBuild {
   constructor(private numbers: Numbers, private host: Host, private files: Files, private native: NativeBuild, private emitter: Emitter) {}
 
-  generate(sdk: string, dir: string, level: int, flags: string, values: List<CheckedValue>, result: int): int {
+  probes(dir: string, flags: string, values: List<CheckedValue>): void {
     if (flags.contains("coverage")) {
       let probes = "";
       for (let i = 0; i < values.length(); i = i + 1) {
@@ -16,8 +16,13 @@ class TestBuild {
         if (op.startsWith("method:")) { probes = probes + this.numbers.decimal(i) + " " + op + this.host.line(); }
       }
       this.files.writeText(dir + "/probes", probes);
-      return this.native.generate(sdk, dir, level, this.emitter.covered(values, result), values, "|" + sdk + "/runtime/naxus_test.c");
     }
-    return this.native.generate(sdk, dir, level, this.emitter.emit(values, result), values, "|" + sdk + "/runtime/naxus_test.c");
+  }
+
+  generate(sdk: string, dir: string, level: int, flags: string, values: List<CheckedValue>, result: int, options: List<string>): int {
+    if (flags.contains("coverage")) {
+      return this.native.generate(sdk, dir, level, this.emitter.covered(values, result), values, "|" + sdk + "/runtime/naxus_test.c", options);
+    }
+    return this.native.generate(sdk, dir, level, this.emitter.emit(values, result), values, "|" + sdk + "/runtime/naxus_test.c", options);
   }
 }

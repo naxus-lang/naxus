@@ -1,0 +1,24 @@
+import { nx_web_take, nx_web_store } from './resource-ffi.nx';
+import { nx_web_now, nx_web_wait_io, nx_web_acquire } from '@naxus/http/request-io';
+
+class Permit {
+  check(divisor: int): string {
+    let end = nx_web_now() + 200;
+    let expired = nx_web_acquire(1, 1, 0, nx_web_now());
+    if (expired != null) { return "expired"; }
+    let first = nx_web_acquire(1, 1, 0, end);
+    if (first == null) { return "unavailable"; }
+    let duplicate = nx_web_acquire(1, 1, 0, end);
+    if (duplicate != null) { return "overlap"; }
+    if (int(nx_web_wait_io(CInt(-1), CInt(1), end)) == 0) { return "invalid fd"; }
+    let msg = nx_web_take(first, "ok");
+    if (msg == null) { return "missing"; }
+    let again = nx_web_take(first, "ok");
+    if (again != null) { return "overlap"; }
+    let copy = "";
+    unsafe { copy = cCopyOwned(msg); }
+    if (1 / divisor != 1) { return "wrong"; }
+    nx_web_store(first, msg);
+    return copy;
+  }
+}

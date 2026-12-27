@@ -1,7 +1,8 @@
+import { ForeignLoans } from './foreign-loans.nx';
 import { BodySyntax } from '../body-syntax.nx';
 import { BodyOperators } from '../body-operators.nx';
 import { MemberTable } from '../member-table.nx';
-import { IntegerLiteral } from '../../types/integer-literal.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { Member } from '../member.nx';
@@ -9,8 +10,6 @@ import { Member } from '../member.nx';
 object ForeignCall {
   private index: int;
   private info: int;
-  private argv: int;
-  private count: int;
   private chain: int;
 
   parameter(k: int, members: List<Member>, table: MemberTable): string {
@@ -25,45 +24,132 @@ object ForeignCall {
     return ty;
   }
 
-  push(ty: string, input: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+  // Literal and owned temporary storage survives the synchronous call.
+  // A view or list element can be invalidated while evaluating later
+  // arguments, so retain it using the normal text cleanup frame.
+  stable(value: int, ops: BodyOperators, out: List<CheckedValue>): int {
+    let op = out[value].op;
+    if (op.startsWith("literal:")) { return value; }
+    if (op == "c:copy") { return value; }
+    if (op == "c:bytes") { return value; }
+    if (op == "text:concat") { return value; }
+    return ops.emit(out, "string", "c:retain", value, -1);
+  }
+
+  text(value: int, ops: BodyOperators, out: List<CheckedValue>): int {
+    return ops.emit(out, "C:str", "c:text", this.stable(value, ops, out), -1);
+  }
+
+  push(expected: string, input: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
     let index = this.index;
     let value = input;
-    if (ty == "C:str") {
-      if (out[value].typeName == "string") {
-        if (out[value].op.startsWith("literal:") == false) { return syntax.fail(nodes, index, "expected NUL-terminated literal"); }
-        value = ops.emit(out, "C:str", "c:data", value, -1);
+    let ty = expected;
+    if (ty.endsWith("?")) { ty = ty.substring(0, ty.length() - 1); }
+    if (input < 0) {
+      if (expected.endsWith("?") == false) {
+        if (ty.startsWith("Pointer:") == false) { return syntax.fail(nodes, index, "non-null C parameter"); }
+      }
+      value = ops.emit(out, ty, "null", -1, 0);
+    } else {
+      if (ty == "C:str") {
+        if (out[value].typeName == "string") { value = this.text(value, ops, out); }
+      }
+      if (ty == "C:bytes") {
+        if (out[value].typeName == "string") {
+          value = ops.emit(out, ty, "c:data", this.stable(value, ops, out), -1);
+        }
+        if (out[value].typeName == "SliceU8") { value = ops.emit(out, ty, "c:slice", value, -1); }
+      }
+      if (ty.startsWith("C:handle:")) {
+        let drop = table.member(members, "c:drop", ty);
+        if (drop >= 0) {
+          if (members[drop].typeName == members[this.info].name) { return syntax.fail(nodes, index, "automatic C handle release"); }
+        }
+        if (out[value].op != "load") { return syntax.fail(nodes, index, "expected local C handle"); }
       }
     }
     if (out[value].typeName != ty) { return syntax.fail(nodes, index, "C argument type mismatch " + out[value].typeName + " expected " + ty); }
     let abi = table.cType(members, ty);
     if (abi == "") { return syntax.fail(nodes, index, "unsupported C ABI"); }
-    if (ty == "C:argv") { this.argv = value; }
-    if (ty == "i32") { this.count = value; }
     this.chain = ops.emit(out, abi, "argument", value, this.chain);
     return this.chain;
+  }
+
+  argument(attribute: string, table: MemberTable, members: List<Member>, out: List<CheckedValue>): int {
+    let meta = table.member(members, attribute, members[this.info].name);
+    if (meta < 0) { return -1; }
+    let link = this.chain;
+    for (let k = 0; k < members[meta].position; k = k + 1) { link = out[link].right; }
+    return out[link].left;
   }
 
   finish(nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
     let index = this.index;
     let call = members[this.info];
-    let count = this.count;
-    let argv = this.argv;
-    if (argv >= 0) {
-      if (count < 0) { return syntax.fail(nodes, index, "missing C string count"); }
-      if (out[count].op != "cast") { return syntax.fail(nodes, index, "expected static count"); }
-      let numbers = new IntegerLiteral { text: "" };
-      if (out[out[count].left].op != numbers.decimal(out[argv].right)) { return syntax.fail(nodes, index, "string array size mismatch"); }
+    let loans = new ForeignLoans { index: index };
+    for (let k = this.chain; k >= 0; k = out[k].right) {
+      let input = out[k].left;
+      if (out[input].typeName.startsWith("C:")) {
+        if (loans.pending(input, this.chain, out) == false) { return syntax.fail(nodes, index, "C argument invalidated by another argument"); }
+      }
     }
+    let argv = this.argument("c:array", table, members, out);
+    if (argv >= 0) {
+      let count = this.argument("c:count", table, members, out);
+      ops.emit(out, "void", "c:count", count, out[argv].right);
+    }
+    let loan = this.argument("c:borrow", table, members, out);
+    if (loan >= 0) { loan = out[loan].left; }
     let result = call.typeName;
+    let take = table.member(members, "c:take", call.name);
+    if (take >= 0) {
+      loan = ops.emit(out, "native-take:" + members[take].typeName, "argument", -1, -1);
+    }
+    let store = table.member(members, "c:store", call.name);
+    if (store >= 0) {
+      let dest = members[store].typeName;
+      let source = table.member(members, "c:source", dest);
+      let here = table.member(members, "c:source", call.name);
+      if (source < 0) { return syntax.fail(nodes, index, "missing native take"); }
+      if (here < 0) { return syntax.fail(nodes, index, "missing native store"); }
+      if (members[here].typeName != members[source].typeName) { return syntax.fail(nodes, index, "different native store declaration"); }
+      let slot = out[out[this.chain].left].left;
+      let pool = out[out[out[this.chain].right].left].left;
+      if (out[slot].op != "local") { return syntax.fail(nodes, index, "expected owned native handle"); }
+      let init = out[slot].left;
+      if (out[init].op != "c:call:" + dest) { return syntax.fail(nodes, index, "wrong native store"); }
+      if (table.member(members, "c:take", dest) < 0) { return syntax.fail(nodes, index, "expected native take"); }
+      let key = out[out[out[init].left].right].right;
+      if (out[out[key].left].left != pool) { return syntax.fail(nodes, index, "different native store owner"); }
+      // An outer owner cannot be consumed repeatedly on a loop back edge.
+      for (let j = out.length() - 1; j > init; j = j - 1) {
+        if (out[j].op == "repeat") { j = out[j].left; }
+        else { if (out[j].op == "loop") { return syntax.fail(nodes, index, "native move across loop"); } }
+      }
+      loan = ops.emit(out, "native-store", "argument", init, slot);
+    }
     let abi = table.cType(members, result);
     if (abi == "") { return syntax.fail(nodes, index, "unsupported C result"); }
     let drop = -1;
     if (result.startsWith("C:handle:")) {
+      if (index + 1 >= nodes.length()) { return syntax.fail(nodes, index, "expected handle initializer"); }
+      let binding = nodes[index + 1];
+      if (binding.kind != NodeKind.Let) { return syntax.fail(nodes, index, "expected handle initializer"); }
+      if (binding.right != index) { return syntax.fail(nodes, index, "expected handle initializer"); }
       let handler = table.member(members, "c:drop", result);
       if (handler < 0) { return syntax.fail(nodes, index, "missing destructor"); }
       drop = ops.emit(out, "void", "c:drop:" + members[handler].typeName, -1, -1);
     }
+    // Keep the declaring file on the checked call path. Unused imports
+    // and branches removed by target folding have no link requirements.
+    let source = table.member(members, "c:source", call.name);
+    if (source < 0) { return syntax.fail(nodes, index, "missing C declaration source"); }
+    ops.emit(out, "void", "link-source:" + members[source].typeName, -1, -1);
     let desc = ops.emit(out, abi, "argument", drop, this.chain);
-    return ops.emit(out, result, "c:call:" + call.name, desc, -1);
+    let value = ops.emit(out, result, "c:call:" + call.name, desc, loan);
+    if (result.startsWith("C:")) {
+      if (table.member(members, "c:nullable", call.name) < 0) { ops.emit(out, "void", "c:required", value, -1); }
+    }
+    return value;
   }
 }

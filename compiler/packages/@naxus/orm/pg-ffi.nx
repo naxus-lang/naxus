@@ -1,3 +1,4 @@
+import { RequestPermit } from '@naxus/http/request-io';
 import { NativeResource } from '@naxus/io/native-resource';
 
 @NativeResource("PQfinish")
@@ -6,6 +7,34 @@ extern type Conn;
 extern type Result;
 @NativeResource("PQfreemem")
 extern type Quoted;
+
+@NativeResource("PQcancelFinish")
+extern type Cancel;
+
+extern "C" function PQconnectStart(s: CStr): NativeHandle<Conn>?;
+@TakeOrOpen("PQconnectStart")
+extern "C" function nx_web_take(pool: NativeHandle<RequestPermit>, settings: CStr): NativeHandle<Conn>?;
+@Store("nx_web_take")
+extern "C" function nx_web_store(pool: NativeHandle<RequestPermit>, db: NativeHandle<Conn>): void;
+extern "C" function PQconnectPoll(c: NativeHandle<Conn>): CUInt;
+extern "C" function PQsocket(c: NativeHandle<Conn>): CInt;
+extern "C" function PQsetnonblocking(c: NativeHandle<Conn>, enabled: CInt): CInt;
+@CountedBy("values", "n")
+extern "C" function PQsendQueryParams(c: NativeHandle<Conn>, sql: CStr, n: CInt, types: Ptr<u32>, values: CStrArray?, lengths: Ptr<i32>, formats: Ptr<i32>, format: CInt): CInt;
+extern "C" function PQsendPrepare(c: NativeHandle<Conn>, name: CStr, sql: CStr, n: CInt, types: Ptr<u32>): CInt;
+@CountedBy("values", "n")
+extern "C" function PQsendQueryPrepared(c: NativeHandle<Conn>, name: CStr, n: CInt, values: CStrArray?, lengths: Ptr<i32>, formats: Ptr<i32>, format: CInt): CInt;
+extern "C" function PQflush(c: NativeHandle<Conn>): CInt;
+extern "C" function PQconsumeInput(c: NativeHandle<Conn>): CInt;
+extern "C" function PQisBusy(c: NativeHandle<Conn>): CInt;
+extern "C" function PQgetResult(c: NativeHandle<Conn>): NativeHandle<Result>?;
+@BorrowedFrom("r")
+extern "C" function PQcmdStatus(r: NativeHandle<Result>): CStr?;
+extern "C" function PQcancelCreate(c: NativeHandle<Conn>): NativeHandle<Cancel>?;
+extern "C" function PQcancelStart(cancel: NativeHandle<Cancel>): CInt;
+extern "C" function PQcancelPoll(cancel: NativeHandle<Cancel>): CUInt;
+extern "C" function PQcancelSocket(cancel: NativeHandle<Cancel>): CInt;
+extern "C" function PQcancelFinish(cancel: NativeHandle<Cancel>): void;
 
 extern "C" function PQconnectdb(s: CStr): NativeHandle<Conn>?;
 extern "C" function PQstatus(c: NativeHandle<Conn>): CUInt;
@@ -33,3 +62,6 @@ extern "C" function PQfreemem(p: NativeHandle<Quoted>): void;
 extern "C" function naxus_parse_int(s: CBytes, len: int, out: MutRef<int>): CInt;
 extern "C" function naxus_parse_double(s: CStr, out: MutRef<double>): CInt;
 extern function naxus_json_quote(s: string): string;
+
+@BorrowedFrom("r")
+extern "C" function PQresultErrorField(r: NativeHandle<Result>, code: CInt): CStr?;

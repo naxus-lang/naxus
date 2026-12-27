@@ -1,0 +1,221 @@
+import { PgSql } from '@naxus/orm/pg-sql';
+import { PgSync } from '@naxus/orm/pg-sync';
+import { PgData } from '@naxus/orm/pg-data';
+import { PgColumn } from '@naxus/orm/pg-column';
+import { PgCell } from '@naxus/orm/pg-cell';
+import { PgStatement } from '@naxus/orm/pg-statement';
+import { BookQuery } from './generated/book-query.nx';
+import { CreditQuery } from './generated/credit-query.nx';
+import { Shelves } from './generated/shelves.nx';
+import { FindBook } from './generated/find-book.nx';
+import { Stats } from './generated/stats.nx';
+import { Occupied } from './generated/occupied.nx';
+import { Offer } from './generated/offer.nx';
+
+class Queries {
+  check(key: string): string {
+    let books = new BookQuery { returning: 1 };
+    let credits = new CreditQuery { returning: 1 };
+    let shelves = new Shelves { index: 0 };
+    let lookup = new FindBook { index: 0 };
+    let stats = new Stats { index: 0 };
+    let occupied = new Occupied { index: 0 };
+    let offer = new Offer { index: 0 };
+    let d = new PgData { steps: new List<PgStatement> {}, columns: new List<PgColumn> {}, cells: new List<PgCell> {}, elements: new List<PgCell> {}, state: "", constraintName: "", outcome: "" };
+    let info = "host=/private/naxus-test-socket dbname=postgres user=postgres application_name=nx_queries";
+    let schema = "";
+    let query = "";
+    let rollback = false;
+    let label = "雨'); DROP TABLE books; --𠮷";
+    let tags = new List<string> {};
+    tags.add("a,b");
+    tags.add("");
+    tags.add("NULL");
+    tags.add('a"b\c');
+    tags.add("a,b");
+    let row = books.createInsert(label, 2);
+    let blank = books.createUpdate();
+    let credit = credits.createInsert(3, 5);
+    if (key == "insert") {
+      let notes = books.setInsert_notes(row, "");
+      let values = books.setInsert_keywords(notes, tags);
+      let item = books.setInsert_added(values, "2026-07-01 01:02:03.004");
+      query = books.insert(d, item);
+    }
+    if (key == "read-key") { query = books.select_shelf__label(d, 2, label); }
+    if (key == "duplicate") { query = books.insert(d, row); }
+    if (key == "ignore") { query = books.ignore_shelf__label(d, row); }
+    if (key == "upsert") {
+      let patch = books.setUpdate_notes(blank, "revised");
+      query = books.upsert_shelf__label(d, row, patch);
+    }
+    if (key == "update") {
+      let empty = new List<string> {};
+      let patch = books.clearUpdate_notes(blank);
+      let change = books.setUpdate_keywords(patch, empty);
+      query = books.update_shelf__label(d, change, 2, label);
+    }
+    if (key == "clear") {
+      let patch = books.clearUpdate_keywords(blank);
+      query = books.update_shelf__label(d, patch, 2, label);
+    }
+    if (key == "undo") { query = books.delete_shelf__label(d, 2, label); rollback = true; }
+    if (key == "remove") { query = books.delete_shelf__label(d, 2, label); }
+    if (key == "credit") { query = credits.ignore_owner__book(d, credit); }
+    if (key == "again") { query = credits.ignore_owner__book(d, credit); }
+    if (key == "batch") {
+      let before = new CreditQuery { returning: 0 };
+      let entry = before.createInsert(5, 8);
+      before.insert(d, entry);
+      query = credits.select_owner__book(d, 5, 8);
+    }
+    if (key == "prepare") {
+      let args = new List<string> {};
+      args.add("6");
+      let command = 'INSERT INTO "Order"."Credit" VALUES (1,$1::int)';
+      d.prepared(command, args);
+      let more = new List<string> {};
+      more.add("7");
+      d.prepared(command, more);
+      if (d.finish("") != 6) { return "prepare repeated"; }
+    }
+    if (key == "widths") {
+      // Check every fixed CStrArray length with different positional values.
+      let sql = new PgSql { args: new List<string> {} };
+      for (let n = 0; n <= 10; n = n + 1) {
+        let params = new List<string> {};
+        let text = "''";
+        for (let j = 1; j <= n; j = j + 1) {
+          params.add(sql.integer(j));
+          text = text + " || $" + sql.integer(j) + "::text";
+        }
+        d.prepared("INSERT INTO widths VALUES (" + text + ")", params);
+      }
+    }
+    if (key == "too-many") {
+      let params = new List<string> {};
+      for (let j = 0; j < 11; j = j + 1) { params.add("1"); }
+      d.prepared("SELECT 1", params);
+      return "unexpected";
+    }
+    if (key == "empty-update") {
+      books.update_id(d, blank, 1);
+      return "unexpected";
+    }
+    if (key == "bad-mode") {
+      let invalid = new BookQuery { returning: 2 };
+      invalid.insert(d, row);
+      return "unexpected";
+    }
+    if (key.startsWith("direct")) {
+      let args = new List<string> {};
+      args.add("12.3400");
+      args.add("{a,b}");
+      query = "SELECT $1::numeric AS price, true AS ok, $2::text[] AS tags";
+      if (key != "direct") {
+        d.command('INSERT INTO "Order"."Credit" VALUES (8,9)');
+        if (key == "direct-name") { query = "SELECT $1::numeric AS cost, true AS ok, $2::text[] AS tags WHERE false"; }
+        if (key == "direct-type") { query = "SELECT $1::text AS price, true AS ok, $2::text[] AS tags WHERE false"; }
+        if (key == "direct-null") { query = "SELECT $1::numeric AS price, NULL::boolean AS ok, $2::text[] AS tags"; }
+        if (key == "direct-element") { query = "SELECT $1::numeric AS price, true AS ok, $2::text[] || ARRAY[NULL::text] AS tags"; }
+      }
+      d.prepared(query, args);
+      offer.expect(d);
+    }
+    if (key.startsWith("read")) {
+      schema = occupied.schema();
+      info = "host=/private/naxus-test-socket dbname=postgres user=reader application_name=nx_queries";
+      if (key == "read-page") { query = shelves.bind(d, 2, 1); }
+      if (key == "read-find") { query = lookup.bind(d, 1, "b"); }
+      if (key == "read-empty") { query = lookup.bind(d, 1, label); }
+      if (key == "read-stats") { query = stats.bind(d, 1); }
+      if (key == "read-count") { query = occupied.bind(d, 0); }
+    }
+    if (query.contains(label)) { return "parameter leaked"; }
+    let db = new PgSync { info: info };
+    let status = db.run(d, schema, rollback);
+    if (status != "committed") {
+      if (d.rows() != 0) { return "published before commit"; }
+      return status + "/" + d.sqlState();
+    }
+    if (key == "insert") {
+      let book = books.read(d, 0);
+      if (book.label != label) { return "text"; }
+      if (book.notes__null) { return "notes"; }
+      if (book.notes != "") { return "not empty"; }
+      if (book.added != "2026-07-01 01:02:03.004") { return "stamp"; }
+      if (book.keywords.length() != tags.length()) { return "tags"; }
+      for (let i = 0; i < tags.length(); i = i + 1) {
+        if (book.keywords[i] != tags[i]) { return "element"; }
+      }
+    }
+    if (key == "read-key") {
+      let found = books.read(d, 0);
+      if (found.label != label) { return "key"; }
+      if (found.keywords[3] != tags[3]) { return "re-read"; }
+    }
+    if (key == "ignore") { if (d.rows() != 0) { return "ignore"; } }
+    if (key == "upsert") {
+      let book = books.read(d, 0);
+      if (book.notes != "revised") { return "upsert"; }
+      if (book.keywords.length() != 5) { return "lost tags"; }
+    }
+    if (key == "update") {
+      let book = books.read(d, 0);
+      if (book.notes__null == false) { return "null"; }
+      if (book.keywords__null) { return "empty"; }
+      if (book.keywords.length() != 0) { return "length"; }
+    }
+    if (key == "clear") {
+      let book = books.read(d, 0);
+      if (book.keywords__null == false) { return "null tags"; }
+    }
+    if (key == "remove") { if (books.read(d, 0).label != label) { return "remove"; } }
+    if (key == "credit") { if (credits.read(d, 0).book != 5) { return "credit"; } }
+    if (key == "again") { if (d.rows() != 0) { return "again"; } }
+    if (key == "batch") {
+      if (credits.read(d, 0).book != 8) { return "batch"; }
+    }
+    if (key == "direct") {
+      let price = offer.next(d);
+      if (price.price != "12.3400") { return "decimal"; }
+      if (price.ok == false) { return "flag"; }
+      if (price.tags[1] != "b") { return "array"; }
+    }
+    if (key == "read-page") {
+      if (d.rows() != 3) { return "page"; }
+      let parents = "";
+      let titles = "";
+      for (let i = 0; i < d.rows(); ) {
+        let end = shelves.parentEnd(d, i);
+        parents = parents + shelves.read(d, i).caption;
+        for (let j = i; j < end; j = j + 1) {
+          let item = shelves.read(d, j);
+          if (item.bookId__null) {
+            if (item.title__null == false) { return "left"; }
+            titles = titles + "-";
+          } else { titles = titles + item.title; }
+        }
+        i = end;
+      }
+      if (parents != "CB") { return "parents " + parents; }
+      if (titles != "ab-") { return "children " + titles; }
+    }
+    if (key == "read-find") {
+      let found = lookup.read(d, 0);
+      if (found.location != "C") { return "inner join"; }
+      if (found.parent != "D") { return "self join"; }
+    }
+    if (key == "read-empty") { if (d.rows() != 0) { return "empty"; } }
+    if (key == "read-stats") {
+      if (d.rows() != 1) { return "groups"; }
+      let group = stats.read(d, 0);
+      if (group.shelf != 3) { return "group key"; }
+      if (group.copies != 2) { return "count"; }
+      if (group.total__null) { return "sum null"; }
+      if (group.total != 3) { return "sum"; }
+    }
+    if (key == "read-count") { if (occupied.read(d, 0).occupied != 2) { return "exists"; } }
+    return query;
+  }
+}

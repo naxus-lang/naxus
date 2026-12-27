@@ -1,0 +1,30 @@
+import { RequestCookie } from './request-cookie.nx';
+import { RequestStore } from './request-store.nx';
+import { strlen, strcmp } from './string-ffi.nx';
+import { Controller, Get, Post, HttpRequest, HttpResponse } from '@naxus/http';
+
+@Controller("/api")
+class ApiController {
+  constructor(private store: RequestStore, private cookie: RequestCookie) {}
+
+  @Get("/health")
+  health() {
+    if (this.cookie.marker() != "present") { return Http.badRequest("cookie"); }
+    let size = strlen("hi");
+    if (int(size) != 2) { return Http.badRequest("size"); }
+    if (int(strcmp("a", "b")) < 0) {
+      if (this.store.valid(true, 1.5, 3)) { return Http.ok("ok"); }
+    }
+    return Http.badRequest("argument order");
+  }
+
+  @Post("/save")
+  async save(req: HttpRequest) {
+    req.signal.throwIfAborted();
+    let input = this.store.identity(req.body);
+    if (this.store.size(input) == 0) { return Http.badRequest("empty"); }
+    let result = this.store.save(input);
+    await Task.sleep(1);
+    return Http.ok(result);
+  }
+}

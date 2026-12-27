@@ -1,0 +1,163 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+import { Member } from '../body/member.nx';
+import { ConstantSyntax } from './constant-syntax.nx';
+import { ConstantFields } from './constant-fields.nx';
+
+// Resolve the two constructor shapes in ADR 0031. All names and field types
+// come from imports, type parameters and the return expression.
+class NamespaceConstants {
+  constructor(private syntax: ConstantSyntax, private fields: ConstantFields, private diagnostics: Diagnostics) {}
+
+  collect(g: SourceGraph, file: int, namespace: string, members: List<Member>): boolean {
+    let decl = g.nodeAt(file, g.declarationRoot(file));
+    members.add(new Member { owner: "layout:constants", name: "", typeName: "", position: file });
+    for (let p = decl.left; p >= 0; p = g.nodeAt(file, p).left) {
+      let item = g.nodeAt(file, p).right;
+      let node = g.nodeAt(file, item);
+      if (node.kind == NodeKind.Const) {
+        let key = g.wordAt(file, item);
+        let path = namespace + "." + key;
+        let start = g.tokenAt(file, node.token).start;
+        for (let q = decl.left; q >= 0; q = g.nodeAt(file, q).left) {
+          if (p != q) {
+            if (g.wordAt(file, g.nodeAt(file, q).right) == key) {
+              this.diagnostics.error(g, file, start, "duplicate namespace member " + path);
+              return false;
+            }
+          }
+        }
+        let valid = false;
+        let f = this.syntax.namespaceFile(g, file, node.left);
+        if (f >= 0) {
+          let method = this.syntax.method(g, f, g.wordAt(file, node.left));
+          if (method >= 0) {
+            if (this.expand(g, file, node.left, f, method, path, members)) {
+              members.add(new Member { owner: "namespace:" + namespace, name: key, typeName: path, position: file });
+              valid = true;
+            }
+          }
+        }
+        if (valid == false) {
+          this.diagnostics.error(g, file, start, "invalid namespace constant " + path);
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  expand(g: SourceGraph, source: int, call: int, f: int, method: int, path: string, members: List<Member>): boolean {
+    let args = g.nodeAt(source, call).right;
+    let literal = this.syntax.firstOfTwo(g, source, args);
+    if (literal < 0) { return false; }
+    if (this.syntax.literal(g, source, literal) != "string") { return false; }
+    let name = g.wordAt(source, literal);
+    if (name.length() <= 2) { return false; }
+    let row = g.nodeAt(source, g.nodeAt(source, args).right);
+    if (row.kind != NodeKind.Anonymous) { return false; }
+    if (row.left < 0) { return false; }
+
+    let params = g.nodeAt(f, method).left;
+    let types = g.nodeAt(f, params);
+    if (types.kind != NodeKind.TypeParams) { return false; }
+    let n = g.wordAt(f, params);
+    let r = g.wordAt(f, this.syntax.single(g, f, types.left));
+    if (r == "") { return false; }
+    if (r == n) { return false; }
+    let sig = g.nodeAt(f, types.right);
+    let first = this.syntax.firstOfTwo(g, f, sig.left);
+    if (first < 0) { return false; }
+    let second = g.nodeAt(f, sig.left).right;
+    if (g.nodeAt(f, first).kind != NodeKind.Param) { return false; }
+    if (g.nodeAt(f, second).kind != NodeKind.Param) { return false; }
+    if (g.wordAt(f, first) == g.wordAt(f, second)) { return false; }
+    if (this.syntax.simple(g, f, g.nodeAt(f, first).left, n) == false) { return false; }
+    let input = this.syntax.typeFile(g, f, g.nodeAt(f, second).left, "", r);
+    if (input < 0) { return false; }
+    let src = g.nodeAt(input, g.declarationRoot(input));
+    let spread = this.syntax.single(g, input, src.left);
+    if (spread < 0) { return false; }
+    if (g.nodeAt(input, spread).kind != NodeKind.Spread) { return false; }
+    if (g.wordAt(input, spread) != g.wordAt(input, src.right)) { return false; }
+    let wrapper = this.syntax.typeFile(g, input, g.nodeAt(input, spread).left, "", "_");
+    if (wrapper < 0) { return false; }
+
+    let expr = this.syntax.allocation(g, f, method);
+    if (expr < 0) { return false; }
+    let init = g.nodeAt(f, expr);
+    let output = this.syntax.typeFile(g, f, sig.right, n, r);
+    if (output < 0) { return false; }
+    if (this.syntax.typeFile(g, f, init.left, n, r) != output) { return false; }
+    let result = g.nodeAt(output, g.declarationRoot(output));
+    let fixed = this.syntax.firstOfTwo(g, output, result.left);
+    if (fixed < 0) { return false; }
+    let property = g.nodeAt(output, fixed);
+    if (property.kind != NodeKind.Property) { return false; }
+    let label = g.wordAt(output, fixed);
+    let param = g.wordAt(output, g.nodeAt(output, result.right).left);
+    if (this.syntax.simple(g, output, property.left, param) == false) { return false; }
+    let expanded = g.nodeAt(output, result.left).right;
+    if (g.nodeAt(output, expanded).kind != NodeKind.Spread) { return false; }
+    if (g.wordAt(output, expanded) != g.wordAt(output, result.right)) { return false; }
+    let target = this.syntax.typeFile(g, output, g.nodeAt(output, expanded).left, param, "_");
+    if (target < 0) { return false; }
+    let key = this.syntax.firstOfTwo(g, f, init.right);
+    if (key < 0) { return false; }
+    if (g.nodeAt(f, key).kind != NodeKind.Initializer) { return false; }
+    if (g.wordAt(f, key) != label) { return false; }
+    let value = g.nodeAt(f, key).left;
+    if (g.nodeAt(f, value).kind != NodeKind.Atom) { return false; }
+    if (g.wordAt(f, value) != g.wordAt(f, first)) { return false; }
+    let tail = g.nodeAt(f, g.nodeAt(f, init.right).right);
+    if (tail.kind != NodeKind.Spread) { return false; }
+    let map = g.nodeAt(f, tail.left);
+    if (map.kind != NodeKind.Invoke) { return false; }
+    if (g.wordAt(f, tail.left) != "mapFields") { return false; }
+    if (g.nodeAt(f, map.left).kind != NodeKind.Atom) { return false; }
+    if (g.wordAt(f, map.left) != g.wordAt(f, second)) { return false; }
+    let lambda = this.syntax.single(g, f, map.right);
+    if (lambda < 0) { return false; }
+    members.add(new Member { owner: "scalar:" + path, name: label, typeName: "string:" + name, position: 0 });
+    members.add(new Member { owner: "result:" + path, name: label, typeName: g.wordAt(f, init.left), position: output });
+    return this.map(g, source, row.left, wrapper, f, lambda, n, target, label, path, members);
+  }
+
+  map(g: SourceGraph, source: int, seq: int, wrapper: int, f: int, lambda: int, n: string,
+      target: int, label: string, path: string, members: List<Member>): boolean {
+    let fn = g.nodeAt(f, lambda);
+    if (fn.kind != NodeKind.Lambda) { return false; }
+    if (fn.left < 0) { return false; }
+    let args = g.nodeAt(f, fn.left);
+    let first = this.syntax.firstOfTwo(g, f, args.left);
+    if (first < 0) { return false; }
+    let key = g.wordAt(f, first);
+    let value = g.wordAt(f, g.nodeAt(f, args.left).right);
+    let index = g.wordAt(f, args.right);
+    if (key == value) { return false; }
+    if (key == index) { return false; }
+    if (value == index) { return false; }
+    let mapped = g.nodeAt(f, fn.right);
+    if (mapped.kind != NodeKind.New) { return false; }
+    if (this.syntax.typeFile(g, f, mapped.left, n, "_") != target) { return false; }
+    members.add(new Member { owner: "mapped:" + path, name: "", typeName: g.wordAt(f, mapped.left), position: target });
+    let items = new List<int> {};
+    for (let p = seq; p >= 0; p = g.nodeAt(source, p).left) { items.add(g.nodeAt(source, p).right); }
+    for (let j = items.length() - 1; j >= 0; j = j - 1) {
+      let entry = g.nodeAt(source, items[j]);
+      if (entry.kind != NodeKind.Initializer) { return false; }
+      let field = g.wordAt(source, items[j]);
+      if (field == label) { return false; }
+      for (let k = j + 1; k < items.length(); k = k + 1) {
+        if (g.wordAt(source, items[k]) == field) { return false; }
+      }
+      let kind = this.fields.infer(g, source, entry.left, wrapper);
+      if (kind == "") { return false; }
+      let pos = items.length() - 1 - j;
+      members.add(new Member { owner: "inferred:" + path, name: field, typeName: kind, position: pos });
+      if (this.fields.check(g, f, fn.right, target, "_", key, index, path + "." + field, field, pos, members) == false) { return false; }
+    }
+    return true;
+  }
+}

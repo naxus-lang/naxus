@@ -164,3 +164,51 @@ for (const [method, data] of [["PUT", partial], ["DELETE", ""]]) {
   assert.equal(queue.pending.size, 0);
 }
 console.log("PUT/DELETE before send, cross-origin refusal, double cancel and late completion OK");
+
+// Extended writes have the same cancellation and CSRF behavior. Optional
+// fields must not override the transport or each other, even in mixed case.
+for (const [name, value, second = "", other = ""] of [
+  ["X-Test", "a", "x-test", "b"], ["Cookie", "abc"], ["x-Xsrf-token", "other"],
+  ["content-type", "text/plain"], ["Host", "elsewhere"], ["Sec-Fetch-Site", "other"],
+  ["X-Test", "a\nb"], ["X-Test", ""], ["", "unexpected"], ["X:Test", "x"]
+]) {
+  assert.equal(write("PUT", "/entry", payload, name, value, second, other, never), 0n);
+}
+assert.equal(write("PUT", "//other.invalid", payload, "X-Test", "yes", "", "", never), 0n);
+const extended = write("PUT", "/entry", payload, "X-Test", "yes", "X-Number", "2", never);
+await tick();
+assert.equal(pending.length, 1);
+const exchange = pending.shift();
+assert.equal(exchange.options.headers["x-test"], "yes");
+assert.equal(exchange.options.headers["x-number"], "2");
+assert.equal(exchange.options.headers["x-xsrf-token"], "abc=def");
+stop(extended);
+exchange.resolve(new Response("late"));
+await tick();
+assert.equal(queue.pending.size, 0);
+
+const memory = new Map();
+const tab = {
+  getItem: k => memory.get(k) ?? null,
+  setItem: (k,v) => memory.set(k,v),
+  removeItem: k => memory.delete(k)
+};
+let clock = 100;
+const bindings = ["nxSessionWrite", "nxSessionRead", "nxSessionRemove", "nxRandomUuid"];
+const [save, load, remove, uuid] = Function("sessionStorage", "Date",
+    bindings.map(name => readFileSync(join(process.argv[2], name + ".mjs"), "utf8")).join("\n") +
+    "\nreturn [" + bindings.join(",") + "];")(tab, {now:()=>clock});
+assert.notEqual(uuid(), uuid());
+assert.equal(save("draft","日本語",0n), false);
+assert.equal(save("draft","日本語",10n), true);
+clock = 109;
+assert.equal(load("draft"), "日本語");
+clock = 110;
+assert.equal(load("draft"), "");
+assert.equal(memory.size, 0);
+assert.equal(save("draft","test",10n), true);
+remove("draft");
+assert.equal(load("draft"), "");
+tab.setItem = () => { throw new Error("quota"); };
+assert.equal(save("draft","test",1n), false);
+console.log("Extra write headers, UUID, tab-local expiry, removal and quota OK");

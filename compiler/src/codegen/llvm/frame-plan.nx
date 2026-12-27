@@ -32,8 +32,8 @@ object FramePlan {
     if (ok != "") { this.deferDrop(method, ok, failed); }
   }
 
-  // Join workers before releasing any storage they may still reference.
-  prependWorker(method: int, dispose: string): void {
+  // Foreign resources are released in reverse acquisition order.
+  prependDrop(method: int, dispose: string): void {
     if (method < 0) { this.prepend(dispose, dispose); }
     else {
       this.release = dispose + this.release;

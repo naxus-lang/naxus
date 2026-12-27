@@ -1,0 +1,13 @@
+import { Permit } from './permit.nx';
+import { Controller, Get } from '@naxus/http';
+
+@Controller("/api")
+class ApiController {
+  constructor(private permit: Permit) {}
+
+  @Get("/probe")
+  probe() { return Http.ok(this.permit.check(1)); }
+
+  @Get("/trap")
+  trap() { return Http.ok(this.permit.check(0)); }
+}

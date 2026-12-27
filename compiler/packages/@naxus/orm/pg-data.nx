@@ -1,0 +1,294 @@
+import { PgReader } from './pg-reader.nx';
+import { PgIndexError } from './pg-index-error.nx';
+import { naxus_parse_int, naxus_parse_double } from './pg-ffi.nx';
+import { PgColumn } from './pg-column.nx';
+import { PgCell } from './pg-cell.nx';
+import { PgStatement } from './pg-statement.nx';
+
+// One operation, owned by the calling method. Only the final statement
+// may return rows. The driver publishes them after a confirmed commit.
+object PgData {
+  private steps: List<PgStatement>;
+  private columns: List<PgColumn>;
+  private cells: List<PgCell>;
+  private elements: List<PgCell>;
+  private state: string;
+  private constraintName: string;
+  private outcome: string;
+
+  statement(sql: string, size: int, a: string, b: string, nulls: int): PgStatement {
+    return new PgStatement { sql: sql, size: size, first: a, second: b, nulls: nulls,
+      v3: "", v4: "", v5: "", v6: "", v7: "", v8: "", v9: "", v10: "", protocol: "params" };
+  }
+
+  argument(values: List<string>, i: int): string {
+    if (i >= values.length()) { return ""; }
+    return values[i];
+  }
+
+  // The unnamed prepared statement survives successive Bind/Execute operations
+  // on this connection. Any other command invalidates this local reuse decision.
+  prepared(sql: string, values: List<string>): void {
+    let n = values.length();
+    if (n > 10) { throw new PgIndexError { phase: "parameters", offset: n }; }
+    let count = this.steps.length();
+    let prepare = true;
+    if (count > 0) {
+      let last = this.steps[count - 1];
+      if (last.protocol == "execute") {
+        if (last.sql == sql) { prepare = false; }
+      }
+    }
+    if (prepare) {
+      this.steps.add(new PgStatement { sql: sql, size: 0, first: "", second: "", nulls: 0,
+        v3: "", v4: "", v5: "", v6: "", v7: "", v8: "", v9: "", v10: "", protocol: "prepare" });
+    }
+    this.steps.add(new PgStatement { sql: sql, size: n, nulls: 0, protocol: "execute",
+      first: this.argument(values, 0), second: this.argument(values, 1),
+      v3: this.argument(values, 2), v4: this.argument(values, 3),
+      v5: this.argument(values, 4), v6: this.argument(values, 5),
+      v7: this.argument(values, 6), v8: this.argument(values, 7),
+      v9: this.argument(values, 8), v10: this.argument(values, 9),
+    });
+  }
+
+  command(sql: string): void {
+    this.steps.add(this.statement(sql, 0, "", "", 0));
+  }
+
+  single(sql: string, value: string): void {
+    this.steps.add(this.statement(sql, 1, value, "", 0));
+  }
+
+  singleNull(sql: string): void {
+    this.steps.add(this.statement(sql, 1, "", "", 1));
+  }
+
+  pair(sql: string, a: string, missingA: boolean, b: string, missingB: boolean): void {
+    let mask = 0;
+    if (missingA) { mask = 1; }
+    if (missingB) { mask = mask + 2; }
+    this.steps.add(this.statement(sql, 2, a, b, mask));
+  }
+
+  expect(name: string, oid: int, nullable: boolean): void {
+    this.columns.add(new PgColumn { name: name, oid: oid, nullable: nullable, strings: false });
+  }
+
+  // List<string> cannot represent a NULL element. Fail before COMMIT.
+  expectStrings(name: string, nullable: boolean): void {
+    this.columns.add(new PgColumn { name: name, oid: 1009, nullable: nullable, strings: true });
+  }
+
+  strings(row: int, col: int): List<string> {
+    let result = new List<string> {};
+    let item = this.cell(row, col);
+    for (let i = 0; i < item.count; i = i + 1) {
+      let element = this.element(row, col, i);
+      if (element.missing) { throw new PgIndexError { phase: "null element", offset: i }; }
+      result.add(element.text);
+    }
+    return result;
+  }
+
+  // Internal, trusted SQL only. Never accept a second transaction boundary.
+  allowed(sql: string): boolean {
+    if (sql.startsWith("SELECT ")) { return true; }
+    if (sql.startsWith("INSERT ")) { return true; }
+    if (sql.startsWith("UPDATE ")) { return true; }
+    if (sql.startsWith("DELETE ")) { return true; }
+    if (sql.startsWith("WITH ")) { return true; }
+    if (sql.startsWith("SAVEPOINT ")) { return true; }
+    if (sql.startsWith("RELEASE SAVEPOINT ")) { return true; }
+    return sql.startsWith("ROLLBACK TO SAVEPOINT ");
+  }
+
+  begin(): boolean {
+    if (this.outcome != "") { return false; }
+    if (this.steps.length() == 0) { return false; }
+    for (let i = 0; i < this.steps.length(); i = i + 1) {
+      if (this.allowed(this.steps[i].sql) == false) { return false; }
+    }
+    this.outcome = "pending";
+    return true;
+  }
+
+  finish(schema: string): int {
+    if (schema == "") { return this.steps.length() + 3; }
+    return this.steps.length() + 4;
+  }
+
+  guard(index: int, schema: string): boolean {
+    if (schema == "") { return false; }
+    return index == 3;
+  }
+  width(): int { return this.columns.length(); }
+  sqlState(): string { return this.state; }
+  constraint(): string { return this.constraintName; }
+
+  error(state: string, name: string): string {
+    this.state = state;
+    this.constraintName = name;
+    if (state == "08007") { return "unknown"; }
+    if (state == "40003") { return "unknown"; }
+    if (state == "23505") { return "duplicate"; }
+    if (state == "23503") { return "foreign-key"; }
+    if (state == "40001") { return "retryable"; }
+    if (state == "40P01") { return "retryable"; }
+    return "failed";
+  }
+
+  publish(): void { this.outcome = "committed"; }
+
+  rows(): int {
+    if (this.outcome != "committed") { return 0; }
+    if (this.width() == 0) { return 0; }
+    return this.cells.length() / this.width();
+  }
+
+  cell(row: int, col: int): PgCell {
+    if (row < 0) { throw new PgIndexError { phase: "row", offset: row }; }
+    if (row >= this.rows()) { throw new PgIndexError { phase: "row", offset: row }; }
+    if (col < 0) { throw new PgIndexError { phase: "col", offset: col }; }
+    if (col >= this.width()) { throw new PgIndexError { phase: "col", offset: col }; }
+    return this.cells[row * this.width() + col];
+  }
+
+  element(row: int, col: int, index: int): PgCell {
+    let item = this.cell(row, col);
+    if (index < 0) { throw new PgIndexError { phase: "index", offset: index }; }
+    if (index >= item.count) { throw new PgIndexError { phase: "index", offset: index }; }
+    return this.elements[item.start + index];
+  }
+
+  checkWidth(width: int): void {
+    if (this.width() != width) { throw new PgIndexError { phase: "width", offset: width }; }
+  }
+
+  checkColumn(i: int, name: string, oid: int, nullable: boolean): void {
+    if (this.matches(i, name, oid) == false) { throw new PgIndexError { phase: "column", offset: i }; }
+    if (this.columns[i].nullable != nullable) { throw new PgIndexError { phase: "nullable", offset: i }; }
+  }
+
+  matches(i: int, name: string, oid: int): boolean {
+    let expected = this.columns[i];
+    if (expected.name != name) { return false; }
+    return expected.oid == oid;
+  }
+
+  // Parse the canonical one-dimensional text[] output produced by libpq.
+  // NULL is special only outside quotes. Reject nested and shifted arrays.
+  array(value: string): boolean {
+    if (value == "{}") { return true; }
+    let end = value.length() - 1;
+    if (end < 2) { return false; }
+    if (value.codePointAt(0) != 123) { return false; }
+    if (value.codePointAt(end) != 125) { return false; }
+    let i = 1;
+    for (; i < end; ) {
+      let quoted = value.codePointAt(i) == 34;
+      if (quoted) { i = i + 1; }
+      let part = i;
+      let text = "";
+      let closed = false;
+      let scanning = true;
+      for (; scanning; ) {
+        if (i == end) { scanning = false; } else {
+          let ch = value.codePointAt(i);
+          if (quoted) {
+            if (ch == 34) { closed = true; scanning = false; }
+            if (ch == 92) {
+              text = text + value.substring(part, i);
+              i = i + 1;
+              part = i;
+            }
+          } else {
+            if (ch == 44) { scanning = false; }
+            if (ch == 123) { return false; }
+            if (ch == 125) { return false; }
+            if (ch == 34) { return false; }
+            if (ch == 92) { return false; }
+          }
+          if (scanning) { i = i + 1; }
+        }
+      }
+      if (quoted != closed) { return false; }
+      text = text + value.substring(part, i);
+      let missing = false;
+      if (quoted) { i = i + 1; }
+      else {
+        if (text == "") { return false; }
+        if (text == "NULL") { missing = true; text = ""; }
+      }
+      this.elements.add(new PgCell { text: text, integer: 0, flag: false, number: 0.0, missing: missing, start: 0, count: 0 });
+      if (i == end) { return true; }
+      if (value.codePointAt(i) != 44) { return false; }
+      i = i + 1;
+    }
+    return false;
+  }
+
+  append(col: int, missing: boolean, value: string): string {
+    let field = this.columns[col];
+    let start = this.elements.length();
+    let integer = 0;
+    let number = 0.0;
+    let flag = false;
+    if (missing) {
+      if (field.nullable == false) { return "null"; }
+    } else {
+      let oid = field.oid;
+      if (oid == 16) { if (value == "t") { flag = true; } }
+      let integral = false;
+      if (oid == 20) { integral = true; }
+      if (oid == 21) { integral = true; }
+      if (oid == 23) { integral = true; }
+      if (integral) {
+        if (int(naxus_parse_int(value, value.length(), &mut integer)) == 0) { return "integer"; }
+      }
+      let floating = false;
+      if (oid == 700) { floating = true; }
+      if (oid == 701) { floating = true; }
+      if (floating) {
+        if (int(naxus_parse_double(value, &mut number)) == 0) { return "double"; }
+      }
+      if (oid == 1009) {
+        if (this.array(value) == false) { return "array"; }
+        if (field.strings) {
+          for (let i = start; i < this.elements.length(); i = i + 1) {
+            if (this.elements[i].missing) { return "element"; }
+          }
+        }
+      }
+    }
+    this.cells.add(new PgCell { text: value, integer: integer, flag: flag, number: number, missing: missing, start: start, count: this.elements.length() - start });
+    return "";
+  }
+
+  // Caller supplies only trusted statement templates. The schema name is
+  // bound as data. Check on every checkout, including reused sessions.
+  operation(index: int, schema: string, rollback: boolean): PgStatement {
+    let sql = "BEGIN";
+    if (index == 0) {
+      if (schema != "") { sql = "BEGIN READ ONLY"; }
+    }
+    if (index == 1) {
+      sql = "SET LOCAL DateStyle TO ISO, YMD";
+    }
+    if (index == 2) {
+      sql = "SET LOCAL TIME ZONE 'UTC'";
+    }
+    if (this.guard(index, schema)) {
+      let reader = new PgReader { schema: schema };
+      return this.statement(reader.allowed(), 1, reader.namespace(), "", 0);
+    }
+    if (index >= 3) {
+      let finish = this.finish(schema);
+      if (index < finish) { return this.steps[index - (finish - this.steps.length())]; }
+      sql = "COMMIT";
+      if (rollback) { sql = "ROLLBACK"; }
+      if (index > finish) { sql = "DISCARD ALL"; }
+    }
+    return this.statement(sql, 0, "", "", 0);
+  }
+}

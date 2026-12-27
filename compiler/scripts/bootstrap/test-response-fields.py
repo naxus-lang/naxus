@@ -27,7 +27,14 @@ PLAIN = 'return new HttpResponse { status: 200.0, body: "ok", contentType: "text
 
 
 def source():
-    text = IMPORTS
+    text = IMPORTS + """
+  @Get("/fields")
+  fields(req: HttpRequest) {
+    let tag = req.headers.get("x-tag");
+    if (tag == "one, two, three") { return Http.ok("ordered"); }
+    return Http.badRequest("lost");
+  }
+"""
     for method, body in [("Get", GOOD), ("Head", PLAIN)]:
         text += f'  @{method}("/demo")\n  demo{method}(req: HttpRequest) {{\n    let options = {OPTIONS};\n    {body}\n  }}\n'
     text += '  @Get("/plain")\n  plain(req: HttpRequest) { ' + PLAIN + ' }\n'
@@ -83,6 +90,12 @@ def wire(port, proc, count):
                    "sid=" + scope + "; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT"]
         res = fetch("GET", "demo", 302, b"", cookies, ["/next?message=a%2Bb&ok=1"])
         assert res.getheader("Content-Length") == "0"
+        conn.putrequest("GET", "/api/fields")
+        for key, value in (("X-Tag","one"), ("x-tag","two"), ("X-TAG","three")):
+            conn.putheader(key, value)
+        conn.endheaders()
+        fields = conn.getresponse()
+        assert fields.status == 200 and fields.read() == b"ordered"
         active = conn.sock
         assert fetch("HEAD", "demo", 200, b"").getheader("Content-Length") == "2"
         assert active is not None and conn.sock is active

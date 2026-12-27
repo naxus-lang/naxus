@@ -1,0 +1,43 @@
+import { PQconnectdb, PQstatus, PQexec, PQexecParams, PQresultStatus, PQgetlength, PQgetvalue } from '@naxus/orm/pg-ffi';
+
+// A synchronous, local test only. Connection settings are replaced in the
+// isolated fixture. Keep all libpq handles inside the ordinary method.
+class RequestStore {
+  divide(value: int): int { return 1 / value; }
+  size(value: int): int { return value * 2; }
+  size(value: string): int { return this.size(value.length()); }
+
+  valid(enabled: boolean, ratio: double, count: int): boolean {
+    if (enabled) {
+      if (ratio == 1.5) { if (this.size(count) == 6) { return true; } }
+    }
+    return false;
+  }
+
+  identity(value: string): string { return value; }
+
+  save(value: string): string {
+    let db = PQconnectdb("host=/private/naxus-test-socket dbname=postgres user=postgres application_name=nx_request");
+    if (db == null) { return "no connection"; }
+    if (int(PQstatus(db)) != 0) { return "connection failed"; }
+    let begin = PQexec(db, "BEGIN");
+    if (begin == null) { return "no transaction"; }
+    if (int(PQresultStatus(begin)) != 1) { return "begin failed"; }
+    let sql = "INSERT INTO requests(note) VALUES ($1) RETURNING note";
+    let row = PQexecParams(db, sql, CInt(1), null, cStrings(value), null, null, CInt(0));
+    if (row == null) { return "no result"; }
+    if (int(PQresultStatus(row)) != 2) { return "insert failed"; }
+    // A failed checked conversion must unwind the row, transaction and
+    // connection before returning HTTP 500. The following request must work.
+    if (value == "fail") { let invalid = CInt(2147483648); }
+    if (value == "guard") { let invalid = this.divide(0); }
+    let length = PQgetlength(row, CInt(0), CInt(0));
+    let data = PQgetvalue(row, CInt(0), CInt(0));
+    let owned = "";
+    unsafe { owned = cCopyBytes(data, int(length)); }
+    let done = PQexec(db, "COMMIT");
+    if (done == null) { return "no commit"; }
+    if (int(PQresultStatus(done)) != 1) { return "commit failed"; }
+    return "saved:" + owned;
+  }
+}

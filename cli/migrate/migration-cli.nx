@@ -1,0 +1,104 @@
+import { Process } from '@naxus/process/process';
+import { Files } from '@naxus/io/files';
+import { MigrationProject } from './migration-project.nx';
+import { Schema } from './schema.nx';
+import { MigrationText } from '@naxus/migration/migration-text';
+import { MigrationCommand } from '@naxus/migration/migration-command';
+import { MigrationVersion } from '@naxus/migration/migration-version';
+import { MigrationFile } from '@naxus/migration/migration-file';
+import { PgDeployment } from '@naxus/migration/pg-deployment';
+import { SchemaColumn } from '@naxus/schema/schema-column';
+import { SchemaKey } from '@naxus/schema/schema-key';
+
+class MigrationCli {
+  constructor(private process: Process, private io: Files, private project: MigrationProject,
+              private schema: Schema, private migration: PgDeployment, private text: MigrationText) {}
+
+  usage(): double {
+    console.log("naxus migrate init SPACE | status | diff | deploy | baseline VERSION");
+    console.log("naxus migrate dev --create-only VERSION | dev --confirm DATABASE");
+    console.log("naxus migrate resolve --rolled-back|--applied VERSION | reset --confirm DATABASE");
+    console.log("naxus db pull | push --no-history --confirm DATABASE");
+    return 2.0;
+  }
+
+  run(): double {
+    let args = this.process.args();
+    let n = args.length();
+    if (n < 2) { return this.usage(); }
+    if (args[1] == "--help") { this.usage(); return 0.0; }
+    let op = "";
+    let version = "";
+    let confirm = "";
+    if (args[0] == "db") {
+      if (n == 2) { if (args[1] == "pull") { op = "pull"; } }
+      if (n == 5) {
+        if (args[1] == "push") {
+          if (args[2] == "--no-history") { if (args[3] == "--confirm") { op = "push"; confirm = args[4]; } }
+        }
+      }
+    }
+    if (args[0] == "migrate") {
+      if (n == 2) {
+        if (args[1] == "diff") { op = "diff"; }
+        if (args[1] == "status") { op = "status"; }
+        if (args[1] == "deploy") { op = "deploy"; }
+      }
+      if (n == 3) {
+        if (args[1] == "init") {
+          let result = this.project.init(args[2]);
+          console.log(result);
+          if (result == "ok") { return 0.0; }
+          return 2.0;
+        }
+        if (args[1] == "baseline") { op = "baseline"; version = args[2]; }
+      }
+      if (n == 4) {
+        if (args[1] == "dev") {
+          if (args[2] == "--create-only") { op = "create"; version = args[3]; }
+          if (args[2] == "--confirm") { op = "dev"; confirm = args[3]; }
+        }
+        if (args[1] == "reset") { if (args[2] == "--confirm") { op = "reset"; confirm = args[3]; } }
+        if (args[1] == "resolve") {
+          if (args[2] == "--rolled-back") { op = "rolled-back"; version = args[3]; }
+          if (args[2] == "--applied") { op = "resolved"; version = args[3]; }
+        }
+      }
+    }
+    if (op == "") { return this.usage(); }
+    if (op == "create") { if (this.text.version(version) == false) { return this.usage(); } }
+    let columns = new List<SchemaColumn> {};
+    let keys = new List<SchemaKey> {};
+    let pins = new List<MigrationVersion> {};
+    let files = new List<MigrationFile> {};
+    let approvals = new List<string> {};
+    let report = new List<string> {};
+    let output = new List<string> {};
+    let info = "service=naxus_migrate";
+    if (op == "status") { info = "service=naxus_observe"; }
+    if (op == "pull") { info = "service=naxus_observe"; }
+    if (op == "diff") { info = "service=naxus_observe"; }
+    if (op == "create") { info = "service=naxus_observe"; }
+    if (op != "pull") {
+      if (op != "push") {
+        let invalid = this.project.load(pins, files);
+        if (invalid != "") { console.log(invalid); return 1.0; }
+      }
+    }
+    this.schema.define(columns, keys);
+    if (columns.length() > 0) { this.text.split(this.io.readText("migrations/review"), 10, approvals); }
+    let command = new MigrationCommand { operation: op, info: info, shadow: "service=naxus_shadow",
+      space: this.io.readText("migrations/namespace"), version: version, confirm: confirm };
+    let status = this.migration.run(command, columns, keys, pins, files, approvals, report, output);
+    for (let i = 0; i < report.length(); i = i + 1) { console.log(report[i]); }
+    if (status == "ok") {
+      if (op == "create") { status = this.project.draft(version, pins, output); }
+      if (op == "pull") { this.project.schema("migrations/pulled.nx", output); console.log("migrations/pulled.nx"); }
+    }
+    console.log(status);
+    if (status == "ok") { return 0.0; }
+    if (status == "recovered") { return 0.0; }
+    if (status == "unchanged") { return 0.0; }
+    return 1.0;
+  }
+}

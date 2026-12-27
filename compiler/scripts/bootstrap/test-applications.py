@@ -75,22 +75,22 @@ def test(work, env, sql, driver, flags):
     subprocess.run([*db, "-f", examples / "cqrs-strict/schema.sql"], env=env, check=True,
                    stdout=subprocess.DEVNULL)
 
-    def build(name):
+    def build(name, suffix=""):
         entry = examples / name / "main.nx"
-        dest = work / name.replace("/", "-")
+        dest = work / (name.replace("/", "-") + suffix)
         print("build", name, flush=True)
         subprocess.run([driver, "build", entry, sdk, dest, *flags], cwd=work, check=True, timeout=60)
         return dest / "naxus"
 
     @contextmanager
-    def server(name):
+    def server(name, suffix=""):
         with socket.socket() as reservation:
             reservation.bind(("127.0.0.1", 0))
             port = reservation.getsockname()[1]
             entry = examples / name / "main.nx"
             assert str(PORTS[name]) in entry.read_text()
             entry.write_text(entry.read_text().replace(str(PORTS[name]), str(port)))
-            binary = build(name)
+            binary = build(name, suffix)
         proc = subprocess.Popen([binary], cwd=work, env=env)
         try:
             for _ in range(150):
@@ -133,6 +133,27 @@ def test(work, env, sql, driver, flags):
         request(p, "/api/users", 200, "id=10,tags", '{"id":10,"tags":["a","b"]}')
         request(p, "/api/users", 200, "id=8,collections", '{"id":8,"tags":[],"meta":{"a":"b"}}')
         request(p, "/api/users", 400, "bad json", '{"id":7,"extra":true}')
+    # Run sync HTTP with a stateless provider and a transitive dependency.
+    # The existing project copy above still exercises the original hello route.
+    http_dir = examples / "http"
+    (http_dir / "main.nx").write_text((ROOT / "examples/http/main.nx").read_text())
+    (http_dir / "string-ffi.nx").write_text('extern "C" function strlen(s: CStr): CSize;')
+    (http_dir / "length.nx").write_text("""import { strlen } from './string-ffi.nx';
+class Length {
+  twice(s: string): int { return int(strlen(s)) * 2; }
+}""")
+    (http_dir / "hello-service.nx").write_text("""import { Length } from './length.nx';
+class HelloService {
+  constructor(private size: Length) {}
+  message(): string {
+    if (this.size.twice("雪") == 6) { return "ordinary"; }
+    return "wrong";
+  }
+}""")
+    with server("http", "-methods") as p:
+        request(p, "/", 200, "ordinary")
+        request(p, "/health", 200, "ok")
+        request(p, "/unknown", 404)
     with server("routing") as p:
         request(p, "/summary", 200, "summary")
         request(p, "/list", 200, "reports")
@@ -191,6 +212,48 @@ def test(work, env, sql, driver, flags):
         subprocess.run([*db, "-c", "GRANT UPDATE ON articles TO naxus_reader"], env=env,
                        check=True, stdout=subprocess.DEVNULL)
         request(p, "/articles/status", 500)
+    # Exercise the legacy QueryDb and compiler-generated WHERE on an identifier
+    # that needs both quoting and escaping. Preserve the original CQRS checks.
+    strict = examples / "cqrs-strict"
+
+    def database(statement):
+        subprocess.run([*db, "-c", statement], env=env, check=True, stdout=subprocess.DEVNULL)
+
+    database('REVOKE UPDATE ON articles FROM naxus_reader; '
+             'CREATE VIEW "Odd""Table" AS SELECT * FROM articles WHERE slug=\'sample\'; '
+             'GRANT SELECT ON "Odd""Table" TO naxus_reader')
+    repository = strict / "article-query-repository.nx"
+    old = '"id,slug,title,description,body,createdAt,updatedAt,version:articles"'
+    quoted = """'id,slug,title,description,body,createdAt,updatedAt,version:Odd"Table'"""
+    assert old in repository.read_text()
+    repository.write_text(repository.read_text().replace(old, quoted))
+    expression = """new CountArticles { table: 'Odd"Table' }"""
+    main = strict / "main.nx"
+    setup = main.read_text().split('    let firstArticle')[0]
+    main.write_text("import { FindArticle } from './find-article.nx';\n" + setup +
+                    f"    let query = {expression};\n" + """    console.log(this.queries.execute(query));
+    let article = this.queries.execute(new FindArticle { slug: "sample" });
+    console.log(article.title);
+    return 0.0;
+  }
+}
+""")
+    binary = build("cqrs-strict", "-quoted")
+    assert subprocess.check_output([binary], cwd=work, env=env, text=True, timeout=10) == "1\nupdated\n"
+    database("GRANT UPDATE(title) ON articles TO naxus_reader")
+    assert subprocess.run([binary], cwd=work, env=env, timeout=10).returncode != 0
+    database("REVOKE UPDATE(title) ON articles FROM naxus_reader")
+    controller = strict / "http/article-controller.nx"
+    controller.write_text(controller.read_text().replace('new CountArticles { table: "articles" }', expression))
+    (strict / "http/main.nx").write_text((ROOT / "examples/cqrs-strict/http/main.nx").read_text())
+    with server("cqrs-strict/http", "-quoted") as p:
+        request(p, "/articles/status", 200, "published")
+        assert json.loads(request(p, "/articles/sample")) == updated
+        database("GRANT UPDATE(title) ON articles TO naxus_reader")
+        request(p, "/articles/status", 500)
+        database("REVOKE UPDATE(title) ON articles FROM naxus_reader")
+        request(p, "/articles/status", 200, "published")
+    print("legacy QueryDb: quoted count, whereEqualAs, column grant rejection and recovery OK")
     print("10 applications passed with loopback and a private PostgreSQL cluster")
 
 

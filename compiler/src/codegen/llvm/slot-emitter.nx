@@ -62,7 +62,7 @@ class SlotEmitter {
       frame.reserve(slotParts, methodStart, "%thread" + id + " = alloca ptr store ptr null, ptr %thread" + id + " ");
       let dispose = "call void @release.worker(ptr %thread" + id + ", ptr @naxus_threads_" + releaseFn + ") ";
       if (releaseFn == "leave") { dispose = "call void @leave.worker(ptr %thread" + id + ", ptr %thread.state) "; }
-      frame.prependWorker(methodStart, dispose);
+      frame.prependDrop(methodStart, dispose);
     }
     return "";
   }
@@ -78,7 +78,7 @@ class SlotEmitter {
       let drop = values[desc.left].op;
       storage = storage + "%handle" + id + " = alloca ptr store ptr null, ptr %handle" + id + " ";
       let release = "call void @release." + drop.substring(7, drop.length()) + "(ptr %handle" + id + ") ";
-      frame.deferDrop(methodStart, release, release);
+      frame.prependDrop(methodStart, release);
     }
     frame.reserve(slotParts, methodStart, storage);
     return desc.left >= 0;

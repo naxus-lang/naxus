@@ -87,7 +87,29 @@ void nx_web_limits(int64_t w, int64_t c, int64_t r, int64_t t) {
       t <= INT_MAX)
     config = (Limits){w, c, r, t};
 }
+// A permit only limits concurrency. Its holder owns all external resources.
+// Waiters live on suspended stacks, and unlink themselves before resuming.
+typedef struct Waiter {
+  struct Waiter *prev, *next;
+  int signal;
+} Waiter;
 typedef struct {
+  Waiter *first, *last;
+  char *key;
+  void *(*open)(const char *);
+  void (*drop)(void *);
+  void **idle;
+  size_t used;
+  int64_t active, waiting, limit, pending;
+} Gate;
+typedef struct {
+  Gate *gate;
+  int checked_out;
+} Permit;
+enum { GateCount = 4 };
+typedef struct {
+  pthread_mutex_t lock;
+  Gate gates[GateCount];
 #ifdef NX_WEB_TLS
   SSL_CTX *tls;
 #endif
@@ -108,7 +130,8 @@ struct Client {
   int tls_error;
 #endif
   int queued, fd, waitfd, flags, done, closed, cancelled, stream, error;
-  int64_t wake, deadline;
+  int64_t wake, deadline, cleanup_deadline;
+  int cleaning;
   Stack context;
   void *stack;
   Resource resource[4];
@@ -299,6 +322,186 @@ int nx_web_wait(int fd, short events, int64_t until) {
   c->wake = until;
   stack_switch(&c->context, &thread->root, 0);
   return nx_web_cancelled() ? -1 : 0;
+}
+static int io_events(int direction) {
+  if (direction == 3)
+    return POLLIN | POLLOUT;
+  return direction == 1 ? POLLIN : direction == 2 ? POLLOUT : 0;
+}
+int nx_web_wait_io(int fd, int direction, int64_t until) {
+  int events = io_events(direction);
+  if (!nx_web_active() || fd < 0 || !events || nx_web_now() >= until)
+    return -1;
+  return nx_web_wait(fd, events, until) || nx_web_now() >= until ? -1 : 0;
+}
+// A cancelled request may still have to notify another peer. Do not poll
+// the disconnected client, reset cancellation, or extend this allowance.
+int nx_web_wait_cleanup(int fd, int direction, int64_t until) {
+  int events = io_events(direction);
+  if (!nx_web_active() || fd < 0 || !events)
+    return -1;
+  Client *c = thread->current;
+  int64_t now = nx_web_now();
+  if (!c->cleanup_deadline)
+    c->cleanup_deadline = now + 100;
+  if (until > c->cleanup_deadline)
+    until = c->cleanup_deadline;
+  if (now >= until)
+    return -1;
+  c->cleaning = 1;
+  c->waitfd = fd;
+  c->flags = events;
+  c->wake = until;
+  stack_switch(&c->context, &thread->root, 0);
+  c->cleaning = 0;
+  return nx_web_now() >= until ? -1 : 0;
+}
+
+// Closing the write end posts a persistent, nonblocking notification. Only
+// the head may take a permit. No worker suspends while holding the lock.
+static void notify_head(Gate *g) {
+  if (g->active < g->limit && g->first && g->first->signal >= 0) {
+    close(g->first->signal);
+    g->first->signal = -1;
+  }
+}
+void *nx_web_acquire(int64_t slot, int64_t limit, int64_t pending, int64_t until) {
+  if (!nx_web_active() || slot < 0 || slot >= GateCount || limit < 1 ||
+      limit > 1000000 || pending < 0 || pending > INT_MAX ||
+      nx_web_cancelled() || nx_web_now() >= until)
+    return NULL;
+  Server *s = thread->server;
+  Gate *g = &s->gates[slot];
+  pthread_mutex_lock(&s->lock);
+  if (!g->limit) {
+    g->limit = limit;
+    g->pending = pending;
+  }
+  if (g->limit != limit || g->pending != pending)
+    goto fail;
+  if (g->first || g->active == g->limit) {
+    int fds[2];
+    if (g->waiting >= pending || pipe(fds))
+      goto fail;
+    if (fcntl(fds[0], F_SETFD, FD_CLOEXEC) || fcntl(fds[1], F_SETFD, FD_CLOEXEC)) {
+      close(fds[0]);
+      close(fds[1]);
+      goto fail;
+    }
+    Waiter w = {.prev = g->last, .signal = fds[1]};
+    if (g->last)
+      g->last->next = &w;
+    else
+      g->first = &w;
+    g->last = &w;
+    g->waiting++;
+    pthread_mutex_unlock(&s->lock);
+    int failed = nx_web_wait_io(fds[0], 1, until);
+    pthread_mutex_lock(&s->lock);
+    if (w.prev)
+      w.prev->next = w.next;
+    else
+      g->first = w.next;
+    if (w.next)
+      w.next->prev = w.prev;
+    else
+      g->last = w.prev;
+    g->waiting--;
+    close(fds[0]);
+    if (w.signal >= 0)
+      close(w.signal);
+    if (failed || w.prev || w.signal >= 0)
+      goto fail;
+  }
+  if (nx_web_cancelled() || nx_web_now() >= until)
+    goto fail;
+  Permit *permit = calloc(1, sizeof *permit);
+  if (!permit)
+    goto fail;
+  permit->gate = g;
+  g->active++;
+  notify_head(g);
+  pthread_mutex_unlock(&s->lock);
+  return permit;
+fail:
+  notify_head(g);
+  pthread_mutex_unlock(&s->lock);
+  return NULL;
+}
+// The first checkout binds one gate to a resource type and configuration.
+// Ownership crosses the lock, but opening and destroying resources never do.
+void *nx_web_take(void *permit, const char *key, void *(*open)(const char *),
+                  void (*drop)(void *)) {
+  if (!permit || !key || !open || !drop || !nx_web_active())
+    return NULL;
+  Permit *owner = permit;
+  if (owner->checked_out)
+    return NULL;
+  Gate *g = owner->gate;
+  Server *s = thread->server;
+  pthread_mutex_lock(&s->lock);
+  if (!g->idle) {
+    char *copy = strdup(key);
+    if (!copy)
+      goto fail;
+    g->idle = calloc((size_t)g->limit, sizeof(void *));
+    if (!g->idle) {
+      free(copy);
+      goto fail;
+    }
+    g->key = copy;
+    g->open = open;
+    g->drop = drop;
+  }
+  if (g->open != open || g->drop != drop || strcmp(g->key, key))
+    goto fail;
+  void *value = NULL;
+  if (g->used) {
+    value = g->idle[--g->used];
+    g->idle[g->used] = NULL;
+  }
+  pthread_mutex_unlock(&s->lock);
+  if (!value)
+    value = open(key);
+  owner->checked_out = value != NULL;
+  return value;
+fail:
+  pthread_mutex_unlock(&s->lock);
+  return NULL;
+}
+void nx_web_store(void *permit, void *value) {
+  Permit *owner = permit;
+  Gate *g = owner->gate;
+  owner->checked_out = 0;
+  Server *s = thread->server;
+  pthread_mutex_lock(&s->lock);
+  if (g->used < (size_t)g->limit) {
+    g->idle[g->used++] = value;
+    value = NULL;
+  }
+  pthread_mutex_unlock(&s->lock);
+  if (value)
+    g->drop(value);
+}
+int nx_web_waiting(int64_t slot) {
+  if (!nx_web_active() || slot < 0 || slot >= GateCount)
+    return -1;
+  Server *s = thread->server;
+  pthread_mutex_lock(&s->lock);
+  int count = (int)s->gates[slot].waiting;
+  pthread_mutex_unlock(&s->lock);
+  return count;
+}
+void nx_web_release(void *permit) {
+  if (!permit)
+    return;
+  Server *s = thread->server;
+  Gate *g = ((Permit *)permit)->gate;
+  free(permit);
+  pthread_mutex_lock(&s->lock);
+  g->active--;
+  notify_head(g);
+  pthread_mutex_unlock(&s->lock);
 }
 static int write_bytes(Client *c, const char *p, size_t n) {
   int64_t until = nx_web_now() + 10000;
@@ -785,11 +988,29 @@ static int headers(Client *c, Parsed *r) {
       }
     }
     NaxusString k = {p, strlen(p)}, value = {v, strlen(v)};
-    if (naxus_map_get_string(c->headers, &k) &&
+    const NaxusString *prior = naxus_map_get_string(c->headers, &k);
+    if (prior &&
         (!strncmp(p, "sec-websocket-", 14) || !strcmp(p, "origin") ||
          !strcmp(p, "cookie") || !strcmp(p, "x-xsrf-token") || !strcmp(p, "content-type")))
       return 400;
-    if (naxus_map_set_string(c->headers, &k, &value) != 0)
+    // Keep repeated field lines in wire order. A handler validating a
+    // single token must never see only the last of two competing values.
+    char *joined = NULL;
+    if (prior) {
+      size_t size = prior->len + 2 + value.len;
+      if (size > HeaderMax)
+        return 400;
+      joined = malloc(size + 1);
+      if (!joined)
+        return 503;
+      memcpy(joined, prior->data, prior->len);
+      memcpy(joined + prior->len, ", ", 2);
+      memcpy(joined + prior->len + 2, v, value.len + 1);
+      value = (NaxusString){joined, size};
+    }
+    double failed = naxus_map_set_string(c->headers, &k, &value);
+    free(joined);
+    if (failed != 0)
       return 503;
   }
   return host ? 0 : 400;
@@ -963,6 +1184,7 @@ static void serve_client(void) {
 static int start(Worker *w, Client *c) {
   c->deadline = nx_web_now() + w->server->limit.timeout;
   c->done = c->queued = c->error = 0;
+  c->cleanup_deadline = 0;
   c->stack = w->spare;
   w->spare = NULL;
   if (!c->stack) {
@@ -1069,10 +1291,11 @@ static void *run(void *arg) {
 #endif
       if (c->wake < wake)
         wake = c->wake;
-      if (c->deadline < wake)
+      if (!c->cleaning && c->deadline < wake)
         wake = c->deadline;
       fds[1 + 2 * i] = (struct pollfd){
-          c->fd, c->done || (!c->queued && c->waitfd != c->fd) ? POLLIN : 0, 0};
+          c->cleaning ? -1 : c->fd,
+          c->done || (!c->queued && c->waitfd != c->fd) ? POLLIN : 0, 0};
       fds[2 + 2 * i] = (struct pollfd){c->done ? -1 : c->waitfd, c->flags, 0};
     }
     nfds_t nfds = 2 * n + 1;
@@ -1141,7 +1364,7 @@ static void *run(void *arg) {
       } else {
         if (disconnected || t >= until || (stop && c->stream))
           c->cancelled = 12;
-        if (!c->cancelled && t < c->wake && t < c->deadline &&
+        if ((c->cleaning || (!c->cancelled && t < c->deadline)) && t < c->wake &&
             !fds[2 + 2 * i].revents)
           continue;
       }
@@ -1269,7 +1492,8 @@ double nx_web_serve(double port, void *instance, Handler handle) {
       !(port >= 1 && port <= 65535) || port != (int)port ||
       atomic_flag_test_and_set(&serving))
     return 1;
-  Server s = {.limit = limits, .instance = instance, .handle = handle};
+  Server s = {.lock = PTHREAD_MUTEX_INITIALIZER, .limit = limits,
+              .instance = instance, .handle = handle};
   struct sockaddr_storage a = {0};
   socklen_t len = endpoint(&a, (uint16_t)port);
   address[0] = 0;
@@ -1315,6 +1539,14 @@ end:
 #endif
   if (s.listener >= 0)
     close(s.listener);
+  for (int i = 0; i < GateCount; ++i) {
+    Gate *g = &s.gates[i];
+    while (g->used)
+      g->drop(g->idle[--g->used]);
+    free(g->idle);
+    free(g->key);
+  }
+  pthread_mutex_destroy(&s.lock);
   atomic_flag_clear(&serving);
   return success ? 0 : 1;
 }

@@ -1,0 +1,85 @@
+import { SchemaKey } from '@naxus/schema/schema-key';
+import { SchemaColumn } from '@naxus/schema/schema-column';
+import { SelectSource } from './select-source.nx';
+import { SelectPart } from './select-part.nx';
+import { PgShape } from './pg-shape.nx';
+
+class PgRelations {
+  constructor(private shape: PgShape) {}
+
+  lookup(sources: List<SelectSource>, alias: string): string {
+    for (let i = 0; i < sources.length(); i = i + 1) {
+      if (sources[i].alias == alias) { return sources[i].table; }
+    }
+    return "";
+  }
+
+  // Resolve by relation name and direction, never by a guessed foreign key.
+  edge(space: string, sources: List<SelectSource>, keys: List<SchemaKey>, part: SelectPart): string {
+    let table = this.lookup(sources, part.source);
+    if (this.lookup(sources, part.value) != "") { return ""; }
+    for (let i = 0; i < keys.length(); i = i + 1) {
+      let k = keys[i];
+      if (k.kind == "foreign") {
+        let target = "";
+        let left = k.first;
+        let right = k.reference;
+        if (k.table == table) {
+          if (k.forward == part.name) { target = k.target; }
+        }
+        if (k.target == table) {
+          if (k.inverse == part.name) {
+            target = k.table;
+            left = k.reference;
+            right = k.first;
+          }
+        }
+        if (target != "") {
+          let optional = false;
+          if (part.kind == "left") { optional = true; }
+          sources.add(new SelectSource { table: target, alias: part.value, optional: optional });
+          let source = this.shape.ref(space, target) + " AS " + this.shape.quote(part.value);
+          let predicate = this.shape.ref(part.source, left) + " = " + this.shape.ref(part.value, right);
+          if (part.kind == "exists") { return "EXISTS (SELECT 1 FROM " + source + " WHERE " + predicate + ")"; }
+          return source + " ON " + predicate;
+        }
+      }
+    }
+    return "";
+  }
+
+  field(sources: List<SelectSource>, columns: List<SchemaColumn>, part: SelectPart): SchemaColumn {
+    for (let i = 0; i < sources.length(); i = i + 1) {
+      let s = sources[i];
+      if (s.alias == part.source) {
+        for (let j = 0; j < columns.length(); j = j + 1) {
+          let c = columns[j];
+          if (s.table == c.table) {
+            if (c.name == part.name) {
+              let nullable = false;
+              if (s.optional) { nullable = true; }
+              if (c.nullable) { nullable = true; }
+              return new SchemaColumn { table: c.table, name: part.value, sql: c.sql, nullable: nullable, generation: "" };
+            }
+          }
+        }
+      }
+    }
+    return new SchemaColumn { table: "", name: "", sql: "", nullable: false, generation: "" };
+  }
+
+  primary(keys: List<SchemaKey>, table: string, alias: string): string {
+    for (let i = 0; i < keys.length(); i = i + 1) {
+      let k = keys[i];
+      if (k.table == table) {
+        if (k.kind == "primary") {
+          let order = this.shape.ref(alias, k.first);
+          if (k.second != "") { order = order + ", " + this.shape.ref(alias, k.second); }
+          if (k.third != "") { order = order + ", " + this.shape.ref(alias, k.third); }
+          return order;
+        }
+      }
+    }
+    return "";
+  }
+}

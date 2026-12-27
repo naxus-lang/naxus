@@ -1,3 +1,5 @@
+import { RecordMetadata } from './record-metadata.nx';
+import { NamespaceConstants } from '../constants/namespace-constants.nx';
 import { SignatureIndex } from './signature-index.nx';
 import { ImportEdge } from '../../source/import-edge.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
@@ -10,7 +12,7 @@ import { Member } from './member.nx';
 
 // Index fields and variants by declaration order, independent of initializer order.
 class Layouts {
-  constructor(private bindings: NativeBindings, private diagnostics: Diagnostics) {}
+  constructor(private bindings: NativeBindings, private diagnostics: Diagnostics, private constants: NamespaceConstants, private metadata: RecordMetadata) {}
 
   // Emit one description per aggregate with a non-scalar layout, before any method
   // can use it. The field order follows the declaration, not the initializer.
@@ -35,6 +37,8 @@ class Layouts {
                 inline = true;
                 layout = layout + "a" + kind.substring(9, kind.length()) + ";";
               } else {
+                // The LLVM body emitter lowers decimal values to owned text.
+                if (kind == "decimal") { kind = "string"; }
                 if (kind == "string") { owned = true; layout = layout + "s"; }
                 else {
                   let code = "i";
@@ -184,6 +188,9 @@ class Layouts {
     // Classes and native declarations cannot contribute a row layout.
     let top = graph.declarationRoot(binding.target);
     let category = graph.nodeAt(binding.target, top).kind;
+    if (category == NodeKind.Namespace) {
+      return this.constants.collect(graph, binding.target, binding.name, members);
+    }
     if (category == NodeKind.Class) { return true; }
     if (category == NodeKind.ExternBlock) { return true; }
     if (category == NodeKind.Struct) {
@@ -397,9 +404,12 @@ class Layouts {
       }
     }
     for (let k = 0; k < limit; k = k + 1) {
-      if (members[k].owner.startsWith("template:")) { return this.specialize(graph, file, members); }
+      if (members[k].owner.startsWith("template:")) {
+        if (this.specialize(graph, file, members) == false) { return false; }
+        return this.metadata.collect(graph, file, limit, members);
+      }
     }
-    return true;
+    return this.metadata.collect(graph, file, members.length(), members);
   }
 
   plain(kind: string): boolean {

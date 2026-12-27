@@ -1,0 +1,54 @@
+import { PgData } from './pg-data.nx';
+
+// Runtime support for generated queries. Only type names from the schema
+// enter the SQL. Parameter text and SQL fragments never share a buffer.
+object PgSql {
+  private args: List<string>;
+
+  send(d: PgData, query: string): void {
+    d.prepared(query, this.args);
+  }
+
+  integer(value: int): string {
+    let digits = "0123456789";
+    let n = value;
+    let result = "";
+    for (let more = true; more; ) {
+      let digit = n % 10;
+      if (digit < 0) { digit = 0 - digit; }
+      result = digits.substring(digit, digit + 1) + result;
+      n = n / 10;
+      more = n != 0;
+    }
+    if (value < 0) { return "-" + result; }
+    return result;
+  }
+
+  array(items: List<string>): string {
+    let result = "{";
+    for (let i = 0; i < items.length(); i = i + 1) {
+      if (i > 0) { result = result + ","; }
+      let item = items[i];
+      result = result + '"';
+      let start = 0;
+      for (let j = 0; j < item.length(); j = j + 1) {
+        let ch = item.codePointAt(j);
+        let escape = false;
+        if (ch == 34) { escape = true; }
+        if (ch == 92) { escape = true; }
+        if (escape) {
+          result = result + item.substring(start, j) + "\";
+          start = j;
+        }
+      }
+      result = result + item.substring(start, item.length()) + '"';
+    }
+    return result + "}";
+  }
+
+  bind(sql: string, value: string, missing: boolean): string {
+    if (missing) { return "NULL::" + sql; }
+    this.args.add(value);
+    return "$" + this.integer(this.args.length()) + "::" + sql;
+  }
+}

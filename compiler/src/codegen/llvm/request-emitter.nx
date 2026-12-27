@@ -1,0 +1,58 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { LlvmFormat } from './llvm-format.nx';
+
+// Pack the service's LP64 words only at the call site. Ordinary bodies keep
+// their typed parameters, failure slot and normal unwind path.
+class RequestEmitter {
+  constructor(private fmt: LlvmFormat) {}
+
+  invoke(call: CheckedValue, id: string, names: List<string>, values: List<CheckedValue>): string {
+    let rows = new List<string> {};
+    let args = "ptr null";
+    let code = "";
+    for (let p = call.left; p >= 0; p = values[p].right) {
+      let input = values[p].left;
+      let value = names[input];
+      let ty = this.fmt.typeName(values[input].typeName, rows);
+      if (ty != "i64") {
+        let cast = "trunc";
+        if (ty == "ptr") { cast = "inttoptr"; }
+        if (ty == "double") { cast = "bitcast"; }
+        let param = "%in" + this.fmt.id(p);
+        code = code + param + " = " + cast + " i64 " + value + " to " + ty + " ";
+        value = param;
+      }
+      args = args + ", " + ty + " " + value;
+    }
+    let result = this.fmt.typeName(call.typeName, rows);
+    let symbol = this.fmt.symbol(call.op.substring(8, call.op.length()));
+    let raw = "%native" + id;
+    let dest = "%v" + id + " = ";
+    let assign = raw + " = ";
+    if (result == "i64") { assign = dest; }
+    if (result == "void") { assign = ""; }
+    code = code + assign + "call " + result + " @" + symbol + "(" + args + ", ptr %failed) ";
+    code = code + "%bad" + id + " = load i1, ptr %failed br i1 %bad" + id + ", label %failure, label %ok" + id + " ok" + id + ": ";
+    if (result == "void") { return code; }
+    if (result == "i64") { return code; }
+    if (result == "ptr") {
+      // The normal method hands us an owned string. Registration also
+      // releases it if the request cannot allocate a cleanup entry.
+      code = code + "%owned" + id + " = call ptr @nx_app_keep(ptr %ctx, ptr " + raw + ", ptr @naxus_string_free) ";
+      return code + dest + "ptrtoint ptr %owned" + id + " to i64 ";
+    }
+    let cast = "zext";
+    if (result == "double") { cast = "bitcast"; }
+    if (call.typeName == "i32") { cast = "sext"; }
+    return code + dest + cast + " " + result + " " + raw + " to i64 ";
+  }
+
+  failure(ioError: boolean): string {
+    let code = "failure: ";
+    if (ioError) {
+      code = code + "%hasPayload = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 4 %owned = load i1, ptr %hasPayload br i1 %owned, label %dispose, label %abort dispose: ";
+      code = code + "%data = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 1 %payload = load ptr, ptr %data call void @drop.IoError(ptr %payload) call void @free(ptr %payload) br label %abort abort: ";
+    }
+    return code + "call void @nx_app_abort(ptr %ctx) unreachable ";
+  }
+}

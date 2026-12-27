@@ -24,6 +24,12 @@ def main():
     check("test-driver.py", args.destination)
     check("test-workspace.py", args.destination)
     check("test-list-fields.py", args.destination)
+    check("test-record-fields.py", args.destination)
+    check("test-schema.py", args.destination)
+    check("test-c-abi.py", args.destination)
+    check("test-native-links.py", args.destination)
+    check("test-pg-sdk.py", args.destination)
+    check("test-request-methods.py", args.destination)
     check("test-daemon.py", args.destination)
     check("test-suites.py", args.destination / "bin/naxus")
 

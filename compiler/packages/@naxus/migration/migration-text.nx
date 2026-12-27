@@ -1,0 +1,59 @@
+class MigrationText {
+  split(input: string, sep: int, out: List<string>): void {
+    let start = 0;
+    for (let i = 0; i < input.length(); i = i + 1) {
+      if (input.codePointAt(i) == sep) {
+        out.add(input.substring(start, i));
+        start = i + 1;
+      }
+    }
+    if (start < input.length()) { out.add(input.substring(start, input.length())); }
+  }
+
+  version(id: string): boolean {
+    if (id == "") { return false; }
+    if (id.length() > 80) { return false; }
+    let valid = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_";
+    for (let i = 0; i < id.length(); i = i + 1) {
+      if (valid.contains(id.substring(i, i + 1)) == false) { return false; }
+    }
+    return true;
+  }
+
+  // Reviewed, schema-only DDL. One statement per line. No transaction
+  // control, session changes, procedural blocks, strings or embedded comments.
+  statements(source: string, out: List<string>): string {
+    for (let j = 0; j < source.length(); j = j + 1) {
+      let ch = source.codePointAt(j);
+      if (ch == 13) { return "history-syntax"; }
+      if (ch == 0) { return "history-syntax"; }
+    }
+    let lines = new List<string> {};
+    this.split(source, 10, lines);
+    for (let i = 0; i < lines.length(); i = i + 1) {
+      let s = lines[i];
+      if (s != "") {
+        if (s.startsWith("--") == false) {
+          if (s.endsWith(";") == false) { return "history-syntax"; }
+          if (s.indexOf(";") != s.length() - 1) { return "history-syntax"; }
+          if (s.contains("--")) { return "history-syntax"; }
+          if (s.contains("/*")) { return "history-syntax"; }
+          if (s.contains("'")) { return "history-syntax"; }
+          if (s.contains("$")) { return "history-syntax"; }
+          if (s.contains("CONCURRENTLY")) { return "nontransactional"; }
+          let allowed = s.startsWith("CREATE SCHEMA ");
+          if (s.startsWith("CREATE TABLE ")) { allowed = true; }
+          if (s.startsWith("CREATE INDEX ")) { allowed = true; }
+          if (s.startsWith("CREATE UNIQUE INDEX ")) { allowed = true; }
+          if (s.startsWith("ALTER TABLE ")) { allowed = true; }
+          if (s.startsWith("DROP TABLE ")) { allowed = true; }
+          if (s.startsWith("DROP INDEX ")) { allowed = true; }
+          if (allowed == false) { return "history-statement"; }
+          out.add(s);
+        }
+      }
+    }
+    if (out.length() == 0) { return "history-empty"; }
+    return "";
+  }
+}

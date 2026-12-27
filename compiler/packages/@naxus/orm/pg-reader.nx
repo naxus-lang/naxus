@@ -1,0 +1,14 @@
+// $1 binds the namespace on every checkout, including reused sessions.
+object PgReader {
+  private schema: string;
+
+  namespace(): string { return this.schema; }
+
+  allowed(): string {
+    return "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_namespace n WHERE n.nspname=$1" +
+      " AND pg_catalog.has_schema_privilege(n.oid,'USAGE') AND NOT pg_catalog.has_schema_privilege(n.oid,'CREATE')" +
+      " AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.relnamespace=n.oid AND c.relkind IN ('r','p','v','m','f')" +
+      " AND (pg_catalog.has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE')" +
+      " OR pg_catalog.has_any_column_privilege(c.oid,'INSERT,UPDATE'))))";
+  }
+}

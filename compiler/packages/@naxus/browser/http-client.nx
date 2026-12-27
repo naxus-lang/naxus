@@ -7,6 +7,14 @@ class HttpClient {
   @JsRuntime(nxHttpWrite)
   write(method: string, url: string, body: string, done: JsHandler): int {}
 
+  // Either additional pair can be omitted with two empty strings.
+  @JsRuntime(nxHttpWrite)
+  writeHeaders(method: string, url: string, body: string, name: string, value: string,
+    second: string, other: string, done: JsHandler): int {}
+
+  @JsRuntime(nxRandomUuid)
+  randomUuid(): string {}
+
   @JsRuntime(nxHttpCancel)
   cancel(ticket: int): void {}
 

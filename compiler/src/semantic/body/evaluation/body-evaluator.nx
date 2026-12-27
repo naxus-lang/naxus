@@ -1,10 +1,13 @@
 import { BlockAction } from '../statements/block-action.nx';
 import { ArgumentCursor } from '../calls/argument-cursor.nx';
+import { ForeignLoans } from '../calls/foreign-loans.nx';
 import { NamedInvocation } from '../calls/named-invocation.nx';
 import { MethodProgram } from './method-program.nx';
 import { SignatureIndex } from '../signature-index.nx';
 import { MethodJob } from './method-job.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
+import { ConstantAccess } from '../values/constant-access.nx';
+import { RecordFields } from '../calls/record-fields.nx';
 import { NodeKind } from '../../../syntax/ast/node-kind.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { IntegerLiteral } from '../../types/integer-literal.nx';
@@ -346,6 +349,7 @@ object BodyEvaluator {
     if (action == EvaluationAction.Expression) { return this.expr(nodes, syntax, members, index, out); }
     if (action == EvaluationAction.Local) { return this.local(nodes, syntax, members, index, step.argument, out); }
     if (action == EvaluationAction.Receiver) { return this.receiverCall(nodes, syntax, members, index, syntax.word(nodes, index), step.argument, out); }
+    if (action == EvaluationAction.FieldMap) { return this.mapFields(nodes, syntax, members, index, step.argument, out); }
     if (action == EvaluationAction.Construct) { return this.construct(nodes, syntax, members, index, out); }
     if (action == EvaluationAction.Resource) { return this.named(nodes, syntax, members, index, CallSite.Resource, out); }
     if (action == EvaluationAction.File) { return this.named(nodes, syntax, members, index, CallSite.File, out); }
@@ -379,6 +383,11 @@ object BodyEvaluator {
     let plan = new LocalInitializer { index: index, depth: depth, name: syntax.word(nodes, index), sharedType: "", binding: binding };
     let step = plan.begin(this.request, this.owner, nodes, syntax, this.scope, this.operators, out);
     if (step.action == EvaluationAction.Complete) { return step.index; }
+    if (this.stack.hasConstants()) {
+      let constant = new ConstantAccess { index: index };
+      let alias = constant.alias(nodes, syntax, this.scope, this.table, members, this.operators, out);
+      if (alias != -2) { return alias; }
+    }
     let value = this.evaluate(nodes, syntax, members, step, out);
     if (value < 0) { return -1; }
     let slot = plan.finish(value, nodes, syntax, this.scope, this.table, members, this.operators, out);
@@ -399,6 +408,79 @@ object BodyEvaluator {
       if (value < 0) { return -1; }
     }
     return -1;
+  }
+
+  mapFields(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, body: int, out: List<CheckedValue>): int {
+    if (this.stack.mappedField() >= 0) { return syntax.fail(nodes, index, "nested Fields.map"); }
+    let kind = syntax.typeName(nodes, nodes[nodes[index].right].right);
+    let slot = this.scope.lookup("$" + kind);
+    if (slot >= 0) { kind = out[slot].typeName; }
+    let layout = this.table.member(members, "layout:fields", kind);
+    if (layout < 0) { return syntax.fail(nodes, index, "expected mapped layout"); }
+    let storage = members[layout].typeName;
+    let init = new AggregateInit { kind: storage, isObject: 0, count: 0 };
+    let row = init.begin(index, nodes, syntax, this.table, members, this.operators, out);
+    if (row < 0) { return -1; }
+    let owner = "fields:" + kind;
+    for (let j = this.table.first(owner); j >= 0; j = this.table.next(j)) {
+      if (members[j].owner == owner) {
+        this.stack.mapField(j);
+        let field = members[j];
+        let tag = this.table.member(members, storage, field.name);
+        if (tag < 0) {
+          row = this.optionalField(body, row, storage, field, init, nodes, syntax, members, out);
+        } else {
+          let value = this.expr(nodes, syntax, members, body, out);
+          if (value < 0) { row = -1; }
+          else { row = init.store(row, body, members[tag], value, nodes, syntax, this.scope, this.operators, out); }
+        }
+        this.stack.mapField(-1);
+        if (row < 0) { return -1; }
+      }
+    }
+    return row;
+  }
+
+  // Use a separate null bit. The placeholder belongs to the same cleanup
+  // path as a present value, and never represents absence by itself.
+  optionalField(body: int, row: int, storage: string, field: Member, init: AggregateInit,
+      nodes: List<Node>, syntax: BodySyntax, members: List<Member>, out: List<CheckedValue>): int {
+    let tag = this.table.member(members, storage, "$" + field.name);
+    let flag = this.table.member(members, storage, "$null$" + field.name);
+    if (tag < 0) { return syntax.fail(nodes, body, "missing mapped field"); }
+    if (flag < 0) { return syntax.fail(nodes, body, "missing mapped flag"); }
+    let kind = field.typeName;
+    let missing = -1;
+    let value = -1;
+    let fields = new RecordFields { index: body };
+    if (fields.isValue(nodes, syntax)) {
+      let args = new List<int> {};
+      let branch = fields.branch(kind, nodes, syntax, args);
+      if (branch < 0) { return -1; }
+      missing = this.expr(nodes, syntax, members, args[5], out);
+      if (missing < 0) { return -1; }
+      if (out[missing].typeName != "boolean") { return syntax.fail(nodes, args[5], "expected boolean missing predicate"); }
+      let empty = "zeroinitializer";
+      if (kind == "string") { empty = "literal:"; }
+      if (kind == "decimal") { empty = "literal:0"; }
+      let zero = this.operators.emit(out, kind, empty, -1, -1);
+      let slot = this.operators.emit(out, kind, "local", zero, -1);
+      let label = this.operators.emit(out, "void", "if", missing, -1);
+      this.operators.emit(out, "void", "else", label, -1);
+      let selected = this.expr(nodes, syntax, members, branch, out);
+      if (selected < 0) { return -1; }
+      if (out[selected].typeName != kind) { return syntax.fail(nodes, branch, "field type mismatch"); }
+      this.operators.emit(out, kind, "store", slot, selected);
+      this.operators.emit(out, "void", "end", label, -1);
+      value = this.operators.emit(out, kind, "load", slot, -1);
+    } else {
+      missing = this.operators.emit(out, "boolean", "false", -1, -1);
+      value = this.expr(nodes, syntax, members, body, out);
+      if (value < 0) { return -1; }
+    }
+    let result = init.store(row, body, members[tag], value, nodes, syntax, this.scope, this.operators, out);
+    if (result < 0) { return -1; }
+    return init.store(result, body, members[flag], missing, nodes, syntax, this.scope, this.operators, out);
   }
 
   construct(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, out: List<CheckedValue>): int {
@@ -468,6 +550,20 @@ object BodyEvaluator {
   }
 
   invoke(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, out: List<CheckedValue>): int {
+    let mapped = this.stack.mappedField();
+    if (mapped >= 0) {
+      let fields = new RecordFields { index: index };
+      if (fields.isValue(nodes, syntax)) {
+        let field = members[mapped];
+        if (this.table.member(members, "nullable:" + field.owner, field.name) >= 0) {
+          return syntax.fail(nodes, index, "expected Field.value as nullable initializer");
+        }
+        let args = new List<int> {};
+        let branch = fields.branch(field.typeName, nodes, syntax, args);
+        if (branch < 0) { return -1; }
+        return this.expr(nodes, syntax, members, branch, out);
+      }
+    }
     let step = this.receivers.begin(index, this.owner, nodes, syntax, this.scope, this.table, members, this.operators, out);
     if (step.action != EvaluationAction.Expression) { return this.evaluate(nodes, syntax, members, step, out); }
     let value = this.expr(nodes, syntax, members, step.index, out);
@@ -627,9 +723,14 @@ object BodyEvaluator {
     if (kind == NamedCall.Invalid) { return -1; }
     let child = new Operand { index: -1 };
     let info = lookup.foreign();
+    if (info >= 0) {
+      if (this.table.member(members, "c:store", name) >= 0) {
+        if (site != CallSite.Effect) { return syntax.fail(nodes, index, "native store requires a statement"); }
+      }
+    }
     let native = new NativeArguments { index: index, name: name, chain: -1, actual: "", expected: "", result: "" };
-    let abi = new ForeignCall { index: index, info: info, argv: -1, count: -1, chain: -1 };
-    let foreign = new ForeignArguments { index: index, cursor: nodes[index].left, size: 0, chain: -1 };
+    let abi = new ForeignCall { index: index, info: info, chain: -1 };
+    let foreign = new ForeignArguments { index: index, size: 0, chain: -1 };
     let args = new ArgumentCursor { args: new List<int> {}, remaining: 0, single: -1 };
     let file = new FileCall { index: index, name: name, flag: -1 };
     let builtin = new BuiltinCall { index: index, name: name, first: -1, second: -1 };
@@ -642,6 +743,10 @@ object BodyEvaluator {
       if (result != -2) { return result; }
       value = this.expr(nodes, syntax, members, child.node(), out);
       if (value < 0) { return -1; }
+      if (out[value].typeName.startsWith("C:")) {
+        let loans = new ForeignLoans { index: index };
+        if (loans.accept(value, nodes, syntax, this.scope, this.table, members, out) < 0) { return -1; }
+      }
     }
     return -1;
   }

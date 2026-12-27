@@ -1,4 +1,5 @@
 import { CheckedValue } from '../../../ir/checked-value.nx';
+import { RecordFields } from '../calls/record-fields.nx';
 import { NodeKind } from '../../../syntax/ast/node-kind.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { BodyOperators } from '../body-operators.nx';
@@ -37,7 +38,15 @@ object CompoundExpression {
       if (value < 0) { return request.done(syntax.fail(nodes, index, operators.message())); }
       return request.done(value);
     }
-    if (node.kind == NodeKind.GenericInvoke) { return request.next(EvaluationAction.Generic, index, -1); }
+    if (node.kind == NodeKind.GenericInvoke) {
+      if (nodes[node.left].kind == NodeKind.Atom) {
+        if (syntax.word(nodes, node.left) == "Fields") {
+          let fields = new RecordFields { index: index };
+          return fields.expand(request, nodes, syntax, scope, table, members, operators, out);
+        }
+      }
+      return request.next(EvaluationAction.Generic, index, -1);
+    }
     return request.done(syntax.fail(nodes, index, "unsupported expression " + text));
   }
 

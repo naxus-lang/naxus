@@ -1,0 +1,285 @@
+import { SchemaColumn } from '@naxus/schema/schema-column';
+import { SchemaKey } from '@naxus/schema/schema-key';
+import { SchemaChecks } from '@naxus/schema/schema-checks';
+import { RowTypes } from '@naxus/schema/row-types';
+import { PgShape } from './pg-shape.nx';
+import { PgSql } from '@naxus/orm/pg-sql';
+import { PgRelations } from './pg-relations.nx';
+import { SelectPart } from './select-part.nx';
+import { SelectSource } from './select-source.nx';
+
+class PgSelect {
+  constructor(private checks: SchemaChecks, private rows: RowTypes, private shape: PgShape,
+    private relations: PgRelations) {}
+
+  field(source: string, column: string, alias: string): SelectPart {
+    return new SelectPart { kind: "field", source: source, name: column, value: alias };
+  }
+
+  join(source: string, relation: string, alias: string, outer: boolean): SelectPart {
+    let kind = "inner";
+    if (outer) { kind = "left"; }
+    return new SelectPart { kind: kind, source: source, name: relation, value: alias };
+  }
+
+  exists(source: string, relation: string): SelectPart {
+    return new SelectPart { kind: "exists", source: source, name: relation, value: "__match" };
+  }
+
+  where(source: string, column: string, op: string): SelectPart {
+    return new SelectPart { kind: "where", source: source, name: column, value: op };
+  }
+
+  order(source: string, column: string, descending: boolean): SelectPart {
+    let direction = "ASC";
+    if (descending) { direction = "DESC"; }
+    return new SelectPart { kind: "order", source: source, name: column, value: direction };
+  }
+
+  count(source: string, column: string, alias: string): SelectPart {
+    return new SelectPart { kind: "count", source: source, name: column, value: alias };
+  }
+
+  sum(source: string, column: string, alias: string): SelectPart {
+    return new SelectPart { kind: "sum", source: source, name: column, value: alias };
+  }
+
+  havingCount(op: string): SelectPart {
+    return new SelectPart { kind: "having", source: "", name: "", value: op };
+  }
+
+  page(): SelectPart {
+    return new SelectPart { kind: "page", source: "", name: "", value: "" };
+  }
+
+  comparison(op: string): boolean {
+    if (op == "=") { return true; }
+    if (op == "<>") { return true; }
+    if (op == "<") { return true; }
+    if (op == "<=") { return true; }
+    if (op == ">") { return true; }
+    if (op == ">=") { return true; }
+    return false;
+  }
+
+  append(list: string, item: string): string {
+    if (list == "") { return item; }
+    return list + ", " + item;
+  }
+
+  predicate(filters: string, item: string): string {
+    if (filters == "") { return " WHERE " + item; }
+    return filters + " AND " + item;
+  }
+
+  // Group contiguous joined rows by the projected parent primary key.
+  // Never group on an arbitrary display column or assume one child per parent.
+  parentEnd(keys: List<SchemaKey>, table: string, root: string, parts: List<SelectPart>): string {
+    let sql = new PgSql { args: new List<string> {} };
+    let body = "  parentEnd(d: PgData, start: int): int {|";
+    let compare = "    for (let i = start + 1; i < d.rows(); i = i + 1) {|";
+    for (let k = 0; k < keys.length(); k = k + 1) {
+      let key = keys[k];
+      if (key.table == table) {
+        if (key.kind == "primary") {
+          for (let j = 0; j < 3; j = j + 1) {
+            let name = key.first;
+            if (j == 1) { name = key.second; }
+            if (j == 2) { name = key.third; }
+            if (name != "") {
+              let at = "";
+              let col = 0;
+              for (let i = 0; i < parts.length(); i = i + 1) {
+                let part = parts[i];
+                if (part.kind == "field") {
+                  if (part.source == root) {
+                    if (part.name == name) { at = sql.integer(col); }
+                  }
+                  col = col + 1;
+                }
+              }
+              if (at == "") { return ""; }
+              let id = "key" + sql.integer(j);
+              body = body + "    let " + id + " = d.cell(start, " + at + ").text;|";
+              compare = compare + "      if (d.cell(i, " + at + ").text != " + id + ") { return i; }|";
+            }
+          }
+          return body + compare + "    }|    return d.rows();|  }|";
+        }
+      }
+    }
+    return "";
+  }
+
+  // A query has a fixed SQL text and a nominal projection type. The executable
+  // only needs the generated class, its row type and the driver.
+  emit(space: string, columns: List<SchemaColumn>, keys: List<SchemaKey>, table: string, root: string,
+       name: string, parts: List<SelectPart>, directory: string): boolean {
+    let sql = new PgSql { args: new List<string> {} };
+    let tables = new List<string> {};
+    if (this.checks.validate(space, columns, keys, tables) != "") { return false; }
+    if (this.checks.identifier(root) == false) { return false; }
+    if (this.shape.typeName(name) == false) { return false; }
+    let found = false;
+    for (let i = 0; i < tables.length(); i = i + 1) {
+      if (tables[i] == table) { found = true; }
+    }
+    if (found == false) { return false; }
+    let sources = new List<SelectSource> {};
+    sources.add(new SelectSource { table: table, alias: root, optional: false });
+    let joins = "";
+    let paged = false;
+    let grouped = false;
+    let inner = false;
+    for (let i = 0; i < parts.length(); i = i + 1) {
+      let part = parts[i];
+      if (part.kind == "page") {
+        if (paged) { return false; }
+        paged = true;
+      }
+      if (part.kind == "count") { grouped = true; }
+      if (part.kind == "sum") { grouped = true; }
+      let join = "";
+      if (part.kind == "inner") { join = " INNER JOIN "; inner = true; }
+      if (part.kind == "left") { join = " LEFT JOIN "; }
+      if (join != "") {
+        if (this.checks.identifier(part.value) == false) { return false; }
+        let edge = this.relations.edge(space, sources, keys, part);
+        if (edge == "") { return false; }
+        joins = joins + join + edge;
+      }
+    }
+    if (paged) {
+      if (inner) { return false; }
+      if (grouped) { return false; }
+    }
+
+    let fields = new List<SchemaColumn> {};
+    let inputs = new List<SchemaColumn> {};
+    let select = "";
+    let filters = "";
+    let group = "";
+    let having = "";
+    let parents = "";
+    let children = "";
+    for (let i = 0; i < parts.length(); i = i + 1) {
+      let part = parts[i];
+      let kind = part.kind;
+      let column = this.relations.field(sources, columns, part);
+      let ref = this.shape.ref(part.source, part.name);
+      let projection = false;
+      if (kind == "field") { projection = true; }
+      if (kind == "count") { projection = true; }
+      if (kind == "sum") { projection = true; }
+      if (projection) {
+        if (column.sql == "") { return false; }
+        if (this.shape.output(fields, part.value) == false) { return false; }
+        if (kind == "field") {
+          fields.add(column);
+          group = this.append(group, ref);
+          select = this.append(select, ref + " AS " + this.shape.quote(part.value));
+        } else {
+          if (kind == "sum") { if (column.sql != "integer") { return false; } }
+          let nullable = false;
+          if (kind == "sum") { nullable = true; }
+          fields.add(new SchemaColumn { table: "", name: part.value, sql: "bigint", nullable: nullable, generation: "" });
+          select = this.append(select, kind + "(" + ref + ") AS " + this.shape.quote(part.value));
+        }
+      } else {
+        let known = false;
+        if (kind == "inner") { known = true; }
+        if (kind == "left") { known = true; }
+        if (kind == "page") { known = true; }
+        if (kind == "order") {
+          if (column.sql == "") { return false; }
+          if (grouped) {
+            let projected = false;
+            for (let j = 0; j < parts.length(); j = j + 1) {
+              if (parts[j].kind == "field") {
+                if (parts[j].source == part.source) {
+                  if (parts[j].name == part.name) { projected = true; }
+                }
+              }
+            }
+            if (projected == false) { return false; }
+          }
+          if (part.value != "ASC") { if (part.value != "DESC") { return false; } }
+          if (part.source == root) { parents = this.append(parents, ref + " " + part.value); }
+          else { children = this.append(children, ref + " " + part.value); }
+          known = true;
+        }
+        if (kind == "where") {
+          if (column.sql == "") { return false; }
+          if (paged) { if (part.source != root) { return false; } }
+          if (part.value == "IS NULL") { filters = this.predicate(filters, ref + " IS NULL"); }
+          else {
+            if (this.comparison(part.value) == false) { return false; }
+            inputs.add(column);
+            filters = this.predicate(filters, ref + " " + part.value + " $" + sql.integer(inputs.length()) + "::" + column.sql);
+          }
+          known = true;
+        }
+        if (kind == "exists") {
+          if (paged) { if (part.source != root) { return false; } }
+          let local = new List<SelectSource> {};
+          for (let j = 0; j < sources.length(); j = j + 1) { local.add(sources[j]); }
+          if (this.checks.identifier(part.value) == false) { return false; }
+          let expr = this.relations.edge(space, local, keys, part);
+          if (expr == "") { return false; }
+          filters = this.predicate(filters, expr);
+          known = true;
+        }
+        if (kind == "having") {
+          if (grouped == false) { return false; }
+          if (having != "") { return false; }
+          if (this.comparison(part.value) == false) { return false; }
+          inputs.add(new SchemaColumn { table: "", name: "", sql: "bigint", nullable: false, generation: "" });
+          having = " HAVING count(*) " + part.value + " $" + sql.integer(inputs.length()) + "::bigint";
+          known = true;
+        }
+        if (known == false) { return false; }
+      }
+    }
+    if (fields.length() == 0) { return false; }
+    let source = this.shape.ref(space, table) + " AS " + this.shape.quote(root);
+    let prefix = "";
+    if (paged) {
+      let primary = this.relations.primary(keys, table, root);
+      if (primary == "") { return false; }
+      parents = this.append(parents, primary);
+      let page = new SchemaColumn { table: "", name: "", sql: "bigint", nullable: false, generation: "" };
+      inputs.add(page);
+      let limit = " LIMIT $" + sql.integer(inputs.length()) + "::bigint";
+      inputs.add(page);
+      limit = limit + " OFFSET $" + sql.integer(inputs.length()) + "::bigint";
+      prefix = 'WITH "__page" AS (SELECT ' + this.shape.quote(root) + ".* FROM " + source + filters +
+        " ORDER BY " + parents + limit + ") ";
+      source = '"__page" AS ' + this.shape.quote(root);
+      filters = "";
+    }
+    let query = prefix + "SELECT " + select + " FROM " + source + joins + filters;
+    if (grouped) { if (group != "") { query = query + " GROUP BY " + group; } }
+    query = query + having;
+    if (children != "") { parents = this.append(parents, children); }
+    if (parents != "") { query = query + " ORDER BY " + parents; }
+    if (inputs.length() > 10) { return false; }
+    let args = "";
+    let body = "    let sql = new PgSql { args: new List<string> {} };|";
+    for (let i = 0; i < inputs.length(); i = i + 1) {
+      let arg = "p" + sql.integer(i + 1);
+      args = args + ", " + arg + ": " + this.shape.native(inputs[i]);
+      body = body + "    " + this.shape.bind(inputs[i], arg, "false") + ";|";
+    }
+    let method = "  schema(): string { return '" + space + "'; }|" + "  bind(d: PgData" + args + "): string {|" + body + "    let query = '" + query + "';|" +
+      "    sql.send(d, query);|    this.expect(d);|    return query;|  }|";
+    if (paged) {
+      if (joins != "") {
+        let grouping = this.parentEnd(keys, table, root, parts);
+        if (grouping == "") { return false; }
+        method = method + grouping;
+      }
+    }
+    this.shape.write(directory, name, fields, method);
+    return true;
+  }
+}

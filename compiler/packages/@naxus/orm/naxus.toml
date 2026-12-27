@@ -4,3 +4,6 @@ type = "module"
 
 [target.native]
 src = "."
+
+[target.native.links]
+"pg-ffi.nx" = "pq"

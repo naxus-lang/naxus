@@ -1,0 +1,9 @@
+// The deployment connection never doubles as the shadow or the reader.
+struct MigrationCommand {
+  operation: string;
+  info: string;
+  shadow: string;
+  space: string;
+  confirm: string;
+  version: string;
+}

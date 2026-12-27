@@ -26,8 +26,22 @@ class Emitter {
   }
 
   configured(values: List<CheckedValue>, root: int, workers: int, timed: boolean): string {
-    if (values[root].op == "application") { return this.application.emit(values); }
     if (values[root].typeName == "string") { return this.stringMain(values[root].op); }
+    if (values[root].op == "application") {
+      let end = values[root].left;
+      let native = "";
+      let ioError = false;
+      if (end < root) {
+        let methods = new List<CheckedValue> {};
+        for (let j = end; j < root; j = j + 1) {
+          methods.add(values[j]);
+          if (values[j].op == "raise") { ioError = true; }
+        }
+        native = this.body.emit(methods, -1);
+        if (native == "") { return ""; }
+      }
+      return this.application.emit(values, end, native, ioError);
+    }
     let parts = new List<string> {};
     return this.body.configured(values, root, false, false, parts, false, workers, timed);
   }

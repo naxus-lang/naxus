@@ -4,6 +4,6 @@ class VersionSpec {
   @Spec("the compiler identifies its implementation")
   version() {
     Expect.equal(TestApp.exitCode(), 0);
-    Expect.equal(TestApp.stdout(), "naxus 0.1.0-dev (self-hosted)");
+    Expect.equal(TestApp.stdout(), "naxus 0.1.0-alpha.2 (self-hosted)");
   }
 }

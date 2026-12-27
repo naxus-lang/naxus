@@ -1,0 +1,3 @@
+class RequestCookie {
+  marker(): string { return Http.cookie("fixture"); }
+}

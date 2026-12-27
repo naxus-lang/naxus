@@ -1,0 +1,56 @@
+import { CatalogEntry } from './catalog-entry.nx';
+import { SchemaChecks } from '@naxus/schema/schema-checks';
+import { PgSchema } from '@naxus/schema/pg-schema';
+import { SchemaColumn } from '@naxus/schema/schema-column';
+import { SchemaKey } from '@naxus/schema/schema-key';
+import { PgReplay } from './pg-replay.nx';
+
+class PgImport {
+  constructor(private schema: PgSchema, private checks: SchemaChecks, private replay: PgReplay) {}
+
+  // Only validated identifiers, types and defaults reach generated Naxus.
+  source(space: string, live: List<CatalogEntry>, output: List<string>, report: List<string>): string {
+    let cs = new List<SchemaColumn> {};
+    let keys = new List<SchemaKey> {};
+    let tables = new List<string> {};
+    let lines = new List<string> {};
+    let declared = 0;
+    for (let i = 0; i < live.length(); i = i + 1) {
+      let x = live[i];
+      if (x.extra != "") {
+        report.add("unsupported " + x.kind + " " + x.table + " " + x.name);
+        return "manual";
+      }
+      if (x.kind == "table") { declared = declared + 1; }
+      let prefix = '"' + x.table + '", "' + x.name + '", "';
+      if (x.kind == "column") {
+        let nullable = false; if (x.second == "nullable") { nullable = true; }
+        let flag = "false";
+        if (nullable) { flag = "true"; }
+        cs.add(this.schema.column(x.table, x.name, x.first, nullable, x.third));
+        lines.add('    columns.add(this.schema.column(' + prefix + x.first + '", ' + flag + ', "' + x.third + '"));');
+      } else {
+        if (x.kind == "foreign") {
+          let id = this.replay.size(i + 1);
+          keys.add(this.schema.foreign(x.table, x.name, x.first, x.second, x.third, "CASCADE", "CASCADE", "to" + id, "from" + id));
+          lines.add('    keys.add(this.schema.foreign(' + prefix + x.first + '", "' + x.second + '", "' + x.third +
+            '", "CASCADE", "CASCADE", "to' + id + '", "from' + id + '"));');
+        } else {
+          if (x.kind != "schema") {
+            if (x.kind != "table") {
+              keys.add(this.schema.key(x.table, x.name, x.kind, x.first, x.second, x.third));
+              let fields = x.first + '", "' + x.second;
+              if (x.third != "") { fields = fields + '", "' + x.third; }
+              lines.add('    keys.add(this.schema.key(' + prefix + x.kind + '", "' + fields + '"));');
+            }
+          }
+        }
+      }
+    }
+    let invalid = this.checks.validate(space, cs, keys, tables);
+    if (invalid != "") { return invalid; }
+    if (tables.length() != declared) { return "unsupported-table"; }
+    for (let i = 0; i < lines.length(); i = i + 1) { output.add(lines[i]); }
+    return "ok";
+  }
+}

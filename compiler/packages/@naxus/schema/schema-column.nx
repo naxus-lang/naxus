@@ -1,0 +1,7 @@
+struct SchemaColumn {
+  table: string;
+  name: string;
+  sql: string;
+  nullable: boolean;
+  generation: string;
+}

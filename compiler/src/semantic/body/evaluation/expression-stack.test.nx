@@ -5,7 +5,7 @@ import { ExpressionStack } from './expression-stack.nx';
 class ExpressionStackTest {
   @Test("a failed argument drops only its own suspended operations")
   nesting() {
-    let stack = new ExpressionStack { owner: "", frames: new List<ExpressionFrame> {}, depth: 0, pending: -1, target: -1 };
+    let stack = new ExpressionStack { owner: "", frames: new List<ExpressionFrame> {}, depth: 0, pending: -1, target: -1, mapped: -1, constants: -1 };
     stack.suspend(17, -1);
     let base = stack.size();
     stack.suspend(23, 3);

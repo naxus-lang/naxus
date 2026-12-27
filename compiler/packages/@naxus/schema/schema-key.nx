@@ -1,0 +1,14 @@
+struct SchemaKey {
+  table: string;
+  name: string;
+  kind: string;
+  first: string;
+  second: string;
+  third: string;
+  target: string;
+  reference: string;
+  onDelete: string;
+  onUpdate: string;
+  forward: string;
+  inverse: string;
+}

@@ -132,3 +132,50 @@ fn fields_expand_without_a_database() {
         &["型が一致"],
     );
 }
+
+#[test]
+fn shared_ffi_does_not_export_native_transfers_to_the_rust_compiler() {
+    let fx = fixture();
+    let declarations = r#"import { NativeResource } from './native-resource.nx';
+import { Permit } from './request-only.nx';
+@NativeResource("release")
+extern type Resource;
+extern "C" function acquire(key:CStr):NativeHandle<Resource>?;
+extern "C" function release(r:NativeHandle<Resource>):void;
+@TakeOrOpen("acquire")
+extern "C" function take(p:NativeHandle<Permit>,key:CStr):NativeHandle<Resource>?;
+@Store("take")
+extern "C" function put(p:NativeHandle<Permit>,r:NativeHandle<Resource>):void;
+extern "C" function size(r:NativeHandle<Resource>):CInt;"#;
+    fx.write("probe-ffi.nx", declarations);
+    let main = "import { acquire, size } from './probe-ffi.nx';
+class App { run(){ let h=acquire(\"ok\"); if(h==null){return 1.0;} size(h); return 0.0; } }";
+    fx.write("main.nx", main);
+    assert_check_ok(&fx.main_path());
+    for name in ["take", "put"] {
+        fx.write(
+            "main.nx",
+            &main.replace("size }", &format!("size, {name} }}")),
+        );
+        support::assert_load_err(&fx.main_path(), &[name, "所有権移転"]);
+    }
+    fx.write("main.nx", main);
+    // The same dependency cannot be skipped for an ordinary C argument.
+    fx.write(
+        "probe-ffi.nx",
+        &format!("{declarations}\nextern \"C\" function check(p:NativeHandle<Permit>):void;"),
+    );
+    support::assert_load_err(&fx.main_path(), &["request-only"]);
+    for bad in [
+        "@Store()",
+        "@Store(1)",
+        "@Store(\"\")",
+        "@Store(\"take\") @Store(\"take\")",
+    ] {
+        fx.write(
+            "probe-ffi.nx",
+            &declarations.replace("@Store(\"take\")", bad),
+        );
+        support::assert_load_err(&fx.main_path(), &["C 宣言"]);
+    }
+}

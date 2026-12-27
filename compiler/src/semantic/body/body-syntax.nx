@@ -50,6 +50,9 @@ object BodySyntax {
     let name = this.word(nodes, index);
     let args = nodes[index].left;
     if (name == "i64") { return "int"; }
+    if (name == "CInt") { return "i32"; }
+    if (name == "CUInt") { return "u32"; }
+    if (name == "CSize") { return "u64"; }
     if (args < 0) { return name; }
     let last = nodes[args].right;
     let prior = nodes[args].left;
@@ -78,6 +81,7 @@ object BodySyntax {
       if (nodes[last].left < 0) {
         let arg = this.word(nodes, last);
         if (arg == "i64") { arg = "int"; }
+        if (name == "Ptr") { return "Pointer:" + arg; }
         if (name == "Observable") { return "Observable:" + arg; }
         return name + "$" + arg;
       }

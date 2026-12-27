@@ -46,6 +46,7 @@ struct Externs {
     resources: std::collections::BTreeMap<String, crate::ast::Decorator>,
     // Import checks must resolve each symbol to its declaring module.
     files: HashMap<String, PathBuf>,
+    transfers: HashSet<String>,
 }
 
 pub fn load_program(entry: &Path) -> Result<Program, String> {

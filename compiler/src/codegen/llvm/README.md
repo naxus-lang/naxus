@@ -2,6 +2,16 @@
 
 Emit LLVM for typed values, control flow and receiver methods, including resource cleanup. The transfer instruction clears the local owner slot. `dropObject` releases initialized file fields before freeing the object.
 
+[ForeignEmitter](foreign-emitter.nx) checks C integer ranges, array counts,
+required pointers and UTF-8 before handing values to the caller. It passes
+the failure code through the existing method cleanup path. Handle cleanup
+clears its slot so a later frame exit can safely visit it again. Merge
+external declarations with the runtime header after collecting both sets,
+since a library function such as `strlen` can occur in both.
+
+Run `python3 -B scripts/bootstrap/test-c-abi.py "$NAXUS_SDK"` in `compiler/`
+for the synchronous C fixtures, including ASan and allocation failures.
+
 Numeric emission formats extra SSA names only for operations that use them.
 For synchronous numeric worker loops, the context holds the jobs and the
 borrowed input list until the pool joins. Only the current job is writable.
@@ -40,7 +50,7 @@ loading from the table and return -1 for both negative and past-end indices.
 
 During layout discovery, body preparation collects only the string and file fields that need cleanup. Both normal and exceptional exits use this ordered subset for object destruction.
 
-- [Entry result](emitter.nx), [Slots and function bodies](body-emitter.nx), [Service functions](application-emitter.nx), [C ABI](foreign-emitter.nx), [Worker callbacks](worker-emitter.nx), [Instructions](instruction-emitter.nx), [LLVM types](llvm-format.nx), [Native calls](call-emitter.nx), [Cleanup](cleanup-emitter.nx), [Declarations](runtime-declarations.nx), [Owned record copies](record-emitter.nx), [JSON list decoding](json-decoder.nx), [String bytes](literals.nx), [Typed input](../../ir/checked-value.nx)
+- [Entry result](emitter.nx), [Slots and function bodies](body-emitter.nx), [Service functions](application-emitter.nx), [Request calls](request-emitter.nx), [C ABI](foreign-emitter.nx), [Worker callbacks](worker-emitter.nx), [Instructions](instruction-emitter.nx), [LLVM types](llvm-format.nx), [Native calls](call-emitter.nx), [Cleanup](cleanup-emitter.nx), [Declarations](runtime-declarations.nx), [Owned record copies](record-emitter.nx), [JSON list decoding](json-decoder.nx), [String bytes](literals.nx), [Typed input](../../ir/checked-value.nx)
 - [Entry and DI](../../../scripts/bootstrap/test-codegen.py), [Collections and recursion](../../../scripts/bootstrap/test-values.py), [Native reads and exceptions](../../../scripts/bootstrap/test-effects.py), [SourceGraph and allocation failures](../../../scripts/bootstrap/test-records.py)
 - [ADR 0084](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0084-compiler-bootstrap.md), [ADR 0032](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0032-lexical-ownership-and-cleanup.md)
 

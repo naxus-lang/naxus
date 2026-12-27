@@ -1,0 +1,17 @@
+import { PgAsync } from './pg-async.nx';
+import { PgData } from '../pg-data.nx';
+import { PgColumn } from '../pg-column.nx';
+import { PgCell } from '../pg-cell.nx';
+import { PgStatement } from '../pg-statement.nx';
+
+// Compatibility adapter for a single bound command.
+class PgRequest {
+  execute(info: string, limit: int, pending: int, acquireMs: int, timeoutMs: int, sql: string, value: string): string {
+    let data = new PgData { steps: new List<PgStatement> {}, columns: new List<PgColumn> {}, cells: new List<PgCell> {}, elements: new List<PgCell> {}, state: "", constraintName: "", outcome: "" };
+    data.single(sql, value);
+    let driver = new PgAsync { info: info };
+    let result = driver.run(data, "", false, limit, pending, acquireMs, timeoutMs);
+    if (data.sqlState() != "") { return "failed"; }
+    return result;
+  }
+}

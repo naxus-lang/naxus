@@ -92,8 +92,28 @@ class Manifest {
     return result;
   }
 
+  // Link requests use a source-relative FFI path and a bare library
+  // name. Neither field may carry a clang option or a plan separator.
+  libraryName(name: string): boolean {
+    if (name.contains("-")) { return false; }
+    return this.validName(name);
+  }
+
+  foreignPath(path: string): boolean {
+    if (path.endsWith("-ffi.nx") == false) { return false; }
+    let start = 0;
+    for (let i = 0; i < path.length(); i = i + 1) {
+      if (path.codePointAt(i) == 47) {
+        if (this.validName(path.substring(start, i)) == false) { return false; }
+        start = i + 1;
+      }
+    }
+    return this.validName(path.substring(start, path.length() - 3));
+  }
+
   section(name: string): boolean {
     if (name == "target.native") { return true; }
+    if (name == "target.native.links") { return true; }
     if (name == "target.js") { return true; }
     if (name == "members") { return true; }
     if (name == "paths") { return true; }
@@ -122,6 +142,7 @@ class Manifest {
     let pos = text.indexOf("=");
     if (pos < 1) { return false; }
     let key = this.trim(text.substring(0, pos));
+    let spelling = key;
     if (key.startsWith('"')) { key = this.quoted(key); }
     if (key.startsWith("'")) { key = this.quoted(key); }
     if (key == "") { return false; }
@@ -146,8 +167,14 @@ class Manifest {
         if (("/" + data).endsWith("/main.nx")) { valid = this.relative(data); }
       }
     }
-    if (section.startsWith("target.")) {
-      if (key == "src") { valid = this.relative(data); }
+    if (section == "target.native.links") {
+      if (spelling == key) { return false; }
+      if (this.foreignPath(key) == false) { return false; }
+      valid = this.libraryName(data);
+    } else {
+      if (section.startsWith("target.")) {
+        if (key == "src") { valid = this.relative(data); }
+      }
     }
     if (section == "members") {
       if (this.validName(key) == false) { return false; }
@@ -265,6 +292,9 @@ class Manifest {
     if (kind == "module") {
       if (this.get(options, "/entry", "") != "") { return false; }
       if (this.get(options, "/target", "") != "") { return false; }
+    }
+    if (this.get(options, "table/target.native.links", "") != "") {
+      if (this.get(options, "target.native/src", "") == "") { return false; }
     }
     for (let t = 0; t < 2; t = t + 1) {
       let table = "target.native";

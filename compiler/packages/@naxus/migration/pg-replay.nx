@@ -1,0 +1,102 @@
+import { PQconnectdb, PQstatus, PQexec, PQexecParams, PQtransactionStatus, PQresultStatus, PQntuples, PQnfields, PQftype, PQgetisnull, PQgetlength, PQgetvalue } from '@naxus/orm/pg-ffi';
+import { PgCatalog } from './pg-catalog.nx';
+import { CatalogEntry } from './catalog-entry.nx';
+import { MigrationFile } from './migration-file.nx';
+import { MigrationVersion } from './migration-version.nx';
+
+// Only reviewed, transactional SQL belongs here. Never pass application input
+// or an application connection. No version is run before every pin matches.
+class PgReplay {
+  constructor(private catalog: PgCatalog) {}
+
+  validate(versions: List<MigrationVersion>, files: List<MigrationFile>): string {
+    if (versions.length() != files.length()) { return "history-length"; }
+    let previous = "";
+    for (let i = 0; i < versions.length(); i = i + 1) {
+      let v = versions[i];
+      if (v.sha256.length() != 64) { return "history-checksum"; }
+      if (v.version == "") { return "history-version"; }
+      if (v.parent != previous) { return "history-parent"; }
+      if (v.version != files[i].version) { return "history-version"; }
+      if (files[i].sql == "") { return "history-empty"; }
+      for (let j = 0; j < i; j = j + 1) {
+        if (versions[j].version == v.version) { return "history-duplicate"; }
+      }
+      previous = v.version;
+    }
+    return "";
+  }
+
+  run(info: string, live: string, reader: string, space: string, versions: List<MigrationVersion>,
+      files: List<MigrationFile>, entries: List<CatalogEntry>): string {
+    let db = PQconnectdb(info);
+    if (db == null) { return "shadow-connect"; }
+    if (int(PQstatus(db)) != 0) { return "shadow-connect"; }
+    let begin = PQexec(db, "BEGIN; SET LOCAL search_path=pg_catalog; SET LOCAL client_encoding='UTF8'");
+    if (begin == null) { return "shadow-begin"; }
+    if (int(PQresultStatus(begin)) != 1) { return "shadow-begin"; }
+    let guard = "SELECT 1 WHERE current_database()::text<>$1 AND current_user::text<>$2 " +
+      "AND starts_with(current_database()::text,'naxus_shadow_') AND current_setting('server_encoding')='UTF8' " +
+      "AND has_database_privilege(current_database(),'CREATE') AND current_user=session_user " +
+      "AND EXISTS (SELECT FROM pg_roles WHERE rolname=current_user AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)) " +
+      "AND NOT EXISTS (SELECT FROM pg_namespace WHERE (nspname NOT IN ('information_schema','public') AND NOT starts_with(nspname,'pg_'))) " +
+      "AND NOT EXISTS (SELECT FROM pg_class WHERE relnamespace='public'::regnamespace) " +
+      "AND NOT EXISTS (SELECT FROM pg_proc WHERE pronamespace='public'::regnamespace) " +
+      "AND NOT EXISTS (SELECT FROM pg_type WHERE typnamespace='public'::regnamespace)";
+    let check = PQexecParams(db, guard, CInt(2), null, cStrings(live, reader), null, null, CInt(0));
+    if (check == null) { return "shadow-denied"; }
+    if (int(PQresultStatus(check)) != 2) { return "shadow-denied"; }
+    if (int(PQntuples(check)) != 1) { return "shadow-denied"; }
+    for (let i = 0; i < files.length(); i = i + 1) {
+      let source = files[i].sql;
+      let hash = PQexecParams(db, "SELECT 1 WHERE encode(sha256(convert_to($1,'UTF8')),'hex')=$2 AND char_length($1)=$3::int",
+        CInt(3), null, cStrings(source, versions[i].sha256, this.size(source.length())), null, null, CInt(0));
+      if (hash == null) { return "history-checksum"; }
+      if (int(PQresultStatus(hash)) != 2) { return "history-checksum"; }
+      if (int(PQntuples(hash)) != 1) { return "history-checksum"; }
+    }
+    for (let i = 0; i < files.length(); i = i + 1) {
+      let ddl = PQexec(db, files[i].sql);
+      if (ddl == null) { return "history-replay"; }
+      if (int(PQresultStatus(ddl)) != 1) { return "history-replay"; }
+      if (int(PQtransactionStatus(db)) != 2) { return "history-transaction"; }
+    }
+    let reset = PQexec(db, "SET LOCAL search_path=pg_catalog; SET LOCAL client_encoding='UTF8'");
+    if (reset == null) { return "shadow-settings"; }
+    if (int(PQresultStatus(reset)) != 1) { return "shadow-settings"; }
+    let result = PQexecParams(db, this.catalog.sql(), CInt(1), null, cStrings(space), null, null, CInt(0));
+    if (result == null) { return "catalog"; }
+    if (int(PQresultStatus(result)) != 2) { return "catalog"; }
+    if (int(PQnfields(result)) != 7) { return "shape"; }
+    for (let j = 0; j < 7; j = j + 1) {
+      if (int(PQftype(result, CInt(j))) != 25) { return "shape"; }
+    }
+    let count = int(PQntuples(result));
+    for (let i = 0; i < count; i = i + 1) {
+      let row = new List<string> {};
+      for (let j = 0; j < 7; j = j + 1) {
+        if (int(PQgetisnull(result, CInt(i), CInt(j))) != 0) { return "shape"; }
+        let length = PQgetlength(result, CInt(i), CInt(j));
+        let bytes = PQgetvalue(result, CInt(i), CInt(j));
+        unsafe { row.add(cCopyBytes(bytes, int(length))); }
+      }
+      entries.add(this.catalog.entry(row));
+    }
+    let end = PQexec(db, "ROLLBACK");
+    if (end == null) { return "shadow-rollback"; }
+    if (int(PQresultStatus(end)) != 1) { return "shadow-rollback"; }
+    if (int(PQtransactionStatus(db)) != 0) { return "shadow-rollback"; }
+    return "";
+  }
+
+  size(value: int): string {
+    let n = value;
+    let digits = "0123456789";
+    let result = "";
+    for (; n > 0; n = n / 10) {
+      let d = n % 10;
+      result = digits.substring(d, d + 1) + result;
+    }
+    return result;
+  }
+}

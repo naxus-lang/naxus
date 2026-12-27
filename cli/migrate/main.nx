@@ -1,0 +1,12 @@
+import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { MigrationErrors } from './migration-errors.nx';
+import { MigrationCli } from './migration-cli.nx';
+
+class App {
+  constructor(private errors: MigrationErrors, private cli: MigrationCli) {}
+
+  @UseInterceptor(MigrationErrors)
+  run() {
+    return this.cli.run();
+  }
+}

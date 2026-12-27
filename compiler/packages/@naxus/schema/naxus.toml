@@ -1,0 +1,6 @@
+name = "schema"
+version = "0.1.0"
+type = "module"
+
+[target.native]
+src = "."

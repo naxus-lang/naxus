@@ -41,7 +41,12 @@ class BodyEmitter {
 
   configured(values: List<CheckedValue>, root: int, coverage: boolean, split: boolean, parts: List<string>, hosted: boolean, workers: int, timed: boolean): string {
     let borrowedReturns = new List<int> {};
-    this.preparation.optimize(values, split, borrowedReturns);
+    // A request owns returned strings until the response is complete.
+    // Its callers cannot participate in the borrowed-return optimization.
+    let request = root < 0;
+    let independent = split;
+    if (request) { independent = true; }
+    this.preparation.optimize(values, independent, borrowedReturns);
     // Decimal uses the immutable string ABI after overload resolution.
     let decimalRuntime = false;
     // An extern declaration may bind puts with a custom ABI.
@@ -75,6 +80,10 @@ class BodyEmitter {
     let maps = false;
     let decoding = false;
     let objects = false;
+    let foreignFailure = false;
+    let foreignImports = new List<string> {};
+    let checkUtf8 = false;
+    let checkText = false;
     let io = false;
     let literalSlots = new List<int> {};
     let globals = new List<string> {};
@@ -297,7 +306,7 @@ class BodyEmitter {
           if (this.records.owns(rows, value.typeName)) { parameters = parameters + ", ptr %recordOut"; }
           if (value.typeName.startsWith("Array:")) { parameters = parameters + ", ptr %output"; }
           let deferred = batchOutput.begin(values, methodStart, i, pending, methods.length());
-          let piece = this.functions.method(batchOutput, deferred, values, methodStart, i, id, ty, operands, rows, dropFields, borrowedReturns, scheduled, methodCleanup, methodUnwind);
+          let piece = this.functions.method(batchOutput, deferred, values, methodStart, i, id, ty, operands, rows, dropFields, borrowedReturns, scheduled, methodCleanup, methodUnwind, request);
           originalBinding = "";
           let slotsForBody = methodSlots;
           if (boundLiteral >= 0) {
@@ -393,17 +402,43 @@ class BodyEmitter {
         }
         if (op == "string field") { textRuntime = true; textFields = true; }
         let producesText = false;
-        if (op == "c:copy") {
-          producesText = true;
+        if (op.startsWith("c:")) {
+          if (this.foreign.checked(op)) {
+            objects = true;
+            fallible = true;
+            foreignFailure = true;
+          }
+          if (op == "c:text") { checkText = true; }
+          if (op == "c:retain") { producesText = true; }
+          if (op == "c:copy") {
+            producesText = true;
+            foreignImports.add("declare i64 @strlen(ptr) ");
+          }
+          if (op == "c:bytes") { producesText = true; }
+          if (producesText) {
+            if (op != "c:retain") {
+              checkUtf8 = true;
+              frame.reserve(slotParts, methodStart, "%view" + id + " = alloca { ptr, i64 } ");
+            }
+          }
+        }
+        if (op.startsWith("c:drop:")) {
+          foreignImports.add("declare void @" + op.substring(7, op.length()) + "(ptr) ");
           header = header + this.foreign.declare(values, i);
         }
-        if (op.startsWith("c:drop:")) { header = header + this.foreign.declare(values, i); }
         if (op == "c:argv") {
           let allocation = name + " = alloca [" + this.format.id(value.right) + " x ptr] ";
           frame.reserve(slotParts, methodStart, allocation);
         }
         if (op.startsWith("c:call:")) {
-          header = header + this.foreign.declare(values, i);
+          if (value.right >= 0) {
+            let meta = values[value.right].typeName;
+            if (meta.startsWith("native-take:")) {
+              foreignImports.add("declare ptr @" + meta.substring(12, meta.length()) + "(ptr) ");
+            }
+          }
+          let declaration = this.foreign.declare(values, i);
+          if (declaration != "") { foreignImports.add(declaration); }
           if (this.storage.foreignCall(values, slotParts, rows, value, methodStart, id, frame)) { fallible = true; }
         }
         if (op.startsWith("kv:")) { kv = true; }
@@ -577,6 +612,8 @@ class BodyEmitter {
     if (numberLines) {
       definitions = definitions + this.preamble.numberOutput(threads, capacity, regions, fieldLines, localRx, scheduled, logsDouble);
     }
+    // Service operations and methods share the module declarations.
+    if (request) { logsDouble = true; logsInt = true; console = true; }
     header = header + this.preamble.console(logsDouble, logsUnsigned, logsInt, console);
     if (integerTrap) { fallible = true; }
     let traps = lists;
@@ -600,12 +637,15 @@ class BodyEmitter {
       definitions = definitions + "define internal void @drop.text(ptr %object, i64 %index) { %empty = icmp eq ptr %object, null br i1 %empty, label %done, label %drop drop: %slot = getelementptr i64, ptr %object, i64 %index %value = load ptr, ptr %slot call void @naxus_string_free(ptr %value) br label %done done: ret void } ";
     }
     if (heap) { header = header + "declare ptr @malloc(i64) declare void @free(ptr) "; }
+    if (checkText) { definitions = definitions + this.foreign.textCheck(); }
+    if (checkUtf8) { header = header + "declare i32 @naxus_valid_utf8(ptr, i64) "; }
     header = header + this.preamble.errorSlots(objects, frame, catches.blocks(), logsInt, ioError, console);
     header = header + this.preamble.tools(tests, coverage, backend);
     if (smallInteger) { definitions = definitions + this.runtime.decimalInteger(); }
     if (halfUp) { definitions = definitions + this.runtime.decimalHalfUp(); }
     header = header + this.preamble.libraries(decimalRuntime, decoding, strings, floatInt, maps, kv);
     header = header + this.preamble.system(path, process);
+    header = this.foreign.declarations(header, foreignImports);
     let main = this.preamble.entry(initialState, external, split, process, hosted);
     if (main == "") { return ""; }
     if (frames) { definitions = definitions + this.cleanup.frameHelper(); }
@@ -617,10 +657,16 @@ class BodyEmitter {
       frame.entryTrap(this.cleanup.releaseFrame(count));
     }
     header = this.writer.joinPieces(globals, 0, globals.length()) + header;
+    // An application supplies its own entry and failure handling.
+    if (request) {
+      if (ordered.length() > 0) { return this.writer.module(header + definitions, ordered, ordered.length()); }
+      if (methods.length() == 0) { return ""; }
+      return this.writer.module(header + definitions, methods, methods.length());
+    }
     if (split) { parts.add(header + definitions); }
     let prologue = main + "%answer = alloca double " + slots;
     let ir = this.functions.entry(values, entry, operands, rows, dropFields, plan, scheduled, localRx, split, hosted, prologue);
-    ir = ir + this.functions.exit(operands[root], hosted, fallible, traps, objects, catches.blocks(), catches.labels(), frame.cleanup(), frame.abort());
+    ir = ir + this.functions.exit(operands[root], hosted, fallible, traps, objects, foreignFailure, catches.blocks(), catches.labels(), frame.cleanup(), frame.abort());
     // Include the entry in the balanced join to avoid retaining a second
     // complete module just to append its final function.
     if (ordered.length() > 0) {

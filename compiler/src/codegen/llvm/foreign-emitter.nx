@@ -10,16 +10,86 @@ class ForeignEmitter {
     for (let k = 0; k < index; k = k + 1) { if (values[k].op == op) { return ""; } }
     if (op.startsWith("c:drop:")) {
       let name = op.substring(7, op.length());
-      return "declare void @" + name + "(ptr) define internal void @release." + name + "(ptr %slot) { %value = load ptr, ptr %slot %null = icmp eq ptr %value, null br i1 %null, label %done, label %release release: call void @" + name + "(ptr %value) store ptr null, ptr %slot br label %done done: ret void } ";
+      return "define internal void @release." + name + "(ptr %slot) { %value = load ptr, ptr %slot %null = icmp eq ptr %value, null br i1 %null, label %done, label %release release: call void @" + name + "(ptr %value) store ptr null, ptr %slot br label %done done: ret void } ";
     }
-    if (op == "c:copy") { return "declare ptr @naxus_string_from_cstr(ptr) "; }
     let signature = values[values[index].left];
     let args = "";
     for (let j = signature.right; j >= 0; j = values[j].right) {
       if (args != "") { args = ", " + args; }
       args = values[j].typeName + args;
     }
+    let meta = values[index].right;
+    if (meta >= 0) {
+      if (values[meta].typeName.startsWith("native-take:")) { args = args + ", ptr, ptr"; }
+    }
     return "declare " + signature.typeName + " @" + op.substring(7, op.length()) + "(" + args + ") ";
+  }
+
+  // Built-in list/JSON lowering and explicit C imports can require the
+  // same declaration. Merge after the module's runtime header is known.
+  declarations(header: string, imports: List<string>): string {
+    let result = header;
+    for (let i = 0; i < imports.length(); i = i + 1) {
+      if (result.contains(imports[i]) == false) { result = result + imports[i]; }
+    }
+    return result;
+  }
+
+  checked(op: string): boolean {
+    if (op == "c:count") { return true; }
+    if (op == "c:required") { return true; }
+    if (op == "c:copy") { return true; }
+    if (op == "c:bytes") { return true; }
+    if (op == "c:text") { return true; }
+    return op.startsWith("c:range:");
+  }
+
+  // Report only at the entry. Propagate through normal method cleanup first.
+  guard(id: string, code: string): string {
+    return "br i1 %valid" + id + ", label %pass" + id + ", label %badc" + id + " badc" + id + ": %cause" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 -" + code + ", ptr %cause" + id + " store i1 true, ptr %failed br label %propagate pass" + id + ": ";
+  }
+
+  range(op: string, source: string, ty: string, arg: string, id: string): string {
+    let signed = false;
+    if (source == "int") { signed = true; }
+    if (source == "i32") { signed = true; }
+    let setup = "";
+    let value = arg;
+    if (ty != "i64") {
+      let extend = "zext";
+      if (signed) { extend = "sext"; }
+      value = "%wide" + id;
+      setup = value + " = " + extend + " " + ty + " " + arg + " to i64 ";
+    }
+    let test = "ule i64 " + value + ", 4294967295 ";
+    if (op == "c:range:i32") {
+      test = "ule i64 " + value + ", 2147483647 ";
+      if (signed) {
+        setup = setup + "%shift" + id + " = add i64 " + value + ", 2147483648 ";
+        test = "ule i64 %shift" + id + ", 4294967295 ";
+      }
+    }
+    if (op == "c:range:u64") {
+      if (signed == false) { return ""; }
+      test = "sge i64 " + value + ", 0 ";
+    }
+    return setup + "%valid" + id + " = icmp " + test + this.guard(id, "10");
+  }
+
+  textCheck(): string {
+    return "define internal i1 @ffi.text(ptr %data, i64 %size) { br label %scan scan: %i = phi i64 [ 0, %0 ], [ %next, %byte ] %done = icmp eq i64 %i, %size br i1 %done, label %ok, label %byte byte: %p = getelementptr i8, ptr %data, i64 %i %c = load i8, ptr %p %zero = icmp eq i8 %c, 0 %next = add i64 %i, 1 br i1 %zero, label %bad, label %scan bad: ret i1 false ok: ret i1 true } ";
+  }
+
+  copy(name: string, id: string, arg: string, size: string): string {
+    let data = arg;
+    let setup = "";
+    if (size != "") {
+      setup = "%utf" + id + " = call i32 @naxus_valid_utf8(ptr " + arg + ", i64 " + size + ") %valid" + id + " = icmp ne i32 %utf" + id + ", 0 " + this.guard(id, "9");
+      data = "%view" + id;
+      setup = setup + "store ptr " + arg + ", ptr " + data + " %lenptr" + id + " = getelementptr { ptr, i64 }, ptr " + data + ", i32 0, i32 1 store i64 " + size + ", ptr %lenptr" + id + " ";
+    }
+    let copy = name + " = call ptr @naxus_string_dup(ptr " + data + ") ";
+    return setup + copy + "%prior" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %prior" + id + ") store ptr " + name + ", ptr %saved" + id + " %ok" + id + " = icmp ne ptr " + name + ", null br i1 %ok" + id + ", label %next" + id + ", label %oom next" + id + ": ";
   }
 
   call(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>): string {
@@ -27,19 +97,43 @@ class ForeignEmitter {
     let name = operands[index];
     let id = this.format.id(index);
     let arg = operands[v.left];
+    if (v.op == "c:present") { return name + " = icmp ne ptr " + arg + ", null "; }
     if (v.op == "c:null") { return name + " = icmp eq ptr " + arg + ", null "; }
     if (v.op == "c:data") { return name + " = load ptr, ptr " + arg + " "; }
+    if (v.op == "c:release") {
+      let drop = values[values[values[v.left].left].left].op;
+      return "call void @release." + drop.substring(7, drop.length()) + "(ptr %handle" + this.format.id(v.left) + ") ";
+    }
+    if (v.op == "c:slice") { return name + " = extractvalue { ptr, i64 } " + arg + ", 0 "; }
+    if (v.op == "c:required") { return "%valid" + id + " = icmp ne ptr " + arg + ", null " + this.guard(id, "7"); }
+    if (v.op.startsWith("c:range:")) {
+      let source = values[v.left].typeName;
+      return this.range(v.op, source, this.format.typeName(source, rows), arg, id);
+    }
+    if (v.op == "c:count") {
+      let ty = this.format.typeName(values[v.left].typeName, rows);
+      return "%valid" + id + " = icmp eq " + ty + " " + arg + ", " + this.format.id(v.right) + " " + this.guard(id, "8");
+    }
+    if (v.op == "c:text") {
+      let setup = name + " = load ptr, ptr " + arg + " %sizeptr" + id + " = getelementptr { ptr, i64 }, ptr " + arg + ", i32 0, i32 1 %size" + id + " = load i64, ptr %sizeptr" + id + " ";
+      return setup + "%valid" + id + " = call i1 @ffi.text(ptr " + name + ", i64 %size" + id + ") " + this.guard(id, "9");
+    }
+    if (v.op == "c:byte") {
+      return "%byte" + id + " = getelementptr i8, ptr " + arg + ", i64 " + operands[v.right] + " " + name + " = load i8, ptr %byte" + id + " ";
+    }
+    if (v.op == "c:retain") { return this.copy(name, id, arg, ""); }
+    if (v.op == "c:bytes") { return this.copy(name, id, arg, operands[v.right]); }
     if (v.op == "c:copy") {
-      let copy = name + " = call ptr @naxus_string_from_cstr(ptr " + arg + ") ";
-      return copy + "%prior" + id + " = load ptr, ptr %saved" + id + " call void @naxus_string_free(ptr %prior" + id + ") store ptr " + name + ", ptr %saved" + id + " %ok" + id + " = icmp ne ptr " + name + ", null br i1 %ok" + id + ", label %next" + id + ", label %oom next" + id + ": ";
+      let length = "%n" + id + " = call i64 @strlen(ptr " + arg + ") ";
+      return length + this.copy(name, id, arg, "%n" + id);
     }
     if (v.op == "c:argv") {
       let setup = "";
-      let k = 0;
+      let k = v.right - 1;
       for (let p = v.left; p >= 0; p = values[p].right) {
         let slot = "%arg" + this.format.id(p);
         setup = setup + slot + " = getelementptr ptr, ptr " + name + ", i64 " + this.format.id(k) + " store ptr " + operands[values[p].left] + ", ptr " + slot + " ";
-        k = k + 1;
+        k = k - 1;
       }
       return setup;
     }
@@ -57,6 +151,17 @@ class ForeignEmitter {
       }
       if (args != "") { args = ", " + args; }
       args = item.typeName + " " + value + args;
+    }
+    if (v.right >= 0) {
+      let meta = values[v.right];
+      if (meta.typeName.startsWith("native-take:")) {
+        let factory = meta.typeName.substring(12, meta.typeName.length());
+        let drop = values[desc.left].op;
+        args = args + ", ptr @" + factory + ", ptr @" + drop.substring(7, drop.length());
+      }
+      if (meta.typeName == "native-store") {
+        setup = setup + "store ptr null, ptr %handle" + this.format.id(meta.left) + " ";
+      }
     }
     let rhs = "call " + desc.typeName + " @" + v.op.substring(7, v.op.length()) + "(" + args + ") ";
     if (v.typeName == "void") { return setup + rhs; }

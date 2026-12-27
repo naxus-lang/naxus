@@ -1,0 +1,127 @@
+import { PgPlan } from './pg-plan.nx';
+import { SchemaDiff } from './schema-diff.nx';
+import { MigrationAction } from './migration-action.nx';
+import { PQconnectdb, PQstatus, PQexec, PQexecParams, PQtransactionStatus, PQresultStatus, PQntuples, PQnfields, PQftype, PQgetisnull, PQgetlength, PQgetvalue } from '@naxus/orm/pg-ffi';
+import { PgCatalog } from './pg-catalog.nx';
+import { CatalogEntry } from './catalog-entry.nx';
+import { MigrationFile } from './migration-file.nx';
+import { MigrationVersion } from './migration-version.nx';
+import { PgReader } from '@naxus/orm/pg-reader';
+import { SchemaChecks } from '@naxus/schema/schema-checks';
+import { SchemaColumn } from '@naxus/schema/schema-column';
+import { SchemaKey } from '@naxus/schema/schema-key';
+import { PgReplay } from './pg-replay.nx';
+
+class PgMigration {
+  constructor(private checks: SchemaChecks, private catalog: PgCatalog, private replay: PgReplay,
+              private compare: SchemaDiff, private plan: PgPlan) {}
+
+  inspection(guard: string): string {
+    return "SELECT current_database()::text, current_user::text WHERE (" + guard +
+      " OR NOT EXISTS (SELECT FROM pg_catalog.pg_namespace WHERE nspname=$1))" +
+      " AND current_user=session_user AND current_setting('server_encoding')='UTF8' AND NOT has_database_privilege(current_database(), 'CREATE')" +
+      " AND EXISTS (SELECT FROM pg_roles WHERE rolname=current_user AND NOT (rolsuper OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls))";
+  }
+
+  diff(info: string, shadow: string, space: string, columns: List<SchemaColumn>, keys: List<SchemaKey>,
+       versions: List<MigrationVersion>, files: List<MigrationFile>, approvals: List<string>,
+       report: List<string>, sql: List<string>): string {
+    if (report.length() != 0) { return "output"; }
+    if (sql.length() != 0) { return "output"; }
+    if (info == "") { return "connect"; }
+    if (shadow == "") { return "shadow-denied"; }
+    if (info == shadow) { return "shadow-denied"; }
+    if (space.startsWith("pg_")) { return "namespace"; }
+    if (space == "information_schema") { return "namespace"; }
+    let tables = new List<string> {};
+    let invalid = this.checks.validate(space, columns, keys, tables);
+    if (invalid != "") { return invalid; }
+    let target = new List<CatalogEntry> {};
+    let shape = this.compare.declaration(space, tables, columns, keys, target);
+    if (shape != "") { return shape; }
+    let error = this.replay.validate(versions, files);
+    if (error != "") { return error; }
+    let db = PQconnectdb(info);
+    if (db == null) { return "connect"; }
+    if (int(PQstatus(db)) != 0) { return "connect"; }
+    let begin = PQexec(db, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; SET LOCAL search_path=pg_catalog; SET LOCAL row_security=off; SET LOCAL client_encoding='UTF8'");
+    if (begin == null) { return "begin"; }
+    if (int(PQresultStatus(begin)) != 1) { return "begin"; }
+    let reader = new PgReader { schema: space };
+    let guard = PQexecParams(db, this.inspection(reader.allowed()), CInt(1), null, cStrings(reader.namespace()), null, null, CInt(0));
+    if (guard == null) { return "denied"; }
+    if (int(PQresultStatus(guard)) != 2) { return "denied"; }
+    if (int(PQntuples(guard)) != 1) { return "denied"; }
+    let identity = new List<string> {};
+    for (let i = 0; i < 2; i = i + 1) {
+      let length = PQgetlength(guard, CInt(0), CInt(i));
+      let bytes = PQgetvalue(guard, CInt(0), CInt(i));
+      unsafe { identity.add(cCopyBytes(bytes, int(length))); }
+    }
+    let history = new List<CatalogEntry> {};
+    let status = this.replay.run(shadow, identity[0], identity[1], space, versions, files, history);
+    if (status != "") { return status; }
+    let entries = new List<CatalogEntry> {};
+    let result = PQexecParams(db, this.catalog.sql(), CInt(1), null, cStrings(space), null, null, CInt(0));
+    if (result == null) { return "catalog"; }
+    if (int(PQresultStatus(result)) != 2) { return "catalog"; }
+    if (int(PQnfields(result)) != 7) { return "shape"; }
+    for (let j = 0; j < 7; j = j + 1) {
+      if (int(PQftype(result, CInt(j))) != 25) { return "shape"; }
+    }
+    let count = int(PQntuples(result));
+    for (let i = 0; i < count; i = i + 1) {
+      let row = new List<string> {};
+      for (let j = 0; j < 7; j = j + 1) {
+        if (int(PQgetisnull(result, CInt(i), CInt(j))) != 0) { return "shape"; }
+        let length = PQgetlength(result, CInt(i), CInt(j));
+        let bytes = PQgetvalue(result, CInt(i), CInt(j));
+        unsafe { row.add(cCopyBytes(bytes, int(length))); }
+      }
+      entries.add(this.catalog.entry(row));
+    }
+    let drift = this.compare.drift(history, entries, report);
+    let actions = new List<MigrationAction> {};
+    let blocked = this.plan.build(space, history, target, report, actions);
+    let review = false;
+    let unsafeData = false;
+    for (let i = 0; i < actions.length(); i = i + 1) {
+      let action = actions[i];
+      if (blocked == false) {
+        report.add("candidate " + action.sql);
+        if (action.risk != "") {
+          if (drift == false) {
+            let probe = "SELECT 1 WHERE EXISTS (SELECT 1 " + action.probe + ")";
+            let test = PQexecParams(db, probe, CInt(0), null, null, null, null, CInt(0));
+            if (test == null) { return "preflight"; }
+            if (int(PQresultStatus(test)) != 2) { return "preflight"; }
+            if (int(PQntuples(test)) != 0) {
+              report.add("unsafe " + action.risk + " " + action.sql);
+              unsafeData = true;
+            } else {
+              report.add("checked " + action.risk + " " + action.sql);
+            }
+          }
+          let approved = false;
+          for (let j = 0; j < approvals.length(); j = j + 1) {
+            if (approvals[j] == action.sql) { approved = true; }
+          }
+          if (approved == false) {
+            report.add("review " + action.sql);
+            review = true;
+          }
+        }
+      }
+    }
+    let end = PQexec(db, "ROLLBACK");
+    if (end == null) { return "rollback"; }
+    if (int(PQresultStatus(end)) != 1) { return "rollback"; }
+    if (int(PQtransactionStatus(db)) != 0) { return "rollback"; }
+    if (drift) { return "drift"; }
+    if (blocked) { return "manual"; }
+    if (unsafeData) { return "unsafe"; }
+    if (review) { return "review"; }
+    for (let i = 0; i < actions.length(); i = i + 1) { sql.add(actions[i].sql); }
+    return "ok";
+  }
+}

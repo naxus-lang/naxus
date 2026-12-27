@@ -2,12 +2,13 @@ import { SourceGraph } from '../../source/source-graph.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { Declarations } from './declarations.nx';
+import { RequestMethods } from './request-methods.nx';
 import { ServiceBody } from './service-body.nx';
 import { ServiceIr } from './service-ir.nx';
 import { Diagnostics } from '../../diagnostic/diagnostics.nx';
 
 class Application {
-  constructor(private decl: Declarations, private body: ServiceBody, private ir: ServiceIr, private diagnostics: Diagnostics) {}
+  constructor(private decl: Declarations, private body: ServiceBody, private ir: ServiceIr, private diagnostics: Diagnostics, private methods: RequestMethods) {}
 
   option(g: SourceGraph, f: int, name: string): string {
     let method = this.decl.find(g, f, this.decl.body(g, f), name);
@@ -298,7 +299,9 @@ class Application {
         }
       }
     }
-    return this.ir.emit(out, "Application", "application", -1, -1);
+    let end = this.methods.attach(g, out);
+    if (end < 0) { return -1; }
+    return this.ir.emit(out, "Application", "application", end, -1);
   }
 
   check(g: SourceGraph, out: List<CheckedValue>): int {

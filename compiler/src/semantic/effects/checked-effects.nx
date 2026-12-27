@@ -1,3 +1,4 @@
+import { CallTarget } from '../../ir/call-target.nx';
 import { Diagnostic } from '../../diagnostic/diagnostic.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { DependencyContract } from './dependency-contract.nx';
@@ -7,7 +8,7 @@ import { SourceGraph } from '../../source/source-graph.nx';
 // The checked stream contains selected overloads, injected service calls and
 // generated hooks. Walk only reachable bodies, once per constrained caller.
 class CheckedEffects {
-  constructor(private rules: Requirements) {}
+  constructor(private rules: Requirements, private targets: CallTarget) {}
 
   display(symbol: string): string {
     let end = symbol.indexOf("$");
@@ -69,6 +70,7 @@ class CheckedEffects {
     for (let i = start; i < values.length(); i = i + 1) {
       let op = values[i].op;
       if (op == "finish") { return ""; }
+      if (op.startsWith("method:")) { return ""; }
       // Observer bodies occur inline between rx:input and rx:callback.
       // Queued tasks instead carry the selected method in their opcode.
       let needs = this.needs(op, js);
@@ -80,17 +82,8 @@ class CheckedEffects {
         let missing = this.rules.missing(allowed, needs);
         if (missing != "") { return "requires " + missing + " (" + op + ")"; }
       }
-      let call = op.startsWith("invoke:");
-      if (op.startsWith("action:")) { call = true; }
-      if (op.startsWith("select:")) { call = true; }
-      if (op.startsWith("sample:")) { call = true; }
-      if (op.startsWith("listen:")) { call = true; }
-      if (op.startsWith("borrow:")) { call = true; }
-      let prefix = 7;
-      if (op.startsWith("task:add:")) { call = true; prefix = 9; }
-      if (op.startsWith("recover:")) { call = true; prefix = 8; }
-      if (call) {
-        let symbol = op.substring(prefix, op.length());
+      let symbol = this.targets.symbol(op);
+      if (symbol != "") {
         let declared = "";
         for (let c = 0; c < contracts.length(); c = c + 1) {
           if (contracts[c].symbol == symbol) { declared = contracts[c].allowed; }
@@ -140,6 +133,11 @@ class CheckedEffects {
       let start = this.body(values, headers, contract.symbol);
       if (contract.symbol == "App.run$") {
         start = entry;
+        if (values[root].op == "application") {
+          let required = this.rules.missing(contract.allowed, this.needs("application", js));
+          if (required != "") { return this.rules.fail(g, contract.file, contract.node, "App.run requires " + required + " (application)"); }
+          start = 0;
+        }
         // A folded string entry stores raw user text in op, not an instruction.
         if (values[root].typeName == "string") { start = -1; }
       }

@@ -1,0 +1,90 @@
+import { MigrationVersion } from './migration-version.nx';
+import { MigrationFile } from './migration-file.nx';
+import { MigrationAction } from './migration-action.nx';
+import { MigrationText } from './migration-text.nx';
+import { CatalogEntry } from './catalog-entry.nx';
+import { PgReplay } from './pg-replay.nx';
+import { PgPlan } from './pg-plan.nx';
+import { SchemaDiff } from './schema-diff.nx';
+import { PgDdl } from './pg-ddl.nx';
+
+class PgReview {
+  constructor(private replay: PgReplay, private text: MigrationText, private plan: PgPlan,
+              private compare: SchemaDiff, private ddl: PgDdl) {}
+
+  validate(pins: List<MigrationVersion>, files: List<MigrationFile>): string {
+    let invalid = this.replay.validate(pins, files);
+    if (invalid != "") { return invalid; }
+    for (let i = 0; i < files.length(); i = i + 1) {
+      if (this.text.version(files[i].version) == false) { return "history-version"; }
+      let lines = new List<string> {};
+      let bad = this.text.statements(files[i].sql, lines);
+      if (bad != "") { return bad; }
+    }
+    return "";
+  }
+
+  prefix(shadow: string, db: string, role: string, space: string, pins: List<MigrationVersion>,
+         files: List<MigrationFile>, count: int, entries: List<CatalogEntry>): string {
+    let approved = new List<MigrationVersion> {};
+    let inputs = new List<MigrationFile> {};
+    for (let i = 0; i < count; i = i + 1) { approved.add(pins[i]); inputs.add(files[i]); }
+    return this.replay.run(shadow, db, role, space, approved, inputs, entries);
+  }
+
+  opaque(entries: List<CatalogEntry>): boolean {
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      if (entries[i].extra != "") { return true; }
+    }
+    return false;
+  }
+
+  // Only compare the effects of the pinned SQL. Never execute synthesized
+  // statements on deploy. Extra intermediate destructive steps are unsafe
+  // even when the final catalog happens to match.
+  checks(space: string, before: List<CatalogEntry>, after: List<CatalogEntry>,
+         source: string, probes: List<MigrationAction>, report: List<string>): string {
+    let actions = new List<MigrationAction> {};
+    if (this.plan.build(space, before, after, report, actions)) { return "manual"; }
+    if (this.opaque(after)) { return "unsupported"; }
+    let lines = new List<string> {};
+    let bad = this.text.statements(source, lines);
+    if (bad != "") { return bad; }
+    if (lines.length() != actions.length()) { return "unverified-ddl"; }
+    let seen = new List<string> {};
+    for (let i = 0; i < actions.length(); i = i + 1) {
+      let a = actions[i];
+      let found = false;
+      for (let j = 0; j < lines.length(); j = j + 1) {
+        if (lines[j] == a.sql) { found = true; }
+      }
+      if (found == false) { return "unverified-ddl"; }
+      for (let j = 0; j < seen.length(); j = j + 1) {
+        if (seen[j] == a.sql) { return "unverified-ddl"; }
+      }
+      seen.add(a.sql);
+      if (a.risk != "") { probes.add(a); }
+    }
+    return "";
+  }
+
+  drift(expected: List<CatalogEntry>, actual: List<CatalogEntry>, report: List<string>): boolean {
+    let differences = new List<string> {};
+    let changed = this.compare.drift(expected, actual, differences);
+    for (let i = 0; i < differences.length(); i = i + 1) { report.add(differences[i]); }
+    return changed;
+  }
+
+  // Stable lock order. READ COMMITTED takes a new snapshot *after* any
+  // concurrent writer has finished. Never quote an unvalidated catalog name.
+  locks(space: string, entries: List<CatalogEntry>): string {
+    let sql = "";
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let item = entries[i];
+      if (item.kind == "table") {
+        if (item.extra == "") { sql = sql + "LOCK TABLE " + this.ddl.path(space, item.table) + " IN ACCESS EXCLUSIVE MODE;"; }
+      }
+    }
+    return sql;
+  }
+}

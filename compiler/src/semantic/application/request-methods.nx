@@ -1,0 +1,111 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { ObjectMethods } from '../body/object-methods.nx';
+import { NativeBindings } from '../body/native-bindings.nx';
+import { Member } from '../body/member.nx';
+import { MemberTable } from '../body/member-table.nx';
+import { BodyOperators } from '../body/body-operators.nx';
+import { BodySyntax } from '../body/body-syntax.nx';
+import { ForeignCall } from '../body/calls/foreign-call.nx';
+import { BuiltinCall } from '../body/calls/builtin-call.nx';
+import { CheckedBodies } from '../body/checked-bodies.nx';
+import { SignatureIndex } from '../body/signature-index.nx';
+import { MethodJob } from '../body/evaluation/method-job.nx';
+import { MethodLoad } from '../body/evaluation/method-load.nx';
+
+class RequestMethods {
+  constructor(private objects: ObjectMethods, private bindings: NativeBindings, private diagnostics: Diagnostics) {}
+
+  adapter(g: SourceGraph, f: int, n: int, call: CheckedValue, service: List<CheckedValue>, out: List<CheckedValue>): boolean {
+    let members = new List<Member> {};
+    if (this.bindings.collect(g, f, members) == false) { return false; }
+    let table = new MemberTable { buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    table.indexMembers(members);
+    let tokens = g.tokens(f);
+    let words = g.tokenWords(f, 96);
+    let syntax = new BodySyntax { source: g.source(f), words: words, tokens: tokens, reason: "", offset: 0 };
+    let nodes = g.nodes(f);
+    let ops = new BodyOperators { reason: "", jobLimit: 0 };
+    let name = g.wordAt(f, n);
+    let info = table.member(members, "c:func", name);
+    let start = ops.emit(out, call.typeName, "method:" + call.op.substring(8, call.op.length()), -1, -1);
+    let args = new List<int> {};
+    for (let p = call.left; p >= 0; p = service[p].right) {
+      args.add(ops.emit(out, service[service[p].left].typeName, "parameter", -1, -1));
+    }
+    let result = -1;
+    if (info >= 0) {
+      if (args.length() != members[info].position) {
+        syntax.fail(nodes, n, "C function arity mismatch");
+        this.diagnostics.error(g, f, syntax.location(), syntax.message());
+        return false;
+      }
+      let abi = new ForeignCall { index: n, info: info, chain: -1 };
+      for (let i = 0; i < args.length(); i = i + 1) {
+        let ty = abi.parameter(args.length() - 1 - i, members, table);
+        if (abi.push(ty, args[i], nodes, syntax, table, members, ops, out) < 0) {
+          this.diagnostics.error(g, f, syntax.location(), syntax.message());
+          return false;
+        }
+      }
+      result = abi.finish(nodes, syntax, table, members, ops, out);
+    } else {
+      if (args.length() != 1) { return false; }
+      let cast = new BuiltinCall { index: n, name: name, first: -1, second: -1 };
+      result = cast.finish(args[0], -1, nodes, syntax, table, ops, out);
+    }
+    if (result < 0) {
+      this.diagnostics.error(g, f, syntax.location(), syntax.message());
+      return false;
+    }
+    if (out[result].typeName != call.typeName) { return false; }
+    ops.emit(out, call.typeName, "finish", start, result);
+    return true;
+  }
+
+  // Native method operands use their own zero-based indices. The application
+  // root records the split so neither emitter interprets the other's slots.
+  attach(g: SourceGraph, service: List<CheckedValue>): int {
+    let end = service.length();
+    let first = 0;
+    let searching = first < end;
+    for (; searching; ) {
+      if (service[first].op.startsWith("request:")) { searching = false; }
+      else { first = first + 1; searching = first < end; }
+    }
+    if (first == end) { return end; }
+    let out = new List<CheckedValue> {};
+    let signatures = new SignatureIndex {
+      jobLimit: 0, plans: new List<MethodJob> {}, code: new List<int> {}, records: new List<MethodLoad> {},
+      starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
+    };
+    let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
+    for (let i = first; i < end; i = i + 1) {
+      let call = service[i];
+      if (call.op.startsWith("request:")) {
+        let origin = service[call.right];
+        let f = origin.left;
+        let n = origin.right;
+        if (g.nodeAt(f, n).kind == NodeKind.Call) {
+          if (this.adapter(g, f, n, call, service, out) == false) { return -1; }
+        } else {
+          let owner = "Object:" + g.wordAt(f, g.declarationRoot(f));
+          if (signatures.emitted(f, owner) == false) {
+            let members = new List<Member> {};
+            if (this.objects.readMethods(g, signatures, cache, f, owner, members, out, -1, true) == false) { return -1; }
+          }
+          let expected = "method:" + call.op.substring(8, call.op.length());
+          let found = false;
+          for (let j = 0; j < out.length(); j = j + 1) {
+            if (out[j].op == expected) { if (out[j].typeName == call.typeName) { found = true; } }
+          }
+          if (found == false) { return this.diagnostics.error(g, f, 0, "unresolved request method " + expected); }
+        }
+      }
+    }
+    for (let j = 0; j < out.length(); j = j + 1) { service.add(out[j]); }
+    return end;
+  }
+}

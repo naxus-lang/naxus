@@ -1,0 +1,25 @@
+import { NativeResource } from '@naxus/io/native-resource';
+
+@NativeResource("probe_drop")
+extern type Message;
+
+extern "C" function probe_new(n: CInt): NativeHandle<Message>;
+extern "C" function probe_optional(n: CInt): NativeHandle<Message>?;
+extern "C" function probe_drop(h: NativeHandle<Message>): void;
+@BorrowedFrom("h")
+extern "C" function probe_bytes(h: NativeHandle<Message>, n: CInt): CBytes;
+@BorrowedFrom("h")
+extern "C" function probe_name(h: NativeHandle<Message>): CStr?;
+@BorrowedFrom("h")
+extern "C" function probe_bad(h: NativeHandle<Message>): CStr;
+extern "C" function probe_len(s: CStr): CSize;
+extern "C" function probe_data(s: CBytes, n: int): CUInt;
+extern "C" function probe_ptr(p: Ptr<int>, v: Ptr<void>): CInt;
+extern "C" function probe_null(text: CStr?, data: CBytes?): CInt;
+@CountedBy("args", "count")
+extern "C" function probe_send(args: CStrArray?, count: CUInt, flags: CInt): CInt;
+extern "C" function probe_oid(): Ptr<u32>;
+extern "C" function probe_number(p: Ptr<u32>): CUInt;
+extern "C" function probe_byte(p: Ptr<u8>): CInt;
+extern "C" function strlen(s: CStr): CSize;
+extern "C" function probe_mix(h: NativeHandle<Message>, data: CBytes): CInt;

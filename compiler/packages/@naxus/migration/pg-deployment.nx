@@ -1,0 +1,438 @@
+import { PQconnectdb, PQstatus, PQexec, PQexecParams, PQtransactionStatus, PQresultStatus, PQresultErrorField, PQcmdStatus, PQntuples, PQnfields, PQftype, PQgetisnull, PQgetlength, PQgetvalue } from '@naxus/orm/pg-ffi';
+import { SchemaChecks } from '@naxus/schema/schema-checks';
+import { SchemaColumn } from '@naxus/schema/schema-column';
+import { SchemaKey } from '@naxus/schema/schema-key';
+import { MigrationVersion } from './migration-version.nx';
+import { MigrationFile } from './migration-file.nx';
+import { MigrationAction } from './migration-action.nx';
+import { MigrationCommand } from './migration-command.nx';
+import { CatalogEntry } from './catalog-entry.nx';
+import { SchemaDiff } from './schema-diff.nx';
+import { PgCatalog } from './pg-catalog.nx';
+import { PgJournal } from './pg-journal.nx';
+import { PgReplay } from './pg-replay.nx';
+import { PgAccess } from './pg-access.nx';
+import { PgReview } from './pg-review.nx';
+import { PgImport } from './pg-import.nx';
+import { PgOperation } from './pg-operation.nx';
+
+class PgDeployment {
+  constructor(private checks: SchemaChecks, private compare: SchemaDiff, private catalog: PgCatalog,
+              private journal: PgJournal, private replay: PgReplay, private access: PgAccess,
+              private review: PgReview, private importer: PgImport, private operation: PgOperation) {}
+
+  run(command: MigrationCommand, columns: List<SchemaColumn>, keys: List<SchemaKey>,
+      pins: List<MigrationVersion>, files: List<MigrationFile>, approvals: List<string>,
+      report: List<string>, output: List<string>): string {
+    let space = command.space;
+    let op = command.operation;
+    if (command.info == "") { return "connect"; }
+    if (this.checks.identifier(space) == false) { return "namespace"; }
+    if (space.startsWith("pg_")) { return "namespace"; }
+    if (space == "information_schema") { return "namespace"; }
+    if (space == "naxus_migration") { return "namespace"; }
+    if (space == "public") { return "namespace"; }
+    if (output.length() != 0) { return "output"; }
+    let target = new List<CatalogEntry> {};
+    if (this.operation.usesDeclaration(op)) {
+      let tables = new List<string> {};
+      let reason = this.checks.validate(space, columns, keys, tables);
+      if (reason != "") { return reason; }
+      let invalid = this.compare.declaration(space, tables, columns, keys, target);
+      if (invalid != "") { return invalid; }
+    } else {
+      if (this.operation.standalone(op) == false) { return "operation"; }
+    }
+    if (op != "pull") {
+      if (command.shadow == "") { return "shadow-denied"; }
+      if (command.shadow == command.info) { return "shadow-denied"; }
+    }
+    let bad = this.review.validate(pins, files);
+    if (bad != "") { return bad; }
+    let witness = new List<string> {};
+    let result = this.session(command, target, pins, files, approvals, report, output, witness, false);
+    if (result != "lost") { return result; }
+    // The old PGconn has been closed. This second session is for evidence
+    // only. A lost reply never causes a second execution of the SQL.
+    report.add("connection-lost");
+    let outcome = this.session(command, target, pins, files, approvals, report, output, witness, true);
+    if (outcome == "recovered") { return outcome; }
+    if (outcome == "recovered-pending") { return outcome; }
+    if (outcome == "interrupted") { return outcome; }
+    report.add("recheck " + outcome);
+    return "unknown";
+  }
+
+  // The NativeHandle stays local. Hold the session advisory lock across the
+  // durable start, DDL transaction, rollback and any subsequent versions.
+  session(command: MigrationCommand, target: List<CatalogEntry>, pins: List<MigrationVersion>,
+          files: List<MigrationFile>, approvals: List<string>, report: List<string>,
+          output: List<string>, witness: List<string>, recovery: boolean): string {
+    let space = command.space;
+    let op = command.operation;
+    let read = this.access.readOnly(op);
+    let db = PQconnectdb(command.info);
+    if (db == null) { return "connect"; }
+    if (int(PQstatus(db)) != 0) { return "connect"; }
+    let settings = "SET search_path=pg_catalog; SET client_encoding='UTF8'; SET row_security=off; SET lock_timeout='5s'; SET synchronous_commit=on; SET TIME ZONE 'UTC'";
+    if (read) { settings = settings + "; BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"; }
+    let setup = PQexec(db, settings);
+    if (setup == null) { return "connect"; }
+    if (int(PQresultStatus(setup)) != 1) { return "settings"; }
+    if (read == false) {
+      let lock = PQexec(db, "SELECT 1 WHERE pg_try_advisory_lock(1314412627,2746)");
+      if (lock == null) { return "lost"; }
+      if (int(PQresultStatus(lock)) != 2) { return "lost"; }
+      if (int(PQntuples(lock)) != 1) { return "locked"; }
+    }
+    let verified = new List<CatalogEntry> {};
+    let first = true;
+    for (; true; ) {
+      let who = PQexecParams(db, this.access.identity(space, op), CInt(1), null, cStrings(space), null, null, CInt(0));
+      if (who == null) { return "lost"; }
+      if (int(PQresultStatus(who)) != 2) { return "lost"; }
+      if (int(PQntuples(who)) != 1) { return "denied"; }
+      let identity = new List<string> {};
+      for (let j = 0; j < 3; j = j + 1) {
+        let length = PQgetlength(who, CInt(0), CInt(j));
+        let bytes = PQgetvalue(who, CInt(0), CInt(j));
+        unsafe { identity.add(cCopyBytes(bytes, int(length))); }
+      }
+      let installed = false; if (identity[0] != "empty") { installed = true; }
+      if (identity[0] == "invalid") { return "history-invalid"; }
+      if (op == "push") { if (installed) { return "already-managed"; } }
+      if (read == false) {
+        if (installed) { if (identity[0] != identity[2]) { return "denied"; } }
+      }
+      if (this.access.development(op)) {
+        if (command.confirm != identity[1]) { return "confirmation"; }
+      }
+      if (recovery) {
+        if (witness.length() >= 2) {
+          if (identity[1] != witness[0]) { return "identity"; }
+          if (identity[2] != witness[1]) { return "identity"; }
+        }
+      }
+      let rows = new List<string> {};
+      if (installed) {
+        if (op != "pull") {
+          let control = PQexecParams(db, "SELECT 1 FROM naxus_migration.control WHERE singleton AND space=$1 AND total=(SELECT count(*) FROM naxus_migration.history)",
+            CInt(1), null, cStrings(space), null, null, CInt(0));
+          if (control == null) { return "lost"; }
+          if (int(PQresultStatus(control)) != 2) {
+            if (int(PQstatus(db)) != 0) { return "lost"; }
+            return "history-read";
+          }
+          if (int(PQntuples(control)) != 1) { return "history-gap"; }
+          let log = PQexec(db, this.journal.read());
+          if (log == null) { return "lost"; }
+          if (int(PQresultStatus(log)) != 2) {
+            if (int(PQstatus(db)) != 0) { return "lost"; }
+            return "history-read";
+          }
+          if (int(PQnfields(log)) != 7) { return "history-read"; }
+          for (let i = 0; i < int(PQntuples(log)); i = i + 1) {
+            for (let j = 0; j < 7; j = j + 1) {
+              if (int(PQgetisnull(log, CInt(i), CInt(j))) != 0) { return "history-invalid"; }
+              let length = PQgetlength(log, CInt(i), CInt(j));
+              let bytes = PQgetvalue(log, CInt(i), CInt(j));
+              unsafe { rows.add(cCopyBytes(bytes, int(length))); }
+            }
+          }
+        }
+      }
+      let state = new List<string> {};
+      let messages = new List<string> {};
+      let pos = this.journal.verify(pins, rows, state, messages);
+      if (pos < 0) { return "history-mismatch"; }
+      if (first) {
+        for (let j = 0; j < messages.length(); j = j + 1) { report.add(messages[j]); }
+        for (let j = pos; j < pins.length(); j = j + 1) { report.add("pending " + pins[j].version); }
+      }
+      // Never replay a divergent local copy of a recorded version.
+      if (first) {
+        if (op != "pull") {
+          let invalid = this.replay.run(command.shadow, identity[1], identity[2], space, pins, files, verified);
+          if (invalid != "") { return invalid; }
+        }
+      }
+      let blocked = false; if (state[0] == "failed") { blocked = true; }
+      if (state[0] == "started") { blocked = true; }
+      let resolving = false; if (op == "rolled-back") { resolving = true; }
+      if (op == "resolved") { resolving = true; }
+      let expected = new List<CatalogEntry> {};
+      let count = pos;
+      if (recovery == false) {
+        if (op == "baseline") {
+          if (installed) { return "already-managed"; }
+          if (pins.length() == 0) { return "baseline-version"; }
+          if (command.version != pins[0].version) { return "baseline-version"; }
+          count = 1;
+        }
+        if (resolving) {
+          if (blocked == false) { return "not-failed"; }
+          if (command.version != pins[pos].version) { return "resolve-version"; }
+          if (op == "resolved") { count = pos + 1; }
+        }
+      }
+      if (op != "pull") {
+        let error = this.review.prefix(command.shadow, identity[1], identity[2], space, pins, files, count, expected);
+        if (error != "") { return error; }
+      }
+      let before = new List<CatalogEntry> {};
+      let after = new List<CatalogEntry> {};
+      let apply = false; if (op == "deploy") { apply = true; }
+      if (op == "dev") { apply = true; }
+      if (pos == pins.length()) { apply = false; }
+      if (blocked) { apply = false; }
+      if (recovery) { apply = false; }
+      let track = apply;
+      if (op == "baseline") { track = true; }
+      if (recovery) { track = false; }
+      let actions = new List<MigrationAction> {};
+      let sql = "";
+      let version = "";
+      let attempt = state[1];
+      if (track) {
+        let v = pins[pos];
+        version = v.version;
+        if (apply) {
+          let error = this.review.prefix(command.shadow, identity[1], identity[2], space, pins, files, pos + 1, after);
+          if (error != "") { return error; }
+          sql = files[pos].sql;
+          let bad = this.review.checks(space, expected, after, sql, actions, report);
+          if (bad != "") { return bad; }
+        }
+      }
+      let failure = "";
+      let ddl = false;
+      // Pass 0 compares the observed catalog with the applied prefix.
+      // Pass 1 repeats the comparison and data probes under table locks.
+      // Pass 2 verifies the exact effect before recording success.
+      let passes = 1;
+      if (track) { passes = 3; }
+      if (resolving) { passes = 2; }
+      if (op == "push") { passes = 3; }
+      if (op == "reset") { passes = 2; }
+      if (recovery) { passes = 1; }
+      for (let pass = 0; pass < passes; pass = pass + 1) {
+        if (pass == 1) {
+          if (track) {
+            if (installed == false) {
+              let create = PQexec(db, "BEGIN; " + this.journal.setup());
+              if (create == null) { return "lost"; }
+              if (int(PQstatus(db)) != 0) { return "lost"; }
+              if (int(PQresultStatus(create)) != 1) { return "history-create"; }
+              let control = PQexecParams(db, "INSERT INTO naxus_migration.control VALUES(true,$1,0)",
+                CInt(1), null, cStrings(space), null, null, CInt(0));
+              if (control == null) { return "lost"; }
+              if (int(PQstatus(db)) != 0) { return "lost"; }
+              if (int(PQresultStatus(control)) != 1) { return "history-create"; }
+            }
+            // The witness is complete only after receiving the attempt UUID.
+            witness.add(identity[1]);
+            witness.add(identity[2]);
+            let start = PQexecParams(db, this.journal.start(), CInt(4), null,
+              cStrings(version, pins[pos].parent, pins[pos].sha256, attempt), null, null, CInt(0));
+            if (start == null) { return "lost"; }
+            if (int(PQresultStatus(start)) != 2) { return "lost"; }
+            if (int(PQntuples(start)) != 1) { return "history-start"; }
+            let length = PQgetlength(start, CInt(0), CInt(0));
+            let bytes = PQgetvalue(start, CInt(0), CInt(0));
+            unsafe { witness.add(cCopyBytes(bytes, int(length))); }
+            if (installed == false) {
+              let save = PQexec(db, "COMMIT");
+              if (save == null) { return "lost"; }
+              if (int(PQresultStatus(save)) != 1) { return "lost"; }
+            }
+            if (int(PQtransactionStatus(db)) != 0) { return "lost"; }
+          }
+          let begin = PQexec(db, "BEGIN ISOLATION LEVEL READ COMMITTED; " + this.review.locks(space, before));
+          if (begin == null) { return "lost"; }
+          if (int(PQresultStatus(begin)) != 1) { failure = "lock"; }
+        }
+        let live = new List<CatalogEntry> {};
+        if (failure == "") {
+          let result = PQexecParams(db, this.catalog.sql(), CInt(1), null, cStrings(space), null, null, CInt(0));
+          if (result == null) { return "lost"; }
+          if (int(PQresultStatus(result)) != 2) { failure = "catalog"; }
+          if (failure == "") {
+            if (int(PQnfields(result)) != 7) { return "shape"; }
+            for (let j = 0; j < 7; j = j + 1) {
+              if (int(PQftype(result, CInt(j))) != 25) { return "shape"; }
+            }
+            for (let i = 0; i < int(PQntuples(result)); i = i + 1) {
+              let row = new List<string> {};
+              for (let j = 0; j < 7; j = j + 1) {
+                if (int(PQgetisnull(result, CInt(i), CInt(j))) != 0) { return "shape"; }
+                let length = PQgetlength(result, CInt(i), CInt(j));
+                let bytes = PQgetvalue(result, CInt(i), CInt(j));
+                unsafe { row.add(cCopyBytes(bytes, int(length))); }
+              }
+              live.add(this.catalog.entry(row));
+            }
+          }
+        }
+        if (int(PQstatus(db)) != 0) { return "lost"; }
+        if (pass == 0) {
+          if (failure != "") { return failure; }
+          if (op == "pull") { return this.importer.source(space, live, output, report); }
+          for (let j = 0; j < live.length(); j = j + 1) { before.add(live[j]); }
+          if (op == "baseline") { if (this.review.opaque(live)) { return "unsupported"; } }
+          if (resolving) { if (this.review.opaque(live)) { return "unsupported"; } }
+          let drift = false;
+          if (op != "push") {
+            if (op != "reset") { drift = this.review.drift(expected, live, report); }
+          }
+          if (recovery) {
+            if (drift) { return "drift"; }
+            return this.journal.reconcile(witness, rows, state, pos < pins.length());
+          }
+          if (op == "diff") {
+            let decision = this.operation.candidates(space, verified, target, actions, approvals, report);
+            if (drift) { return "drift"; }
+            if (blocked) { return "resolve-required"; }
+            if (pos < pins.length()) { return "pending"; }
+            failure = decision;
+          } else {
+            if (drift) { return "drift"; }
+            if (blocked) { if (resolving == false) { if (op != "reset") { return "resolve-required"; } } }
+          }
+          if (op == "status") { if (pos < pins.length()) { return "pending"; } return "ok"; }
+          if (op == "create") {
+            if (pos < pins.length()) { return "pending"; }
+            failure = this.operation.candidates(space, verified, target, actions, approvals, report);
+          }
+          if (op == "dev") {
+            if (first) { if (this.review.drift(verified, target, report)) { return "declaration-mismatch"; } }
+          }
+          if (op == "push") {
+            let decision = this.operation.candidates(space, live, target, actions, approvals, report);
+            if (decision != "") { return decision; }
+            for (let j = 0; j < actions.length(); j = j + 1) { sql = sql + actions[j].sql; }
+          }
+          if (op == "reset") {
+            sql = this.operation.reset(space, live, installed);
+            if (sql == "") { return "reset-refused"; }
+          }
+        }
+        if (pass == 1) {
+          if (failure == "") { if (this.review.drift(before, live, report)) { failure = "drift"; } }
+        }
+        let needsReview = false;
+        if (failure == "review") { needsReview = true; failure = ""; }
+        let inspect = pass == 1;
+        if (read) { inspect = true; }
+        if (inspect) {
+          for (let j = 0; j < actions.length(); j = j + 1) {
+            let a = actions[j];
+            if (a.risk != "") {
+              if (failure == "") {
+                let probe = PQexecParams(db, "SELECT 1 WHERE EXISTS(SELECT 1 " + a.probe + ")", CInt(0), null, null, null, null, CInt(0));
+                if (probe == null) { return "lost"; }
+                if (int(PQresultStatus(probe)) != 2) { failure = "preflight"; }
+                if (int(PQntuples(probe)) != 0) {
+                  report.add("unsafe " + a.risk + " " + a.sql);
+                  failure = "unsafe";
+                }
+              }
+            }
+          }
+        }
+        if (read) {
+          if (failure != "") { return failure; }
+          if (needsReview) { return "review"; }
+          for (let j = 0; j < actions.length(); j = j + 1) { output.add(actions[j].sql); }
+          return "ok";
+        }
+        if (pass == 1) {
+          if (failure == "") {
+            if (sql != "") {
+              let change = PQexec(db, sql);
+              if (change == null) { return "lost"; }
+              if (int(PQresultStatus(change)) != 1) {
+                failure = "ddl";
+                let code = PQresultErrorField(change, CInt(67));
+                if (code != null) { failure = "ddl-" + cCopy(code); }
+              }
+              if (int(PQstatus(db)) != 0) { return "lost"; }
+              ddl = true;
+            }
+          }
+        }
+        if (pass == 2) {
+          if (failure == "") {
+            if (op == "push") {
+              if (this.review.drift(target, live, report)) { failure = "postcondition"; }
+            } else {
+              if (ddl) {
+                if (this.review.drift(after, live, report)) { failure = "postcondition"; }
+              } else {
+                if (this.review.drift(expected, live, report)) { failure = "postcondition"; }
+              }
+            }
+          }
+        }
+      }
+      if (passes == 1) { return "ok"; }
+      if (int(PQstatus(db)) != 0) { return "lost"; }
+      let outcome = "applied";
+      if (op == "baseline") { outcome = "baseline"; }
+      if (failure == "") {
+        if (int(PQtransactionStatus(db)) != 2) { return "lost"; }
+        if (track) {
+          let finish = PQexecParams(db, this.journal.finish(outcome), CInt(3), null, cStrings(version, attempt, ""), null, null, CInt(0));
+          if (finish == null) { return "lost"; }
+          if (int(PQresultStatus(finish)) != 2) { failure = "history-finish"; }
+          if (int(PQntuples(finish)) != 1) { failure = "history-finish"; }
+        }
+        if (resolving) {
+          let finish = PQexecParams(db, this.journal.finish(op), CInt(2), null, cStrings(command.version, attempt), null, null, CInt(0));
+          if (finish == null) { return "lost"; }
+          if (int(PQresultStatus(finish)) != 2) { return "lost"; }
+          if (int(PQntuples(finish)) != 1) { return "history-finish"; }
+        }
+      }
+      if (failure == "") {
+        let end = PQexec(db, "COMMIT");
+        if (end == null) { return "lost"; }
+        if (int(PQstatus(db)) != 0) { return "lost"; }
+        if (int(PQtransactionStatus(db)) != 0) { return "lost"; }
+        if (int(PQresultStatus(end)) == 7) {
+          // PostgreSQL rejected COMMIT and returned to idle. Missing replies
+          // have no SQLSTATE and must go through reconnection instead.
+          let code = PQresultErrorField(end, CInt(67));
+          if (code == null) { return "lost"; }
+          failure = "commit-" + cCopy(code);
+        } else {
+          if (int(PQresultStatus(end)) != 1) { return "lost"; }
+          let tag = PQcmdStatus(end);
+          if (tag == null) { return "lost"; }
+          if (cCopy(tag) != "COMMIT") { return "lost"; }
+        }
+      }
+      if (failure != "") {
+        if (int(PQtransactionStatus(db)) != 0) {
+          let cancel = PQexec(db, "ROLLBACK");
+          if (cancel == null) { return "lost"; }
+          if (int(PQresultStatus(cancel)) != 1) { return "lost"; }
+          if (int(PQtransactionStatus(db)) != 0) { return "lost"; }
+        }
+        if (track) {
+          let mark = PQexecParams(db, this.journal.finish("failed"), CInt(3), null, cStrings(version, attempt, failure), null, null, CInt(0));
+          if (mark == null) { return "lost"; }
+          if (int(PQresultStatus(mark)) != 2) { return "lost"; }
+          if (int(PQntuples(mark)) != 1) { return "history-finish"; }
+        }
+        return failure;
+      }
+      if (track) { report.add(outcome + " " + version); }
+      if (resolving) { return "ok"; }
+      if (op == "baseline") { return "ok"; }
+      if (op == "push") { return "ok"; }
+      if (op == "reset") { op = "dev"; report.add("reset " + space); }
+      first = false;
+    }
+    return "unknown";
+  }
+}

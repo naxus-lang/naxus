@@ -1,0 +1,11 @@
+// Tab-local text with an absolute expiry. Reads never extend it.
+class SessionStorage {
+  @JsRuntime(nxSessionRead)
+  read(key: string): string {}
+
+  @JsRuntime(nxSessionWrite)
+  write(key: string, value: string, lifetimeMs: int): boolean {}
+
+  @JsRuntime(nxSessionRemove)
+  remove(key: string): void {}
+}

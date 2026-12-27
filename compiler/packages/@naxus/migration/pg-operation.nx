@@ -1,0 +1,63 @@
+import { MigrationAction } from './migration-action.nx';
+import { PgPlan } from './pg-plan.nx';
+import { CatalogEntry } from './catalog-entry.nx';
+import { PgDdl } from './pg-ddl.nx';
+
+class PgOperation {
+  constructor(private plan: PgPlan, private ddl: PgDdl) {}
+
+  usesDeclaration(op: string): boolean {
+    if (op == "diff") { return true; }
+    if (op == "create") { return true; }
+    if (op == "push") { return true; }
+    if (op == "dev") { return true; }
+    return false;
+  }
+
+  standalone(op: string): boolean {
+    if (op == "status") { return true; }
+    if (op == "pull") { return true; }
+    if (op == "reset") { return true; }
+    if (op == "deploy") { return true; }
+    if (op == "baseline") { return true; }
+    if (op == "rolled-back") { return true; }
+    if (op == "resolved") { return true; }
+    return false;
+  }
+
+  // Reset uses RESTRICT throughout, including the final schema drop. Never
+  // cascade into other schemas or discard an object we could not classify.
+  reset(space: string, live: List<CatalogEntry>, installed: boolean): string {
+    let sql = "";
+    for (let i = 0; i < live.length(); i = i + 1) {
+      if (live[i].extra != "") { return ""; }
+      if (live[i].kind == "foreign") { sql = sql + this.ddl.remove(space, live[i]).sql; }
+    }
+    for (let i = 0; i < live.length(); i = i + 1) {
+      if (live[i].kind == "table") { sql = sql + this.ddl.remove(space, live[i]).sql; }
+    }
+    if (live.length() > 0) { sql = sql + "DROP SCHEMA " + this.ddl.quote(space) + " RESTRICT;"; }
+    if (installed) {
+      sql = sql + "DROP TABLE naxus_migration.history,naxus_migration.control; DROP SCHEMA naxus_migration RESTRICT;";
+    }
+    return sql;
+  }
+
+  candidates(space: string, history: List<CatalogEntry>, target: List<CatalogEntry>,
+             actions: List<MigrationAction>, approvals: List<string>, report: List<string>): string {
+    if (this.plan.build(space, history, target, report, actions)) { return "manual"; }
+    let result = "";
+    for (let i = 0; i < actions.length(); i = i + 1) {
+      let a = actions[i];
+      report.add("candidate " + a.sql);
+      if (a.risk != "") {
+        let approved = false;
+        for (let j = 0; j < approvals.length(); j = j + 1) {
+          if (a.sql == approvals[j]) { approved = true; }
+        }
+        if (approved == false) { report.add("review " + a.sql); result = "review"; }
+      }
+    }
+    return result;
+  }
+}

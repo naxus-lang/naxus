@@ -202,6 +202,8 @@ class Checker {
     if (first.kind == NodeKind.Return) {
       if (first.left >= 0) {
         if (nodes[first.left].kind == NodeKind.Call) { useBody = true; }
+        if (nodes[first.left].kind == NodeKind.GenericInvoke) { useBody = true; }
+        if (nodes[first.left].kind == NodeKind.Field) { useBody = true; }
         if (file == 0) {
           if (nodes[first.left].kind == NodeKind.Binary) {
             if (this.needsLowering(tokens, nodes, first.left)) { useBody = true; }
@@ -209,14 +211,14 @@ class Checker {
           if (nodes[first.left].kind == NodeKind.Invoke) {
             // Folding away a call also loses its declared dependencies.
             if (preserveCalls) { useBody = true; }
-            else { if (nodes[body].left < 0) {
-              let folded = this.projection.fold(graph, first.left);
+            else {
+              let folded = this.projection.fold(graph, first.left, nodes[body].left);
               if (folded != "") {
                 if (graph.tracing()) { console.log("file", file, "range", 0, 1, tokens[nodes[body].token].start); }
                 values.add(new CheckedValue { typeName: "string", op: folded, left: -1, right: -1, binary: BinaryOp.None });
                 return values.length() - 1;
               }
-            } }
+            }
             if (this.needsBody(graph, tokens, nodes, members, nodes[first.left])) { useBody = true; }
           }
         }

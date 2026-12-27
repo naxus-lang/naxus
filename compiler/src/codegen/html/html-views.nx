@@ -164,7 +164,8 @@ class HtmlViews {
     return html;
   }
 
-  emit(g: SourceGraph, plan: ViewPlan): string {
+  // One output slot per route, including client routes, for the paired JS build.
+  emit(g: SourceGraph, plan: ViewPlan, stamps: List<string>): string {
     let lf = this.host.line();
     let code = "";
     let numbers = new IntegerLiteral { text: "" };
@@ -186,12 +187,12 @@ class HtmlViews {
         }
         // A route index alone can point to a different page after a rebuild.
         let stamp = this.host.info("digest", "ssr1|" + route.path + "|" + params + "|" + seed + "|" + html);
-        g.stampRoute(r, stamp);
+        stamps.add(stamp);
         seed = seed + ' data-nx-version="' + stamp + '"';
         let name = g.wordAt(route.file, g.declarationRoot(route.file));
         code = code + "  render" + name + "(" + params + "): string {" + lf
           + "    return '" + seed + "></template>" + html + "';" + lf + "  }" + lf;
-      }
+      } else { stamps.add(""); }
     }
     if (code == "") { return ""; }
     return "import { ServerRenderer } from '@naxus/ssr/server-renderer';" + lf

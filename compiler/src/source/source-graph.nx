@@ -374,11 +374,6 @@ object SourceGraph {
   source(id: int): string { return this.sources[id]; }
   private routes: List<RouteTarget>;
   addRoute(edge: RouteTarget): void { this.routes.add(edge); }
-  stampRoute(index: int, stamp: string): void {
-    let edge = this.routes[index];
-    this.routes[index] = new RouteTarget { file: edge.file, screen: edge.screen, params: edge.params,
-      pattern: edge.pattern, path: edge.path, server: edge.server, stamp: stamp };
-  }
   hasServerRoutes(): boolean {
     for (let i = 0; i < this.routes.length(); i = i + 1) {
       if (this.routes[i].server) { return true; }

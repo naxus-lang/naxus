@@ -1,3 +1,4 @@
+import { BuildOutput } from '../project/build-output.nx';
 import { PackageGraph } from '../project/package-graph.nx';
 import { BuildOptions } from './build-options.nx';
 import { SyntaxCache } from '../source/syntax-cache.nx';
@@ -14,7 +15,7 @@ import { Path } from '@naxus/path/path';
 import { Host } from '../native/host.nx';
 
 class ProjectCli {
-  constructor(private resolver: PackageGraph, private buildOptions: BuildOptions, private tests: TestRunner, private editor: EditorCli, private config: Manifest, private paths: Path, private driver: CompilerDriver, private host: Host, private projects: ProjectBuild, private scaffold: Scaffold, private numbers: Numbers) {}
+  constructor(private resolver: PackageGraph, private buildOptions: BuildOptions, private tests: TestRunner, private editor: EditorCli, private config: Manifest, private paths: Path, private driver: CompilerDriver, private host: Host, private projects: ProjectBuild, private output: BuildOutput, private scaffold: Scaffold, private numbers: Numbers) {}
 
   usage(): int {
     console.log("naxus add <name> <constraint> [--dev] | remove <name> [--dev]");
@@ -141,11 +142,11 @@ class ProjectCli {
         if (this.config.get(options, "/workspace", "") != "") {
           let parent = this.config.get(options, "/out-dir", "") + "ir";
           let base = this.config.storage(options);
-          if (this.projects.tree(base, parent, 1) == false) { return 1; }
+          if (this.output.tree(base, parent, 1) == false) { return 1; }
           dest = base + "/" + parent + "/main.ll";
         }
         if (dest.startsWith("out/")) {
-          if (this.projects.tree(this.paths.canonical("."), this.paths.parent(dest), 1) == false) { return 1; }
+          if (this.output.tree(this.paths.canonical("."), this.paths.parent(dest), 1) == false) { return 1; }
         }
       }
       request.add(dest);

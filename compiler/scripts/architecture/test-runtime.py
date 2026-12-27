@@ -1,6 +1,7 @@
 """Compare Rust and split AOT link inputs without requiring OpenSSL or a PostgreSQL server."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -37,13 +38,39 @@ def check(probe, work, names, ops=()):
     return rust
 
 
+def example_target(source, examples):
+    # Only the root scalar selects a target. [target.js] is a source directory.
+    for folder in source.parents:
+        manifest = folder / "naxus.toml"
+        if manifest.is_file():
+            target = None
+            for line in manifest.read_text().splitlines():
+                if line.lstrip().startswith("["):
+                    break
+                key, _, value = line.partition("=")
+                if key.strip() not in ("target", "'target'", '"target"'):
+                    continue
+                match = re.fullmatch(r"""\s*(['"])(native|js)\1\s*(?:#.*)?""", value)
+                if target or not match:
+                    raise ValueError(f"{manifest}: invalid target: {line}")
+                target = match[2]
+            return target or "native"
+        if folder == examples:
+            break
+    return "native"
+
+
 def check_examples(probe, work):
     compiler = ROOT / "target/debug/naxus"
+    examples = ROOT / "examples"
     count = 0
-    for source in sorted((ROOT / "examples").rglob("main.nx")):
+    for source in sorted(examples.rglob("main.nx")):
+        name = source.relative_to(examples)
         if source == ROOT / "examples/di-scopes/invalid/main.nx":
+            print(f"{name}: negative DI fixture")
             continue
-        if source == ROOT / "examples/browser/main.nx":
+        target = example_target(source, examples)
+        if target == "js" and source == examples / "browser/main.nx":
             # The DOM entry is JS-only. Run both native link plans against the
             # same portable search implementation exercised by test-browser.py.
             (work / "search.nx").write_bytes(source.with_name("search.nx").read_bytes())
@@ -51,7 +78,7 @@ def check_examples(probe, work):
             source.write_text('import { Search } from "./search.nx";\n'
                               'class App { constructor(private search: Search) {} '
                               'run() { console.log(this.search.sum("京")); return 0.0; } }')
-        if source.parent in (ROOT / "examples/js", ROOT / "examples/js-calculation"):
+        elif target == "js" and source.parent in (examples / "js", examples / "js-calculation"):
             # Native console output requires os, heap and runtime. Change only run's
             # dependency contract in the temporary native fixture.
             text = source.read_text()
@@ -59,17 +86,27 @@ def check_examples(probe, work):
             source = work / "main.nx"
             body = text.index(")", contract) + 1
             source.write_text(text[:contract] + '@Requires("os", "heap", "runtime")' + text[body:])
+        elif target == "js":
+            print(f"{name}: JS entry, no native link inputs (SDK browser tests)")
+            continue
+        elif name.as_posix() in ("store-desktop/main.nx", "text-editor/main.nx"):
+            # Desktop lowering and the document FFI have no Rust AOT equivalent.
+            print(f"{name}: native desktop, self-hosted SDK only")
+            continue
+        print(f"{name}: {'portable native fixture' if target == 'js' else 'native'}", flush=True)
         module = work / "combined.ll"
         units = work / f"units-{count}"
         for flags in (["-o", module], ["--emit-units", "4", "-o", units]):
-            subprocess.run([compiler, "compile", source, *flags], check=True, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.PIPE, text=True, timeout=60)
+            result = subprocess.run([compiler, "compile", source, *flags], capture_output=True,
+                                    text=True, timeout=60)
+            if result.returncode:
+                raise AssertionError((name, flags, result.stdout, result.stderr))
         parts = sorted(units.glob("unit*.ll"))
         assert len(parts) == 4
         combined = subprocess.check_output([probe], input=module.read_text(), text=True).splitlines()
         actual = split(parts)
         if combined != actual:
-            raise AssertionError((source, combined, actual))
+            raise AssertionError((name, combined, actual))
         count += 1
     assert count
     print(f"{count} examples: native and four-unit AOT runtime links match")

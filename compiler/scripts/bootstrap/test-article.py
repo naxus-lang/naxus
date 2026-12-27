@@ -106,6 +106,11 @@ class Gateway(BaseHTTPRequestHandler):
 
     def forward(self, path, data):
         server = self.server
+        if server.api is None:
+            if path != '/articles' or data is not None:
+                return self.send_error(404)
+            rows = [{'slug': slug} for slug in server.slugs]
+            return self.reply(200, json.dumps(rows).encode(), 'application/json')
         fault, server.fault = server.fault, ''
         if fault == 'before':
             return
@@ -144,6 +149,27 @@ def gateway(work, sdk, port):
             server.resume.set()
             server.shutdown()
             thread.join()
+
+
+def check_list(work, server, chrome):
+    server.slugs = ['first', 'second']
+    with dev['tab'](chrome, work / 'list-profile', server.origin) as ev:
+        def expect(slugs, message):
+            until(lambda: ev('Array.from(document.querySelectorAll("li a"), a => a.textContent)') == slugs
+                  and ev('document.querySelector("main p")?.textContent') == message)
+
+        def reload(slugs):
+            server.slugs = slugs
+            ev('document.querySelector("button").click()')
+
+        expect(server.slugs, '')
+        reload(['duplicate', 'duplicate'])
+        expect(['first', 'second'], '一覧を取得できませんでした')
+        reload(['recovered'])
+        expect(['recovered'], '')
+        reload([])
+        expect([], '記事はありません')
+        print('duplicate slugs preserve the last valid list, recovery and empty list passed')
 
 
 def check(work, server, sql, chrome):
@@ -319,10 +345,19 @@ def check(work, server, sql, chrome):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('sdk', type=Path)
-    parser.add_argument('--serve', action='store_true')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--serve', action='store_true')
+    modes.add_argument('--list-only', action='store_true', help='test list responses without PostgreSQL')
     parser.add_argument('--chrome', default=os.environ.get('CHROME') or '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome')
     args = parser.parse_args()
     sdk = args.sdk.resolve()
+    if not args.serve:
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp).resolve()
+            with gateway(work, sdk, None) as server:
+                check_list(work, server, args.chrome)
+        if args.list_only:
+            raise SystemExit(0)
     with tempfile.TemporaryDirectory() as tmp, cluster() as (env, sql):
         work = Path(tmp).resolve()
         with api(work, sdk, env, sql) as port, gateway(work, sdk, port) as server:

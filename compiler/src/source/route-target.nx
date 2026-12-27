@@ -3,7 +3,6 @@ struct RouteTarget {
   file: int;
   screen: int;
   server: boolean;
-  stamp: string;
   params: int;
   pattern: string;
   path: string;

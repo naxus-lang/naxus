@@ -438,7 +438,7 @@ class JsViews {
     return nodes + bindings + children;
   }
 
-  emit(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive, initial: List<string>, lf: string, sites: List<int>, kinds: List<int>): string {
+  emit(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive, initial: List<string>, lf: string, sites: List<int>, kinds: List<int>, stamps: List<string>): string {
     let code = this.stores.emit(g, plan, values, live, initial, -1, lf, kinds);
     for (let k = 0; k < plan.count(); k = k + 1) {
       let view = plan.item(k);
@@ -497,7 +497,7 @@ class JsViews {
       if (g.hasServerRoutes()) {
         let ids = "";
         for (let j = 0; j < g.routeCount(); j = j + 1) {
-          if (g.route(j).server) { ids = ids + "[" + this.id(j) + "," + this.literal.quote(g.route(j).stamp) + "],"; }
+          if (g.route(j).server) { ids = ids + "[" + this.id(j) + "," + this.literal.quote(stamps[j]) + "],"; }
         }
         code = code + "const nxServerRoutes=new Map([" + ids + "]);" + lf;
       }

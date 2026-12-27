@@ -4,6 +4,17 @@ import { JsEmitter } from './js-emitter.nx';
 class JsEmitterTest {
   constructor(private js: JsEmitter) {}
 
+  @Test("missing or empty route versions cannot identify server markup")
+  versions() {
+    let stamps = new List<string> {};
+    Expect.equal(this.js.hasStamp(stamps, 0), false);
+    stamps.add("");
+    stamps.add("version");
+    Expect.equal(this.js.hasStamp(stamps, 0), false);
+    Expect.equal(this.js.hasStamp(stamps, 1), true);
+    Expect.equal(this.js.hasStamp(stamps, 2), false);
+  }
+
   @Test("quotes data without evaluating JavaScript syntax")
   literals() {
     Expect.equal(this.js.quote(""), '""');

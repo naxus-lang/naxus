@@ -70,12 +70,15 @@ def check_grammar():
 
 def check_self_dependencies():
     source = ROOT / "src"
+    edges = {}
     for file in source.rglob("*.nx"):
+        edges[file] = set()
         layer = file.relative_to(source).parts[0]
-        for target in re.findall(r"^import .*? from ['\"]([^'\"]+)", file.read_text(), re.M):
+        for target in re.findall(r"^\s*import\s+[^;\n]*?\bfrom\s*['\"]([^'\"]+)", file.read_text(), re.M):
             if target.startswith("@naxus/"):
                 continue
             path = (file.parent / target).resolve()
+            edges[file].add(path)
             require(path.is_relative_to(source) and path.is_file(), f"{file}: external source {target}")
             dep = path.relative_to(source).parts[0]
             if layer in ("syntax", "source", "semantic", "analysis", "ir", "diagnostic"):
@@ -84,6 +87,17 @@ def check_self_dependencies():
             if layer == "semantic":
                 require(path.name not in ("parser.nx", "lexer.nx"),
                         f"{file}: reuse the syntax tree owned by SourceGraph")
+    seen = set()
+    pending = [source / "codegen/js/js-build.nx", source / "codegen/js/js-emitter.nx"]
+    while pending:
+        file = pending.pop()
+        if file in seen:
+            continue
+        seen.add(file)
+        for target in edges[file]:
+            require(not target.is_relative_to(source / "codegen/llvm"),
+                    f"JS depends on LLVM through {file} -> {target}")
+            pending.append(target)
     backend = (source / "native/llvm/llvm-backend.nx").read_text()
     version = (ROOT / "backend/llvm/VERSION").read_text().strip()
     require(f'"{version}"' in backend, "Naxus SDK LLVM version mismatch")

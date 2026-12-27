@@ -43,10 +43,25 @@ class JsEmitter {
   // Only checked scalar values are exposed. Numeric IDs keep source identifiers
   // and overload suffixes out of the generated JavaScript namespace.
   unsupported(index: int): JsOutput {
-    return new JsOutput { module: "", unsupported: index };
+    return new JsOutput { module: "", unsupported: index, missingRoute: -1 };
   }
 
-  emit(values: List<CheckedValue>, root: int, positions: boolean, events: string, graph: SourceGraph, plan: ViewPlan): JsOutput {
+  hasStamp(stamps: List<string>, index: int): boolean {
+    if (index < 0) { return false; }
+    if (index >= stamps.length()) { return false; }
+    let stamp = stamps[index];
+    if (stamp == "") { return false; }
+    return true;
+  }
+
+  emit(values: List<CheckedValue>, root: int, positions: boolean, events: string, graph: SourceGraph, plan: ViewPlan, stamps: List<string>): JsOutput {
+    for (let r = 0; r < graph.routeCount(); r = r + 1) {
+      if (graph.route(r).server) {
+        if (this.hasStamp(stamps, r) == false) {
+          return new JsOutput { module: "", unsupported: -1, missingRoute: r };
+        }
+      }
+    }
     if (root + 1 != values.length()) { return this.unsupported(root); }
     let lf = this.host.line();
     let main = "function main() {" + lf;
@@ -54,7 +69,7 @@ class JsEmitter {
     if (values[root].typeName == "string") {
       if (root != 0) { return this.unsupported(root); }
       if (positions) { console.log("generated", root, main.length() + 2); }
-      return new JsOutput { module: main + "  console.log(" + this.quote(values[root].op) + ");" + lf + end, unsupported: -1 };
+      return new JsOutput { module: main + "  console.log(" + this.quote(values[root].op) + ");" + lf + end, unsupported: -1, missingRoute: -1 };
     }
     if (values[root].typeName != "double") { return this.unsupported(root); }
     let limit = root;
@@ -546,7 +561,7 @@ class JsEmitter {
       kinds.add(0);
       kinds.add(0);
       let sites = new List<int> {};
-      code = this.views.emit(graph, plan, values, live, initial, lf, sites, kinds) + code;
+      code = this.views.emit(graph, plan, values, live, initial, lf, sites, kinds, stamps) + code;
       if (sites.length() > 0) { helpers = this.helper("nxLiteral") + helpers; }
       if (positions) {
         if (stores) { this.stores.positions(graph, plan, values, live); }
@@ -585,7 +600,7 @@ class JsEmitter {
     if (helpers != "") { code = helpers + code; }
     if (state != "") { code = state + code; }
     if (positions) { console.log("prefix", code.length() - bodyLength); }
-    return new JsOutput { module: code + end, unsupported: -1 };
+    return new JsOutput { module: code + end, unsupported: -1, missingRoute: -1 };
   }
 
   helper(name: string): string {

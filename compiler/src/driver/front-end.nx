@@ -185,6 +185,7 @@ class FrontEnd {
       }
     }
     let renderSource = "";
+    let stamps = new List<string> {};
     let result = -1;
     let preserve = false;
     let views = new ViewPlan { rules: new List<CssRule> {}, projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
@@ -214,7 +215,7 @@ class FrontEnd {
       if (this.effects.check(graph, contracts, values, result, js) == false) { this.renderer.render(graph); return this.finished(1); }
       if (platform) { this.branches.fold(values); }
       if (graph.hasServerRoutes()) {
-        renderSource = this.html.emit(graph, views);
+        renderSource = this.html.emit(graph, views, stamps);
         if (graph.errorCount() > 0) { this.renderer.render(graph); return this.finished(1); }
       }
     }
@@ -234,7 +235,12 @@ class FrontEnd {
     let generated = desktopModule;
     let failure = -1;
     if (this.config.javascript(options)) {
-      let output = this.js.emit(values, result, graph.tracing(), graph.eventTypes(), graph, views);
+      let output = this.js.emit(values, result, graph.tracing(), graph.eventTypes(), graph, views, stamps);
+      if (output.missingRoute >= 0) {
+        let route = graph.route(output.missingRoute);
+        this.renderer.display(graph, route.file, 0, "missing SSR version for route " + route.path);
+        return this.finished(1);
+      }
       generated = output.module;
       failure = output.unsupported;
     }

@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from http.server import HTTPServer
 from pathlib import Path
 import os
+import re
 import runpy
 import shutil
 import subprocess
@@ -11,12 +12,44 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 
 from js_browser import cli
+from sdk_baseline import preflight
 
 ROUTING = runpy.run_path(str(Path(__file__).with_name("test-routing.py")))
 FIXTURE = Path(__file__).parent / "fixtures/hydration"
 PATH = "/articles/123"
 CHROME = os.environ.get("CHROME", "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
 until = ROUTING["until"]
+
+
+def check_versions(sdk, web):
+    home = web / "features/home"
+    route = home / "home-route.nx"
+    template = home / "home.html"
+    original, markup = route.read_text(), template.read_text()
+    article = cli(sdk, web, "check", "--ssr-source")
+    route.write_text("import { RenderMode } from '@naxus/router/render-mode';\n" +
+                     original.replace('path: "/"', 'path: "/", render: RenderMode.Server'))
+
+    def versions():
+        source = cli(sdk, web, "check", "--ssr-source")
+        cli(sdk, web, "build")
+        js = (web / "out/debug/main.mjs").read_text()
+        table = next(line for line in js.splitlines() if line.startswith("const nxServerRoutes="))
+        pairs = re.findall(r'data-nx-route="(\d+)"[^>]*data-nx-version="([^"]+)"', source)
+        assert len(pairs) == len(dict(pairs)) == 2
+        assert pairs == re.findall(r'\[(\d+),"([^"]+)"\]', table), table
+        return dict(pairs)
+
+    first = versions()
+    article_id, = re.findall(r'data-nx-route="(\d+)"', article)
+    assert versions() == first
+    template.write_text(markup.replace("ホーム", "新しいホーム"))
+    changed = versions()
+    assert first.keys() == changed.keys()
+    assert first[article_id] == changed[article_id]
+    assert first != changed
+    template.write_text(markup)
+    route.write_text(original)
 
 
 def compile_example(sdk, root, linked):
@@ -34,6 +67,8 @@ def compile_example(sdk, root, linked):
     route = article / "article-route.nx"
     route.write_text("import { RenderMode } from '@naxus/router/render-mode';\n" +
                      route.read_text().replace("params: ArticleParams", "params: ArticleParams, render: RenderMode.Server"))
+    if linked:
+        check_versions(sdk, web)
     cli(sdk, web, "build")
     js = (web / "out/debug/main.mjs").read_bytes()
     cli(sdk, web, "build", "--release")
@@ -66,6 +101,7 @@ def compile_example(sdk, root, linked):
     cli(sdk, web, "build", "--release")
     csr = (web / "out/release/main.mjs").read_bytes()
     assert b"nxChildWhenVisible" not in csr
+    assert b"const nxServerRoutes=" not in csr
     return js, csr, empty, binary
 
 
@@ -196,13 +232,16 @@ def scenario(root, linked, js, html):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("sdk", type=Path)
+    parser.add_argument("--build-only", action="store_true", help="check SSR and JS outputs without Chrome")
     args = parser.parse_args()
+    preflight(args.sdk.resolve(), run_js=False)
     with TemporaryDirectory() as folder:
         for linked in (True, False):
             root = Path(folder).resolve() / str(linked)
             js, csr, html, _ = compile_example(args.sdk.resolve(), root, linked)
             print("Scoped Native rendering OK; bytes", len(js), len(csr), len(html.encode()), flush=True)
-            scenario(root, linked, js, html)
+            if not args.build_only:
+                scenario(root, linked, js, html)
 
 
 if __name__ == "__main__":

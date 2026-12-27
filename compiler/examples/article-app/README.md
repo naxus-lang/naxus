@@ -12,6 +12,8 @@ python3 -B scripts/bootstrap/test-article.py "$SDK" --serve
 
 ## 結合試験
 
+一覧だけを検査する場合は `python3 -B scripts/bootstrap/test-article.py "$SDK" --list-only` を実行します。PostgreSQL を起動せず、Chrome で同じ slug が 2 件ある応答を受けたときに旧一覧とエラーを表示し、その後の正常な応答や空一覧に切り替わることを確認します。次のコマンドでは更新と復旧も検査します。
+
 ```sh
 python3 -B scripts/bootstrap/test-article.py "$SDK"
 ```

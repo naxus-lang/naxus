@@ -1,3 +1,4 @@
+import { BuildOutput } from '../project/build-output.nx';
 import { NativeCache } from './native-cache.nx';
 import { IrCache } from './ir-cache.nx';
 import { Host } from '../native/host.nx';
@@ -7,23 +8,7 @@ import { Emitter } from '../codegen/llvm/emitter.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
 
 class ProjectBuild {
-  constructor(private programs: NativeCache, private host: Host, private manifest: Manifest, private cache: IrCache, private emitter: Emitter, private native: NativeBuild) {}
-
-  profile(options: List<string>, mode: string): string {
-    let prefix = this.manifest.get(options, "/out-dir", "");
-    let base = this.manifest.get(options, "build/output", "");
-    let path = this.manifest.get(options, "build." + mode + "/output", base);
-    if (path == "") {
-      if (prefix != "") { return prefix + mode; }
-      path = "out";
-    }
-    return prefix + path + "/" + mode;
-  }
-
-  tree(root: string, dir: string, create: int): boolean {
-    if (this.host.perform("tree", root, dir, create) != 0) { console.log("unsafe output directory", dir); return false; }
-    return true;
-  }
+  constructor(private output: BuildOutput, private programs: NativeCache, private host: Host, private manifest: Manifest, private cache: IrCache, private emitter: Emitter, private native: NativeBuild) {}
 
   clean(root: string, options: List<string>): int {
     let targets = new List<string> {};
@@ -31,19 +16,19 @@ class ProjectBuild {
     for (let i = 0; i < 2; i = i + 1) {
       let mode = "debug";
       if (i == 1) { mode = "release"; }
-      let dir = this.profile(options, mode);
-      if (this.tree(root, dir, 0) == false) { return 1; }
+      let dir = this.output.profile(options, mode);
+      if (this.output.tree(root, dir, 0) == false) { return 1; }
       targets.add(root + "/" + dir + "/" + name);
       targets.add(root + "/" + dir + "/main.mjs");
       targets.add(root + "/" + this.manifest.cache(options) + "/native-" + mode);
     }
-    if (this.tree(root, this.manifest.cache(options), 0) == false) { return 1; }
+    if (this.output.tree(root, this.manifest.cache(options), 0) == false) { return 1; }
     targets.add(root + "/" + this.manifest.cache(options) + "/main.ll");
     targets.add(root + "/" + this.manifest.cache(options) + "/key");
     targets.add(root + "/" + this.manifest.cache(options) + "/inputs");
     targets.add(root + "/" + this.manifest.cache(options) + "/syntax");
     targets.add(root + "/" + this.manifest.cache(options) + "/semantic");
-    if (this.tree(root, this.manifest.coverage(options), 0) == false) { return 1; }
+    if (this.output.tree(root, this.manifest.coverage(options), 0) == false) { return 1; }
     targets.add(root + "/" + this.manifest.coverage(options) + "/methods.txt");
     for (let j = 0; j < targets.length(); j = j + 1) {
       if (this.host.perform("owned", targets[j], "", 0) != 0) { console.log("unmanaged output", targets[j]); return 1; }
@@ -62,7 +47,7 @@ class ProjectBuild {
     if (this.manifest.get(options, "/timings", "") != "") { timed = true; }
     if (this.manifest.get(options, "/cache", "") == "") { return this.emitter.configured(values, result, workers, timed); }
     let cache = this.manifest.cache(options);
-    if (this.tree(root, cache, 1) == false) { return ""; }
+    if (this.output.tree(root, cache, 1) == false) { return ""; }
     let dir = root + "/" + cache;
     let ir = dir + "/main.ll";
     let stamp = dir + "/key";
@@ -79,10 +64,10 @@ class ProjectBuild {
   build(args: List<string>, key: string, level: int, values: List<CheckedValue>, result: int, options: List<string>, generated: string): int {
     let root = this.manifest.storage(options);
     let mode = this.manifest.get(options, "/mode", "debug");
-    let dir = this.profile(options, mode);
+    let dir = this.output.profile(options, mode);
     let target = dir + "/" + this.manifest.get(options, "/name", "");
     let exe = root + "/" + target;
-    if (this.tree(root, dir, 1) == false) { return 1; }
+    if (this.output.tree(root, dir, 1) == false) { return 1; }
     if (this.host.perform("owned", exe, "", 0) != 0) { console.log("unmanaged output", exe); return 1; }
     let ir = generated;
     if (ir == "") { ir = this.compile(key, options, values, result); }
@@ -101,8 +86,8 @@ class ProjectBuild {
       if (stage == "") { return 1; }
       let status = this.native.linked(args[2], stage, level, ir, inputs + extra);
       if (status != 0) { return status; }
-      if (this.tree(root, dir, 0) == false) { return 1; }
-      if (this.tree(root, this.manifest.cache(options), 0) == false) { return 1; }
+      if (this.output.tree(root, dir, 0) == false) { return 1; }
+      if (this.output.tree(root, this.manifest.cache(options), 0) == false) { return 1; }
       if (this.programs.publish(cacheDir, record, exe, stage, id) == false) { return 1; }
     }
     if (args[3] == "run") {

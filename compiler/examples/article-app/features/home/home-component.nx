@@ -26,7 +26,11 @@ class HomeComponent {
     let rows = new List<ArticleParams> {};
     for (let i = 0; i < count; i = i + 1) {
       if (this.http.kind(this.ticket, i, "slug") != "string") { return 0; }
-      rows.add(new ArticleParams { slug: this.http.text(this.ticket, i, "slug") });
+      let slug = this.http.text(this.ticket, i, "slug");
+      for (let j = 0; j < i; j = j + 1) {
+        if (rows[j].slug == slug) { return 0; }
+      }
+      rows.add(new ArticleParams { slug: slug });
     }
     this.articles = rows;
     this.message = "記事はありません";

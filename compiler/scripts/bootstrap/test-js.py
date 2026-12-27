@@ -1,12 +1,13 @@
 """Exercise M26.1.1–4 through the public self-hosted SDK, including workspace dispatch."""
 from pathlib import Path
+import argparse
 import shutil
 import subprocess
-import sys
 from tempfile import TemporaryDirectory
 from js_modules import verify_modules
 from js_reachability import verify_reachability
 from js_browser import verify_browser_bindings
+from sdk_baseline import preflight
 
 
 def verify(sdk, folder):
@@ -368,10 +369,18 @@ def sdk_inputs(installed, w):
 
 
 if __name__ == '__main__':
-    verify_reachability(Path(sys.argv[1]).resolve())
-    verify_modules(Path(sys.argv[1]).resolve())
-    verify_browser_bindings(Path(sys.argv[1]).resolve())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('sdk', type=Path)
+    parser.add_argument('--preflight', action='store_true')
+    args = parser.parse_args()
+    sdk = args.sdk.resolve()
+    preflight(sdk, run_js=True)
+    if args.preflight:
+        raise SystemExit(0)
+    verify_reachability(sdk)
+    verify_modules(sdk)
+    verify_browser_bindings(sdk)
     with TemporaryDirectory(prefix='naxus-js-') as tmp:
-        verify(Path(sys.argv[1]).resolve(), Path(tmp).resolve())
+        verify(sdk, Path(tmp).resolve())
     with TemporaryDirectory(prefix='naxus-js-inputs-') as tmp:
-        sdk_inputs(Path(sys.argv[1]).resolve(), Path(tmp).resolve())
+        sdk_inputs(sdk, Path(tmp).resolve())

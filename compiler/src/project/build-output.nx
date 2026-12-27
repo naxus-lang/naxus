@@ -1,0 +1,22 @@
+import { Manifest } from './manifest.nx';
+import { Host } from '../native/host.nx';
+
+class BuildOutput {
+  constructor(private manifest: Manifest, private host: Host) {}
+
+  profile(options: List<string>, mode: string): string {
+    let prefix = this.manifest.get(options, "/out-dir", "");
+    let base = this.manifest.get(options, "build/output", "");
+    let path = this.manifest.get(options, "build." + mode + "/output", base);
+    if (path == "") {
+      if (prefix != "") { return prefix + mode; }
+      path = "out";
+    }
+    return prefix + path + "/" + mode;
+  }
+
+  tree(root: string, dir: string, create: int): boolean {
+    if (this.host.perform("tree", root, dir, create) != 0) { console.log("unsafe output directory", dir); return false; }
+    return true;
+  }
+}

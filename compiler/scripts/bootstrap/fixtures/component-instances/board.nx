@@ -1,0 +1,19 @@
+import { BoardScope } from './board-scope.nx';
+import { Responses } from './responses.nx';
+import { Search } from './search.nx';
+import { Store } from '@naxus/store/store';
+import { PulseState } from './pulse-state.nx';
+import { Pulse } from './pulse.nx';
+
+@Component({ selector: "app-board", scope: BoardScope, templateUrl: "./board.html" })
+class Board {
+  visible: boolean = true;
+
+  constructor(private responses: Responses, private store: Store<PulseState>) {}
+
+  close(): void { this.visible = false; }
+  open(): void { this.visible = true; }
+  first(): void { this.responses.finishFirst(); }
+  second(): void { this.responses.finishSecond(); }
+  notify(): void { this.store.dispatch(new Pulse { step: 1 }); }
+}

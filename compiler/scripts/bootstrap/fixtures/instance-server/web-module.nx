@@ -1,0 +1,6 @@
+import { Module } from '@naxus/app/module';
+import { HttpConfig } from './http-config.nx';
+import { ProvideHttp } from '@naxus/http/provide-http';
+
+@Module({ providers: [provideHttp(HttpConfig)] })
+class WebModule {}

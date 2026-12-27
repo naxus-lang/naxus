@@ -1,0 +1,11 @@
+import { BrowserApplication } from '@naxus/browser/browser-application';
+import { Board } from './board.nx';
+
+class App {
+  constructor(private ui: BrowserApplication) {}
+
+  run() {
+    this.ui.mount<Board>("app");
+    return 0.0;
+  }
+}

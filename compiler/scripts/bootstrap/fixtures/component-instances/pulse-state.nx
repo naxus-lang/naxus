@@ -1,0 +1,18 @@
+import { Scoped } from '@naxus/di/scoped';
+import { State } from '@naxus/store/state';
+import { Action } from '@naxus/store/action';
+import { Selector } from '@naxus/store/selector';
+import { BoardScope } from './board-scope.nx';
+import { Pulse } from './pulse.nx';
+
+@State()
+@Scoped(BoardScope)
+class PulseState {
+  private serial: int = 0;
+
+  @Action(Pulse)
+  advance(action: Pulse): void { this.serial = this.serial + action.step; }
+
+  @Selector()
+  current(): int { return this.serial; }
+}

@@ -49,6 +49,89 @@ class TemplateParserTest {
     Expect.equal(tree.part(3).end, text.length() - 1);
   }
 
+  @Test("separate a shared child definition from its placements and enclosing lifetimes")
+  placements() {
+    let text = '<app-search></app-search>@if (open) {<app-search></app-search>' +
+      '@for (row of rows; track row.id) {<div><app-search [(value)]="query" (picked)="select($event)"></app-search></div>}' +
+      '<!--end-->@empty {<app-search/>}} @else {<app-search side="R"/>}';
+    let tree = new TemplateTree { file: 9, text: text, parts: new List<TemplatePart> {},
+      uses: new List<UiExpression> {}, argument: 0, eventTypes: new List<string> {},
+      pos: 0, limit: text.length(), reason: "", offset: 0 };
+    Expect.equal(this.parser.parse(tree), true);
+    Expect.equal(tree.count(), 15);
+    let key = tree.part(4).value;
+    tree.bindRange("for", 4, key, key + 3, 9, 3, "City");
+    tree.bindRange("member", 4, key + 4, key + 6, 15, 21, "int");
+    tree.connect(7, 0, 1);
+    tree.bindRange("field", 7, tree.part(7).value, tree.part(7).valueEnd, 7, 16, "string");
+    tree.connect(8, -1, 2);
+    let call = tree.part(8).value;
+    tree.bindRange("payload", 8, call + 7, call + 13, -1, -1, "string");
+    tree.bindRange("call", 8, call, call + 6, 7, 23, "void");
+    tree.connect(14, 3, -1);
+    for (let mode = 0; mode < 2; mode = mode + 1) {
+      let web = mode == 1;
+      let plan = new ViewPlan { rules: new List<CssRule> {}, projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
+        nodes: new List<UiNode> {}, placements: new List<int> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
+        uses: new List<UiExpression> {}, active: new List<int> {}, root: -1, shell: -1, table: -1, outlet: 0 };
+      let children = new List<int> {};
+      for (let i = 0; i < tree.count(); i = i + 1) {
+        if (tree.name(i) == "app-search") { children.add(42); }
+        else { children.add(-1); }
+      }
+      let browser = new BrowserTypes { schema: "" };
+      plan.add(new ViewBinding { file: 42, name: "value", typeName: "string", output: false, required: false });
+      plan.add(new ViewBinding { file: 42, name: "valueChange", typeName: "string", output: true, required: false });
+      plan.add(new ViewBinding { file: 42, name: "picked", typeName: "string", output: true, required: false });
+      plan.add(new ViewBinding { file: 42, name: "side", typeName: "string", output: false, required: false });
+      plan.save(7, tree, children, browser, web);
+      plan.save(8, tree, children, browser, web);
+      Expect.equal(plan.length(), 2 * tree.count());
+      Expect.equal(plan.invalidLink(), -1);
+      Expect.equal(plan.placementCount(), 10);
+      Expect.equal(plan.placement(2).file, 7);
+      Expect.equal(plan.placement(7).file, 8);
+      Expect.equal(plan.placement(7).index, plan.placement(2).index);
+      for (let base = 0; base < plan.length(); base = base + tree.count()) {
+        let file = plan.node(base).file;
+        Expect.equal(file, 7 + base / tree.count());
+        Expect.equal(plan.node(base).child, 42);
+        Expect.equal(plan.node(base).index, 0);
+        Expect.equal(plan.node(base).lifetime, -1);
+        Expect.equal(plan.node(base + 2).child, 42);
+        Expect.equal(plan.node(base + 2).index, 2);
+        Expect.equal(plan.node(base + 2).lifetime, 1);
+        let row = plan.node(base + 6);
+        Expect.equal(row.file, file);
+        Expect.equal(row.child, 42);
+        Expect.equal(row.index, 6);
+        Expect.equal(row.owner, 5);
+        Expect.equal(row.lifetime, 3);
+        Expect.equal(plan.node(base + row.lifetime).lifetime, 1);
+        Expect.equal(row.after, 9);
+        let repeat = plan.node(base + row.lifetime);
+        Expect.equal(repeat.alternate, 9);
+        Expect.equal(plan.node(base + repeat.alternate).role, "empty");
+        Expect.equal(plan.node(base + 10).lifetime, 9);
+        Expect.equal(plan.node(base + 1).alternate, 12);
+        Expect.equal(plan.node(base + 13).lifetime, 12);
+        Expect.equal(plan.node(base + 14).input, 3);
+        let track = plan.node(base + repeat.track);
+        Expect.equal(plan.htmlPart(base + repeat.track).value, "row.id");
+        Expect.equal(plan.use(track.limit - 1).typeName, "int");
+        Expect.equal(plan.node(base + 7).input, 0);
+        Expect.equal(plan.node(base + 7).output, 1);
+        Expect.equal(plan.node(base + 8).output, 2);
+        Expect.equal(plan.use(plan.node(base + 8).handler).declaration, 23);
+      }
+      // A bad reference in a later file must point to that file's binding.
+      tree.connect(7, 0, 3);
+      plan.save(10, tree, children, browser, web);
+      Expect.equal(plan.invalidLink(), 2 * tree.count() + 7);
+      tree.connect(7, 0, 1);
+    }
+  }
+
   @Test("project checked nodes without losing ownership, source ranges or event arguments")
   projection() {
     let text = '<p id="京𠮷">@if (count > 0) {<input #q (input)="edit(q.value, count)">}</p>';
@@ -57,7 +140,7 @@ class TemplateParserTest {
       pos: 0, limit: text.length(), reason: "", offset: 0 };
     Expect.equal(this.parser.parse(tree), true);
     let plan = new ViewPlan { rules: new List<CssRule> {}, projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
-      nodes: new List<UiNode> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
+      nodes: new List<UiNode> {}, placements: new List<int> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
       uses: new List<UiExpression> {}, active: new List<int> {}, root: -1, shell: -1, table: -1, outlet: 0 };
     let children = new List<int> {};
     for (let i = 0; i < tree.count(); i = i + 1) { children.add(-1); }

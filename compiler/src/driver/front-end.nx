@@ -189,7 +189,7 @@ class FrontEnd {
     let result = -1;
     let preserve = false;
     let views = new ViewPlan { rules: new List<CssRule> {}, projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
-      nodes: new List<UiNode> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
+      nodes: new List<UiNode> {}, placements: new List<int> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
       uses: new List<UiExpression> {}, active: new List<int> {}, root: -1, shell: -1, table: -1, outlet: 0 };
     if (check) {
       let contracts = new List<DependencyContract> {};

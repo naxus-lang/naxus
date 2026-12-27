@@ -60,6 +60,22 @@ def verify(sdk, work, editor=True):
         file.write_text(original.replace(old, new, 1))
         reject(file, marker, reason)
         file.write_text(original)
+    # Both placements in SearchComponent have a valid scope. A third path
+    # through another parent must not borrow that scope from its siblings.
+    start = entry.read_text()
+    shell = folder / 'shell.html'
+    (folder / 'shell.nx').write_text("""import { SearchComponent } from './search-component.nx';
+import { SearchInputComponent } from './search-input-component.nx';
+@Component({selector:"app-shell",templateUrl:"./shell.html"}) class Shell {}
+""")
+    entry.write_text("import { Shell } from './features/search/shell.nx';\n" +
+                     start.replace('mount<SearchComponent>', 'mount<Shell>'))
+    shell.write_text('<app-search/>')
+    cli(sdk, work, 'check')
+    shell.write_text('<app-search/><app-search-input value="outside"/>')
+    reject(child, 'service:', 'missing DI scope')
+    entry.write_text(start)
+    cli(sdk, work, 'check')
     original = parent.read_text()
     parent.write_text(original.replace('searchFirst(value: string)', 'searchFirst(value: int)'))
     reject(parent, '$event', 'expected int, got string', html)

@@ -1,0 +1,29 @@
+import { Scoped } from '@naxus/di/scoped';
+import { BoardScope } from './board-scope.nx';
+
+// Two outstanding requests, completed explicitly in the chosen order.
+@Scoped(BoardScope)
+class Responses {
+  private first = new Subject<int>();
+  private second = new Subject<int>();
+  private issued: int;
+  private firstCount: int;
+  private secondCount: int;
+
+  request(query: string): Observable<int> {
+    console.log(query);
+    this.issued = this.issued + 1;
+    let count = 0;
+    if ("東京".contains(query)) { count = count + 1; }
+    if ("京都".contains(query)) { count = count + 1; }
+    if (this.issued == 1) {
+      this.firstCount = count;
+      return this.first;
+    }
+    this.secondCount = count;
+    return this.second;
+  }
+
+  finishFirst(): void { this.first.next(this.firstCount); }
+  finishSecond(): void { this.second.next(this.secondCount); }
+}

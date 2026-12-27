@@ -1,0 +1,43 @@
+import { Store } from '@naxus/store/store';
+import { PulseState } from './pulse-state.nx';
+
+@Component({ selector: "app-row", templateUrl: "./row.html" })
+class Row {
+  @Input({ required: true })
+  side: string;
+  @Input({ required: true })
+  name: string;
+  @Output()
+  picked: EventEmitter<string> = new EventEmitter<string>();
+  draft: string = "";
+  // The synchronous initial Store snapshot precedes later notifications.
+  count: int = 0;
+  initialized: boolean = false;
+
+  constructor(private store: Store<PulseState>) {}
+
+  onChanges(): void { this.draft = this.name; }
+
+  onInit(): void {
+    console.log("+" + this.side + this.name);
+    this.store.select(PulseState.current).subscribe(this, value => this.record(value));
+  }
+
+  onDestroy(): void { console.log("-" + this.side + this.name); }
+
+  record(value: int): void {
+    if (this.initialized) {
+      this.count = this.count + 1;
+      console.log("tick" + this.side + this.name);
+    } else {
+      this.initialized = true;
+      console.log("init" + this.side + this.name);
+    }
+  }
+
+  pick(value: string): void {
+    this.draft = value;
+    console.log("pick" + this.side + value);
+    this.picked.emit(value);
+  }
+}

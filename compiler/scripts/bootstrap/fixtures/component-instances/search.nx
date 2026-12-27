@@ -1,0 +1,86 @@
+import { Responses } from './responses.nx';
+import { HttpClient } from '@naxus/browser/http-client';
+import { City } from './city.nx';
+import { Row } from './row.nx';
+
+@Component({ selector: "app-search", templateUrl: "./search.html" })
+class Search {
+  @Input({ required: true })
+  side: string;
+  query: string = "";
+  answer: int = 0;
+  ticket: int = 0;
+  pairs: boolean = false;
+  cities: List<City> = new List<City> {};
+
+  constructor(private responses: Responses, private http: HttpClient) {}
+
+  onInit(): void {
+    this.cities.add(new City { id: 1, name: "東京" });
+    this.cities.add(new City { id: 2, name: "京都" });
+  }
+
+  onDestroy(): void { console.log("-" + this.side); }
+
+  edit(value: string): void {
+    this.query = value;
+    console.log(this.side + value);
+  }
+
+  submit(): void {
+    this.responses.request(this.query).subscribe(this, count => this.accept(count));
+  }
+
+  request(): void {
+    this.http.cancel(this.ticket);
+    this.ticket = this.http.request("POST", "/test/search", this.query, this.loaded);
+  }
+
+  loaded(): void {
+    console.log("done" + this.side);
+    let body = this.http.body(this.ticket);
+    if (body == "1") { this.accept(1); }
+    if (body == "2") { this.accept(2); }
+  }
+
+  accept(count: int): void {
+    console.log(this.side);
+    console.log(count);
+    this.answer = count;
+  }
+
+  reverse(): void {
+    if (this.cities.length() == 2) {
+      let rows = new List<City> {};
+      rows.add(this.cities[1]);
+      rows.add(this.cities[0]);
+      this.cities = rows;
+    }
+  }
+
+  compare(): void { this.pairs = true; }
+
+  rename(): void {
+    let rows = new List<City> {};
+    rows.add(new City { id: 1, name: "東京駅" });
+    this.cities = rows;
+  }
+
+  choose(name: string, value: string): void {
+    console.log(name);
+    this.edit(value);
+  }
+
+  drop(): void {
+    let rows = new List<City> {};
+    rows.add(this.cities[0]);
+    this.cities = rows;
+  }
+
+  clear(): void {
+    let rows = new List<City> {};
+    this.cities = rows;
+  }
+
+  restore(): void { this.cities.add(new City { id: 1, name: "東京" }); }
+}

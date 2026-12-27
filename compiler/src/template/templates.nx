@@ -184,7 +184,13 @@ class Templates {
       if (this.scopes.check(g, plan) == false) { return false; }
       if (plan.entry() < 0) { this.diagnostics.error(g, 0, 0, "expected mount<Component>()"); return false; }
     }
-    if (js) { return this.scopes.check(g, plan); }
+    if (js) { if (this.scopes.check(g, plan) == false) { return false; } }
+    let bad = plan.invalidLink();
+    if (bad >= 0) {
+      let node = plan.node(bad);
+      this.diagnostics.error(g, node.html, node.start, "invalid template placement");
+      return false;
+    }
     return true;
   }
 }

@@ -85,6 +85,7 @@ class TemplateForms {
       if (plan.binding(output).output == false) { return t.fail(p.key, error); }
       expected = plan.binding(input).typeName;
       if (expected != plan.binding(output).typeName) { return t.fail(p.key, error); }
+      t.connect(i, input, output);
     } else {
       expected = this.controlType(t, p.owner);
       let key = "value";

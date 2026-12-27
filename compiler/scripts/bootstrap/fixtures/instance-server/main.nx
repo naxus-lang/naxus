@@ -1,0 +1,13 @@
+import { Application } from '@naxus/app/application';
+import { HttpServer } from '@naxus/http/http-server';
+import { WebModule } from './web-module.nx';
+import { InstanceController } from './instance-controller.nx';
+
+@Application({ imports: [WebModule, InstanceController] })
+class App {
+  constructor(private server: HttpServer) {}
+
+  run() {
+    return this.server.listen(19084);
+  }
+}

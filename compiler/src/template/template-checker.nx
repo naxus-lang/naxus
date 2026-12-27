@@ -73,7 +73,7 @@ class TemplateChecker {
       if (b.file == target) {
         if (b.required) {
           let found = false;
-          for (let j = i + 1; j < t.count(); j = j + 1) {
+          for (let j = i + 1; j < t.part(i).after; j = j + 1) {
             let p = t.part(j);
             if (p.owner == i) {
               if (p.kind == "twoWay") { if (t.name(j) == b.name) { found = true; } }
@@ -103,7 +103,10 @@ class TemplateChecker {
       if (kind == "event") {
         let n = plan.lookup(child, name);
         if (n >= 0) {
-          if (plan.binding(n).output) { return this.expressions.handler(g, f, t, i, scope, browser, plan.binding(n).typeName); }
+          if (plan.binding(n).output) {
+            t.connect(i, -1, n);
+            return this.expressions.handler(g, f, t, i, scope, browser, plan.binding(n).typeName);
+          }
         }
         return t.fail(p.key, "unknown output " + name);
       }
@@ -122,6 +125,7 @@ class TemplateChecker {
       }
       let expected = plan.binding(k).typeName;
       if (ty != expected) { return t.fail(p.value, name + " expected " + expected + ", got " + ty); }
+      t.connect(i, k, -1);
       return true;
     }
     if (kind == "literal") { return true; }

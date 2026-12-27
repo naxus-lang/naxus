@@ -26,6 +26,7 @@ object ViewPlan {
   private types: List<ViewType>;
   private bindings: List<ViewBinding>;
   private nodes: List<UiNode>;
+  private placements: List<int>;
   private markup: List<HtmlPart>;
   private web: List<WebPart>;
   private uses: List<UiExpression>;
@@ -92,6 +93,8 @@ object ViewPlan {
   // The three tables share one dense slot. Only the Web projection below
   // uses the old value-start convention for existing diagnostics and maps.
   node(i: int): UiNode { return this.nodes[i]; }
+  placementCount(): int { return this.placements.length(); }
+  placement(i: int): UiNode { return this.nodes[this.placements[i]]; }
   htmlPart(i: int): HtmlPart { return this.markup[i]; }
   webPart(i: int): WebPart { return this.web[i]; }
   part(i: int): ViewPart {
@@ -130,21 +133,66 @@ object ViewPlan {
         target = parent.child;
         tag = this.markup[base + p.owner].name;
       }
-      let input = -1;
-      let output = -1;
-      if (target >= 0) {
-        if (p.kind == "event") { output = this.lookup(target, name); }
-        if ("|property|fixed|twoWay|".contains("|" + p.kind + "|")) { input = this.lookup(target, name); }
-        if (p.kind == "twoWay") { output = this.lookup(target, name + "Change"); }
-      }
       let role = tree.role(i, name, tag, children[i], target);
+      if (children[i] >= 0) { this.placements.add(base + i); }
       this.nodes.add(new UiNode { file: f, html: tree.id(), index: i, owner: p.owner, lifetime: lifetime,
-        child: children[i], role: role, input: input, output: output, start: p.start, end: p.end,
+        after: p.after, alternate: p.alternate, track: p.track,
+        child: children[i], role: role, input: p.input, output: p.output, start: p.start, end: p.end,
         key: p.key, keyEnd: p.keyEnd, value: p.value, valueEnd: p.valueEnd,
         first: first, limit: this.uses.length(), handler: handler });
       this.markup.add(new HtmlPart { kind: p.kind, name: name, value: tree.value(i) });
       if (web) { this.web.add(browser.lower(tree, i, name, target)); }
     }
+  }
+  matchesBinding(i: int, child: int, output: boolean): boolean {
+    if (i < 0) { return false; }
+    if (i >= this.bindings.length()) { return false; }
+    if (this.bindings[i].file != child) { return false; }
+    return this.bindings[i].output == output;
+  }
+  // Check the links in the same snapshot as the expressions, before any
+  // target uses them. Return the offending source node for diagnostics.
+  invalidLink(): int {
+    for (let i = 0; i < this.nodes.length(); i = i + 1) {
+      let n = this.nodes[i];
+      let base = i - n.index;
+      let end = base + n.after;
+      if (end <= i) { return i; }
+      if (end > this.nodes.length()) { return i; }
+      if (this.nodes[end - 1].file != n.file) { return i; }
+      if (n.owner >= 0) {
+        if (n.owner >= n.index) { return i; }
+        let parent = this.nodes[base + n.owner];
+        if (parent.after < n.after) { return i; }
+        if (parent.child >= 0) {
+          if (n.role != "literal") {
+            if (n.role != "output") { if (this.matchesBinding(n.input, parent.child, false) == false) { return i; } }
+            if (n.role != "input") { if (this.matchesBinding(n.output, parent.child, true) == false) { return i; } }
+          }
+        }
+      }
+      if (n.role == "for") {
+        if (n.track <= n.index) { return i; }
+        if (n.track >= n.after) { return i; }
+        let key = this.nodes[base + n.track];
+        if (key.owner != n.index) { return i; }
+        if (key.role != "track") { return i; }
+        if (key.first == key.limit) { return base + n.track; }
+      }
+      if (n.alternate >= 0) {
+        if (n.alternate < n.after) { return i; }
+        if (base + n.alternate >= this.nodes.length()) { return i; }
+        let other = this.nodes[base + n.alternate];
+        if (other.file != n.file) { return i; }
+        if (other.owner != n.owner) { return i; }
+        if (n.role == "if") { if (other.role != "else") { return i; } }
+        else {
+          if (n.role != "for") { return i; }
+          if (other.role != "empty") { return i; }
+        }
+      }
+    }
+    return -1;
   }
   length(): int { return this.nodes.length(); }
   use(i: int): UiExpression { return this.uses[i]; }

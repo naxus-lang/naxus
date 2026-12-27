@@ -107,8 +107,8 @@ class ViewScopes {
       if (plan.item(plan.find(f)).scope != scope) {
         if (f == plan.entry()) { return false; }
         let parent = false;
-        for (let k = 0; k < plan.length(); k = k + 1) {
-          let p = plan.part(k);
+        for (let k = 0; k < plan.placementCount(); k = k + 1) {
+          let p = plan.placement(k);
           if (p.child == f) {
             parent = true;
             let seen = false;
@@ -187,10 +187,10 @@ class ViewScopes {
       plan.enable(plan.entry());
       for (let more = true; more; ) {
         more = false;
-        for (let j = 0; j < plan.length(); j = j + 1) {
-          let p = plan.part(j);
+        for (let j = 0; j < plan.placementCount(); j = j + 1) {
+          let p = plan.placement(j);
           if (plan.enabled(p.file)) {
-            if (p.child >= 0) { if (plan.enabled(p.child) == false) { plan.enable(p.child); more = true; } }
+            if (plan.enabled(p.child) == false) { plan.enable(p.child); more = true; }
           }
         }
       }

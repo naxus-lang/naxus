@@ -1,0 +1,22 @@
+<h1>{{ side }}</h1>
+<input #q [value]="query" (input)="edit(q.value)">
+<button (click)="submit()">検索</button>
+<button (click)="request()">通信</button>
+<p>{{ answer }}</p>
+<button (click)="reverse()">逆順</button>
+<button (click)="drop()">末尾を削除</button>
+<button (click)="clear()">全件削除</button>
+<button (click)="restore()">東京を追加</button>
+<button (click)="compare()">比較</button>
+<button (click)="rename()">名称を更新</button>
+@for (city of cities; track city.id) {
+  <app-row [side]="side" [name]="city.name" (picked)="edit($event)"></app-row>
+} <!-- retained between alternatives --> @empty {<p>該当なし</p>}
+@if (pairs) {
+  @for (outer of cities; track outer.id) {
+    @for (inner of cities; track inner.id) {
+      <app-row side="A" [name]="outer.name" (picked)="choose(outer.name, $event)"></app-row>
+      <app-row side="B" [name]="inner.name" (picked)="choose(inner.name, $event)"></app-row>
+    }
+  }
+}

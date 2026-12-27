@@ -1,0 +1,86 @@
+{
+ "cases": {
+  "live": ["setup","submit","live"],
+  "nested": ["setup","nested"],
+  "recreated": ["setup","submit","recreated"],
+  "late-notification": ["setup","submit","replace","late"],
+  "http-live": ["setup","http","replyA"],
+  "old-first": ["setup","http","replace","again","stale","replyB"],
+  "new-first": ["setup","http","replace","again","replyB","stale"],
+  "explicit-cancel": ["setup","http","again","stale","replyB"],
+  "queued": ["setup","http","queued","again","replyB"]
+ },
+ "setup": [
+  {"action":"mount", "events":["+L東京","initL東京","+L京都","initL京都","+R東京","initR東京","+R京都","initR京都"], "L":["",0,["東京",0],["京都",0]], "R":["",0,["東京",0],["京都",0]]},
+  {"action":"L.edit","value":"東","events":["L東"],"L":["東",0,["東京",0],["京都",0]]}
+ ],
+ "submit": [
+  {"action":"L.submit","events":["東"]}
+ ],
+ "live": [
+  {"action":"first","events":["L","1"],"L":["東",1,["東京",0],["京都",0]]}
+ ],
+ "late": [
+  {"action":"L.edit","value":"京","events":["L京"],"L":["京",0,["東京",0],["京都",0]]},
+  {"action":"L.submit","events":["京"]},
+  {"action":"second","events":["L","2"],"L":["京",2,["東京",0],["京都",0]]},
+  {"action":"first","events":[]}
+ ],
+ "nested": [
+  {"action":"L.drop","events":["-L京都"],"L":["東",0,["東京",0]]},
+  {"action":"L.compare","events":["+A東京","initA東京","+B東京","initB東京"],"L":["東",0,["東京",0],["東京",0],["東京",0]]},
+  {"action":"L.rename","events":[],"L":["東",0,["東京駅",0],["東京駅",0],["東京駅",0]]},
+  {"action":"L.pick","row":2,"value":"丸の内","events":["pickB丸の内","東京駅","L丸の内"],"L":["丸の内",0,["東京駅",0],["東京駅",0],["丸の内",0]]},
+  {"action":"L.pick","row":1,"value":"八重洲","events":["pickA八重洲","東京駅","L八重洲"],"L":["八重洲",0,["東京駅",0],["八重洲",0],["丸の内",0]]},
+  {"action":"close","events":["-B東京駅","-A東京駅","-L東京駅","-L"],"L":null},
+  {"action":"notify","events":["tickR東京","tickR京都"],"R":["",0,["東京",1],["京都",1]]}
+ ],
+ "recreated": [
+  {"action":"notify","events":["tickL東京","tickL京都","tickR東京","tickR京都"],"L":["東",0,["東京",1],["京都",1]],"R":["",0,["東京",1],["京都",1]]},
+  {"action":"close","events":["-L京都","-L東京","-L"],"L":null},
+  {"action":"R.edit","value":"大阪","events":["R大阪"],"R":["大阪",0,["東京",1],["京都",1]]},
+  {"action":"open","events":["+L東京","initL東京","+L京都","initL京都"],"L":["",0,["東京",0],["京都",0]]},
+  {"action":"L.edit","value":"京","events":["L京"],"L":["京",0,["東京",0],["京都",0]]},
+  {"action":"L.submit","events":["京"]},
+  {"action":"first","events":[]},
+  {"action":"second","events":["L","2"],"L":["京",2,["東京",0],["京都",0]]},
+  {"action":"R.pick","row":1,"value":"京都駅","events":["pickR京都駅","R京都駅"],"R":["京都駅",0,["東京",1],["京都駅",1]]},
+  {"action":"R.select","selection":["京都駅",0,1],"events":[]},
+  {"action":"R.reverse","selection":["京都駅",0,1],"events":[],"R":["京都駅",0,["京都駅",1],["東京",1]]},
+  {"action":"notify","events":["tickR東京","tickR京都","tickL東京","tickL京都"],"L":["京",2,["東京",1],["京都",1]],"R":["京都駅",0,["京都駅",2],["東京",2]]},
+  {"action":"R.drop","events":["-R東京"],"R":["京都駅",0,["京都駅",2]]},
+  {"action":"notify","events":["tickR京都","tickL東京","tickL京都"],"L":["京",2,["東京",2],["京都",2]],"R":["京都駅",0,["京都駅",3]]},
+  {"action":"R.pick","row":0,"value":"京都市","events":["pickR京都市","R京都市"],"R":["京都市",0,["京都市",3]]},
+  {"action":"close","events":["-L京都","-L東京","-L"],"L":null},
+  {"action":"notify","events":["tickR京都"],"R":["京都市",0,["京都市",4]]},
+  {"action":"R.restore","events":["+R東京","initR東京"],"R":["京都市",0,["京都市",4],["東京",0]]},
+  {"action":"R.clear","events":["-R東京","-R京都"],"R":["京都市",0]},
+  {"action":"notify","events":[]},
+  {"action":"R.restore","events":["+R東京","initR東京"],"R":["京都市",0,["東京",0]]},
+  {"action":"notify","events":["tickR東京"],"R":["京都市",0,["東京",1]]}
+ ],
+ "http": [
+  {"action":"L.request","hold":"A","events":[]}
+ ],
+ "replace": [
+  {"action":"close","events":["-L京都","-L東京","-L"],"L":null},
+  {"action":"R.edit","value":"大阪","events":["R大阪"],"R":["大阪",0,["東京",0],["京都",0]]},
+  {"action":"open","events":["+L東京","initL東京","+L京都","initL京都"],"L":["",0,["東京",0],["京都",0]]}
+ ],
+ "again": [
+  {"action":"L.edit","value":"京","events":["L京"],"L":["京",0,["東京",0],["京都",0]]},
+  {"action":"L.request","hold":"B","events":[]}
+ ],
+ "replyA": [
+  {"action":"release","reply":"A","events":["doneL","L","1"],"L":["東",1,["東京",0],["京都",0]]}
+ ],
+ "replyB": [
+  {"action":"release","reply":"B","events":["doneL","L","2"],"L":["京",2,["東京",0],["京都",0]]}
+ ],
+ "stale": [
+  {"action":"release","reply":"A","events":[]}
+ ],
+ "queued": [
+  {"action":"recreateAtDelivery","reply":"A","events":["-L京都","-L東京","-L","+L東京","initL東京","+L京都","initL京都"],"L":["",0,["東京",0],["京都",0]]}
+ ]
+}

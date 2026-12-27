@@ -76,16 +76,18 @@ class TemplateParser {
     return id;
   }
 
-  block(t: TemplateTree, parent: int, start: int, previous: string): int {
+  block(t: TemplateTree, parent: int, start: int, previous: int): int {
     let key = t.cursor();
     let kind = t.word(false);
     let keyEnd = t.cursor();
     t.skip();
+    let prior = "";
+    if (previous >= 0) { prior = t.part(previous).kind; }
     if (kind == "else") {
-      if (previous != "if") { t.fail(key, "expected @if before @else"); return -2; }
+      if (prior != "if") { t.fail(key, "expected @if before @else"); return -2; }
     } else {
       if (kind == "empty") {
-        if (previous != "for") { t.fail(key, "expected @for before @empty"); return -2; }
+        if (prior != "for") { t.fail(key, "expected @for before @empty"); return -2; }
       } else {
         if (kind != "if") { if (kind != "for") { t.fail(key, "unknown block " + kind); return -2; } }
         if (t.expect("(") == false) { return -2; }
@@ -114,7 +116,8 @@ class TemplateParser {
       first = t.cursor();
       end = t.until(")", true);
       if (end < 0) { return -2; }
-      t.add("track", row, track, track, track + 5, first, end);
+      let expression = t.add("track", row, track, track, track + 5, first, end);
+      t.keyExpression(row, expression);
       t.step();
       t.skip();
       if (t.expect("{") == false) { return -2; }
@@ -128,7 +131,9 @@ class TemplateParser {
       t.skip();
     }
     if (t.expect("{") == false) { return -2; }
-    return t.add(kind, parent, start, key, keyEnd, first, end);
+    let block = t.add(kind, parent, start, key, keyEnd, first, end);
+    if (kind != "if") { t.alternative(previous, block); }
+    return block;
   }
 
   boundary(t: TemplateTree): boolean {
@@ -165,7 +170,7 @@ class TemplateParser {
   // Whitespace and comments preserve the preceding block for @else or @empty.
   parse(t: TemplateTree): boolean {
     let parent = -1;
-    let previous = "";
+    let previous = -1;
     for (; t.code() >= 0; ) {
       let start = t.cursor();
       if (t.take("<!--")) {
@@ -176,17 +181,17 @@ class TemplateParser {
       } else {
         if (this.boundary(t) == false) {
           for (; this.boundary(t) == false; ) {
-            if (t.space() == false) { previous = ""; }
+            if (t.space() == false) { previous = -1; }
             t.step();
           }
           t.add("literal", parent, start, start, start, start, t.cursor());
         } else {
           let last = previous;
-          previous = "";
+          previous = -1;
           if (t.take("}")) {
             if (parent < 0) { return t.fail(start, "unexpected }"); }
-            previous = t.part(parent).kind;
-            if (previous == "element") { return t.fail(start, "unclosed element " + t.name(parent)); }
+            previous = parent;
+            if (t.part(parent).kind == "element") { return t.fail(start, "unclosed element " + t.name(parent)); }
             t.close(parent);
             parent = t.part(parent).owner;
           } else {
@@ -201,7 +206,7 @@ class TemplateParser {
   }
 
   // Return the new parent, -1 for the root, or -2 after a diagnostic.
-  markup(t: TemplateTree, parent: int, start: int, previous: string): int {
+  markup(t: TemplateTree, parent: int, start: int, previous: int): int {
     if (t.take("</")) {
       if (this.closing(t, parent) == false) { return -2; }
       return t.part(parent).owner;

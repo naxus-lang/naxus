@@ -7,6 +7,11 @@ struct UiNode {
   index: int;
   owner: int;
   lifetime: int;
+  // Local exclusive subtree end, optional else/empty and checked key node.
+  // The key's runtime value belongs to one repetition of one parent instance.
+  after: int;
+  alternate: int;
+  track: int;
   child: int;
   role: string;
   input: int;

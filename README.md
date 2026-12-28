@@ -285,7 +285,7 @@ Expect `ok`. Stop the server with Ctrl+C in the first terminal.
 - Opening 256 simultaneous connections on macOS can cause connection resets.
 - External package downloads and in-editor test execution are unavailable.
 
-[Report bugs](https://github.com/naxus-lang/naxus/issues) with the
+[Report bugs](https://github.com/naxus-lang/naxus-docs/issues) with the
 revision, platform, smallest reproducer, expected result and actual output.
 Remove sensitive information before posting.
 

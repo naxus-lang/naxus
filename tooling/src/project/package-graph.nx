@@ -143,6 +143,17 @@ class PackageGraph {
     return true;
   }
 
+  // Check after the last selection, independent of traversal order.
+  compatible(state: List<string>): string {
+    for (let i = 0; i < state.length(); i = i + 2) {
+      if (state[i].startsWith("compiled/")) {
+        let name = state[i].substring(9, state[i].length());
+        let reason = this.store.resolved(state[i + 1], name, state, "");
+        if (reason != "") { return "NX2613 " + name + " " + this.config.get(state, "version/" + name, "") + " " + reason; }
+      }
+    }
+    return "";
+  }
 
   visit(owner: string, data: List<string>, dev: boolean, members: List<string>, state: List<string>, chain: string, depth: int): boolean {
     if (depth > 128) { return false; }
@@ -272,7 +283,10 @@ class PackageGraph {
         if (count == 0) {
           let file = root + "/naxus.lock";
           if (this.host.exists(file)) {
-            if (this.pins(this.files.readText(file), pins) == false) { console.log("invalid naxus.lock"); return false; }
+            let lock = this.files.readText(file);
+            if (this.pins(lock, pins) == false) { console.log("invalid naxus.lock"); return false; }
+            state.add("/locked-registry");
+            state.add(this.registry(lock.substring(0, lock.indexOf(this.host.line()))));
           }
         }
         let name = key.substring(key.indexOf(":") + 1, key.length());
@@ -293,6 +307,8 @@ class PackageGraph {
         }
       }
     }
+    let conflict = this.compatible(state);
+    if (conflict != "") { console.log(conflict); return false; }
     this.copy(state, 0, options);
     return true;
   }

@@ -11,6 +11,60 @@ class ClangLinker {
     return root + "/lib/libnaxus_desktop.a";
   }
 
+  // Only follow object edges from a receiver actually required by the
+  // checked program. Traversal by package name preserves shared leaves.
+  objects(values: List<CheckedValue>, options: List<string>, libraries: List<string>, root: string, level: int): string {
+    let references = "";
+    for (let j = 0; j < values.length(); j = j + 1) {
+      if (values[j].op.startsWith("library:")) { references = references + values[j].op; }
+    }
+    if (references == "") { return " "; }
+    let units = new List<string> {};
+    for (let p = 0; p < options.length(); p = p + 2) {
+      let id = "";
+      if (options[p].startsWith("compiled/")) { id = this.store.unit(options[p + 1]); }
+      units.add(id);
+    }
+    let needed = "";
+    let linked = "";
+    let runtime = " ";
+    let added = true;
+    for (; added; ) {
+      added = false;
+      for (let i = 0; i < options.length(); i = i + 2) {
+        let key = options[i];
+        if (key.startsWith("compiled/")) {
+          let api = options[i + 1];
+          let unit = units[i / 2];
+          if (linked.contains(unit) == false) {
+            let use = references.contains("@" + unit);
+            if (needed.contains("dependency link " + key.substring(9, key.length()) + " ")) { use = true; }
+            if (use) {
+              if (api.startsWith("/") == false) { return ""; }
+              if (api.contains("|")) { return ""; }
+              libraries.add(api + ".o");
+              linked = linked + unit;
+              let receipt = this.store.linkEdges(api);
+              let features = this.store.requirements(receipt);
+              if (level != 0) {
+                if (level != 2) {
+                  if (this.store.runtimeSources(root, features) == false) {
+                    console.log("NX2613", key.substring(9, key.length()), "missing runtime sources", features);
+                    return "";
+                  }
+                }
+              }
+              needed = needed + receipt;
+              runtime = runtime + features + " ";
+              added = true;
+            }
+          }
+        }
+      }
+    }
+    return runtime;
+  }
+
   inputs(root: string, level: int, values: List<CheckedValue>, options: List<string>): string {
     let runtime = root + "/runtime/naxus_";
     let list = "";
@@ -36,30 +90,11 @@ class ClangLinker {
     let files = "";
     let desktop = false;
     let libraries = new List<string> {};
-    let linked = "";
-    for (let k = 0; k < options.length(); k = k + 2) {
-      if (options[k].startsWith("compiled/")) {
-        let objectPath = options[k + 1] + ".o";
-        if (objectPath.startsWith("/") == false) { return ""; }
-        if (objectPath.contains("|")) { return ""; }
-        let unit = this.store.prefix(this.store.sourceLine(options[k + 1]));
-        if (linked.contains(unit) == false) {
-          for (let j = 0; j < values.length(); j = j + 1) {
-            if (values[j].op.startsWith("library:")) {
-              if (values[j].op.contains("@" + unit)) {
-                // A compiled method may allocate a list even when its
-                // caller only sees a scalar result.
-                list = runtime + "list.c";
-                mapUnit = runtime + "map.c";
-                libraries.add(objectPath);
-                linked = linked + unit;
-                j = values.length();
-              }
-            }
-          }
-        }
-      }
-    }
+    let required = this.objects(values, options, libraries, root, level);
+    if (required == "") { return ""; }
+    if (required.contains(" list-1 ")) { list = runtime + "list.c"; }
+    if (required.contains(" map-1 ")) { mapUnit = runtime + "map.c"; }
+    if (required.contains(" json-1 ")) { jsonUnit = runtime + "json.c"; }
     for (let i = 0; i < values.length(); i = i + 1) {
       let op = values[i].op;
       if (op.startsWith("link-source:")) {

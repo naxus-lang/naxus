@@ -25,6 +25,7 @@ def main():
     check("test-workspace.py", args.destination)
     check("test-public-modules.py", args.destination)
     check("test-native-values.py", args.destination)
+    check("test-native-requirements.py", args.destination)
     check("test-package-definitions.py", args.destination)
     check("test-list-fields.py", args.destination)
     check("test-record-fields.py", args.destination)

@@ -76,7 +76,7 @@ class ModuleBuild {
       let record = this.store.sourceRecord(project, path);
       if (record == "") { console.log("cannot record module inputs", path); return 1; }
       if (nativeStatus > 0) {
-        record = this.nativeModule.build(exports, values, packages.substring(0, packages.length() - 9), path, record, mode);
+        record = this.nativeModule.build(exports, values, packages.substring(0, packages.length() - 9), path, record, mode, options);
       }
       if (record == "") { console.log("cannot build native module", path); return 1; }
       let companion = path + ".inputs";

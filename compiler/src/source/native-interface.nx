@@ -118,7 +118,7 @@ class NativeInterface {
     if (this.api.eligible(g, file) == false) { return -1; }
     // Two scoped packages may contain byte-identical compiled units.
     // Keep separate semantic receivers until the LLVM link boundary.
-    let symbol = "nxunit_" + this.host.info("digest", path) + "@" + this.store.prefix(this.store.sourceLine(path)) + name;
+    let symbol = "nxunit_" + this.host.info("digest", path) + "@" + this.store.unit(path) + name;
     if (record) { symbol = "nxrow_" + this.host.info("digest", path) + "_" + name; }
     if (g.declareScoped(new Declaration { available: mask, file: file, name: symbol, start: token.start, end: token.end }) == false) { return -1; }
     g.finish(file);

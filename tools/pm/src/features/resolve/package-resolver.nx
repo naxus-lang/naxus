@@ -94,6 +94,8 @@ class PackageResolver {
         }
       }
     }
+    let conflict = this.graph.compatible(state);
+    if (conflict != "") { errors.add(conflict); return false; }
     return true;
   }
 
@@ -124,6 +126,8 @@ class PackageResolver {
     let base = root;
     let prefix = ".naxus/packages/";
     if (mirror != "") { base = mirror; prefix = ""; }
+    state.add("/locked-registry");
+    state.add(registry);
     state.add("/remote");
     state.add(this.config.get(options, "/remote", ""));
     let ok = this.solve(base, prefix, state, 0, pins, search, update, errors, attempts, 0);

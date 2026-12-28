@@ -43,7 +43,14 @@ class Registry {
         let output = temp + "/" + name + ".nxi";
         this.importer.copyFile(source, output);
         this.importer.copyFile(source + ".inputs", output + ".inputs");
-        if (this.store.binary(source)) { this.importer.copyFile(source + ".o", output + ".o"); }
+        if (this.store.binary(source)) {
+          let locked = new List<string> {};
+          if (this.config.read(root, locked) == false) { return false; }
+          if (this.graph.resolve(root, locked, false) == false) { return false; }
+          let conflict = this.store.resolved(output, "", locked, mode);
+          if (conflict != "") { console.log("NX2613", name, conflict); return false; }
+          this.importer.copyFile(source + ".o", output + ".o");
+        }
         return true;
       }
     }

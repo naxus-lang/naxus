@@ -20,14 +20,16 @@ class NativeModule {
   // distribution for signatures outside the native ABI.
   lower(g: SourceGraph, project: string, edges: List<int>, masks: List<int>, exports: List<string>, values: List<CheckedValue>): int {
     if (edges.length() == 0) { return 0; }
-    // The source receipt covers local implementation files only. Do not
-    // embed another package's code without its resolved dependency record.
+    // An external service is a declaration backed by a checked object.
+    // Never inline implementation files from the local package cache.
     for (let e = 0; e < g.count(); e = e + 1) {
       let dependency = g.edge(e);
       if (g.path(dependency.origin).startsWith(project + "/src/")) {
         if (g.path(dependency.target).startsWith(project + "/src/") == false) {
           if (dependency.path != "@naxus/app") {
-            if (dependency.path != "@naxus/platform") { return 0; }
+            if (dependency.path != "@naxus/platform") {
+              if (g.path(dependency.target).endsWith(".nxi") == false) { return 0; }
+            }
           }
         }
       }
@@ -57,7 +59,35 @@ class NativeModule {
     return 1;
   }
 
-  build(exports: List<string>, values: List<CheckedValue>, sdk: string, path: string, record: string, mode: string): string {
+  inputs(source: string, options: List<string>, values: List<CheckedValue>, mode: string): string {
+    let list = false;
+    let map = false;
+    let json = false;
+    let references = "";
+    for (let i = 0; i < values.length(); i = i + 1) {
+      let op = values[i].op;
+      if (op.startsWith("library:")) { references = references + op; }
+      if (op.startsWith("map:")) { map = true; }
+      if (op.startsWith("layout:!")) { list = true; }
+      if (values[i].typeName.startsWith("List:")) { list = true; }
+      if (values[i].typeName.startsWith("Map:")) { map = true; }
+      if (op.startsWith("json:")) { json = true; map = true; list = true; }
+    }
+    let links = "";
+    for (let j = 0; j < options.length(); j = j + 2) {
+      let key = options[j];
+      if (key.startsWith("compiled/")) {
+        if (references.contains("@" + this.store.unit(options[j + 1]))) {
+          links = links + " link " + key.substring(9, key.length()) + " ";
+        }
+      }
+    }
+    return this.store.buildInputs(source, options, mode, this.store.runtime(list, map, json), links);
+  }
+
+  build(exports: List<string>, values: List<CheckedValue>, sdk: string, path: string, source: string, mode: string, options: List<string>): string {
+    let record = this.inputs(source, options, values, mode);
+    if (record == "") { return ""; }
     let symbols = new List<string> {};
     symbols.add(this.store.prefix(record));
     for (let i = 0; i < exports.length(); i = i + 1) { symbols.add(exports[i]); }
@@ -71,8 +101,7 @@ class NativeModule {
       if (this.host.perform("regular", output, "", 0) != 0) { return ""; }
     }
     this.files.replaceText(input, ir);
-    let level = 0;
-    if (mode == "release") { level = 2; }
+    let level = this.store.level(options, mode);
     if (this.llvm.emit(sdk, input, output, level) != 0) { return ""; }
     return this.store.nativeRecord(record, output);
   }

@@ -48,6 +48,9 @@ class NativeSignatures {
   record(g: SourceGraph, file: int, name: string): boolean {
     let target = g.importedFile(file, name);
     if (target < 0) { return false; }
+    if (g.path(file).endsWith(".nxi") == false) {
+      if (g.path(target).endsWith(".nxi")) { return false; }
+    }
     return g.nodeAt(target, g.declarationRoot(target)).kind == NodeKind.Struct;
   }
 

@@ -1,8 +1,8 @@
 import { BuildArguments } from './build-arguments.nx';
-import { Manifest } from '../project/manifest.nx';
-import { Numbers } from '../codegen/llvm/numbers.nx';
+import { Manifest } from 'tooling';
+import { Numbers } from 'tooling';
 import { Path } from '@naxus/path/path';
-import { Host } from '../native/host.nx';
+import { Host } from 'tooling';
 
 class BuildOptions {
   constructor(private paths: Path, private host: Host, private config: Manifest, private numbers: Numbers) {}

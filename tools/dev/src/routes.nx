@@ -3,7 +3,7 @@ import { HotState } from './hot-state.nx';
 import { ScreenPaths } from './screen-paths.nx';
 import { Loopback } from './loopback.nx';
 import { Snapshot } from './snapshot.nx';
-import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { Numbers } from 'tooling';
 
 class Routes {
   constructor(private updates: HotRoutes, private screens: ScreenPaths, private http: Loopback, private numbers: Numbers) {}

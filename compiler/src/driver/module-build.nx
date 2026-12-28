@@ -1,0 +1,92 @@
+import { CheckedValue } from '../ir/checked-value.nx';
+import { DiagnosticRenderer } from '../diagnostic/diagnostic-renderer.nx';
+import { NativeModule } from './native-module.nx';
+import { RouteTarget } from '../source/route-target.nx';
+import { SyntaxImage } from '../project/syntax-image.nx';
+import { Diagnostic } from '../diagnostic/diagnostic.nx';
+import { Node } from '../syntax/ast/node.nx';
+import { Token } from '../syntax/lexer/token.nx';
+import { Declaration } from '../source/declaration.nx';
+import { ImportEdge } from '../source/import-edge.nx';
+import { Host } from 'tooling';
+import { SyntaxCache } from '../source/syntax-cache.nx';
+import { Manifest, PackageStore } from 'tooling';
+import { SourceGraph } from '../source/source-graph.nx';
+import { Files } from '@naxus/io/files';
+import { Loader } from '../source/loader.nx';
+import { PublicModules } from '../source/public-modules.nx';
+import { PublicDefinition } from '../source/public-definition.nx';
+import { BuildOutput } from '../project/build-output.nx';
+
+class ModuleBuild {
+  constructor(private renderer: DiagnosticRenderer, private nativeModule: NativeModule, private loader: Loader, private modules: PublicModules, private definitions: PublicDefinition,
+              private config: Manifest, private store: PackageStore, private output: BuildOutput, private files: Files, private host: Host) {}
+
+  // A package declaration has no App.run. Use the same loader and
+  // declaration edges as the consuming application, without linking an app.
+  inspect(entry: string, packages: string, options: List<string>, syntax: SyntaxCache, command: string, mode: string): int {
+    if (this.files.readText(entry).contains("Module") == false) { return -1; }
+    let graph = new SourceGraph {
+      platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
+      errors: new List<Diagnostic> {},
+      allTokens: new List<Token> {}, allNodes: new List<Node> {},
+      tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
+      paths: new List<string> {}, sources: new List<string> {}, complete: new List<int> {},
+      declarations: new List<Declaration> {}, edges: new List<ImportEdge> {},
+      inputs: new List<string> {}, inputIndex: new List<int> {}, inputFiles: new List<int> {},
+      pathIndex: new List<int> {}, declarationIndex: new List<int> {}, scoped: new List<int> {}, importIndex: new List<int> {},
+      firstImports: new List<int> {}, lastImports: new List<int> {}, nextImports: new List<int> {}
+    };
+    let image = new SyntaxImage {
+      priorRows: new List<string> {}, index: new List<int> {}, state: 0,
+      tokenTags: new List<Token> {}, nodeTags: new List<Node> {}, hits: 0
+    };
+    let masks = new List<int> {};
+    if (this.loader.load(graph, entry, packages, 0, options, syntax, image, false, -1, 0, masks) < 0) { return 1; }
+    let attr = this.modules.attribute(graph, 0);
+    if (attr < 0) { return -1; }
+    let paths = new List<string> {};
+    let modules = new List<int> {};
+    let keys = new List<string> {};
+    let edges = new List<int> {};
+    let limits = new List<int> {};
+    if (this.modules.collect(graph, 0, attr, "", paths, modules, keys, edges, limits, masks, 15, packages) == false) { return 1; }
+    let positions = new List<int> {};
+    let text = this.definitions.render(graph, keys, edges, limits, options, positions);
+    if (text == "") { console.log("cannot describe public declaration", entry); return 1; }
+    let project = this.config.get(options, "/root", "");
+    let exports = new List<string> {};
+    let values = new List<CheckedValue> {};
+    let nativeStatus = this.nativeModule.lower(graph, project, edges, masks, exports, values);
+    if (nativeStatus < 0) { this.renderer.render(graph); return 1; }
+    if (command == "check") { return 0; }
+    let root = this.config.storage(options);
+    let dir = this.output.profile(options, mode);
+    if (this.output.tree(root, dir, 1) == false) { return 1; }
+    let path = root + "/" + dir + "/" + this.config.get(options, "/name", "") + ".nxi";
+    if (this.host.perform("absent", path, "", 0) != 0) {
+      if (this.host.perform("regular", path, "", 0) != 0) { return 1; }
+    }
+    this.files.replaceText(path, text);
+    if (this.host.perform("remove-write", path, "", 0) != 0) {
+      console.log("cannot protect public definition", path);
+      return 1;
+    }
+    if (this.host.perform("directory", project + "/src", "", 0) == 0) {
+      let record = this.store.sourceRecord(project, path);
+      if (record == "") { console.log("cannot record module inputs", path); return 1; }
+      if (nativeStatus > 0) {
+        record = this.nativeModule.build(exports, values, packages.substring(0, packages.length() - 9), path, record, mode);
+      }
+      if (record == "") { console.log("cannot build native module", path); return 1; }
+      let companion = path + ".inputs";
+      if (this.host.perform("absent", companion, "", 0) != 0) {
+        if (this.host.perform("regular", companion, "", 0) != 0) { return 1; }
+      }
+      this.files.replaceText(companion, record);
+      if (this.host.perform("remove-write", companion, "", 0) != 0) { return 1; }
+    }
+    console.log(path);
+    return 0;
+  }
+}

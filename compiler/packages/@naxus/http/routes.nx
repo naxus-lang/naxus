@@ -1,4 +1,4 @@
-import { HttpRouter } from '@naxus/http/http-router';
+import { HttpRouter } from './http-router.nx';
 
 @decorator()
 class Routes {

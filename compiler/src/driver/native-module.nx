@@ -1,0 +1,79 @@
+import { ObjectMethods } from '../semantic/body/object-methods.nx';
+import { CheckedBodies } from '../semantic/body/checked-bodies.nx';
+import { SignatureIndex } from '../semantic/body/signature-index.nx';
+import { MethodJob } from '../semantic/body/evaluation/method-job.nx';
+import { MethodLoad } from '../semantic/body/evaluation/method-load.nx';
+import { Member } from '../semantic/body/member.nx';
+import { CheckedValue } from '../ir/checked-value.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { NativeSignatures } from '../source/native-signatures.nx';
+import { BodyEmitter } from '../codegen/llvm/body-emitter.nx';
+import { LlvmBackend } from '../native/llvm/llvm-backend.nx';
+import { Files } from '@naxus/io/files';
+import { Host, PackageStore } from 'tooling';
+
+class NativeModule {
+  constructor(private api: NativeSignatures, private objects: ObjectMethods, private emitter: BodyEmitter, private llvm: LlvmBackend,
+              private files: Files, private host: Host, private store: PackageStore) {}
+
+  // Negative indicates an invalid implementation. Zero retains source
+  // distribution for signatures outside the native ABI.
+  lower(g: SourceGraph, project: string, edges: List<int>, masks: List<int>, exports: List<string>, values: List<CheckedValue>): int {
+    if (edges.length() == 0) { return 0; }
+    // The source receipt covers local implementation files only. Do not
+    // embed another package's code without its resolved dependency record.
+    for (let e = 0; e < g.count(); e = e + 1) {
+      let dependency = g.edge(e);
+      if (g.path(dependency.origin).startsWith(project + "/src/")) {
+        if (g.path(dependency.target).startsWith(project + "/src/") == false) {
+          if (dependency.path != "@naxus/app") {
+            if (dependency.path != "@naxus/platform") { return 0; }
+          }
+        }
+      }
+    }
+    for (let f = 0; f < masks.length(); f = f + 1) {
+      if (masks[f] > 0) { g.consumeAttribute(f, "Available"); }
+    }
+    for (let k = 0; k < edges.length(); k = k + 1) {
+      let edge = g.edge(edges[k]);
+      if (this.api.eligible(g, edge.target) == false) { return 0; }
+      if (edge.path.startsWith(".") == false) { return 0; }
+    }
+    let signatures = new SignatureIndex {
+      jobLimit: 0, plans: new List<MethodJob> {}, code: new List<int> {}, records: new List<MethodLoad> {},
+      starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
+    };
+    let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
+    for (let i = 0; i < edges.length(); i = i + 1) {
+      let edge = g.edge(edges[i]);
+      let name = g.declaration(edge.declaration).name;
+      if (this.api.fields(g, edge.target) == false) {
+        let members = new List<Member> {};
+        if (this.objects.readMethods(g, signatures, cache, edge.target, "Object:" + name, members, values, -1, true) == false) { return -1; }
+        exports.add(name + ".");
+      }
+    }
+    return 1;
+  }
+
+  build(exports: List<string>, values: List<CheckedValue>, sdk: string, path: string, record: string, mode: string): string {
+    let symbols = new List<string> {};
+    symbols.add(this.store.prefix(record));
+    for (let i = 0; i < exports.length(); i = i + 1) { symbols.add(exports[i]); }
+    // A package containing only row declarations has no functions.
+    let ir = "; Naxus public data types" + this.host.line();
+    if (values.length() > 0) { ir = this.emitter.generate(values, -2, false, false, symbols, false); }
+    if (ir == "") { return ""; }
+    let input = path + ".ll";
+    let output = path + ".o";
+    if (this.host.perform("absent", output, "", 0) != 0) {
+      if (this.host.perform("regular", output, "", 0) != 0) { return ""; }
+    }
+    this.files.replaceText(input, ir);
+    let level = 0;
+    if (mode == "release") { level = 2; }
+    if (this.llvm.emit(sdk, input, output, level) != 0) { return ""; }
+    return this.store.nativeRecord(record, output);
+  }
+}

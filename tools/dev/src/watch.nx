@@ -1,4 +1,4 @@
-import { Host } from 'compiler/native/host';
+import { Host } from 'tooling';
 import { Files } from '@naxus/io/files';
 import { Path } from '@naxus/path/path';
 

@@ -1,7 +1,7 @@
 import { Operation } from "./features/browser/operation.nx";
 import { Exchange } from './features/browser/exchange.nx';
-import { Manifest } from 'compiler/project/manifest';
-import { Host } from 'compiler/native/host';
+import { Manifest } from 'tooling';
+import { Host } from 'tooling';
 import { TraceLog } from './features/trace/trace-log.nx';
 import { TraceRow } from './features/trace/trace-row.nx';
 import { TraceAction } from './features/trace/trace-action.nx';

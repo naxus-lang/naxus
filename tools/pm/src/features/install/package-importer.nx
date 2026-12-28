@@ -1,7 +1,7 @@
 import { Files } from '@naxus/io/files';
-import { Host } from 'compiler/native/host';
-import { Manifest } from 'compiler/project/manifest';
-import { PackageStore } from 'compiler/project/package-store';
+import { Host } from 'tooling';
+import { Manifest } from 'tooling';
+import { PackageStore } from 'tooling';
 
 class PackageImporter {
   constructor(private files: Files, private host: Host, private config: Manifest, private store: PackageStore) {}
@@ -34,6 +34,12 @@ class PackageImporter {
       } else {
         if (item.isFile == false) { return false; }
         this.copyFile(fromPath, toPath);
+        let protect = item.name.endsWith(".nxi");
+        if (item.name.endsWith(".nxi.inputs")) { protect = true; }
+        if (item.name.endsWith(".nxi.o")) { protect = true; }
+        if (protect) {
+          if (this.host.perform("remove-write", toPath, "", 0) != 0) { return false; }
+        }
       }
     }
     return true;

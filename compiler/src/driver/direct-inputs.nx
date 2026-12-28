@@ -1,8 +1,8 @@
 import { Files } from '@naxus/io/files';
 import { Path } from '@naxus/path/path';
 import { SourceGraph } from '../source/source-graph.nx';
-import { Host } from '../native/host.nx';
-import { Manifest } from '../project/manifest.nx';
+import { Host } from 'tooling';
+import { Manifest } from 'tooling';
 import { SourceFingerprint } from './source-fingerprint.nx';
 import { IrCache } from './ir-cache.nx';
 
@@ -62,6 +62,7 @@ class DirectInputs {
     let newline = this.host.line();
     for (let i = 0; i < graph.size(); i = i + 1) {
       let path = graph.path(i);
+      if (path.endsWith(".nxi")) { return false; }
       if (path.contains(newline)) { return false; }
       lines.add(this.host.info("digest", graph.source(i)) + path + newline);
     }

@@ -1,7 +1,7 @@
 import { Files } from '@naxus/io/files';
-import { Host } from '../native/host.nx';
-import { Manifest } from '../project/manifest.nx';
-import { Numbers } from '../codegen/llvm/numbers.nx';
+import { Host } from 'tooling';
+import { Manifest } from 'tooling';
+import { Numbers } from 'tooling';
 import { TokenTags } from '../syntax/lexer/token-tags.nx';
 import { NodeStream } from '../syntax/ast/node-stream.nx';
 import { SyntaxImage } from '../project/syntax-image.nx';

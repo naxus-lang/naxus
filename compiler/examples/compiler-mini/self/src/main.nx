@@ -1,6 +1,6 @@
 import { Files } from '@naxus/io/files';
 import { UseInterceptor } from '@naxus/di/use-interceptor';
-import { Errors } from '../../../../src/diagnostic/errors.nx';
+import { Errors } from 'tooling';
 import { Lexer } from '../../../../src/syntax/lexer/lexer.nx';
 import { Parser } from '../../../../src/syntax/parser/parser.nx';
 import { TokenKind } from '../../../../src/syntax/lexer/token-kind.nx';
@@ -61,6 +61,7 @@ class App {
       .Eof => { return "Eof"; }
       .Import => { return "Import"; }
       .From => { return "From"; }
+      .As => { return "As"; }
       .Function => { return "Function"; }
       .Extern => { return "Extern"; }
       .New => { return "New"; }

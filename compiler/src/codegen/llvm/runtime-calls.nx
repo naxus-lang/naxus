@@ -142,9 +142,10 @@ class RuntimeCalls {
       let pair = values[v.right];
       let val = operands[pair.right];
       let args = "(ptr " + a + ", ptr " + operands[pair.left] + ", ";
-      if (source == "Map:string") { return assign + "call double @naxus_map_set_string" + args + "ptr " + val + ") "; }
-      if (source == "Map:int") { return assign + "call double @naxus_map_set_int" + args + "i64 " + val + ") "; }
-      return "store " + this.format.typeName(values[pair.right].typeName, rows) + " " + val + ", ptr %pair" + id + " " + assign + "call double @naxus_map_set_point" + args + "ptr %pair" + id + ") ";
+      let checked = "%ok" + id + " = fcmp oeq double " + name + ", 0.0" + this.cleanup.guard(id, "oom");
+      if (source == "Map:string") { return assign + "call double @naxus_map_set_string" + args + "ptr " + val + ") " + checked; }
+      if (source == "Map:int") { return assign + "call double @naxus_map_set_int" + args + "i64 " + val + ") " + checked; }
+      return "store " + this.format.typeName(values[pair.right].typeName, rows) + " " + val + ", ptr %pair" + id + " " + assign + "call double @naxus_map_set_point" + args + "ptr %pair" + id + ") " + checked;
     }
     if (op == "map:get") {
       let args = "(ptr " + a + ", ptr " + operands[v.right];

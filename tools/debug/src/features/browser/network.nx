@@ -1,8 +1,8 @@
 import { Session } from '../session/session.nx';
 import { Exchange } from './exchange.nx';
-import { Manifest } from 'compiler/project/manifest';
+import { Manifest } from 'tooling';
 import { JsonFields } from '@naxus/io/json-fields';
-import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { Numbers } from 'tooling';
 
 class Network {
   constructor(private config: Manifest, private json: JsonFields, private numbers: Numbers) {}

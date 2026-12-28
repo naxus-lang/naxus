@@ -1,1 +1,1 @@
-struct Declaration { file: int; name: string; start: int; end: int; }
+struct Declaration { file: int; name: string; start: int; end: int; available: int; }

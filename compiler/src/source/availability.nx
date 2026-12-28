@@ -1,0 +1,196 @@
+import { Path } from '@naxus/path/path';
+import { SourceGraph } from './source-graph.nx';
+import { DiagnosticRenderer } from '../diagnostic/diagnostic-renderer.nx';
+import { Node } from '../syntax/ast/node.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+
+class Availability {
+  constructor(private renderer: DiagnosticRenderer, private paths: Path) {}
+
+  kind(name: string): int {
+    if (name == "Web") { return 1; }
+    if (name == "Api") { return 2; }
+    if (name == "Desktop") { return 4; }
+    if (name == "Cli") { return 8; }
+    return 0;
+  }
+
+  // Resolve only the SDK declarations. Import aliases do not change the
+  // application kind and a user-defined decorator cannot select a target.
+  application(g: SourceGraph, file: int, packages: string, consume: boolean): string {
+    let root = g.nodeAt(file, g.declarationRoot(file));
+    if (root.kind != NodeKind.Decorated) { return "Cli"; }
+    let selected = "";
+    let annotation = "";
+    let base = this.paths.canonical(packages) + "/@naxus/app/";
+    for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
+      let attr = g.nodeAt(file, p).right;
+      let name = g.wordAt(file, attr);
+      let target = g.importedFile(file, name);
+      let kind = "";
+      if (target < 0) {
+        if (name == "WebApplication") { kind = "Web"; }
+        if (name == "ApiApplication") { kind = "Api"; }
+        if (name == "DesktopApplication") { kind = "Desktop"; }
+        if (kind != "") {
+          this.invalid(g, file, attr, "missing application import " + name);
+          return "";
+        }
+      } else {
+        let origin = g.path(target);
+        if (origin == base + "web-application.nx") { kind = "Web"; }
+        if (origin == base + "api-application.nx") { kind = "Api"; }
+        if (origin == base + "desktop-application.nx") { kind = "Desktop"; }
+      }
+      if (kind != "") {
+        if (selected != "") {
+          this.invalid(g, file, attr, "multiple application decorators");
+          return "";
+        }
+        if (file != 0) { this.invalid(g, file, attr, "application decorator outside entry"); return ""; }
+        if (g.wordAt(file, root.right) != "App") { this.invalid(g, file, attr, "application decorator requires App"); return ""; }
+        selected = kind;
+        annotation = name;
+      }
+    }
+    if (selected == "") { return "Cli"; }
+    if (consume) { g.consumeAttribute(file, annotation); }
+    return selected;
+  }
+
+  invalid(g: SourceGraph, file: int, node: int, reason: string): int {
+    this.renderer.display(g, file, g.tokenAt(file, g.nodeAt(file, node).token).start, "@Available: " + reason);
+    return -1;
+  }
+
+  // Resolve the annotation and each enum through the referring file.
+  // Zero denotes an absent annotation, distinct from an empty argument list.
+  argumentsMask(g: SourceGraph, file: int, attr: int, platform: string): int {
+    let mask = 0;
+    let args = g.nodeAt(file, attr).left;
+    if (args >= 0) {
+      for (let a = g.nodeAt(file, args).left; a >= 0; a = g.nodeAt(file, a).left) {
+        let item = g.nodeAt(file, a).right;
+        let field = g.nodeAt(file, item);
+        if (field.kind != NodeKind.Field) { return this.invalid(g, file, attr, "expected ApplicationKind"); }
+        let owner = g.importedFile(file, g.wordAt(file, field.left));
+        if (owner < 0) { return this.invalid(g, file, attr, "missing ApplicationKind"); }
+        if (g.path(owner) != platform + "application-kind.nx") { return this.invalid(g, file, attr, "expected standard ApplicationKind"); }
+        let bit = this.kind(g.wordAt(file, item));
+        if (bit == 0) { return this.invalid(g, file, item, "unknown application kind"); }
+        if ((mask & bit) != 0) { return this.invalid(g, file, item, "duplicate application kind"); }
+        mask = mask + bit;
+      }
+    }
+    if (mask == 0) { return this.invalid(g, file, attr, "empty application kinds"); }
+    return mask;
+  }
+
+  declared(g: SourceGraph, file: int, packages: string): int {
+    let mask = 0;
+    let root = g.declarationRoot(file);
+    let platform = this.paths.canonical(packages) + "/@naxus/platform/";
+    for (let i = 0; i <= root; i = i + 1) {
+      let wrapper = g.nodeAt(file, i);
+      let head = -1;
+      if (wrapper.kind == NodeKind.Decorated) { head = i; }
+      if (wrapper.kind == NodeKind.ExternFunction) { head = wrapper.right; }
+      if (head >= 0) {
+        let previous = -1;
+        let current = 0;
+        for (let p = g.nodeAt(file, head).left; p >= 0; p = g.nodeAt(file, p).left) {
+          let attr = g.nodeAt(file, p).right;
+          let name = g.wordAt(file, attr);
+          let target = g.importedFile(file, name);
+          let standard = false;
+          if (target < 0) {
+            if (name == "Available") { return this.invalid(g, file, attr, "missing import"); }
+          } else {
+            if (g.path(target) == platform + "available.nx") { standard = true; }
+          }
+          if (standard) {
+            if (current != 0) { return this.invalid(g, file, attr, "duplicate annotation"); }
+            current = this.argumentsMask(g, file, attr, platform);
+            if (current < 0) { return -1; }
+            if (wrapper.kind == NodeKind.ExternFunction) {
+              if (g.restrictDeclaration(file, g.wordAt(file, i), current) == false) { return -1; }
+              // Remove only the checked attribute. Keep all native ABI contracts.
+              let link = previous;
+              if (link < 0) { link = head; }
+              let before = g.nodeAt(file, link);
+              g.replaceNode(file, link, new Node { kind: before.kind, token: before.token,
+                left: g.nodeAt(file, p).left, right: before.right });
+            } else {
+              if (i != root) { return this.invalid(g, file, attr, "not allowed on members"); }
+              let kind = g.nodeAt(file, wrapper.right).kind;
+              if (kind != NodeKind.Class) {
+                if (kind != NodeKind.Struct) { return this.invalid(g, file, attr, "unsupported declaration"); }
+              }
+              mask = current;
+            }
+          } else { previous = p; }
+        }
+      }
+    }
+    return mask;
+  }
+
+  // Imports are resolved in postorder. Each edge already carries its
+  // dependency's effective condition, including conditions on re-exports.
+  effective(g: SourceGraph, file: int, declared: int): int {
+    let root = g.nodeAt(file, g.declarationRoot(file));
+    if (root.kind == NodeKind.Decorated) { root = g.nodeAt(file, root.right); }
+    if (root.kind != NodeKind.Class) { return declared; }
+    let mask = 15;
+    for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
+      let ctor = g.nodeAt(file, g.nodeAt(file, p).right);
+      if (ctor.kind == NodeKind.Constructor) {
+        for (let a = ctor.left; a >= 0; a = g.nodeAt(file, a).left) {
+          let typeNode = g.nodeAt(file, g.nodeAt(file, a).right).left;
+          let ty = g.wordAt(file, typeNode);
+          for (let k = g.firstImport(file); k >= 0; k = g.nextImport(k)) {
+            let edge = g.edge(k);
+            if (g.declaration(edge.declaration).name == ty) {
+              mask = mask & edge.available;
+              if (mask == 0) { return this.invalid(g, file, typeNode, "no common application kind"); }
+              if ((mask & declared) != declared) { return this.invalid(g, file, typeNode, "dependency excludes a declared application kind"); }
+            }
+          }
+        }
+      }
+    }
+    if (declared > 0) { return declared; }
+    if (mask == 15) { return 0; }
+    return mask;
+  }
+
+  // An unused import is not a call. Follow constructor injection from App.
+  injected(g: SourceGraph, file: int, app: int, route: string, seen: List<int>): boolean {
+    for (let s = 0; s < seen.length(); s = s + 1) { if (seen[s] == file) { return true; } }
+    seen.add(file);
+    let root = g.nodeAt(file, g.declarationRoot(file));
+    if (root.kind == NodeKind.Decorated) { root = g.nodeAt(file, root.right); }
+    if (root.kind != NodeKind.Class) { return true; }
+    for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
+      let ctor = g.nodeAt(file, g.nodeAt(file, p).right);
+      if (ctor.kind == NodeKind.Constructor) {
+        for (let a = ctor.left; a >= 0; a = g.nodeAt(file, a).left) {
+          let typeNode = g.nodeAt(file, g.nodeAt(file, a).right).left;
+          let ty = g.wordAt(file, typeNode);
+          for (let k = g.firstImport(file); k >= 0; k = g.nextImport(k)) {
+            let edge = g.edge(k);
+            if (g.declaration(edge.declaration).name == ty) {
+              let next = route + " -> " + edge.path + "/" + g.spelling(edge.declaration);
+              if ((edge.available & app) == 0) {
+                this.invalid(g, file, typeNode, "unavailable dependency " + next);
+                return false;
+              }
+              if (this.injected(g, edge.target, app, next, seen) == false) { return false; }
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+}

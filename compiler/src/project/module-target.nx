@@ -1,6 +1,6 @@
-import { Manifest } from './manifest.nx';
+import { Manifest } from 'tooling';
 import { Path } from '@naxus/path/path';
-import { Host } from '../native/host.nx';
+import { Host } from 'tooling';
 
 // Resolution is request-local. A failed selection never falls back to another target.
 class ModuleTarget {

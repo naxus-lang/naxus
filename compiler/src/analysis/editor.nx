@@ -14,12 +14,13 @@ class Editor {
     return source.substring(token.start, token.end);
   }
 
-  symbol(g: SourceGraph, f: int, index: int, kind: string, key: string): int {
+  symbol(g: SourceGraph, f: int, index: int, kind: string, key: string, binding: int): int {
     if (index < 0) { return 0; }
     let name = g.wordAt(f, index);
     if (name == "") { return 0; }
     if (key != "") { if (name != key) { return 0; } }
     let node = g.nodeAt(f, index);
+    if (kind == "type") { name = this.word(g, f, g.source(f), node.token); }
     let detail = name;
     let params = new List<string> {};
     if (kind == "method") {
@@ -42,12 +43,32 @@ class Editor {
       if (ty != "") { detail = name + ": " + ty; }
     }
     if (kind == "field") { detail = name + ": " + g.wordAt(f, node.left); }
-    console.log("symbol", kind, name, detail, g.path(f), g.tokenAt(f, node.token).start, params.length());
+    let path = g.path(f);
+    let offset = g.tokenAt(f, node.token).start;
+    if (binding >= 0) {
+      let edge = g.edge(binding);
+      if (edge.definition != "") {
+        path = edge.definition;
+        offset = edge.offset;
+        if (kind != "type") {
+          let text = this.files.readText(path);
+          let rest = text.substring(offset, text.length());
+          let end = rest.indexOf("}");
+          let suffix = ":";
+          if (kind == "method") { suffix = "("; }
+          let pos = rest.indexOf("  " + name + suffix);
+          if (pos < 0) { return 0; }
+          if (pos >= end) { return 0; }
+          offset = offset + pos + 2;
+        }
+      }
+    }
+    console.log("symbol", kind, name, detail, path, offset, params.length());
     for (let i = params.length() - 1; i >= 0; i = i - 1) { console.log(params[i]); }
     return 0;
   }
 
-  members(g: SourceGraph, f: int, key: string, local: boolean): int {
+  members(g: SourceGraph, f: int, key: string, local: boolean, binding: int): int {
     if (f < 0) { return 0; }
     for (let p = this.decl.body(g, f); p >= 0; p = g.nodeAt(f, p).left) {
       let id = this.decl.inner(g, f, g.nodeAt(f, p).right);
@@ -55,12 +76,12 @@ class Editor {
       if (node.kind == NodeKind.Constructor) {
         if (local) {
           for (let k = node.left; k >= 0; k = g.nodeAt(f, k).left) {
-            this.symbol(g, f, g.nodeAt(f, k).right, "field", key);
+            this.symbol(g, f, g.nodeAt(f, k).right, "field", key, binding);
           }
         }
       }
-      if (node.kind == NodeKind.Property) { this.symbol(g, f, id, "field", key); }
-      if (node.kind == NodeKind.Method) { this.symbol(g, f, id, "method", key); }
+      if (node.kind == NodeKind.Property) { this.symbol(g, f, id, "field", key, binding); }
+      if (node.kind == NodeKind.Method) { this.symbol(g, f, id, "method", key, binding); }
     }
     return 0;
   }
@@ -149,7 +170,7 @@ class Editor {
               console.log("replace", cursor - g.tokenAt(f, pos).start - 1 - start);
               this.hint("path", raw.substring(start, raw.length()));
             } else {
-              this.symbol(g, edge.target, this.decl.inner(g, edge.target, this.decl.root(g, edge.target)), "type", edge.name);
+              this.symbol(g, edge.target, this.decl.inner(g, edge.target, this.decl.root(g, edge.target)), "type", "", k);
             }
           }
         }
@@ -177,22 +198,44 @@ class Editor {
     } else { if (key == "") { return 0; } }
     if (this.word(g, f, source, pos - 1) == ".") {
       let base = this.word(g, f, source, pos - 2);
-      if (base == "this") { this.members(g, f, key, true); return 0; }
+      if (base == "this") { this.members(g, f, key, true, -1); return 0; }
       let owner = this.decl.dependency(g, f, base);
-      if (owner == "") { owner = base; }
-      this.members(g, g.named(owner), key, false);
+      if (owner == "") { owner = g.symbol(f, base); }
+      for (let i = g.firstImport(f); i >= 0; i = g.nextImport(i)) {
+        if (g.declaration(g.edge(i).declaration).name == owner) {
+          return this.members(g, g.edge(i).target, key, false, i);
+        }
+      }
+      this.members(g, g.named(owner), key, false, -1);
       return 0;
     }
     let nodes = g.nodes(f);
     for (let n = nodes.length() - 1; n >= 0; n = n - 1) {
       let node = nodes[n];
       if (node.kind == NodeKind.Let) {
-        if (g.tokenAt(f, node.token).start <= cursor) { this.symbol(g, f, n, "variable", key); }
+        if (g.tokenAt(f, node.token).start <= cursor) { this.symbol(g, f, n, "variable", key, -1); }
       }
     }
-    this.members(g, f, key, true);
-    for (let i = 0; i < g.size(); i = i + 1) {
-      this.symbol(g, i, this.decl.inner(g, i, this.decl.root(g, i)), "type", key);
+    this.members(g, f, key, true, -1);
+    let own = this.decl.inner(g, f, this.decl.root(g, f));
+    if (key == "") { this.symbol(g, f, own, "type", "", -1); }
+    else {
+      if (this.word(g, f, source, g.nodeAt(f, own).token) == key) {
+        this.symbol(g, f, own, "type", "", -1);
+        return 0;
+      }
+    }
+    for (let i = g.firstImport(f); i >= 0; i = g.nextImport(i)) {
+      let edge = g.edge(i);
+      let matches = false; if (key == "") { matches = true; }
+      if (g.localName(i) == key) { matches = true; }
+      if (key != "") {
+        if (edge.start == g.tokenAt(f, pos).start) { matches = true; }
+      }
+      if (matches) {
+        let target = edge.target;
+        this.symbol(g, target, this.decl.inner(g, target, this.decl.root(g, target)), "type", "", i);
+      }
     }
     return 0;
   }

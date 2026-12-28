@@ -1,0 +1,172 @@
+import { SourceGraph } from './source-graph.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+import { PackageImports } from './package-imports.nx';
+import { DiagnosticRenderer } from '../diagnostic/diagnostic-renderer.nx';
+import { Manifest } from 'tooling';
+import { Files } from '@naxus/io/files';
+import { Host } from 'tooling';
+
+// Public signatures use declaration names. File names, private fields,
+// injected dependencies and implementation bodies are not part of the API.
+class PublicDefinition {
+  constructor(private config: Manifest, private files: Files, private imports: PackageImports, private renderer: DiagnosticRenderer, private host: Host) {}
+
+  typeText(g: SourceGraph, file: int, index: int, route: string, edges: List<int>, options: List<string>): string {
+    if (index < 0) { return ""; }
+    let node = g.nodeAt(file, index);
+    if (node.kind == NodeKind.Nullable) {
+      let inner = this.typeText(g, file, node.left, route, edges, options);
+      if (inner == "") { return ""; }
+      return inner + "?";
+    }
+    let name = g.wordAt(file, index);
+    let target = g.importedFile(file, name);
+    if (target >= 0) {
+      if (this.imports.owner(g.path(file), options) == this.imports.owner(g.path(target), options)) {
+        let visible = false;
+        for (let i = 0; i < edges.length(); i = i + 1) {
+          if (g.edge(edges[i]).target == target) { visible = true; }
+        }
+        if (visible == false) {
+          this.renderer.display(g, file, g.tokenAt(file, node.token).start, "private type in public API " + route + " -> " + name + " at " + g.path(target));
+          return "";
+        }
+      }
+      let decl = g.declarationId(name);
+      if (decl >= 0) { name = g.spelling(decl); }
+    }
+    let args = "";
+    for (let p = node.left; p >= 0; p = g.nodeAt(file, p).left) {
+      let arg = this.typeText(g, file, g.nodeAt(file, p).right, route + " -> " + name, edges, options);
+      if (arg == "") { return ""; }
+      if (args != "") { args = ", " + args; }
+      args = arg + args;
+    }
+    if (args != "") { return name + "<" + args + ">"; }
+    return name;
+  }
+
+  signature(g: SourceGraph, file: int, member: int, route: string, edges: List<int>, options: List<string>): string {
+    let node = g.nodeAt(file, member);
+    let key = g.wordAt(file, member);
+    let path = route + "." + key;
+    if (node.kind == NodeKind.Property) {
+      if (g.tokenAt(file, node.token - 1).kind == TokenKind.Private) { return "-"; }
+      let field = this.typeText(g, file, node.left, path, edges, options);
+      if (field == "") { return ""; }
+      return key + ": " + field;
+    }
+    if (node.kind == NodeKind.Variant) {
+      if (node.left < 0) { return key; }
+      let payload = this.typeText(g, file, node.left, path, edges, options);
+      if (payload == "") { return ""; }
+      return key + "(" + payload + ")";
+    }
+    if (node.kind == NodeKind.Constructor) { return "-"; }
+    let sig = g.nodeAt(file, node.left);
+    if (sig.kind != NodeKind.Signature) { return ""; }
+    let params = "";
+    for (let p = sig.left; p >= 0; p = g.nodeAt(file, p).left) {
+      let arg = g.nodeAt(file, p).right;
+      let name = g.wordAt(file, arg);
+      let ty = this.typeText(g, file, g.nodeAt(file, arg).left, path + "." + name, edges, options);
+      if (ty == "") { return ""; }
+      if (params != "") { params = ", " + params; }
+      params = name + ": " + ty + params;
+    }
+    let text = key + "(" + params + ")";
+    if (sig.right >= 0) {
+      let result = this.typeText(g, file, sig.right, path, edges, options);
+      if (result == "") { return ""; }
+      text = text + ": " + result;
+    }
+    return text;
+  }
+
+  available(mask: int): string {
+    let names = "";
+    if ((mask & 1) != 0) { names = names + "Web, "; }
+    if ((mask & 2) != 0) { names = names + "Api, "; }
+    if ((mask & 4) != 0) { names = names + "Desktop, "; }
+    if ((mask & 8) != 0) { names = names + "Cli, "; }
+    return "@Available(" + names.substring(0, names.length() - 2) + ")";
+  }
+
+  // Only accept a definition from the package selected by this resolver.
+  // Workspace build output is disposable. An installed mismatch is an error.
+  locate(entry: string, options: List<string>): string {
+    let owner = this.imports.owner(entry, options);
+    if (owner == "") { return ""; }
+    if (owner.startsWith("@naxus/")) { return ""; }
+    if (owner.startsWith("#")) {
+      let name = owner.substring(1, owner.length());
+      return this.config.storage(options) + "/.naxus/out/" + name + "/" + this.config.get(options, "/mode", "debug") + "/" + name + ".nxi";
+    }
+    let name = owner.substring(owner.indexOf("/") + 1, owner.length());
+    return this.config.get(options, "package/" + owner, "") + "/" + name + ".nxi";
+  }
+
+  verified(g: SourceGraph, entry: string, keys: List<string>, edges: List<int>, limits: List<int>, options: List<string>, positions: List<int>): string {
+    let path = this.locate(entry, options);
+    if (path == "") { return ""; }
+    if (this.host.exists(path) == false) { return ""; }
+    let expected = this.render(g, keys, edges, limits, options, positions);
+    if (expected != "") {
+      if (this.files.readText(path) == expected) { return path; }
+    }
+    if (this.imports.owner(entry, options).startsWith("#")) { return ""; }
+    return "NX2613 public definition mismatch " + path;
+  }
+
+  render(g: SourceGraph, keys: List<string>, edges: List<int>, limits: List<int>, options: List<string>, positions: List<int>): string {
+    let lf = this.host.line();
+    let text = "// Naxus public definitions" + lf;
+    for (let i = edges.length() - 1; i >= 0; i = i - 1) {
+      let edge = g.edge(edges[i]);
+      let file = edge.target;
+      let root = g.nodeAt(file, g.declarationRoot(file));
+      if (root.kind == NodeKind.Decorated) { root = g.nodeAt(file, root.right); }
+      let kind = "class";
+      if (root.kind == NodeKind.Struct) { kind = "struct"; }
+      if (root.kind == NodeKind.Enum) { kind = "enum"; }
+      if (root.kind == NodeKind.Object) { kind = "object"; }
+      let origin = this.imports.owner(g.path(file), options);
+      let label = keys[i];
+      if (origin != this.imports.owner(g.path(edge.origin), options)) { label = label + " from " + edge.path; }
+      text = text + "// " + label + lf + this.available(limits[i]) + lf;
+      if (root.kind == NodeKind.ExternBlock) {
+        let selected = -1;
+        for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
+          let item = g.nodeAt(file, p).right;
+          if (g.wordAt(file, item) == g.spelling(edge.declaration)) { selected = item; }
+        }
+        if (selected < 0) { return ""; }
+        if (g.nodeAt(file, selected).kind == NodeKind.ExternType) {
+          text = text + "extern type ";
+          positions.add(text.length());
+          text = text + g.spelling(edge.declaration) + ";" + lf;
+        } else {
+          let line = this.signature(g, file, selected, keys[i], edges, options);
+          if (line == "") { return ""; }
+          text = text + "extern function ";
+          positions.add(text.length());
+          text = text + line + ";" + lf;
+        }
+      } else {
+        positions.add(text.length() + kind.length() + 1);
+        text = text + kind + " " + g.spelling(edge.declaration) + " {" + lf;
+        let body = "";
+        for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
+          let member = g.nodeAt(file, p).right;
+          if (g.nodeAt(file, member).kind == NodeKind.Decorated) { member = g.nodeAt(file, member).right; }
+          let line = this.signature(g, file, member, keys[i], edges, options);
+          if (line == "") { return ""; }
+          if (line != "-") { body = "  " + line + ";" + lf + body; }
+        }
+        text = text + body + "}" + lf;
+      }
+    }
+    return text;
+  }
+}

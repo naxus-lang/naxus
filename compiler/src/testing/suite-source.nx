@@ -1,12 +1,12 @@
 import { TestCase } from './test-case.nx';
-import { Manifest } from '../project/manifest.nx';
+import { Manifest } from 'tooling';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { Lexer } from '../syntax/lexer/lexer.nx';
 import { SuiteSyntax } from './suite-syntax.nx';
 import { Token } from '../syntax/lexer/token.nx';
 import { Declarations } from '../semantic/application/declarations.nx';
 import { Path } from '@naxus/path/path';
-import { Numbers } from '../codegen/llvm/numbers.nx';
+import { Numbers } from 'tooling';
 
 // Lower a single case into an ordinary entry, retaining the suite constructor
 // and its imports. Unsupported assertions fail compilation.

@@ -33,6 +33,17 @@ class ModuleWriter {
       parts.add("declare " + signature);
       prefix = "define ";
     }
+    if (split == false) {
+      for (let i = 1; i < parts.length(); i = i + 1) {
+        if (name.startsWith(parts[i])) {
+          let args = "(ptr %self" + parameters + ", ptr %failed) ";
+          let forward = "%result = tail call " + signature + "ret " + ty + " %result";
+          if (ty == "void") { forward = "tail call " + signature + "ret void"; }
+          methods.add("define " + ty + " @" + parts[0] + name + args + "{ " + forward + " } ");
+          i = parts.length();
+        }
+      }
+    }
     let start = prefix + signature + "{ entry: " + slots;
     if (coverage) { start = start + "call void @nx_test_cover(i64 " + this.format.id(index) + ") "; }
     if (split) { parts.add(start + body); }

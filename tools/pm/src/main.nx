@@ -1,6 +1,6 @@
 import { Process } from '@naxus/process/process';
 import { UseInterceptor } from '@naxus/di/use-interceptor';
-import { Errors } from 'compiler/diagnostic/errors';
+import { Errors } from 'tooling';
 import { PackageCli } from './package-cli.nx';
 
 class App {

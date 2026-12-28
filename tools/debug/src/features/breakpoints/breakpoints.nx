@@ -4,7 +4,7 @@ import { Mapping } from '../source-map/mapping.nx';
 import { Session } from '../session/session.nx';
 import { Protocol } from '../session/protocol.nx';
 import { JsonFields } from '@naxus/io/json-fields';
-import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { Numbers } from 'tooling';
 
 class Breakpoints {
   constructor(private json: JsonFields, private numbers: Numbers, private cdp: Protocol, private maps: Mapping) {}

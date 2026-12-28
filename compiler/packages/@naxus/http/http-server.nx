@@ -1,7 +1,9 @@
+import { Available, ApplicationKind } from '@naxus/platform';
 import { Routes } from './routes.nx';
-import { HttpRequest } from '@naxus/http/http-request';
-import { HttpResponse } from '@naxus/http/http-response';
+import { HttpRequest } from './http-request.nx';
+import { HttpResponse } from './http-response.nx';
 import { ProvideHttp } from './provide-http.nx';
 
+@Available(ApplicationKind.Api)
 @Routes()
 class HttpServer {}

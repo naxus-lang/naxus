@@ -1,0 +1,18 @@
+import { Module } from '@naxus/app';
+import { RequestIoModule } from './request-io-module.nx';
+import { HttpCompose } from './http-compose.nx';
+import { HttpServer } from './http-server.nx';
+import { ProvideHttp } from './provide-http.nx';
+import { HttpOptions } from './http-options.nx';
+import { Controller } from './controller.nx';
+import { Head } from './head.nx';
+import { CookieOptions } from './cookie-options.nx';
+import { Get } from './get.nx';
+import { Post } from './post.nx';
+import { Put } from './put.nx';
+import { Delete } from './delete.nx';
+import { HttpRequest } from './http-request.nx';
+import { HttpResponse } from './http-response.nx';
+
+@Module({ exports: [RequestIoModule, HttpCompose, HttpServer, ProvideHttp, HttpOptions, Controller, Head, CookieOptions, Get, Post, Put, Delete, HttpRequest, HttpResponse] })
+class HttpModule {}

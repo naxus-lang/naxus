@@ -638,7 +638,7 @@ class App { run() {
 
 def check_decimal_indices(binary, tmp):
     # Cover every digit pair, zero padding and transitions across powers of ten.
-    (tmp / "numbers.nx").write_bytes((PROJECT / "src/codegen/llvm/numbers.nx").read_bytes())
+    (tmp / "numbers.nx").write_bytes((PROJECT.parent / "tooling/src/text/numbers.nx").read_bytes())
     entry = tmp / "main.nx"
     indices = [100, 101, 109, 999, 1000, 10001, 1000000, 2147483647]
     entry.write_text("import { Numbers } from './numbers.nx';\n"

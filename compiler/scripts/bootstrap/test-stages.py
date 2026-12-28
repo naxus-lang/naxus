@@ -32,6 +32,12 @@ def snapshot(work):
     shutil.copyfile(ROOT / "naxus.toml", work / "naxus-compiler/naxus.toml")
     for name in ("main.nx", "greeting-service.nx"):
         shutil.copyfile(ROOT / "examples" / name, work / "examples" / name)
+    # Snapshot the toolchain dependency independently of the source checkout.
+    tooling = ROOT.parent / "tooling"
+    shutil.copytree(tooling / "src", work / "tooling/src")
+    shutil.copyfile(tooling / "naxus.toml", work / "tooling/naxus.toml")
+    (work / "naxus.workspace.toml").write_text(
+        '[packages]\ncompiler="naxus-compiler"\ntooling="tooling"\n')
     sdk = work / "SDK 日本"
     (sdk / "lib").mkdir(parents=True)
     shutil.copyfile(ROOT / "target/backend/libnaxus_llvm.dylib", sdk / "lib/libnaxus_llvm.dylib")

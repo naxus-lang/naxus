@@ -1,0 +1,7 @@
+import { Module } from './module.nx';
+import { WebApplication } from './web-application.nx';
+import { ApiApplication } from './api-application.nx';
+import { DesktopApplication } from './desktop-application.nx';
+
+@Module({ exports: [Module, WebApplication, ApiApplication, DesktopApplication] })
+class AppModule {}

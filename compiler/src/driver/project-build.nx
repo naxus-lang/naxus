@@ -1,8 +1,8 @@
 import { BuildOutput } from '../project/build-output.nx';
 import { NativeCache } from './native-cache.nx';
 import { IrCache } from './ir-cache.nx';
-import { Host } from '../native/host.nx';
-import { Manifest } from '../project/manifest.nx';
+import { Host } from 'tooling';
+import { Manifest } from 'tooling';
 import { NativeBuild } from '../native/native-build.nx';
 import { Emitter } from '../codegen/llvm/emitter.nx';
 import { CheckedValue } from '../ir/checked-value.nx';

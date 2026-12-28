@@ -1,7 +1,7 @@
 import { PackagePlan } from './package-plan.nx';
-import { Workspace } from 'compiler/project/workspace';
-import { Manifest } from 'compiler/project/manifest';
-import { Host } from 'compiler/native/host';
+import { Workspace } from 'tooling';
+import { Manifest } from 'tooling';
+import { Host } from 'tooling';
 import { Path } from '@naxus/path/path';
 
 class WorkspaceTasks {

@@ -1,6 +1,6 @@
 import { HelloService } from './hello-service.nx';
-import { Get } from '@naxus/http/get.nx';
-import { HttpResponse } from '@naxus/http/http-response.nx';
+import { Get } from '@naxus/http';
+import { HttpResponse } from '@naxus/http';
 
 class HealthController {
   constructor(private hello: HelloService) {}

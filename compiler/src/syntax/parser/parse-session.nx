@@ -2,7 +2,7 @@ import { Token } from '../lexer/token.nx';
 import { TokenKind } from '../lexer/token-kind.nx';
 import { Node } from '../ast/node.nx';
 import { NodeKind } from '../ast/node-kind.nx';
-import { SyntaxError } from './syntax-error.nx';
+import { SyntaxError } from 'tooling';
 
 object ParseSession {
   private pos: int;
@@ -124,7 +124,12 @@ object ParseSession {
       this.expect(tokens, TokenKind.LBrace);
       for (let more = true; more; ) {
         let key = this.name(tokens);
-        let member = this.append(nodes, NodeKind.Name, key, -1, -1);
+        let alias = -1;
+        if (tokens[this.pos].kind == TokenKind.As) {
+          this.pos = this.pos + 1;
+          alias = this.append(nodes, NodeKind.Name, this.name(tokens), -1, -1);
+        }
+        let member = this.append(nodes, NodeKind.Name, key, alias, -1);
         names = this.append(nodes, NodeKind.Sequence, -1, names, member);
         more = tokens[this.pos].kind == TokenKind.Comma;
         if (more) { this.pos = this.pos + 1; }

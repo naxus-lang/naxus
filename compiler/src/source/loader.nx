@@ -1,3 +1,8 @@
+import { NativeInterface } from './native-interface.nx';
+import { PublicDefinition } from './public-definition.nx';
+import { ApplicationCalls } from './application-calls.nx';
+import { Availability } from './availability.nx';
+import { PublicModules } from './public-modules.nx';
 import { ModuleTarget } from '../project/module-target.nx';
 import { DiagnosticRenderer } from '../diagnostic/diagnostic-renderer.nx';
 import { PackageImports } from './package-imports.nx';
@@ -14,7 +19,7 @@ import { Declaration } from './declaration.nx';
 import { SourceGraph } from './source-graph.nx';
 
 class Loader {
-  constructor(private targets: ModuleTarget, private renderer: DiagnosticRenderer, private imports: PackageImports, private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser) {}
+  constructor(private interfaces: NativeInterface, private calls: ApplicationCalls, private definitions: PublicDefinition, private availability: Availability, private modules: PublicModules, private targets: ModuleTarget, private renderer: DiagnosticRenderer, private imports: PackageImports, private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser) {}
 
   declareType(graph: SourceGraph, id: int, source: string, token: Token, options: List<string>): boolean {
     let name = source.substring(token.start, token.end);
@@ -36,14 +41,17 @@ class Loader {
         internal = "nxpkg_" + internal;
       }
       existing = graph.scopedDeclaration(next);
+      if (existing >= 0) {
+        if (graph.declaration(existing).name == name) { next = next + 1; existing = graph.scopedDeclaration(next); }
+      }
       next = next + 1;
     }
-    return graph.declareScoped(new Declaration { file: id, name: internal, start: token.start, end: token.end });
+    return graph.declareScoped(new Declaration { available: 15, file: id, name: internal, start: token.start, end: token.end });
   }
 
   declare(graph: SourceGraph, id: int, source: string, token: Token): boolean {
     let name = source.substring(token.start, token.end);
-    return graph.declare(new Declaration { file: id, name: name, start: token.start, end: token.end });
+    return graph.declare(new Declaration { available: 15, file: id, name: name, start: token.start, end: token.end });
   }
 
   expected(path: string): string {
@@ -104,10 +112,33 @@ class Loader {
   }
 
   configured(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, image: SyntaxImage): int {
-    return this.load(graph, input, packages, depth, options, syntax, image, false, -1, 0);
+    let masks = new List<int> {};
+    let result = this.load(graph, input, packages, depth, options, syntax, image, false, -1, 0, masks);
+    if (result < 0) { return -1; }
+    if (result == 0) {
+      let application = this.availability.application(graph, result, packages, true);
+      if (application == "") { return -1; }
+      if (application != "Cli") {
+        if (graph.restrictDeclaration(result, "App", this.availability.kind(application)) == false) { return -1; }
+      }
+      let seen = new List<int> {};
+      let constrained = false;
+      for (let k = 0; k < graph.count(); k = k + 1) {
+        if (graph.edge(k).available != 15) { constrained = true; }
+      }
+      if (constrained) {
+        let methods = new List<int> {};
+        if (this.calls.visit(graph, result, "run", this.availability.kind(application), application, methods) == false) { return -1; }
+        if (this.availability.injected(graph, result, this.availability.kind(application), application, seen) == false) { return -1; }
+      }
+      for (let f = 0; f < masks.length(); f = f + 1) {
+        if (masks[f] > 0) { graph.consumeAttribute(f, "Available"); }
+      }
+    }
+    return result;
   }
 
-  load(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, image: SyntaxImage, declarationOnly: boolean, origin: int, importOffset: int): int {
+  load(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, image: SyntaxImage, declarationOnly: boolean, origin: int, importOffset: int, masks: List<int>): int {
     let previous = graph.completedInput(input);
     if (previous >= 0) { return previous; }
     let path = this.paths.canonical(input);
@@ -151,6 +182,7 @@ class Loader {
     }
     if (cursor > 0) { source = this.editor.complete(source, cursor); }
     let id = graph.begin(input, path, source);
+    masks.add(0);
     // A failed decode may have built a prefix. Parse into fresh lists and
     // expose only complete trees to declaration and import resolution.
     let identity = "";
@@ -159,18 +191,18 @@ class Loader {
       let savedTokens = new List<Token> {};
       let savedNodes = new List<Node> {};
       if (image.restore(identity, source.length(), savedTokens, savedNodes)) {
-        return this.resolve(graph, id, packages, depth, options, syntax, image, declarationOnly, suite, inspect, savedTokens, savedNodes);
+        return this.resolve(graph, id, packages, depth, options, syntax, image, declarationOnly, suite, inspect, masks, savedTokens, savedNodes);
       }
     }
     let tokens = new List<Token> {};
     let nodes = new List<Node> {};
     if (this.parser.parse(path, sourcePath, source, suite, options, syntax, tokens, nodes) == false) { return -1; }
     if (identity != "") { image.save(identity, tokens, nodes); }
-    return this.resolve(graph, id, packages, depth, options, syntax, image, declarationOnly, suite, inspect, tokens, nodes);
+    return this.resolve(graph, id, packages, depth, options, syntax, image, declarationOnly, suite, inspect, masks, tokens, nodes);
   }
 
   resolve(graph: SourceGraph, id: int, packages: string, depth: int, options: List<string>, syntax: SyntaxCache,
-          image: SyntaxImage, declarationOnly: boolean, suite: boolean, inspect: int, tokens: List<Token>, nodes: List<Node>): int {
+          image: SyntaxImage, declarationOnly: boolean, suite: boolean, inspect: int, masks: List<int>, tokens: List<Token>, nodes: List<Node>): int {
     let path = graph.path(id);
     let source = graph.source(id);
     graph.remember(tokens, nodes);
@@ -195,7 +227,11 @@ class Loader {
           }
         }
       } else {
-        if (source.substring(identifier.start, identifier.end) != this.expected(path)) {
+        let expected = this.expected(path);
+        if (expected == "App") {
+          if (this.modules.candidate(graph, id)) { expected = source.substring(identifier.start, identifier.end); }
+        }
+        if (source.substring(identifier.start, identifier.end) != expected) {
           console.log("expected", path, this.expected(path));
           return -1;
         }
@@ -234,6 +270,9 @@ class Loader {
                 let rest = spec.substring(7, spec.length());
                 let split = (rest + "/").indexOf("/");
                 file = official + file.substring(packages.length() + 8 + split, file.length());
+                if (path.startsWith(official + "/") == false) {
+                  if (this.targets.present(official + "/main.nx", false)) { file = official + "/main.nx"; }
+                }
               }
             }
           }
@@ -244,12 +283,11 @@ class Loader {
           if (file.startsWith("NX26")) {
             return this.importError(graph, id, token.start, spec, packages, options, file);
           }
-          let barrel = false;
-          if (spec == "@naxus/http") { barrel = true; }
-          if (spec == "@naxus/app") { barrel = true; }
+          let published = false;
           if (spec.startsWith(".") == false) {
             if (spec.startsWith("/") == false) {
-              if (barrel == false) {
+              if (file.endsWith("/main.nx")) { published = true; }
+              else {
                 if (this.targets.present(file, names < 0) == false) {
                   return this.importError(graph, id, token.start, spec, packages, options, "NX2613 missing module source " + spec + " at " + file);
                 }
@@ -257,6 +295,7 @@ class Loader {
             }
           }
           if (names < 0) {
+            if (published) { return this.importError(graph, id, token.start, spec, packages, options, "external wildcard import " + spec); }
             let entries = this.files.list(file);
             for (let k = 0; k < entries.length(); k = k + 1) {
               let entry = entries[k];
@@ -266,46 +305,93 @@ class Loader {
                   if (childPath.startsWith("NX26")) {
                     return this.importError(graph, id, token.start, spec, packages, options, childPath);
                   }
-                  let child = this.configured(graph, childPath, packages, depth + 1, options, syntax, image);
+                  let child = this.load(graph, childPath, packages, depth + 1, options, syntax, image, false, id, token.start, masks);
                   if (child < 0) { return -1; }
-                  if (graph.connect(id, child, spec, "*", token.start, token.end) == false) { return -1; }
+                  let allowed = masks[child];
+                  if (allowed == 0) { allowed = 15; }
+                  if (graph.bind(id, child, spec, "*", "*", token.start, token.end, allowed, "", -1) == false) { return -1; }
                 }
               }
             }
           } else {
+            let shallow = false;
+            if (selected >= 0) { if (published == false) { shallow = true; } }
             let target = -1;
-            if (barrel == false) {
-              target = this.load(graph, file, packages, depth + 1, options, syntax, image, selected >= 0, id, token.start);
+            if (file.endsWith(".nxi") == false) {
+              target = this.load(graph, file, packages, depth + 1, options, syntax, image, shallow, id, token.start, masks);
               if (target < 0) { return -1; }
+            }
+            let definition = "";
+            let positions = new List<int> {};
+            let limits = new List<int> {};
+            let keys = new List<string> {};
+            let edges = new List<int> {};
+            if (published) {
+              let attr = this.modules.attribute(graph, target);
+              if (attr < 0) { return this.importError(graph, id, token.start, spec, packages, options, "cannot import application " + spec); }
+              let paths = new List<string> {};
+              let modules = new List<int> {};
+              if (this.modules.collect(graph, target, attr, "", paths, modules, keys, edges, limits, masks, 15, packages) == false) { return -1; }
+              definition = this.definitions.verified(graph, file, keys, edges, limits, options, positions);
+              if (definition.startsWith("NX26")) { return this.importError(graph, id, token.start, spec, packages, options, definition); }
             }
             for (let n = names; n >= 0; n = nodes[n].left) {
               let key = tokens[nodes[nodes[n].right].token];
               let name = source.substring(key.start, key.end);
-              if (barrel) {
-                let unit = "";
-                if (spec == "@naxus/app") {
-                  if (name == "Application") { unit = "application"; }
-                  if (name == "Module") { unit = "module"; }
-                } else {
-                  if (name == "HttpServer") { unit = "http-server"; }
-                  if (name == "ProvideHttp") { unit = "provide-http"; }
-                  if (name == "HttpOptions") { unit = "http-options"; }
-                  if (name == "Controller") { unit = "controller"; }
-                  if (name == "Head") { unit = "head"; }
-                  if (name == "CookieOptions") { unit = "cookie-options"; }
-                  if (name == "Get") { unit = "get"; }
-                  if (name == "Post") { unit = "post"; }
-                  if (name == "Put") { unit = "put"; }
-                  if (name == "Delete") { unit = "delete"; }
-                  if (name == "HttpRequest") { unit = "http-request"; }
-                  if (name == "HttpResponse") { unit = "http-response"; }
+              let location = definition;
+              let limit = 15;
+              let offset = -1;
+              if (published) {
+                let lookup = this.imports.suffix(spec) + "/" + name;
+                target = -1;
+                for (let k = 0; k < keys.length(); k = k + 1) {
+                  if (keys[k] == lookup) {
+                    let original = graph.edge(edges[k]);
+                    target = original.target;
+                    limit = limits[k];
+                    if (definition != "") { offset = positions[keys.length() - k - 1]; }
+                    if (original.definition != "") { location = original.definition; offset = original.offset; }
+                  }
                 }
-                if (unit == "") { console.log("unknown export", spec, name); return -1; }
-                target = this.configured(graph, official + "/" + unit + ".nx", packages, depth + 1, options, syntax, image);
-                if (target < 0) { return -1; }
+                if (target < 0) { return this.importError(graph, id, key.start, spec, packages, options, "unknown export " + spec + " " + name); }
               }
-              if (graph.connect(id, target, spec, name, key.start, key.end) == false) { return -1; }
+              if (file.endsWith(".nxi")) {
+                let lookup = this.imports.suffix(spec) + "/" + name;
+                let details = new List<int> {};
+                target = this.interfaces.load(graph, file, lookup, name, options, syntax, masks, details);
+                if (target < 0) { return this.importError(graph, id, key.start, spec, packages, options, "unknown export " + spec + " " + name); }
+                location = file;
+                offset = details[0];
+                limit = details[1];
+              }
+              if (masks[target] > 0) { limit = limit & masks[target]; }
+              let local = name;
+              let alias = nodes[nodes[n].right].left;
+              if (alias >= 0) { local = graph.wordAt(id, alias); }
+              if (graph.bind(id, target, spec, name, local, key.start, key.end, limit, location, offset) == false) { return -1; }
             }
+          }
+        }
+      }
+    }
+    if (selected < 0) {
+      if (source.contains("@")) {
+        if (graph.nodeAt(id, graph.declarationRoot(id)).kind == NodeKind.Decorated) {
+          let app = this.availability.application(graph, id, packages, false);
+          if (app == "") { return -1; }
+          if (app != "Cli") {
+            if (this.modules.attribute(graph, id) >= 0) { console.log("application cannot export a module"); return -1; }
+          }
+        }
+        masks[id] = this.availability.declared(graph, id, packages);
+      }
+      if (masks[id] < 0) { return -1; }
+      if (id > 0) {
+        for (let k = graph.firstImport(id); k >= 0; k = graph.nextImport(k)) {
+          if (graph.edge(k).available != 15) {
+            masks[id] = this.availability.effective(graph, id, masks[id]);
+            if (masks[id] < 0) { return -1; }
+            k = graph.lastImport(id);
           }
         }
       }

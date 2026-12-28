@@ -1,9 +1,9 @@
 import { Network } from './network.nx';
 import { Session } from '../session/session.nx';
-import { Host } from 'compiler/native/host';
-import { Manifest } from 'compiler/project/manifest';
+import { Host } from 'tooling';
+import { Manifest } from 'tooling';
 import { JsonFields } from '@naxus/io/json-fields';
-import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { Numbers } from 'tooling';
 
 class Browser {
   constructor(private host: Host, private config: Manifest, private json: JsonFields,

@@ -1,3 +1,6 @@
 name = "compiler"
 version = "0.1.0"
 entry = "src/main.nx"
+
+[dependencies]
+tooling = "workspace:tooling"

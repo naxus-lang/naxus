@@ -11,7 +11,7 @@ import { Registry } from '../breakpoints/registry.nx';
 import { Stack } from '../stack/stack.nx';
 import { Stepping } from '../stepping/stepping.nx';
 import { Variables } from '../variables/variables.nx';
-import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { Numbers } from 'tooling';
 import { JsonFields } from '@naxus/io/json-fields';
 
 class Commands {

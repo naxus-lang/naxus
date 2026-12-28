@@ -29,7 +29,7 @@ class CheckerTest {
     };
     let code = "class App { run() { let text = '猫𠮷';" + this.fixture.line() + " return missing; } }";
     this.fixture.main(graph, code);
-    graph.declare(new Declaration { file: 0, name: "App", start: 6, end: 9 });
+    graph.declare(new Declaration { available: 15, file: 0, name: "App", start: 6, end: 9 });
     graph.finish(0);
     let values = new List<CheckedValue> {};
     Expect.equal(this.checker.method(graph, 0, "run", values), -1);

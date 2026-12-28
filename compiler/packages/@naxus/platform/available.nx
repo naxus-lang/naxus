@@ -1,0 +1,3 @@
+// Checked by the compiler at the declaration and the use site.
+@decorator()
+class Available {}

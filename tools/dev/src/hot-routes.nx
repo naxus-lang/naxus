@@ -1,6 +1,6 @@
 import { HotUpdates } from './hot-updates.nx';
-import { Manifest } from 'compiler/project/manifest';
-import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { Manifest } from 'tooling';
+import { Numbers } from 'tooling';
 import { Loopback } from './loopback.nx';
 import { HotState } from './hot-state.nx';
 import { Snapshot } from './snapshot.nx';

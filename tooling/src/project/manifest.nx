@@ -13,6 +13,17 @@ class Manifest {
     return true;
   }
 
+  profile(options: List<string>, mode: string): string {
+    let prefix = this.get(options, "/out-dir", "");
+    let base = this.get(options, "build/output", "");
+    let path = this.get(options, "build." + mode + "/output", base);
+    if (path == "") {
+      if (prefix != "") { return prefix + mode; }
+      path = "out";
+    }
+    return prefix + path + "/" + mode;
+  }
+
   storage(options: List<string>): string {
     return this.get(options, "/workspace", this.get(options, "/root", ""));
   }
@@ -264,6 +275,7 @@ class Manifest {
           if (line.startsWith("[")) {
             if (line.endsWith("]") == false) { return false; }
             section = this.trim(line.substring(1, line.length() - 1));
+            if (section == "packages") { section = "members"; }
             if (this.section(section) == false) { return false; }
             if (this.get(options, "table/" + section, "") != "") { return false; }
             if (locate == "table/" + section) { span.add(start); span.add(i + 1); }

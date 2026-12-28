@@ -3,7 +3,7 @@ import { Node } from '../syntax/ast/node.nx';
 import { Token } from '../syntax/lexer/token.nx';
 import { SplitBuild } from './split-build.nx';
 import { JsBuild } from '../codegen/js/js-build.nx';
-import { Manifest } from '../project/manifest.nx';
+import { Manifest } from 'tooling';
 import { ParseWorkers } from './parse-workers.nx';
 import { ProjectBuild } from './project-build.nx';
 import { NativeReachability } from '../native/linker/native-reachability.nx';

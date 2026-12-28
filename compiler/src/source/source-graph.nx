@@ -16,7 +16,7 @@ object SourceGraph {
   private inputs: List<string>;
   private inputIndex: List<int>;
   private inputFiles: List<int>;
-  // Declaration indices whose spelling also occurs in another package.
+  // Declarations referenced through aliases or disambiguated across packages.
   private scoped: List<int>;
   private declarationIndex: List<int>;
   private importIndex: List<int>;
@@ -101,12 +101,12 @@ object SourceGraph {
     let words = new List<string> {};
     let source = this.sources[file];
     let count = this.tokenCount(file);
-    if (this.scoped.length() == 0) {
+    if (this.hasScopedNames() == false) {
       if (count < minimum) { count = 0; }
       else { if (source.byteOffset(source.length()) == source.length()) { count = 0; } }
     }
     let types = new List<int> {};
-    if (this.scoped.length() > 0) {
+    if (this.hasScopedNames()) {
       for (let i = 0; i < count; i = i + 1) { types.add(0); }
       let last = this.lastNode(file);
       for (let n = 0; n <= last; n = n + 1) {
@@ -151,7 +151,7 @@ object SourceGraph {
     if (key < 0) { return ""; }
     let token = this.allTokens[this.tokenStarts[file] + key];
     let spelling = this.sources[file].substring(token.start, token.end);
-    if (this.scoped.length() > 0) {
+    if (this.hasScopedNames()) {
       if (this.typeUse(this.nodeAt(file, index).kind)) { return this.symbol(file, spelling); }
     }
     return spelling;
@@ -159,7 +159,9 @@ object SourceGraph {
 
   // Only this request's AST is modified. The reusable syntax image keeps
   // all original attributes, including the dependency contracts.
-  consumeRequirements(file: int): void {
+  consumeRequirements(file: int): void { this.consumeAttribute(file, "Requires"); }
+
+  consumeAttribute(file: int, attribute: string): void {
     let offset = this.nodeStarts[file];
     for (let i = 0; i <= this.lastNode(file); i = i + 1) {
       let item = this.nodeAt(file, i);
@@ -167,7 +169,7 @@ object SourceGraph {
         let prev = -1;
         for (let p = item.left; p >= 0; p = this.nodeAt(file, p).left) {
           let seq = this.nodeAt(file, p);
-          if (this.wordAt(file, seq.right) == "Requires") {
+          if (this.wordAt(file, seq.right) == attribute) {
             if (prev < 0) {
               if (seq.left < 0) { this.allNodes[offset + i] = this.nodeAt(file, item.right); }
               else { this.allNodes[offset + i] = new Node { kind: item.kind, token: item.token, left: seq.left, right: item.right }; }
@@ -239,7 +241,9 @@ object SourceGraph {
     index[key] = position;
   }
 
-  hasScopedNames(): boolean { return this.scoped.length() > 0; }
+  hasScopedNames(): boolean {
+    return this.scoped.length() > 0;
+  }
 
   typeUse(kind: NodeKind): boolean {
     if (kind == NodeKind.Type) { return true; }
@@ -260,17 +264,29 @@ object SourceGraph {
   // Bind only a declaration in this file or a direct import. Source offsets
   // and original names remain available for editor queries and diagnostics.
   symbol(file: int, name: string): string {
-    for (let i = 0; i < this.scoped.length(); i = i + 1) {
-      let index = this.scoped[i];
-      let item = this.declarations[index];
-      if (this.spelling(index) == name) {
-        if (item.file == file) { return item.name; }
-        for (let j = this.firstImports[file]; j >= 0; j = this.nextImports[j]) {
-          if (this.edges[j].declaration == index) { return item.name; }
+    if (name.startsWith("List:")) {
+      return "List:" + this.symbol(file, name.substring(5, name.length()));
+    }
+    if (this.hasScopedNames()) {
+      for (let j = this.firstImports[file]; j >= 0; j = this.nextImports[j]) {
+        let edge = this.edges[j];
+        if (this.localName(j) == name) { return this.declarations[edge.declaration].name; }
+      }
+      for (let i = 0; i < this.scoped.length(); i = i + 1) {
+        let index = this.scoped[i];
+        if (this.declarations[index].file == file) {
+          if (this.spelling(index) == name) { return this.declarations[index].name; }
         }
       }
     }
     return name;
+  }
+
+  trackScoped(index: int): boolean {
+    for (let i = 0; i < this.scoped.length(); i = i + 1) {
+      if (this.scoped[i] == index) { return false; }
+    }
+    this.scoped.add(index); return true;
   }
 
   scopedDeclaration(index: int): int {
@@ -311,6 +327,9 @@ object SourceGraph {
   // Distinct spellings of the same file need fresh resolution as well.
   directInputs(): boolean {
     if (this.inputs.length() != this.paths.length()) { return false; }
+    for (let e = 0; e < this.edges.length(); e = e + 1) {
+      if (this.edges[e].definition != "") { return false; }
+    }
     for (let i = 1; i < this.paths.length(); i = i + 1) {
       let path = this.paths[i];
       let input = this.inputs[i];
@@ -443,6 +462,7 @@ object SourceGraph {
     return id;
   }
   firstImport(file: int): int { return this.firstImports[file]; }
+  lastImport(file: int): int { return this.lastImports[file]; }
   nextImport(edge: int): int { return this.nextImports[edge]; }
 
   importedFile(file: int, raw: string): int {
@@ -464,6 +484,17 @@ object SourceGraph {
 
   count(): int { return this.edges.length(); }
   edge(index: int): ImportEdge { return this.edges[index]; }
+
+  restrictDeclaration(file: int, name: string, mask: int): boolean {
+    let index = this.declarationId(name);
+    if (index < 0) { return false; }
+    let decl = this.declarations[index];
+    if (decl.file != file) { return false; }
+    this.declarations[index] = new Declaration {
+      file: file, name: decl.name, start: decl.start, end: decl.end, available: mask
+    };
+    return true;
+  }
 
   declaration(index: int): Declaration { return this.declarations[index]; }
 
@@ -487,6 +518,16 @@ object SourceGraph {
   }
 
   connect(origin: int, target: int, path: string, name: string, start: int, end: int): boolean {
+    return this.bind(origin, target, path, name, name, start, end, 15, "", -1);
+  }
+
+  localName(index: int): string {
+    let edge = this.edges[index];
+    if (edge.name == "*") { return this.spelling(edge.declaration); }
+    return edge.name;
+  }
+
+  bind(origin: int, target: int, path: string, name: string, binding: string, start: int, end: int, available: int, definition: string, offset: int): boolean {
     let selected = -1;
     if (name == "*") {
       // Wildcards retain the first declaration of the target in source order.
@@ -503,8 +544,10 @@ object SourceGraph {
       console.log("unresolved", this.paths[origin], start, path, name);
       return false;
     }
-    if (this.scoped.length() > 0) {
-      let spelling = this.spelling(selected);
+    if (binding != name) { this.trackScoped(selected); }
+    if (this.hasScopedNames()) {
+      let spelling = binding;
+      if (binding == "*") { spelling = this.spelling(selected); }
       let local = this.declarationId(this.symbol(origin, spelling));
       if (local >= 0) {
         if (this.declarations[local].file == origin) {
@@ -517,7 +560,7 @@ object SourceGraph {
       for (let k = this.firstImports[origin]; k >= 0; k = this.nextImports[k]) {
         let prior = this.edges[k];
         if (prior.target != target) {
-          if (this.spelling(prior.declaration) == spelling) {
+          if (this.localName(k) == spelling) {
             console.log("ambiguous import", spelling, this.paths[prior.target], this.paths[target]);
             return false;
           }
@@ -527,7 +570,7 @@ object SourceGraph {
     let index = this.edges.length();
     let previous = this.lastImports[origin];
     this.rememberKey(this.importIndex, this.bucket(this.declarations[selected].name, origin), index);
-    this.edges.add(new ImportEdge { origin: origin, target: target, path: path, name: name, start: start, end: end, declaration: selected });
+    this.edges.add(new ImportEdge { origin: origin, target: target, path: path, name: binding, start: start, end: end, declaration: selected, available: available & this.declarations[selected].available, definition: definition, offset: offset });
     this.nextImports.add(-1);
     if (previous < 0) { this.firstImports[origin] = index; }
     else { this.nextImports[previous] = index; }

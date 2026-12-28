@@ -603,6 +603,18 @@ class ObjectMethods {
         }
       }
     }
+    if (graph.path(id).endsWith(".nxi")) {
+      for (let j = signatureStart; j < members.length(); j = j + 1) {
+        let method = members[j];
+        if (method.owner.startsWith(owner + ".")) {
+          if (method.name.startsWith("$")) {
+            let symbol = method.owner.substring(7, method.owner.length()) + method.name;
+            values.add(new CheckedValue { binary: BinaryOp.None, typeName: method.typeName, op: "library:" + symbol, left: -1, right: -1 });
+          }
+        }
+      }
+      restored = true;
+    }
     if (restored == false) {
       let tokenWords = graph.tokenWords(id, 96);
       let syntax = new BodySyntax { source: source, words: tokenWords, tokens: tokens, reason: "", offset: 0 };

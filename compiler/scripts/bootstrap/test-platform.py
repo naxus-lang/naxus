@@ -12,7 +12,7 @@ from threading import Thread
 from js_browser import cli
 
 ROUTING = runpy.run_path(str(Path(__file__).with_name('test-routing.py')))
-PLATFORM = "import { Platform } from '@naxus/platform/platform';\n"
+PLATFORM = "import { Platform } from '@naxus/platform';\n"
 RENDERER = "import { ServerRenderer } from '@naxus/ssr/server-renderer';\n"
 MODE = "import { RenderMode } from '@naxus/router/render-mode';\n"
 
@@ -61,7 +61,7 @@ def predicates(sdk, app):
         assert reason in cli(sdk, app, 'check', fail=True)
     # Imports and local bindings must not be confused with SDK predicates.
     (app / 'platform.nx').write_text('class Platform {}')
-    entry.write_text(program.replace('@naxus/platform/platform', './platform.nx'))
+    entry.write_text(program.replace('@naxus/platform', './platform.nx'))
     assert 'Platform' in cli(sdk, app, 'check', fail=True)
     entry.write_text(program.replace('run() {', 'run() { let Platform = 0;'))
     cli(sdk, app, 'check', fail=True)

@@ -5,6 +5,10 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from self_hosting.fixture import parser_fixture
 
 from inventory import ROOT, collect, metadata
 
@@ -104,8 +108,11 @@ def check_self_dependencies():
 
 
 def check_parser():
-    project = ROOT
-    example = ROOT / "examples/compiler-mini/self"
+    with tempfile.TemporaryDirectory() as tmp:
+        check_discovery(ROOT, parser_fixture(Path(tmp)))
+
+
+def check_discovery(project, example):
     compiler = ROOT / "target/debug/naxus"
     for project_root, command, directory, suffix in [
         (project, "test", "src", ".test.nx"),

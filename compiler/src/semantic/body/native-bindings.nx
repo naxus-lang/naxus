@@ -57,6 +57,19 @@ class NativeBindings {
       if (this.word(source, tokens, nodes[arg.right]) == "u8") { return "SliceU8"; }
       return "";
     }
+    if (name == "Map") {
+      let args = nodes[node.left];
+      if (args.left < 0) { return ""; }
+      let first = nodes[args.left];
+      if (first.left >= 0) { return ""; }
+      if (nodes[first.right].left >= 0) { return ""; }
+      if (this.word(source, tokens, nodes[first.right]) != "string") { return ""; }
+      if (nodes[args.right].left >= 0) { return ""; }
+      let element = this.word(source, tokens, nodes[args.right]);
+      if (element == "int") { return "Map:int"; }
+      if (element == "string") { return "Map:string"; }
+      return "";
+    }
     if (name != "NativeHandle") {
       if (name != "List") { return ""; }
     }

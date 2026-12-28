@@ -640,6 +640,8 @@ int64_t nx_bootstrap_fs(const NaxusString *action, const NaxusString *file,
 #endif
     if (!strcmp(op, "stderr")) return fwrite(file->data, 1, file->len, stderr) != (size_t)file->len;
     if (!argument(a, file) || !argument(b, more)) return 1;
+    if (!strcmp(op, "regular")) { struct stat st; return lstat(a, &st) || !S_ISREG(st.st_mode); }
+    if (!strcmp(op, "absent")) { struct stat st; return !lstat(a, &st) || errno != ENOENT; }
     if (!strcmp(op, "directory")) { struct stat st; return lstat(a, &st) || !S_ISDIR(st.st_mode); }
     if (!strcmp(op, "tree") && !index) return !driver_tree(a, b, 0);
     if (!strcmp(op, "file")) { struct stat st; return stat(a, &st) || !S_ISREG(st.st_mode); }
@@ -707,8 +709,14 @@ int64_t nx_bootstrap_fs(const NaxusString *action, const NaxusString *file,
     }
     if (!strcmp(op, "run")) return driver_exec(a, b, index, 0, 0, index != 0);
     if (!strcmp(op, "capture")) return driver_exec(a, b, 0, 1, index, 0);
-    if (!strcmp(op, "regular")) { struct stat st; return lstat(a, &st) || !S_ISREG(st.st_mode); }
-    if (!strcmp(op, "absent")) { struct stat st; return !lstat(a, &st) || errno != ENOENT; }
+    if (!strcmp(op, "remove-write")) {
+        int fd = open(a, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+        if (fd < 0) return 1;
+        struct stat st;
+        int failed = fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 ||
+                     fchmod(fd, st.st_mode & 0555);
+        return close(fd) || failed;
+    }
 #else
     (void)stamp;
     (void)index;

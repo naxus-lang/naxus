@@ -1,4 +1,4 @@
-import { HttpRouter } from '@naxus/http/http-router';
+import { HttpRouter } from './http-router.nx';
 import { nx_sse_start, nx_sse_emit, nx_sse_event } from './sse-ffi.nx';
 
 @decorator()

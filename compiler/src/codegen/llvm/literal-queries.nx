@@ -1,6 +1,6 @@
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
-import { Numbers } from './numbers.nx';
+import { Numbers } from 'tooling';
 
 class LiteralQueries {
   constructor(private numbers: Numbers) {}

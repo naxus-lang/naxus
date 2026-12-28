@@ -1,6 +1,6 @@
 import { TokenKind } from './token-kind.nx';
 import { Token } from './token.nx';
-import { SyntaxError } from '../parser/syntax-error.nx';
+import { SyntaxError } from 'tooling';
 
 class Lexer {
   isDigit(cp: int): boolean {
@@ -105,6 +105,7 @@ class Lexer {
 
   scan(source: string, tokens: List<Token>): void {
     let size = source.length();
+    let importing = false;
     let i = 0;
     for (; i < size; ) {
       let start = i;
@@ -171,6 +172,15 @@ class Lexer {
               if (kind == TokenKind.Identifier) {
                 kind = this.symbol(cp, start);
               } else { i = i + 1; }
+            }
+          }
+        }
+        if (kind == TokenKind.Import) { importing = true; }
+        if (kind == TokenKind.From) { importing = false; }
+        if (importing) {
+          if (kind == TokenKind.Identifier) {
+            if (tokens[tokens.length() - 1].kind == TokenKind.Identifier) {
+              if (source.substring(start, i) == "as") { kind = TokenKind.As; }
             }
           }
         }

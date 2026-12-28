@@ -1,8 +1,8 @@
 import { HotText } from './hot-text.nx';
-import { Host } from 'compiler/native/host';
+import { Host } from 'tooling';
 import { Files } from '@naxus/io/files';
-import { Numbers } from 'compiler/codegen/llvm/numbers';
-import { JsLiteral } from 'compiler/codegen/js/js-literal';
+import { Numbers } from 'tooling';
+import { JsLiteral } from 'tooling';
 import { LiteralSite } from './literal-site.nx';
 import { HotState } from './hot-state.nx';
 import { Snapshot } from './snapshot.nx';

@@ -2,7 +2,7 @@ import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { Node } from '../syntax/ast/node.nx';
 import { Token } from '../syntax/lexer/token.nx';
 import { SuiteSyntax } from './suite-syntax.nx';
-import { Numbers } from '../codegen/llvm/numbers.nx';
+import { Numbers } from 'tooling';
 import { Probe } from './probe.nx';
 
 class Instrumentation {

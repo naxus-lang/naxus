@@ -1,4 +1,4 @@
-import { Controller } from '@naxus/http/controller';
+import { Controller } from '@naxus/http';
 import { Shared } from './shared.nx';
 import { Queries } from './queries.nx';
 import { QueryHandler } from './query-handler.nx';

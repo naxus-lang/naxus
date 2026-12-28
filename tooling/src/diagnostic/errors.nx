@@ -1,6 +1,6 @@
 import { IoError } from '@naxus/io/io-error';
 import { Interceptor } from '@naxus/di/interceptor';
-import { SyntaxError } from '../syntax/parser/syntax-error.nx';
+import { SyntaxError } from './syntax-error.nx';
 
 @Interceptor()
 class Errors {

@@ -2,7 +2,9 @@
 
 The parser reads one `input.nx` in its working directory. It can read every implementation
 file in [src](src), including the parser itself. It parses import declarations without
-loading dependencies. The SDK and LSP still use the Rust parser. This example shares the Naxus compiler’s syntax implementation.
+loading dependencies. This example shares the compiler's syntax implementation and its workspace dependency on
+`tooling`. Run `naxus check examples/compiler-mini/self/src/main.nx` from the compiler
+directory. The parser test harness uses `naxus.toml.in` in an isolated workspace for standalone builds.
 
 ## Where to change a rule
 

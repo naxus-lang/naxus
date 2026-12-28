@@ -1,6 +1,6 @@
-import { Host } from 'compiler/native/host';
-import { Workspace } from 'compiler/project/workspace';
-import { Versions } from 'compiler/project/versions';
+import { Host } from 'tooling';
+import { Workspace } from 'tooling';
+import { Versions } from 'tooling';
 import { Files } from '@naxus/io/files';
 
 // A private mirror per invocation. Only verified selections reach the package store.

@@ -1,7 +1,7 @@
 import { TraceAction } from './trace-action.nx';
 import { TraceRow } from './trace-row.nx';
 import { Session } from '../session/session.nx';
-import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { Numbers } from 'tooling';
 import { JsonFields } from '@naxus/io/json-fields';
 
 class Trace {

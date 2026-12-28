@@ -1,4 +1,5 @@
-[members]
+[packages]
+tooling = "tooling"
 compiler = "compiler"
 cli = "cli"
 pm = "tools/pm"

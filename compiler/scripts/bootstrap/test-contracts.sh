@@ -9,9 +9,13 @@ echo "Compiler $compiler"
 ("$compiler" test --all --jobs 3)
 work=$(mktemp -d "${TMPDIR:-/tmp}/naxus-contracts.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-cp -R src contracts "$work/"
+cp -R contracts ../tooling "$work/"
 cp "$work/contracts/inputs/broken/source.txt" "$work/contracts/inputs/broken/main.nx"
 cp "$work/contracts/protect/previous.txt" "$work/contracts/protect/out.ll"
 for dir in "$work"/contracts/*/spec; do
-  (cd "$dir/.." && "$compiler" spec)
+  # Each contract replaces the compiler entry with an argument fixture.
+  project=${dir%/spec}
+  cp -R src "$project/"
+  printf '[packages]\ntooling="tooling"\ncontract="contracts/%s"\n' "${project##*/}" > "$work/naxus.workspace.toml"
+  (cd "$project" && "$compiler" spec)
 done

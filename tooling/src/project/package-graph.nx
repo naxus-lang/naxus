@@ -79,6 +79,26 @@ class PackageGraph {
     for (let i = start; i < data.length(); i = i + 1) { result.add(data[i]); }
   }
 
+  // A new selection can only close a cycle through its own outgoing edges.
+  // Keep visited names per candidate so a failed branch cannot affect retries.
+  cycle(state: List<string>, start: string, name: string, seen: List<string>, route: string): string {
+    if (name == start) { return route; }
+    for (let i = 0; i < seen.length(); i = i + 1) {
+      if (seen[i] == name) { return ""; }
+    }
+    seen.add(name);
+    let prefix = "need/" + name + ":";
+    for (let i = 0; i < state.length(); i = i + 2) {
+      let key = state[i];
+      if (key.startsWith(prefix)) {
+        let child = key.substring(prefix.length(), key.length());
+        let result = this.cycle(state, start, child, seen, route + " -> " + child);
+        if (result != "") { return result; }
+      }
+    }
+    return "";
+  }
+
   select(name: string, version: string, path: string, pin: string, state: List<string>, errors: List<string>): boolean {
     let label = name + " " + version;
     if (this.host.perform("directory", path, "", 0) != 0) { errors.add("NX2610 package not installed (offline missing " + label + ")"); return false; }
@@ -90,12 +110,30 @@ class PackageGraph {
     let local = name.substring(name.indexOf("/") + 1, name.length());
     if (this.config.get(data, "/name", "") != local) { errors.add("wrong name " + label); return false; }
     if (this.config.get(data, "/version", "") != version) { errors.add("wrong version " + label); return false; }
+    if (this.store.paired(path, path + "/" + local + ".nxi") == false) {
+      errors.add("NX2613 public definition mismatch " + label);
+      return false;
+    }
     let before = state.length();
     let row = version + " " + hash + this.edges(name, data, state, false);
     for (let i = before; i < state.length(); i = i + 2) {
       if (state[i].startsWith("local/")) { errors.add("external workspace edge " + label); return false; }
     }
     if (pin != "") { if (row != pin) { errors.add("package mismatch " + label); return false; } }
+    let seen = new List<string> {};
+    for (let i = before; i < state.length(); i = i + 2) {
+      let key = state[i];
+      if (key.startsWith("need/")) {
+        let child = key.substring(key.indexOf(":") + 1, key.length());
+        let route = this.cycle(state, name, child, seen, name + " -> " + child);
+        if (route != "") { errors.add("package cycle " + route); return false; }
+      }
+    }
+    let api = path + "/" + local + ".nxi";
+    if (this.store.binary(api)) {
+      state.add("compiled/" + name);
+      state.add(api);
+    }
     state.add("version/" + name);
     state.add(version);
     state.add("package/" + name);

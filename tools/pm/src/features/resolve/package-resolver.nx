@@ -1,11 +1,11 @@
 import { RemoteRegistry } from '../registry/remote-registry.nx';
-import { PackageGraph } from 'compiler/project/package-graph';
+import { PackageGraph } from 'tooling';
 import { PackageImporter } from '../install/package-importer.nx';
 import { Files } from '@naxus/io/files';
-import { Host } from 'compiler/native/host';
-import { Manifest } from 'compiler/project/manifest';
-import { Versions } from 'compiler/project/versions';
-import { PackageStore } from 'compiler/project/package-store';
+import { Host } from 'tooling';
+import { Manifest } from 'tooling';
+import { Versions } from 'tooling';
+import { PackageStore } from 'tooling';
 
 class PackageResolver {
   constructor(private remote: RemoteRegistry, private graph: PackageGraph, private importer: PackageImporter, private config: Manifest, private store: PackageStore, private versions: Versions, private files: Files, private host: Host) {}
@@ -79,6 +79,15 @@ class PackageResolver {
                 return true;
               }
               if (attempts[0] < 0) { return false; }
+            } else {
+              // An inconsistent artifact must stop the entire resolution.
+              // Retrying an older version would hide a failed verification.
+              if (errors.length() > 0) {
+                if (errors[errors.length() - 1].startsWith("NX2613 ")) {
+                  attempts[0] = -1;
+                  return false;
+                }
+              }
             }
           }
           return false;

@@ -1,10 +1,10 @@
-import { Manifest } from '../../project/manifest.nx';
-import { Host } from '../host.nx';
+import { Manifest, PackageStore } from 'tooling';
+import { Host } from 'tooling';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { nx_bootstrap_link } from '../bootstrap-ffi.nx';
 
 class ClangLinker {
-  constructor(private host: Host, private manifest: Manifest) {}
+  constructor(private store: PackageStore, private host: Host, private manifest: Manifest) {}
 
   desktop(root: string, level: int): string {
     if (level == 0) { return root + "/lib/libnaxus_desktop_debug.a"; }
@@ -36,6 +36,30 @@ class ClangLinker {
     let files = "";
     let desktop = false;
     let libraries = new List<string> {};
+    let linked = "";
+    for (let k = 0; k < options.length(); k = k + 2) {
+      if (options[k].startsWith("compiled/")) {
+        let objectPath = options[k + 1] + ".o";
+        if (objectPath.startsWith("/") == false) { return ""; }
+        if (objectPath.contains("|")) { return ""; }
+        let unit = this.store.prefix(this.store.sourceLine(options[k + 1]));
+        if (linked.contains(unit) == false) {
+          for (let j = 0; j < values.length(); j = j + 1) {
+            if (values[j].op.startsWith("library:")) {
+              if (values[j].op.contains("@" + unit)) {
+                // A compiled method may allocate a list even when its
+                // caller only sees a scalar result.
+                list = runtime + "list.c";
+                mapUnit = runtime + "map.c";
+                libraries.add(objectPath);
+                linked = linked + unit;
+                j = values.length();
+              }
+            }
+          }
+        }
+      }
+    }
     for (let i = 0; i < values.length(); i = i + 1) {
       let op = values[i].op;
       if (op.startsWith("link-source:")) {

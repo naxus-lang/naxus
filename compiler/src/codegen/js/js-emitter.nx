@@ -1,6 +1,6 @@
 import { JsReachability } from './js-reachability.nx';
 import { JsLive } from './js-live.nx';
-import { JsLiteral } from './js-literal.nx';
+import { JsLiteral } from 'tooling';
 import { JsViews } from './js-views.nx';
 import { JsStores } from './js-stores.nx';
 import { ViewPlan } from '../../template/view-plan.nx';
@@ -11,7 +11,7 @@ import { Files } from '@naxus/io/files';
 import { JsScalar } from './js-scalar.nx';
 import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
-import { Host } from '../../native/host.nx';
+import { Host } from 'tooling';
 
 class JsEmitter {
   constructor(private reach: JsReachability, private stores: JsStores, private literal: JsLiteral, private views: JsViews, private files: Files, private host: Host, private scalar: JsScalar) {}

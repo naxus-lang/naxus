@@ -71,6 +71,7 @@ class TokenTags {
     tags.add(new Token { kind: TokenKind.Const, start: 0, end: 0 });
     tags.add(new Token { kind: TokenKind.Question, start: 0, end: 0 });
     tags.add(new Token { kind: TokenKind.Decimal, start: 0, end: 0 });
+    tags.add(new Token { kind: TokenKind.As, start: 0, end: 0 });
     return tags;
   }
 }

@@ -1,5 +1,5 @@
 import { NodeKind } from '../ast/node-kind.nx';
-import { SyntaxError } from './syntax-error.nx';
+import { SyntaxError } from 'tooling';
 import { ParseSession } from './parse-session.nx';
 import { Token } from '../lexer/token.nx';
 import { Node } from '../ast/node.nx';

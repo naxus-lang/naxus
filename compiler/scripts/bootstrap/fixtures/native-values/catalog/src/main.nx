@@ -1,0 +1,5 @@
+import { Shelf } from './shelf.nx';
+import { Module } from '@naxus/app';
+import { Store } from './store.nx';
+import { Book } from './book.nx';
+@Module({ exports: [Store, Book, Shelf] }) class Catalog {}

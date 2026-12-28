@@ -1,5 +1,5 @@
-import { PackageGraph } from '../project/package-graph.nx';
-import { Manifest } from '../project/manifest.nx';
+import { PackageGraph } from 'tooling';
+import { Manifest } from 'tooling';
 import { Path } from '@naxus/path/path';
 
 class EditorInput {

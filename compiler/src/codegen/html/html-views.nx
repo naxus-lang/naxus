@@ -3,7 +3,7 @@ import { ViewPlan } from '../../template/view-plan.nx';
 import { ViewPart } from '../../template/view-part.nx';
 import { Diagnostics } from '../../diagnostic/diagnostics.nx';
 import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
-import { Host } from '../../native/host.nx';
+import { Host } from 'tooling';
 
 // Prototype transport: a typed native method per opted-in route. Parameters
 // are direct public bindings in first-use order, never an instance or service.

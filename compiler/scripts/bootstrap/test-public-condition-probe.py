@@ -2,8 +2,10 @@
 import os
 from pathlib import Path
 from publication_fixture import approve
+import public_references
 import runpy
 import shutil
+import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -15,12 +17,13 @@ run, write = fixtures["run"], fixtures["write"]
 
 
 def compiler(sdk, top):
-    # Build a real Naxus compiler with one test-only observer. No debug
+    # Build a real Naxus compiler with test-only observers. No debug
     # protocol, test flag or additional output is linked into the SDK.
     for name in ("compiler", "tooling"):
         shutil.copytree(ROOT / name / "src", top / name / "src")
         shutil.copy(ROOT / name / "naxus.toml", top / name)
     write(top / "naxus.workspace.toml", '[packages]\ncompiler="compiler"\ntooling="tooling"\n')
+    public_references.observe_calls(top / "compiler/src")
     source = top / "compiler/src/source/public-definition.nx"
     original = source.read_text()
     needle = "g.confirmMember(i, member, g.methodLimit(file, member));"
@@ -106,7 +109,12 @@ def compare(sdk, top, binary):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Enable assertions")
     sdk = Path(sys.argv[1]).resolve()
     with TemporaryDirectory() as folder:
         top = Path(folder).resolve()
-        compare(sdk, top, compiler(sdk, top / "trace"))
+        probe = compiler(sdk, top / "trace")
+        compare(sdk, top, probe)
+        signal.alarm(180)
+        public_references.verify(sdk, top / "references", probe)

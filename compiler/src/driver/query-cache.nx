@@ -1,0 +1,32 @@
+import { SourceGraph } from '../source/source-graph.nx';
+
+// One selected workspace closure per daemon generation. Keep only the
+// ordered inferred masks, never graph IDs, locations, diagnostics or IR.
+// Rebind the current declarations and compare the current .nxi on every hit.
+object QueryCache {
+  private key: string;
+  private limits: List<int>;
+  private count: int;
+
+  restore(identity: string, prior: List<int>): boolean {
+    if (identity == "") { return false; }
+    if (identity != this.key) { return false; }
+    for (let i = 0; i < this.count; i = i + 1) { prior.add(this.limits[i]); }
+    return true;
+  }
+
+  save(identity: string, graph: SourceGraph): boolean {
+    if (identity == "") { return false; }
+    if (graph.errorCount() > 0) { return false; }
+    let size = graph.publicMemberCount();
+    if (size > 4096) { return false; }
+    for (let i = 0; i < size; i = i + 1) {
+      let inferred = graph.publicMember(i).inferred;
+      if (i < this.limits.length()) { this.limits[i] = inferred; }
+      else { this.limits.add(inferred); }
+    }
+    this.count = size;
+    this.key = identity;
+    return true;
+  }
+}

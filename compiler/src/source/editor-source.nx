@@ -18,8 +18,13 @@ class EditorSource {
     return source.substring(0, cursor) + "__completion" + source.substring(cursor, source.length());
   }
 
-  // A member of an explicitly injected receiver is declared by the named
-  // import. Navigation needs that class, not the other service bodies.
+  at(token: Token, cursor: int): boolean {
+    if (cursor < token.start) { return false; }
+    return cursor < token.end;
+  }
+
+  // The import name, an injected type and a member on that receiver
+  // can use the same import closure. Match the local spelling for aliases.
   // Ambiguity, wildcards and general queries retain the full graph.
   memberImport(g: SourceGraph, id: int, tokens: List<Token>, nodes: List<Node>, cursor: int): int {
     // An entry decorator is itself a dependency. Without it we cannot
@@ -28,17 +33,26 @@ class EditorSource {
     let owner = "";
     for (let i = nodes.length() - 1; i >= 0; i = i - 1) {
       let node = nodes[i];
+      if (node.kind == NodeKind.Type) {
+        if (this.at(tokens[node.token], cursor)) { owner = g.wordAt(id, i); }
+      }
+      if (node.kind == NodeKind.Import) {
+        for (let p = node.left; p >= 0; p = nodes[p].left) {
+          let original = nodes[p].right;
+          let local = original;
+          if (nodes[original].left >= 0) { local = nodes[original].left; }
+          if (this.at(tokens[nodes[original].token], cursor)) { owner = g.wordAt(id, local); }
+          if (this.at(tokens[nodes[local].token], cursor)) { owner = g.wordAt(id, local); }
+        }
+      }
       let access = node.kind == NodeKind.Invoke;
       if (node.kind == NodeKind.Field) { access = true; }
       if (access) {
-        let token = tokens[node.token];
-        if (cursor >= token.start) {
-          if (cursor < token.end) {
-            if (nodes[node.left].kind != NodeKind.Field) { return -1; }
-            if (g.wordAt(id, nodes[node.left].left) != "this") { return -1; }
-            owner = g.constructorType(id, g.wordAt(id, node.left));
-            i = -1;
-          }
+        if (this.at(tokens[node.token], cursor)) {
+          if (nodes[node.left].kind != NodeKind.Field) { return -1; }
+          if (g.wordAt(id, nodes[node.left].left) != "this") { return -1; }
+          owner = g.constructorSpelling(id, g.wordAt(id, node.left));
+          i = -1;
         }
       }
     }

@@ -1,3 +1,4 @@
+import { QueryCache } from './query-cache.nx';
 import { JsChecks } from '../codegen/js/js-checks.nx';
 import { JsLive } from '../codegen/js/js-live.nx';
 import { JsStep } from '../codegen/js/js-step.nx';
@@ -61,8 +62,8 @@ import { SourceFingerprint } from './source-fingerprint.nx';
 import { Editor } from '../analysis/editor.nx';
 import { FrontResult } from './front-result.nx';
 
-// Both entry points borrow the syntax cache. All other graph state belongs
-// to this invocation, including overlays, import indices and diagnostics.
+// Resolution, overlays, import indices and diagnostics belong to this
+// invocation. Only a narrowed inspection can borrow prior public bounds.
 class FrontEnd {
   constructor(private publicFiles: PublicFiles, private input: AnalysisInput, private modules: ModuleCheck,
               private jsChecks: JsChecks, private desktopChecks: DesktopChecks, private htmlChecks: HtmlChecks,
@@ -132,16 +133,16 @@ class FrontEnd {
   }
 
   request(entry: string, packages: string, options: List<string>, syntax: SyntaxCache, values: List<CheckedValue>,
-          moduleOutput: CheckedModule, command: string, file: string, cursor: int, mode: string): FrontResult {
+          moduleOutput: CheckedModule, command: string, file: string, cursor: int, mode: string, queries: QueryCache): FrontResult {
     let stop = this.policy.stop(command, mode);
     if (this.config.get(options, "/missing-error", "") != "") { stop = AnalysisStop.Locate; }
     let initial = options.length();
     if (command == "editor") { this.input.query(stop, mode, file, cursor, options); }
-    return this.analyze(entry, packages, options, syntax, values, moduleOutput, command, file, cursor, mode, stop, initial);
+    return this.analyze(entry, packages, options, syntax, values, moduleOutput, command, file, cursor, mode, stop, initial, queries);
   }
 
   analyze(entry: string, packages: string, options: List<string>, syntax: SyntaxCache, values: List<CheckedValue>,
-          moduleOutput: CheckedModule, command: string, file: string, cursor: int, mode: string, stop: AnalysisStop, initial: int): FrontResult {
+          moduleOutput: CheckedModule, command: string, file: string, cursor: int, mode: string, stop: AnalysisStop, initial: int, queries: QueryCache): FrontResult {
     let graph = new SourceGraph {
       webServer: -1, webPackages: "", webFiles: new List<WebFile> {},
       entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
@@ -205,7 +206,17 @@ class FrontEnd {
     if (plan.stop == AnalysisStop.Query) {
       if (graph.publicationCount() > 0) {
         let temporary = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
-        if (this.modules.complete(graph, packages, options, temporary, true, masks) == false) { return this.finished(1); }
+        let workspace = this.modules.workspaceInspection(graph, options, mode);
+        let identity = "";
+        let prior = new List<int> {};
+        if (workspace) {
+          if (syntax.full() == false) {
+            identity = this.fingerprint.inspection(graph, packages, options);
+            queries.restore(identity, prior);
+          }
+        }
+        if (this.modules.complete(graph, packages, options, temporary, true, masks, workspace, prior) == false) { return this.finished(1); }
+        if (prior.length() == 0) { queries.save(identity, graph); }
       }
       let status = this.queries.query(graph, file, cursor, mode, packages, plan.entry == AnalysisEntry.Suite);
       if (status >= 0) { return this.finished(status); }
@@ -214,7 +225,7 @@ class FrontEnd {
       if (initial < 0) { return this.finished(1); }
       let full = new List<string> {};
       for (let i = 0; i < initial; i = i + 1) { full.add(options[i]); }
-      return this.analyze(entry, packages, full, syntax, values, moduleOutput, command, file, cursor, mode, stop, -1);
+      return this.analyze(entry, packages, full, syntax, values, moduleOutput, command, file, cursor, mode, stop, -1, queries);
     }
     // A narrowed request must never satisfy validation or a persistent
     // cache, even if the selected dependency was already fully resolved.
@@ -307,7 +318,8 @@ class FrontEnd {
     result = this.analysis.check(graph, values, workers, timed, cache, preserve);
     if (timed) { console.log("timing check ns " + this.host.info("clock", start)); }
     if (result < 0) { this.renderer.render(graph); return this.finished(1); }
-    if (this.modules.complete(graph, packages, options, cache, false, masks) == false) { return this.finished(1); }
+    let bounds = new List<int> {};
+    if (this.modules.complete(graph, packages, options, cache, false, masks, false, bounds) == false) { return this.finished(1); }
     if (this.effects.check(graph, contracts, values, result, js) == false) { this.renderer.render(graph); return this.finished(1); }
     if (platform) { this.branches.fold(values); }
     let generated = "";

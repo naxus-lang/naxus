@@ -1,3 +1,4 @@
+import { QueryCache } from '../driver/query-cache.nx';
 import { FrontEnd } from '../driver/front-end.nx';
 import { SyntaxCache } from '../source/syntax-cache.nx';
 import { Node } from '../syntax/ast/node.nx';
@@ -18,10 +19,11 @@ class EditorCli {
       keys: new List<string> {}, index: new List<int> {}, offsets: new List<int> {}, tokens: new List<Token> {}, nodes: new List<Node> {},
       limit: 0, used: 0, hits: 0, misses: 0
     };
-    return this.request(args, sdk, syntax);
+    let queries = new QueryCache { key: "", limits: new List<int> {}, count: 0 };
+    return this.request(args, sdk, syntax, queries);
   }
 
-  request(args: List<string>, sdk: string, syntax: SyntaxCache): int {
+  request(args: List<string>, sdk: string, syntax: SyntaxCache, queries: QueryCache): int {
     if (args.length() < 4) { return 2; }
     let file = this.paths.canonical(args[1]);
     let mode = args[2];
@@ -42,7 +44,7 @@ class EditorCli {
       definition: "", native: 0, paths: new List<string> {}, digests: new List<string> {}, exports: new List<string> {}
     };
     let values = new List<CheckedValue> {};
-    let outcome = this.front.request(entry, sdk + "/packages", options, syntax, values, output, "editor", file, cursor, mode);
+    let outcome = this.front.request(entry, sdk + "/packages", options, syntax, values, output, "editor", file, cursor, mode, queries);
     return outcome.status;
   }
 }

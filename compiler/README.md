@@ -4,9 +4,9 @@ The [driver](src/driver/compiler-driver.nx) and editor share a
 [front end](src/driver/front-end.nx). [Build options](src/cli/build-options.nx)
 and editor input are prepared separately. The front end owns the graph and
 diagnostics for one request. It calls [analysis](src/analysis/analysis.nx),
-renders queries and computes a source fingerprint only for cached main entries.
-The driver keeps checked values alive through emission. The daemon shares only
-syntax across requests. The one-shot CLI can also restore checked method
+renders queries and fingerprints cached main entries and selected workspace imports.
+The driver keeps checked values alive through emission. The daemon can reuse
+syntax and inferred public member bounds. The one-shot CLI can also restore checked method
 bodies from disk. [IR output](src/driver/ir-output.nx) validates the output
 before replacement. [Test builds](src/driver/test-build.nx) own coverage probes.
  The [parser example](examples/compiler-mini/self/README.md)
@@ -183,7 +183,7 @@ The SDK links its object with a read-only host and records its digest in
 Stage 3 also builds [naxus-daemon](src/cli/daemon/main.nx) from that snapshot.
 The development SDK checks the digest in `lib/naxus-daemon-v1` during installation.
 The LSP uses the one-shot editor by default. Set `NAXUS_DAEMON=fresh` for a
-resident process or `NAXUS_DAEMON=reuse` for bounded syntax reuse.
+resident process or `NAXUS_DAEMON=reuse` to reuse syntax and [workspace bounds](src/driver/query-cache.nx).
 
 The private macOS [stdio protocol](runtime/naxus_daemon.h) uses
 `NX1 id revision argc` followed by LF and NUL-terminated UTF-8 arguments.
@@ -192,8 +192,15 @@ The payload limit is 1 MiB and 4096 arguments. The response is compiler text
 followed by NUL, `NX1 id revision status hits misses` and LF. EOF ends the session.
 The default process accepts only `editor`. For trusted local callers,
 `naxus-daemon --cli` also accepts project `check`, `compile` and `build`
-in its working directory. Pass `--reuse` at startup to retain file-local syntax.
-Project commands read saved inputs independently of editor overlays.
+in its working directory. Project commands read saved inputs independently of editor overlays.
+
+With `--reuse`, a narrowed workspace inspection can reuse the last successful
+set of inferred bounds in this generation (up to 4096 public members).
+The selected files, overlay contents, resolved imports, routes and settings
+must match. Each request rebinds the declarations and compares the current
+`.nxi`, including after a build without a source change. Run
+`python3 -B scripts/bootstrap/test-workspace-navigation.py "$sdk"` from
+`compiler/` to compare one-shot editor positions with UTF-16 ranges in the LSP.
 
 Run `python3 -B scripts/bootstrap/test-daemon.py "$sdk"` in the `compiler/` directory
 with the sibling LSP checkout to verify recovery and generation eviction.

@@ -40,7 +40,8 @@ class ModuleCheck {
     let exports = new List<string> {};
     if (this.methods.check(graph, packages, owned, exports, values) == false) { this.renderer.render(graph); return false; }
     let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
-    if (this.complete(graph, packages, options, cache, true, masks) == false) { return false; }
+    let bounds = new List<int> {};
+    if (this.complete(graph, packages, options, cache, true, masks, false, bounds) == false) { return false; }
     if (this.definitions.valid(graph, first, graph.publicationCount()) == false) {
       console.log("incompatible method availability", graph.path(0));
       return false;
@@ -53,16 +54,38 @@ class ModuleCheck {
     return this.package(graph, options, local, edges, exports, text, publish, output);
   }
 
+  // The selected source module must be complete even though the importing
+  // application is partial. A shipped mirror must never fall back to source.
+  workspaceInspection(graph: SourceGraph, options: List<string>, mode: string): boolean {
+    if (mode != "inspect") { return false; }
+    if (graph.loaded(0)) { return false; }
+    for (let i = 0; i < graph.publicationCount(); i = i + 1) {
+      let entry = graph.publication(i).entry;
+      if (entry <= 0) { return false; }
+      if (this.imports.owner(graph.path(entry), options).startsWith("#") == false) { return false; }
+    }
+    return true;
+  }
+
   // All request kinds use the same selected calls and postorder route
   // groups. No query graph or validation stream can publish artifacts.
-  complete(graph: SourceGraph, packages: string, options: List<string>, cache: CheckedBodies, library: boolean, masks: List<int>): boolean {
-    let verify = graph.publicationCount() > 0;
-    if (graph.hasMethodLimits()) { verify = true; }
-    if (verify) {
-      if (this.methods.complete(graph, packages, cache, masks) == false) { this.renderer.render(graph); return false; }
+  complete(graph: SourceGraph, packages: string, options: List<string>, cache: CheckedBodies, library: boolean,
+           masks: List<int>, workspace: boolean, prior: List<int>): boolean {
+    if (prior.length() == 0) {
+      let verify = graph.publicationCount() > 0;
+      if (graph.hasMethodLimits()) { verify = true; }
+      if (verify) {
+        if (this.methods.complete(graph, packages, cache, masks) == false) {
+          // The declaration still exists while its body is being edited.
+          // Leave all workspace locations unbound. Diagnostics remain strict.
+          if (workspace) { if (graph.errorCount() > 0) { return true; } }
+          this.renderer.render(graph);
+          return false;
+        }
+      }
+      this.limitsCheck.check(graph);
     }
-    this.limitsCheck.check(graph);
-    this.definitions.freeze(graph);
+    this.definitions.freeze(graph, prior);
     if (this.guarantees.check(graph, masks) == false) { this.renderer.render(graph); return false; }
     let first = 0;
     for (; first < graph.publicationCount();) {

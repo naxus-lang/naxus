@@ -1,3 +1,4 @@
+import { QueryCache } from './query-cache.nx';
 import { ModuleBuild } from './module-build.nx';
 import { CheckedModule } from './checked-module.nx';
 import { SyntaxCache } from '../source/syntax-cache.nx';
@@ -44,7 +45,8 @@ class CompilerDriver {
     let checked = new CheckedModule {
       definition: "", native: 0, paths: new List<string> {}, digests: new List<string> {}, exports: new List<string> {}
     };
-    let outcome = this.front.request(args[1], packages, options, syntax, values, checked, command, "", 0, "");
+    let queries = new QueryCache { key: "", limits: new List<int> {}, count: 0 };
+    let outcome = this.front.request(args[1], packages, options, syntax, values, checked, command, "", 0, "", queries);
     if (outcome.status != 0) { return outcome.status; }
     if (checked.ready()) { return this.modules.write(checked, values, packages, options); }
     if (outcome.root < 0) {

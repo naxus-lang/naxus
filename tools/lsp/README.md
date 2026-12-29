@@ -16,7 +16,7 @@ Rust サーバーは JSON-RPC、開いた文書と未保存の本文、Unicode �
 
 [AnalysisInput](../../compiler/src/driver/analysis-input.nx) が対象ファイルから CLI と共通のマニフェスト、依存解決と入口の選択を行い、[FrontEnd](../../compiler/src/driver/front-end.nx) に渡します。所属と入口を特定できない場合は対象ファイルを単独で扱います。エディタのフォルダー登録順は使いません。未保存の依存先も権限を制限した一時ファイルと元のパスを組にして渡します。
 
-既定は単発です。macOS では同じ SDK に `bin/naxus-daemon` と `lib/naxus-daemon-v1` があれば、`NAXUS_DAEMON=fresh` で常駐、`reuse` で字句・構文解析結果の再利用も選べます。通信の再利用には文書ディレクトリ単位で最大 4 子プロセスを保持します。通信失敗時だけ同じ SDK の単発解析に再試行し、正常に届いた言語エラーはそのまま返します。
+既定は単発です。macOS では同じ SDK に `bin/naxus-daemon` と `lib/naxus-daemon-v1` があれば、`NAXUS_DAEMON=fresh` で常駐、`reuse` で字句・構文解析結果と[ワークスペースの公開条件](../../compiler/README.md)の再利用も選べます。通信の再利用には文書ディレクトリ単位で最大 4 子プロセスを保持します。通信失敗時だけ同じ SDK の単発解析に再試行し、正常に届いた言語エラーはそのまま返します。
 子プロセスに渡す環境変数は設定済みの `PATH`、`HOME`、`TMPDIR`、`LANG`、`LC_ALL`、`LC_CTYPE`、`SystemRoot` です。
 
 開くたびに文書 ID を割り当てます。依存先だけの編集や保存でも解析世代を更新し、送信直前に世代と文書を照合します。同じ URI・版で開き直しても最初の結果を通知します。[実際の送信キューを使う試験](src/server/diagnostics.test.rs) では配信途中の編集、遅れたエラーと消去も検査します。

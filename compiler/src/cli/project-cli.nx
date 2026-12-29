@@ -1,3 +1,4 @@
+import { QueryCache } from '../driver/query-cache.nx';
 import { AnalysisInput } from '../driver/analysis-input.nx';
 import { BuildOutput } from '../project/build-output.nx';
 import { PackageGraph } from 'tooling';
@@ -54,10 +55,11 @@ class ProjectCli {
       keys: new List<string> {}, index: new List<int> {}, offsets: new List<int> {}, tokens: new List<Token> {}, nodes: new List<Node> {},
       limit: 0, used: 0, hits: 0, misses: 0
     };
-    return this.request(args, syntax);
+    let queries = new QueryCache { key: "", limits: new List<int> {}, count: 0 };
+    return this.request(args, syntax, queries);
   }
 
-  request(args: List<string>, syntax: SyntaxCache): int {
+  request(args: List<string>, syntax: SyntaxCache, queries: QueryCache): int {
     let cmd = args[0];
     if (cmd == "--help") { return this.usage(); }
     if (cmd == "--version") { console.log("naxus 0.1.0-alpha.2 (self-hosted)"); return 0; }
@@ -67,7 +69,7 @@ class ProjectCli {
     if (cmd == "case") { return this.tests.worker(args, sdk); }
     if (cmd == "test") { return this.tests.run(args, sdk); }
     if (cmd == "spec") { return this.tests.run(args, sdk); }
-    if (cmd == "editor") { return this.editor.request(args, sdk, syntax); }
+    if (cmd == "editor") { return this.editor.request(args, sdk, syntax, queries); }
     if (cmd == "doctor") {
       if (this.host.exists(sdk + "/lib/libnaxus_llvm.dylib") == false) { return 1; }
       if (this.host.exists(sdk + "/runtime/naxus_rt.c") == false) { return 1; }

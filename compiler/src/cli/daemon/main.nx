@@ -1,3 +1,4 @@
+import { QueryCache } from '../../driver/query-cache.nx';
 import { Process } from '@naxus/process/process';
 import { UseInterceptor } from '@naxus/di/use-interceptor';
 import { Errors } from 'tooling';
@@ -10,12 +11,13 @@ import { Node } from '../../syntax/ast/node.nx';
 class App {
   constructor(private process: Process, private errors: Errors, private host: Host, private project: ProjectCli) {}
 
-  request(syntax: SyntaxCache): int {
+  request(syntax: SyntaxCache, queries: QueryCache): int {
     let args = this.process.args();
-    return this.project.request(args, syntax);
+    return this.project.request(args, syntax, queries);
   }
 
   generation(limit: int): int {
+    let queries = new QueryCache { key: "", limits: new List<int> {}, count: 0 };
     let syntax = new SyntaxCache {
       keys: new List<string> {}, index: new List<int> {}, offsets: new List<int> {}, tokens: new List<Token> {}, nodes: new List<Node> {},
       limit: limit, used: 0, hits: 0, misses: 0
@@ -23,7 +25,7 @@ class App {
     for (let i = 0; i < 256; i = i + 1) {
       if (this.host.perform("next", "", "", 0) != 0) { return 0; }
       syntax.resetCounts();
-      let status = this.request(syntax);
+      let status = this.request(syntax, queries);
       this.host.perform("hits", "", "", syntax.reused());
       this.host.perform("misses", "", "", syntax.parsed());
       this.host.perform("reply", "", "", status);

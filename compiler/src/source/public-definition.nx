@@ -197,7 +197,7 @@ class PublicDefinition {
 
   // A compiled section may have several bindings, or only be the target
   // of an external re-export. Only bound routes can occur at call sites.
-  freeze(g: SourceGraph): void {
+  freeze(g: SourceGraph, prior: List<int>): void {
     for (let i = 0; i < g.publicationCount(); i = i + 1) {
       let edge = g.publication(i).edge;
       if (edge < 0) {
@@ -213,7 +213,10 @@ class PublicDefinition {
           for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
             let member = g.nodeAt(file, p).right;
             if (g.nodeAt(file, member).kind == NodeKind.Decorated) { member = g.nodeAt(file, member).right; }
-            if (this.visible(g, file, member)) { g.confirmMember(i, member, g.methodLimit(file, member)); }
+            if (this.visible(g, file, member)) {
+              if (prior.length() == 0) { g.confirmMember(i, member, g.methodLimit(file, member)); }
+              else { g.confirmMember(i, member, prior[g.publicMemberCount()]); }
+            }
           }
         }
       }

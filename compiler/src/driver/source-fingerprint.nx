@@ -34,6 +34,25 @@ class SourceFingerprint {
     return key;
   }
 
+  // A query reloads the selected import closure before looking up its
+  // bounds. The graph already contains the actual overlay contents.
+  inspection(graph: SourceGraph, packages: string, options: List<string>): string {
+    let key = this.host.info("digest", packages);
+    for (let k = 0; k < options.length(); k = k + 2) {
+      let name = options[k];
+      if (name.startsWith("buffer/") == false) {
+        if (name.startsWith("inspect/") == false) {
+          key = this.host.info("digest", key + name);
+          key = this.host.info("digest", key + options[k + 1]);
+        }
+      }
+    }
+    let records = new List<string> {};
+    let identity = this.fingerprint(graph, key, records);
+    if (identity == "") { return ""; }
+    return this.host.info("digest", identity);
+  }
+
   fingerprint(graph: SourceGraph, context: string, records: List<string>): string {
     let paths = new List<string> {};
     for (let i = 0; i < graph.size(); i = i + 1) {

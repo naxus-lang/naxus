@@ -1,8 +1,8 @@
 // Each compiled pattern is split once. A dynamic segment has a type and a
 // zero-based struct slot. Static segments win at the first difference.
-function nxPattern([path, create]) {
+function nxPattern([path, create, page]) {
   const parts = path.split("/").slice(1);
-  return {parts, create, rank: parts.map(p => p.startsWith(":") ? "0" : "1").join("")};
+  return {parts, create, page, rank: parts.map(p => p.startsWith(":") ? "0" : "1").join("")};
 }
 
 function nxSegment(text) {

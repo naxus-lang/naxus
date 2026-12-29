@@ -1,0 +1,2 @@
+@Component({ templateUrl: "./home.html" })
+class Home {}

@@ -110,13 +110,24 @@ class TemplateChecker {
     return true;
   }
 
+  destination(g: SourceGraph, plan: ViewPlan, file: int, name: string): int {
+    if (plan.pageCount() == 0) { return g.routeIndex(g.importedFile(file, name)); }
+    for (let i = 0; i < g.routeCount() - 1; i = i + 1) {
+      if (g.route(i).path == name) { return i; }
+    }
+    return -1;
+  }
+
   binding(g: SourceGraph, f: int, t: TemplateTree, i: int, scope: TemplateScope, browser: BrowserTypes, plan: ViewPlan, children: List<int>): boolean {
     let p = t.part(i);
     let kind = p.kind;
     let child = -1;
     if (p.owner >= 0) { child = children[p.owner]; }
     if (p.owner >= 0) {
-      if (t.name(p.owner) == "router-outlet") { return t.fail(p.start, "expected empty router-outlet"); }
+      if (t.name(p.owner) == "router-outlet") {
+        if (p.keyEnd > p.key) { return t.fail(p.key, "expected empty router-outlet without attributes"); }
+        return t.fail(p.start, "expected empty router-outlet");
+      }
     }
     if (kind == "twoWay") { return this.forms.twoWay(t, i, f, scope, child, plan); }
     if (child >= 0) {
@@ -190,7 +201,7 @@ class TemplateChecker {
         if (kind == "property") {
           if (name == "routerLink") {
             if (t.attribute(p.owner, "fixed", "href") >= 0) { return t.fail(p.key, "routerLink conflicts with href"); }
-            let route = g.routeIndex(g.importedFile(f, t.value(i)));
+            let route = this.destination(g, plan, f, t.value(i));
             if (route < 0) { return t.fail(p.value, "route is not registered"); }
             if (g.route(route).params >= 0) {
               if (t.attribute(p.owner, "property", "routerParams") < 0) { return t.fail(p.value, "missing routerParams"); }
@@ -201,7 +212,7 @@ class TemplateChecker {
           if (name == "routerParams") {
             let link = t.attribute(p.owner, "property", "routerLink");
             if (link < 0) { return t.fail(p.key, "missing routerLink"); }
-            let route = g.routeIndex(g.importedFile(f, t.value(link)));
+            let route = this.destination(g, plan, f, t.value(link));
             if (route < 0) { return t.fail(t.part(link).value, "route is not registered"); }
             let model = g.route(route).params;
             if (model < 0) { return t.fail(p.key, "unexpected routerParams"); }

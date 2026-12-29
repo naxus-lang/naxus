@@ -1,0 +1,160 @@
+import { RouteSyntax } from './route-syntax.nx';
+import { RoutePage } from './route-page.nx';
+import { RouteTarget } from '../source/route-target.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { ViewPlan } from '../template/view-plan.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+
+class RoutePages {
+  constructor(private syntax: RouteSyntax) {}
+
+  // Tables may be referenced more than once. Keep their syntax until
+  // every occurrence has been expanded, then consume each declaration.
+  check(g: SourceGraph, plan: ViewPlan, table: int, fields: int): boolean {
+    if (this.table(g, plan, table, fields, -1) == false) { return false; }
+    for (let i = 0; i < plan.pageCount(); i = i + 1) {
+      let file = plan.page(i).table;
+      let root = g.declarationRoot(file);
+      if (g.nodeAt(file, root).kind == NodeKind.Decorated) {
+        g.replaceNode(file, root, g.nodeAt(file, g.nodeAt(file, root).right));
+      }
+    }
+    // The last slot is the unmatched path. Pages have no notFound screen.
+    g.addRoute(new RouteTarget { file: -1, page: -1, screen: -1, server: false, params: -1, pattern: "", path: "" });
+    return true;
+  }
+
+  table(g: SourceGraph, plan: ViewPlan, file: int, fields: int, parent: int): boolean {
+    let pages = -1;
+    for (let p = fields; p >= 0; p = g.nodeAt(file, p).left) {
+      let n = g.nodeAt(file, p).right;
+      let item = g.nodeAt(file, n);
+      if (item.kind != NodeKind.Initializer) { return this.syntax.fail(g, file, n, "expected named pages"); }
+      if (g.wordAt(file, n) != "pages") { return this.syntax.fail(g, file, n, "expected only pages in route table"); }
+      if (pages >= 0) { return this.syntax.fail(g, file, n, "duplicate pages"); }
+      pages = item.left;
+    }
+    if (pages < 0) { return this.syntax.fail(g, file, -1, "missing pages"); }
+    return this.array(g, plan, file, pages, parent);
+  }
+
+  array(g: SourceGraph, plan: ViewPlan, file: int, node: int, parent: int): boolean {
+    let array = g.nodeAt(file, node);
+    if (array.kind != NodeKind.ArrayLiteral) { return this.syntax.fail(g, file, node, "expected array of pages"); }
+    if (array.left < 0) { return this.syntax.fail(g, file, node, "empty route list"); }
+    let list = new List<int> {};
+    for (let k = array.left; k >= 0; k = g.nodeAt(file, k).left) { list.add(g.nodeAt(file, k).right); }
+    for (let i = list.length() - 1; i >= 0; i = i - 1) {
+      if (this.page(g, plan, file, list[i], parent) == false) { return false; }
+    }
+    return true;
+  }
+
+  page(g: SourceGraph, plan: ViewPlan, file: int, node: int, parent: int): boolean {
+    let page = g.nodeAt(file, node);
+    if (page.kind != NodeKind.Anonymous) { return this.syntax.fail(g, file, node, "expected route object"); }
+    let base = "";
+    let server = false;
+    let model = -1;
+    if (parent >= 0) {
+      let outer = plan.page(parent);
+      base = outer.path;
+      server = outer.server;
+      model = outer.params;
+    }
+    let seen = "|";
+    let site = -1;
+    let path = "";
+    let screen = -1;
+    let children = -1;
+    for (let p = page.left; p >= 0; p = g.nodeAt(file, p).left) {
+      let n = g.nodeAt(file, p).right;
+      let field = g.nodeAt(file, n);
+      if (field.kind != NodeKind.Initializer) { return this.syntax.fail(g, file, n, "expected named route option"); }
+      let key = g.wordAt(file, n);
+      if (seen.contains("|" + key + "|")) { return this.syntax.fail(g, file, n, "duplicate route " + key); }
+      seen = seen + key + "|";
+      let value = g.nodeAt(file, field.left);
+      if ("|path|component|children|params|render|".contains("|" + key + "|") == false) {
+        return this.syntax.fail(g, file, n, "unsupported route option " + key);
+      }
+      if (key == "path") {
+        site = field.left;
+        if (value.kind != NodeKind.Atom) { return this.syntax.fail(g, file, site, "expected literal path"); }
+        if (g.tokenAt(file, value.token).kind != TokenKind.StringLiteral) { return this.syntax.fail(g, file, site, "expected literal path"); }
+        let raw = g.wordAt(file, site);
+        path = raw.substring(1, raw.length() - 1);
+      }
+      if (key == "component") {
+        screen = this.syntax.component(g, plan, file, field.left);
+        if (screen < 0) { return false; }
+      }
+      if (key == "params") {
+        if (value.kind != NodeKind.Atom) { return this.syntax.fail(g, file, field.left, "expected imported route params"); }
+        model = g.importedFile(file, g.wordAt(file, field.left));
+        if (model < 0) { return this.syntax.fail(g, file, field.left, "expected imported route params"); }
+      }
+      if (key == "children") { children = n; }
+      if (key == "render") {
+        let expected = "expected RenderMode.Client or RenderMode.Server";
+        if (value.kind != NodeKind.Field) { return this.syntax.fail(g, file, n, expected); }
+        if (g.nodeAt(file, value.left).kind != NodeKind.Atom) { return this.syntax.fail(g, file, n, expected); }
+        if (this.syntax.sdk(g, file, g.wordAt(file, value.left), "render-mode") == false) { return this.syntax.fail(g, file, n, expected); }
+        let mode = g.wordAt(file, field.left);
+        if (mode != "Server") { if (mode != "Client") { return this.syntax.fail(g, file, field.left, expected); } }
+        server = false;
+        if (mode == "Server") { server = true; }
+      }
+    }
+    if (site < 0) { return this.syntax.fail(g, file, node, "missing route path"); }
+    if (screen < 0) { if (children < 0) { return this.syntax.fail(g, file, site, "route requires component or children"); } }
+    if (parent >= 0) {
+      if (path.startsWith("/")) { return this.syntax.fail(g, file, site, "expected relative child path"); }
+      if (path == "") { path = base; }
+      else {
+        if (base == "/") { base = ""; }
+        path = base + "/" + path;
+      }
+    }
+    if (path == "") { path = "/"; }
+    let pattern = this.syntax.pattern(g, path, model);
+    if (pattern == "") { return this.syntax.fail(g, file, site, "invalid route path or mismatched route parameters (int or string)"); }
+    if (this.syntax.reserved(path)) { return this.syntax.fail(g, file, site, "reserved route path"); }
+    if (screen >= 0) {
+      for (let i = 0; i < plan.pageCount(); i = i + 1) {
+        let other = plan.page(i);
+        if (other.screen == screen) {
+          if ((other.children >= 0) != (children >= 0)) { return this.syntax.fail(g, file, site, "inconsistent outlet for route component"); }
+        }
+      }
+    }
+    let index = plan.pageCount();
+    plan.addPage(new RoutePage { table: file, site: site, parent: parent, screen: screen, children: children,
+      path: path, server: server, params: model });
+    if (children >= 0) {
+      let child = g.nodeAt(file, children).left;
+      let item = g.nodeAt(file, child);
+      if (item.kind == NodeKind.ArrayLiteral) { return this.array(g, plan, file, child, index); }
+      let table = -1;
+      if (item.kind == NodeKind.Atom) { table = g.importedFile(file, g.wordAt(file, child)); }
+      let fields = this.syntax.metadata(g, table, "Routes", "routes");
+      if (fields < 0) { return this.syntax.fail(g, file, child, "expected children array or imported @Routes class"); }
+      for (let k = index; k >= 0; k = plan.page(k).parent) {
+        if (plan.page(k).table == table) { return this.syntax.fail(g, file, child, "recursive child route table"); }
+      }
+      return this.table(g, plan, table, fields, index);
+    }
+    let shape = this.syntax.shape(path);
+    for (let i = 0; i < g.routeCount(); i = i + 1) {
+      let other = g.route(i);
+      if (this.syntax.shape(other.path) == shape) {
+        let prior = plan.page(other.page);
+        this.syntax.fail(g, file, site, "ambiguous route " + path);
+        return this.syntax.fail(g, prior.table, prior.site, "previous route " + other.path);
+      }
+    }
+    g.addRoute(new RouteTarget { file: file, page: index, screen: screen, server: server, params: model, pattern: pattern, path: path });
+    return true;
+  }
+}

@@ -1,27 +1,73 @@
-// One history listener per application, even when the shell has several hosts.
+// One match per transition. Only root outlets listen to the URL. A layout
+// registers its child slot as part of creation, never as another root.
 const nxOutlets = new Set();
 let nxChanging = false;
+let nxActive;
 
-function nxLocation(moveFocus) {
+function nxResolve(path) {
+  const route = nxMatch(path);
+  const leaf = nxRoutes[route.index ?? nxRoutes.length - 1];
+  const steps = [];
+  if (leaf.page) {
+    const parts = route.path.split("/");
+    for (let page = leaf.page; page; page = page.parent) {
+      steps.push({page, path: parts.slice(0, page.segments + 1).join("/") || "/"});
+    }
+    steps.reverse();
+  } else if (leaf.create) steps.push({page: leaf, path: route.path});
+  return {route, steps};
+}
+
+function nxInitialRoute() {
+  return nxActive ??= nxResolve(location.pathname);
+}
+
+function nxSwitch(root, selection) {
+  let slot = root, focus, failure;
+  for (const step of selection.steps) {
+    if (!step.page.create) continue;
+    if (!slot.parent.live) break;
+    const old = slot.current;
+    if (!old?.live || old.route.page !== step.page || old.route.path !== step.path) {
+      slot.current = null;
+      try { nxDestroy(old); } catch (error) { failure ??= error; }
+      if (!slot.parent.live) break;
+      slot.create = c => {
+        c.route = {...selection.route, ...step};
+        step.page.create(c, {}, {});
+      };
+      nxCreate(slot, step.page.create);
+      focus ??= slot.host;
+    }
+    slot = slot.current.outlet;
+  }
+  // A pages table does not require a fallback component.
+  if (slot?.current) {
+    const old = slot.current;
+    slot.current = null;
+    nxDestroy(old);
+  }
+  if (failure) throw failure;
+  return focus;
+}
+
+function nxLocation(moveFocus, url, replace) {
   if (nxChanging) throw Error("Reentrant navigation");
   nxChanging = true;
   try {
-    const route = nxMatch(location.pathname);
+    const next = nxResolve((url ?? location).pathname);
+    if (url) {
+      if (replace) history.replaceState(history.state, "", url);
+      else history.pushState(null, "", url);
+      if (url.href !== location.href) throw Error("Browser rejected history update");
+    }
+    nxActive = next;
     let focus, failure;
     for (const slot of nxOutlets) {
       if (!slot.parent.live) continue;
-      if (slot.current?.live && slot.current.route.path === route.path) continue;
-      const old = slot.current;
-      slot.current = null;
-      try { nxDestroy(old); } catch (error) { failure ??= error; }
-      if (!slot.parent.live) continue;
-      slot.create = c => {
-        c.route = route;
-        route.create(c, {}, {});
-      };
       try {
-        nxCreate(slot, route.create);
-        focus ??= slot.host;
+        const host = nxSwitch(slot, next);
+        focus ??= host;
       } catch (error) { failure ??= error; }
     }
     if (focus && moveFocus) {
@@ -36,27 +82,30 @@ function nxPop() { nxLocation(false); }
 
 function nxOutlet(parent, host) {
   host.tabIndex = -1;
-  const slot = {
-    parent, host, values: () => ({}), outputs: {},
-    dispose() {
-      nxOutlets.delete(slot);
-      if (!nxOutlets.size) window.removeEventListener("popstate", nxPop);
-      nxDestroy(slot.current);
-    }
-  };
+  const slot = {parent, host, values: () => ({}), outputs: {}};
   parent.children.push(slot);
+  if (parent.route) {
+    parent.outlet = slot;
+    return;
+  }
+  slot.dispose = () => {
+    nxOutlets.delete(slot);
+    if (!nxOutlets.size) {
+      window.removeEventListener("popstate", nxPop);
+      nxActive = undefined;
+    }
+    nxDestroy(slot.current);
+  };
   if (!nxOutlets.size) window.addEventListener("popstate", nxPop);
   nxOutlets.add(slot);
-  nxPop();
+  if (nxChanging) throw Error("Reentrant navigation");
+  nxChanging = true;
+  try { nxSwitch(slot, nxInitialRoute()); }
+  finally { nxChanging = false; }
 }
 
 function nxVisit(url, replace) {
-  if (url.href === location.href) return;
-  if (nxChanging) throw Error("Reentrant navigation");
-  if (replace) history.replaceState(history.state, "", url);
-  else history.pushState(null, "", url);
-  if (url.href !== location.href) throw Error("Browser rejected history update");
-  nxLocation(true);
+  if (url.href !== location.href) nxLocation(true, url, replace);
 }
 
 function nxLink(owner, node) {

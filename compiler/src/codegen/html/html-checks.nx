@@ -34,7 +34,7 @@ class HtmlChecks {
   }
 
   checkOutlet(plan: ViewPlan, i: int): string {
-    if (i != plan.displayIndex()) { return ""; }
+    if (i != plan.displayIndex(plan.node(i).file)) { return ""; }
     return "outlet";
   }
 
@@ -152,7 +152,16 @@ class HtmlChecks {
     for (let r = 0; r < g.routeCount(); r = r + 1) {
       let route = g.route(r);
       if (route.server) {
-        if (this.component(g, plan, route.screen, false, ops) == false) { return false; }
+        if (route.page < 0) {
+          if (this.component(g, plan, route.screen, false, ops) == false) { return false; }
+        } else {
+          for (let k = route.page; k >= 0; k = plan.page(k).parent) {
+            let file = plan.page(k).screen;
+            if (file >= 0) {
+              if (this.component(g, plan, file, false, ops) == false) { return false; }
+            }
+          }
+        }
       }
     }
     return this.component(g, plan, plan.host(), false, ops);

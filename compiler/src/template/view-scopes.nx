@@ -116,10 +116,28 @@ class ViewScopes {
             if (seen == false) { queue.add(p.file); }
           }
         }
-        for (let i = 0; i < g.routeCount(); i = i + 1) {
-          if (g.route(i).screen == f) {
+        // Check each concrete route occurrence. Following only the component
+        // type loses the actual ancestor when two layouts share a screen.
+        for (let i = 0; i < plan.pageCount(); i = i + 1) {
+          let page = plan.page(i);
+          if (page.screen == f) {
             parent = true;
-            if (plan.item(plan.find(plan.host())).scope != scope) { return false; }
+            let found = false;
+            for (let index = page.parent; index >= 0; index = plan.page(index).parent) {
+              let layout = plan.page(index).screen;
+              if (layout >= 0) {
+                if (plan.item(plan.find(layout)).scope == scope) { found = true; }
+              }
+            }
+            if (found == false) { if (plan.item(plan.find(plan.host())).scope != scope) { return false; } }
+          }
+        }
+        if (plan.pageCount() == 0) {
+          for (let i = 0; i < g.routeCount(); i = i + 1) {
+            if (g.route(i).screen == f) {
+              parent = true;
+              if (plan.item(plan.find(plan.host())).scope != scope) { return false; }
+            }
           }
         }
         if (parent == false) { return false; }
@@ -178,9 +196,27 @@ class ViewScopes {
   check(g: SourceGraph, plan: ViewPlan): boolean {
     if (this.mounts(g, plan) == false) { return false; }
     if (plan.host() >= 0) {
-      if (plan.host() != plan.entry()) { return this.fail(g, plan.host(), plan.routes(), "routes require mounted root"); }
-      if (plan.hasOutlet() == false) { return this.fail(g, plan.host(), plan.routes(), "missing router-outlet"); }
-      for (let i = 0; i < g.routeCount(); i = i + 1) { plan.enable(g.route(i).screen); }
+      if (plan.host() != plan.entry()) { return this.fail(g, plan.routeSource(), plan.routes(), "routes require mounted root"); }
+      if (plan.displayIndex(plan.host()) < 0) { return this.fail(g, plan.routeSource(), plan.routes(), "missing router-outlet"); }
+      for (let i = 0; i < plan.pageCount(); i = i + 1) {
+        let page = plan.page(i);
+        if (page.screen >= 0) {
+          if (page.children >= 0) {
+            if (plan.displayIndex(page.screen) < 0) { return this.fail(g, page.table, page.children, "missing router-outlet"); }
+          }
+          plan.enable(page.screen);
+        }
+      }
+      for (let i = 0; i < plan.placementCount(); i = i + 1) {
+        let child = plan.placement(i);
+        if (plan.layout(child.child)) {
+          this.diagnostics.range(g, child.html, child.key, child.keyEnd, "route layout cannot be a component tag");
+          return false;
+        }
+      }
+      if (plan.pageCount() == 0) {
+        for (let i = 0; i < g.routeCount(); i = i + 1) { plan.enable(g.route(i).screen); }
+      }
     }
     if (plan.count() == 0) { return true; }
     if (plan.entry() >= 0) {

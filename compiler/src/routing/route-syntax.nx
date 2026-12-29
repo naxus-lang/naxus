@@ -1,0 +1,141 @@
+import { SourceGraph } from '../source/source-graph.nx';
+import { ViewPlan } from '../template/view-plan.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { IntegerLiteral } from '../semantic/types/integer-literal.nx';
+import { Diagnostics } from '../diagnostic/diagnostics.nx';
+
+class RouteSyntax {
+  constructor(private diagnostics: Diagnostics) {}
+
+  fail(g: SourceGraph, f: int, n: int, message: string): boolean {
+    let offset = 0;
+    if (n >= 0) {
+      let token = g.nodeAt(f, n).token;
+      if (token >= 0) { offset = g.tokenAt(f, token).start; }
+    }
+    this.diagnostics.error(g, f, offset, message);
+    return false;
+  }
+
+  sdk(g: SourceGraph, file: int, name: string, module: string): boolean {
+    let target = g.importedFile(file, name);
+    if (target < 0) { return false; }
+    if (g.jsPackage(target) == false) { return false; }
+    return g.path(target).endsWith("/router/" + module + ".nx");
+  }
+
+  metadata(g: SourceGraph, file: int, name: string, module: string): int {
+    if (file < 0) { return -1; }
+    if (this.sdk(g, file, name, module) == false) { return -1; }
+    let wrapper = g.nodeAt(file, g.declarationRoot(file));
+    if (wrapper.kind != NodeKind.Decorated) { return -1; }
+    let decl = g.nodeAt(file, wrapper.right);
+    if (decl.kind != NodeKind.Class) { return -1; }
+    if (decl.left >= 0) { return -1; }
+    let attr = g.nodeAt(file, wrapper.left);
+    if (attr.left >= 0) { return -1; }
+    if (g.wordAt(file, attr.right) != name) { return -1; }
+    let args = g.nodeAt(file, attr.right).left;
+    if (args < 0) { return -1; }
+    let seq = g.nodeAt(file, args).left;
+    if (seq < 0) { return -1; }
+    let arg = g.nodeAt(file, seq);
+    if (arg.left >= 0) { return -1; }
+    let obj = g.nodeAt(file, arg.right);
+    if (obj.kind != NodeKind.Anonymous) { return -1; }
+    return obj.left;
+  }
+
+  // The ordered sequence of fixed segments determines precedence. Two
+  // identical shapes cannot be distinguished by parameter names or types.
+  shape(path: string): string {
+    let result = "";
+    let field = false;
+    for (let i = 0; i < path.length(); i = i + 1) {
+      let c = path.substring(i, i + 1);
+      if (c == "/") { field = false; }
+      if (field == false) { result = result + c; }
+      if (c == ":") { field = true; }
+    }
+    return result;
+  }
+
+  pattern(g: SourceGraph, path: string, model: int): string {
+    if (path.startsWith("/") == false) { return ""; }
+    if (path == "/") { if (model < 0) { return "/"; } return ""; }
+    if (path.endsWith("/")) { return ""; }
+    let fields = new List<int> {};
+    if (model >= 0) {
+      let decl = g.nodeAt(model, g.declarationRoot(model));
+      if (decl.kind != NodeKind.Struct) { return ""; }
+      for (let k = decl.left; k >= 0; k = g.nodeAt(model, k).left) { fields.add(g.nodeAt(model, k).right); }
+      if (fields.length() == 0) { return ""; }
+    }
+    let ids = new IntegerLiteral { text: "" };
+    let result = "";
+    let seen = "|";
+    let count = 0;
+    let start = 1;
+    for (let i = 1; i <= path.length(); i = i + 1) {
+      let c = "/";
+      if (i < path.length()) { c = path.substring(i, i + 1); }
+      if (c == "/") {
+        if (i == start) { return ""; }
+        let part = path.substring(start, i);
+        if (part.startsWith(":")) {
+          let name = part.substring(1, part.length());
+          if (seen.contains("|" + name + "|")) { return ""; }
+          seen = seen + name + "|";
+          let slot = "";
+          for (let j = 0; j < fields.length(); j = j + 1) {
+            let n = fields[j];
+            if (g.wordAt(model, n) == name) {
+              let field = g.nodeAt(model, n);
+              if (field.kind != NodeKind.Property) { return ""; }
+              if (g.nodeAt(model, field.left).left >= 0) { return ""; }
+              let ty = g.wordAt(model, field.left);
+              if (ty == "int") { slot = ":i"; }
+              if (ty == "string") { slot = ":s"; }
+              if (slot == "") { return ""; }
+              slot = slot + ids.decimal(fields.length() - j - 1);
+            }
+          }
+          if (slot == "") { return ""; }
+          part = slot;
+          count = count + 1;
+        }
+        result = result + "/" + part;
+        start = i + 1;
+      } else {
+        let ok = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-".contains(c);
+        if (i == start) { if (c == ":") { ok = true; } }
+        if (ok == false) { return ""; }
+      }
+    }
+    if (count != fields.length()) { return ""; }
+    return result;
+  }
+
+  reserved(path: string): boolean {
+    if (path == "/out") { return true; }
+    if (path == "/__naxus") { return true; }
+    if (path.startsWith("/__naxus/")) { return true; }
+    return path.startsWith("/out/");
+  }
+
+  component(g: SourceGraph, plan: ViewPlan, table: int, node: int): int {
+    let screen = g.importedFile(table, g.wordAt(table, node));
+    if (g.nodeAt(table, node).kind != NodeKind.Atom) { screen = -1; }
+    if (plan.find(screen) < 0) { this.fail(g, table, node, "expected imported component"); return -1; }
+    if (plan.host() == screen) { this.fail(g, table, node, "recursive route shell"); return -1; }
+    for (let b = 0; b < plan.size(); b = b + 1) {
+      if (plan.binding(b).file == screen) {
+        if (plan.binding(b).required) {
+          this.fail(g, table, node, "missing required route input " + plan.binding(b).name);
+          return -1;
+        }
+      }
+    }
+    return screen;
+  }
+}

@@ -533,7 +533,7 @@ object SourceGraph {
   routeIndex(file: int): int {
     if (file >= 0) {
       for (let i = 0; i < this.routes.length(); i = i + 1) {
-        if (this.routes[i].file == file) { return i; }
+        if (this.routes[i].page < 0) { if (this.routes[i].file == file) { return i; } }
       }
     }
     return -1;

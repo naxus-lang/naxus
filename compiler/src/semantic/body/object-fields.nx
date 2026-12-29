@@ -45,7 +45,9 @@ class ObjectFields {
               let route = graph.route(r);
               let model = "";
               if (route.params >= 0) { model = graph.wordAt(route.params, graph.declarationRoot(route.params)); }
-              fields.add(new Member { owner: "destination", name: graph.wordAt(route.file, graph.declarationRoot(route.file)), typeName: model, position: r });
+              let name = route.path;
+              if (route.page < 0) { name = graph.wordAt(route.file, graph.declarationRoot(route.file)); }
+              fields.add(new Member { owner: "destination", name: name, typeName: model, position: r });
             }
           }
           if (graph.path(target).endsWith("/router/activated-route.nx")) {

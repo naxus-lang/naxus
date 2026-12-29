@@ -128,6 +128,12 @@ class HtmlViews {
         let args = new List<string> {};
         let data = new List<string> {};
         let body = this.fragment(g, plan, route.screen, args, data, "", ops);
+        if (route.page >= 0) {
+          for (let k = plan.page(route.page).parent; k >= 0; k = plan.page(k).parent) {
+            let file = plan.page(k).screen;
+            if (file >= 0) { body = this.fragment(g, plan, file, args, data, body, ops); }
+          }
+        }
         let html = this.fragment(g, plan, plan.host(), args, data, body, ops);
         let params = "";
         let seed = '<template data-nx-route="' + numbers.decimal(r) + '"';
@@ -141,6 +147,7 @@ class HtmlViews {
         stamps.add(stamp);
         seed = seed + ' data-nx-version="' + stamp + '"';
         let name = g.wordAt(route.file, g.declarationRoot(route.file));
+        if (route.page >= 0) { name = "Page" + numbers.decimal(r); }
         code = code + "  render" + name + "(" + params + "): string {" + lf
           + "    return '" + seed + "></template>" + html + "';" + lf + "  }" + lf;
       } else { stamps.add(""); }

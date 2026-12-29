@@ -1,0 +1,27 @@
+import { Menu } from './menu.nx';
+import { BoardScope } from './board-scope.nx';
+import { Responses } from './responses.nx';
+import { Store } from '@naxus/store/store';
+import { PulseState } from './pulse-state.nx';
+import { Pulse } from './pulse.nx';
+import { Router } from '@naxus/router/router';
+
+@Component({ templateUrl: "./settings.html", scope: BoardScope })
+class SettingsLayout {
+  note: string = "";
+
+  constructor(private responses: Responses, private store: Store<PulseState>, private router: Router) {}
+
+  onInit(): void {
+    console.log("+layout");
+    this.store.select(PulseState.current).subscribe(this, value => this.observed(value));
+  }
+
+  observed(value: int): void { console.log("layout tick"); }
+  onDestroy(): void { console.log("-layout"); }
+  notify(): void { this.store.dispatch(new Pulse { step: 1 }); }
+  first(): void { this.responses.finishFirst(); }
+  second(): void { this.responses.finishSecond(); }
+  open(): void { this.router.navigate("/settings/security"); }
+  back(): void { this.router.replace("/settings"); }
+}

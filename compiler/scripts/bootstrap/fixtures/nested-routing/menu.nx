@@ -1,0 +1,15 @@
+import { Store } from '@naxus/store/store';
+import { PulseState } from './pulse-state.nx';
+
+@Component({ selector: "app-menu", templateUrl: "./menu.html" })
+class Menu {
+  constructor(private store: Store<PulseState>) {}
+
+  onInit(): void {
+    console.log("+menu");
+    this.store.select(PulseState.current).subscribe(this, value => this.observed(value));
+  }
+
+  observed(value: int): void { console.log("menu tick"); }
+  onDestroy(): void { console.log("-menu"); }
+}

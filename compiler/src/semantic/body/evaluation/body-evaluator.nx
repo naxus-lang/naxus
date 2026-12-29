@@ -1,3 +1,4 @@
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
 import { MethodSelection } from '../calls/method-selection.nx';
 import { BlockAction } from '../statements/block-action.nx';
 import { ArgumentCursor } from '../calls/argument-cursor.nx';
@@ -645,15 +646,30 @@ object BodyEvaluator {
         let args = nodes[index].right;
         if (args < 0) { return syntax.fail(nodes, index, "expected route type"); }
         let packed = nodes[args];
-        if (packed.kind != NodeKind.Arguments) { return syntax.fail(nodes, index, "expected route type"); }
-        let route = this.table.member(members, "destination", syntax.word(nodes, packed.right));
+        let arguments = packed.left;
+        let name = syntax.word(nodes, packed.right);
+        if (packed.kind != NodeKind.Arguments) {
+          let first = args;
+          arguments = -1;
+          if (packed.left >= 0) { first = packed.left; arguments = args; }
+          let key = nodes[first].right;
+          if (nodes[first].left >= 0) { return syntax.fail(nodes, index, "expected path and optional parameters"); }
+          if (nodes[key].kind != NodeKind.Atom) { return syntax.fail(nodes, index, "expected route type or path"); }
+          if (syntax.token(nodes[key].token).kind != TokenKind.StringLiteral) { return syntax.fail(nodes, index, "expected route type or path"); }
+          let raw = syntax.word(nodes, key);
+          name = raw.substring(1, raw.length() - 1);
+          if (name.startsWith("/") == false) { return syntax.fail(nodes, key, "expected absolute route path"); }
+        }
+        let route = this.table.member(members, "destination", name);
         if (route < 0) { return syntax.fail(nodes, index, "route is not registered"); }
         let expected = members[route].typeName;
         let payload = -1;
         if (expected == "") {
-          if (packed.left >= 0) { return syntax.fail(nodes, index, "unexpected route parameters"); }
+          if (arguments >= 0) { return syntax.fail(nodes, index, "unexpected route parameters"); }
         } else {
-          let arg = syntax.single(nodes, packed.left);
+          let arg = -1;
+          if (packed.kind == NodeKind.Arguments) { arg = syntax.single(nodes, arguments); }
+          else { if (arguments >= 0) { arg = packed.right; } }
           if (arg < 0) { return syntax.fail(nodes, index, "expected " + expected); }
           payload = this.expr(nodes, syntax, members, arg, out);
           if (payload < 0) { return -1; }

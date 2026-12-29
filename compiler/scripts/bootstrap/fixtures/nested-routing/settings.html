@@ -1,0 +1,11 @@
+<section>
+  <app-menu></app-menu>
+  <input [(value)]="note">
+  <p>{{ note }}</p>
+  <button (click)="notify()">通知</button>
+  <button (click)="first()">応答1</button>
+  <button (click)="second()">応答2</button>
+  <button (click)="open()">開く</button>
+  <button (click)="back()">置換</button>
+  <router-outlet></router-outlet>
+</section>

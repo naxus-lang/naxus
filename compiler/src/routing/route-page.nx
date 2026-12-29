@@ -1,0 +1,12 @@
+// One occurrence in the expanded pages tree. A grouping page has no
+// component. A component with children owns a fixed outlet in its template.
+struct RoutePage {
+  table: int;
+  site: int;
+  parent: int;
+  screen: int;
+  children: int;
+  path: string;
+  server: boolean;
+  params: int;
+}

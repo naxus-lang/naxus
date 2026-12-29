@@ -1,0 +1,7 @@
+import { Search } from './search.nx';
+
+@Component({ templateUrl: "./profile.html" })
+class Profile {
+  onInit(): void { console.log("+profile"); }
+  onDestroy(): void { console.log("-profile"); }
+}

@@ -99,8 +99,11 @@ class WebChecks {
     if (op == "") { return tree.fail(n.key, "unsupported Web binding: " + name); }
     if (op == "outlet") {
       if (n.child != -1) { return tree.fail(n.key, "reserved router-outlet"); }
-      if (plan.host() != n.file) { return tree.fail(n.key, "router-outlet requires routes on root"); }
-      if (plan.hasOutlet()) { return tree.fail(n.key, "duplicate router-outlet"); }
+      if (plan.layout(n.file) == false) {
+        if (plan.pageCount() > 0) { return tree.fail(n.key, "router-outlet requires children on this layout"); }
+        return tree.fail(n.key, "router-outlet requires routes on root");
+      }
+      if (plan.displayIndex(n.file) >= 0) { return tree.fail(n.key, "duplicate router-outlet"); }
       if (n.lifetime >= 0) { return tree.fail(n.key, "expected fixed router-outlet"); }
       plan.display(at);
     }

@@ -1,0 +1,14 @@
+import { Routes } from '@naxus/router/routes';
+import { SettingsRoutes } from './settings-routes.nx';
+import { SettingsLayout } from './settings-layout.nx';
+import { Home } from './home.nx';
+
+@Routes({
+  pages: [
+    { path: "/", component: Home },
+    { path: "", children: [
+      { path: "settings", component: SettingsLayout, children: SettingsRoutes }
+    ] }
+  ]
+})
+class AppRoutes {}

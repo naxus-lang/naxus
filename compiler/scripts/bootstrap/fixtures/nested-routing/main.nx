@@ -1,0 +1,16 @@
+import { WebApplication } from '@naxus/app';
+import { BrowserApplication } from '@naxus/browser/browser-application';
+import { Shell } from './shell.nx';
+import { AppRoutes } from './app-routes.nx';
+
+@WebApplication({ root: Shell, routes: AppRoutes })
+class App {
+  constructor(private ui: BrowserApplication) {}
+
+  run() {
+    this.ui.unmount("app");
+    this.ui.mount<Shell>("app");
+    this.ui.mount<Shell>("other");
+    return 0.0;
+  }
+}

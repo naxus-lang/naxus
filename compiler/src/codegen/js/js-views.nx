@@ -458,10 +458,30 @@ class JsViews {
         }
         code = code + "const nxServerRoutes=new Map([" + ids + "]);" + lf;
       }
+      if (plan.pageCount() > 0) {
+        code = code + "const nxPages=[];" + lf;
+        for (let i = 0; i < plan.pageCount(); i = i + 1) {
+          let page = plan.page(i);
+          let parent = "null";
+          if (page.parent >= 0) { parent = "nxPages[" + this.id(page.parent) + "]"; }
+          let create = "null";
+          if (page.screen >= 0) { create = "view" + this.id(live.file(page.screen)); }
+          let segments = 0;
+          if (page.path != "/") {
+            for (let j = 0; j < page.path.length(); j = j + 1) {
+              if (page.path.codePointAt(j) == 47) { segments = segments + 1; }
+            }
+          }
+          code = code + "nxPages.push({parent:" + parent + ",create:" + create + ",segments:" + this.id(segments) + "});" + lf;
+        }
+      }
       code = code + "const nxRoutes=[" + lf;
       for (let i = 0; i < g.routeCount(); i = i + 1) {
         let edge = g.route(i);
-        code = code + "[" + this.literal.quote(edge.pattern) + ",view" + this.id(live.file(edge.screen)) + "]," + lf;
+        let target = "null";
+        if (edge.screen >= 0) { target = "view" + this.id(live.file(edge.screen)); }
+        if (edge.page >= 0) { target = target + ",nxPages[" + this.id(edge.page) + "]"; }
+        code = code + "[" + this.literal.quote(edge.pattern) + "," + target + "]," + lf;
       }
       code = code + "].map(nxPattern);" + lf;
     }

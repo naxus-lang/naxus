@@ -1,0 +1,11 @@
+import { Routes } from '@naxus/router/routes';
+import { RenderMode } from '@naxus/router/render-mode';
+import { Profile } from './profile.nx';
+import { Security } from './security.nx';
+
+@Routes({ pages: [
+  { path: "", component: Profile },
+  { path: "security", component: Security, render: RenderMode.Server },
+  { path: "copy", component: Security }
+] })
+class SettingsRoutes {}

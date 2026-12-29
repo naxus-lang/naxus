@@ -1,3 +1,4 @@
+import { RoutePage } from '../routing/route-page.nx';
 import { UiRole } from './ui-role.nx';
 import { CssRule } from './css-rule.nx';
 import { WebPart } from './web-part.nx';
@@ -50,13 +51,31 @@ object ViewPlan {
   private root: int;
   private shell: int;
   private table: int;
-  private outlet: int;
-  configure(file: int, node: int): void { this.shell = file; this.table = node; }
+  private registration: int;
+  private outlets: List<int>;
+  private pages: List<RoutePage>;
+  configure(file: int, source: int, node: int): void { this.shell = file; this.registration = source; this.table = node; }
+  routeSource(): int { return this.registration; }
   host(): int { return this.shell; }
   routes(): int { return this.table; }
-  hasOutlet(): boolean { return this.outlet > 0; }
-  display(index: int): void { this.outlet = index + 1; }
-  displayIndex(): int { return this.outlet - 1; }
+  addPage(page: RoutePage): void { this.pages.add(page); }
+  pageCount(): int { return this.pages.length(); }
+  page(i: int): RoutePage { return this.pages[i]; }
+  layout(file: int): boolean {
+    if (file == this.shell) { return true; }
+    for (let i = 0; i < this.pages.length(); i = i + 1) {
+      if (this.pages[i].screen == file) { return this.pages[i].children >= 0; }
+    }
+    return false;
+  }
+  display(index: int): void { this.outlets.add(index); }
+  displayIndex(file: int): int {
+    for (let i = 0; i < this.outlets.length(); i = i + 1) {
+      let index = this.outlets[i];
+      if (this.nodes[index].file == file) { return index; }
+    }
+    return -1;
+  }
 
   declare(item: ViewType): void { this.types.add(item); }
   count(): int { return this.types.length(); }

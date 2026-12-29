@@ -1,0 +1,2 @@
+@Component({ selector: "app-root", templateUrl: "./shell.html" })
+class Shell {}

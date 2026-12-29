@@ -1,0 +1,20 @@
+import { HttpClient } from '@naxus/browser/http-client';
+
+@Component({ templateUrl: "./security.html" })
+class Security {
+  title: string = "";
+  draft: string = "";
+  ticket: int = 0;
+
+  constructor(private http: HttpClient) {}
+
+  onInit(): void {
+    console.log("+security");
+    if (this.title == "") {
+      this.ticket = this.http.request("GET", "/settings/data", "", this.loaded);
+    }
+  }
+
+  loaded(): void { this.title = this.http.body(this.ticket); }
+  onDestroy(): void { console.log("-security"); }
+}

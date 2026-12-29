@@ -7,7 +7,7 @@ function nxMountServer(id) {
   const seed = host?.firstChild;
   if (seed?.localName !== "template" || !seed.hasAttribute("data-nx-route")) return nxMount(id);
   if (nxRoots.has(id)) throw Error("Already mounted #" + id);
-  const match = nxMatch(location.pathname);
+  const match = nxInitialRoute().route;
   if (nxServerRoutes.get(match.index) !== seed.getAttribute("data-nx-version") ||
       seed.getAttribute("data-nx-route") !== String(match.index))
     return nxMount(id);

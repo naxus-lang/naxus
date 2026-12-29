@@ -1,16 +1,16 @@
-import { PackageGraph } from '../project/package-graph.nx';
+import { PackageGraph } from 'tooling';
 import { TestCase } from './test-case.nx';
 import { CoverageReport } from './coverage-report.nx';
 import { Probe } from './probe.nx';
 import { TestInputs } from './test-inputs.nx';
 import { SuiteSource } from './suite-source.nx';
-import { Manifest } from '../project/manifest.nx';
+import { Manifest } from 'tooling';
 import { CompilerDriver } from '../driver/compiler-driver.nx';
 import { Lexer } from '../syntax/lexer/lexer.nx';
 import { SuiteSyntax } from './suite-syntax.nx';
-import { Numbers } from '../codegen/llvm/numbers.nx';
+import { Numbers } from 'tooling';
 import { Files } from '@naxus/io/files';
-import { Host } from '../native/host.nx';
+import { Host } from 'tooling';
 import { Declarations } from '../semantic/application/declarations.nx';
 
 class TestRunner {

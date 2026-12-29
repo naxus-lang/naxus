@@ -31,6 +31,11 @@ python3 -B compiler/scripts/bootstrap/build-workspace.py "$SEED" "$DEST"
 "$DEST/bin/naxus" --package cli build --release
 "$DEST/bin/naxus" --package pm build --release
 python3 -B compiler/scripts/bootstrap/test-workspace.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-public-modules.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-native-values.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-native-requirements.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-registry.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-package-definitions.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-driver.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-templates.py "$DEST"

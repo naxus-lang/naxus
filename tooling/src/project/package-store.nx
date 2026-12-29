@@ -1,0 +1,247 @@
+import { Path } from '@naxus/path/path';
+import { NativeRequirements } from './native-requirements.nx';
+import { Manifest } from './manifest.nx';
+import { Files } from '@naxus/io/files';
+import { Host } from '../native/host.nx';
+import { Versions } from './versions.nx';
+
+class PackageStore {
+  constructor(private paths: Path, private native: NativeRequirements, private config: Manifest, private files: Files, private host: Host, private versions: Versions) {}
+
+  // The SDK lists entries in name order. Include relative names and tree shape.
+  digest(dir: string, depth: int): string {
+    if (depth > 64) { return ""; }
+    let entries = this.files.list(dir);
+    let hash = this.host.info("digest", "naxus-source-v1");
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let item = entries[i];
+      if (item.isSymlink) { return ""; }
+      let path = dir + "/" + item.name;
+      let part = "";
+      if (item.isDirectory) {
+        part = this.digest(path, depth + 1);
+        if (part == "") { return ""; }
+        hash = this.host.info("digest", hash + "D" + part + item.name);
+      } else {
+        if (item.isFile == false) { return ""; }
+        part = this.host.info("hash", path);
+        if (part == "") { return ""; }
+        hash = this.host.info("digest", hash + "F" + part + item.name);
+      }
+    }
+    return hash;
+  }
+
+  // Source mirrors pair a generated interface with the exact author inputs.
+  // Keep this build record separate from the public (relocatable) API text.
+  sourceRecord(root: string, definition: string): string {
+    let src = root + "/src";
+    if (this.host.perform("directory", src, "", 0) != 0) { return ""; }
+    let manifest = this.host.info("hash", root + "/naxus.toml");
+    let tree = this.digest(src, 0);
+    let api = this.host.info("hash", definition);
+    if (manifest == "") { return ""; }
+    if (tree == "") { return ""; }
+    if (api == "") { return ""; }
+    return "naxus-source-interface-v1 " + manifest + " " + tree + " " + api + this.host.line();
+  }
+
+  // Native packages ship the digest only. Keep the relative input list
+  // beside the author's build, never in the public definition or registry.
+  compiledSource(root: string, definition: string, inputs: string): string {
+    let data = new List<string> {};
+    if (this.config.read(root, data) == false) { return ""; }
+    let entry = this.config.entry(root, data);
+    let hash = this.host.info("digest", "naxus-module-inputs-v1");
+    let start = 0;
+    for (let i = 0; i < inputs.length(); i = i + 1) {
+      if (inputs.codePointAt(i) == 10) {
+        let relative = inputs.substring(start, i);
+        if (this.config.relative(relative) == false) { return ""; }
+        let path = root + "/" + relative;
+        if (start == 0) { if (path != entry) { return ""; } }
+        if (this.paths.canonical(path) != path) { return ""; }
+        if (this.host.perform("regular", path, "", 0) != 0) { return ""; }
+        let content = this.host.info("hash", path);
+        if (content == "") { return ""; }
+        hash = this.host.info("digest", hash + content + relative);
+        start = i + 1;
+      }
+    }
+    if (start == 0) { return ""; }
+    if (start != inputs.length()) { return ""; }
+    let manifest = this.host.info("hash", root + "/naxus.toml");
+    let api = this.host.info("hash", definition);
+    if (manifest == "") { return ""; }
+    if (api == "") { return ""; }
+    return "naxus-source-interface-v1 " + manifest + " " + hash + " " + api + this.host.line();
+  }
+
+  prefix(record: string): string {
+    return "nxlib_" + this.host.info("digest", record) + "_";
+  }
+
+  runtime(list: boolean, map: boolean, json: boolean): string { return this.native.features(list, map, json); }
+
+  buildInputs(source: string, options: List<string>, mode: string, runtime: string, links: string): string {
+    let error = this.native.available(runtime);
+    if (error != "") { console.log("NX2613", this.config.get(options, "/name", ""), error); return ""; }
+    return this.native.inputs(source, options, mode, runtime, links);
+  }
+
+  level(options: List<string>, mode: string): int {
+    return this.config.number(this.native.level(options, mode), 3);
+  }
+
+  // One resolved version per qualified name. Do not use the local package
+  // directory in symbols that also occur in other packages' signatures.
+  scope(owner: string): string { return this.host.info("digest", owner); }
+
+  receiver(owner: string, api: string): string {
+    return "nxunit_" + this.scope(owner) + "@" + this.unit(api);
+  }
+
+  unit(api: string): string {
+    let text = this.files.readText(api + ".inputs");
+    let end = text.indexOf(this.host.line() + "object ");
+    if (end < 0) { return this.prefix(this.sourceLine(api)); }
+    return this.prefix(text.substring(0, end + 1));
+  }
+
+  runtimeSources(sdk: string, runtime: string): boolean {
+    return this.native.sources(sdk, runtime);
+  }
+
+  requirements(text: string): string {
+    if (text.contains(this.host.line() + "naxus-native-v1 ")) { return "core-1 list-1 map-1"; }
+    return this.native.line(text, "runtime ");
+  }
+
+  linkEdges(api: string): string {
+    return this.files.readText(api + ".inputs");
+  }
+
+  resolved(api: string, owner: string, state: List<string>, profile: string): string {
+    let text = this.files.readText(api + ".inputs");
+    let expected = this.native.dependencies(owner, state, text);
+    let lf = this.host.line();
+    if (text.contains(lf + "naxus-native-v1 ")) {
+      if (expected != "") { return "missing resolved dependency evidence"; }
+      return this.native.available(this.requirements(text));
+    }
+    let build = this.native.line(text, "build ");
+    if (profile != "") {
+      if (build.startsWith(profile + " ") == false) { return "wrong build profile " + build; }
+    }
+    let runtime = this.native.line(text, "runtime ");
+    let wanted = this.sourceLine(api) + this.native.header() + lf + "build " + build + lf +
+      "runtime " + runtime + lf + expected + "object ";
+    if (text.startsWith(wanted) == false) {
+      let recorded = this.native.line(text, "registry ");
+      let selected = this.native.line(lf + expected, "registry ");
+      if (recorded != selected) { return "resolved registry mismatch, built with " + recorded + ", selected " + selected; }
+      let start = text.indexOf(lf + "dependency ");
+      let end = text.indexOf(lf + "object ");
+      if (start < 0) { return "missing resolved dependency evidence"; }
+      if (end <= start) { return "invalid resolved dependency evidence"; }
+      return "resolved dependency mismatch, built with " + text.substring(start + 1, end) + ", selected " + expected;
+    }
+    return "";
+  }
+
+  nativeRecord(record: string, path: string): string {
+    if (record.contains(this.host.line() + "naxus-native-v2 ")) { return this.native.seal(record, path); }
+    if (this.host.perform("regular", path, "", 0) != 0) { return ""; }
+    let hash = this.host.info("hash", path);
+    if (hash == "") { return ""; }
+    return record + "naxus-native-v1 arm64-apple-macos " + hash + this.host.line();
+  }
+
+  sourceLine(definition: string): string {
+    let text = this.files.readText(definition + ".inputs");
+    let end = text.indexOf(this.host.line());
+    if (end < 0) { return ""; }
+    return text.substring(0, end + 1);
+  }
+
+  binary(definition: string): boolean {
+    if (this.host.exists(definition + ".inputs") == false) { return false; }
+    return this.files.readText(definition + ".inputs").contains(this.host.line() + "naxus-native-");
+  }
+
+  paired(root: string, definition: string): boolean {
+    return this.verifyPair(root, definition, false);
+  }
+
+  verifyPair(root: string, definition: string, author: boolean): boolean {
+    let record = definition + ".inputs";
+    if (this.host.perform("absent", definition, "", 0) == 0) {
+      if (this.host.perform("absent", definition + ".o", "", 0) != 0) { return false; }
+      return this.host.perform("absent", record, "", 0) == 0;
+    }
+    if (this.host.perform("regular", definition, "", 0) != 0) { return false; }
+    if (this.host.perform("regular", record, "", 0) != 0) { return false; }
+    let expected = "";
+    if (this.binary(definition)) {
+      if (author) {
+        let files = definition + ".sources";
+        if (this.host.perform("regular", files, "", 0) != 0) { return false; }
+        expected = this.compiledSource(root, definition, this.files.readText(files));
+      } else {
+        if (this.host.perform("absent", root + "/src", "", 0) != 0) { return false; }
+        let head = "naxus-source-interface-v1 " + this.host.info("hash", root + "/naxus.toml") + " ";
+        let line = this.sourceLine(definition);
+        if (line.startsWith(head) == false) { return false; }
+        if (line.length() < head.length() + 64) { return false; }
+        expected = line.substring(0, head.length() + 64) + " " + this.host.info("hash", definition) + this.host.line();
+      }
+      if (expected == "") { return false; }
+      let text = this.files.readText(record);
+      if (text.contains(this.host.line() + "naxus-native-v1 ") == false) {
+        let data = new List<string> {};
+        if (this.config.read(root, data) == false) { return false; }
+        let reason = this.native.check(text, expected, definition + ".o", data);
+        if (reason != "") {
+          console.log("NX2613 public definition mismatch", this.config.get(data, "/name", ""), reason);
+          return false;
+        }
+        return true;
+      }
+      expected = this.nativeRecord(expected, definition + ".o");
+    } else { expected = this.sourceRecord(root, definition); }
+    if (expected == "") { return false; }
+    let actual = this.host.info("hash", record);
+    if (actual == "") { return false; }
+    let wanted = this.host.info("digest", expected);
+    if (actual != wanted) { return false; }
+    return true;
+  }
+
+  candidates(dir: string, rule: string, values: List<string>): void {
+    let order = new List<int> {};
+    let entries = this.files.list(dir);
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let item = entries[i];
+      if (item.isDirectory) {
+        let version = item.name;
+        if (this.versions.matches(rule, version)) {
+          order.add(i);
+          let j = order.length() - 1;
+          let moving = true;
+          for (; moving; ) {
+            moving = false;
+            if (j > 0) {
+              if (this.versions.newer(version, entries[order[j - 1]].name)) {
+                order[j] = order[j - 1];
+                j = j - 1;
+                moving = true;
+              }
+            }
+          }
+          order[j] = i;
+        }
+      }
+    }
+    for (let k = 0; k < order.length(); k = k + 1) { values.add(entries[order[k]].name); }
+  }
+}

@@ -1,6 +1,6 @@
 import { BuildOutput } from '../../project/build-output.nx';
-import { Manifest } from '../../project/manifest.nx';
-import { Host } from '../../native/host.nx';
+import { Manifest } from 'tooling';
+import { Host } from 'tooling';
 import { Files } from '@naxus/io/files';
 
 class JsBuild {

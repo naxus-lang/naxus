@@ -1,0 +1,94 @@
+import { CheckedValue } from '../ir/checked-value.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { NativeSignatures } from '../source/native-signatures.nx';
+import { BodyEmitter } from '../codegen/llvm/body-emitter.nx';
+import { LlvmBackend } from '../native/llvm/llvm-backend.nx';
+import { Files } from '@naxus/io/files';
+import { Host, PackageStore } from 'tooling';
+
+class NativeModule {
+  constructor(private api: NativeSignatures, private emitter: BodyEmitter, private llvm: LlvmBackend,
+              private files: Files, private host: Host, private store: PackageStore) {}
+
+  distribution(g: SourceGraph, local: List<int>, edges: List<int>): int {
+    if (edges.length() == 0) { return 0; }
+    // An external service is a declaration backed by a checked object.
+    // Never inline implementation files from the local package cache.
+    for (let e = 0; e < g.count(); e = e + 1) {
+      let dependency = g.edge(e);
+      if (local[dependency.origin] == 1) {
+        let target = g.path(dependency.target);
+        if (local[dependency.target] == 0) {
+          if (dependency.path != "@naxus/app") {
+            if (dependency.path != "@naxus/platform") {
+              if (target.endsWith(".nxi") == false) { return 0; }
+            }
+          }
+        }
+      }
+    }
+    for (let k = 0; k < edges.length(); k = k + 1) {
+      let edge = g.edge(edges[k]);
+      if (this.api.eligible(g, edge.target) == false) { return 0; }
+      if (local[edge.target] == 0) {
+        if (g.path(edge.target).endsWith(".nxi") == false) { return 0; }
+      }
+    }
+    return 1;
+  }
+
+  inputs(source: string, options: List<string>, values: List<CheckedValue>, mode: string): string {
+    let list = false;
+    let map = false;
+    let json = false;
+    let references = "";
+    for (let i = 0; i < values.length(); i = i + 1) {
+      let op = values[i].op;
+      if (op.startsWith("library:")) { references = references + op; }
+      if (op.startsWith("map:")) { map = true; }
+      if (op.startsWith("layout:!")) { list = true; }
+      if (values[i].typeName.startsWith("List:")) { list = true; }
+      if (values[i].typeName.startsWith("Map:")) { map = true; }
+      if (op.startsWith("json:")) { json = true; map = true; list = true; }
+    }
+    let links = "";
+    for (let j = 0; j < options.length(); j = j + 2) {
+      let key = options[j];
+      if (key.startsWith("compiled/")) {
+        let owner = key.substring(9, key.length());
+        if (references.contains(this.store.receiver(owner, options[j + 1]))) {
+          links = links + " link " + owner + " ";
+        }
+      }
+    }
+    return this.store.buildInputs(source, options, mode, this.store.runtime(list, map, json), links);
+  }
+
+  build(exports: List<string>, values: List<CheckedValue>, sdk: string, path: string, source: string, mode: string, options: List<string>): string {
+    let record = this.inputs(source, options, values, mode);
+    if (record == "") { return ""; }
+    let symbols = new List<string> {};
+    symbols.add(this.store.prefix(record));
+    for (let i = 0; i < exports.length(); i = i + 1) { symbols.add(exports[i]); }
+    // A package containing only row declarations has no functions.
+    let ir = "; Naxus public data types" + this.host.line();
+    if (values.length() > 0) { ir = this.emitter.generate(values, -2, false, false, symbols, false); }
+    if (ir == "") { return ""; }
+    for (let j = 0; j < exports.length(); j = j + 1) {
+      let emitted = false;
+      for (let k = exports.length() + 1; k < symbols.length(); k = k + 1) {
+        if (symbols[k] == "emitted:" + exports[j]) { emitted = true; }
+      }
+      if (emitted == false) { console.log("missing public implementation", exports[j]); return ""; }
+    }
+    let input = path + ".ll";
+    let output = path + ".o";
+    if (this.host.perform("absent", output, "", 0) != 0) {
+      if (this.host.perform("regular", output, "", 0) != 0) { return ""; }
+    }
+    this.files.replaceText(input, ir);
+    let level = this.store.level(options, mode);
+    if (this.llvm.emit(sdk, input, output, level) != 0) { return ""; }
+    return this.store.nativeRecord(record, output);
+  }
+}

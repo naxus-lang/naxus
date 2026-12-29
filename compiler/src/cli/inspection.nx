@@ -3,9 +3,9 @@ import { SourceGraph } from '../source/source-graph.nx';
 import { Layouts } from '../semantic/body/layouts.nx';
 import { Member } from '../semantic/body/member.nx';
 import { Declarations } from '../semantic/application/declarations.nx';
-import { Manifest } from '../project/manifest.nx';
-import { Numbers } from '../codegen/llvm/numbers.nx';
-import { Host } from '../native/host.nx';
+import { Manifest } from 'tooling';
+import { Numbers } from 'tooling';
+import { Host } from 'tooling';
 
 class Inspection {
   constructor(private decl: Declarations, private layouts: Layouts, private config: Manifest, private numbers: Numbers, private host: Host) {}

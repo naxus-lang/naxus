@@ -3,11 +3,11 @@ import { Network } from '../browser/network.nx';
 import { Trace } from '../trace/trace.nx';
 import { Components } from '../components/components.nx';
 import { Files } from '@naxus/io/files';
-import { JsLiteral } from 'compiler/codegen/js/js-literal';
+import { JsLiteral } from 'tooling';
 import { Session } from './session.nx';
-import { Host } from 'compiler/native/host';
+import { Host } from 'tooling';
 import { JsonFields } from '@naxus/io/json-fields';
-import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { Numbers } from 'tooling';
 
 class Protocol {
   constructor(private browser: Browser, private network: Network, private host: Host, private json: JsonFields, private numbers: Numbers,

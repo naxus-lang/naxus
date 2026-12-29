@@ -1,3 +1,6 @@
 name = "contract"
 version = "1"
 entry = "main.nx"
+
+[dependencies]
+tooling = "workspace:tooling"

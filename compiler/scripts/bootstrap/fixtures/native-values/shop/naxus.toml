@@ -1,0 +1,4 @@
+name="shop"
+version="1"
+[dependencies]
+catalog="1"

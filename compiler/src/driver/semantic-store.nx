@@ -1,7 +1,7 @@
 import { Files } from '@naxus/io/files';
-import { Host } from '../native/host.nx';
-import { Manifest } from '../project/manifest.nx';
-import { Numbers } from '../codegen/llvm/numbers.nx';
+import { Host } from 'tooling';
+import { Manifest } from 'tooling';
+import { Numbers } from 'tooling';
 import { SourceGraph } from '../source/source-graph.nx';
 import { CheckedBodies } from '../semantic/body/checked-bodies.nx';
 import { DependencyImpact } from './dependency-impact.nx';

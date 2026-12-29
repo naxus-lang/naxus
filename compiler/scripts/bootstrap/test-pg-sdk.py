@@ -29,7 +29,7 @@ def installed(sdk):
     target = sdk / 'lib/migrate'
     sources = {p.name: p for p in source.glob('*.nx')}
     for name in ('host.nx', 'bootstrap-ffi.nx'):
-        sources['native/' + name] = ROOT / 'src/native' / name
+        sources['native/' + name] = ROOT.parent / 'tooling/src/native' / name
     assert {str(f.relative_to(target)) for f in target.rglob('*') if f.is_file()} == set(sources)
     for name, src in sources.items():
         assert (target / name).read_bytes() == src.read_bytes(), name

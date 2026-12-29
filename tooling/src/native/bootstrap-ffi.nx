@@ -1,0 +1,2 @@
+extern function nx_bootstrap_info(op: string, value: string, more: string): string;
+extern function nx_bootstrap_fs(op: string, file: string, more: string, index: int): int;

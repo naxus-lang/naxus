@@ -45,6 +45,7 @@ object MethodState {
 
   early(index: int, nodes: List<Node>, syntax: BodySyntax): int {
     if (this.resultType.startsWith("Object:")) { return syntax.fail(nodes, index, "unsupported early object transfer"); }
+    if (this.resultType.startsWith("Map:")) { return syntax.fail(nodes, index, "unsupported early map transfer"); }
     if (this.resultType.startsWith("List:")) { return syntax.fail(nodes, index, "unsupported early list transfer"); }
     return nodes[index].left;
   }

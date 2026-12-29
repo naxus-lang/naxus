@@ -15,7 +15,7 @@ class SourceGraphTest {
   @Test("a matching bucket cannot resolve a different path or a still-loading file")
   paths() {
     let graph = new SourceGraph {
-      platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
+      methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
@@ -40,7 +40,7 @@ class SourceGraphTest {
   @Test("alternate spellings do not shift later file ids or expose unfinished files")
   aliases() {
     let graph = new SourceGraph {
-      platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
+      methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
@@ -66,7 +66,7 @@ class SourceGraphTest {
   @Test("interleaved imports keep per-file order and lookup scope")
   imports() {
     let graph = new SourceGraph {
-      platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
+      methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
@@ -80,9 +80,9 @@ class SourceGraphTest {
     graph.begin("b", "b", "");
     graph.begin("c", "c", "");
     graph.begin("d", "d", "");
-    graph.declare(new Declaration { file: 1, name: "B", start: 0, end: 1 });
-    graph.declare(new Declaration { file: 2, name: "C", start: 0, end: 1 });
-    graph.declare(new Declaration { file: 3, name: "D", start: 0, end: 1 });
+    graph.declare(new Declaration { available: 15, file: 1, name: "B", start: 0, end: 1 });
+    graph.declare(new Declaration { available: 15, file: 2, name: "C", start: 0, end: 1 });
+    graph.declare(new Declaration { available: 15, file: 3, name: "D", start: 0, end: 1 });
     Expect.equal(graph.connect(0, 1, "./b", "B", 4, 5), true);
     Expect.equal(graph.connect(1, 2, "./c", "C", 6, 7), true);
     Expect.equal(graph.connect(0, 3, "./d", "*", 9, 10), true);
@@ -98,7 +98,7 @@ class SourceGraphTest {
   @Test("file-local token and node offsets survive appending another tree")
   trees() {
     let graph = new SourceGraph {
-      platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
+      methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},

@@ -184,6 +184,24 @@ class Layouts {
     return pos > 0;
   }
 
+  // Loading a package declaration does not by itself construct a native
+  // value. Only request the field layout when the consumer uses the type.
+  usesRecord(g: SourceGraph, edge: ImportEdge): boolean {
+    if (edge.path.startsWith(".")) { return true; }
+    if (edge.name == "*") { return true; }
+    let owner = g.declaration(edge.declaration).name;
+    for (let i = 0; i <= g.declarationRoot(edge.origin); i = i + 1) {
+      let node = g.nodeAt(edge.origin, i);
+      if (node.kind == NodeKind.Type) {
+        if (g.wordAt(edge.origin, i) == owner) { return true; }
+      }
+      if (node.kind == NodeKind.Atom) {
+        if (g.wordAt(edge.origin, i) == edge.name) { return true; }
+      }
+    }
+    return false;
+  }
+
   imported(graph: SourceGraph, binding: ImportEdge, members: List<Member>): boolean {
     // Classes and native declarations cannot contribute a row layout.
     let top = graph.declarationRoot(binding.target);
@@ -194,6 +212,7 @@ class Layouts {
     if (category == NodeKind.Class) { return true; }
     if (category == NodeKind.ExternBlock) { return true; }
     if (category == NodeKind.Struct) {
+      if (this.usesRecord(graph, binding) == false) { return true; }
       if (this.strictUse(graph, binding.origin, binding.name)) {
         if (this.wire(graph, binding.target, binding.name, "|", members)) { return true; }
         this.diagnostics.error(graph, binding.origin, binding.start, "invalid strict JSON schema " + binding.name);

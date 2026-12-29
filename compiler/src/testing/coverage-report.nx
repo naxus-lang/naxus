@@ -1,7 +1,7 @@
 import { Probe } from './probe.nx';
-import { Host } from '../native/host.nx';
-import { Numbers } from '../codegen/llvm/numbers.nx';
-import { Manifest } from '../project/manifest.nx';
+import { Host } from 'tooling';
+import { Numbers } from 'tooling';
+import { Manifest } from 'tooling';
 
 class CoverageReport {
   constructor(private host: Host, private numbers: Numbers, private manifest: Manifest) {}

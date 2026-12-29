@@ -1,9 +1,9 @@
 import { Registry } from './features/registry/registry.nx';
-import { Workspace } from 'compiler/project/workspace';
+import { Workspace } from 'tooling';
 import { Path } from '@naxus/path/path';
 import { Files } from '@naxus/io/files';
-import { Host } from 'compiler/native/host';
-import { Manifest } from 'compiler/project/manifest';
+import { Host } from 'tooling';
+import { Manifest } from 'tooling';
 import { PackageResolver } from './features/resolve/package-resolver.nx';
 
 class PackageCli {

@@ -88,6 +88,7 @@ class BodyEmitter {
     let literalSlots = new List<int> {};
     let globals = new List<string> {};
     let methods = new List<string> {};
+    let imported = "";
     let batchOutput = new MethodOutput { active: 0, failed: 0 };
     let pending = new List<int> {};
     if (split == false) { batchOutput.open(values); }
@@ -200,6 +201,29 @@ class BodyEmitter {
         }
         if (op == "self") { name = "%self"; general = false; }
         if (op == "service") { name = "null"; general = false; }
+        if (op.startsWith("library:")) {
+          general = false;
+          let symbol = op.substring(8, op.length());
+          let suffix = symbol.indexOf("$");
+          let args = "ptr";
+          for (let j = suffix + 1; j < symbol.length(); ) {
+            let rest = symbol.substring(j + 1, symbol.length());
+            let end = (rest + ".").indexOf(".");
+            args = args + ", " + this.format.typeName(rest.substring(0, end), rows);
+            j = j + end + 1;
+          }
+          let result = values[i].typeName;
+          if (this.records.owns(rows, result)) { args = args + ", ptr"; }
+          if (result == "string") { returnedText = true; }
+          if (result.startsWith("List:")) { lists = true; }
+          // The same object can be installed in two scopes. Its external
+          // symbol is unique even when the local row type names differ.
+          let externalName = " @" + this.format.symbol(symbol) + "(";
+          if (imported.contains(externalName) == false) {
+            imported = imported + "declare " + this.format.typeName(result, rows) + externalName + args + ", ptr) ";
+          }
+          entry = i + 1;
+        }
         if (op.startsWith("method:")) {
           general = false;
           if (values[i].left >= 0) {
@@ -460,7 +484,9 @@ class BodyEmitter {
           this.storage.region(values, rows, value, id, op, frame);
         }
         if (op.startsWith("map:")) {
-          if (op == "map:new") { maps = true; fallible = true; }
+          maps = true;
+          if (op == "map:new") { fallible = true; }
+          if (op == "map:set") { fallible = true; }
           this.storage.map(slotParts, methodStart, id, op, frame);
         }
         if (op.startsWith("dec:")) {
@@ -553,6 +579,10 @@ class BodyEmitter {
         }
         if (invoke) {
           if (value.typeName.startsWith("List:")) { list = true; }
+          if (value.typeName.startsWith("Map:")) {
+            maps = true;
+            this.storage.map(slotParts, methodStart, id, "map:new", frame);
+          }
         }
         if (list) {
           lists = true;
@@ -657,6 +687,8 @@ class BodyEmitter {
       frame.entryTrap(this.cleanup.releaseFrame(count));
     }
     header = this.writer.joinPieces(globals, 0, globals.length()) + header;
+    // Some LLVM readers require complete row types for by-value arguments.
+    definitions = definitions + imported;
     // An application supplies its own entry and failure handling.
     if (request) {
       if (ordered.length() > 0) { return this.writer.module(header + definitions, ordered, ordered.length()); }

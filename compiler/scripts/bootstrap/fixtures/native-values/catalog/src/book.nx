@@ -1,0 +1,1 @@
+struct Book { title: string; count: int; }

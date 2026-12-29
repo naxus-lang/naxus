@@ -30,7 +30,7 @@ class Registry(BaseHTTPRequestHandler):
         if self.headers.get("Authorization") != "Bearer test-only":
             return self.respond(403)
         _, api, name, key, leaf = self.path.split("/")
-        if api != "v1" or name not in ("books", "titles"):
+        if api != "v1" or name not in ("books", "titles", "catalog", "bridge", "gateway", "wrapper"):
             return self.respond(403)
         data = self.rfile.read(int(self.headers["Content-Length"]))
         store = self.server.data
@@ -46,6 +46,111 @@ class Registry(BaseHTTPRequestHandler):
             store[index] = store.get(index, b"") + key.encode() + b"\n"
         store[self.path] = data
         self.respond(201)
+
+
+def native(binary, root, server, url, env):
+    def call(project, *args, fails=False):
+        result = subprocess.run([binary, *args], cwd=project, env=env, capture_output=True,
+                                text=True, timeout=30)
+        assert result.returncode == int(fails), result
+        assert "test-only" not in result.stdout + result.stderr
+        return result.stdout
+
+    catalog = root / "catalog"
+    shutil.copytree(Path(__file__).parent / "fixtures/native-values/catalog", catalog)
+    call(catalog, "build", "--release")
+    call(catalog, "publish", "--to", url)
+    for package, dep, body in [
+        ("bridge", "catalog", """import { Store as Original, Book as Entry } from 'catalog';
+@Module({ exports: [Original, Entry] }) class Bridge {}"""),
+        ("gateway", "bridge", """import { Book as Row } from 'bridge';
+import { Reader } from './reader.nx';
+@Module({ exports: [Row, Reader] }) class Gateway {}"""),
+        ("wrapper", "gateway", """import { Book, Reader } from 'gateway';
+@Module({ exports: [Book, Reader] }) class Wrapper {}""")
+    ]:
+        folder = root / package
+        (folder / "src").mkdir(parents=True)
+        (folder / "naxus.toml").write_text(
+            f'name="{package}"\nversion="1.0.0"\n[dependencies]\n{dep}="1"\n')
+        (folder / "src/main.nx").write_text("import { Module } from '@naxus/app';\n" + body + "\n")
+        if package == "gateway":
+            (folder / "src/reader.nx").write_text("""import { Book as Item, Store } from 'bridge';
+class Reader {
+  constructor(private store: Store) {}
+  make(name: string): Item { return this.store.make(name); }
+  title(book: Item): string { return book.title; }
+  list(book: Item): List<Item> { let items = new List<Item> {}; items.add(book); return items; }
+}
+""")
+        call(folder, "install", "--registry", url)
+        call(folder, "build")
+        call(folder, "publish", "--to", url)
+    for package in ("catalog", "bridge", "gateway", "wrapper"):
+        rows = server.data[f"/v1/{package}/1.0.0/files"].decode().splitlines()
+        assert {line.split(" ")[1] for line in rows} == {
+            "naxus.toml", package + ".nxi", package + ".nxi.inputs", package + ".nxi.o"}
+        shutil.rmtree(root / package)
+
+    client = root / "client"
+    (client / "src").mkdir(parents=True)
+    (client / "naxus.toml").write_text('name="demo"\nversion="1.0.0"\n[dependencies]\nwrapper="1"\n')
+    main = client / "src/main.nx"
+    source = """import { Reader, Book as Article } from 'wrapper';
+class App {
+  constructor(private reader: Reader) {}
+  run() {
+    let book: Article = this.reader.make("本");
+    console.log(this.reader.title(book));
+    console.log(this.reader.list(book)[0].count);
+    return 0.0;
+  }
+}
+"""
+    main.write_text(source)
+    fetch = ("install", "--registry", url)
+    files = "/v1/gateway/1.0.0/files"
+    saved = server.data[files]
+    lock = client / "naxus.lock"
+    for invalid in (saved + b"- src\n", saved.replace(b"gateway.nxi.o", b"other.nxi.o"),
+                    b"\n".join(saved.splitlines()[:-1]) + b"\n"):
+        server.data[files] = invalid
+        call(client, *fetch, fails=True)
+        assert not lock.exists()
+    # A complete file list and valid transport hashes cannot make an
+    # unrelated object match the public definition and its build record.
+    records = saved.splitlines(keepends=True)
+    for line in records:
+        if line.endswith(b" gateway.nxi.o\n"):
+            wrong = b"mismatched object"
+            digest = sha256(wrong).hexdigest()
+            server.data["/v1/gateway/blobs/" + digest] = wrong
+            server.data[files] = saved.replace(line, digest.encode() + b" gateway.nxi.o\n")
+    assert "public definition mismatch" in call(client, *fetch, fails=True)
+    assert not lock.exists()
+    server.data[files] = saved
+    call(client, *fetch)
+    before = lock.read_bytes()
+    for mode in ([], ["--release"]):
+        assert call(client, "run", *mode) == "本\n42\n"
+    depot = client / ".naxus/packages"
+    assert not list(depot.rglob("*.nx"))
+    assert all(not f.stat().st_mode & 0o222 for f in depot.rglob("*.nxi"))
+    main.write_text(source.replace("from 'wrapper'", "from 'gateway'"))
+    assert "undeclared dependency" in call(client, "check", fails=True)
+    main.write_text(source.replace("Reader, Book", "Store, Book"))
+    assert "unknown export" in call(client, "check", fails=True)
+    main.write_text(source)
+    server.data[files] = saved + b"- src\n"
+    call(client, "update", "--registry", url, fails=True)
+    assert lock.read_bytes() == before
+    server.data[files] = saved
+    shutil.rmtree(depot)
+    call(client, *fetch)
+    assert lock.read_bytes() == before
+    call(client, "install")
+    assert call(client, "run") == "本\n42\n"
+    print("source-free native registry, re-exports, external records and pinned restore passed")
 
 
 def exercise(binary, root, server):
@@ -102,6 +207,7 @@ def exercise(binary, root, server):
         server.data[key] = original
     call("update", "--registry", url)
     assert b"titles 1.1.0 " in lock.read_bytes()
+    native(binary, root.parent / "native", server, url, env)
     server.shutdown()
     call("install")
     print("registry authentication, immutable publish, transitive install, pinned restore, integrity, update and offline reuse passed")

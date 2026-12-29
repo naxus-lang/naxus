@@ -1,0 +1,32 @@
+import { Store, Book as Volume, Shelf } from 'catalog';
+class App {
+  constructor(private store: Store) {}
+  run() {
+    let greeting = this.store.hello("世界");
+    console.log(greeting);
+    let book = this.store.make(greeting);
+    console.log(book.count);
+    console.log(this.store.read(book));
+    let other = new Volume { title: "本", count: 20 };
+    let xs = this.store.lines(other.title);
+    console.log(this.store.first(xs));
+    let ns = this.store.numbers(99);
+    console.log(this.store.total(ns));
+    let books = this.store.books(book);
+    console.log(this.store.title(books));
+    let index = this.store.index("初期");
+    let saved = this.store.find(index);
+    this.store.update(index);
+    console.log(saved);
+    console.log(this.store.find(index));
+    let counts = this.store.counts(123);
+    console.log(this.store.count(counts));
+    let flags = this.store.flags();
+    let costs = this.store.costs();
+    if (flags[1]) { console.log(costs[0]); }
+    let shelf: Shelf = this.store.shelf("棚");
+    this.store.append(shelf);
+    console.log(shelf.names[1]);
+    return 0.0;
+  }
+}

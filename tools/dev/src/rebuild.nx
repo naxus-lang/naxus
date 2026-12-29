@@ -1,7 +1,7 @@
 import { LiteralSite } from './literal-site.nx';
 import { Symbol } from './symbol.nx';
-import { Host } from 'compiler/native/host';
-import { Manifest } from 'compiler/project/manifest';
+import { Host } from 'tooling';
+import { Manifest } from 'tooling';
 import { Files } from '@naxus/io/files';
 import { Positions } from './positions.nx';
 import { Snapshot } from './snapshot.nx';

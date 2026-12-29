@@ -1,10 +1,10 @@
 import { Positions } from './positions.nx';
-import { JsEmitter } from 'compiler/codegen/js/js-emitter';
+import { JsLiteral } from 'tooling';
 import { Path } from '@naxus/path/path';
-import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { Numbers } from 'tooling';
 
 class SourceMap {
-  constructor(private strings: JsEmitter, private paths: Path, private numbers: Numbers) {}
+  constructor(private strings: JsLiteral, private paths: Path, private numbers: Numbers) {}
 
   vlq(delta: int): string {
     let chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

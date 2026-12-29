@@ -211,11 +211,14 @@ impl LanguageServer for Backend {
         &self,
         params: tower_lsp::lsp_types::DidChangeWatchedFilesParams,
     ) {
-        if params
-            .changes
-            .iter()
-            .any(|c| c.uri.path().ends_with("/naxus.toml") || c.uri.path().ends_with(".nx"))
-        {
+        if params.changes.iter().any(|c| {
+            let path = c.uri.path();
+            path.ends_with("/naxus.toml")
+                || path.ends_with("/naxus.workspace.toml")
+                || path.ends_with("/naxus.lock")
+                || path.ends_with(".nx")
+                || path.ends_with(".nxi")
+        }) {
             self.update(true, |_, _| {}).await;
         }
     }

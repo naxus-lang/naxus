@@ -1,4 +1,4 @@
-import { nx_bootstrap_info, nx_bootstrap_fs } from '../native/bootstrap-ffi.nx';
+import { nx_bootstrap_info, nx_bootstrap_fs } from 'tooling';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { Token } from '../syntax/lexer/token.nx';
 import { TokenKind } from '../syntax/lexer/token-kind.nx';
@@ -190,6 +190,7 @@ object SyntaxImage {
     if (kind == TokenKind.Const) { return 64; }
     if (kind == TokenKind.Question) { return 65; }
     if (kind == TokenKind.Decimal) { return 66; }
+    if (kind == TokenKind.As) { return 67; }
     return -1;
   }
 

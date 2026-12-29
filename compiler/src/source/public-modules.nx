@@ -1,0 +1,140 @@
+import { Path } from '@naxus/path/path';
+import { SourceGraph } from './source-graph.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+import { DiagnosticRenderer } from '../diagnostic/diagnostic-renderer.nx';
+
+// Walk direct bindings, never the global type table. Each public name
+// keeps the original edge so re-exports do not introduce new types.
+class PublicModules {
+  constructor(private renderer: DiagnosticRenderer, private paths: Path) {}
+
+  // Entry naming runs before imports have been bound. A possible alias
+  // only defers the name check. collect verifies the resolved SDK owner.
+  candidate(g: SourceGraph, file: int): boolean {
+    if (this.attribute(g, file) >= 0) { return true; }
+    let root = g.nodeAt(file, g.declarationRoot(file));
+    if (root.kind != NodeKind.Decorated) { return false; }
+    for (let i = 0; i < g.declarationRoot(file); i = i + 1) {
+      let item = g.nodeAt(file, i);
+      if (item.kind == NodeKind.Name) {
+        if (item.left >= 0) {
+          if (g.wordAt(file, i) == "Module") {
+            for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
+              if (g.wordAt(file, g.nodeAt(file, p).right) == g.wordAt(file, item.left)) { return true; }
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  attribute(g: SourceGraph, file: int): int {
+    let root = g.nodeAt(file, g.declarationRoot(file));
+    if (root.kind != NodeKind.Decorated) { return -1; }
+    for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
+      let attr = g.nodeAt(file, p).right;
+      let name = g.wordAt(file, attr);
+      if (name == "Module") { return attr; }
+      let id = g.declarationId(name);
+      if (id >= 0) { if (g.spelling(id) == "Module") { return attr; } }
+    }
+    return -1;
+  }
+
+  error(g: SourceGraph, file: int, node: int, message: string): boolean {
+    this.renderer.display(g, file, g.tokenAt(file, g.nodeAt(file, node).token).start, message);
+    return false;
+  }
+
+  valid(path: string): boolean {
+    let parts = "/" + path + "/";
+    if (parts.contains("//")) { return false; }
+    if (parts.contains("/./")) { return false; }
+    if (parts.contains("/../")) { return false; }
+    return true;
+  }
+
+  collect(g: SourceGraph, file: int, attr: int, parent: string, paths: List<string>, modules: List<int>, keys: List<string>, edges: List<int>, limits: List<int>, masks: List<int>, inherited: int, packages: string): boolean {
+    let allowed = inherited;
+    if (masks[file] != 0) {
+      allowed = masks[file] & inherited;
+      if (allowed != masks[file]) { return this.error(g, file, attr, "module exceeds parent availability"); }
+    }
+    let base = this.paths.canonical(packages) + "/@naxus/app/";
+    if (g.standard(file, g.wordAt(file, attr), base) != "Module") { return this.error(g, file, attr, "expected standard Module import"); }
+    let args = g.nodeAt(file, attr).left;
+    let items = -1;
+    let path = parent;
+    let hasPath = false;
+    let exports = false;
+    if (args >= 0) {
+      let params = g.nodeAt(file, args).left;
+      if (params >= 0) {
+        let obj = g.nodeAt(file, params).right;
+        if (g.nodeAt(file, params).left >= 0) { return this.error(g, file, attr, "expected one module configuration"); }
+        if (g.nodeAt(file, obj).kind != NodeKind.Anonymous) { return this.error(g, file, attr, "expected module configuration"); }
+        for (let p = g.nodeAt(file, obj).left; p >= 0; p = g.nodeAt(file, p).left) {
+          let field = g.nodeAt(file, p).right;
+          let key = g.wordAt(file, field);
+          let value = g.nodeAt(file, field).left;
+          if (key == "path") {
+            if (hasPath) { return this.error(g, file, field, "duplicate public path"); }
+            if (parent == "") { return this.error(g, file, field, "package entry cannot specify path"); }
+            let token = g.tokenAt(file, g.nodeAt(file, value).token);
+            if (token.kind != TokenKind.StringLiteral) { return this.error(g, file, field, "expected literal public path"); }
+            let segment = g.source(file).substring(token.start + 1, token.end - 1);
+            if (this.valid(segment) == false) { return this.error(g, file, field, "invalid public path " + segment); }
+            path = parent + segment + "/";
+            hasPath = true;
+          } else {
+            if (key != "exports") { return this.error(g, file, field, "unknown module option " + key); }
+            if (exports) { return this.error(g, file, field, "duplicate exports"); }
+            if (g.nodeAt(file, value).kind != NodeKind.ArrayLiteral) { return this.error(g, file, field, "expected exports array"); }
+            exports = true;
+            items = g.nodeAt(file, value).left;
+          }
+        }
+      }
+    }
+    if (parent == "") {
+      if (exports == false) { return this.error(g, file, attr, "package entry requires exports"); }
+      path = "/";
+    } else {
+      if (hasPath == false) { return this.error(g, file, attr, "re-exported module requires path"); }
+    }
+    for (let i = 0; i < paths.length(); i = i + 1) {
+      if (paths[i] == path) { return this.error(g, file, attr, "duplicate public path " + path); }
+      if (modules[i] == file) { return this.error(g, file, attr, "module exported more than once"); }
+    }
+    paths.add(path);
+    modules.add(file);
+    for (let p = items; p >= 0; p = g.nodeAt(file, p).left) {
+      let item = g.nodeAt(file, p).right;
+      if (g.nodeAt(file, item).kind != NodeKind.Atom) { return this.error(g, file, attr, "expected imported name in exports"); }
+      let name = g.wordAt(file, item);
+      let found = -1;
+      for (let k = g.firstImport(file); k >= 0; k = g.nextImport(k)) {
+        if (g.localName(k) == name) { found = k; }
+      }
+      if (found < 0) { return this.error(g, file, item, "export requires direct import " + name); }
+      let edge = g.edge(found);
+      let nested = this.attribute(g, edge.target);
+      if (nested >= 0) {
+        if (this.collect(g, edge.target, nested, path, paths, modules, keys, edges, limits, masks, allowed, packages) == false) { return false; }
+      } else {
+        let key = path + g.spelling(edge.declaration);
+        for (let i = 0; i < keys.length(); i = i + 1) {
+          if (keys[i] == key) { return this.error(g, file, item, "duplicate export " + key); }
+        }
+        let effective = allowed & edge.available;
+        if (effective == 0) { return this.error(g, file, item, "incompatible @Available " + key); }
+        limits.add(effective);
+        keys.add(key);
+        edges.add(found);
+      }
+    }
+    return true;
+  }
+}

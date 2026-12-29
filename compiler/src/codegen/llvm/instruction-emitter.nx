@@ -272,7 +272,11 @@ class InstructionEmitter {
     else { id = this.format.id(index); }
     let assign = name + " = ";
     if (op.startsWith("c:")) { return this.foreign.call(values, index, operands, rows); }
-    if (op == "transfer") { return "store ptr null, ptr %owned" + this.format.id(v.left) + " "; }
+    if (op == "transfer") {
+      let slot = "%owned";
+      if (v.typeName.startsWith("Map:")) { slot = "%map"; }
+      return "store ptr null, ptr " + slot + this.format.id(v.left) + " ";
+    }
     if (op == "variant") {
       let ty = this.format.typeName(v.typeName, rows);
       if (ty.startsWith("%row.")) { return assign + "insertvalue " + ty + " zeroinitializer, i64 " + this.format.id(v.left) + ", 0 "; }
@@ -477,6 +481,10 @@ class InstructionEmitter {
       call = call + "%line" + id + " = extractvalue " + kind + " " + name + ", 1 " + this.cleanup.replaceString("%saved" + id, "%line" + id);
     }
     if (op.startsWith("borrow:")) { return call; }
+    if (v.typeName.startsWith("Map:")) {
+      call = call + "%prior" + id + " = load ptr, ptr %map" + id + " call void @naxus_map_free(ptr %prior" + id + ") ";
+      call = call + "store ptr " + name + ", ptr %map" + id + " ";
+    }
     if (v.typeName == "string") {
       call = call + this.cleanup.replaceString("%saved" + id, name);
     }

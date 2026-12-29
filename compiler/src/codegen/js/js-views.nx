@@ -7,7 +7,7 @@ import { SourceGraph } from '../../source/source-graph.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { NativeBindings } from '../../semantic/body/native-bindings.nx';
 import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
-import { JsLiteral } from './js-literal.nx';
+import { JsLiteral } from 'tooling';
 
 // Input and handler identities are resolved before lowering. Never interpolate
 // raw expressions or source identifiers into JavaScript.

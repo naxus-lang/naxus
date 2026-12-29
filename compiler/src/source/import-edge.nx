@@ -6,4 +6,7 @@ struct ImportEdge {
   start: int;
   end: int;
   declaration: int;
+  available: int;
+  definition: string;
+  offset: int;
 }

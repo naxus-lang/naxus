@@ -1,0 +1,22 @@
+import { Shelf } from './shelf.nx';
+import { Book } from './book.nx';
+class Store {
+  hello(name: string): string { return "こんにちは" + name; }
+  make(name: string): Book { return new Book { title: name, count: 42 }; }
+  read(book: Book): string { return book.title; }
+  lines(name: string): List<string> { let xs = new List<string> {}; xs.add(name); return xs; }
+  first(xs: List<string>): string { return xs[0]; }
+  numbers(n: int): List<int> { let xs = new List<int> {}; xs.add(n); return xs; }
+  total(xs: List<int>): int { return xs[0]; }
+  books(book: Book): List<Book> { let xs = new List<Book> {}; xs.add(book); return xs; }
+  title(xs: List<Book>): string { return xs[0].title; }
+  index(name: string): Map<string, string> { let data = new Map<string, string> {}; data.set("key", name); return data; }
+  find(data: Map<string, string>): string { return data["key"]; }
+  update(data: Map<string, string>): void { data.set("key", "更新"); }
+  counts(n: int): Map<string, int> { let m = new Map<string, int> {}; m.set("num", n); return m; }
+  count(m: Map<string, int>): int { return m["num"]; }
+  flags(): List<boolean> { let xs = new List<boolean> {}; xs.add(false); xs.add(true); return xs; }
+  costs(): List<double> { let xs = new List<double> {}; xs.add(3.5); return xs; }
+  shelf(label: string): Shelf { return new Shelf { label: label, names: this.lines(label) }; }
+  append(shelf: Shelf): void { shelf.names.add("追加"); }
+}

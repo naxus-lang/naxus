@@ -104,7 +104,7 @@ def install_migration(sdk):
         shutil.copy2(f, dest / f.name)
     (dest / "native").mkdir(exist_ok=True)
     for name in ("host.nx", "bootstrap-ffi.nx"):
-        shutil.copy2(ROOT / "src/native" / name, dest / "native" / name)
+        shutil.copy2(ROOT.parent / "tooling/src/native" / name, dest / "native" / name)
     shutil.copy2(source / "naxus-migrate", sdk / "bin/naxus-migrate")
 
 
@@ -155,6 +155,7 @@ def assemble(work, destination, server):
         target = templates / file.relative_to(ROOT / "rust-compiler/src/templates")
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(file, target)
+    shutil.copytree(ROOT / "templates", templates, dirs_exist_ok=True)
     shutil.copyfile(ROOT / "examples/main.nx", templates / "main.nx")
     (templates / "greeting-service.nx").write_text(
         'class GreetingService {\n  text() {\n    return "Hello, Naxus!";\n  }\n}\n')

@@ -1,4 +1,4 @@
-import { Numbers } from './numbers.nx';
+import { Numbers } from 'tooling';
 
 class LlvmFormat {
   constructor(private numbers: Numbers) {}
@@ -42,6 +42,8 @@ class LlvmFormat {
 
   row(rows: List<string>, name: string, size: int): string {
     if (name == "int") { return ""; }
+    if (name == "double") { return ""; }
+    if (name == "boolean") { return ""; }
     for (let i = 0; i < rows.length(); i = i + 1) {
       if (rows[i] == name) { return ""; }
     }
@@ -50,6 +52,20 @@ class LlvmFormat {
   }
 
   symbol(name: string): string {
+    if (name.startsWith("nxunit_")) {
+      let unit = name.indexOf("@nxlib_");
+      if (unit >= 0) {
+        // Strip the consumer's package scope from row names in overloads.
+        let raw = name.substring(unit + 1, name.length());
+        let scoped = "nxrow_" + name.substring(7, unit) + "_";
+        let cleaned = "";
+        for (let p = raw.indexOf(scoped); p >= 0; p = raw.indexOf(scoped)) {
+          cleaned = cleaned + raw.substring(0, p);
+          raw = raw.substring(p + scoped.length(), raw.length());
+        }
+        return this.symbol(cleaned + raw);
+      }
+    }
     let start = 0;
     let result = "";
     for (let i = 0; i < name.length(); i = i + 1) {

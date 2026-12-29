@@ -1,21 +1,22 @@
+import { ModuleBuild } from '../driver/module-build.nx';
 import { BuildOutput } from '../project/build-output.nx';
-import { PackageGraph } from '../project/package-graph.nx';
+import { PackageGraph } from 'tooling';
 import { BuildOptions } from './build-options.nx';
 import { SyntaxCache } from '../source/syntax-cache.nx';
 import { Token } from '../syntax/lexer/token.nx';
 import { Node } from '../syntax/ast/node.nx';
 import { EditorCli } from './editor-cli.nx';
 import { TestRunner } from '../testing/test-runner.nx';
-import { Manifest } from '../project/manifest.nx';
+import { Manifest } from 'tooling';
 import { Scaffold } from '../project/scaffold.nx';
 import { ProjectBuild } from '../driver/project-build.nx';
 import { CompilerDriver } from '../driver/compiler-driver.nx';
-import { Numbers } from '../codegen/llvm/numbers.nx';
+import { Numbers } from 'tooling';
 import { Path } from '@naxus/path/path';
-import { Host } from '../native/host.nx';
+import { Host } from 'tooling';
 
 class ProjectCli {
-  constructor(private resolver: PackageGraph, private buildOptions: BuildOptions, private tests: TestRunner, private editor: EditorCli, private config: Manifest, private paths: Path, private driver: CompilerDriver, private host: Host, private projects: ProjectBuild, private output: BuildOutput, private scaffold: Scaffold, private numbers: Numbers) {}
+  constructor(private modules: ModuleBuild, private resolver: PackageGraph, private buildOptions: BuildOptions, private tests: TestRunner, private editor: EditorCli, private config: Manifest, private paths: Path, private driver: CompilerDriver, private host: Host, private projects: ProjectBuild, private output: BuildOutput, private scaffold: Scaffold, private numbers: Numbers) {}
 
   usage(): int {
     console.log("naxus add <name> <constraint> [--dev] | remove <name> [--dev]");
@@ -30,6 +31,21 @@ class ProjectCli {
     console.log("naxus build | run [--release] [--link <file>] [-- <args>...] | clean");
     console.log("naxus build | run | compile --incremental [--explain-cache]");
     return 0;
+  }
+
+  // Explicit low-level builds (including self-hosting) still resolve
+  // workspace dependencies relative to the requested entry, not cwd.
+  explicit(args: List<string>, packages: string, level: int): int {
+    let root = this.config.discover(this.paths.parent(args[1]));
+    let options = new List<string> {};
+    if (root != "") {
+      if (this.config.read(root, options) == false) { return 1; }
+      if (this.config.get(options, "table/dependencies", "") != "") {
+        if (this.resolver.resolve(root, options, false) == false) { return 1; }
+        return this.driver.configured(args, packages, level, options);
+      }
+    }
+    return this.driver.execute(args, packages, level);
   }
 
   execute(args: List<string>): int {
@@ -85,7 +101,7 @@ class ProjectCli {
       return this.projects.clean(this.config.storage(options), options);
     }
     if (this.config.get(options, "/type", "") == "module") {
-      if (entry == "") { console.log("module has no application entry"); return 1; }
+      if (cmd == "run") { console.log("module has no application entry"); return 1; }
     }
     if (cmd == "compile") { options.add("/llvm"); options.add("yes"); }
     if (this.config.javascript(options)) {
@@ -115,6 +131,15 @@ class ProjectCli {
     if (cmd == "compile") { if (entry == "") { return 2; } }
     if (entry == "") { entry = this.config.entry(root, options); }
     if (entry == "") { console.log("missing or ambiguous entry"); return 1; }
+    let inspect = false;
+    if (cmd == "check") { inspect = true; }
+    if (cmd == "build") { inspect = true; }
+    if (inspect) {
+      if (entry.endsWith("/main.nx")) {
+        let status = this.modules.inspect(entry, sdk + "/packages", options, syntax, cmd, mode);
+        if (status >= 0) { return status; }
+      }
+    }
     let level = "0";
     if (mode == "release") { level = "2"; }
     level = this.config.get(options, "build/optimization", level);

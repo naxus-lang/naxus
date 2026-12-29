@@ -1,5 +1,5 @@
-import { Host } from '../native/host.nx';
-import { Manifest } from '../project/manifest.nx';
+import { Host } from 'tooling';
+import { Manifest } from 'tooling';
 import { SourceGraph } from '../source/source-graph.nx';
 import { DependencyImpact } from './dependency-impact.nx';
 import { IrCache } from './ir-cache.nx';

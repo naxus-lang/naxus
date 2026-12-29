@@ -1,5 +1,5 @@
 import { CheckedValue } from '../../ir/checked-value.nx';
-import { Numbers } from './numbers.nx';
+import { Numbers } from 'tooling';
 
 // Copyable rows duplicate their strings, even for a source in the same list.
 // A row that owns lists has a destructor but no copy or push routine.

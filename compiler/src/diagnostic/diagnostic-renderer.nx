@@ -9,7 +9,40 @@ class DiagnosticRenderer {
     }
   }
 
-  display(graph: SourceGraph, file: int, start: int, message: string): void {
+  // Semantic type names carry the linker's scope. Report the public import
+  // route visible at the use site, including the scope of a re-export.
+  publicNames(graph: SourceGraph, file: int, text: string): string {
+    if (text.contains("nxrow_") == false) { if (text.contains("nxunit_") == false) { return text; } }
+    let message = text;
+    for (let i = 0; graph.scopedDeclaration(i) >= 0; i = i + 1) {
+      let index = graph.scopedDeclaration(i);
+      let decl = graph.declaration(index);
+      if (graph.path(decl.file).endsWith(".nxi")) {
+        let internal = decl.name;
+        if (message.contains(internal)) {
+          let label = graph.spelling(index);
+          if (file >= 0) {
+            if (file < graph.size()) {
+              for (let k = graph.firstImport(file); k >= 0; k = graph.nextImport(k)) {
+                let edge = graph.edge(k);
+                if (edge.declaration == index) { label = edge.path + "/" + graph.spelling(index); }
+              }
+            }
+          }
+          let result = "";
+          for (let at = message.indexOf(internal); at >= 0; at = message.indexOf(internal)) {
+            result = result + message.substring(0, at) + label;
+            message = message.substring(at + internal.length(), message.length());
+          }
+          message = result + message;
+        }
+      }
+    }
+    return message;
+  }
+
+  display(graph: SourceGraph, file: int, start: int, raw: string): void {
+    let message = this.publicNames(graph, file, raw);
     if (start < 0) { console.log("!> " + message); }
     else {
       let source = graph.source(file);

@@ -1,4 +1,4 @@
-import { JsLiteral } from './js-literal.nx';
+import { JsLiteral } from 'tooling';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 

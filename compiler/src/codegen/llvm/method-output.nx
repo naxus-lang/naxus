@@ -1,4 +1,4 @@
-import { nx_bootstrap_info, nx_bootstrap_fs } from '../../native/bootstrap-ffi.nx';
+import { nx_bootstrap_info, nx_bootstrap_fs } from 'tooling';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 

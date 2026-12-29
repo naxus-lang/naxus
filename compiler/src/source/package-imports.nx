@@ -1,18 +1,45 @@
 import { SourceGraph } from './source-graph.nx';
 import { ModuleTarget } from '../project/module-target.nx';
-import { Manifest } from '../project/manifest.nx';
+import { Manifest } from 'tooling';
 import { Path } from '@naxus/path/path';
 
 class PackageImports {
   constructor(private targets: ModuleTarget, private config: Manifest, private paths: Path) {}
 
+  suffix(spec: string): string {
+    let start = 0;
+    if (spec.startsWith("@")) { start = spec.indexOf("/") + 1; }
+    let rest = spec.substring(start, spec.length());
+    return rest.substring((rest + "/").indexOf("/"), rest.length());
+  }
+
   owner(path: string, options: List<string>): string {
     for (let i = 0; i < options.length(); i = i + 2) {
+      if (options[i].startsWith("/official/")) {
+        let base = options[i].substring(10, options[i].length());
+        if (path.startsWith(base + "/")) { return "@naxus/" + base.substring(this.paths.parent(base).length() + 1, base.length()); }
+      }
       if (options[i].startsWith("package/")) {
         if (path.startsWith(options[i + 1] + "/")) { return options[i].substring(8, options[i].length()); }
       }
     }
     return "";
+  }
+
+  // Index by resolved file, not the spelling used by each importer.
+  // The root project may contain both workspace members and a package cache.
+  localSources(g: SourceGraph, options: List<string>): List<int> {
+    let local = new List<int> {};
+    let entry = this.owner(g.path(0), options);
+    for (let f = 0; f < g.size(); f = f + 1) {
+      let path = g.path(f);
+      let here = 0;
+      if (path.endsWith(".nxi") == false) {
+        if (this.owner(path, options) == entry) { here = 1; }
+      }
+      local.add(here);
+    }
+    return local;
   }
 
   // Unfinished files, in discovery order, are the active DFS stack.
@@ -63,6 +90,12 @@ class PackageImports {
     let root = this.config.get(options, "/root", "");
     let store = this.config.storage(options) + "/.naxus/packages/";
     let owner = this.owner(path, options);
+    if (owner.startsWith("@naxus/")) {
+      if (resolved == "") { return ""; }
+      let moduleRoot = path.substring(0, path.indexOf("/@naxus/")) + "/" + owner + "/";
+      if (this.paths.canonical(resolved).startsWith(moduleRoot)) { return resolved; }
+      return "";
+    }
     if (path.startsWith(store)) {
       if (owner == "") { return ""; }
     }
@@ -111,10 +144,26 @@ class PackageImports {
               options.add(id);
               return this.config.get(options, "/missing-error", "");
             }
+            let api = this.config.get(options, "compiled/" + id, "");
+            if (api != "") {
+              if (this.config.javascript(options)) { return "NX2613 native-only package " + spec; }
+              if (directory) { return "NX2613 external wildcard import " + spec; }
+              return api;
+            }
             let keyBase = "module/" + id + ":target.";
+            if (this.targets.present(boundary + "/main.nx", false)) {
+              if (this.targets.present(boundary + "/src/main.nx", false)) { return "NX2613 ambiguous package entry " + spec; }
+              if (this.paths.canonical(boundary + "/main.nx") != boundary + "/main.nx") { return "NX2614 import outside package " + spec; }
+              return boundary + "/main.nx";
+            }
             target = this.targets.select(boundary, name, this.config.get(options, keyBase + "native/src", ""), this.config.get(options, keyBase + "js/src", ""), "src", options);
             target = this.targets.libraries(target, keyBase + "native.links/", options, options);
             if (target.startsWith("NX26")) { return target; }
+            let entry = target + "/main.nx";
+            if (this.targets.present(entry, false)) {
+              if (this.paths.canonical(entry).startsWith(boundary + "/") == false) { return "NX2614 import outside package " + spec; }
+              return entry;
+            }
             if (suffix == "") { if (directory == false) { suffix = "/index"; } }
           }
           target = target + suffix;

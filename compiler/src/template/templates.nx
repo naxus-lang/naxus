@@ -5,7 +5,7 @@ import { ViewType } from './view-type.nx';
 import { ViewScopes } from './view-scopes.nx';
 import { Path } from '@naxus/path/path';
 import { Files } from '@naxus/io/files';
-import { Host } from '../native/host.nx';
+import { Host } from 'tooling';
 import { SourceGraph } from '../source/source-graph.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { TokenKind } from '../syntax/lexer/token-kind.nx';

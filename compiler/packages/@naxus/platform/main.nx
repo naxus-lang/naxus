@@ -1,0 +1,7 @@
+import { Module } from '@naxus/app';
+import { Available } from './available.nx';
+import { ApplicationKind } from './application-kind.nx';
+import { Platform } from './platform.nx';
+
+@Module({ exports: [Platform, Available, ApplicationKind] })
+class PlatformModule {}

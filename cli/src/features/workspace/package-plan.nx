@@ -1,6 +1,6 @@
-import { PackageGraph } from 'compiler/project/package-graph';
-import { Manifest } from 'compiler/project/manifest';
-import { Host } from 'compiler/native/host';
+import { PackageGraph } from 'tooling';
+import { Manifest } from 'tooling';
+import { Host } from 'tooling';
 import { Files } from '@naxus/io/files';
 
 // Member indices are offsets in Workspace.read's alternating name/path list.

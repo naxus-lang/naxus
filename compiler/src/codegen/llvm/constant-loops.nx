@@ -1,6 +1,6 @@
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
-import { Numbers } from './numbers.nx';
+import { Numbers } from 'tooling';
 
 // Fold only closed loops whose complete body and induction update are
 // accounted for. The caller excludes shared bodies with replaceable literals.

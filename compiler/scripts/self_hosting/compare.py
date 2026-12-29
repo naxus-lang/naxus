@@ -1,6 +1,6 @@
 """Run both parsers in isolation. Only language errors are comparable results."""
 from pathlib import Path
-import shutil
+from .fixture import parser_fixture
 import subprocess
 
 from .tree import normalize, tokens
@@ -45,10 +45,9 @@ def alpha_sources():
 
 def build(compiler, base, profile, tokens_only=False):
     sandbox = base / ("lexer" if tokens_only else "project")
-    project = sandbox / "examples/compiler-mini/self"
+    project = sandbox / "example"
     if not project.exists():
-        shutil.copytree("src", sandbox / "src")
-        shutil.copytree(PROJECT, project, ignore=shutil.ignore_patterns("out", ".naxus"))
+        parser_fixture(sandbox)
     if tokens_only:
         # The example has no argv API. End the temporary entry point after its
         # token loop, so a broken parser cannot suppress or alter the lexer test.
@@ -59,7 +58,7 @@ def build(compiler, base, profile, tokens_only=False):
         path.write_text(head + "    return 0.0;\n  }\n}\n")
     flags = ["--release"] if profile == "release" else []
     subprocess.run([compiler, "build", *flags], cwd=project, check=True, stdout=subprocess.DEVNULL)
-    return project / "out" / profile / "compiler-mini"
+    return sandbox / ".naxus/out/compiler-mini" / profile / "compiler-mini"
 
 
 def run(program, cwd, *args):

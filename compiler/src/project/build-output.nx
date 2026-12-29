@@ -1,18 +1,11 @@
-import { Manifest } from './manifest.nx';
-import { Host } from '../native/host.nx';
+import { Manifest } from 'tooling';
+import { Host } from 'tooling';
 
 class BuildOutput {
   constructor(private manifest: Manifest, private host: Host) {}
 
   profile(options: List<string>, mode: string): string {
-    let prefix = this.manifest.get(options, "/out-dir", "");
-    let base = this.manifest.get(options, "build/output", "");
-    let path = this.manifest.get(options, "build." + mode + "/output", base);
-    if (path == "") {
-      if (prefix != "") { return prefix + mode; }
-      path = "out";
-    }
-    return prefix + path + "/" + mode;
+    return this.manifest.profile(options, mode);
   }
 
   tree(root: string, dir: string, create: int): boolean {

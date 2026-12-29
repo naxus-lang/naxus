@@ -1,0 +1,90 @@
+import { SourceGraph } from './source-graph.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+
+class NativeSignatures {
+  scalar(name: string): boolean {
+    if (name == "string") { return true; }
+    if (name == "int") { return true; }
+    if (name == "double") { return true; }
+    if (name == "boolean") { return true; }
+    return false;
+  }
+
+  // Reuse the ordinary row layout and the owned List return convention.
+  supported(g: SourceGraph, file: int, index: int, field: boolean): boolean {
+    if (index < 0) { return false; }
+    let node = g.nodeAt(file, index);
+    if (node.kind != NodeKind.Type) { return false; }
+    let name = g.wordAt(file, index);
+    if (node.left >= 0) {
+      if (name == "Map") {
+        if (field) { return false; }
+        let pair = g.nodeAt(file, node.left);
+        if (pair.left < 0) { return false; }
+        let key = g.nodeAt(file, pair.left);
+        if (key.left >= 0) { return false; }
+        if (g.wordAt(file, key.right) != "string") { return false; }
+        if (g.nodeAt(file, pair.right).left >= 0) { return false; }
+        let value = g.wordAt(file, pair.right);
+        if (value == "string") { return true; }
+        if (value == "int") { return true; }
+        return false;
+      }
+      if (name != "List") { return false; }
+      let args = g.nodeAt(file, node.left);
+      if (args.left >= 0) { return false; }
+      if (g.nodeAt(file, args.right).left >= 0) { return false; }
+      let element = g.wordAt(file, args.right);
+      if (element == "string") { return true; }
+      if (field) { return false; }
+      if (this.scalar(element)) { return true; }
+      return this.record(g, file, element);
+    }
+    if (this.scalar(name)) { return true; }
+    if (field) { return false; }
+    return this.record(g, file, name);
+  }
+
+  record(g: SourceGraph, file: int, name: string): boolean {
+    let target = g.importedFile(file, name);
+    if (target < 0) { return false; }
+    return g.nodeAt(target, g.declarationRoot(target)).kind == NodeKind.Struct;
+  }
+
+  fields(g: SourceGraph, file: int): boolean {
+    let root = g.nodeAt(file, g.declarationRoot(file));
+    if (root.kind != NodeKind.Struct) { return false; }
+    if (root.right >= 0) { return false; }
+    for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
+      let item = g.nodeAt(file, g.nodeAt(file, p).right);
+      if (item.kind != NodeKind.Property) { return false; }
+      if (this.supported(g, file, item.left, true) == false) { return false; }
+    }
+    return root.left >= 0;
+  }
+
+  eligible(g: SourceGraph, file: int): boolean {
+    let root = g.nodeAt(file, g.declarationRoot(file));
+    if (root.kind == NodeKind.Decorated) { root = g.nodeAt(file, root.right); }
+    if (root.kind == NodeKind.Struct) { return this.fields(g, file); }
+    if (root.kind != NodeKind.Class) { return false; }
+    let found = false;
+    for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
+      let item = g.nodeAt(file, g.nodeAt(file, p).right);
+      if (item.kind != NodeKind.Constructor) {
+        if (item.kind != NodeKind.Method) { return false; }
+        let sig = g.nodeAt(file, item.left);
+        if (sig.right < 0) { return false; }
+        if (g.wordAt(file, sig.right) != "void") {
+          if (this.supported(g, file, sig.right, false) == false) { return false; }
+        }
+        for (let a = sig.left; a >= 0; a = g.nodeAt(file, a).left) {
+          let arg = g.nodeAt(file, g.nodeAt(file, a).right);
+          if (this.supported(g, file, arg.left, false) == false) { return false; }
+        }
+        found = true;
+      }
+    }
+    return found;
+  }
+}

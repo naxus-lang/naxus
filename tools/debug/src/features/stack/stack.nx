@@ -2,7 +2,7 @@ import { Session } from '../session/session.nx';
 import { Index } from '../source-map/index.nx';
 import { Mapping } from '../source-map/mapping.nx';
 import { JsonFields } from '@naxus/io/json-fields';
-import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { Numbers } from 'tooling';
 
 class Stack {
   constructor(private json: JsonFields, private numbers: Numbers, private maps: Mapping) {}

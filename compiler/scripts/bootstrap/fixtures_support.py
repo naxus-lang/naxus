@@ -2,9 +2,8 @@
 
 
 def copy_diagnostic(src, name, dest):
-    directory = "syntax/parser" if name == "syntax-error.nx" else "diagnostic"
-    text = (src / directory / name).read_text()
-    (dest / name).write_text(text.replace("../syntax/parser/syntax-error.nx", "./syntax-error.nx"))
+    source = src.parents[1] / "tooling/src/diagnostic" / name
+    (dest / name).write_bytes(source.read_bytes())
 
 
 def copy_graph(src, dest):

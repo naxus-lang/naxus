@@ -8,7 +8,7 @@ import { ImportEdge } from './import-edge.nx';
 class App {
   run() {
     let graph = new SourceGraph {
-      platformFile: -1, platformRole: "", desktopPackages: "", jsPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
+      methodLimits: new List<int> {}, platformFile: -1, platformRole: "", desktopPackages: "", jsPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
@@ -25,7 +25,7 @@ class App {
     if (graph.completedInput("./語.nx") != second) { return 12.0; }
     if (graph.completedInput("語.nx") != -1) { return 14.0; }
     if (graph.completedInput("./main.nx") != -1) { return 15.0; }
-    let declared = graph.declare(new Declaration { file: second, name: "Value", start: 6, end: 11 });
+    let declared = graph.declare(new Declaration { available: 15, file: second, name: "Value", start: 6, end: 11 });
     let linked = graph.connect(first, second, "./語.nx", "Value", 10, 15);
     let refs = graph.references(second);
     // A nested load can append another file's edges between two imports.

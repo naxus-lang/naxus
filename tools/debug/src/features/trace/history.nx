@@ -1,7 +1,7 @@
 import { Trace } from './trace.nx';
 import { TraceRow } from './trace-row.nx';
 import { Session } from '../session/session.nx';
-import { Manifest } from 'compiler/project/manifest';
+import { Manifest } from 'tooling';
 import { JsonFields } from '@naxus/io/json-fields';
 
 class History {

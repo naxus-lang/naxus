@@ -66,4 +66,5 @@ enum TokenKind {
   Const;
   Question;
   Decimal;
+  As;
 }

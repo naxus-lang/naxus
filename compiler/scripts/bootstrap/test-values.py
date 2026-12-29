@@ -163,7 +163,7 @@ def check(tmp):
         (TOKENS.replace("end: offsets[i]", "start: offsets[i]"), None),
         (TOKENS.replace("double(sum)", "double(j)"), None),
     ]
-    shutil.copy(TYPES / "syntax/parser/syntax-error.nx", tmp)
+    shutil.copy(ROOT.parent / "tooling/src/diagnostic/syntax-error.nx", tmp)
     (tmp / "cursor.nx").write_text(CURSOR)
     moved = OBJECT.replace("let first", "let moved = session; let first")
     cases.extend([

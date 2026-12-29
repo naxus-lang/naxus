@@ -1,0 +1,118 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { CallTarget } from '../../ir/call-target.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { Diagnostic } from '../../diagnostic/diagnostic.nx';
+import { Requirements } from './requirements.nx';
+
+// A restriction belongs to a full overload, never to a method spelling.
+// Propagate over selected calls only. Intersections converge even in cycles.
+class ApplicationLimits {
+  constructor(private rules: Requirements, private calls: CallTarget) {}
+
+  mask(keys: List<string>, masks: List<int>, key: string): int {
+    for (let i = 0; i < keys.length(); i = i + 1) {
+      if (keys[i] == key) { return masks[i]; }
+    }
+    return 15;
+  }
+
+  restrict(keys: List<string>, masks: List<int>, key: string, mask: int): boolean {
+    if (mask == 15) { return false; }
+    for (let i = 0; i < keys.length(); i = i + 1) {
+      if (keys[i] == key) {
+        let next = masks[i] & mask;
+        if (next == masks[i]) { return false; }
+        masks[i] = next;
+        return true;
+      }
+    }
+    keys.add(key);
+    masks.add(mask);
+    return true;
+  }
+
+  declarations(g: SourceGraph, keys: List<string>, masks: List<int>, publish: boolean): void {
+    for (let f = 0; f < g.size(); f = f + 1) {
+      let root = this.rules.inner(g, f, g.declarationRoot(f));
+      if (g.nodeAt(f, root).kind == NodeKind.Class) {
+        for (let p = g.nodeAt(f, root).left; p >= 0; p = g.nodeAt(f, p).left) {
+          let n = this.rules.inner(g, f, g.nodeAt(f, p).right);
+          let kind = g.nodeAt(f, n).kind;
+          let method = kind == NodeKind.Method;
+          if (kind == NodeKind.AsyncMethod) { method = true; }
+          if (kind == NodeKind.Generator) { method = true; }
+          if (method) {
+            if (publish) {
+              let symbol = this.rules.symbol(g, f, root, n);
+              g.constrainMethod(f, n, this.mask(keys, masks, symbol));
+            } else {
+              let limit = g.methodLimit(f, n);
+              if (limit != 15) { this.restrict(keys, masks, this.rules.symbol(g, f, root, n), limit); }
+            }
+          }
+        }
+      }
+    }
+  }
+
+  check(g: SourceGraph, values: List<CheckedValue>, publish: boolean): boolean {
+    if (g.hasMethodLimits() == false) { return true; }
+    let keys = new List<string> {};
+    let masks = new List<int> {};
+    this.declarations(g, keys, masks, false);
+    let changed = true;
+    let entry = "App.run$";
+    let via = "";
+    let app = 8;
+    let id = g.declarationId("App");
+    if (id >= 0) {
+      let bit = g.declaration(id).available;
+      if (bit != 15) { app = bit; }
+    }
+    for (; changed;) {
+      changed = false;
+      let owner = entry;
+      for (let i = 0; i < values.length(); i = i + 1) {
+        let op = values[i].op;
+        if (op.startsWith("method:")) { owner = op.substring(7, op.length()); }
+        if (op == "finish") { owner = entry; }
+        let target = this.calls.symbol(op);
+        if (target != "") {
+          let limit = this.mask(keys, masks, target);
+          if (this.restrict(keys, masks, owner, limit)) { changed = true; }
+          if (owner == entry) { if ((limit & app) == 0) { via = target; } }
+        }
+      }
+    }
+    if (publish) { this.declarations(g, keys, masks, true); return true; }
+    if ((this.mask(keys, masks, entry) & app) != 0) { return true; }
+    let kind = "Cli";
+    if (app == 1) { kind = "Web"; }
+    if (app == 2) { kind = "Api"; }
+    if (app == 4) { kind = "Desktop"; }
+    let start = 0;
+    let path = "App.run";
+    let dot = via.indexOf(".");
+    let end = via.indexOf("$");
+    if (dot >= 0) {
+      if (end > dot) {
+        let method = via.substring(dot + 1, end);
+        let name = via.substring(0, dot);
+        for (let k = g.firstImport(0); k >= 0; k = g.nextImport(k)) {
+          if (g.declaration(g.edge(k).declaration).name == name) {
+            name = g.edge(k).path + "/" + g.spelling(g.edge(k).declaration);
+          }
+        }
+        path = name + "." + method;
+        for (let n = 0; n < g.declarationRoot(0); n = n + 1) {
+          if (g.nodeAt(0, n).kind == NodeKind.Invoke) {
+            if (g.wordAt(0, n) == method) { start = g.tokenAt(0, g.nodeAt(0, n).token).start; }
+          }
+        }
+      }
+    }
+    g.report(new Diagnostic { file: 0, start: start, message: "@Available: unavailable dependency " + kind + " -> " + path });
+    return false;
+  }
+}

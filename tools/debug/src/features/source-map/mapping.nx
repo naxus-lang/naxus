@@ -1,10 +1,10 @@
 import { Point } from './point.nx';
 import { Index } from './index.nx';
 import { Session } from '../session/session.nx';
-import { Host } from 'compiler/native/host';
-import { Manifest } from 'compiler/project/manifest';
+import { Host } from 'tooling';
+import { Manifest } from 'tooling';
 import { JsonFields } from '@naxus/io/json-fields';
-import { Numbers } from 'compiler/codegen/llvm/numbers';
+import { Numbers } from 'tooling';
 
 class Mapping {
   constructor(private host: Host, private json: JsonFields, private config: Manifest, private numbers: Numbers) {}

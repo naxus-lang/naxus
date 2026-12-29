@@ -67,7 +67,7 @@ export function activate(context: vscode.ExtensionContext): void {
     context.subscriptions.push(watcher);
     return watcher;
   };
-  const files = [watch("**/*.nx"), watch("**/naxus.toml")];
+  const files = [watch("**/*.{nx,nxi}"), watch("**/{naxus.toml,naxus.workspace.toml,naxus.lock}")];
 
   async function start(folder?: vscode.WorkspaceFolder): Promise<void> {
     const first = vscode.workspace.textDocuments.find(d => d.languageId === "naxus" && d.uri.scheme === "file");

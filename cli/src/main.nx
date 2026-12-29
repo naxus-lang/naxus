@@ -1,7 +1,7 @@
 import { WorkspaceTasks } from './features/workspace/workspace-tasks.nx';
 import { Process } from '@naxus/process/process';
-import { Workspace } from 'compiler/project/workspace';
-import { Host } from 'compiler/native/host';
+import { Workspace } from 'tooling';
+import { Host } from 'tooling';
 import { Dispatch } from './features/dispatch/dispatch.nx';
 
 class App {

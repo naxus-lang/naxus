@@ -30,45 +30,83 @@ class Application {
   }
 
   // Providers are evaluated before accepting a request, never in a worker.
+  httpOptionCall(g: SourceGraph, config: int, call: int, name: string): boolean {
+    if (call < 0) { return false; }
+    if (g.nodeAt(config, call).kind != NodeKind.Invoke) { return false; }
+    if (g.wordAt(config, call) != name) { return false; }
+    let receiver = g.nodeAt(config, call).left;
+    if (g.nodeAt(config, receiver).kind != NodeKind.Field) { return false; }
+    if (g.wordAt(config, g.nodeAt(config, receiver).left) != "this") { return false; }
+    let ty = g.constructorType(config, g.wordAt(config, receiver));
+    let origin = g.importedFile(config, ty);
+    if (origin < 0) { return false; }
+    return g.path(origin).endsWith("/@naxus/http/http-options.nx");
+  }
+
+  httpOptions(g: SourceGraph, config: int, name: string, out: List<CheckedValue>): int {
+    let method = this.decl.find(g, config, this.decl.body(g, config), name);
+    if (method < 0) { return -1; }
+    let body = g.nodeAt(config, g.nodeAt(config, method).right).left;
+    if (body < 0) { return -1; }
+    let before = g.nodeAt(config, body).left;
+    if (before >= 0) {
+      let firstStmt = this.decl.single(g, config, before);
+      if (firstStmt < 0) { return -1; }
+      let bindCall = g.nodeAt(config, firstStmt).left;
+      if (this.httpOptionCall(g, config, bindCall, "bind") == false) { return -1; }
+      let ip = this.decl.single(g, config, g.nodeAt(config, bindCall).right);
+      if (ip < 0) { return -1; }
+      let host = this.decl.literal(g.wordAt(config, ip));
+      if (host == "") { return -1; }
+      let address = this.ir.text(out, host);
+      this.ir.emit(out, "void", "bind", address, -1);
+    }
+    let stmt = g.nodeAt(config, body).right;
+    if (stmt < 0) { return -1; }
+    let limits = g.nodeAt(config, stmt).left;
+    if (this.httpOptionCall(g, config, limits, "limits") == false) { return -1; }
+    let args = new List<int> {};
+    for (let p = g.nodeAt(config, limits).right; p >= 0; p = g.nodeAt(config, p).left) { args.add(g.nodeAt(config, p).right); }
+    if (args.length() != 4) { return -1; }
+    let first = out.length();
+    for (let i = 3; i >= 0; i = i - 1) {
+      let n = this.body.expr(g, config, args[i], first, out);
+      if (n < 0) { return -1; }
+      if (out[n].typeName != "int") { return -1; }
+    }
+    return this.ir.emit(out, "void", "limits", first, -1);
+  }
+
+  api(g: SourceGraph): boolean {
+    let app = g.declarationId("App");
+    if (app < 0) { return false; }
+    if (g.declaration(app).file != 0) { return false; }
+    return g.declaration(app).available == 2;
+  }
+
+  apiControllers(g: SourceGraph, controllers: List<int>): void {
+    for (let k = g.firstImport(0); k >= 0; k = g.nextImport(k)) {
+      let edge = g.edge(k);
+      if (edge.path.startsWith(".")) {
+        let file = edge.target;
+        if (g.path(file).endsWith(".test.nx") == false) {
+          if (g.path(file).endsWith(".spec.nx") == false) {
+            if (this.decl.attribute(g, file, this.decl.root(g, file), "Controller") >= 0) {
+              controllers.add(file);
+            }
+          }
+        }
+      }
+    }
+  }
+
   provider(g: SourceGraph, f: int, call: int, out: List<CheckedValue>): int {
     let provider = g.wordAt(f, call);
     let arg = this.decl.single(g, f, g.nodeAt(f, call).left);
     if (arg < 0) { return -1; }
     let config = g.named(g.wordAt(f, arg));
     if (config < 0) { return -1; }
-    if (provider == "provideHttp") {
-      let method = this.decl.find(g, config, this.decl.body(g, config), "configure");
-      if (method < 0) { return -1; }
-      let body = g.nodeAt(config, g.nodeAt(config, method).right).left;
-      if (body < 0) { return -1; }
-      let before = g.nodeAt(config, body).left;
-      if (before >= 0) {
-        let firstStmt = this.decl.single(g, config, before);
-        if (firstStmt < 0) { return -1; }
-        let bindCall = g.nodeAt(config, firstStmt).left;
-        if (g.wordAt(config, bindCall) != "bind") { return -1; }
-        let ip = this.decl.single(g, config, g.nodeAt(config, bindCall).right);
-        if (ip < 0) { return -1; }
-        let host = this.decl.literal(g.wordAt(config, ip));
-        if (host == "") { return -1; }
-        let address = this.ir.text(out, host);
-        this.ir.emit(out, "void", "bind", address, -1);
-      }
-      let stmt = g.nodeAt(config, body).right;
-      if (stmt < 0) { return -1; }
-      let limits = g.nodeAt(config, stmt).left;
-      if (g.wordAt(config, limits) != "limits") { return -1; }
-      let args = new List<int> {};
-      for (let p = g.nodeAt(config, limits).right; p >= 0; p = g.nodeAt(config, p).left) { args.add(g.nodeAt(config, p).right); }
-      if (args.length() != 4) { return -1; }
-      let first = out.length();
-      for (let i = 3; i >= 0; i = i - 1) {
-        let n = this.body.expr(g, config, args[i], first, out);
-        if (n < 0) { return -1; }
-        if (out[n].typeName != "int") { return -1; }
-      }
-      return this.ir.emit(out, "void", "limits", first, -1);
-    }
+    if (provider == "provideHttp") { return this.httpOptions(g, config, "configure", out); }
     if (provider == "providePostgres") {
       let info = this.ir.text(out, this.decl.literal(this.option(g, config, "conninfo")));
       let limit = this.option(g, config, "limit");
@@ -272,8 +310,18 @@ class Application {
     } else {
       let controllers = new List<int> {};
       if (op == "web") {
-        let attr = this.decl.attribute(g, 0, this.decl.root(g, 0), "Application");
-        if (this.module(g, 0, attr, controllers, out, 0) < 0) { return -1; }
+        if (this.api(g)) {
+          this.apiControllers(g, controllers);
+          if (serve >= 0) {
+            let receiver = g.nodeAt(0, serve).left;
+            let config = g.importedFile(0, this.decl.dependency(g, 0, g.wordAt(0, receiver)));
+            if (config < 0) { return -1; }
+            if (this.httpOptions(g, config, g.wordAt(0, serve), out) < 0) { return -1; }
+          }
+        } else {
+          let attr = this.decl.attribute(g, 0, this.decl.root(g, 0), "Application");
+          if (this.module(g, 0, attr, controllers, out, 0) < 0) { return -1; }
+        }
       } else {
         let pair = g.nodeAt(0, g.nodeAt(0, serve).right);
         let target = g.named(this.decl.dependency(g, 0, g.wordAt(0, pair.right)));
@@ -338,7 +386,9 @@ class Application {
             }
           }
           if (g.wordAt(0, stmt.left) == "listen") {
-            if (this.decl.attribute(g, 0, root, "Application") >= 0) {
+            let server = this.api(g);
+            if (this.decl.attribute(g, 0, root, "Application") >= 0) { server = true; }
+            if (server) {
               port = g.wordAt(0, this.decl.single(g, 0, call.right));
               op = "web";
             }
@@ -351,7 +401,19 @@ class Application {
       let last = g.nodeAt(0, g.nodeAt(0, seq).right);
       if (last.kind != NodeKind.Return) { return -1; }
       if (op == "web") {
-        if (g.nodeAt(0, seq).left >= 0) { return -1; }
+        if (g.nodeAt(0, seq).left >= 0) {
+          if (this.api(g) == false) { return -1; }
+          let setup = this.decl.single(g, 0, g.nodeAt(0, seq).left);
+          if (setup < 0) { return -1; }
+          if (g.nodeAt(0, setup).kind != NodeKind.Statement) { return -1; }
+          let invoke = g.nodeAt(0, setup).left;
+          if (g.nodeAt(0, invoke).kind != NodeKind.Invoke) { return -1; }
+          if (g.nodeAt(0, invoke).right >= 0) { return -1; }
+          let receiver = g.nodeAt(0, invoke).left;
+          if (g.nodeAt(0, receiver).kind != NodeKind.Field) { return -1; }
+          if (g.wordAt(0, g.nodeAt(0, receiver).left) != "this") { return -1; }
+          serve = invoke;
+        }
         if (g.wordAt(0, last.left) != "listen") { return -1; }
         let field = g.nodeAt(0, last.left).left;
         if (this.decl.dependency(g, 0, g.wordAt(0, field)) != "HttpServer") { return -1; }

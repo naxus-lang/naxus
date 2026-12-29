@@ -1,0 +1,144 @@
+import { Host } from '../native/host.nx';
+import { Files } from '@naxus/io/files';
+import { Manifest } from './manifest.nx';
+
+// Receipt v2 describes the ABI used by the LLVM backend. Neither the
+// compiler revision nor an absolute checkout path is an ABI requirement.
+class NativeRequirements {
+  constructor(private host: Host, private files: Files, private config: Manifest) {}
+
+  header(): string {
+    return "naxus-native-v2 arm64-apple-macos darwin-macos11 nxi-1 naxus-abi-1";
+  }
+
+  level(data: List<string>, mode: string): string {
+    let fallback = "0";
+    if (mode == "release") { fallback = "2"; }
+    return this.config.get(data, "build." + mode + "/optimization", this.config.get(data, "build/optimization", fallback));
+  }
+
+  line(text: string, prefix: string): string {
+    let lf = this.host.line();
+    let at = text.indexOf(lf + prefix);
+    if (at < 0) { return ""; }
+    let rest = text.substring(at + 1 + prefix.length(), text.length());
+    let end = rest.indexOf(lf);
+    if (end < 0) { return ""; }
+    return rest.substring(0, end);
+  }
+
+  features(list: boolean, map: boolean, json: boolean): string {
+    let result = "core-1";
+    if (list) { result = result + " list-1"; }
+    if (map) { result = result + " map-1"; }
+    if (json) { result = result + " json-1"; }
+    return result;
+  }
+
+  // A missing archive is supported when the SDK can compile the units.
+  available(runtime: string): string {
+    let sdk = this.host.info("sdk", "");
+    let file = sdk + "/runtime/naxus_native_abi.txt";
+    if (this.host.exists(file) == false) { return "missing SDK native ABI description"; }
+    let lf = this.host.line();
+    let supported = lf + this.files.readText(file);
+    let required = this.header() + " " + runtime + " ";
+    let start = required.indexOf(" ") + 1;
+    for (let i = start; i < required.length(); i = i + 1) {
+      if (required.codePointAt(i) == 32) {
+        let name = required.substring(start, i);
+        if (supported.contains(lf + name + lf) == false) { return "unsupported SDK requirement " + name; }
+        start = i + 1;
+      }
+    }
+    if (this.sources(sdk, runtime) == false) {
+      if (this.host.exists(sdk + "/lib/libnaxus_core.a") == false) { return "missing release runtime " + runtime; }
+      if (this.host.exists(sdk + "/lib/libnaxus_core_debug.a") == false) { return "missing debug runtime " + runtime; }
+    }
+    return "";
+  }
+
+  sources(sdk: string, runtime: string): boolean {
+    let sources = this.host.exists(sdk + "/runtime/naxus_rt.c");
+    if (runtime.contains("list-1")) { if (this.host.exists(sdk + "/runtime/naxus_list.c") == false) { sources = false; } }
+    if (runtime.contains("map-1")) { if (this.host.exists(sdk + "/runtime/naxus_map.c") == false) { sources = false; } }
+    if (runtime.contains("json-1")) { if (this.host.exists(sdk + "/runtime/naxus_json.c") == false) { sources = false; } }
+    return sources;
+  }
+
+  // A re-export can bind a method directly to a transitive object. Visit
+  // only this package's normal dependency graph, in manifest order.
+  dependencies(owner: string, state: List<string>, links: string): string {
+    let queue = new List<string> {};
+    queue.add(owner);
+    let seen = "|";
+    let text = "";
+    for (let j = 0; j < queue.length(); j = j + 1) {
+      let prefix = "need/" + queue[j] + ":";
+      for (let i = 0; i < state.length(); i = i + 2) {
+        if (state[i].startsWith(prefix)) {
+          let name = state[i].substring(prefix.length(), state[i].length());
+          if (seen.contains("|" + name + "|") == false) {
+            seen = seen + name + "|";
+            queue.add(name);
+            let kind = "check";
+            if (links.contains(" link " + name + " ")) {
+              if (this.config.get(state, "compiled/" + name, "") == "") { return ""; }
+              kind = "link";
+            }
+            // Each direct pin covers the dependency's own receipt. Include
+            // indirect pins only when its object is referenced by this unit.
+            let include = j == 0;
+            if (kind == "link") { include = true; }
+            if (include) {
+              let pin = this.config.get(state, "locked/" + name, "");
+              let end = pin.indexOf(" ") + 65;
+              if (end < 66) { return ""; }
+              if (pin.length() < end) { return ""; }
+              text = text + "dependency " + kind + " " + name + " " + pin.substring(0, end) + this.host.line();
+            }
+          }
+        }
+      }
+    }
+    if (text == "") { return ""; }
+    let registry = this.config.get(state, "/locked-registry", "");
+    if (registry == "") { registry = "-"; }
+    return text + "registry " + registry + this.host.line();
+  }
+
+  inputs(source: string, data: List<string>, mode: string, runtime: string, links: string): string {
+    let lf = this.host.line();
+    return source + this.header() + lf + "build " + mode + " O" + this.level(data, mode) + lf +
+      "runtime " + runtime + lf + this.dependencies("", data, links);
+  }
+
+  seal(inputs: string, path: string): string {
+    if (this.host.perform("regular", path, "", 0) != 0) { return ""; }
+    let hash = this.host.info("hash", path);
+    if (hash == "") { return ""; }
+    let body = inputs + "object " + hash + this.host.line();
+    return body + "seal " + this.host.info("digest", body) + this.host.line();
+  }
+
+  check(text: string, source: string, path: string, data: List<string>): string {
+    let header = this.line(text, "naxus-native-");
+    if ("naxus-native-" + header != this.header()) { return "incompatible native target or ABI " + header; }
+    let build = this.line(text, "build ");
+    let mode = "debug";
+    if (build.startsWith("release ")) { mode = "release"; }
+    if (build != mode + " O" + this.level(data, mode)) { return "incompatible build settings " + build; }
+    let runtime = this.line(text, "runtime ");
+    if (runtime != this.features(runtime.contains("list-1"), runtime.contains("map-1"), runtime.contains("json-1"))) {
+      return "unsupported runtime features " + runtime;
+    }
+    let problem = this.available(runtime);
+    if (problem != "") { return problem; }
+    let at = text.indexOf(this.host.line() + "object ");
+    if (at < 0) { return "missing native object record"; }
+    let inputs = text.substring(0, at + 1);
+    if (inputs.startsWith(source + this.header() + this.host.line()) == false) { return "source or interface changed"; }
+    if (this.seal(inputs, path) != text) { return "native object or receipt changed"; }
+    return "";
+  }
+}

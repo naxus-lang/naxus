@@ -45,7 +45,9 @@ class EditorSource {
       if (nodes[i].kind == NodeKind.Import) {
         if (nodes[i].left < 0) { return -1; }
         for (let n = nodes[i].left; n >= 0; n = nodes[n].left) {
-          if (g.wordAt(id, nodes[n].right) == owner) {
+          let name = nodes[n].right;
+          if (nodes[name].left >= 0) { name = nodes[name].left; }
+          if (g.wordAt(id, name) == owner) {
             if (selected >= 0) { return -1; }
             selected = i;
           }

@@ -1,6 +1,6 @@
 import { Files } from '@naxus/io/files';
-import { Manifest } from './manifest.nx';
-import { Host } from '../native/host.nx';
+import { Manifest } from 'tooling';
+import { Host } from 'tooling';
 
 class Scaffold {
   constructor(private files: Files, private manifest: Manifest, private host: Host) {}

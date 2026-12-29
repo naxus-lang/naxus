@@ -1,7 +1,7 @@
 import { Session } from '../session/session.nx';
 import { ComponentEvent } from './component-event.nx';
-import { Numbers } from 'compiler/codegen/llvm/numbers';
-import { Manifest } from 'compiler/project/manifest';
+import { Numbers } from 'tooling';
+import { Manifest } from 'tooling';
 import { JsonFields } from '@naxus/io/json-fields';
 
 class Components {

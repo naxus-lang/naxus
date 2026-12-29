@@ -58,6 +58,8 @@ object MethodContract {
       return 0;
     }
     if (result == "void") { return 0; }
+    if (result == "Map:int") { return 0; }
+    if (result == "Map:string") { return 0; }
     if (result.startsWith("List:")) {
       let element = result.substring(5, result.length());
       if (table.listRow(members, element)) { return this.reject("unsupported list of owning records"); }
@@ -100,7 +102,10 @@ object MethodContract {
         if (table.listRow(members, element)) { return this.reject("unsupported list of owning records"); }
         if (table.simple(members, element) == false) { return this.reject("unsupported list parameter " + element); }
       } else {
-        if (param.typeName.startsWith("Object:") == false) {
+        let supported = param.typeName.startsWith("Object:");
+        if (param.typeName == "Map:string") { supported = true; }
+        if (param.typeName == "Map:int") { supported = true; }
+        if (supported == false) {
           if (table.simple(members, param.typeName) == false) { return this.reject("unsupported parameter " + param.typeName); }
         }
       }
@@ -184,7 +189,7 @@ object MethodContract {
     return false;
   }
 
-  // Only locally created objects or lists transfer ownership to the caller.
+  // Only owned objects and collections transfer ownership to the caller.
   transfer(result: int, resultType: string, last: int, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {
     if (out[result].typeName != resultType) { return syntax.fail(nodes, last, "expected " + resultType + " result"); }
     if (resultType.startsWith("Object:")) {
@@ -198,13 +203,23 @@ object MethodContract {
       if (out[owned].op != "object") { return syntax.fail(nodes, last, "expected new local object"); }
       ops.emit(out, resultType, "transfer", owned, -1);
     }
-    if (resultType.startsWith("List:")) {
+    let collection = resultType.startsWith("List:");
+    let constructorOp = "list";
+    let label = "list";
+    if (resultType.startsWith("Map:")) {
+      collection = true;
+      constructorOp = "map:new";
+      label = "map";
+    }
+    if (collection) {
       if (out[result].op.startsWith("invoke:")) { ops.emit(out, resultType, "transfer", result, -1); return result; }
-      if (out[result].op != "load") { return syntax.fail(nodes, last, "expected owned list"); }
+      if (out[result].op != "load") { return syntax.fail(nodes, last, "expected owned " + label); }
       let slot = out[result].left;
-      if (out[slot].op != "local") { return syntax.fail(nodes, last, "cannot return borrowed list"); }
+      if (out[slot].op != "local") { return syntax.fail(nodes, last, "cannot return borrowed " + label); }
       let owned = out[slot].left;
-      if (out[owned].op != "list") { return syntax.fail(nodes, last, "expected new local list"); }
+      if (out[owned].op != constructorOp) {
+        if (out[owned].op.startsWith("invoke:") == false) { return syntax.fail(nodes, last, "expected new local " + label); }
+      }
       ops.emit(out, resultType, "transfer", owned, -1);
     }
     return result;

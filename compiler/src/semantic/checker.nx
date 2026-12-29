@@ -127,6 +127,7 @@ class Checker {
     let field = this.word(source, tokens[receiver.token]);
     let target = this.injected(graph, 0, tokens, nodes, members, field);
     if (target < 0) { return true; }
+    if (graph.path(target).endsWith(".nxi")) { return true; }
     let service = graph.nodes(target);
     for (let i = 0; i < service.length(); i = i + 1) {
       if (service[i].kind == NodeKind.Method) {

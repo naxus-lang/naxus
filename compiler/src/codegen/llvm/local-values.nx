@@ -1,5 +1,5 @@
 import { ConstantLoops } from './constant-loops.nx';
-import { Numbers } from './numbers.nx';
+import { Numbers } from 'tooling';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 

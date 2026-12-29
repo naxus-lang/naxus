@@ -1,7 +1,7 @@
 import { Process } from '@naxus/process/process';
 import { UseInterceptor } from '@naxus/di/use-interceptor';
-import { Errors } from '../../diagnostic/errors.nx';
-import { Host } from '../../native/host.nx';
+import { Errors } from 'tooling';
+import { Host } from 'tooling';
 import { ProjectCli } from '../project-cli.nx';
 import { SyntaxCache } from '../../source/syntax-cache.nx';
 import { Token } from '../../syntax/lexer/token.nx';

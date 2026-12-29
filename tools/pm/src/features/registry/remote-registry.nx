@@ -1,6 +1,6 @@
-import { Host } from 'compiler/native/host';
-import { Workspace } from 'compiler/project/workspace';
-import { Versions } from 'compiler/project/versions';
+import { Host } from 'tooling';
+import { Workspace } from 'tooling';
+import { Versions } from 'tooling';
 import { Files } from '@naxus/io/files';
 
 // A private mirror per invocation. Only verified selections reach the package store.
@@ -42,6 +42,13 @@ class RemoteRegistry {
     return true;
   }
 
+  companion(path: string, api: string): boolean {
+    if (path == api) { return true; }
+    if (path == api + ".o") { return true; }
+    if (path == api + ".inputs") { return true; }
+    return false;
+  }
+
   allowed(path: string): boolean {
     if (path == "naxus.toml") { return true; }
     if (path == "src") { return true; }
@@ -68,6 +75,10 @@ class RemoteRegistry {
   fetch(url: string, root: string, name: string, version: string): boolean {
     let base = url + "/v1/" + name;
     let dir = root + "/" + name + "/" + version;
+    let local = name.substring(name.indexOf("/") + 1, name.length());
+    let api = local + ".nxi";
+    let companions = 0;
+    let source = false;
     let file = dir + ".files";
     if (this.host.exists(file)) { return true; }
     if (this.host.perform("tree", root, name + "/" + version, 1) != 0) { return false; }
@@ -84,7 +95,14 @@ class RemoteRegistry {
         let path = row.substring(space + 1, row.length());
         count = count + 1;
         if (count > 4096) { return false; }
-        if (this.allowed(path) == false) { return false; }
+        if (this.companion(path, api)) {
+          if (hash == "-") { return false; }
+          companions = companions + 1;
+        } else {
+          if (this.allowed(path) == false) { return false; }
+          if (path != "naxus.toml") { source = true; }
+        }
+        if (source) { if (companions > 0) { return false; } }
         let dest = dir + "/" + path;
         if (this.host.perform("absent", dest, "", 0) != 0) { return false; }
         if (hash == "-") {
@@ -104,20 +122,27 @@ class RemoteRegistry {
     }
     if (start != text.length()) { return false; }
     if (this.host.perform("file", dir + "/naxus.toml", "", 0) != 0) { return false; }
-    if (this.host.perform("directory", dir + "/src", "", 0) != 0) { return false; }
-    return true;
+    // The shared package graph checks hashes, pairing and resolved pins.
+    // Never accept a partial native set as a source-only package.
+    if (source) {
+      if (this.host.perform("directory", dir + "/src", "", 0) != 0) { return false; }
+      return true;
+    }
+    if (companions != 3) { return false; }
+    return this.files.readText(dir + "/" + api + ".inputs").contains(this.host.line() + "naxus-native-");
   }
 
-  collect(root: string, path: string, rows: List<string>): boolean {
-    if (this.allowed(path) == false) { return false; }
+  collect(root: string, path: string, rows: List<string>, api: string): boolean {
+    if (this.allowed(path) == false) { if (this.companion(path, api) == false) { return false; } }
     if (rows.length() >= 4096) { return false; }
     let file = root + "/" + path;
     if (this.host.perform("directory", file, "", 0) == 0) {
+      if (this.companion(path, api)) { return false; }
       rows.add("- " + path);
       let entries = this.files.list(file);
       for (let i = 0; i < entries.length(); i = i + 1) {
         if (entries[i].isSymlink) { return false; }
-        if (this.collect(root, path + "/" + entries[i].name, rows) == false) { return false; }
+        if (this.collect(root, path + "/" + entries[i].name, rows, api) == false) { return false; }
       }
     } else {
       let hash = this.host.info("hash", file);
@@ -127,10 +152,17 @@ class RemoteRegistry {
     return true;
   }
 
-  publish(url: string, name: string, version: string, root: string): boolean {
+  publish(url: string, name: string, version: string, root: string, binary: boolean): boolean {
     let rows = new List<string> {};
-    if (this.collect(root, "naxus.toml", rows) == false) { return false; }
-    if (this.collect(root, "src", rows) == false) { return false; }
+    let api = name + ".nxi";
+    if (this.collect(root, "naxus.toml", rows, api) == false) { return false; }
+    if (binary) {
+      if (this.collect(root, api, rows, api) == false) { return false; }
+      if (this.collect(root, api + ".inputs", rows, api) == false) { return false; }
+      if (this.collect(root, api + ".o", rows, api) == false) { return false; }
+    } else {
+      if (this.collect(root, "src", rows, api) == false) { return false; }
+    }
     let base = url + "/v1/" + name;
     let text = "";
     for (let i = 0; i < rows.length(); i = i + 1) {

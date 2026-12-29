@@ -329,6 +329,12 @@ class ObjectMethods {
 
   // The entry method is checked by the driver after its helpers are available.
   readMethods(graph: SourceGraph, signatures: SignatureIndex, cache: CheckedBodies, id: int, owner: string, members: List<Member>, values: List<CheckedValue>, entryIndex: int, requested: boolean): boolean {
+    return this.readBodies(graph, signatures, cache, id, owner, members, values, entryIndex, requested, "");
+  }
+
+  // Module exports request body checks before there is an application to
+  // inject the service. Only the application selects the recovery handlers.
+  readBodies(graph: SourceGraph, signatures: SignatureIndex, cache: CheckedBodies, id: int, owner: string, members: List<Member>, values: List<CheckedValue>, entryIndex: int, requested: boolean, modulePackages: string): boolean {
     let category = graph.nodeAt(id, graph.declarationRoot(id)).kind;
     let reusable = entryIndex < 0;
     if (category == NodeKind.Decorated) { reusable = false; }
@@ -352,10 +358,17 @@ class ObjectMethods {
       let attrs = nodes[root].left;
       if (attrs >= 0) {
         let attr = nodes[nodes[attrs].right];
-        if (this.bindings.word(source, tokens, attr) == "Interceptor") {
-          for (let k = 0; k < members.length(); k = k + 1) {
-            if (members[k].owner == "recover") {
-              if (members[k].typeName == owner) { root = nodes[root].right; }
+        let decorator = this.bindings.word(source, tokens, attr);
+        if (modulePackages != "") {
+          if (graph.standard(id, decorator, modulePackages + "/@naxus/di/") == "Interceptor") {
+            root = nodes[root].right;
+          }
+        } else {
+          if (decorator == "Interceptor") {
+            for (let k = 0; k < members.length(); k = k + 1) {
+              if (members[k].owner == "recover") {
+                if (members[k].typeName == owner) { root = nodes[root].right; }
+              }
             }
           }
         }
@@ -383,8 +396,10 @@ class ObjectMethods {
     if (service) {
       if (category == NodeKind.Decorated) {
         if (entryIndex < 0) {
-          if (requestScope == "") {
-            if (this.injected(members, owner) == false) { return true; }
+          if (modulePackages == "") {
+            if (requestScope == "") {
+              if (this.injected(members, owner) == false) { return true; }
+            }
           }
         }
       }
@@ -602,6 +617,18 @@ class ObjectMethods {
           if (restored) { cache.record(id, row, true); }
         }
       }
+    }
+    if (graph.path(id).endsWith(".nxi")) {
+      for (let j = signatureStart; j < members.length(); j = j + 1) {
+        let method = members[j];
+        if (method.owner.startsWith(owner + ".")) {
+          if (method.name.startsWith("$")) {
+            let symbol = method.owner.substring(7, method.owner.length()) + method.name;
+            values.add(new CheckedValue { binary: BinaryOp.None, typeName: method.typeName, op: "library:" + symbol, left: -1, right: -1 });
+          }
+        }
+      }
+      restored = true;
     }
     if (restored == false) {
       let tokenWords = graph.tokenWords(id, 96);

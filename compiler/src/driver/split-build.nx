@@ -1,5 +1,5 @@
-import { Host } from '../native/host.nx';
-import { Numbers } from '../codegen/llvm/numbers.nx';
+import { Host } from 'tooling';
+import { Numbers } from 'tooling';
 import { Emitter } from '../codegen/llvm/emitter.nx';
 import { BodyEmitter } from '../codegen/llvm/body-emitter.nx';
 import { CheckedValue } from '../ir/checked-value.nx';

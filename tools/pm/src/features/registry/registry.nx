@@ -1,16 +1,16 @@
 import { RemoteRegistry } from './remote-registry.nx';
 import { Path } from '@naxus/path/path';
 import { Files } from '@naxus/io/files';
-import { Host } from 'compiler/native/host';
-import { Versions } from 'compiler/project/versions';
-import { Manifest } from 'compiler/project/manifest';
-import { PackageStore } from 'compiler/project/package-store';
+import { Host } from 'tooling';
+import { Versions } from 'tooling';
+import { Manifest } from 'tooling';
+import { PackageGraph, PackageStore } from 'tooling';
 import { PackageImporter } from '../install/package-importer.nx';
 
 // Local registries use a stable identity and pre-provisioned writable namespaces.
 class Registry {
   constructor(private remote: RemoteRegistry, private config: Manifest, private host: Host, private files: Files, private paths: Path,
-              private versions: Versions, private importer: PackageImporter, private store: PackageStore) {}
+              private versions: Versions, private importer: PackageImporter, private store: PackageStore, private graph: PackageGraph) {}
 
   open(root: string, url: string): string {
     return this.remote.open(root, url);
@@ -24,6 +24,37 @@ class Registry {
     if (id.endsWith(this.host.line())) { id = this.config.trim(id.substring(0, id.length() - 1)); }
     if (this.config.validName(id) == false) { return ""; }
     return id;
+  }
+
+  // Use the same build selection for a local and a remote registry.
+  // Validate against the staged files before making this version visible.
+  interfaceFiles(root: string, data: List<string>, temp: string, name: string): boolean {
+    let members = new List<string> {};
+    if (this.graph.locate(root, data, members) == false) { return false; }
+    let storage = this.config.storage(data);
+    for (let i = 0; i < 2; i = i + 1) {
+      let mode = "release";
+      if (i == 1) { mode = "debug"; }
+      let folder = this.config.profile(data, mode);
+      let source = storage + "/" + folder + "/" + name + ".nxi";
+      if (this.host.perform("absent", source, "", 0) != 0) {
+        if (this.host.perform("tree", storage, folder, 0) != 0) { return false; }
+        if (this.store.verifyPair(root, source, true) == false) { return false; }
+        let output = temp + "/" + name + ".nxi";
+        this.importer.copyFile(source, output);
+        this.importer.copyFile(source + ".inputs", output + ".inputs");
+        if (this.store.binary(source)) {
+          let locked = new List<string> {};
+          if (this.config.read(root, locked) == false) { return false; }
+          if (this.graph.resolve(root, locked, false) == false) { return false; }
+          let conflict = this.store.resolved(output, "", locked, mode);
+          if (conflict != "") { console.log("NX2613", name, conflict); return false; }
+          this.importer.copyFile(source + ".o", output + ".o");
+        }
+        return true;
+      }
+    }
+    return true;
   }
 
   publish(root: string, args: List<string>): int {
@@ -50,23 +81,35 @@ class Registry {
     if (this.host.perform("absent", dest, "", 0) != 0) { console.log("version already published", version); return 1; }
     let src = root + "/src";
     if ((dir + "/").startsWith(src + "/")) { return 1; }
-    if (this.host.perform("directory", src, "", 0) != 0) { return 1; }
     let manifest = root + "/naxus.toml";
     if (this.paths.canonical(manifest) != manifest) { return 1; }
-    let hash = this.store.digest(src, 0);
-    if (hash == "") { return 1; }
     let stage = dir;
     if (network == false) { stage = this.host.info("stage", dir); }
     if (stage == "") { console.log("cannot write registry", name); return 1; }
     let temp = stage + "/package";
     this.files.createDirectory(temp);
-    this.files.createDirectory(temp + "/src");
     this.importer.copyFile(manifest, temp + "/naxus.toml");
-    if (this.importer.copyTree(src, temp + "/src", 0) == false) { return 1; }
-    if (this.store.digest(temp + "/src", 0) != hash) { return 1; }
+    let api = temp + "/" + name + ".nxi";
+    if (this.interfaceFiles(root, data, temp, name) == false) {
+      console.log("NX2613 public definition mismatch", name, version);
+      return 1;
+    }
+    let binary = this.store.binary(api);
+    if (binary == false) {
+      if (this.host.perform("directory", src, "", 0) != 0) { return 1; }
+      let hash = this.store.digest(src, 0);
+      if (hash == "") { return 1; }
+      this.files.createDirectory(temp + "/src");
+      if (this.importer.copyTree(src, temp + "/src", 0) == false) { return 1; }
+      if (this.store.digest(temp + "/src", 0) != hash) { return 1; }
+    }
     if (this.host.info("hash", manifest) != this.host.info("hash", temp + "/naxus.toml")) { return 1; }
+    if (this.store.paired(temp, api) == false) {
+      console.log("NX2613 public definition mismatch", name, version);
+      return 1;
+    }
     if (network) {
-      if (this.remote.publish(args[2], name, version, temp) == false) {
+      if (this.remote.publish(args[2], name, version, temp, binary) == false) {
         console.log("registry upload failed", name, version);
         return 1;
       }

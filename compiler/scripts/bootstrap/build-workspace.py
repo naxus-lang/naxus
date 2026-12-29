@@ -51,6 +51,7 @@ def build(seed, destination, server):
         SDK["build_editor"](work, sdk)
         SDK["build_daemon"](work, sdk)
         SDK["build_tools"](sdk)
+        shutil.copytree(COMPILER / "templates", sdk / "templates", dirs_exist_ok=True)
         SDK["checksums"](sdk)
         sdk.rename(destination)
 

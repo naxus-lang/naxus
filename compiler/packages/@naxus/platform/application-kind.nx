@@ -1,0 +1,6 @@
+enum ApplicationKind {
+  Web;
+  Api;
+  Desktop;
+  Cli;
+}

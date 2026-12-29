@@ -2,7 +2,7 @@ import { FrontEnd } from '../driver/front-end.nx';
 import { SyntaxCache } from '../source/syntax-cache.nx';
 import { Node } from '../syntax/ast/node.nx';
 import { Token } from '../syntax/lexer/token.nx';
-import { Manifest } from '../project/manifest.nx';
+import { Manifest } from 'tooling';
 import { CheckedValue } from '../ir/checked-value.nx';
 import { EditorInput } from '../analysis/editor-input.nx';
 import { Path } from '@naxus/path/path';

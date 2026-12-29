@@ -1,3 +1,5 @@
+import { PublicMember } from '../source/public-member.nx';
+import { PublicRoute } from '../source/public-route.nx';
 import { ResolvedCall } from '../source/resolved-call.nx';
 import { MemberLocation } from '../source/member-location.nx';
 import { RouteTarget } from '../source/route-target.nx';
@@ -20,6 +22,7 @@ class CheckerTest {
   position() {
     let graph = new SourceGraph {
       entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
+      publicMembers: new List<PublicMember> {}, directLimits: 0, publications: new List<PublicRoute> {}, checkedBodies: new List<int> {}, injections: new List<int> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
@@ -46,6 +49,7 @@ class CheckerTest {
   foldedReference() {
     let graph = new SourceGraph {
       entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
+      publicMembers: new List<PublicMember> {}, directLimits: 0, publications: new List<PublicRoute> {}, checkedBodies: new List<int> {}, injections: new List<int> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},

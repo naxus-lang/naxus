@@ -23,6 +23,21 @@ keeps unresolved candidates separate from selected calls. Run
 `python3 -B compiler/scripts/bootstrap/test-resolved-calls.py "$DEST"` from
 the repository root with a self-built SDK.
 
+[ModuleCheck](../driver/module-check.nx) completes missing public receivers
+in a separate instruction stream. ApplicationLimits propagates selected calls
+before [PublicDefinition](../source/public-definition.nx) records the inferred
+and effective bounds per export and declaration. The writer and verifier
+consume the same checked items. From the repository root, run
+
+```sh
+python3 -B compiler/scripts/bootstrap/test-public-condition-structure.py
+python3 -B compiler/scripts/bootstrap/test-public-conditions.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-public-condition-probe.py "$DEST"
+```
+
+The probe builds a temporary compiler to compare the items before rendering
+and to verify that a one-sided change is detected.
+
 [MethodContract](body/method-contract.nx) resolves the declaration, binds
 parameters and checks or infers the return type. [BindingPattern](body/binding-pattern.nx)
 validates destructuring, [MatchArms](body/match-arms.nx) checks coverage, and

@@ -1,3 +1,3 @@
 // A verified interface can describe the same declaration on several routes.
 // Pair the original declaration node with its section and exact name offset.
-struct MemberLocation { file: int; node: int; section: int; offset: int; }
+struct MemberLocation { file: int; node: int; path: string; section: int; offset: int; }

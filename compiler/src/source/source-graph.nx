@@ -1,3 +1,5 @@
+import { PublicMember } from './public-member.nx';
+import { PublicRoute } from './public-route.nx';
 import { ResolvedCall } from './resolved-call.nx';
 import { MemberLocation } from './member-location.nx';
 import { RouteTarget } from './route-target.nx';
@@ -13,6 +15,7 @@ object SourceGraph {
   setEntry(node: int): void { this.entryMethod = node; }
   entry(): int { return this.entryMethod; }
 
+  private directLimits: int;
   private calls: List<ResolvedCall>;
   private locations: List<MemberLocation>;
 
@@ -55,7 +58,7 @@ object SourceGraph {
 
   directUse(file: int, caller: int, site: int, binding: int): void {
     let edge = this.edge(binding);
-    this.constrainMethod(file, caller, edge.available);
+    this.directLimits = 1;
     this.calls.add(new ResolvedCall { file: file, caller: caller, site: site,
       receiver: edge.declaration, method: -1, binding: binding });
   }
@@ -73,8 +76,8 @@ object SourceGraph {
     for (let i = 0; i < pending.length(); i = i + 1) { this.calls.add(pending[i]); }
   }
 
-  memberLocation(file: int, node: int, section: int, offset: int): void {
-    this.locations.add(new MemberLocation { file: file, node: node, section: section, offset: offset });
+  memberLocation(file: int, node: int, section: int, offset: int, path: string): void {
+    this.locations.add(new MemberLocation { file: file, node: node, path: path, section: section, offset: offset });
   }
 
   memberOffset(file: int, node: int, binding: int): int {
@@ -82,7 +85,9 @@ object SourceGraph {
     for (let i = this.locations.length() - 1; i >= 0; i = i - 1) {
       let location = this.locations[i];
       if (location.file == file) {
-        if (location.node == node) { if (location.section == section) { return location.offset; } }
+        if (location.path == this.edges[binding].definition) {
+          if (location.node == node) { if (location.section == section) { return location.offset; } }
+        }
       }
     }
     return -1;
@@ -91,7 +96,10 @@ object SourceGraph {
   // Sparse (file, declaration node, application mask) entries. Keep
   // overloads separate even when they have the same public spelling.
   private methodLimits: List<int>;
-  hasMethodLimits(): boolean { return this.methodLimits.length() > 0; }
+  hasMethodLimits(): boolean {
+    if (this.methodLimits.length() > 0) { return true; }
+    return this.directLimits != 0;
+  }
   methodLimit(file: int, node: int): int {
     for (let i = 0; i < this.methodLimits.length(); i = i + 3) {
       if (this.methodLimits[i] == file) {
@@ -116,6 +124,80 @@ object SourceGraph {
     this.methodLimits.add(node);
     this.methodLimits.add(mask);
     return true;
+  }
+
+  // Only a complete receiver can supply the selected calls of a public
+  // declaration. A partially loaded application may have complete imports.
+  private checkedBodies: List<int>;
+  checkedBody(file: int): boolean {
+    if (file >= this.checkedBodies.length()) { return false; }
+    return this.checkedBodies[file] == 1;
+  }
+  finishBody(file: int): boolean {
+    if (this.publications.length() == 0) { return false; }
+    for (; this.checkedBodies.length() <= file;) { this.checkedBodies.add(0); }
+    this.checkedBodies[file] = 1;
+    return true;
+  }
+
+  // Constructor inference is independent of the author's annotation.
+  private injections: List<int>;
+  injection(file: int): int {
+    if (file >= this.injections.length()) { return 15; }
+    return this.injections[file];
+  }
+  restrictInjection(file: int, mask: int): void {
+    for (; this.injections.length() <= file;) { this.injections.add(15); }
+    this.injections[file] = mask;
+  }
+
+  private publications: List<PublicRoute>;
+  publicationCount(): int { return this.publications.length(); }
+  publication(index: int): PublicRoute { return this.publications[index]; }
+  expose(route: PublicRoute): int {
+    this.publications.add(route);
+    return this.publications.length() - 1;
+  }
+  publicIndex(entry: int, key: string): int {
+    for (let i = 0; i < this.publications.length(); i = i + 1) {
+      if (this.publications[i].entry == entry) {
+        if (this.publications[i].key == key) { return i; }
+      }
+    }
+    return -1;
+  }
+
+  // Populate only after call-site propagation. Do not let an unverified
+  // section or the first import of a declaration fix every other route.
+  private publicMembers: List<PublicMember>;
+  confirmMember(publication: int, node: int, inferred: int): void {
+    let route = this.publications[publication];
+    this.publicMembers.add(new PublicMember { publication: publication, node: node,
+      inferred: inferred, effective: route.available & inferred });
+  }
+  publicMember(index: int): PublicMember { return this.publicMembers[index]; }
+  publicMemberIndex(publication: int, node: int): int {
+    for (let i = this.publicMembers.length() - 1; i >= 0; i = i - 1) {
+      if (this.publicMembers[i].publication == publication) {
+        if (this.publicMembers[i].node == node) { return i; }
+      }
+    }
+    return -1;
+  }
+
+  // Bind source locations only after comparison, in dependency order.
+  // A re-export prefers a verified location on the original declaration.
+  locatePublication(index: int, path: string, offset: int): void {
+    let original = this.edges[this.publications[index].edge];
+    if (original.definition != "") { path = original.definition; offset = original.offset; }
+    for (let i = 0; i < this.edges.length(); i = i + 1) {
+      let edge = this.edges[i];
+      if (edge.publication == index) {
+        this.edges[i] = new ImportEdge { origin: edge.origin, target: edge.target, path: edge.path, name: edge.name,
+          start: edge.start, end: edge.end, declaration: edge.declaration, available: edge.available,
+          publication: index, definition: path, offset: offset };
+      }
+    }
   }
 
   private paths: List<string>;
@@ -444,6 +526,7 @@ object SourceGraph {
   // A directory may gain its first file without any prior edge changing.
   // Distinct spellings of the same file need fresh resolution as well.
   directInputs(): boolean {
+    if (this.publicationCount() > 0) { return false; }
     if (this.inputs.length() != this.paths.length()) { return false; }
     for (let e = 0; e < this.edges.length(); e = e + 1) {
       if (this.edges[e].definition != "") { return false; }
@@ -658,7 +741,7 @@ object SourceGraph {
   }
 
   connect(origin: int, target: int, path: string, name: string, start: int, end: int): boolean {
-    return this.bind(origin, target, path, name, name, start, end, 15, "", -1);
+    return this.bind(origin, target, path, name, name, start, end, 15, "", -1, -1);
   }
 
   localName(index: int): string {
@@ -667,7 +750,7 @@ object SourceGraph {
     return edge.name;
   }
 
-  bind(origin: int, target: int, path: string, name: string, binding: string, start: int, end: int, available: int, definition: string, offset: int): boolean {
+  bind(origin: int, target: int, path: string, name: string, binding: string, start: int, end: int, available: int, definition: string, offset: int, publication: int): boolean {
     let selected = -1;
     if (name == "*") {
       // Wildcards retain the first declaration of the target in source order.
@@ -710,7 +793,7 @@ object SourceGraph {
     let index = this.edges.length();
     let previous = this.lastImports[origin];
     this.rememberKey(this.importIndex, this.bucket(this.declarations[selected].name, origin), index);
-    this.edges.add(new ImportEdge { origin: origin, target: target, path: path, name: binding, start: start, end: end, declaration: selected, available: available & this.declarations[selected].available, definition: definition, offset: offset });
+    this.edges.add(new ImportEdge { origin: origin, target: target, path: path, name: binding, start: start, end: end, declaration: selected, available: available & this.declarations[selected].available, publication: publication, definition: definition, offset: offset });
     this.nextImports.add(-1);
     if (previous < 0) { this.firstImports[origin] = index; }
     else { this.nextImports[previous] = index; }

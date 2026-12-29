@@ -1,11 +1,11 @@
-import { Host } from 'tooling';
+import { Host, Numbers } from 'tooling';
 import { Manifest } from 'tooling';
 import { SourceGraph } from '../source/source-graph.nx';
 import { DependencyImpact } from './dependency-impact.nx';
 import { IrCache } from './ir-cache.nx';
 
 class SourceFingerprint {
-  constructor(private host: Host, private config: Manifest, private cache: IrCache, private impact: DependencyImpact) {}
+  constructor(private numbers: Numbers, private host: Host, private config: Manifest, private cache: IrCache, private impact: DependencyImpact) {}
 
   // Bound copying when a project has many small feature files.
   join(records: List<string>, start: int, end: int): string {
@@ -21,6 +21,11 @@ class SourceFingerprint {
     key = this.host.info("digest", "imports-v1" + key + packages);
     key = this.host.info("digest", key + this.config.get(options, "/mode", "debug"));
     for (let k = 0; k < options.length(); k = k + 2) {
+      // The virtual native tree omits conditions. A source mirror may
+      // likewise change only its interface. Neither may reuse prior IR.
+      if (options[k].startsWith("/definition/")) {
+        key = this.host.info("digest", key + this.host.info("hash", options[k + 1]));
+      }
       if (options[k].startsWith("/") == false) {
         key = this.host.info("digest", key + options[k]);
         key = this.host.info("digest", key + options[k + 1]);
@@ -39,7 +44,14 @@ class SourceFingerprint {
       if (body == "") { return ""; }
       // Resolution may change without a source edit (directory imports, symlinks).
       for (let e = graph.firstImport(j); e >= 0; e = graph.nextImport(e)) {
-        body = this.host.info("digest", body + paths[graph.edge(e).target]);
+        let edge = graph.edge(e);
+        body = this.host.info("digest", body + paths[edge.target]);
+        // A re-export bypasses its module entry in the import graph.
+        // Include that route in the caller row, not every receiver row.
+        if (edge.publication >= 0) {
+          let route = graph.publication(edge.publication);
+          body = this.host.info("digest", body + route.key + ":" + this.numbers.decimal(route.available));
+        }
       }
       records.add(paths[j] + body);
     }

@@ -1,3 +1,5 @@
+import { DefinitionStatus } from '../source/definition-status.nx';
+import { CheckedBodies } from '../semantic/body/checked-bodies.nx';
 import { PackageImports } from '../source/package-imports.nx';
 import { ModuleMethods } from '../semantic/body/module-methods.nx';
 import { ApplicationLimits } from '../semantic/effects/application-limits.nx';
@@ -21,12 +23,14 @@ class ModuleCheck {
     let modules = new List<int> {};
     let keys = new List<string> {};
     let edges = new List<int> {};
-    let limits = new List<int> {};
-    if (this.modules.collect(graph, 0, attr, "", paths, modules, keys, edges, limits, masks, 15, packages) == false) { return false; }
-    // Report an invalid public signature before errors inside its body.
-    let positions = new List<int> {};
-    let text = this.definitions.render(graph, keys, edges, limits, options, positions);
-    if (text == "") { console.log("cannot describe public declaration", graph.path(0)); return false; }
+    let parents = new List<int> {};
+    if (this.modules.collect(graph, 0, attr, "", paths, modules, keys, edges, parents, masks, 15, packages) == false) { return false; }
+    let first = graph.publicationCount();
+    this.modules.expose(graph, 0, keys, edges, parents, masks);
+    if (this.definitions.signatures(graph, keys, edges, options) == false) {
+      console.log("cannot describe public declaration", graph.path(0));
+      return false;
+    }
     let local = this.imports.localSources(graph, options);
     let owned = new List<int> {};
     for (let i = 0; i < edges.length(); i = i + 1) {
@@ -34,17 +38,48 @@ class ModuleCheck {
     }
     let exports = new List<string> {};
     if (this.methods.check(graph, packages, owned, exports, values) == false) { this.renderer.render(graph); return false; }
-    if (this.limitsCheck.check(graph, true) == false) { this.renderer.render(graph); return false; }
-    // Source mirrors are verified by the loader against the declarations.
-    // Only source-free packages currently serialize transitive call limits.
-    let nativeStatus = this.signatures.distribution(graph, local, edges);
-    if (nativeStatus > 0) {
-      if (graph.hasMethodLimits()) {
-        let updated = new List<int> {};
-        text = this.definitions.render(graph, keys, edges, limits, options, updated);
-        if (text == "") { console.log("incompatible method availability", graph.path(0)); return false; }
-      }
+    let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
+    if (this.complete(graph, packages, options, cache, true) == false) { return false; }
+    let positions = new List<int> {};
+    let text = this.definitions.render(graph, first, graph.publicationCount(), options, positions, "");
+    if (text == "") { console.log("incompatible method availability", graph.path(0)); return false; }
+    return this.package(graph, options, local, edges, exports, text, publish, output);
+  }
+
+  // All request kinds use the same selected calls and postorder route
+  // groups. No query graph or validation stream can publish artifacts.
+  complete(graph: SourceGraph, packages: string, options: List<string>, cache: CheckedBodies, library: boolean): boolean {
+    if (graph.publicationCount() > 0) {
+      if (this.methods.complete(graph, packages, cache) == false) { this.renderer.render(graph); return false; }
     }
+    this.limitsCheck.check(graph);
+    this.definitions.freeze(graph);
+    let first = 0;
+    for (; first < graph.publicationCount();) {
+      let entry = graph.publication(first).entry;
+      let end = first + 1;
+      let same = true;
+      for (; same;) {
+        same = false;
+        if (end < graph.publicationCount()) {
+          if (graph.publication(end).entry == entry) { same = true; end = end + 1; }
+        }
+      }
+      if (entry > 0) {
+        let status = this.definitions.verify(graph, first, end, options, packages);
+        if (status == DefinitionStatus.Mismatch) { return false; }
+      }
+      first = end;
+    }
+    if (library == false) {
+      if (this.limitsCheck.diagnose(graph) == false) { this.renderer.render(graph); return false; }
+    }
+    return true;
+  }
+
+  package(graph: SourceGraph, options: List<string>, local: List<int>, edges: List<int>, exports: List<string>,
+          text: string, publish: boolean, output: CheckedModule): boolean {
+    let nativeStatus = this.signatures.distribution(graph, local, edges);
     if (publish) {
       for (let f = 0; f < graph.size(); f = f + 1) {
         if (local[f] == 1) {

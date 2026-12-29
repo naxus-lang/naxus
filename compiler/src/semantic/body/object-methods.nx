@@ -68,6 +68,7 @@ class ObjectMethods {
               shared.copy(graph, edge.target, item.name, owner, members, values);
               // Other callers reconstruct ordinary, receiver-local signatures.
               signatures.mark(edge.target, owner, 0);
+              graph.finishBody(edge.target);
               reused = true;
             }
           }
@@ -644,6 +645,7 @@ class ObjectMethods {
       }
     }
     if (this.publish(owner, members, signatureStart, values) == false) { return false; }
+    graph.finishBody(id);
     if (values.length() > beforeMethods) {
       signatures.save(id, owner, inferred, members, signatureStart, reusable);
     }

@@ -13,9 +13,8 @@ class ApplicationLimits {
     return allowed;
   }
 
-  check(g: SourceGraph, publish: boolean): boolean {
-    if (g.hasMethodLimits() == false) { return true; }
-    let changed = true;
+  check(g: SourceGraph): void {
+    let changed = g.hasMethodLimits();
     for (; changed;) {
       changed = false;
       for (let i = 0; i < g.callCount(); i = i + 1) {
@@ -23,7 +22,22 @@ class ApplicationLimits {
         if (g.constrainMethod(use.file, use.caller, this.limit(g, i))) { changed = true; }
       }
     }
-    if (publish) { return true; }
+  }
+
+  selected(g: SourceGraph, index: int): int {
+    let use = g.call(index);
+    if (use.binding >= 0) {
+      let route = g.edge(use.binding).publication;
+      if (route >= 0) {
+        let member = g.publicMemberIndex(route, use.method);
+        if (member >= 0) { return g.publicMember(member).effective; }
+      }
+    }
+    return this.limit(g, index);
+  }
+
+  diagnose(g: SourceGraph): boolean {
+    if (g.hasMethodLimits() == false) { return true; }
     let entry = g.entry();
     if (entry < 0) { return true; }
     let app = 8;
@@ -44,7 +58,7 @@ class ApplicationLimits {
       let use = g.call(i);
       if (use.file == 0) {
         if (use.caller == entry) {
-          if ((this.limit(g, i) & app) == 0) {
+          if ((this.selected(g, i) & app) == 0) {
             let name = g.spelling(use.receiver);
             if (use.binding >= 0) { name = g.edge(use.binding).path + "/" + name; }
             path = name;

@@ -1,0 +1,8 @@
+// The same overload may be exported on several routes. The body contributes
+// its own inferred bound, independently of the type and route restrictions.
+struct PublicMember {
+  publication: int;
+  node: int;
+  inferred: int;
+  effective: int;
+}

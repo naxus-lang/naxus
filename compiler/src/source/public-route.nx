@@ -1,0 +1,13 @@
+// A public path and an original declaration are independent identities.
+// The type limit is the intersection of declaration, parent routes and
+// constructor dependencies. Method limits are keyed by declaration node.
+// Native sections have no source entry or exporting import in this graph.
+struct PublicRoute {
+  entry: int;
+  key: string;
+  edge: int;
+  declared: int;
+  inherited: int;
+  inferred: int;
+  available: int;
+}

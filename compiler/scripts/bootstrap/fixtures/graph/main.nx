@@ -1,3 +1,5 @@
+import { PublicMember } from './public-member.nx';
+import { PublicRoute } from './public-route.nx';
 import { ResolvedCall } from './resolved-call.nx';
 import { MemberLocation } from './member-location.nx';
 import { RouteTarget } from './route-target.nx';
@@ -11,6 +13,7 @@ class App {
   run() {
     let graph = new SourceGraph {
       entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
+      publicMembers: new List<PublicMember> {}, directLimits: 0, publications: new List<PublicRoute> {}, checkedBodies: new List<int> {}, injections: new List<int> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", desktopPackages: "", jsPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},

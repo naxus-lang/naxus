@@ -1,5 +1,4 @@
 import { NativeInterface } from './native-interface.nx';
-import { PublicDefinition } from './public-definition.nx';
 import { ApplicationCalls } from './application-calls.nx';
 import { Availability } from './availability.nx';
 import { PublicModules } from './public-modules.nx';
@@ -19,7 +18,7 @@ import { Declaration } from './declaration.nx';
 import { SourceGraph } from './source-graph.nx';
 
 class Loader {
-  constructor(private interfaces: NativeInterface, private calls: ApplicationCalls, private definitions: PublicDefinition, private availability: Availability, private modules: PublicModules, private targets: ModuleTarget, private renderer: DiagnosticRenderer, private imports: PackageImports, private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser) {}
+  constructor(private interfaces: NativeInterface, private calls: ApplicationCalls, private availability: Availability, private modules: PublicModules, private targets: ModuleTarget, private renderer: DiagnosticRenderer, private imports: PackageImports, private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser) {}
 
   declareType(graph: SourceGraph, id: int, source: string, token: Token, options: List<string>): boolean {
     let name = source.substring(token.start, token.end);
@@ -301,7 +300,7 @@ class Loader {
                   if (child < 0) { return -1; }
                   let allowed = masks[child];
                   if (allowed == 0) { allowed = 15; }
-                  if (graph.bind(id, child, spec, "*", "*", token.start, token.end, allowed, "", -1) == false) { return -1; }
+                  if (graph.bind(id, child, spec, "*", "*", token.start, token.end, allowed & graph.injection(child), "", -1, -1) == false) { return -1; }
                 }
               }
             }
@@ -313,9 +312,8 @@ class Loader {
               target = this.load(graph, file, packages, depth + 1, options, syntax, image, shallow, id, token.start, masks);
               if (target < 0) { return -1; }
             }
-            let definition = "";
-            let positions = new List<int> {};
-            let limits = new List<int> {};
+            let entry = target;
+            let parents = new List<int> {};
             let keys = new List<string> {};
             let edges = new List<int> {};
             if (published) {
@@ -323,14 +321,14 @@ class Loader {
               if (attr < 0) { return this.importError(graph, id, token.start, spec, packages, options, "cannot import application " + spec); }
               let paths = new List<string> {};
               let modules = new List<int> {};
-              if (this.modules.collect(graph, target, attr, "", paths, modules, keys, edges, limits, masks, 15, packages) == false) { return -1; }
-              definition = this.definitions.verified(graph, file, keys, edges, limits, options, positions);
-              if (definition.startsWith("NX26")) { return this.importError(graph, id, token.start, spec, packages, options, definition); }
+              if (this.modules.collect(graph, target, attr, "", paths, modules, keys, edges, parents, masks, 15, packages) == false) { return -1; }
+              if (official == "") { this.modules.expose(graph, target, keys, edges, parents, masks); }
             }
             for (let n = names; n >= 0; n = nodes[n].left) {
               let key = tokens[nodes[nodes[n].right].token];
               let name = source.substring(key.start, key.end);
-              let location = definition;
+              let location = "";
+              let publication = -1;
               let limit = 15;
               let offset = -1;
               if (published) {
@@ -340,9 +338,8 @@ class Loader {
                   if (keys[k] == lookup) {
                     let original = graph.edge(edges[k]);
                     target = original.target;
-                    limit = limits[k];
-                    if (definition != "") { offset = positions[keys.length() - k - 1]; }
-                    if (original.definition != "") { location = original.definition; offset = original.offset; }
+                    limit = parents[k] & original.available;
+                    if (official == "") { publication = graph.publicIndex(entry, lookup); }
                   }
                 }
                 if (target < 0) { return this.importError(graph, id, key.start, spec, packages, options, "unknown export " + spec + " " + name); }
@@ -355,12 +352,13 @@ class Loader {
                 location = this.paths.parent(graph.path(target));
                 offset = details[0];
                 limit = details[1];
+                publication = details[2];
               }
               if (masks[target] > 0) { limit = limit & masks[target]; }
               let local = name;
               let alias = nodes[nodes[n].right].left;
               if (alias >= 0) { local = graph.wordAt(id, alias); }
-              if (graph.bind(id, target, spec, name, local, key.start, key.end, limit, location, offset) == false) { return -1; }
+              if (graph.bind(id, target, spec, name, local, key.start, key.end, limit & graph.injection(target), location, offset, publication) == false) { return -1; }
             }
           }
         }
@@ -382,8 +380,9 @@ class Loader {
         if (graph.edge(k).available != 15) {
           this.calls.collect(graph, id);
           if (id > 0) {
-            masks[id] = this.availability.effective(graph, id, masks[id]);
-            if (masks[id] < 0) { return -1; }
+            let inferred = this.availability.injectedLimit(graph, id, masks[id]);
+            if (inferred < 0) { return -1; }
+            if (inferred != 15) { graph.restrictInjection(id, inferred); }
           }
           k = graph.lastImport(id);
         }

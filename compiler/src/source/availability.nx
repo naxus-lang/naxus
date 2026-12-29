@@ -140,10 +140,10 @@ class Availability {
 
   // Imports are resolved in postorder. Each edge already carries its
   // dependency's effective condition, including conditions on re-exports.
-  effective(g: SourceGraph, file: int, declared: int): int {
+  injectedLimit(g: SourceGraph, file: int, declared: int): int {
     let root = g.nodeAt(file, g.declarationRoot(file));
     if (root.kind == NodeKind.Decorated) { root = g.nodeAt(file, root.right); }
-    if (root.kind != NodeKind.Class) { return declared; }
+    if (root.kind != NodeKind.Class) { return 15; }
     let mask = 15;
     for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
       let ctor = g.nodeAt(file, g.nodeAt(file, p).right);
@@ -163,8 +163,7 @@ class Availability {
         }
       }
     }
-    if (declared > 0) { return declared; }
-    if (mask == 15) { return 0; }
+
     return mask;
   }
 

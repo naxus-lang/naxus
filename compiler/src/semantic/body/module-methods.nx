@@ -47,6 +47,36 @@ class ModuleMethods {
     return this.implementations(g, edges, exports, values);
   }
 
+  // The application may not use every exported receiver. Check the
+  // remainder in a separate stream: verification must not make them live.
+  complete(g: SourceGraph, packages: string, cache: CheckedBodies): boolean {
+    let signatures = new SignatureIndex {
+      jobLimit: 0, plans: new List<MethodJob> {}, code: new List<int> {}, records: new List<MethodLoad> {},
+      starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
+    };
+    let scratch = new List<CheckedValue> {};
+    for (let i = 0; i < g.publicationCount(); i = i + 1) {
+      let route = g.publication(i);
+      if (route.entry > 0) {
+        if (g.loaded(route.entry) == false) { return false; }
+        let edge = g.edge(route.edge);
+        let file = edge.target;
+        if (g.loaded(file) == false) { return false; }
+        if (g.checkedBody(file) == false) {
+          if (g.path(file).endsWith(".nxi") == false) {
+            let root = this.rules.inner(g, file, g.declarationRoot(file));
+            if (g.nodeAt(file, root).kind == NodeKind.Class) {
+              let members = new List<Member> {};
+              let owner = "Object:" + g.declaration(edge.declaration).name;
+              if (this.objects.readBodies(g, signatures, cache, file, owner, members, scratch, -1, true, packages) == false) { return false; }
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+
   implementations(g: SourceGraph, edges: List<int>, exports: List<string>, values: List<CheckedValue>): boolean {
     for (let i = 0; i < edges.length(); i = i + 1) {
       let edge = g.edge(edges[i]);

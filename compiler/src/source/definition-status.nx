@@ -1,0 +1,6 @@
+enum DefinitionStatus {
+  Missing;
+  Matched;
+  Stale;
+  Mismatch;
+}

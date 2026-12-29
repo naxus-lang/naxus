@@ -1,0 +1,42 @@
+import { PublicRoute } from './public-route.nx';
+
+// The effective header remains readable by nxi-1 clients. Optional notes
+// after a section preserve its origins without adding private names.
+class AvailabilityText {
+  available(mask: int): string {
+    let names = "";
+    if ((mask & 1) != 0) { names = names + "Web, "; }
+    if ((mask & 2) != 0) { names = names + "Api, "; }
+    if ((mask & 4) != 0) { names = names + "Desktop, "; }
+    if ((mask & 8) != 0) { names = names + "Cli, "; }
+    return "@Available(" + names.substring(0, names.length() - 2) + ")";
+  }
+
+  mask(text: string): int {
+    for (let i = 1; i <= 15; i = i + 1) {
+      if (text == this.available(i)) { return i; }
+    }
+    return 0;
+  }
+
+  origins(route: PublicRoute, lf: string): string {
+    let text = "";
+    if (route.declared != 0) { text = "// declared " + this.available(route.declared) + lf; }
+    if (route.inherited != 15) { text = text + "// inherited " + this.available(route.inherited) + lf; }
+    if (route.inferred != 15) { text = text + "// inferred " + this.available(route.inferred) + lf; }
+    return text;
+  }
+
+  origin(section: string, label: string, missing: int, lf: string): int {
+    let prefix = lf + "// " + label + " ";
+    let start = section.indexOf(prefix);
+    if (start < 0) { return missing; }
+    let tail = section.substring(start + prefix.length(), section.length());
+    let end = tail.indexOf(lf);
+    if (end < 0) { return -1; }
+    if (tail.contains(prefix)) { return -1; }
+    let value = this.mask(tail.substring(0, end));
+    if (value == 0) { return -1; }
+    return value;
+  }
+}

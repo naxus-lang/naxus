@@ -5,7 +5,8 @@ import { SourceGraph } from './source-graph.nx';
 import { Declaration } from './declaration.nx';
 import { SourceParser } from './source-parser.nx';
 import { SyntaxCache } from './syntax-cache.nx';
-import { PublicDefinition } from './public-definition.nx';
+import { PublicRoute } from './public-route.nx';
+import { AvailabilityText } from './availability-text.nx';
 import { Node } from '../syntax/ast/node.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { Token } from '../syntax/lexer/token.nx';
@@ -13,7 +14,7 @@ import { Files } from '@naxus/io/files';
 import { Host, PackageStore } from 'tooling';
 
 class NativeInterface {
-  constructor(private imports: PackageImports, private paths: Path, private api: NativeSignatures, private parser: SourceParser, private definitions: PublicDefinition, private files: Files,
+  constructor(private imports: PackageImports, private paths: Path, private api: NativeSignatures, private parser: SourceParser, private format: AvailabilityText, private files: Files,
               private store: PackageStore, private host: Host) {}
 
   recordPath(text: string, name: string): string {
@@ -74,7 +75,7 @@ class NativeInterface {
     }
     if (target < 0) { return false; }
     let origin = this.paths.parent(g.path(target));
-    return g.bind(file, target, route, original, ty, token.start, token.end, info[1], origin, info[0]);
+    return g.bind(file, target, route, original, ty, token.start, token.end, info[1], origin, info[0], info[2]);
   }
 
   // Construct a signature-only tree for the existing overload checker.
@@ -100,10 +101,7 @@ class NativeInterface {
     let rest = text.substring(start, text.length());
     let line = rest.indexOf(lf);
     if (line < 0) { return -1; }
-    let mask = 0;
-    for (let i = 1; i <= 15; i = i + 1) {
-      if (rest.substring(0, line) == this.definitions.available(i)) { mask = i; }
-    }
+    let mask = this.format.mask(rest.substring(0, line));
     if (mask == 0) { return -1; }
     let body = rest.substring(line + 1, rest.length());
     let keyword = "class ";
@@ -111,21 +109,38 @@ class NativeInterface {
     if (record) { keyword = "struct "; }
     let head = keyword + name + " {" + lf;
     if (body.startsWith(head) == false) { return -1; }
+    let section = body;
+    let boundary = section.indexOf(lf + "// /");
+    if (boundary >= 0) { section = section.substring(0, boundary + 1); }
+    let declared = this.format.origin(section, "declared", 0, lf);
+    let inherited = this.format.origin(section, "inherited", 15, lf);
+    let inferred = this.format.origin(section, "inferred", 15, lf);
+    if (declared < 0) { return -1; }
+    if (inherited < 0) { return -1; }
+    if (inferred < 0) { return -1; }
+    let combined = inherited & inferred;
+    if (declared > 0) { combined = combined & declared; }
+    if (combined != mask) {
+      // An older nxi-1 header carries only the route's effective bound.
+      if (declared != 0) { return -1; }
+      if (combined != 15) { return -1; }
+      inherited = mask;
+    }
+    let publication = g.expose(new PublicRoute { entry: -1, key: key, edge: -1, declared: declared,
+      inherited: inherited, inferred: inferred, available: mask });
     if (spec != "") {
       let original = this.external(g, path, spec, name, options, syntax, masks, positions);
       if (original < 0) { return -1; }
       positions[1] = positions[1] & mask;
-      if (positions[1] == 0) { return -1; }
+      if (positions[1] != mask) { return -1; }
+      positions[2] = publication;
       return original;
     }
     positions.add(start + line + 1 + keyword.length());
     positions.add(mask);
+    positions.add(publication);
     let virtual = path + "/" + name + ".nxi";
     let known = g.find(virtual);
-    if (known >= 0) {
-      if (g.loaded(known) == false) { return -1; }
-      return known;
-    }
     let conditions = new List<int> {};
     let offsets = new List<int> {};
     let source = head;
@@ -139,10 +154,7 @@ class NativeInterface {
       if (note >= 0) {
         if (record) { return -1; }
         let annotation = signature.substring(note + 4, signature.length());
-        condition = 0;
-        for (let bit = 1; bit <= 15; bit = bit + 1) {
-          if (annotation == this.definitions.available(bit)) { condition = bit; }
-        }
+        condition = this.format.mask(annotation);
         if (condition == 0) { return -1; }
         signature = signature.substring(0, note);
       }
@@ -160,6 +172,22 @@ class NativeInterface {
     let declarations = uses.indexOf("// /");
     if (declarations >= 0) { uses = uses.substring(0, declarations); }
     source = source + "}" + lf;
+    // Multiple sections may expose one implementation. Keep their offsets
+    // separate and require identical signatures and method bounds.
+    if (known >= 0) {
+      if (g.loaded(known) == false) { return -1; }
+      if (g.source(known) != source) { return -1; }
+      let slot = conditions.length();
+      for (let p = g.nodeAt(known, g.declarationRoot(known)).left; p >= 0; p = g.nodeAt(known, p).left) {
+        slot = slot - 1;
+        if (slot < 0) { return -1; }
+        let node = g.nodeAt(known, p).right;
+        if (g.methodLimit(known, node) != conditions[slot]) { return -1; }
+        g.memberLocation(known, node, positions[0], offsets[slot], path);
+      }
+      if (slot != 0) { return -1; }
+      return known;
+    }
     let tokens = new List<Token> {};
     let nodes = new List<Node> {};
     if (this.parser.parse(virtual, virtual, source, false, options, syntax, tokens, nodes) == false) { return -1; }
@@ -180,7 +208,7 @@ class NativeInterface {
     for (let p = nodes[root].left; p >= 0; p = nodes[p].left) {
       member = member - 1;
       if (member < 0) { return -1; }
-      g.memberLocation(file, nodes[p].right, positions[0], offsets[member]);
+      g.memberLocation(file, nodes[p].right, positions[0], offsets[member], path);
       if (record == false) { g.constrainMethod(file, nodes[p].right, conditions[member]); }
     }
     if (member != 0) { return -1; }
@@ -206,7 +234,7 @@ class NativeInterface {
     if (owner == "") { return -1; }
     let symbol = this.store.boundReceiver(owner, options) + name;
     if (record) { symbol = "nxrow_" + this.store.scope(owner) + "_" + name; }
-    if (g.declareScoped(new Declaration { available: mask, file: file, name: symbol, start: token.start, end: token.end }) == false) { return -1; }
+    if (g.declareScoped(new Declaration { available: 15, file: file, name: symbol, start: token.start, end: token.end }) == false) { return -1; }
     g.finish(file);
     return file;
   }

@@ -1,3 +1,5 @@
+import { PublicMember } from '../source/public-member.nx';
+import { PublicRoute } from '../source/public-route.nx';
 import { RoutePage } from '../routing/route-page.nx';
 import { ResolvedCall } from '../source/resolved-call.nx';
 import { MemberLocation } from '../source/member-location.nx';
@@ -9,7 +11,6 @@ import { AnalysisEntry } from './analysis-entry.nx';
 import { AnalysisStop } from './analysis-stop.nx';
 import { ModuleCheck } from './module-check.nx';
 import { CheckedModule } from './checked-module.nx';
-import { ApplicationLimits } from '../semantic/effects/application-limits.nx';
 import { CssRule } from '../template/css-rule.nx';
 import { DesktopEmitter } from '../codegen/desktop/desktop-emitter.nx';
 import { WebPart } from '../template/web-part.nx';
@@ -58,7 +59,7 @@ import { FrontResult } from './front-result.nx';
 class FrontEnd {
   constructor(private input: AnalysisInput, private modules: ModuleCheck,
               private desktopChecks: DesktopChecks, private htmlChecks: HtmlChecks,
-              private limitsCheck: ApplicationLimits, private desktop: DesktopEmitter, private platforms: RenderPlatform, private html: HtmlViews, private branches: ConstantBranches, private templates: Templates, private effects: CheckedEffects, private requirements: Requirements, private js: JsEmitter, private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private host: Host, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
+              private desktop: DesktopEmitter, private platforms: RenderPlatform, private html: HtmlViews, private branches: ConstantBranches, private templates: Templates, private effects: CheckedEffects, private requirements: Requirements, private js: JsEmitter, private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private host: Host, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
 
   finished(status: int): FrontResult {
     return new FrontResult { status: status, root: -1, key: "", module: "" };
@@ -119,6 +120,7 @@ class FrontEnd {
           moduleOutput: CheckedModule, command: string, file: string, cursor: int, mode: string, stop: AnalysisStop, initial: int): FrontResult {
     let graph = new SourceGraph {
       entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
+      publicMembers: new List<PublicMember> {}, directLimits: 0, publications: new List<PublicRoute> {}, checkedBodies: new List<int> {}, injections: new List<int> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
@@ -176,6 +178,10 @@ class FrontEnd {
     if (timed) { console.log("timing load ns " + this.host.info("clock", start)); }
     let plan = this.policy.plan(graph, options, command, stop);
     if (plan.stop == AnalysisStop.Query) {
+      if (graph.publicationCount() > 0) {
+        let temporary = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
+        if (this.modules.complete(graph, packages, options, temporary, true) == false) { return this.finished(1); }
+      }
       let status = this.queries.query(graph, file, cursor, mode, packages, plan.entry == AnalysisEntry.Suite);
       if (status >= 0) { return this.finished(status); }
       // Widen a failed member lookup once. Rebuild from the pre-load
@@ -268,7 +274,7 @@ class FrontEnd {
     result = this.analysis.check(graph, values, workers, timed, cache, preserve);
     if (timed) { console.log("timing check ns " + this.host.info("clock", start)); }
     if (result < 0) { this.renderer.render(graph); return this.finished(1); }
-    if (this.limitsCheck.check(graph, false) == false) { this.renderer.render(graph); return this.finished(1); }
+    if (this.modules.complete(graph, packages, options, cache, false) == false) { return this.finished(1); }
     if (this.effects.check(graph, contracts, values, result, js) == false) { this.renderer.render(graph); return this.finished(1); }
     if (platform) { this.branches.fold(values); }
     let generate = plan.stop == AnalysisStop.Generate;

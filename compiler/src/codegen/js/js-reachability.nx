@@ -2,10 +2,10 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { ViewPlan } from '../../template/view-plan.nx';
 import { JsLive } from './js-live.nx';
-import { JsViews } from './js-views.nx';
+import { JsSymbols } from './js-symbols.nx';
 
 class JsReachability {
-  constructor(private views: JsViews) {}
+  constructor(private symbols: JsSymbols) {}
 
   roots(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive): void {
     for (let i = 0; i < g.guardCount(); i = i + 1) {
@@ -28,19 +28,19 @@ class JsReachability {
         for (let k = n.first; k < n.limit; k = k + 1) {
           let u = plan.use(k);
           if ("|call|selector|action|".contains("|" + u.kind + "|")) {
-            live.require(g, values, this.views.methodKey(g, plan, u.source, u.declaration));
+            live.require(g, values, this.symbols.methodKey(g, plan, u.source, u.declaration));
           }
           if (u.kind == "field") {
-            live.require(g, values, this.views.fieldKey(plan, n.file, g.wordAt(n.file, u.declaration)));
+            live.require(g, values, this.symbols.fieldKey(plan, n.file, g.wordAt(n.file, u.declaration)));
           }
         }
         if (n.input >= 0) {
           let input = plan.binding(n.input);
-          live.require(g, values, this.views.fieldKey(plan, input.file, input.name));
+          live.require(g, values, this.symbols.fieldKey(plan, input.file, input.name));
         }
         if (n.output >= 0) {
           let output = plan.binding(n.output);
-          live.require(g, values, this.views.fieldKey(plan, output.file, output.name));
+          live.require(g, values, this.symbols.fieldKey(plan, output.file, output.name));
         }
       }
     }
@@ -99,7 +99,7 @@ class JsReachability {
     for (let j = 0; j < live.count(); j = j + 1) {
       let i = live.item(j);
       if (g.hasStates()) {
-        let owner = this.views.owner(plan, values[i].op);
+        let owner = this.symbols.owner(plan, values[i].op);
         if (owner >= 0) {
           if (active[owner] == 0) {
             active[owner] = 1;

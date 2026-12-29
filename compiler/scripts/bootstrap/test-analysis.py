@@ -152,7 +152,7 @@ def environment(sdk, root, main, suite):
         result = diagnostic(invoke(root, cli, "check"))
         assert result == diagnostic(invoke(root, editor, "editor", main, "diagnostics", 0))
         if target == "js":
-            assert "NX2603 unsupported JS operation: list" in result[-1], result
+            assert "NX2603 unsupported JS operation: list" in result[3] and result[4:] == ["span", "3"], result
         else:
             assert result == [], result
     manifest.write_text(MANIFEST + '[dev-dependencies]\nabsent="1"\n')

@@ -1,0 +1,32 @@
+import { ViewPlan } from '../../template/view-plan.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NativeBindings } from '../../semantic/body/native-bindings.nx';
+
+// Resolve the same declarations for reachability, validation and output.
+class JsSymbols {
+  constructor(private types: NativeBindings) {}
+
+  owner(plan: ViewPlan, op: string): int {
+    if (plan.entry() < 0) { return -1; }
+    let start = 7;
+    if (op.startsWith("static:Object:")) { start = 14; }
+    let end = op.indexOf(".");
+    if (end <= start) { return -1; }
+    return plan.named(op.substring(start, end));
+  }
+
+  fieldKey(plan: ViewPlan, f: int, name: string): string {
+    return "static:Object:" + plan.item(plan.find(f)).name + "." + name;
+  }
+
+  methodKey(g: SourceGraph, plan: ViewPlan, f: int, n: int): string {
+    let suffix = "$";
+    let sig = g.nodeAt(f, g.nodeAt(f, n).left);
+    let args = "";
+    for (let k = sig.left; k >= 0; k = g.nodeAt(f, k).left) {
+      let param = g.nodeAt(f, g.nodeAt(f, k).right);
+      args = "." + this.types.typeName(g.source(f), g.tokens(f), g.nodes(f), param.left) + args;
+    }
+    return "method:" + plan.item(plan.find(f)).name + "." + g.wordAt(f, n) + suffix + args;
+  }
+}

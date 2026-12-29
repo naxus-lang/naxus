@@ -1,5 +1,5 @@
 import { BinaryOp } from '../../ir/binary-op.nx';
-import { JsReachability } from './js-reachability.nx';
+import { JsKind } from './js-kind.nx';
 import { JsLive } from './js-live.nx';
 import { JsLiteral } from 'tooling';
 import { JsViews } from './js-views.nx';
@@ -15,7 +15,7 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 import { Host } from 'tooling';
 
 class JsEmitter {
-  constructor(private reach: JsReachability, private stores: JsStores, private literal: JsLiteral, private views: JsViews, private files: Files, private host: Host, private scalar: JsScalar) {}
+  constructor(private stores: JsStores, private literal: JsLiteral, private views: JsViews, private files: Files, private host: Host, private scalar: JsScalar) {}
 
   quote(text: string): string { return this.literal.quote(text); }
 
@@ -55,28 +55,7 @@ class JsEmitter {
     return true;
   }
 
-  // The native layout descriptor is metadata for a JS row. Only accept
-  // fields already represented as scalar slots, never nested memory layouts.
-  scalarRow(op: string): boolean {
-    if (op.startsWith("inline:") == false) {
-      if (op.startsWith("layout:") == false) { return false; }
-    }
-    if (op.length() == 7) { return false; }
-    for (let i = 7; i < op.length(); i = i + 1) {
-      if ("bids".contains(op.substring(i, i + 1)) == false) { return false; }
-    }
-    return true;
-  }
-
-  // Validate value operations via the same walk as unreachable code. No
-  // mount, view factories, route versions, positions or module are produced.
-  check(values: List<CheckedValue>, root: int, graph: SourceGraph, plan: ViewPlan): int {
-    let stamps = new List<string> {};
-    let result = this.lower(values, root, false, graph.eventTypes(), graph, plan, stamps, false);
-    return result.unsupported;
-  }
-
-  emit(values: List<CheckedValue>, root: int, positions: boolean, events: string, graph: SourceGraph, plan: ViewPlan, stamps: List<string>): JsOutput {
+  emit(values: List<CheckedValue>, root: int, positions: boolean, live: JsLive, graph: SourceGraph, plan: ViewPlan, stamps: List<string>): JsOutput {
     for (let r = 0; r < graph.routeCount(); r = r + 1) {
       if (graph.route(r).server) {
         if (this.hasStamp(stamps, r) == false) {
@@ -84,45 +63,24 @@ class JsEmitter {
         }
       }
     }
-    return this.lower(values, root, positions, events, graph, plan, stamps, true);
-  }
-
-  lower(values: List<CheckedValue>, root: int, positions: boolean, events: string, graph: SourceGraph, plan: ViewPlan,
-        stamps: List<string>, generate: boolean): JsOutput {
-    if (root + 1 != values.length()) { return this.unsupported(root); }
     let lf = this.host.line();
-    let main = "";
-    let end = "";
-    if (generate) {
-      main = "function main() {" + lf;
-      end = "}" + lf + "main();" + lf + "export {};" + lf;
-    }
+    let main = "function main() {" + lf;
+    let end = "}" + lf + "main();" + lf + "export {};" + lf;
     if (values[root].typeName == "string") {
-      if (root != 0) { return this.unsupported(root); }
-      if (generate == false) { return new JsOutput { module: "", unsupported: -1, missingRoute: -1 }; }
       if (positions) { console.log("generated", root, main.length() + 2); }
       return new JsOutput { module: main + "  console.log(" + this.quote(values[root].op) + ");" + lf + end, unsupported: -1, missingRoute: -1 };
     }
-    if (values[root].typeName != "double") { return this.unsupported(root); }
-    let limit = root;
-    let status = false;
-    if (values[root].op != "0.0") { limit = root + 1; status = true; }
+    let limit = live.limit();
+    let status = limit > root;
     let strings = new JsText { count: 0, offset: 0, slice: 0, bytes: 0 };
     let shifts = false;
     let names = new List<string> {};
     let ids = new IntegerLiteral { text: "" };
-    let entry = 0;
-    for (let k = 0; k < root; k = k + 1) {
-      if (values[k].op == "finish") { entry = k + 1; }
-    }
-    let live = new JsLive { files: new List<int> {}, heads: new List<int> {}, symbols: new List<int> {}, marks: new List<int> {}, queue: new List<int> {} };
-    this.reach.analyze(graph, plan, values, entry, live);
-    if (generate) { live.number(positions); }
+    let entry = live.first();
+    live.number(positions);
     let stores = false;
-    // Register files deterministically before validating any unused bodies.
-    let register = generate;
-    if (plan.entry() < 0) { register = false; }
-    if (register) {
+    let mounted = plan.entry() >= 0;
+    if (mounted) {
       for (let j = 0; j < plan.count(); j = j + 1) {
         let view = plan.item(j);
         if (plan.enabled(view.file)) { live.file(view.file); live.file(view.scope); }
@@ -131,7 +89,7 @@ class JsEmitter {
         let j = live.declaration(k);
         if (live.has(j)) {
           if (values[j].op.startsWith("static:Object:")) {
-            let owner = this.views.owner(plan, values[j].op);
+            let owner = live.step(j).owner;
             if (owner >= 0) {
               let item = plan.item(owner);
               live.file(item.file);
@@ -142,8 +100,6 @@ class JsEmitter {
         }
       }
     }
-    // Dead bodies still pass through target validation, without linking helpers.
-    let unused = new JsText { count: 0, offset: 0, slice: 0, bytes: 0 };
     // Checked static slots are keyed by declaration, not by import or call site.
     // Keep their initialization separate from both method bodies and the entry.
     let state = "";
@@ -151,371 +107,237 @@ class JsEmitter {
     let helpers = "";
     let linked = "|";
     let initial = new List<string> {};
-    let mounted = plan.entry() >= 0;
-    let rows = "|";
-    if (mounted) { rows = this.stores.rows(graph); }
-    else {
-      for (let r = 0; r < values.length(); r = r + 1) {
-        if (this.scalarRow(values[r].op)) { rows = rows + values[r].typeName + "|"; }
-        if (values[r].op.startsWith("layout:!")) { rows = rows + values[r].typeName + "|"; }
-        // In a standalone JS program there is no component graph to register
-        // the checked string rows used by the envelope and its modes.
-        if (values[r].op == "json:envelope") { rows = rows + values[values[r].left].typeName + "|"; }
-      }
-    }
     let bound = false;
     let indexed = false;
     let collections = false;
     let forms = false;
     let channels = false;
-    let instance = false;
     let division = false;
     let decimals = false;
     for (let i = 0; i < limit; i = i + 1) {
       if (i == entry) { code = code + main; }
-      let emit = false;
-      if (generate) { emit = live.has(i); }
-      let mapped = false;
-      if (emit) { mapped = positions; }
-      let v = values[i];
-      let op = v.op;
-      let id = "";
-      if (generate) { id = ids.decimal(live.slot(i)); }
-      let name = "v" + id;
-      let line = "";
-      let expr = "";
-      let a = "";
-      let b = "";
-      if (v.left >= 0) { if (v.left < i) { a = names[v.left]; } }
-      if (v.right >= 0) { if (v.right < i) { b = names[v.right]; } }
       let init = "";
-      let known = true;
-      let receiver = false;
-      if (op == "self") { receiver = true; }
-      if (op == "service") { receiver = true; }
-      if (receiver) { names.add(""); }
+      if (live.has(i) == false) { names.add(""); }
       else {
-        if (v.typeName != "void") {
-          if (this.scalar.scalar(v.typeName) == false) {
-            let valid = false;
-            if (op.startsWith("static:")) { if (v.typeName.startsWith("List:")) { valid = true; } }
-            if (events.contains("|" + v.typeName + "|")) { valid = true; }
-            if (plan.count() > 0) {
-              if (v.typeName.startsWith("FormGroup:")) { valid = true; if (emit) { forms = true; } }
-              if (v.typeName.startsWith("FormControl:")) { valid = true; if (emit) { forms = true; } }
-              if (v.typeName.startsWith("EventEmitter:")) { valid = true; }
-              if (mounted) {
-                if (v.typeName == "Observable:int") { valid = true; }
-                if (op == "rx:subscribe:self") { valid = true; }
-              }
-            }
-            if (mounted) {
-              if (v.typeName.startsWith("Selection:")) { valid = true; }
-              if (v.typeName.startsWith("List:")) { valid = true; }
-            }
-            if (v.typeName == "List:string") { valid = true; }
-            if (v.typeName.startsWith("Wire:")) { valid = true; }
-            if (v.typeName.startsWith("List:Wire:")) { valid = true; }
-            if (v.typeName == "Json:Text") { valid = true; }
-            if (v.typeName == "Json:Params") { valid = true; }
-            if (rows.contains("|" + v.typeName + "|")) { valid = true; }
-            if (valid == false) { return this.unsupported(i); }
+        let step = live.step(i);
+        let owner = step.owner;
+        let target = step.target;
+        let v = values[i];
+        let op = v.op;
+        let id = ids.decimal(live.slot(i));
+        let name = "v" + id;
+        let line = "";
+        let expr = "";
+        let a = "";
+        let b = "";
+        if (v.left >= 0) { if (v.left < i) { a = names[v.left]; } }
+        if (v.right >= 0) { if (v.right < i) { b = names[v.right]; } }
+        if (v.typeName.startsWith("FormGroup:")) { forms = true; }
+        if (v.typeName.startsWith("FormControl:")) { forms = true; }
+        match (step.kind) {
+          .Invalid => { return this.unsupported(i); }
+          .Metadata => {
+            if (op == "self") { name = ""; }
+            if (op == "service") { name = ""; }
           }
-        }
-        // These checked operations have no further target restrictions. Do not
-        // construct JS expressions for them when their body is unreachable.
-        let skip = false;
-        if (emit == false) {
-          if (generate == false) {
-            if (op.startsWith("literal:")) { skip = true; }
-            if ("|row|list|insert|push|length|address|same|different|truth|range|loop|test|repeat|rx:emit|router.params|router.query|router.navigate|router.replace|".contains("|" + op + "|")) { skip = true; }
-            if (live.has(i)) {
-              let helper = "";
-              if (op == "json:envelope") { helper = "nxJsonEnvelope"; }
-              if (op == "json:strict") { helper = "nxJsonStrict"; }
-              if (op == "json:record") { helper = "nxJsonRecord"; }
-              if (op == "js:nxHttpWrite") { helper = "nxHttpRequest"; }
-              if (helper != "") {
-                if (this.helper(helper) == "") { return this.unsupported(i); }
-              }
+          .Literal => { name = this.scalar.literal(v); }
+          .EventType => { expr = a + ".type"; }
+          .Extract => { expr = a + "[" + ids.decimal(v.right) + "]"; }
+          .Text => { expr = strings.call(op, v.typeName, a, b); }
+          .Method => {
+            if (positions) { console.log("generated", i, code.length()); }
+            let params = this.parameters(values, live, i);
+            if (owner >= 0) {
+              if (params != "") { params = "," + params; }
+              params = "c" + params;
             }
+            code = code + "function m" + id + "(" + params + ") {" + lf;
           }
-          if (op.startsWith("static:")) { skip = true; }
-          if (op.startsWith("form:")) { skip = true; }
-          if (op.startsWith("form.get:")) { skip = true; }
-          if ("|load|store|parameter|argument|local|return|log|if|else|end|".contains("|" + op + "|")) { skip = true; }
-        }
-        if (skip) { names.add(""); }
-        else {
-          if (op.startsWith("method:")) {
-            if (v.left >= 0) { return this.unsupported(i); }
-            if (mapped) { console.log("generated", i, code.length()); }
-            let params = "";
-            if (emit) { params = this.parameters(values, live, i); }
-            instance = false;
-            if (mounted) {
-              let owner = this.views.owner(plan, op);
-              if (owner >= 0) {
-                if (params != "") { params = "," + params; }
-                params = "c" + params;
-                if (plan.item(owner).component) { instance = true; }
-              }
+          .Finish => {
+            if (v.typeName != "void") {
+              if (positions) { console.log("generated", i, code.length()); }
+              code = code + "return " + b + ";" + lf;
             }
-            if (emit) { code = code + "function m" + id + "(" + params + ") {" + lf; }
-          } else {
-            if (op == "finish") {
-              if (v.typeName != "void") {
-                if (mapped) { console.log("generated", i, code.length()); }
-                if (emit) { code = code + "return " + b + ";" + lf; }
-              }
-              instance = false;
-              if (emit) { code = code + "}" + lf; }
-            } else {
-              known = op.startsWith("layout:!");
-              if (this.scalarRow(op)) { known = rows.contains("|" + v.typeName + "|"); }
-              if (mounted == false) {
-                if (op.startsWith("layout:")) { known = rows.contains("|" + v.typeName + "|"); }
-              }
-            }
+            code = code + "}" + lf;
           }
-          if (op.startsWith("static:")) {
+          .Static => {
             let zero = "0";
             if (v.typeName == "int") { zero = "0n"; }
             if (v.typeName == "string") { zero = '""'; }
             if (v.typeName == "boolean") { zero = "false"; }
             if (v.typeName.startsWith("List:")) { zero = "[]"; }
-            if (v.left >= 0) { zero = a; }
-            if (v.typeName == "Observable:int") { zero = "nxChannel()"; if (emit) { channels = true; } }
-            if (v.typeName.startsWith("EventEmitter:")) { zero = "nxChannel()"; if (emit) { channels = true; } }
-            let owner = this.views.owner(plan, op);
-            if (owner < 0) { if (emit) { state = state + "let " + name + " = " + zero + ";" + lf; } }
+            // A static initializer is a checked atom, with no live slot of its own.
+            if (v.left >= 0) {
+              let atom = values[v.left];
+              if (live.step(v.left).kind == JsKind.StringValue) { zero = this.quote(atom.op.substring(8, atom.op.length())); }
+              else { zero = this.scalar.literal(atom); }
+            }
+            if (v.typeName == "Observable:int") { zero = "nxChannel()"; channels = true; }
+            if (v.typeName.startsWith("EventEmitter:")) { zero = "nxChannel()"; channels = true; }
+            if (owner < 0) { state = state + "let " + name + " = " + zero + ";" + lf; }
             else {
-              if (emit) { init = zero; }
+              init = zero;
               if (graph.isState(plan.item(owner).file)) { name = "c." + name; }
               else { name = this.views.slot(plan, live, owner, name); }
             }
-            known = true;
           }
-          if (op == "router.params") { expr = "c.route.params"; }
-          if (op == "router.query") { expr = "nxQuery(" + b + ")"; }
-          if (op.startsWith("router.")) {
-            let replace = "";
-            if (op == "router.navigate") { replace = "false"; }
+          .Params => { expr = "c.route.params"; }
+          .Query => { expr = "nxQuery(" + b + ")"; }
+          .Navigate => {
+            let replace = "false";
             if (op == "router.replace") { replace = "true"; }
-            if (replace != "") {
-              if (b != "") { b = ", " + b; }
-              line = "nxNavigate(c, " + ids.decimal(v.left) + ", " + replace + b + ");";
-            }
+            if (b != "") { b = ", " + b; }
+            line = "nxNavigate(c, " + ids.decimal(v.left) + ", " + replace + b + ");";
           }
-          if (op.startsWith("form.get:")) { expr = a + "." + op.substring(9, op.length()); }
-          if (op.startsWith("form:")) { line = a + "." + op.substring(5, op.length()) + "(" + b + ");"; }
-          if (op == "rx:emit") { line = a + ".next(" + b + ");"; }
-          if (mounted) {
-            if (op == "rx:next") { line = a + ".next(" + b + ");"; }
-            if (instance) {
-              if (op == "rx:input") { line = "const cb" + id + " = " + name + " => {"; }
-              if (op == "rx:callback") { name = "cb" + ids.decimal(live.slot(v.left)); line = "};"; }
-              if (op == "rx:subscribe:self") { line = a + ".subscribe(c, " + b + ");"; }
-            }
-          }
-          if (op == "parameter") { known = true; }
-          if (op == "argument") { known = true; }
-          if (op.startsWith("literal:")) { name = this.quote(op.substring(8, op.length())); known = true; }
-          if (op == "local") {
+          .FormGet => { expr = a + "." + op.substring(9, op.length()); }
+          .FormCall => { line = a + "." + op.substring(5, op.length()) + "(" + b + ");"; }
+          .Emit => { line = a + ".next(" + b + ");"; }
+          .Next => { line = a + ".next(" + b + ");"; }
+          .Input => { line = "const cb" + id + " = " + name + " => {"; }
+          .Callback => { name = "cb" + ids.decimal(live.slot(v.left)); line = "};"; }
+          .Subscribe => { line = a + ".subscribe(c, " + b + ");"; }
+          .StringValue => { name = this.quote(op.substring(8, op.length())); }
+          .Local => {
             if (v.typeName.startsWith("Wire:")) {
-              if (values[v.left].op != "json:strict") { a = "nxValueCopy(" + a + ")"; if (emit) { collections = true; } }
+              if (values[v.left].op != "json:strict") { a = "nxValueCopy(" + a + ")"; collections = true; }
             }
             line = "let " + name + "=" + a + ";";
           }
-          if (op == "store") {
+          .Store => {
             let copy = v.typeName.startsWith("List:");
             if (v.typeName.startsWith("Wire:")) { copy = true; }
-            if (copy) { b = "nxValueCopy(" + b + ")"; if (emit) { collections = true; } }
+            if (copy) { b = "nxValueCopy(" + b + ")"; collections = true; }
             line = a + "=" + b + ";";
             name = a;
           }
-          if (op == "load") { expr = a; }
-          if (op == "extract") {
-            if (v.left >= 0) {
-              if (events.contains("|" + values[v.left].typeName + "|")) {
-                if (v.right == 0) { expr = a + ".type"; }
-              }
-            }
-          }
-          if (op == "row") { expr = "[]"; }
-          if (op == "field slot") { name = a; known = true; }
-          if (op == "insert") {
+          .Load => { expr = a; }
+          .Row => { expr = "[]"; }
+          .Field => { name = a; }
+          .Insert => {
             line = a + "[" + ids.decimal(values[v.left].right) + "] = " + b + ";";
             name = a;
           }
-          if (op == "extract") {
-            if (rows.contains("|" + values[v.left].typeName + "|")) { expr = a + "[" + ids.decimal(v.right) + "]"; }
-            if (values[v.left].typeName.startsWith("Wire:")) { expr = a + "[" + ids.decimal(v.right) + "]"; }
-          }
-          if (op == "list") { expr = "[]"; }
-          if (op.startsWith("json field:")) { known = true; }
-          if (op.startsWith("json schema:")) { known = true; }
-          if (op == "json:present") { expr = a + "!==null"; }
-          if (op == "json:entries") { expr = "(" + a + "??[])"; }
-          if (op == "json:null") { expr = a + "===null"; }
-          if (op == "json:text") { expr = "(" + a + '??"")'; }
-          if (op == "json:envelope") {
-            if (emit) {
-              if (linked.contains("|nxJsonEnvelope|") == false) {
-                let source = this.helper("nxJsonEnvelope");
-                if (source == "") { return this.unsupported(i); }
-                helpers = helpers + source + lf;
-                linked = linked + "nxJsonEnvelope|";
-              }
+          .ListValue => { expr = "[]"; }
+          .Present => { expr = a + "!==null"; }
+          .Entries => { expr = "(" + a + "??[])"; }
+          .NullValue => { expr = a + "===null"; }
+          .TextValue => { expr = "(" + a + '??"")'; }
+          .Envelope => {
+            if (linked.contains("|nxJsonEnvelope|") == false) {
+              let source = live.helper("nxJsonEnvelope");
+              helpers = helpers + source + lf;
+              linked = linked + "nxJsonEnvelope|";
             }
             let schema = values[v.right].op;
             let modes = "";
             if (values[v.right].left >= 0) { modes = "," + names[values[v.right].left]; }
             expr = "nxJsonEnvelope(" + a + "," + schema.substring(12, schema.length()) + modes + ")";
           }
-          if (op == "json:strict") {
-            if (emit) {
-              if (linked.contains("|nxJsonStrict|") == false) {
-                let source = this.helper("nxJsonStrict");
-                if (source == "") { return this.unsupported(i); }
-                helpers = helpers + source + lf;
-                linked = linked + "nxJsonStrict|";
-              }
+          .Strict => {
+            if (linked.contains("|nxJsonStrict|") == false) {
+              let source = live.helper("nxJsonStrict");
+              helpers = helpers + source + lf;
+              linked = linked + "nxJsonStrict|";
             }
             let schema = values[v.right].op;
             line = "const {value:" + name + ",error:e" + id + "}=nxJsonStrict(" + a + "," + schema.substring(12, schema.length()) + ");";
           }
-          if (op == "json:record") {
+          .Record => {
             let keys = "";
             for (let p = v.right; p >= 0; p = values[p].right) {
               if (keys != "") { keys = keys + ","; }
               let field = values[p].op;
               keys = keys + this.quote(field.substring(11, field.length()));
             }
-            if (emit) {
-              if (linked.contains("|nxJsonRecord|") == false) {
-                let source = this.helper("nxJsonRecord");
-                if (source == "") { return this.unsupported(i); }
-                helpers = helpers + source + lf;
-                linked = linked + "nxJsonRecord|";
-              }
+            if (linked.contains("|nxJsonRecord|") == false) {
+              let source = live.helper("nxJsonRecord");
+              helpers = helpers + source + lf;
+              linked = linked + "nxJsonRecord|";
             }
             line = "const {value:" + name + ",error:e" + id + "}=nxJsonRecord(" + a + ",[" + keys + "]);";
           }
-          if (op == "json:ok") { expr = a + "!==null"; }
-          if (op == "json:error") { expr = "e" + ids.decimal(live.slot(v.left)); }
-          if (op == "transfer") { if (v.typeName.startsWith("List:")) { known = true; } }
-          if (op == "push") {
-            if (values[v.right].typeName.startsWith("Wire:")) { b = "nxValueCopy(" + b + ")"; if (emit) { collections = true; } }
+          .Success => { expr = a + "!==null"; }
+          .ErrorValue => { expr = "e" + ids.decimal(live.slot(v.left)); }
+          .Push => {
+            if (values[v.right].typeName.startsWith("Wire:")) { b = "nxValueCopy(" + b + ")"; collections = true; }
             line = a + ".push(" + b + ");";
           }
-          if (op == "length") { expr = "BigInt(" + a + ".length)"; }
-          if (op == "address") {
-            if (emit) { indexed = true; }
+          .Length => { expr = "BigInt(" + a + ".length)"; }
+          .Address => {
+            indexed = true;
             name = a + "[nxIndex(" + a + ", " + b + ")]";
-            known = true;
           }
-          if (mounted) {
-            let select = op.startsWith("select:");
-            if (op.startsWith("sample:")) { select = true; }
-            if (select) {
-              let owner = this.views.owner(plan, op);
-              let target = live.find(graph, values, "method:" + op.substring(7, op.length()));
-              if (owner < 0) { return this.unsupported(i); }
-              if (target < 0) { return this.unsupported(i); }
-              let item = plan.item(owner);
-              let read = ".select(";
-              if (op.startsWith("sample:")) { read = ".snapshot("; }
-              expr = this.stores.ref(live.file(item.file), live.file(item.scope)) + read + "'v" + ids.decimal(live.slot(target)) + "')";
-            }
-          }
-          if (op == "range") { name = a + ", " + b; known = true; }
-          if (op.startsWith("text:")) {
-            if (emit) { expr = strings.call(op, v.typeName, a, b); }
-            else { expr = unused.call(op, v.typeName, a, b); }
-          }
-          if (op == "same") { expr = "Number(" + a + " === " + b + ")"; }
-          if (op == "different") { expr = "Number(" + a + " !== " + b + ")"; }
-          if (op == "cast") {
-            expr = this.scalar.cast(values[v.left].typeName, v.typeName, a);
-            if (expr == "") { return this.unsupported(i); }
-          }
-          if (op == "truth") { expr = "Boolean(" + a + ")"; }
-          if (op == "binary") {
-            let symbol = this.scalar.operator(v.binary);
-            if (symbol == "") { return this.unsupported(i); }
-            expr = this.scalar.binary(v, values[v.left].typeName, a, b);
-            if (v.binary == BinaryOp.ShiftLeft) { if (emit) { if (this.scalar.wide(v.typeName)) { shifts = true; } } }
-            if (v.binary == BinaryOp.ShiftRight) { if (emit) { if (this.scalar.wide(v.typeName)) { shifts = true; } } }
-            if (expr.startsWith("divide(")) { if (emit) { division = true; } }
-          }
-          if (op == "log") {
+          .Range => { name = a + ", " + b; }
+          .Same => { expr = "Number(" + a + " === " + b + ")"; }
+          .Different => { expr = "Number(" + a + " !== " + b + ")"; }
+          .Truth => { expr = "Boolean(" + a + ")"; }
+          .Log => {
             let text = a;
             if (this.scalar.wide(values[v.left].typeName)) { text = "String(" + a + ")"; }
-            if (values[v.left].typeName == "double") { if (emit) { decimals = true; } text = "formatDouble(" + a + ")"; }
+            if (values[v.left].typeName == "double") { decimals = true; text = "formatDouble(" + a + ")"; }
             line = "console.log(" + text + ");";
           }
-          if (op == "return") {
+          .Return => {
             if (i >= entry) { if (values[v.left].op != "0.0") { status = true; } }
             line = "return " + a + ";";
           }
-          if (op == "if") { line = "if (" + a + ") {"; }
-          if (op == "else") { line = "} else {"; }
-          if (op == "end") { line = "}"; }
-          if (op == "loop") { line = "while (true) {"; }
-          if (op == "test") { line = "if (!(" + b + ")) break;"; }
-          if (op == "repeat") { line = "}"; }
-          if (op.startsWith("listen:")) {
-            let target = live.find(graph, values, "method:" + op.substring(7, op.length()));
-            if (target < 0) { return this.unsupported(i); }
-            name = "m" + ids.decimal(live.slot(target));
-            let owner = this.views.owner(plan, op);
-            if (owner >= 0) {
-              let view = plan.item(owner);
-              let context = "c";
-              if (view.component == false) { context = "c.scopes.s" + ids.decimal(live.file(view.scope)) + ".owner"; }
-              if (emit) { bound = true; }
-              name = "nxBound(" + context + ", " + name + ")";
-            }
-            known = true;
-          }
-          if (op.startsWith("js:")) {
+          .If => { line = "if (" + a + ") {"; }
+          .Else => { line = "} else {"; }
+          .End => { line = "}"; }
+          .Loop => { line = "while (true) {"; }
+          .Test => { line = "if (!(" + b + ")) break;"; }
+          .Repeat => { line = "}"; }
+          .Runtime => {
             let symbol = op.substring(3, op.length());
             if (symbol == "nxHttpWrite") {
-              if (emit) {
-                if (linked.contains("|nxHttpRequest|") == false) {
-                  let transport = this.helper("nxHttpRequest");
-                  if (transport == "") { return this.unsupported(i); }
-                  helpers = helpers + transport + lf;
-                  linked = linked + "nxHttpRequest|";
-                }
+              if (linked.contains("|nxHttpRequest|") == false) {
+                let transport = live.helper("nxHttpRequest");
+                helpers = helpers + transport + lf;
+                linked = linked + "nxHttpRequest|";
               }
             }
             if (linked.contains("|" + symbol + "|") == false) {
-              let source = this.helper(symbol);
-              if (source == "") { return this.unsupported(i); }
-              if (emit) { helpers = helpers + source + lf; }
-              if (emit) { linked = linked + symbol + "|"; }
+              let source = live.helper(symbol);
+              helpers = helpers + source + lf;
+              linked = linked + symbol + "|";
             }
             if (symbol == "nxMount") { if (graph.hasServerRoutes()) { symbol = "nxMountServer"; } }
             let call = symbol + "(" + this.arguments(values, names, v.right) + ")";
             if (v.typeName == "void") { line = call + ";"; } else { expr = call; }
           }
-          let invoke = op.startsWith("invoke:");
-          if (op.startsWith("action:")) { invoke = true; }
-          if (invoke) {
-            let target = live.find(graph, values, "method:" + op.substring(7, op.length()));
-            if (target < 0) { return this.unsupported(i); }
+          .Projection => {
+            let item = plan.item(owner);
+            let read = ".select(";
+            if (op.startsWith("sample:")) { read = ".snapshot("; }
+            expr = this.stores.ref(live.file(item.file), live.file(item.scope)) + read + "'v" + ids.decimal(live.slot(target)) + "')";
+          }
+          .Cast => { expr = this.scalar.cast(values[v.left].typeName, v.typeName, a); }
+          .Binary => {
+            expr = this.scalar.binary(v, values[v.left].typeName, a, b);
+            if (v.binary == BinaryOp.ShiftLeft) { if (this.scalar.wide(v.typeName)) { shifts = true; } }
+            if (v.binary == BinaryOp.ShiftRight) { if (this.scalar.wide(v.typeName)) { shifts = true; } }
+            if (expr.startsWith("divide(")) { division = true; }
+          }
+          .Listen => {
+            name = "m" + ids.decimal(live.slot(target));
+            if (owner >= 0) {
+              let view = plan.item(owner);
+              let context = "c";
+              if (view.component == false) { context = "c.scopes.s" + ids.decimal(live.file(view.scope)) + ".owner"; }
+              bound = true;
+              name = "nxBound(" + context + ", " + name + ")";
+            }
+          }
+          .Call => {
             let args = this.arguments(values, names, v.right);
             if (mounted) {
-              if (this.views.owner(plan, op) >= 0) {
+              if (owner >= 0) {
                 if (args != "") { args = "," + args; }
                 args = "c" + args;
               }
             }
             let call = "m" + ids.decimal(live.slot(target)) + "(" + args + ")";
             if (stores) {
-              let owner = this.views.owner(plan, op);
               if (owner >= 0) {
                 let item = plan.item(owner);
                 if (graph.isState(item.file)) {
@@ -528,22 +350,16 @@ class JsEmitter {
             }
             if (v.typeName == "void") { line = call + ";"; } else { expr = call; }
           }
-          if (expr != "") { line = "const " + name + "=" + expr + ";"; }
-          if (line != "") {
-            if (mapped) { console.log("generated", i, code.length()); }
-            if (emit) { code = code + line + lf; }
-          } else {
-            if (known == false) {
-              name = this.scalar.literal(v);
-              if (name == "") { return this.unsupported(i); }
-            }
-          }
-          names.add(name);
         }
+        if (expr != "") { line = "const " + name + "=" + expr + ";"; }
+        if (line != "") {
+          if (positions) { console.log("generated", i, code.length()); }
+          code = code + line + lf;
+        }
+        names.add(name);
       }
-      if (generate) { if (mounted) { initial.add(init); } }
+      if (mounted) { initial.add(init); }
     }
-    if (generate == false) { return new JsOutput { module: "", unsupported: -1, missingRoute: -1 }; }
     if (entry == limit) { code = code + main; }
     if (status) {
       let result = "0";

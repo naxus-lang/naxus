@@ -46,7 +46,9 @@ def check(files):
     assert common.index("this.methods.complete(") < common.index("this.limitsCheck.check(") < common.index(
         "this.definitions.freeze(") < common.index("this.definitions.verify(") < common.index("this.limitsCheck.diagnose("), "order"
     assert module.count("this.definitions.render(") == 1 and common.count("this.limitsCheck.check(") == 1, "single publication"
-    assert "this.render(g, first, end, options, positions, path)" in files[PUBLIC], "same projection"
+    assert author.index("this.complete(") < author.index("this.definitions.valid(") < author.find("if (publish)") < author.index("this.definitions.render("), "build only"
+    assert 'this.project(g, first, end, options, positions, path, cursor)' in files[PUBLIC] and (
+        'this.project(g, first, end, options, positions, "", cursor)' in files[PUBLIC]), "same projection"
     assert "g.confirmMember(i, member, g.methodLimit(file, member))" in files[PUBLIC], "typed item"
     assert "g.publicMember(index).inferred" in files[PUBLIC] and "g.publicMember(member).effective" in files[LIMITS], "shared member"
     assert "g.constrainMethod(use.file, use.caller, this.limit(g, i))" in files[LIMITS], "fixed point"
@@ -86,11 +88,12 @@ if __name__ == "__main__":
         (BODIES, "g.loaded(route.entry) == false", "false", "coverage"),
         (FRONT, "this.modules.complete(graph, packages, options, temporary", "other(graph, packages, options, temporary", "shared requests"),
         (MODULE, "this.limitsCheck.check(graph);", "this.definitions.verify(); this.limitsCheck.check(graph);", "order"),
-        (MODULE, "if (publish) {", "this.definitions.render(); if (publish) {", "single publication"),
+        (MODULE, "      output.accept(", "      this.definitions.render(); output.accept(", "single publication"),
         (PUBLIC, "g.methodLimit(file, member)", "15", "typed item"),
         (PUBLIC, "g.publicMember(index).inferred", "15", "shared member"),
-        (PUBLIC, "let expected = this.render(", "let expected = this.verifyRender(", "same projection"),
-        (PUBLIC, "let expected = this.render(", "g.call(0); let expected = this.render(", "second inference"),
+        (PUBLIC, "positions, path, cursor)", "positions, path, other)", "same projection"),
+        (MODULE, "if (publish) {\n      text =", "if (true) {\n      text =", "build only"),
+        (PUBLIC, "if (this.project(g, first, end, options, positions, path,", "g.call(0); if (this.project(g, first, end, options, positions, path,", "second inference"),
         (LIMITS, "use.caller, this.limit(g, i)", "use.caller, 15", "fixed point"),
         (WRITER, "checked.text()", "this.render()", "writer"),
         (MODULE, "if (this.guarantees.check(graph, masks) == false)", "if (false)", "author gate"),

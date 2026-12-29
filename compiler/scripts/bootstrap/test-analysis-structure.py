@@ -5,16 +5,15 @@ import re
 ROOT = Path(__file__).resolve().parents[2] / "src"
 
 
-def check_module_dependencies(files):
-    pending = ["driver/module-check.nx"]
+def dependencies(files, entry):
+    pending = [entry]
     seen = set()
     while pending:
         source = pending.pop()
         if source in seen:
             continue
         seen.add(source)
-        assert not source.startswith(("native/", "codegen/", "cli/")), source
-        assert source not in ("driver/module-build.nx", "driver/native-module.nx"), source
+        yield source
         for target in re.findall(r"""\bfrom\s*['"]([.][^'"]+)['"]""", files[source]):
             imported = (ROOT / source).parent / target
             pending.append(str(imported.resolve().relative_to(ROOT)))
@@ -52,7 +51,27 @@ def check(files):
              "this.effects.check(", "this.validate(", "plan.stop != AnalysisStop.Generate", "this.semantic.publish(")
     positions = [front.index(step) for step in steps]
     assert positions == sorted(positions), "analysis order"
-    check_module_dependencies(files)
+    for source in dependencies(files, "driver/module-check.nx"):
+        assert not source.startswith(("native/", "codegen/", "cli/")), source
+        assert source not in ("driver/module-build.nx", "driver/native-module.nx"), source
+    js = "codegen/js/"
+    pure = {js + "js-" + name + ".nx" for name in (
+        "checks", "kind", "step", "live", "reachability", "symbols", "types")}
+    for source in dependencies(files, js + "js-checks.nx"):
+        if source.startswith(("codegen/", "cli/", "driver/", "native/")):
+            assert source in pure, "emitter dependency"
+    checks = files[js + "js-checks.nx"]
+    emitter = files[js + "js-emitter.nx"]
+    assert "match (step.kind)" in emitter and "JsReachability" not in emitter, "checked operations"
+    assert set(re.findall(r"text:[a-z_]+", checks)) == set(
+        re.findall(r"text:[a-z_]+", files[js + "js-text.nx"])), "text coverage"
+    operators = set(re.findall(r"\b(\w+);", files["ir/binary-op.nx"]))
+    assert "v.binary == BinaryOp.None" in checks and operators - {"None"} == set(
+        re.findall(r"op == BinaryOp\.(\w+)", files[js + "js-scalar.nx"])), "binary coverage"
+    assert (front.index("this.jsChecks.check(") < front.index("this.validate(")
+            < front.index("plan.stop != AnalysisStop.Generate") < front.find("if (plan.ssrSource == false)")
+            < front.index("this.html.emit(") < front.index("this.js.emit(")
+            < front.rindex("plan.stop != AnalysisStop.Generate") < front.index("this.desktop.emit(")), "output order"
     module = files["driver/module-check.nx"]
     assert not re.search(r"\b(ModuleBuild|NativeModule|Loader|Files|PackageStore|LlvmBackend)\b", module)
     assert "this.modules.collect(" in module
@@ -70,6 +89,11 @@ if __name__ == "__main__":
     check(files)
     print("single request plan and independent module publication verified")
     for name, old, new, reason in [
+        ("codegen/js/js-types.nx", "class JsTypes", "import { JsText } from './js-text.nx'; class JsTypes",
+         "emitter dependency"),
+        ("codegen/js/js-checks.nx", "text:substring", "text:unknown", "text coverage"),
+        ("ir/binary-op.nx", "ShiftRight;", "ShiftRight; NewOperation;", "binary coverage"),
+        ("driver/front-end.nx", "if (plan.ssrSource == false)", "if (false)", "output order"),
         ("driver/analysis-policy.nx", "attr = this.modules.attribute(graph, 0);",
          'if (command != "editor") { attr = this.modules.attribute(graph, 0); }', "request-specific entry"),
         ("driver/front-end.nx", "if (graph.resolved() == false) { return this.finished(1); }",

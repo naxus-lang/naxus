@@ -41,9 +41,15 @@ class ModuleCheck {
     if (this.methods.check(graph, packages, owned, exports, values) == false) { this.renderer.render(graph); return false; }
     let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
     if (this.complete(graph, packages, options, cache, true, masks) == false) { return false; }
-    let positions = new List<int> {};
-    let text = this.definitions.render(graph, first, graph.publicationCount(), options, positions, "");
-    if (text == "") { console.log("incompatible method availability", graph.path(0)); return false; }
+    if (this.definitions.valid(graph, first, graph.publicationCount()) == false) {
+      console.log("incompatible method availability", graph.path(0));
+      return false;
+    }
+    let text = "";
+    if (publish) {
+      text = this.definitions.render(graph, first, graph.publicationCount(), options);
+      if (text == "") { console.log("cannot render checked definition", graph.path(0)); return false; }
+    }
     return this.package(graph, options, local, edges, exports, text, publish, output);
   }
 

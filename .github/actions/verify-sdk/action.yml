@@ -47,6 +47,8 @@ runs:
         mise run check-self-hosting
         (cd compiler && python3 -B -m scripts.compatibility.test-compat)
         mise run survey-compat -- "$(mktemp -d)/compat.json"
+        python3 -B compiler/scripts/bootstrap/test-analysis-structure.py
+        python3 -B compiler/scripts/bootstrap/test-generation.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-integer-structure.py
         python3 -B compiler/scripts/bootstrap/test-integer-literals.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-public-condition-structure.py

@@ -1,20 +1,12 @@
+import { JsTypes } from './js-types.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 
 class JsScalar {
-  wide(kind: string): boolean {
-    if (kind == "int") { return true; }
-    if (kind == "u64") { return true; }
-    return false;
-  }
+  constructor(private types: JsTypes) {}
 
-  integer(kind: string): boolean {
-    if (this.wide(kind)) { return true; }
-    if (kind == "i32") { return true; }
-    if (kind == "u32") { return true; }
-    if (kind == "u8") { return true; }
-    return false;
-  }
+  wide(kind: string): boolean { return this.types.wide(kind); }
+  integer(kind: string): boolean { return this.types.integer(kind); }
 
   immediate(kind: string, value: string): string {
     if (this.wide(kind)) { return value + "n"; }
@@ -30,23 +22,13 @@ class JsScalar {
   }
 
   cast(source: string, kind: string, value: string): string {
-    if (this.integer(source) == false) { return ""; }
     if (kind == "double") { return "Number(" + value + ")"; }
-    if (this.integer(kind) == false) { return ""; }
     if (this.wide(kind)) { return this.wrap(kind, "BigInt(" + value + ")"); }
     if (this.wide(source)) {
       // Take the low word before converting to Number.
       return this.wrap(kind, "Number(BigInt.asUintN(32, " + value + "))");
     }
     return this.wrap(kind, value);
-  }
-
-  scalar(kind: string): boolean {
-    if (this.integer(kind)) { return true; }
-    if (kind == "double") { return true; }
-    if (kind == "boolean") { return true; }
-    if (kind == "string") { return true; }
-    return false;
   }
 
   operator(op: BinaryOp): string {
@@ -70,23 +52,9 @@ class JsScalar {
   }
 
   literal(v: CheckedValue): string {
-    if (v.typeName == "boolean") {
-      if (v.op == "true") { return "true"; }
-      if (v.op == "false") { return "false"; }
-      return "";
-    }
+    if (v.typeName == "boolean") { return v.op; }
     if (v.left == -3) { return this.immediate(v.typeName, v.op); }
-    if (v.typeName != "double") { return ""; }
-    let text = v.op;
-    if (text.length() == 0) { return ""; }
-    for (let i = 0; i < text.length(); i = i + 1) {
-      let c = text.codePointAt(i);
-      if (c < 48) {
-        if (c != 46) { return ""; }
-      }
-      if (c > 57) { return ""; }
-    }
-    return "Number('" + text + "')";
+    return "Number('" + v.op + "')";
   }
 
   shift(kind: string, a: string, b: string, right: boolean): string {

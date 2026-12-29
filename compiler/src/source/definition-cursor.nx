@@ -1,0 +1,25 @@
+// A consumer compares each fragment in place. Only a build owns an output buffer.
+object DefinitionCursor {
+  private input: string;
+  private comparing: int;
+  private offset: int;
+  private output: string;
+
+  position(): int { return this.offset; }
+  result(): string { return this.output; }
+
+  consume(fragment: string): boolean {
+    let end = this.offset + fragment.length();
+    if (this.comparing == 1) {
+      if (end > this.input.length()) { return false; }
+      if (this.input.substring(this.offset, end) != fragment) { return false; }
+    } else { this.output = this.output + fragment; }
+    this.offset = end;
+    return true;
+  }
+
+  complete(): boolean {
+    if (this.comparing == 1) { return this.offset == this.input.length(); }
+    return true;
+  }
+}

@@ -1,0 +1,3 @@
+import { JsKind } from './js-kind.nx';
+
+struct JsStep { kind: JsKind; owner: int; target: int; }

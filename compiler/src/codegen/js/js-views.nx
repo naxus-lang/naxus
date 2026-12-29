@@ -6,27 +6,18 @@ import { ViewPlan } from '../../template/view-plan.nx';
 import { ViewPart } from '../../template/view-part.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
-import { NativeBindings } from '../../semantic/body/native-bindings.nx';
+import { JsSymbols } from './js-symbols.nx';
 import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
 import { JsLiteral } from 'tooling';
 
 // Input and handler identities are resolved before lowering. Never interpolate
 // raw expressions or source identifiers into JavaScript.
 class JsViews {
-  constructor(private stores: JsStores, private literal: JsLiteral, private types: NativeBindings, private scalar: JsScalar) {}
+  constructor(private stores: JsStores, private literal: JsLiteral, private symbols: JsSymbols, private scalar: JsScalar) {}
 
   id(n: int): string {
     let numbers = new IntegerLiteral { text: "" };
     return numbers.decimal(n);
-  }
-
-  owner(plan: ViewPlan, op: string): int {
-    if (plan.entry() < 0) { return -1; }
-    let start = 7;
-    if (op.startsWith("static:Object:")) { start = 14; }
-    let end = op.indexOf(".");
-    if (end <= start) { return -1; }
-    return plan.named(op.substring(start, end));
   }
 
   slot(plan: ViewPlan, live: JsLive, owner: int, name: string): string {
@@ -40,26 +31,11 @@ class JsViews {
   }
 
   field(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive, f: int, name: string): string {
-    return "v" + this.id(this.lookup(g, values, live, this.fieldKey(plan, f, name)));
-  }
-
-  fieldKey(plan: ViewPlan, f: int, name: string): string {
-    return "static:Object:" + plan.item(plan.find(f)).name + "." + name;
+    return "v" + this.id(this.lookup(g, values, live, this.symbols.fieldKey(plan, f, name)));
   }
 
   method(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive, f: int, n: int): string {
-    return "m" + this.id(this.lookup(g, values, live, this.methodKey(g, plan, f, n)));
-  }
-
-  methodKey(g: SourceGraph, plan: ViewPlan, f: int, n: int): string {
-    let suffix = "$";
-    let sig = g.nodeAt(f, g.nodeAt(f, n).left);
-    let args = "";
-    for (let k = sig.left; k >= 0; k = g.nodeAt(f, k).left) {
-      let param = g.nodeAt(f, g.nodeAt(f, k).right);
-      args = "." + this.types.typeName(g.source(f), g.tokens(f), g.nodes(f), param.left) + args;
-    }
-    return "method:" + plan.item(plan.find(f)).name + "." + g.wordAt(f, n) + suffix + args;
+    return "m" + this.id(this.lookup(g, values, live, this.symbols.methodKey(g, plan, f, n)));
   }
 
   guardList(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive, page: int, kind: string): string {
@@ -428,7 +404,7 @@ class JsViews {
         for (let j = 0; j < live.declarations(); j = j + 1) {
           let i = live.declaration(j);
           if (initial[i] != "") {
-            let owner = this.owner(plan, values[i].op);
+            let owner = live.step(i).owner;
             let item = plan.item(owner);
             let include = item.file == f;
             if (item.component == false) { if (item.scope == view.scope) { include = true; } }

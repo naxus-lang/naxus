@@ -18,15 +18,6 @@ class JsStores {
     return "c.scopes.s" + this.id(scope) + ".store" + this.id(file);
   }
 
-  rows(g: SourceGraph): string {
-    let types = "|";
-    for (let f = 0; f < g.size(); f = f + 1) {
-      let root = g.declarationRoot(f);
-      if (g.nodeAt(f, root).kind == NodeKind.Struct) { types = types + g.wordAt(f, root) + "|"; }
-    }
-    return types;
-  }
-
   find(values: List<CheckedValue>, key: string): int {
     for (let i = 0; i < values.length(); i = i + 1) {
       if (values[i].op == key) { return i; }

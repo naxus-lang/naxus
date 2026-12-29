@@ -1,3 +1,6 @@
+import { JsChecks } from '../codegen/js/js-checks.nx';
+import { JsLive } from '../codegen/js/js-live.nx';
+import { JsStep } from '../codegen/js/js-step.nx';
 import { PublicMember } from '../source/public-member.nx';
 import { PublicRoute } from '../source/public-route.nx';
 import { RoutePage } from '../routing/route-page.nx';
@@ -38,6 +41,7 @@ import { SyntaxImage } from '../project/syntax-image.nx';
 import { SyntaxStore } from './syntax-store.nx';
 import { Diagnostic } from '../diagnostic/diagnostic.nx';
 import { Node } from '../syntax/ast/node.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
 import { Token } from '../syntax/lexer/token.nx';
 import { Declaration } from '../source/declaration.nx';
 import { ImportEdge } from '../source/import-edge.nx';
@@ -59,7 +63,7 @@ import { FrontResult } from './front-result.nx';
 // to this invocation, including overlays, import indices and diagnostics.
 class FrontEnd {
   constructor(private input: AnalysisInput, private modules: ModuleCheck,
-              private desktopChecks: DesktopChecks, private htmlChecks: HtmlChecks,
+              private jsChecks: JsChecks, private desktopChecks: DesktopChecks, private htmlChecks: HtmlChecks,
               private desktop: DesktopEmitter, private platforms: RenderPlatform, private html: HtmlViews, private branches: ConstantBranches, private templates: Templates, private effects: CheckedEffects, private requirements: Requirements, private js: JsEmitter, private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private host: Host, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
 
   finished(status: int): FrontResult {
@@ -73,6 +77,15 @@ class FrontEnd {
         let root = graph.nodeAt(file, index);
         if (root.kind == NodeKind.File) { index = root.right; }
         if (graph.nodeAt(file, index).kind == NodeKind.ExternBlock) {
+          let count = graph.tokenCount(file);
+          for (let i = 0; i < count; i = i + 1) {
+            let token = graph.tokenAt(file, i);
+            if (token.kind == TokenKind.Extern) {
+              this.renderer.display(graph, file, token.start, "NX2602 native FFI is unsupported for target js");
+              console.log("span", token.end - token.start);
+              return 1;
+            }
+          }
           this.renderer.display(graph, file, 0, "NX2602 native FFI is unsupported for target js");
           return 1;
         }
@@ -88,6 +101,14 @@ class FrontEnd {
         if (graph.errorCount() > 0) {
           let issue = graph.diagnostic(0);
           this.renderer.display(graph, issue.file, issue.start, message);
+          let count = graph.tokenCount(issue.file);
+          for (let k = 0; k < count; k = k + 1) {
+            let token = graph.tokenAt(issue.file, k);
+            if (token.start == issue.start) {
+              if (token.end > issue.start) { console.log("span", token.end - issue.start); }
+              return 1;
+            }
+          }
         } else { this.renderer.display(graph, 0, 0, message); }
         return 1;
       }
@@ -278,49 +299,54 @@ class FrontEnd {
     if (this.modules.complete(graph, packages, options, cache, false, masks) == false) { return this.finished(1); }
     if (this.effects.check(graph, contracts, values, result, js) == false) { this.renderer.render(graph); return this.finished(1); }
     if (platform) { this.branches.fold(values); }
-    let generate = plan.stop == AnalysisStop.Generate;
-    let render = generate;
-    if (plan.ssrSource) { render = true; }
-    let desktopModule = "";
-    if (plan.javascript) {
-      if (graph.hasServerRoutes()) {
-        let ops = new List<string> {};
-        if (this.htmlChecks.check(graph, views, ops) == false) { this.renderer.render(graph); return this.finished(1); }
-        if (render) { renderSource = this.html.emit(graph, views, stamps, ops); }
-      }
-    }
+    let generated = "";
+    let steps = new List<DesktopStep> {};
+    let rules = new List<int> {};
     if (graph.desktop()) {
-      let steps = new List<DesktopStep> {};
-      let rules = new List<int> {};
       if (this.desktopChecks.check(graph, views, values, steps, rules) == false) { this.renderer.render(graph); return this.finished(1); }
       if (this.desktopChecks.program(graph, views, values, result) == false) { this.renderer.render(graph); return this.finished(1); }
-      if (generate) {
-        desktopModule = this.desktop.emit(graph, views, values, steps, rules);
-        if (desktopModule == "") { this.renderer.render(graph); return this.finished(1); }
+    }
+    let ops = new List<string> {};
+    if (js) {
+      if (graph.hasServerRoutes()) {
+        if (this.htmlChecks.check(graph, views, ops) == false) { this.renderer.render(graph); return this.finished(1); }
       }
     }
     if (plan.stop == AnalysisStop.Graph) { return this.finished(this.inspection.graph(graph)); }
     if (plan.stop == AnalysisStop.Layout) { return this.finished(this.inspection.layout(graph)); }
-    let generated = desktopModule;
-    let failure = -1;
-    if (plan.javascript) {
-      if (generate) {
-        let output = this.js.emit(values, result, graph.tracing(), graph.eventTypes(), graph, views, stamps);
+    if (js) {
+      let live = new JsLive {
+        steps: new List<JsStep> {}, helpers: new List<string> {}, sources: new List<string> {}, entry: 0,
+        files: new List<int> {}, heads: new List<int> {}, symbols: new List<int> {}, marks: new List<int> {}, queue: new List<int> {}
+      };
+      let failure = this.jsChecks.check(values, result, graph, views, live);
+      if (this.validate(graph, values, result, options, failure, preserve) != 0) { return this.finished(1); }
+      if (plan.stop != AnalysisStop.Generate) {
+        if (plan.ssrSource == false) { return this.finished(0); }
+      }
+      if (graph.hasServerRoutes()) { renderSource = this.html.emit(graph, views, stamps, ops); }
+      if (plan.stop == AnalysisStop.Generate) {
+        let output = this.js.emit(values, result, graph.tracing(), live, graph, views, stamps);
         if (output.missingRoute >= 0) {
           let route = graph.route(output.missingRoute);
           this.renderer.display(graph, route.file, 0, "missing SSR version for route " + route.path);
           return this.finished(1);
         }
+        if (output.unsupported >= 0) { console.log("invalid checked JS operation", output.unsupported); return this.finished(1); }
         generated = output.module;
-        failure = output.unsupported;
-      } else { failure = this.js.check(values, result, graph, views); }
+      }
+    } else {
+      if (this.validate(graph, values, result, options, -1, preserve) != 0) { return this.finished(1); }
     }
-    if (this.validate(graph, values, result, options, failure, preserve) != 0) { return this.finished(1); }
     if (plan.ssrSource) {
       if (renderSource == "") { console.log("expected a RenderMode.Server route"); return this.finished(1); }
       console.log(renderSource);
     }
     if (plan.stop != AnalysisStop.Generate) { return this.finished(0); }
+    if (graph.desktop()) {
+      generated = this.desktop.emit(graph, views, values, steps, rules);
+      if (generated == "") { this.renderer.render(graph); return this.finished(1); }
+    }
     if (key != "") {
       this.fingerprint.explain(graph, key, options, records);
       if (command == "compile") {

@@ -41,6 +41,7 @@ python3 -B compiler/scripts/bootstrap/test-package-definitions.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-driver.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-analysis-structure.py
 python3 -B compiler/scripts/bootstrap/test-analysis.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-generation.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-templates.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-browser.py "$DEST"

@@ -1,0 +1,259 @@
+import { JsKind } from './js-kind.nx';
+import { JsStep } from './js-step.nx';
+import { JsTypes } from './js-types.nx';
+import { JsSymbols } from './js-symbols.nx';
+import { JsReachability } from './js-reachability.nx';
+import { JsLive } from './js-live.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { ViewPlan } from '../../template/view-plan.nx';
+import { Files } from '@naxus/io/files';
+import { Host } from 'tooling';
+
+// Validate all bodies, including unreachable ones. No JS names, expressions,
+// output positions or runtime links are constructed here.
+class JsChecks {
+  constructor(private reach: JsReachability, private symbols: JsSymbols, private types: JsTypes,
+              private files: Files, private host: Host) {}
+
+  rows(g: SourceGraph): string {
+    let types = "|";
+    for (let f = 0; f < g.size(); f = f + 1) {
+      let root = g.declarationRoot(f);
+      if (g.nodeAt(f, root).kind == NodeKind.Struct) { types = types + g.wordAt(f, root) + "|"; }
+    }
+    return types;
+  }
+
+  // The native layout descriptor is metadata for a JS row. Only accept
+  // fields already represented as scalar slots, never nested memory layouts.
+  scalarRow(op: string): boolean {
+    if (op.startsWith("inline:") == false) {
+      if (op.startsWith("layout:") == false) { return false; }
+    }
+    if (op.length() == 7) { return false; }
+    for (let i = 7; i < op.length(); i = i + 1) {
+      if ("bids".contains(op.substring(i, i + 1)) == false) { return false; }
+    }
+    return true;
+  }
+
+  accepts(v: CheckedValue, plan: ViewPlan, events: string, rows: string, mounted: boolean): boolean {
+    let op = v.op;
+    if (op == "self") { return true; }
+    if (op == "service") { return true; }
+    if (v.typeName == "void") { return true; }
+    if (this.types.scalar(v.typeName)) { return true; }
+    if (op.startsWith("static:")) { if (v.typeName.startsWith("List:")) { return true; } }
+    if (events.contains("|" + v.typeName + "|")) { return true; }
+    if (plan.count() > 0) {
+      if (v.typeName.startsWith("FormGroup:")) { return true; }
+      if (v.typeName.startsWith("FormControl:")) { return true; }
+      if (v.typeName.startsWith("EventEmitter:")) { return true; }
+      if (mounted) {
+        if (v.typeName == "Observable:int") { return true; }
+        if (op == "rx:subscribe:self") { return true; }
+      }
+    }
+    if (mounted) {
+      if (v.typeName.startsWith("Selection:")) { return true; }
+      if (v.typeName.startsWith("List:")) { return true; }
+    }
+    if (v.typeName == "List:string") { return true; }
+    if (v.typeName.startsWith("Wire:")) { return true; }
+    if (v.typeName.startsWith("List:Wire:")) { return true; }
+    if (v.typeName == "Json:Text") { return true; }
+    if (v.typeName == "Json:Params") { return true; }
+    if (rows.contains("|" + v.typeName + "|")) { return true; }
+    return false;
+  }
+
+  operation(values: List<CheckedValue>, i: int, events: string, rows: string, mounted: boolean, instance: boolean): JsKind {
+    let v = values[i];
+    let op = v.op;
+    if (op == "self") { return JsKind.Metadata; }
+    if (op == "service") { return JsKind.Metadata; }
+    if (op == "parameter") { return JsKind.Metadata; }
+    if (op == "argument") { return JsKind.Metadata; }
+    if (op.startsWith("json field:")) { return JsKind.Metadata; }
+    if (op.startsWith("json schema:")) { return JsKind.Metadata; }
+    if (op.startsWith("layout:!")) { return JsKind.Metadata; }
+    if (this.scalarRow(op)) { if (rows.contains("|" + v.typeName + "|")) { return JsKind.Metadata; } }
+    if (mounted == false) {
+      if (op.startsWith("layout:")) { if (rows.contains("|" + v.typeName + "|")) { return JsKind.Metadata; } }
+    }
+    if (op == "transfer") { if (v.typeName.startsWith("List:")) { return JsKind.Metadata; } }
+    if (op == "extract") {
+      let source = values[v.left].typeName;
+      if (rows.contains("|" + source + "|")) { return JsKind.Extract; }
+      if (source.startsWith("Wire:")) { return JsKind.Extract; }
+      if (events.contains("|" + source + "|")) { if (v.right == 0) { return JsKind.EventType; } }
+      return JsKind.Invalid;
+    }
+    if (op.startsWith("text:")) {
+      if ("|text:concat|text:starts_with|text:ends_with|text:index_of|text:length|text:code_point_at|text:substring|text:scalar_index|text:byte_offset|".contains("|" + op + "|")) { return JsKind.Text; }
+      return JsKind.Invalid;
+    }
+    if (op.startsWith("method:")) {
+      if (v.left >= 0) { return JsKind.Invalid; }
+      return JsKind.Method;
+    }
+    if (op == "finish") { return JsKind.Finish; }
+    if (op.startsWith("static:")) { return JsKind.Static; }
+    if (op == "router.params") { return JsKind.Params; }
+    if (op == "router.query") { return JsKind.Query; }
+    if (op == "router.navigate") { return JsKind.Navigate; }
+    if (op == "router.replace") { return JsKind.Navigate; }
+    if (op.startsWith("form.get:")) { return JsKind.FormGet; }
+    if (op.startsWith("form:")) { return JsKind.FormCall; }
+    if (op == "rx:emit") { return JsKind.Emit; }
+    if (op == "rx:next") {
+      if (mounted == false) { return JsKind.Invalid; }
+      return JsKind.Next;
+    }
+    if (op == "rx:input") {
+      if (instance == false) { return JsKind.Invalid; }
+      return JsKind.Input;
+    }
+    if (op == "rx:callback") {
+      if (instance == false) { return JsKind.Invalid; }
+      return JsKind.Callback;
+    }
+    if (op == "rx:subscribe:self") {
+      if (instance == false) { return JsKind.Invalid; }
+      return JsKind.Subscribe;
+    }
+    if (op.startsWith("literal:")) { return JsKind.StringValue; }
+    if (op == "local") { return JsKind.Local; }
+    if (op == "store") { return JsKind.Store; }
+    if (op == "load") { return JsKind.Load; }
+    if (op == "row") { return JsKind.Row; }
+    if (op == "field slot") { return JsKind.Field; }
+    if (op == "insert") { return JsKind.Insert; }
+    if (op == "list") { return JsKind.ListValue; }
+    if (op == "json:present") { return JsKind.Present; }
+    if (op == "json:entries") { return JsKind.Entries; }
+    if (op == "json:null") { return JsKind.NullValue; }
+    if (op == "json:text") { return JsKind.TextValue; }
+    if (op == "json:envelope") { return JsKind.Envelope; }
+    if (op == "json:strict") { return JsKind.Strict; }
+    if (op == "json:record") { return JsKind.Record; }
+    if (op == "json:ok") { return JsKind.Success; }
+    if (op == "json:error") { return JsKind.ErrorValue; }
+    if (op == "push") { return JsKind.Push; }
+    if (op == "length") { return JsKind.Length; }
+    if (op == "address") { return JsKind.Address; }
+    if (op.startsWith("select:")) {
+      if (mounted == false) { return JsKind.Invalid; }
+      return JsKind.Projection;
+    }
+    if (op.startsWith("sample:")) {
+      if (mounted == false) { return JsKind.Invalid; }
+      return JsKind.Projection;
+    }
+    if (op == "range") { return JsKind.Range; }
+    if (op == "same") { return JsKind.Same; }
+    if (op == "different") { return JsKind.Different; }
+    if (op == "cast") {
+      if (this.types.cast(values[v.left].typeName, v.typeName) == false) { return JsKind.Invalid; }
+      return JsKind.Cast;
+    }
+    if (op == "truth") { return JsKind.Truth; }
+    if (op == "binary") {
+      if (v.binary == BinaryOp.None) { return JsKind.Invalid; }
+      return JsKind.Binary;
+    }
+    if (op == "log") { return JsKind.Log; }
+    if (op == "return") { return JsKind.Return; }
+    if (op == "if") { return JsKind.If; }
+    if (op == "else") { return JsKind.Else; }
+    if (op == "end") { return JsKind.End; }
+    if (op == "loop") { return JsKind.Loop; }
+    if (op == "test") { return JsKind.Test; }
+    if (op == "repeat") { return JsKind.Repeat; }
+    if (op.startsWith("listen:")) { return JsKind.Listen; }
+    if (op.startsWith("js:")) { return JsKind.Runtime; }
+    if (op.startsWith("invoke:")) { return JsKind.Call; }
+    if (op.startsWith("action:")) { return JsKind.Call; }
+    if (this.types.literal(v)) { return JsKind.Literal; }
+    return JsKind.Invalid;
+  }
+
+  available(live: JsLive, name: string): boolean {
+    if (live.helper(name) != "") { return true; }
+    let text = this.files.readText(this.host.info("sdk", "") + "/runtime/js/" + name + ".mjs");
+    if (text == "") { return false; }
+    live.addHelper(name, text);
+    return true;
+  }
+
+  check(values: List<CheckedValue>, root: int, graph: SourceGraph, plan: ViewPlan, live: JsLive): int {
+    if (root + 1 != values.length()) { return root; }
+    if (values[root].typeName == "string") {
+      if (root != 0) { return root; }
+      return -1;
+    }
+    if (values[root].typeName != "double") { return root; }
+    let limit = root;
+    if (values[root].op != "0.0") { limit = root + 1; }
+    let entry = 0;
+    for (let k = 0; k < root; k = k + 1) {
+      if (values[k].op == "finish") { entry = k + 1; }
+    }
+    live.start(entry);
+    this.reach.analyze(graph, plan, values, entry, live);
+    let events = graph.eventTypes();
+    let mounted = plan.entry() >= 0;
+    let rows = "|";
+    if (mounted) { rows = this.rows(graph); }
+    else {
+      for (let r = 0; r < values.length(); r = r + 1) {
+        if (this.scalarRow(values[r].op)) { rows = rows + values[r].typeName + "|"; }
+        if (values[r].op.startsWith("layout:!")) { rows = rows + values[r].typeName + "|"; }
+        // In a standalone JS program there is no component graph to register
+        // the checked string rows used by the envelope and its modes.
+        if (values[r].op == "json:envelope") { rows = rows + values[values[r].left].typeName + "|"; }
+      }
+    }
+    let instance = false;
+    for (let i = 0; i < limit; i = i + 1) {
+      let v = values[i];
+      if (this.accepts(v, plan, events, rows, mounted) == false) { return i; }
+      let kind = this.operation(values, i, events, rows, mounted, instance);
+      if (kind == JsKind.Invalid) { return i; }
+      let owner = -1;
+      let target = -1;
+      let call = kind == JsKind.Call;
+      if (kind == JsKind.Listen) { call = true; }
+      if (kind == JsKind.Projection) { call = true; }
+      if (call) {
+        target = live.find(graph, values, "method:" + v.op.substring(7, v.op.length()));
+        if (target < 0) { return i; }
+        owner = this.symbols.owner(plan, v.op);
+        if (owner < 0) {
+          if (kind == JsKind.Projection) { return i; }
+        }
+      }
+      if (kind == JsKind.Static) { owner = this.symbols.owner(plan, v.op); }
+      if (kind == JsKind.Method) {
+        owner = this.symbols.owner(plan, v.op);
+        instance = false;
+        if (owner >= 0) { instance = plan.item(owner).component; }
+      }
+      if (kind == JsKind.Finish) { instance = false; }
+      if (live.has(i)) {
+        if (kind == JsKind.Envelope) { if (this.available(live, "nxJsonEnvelope") == false) { return i; } }
+        if (kind == JsKind.Strict) { if (this.available(live, "nxJsonStrict") == false) { return i; } }
+        if (kind == JsKind.Record) { if (this.available(live, "nxJsonRecord") == false) { return i; } }
+        if (v.op == "js:nxHttpWrite") { if (this.available(live, "nxHttpRequest") == false) { return i; } }
+      }
+      if (kind == JsKind.Runtime) {
+        if (this.available(live, v.op.substring(3, v.op.length())) == false) { return i; }
+      }
+      live.accept(new JsStep { kind: kind, owner: owner, target: target });
+    }
+    return -1;
+  }
+}

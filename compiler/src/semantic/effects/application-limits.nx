@@ -36,6 +36,25 @@ class ApplicationLimits {
     return this.limit(g, index);
   }
 
+  // Direct uses are collected before method calls, and arguments before
+  // their enclosing call. Keep the earliest failing reference in App.run
+  // by index so its binding, declaration and range stay together.
+  firstViolation(g: SourceGraph, entry: int, app: int): int {
+    let first = -1;
+    for (let i = 0; i < g.callCount(); i = i + 1) {
+      let use = g.call(i);
+      if (use.file == 0) {
+        if (use.caller == entry) {
+          if ((this.selected(g, i) & app) == 0) {
+            if (first < 0) { first = i; }
+            else { if (g.callToken(i).start < g.callToken(first).start) { first = i; } }
+          }
+        }
+      }
+    }
+    return first;
+  }
+
   diagnose(g: SourceGraph): boolean {
     if (g.hasMethodLimits() == false) { return true; }
     let entry = g.entry();
@@ -51,26 +70,22 @@ class ApplicationLimits {
     if (app == 1) { kind = "Web"; }
     if (app == 2) { kind = "Api"; }
     if (app == 4) { kind = "Desktop"; }
-    let start = g.tokenAt(0, g.nodeAt(0, entry).token).start;
-    let end = g.tokenAt(0, g.nodeAt(0, entry).token).end;
+    let file = 0;
+    let token = g.tokenAt(0, g.nodeAt(0, entry).token);
+    let start = token.start;
+    let end = token.end;
     let path = "App.run";
-    for (let i = 0; i < g.callCount(); i = i + 1) {
+    let i = this.firstViolation(g, entry, app);
+    if (i >= 0) {
       let use = g.call(i);
-      if (use.file == 0) {
-        if (use.caller == entry) {
-          if ((this.selected(g, i) & app) == 0) {
-            let name = g.spelling(use.receiver);
-            if (use.binding >= 0) { name = g.edge(use.binding).path + "/" + name; }
-            path = name;
-            if (use.method >= 0) { path = name + "." + g.wordAt(g.declaration(use.receiver).file, use.method); }
-            start = g.callToken(i).start;
-            end = g.callToken(i).end;
-            i = g.callCount();
-          }
-        }
-      }
+      file = use.file;
+      start = g.callToken(i).start;
+      end = g.callToken(i).end;
+      path = g.spelling(use.receiver);
+      if (use.binding >= 0) { path = g.edge(use.binding).path + "/" + path; }
+      if (use.method >= 0) { path = path + "." + g.wordAt(g.declaration(use.receiver).file, use.method); }
     }
-    g.report(new Diagnostic { end: end, file: 0, start: start, message: "@Available: unavailable dependency " + kind + " -> " + path });
+    g.report(new Diagnostic { end: end, file: file, start: start, message: "@Available: unavailable dependency " + kind + " -> " + path });
     return false;
   }
 }

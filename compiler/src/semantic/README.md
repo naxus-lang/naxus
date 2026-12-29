@@ -23,6 +23,11 @@ keeps unresolved candidates separate from selected calls. Run
 `python3 -B compiler/scripts/bootstrap/test-resolved-calls.py "$DEST"` from
 the repository root with a self-built SDK.
 
+When several uses in App.run violate the effective limits, ApplicationLimits
+selects the earliest source token and reports the route of that same reference.
+Run `python3 -B compiler/scripts/bootstrap/test-availability-diagnostics.py "$DEST"`
+to compare CLI diagnostics with the editor and unsaved LSP documents.
+
 [ModuleCheck](../driver/module-check.nx) completes missing public receivers
 in a separate instruction stream. ApplicationLimits propagates selected calls
 before [PublicDefinition](../source/public-definition.nx) records the inferred

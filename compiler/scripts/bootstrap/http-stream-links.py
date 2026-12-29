@@ -32,7 +32,7 @@ def application(src, routes, port):
     feed.write_text(header + "".join(chosen) + "}\n")
 
 
-def inspect(dest, trace, routes, platform, shared):
+def inspect(dest, trace, routes, platform, shared, tls=False):
     ir = (dest / "main.ll").read_text()
     binary = dest / "naxus"
     symbols = subprocess.check_output(["nm", "-gU", binary], text=True)
@@ -42,7 +42,13 @@ def inspect(dest, trace, routes, platform, shared):
     args = [Path(x).name for x in links[0]]
     events = "events" in routes or "updates" in routes
     ws = "echo" in routes or "binary" in routes
-    crypto = (ws and not platform) or shared
+    crypto = (ws and not platform) or shared or tls
+    assert ir.count("call void @nx_web_tls(") == int(tls)
+    if tls:
+        assert ir.index("call void @nx_web_limits(") < ir.index("call void @nx_web_tls(") < ir.index("call double @nx_web_serve(")
+    assert symbols.count(" _nx_web_tls\n") == int(tls)
+    assert args.count("naxus_web.c") == 1
+    assert args.count("-DNX_WEB_TLS") == args.count("-lssl") == int(tls), args
     for op, active in [("sse", events), ("buffer", "updates" in routes), ("ws", ws),
                        ("ws_binary", "binary" in routes), ("ws_send_bytes", "binary" in routes)]:
         assert (f"call i64 @nx_app_{op}(" in ir) == active, (dest, op)
@@ -55,7 +61,7 @@ def inspect(dest, trace, routes, platform, shared):
         assert args.count(f"naxus_{unit}.c") == int(active), (dest, unit, args)
     assert args.count("platform.o") == int(ws and platform)
     assert "-DNX_WS_BINARY" not in args and args.count("-lcrypto") == int(crypto), args
-    assert deps.count("libcrypto.") == int(crypto) and "libssl." not in deps, deps
+    assert deps.count("libcrypto.") == int(crypto) and deps.count("libssl.") == int(tls), deps
     assert ("_EVP_" in subprocess.check_output(["nm", "-u", binary], text=True)) == (ws and not platform)
 
 

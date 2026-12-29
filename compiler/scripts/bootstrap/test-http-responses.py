@@ -347,4 +347,6 @@ if __name__ == "__main__":
         protocol["verify"](work, sdk)
         links = runpy.run_path(str(Path(__file__).with_name("http-stream-links.py")))
         links["verify"](work / "links", sdk)
+        tls = runpy.run_path(str(Path(__file__).with_name("http-tls.py")))
+        tls["verify"](work / "tls", sdk)
         mutate(work, sdk)

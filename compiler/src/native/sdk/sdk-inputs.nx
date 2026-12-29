@@ -113,10 +113,15 @@ class SdkInputs {
       plan.add(NativeInputKind.Source, runtime + "service_http.c");
     }
     if (web) {
-      plan.add(NativeInputKind.Source, runtime + "web.c");
+      let streams = new List<string> {};
+      if (use.has(NativeFeature.ServerTls)) {
+        plan.add(NativeInputKind.Flag, "-DNX_WEB_TLS");
+        streams.add("web_tls");
+      } else {
+        plan.add(NativeInputKind.Source, runtime + "web.c");
+      }
       plan.add(NativeInputKind.Source, runtime + "service_web.c");
       plan.add(NativeInputKind.Flag, "-DNX_WEB");
-      let streams = new List<string> {};
       if (use.has(NativeFeature.Sse)) { streams.add("sse"); }
       if (use.has(NativeFeature.StreamQueue)) { streams.add("stream_queue"); }
       if (use.has(NativeFeature.WebSocket)) { streams.add("ws"); }

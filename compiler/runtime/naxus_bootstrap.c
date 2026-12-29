@@ -68,6 +68,7 @@ int64_t nx_bootstrap_link(const NaxusString *input, const NaxusString *output,
     // uses. Preserve the unstripped debug build and explicit dylib dependencies.
     if (level >= 2) args[n++] = "-Wl,-dead_strip";
     args[n++] = src;
+    int openssl_paths = 0;
     char *next = plan, *arg;
     while ((arg = strsep(&next, "|"))) {
         if (!*arg) continue;
@@ -76,12 +77,16 @@ int64_t nx_bootstrap_link(const NaxusString *input, const NaxusString *output,
             int arm = !access("/opt/homebrew/opt/libpq/include/libpq-fe.h", R_OK);
             args[n++] = arm ? "-I/opt/homebrew/opt/libpq/include" : "-I/usr/local/opt/libpq/include";
             args[n++] = arm ? "-L/opt/homebrew/opt/libpq/lib" : "-L/usr/local/opt/libpq/lib";
-        } else if (!strcmp(arg, "-lcrypto")) {
-            int arm = !access("/opt/homebrew/opt/openssl@3/include/openssl/ssl.h", R_OK);
-            args[n++] = arm ? "-I/opt/homebrew/opt/openssl@3/include" : "-I/usr/local/opt/openssl@3/include";
-            args[n++] = arm ? "-L/opt/homebrew/opt/openssl@3/lib" : "-L/usr/local/opt/openssl@3/lib";
+        } else if (!strcmp(arg, "-lcrypto") || !strcmp(arg, "-lssl")) {
+            if (!openssl_paths) {
+                int arm = !access("/opt/homebrew/opt/openssl@3/include/openssl/ssl.h", R_OK);
+                args[n++] = arm ? "-I/opt/homebrew/opt/openssl@3/include" : "-I/usr/local/opt/openssl@3/include";
+                args[n++] = arm ? "-L/opt/homebrew/opt/openssl@3/lib" : "-L/usr/local/opt/openssl@3/lib";
+                openssl_paths = 1;
+            }
         } else if (*arg != '/' && strcmp(arg, "-liconv") && strcmp(arg, "-DNX_WEB") &&
-                   strcmp(arg, "-DNX_HTTP_PACKAGE") && strcmp(arg, "-DNX_WEB_POOL")) return 1;
+                   strcmp(arg, "-DNX_HTTP_PACKAGE") && strcmp(arg, "-DNX_WEB_POOL") &&
+                   strcmp(arg, "-DNX_WEB_TLS")) return 1;
         args[n++] = arg;
     }
     args[n++] = "-o";

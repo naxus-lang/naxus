@@ -46,11 +46,41 @@ class Application {
     return g.path(origin).endsWith("/@naxus/" + path);
   }
 
+  // The listener consumes two path literals at startup. Keep the paths in
+  // source order in the checked instruction, without reading either file.
+  serverTls(g: SourceGraph, config: int, call: int, out: List<CheckedValue>): int {
+    let args = g.nodeAt(config, call).right;
+    if (args < 0) { return -1; }
+    let chain = this.decl.single(g, config, g.nodeAt(config, args).left);
+    let key = g.nodeAt(config, args).right;
+    if (chain < 0) { return -1; }
+    if (key < 0) { return -1; }
+    if (g.nodeAt(config, chain).kind != NodeKind.Atom) { return -1; }
+    if (g.nodeAt(config, key).kind != NodeKind.Atom) { return -1; }
+    let certPath = this.decl.literal(g.wordAt(config, chain));
+    let keyPath = this.decl.literal(g.wordAt(config, key));
+    if (certPath == "") { return -1; }
+    if (keyPath == "") { return -1; }
+    return this.ir.emit(out, "void", "web-tls", this.ir.text(out, certPath), this.ir.text(out, keyPath));
+  }
+
   httpOptions(g: SourceGraph, config: int, name: string, out: List<CheckedValue>): int {
     let method = this.decl.find(g, config, this.decl.body(g, config), name);
     if (method < 0) { return -1; }
     let body = g.nodeAt(config, g.nodeAt(config, method).right).left;
     if (body < 0) { return -1; }
+    // The statement list is reversed. Only the optional TLS call may
+    // follow limits, for both an API entry and a module provider.
+    let tls = -1;
+    let last = g.nodeAt(config, body).right;
+    if (last < 0) { return -1; }
+    let tail = g.nodeAt(config, last);
+    if (this.optionCall(g, config, tail.left, "tls", "http/https-options.nx")) {
+      if (tail.kind != NodeKind.Statement) { return -1; }
+      tls = tail.left;
+      body = g.nodeAt(config, body).left;
+      if (body < 0) { return -1; }
+    }
     let before = g.nodeAt(config, body).left;
     // Lower the shared PgPoolSettings used by Pg.open/close through
     // the same database setup and shutdown as the original provider.
@@ -93,7 +123,9 @@ class Application {
       if (n < 0) { return -1; }
       if (out[n].typeName != "int") { return -1; }
     }
-    return this.ir.emit(out, "void", "limits", first, -1);
+    let checked = this.ir.emit(out, "void", "limits", first, -1);
+    if (tls >= 0) { return this.serverTls(g, config, tls, out); }
+    return checked;
   }
 
   api(g: SourceGraph): boolean {

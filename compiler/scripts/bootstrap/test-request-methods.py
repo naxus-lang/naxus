@@ -41,6 +41,7 @@ def verify(sdk, work):
         assert '/libpq.' not in subprocess.check_output(['otool', '-L', binary], text=True)
     run('compile', 'main.nx', '-o', 'verified.ll')
     ir = (src/'verified.ll').read_text()
+    assert '@rx.send(' in ir and ir.count('declare void @nx_app_abort(ptr)') == 1
     assert 'call i64 @nx_app_cookie(' in ir and '@RequestCookie.marker' not in ir
     assert '@PQ' not in ir and '@RequestStore.save' not in ir
     assert ir.count('define internal ptr @RequestStore.identity$.string(') == 1

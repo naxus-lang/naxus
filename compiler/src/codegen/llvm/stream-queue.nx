@@ -140,7 +140,7 @@ class StreamQueue {
       ready = ready + "%end = getelementptr i64, ptr %q, i64 3 %flag = load i64, ptr %end %done = icmp eq i64 %flag, 1 br i1 %done, label %read, label %stop stop: call void @nx_app_abort(ptr %ctx) unreachable read: ";
     }
     ready = ready + "%yes = call i1 @rx.pending(ptr %q) ret i1 %yes } ";
-    let send = "declare ptr @nx_app_queue(ptr, i64, i64) declare void @nx_app_abort(ptr) define internal void @rx.send(ptr %ctx, ptr %q, i64 %x) alwaysinline { %ok = call i1 @rx.offer." + action + "(ptr %q, i64 %x) br i1 %ok, label %done, label %stop stop: call void @nx_app_abort(ptr %ctx) unreachable done: ret void } ";
+    let send = "declare ptr @nx_app_queue(ptr, i64, i64) define internal void @rx.send(ptr %ctx, ptr %q, i64 %x) alwaysinline { %ok = call i1 @rx.offer." + action + "(ptr %q, i64 %x) br i1 %ok, label %done, label %stop stop: call void @nx_app_abort(ptr %ctx) unreachable done: ret void } ";
     return cancel + "ret void } " + this.common() + this.offer(action, "web") + send + ready;
   }
 }

@@ -33,7 +33,7 @@ def compiler(sdk, top):
               g.confirmMember(i, member, inferred);
               let item = g.publicMember(g.publicMemberIndex(i, member));
               console.log("item", route.key, g.wordAt(file, member), route.declared, route.inherited,
-                route.inferred, route.available, item.inferred, item.effective);
+                route.inferred, route.promised, route.available, item.inferred, item.effective);
             """))
     subprocess.run([sdk / "bin/naxus-compiler", "build", top / "compiler/src/main.nx", sdk, top / "probe",
                     "--release"], cwd=top / "compiler", check=True, timeout=180)
@@ -48,7 +48,7 @@ def compare(sdk, top, binary):
         if mismatch:
             assert "NX2613 public definition mismatch" in p.stdout, p
         lines = p.stdout.splitlines()
-        return [tuple(lines[i + 1:i + 9]) for i, s in enumerate(lines) if s == "item"]
+        return [tuple(lines[i + 1:i + 10]) for i, s in enumerate(lines) if s == "item"]
 
     def consumer(app, text):
         main = app / "src/main.nx"
@@ -58,7 +58,7 @@ def compare(sdk, top, binary):
 
     for direct in (True, False):
         lib, app, _ = fixtures["fixture"](top / str(direct), direct)
-        wanted = [("/Reader", name, "0", "15", "15", "15", "8", "8") for name in ("build", "make")]
+        wanted = [("/Reader", name, "8", "15", "15", "8", "8", "8", "8") for name in ("build", "make")]
         assert observe(lib, "check") == wanted
         assert observe(lib, "build") == wanted
         for items in consumer(app, fixtures["APP"]):
@@ -70,8 +70,8 @@ def compare(sdk, top, binary):
         expected = observe(lib, "build")
         assert len(expected) == 8 and observe(lib, "check") == expected, expected
         for path, mask in [("/Reader", "10"), ("/catalog/Reader", "8")]:
-            target = [(path, name, "10", mask, "15", mask, limit, mask if limit == "15" else limit)
-                      for name, limit in [("build", "8"), ("make", "8"), ("read", "8"), ("read", "15")]]
+            target = [(path, name, "0", mask, "15", mask, mask, limit, mask)
+                      for name, limit in [("build", "10"), ("make", "10"), ("read", "10"), ("read", "15")]]
             assert [item for item in expected if item[0] == path] == target, expected
         for items in consumer(app, fixtures["APP"]):
             assert items == expected, (expected, items)

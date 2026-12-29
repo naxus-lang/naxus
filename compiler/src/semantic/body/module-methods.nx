@@ -49,7 +49,7 @@ class ModuleMethods {
 
   // The application may not use every exported receiver. Check the
   // remainder in a separate stream: verification must not make them live.
-  complete(g: SourceGraph, packages: string, cache: CheckedBodies): boolean {
+  complete(g: SourceGraph, packages: string, cache: CheckedBodies, masks: List<int>): boolean {
     let signatures = new SignatureIndex {
       jobLimit: 0, plans: new List<MethodJob> {}, code: new List<int> {}, records: new List<MethodLoad> {},
       starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
@@ -62,15 +62,34 @@ class ModuleMethods {
         let edge = g.edge(route.edge);
         let file = edge.target;
         if (g.loaded(file) == false) { return false; }
-        if (g.checkedBody(file) == false) {
-          if (g.path(file).endsWith(".nxi") == false) {
-            let root = this.rules.inner(g, file, g.declarationRoot(file));
-            if (g.nodeAt(file, root).kind == NodeKind.Class) {
-              let members = new List<Member> {};
-              let owner = "Object:" + g.declaration(edge.declaration).name;
-              if (this.objects.readBodies(g, signatures, cache, file, owner, members, scratch, -1, true, packages) == false) { return false; }
-            }
+        if (this.receiver(g, edge.declaration, packages, signatures, cache, scratch) == false) { return false; }
+      }
+    }
+    // An annotated private class can itself contradict its guarantee even
+    // when the importer never instantiates it. Do not make that import live.
+    if (g.hasMethodLimits()) {
+      for (let i = 0; i < g.count(); i = i + 1) {
+        let edge = g.edge(i);
+        if (masks[edge.target] != 0) {
+          if (g.loaded(edge.target)) {
+            if (this.receiver(g, edge.declaration, packages, signatures, cache, scratch) == false) { return false; }
           }
+        }
+      }
+    }
+    return true;
+  }
+
+  receiver(g: SourceGraph, declaration: int, packages: string, signatures: SignatureIndex,
+           cache: CheckedBodies, scratch: List<CheckedValue>): boolean {
+    let file = g.declaration(declaration).file;
+    if (g.checkedBody(file) == false) {
+      if (g.path(file).endsWith(".nxi") == false) {
+        let root = this.rules.inner(g, file, g.declarationRoot(file));
+        if (g.nodeAt(file, root).kind == NodeKind.Class) {
+          let members = new List<Member> {};
+          let owner = "Object:" + g.declaration(declaration).name;
+          return this.objects.readBodies(g, signatures, cache, file, owner, members, scratch, -1, true, packages);
         }
       }
     }

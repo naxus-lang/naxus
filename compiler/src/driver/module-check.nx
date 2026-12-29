@@ -2,6 +2,7 @@ import { DefinitionStatus } from '../source/definition-status.nx';
 import { CheckedBodies } from '../semantic/body/checked-bodies.nx';
 import { PackageImports } from '../source/package-imports.nx';
 import { ModuleMethods } from '../semantic/body/module-methods.nx';
+import { TypeGuarantees } from '../semantic/effects/type-guarantees.nx';
 import { ApplicationLimits } from '../semantic/effects/application-limits.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
 import { DiagnosticRenderer } from '../diagnostic/diagnostic-renderer.nx';
@@ -13,7 +14,7 @@ import { CheckedModule } from './checked-module.nx';
 import { Host } from 'tooling';
 
 class ModuleCheck {
-  constructor(private imports: PackageImports, private methods: ModuleMethods, private limitsCheck: ApplicationLimits,
+  constructor(private imports: PackageImports, private methods: ModuleMethods, private limitsCheck: ApplicationLimits, private guarantees: TypeGuarantees,
               private renderer: DiagnosticRenderer, private signatures: NativeSignatures, private modules: PublicModules,
               private definitions: PublicDefinition, private host: Host) {}
 
@@ -24,7 +25,7 @@ class ModuleCheck {
     let keys = new List<string> {};
     let edges = new List<int> {};
     let parents = new List<int> {};
-    if (this.modules.collect(graph, 0, attr, "", paths, modules, keys, edges, parents, masks, 15, packages) == false) { return false; }
+    if (this.modules.collect(graph, 0, attr, "", paths, modules, keys, edges, parents, masks, 0, packages) == false) { return false; }
     let first = graph.publicationCount();
     this.modules.expose(graph, 0, keys, edges, parents, masks);
     if (this.definitions.signatures(graph, keys, edges, options) == false) {
@@ -39,7 +40,7 @@ class ModuleCheck {
     let exports = new List<string> {};
     if (this.methods.check(graph, packages, owned, exports, values) == false) { this.renderer.render(graph); return false; }
     let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
-    if (this.complete(graph, packages, options, cache, true) == false) { return false; }
+    if (this.complete(graph, packages, options, cache, true, masks) == false) { return false; }
     let positions = new List<int> {};
     let text = this.definitions.render(graph, first, graph.publicationCount(), options, positions, "");
     if (text == "") { console.log("incompatible method availability", graph.path(0)); return false; }
@@ -48,12 +49,15 @@ class ModuleCheck {
 
   // All request kinds use the same selected calls and postorder route
   // groups. No query graph or validation stream can publish artifacts.
-  complete(graph: SourceGraph, packages: string, options: List<string>, cache: CheckedBodies, library: boolean): boolean {
-    if (graph.publicationCount() > 0) {
-      if (this.methods.complete(graph, packages, cache) == false) { this.renderer.render(graph); return false; }
+  complete(graph: SourceGraph, packages: string, options: List<string>, cache: CheckedBodies, library: boolean, masks: List<int>): boolean {
+    let verify = graph.publicationCount() > 0;
+    if (graph.hasMethodLimits()) { verify = true; }
+    if (verify) {
+      if (this.methods.complete(graph, packages, cache, masks) == false) { this.renderer.render(graph); return false; }
     }
     this.limitsCheck.check(graph);
     this.definitions.freeze(graph);
+    if (this.guarantees.check(graph, masks) == false) { this.renderer.render(graph); return false; }
     let first = 0;
     for (; first < graph.publicationCount();) {
       let entry = graph.publication(first).entry;

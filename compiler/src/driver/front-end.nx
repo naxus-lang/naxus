@@ -180,7 +180,7 @@ class FrontEnd {
     if (plan.stop == AnalysisStop.Query) {
       if (graph.publicationCount() > 0) {
         let temporary = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
-        if (this.modules.complete(graph, packages, options, temporary, true) == false) { return this.finished(1); }
+        if (this.modules.complete(graph, packages, options, temporary, true, masks) == false) { return this.finished(1); }
       }
       let status = this.queries.query(graph, file, cursor, mode, packages, plan.entry == AnalysisEntry.Suite);
       if (status >= 0) { return this.finished(status); }
@@ -274,7 +274,7 @@ class FrontEnd {
     result = this.analysis.check(graph, values, workers, timed, cache, preserve);
     if (timed) { console.log("timing check ns " + this.host.info("clock", start)); }
     if (result < 0) { this.renderer.render(graph); return this.finished(1); }
-    if (this.modules.complete(graph, packages, options, cache, false) == false) { return this.finished(1); }
+    if (this.modules.complete(graph, packages, options, cache, false, masks) == false) { return this.finished(1); }
     if (this.effects.check(graph, contracts, values, result, js) == false) { this.renderer.render(graph); return this.finished(1); }
     if (platform) { this.branches.fold(values); }
     let generate = plan.stop == AnalysisStop.Generate;

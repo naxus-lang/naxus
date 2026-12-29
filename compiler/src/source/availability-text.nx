@@ -3,13 +3,17 @@ import { PublicRoute } from './public-route.nx';
 // The effective header remains readable by nxi-1 clients. Optional notes
 // after a section preserve its origins without adding private names.
 class AvailabilityText {
-  available(mask: int): string {
+  names(mask: int): string {
     let names = "";
     if ((mask & 1) != 0) { names = names + "Web, "; }
     if ((mask & 2) != 0) { names = names + "Api, "; }
     if ((mask & 4) != 0) { names = names + "Desktop, "; }
     if ((mask & 8) != 0) { names = names + "Cli, "; }
-    return "@Available(" + names.substring(0, names.length() - 2) + ")";
+    return names.substring(0, names.length() - 2);
+  }
+
+  available(mask: int): string {
+    return "@Available(" + this.names(mask) + ")";
   }
 
   mask(text: string): int {
@@ -22,7 +26,9 @@ class AvailabilityText {
   origins(route: PublicRoute, lf: string): string {
     let text = "";
     if (route.declared != 0) { text = "// declared " + this.available(route.declared) + lf; }
-    if (route.inherited != 15) { text = text + "// inherited " + this.available(route.inherited) + lf; }
+    let parent = route.inherited != 15;
+    if (route.declared == 0) { if (route.promised == 15) { parent = true; } }
+    if (parent) { text = text + "// inherited " + this.available(route.inherited) + lf; }
     if (route.inferred != 15) { text = text + "// inferred " + this.available(route.inferred) + lf; }
     return text;
   }

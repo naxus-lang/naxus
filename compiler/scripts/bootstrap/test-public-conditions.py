@@ -57,7 +57,8 @@ def fixture(root, direct=False, source=False):
     write(lib / "src/main.nx", ENTRY)
     write(lib / "src/ticket.nx", RESTRICTED)
     make = DIRECT if direct else "return this.build();"
-    write(lib / "src/reader.nx", (EXTRA if source else "") + f"""import {{ Ticket }} from './ticket.nx';
+    write(lib / "src/reader.nx", (EXTRA if source else "") + PLATFORM + f"""import {{ Ticket }} from './ticket.nx';
+@Available(ApplicationKind.Cli)
 class Reader {{
   make(): int {{ {make} }}
   build(): int {{ {DIRECT} }}
@@ -94,6 +95,7 @@ def mirror(lib, api, store, mutation=False):
     old = new = api.read_bytes()
     if mutation:
         new = old.replace(b"make(): int; // @Available(Cli)", b"make(): int; // @Available(Api)")
+        new = new.replace(b"make(): int; // @Available(Api, Cli)", b"make(): int; // @Available(Api)")
         assert old != new
     (dep / "tickets.nxi").write_bytes(new)
     record = api.with_suffix(".nxi.inputs").read_text()
@@ -123,7 +125,14 @@ def shipped(sdk, root, lib, api, source):
     write(main, "import { ApiApplication } from '@naxus/app';\n" +
           APP.replace("class App", "@ApiApplication() class App"))
     for cmd in ("check", "build"):
-        run(sdk, app, cmd, error="unavailable dependency Api -> tickets/Reader.make")
+        if "/catalog/Reader" in api.read_text():
+            # The root now promises both Api and Cli. The nested route narrows it.
+            run(sdk, app, cmd)
+            main.write_text(main.read_text().replace("'tickets'", "'tickets/catalog'"))
+            run(sdk, app, cmd, error="unavailable dependency Api -> tickets/catalog/Reader")
+            main.write_text(main.read_text().replace("'tickets/catalog'", "'tickets'"))
+        else:
+            run(sdk, app, cmd, error="unavailable dependency Api -> tickets/Reader")
     rejected = root / "rejected"
     client(rejected, "1")
     if source:
@@ -138,7 +147,11 @@ def shipped(sdk, root, lib, api, source):
         # A modified native interface must fail against the object's companion.
         path = store / "tickets/1.0.0/tickets.nxi"
         path.chmod(0o600)
-        path.write_text(path.read_text().replace("make(): int; // @Available(Cli)", "make(): int; // @Available(Api)"))
+        original = path.read_text()
+        changed = original.replace("make(): int; // @Available(Cli)", "make(): int; // @Available(Api)")
+        changed = changed.replace("make(): int; // @Available(Api, Cli)", "make(): int; // @Available(Api)")
+        assert original != changed
+        path.write_text(changed)
         run(sdk, rejected, "install", "--registry", store, error="public definition mismatch")
 
 
@@ -173,6 +186,7 @@ def partial(sdk, lib, app, api):
 
 def routes(root, source):
     lib, app, api = fixture(root)
+    write(lib / 'src/ticket.nx', RESTRICTED.replace("Kind.Cli", "Kind.Api, ApplicationKind.Cli"))
     write(lib / 'src/main.nx', PLATFORM + """import { Module } from '@naxus/app';
 import { Reader } from './reader.nx';
 import { Catalog } from './catalog.nx';
@@ -185,7 +199,6 @@ import { Reader } from './reader.nx';
 @Module({ path: 'catalog', exports: [Reader] }) class Catalog {}
 """)
     write(lib / 'src/reader.nx', (EXTRA if source else '') + PLATFORM + """import { Ticket } from './ticket.nx';
-@Available(ApplicationKind.Api, ApplicationKind.Cli)
 class Reader {
   read(n: int): int { return n; }
   read(flag: boolean): int { let t = new Ticket { value: 42 }; return t.value; }
@@ -200,12 +213,14 @@ def origins(sdk, top, source):
     lib, app, api = routes(top / "ws", source)
     run(sdk, lib, "build")
     body = api.read_text()
-    assert body.count("// declared @Available(Api, Cli)") == 2, body
+    assert "// declared " not in body
+    assert body.count("\n@Available(Api, Cli)\nclass Reader") == 1, body
+    assert body.count("\n@Available(Cli)\nclass Reader") == 1, body
     assert body.count("// inherited @Available(Api, Cli)") == 1, body
     assert body.count("// inherited @Available(Cli)") == 1, body
     assert body.count("read(n: int): int;\n") == 2, body
     for signature in ("read(flag: boolean)", "build()", "make()"):
-        assert body.count(signature + ": int; // @Available(Cli)") == 2, body
+        assert body.count(signature + ": int; // @Available(Api, Cli)") == 2, body
     shipped(sdk, top, lib, api, source)
     other = top / "consumer"
     for project, target in [(app, api), (other, other / ".naxus/packages/tickets/1.0.0/tickets.nxi")]:
@@ -255,7 +270,7 @@ def incremental(sdk, root):
     }, changed
     locations(sdk, app, lib / "src/reader.nx", [])
     write(ticket, RESTRICTED.replace("Kind.Cli", "Kind.Api"))
-    run(sdk, app, "build", error="unavailable dependency Cli -> tickets/Reader.make")
+    run(sdk, app, "build", error="contradictory @Available for /Reader")
     write(ticket, RESTRICTED)
     locations(sdk, app, api, [])
     assert run(sdk, app, "run").splitlines() == ["42", "7"]

@@ -1,0 +1,154 @@
+import { AvailabilityText } from '../../source/availability-text.nx';
+import { Diagnostic } from '../../diagnostic/diagnostic.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+
+// Validate the complete promise, not just the nonempty intersection that
+// would be usable by one caller. Only a declaration or a parent can make it.
+class TypeGuarantees {
+  constructor(private format: AvailabilityText) {}
+
+  check(g: SourceGraph, masks: List<int>): boolean {
+    // Members are frozen in publication order, including separate records
+    // for aliases of the same declaration. Visit the table once.
+    let next = 0;
+    for (let i = 0; i < g.publicationCount(); i = i + 1) {
+      let route = g.publication(i);
+      let support = route.inferred;
+      let first = next;
+      let more = next < g.publicMemberCount();
+      for (; more;) {
+        let item = g.publicMember(next);
+        if (item.publication != i) { more = false; }
+        else {
+          support = support & item.inferred;
+          next = next + 1;
+          more = next < g.publicMemberCount();
+        }
+      }
+      // Native records have no author source. A re-export narrows an
+      // already checked original and never replaces its declaration.
+      if (route.entry >= 0) {
+        let edge = g.edge(route.edge);
+        if (edge.publication >= 0) {
+          if (route.available == 0) {
+            let original = g.publication(edge.publication);
+            g.report(new Diagnostic { file: edge.origin, start: edge.start, end: edge.end,
+              message: "incompatible @Available " + route.key + ": unavailable " + this.format.names(original.available) +
+                " via " + edge.path + original.key + " -> " + route.key });
+            return false;
+          }
+        } else {
+          let file = edge.target;
+          let promised = route.promised;
+          if ((route.declared & route.inherited) != route.declared) {
+            return this.reject(g, file, route.key, route.declared, route.inherited, "parent module");
+          }
+          if (promised == 0) { promised = 15; }
+          if ((promised & support) != promised) {
+            let member = -1;
+            if ((route.inferred & promised) == promised) {
+              for (let j = first; j < next; j = j + 1) {
+                let item = g.publicMember(j);
+                if ((item.inferred & promised) != promised) { member = item.node; j = next; }
+              }
+            }
+            let path = this.path(g, file, member, promised, route.key);
+            return this.reject(g, file, route.key, route.promised, support, path);
+          }
+        }
+      }
+    }
+    // Private declarations may infer a different bound per selected call.
+    // An explicit annotation still has to hold for every implementation.
+    if (g.hasMethodLimits()) {
+      for (let i = 0; i < g.callCount(); i = i + 1) {
+        let use = g.call(i);
+        if (use.caller < 0) {
+          if (g.injection(use.file) == 0) {
+            g.report(new Diagnostic { file: use.file, start: g.callToken(i).start, end: g.callToken(i).end,
+              message: "@Available: no common application kind" });
+            return false;
+          }
+        }
+        let declared = masks[use.file];
+        if (declared != 0) {
+          let supported = g.methodLimit(use.file, use.caller);
+          if ((declared & supported) != declared) {
+            let name = g.wordAt(use.file, this.root(g, use.file));
+            let path = this.path(g, use.file, use.caller, declared, name);
+            return this.reject(g, use.file, name, declared, supported, path);
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  root(g: SourceGraph, file: int): int {
+    let node = g.declarationRoot(file);
+    if (g.nodeAt(file, node).kind == NodeKind.Decorated) { return g.nodeAt(file, node).right; }
+    return node;
+  }
+
+  reject(g: SourceGraph, file: int, name: string, promised: int, support: int, path: string): boolean {
+    let message = "contradictory @Available for " + name + ": dependency excludes a declared application kind";
+    let required = promised;
+    if (required == 0) { required = 15; message = "missing @Available for public type " + name; }
+    let absent = required - (required & support);
+    let token = g.tokenAt(file, g.nodeAt(file, this.root(g, file)).token);
+    g.report(new Diagnostic { file: file, start: token.start, end: token.end,
+      message: message + ", unavailable " + this.format.names(absent) + " via " + path });
+    return false;
+  }
+
+  // Follow a witness only on failure. Skip recursive back edges and keep
+  // the binding that selected the overload, including constructor aliases.
+  path(g: SourceGraph, file: int, node: int, required: int, name: string): string {
+    let seen = new List<int> {};
+    let label = name + ".constructor";
+    if (node >= 0) { label = name + "." + g.wordAt(file, node); }
+    return label + this.trace(g, file, node, required, seen);
+  }
+
+  trace(g: SourceGraph, file: int, node: int, required: int, seen: List<int>): string {
+    for (let j = 0; j < seen.length(); j = j + 2) {
+      if (seen[j] == file) { if (seen[j + 1] == node) { return ""; } }
+    }
+    seen.add(file);
+    seen.add(node);
+    for (let i = 0; i < g.callCount(); i = i + 1) {
+      let use = g.call(i);
+      if (use.file == file) {
+        if (use.caller == node) {
+          let step = this.step(g, i, required, seen);
+          if (step != "") { return step; }
+        }
+      }
+    }
+    return "";
+  }
+
+  step(g: SourceGraph, index: int, required: int, seen: List<int>): string {
+    let use = g.call(index);
+    let target = g.declaration(use.receiver).file;
+    let label = g.spelling(use.receiver);
+    if (use.binding >= 0) {
+      let edge = g.edge(use.binding);
+      label = edge.path + "/" + label;
+      if ((edge.available & required) != required) {
+        if ((g.injection(target) & required) != required) {
+          return " -> " + label + ".constructor" + this.trace(g, target, -1, required, seen);
+        }
+        return " -> " + label;
+      }
+    }
+    if (use.method >= 0) {
+      if ((g.methodLimit(target, use.method) & required) != required) {
+        let rest = this.trace(g, target, use.method, required, seen);
+        if (rest != "") { return " -> " + label + "." + g.wordAt(target, use.method) + rest; }
+      }
+    }
+    return "";
+  }
+}

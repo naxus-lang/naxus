@@ -26,11 +26,14 @@ the repository root with a self-built SDK.
 [ModuleCheck](../driver/module-check.nx) completes missing public receivers
 in a separate instruction stream. ApplicationLimits propagates selected calls
 before [PublicDefinition](../source/public-definition.nx) records the inferred
-and effective bounds per export and declaration. The writer and verifier
+and effective bounds per export and declaration. [TypeGuarantees](effects/type-guarantees.nx)
+checks the entire declared or inherited set against constructor dependencies
+and every public member before verification or output. The writer and verifier
 consume the same checked items. From the repository root, run
 
 ```sh
 python3 -B compiler/scripts/bootstrap/test-public-condition-structure.py
+python3 -B compiler/scripts/bootstrap/test-public-guarantees.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-public-conditions.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-public-condition-probe.py "$DEST"
 ```

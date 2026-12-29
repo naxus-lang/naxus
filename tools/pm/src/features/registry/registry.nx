@@ -83,6 +83,18 @@ class Registry {
     if ((dir + "/").startsWith(src + "/")) { return 1; }
     let manifest = root + "/naxus.toml";
     if (this.paths.canonical(manifest) != manifest) { return 1; }
+    // The task forwards publish's arguments. The compiler handles only
+    // validation, before a staging directory or any output is created.
+    // Legacy data-only packages need no application or module entry.
+    let validate = false;
+    if (this.config.get(data, "/type", "") == "module") { validate = true; }
+    if (this.config.get(data, "/entry", "") != "") { validate = true; }
+    if (this.host.exists(root + "/src/main.nx")) { validate = true; }
+    if (this.host.exists(root + "/main.nx")) { validate = true; }
+    if (validate) {
+      let compiler = this.host.info("sdk", "") + "/bin/naxus-compiler";
+      if (this.host.perform("task", compiler, root, 0) != 0) { return 1; }
+    }
     let stage = dir;
     if (network == false) { stage = this.host.info("stage", dir); }
     if (stage == "") { console.log("cannot write registry", name); return 1; }

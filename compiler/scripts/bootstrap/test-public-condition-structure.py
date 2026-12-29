@@ -13,6 +13,7 @@ MODULE = "driver/module-check.nx"
 WRITER = "driver/module-build.nx"
 BODIES = "semantic/body/module-methods.nx"
 LIMITS = "semantic/effects/application-limits.nx"
+GUARANTEES = "semantic/effects/type-guarantees.nx"
 
 
 def check(files):
@@ -51,6 +52,21 @@ def check(files):
     assert "g.constrainMethod(use.file, use.caller, this.limit(g, i))" in files[LIMITS], "fixed point"
     assert "g.constrainMethod(" not in files[PUBLIC] and "g.call(" not in files[PUBLIC], "second inference"
     assert "checked.text()" in files[WRITER] and not re.search(r"\.render\(|\.methodLimit\(", files[WRITER]), "writer"
+    assert common.index("this.definitions.freeze(") < common.find(
+        "if (this.guarantees.check(graph, masks) == false)") < common.index("this.definitions.verify("), "author gate"
+    assert "if (masks[file] != 0) { promise = allowed; }" in files[ROUTES], "explicit all"
+    assert "if (declared != 0) { promised = declared; }" in files[ROUTES], "explicit type"
+    assert "inherited & original.available" in files[ROUTES], "re-export"
+    assert "g.directUse(file, -1, typeNode, k)" in files["source/availability.nx"], "constructor"
+    assert "masks[edge.target] != 0" in files[BODIES], "private completion"
+    assert "if (use.method < 0) { return g.edge(use.binding).available; }" in files[LIMITS], "direct use"
+    assert "allowed = allowed & g.edge(use.binding).available" in files[LIMITS], "selected route"
+    for phrase in ("let support = route.inferred;", "support = support & item.inferred;",
+                   "let promised = route.promised;", "(promised & support) != promised",
+                   "(route.declared & route.inherited) != route.declared", "if (route.available == 0)",
+                   "let declared = masks[use.file];", "(declared & supported) != declared"):
+        assert phrase in files[GUARANTEES], "guarantee " + phrase
+    assert not re.search(r"\b(CheckedValue|PublicDefinition|ModuleBuild|Files|Host)\b|constrainMethod\(", files[GUARANTEES]), "independent validation"
     return len(seen)
 
 
@@ -77,6 +93,24 @@ if __name__ == "__main__":
         (PUBLIC, "let expected = this.render(", "g.call(0); let expected = this.render(", "second inference"),
         (LIMITS, "use.caller, this.limit(g, i)", "use.caller, 15", "fixed point"),
         (WRITER, "checked.text()", "this.render()", "writer"),
+        (MODULE, "if (this.guarantees.check(graph, masks) == false)", "if (false)", "author gate"),
+        (ROUTES, "promise = allowed;", "promise = 0;", "explicit all"),
+        (ROUTES, "promised = declared;", "promised = parents[i];", "explicit type"),
+        (ROUTES, "inherited & original.available", "inherited", "re-export"),
+        ("source/availability.nx", "g.directUse(file, -1, typeNode, k)", "true", "constructor"),
+        (BODIES, "masks[edge.target] != 0", "false", "private completion"),
+        (LIMITS, "if (use.method < 0)", "if (false)", "direct use"),
+        (LIMITS, "allowed = allowed & g.edge(use.binding).available", "allowed = allowed", "selected route"),
+        *[(GUARANTEES, phrase, change, "guarantee " + phrase) for phrase, change in [
+            ("let support = route.inferred;", "let support = 15;"),
+            ("support = support & item.inferred;", "support = item.inferred;"),
+            ("let promised = route.promised;", "let promised = route.available;"),
+            ("(promised & support) != promised", "(promised & support) == 0"),
+            ("(route.declared & route.inherited) != route.declared", "false"),
+            ("if (route.available == 0)", "if (false)"),
+            ("let declared = masks[use.file];", "let declared = 0;"),
+            ("(declared & supported) != declared", "false"),
+        ]],
     ]:
         assert files[name].count(old) == 1, (name, old)
         try:

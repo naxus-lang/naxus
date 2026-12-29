@@ -1,6 +1,7 @@
 // Request-local IDs. file/site and receiver/method address the original
 // AST tokens (including both ends), independent of emitted instructions.
 // A direct import use has method -1 and a concrete binding.
+// Constructor dependencies use caller -1 and the injected type token.
 // binding is the visible route, which may differ for one declaration.
 struct ResolvedCall {
   file: int;

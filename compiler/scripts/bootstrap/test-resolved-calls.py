@@ -37,7 +37,9 @@ import { Reader } from './reader.nx';
 @Available(ApplicationKind.Api) struct Ticket { value: int; }""")
     if reverse:
         methods.reverse()
-    write(lib / "src/reader.nx", "import { Ticket } from './ticket.nx';\nclass Reader {\n" +
+    write(lib / "src/reader.nx", "import { Ticket } from './ticket.nx';\n"
+          "import { Available, ApplicationKind } from '@naxus/platform';\n"
+          "@Available(ApplicationKind.Api)\nclass Reader {\n" +
           "\n".join(methods) + '\n  forward(): int { return this.read("a"); }\n}')
     # Identical public type name in a second installed unit.
     second = root / "second"
@@ -61,6 +63,10 @@ import { Reader as Source } from 'tickets';
     write(app / "naxus.toml", 'name="shop"\nversion="1"\n[dependencies]\nfacade="1"\nsecond="1"')
     write(app / "src/other.nx", "class Other { read(n: int): int { return n; } }")
     run(sdk, app, "install", "--registry", registry)
+    # A private receiver still distinguishes the selected overload. The
+    # public receiver is now Api-only even when only read(int) is used.
+    write(app / "src/ticket.nx", (lib / "src/ticket.nx").read_text())
+    write(app / "src/reader.nx", (lib / "src/reader.nx").read_text().replace("@Available(ApplicationKind.Api)", ""))
     return app
 
 
@@ -78,12 +84,16 @@ def source(reverse, api):
 
 def exercise(sdk, app, reverse):
     path = app / "src/main.nx"
-    restricted = source(reverse, False)
+    public = source(reverse, False)
+    for text in (public, public.replace('read("a")', 'read(1)')):
+        path.write_text(text)
+        assert "Cli -> facade/Reader" in run(sdk, app, "check", status=1)
+    restricted = public.replace("'facade'", "'./reader.nx'")
     path.write_text(restricted)
     output = run(sdk, app, "check", status=1).splitlines()
     start = position(restricted[:restricted.index('read("')])
     assert output[1:3] == [str(start["line"] + 1), str(start["character"] + 1)], output
-    assert "Cli -> facade/Reader.read" in output[3], output
+    assert "Cli -> ./reader.nx/Reader.read" in output[3], output
     assert output[4:] == ["span", "4"], output
     text = source(reverse, True)
     path.write_text(text)

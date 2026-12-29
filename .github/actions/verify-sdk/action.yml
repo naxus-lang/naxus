@@ -49,7 +49,8 @@ runs:
         mise run survey-compat -- "$(mktemp -d)/compat.json"
         python3 -B compiler/scripts/bootstrap/test-integer-structure.py
         python3 -B compiler/scripts/bootstrap/test-integer-literals.py "$sdk"
-        for suite in public-modules resolved-dependencies native-requirements package-definitions http-responses; do
+        python3 -B compiler/scripts/bootstrap/test-public-condition-structure.py
+        for suite in public-guarantees public-conditions public-condition-probe resolved-calls public-modules resolved-dependencies native-requirements package-definitions http-responses; do
           python3 -B "compiler/scripts/bootstrap/test-$suite.py" "$sdk"
         done
     - name: Source preview

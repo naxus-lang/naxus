@@ -59,10 +59,13 @@ class PublicModules {
 
   collect(g: SourceGraph, file: int, attr: int, parent: string, paths: List<string>, modules: List<int>, keys: List<string>, edges: List<int>, parents: List<int>, masks: List<int>, inherited: int, packages: string): boolean {
     let allowed = inherited;
+    if (allowed == 0) { allowed = 15; }
     if (masks[file] != 0) {
-      allowed = masks[file] & inherited;
+      allowed = masks[file] & allowed;
       if (allowed != masks[file]) { return this.error(g, file, attr, "module exceeds parent availability"); }
     }
+    let promise = inherited;
+    if (masks[file] != 0) { promise = allowed; }
     let base = this.paths.canonical(packages) + "/@naxus/app/";
     if (g.standard(file, g.wordAt(file, attr), base) != "Module") { return this.error(g, file, attr, "expected standard Module import"); }
     let args = g.nodeAt(file, attr).left;
@@ -123,15 +126,13 @@ class PublicModules {
       let edge = g.edge(found);
       let nested = this.attribute(g, edge.target);
       if (nested >= 0) {
-        if (this.collect(g, edge.target, nested, path, paths, modules, keys, edges, parents, masks, allowed, packages) == false) { return false; }
+        if (this.collect(g, edge.target, nested, path, paths, modules, keys, edges, parents, masks, promise, packages) == false) { return false; }
       } else {
         let key = path + g.spelling(edge.declaration);
         for (let i = 0; i < keys.length(); i = i + 1) {
           if (keys[i] == key) { return this.error(g, file, item, "duplicate export " + key); }
         }
-        let effective = allowed & edge.available;
-        if (effective == 0) { return this.error(g, file, item, "incompatible @Available " + key); }
-        parents.add(allowed);
+        parents.add(promise);
         keys.add(key);
         edges.add(found);
       }
@@ -148,17 +149,21 @@ class PublicModules {
       let edge = g.edge(edges[i]);
       let declared = masks[edge.target];
       let inherited = parents[i];
+      if (inherited == 0) { inherited = 15; }
+      let promised = parents[i];
       let inferred = g.injection(edge.target);
       if (edge.publication >= 0) {
         let original = g.publication(edge.publication);
         declared = original.declared;
+        if (original.promised != 0) { promised = inherited & original.available; }
         inherited = inherited & original.inherited;
         inferred = original.inferred;
       } else {
         if (g.declaration(edge.declaration).available != 15) { declared = g.declaration(edge.declaration).available; }
+        if (declared != 0) { promised = declared; }
       }
       g.expose(new PublicRoute { entry: entry, key: keys[i], edge: edges[i], declared: declared,
-        inherited: inherited, inferred: inferred, available: parents[i] & edge.available });
+        inherited: inherited, promised: promised, inferred: inferred, available: inherited & edge.available });
     }
     return true;
   }

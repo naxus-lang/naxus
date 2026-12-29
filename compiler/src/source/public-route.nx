@@ -7,6 +7,9 @@ struct PublicRoute {
   key: string;
   edge: int;
   declared: int;
+  // Zero means absent. An explicit list of all four kinds has value 15.
+  // A re-export can restrict a verified original but cannot repair it.
+  promised: int;
   inherited: int;
   inferred: int;
   available: int;

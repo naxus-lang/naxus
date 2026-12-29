@@ -134,7 +134,7 @@ object SourceGraph {
     return this.checkedBodies[file] == 1;
   }
   finishBody(file: int): boolean {
-    if (this.publications.length() == 0) { return false; }
+    if (this.publications.length() == 0) { if (this.directLimits == 0) { return false; } }
     for (; this.checkedBodies.length() <= file;) { this.checkedBodies.add(0); }
     this.checkedBodies[file] = 1;
     return true;
@@ -175,6 +175,7 @@ object SourceGraph {
     this.publicMembers.add(new PublicMember { publication: publication, node: node,
       inferred: inferred, effective: route.available & inferred });
   }
+  publicMemberCount(): int { return this.publicMembers.length(); }
   publicMember(index: int): PublicMember { return this.publicMembers[index]; }
   publicMemberIndex(publication: int, node: int): int {
     for (let i = this.publicMembers.length() - 1; i >= 0; i = i - 1) {

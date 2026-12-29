@@ -306,6 +306,8 @@ import { Reader } from './reader.nx';
     write(lib / "src/ticket.nx", """import { Available, ApplicationKind } from '@naxus/platform';
 @Available(ApplicationKind.Api) struct Ticket { value: int; }""")
     write(lib / "src/reader.nx", """import { Ticket } from './ticket.nx';
+import { Available, ApplicationKind } from '@naxus/platform';
+@Available(ApplicationKind.Api)
 class Reader {
   read(n: int): int { return n; }
   read(s: string): int { let t = new Ticket { value: 99 }; return t.value; }
@@ -325,16 +327,15 @@ class App { constructor(private reader: Reader) {} run() { console.log(this.read
         write(main, source)
         if dep == "1":
             run(app, "install", "--registry", registry)
-        for flags in ([], ["--release"]):
-            assert run(app, "run", *flags) == "42"
-        for call in ('read("ticket")', 'make()'):
+        for call in ("read(42)", 'read("ticket")', 'make()'):
             restricted = source.replace("read(42)", call)
             write(main, restricted)
             run(app, "check", error="unavailable dependency Cli")
             run(app, "run", error="unavailable dependency Cli")
             write(main, "import { ApiApplication } from '@naxus/app';\n" +
                   restricted.replace("class App", "@ApiApplication() class App"))
-            assert run(app, "run") == "99"
+            for flags in ([], ["--release"]):
+                assert run(app, "run", *flags) == ("42" if call == "read(42)" else "99")
 
 
 def official(app):
@@ -441,6 +442,12 @@ class PublicModule {}""")
     for modes in ["ApplicationKind.Web, ApplicationKind.Cli", "ApplicationKind.Cli"]:
         write(lib / "src/internal/helper.nx", "import { Available, ApplicationKind } from '@naxus/platform';\n"
               + f"@Available({modes}) class Helper {{ value(): int {{ return 42; }} }}")
+        if "Web" in modes:
+            run(gateway, "check", error="missing @Available for public type /catalog/BookService")
+        else:
+            run(gateway, "check", error="contradictory @Available for /catalog/BookService")
+            assert output.read_text() == before
+        write(path, service.replace("ApplicationKind.Cli", modes))
         run(gateway, "build")
         text = output.read_text()
         assert "/BookService from books/catalog" in text and "Helper" not in text

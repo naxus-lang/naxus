@@ -140,7 +140,7 @@ class Availability {
 
   // Imports are resolved in postorder. Each edge already carries its
   // dependency's effective condition, including conditions on re-exports.
-  injectedLimit(g: SourceGraph, file: int, declared: int): int {
+  injectedLimit(g: SourceGraph, file: int): int {
     let root = g.nodeAt(file, g.declarationRoot(file));
     if (root.kind == NodeKind.Decorated) { root = g.nodeAt(file, root.right); }
     if (root.kind != NodeKind.Class) { return 15; }
@@ -156,8 +156,8 @@ class Availability {
             let edge = g.edge(k);
             if (g.localName(k) == ty) {
               mask = mask & edge.available;
-              if (mask == 0) { return this.invalid(g, file, typeNode, "no common application kind"); }
-              if ((mask & declared) != declared) { return this.invalid(g, file, typeNode, "dependency excludes a declared application kind"); }
+              // Keep the actual constructor binding for diagnostics after propagation.
+              if (edge.available != 15) { g.directUse(file, -1, typeNode, k); }
             }
           }
         }

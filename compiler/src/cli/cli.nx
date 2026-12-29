@@ -10,6 +10,15 @@ class Cli {
     this.host.perform("compiler-text", "", "", 0);
     if (args.length() > 0) {
       let cmd = args[0];
+      // Package manager preflight. Never interpret a destination as a
+      // compiler option or start a build from a publish request.
+      if (cmd == "publish") {
+        if (args.length() != 3) { return 2; }
+        if (args[1] != "--to") { return 2; }
+        let validation = new List<string> {};
+        validation.add("check");
+        return this.project.execute(validation);
+      }
       let legacy = false;
       if (args.length() >= 3) {
         if (args[2].startsWith("-") == false) {

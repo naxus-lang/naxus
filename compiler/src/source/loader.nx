@@ -321,7 +321,7 @@ class Loader {
               if (attr < 0) { return this.importError(graph, id, token.start, spec, packages, options, "cannot import application " + spec); }
               let paths = new List<string> {};
               let modules = new List<int> {};
-              if (this.modules.collect(graph, target, attr, "", paths, modules, keys, edges, parents, masks, 15, packages) == false) { return -1; }
+              if (this.modules.collect(graph, target, attr, "", paths, modules, keys, edges, parents, masks, 0, packages) == false) { return -1; }
               if (official == "") { this.modules.expose(graph, target, keys, edges, parents, masks); }
             }
             for (let n = names; n >= 0; n = nodes[n].left) {
@@ -338,7 +338,8 @@ class Loader {
                   if (keys[k] == lookup) {
                     let original = graph.edge(edges[k]);
                     target = original.target;
-                    limit = parents[k] & original.available;
+                    limit = original.available;
+                    if (parents[k] != 0) { limit = parents[k] & limit; }
                     if (official == "") { publication = graph.publicIndex(entry, lookup); }
                   }
                 }
@@ -380,8 +381,7 @@ class Loader {
         if (graph.edge(k).available != 15) {
           this.calls.collect(graph, id);
           if (id > 0) {
-            let inferred = this.availability.injectedLimit(graph, id, masks[id]);
-            if (inferred < 0) { return -1; }
+            let inferred = this.availability.injectedLimit(graph, id);
             if (inferred != 15) { graph.restrictInjection(id, inferred); }
           }
           k = graph.lastImport(id);

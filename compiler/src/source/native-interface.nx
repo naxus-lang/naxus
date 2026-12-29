@@ -113,7 +113,11 @@ class NativeInterface {
     let boundary = section.indexOf(lf + "// /");
     if (boundary >= 0) { section = section.substring(0, boundary + 1); }
     let declared = this.format.origin(section, "declared", 0, lf);
-    let inherited = this.format.origin(section, "inherited", 15, lf);
+    let inherited = this.format.origin(section, "inherited", 0, lf);
+    let promised = 0;
+    if (inherited != 0) { promised = mask; }
+    else { inherited = 15; }
+    if (declared != 0) { promised = mask; }
     let inferred = this.format.origin(section, "inferred", 15, lf);
     if (declared < 0) { return -1; }
     if (inherited < 0) { return -1; }
@@ -125,9 +129,10 @@ class NativeInterface {
       if (declared != 0) { return -1; }
       if (combined != 15) { return -1; }
       inherited = mask;
+      promised = mask;
     }
     let publication = g.expose(new PublicRoute { entry: -1, key: key, edge: -1, declared: declared,
-      inherited: inherited, inferred: inferred, available: mask });
+      inherited: inherited, promised: promised, inferred: inferred, available: mask });
     if (spec != "") {
       let original = this.external(g, path, spec, name, options, syntax, masks, positions);
       if (original < 0) { return -1; }

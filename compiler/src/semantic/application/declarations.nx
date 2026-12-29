@@ -23,6 +23,20 @@ class Declarations {
     return g.nodeAt(f, root).left;
   }
 
+  // Resolve both ends of the private request ABI through the imports of
+  // the package. Ordinary externs may have the same prefix.
+  transport(g: SourceGraph, f: int, name: string): boolean {
+    if (name.startsWith("nx_http_") == false) { return false; }
+    let router = g.named("HttpRouter");
+    if (router < 0) { return false; }
+    if (g.path(router).endsWith("/@naxus/http/http-router.nx") == false) { return false; }
+    let owner = g.wordAt(f, this.root(g, f));
+    if (g.importedFile(router, owner) != f) { return false; }
+    let io = g.importedFile(f, name);
+    if (io < 0) { return false; }
+    return g.path(io).endsWith("/@naxus/http/http-ffi.nx");
+  }
+
   single(g: SourceGraph, f: int, seq: int): int {
     if (seq < 0) { return -1; }
     if (g.nodeAt(f, seq).left >= 0) { return -1; }

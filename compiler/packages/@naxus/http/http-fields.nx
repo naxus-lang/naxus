@@ -1,0 +1,69 @@
+import { HttpRequest } from './http-request.nx';
+import { CookieOptions } from './cookie-options.nx';
+import { nx_http_find, nx_http_range_equal, nx_http_skip_space, nx_http_cookie, nx_http_ascii_equal, nx_http_set_cookie } from './http-ffi.nx';
+
+class HttpFields {
+  // Admission runs before dispatch. Empty separators retain the last value.
+  httpSeparator(): string { return ""; }
+  httpSingletons(): string { return ""; }
+  httpSingletonPrefix(): string { return ""; }
+  webSeparator(): string { return ", "; }
+  webSingletons(): string { return "origin,cookie,x-xsrf-token,content-type"; }
+  webSingletonPrefix(): string { return "sec-websocket-"; }
+
+  cookie(req: HttpRequest, name: string): string {
+    let line = req.headers.get("cookie");
+    if (line == null) { return ""; }
+    if (name == "") { return ""; }
+    let first = -1;
+    let last = 0;
+    let size = line.byteLength();
+    for (let i = 0; i < size; ) {
+      let start = nx_http_skip_space(line, i);
+      let end = nx_http_find(line, start, size, 59);
+      let eq = nx_http_find(line, start, end, 61);
+      if (eq < end) {
+        if (nx_http_range_equal(line, start, eq, name, 0, name.byteLength())) {
+          if (first != -1) { return ""; }
+          first = eq + 1;
+          last = end;
+        }
+      }
+      i = end + 1;
+    }
+    if (first == -1) { return ""; }
+    return nx_http_cookie(line, first, last);
+  }
+
+  isJson(req: HttpRequest): boolean {
+    let value = req.headers.get("content-type");
+    if (value == null) { return false; }
+    let type = "application/json";
+    if (nx_http_ascii_equal(value, 0, type) == false) { return false; }
+    let end = nx_http_skip_space(value, type.byteLength());
+    if (end == value.byteLength()) { return true; }
+    if (nx_http_ascii_equal(value, end, ";") == false) { return false; }
+    let pos = nx_http_skip_space(value, end + 1);
+    let charset = "charset=utf-8";
+    if (pos + charset.byteLength() == value.byteLength()) {
+      return nx_http_ascii_equal(value, pos, charset);
+    }
+    let quoted = 'charset="utf-8"';
+    if (pos + quoted.byteLength() != value.byteLength()) { return false; }
+    return nx_http_ascii_equal(value, pos, quoted);
+  }
+
+  session(name: string, value: string, httpOnly: boolean): void {
+    nx_http_set_cookie(name, value, "/", "", 0, httpOnly, false, "Lax", "");
+  }
+
+  scoped(name: string, value: string, options: CookieOptions): void {
+    nx_http_set_cookie(name, value, options.path, options.domain, options.maxAge,
+                       options.httpOnly, options.secure, "Lax", "");
+  }
+
+  clear(name: string, options: CookieOptions): void {
+    nx_http_set_cookie(name, "", options.path, options.domain, options.maxAge,
+                       options.httpOnly, options.secure, "Lax", "Thu, 01 Jan 1970 00:00:00 GMT");
+  }
+}

@@ -40,6 +40,27 @@ class ServiceCalls {
     return found;
   }
 
+  // Only the internal HTTP declarations can select request ABI calls.
+  // Validate the complete signature before adding the hidden context.
+  transport(g: SourceGraph, f: int, key: string, args: List<int>, out: List<CheckedValue>): int {
+    let io = g.importedFile(f, key);
+    let item = this.decl.find(g, io, this.decl.body(g, io), key);
+    if (item < 0) { return -1; }
+    if (g.nodeAt(io, item).kind != NodeKind.ExternFunction) { return -1; }
+    let sig = g.nodeAt(io, g.nodeAt(io, item).left);
+    let pos = 0;
+    for (let k = sig.left; k >= 0; k = g.nodeAt(io, k).left) {
+      if (pos >= args.length()) { return -1; }
+      let param = g.nodeAt(io, g.nodeAt(io, k).right);
+      if (this.ir.typeOf(g, io, param.left) != out[args[pos]].typeName) { return -1; }
+      pos = pos + 1;
+    }
+    if (pos != args.length()) { return -1; }
+    let chain = -1;
+    for (let i = pos - 1; i >= 0; i = i - 1) { chain = this.ir.arg(out, chain, args[i]); }
+    return this.ir.emit(out, this.ir.typeOf(g, io, sig.right), "app:" + key.substring(8, key.length()), chain, -1);
+  }
+
   // Native adapters read ordered slots. Check the layout as well
   // as the name so a local declaration cannot change the runtime ABI.
   layoutField(g: SourceGraph, file: int, name: string, pos: int, kind: string): boolean {
@@ -67,9 +88,7 @@ class ServiceCalls {
     return true;
   }
 
-  cookieOptions(g: SourceGraph, kind: string): boolean {
-    if (kind != "CookieOptions") { return false; }
-    let file = g.named(kind);
+  cookieOptions(g: SourceGraph, file: int): boolean {
     if (file < 0) { return false; }
     let root = this.decl.inner(g, file, this.decl.root(g, file));
     if (g.nodeAt(file, root).kind != NodeKind.Struct) { return false; }
@@ -144,39 +163,12 @@ class ServiceCalls {
         if (out[first].typeName != "string") { return -1; }
         return this.ir.one(out, "void", "redirect", first);
       }
-      if (key == "clearCookie") {
-        if (count != 2) { return -1; }
-        if (out[first].typeName != "string") { return -1; }
-        if (this.cookieOptions(g, out[args[0]].typeName) == false) { return -1; }
-        return this.ir.two(out, "void", "clear_cookie", first, args[0]);
-      }
-      if (key == "setCookie") {
-        if (count != 3) { return -1; }
-        if (out[first].typeName != "string") { return -1; }
-        if (out[args[1]].typeName != "string") { return -1; }
-        if (this.cookieOptions(g, out[args[0]].typeName)) {
-          return this.ir.three(out, "void", "set_scoped_cookie", first, args[1], args[0]);
-        }
-        if (out[args[0]].typeName != "boolean") { return -1; }
-        return this.ir.three(out, "void", "set_cookie", first, args[1], args[0]);
-      }
       if (count == 1) {
         if (out[first].typeName == "string") {
           if (key == "param") { return this.ir.one(out, "string", "path_param", first); }
-          if (key == "cookie") { return this.ir.one(out, "string", "cookie", first); }
           if (key == "byteLength") { return this.ir.one(out, "int", "byte_length", first); }
         }
-        if (key == "isJson") {
-          if (out[first].typeName != "HttpRequest") { return -1; }
-          return this.ir.one(out, "boolean", "is_json", first);
-        }
       }
-      if (count != 1) { return -1; }
-      if (key == "queryValues") {
-        if (out[first].typeName != "string") { return -1; }
-        return this.ir.one(out, "Http:QueryValues", "query_values", first);
-      }
-      if (key == "parseQuery") { return this.ir.one(out, "Map", "query", first); }
       return -1;
     }
     if (owner == "Task") {
@@ -184,13 +176,6 @@ class ServiceCalls {
       if (count != 1) { return -1; }
       if (out[first].typeName != "int") { return -1; }
       return this.ir.one(out, "void", "wait", first);
-    }
-    if (owner == "Sse") {
-      if (key != "event") { return -1; }
-      if (count != 4) { return -1; }
-      let chain = -1;
-      for (let j = 3; j >= 0; j = j - 1) { chain = this.ir.arg(out, chain, args[j]); }
-      return this.ir.emit(out, "SseEvent", "app:event", chain, -1);
     }
     return -1;
   }

@@ -1,0 +1,24 @@
+// Private request ABI. The service emitter supplies the current Context.
+extern function nx_http_byte(s: string, index: int): int;
+extern function nx_http_find(s: string, start: int, end: int, byte: int): int;
+extern function nx_http_range_equal(a: string, start: int, end: int, b: string, first: int, last: int): boolean;
+extern function nx_http_path_begin(): void;
+extern function nx_http_capture(pattern: string, start: int, end: int, path: string, first: int, last: int): string;
+extern function nx_http_path_commit(): void;
+extern function nx_http_pairs_begin(raw: string, ordered: boolean, separator: int): void;
+extern function nx_http_pair(raw: string, start: int, key: int, value: int, end: int, form: boolean): boolean;
+extern function nx_http_skip_space(s: string, index: int): int;
+extern function nx_http_cookie(s: string, start: int, end: int): string;
+extern function nx_http_ascii_equal(s: string, index: int, token: string): boolean;
+extern function nx_http_set_cookie(name: string, value: string, path: string, domain: string, age: int, httpOnly: boolean, secure: boolean, sameSite: string, expires: string): void;
+extern function nx_http_sse(status: int, reason: string, mime: string, cache: string): void;
+extern function nx_http_utf8(value: string): boolean;
+extern function nx_http_require(valid: boolean): void;
+extern function nx_http_line_end(value: string, start: int): int;
+extern function nx_http_write_line(prefix: string, value: string, start: int, end: int, last: boolean): void;
+extern function nx_http_write_number(prefix: string, number: int): void;
+extern function nx_http_ws(key: string, status: int, limit: int): void;
+extern function nx_http_ws_read(): int;
+extern function nx_http_ws_close(code: int): void;
+extern function nx_http_ws_fail(code: int): void;
+extern function nx_http_header_token(value: string, token: string): boolean;

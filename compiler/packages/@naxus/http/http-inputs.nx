@@ -1,0 +1,68 @@
+import { HttpRequest } from './http-request.nx';
+import { nx_http_find, nx_http_byte, nx_http_range_equal, nx_http_capture, nx_http_path_begin, nx_http_path_commit, nx_http_pairs_begin, nx_http_pair } from './http-ffi.nx';
+
+// All offsets are byte offsets into the borrowed request. Only decoded
+// captures and materialized query values need request-owned storage.
+class HttpInputs {
+  named(req: HttpRequest, method: string, pattern: string): boolean {
+    nx_http_path_begin();
+    if (req.method != method) { return false; }
+    let path = req.path;
+    let j = 0;
+    let size = path.byteLength();
+    let limit = pattern.byteLength();
+    for (let i = 0; i < limit; ) {
+      if (nx_http_byte(pattern, i) != 47) { return false; }
+      if (nx_http_byte(path, j) != 47) { return false; }
+      let a = i + 1;
+      let b = j + 1;
+      i = nx_http_find(pattern, a, limit, 47);
+      j = nx_http_find(path, b, size, 47);
+      if (a == i) { return false; }
+      if (b == j) { return false; }
+      if (nx_http_byte(pattern, a) == 58) {
+        if (a + 1 == i) { return false; }
+        let decoded = nx_http_capture(pattern, a + 1, i, path, b, j);
+        if (decoded == "") { return false; }
+        if (decoded == ".") { return false; }
+        if (decoded == "..") { return false; }
+        if (nx_http_find(decoded, 0, decoded.byteLength(), 0) != decoded.byteLength()) { return false; }
+      }
+      if (nx_http_byte(pattern, a) != 58) {
+        if (nx_http_range_equal(pattern, a, i, path, b, j) == false) { return false; }
+      }
+    }
+    if (j != size) { return false; }
+    nx_http_path_commit();
+    return true;
+  }
+
+  // parseQuery keeps raw bytes, empty keys and last assignment. Only
+  // queryValues skips empty fields and form-decodes both sides in order.
+  split(raw: string, ordered: boolean): boolean {
+    let size = raw.byteLength();
+    if (ordered == false) {
+      if (1023 < size) { size = 1023; }
+      size = nx_http_find(raw, 0, size, 0);
+    }
+    nx_http_pairs_begin(raw, ordered, 38);
+    for (let i = 0; i < size; ) {
+      let end = nx_http_find(raw, i, size, 38);
+      let key = nx_http_find(raw, i, end, 61);
+      let value = key;
+      if (key < end) { value = key + 1; }
+      let last = end;
+      let keep = i < end;
+      if (ordered == false) {
+        keep = true;
+        if (i + 255 < key) { key = i + 255; }
+        if (value + 511 < end) { last = value + 511; }
+      }
+      if (keep) {
+        if (nx_http_pair(raw, i, key, value, last, ordered) == false) { return false; }
+      }
+      i = end + 1;
+    }
+    return true;
+  }
+}

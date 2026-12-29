@@ -74,6 +74,7 @@ class ApplicationEmitter {
 
   emit(values: List<CheckedValue>, end: int, native: string, ioError: boolean): string {
     let names = new List<string> {};
+    let declared = new List<string> {};
     let header = "";
     if (native == "") { header = "declare void @naxus_console_log(double) declare void @naxus_console_log_int(i64) declare void @naxus_console_log_string(ptr) "; }
     let slots = "";
@@ -136,12 +137,20 @@ class ApplicationEmitter {
       }
       if (op.startsWith("app:")) {
         let known = false;
-        for (let j = 0; j < n; j = j + 1) { if (values[j].op == op) { known = true; } }
+        // Inlined package rules may emit many calls to the same few
+        // primitives. Visit declarations only, not every preceding value.
+        for (let j = 0; j < declared.length(); j = j + 1) {
+          if (declared[j] == op) { known = true; j = declared.length(); }
+        }
         if (known == false) {
+          declared.add(op);
           let args = "";
           for (let j = v.left; j >= 0; j = values[j].right) { args = args + ", i64"; }
           header = header + "declare i64 @nx_app_" + op.substring(4, op.length()) + "(ptr" + args + ") ";
         }
+      }
+      if (op == "header-policy") {
+        header = header + "@nx_http_fields = constant [3 x ptr] [ptr @text" + this.id(v.left) + ", ptr @text" + this.id(v.left + 1) + ", ptr @text" + this.id(v.left + 2) + "] ";
       }
       if (op == "bind") {
         header = header + "declare void @nx_web_bind(ptr) ";

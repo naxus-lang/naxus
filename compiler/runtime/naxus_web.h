@@ -32,8 +32,8 @@ int nx_web_location_query(const NaxusString *path, const NaxusString *key,
                           const NaxusString *value);
 int nx_web_cookie(const NaxusString *name, const NaxusString *value,
                   const NaxusString *path, const NaxusString *domain,
-                  int64_t seconds, int http_only, int secure, int clear);
-int nx_web_set_cookie(const NaxusString *name, const NaxusString *value, int http_only);
+                  int64_t seconds, int http_only, int secure,
+                  const NaxusString *same_site, const NaxusString *expires);
 const NaxusString *nx_web_header(const char *key);
 void **nx_web_resource(int index, void (*release)(void *));
 void nx_web_fail(int status);

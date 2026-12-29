@@ -12,6 +12,7 @@ typedef struct {
   NaxusString view;
   unsigned char *bytes;
   int opcode, closed;
+  size_t limit;
 } Socket;
 static void release(void *arg) {
   Socket *s = arg;
@@ -22,10 +23,12 @@ static Socket *current(void) {
   void **r = nx_web_resource(0, release);
   return r ? *r : NULL;
 }
+#ifndef NX_HTTP_PACKAGE
 static int matches(const NaxusString *v, const char *s) {
   return v && v->len == strlen(s) && !strncasecmp(v->data, s, v->len);
 }
-static int upgrade(const NaxusString *v) {
+#endif
+int nx_ws_token(const NaxusString *v, const NaxusString *token) {
   if (!v)
     return 0;
   size_t i = 0;
@@ -35,13 +38,18 @@ static int upgrade(const NaxusString *v) {
     size_t j = i;
     while (j < v->len && !strchr(" \t,", v->data[j]))
       j++;
-    if (j - i == 7 && !strncasecmp(v->data + i, "upgrade", 7))
+    if (j - i == token->len && !strncasecmp(v->data + i, token->data, token->len))
       return 1;
     i = j;
   }
   return 0;
 }
+int nx_ws_open(const NaxusString *key, int status, size_t limit);
+
+#ifndef NX_HTTP_PACKAGE
+// Legacy direct ABI. The request entry uses HttpSocket.start.
 int64_t nx_ws_start(void) {
+  static const NaxusString upgrade = {"upgrade", 7};
   const NaxusString *key = nx_web_header("sec-websocket-key");
   const NaxusString *origin = nx_web_header("origin"),
                     *host = nx_web_header("host");
@@ -59,7 +67,13 @@ int64_t nx_ws_start(void) {
   if (!key || key->len != 24 || memcmp(key->data + 22, "==", 2) ||
       !matches(nx_web_header("sec-websocket-version"), "13") ||
       !matches(nx_web_header("upgrade"), "websocket") ||
-      !upgrade(nx_web_header("connection")))
+      !nx_ws_token(nx_web_header("connection"), &upgrade))
+    return -1;
+  return nx_ws_open(key, 101, MAX_MESSAGE);
+}
+#endif
+int nx_ws_open(const NaxusString *key, int status, size_t limit) {
+  if (!key || key->len != 24 || memcmp(key->data + 22, "==", 2) || !limit || limit > MAX_MESSAGE)
     return -1;
   unsigned char decoded[24], check[25], hash[EVP_MAX_MD_SIZE], accept[32];
   unsigned int n;
@@ -73,14 +87,15 @@ int64_t nx_ws_start(void) {
       EVP_EncodeBlock(accept, hash, n) != 28)
     return -1;
   void **r = nx_web_resource(0, release);
-  if (!r || *r || !(*r = calloc(1, sizeof(Socket))) || nx_web_stream(101))
+  if (!r || *r || !(*r = calloc(1, sizeof(Socket))) || nx_web_stream(status))
     return -1;
+  ((Socket *)*r)->limit = limit;
   char buf[256];
   int len = snprintf(
       buf, sizeof buf,
-      "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: "
+      "HTTP/1.1 %d Switching Protocols\r\nUpgrade: websocket\r\nConnection: "
       "Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
-      accept);
+      status, accept);
   return nx_web_write(buf, len);
 }
 static int frame(int op, const void *p, size_t n) {
@@ -107,11 +122,18 @@ static int finish(Socket *s, int reason) {
   }
   return 0;
 }
-void nx_ws_close(void) {
+int nx_ws_opcode(void) {
+  Socket *s = current();
+  return s && !s->closed ? s->opcode : 0;
+}
+void nx_ws_finish(int reason) {
   Socket *s = current();
   if (s)
-    finish(s, 1000);
+    finish(s, reason);
 }
+#ifndef NX_HTTP_PACKAGE
+void nx_ws_close(void) { nx_ws_finish(1000); }
+#endif
 int64_t nx_ws_next(void) {
   Socket *s = current();
   if (!s || s->closed)
@@ -143,7 +165,7 @@ int64_t nx_ws_next(void) {
     if (op < 8) {
       if (op > 2 || (!op && !s->opcode) || (op && s->opcode))
         return finish(s, 1002);
-      if (n > MAX_MESSAGE - used)
+      if (n > s->limit - used)
         return finish(s, 1009);
       if (op)
         s->opcode = op;
@@ -197,14 +219,14 @@ const NaxusString *nx_ws_text(void) {
 }
 int64_t nx_ws_send(const NaxusString *v) {
   Socket *s = current();
-  if (!s || s->closed || !v || v->len > MAX_MESSAGE)
+  if (!s || s->closed || !v || v->len > s->limit)
     return -1;
   if (s->opcode == 1 && !naxus_valid_utf8(v->data, v->len))
     return -1;
   return frame(s->opcode == 2 ? 2 : 1, v->data, v->len);
 }
 
-#ifdef NX_WS_BINARY
+#if defined(NX_WS_BINARY) && !defined(NX_HTTP_PACKAGE)
 extern void *naxus_list_int_new(void);
 extern void naxus_list_int_free(void *);
 extern int naxus_list_int_push(void *, long long);
@@ -240,7 +262,7 @@ int64_t nx_ws_send_bytes(void *list) {
   if (!s || s->closed || !list)
     return -1;
   size_t n = naxus_list_int_len(list);
-  if (n > MAX_MESSAGE) {
+  if (n > s->limit) {
     finish(s, 1009);
     return -1;
   }

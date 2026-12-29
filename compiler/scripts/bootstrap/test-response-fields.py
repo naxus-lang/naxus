@@ -11,6 +11,15 @@ import time
 
 helpers = runpy.run_path(str(Path(__file__).with_name("test-json-record.py")))
 ROOT, CLANG, run = (helpers[k] for k in ("ROOT", "CLANG", "run"))
+SERVER = """import { ApiApplication } from "@naxus/app";
+import { HttpServer } from "@naxus/http";
+import { DemoController } from "./demo-controller.nx";
+@ApiApplication()
+class App {
+  constructor(private server: HttpServer) {}
+  run() { return this.server.listen(19273); }
+}
+"""
 IMPORTS = """import { Controller, Get, Head, CookieOptions, HttpRequest, HttpResponse } from "@naxus/http";
 @Controller("/api")
 class DemoController {
@@ -121,7 +130,7 @@ def verify(root, sdk):
         with socket.socket() as bound:
             bound.bind(("127.0.0.1", 0))
             port = bound.getsockname()[1]
-            (root / "main.nx").write_text(helpers["SERVER"].replace("19273", str(port)))
+            (root / "main.nx").write_text(SERVER.replace("19273", str(port)))
             run(root, cli, "build", *(["--release"] if profile == "release" else []))
         proc = subprocess.Popen([root / "out" / profile / "probe"], cwd=root)
         try:

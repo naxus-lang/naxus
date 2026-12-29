@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from pathlib import Path
 import re
+import runpy
 import shutil
 import socket
 import subprocess
@@ -119,10 +120,37 @@ def fixture(root, web, custom):
         ctl.write_text(data)
 
 
+def mixed(source, web):
+    # Place a default controller on each side of a custom fallback.
+    entry = source / "main.nx"
+    for which in ("Before", "After"):
+        extra = ""
+        if which == "Before":
+            extra = '  @Get("/earlier/:id")\n  dynamic(id: string) { return Http.ok(id); }\n'
+        (source / f"{which.lower()}-controller.nx").write_text(
+            "import { Controller, Get } from '@naxus/http';\n"
+            f'@Controller("")\nclass {which}Controller {{\n'
+            f'  @Get("/{which.lower()}")\n  fixed() {{ return Http.ok("{which}"); }}\n' + extra + '}\n')
+    imports = "".join(f"import {{ {name}Controller }} from './{name.lower()}-controller.nx';\n"
+                      for name in ("Before", "Report", "After"))
+    if web:
+        entry.write_text(imports + "\n".join(line for line in entry.read_text().splitlines() if "Controller" not in line))
+    else:
+        (source / "gateway.nx").write_text("import { HttpCompose } from '@naxus/http';\n" + imports +
+            "@HttpCompose()\nclass Gateway {\n"
+            "  constructor(private a: BeforeController, private b: ReportController, private c: AfterController) {}\n}\n")
+        shutil.copy(FIXTURE / "main.nx", entry)
+
+
 @contextmanager
-def server(root, sdk, release, web, custom=False):
+def server(root, sdk, release, web, custom=False, delegated=False):
     source = root / "src"
     fixture(source, web, custom)
+    if delegated:
+        mixed(source, web)
+        ctl = source / "report-controller.nx"
+        ctl.write_text(ctl.read_text().rstrip()[:-1] +
+                       '  @Get("/items/:id")\n  item(id: int) { if (id == 42) { return Http.ok("item"); } return Http.badRequest("other"); }\n}\n')
     with socket.socket() as bound:
         bound.bind(("127.0.0.1", 0))
         port = bound.getsockname()[1]
@@ -133,11 +161,16 @@ def server(root, sdk, release, web, custom=False):
         subprocess.run(command + (["--release"] if release else []), cwd=root, check=True, timeout=90)
         ir = (dest / "main.ll").read_text()
         assert ir.count("call i64 @nx_app_reply(") == 1
-        assert ir.count("call i64 @nx_app_byte_length(") == 1
-        assert ir.index("respond:") < ir.index("call i64 @nx_app_byte_length(") < ir.index("call i64 @nx_app_reply(")
-        assert "call i64 @nx_app_match(" in ir
-        if custom:
-            assert "@nx_app_query(" not in ir and "@nx_app_parameter(" not in ir
+        assert ir[ir.index("respond:"):].count("call i64 @nx_app_byte_length(") == 1
+        assert ir.index("respond:") < ir.index("call i64 @nx_app_byte_length(", ir.index("respond:")) < ir.index("call i64 @nx_app_reply(")
+        assert "@nx_app_match(" not in ir and "call i64 @nx_app_equal(" in ir
+        if not custom:
+            assert all("call i64 @nx_app_" + op + "(" in ir for op in
+                       ("segment_int", "segment_text", "parameter_int", "parameter_text"))
+        if delegated:
+            assert "call i64 @nx_app_parameter_int(" in ir
+        elif custom:
+            assert "@nx_app_query(" not in ir and "@nx_app_parameter_" not in ir
         elif web:
             assert "call i64 @nx_app_wait(" in ir
     proc = subprocess.Popen([dest / "naxus"], cwd=root)
@@ -193,9 +226,10 @@ def boundaries():
     runtime = ROOT / "runtime"
     for name in ("application", "service_http", "service_web"):
         code = (runtime / f"naxus_{name}.c").read_text()
-        if name == "service_web":
-            code = code.split("Word nx_app_is_json(")[0]  # request Content-Type
         inspect(code)
+        assert not re.search(r"nx_app_match\(|named_match\(|naxus_http_parse_query\(|nx_sse_event\(|nx_ws_start\(", code)
+    for file in files:
+        assert not re.search(r'["\x27](?:match|app:match|text/event-stream|sec-websocket-key)["\x27]', file.read_text())
     sync = (runtime / "naxus_http.c").read_text()
     inspect(sync[sync.index("static void send_response("):sync.index("static void reject_request(")])
     inspect(sync[sync.index("NaxusHttpResponse response ="):])
@@ -287,5 +321,27 @@ if __name__ == "__main__":
         for release in (False, True):
             verify(work, sdk, release, False)
             verify(work, sdk, release, True)
+            for web in (False, True):
+                with server(work / f"delegated-{web}-{release}", sdk, release, web, True, True) as port:
+                    # HttpCompose enumerates constructor parameters in order.
+                    # ApiApplication visits direct imports in reverse order.
+                    first, later = ("After", "Before") if web else ("Before", "After")
+                    check(port, [("/items/42", 200, PLAIN, b"item"), ("/items/x", 410, PLAIN, b"report retired"),
+                                 ("/" + first.lower(), 200, PLAIN, first.encode()),
+                                 ("/" + later.lower(), 410, PLAIN, b"report retired"),
+                                 ("/earlier/x", 410, PLAIN, b"report retired")])
+            print("mixed controller order and delegation OK")
         reject_invalid(work, sdk)
+        protocol = runpy.run_path(str(Path(__file__).with_name("http-protocol.py")))
+        router = sdk / "packages/@naxus/http/http-router.nx"
+        original = router.read_bytes()
+        try:
+            protocol["change"](router, "customFirstPass(): boolean { return true;",
+                               "customFirstPass(): boolean { return false;")
+            for web in (False, True):
+                with server(work / f"later-{web}", sdk, False, web, True, True) as port:
+                    check(port, [("/before", 200, PLAIN, b"Before"), ("/after", 200, PLAIN, b"After")])
+        finally:
+            router.write_bytes(original)
+        protocol["verify"](work, sdk)
         mutate(work, sdk)

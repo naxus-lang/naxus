@@ -31,6 +31,11 @@ Word nx_app_invoke(const Request *req, Response *out) {
         if (c->transaction && c->rollback) c->rollback(c);
         result = 1;
     } else result = nx_application_body(c);
+    if (c->unsubscribe) {
+        c->unsubscribe(c->subscriptions);
+        c->subscriptions = NULL;
+        c->unsubscribe = NULL;
+    }
     while (c->owned) {
         Allocation *a = c->owned;
         c->owned = a->next;

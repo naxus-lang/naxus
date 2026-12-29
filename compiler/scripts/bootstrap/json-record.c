@@ -8,7 +8,7 @@
 
 extern Word nx_app_text_concat(Context *, Word, Word);
 extern Word nx_app_text_slice(Context *, Word, Word, Word);
-extern Word nx_app_match(Context *, Word, Word, Word);
+extern Word nx_app_find(Context *, Word, Word, Word, Word);
 
 Word nx_application_body(Context *c) {
     static const Text first = TEXT("first"), second = TEXT("second");
@@ -44,7 +44,14 @@ Word nx_application_body(Context *c) {
                          "{\"first\":[],\"detail\":{\"name\":null}}],\"second\":9007199254740993}";
     assert(encoded->len == strlen(wanted) && !memcmp(encoded->data, wanted, encoded->len));
     static const Text raw = TEXT("a=x+y&%61=x%2By&empty=&count=100e-2"), a = TEXT("a"), count = TEXT("count");
-    Word query = nx_app_query_values(c, (Word)&raw);
+    nx_app_pairs_begin(c, (Word)&raw, 1, '&');
+    for (size_t i = 0; i < raw.len; ) {
+        size_t end = nx_app_find(c, (Word)&raw, i, raw.len, '&');
+        size_t key = nx_app_find(c, (Word)&raw, i, end, '=');
+        assert(nx_app_pair(c, (Word)&raw, i, key, key + 1, end, 1));
+        i = end + 1;
+    }
+    Word query = nx_app_query_values(c);
     assert(nx_app_query_valid(c, query) && nx_app_query_count(c, query, (Word)&a) == 2);
     assert(!strcmp(bytes(nx_app_query_at(c, query, (Word)&a, 0)), "x y"));
     assert(!strcmp(bytes(nx_app_query_at(c, query, (Word)&a, 1)), "x+y"));
@@ -107,11 +114,18 @@ Word nx_application_body(Context *c) {
     static const Text path = TEXT("/users/a+b%2Fc/entries/%252F"), bad = TEXT("/users/a/entries/%00");
     Request req = {&method, &path, NULL, NULL, NULL};
     c->request = &req;
-    assert(nx_app_match(c, (Word)&method, (Word)&route, 3));
+    nx_app_path_begin(c);
+    assert(nx_app_capture(c, (Word)&route, 8, 13, (Word)&path, 7, 14));
+    assert(nx_app_capture(c, (Word)&route, 23, 29, (Word)&path, 23, 28));
+    assert(!text(nx_app_path_param(c, (Word)&first))->len);
+    nx_app_path_commit(c);
     assert(!strcmp(bytes(nx_app_path_param(c, (Word)&first)), "a+b/c"));
     assert(!strcmp(bytes(nx_app_path_param(c, (Word)&second)), "%2F"));
     req.path = &bad;
-    assert(!nx_app_match(c, (Word)&method, (Word)&route, 3));
+    nx_app_path_begin(c);
+    assert(nx_app_capture(c, (Word)&route, 8, 13, (Word)&bad, 7, 8));
+    Word nul = nx_app_capture(c, (Word)&route, 23, 29, (Word)&bad, 17, 20);
+    assert(nul && text(nul)->len == 1 && bytes(nul)[0] == 0);
     assert(!text(nx_app_path_param(c, (Word)&first))->len);
     return 0;
 }

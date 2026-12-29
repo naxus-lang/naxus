@@ -1,0 +1,44 @@
+import { nx_http_find, nx_http_sse, nx_http_utf8, nx_http_require, nx_http_byte, nx_http_line_end, nx_http_write_line, nx_http_write_number } from './http-ffi.nx';
+
+class HttpEvents {
+  start(): void {
+    nx_http_sse(200, "OK", "text/event-stream", "no-cache");
+  }
+
+  emit(message: string): void {
+    nx_http_require(nx_http_utf8(message));
+    this.data(message);
+  }
+
+  field(prefix: string, value: string): void {
+    nx_http_require(nx_http_utf8(value));
+    let size = value.byteLength();
+    nx_http_require(nx_http_line_end(value, 0) == size);
+    nx_http_require(nx_http_find(value, 0, size, 0) == size);
+    nx_http_write_line(prefix, value, 0, size, false);
+  }
+
+  // Pass byte ranges to the writer. No concatenation, per-line substring
+  // or request-owned allocation on a long-lived stream.
+  event(id: string, name: string, message: string, retry: int): void {
+    nx_http_require(nx_http_utf8(message));
+    if (id != "") { this.field("id: ", id); }
+    if (name != "") { this.field("event: ", name); }
+    if (-1 < retry) { nx_http_write_number("retry: ", retry); }
+    this.data(message);
+  }
+
+  data(message: string): void {
+    let size = message.byteLength();
+    let start = 0;
+    for (let more = true; more; ) {
+      let end = nx_http_line_end(message, start);
+      more = end < size;
+      nx_http_write_line("data: ", message, start, end, more == false);
+      start = end + 1;
+      if (nx_http_byte(message, end) == 13) {
+        if (nx_http_byte(message, start) == 10) { start = start + 1; }
+      }
+    }
+  }
+}

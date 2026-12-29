@@ -1,10 +1,25 @@
+import { HttpEvents } from './http-events.nx';
+import { HttpSocket } from './http-socket.nx';
+import { HttpFields } from './http-fields.nx';
+import { HttpInputs } from './http-inputs.nx';
 import { HttpResponseRules } from './http-response-rules.nx';
 import { HttpRequest } from './http-request.nx';
 import { HttpResponse } from './http-response.nx';
 
 class HttpRouter {
+  // Registration metadata, read once when the compiler orders candidates.
+  // A custom controller and its fallback stay together in declaration order.
+  fixedFirst(): boolean { return true; }
+  customFirstPass(): boolean { return true; }
+
+  // A literal candidate never touches path captures or the query.
+  fixed(req: HttpRequest, method: string, path: string): double {
+    if (req.method != method) { return 0.0; }
+    return naxus_string_eq(req.path, path);
+  }
+
   matches(req: HttpRequest, method: string, path: string, parameter: string): double {
-    if (naxus_string_eq(req.method, method) == 0.0) {
+    if (req.method != method) {
       return 0.0;
     }
     if (naxus_string_eq(parameter, "int")) {

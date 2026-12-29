@@ -1,0 +1,58 @@
+import { Controller, Get, CookieOptions, HttpRequest } from '@naxus/http';
+
+@Controller("/input")
+class InputsController {
+  @Get("/:user/items/:item")
+  captures(req: HttpRequest) {
+    return Http.ok(Http.param("user") + "|" + Http.param("item") + "|" + Http.param("absent"));
+  }
+
+  @Get("/fixed/items/first")
+  fixed(req: HttpRequest) {
+    return Http.ok("literal" + Http.param("user"));
+  }
+
+  @Get("/:name/duplicate/:name")
+  duplicate(req: HttpRequest) {
+    return Http.ok("unexpected");
+  }
+
+  @Get("/:who/items/:what/more")
+  other(req: HttpRequest) {
+    return Http.ok(Http.param("who") + Http.param("user"));
+  }
+
+  @Get("/query")
+  query(req: HttpRequest) {
+    let raw = Http.parseQuery(req.query);
+    let values = Http.queryValues(req.query);
+    let again = Http.queryValues("key=next");
+    if (values.valid() == false) {
+      if (values.count("key") != 0) { return Http.ok("partial"); }
+      return Http.badRequest(raw.get("key"));
+    }
+    if (values.hasNul("key")) { return Http.ok("nul"); }
+    if (values.count("key") != 2) { return Http.ok("count"); }
+    return Http.ok(raw.get("key") + "|" + values.first("key") + "|" + values.at("key", 1) + "|" + again.first("key"));
+  }
+
+  @Get("/headers")
+  headers(req: HttpRequest) {
+    let mode = "other";
+    if (Http.isJson(req)) { mode = "json"; }
+    let options = new CookieOptions {
+      path: "/input", domain: "", maxAge: 8, httpOnly: true, secure: true
+    };
+    Http.setCookie("one", "1", false);
+    Http.setCookie("two", "2", options);
+    Http.clearCookie("two", options);
+    return Http.ok(req.headers.get("x-tag") + "|" + Http.cookie("id") + "|" + mode);
+  }
+
+  @Get("/rollback")
+  rollback() {
+    Http.setCookie("one", "1", true);
+    Http.setCookie("two", "invalid;", true);
+    return Http.ok("unexpected");
+  }
+}

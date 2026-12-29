@@ -1,0 +1,39 @@
+import { Controller, Sse, WebSocket, HttpRequest } from '@naxus/http';
+
+@Controller("/stream")
+class StreamsController {
+  @Sse("/lines")
+  async *lines(req: HttpRequest): AsyncStream<string> {
+    yield Sse.event("2", "ready", req.body, 0);
+    yield "";
+  }
+
+  @Sse("/pending")
+  async *pending(): AsyncStream<string> {
+    let changes = new Subject<int>();
+    let stream = changes.asObservable().toAsyncStream({ capacity: 2, overflow: Overflow.DropOldest });
+    changes.next(1);
+    changes.next(2);
+    changes.next(3);
+    changes.complete();
+    for await (let change of stream) {
+      if (change == 2) {
+        yield "two";
+        await Task.sleep(2000);
+      }
+      if (change == 3) { yield "late"; }
+    }
+  }
+
+  @WebSocket("/socket")
+  async receive(socket: WebSocketConnection) {
+    let changes = new Subject<int>();
+    let stream = changes.asObservable().toAsyncStream({ capacity: 2, overflow: Overflow.DropOldest });
+    changes.next(1);
+    for await (let message of socket.messages()) {
+      await socket.send(message);
+    }
+    changes.next(2);
+    changes.complete();
+  }
+}

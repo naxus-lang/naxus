@@ -243,25 +243,29 @@ class Application {
       if (param < 0) { return -1; }
       kind = g.wordAt(f, g.nodeAt(f, param).left);
     }
-    let binding = 0;
-    if (kind == "int") { binding = 1; }
-    if (kind == "string") { binding = 2; }
-    if (kind == "HttpRequest") { if (path.contains("/:")) { binding = 3; } }
     let uri = this.ir.text(out, path);
     let http = this.ir.text(out, verb);
     let request = this.ir.zero(out, "HttpRequest", "request");
-    let matched = -1;
-    if (router < 0) {
-      matched = this.ir.three(out, "boolean", "match", http, uri, this.ir.number(out, binding));
-    } else {
-      let actuals = new List<int> {};
-      actuals.add(this.ir.text(out, kind));
-      actuals.add(uri);
-      actuals.add(http);
-      actuals.add(request);
-      let select = this.body.method(g, router, "matches", actuals, out);
-      matched = this.body.invoke(g, router, select, actuals, out);
+    let target = router;
+    let selector = "matches";
+    if (target < 0) {
+      target = g.named("HttpRouter");
+      if (dynamic == false) { selector = "fixed"; }
+      if (dynamic) {
+        if (kind == "HttpRequest") {
+          target = this.body.httpRules(g, "HttpInputs", "http-inputs");
+          selector = "named";
+        }
+      }
     }
+    if (target < 0) { return -1; }
+    let actuals = new List<int> {};
+    if (selector == "matches") { actuals.add(this.ir.text(out, kind)); }
+    actuals.add(uri);
+    actuals.add(http);
+    actuals.add(request);
+    let select = this.body.method(g, target, selector, actuals, out);
+    let matched = this.body.invoke(g, target, select, actuals, out);
     if (matched < 0) { return -1; }
     let test = this.ir.emit(out, "void", "if", matched, -1);
     if (this.hooks(g, 0, this.decl.root(g, 0), out) < 0) { return -1; }
@@ -270,17 +274,28 @@ class Application {
     if (this.body.notify(g, out, "before") < 0) { return -1; }
     let tx = this.decl.attribute(g, f, decorated, "Transactional") >= 0;
     if (tx) { this.ir.zero(out, "void", "begin"); }
-    if (stream == "sse") { this.ir.zero(out, "void", "sse"); }
-    if (kind == "WebSocketConnection") { this.ir.zero(out, "void", "ws"); }
+    if (stream == "sse") {
+      let none = new List<int> {};
+      if (this.body.streamRule(g, out, true, "start", none) < 0) { return -1; }
+    }
+    if (kind == "WebSocketConnection") {
+      let upgrade = new List<int> {};
+      upgrade.add(request);
+      let opened = this.body.streamRule(g, out, false, "start", upgrade);
+      if (opened < 0) { return -1; }
+      this.ir.one(out, "void", "require", opened);
+    }
     let args = new List<int> {};
     if (kind == "HttpRequest") { args.add(request); }
     if (kind == "WebSocketConnection") { args.add(this.ir.emit(out, kind, "num:0", -1, -1)); }
-    if (binding > 0) {
-      if (binding < 3) { args.add(this.ir.two(out, kind, "parameter", uri, this.ir.number(out, binding))); }
-    }
+    if (kind == "int") { args.add(this.ir.one(out, kind, "parameter_int", uri)); }
+    if (kind == "string") { args.add(this.ir.one(out, kind, "parameter_text", uri)); }
     let response = this.body.invoke(g, f, method, args, out);
     if (response < 0) { return -1; }
-    if (kind == "WebSocketConnection") { this.ir.zero(out, "void", "ws_close"); }
+    if (kind == "WebSocketConnection") {
+      let none = new List<int> {};
+      if (this.body.streamRule(g, out, false, "close", none) < 0) { return -1; }
+    }
     if (stream == "") { if (out[response].typeName != "HttpResponse") { return -1; } }
     if (tx) { this.ir.one(out, "void", "end", this.ir.number(out, 0)); }
     if (this.body.notify(g, out, "after") < 0) { return -1; }
@@ -288,7 +303,7 @@ class Application {
     return this.ir.emit(out, "void", "end", test, -1);
   }
 
-  routes(g: SourceGraph, f: int, dynamic: boolean, out: List<CheckedValue>): int {
+  routes(g: SourceGraph, f: int, dynamic: boolean, customPhase: boolean, out: List<CheckedValue>): int {
     let root = this.decl.root(g, f);
     let annotation = this.decl.attribute(g, f, root, "Controller");
     let prefix = this.decl.literal(g.wordAt(f, this.decl.argument(g, f, annotation)));
@@ -298,9 +313,7 @@ class Application {
       router = g.named(g.wordAt(f, this.decl.argument(g, f, custom)));
       if (router < 0) { return -1; }
     }
-    // Keep custom routing and fallback together. For the default router
-    // collect literal routes across controllers before parameterized ones.
-    if (router >= 0) { if (dynamic) { return 0; } }
+    if (router >= 0) { if (customPhase == false) { return 0; } }
     let methods = new List<int> {};
     for (let j = this.decl.body(g, f); j >= 0; j = g.nodeAt(f, j).left) {
       let member = g.nodeAt(f, j).right;
@@ -355,6 +368,18 @@ class Application {
       if (failure < 0) { return -1; }
       this.ir.emit(out, "void", "result", failure, -1);
       this.ir.emit(out, "void", "end", recover, -1);
+      let fields = this.body.httpRules(g, "HttpFields", "http-fields");
+      if (fields < 0) { return -1; }
+      let separator = this.option(g, fields, op + "Separator");
+      let names = this.option(g, fields, op + "Singletons");
+      let prefix = this.option(g, fields, op + "SingletonPrefix");
+      if (separator == "") { return -1; }
+      if (names == "") { return -1; }
+      if (prefix == "") { return -1; }
+      let first = this.ir.text(out, this.decl.literal(separator));
+      this.ir.text(out, this.decl.literal(names));
+      this.ir.text(out, this.decl.literal(prefix));
+      this.ir.emit(out, "void", "header-policy", first, -1);
       let controllers = new List<int> {};
       if (op == "web") {
         if (site) { if (this.web.files(g, out) < 0) { return -1; } }
@@ -391,9 +416,21 @@ class Application {
         } else { controllers.add(target); }
       }
       if (site == false) { if (controllers.length() < 1) { return -1; } }
+      let router = g.named("HttpRouter");
+      if (router < 0) { return -1; }
+      let fixed = this.option(g, router, "fixedFirst");
+      let custom = this.option(g, router, "customFirstPass");
+      if (fixed != "true") { if (fixed != "false") { return -1; } }
+      if (custom != "true") { if (custom != "false") { return -1; } }
+      let dynamicPhase = 1;
+      let customIndex = 0;
+      if (fixed == "false") { dynamicPhase = 0; }
+      if (custom == "false") { customIndex = 1; }
       for (let phase = 0; phase < 2; phase = phase + 1) {
+        let dynamic = phase == dynamicPhase;
+        let customPhase = phase == customIndex;
         for (let j = controllers.length() - 1; j >= 0; j = j - 1) {
-          if (this.routes(g, controllers[j], phase == 1, out) < 0) { return -1; }
+          if (this.routes(g, controllers[j], dynamic, customPhase, out) < 0) { return -1; }
         }
       }
       let miss = this.body.reply(g, out, "unmatched", none);

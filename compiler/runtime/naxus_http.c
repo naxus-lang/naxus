@@ -10,6 +10,7 @@
 #include <arpa/inet.h>
 
 #include "naxus_http_reply.h"
+#include "naxus_http_fields.h"
 
 typedef struct {
     const NaxusString *method;
@@ -104,10 +105,8 @@ static void header_name_lower(char *dst, size_t cap, const char *src, size_t src
     dst[n] = '\0';
 }
 
-static void fill_headers_from_block(void *map, const char *hdr, size_t hdr_len) {
-    if (map == NULL || hdr == NULL || hdr_len == 0) {
-        return;
-    }
+static int fill_headers_from_block(void *map, const char *hdr, size_t hdr_len) {
+    if (map == NULL || hdr == NULL || hdr_len == 0) return 0;
     const char *p = hdr;
     const char *end = hdr + hdr_len;
     while (p < end && (*p == '\r' || *p == '\n')) {
@@ -149,10 +148,12 @@ static void fill_headers_from_block(void *map, const char *hdr, size_t hdr_len) 
                 valstr.data = val_buf;
                 valstr.len = val_len;
             }
-            naxus_map_set_string(map, &key, &valstr);
+            int status = nx_http_store_header(map, &key, &valstr, sizeof(val_buf) - 1, 0);
+            if (status) return status;
         }
         line = eol + 1;
     }
+    return 0;
 }
 
 static const char *header_body_sep(const char *buf, size_t n) {
@@ -251,6 +252,8 @@ static int route_param_segment_copy(const char *pattern, const char *path, char 
         return 0;
     }
     const char *colon = strrchr(pattern, ':');
+    // A custom router can accept a literal for a scalar handler.
+    if (!colon || colon == pattern || colon[-1] != '/') return 0;
     const char *param = path + (size_t)(colon - pattern);
     size_t n = strlen(param);
     if (n >= cap) {
@@ -286,6 +289,8 @@ NaxusString *naxus_http_route_param_string(const NaxusString *pattern, const Nax
     return naxus_string_from_cstr(buf);
 }
 
+#ifndef NX_HTTP_PACKAGE
+// Direct ABI of the legacy compiler.
 void *naxus_http_parse_query(const NaxusString *query) {
     void *map = naxus_map_new();
     if (query == NULL || query->data == NULL || query->len == 0) {
@@ -325,6 +330,8 @@ void *naxus_http_parse_query(const NaxusString *query) {
     }
     return map;
 }
+
+#endif
 
 static int parse_http_url(
     const char *url,
@@ -443,7 +450,14 @@ static int send_all(int fd, const char *data, size_t n) {
 static void send_response(int fd, const NaxusHttpResponse *out) {
     char hdr[1280];
     int n = nx_http_header(hdr, sizeof hdr, out, "close");
-    if (n > 0 && (size_t)n < sizeof hdr && send_all(fd, hdr, (size_t)n) && out->body)
+    if (n <= 0 || (size_t)n >= sizeof hdr) return;
+    if (out->frame.send_fields && out->frame.field_bytes) {
+        if (!send_all(fd, hdr, n - 2) ||
+            !send_all(fd, out->frame.fields, out->frame.field_bytes)) return;
+        memcpy(hdr, "\r\n", 2);
+        n = 2;
+    }
+    if (send_all(fd, hdr, (size_t)n) && out->body)
         send_all(fd, out->body->data, out->frame.length);
 }
 
@@ -551,7 +565,13 @@ double naxus_http_serve(double port, void *inst, NaxusHttpHandleFn handle) {
         const char *first_nl = memchr(buf, '\n', hdr_len);
         if (first_nl != NULL) {
             const char *hdr_start = first_nl + 1;
-            fill_headers_from_block(headers_map, hdr_start, (size_t)(sep - hdr_start));
+            int status = fill_headers_from_block(headers_map, hdr_start, (size_t)(sep - hdr_start));
+            if (status) {
+                reject_request(cli, status, "", NULL);
+                naxus_map_free(headers_map);
+                close(cli);
+                continue;
+            }
         }
         NaxusHttpRequest req = {
             &method_str,
@@ -569,6 +589,7 @@ double naxus_http_serve(double port, void *inst, NaxusHttpHandleFn handle) {
             NaxusHttpResponse view = nx_http_unframed(resp, 0, 0);
             send_response(cli, &view);
         }
+        free(response.frame.fields);
         naxus_string_free((NaxusString *)response.body);
         naxus_string_free((NaxusString *)response.content_type);
         naxus_map_free(headers_map);

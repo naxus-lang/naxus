@@ -12,6 +12,7 @@ int main(void) {
   Client client = {0};
   Worker worker = {.current = &client};
   thread = &worker;
+  const NaxusString site = TEXT("Lax"), clear = TEXT("Thu, 01 Jan 1970 00:00:00 GMT"), empty = TEXT("");
   char sample[] = "original";
   NaxusString value = TEXT(sample);
   const NaxusString name = TEXT("sid"), path = TEXT("/a"), domain = TEXT("example.invalid");
@@ -20,8 +21,8 @@ int main(void) {
   int point = fail ? atoi(fail) : 0;
   size_t previous = 0;
   for (int i = 1; i <= 3; ++i) {
-    int ok = i == 1 ? nx_web_cookie(&name, &value, &path, &domain, 99, 1, 1, 0)
-             : i == 2 ? nx_web_cookie(&name, NULL, &path, &domain, 99, 1, 1, 1)
+    int ok = i == 1 ? nx_web_cookie(&name, &value, &path, &domain, 99, 1, 1, &site, &empty)
+             : i == 2 ? nx_web_cookie(&name, NULL, &path, &domain, 99, 1, 1, &site, &clear)
                       : nx_web_location(&target);
     if (point == i) {
       assert(!ok && client.field_bytes == previous && !client.redirect);
@@ -34,8 +35,8 @@ int main(void) {
   }
   if (!point) {
     assert(client.redirect && !nx_web_location(&target));
-    assert(!nx_web_cookie(&name, &value, &path, &domain, -1, 0, 0, 0));
-    assert(!nx_web_cookie(&name, &value, &path, &domain, INT64_MAX, 0, 0, 0));
+    assert(!nx_web_cookie(&name, &value, &path, &domain, -1, 0, 0, &site, &empty));
+    assert(!nx_web_cookie(&name, &value, &path, &domain, INT64_MAX, 0, 0, &site, &empty));
     assert(client.field_bytes == previous);
   }
   drop_fields(&client);

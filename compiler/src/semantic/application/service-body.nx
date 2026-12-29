@@ -340,6 +340,15 @@ class ServiceBody {
         if (out[0].op == "command") { return -1; }
         let inputs = new List<int> {};
         if (this.bindArgs(g, f, node.left, frame, out, inputs) < 0) { return -1; }
+        if (this.decl.transport(g, f, key)) { return this.calls.transport(g, f, key, inputs, out); }
+        if (f == g.named("HttpRouter")) {
+          if (inputs.length() == 2) {
+            if (out[inputs[0]].typeName != "string") { return -1; }
+            if (out[inputs[1]].typeName != "string") { return -1; }
+            if (key == "naxus_http_route_param_match_int") { return this.ir.two(out, "double", "segment_int", inputs[1], inputs[0]); }
+            if (key == "naxus_http_route_param_match") { return this.ir.two(out, "double", "segment_text", inputs[1], inputs[0]); }
+          }
+        }
         return this.native.named(g, f, n, inputs, out);
       }
       let pair = new List<int> {};
@@ -377,6 +386,23 @@ class ServiceBody {
     let first = -1;
     if (count >= 1) { first = args[count - 1]; }
     if (owner == "Http") {
+      if (key == "cookie") {
+        if (count != 1) { return -1; }
+        args.add(this.ir.zero(out, "HttpRequest", "request"));
+        return this.fieldRule(g, out, key, args);
+      }
+      if (key == "isJson") { return this.fieldRule(g, out, key, args); }
+      if (key == "clearCookie") {
+        if (count != 2) { return -1; }
+        return this.cookieRule(g, out, "clear", args);
+      }
+      if (key == "setCookie") {
+        if (count != 3) { return -1; }
+        if (out[args[0]].typeName != "boolean") { return this.cookieRule(g, out, "scoped", args); }
+        return this.fieldRule(g, out, "session", args);
+      }
+      if (key == "queryValues") { return this.query(g, out, args, true); }
+      if (key == "parseQuery") { return this.query(g, out, args, false); }
       if (key == "ok") { return this.reply(g, out, key, args); }
       if (key == "badRequest") { return this.reply(g, out, key, args); }
       if (key == "json") {
@@ -397,6 +423,12 @@ class ServiceBody {
         let redirect = this.reply(g, out, key, none);
         return this.ir.one(out, "HttpResponse", "redirect_response", redirect);
       }
+    }
+    if (owner == "Sse") {
+      if (key != "event") { return -1; }
+      let sent = this.streamRule(g, out, true, "event", args);
+      if (sent < 0) { return -1; }
+      return this.ir.emit(out, "SseEvent", "alias", sent, -1);
     }
     let builtin = this.native.scoped(owner);
     if (owner == "console") { builtin = true; }
@@ -423,12 +455,6 @@ class ServiceBody {
       if (key == "openWrite") { return this.ir.two(out, "Writer", "open", first, this.ir.number(out, 1)); }
       if (key == "openText") { return this.ir.two(out, "Reader", "open", first, this.ir.number(out, 0)); }
     }
-    if (name == "HttpRouter") {
-      if (key == "matches") {
-        if (count != 4) { return -1; }
-        return this.ir.three(out, "boolean", "match", args[2], args[1], this.ir.number(out, 0));
-      }
-    }
     if (name == "Pg") { return this.sql.call(g, out, key, name, generic, args); }
     if (name == "CommandDb") { return this.sql.call(g, out, key, name, generic, args); }
     if (name == "QueryDb") { return this.sql.call(g, out, key, name, generic, args); }
@@ -447,17 +473,64 @@ class ServiceBody {
     return this.invoke(g, service, selected, args, out);
   }
 
-  responseRules(g: SourceGraph): int {
+  streamRule(g: SourceGraph, out: List<CheckedValue>, events: boolean, key: string, args: List<int>): int {
+    if (out[0].op != "web") { return -1; }
+    let target = -1;
+    if (events) { target = this.httpRules(g, "HttpEvents", "http-events"); }
+    else { target = this.httpRules(g, "HttpSocket", "http-socket"); }
+    if (target < 0) { return -1; }
+    return this.invoke(g, target, this.method(g, target, key, args, out), args, out);
+  }
+
+  // Local and SDK declarations can have distinct symbols. Borrow a row
+  // under the package type only after checking both ordered layouts.
+  cookieRule(g: SourceGraph, out: List<CheckedValue>, key: string, args: List<int>): int {
+    let fields = this.httpRules(g, "HttpFields", "http-fields");
+    if (fields < 0) { return -1; }
+    let kind = out[args[0]].typeName;
+    let id = g.declarationId(kind);
+    if (id < 0) { return -1; }
+    if (g.spelling(id) != "CookieOptions") { return -1; }
+    if (this.calls.cookieOptions(g, g.named(kind)) == false) { return -1; }
+    let expected = g.symbol(fields, "CookieOptions");
+    if (kind != expected) {
+      if (this.calls.cookieOptions(g, g.named(expected)) == false) { return -1; }
+      args[0] = this.ir.emit(out, expected, "alias", args[0], -1);
+    }
+    return this.fieldRule(g, out, key, args);
+  }
+
+  fieldRule(g: SourceGraph, out: List<CheckedValue>, key: string, args: List<int>): int {
+    let fields = this.httpRules(g, "HttpFields", "http-fields");
+    if (fields < 0) { return -1; }
+    return this.invoke(g, fields, this.method(g, fields, key, args, out), args, out);
+  }
+
+  query(g: SourceGraph, out: List<CheckedValue>, args: List<int>, ordered: boolean): int {
+    if (args.length() != 1) { return -1; }
+    let inputs = this.httpRules(g, "HttpInputs", "http-inputs");
+    if (inputs < 0) { return -1; }
+    let pair = new List<int> {};
+    let mode = "num:0";
+    if (ordered) { mode = "num:1"; }
+    pair.add(this.ir.emit(out, "boolean", mode, -1, -1));
+    pair.add(args[0]);
+    if (this.invoke(g, inputs, this.method(g, inputs, "split", pair, out), pair, out) < 0) { return -1; }
+    if (ordered) { return this.ir.zero(out, "Http:QueryValues", "query_values"); }
+    return this.ir.zero(out, "Map", "query");
+  }
+
+  httpRules(g: SourceGraph, name: string, file: string): int {
     let router = g.named("HttpRouter");
     if (router < 0) { return -1; }
-    let rules = g.importedFile(router, "HttpResponseRules");
+    let rules = g.importedFile(router, name);
     if (rules < 0) { return -1; }
-    if (g.path(rules).endsWith("/@naxus/http/http-response-rules.nx") == false) { return -1; }
+    if (g.path(rules).endsWith("/@naxus/http/" + file + ".nx") == false) { return -1; }
     return rules;
   }
 
   reply(g: SourceGraph, out: List<CheckedValue>, key: string, args: List<int>): int {
-    let rules = this.responseRules(g);
+    let rules = this.httpRules(g, "HttpResponseRules", "http-response-rules");
     if (rules < 0) { return -1; }
     let result = this.invoke(g, rules, this.method(g, rules, key, args, out), args, out);
     if (result < 0) { return -1; }
@@ -468,7 +541,7 @@ class ServiceBody {
   // All successful returns, including interceptor and custom router results,
   // converge before the response crosses the transport ABI.
   send(g: SourceGraph, out: List<CheckedValue>): int {
-    let rules = this.responseRules(g);
+    let rules = this.httpRules(g, "HttpResponseRules", "http-response-rules");
     if (rules < 0) { return -1; }
     if (this.calls.wireLayout(g, rules) == false) { return -1; }
     let selected = this.ir.emit(out, "HttpResponse", "response", -1, -1);
@@ -584,12 +657,16 @@ class ServiceBody {
       let input = this.expr(g, f, g.nodeAt(f, node.left).left, frame, out);
       if (input < 0) { return -1; }
       if (out[input].typeName != "WebSocketConnection") { return -1; }
-      let mode = 0;
+      let mode = "num:0";
       let ty = "string";
-      if (key == "binaryMessages") { mode = 1; ty = "BinaryMessage"; }
+      if (key == "binaryMessages") { mode = "num:1"; ty = "BinaryMessage"; }
       else { if (key != "messages") { return -1; } }
-      value = this.ir.one(out, ty, "ws_next", this.ir.number(out, mode));
-      flag = this.ir.emit(out, "void", "if", value, -1);
+      let args = new List<int> {};
+      args.add(this.ir.emit(out, "boolean", mode, -1, -1));
+      let next = this.streamRule(g, out, false, "read", args);
+      if (next < 0) { return -1; }
+      flag = this.ir.emit(out, "void", "if", next, -1);
+      value = this.ir.zero(out, ty, "ws_next");
     } else {
       let stream = this.expr(g, f, node.left, frame, out);
       if (stream < 0) { return -1; }
@@ -614,7 +691,9 @@ class ServiceBody {
       if (value < 0) { return -1; }
       if (out[value].typeName == "SseEvent") { return value; }
       if (out[value].typeName != "string") { return -1; }
-      return this.ir.one(out, "void", "emit", value);
+      let args = new List<int> {};
+      args.add(value);
+      return this.streamRule(g, out, true, "emit", args);
     }
     if (item.kind == NodeKind.Return) {
       let result = this.expr(g, f, item.left, frame, out);

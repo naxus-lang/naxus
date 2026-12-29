@@ -79,6 +79,7 @@ class SdkInputs {
     }
     if (app) { plan.add(NativeInputKind.Source, runtime + "application.c"); }
     if (this.either(web, use.has(NativeFeature.Http))) {
+      plan.add(NativeInputKind.Flag, "-DNX_HTTP_PACKAGE");
       plan.add(NativeInputKind.Source, runtime + "http.c");
       plan.add(NativeInputKind.Source, runtime + "service_http.c");
     }

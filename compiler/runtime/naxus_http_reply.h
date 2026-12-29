@@ -5,7 +5,7 @@
 
 // Both listeners own the output. The old callback writes only the prefix.
 // Never read a frame from a pointer returned by that ABI.
-enum NxHttpState { NX_HTTP_RAW, NX_HTTP_PREPARED, NX_HTTP_FAILED };
+enum NxHttpState { NX_HTTP_RAW, NX_HTTP_PREPARED, NX_HTTP_FAILED, NX_HTTP_STREAM };
 typedef struct {
     double status;
     NaxusString *body;
@@ -15,6 +15,8 @@ typedef struct {
         enum NxHttpState state;
         int has_length, send_fields;
         char reason[32];
+        char *fields;
+        size_t field_bytes;
     } frame;
 } NxHttpResponse;
 

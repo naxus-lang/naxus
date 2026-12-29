@@ -1,9 +1,13 @@
 #include "naxus_application.h"
+#include "naxus_http_fields.h"
+#include <strings.h>
+#ifdef NX_WEB
+#include "naxus_web.h"
+#endif
 extern double naxus_http_route_param_match(const Text *, const Text *);
 extern double naxus_http_route_param_match_int(const Text *, const Text *);
 extern Text *naxus_http_route_param_string(const Text *, const Text *);
 extern int64_t naxus_http_route_param_int(const Text *, const Text *);
-extern void *naxus_http_parse_query(const Text *);
 extern Word nx_app_equal(Context *, Word, Word);
 extern Word nx_app_lookup(Context *, Word, Word);
 
@@ -11,32 +15,30 @@ const Response *nx_app_dispatch(void *unused, Response *out, const Request *req)
     (void)unused;
     // Unwind and release the failed request before running the package's
     // failure handler. A second failure cannot re-enter application code.
-    if (nx_app_invoke(req, out) && nx_app_invoke(NULL, out)) {
+    if (nx_app_invoke(req, out) && out->frame.state != NX_HTTP_STREAM && nx_app_invoke(NULL, out)) {
         // Close on persistent allocation failure. Never fabricate a miss.
         out->frame.state = NX_HTTP_FAILED;
         return NULL;
     }
     return out;
 }
-static int named_match(Context *, const Text *, const Text *);
 
-Word nx_app_match(Context *c, Word method, Word path, Word binding) {
-    c->path_params = NULL;
-    if (!nx_app_equal(c, method, (Word)c->request->method)) return 0;
-    if (binding == 3) return named_match(c, text(path), c->request->path);
-    if (binding == 1) return naxus_http_route_param_match_int(text(path), c->request->path);
-    if (binding == 2) return naxus_http_route_param_match(text(path), c->request->path);
-    return nx_app_equal(c, path, (Word)c->request->path);
+Word nx_app_segment_int(Context *c, Word path, Word actual) {
+    (void)c;
+    return real(naxus_http_route_param_match_int(text(path), text(actual)));
 }
-Word nx_app_parameter(Context *c, Word path, Word binding) {
-    if (binding == 1) return naxus_http_route_param_int(text(path), c->request->path);
+Word nx_app_segment_text(Context *c, Word path, Word actual) {
+    (void)c;
+    return real(naxus_http_route_param_match(text(path), text(actual)));
+}
+Word nx_app_parameter_int(Context *c, Word path) {
+    return naxus_http_route_param_int(text(path), c->request->path);
+}
+Word nx_app_parameter_text(Context *c, Word path) {
     return (Word)nx_app_keep(c, naxus_http_route_param_string(text(path), c->request->path),
                              naxus_string_free);
 }
 Word nx_app_request(Context *c) { return (Word)c->request; }
-Word nx_app_query(Context *c, Word raw) {
-    return (Word)nx_app_keep(c, naxus_http_parse_query(text(raw)), naxus_map_free);
-}
 Word nx_app_handling_failure(Context *c) { return c->request == NULL; }
 Word nx_app_byte_length(Context *c, Word value) {
     if (!value) nx_app_abort(c);
@@ -98,7 +100,7 @@ Word nx_app_reply(Context *c, Word wire) {
 // Keep order and duplicates. Decode only after splitting the raw query.
 #include "naxus_integer.h"
 typedef struct { Text key, value; } QueryPair;
-typedef struct { size_t count; int valid; QueryPair pairs[]; } Query;
+typedef struct { size_t count, capacity; char *cursor, *limit; int valid; QueryPair pairs[]; } Query;
 
 static int digit_value(char c) {
     if (nx_digit(c)) return c - '0';
@@ -124,43 +126,84 @@ static int decode_part(Text *out, const char *s, size_t n, char **cursor, int fo
     return naxus_valid_utf8(start, out->len);
 }
 
-// Match encoded boundaries first. In particular %2F is data and '+' is
-// literal. Publish captures only once the entire path has matched.
+// Byte ranges used by the package never own or terminate the input.
+static Text range(Context *c, Word input, Word start, Word end) {
+    if (!input || start > end || end > text(input)->len) nx_app_abort(c);
+    return (Text){bytes(input) + start, end - start};
+}
+Word nx_app_byte(Context *c, Word input, Word index) {
+    if (!input) nx_app_abort(c);
+    return index < text(input)->len ? (unsigned char)bytes(input)[index] : (Word)-1;
+}
+Word nx_app_find(Context *c, Word input, Word start, Word end, Word byte) {
+    Text v = range(c, input, start, end);
+    const char *p = memchr(v.data, byte, v.len);
+    return p ? start + (p - v.data) : end;
+}
+Word nx_app_range_equal(Context *c, Word a, Word start, Word end, Word b, Word from, Word to) {
+    Text x = range(c, a, start, end), y = range(c, b, from, to);
+    return nx_app_equal(c, (Word)&x, (Word)&y);
+}
+
+Word nx_app_skip_space(Context *c, Word input, Word index) {
+    if (!input || index > text(input)->len) nx_app_abort(c);
+    while (index < text(input)->len && (bytes(input)[index] == ' ' || bytes(input)[index] == '\t'))
+        ++index;
+    return index;
+}
+Word nx_app_ascii_equal(Context *c, Word input, Word index, Word token) {
+    if (!input || !token) nx_app_abort(c);
+    size_t n = text(token)->len;
+    return index <= text(input)->len && n <= text(input)->len - index &&
+           !strncasecmp(bytes(input) + index, bytes(token), n);
+}
+Word nx_app_cookie(Context *c, Word input, Word start, Word end) {
+    Text v = range(c, input, start, end);
+    return (Word)nx_app_keep(c, naxus_string_dup(&v), naxus_string_free);
+}
+Word nx_app_set_cookie(Context *c, Word name, Word value, Word path, Word domain, Word seconds,
+                       Word http_only, Word secure, Word same_site, Word expires) {
+#ifdef NX_WEB
+    int ok = nx_web_cookie(text(name), text(value), text(path), text(domain), (int64_t)seconds,
+                           http_only, secure, text(same_site), text(expires));
+#else
+    Response *out = c->response;
+    int ok = out && nx_http_cookie_field(&out->frame.fields, &out->frame.field_bytes,
+                                         text(name), text(value), text(path), text(domain),
+                                         (int64_t)seconds, http_only, secure, text(same_site), text(expires));
+#endif
+    if (!ok) nx_app_abort(c);
+    return 0;
+}
+
 typedef struct Capture {
     Text name, value;
     const struct Capture *next;
+    char storage[];
 } Capture;
-
-static int named_match(Context *c, const Text *pattern, const Text *path) {
-    const Capture *head = NULL;
-    size_t i = 0, j = 0;
-    while (i < pattern->len && j < path->len) {
-        if (pattern->data[i++] != '/' || path->data[j++] != '/') return 0;
-        size_t a = i, b = j;
-        while (i < pattern->len && pattern->data[i] != '/') ++i;
-        while (j < path->len && path->data[j] != '/') ++j;
-        if (a == i || b == j) return 0;
-        if (pattern->data[a] != ':') {
-            if (i-a != j-b || memcmp(pattern->data+a, path->data+b, i-a)) return 0;
-            continue;
-        }
-        if (i == a+1) return 0;
-        Capture *param = nx_app_alloc(c, sizeof *param);
-        param->name = (Text){pattern->data+a+1, i-a-1};
-        for (const Capture *p = head; p; p = p->next)
-            if (nx_app_equal(c, (Word)&p->name, (Word)&param->name)) return 0;
-        char *cursor = nx_app_alloc(c, j-b+1);
-        Text *v = &param->value;
-        if (!decode_part(v, path->data+b, j-b, &cursor, 0) ||
-            memchr(v->data, 0, v->len) || !strcmp(v->data, ".") || !strcmp(v->data, "..")) return 0;
-        param->next = head;
-        head = param;
-    }
-    if (i != pattern->len || j != path->len) return 0;
-    c->path_params = head;
-    return 1;
+Word nx_app_path_begin(Context *c) {
+    c->path_params = c->captures = NULL;
+    return 0;
 }
-
+Word nx_app_capture(Context *c, Word pattern, Word start, Word end, Word path, Word from, Word to) {
+    static const Text invalid = {"", 0};
+    Text key = range(c, pattern, start, end), value = range(c, path, from, to);
+    for (const Capture *p = c->captures; p; p = p->next)
+        if (nx_app_equal(c, (Word)&p->name, (Word)&key)) return (Word)&invalid;
+    if (value.len >= SIZE_MAX - sizeof(Capture)) nx_app_abort(c);
+    Capture *param = nx_app_alloc(c, sizeof *param + value.len + 1);
+    char *cursor = param->storage;
+    if (!decode_part(&param->value, value.data, value.len, &cursor, 0)) return (Word)&invalid;
+    param->name = key;
+    param->next = c->captures;
+    c->captures = param;
+    return (Word)&param->value;
+}
+Word nx_app_path_commit(Context *c) {
+    c->path_params = c->captures;
+    c->captures = NULL;
+    return 0;
+}
 Word nx_app_path_param(Context *c, Word key) {
     static const Text empty = {"", 0};
     for (const Capture *p = c->path_params; p; p = p->next)
@@ -168,32 +211,58 @@ Word nx_app_path_param(Context *c, Word key) {
     return (Word)&empty;
 }
 
-Word nx_app_query_values(Context *c, Word raw) {
-    size_t n = raw ? text(raw)->len : 0, capacity = 1;
-    const char *s = raw ? bytes(raw) : "";
-    if (n > (SIZE_MAX - sizeof(Query)) / sizeof(QueryPair) - 1) nx_app_abort(c);
-    for (size_t i = 0; i < n; ++i) if (s[i] == '&') ++capacity;
-    Query *q = nx_app_alloc(c, sizeof(Query) + capacity * sizeof(QueryPair));
-    char *cursor = nx_app_alloc(c, n + capacity + 1);
-    for (size_t i = 0; i < n;) {
-        size_t end = i, eq = i;
-        while (end < n && s[end] != '&') ++end;
-        while (eq < end && s[eq] != '=') ++eq;
-        if (end > i) {
-            QueryPair *p = q->pairs + q->count;
-            size_t value = eq < end ? eq + 1 : end;
-            if (!decode_part(&p->key, s + i, eq - i, &cursor, 1) ||
-                !decode_part(&p->value, s + value, end - value, &cursor, 1)) {
-                q->count = 0;
-                return (Word)q;
-            }
-            ++q->count;
-        }
-        i = end + 1;
+extern void *naxus_map_new(void);
+extern double naxus_map_set_string(void *, const Text *, const Text *);
+
+// One builder at a time. Finished values stay in the request's ownership
+// list and can be read even after another query has been materialized.
+Word nx_app_pairs_begin(Context *c, Word raw, Word ordered, Word separator) {
+    if (!raw) nx_app_abort(c);
+    if (!ordered) {
+        c->pairs = nx_app_keep(c, naxus_map_new(), naxus_map_free);
+        c->ordered = 0;
+        return 0;
     }
+    size_t n = text(raw)->len, capacity = 1;
+    if (n > (SIZE_MAX - sizeof(Query)) / (sizeof(QueryPair) + 3) - 1) nx_app_abort(c);
+    for (size_t i = 0; i < n; ++i) if ((unsigned char)bytes(raw)[i] == separator) ++capacity;
+    size_t extra = n + capacity + 1;
+    Query *q = nx_app_alloc(c, sizeof *q + capacity * sizeof(QueryPair) + extra);
+    q->cursor = (char *)(q->pairs + capacity);
+    q->limit = q->cursor + extra;
+    q->capacity = capacity;
     q->valid = 1;
-    return (Word)q;
+    c->pairs = q;
+    c->ordered = 1;
+    return 0;
 }
+Word nx_app_pair(Context *c, Word raw, Word start, Word key, Word value, Word end, Word form) {
+    Text k = range(c, raw, start, key), v = range(c, raw, value, end);
+    if (!c->pairs || key > value) nx_app_abort(c);
+    if (!c->ordered) {
+        if (naxus_map_set_string(c->pairs, &k, &v) != 0) nx_app_abort(c);
+        return 1;
+    }
+    Query *q = c->pairs;
+    if (q->count >= q->capacity || (size_t)(q->limit - q->cursor) < k.len + v.len + 2) nx_app_abort(c);
+    QueryPair *p = q->pairs + q->count;
+    if (!decode_part(&p->key, k.data, k.len, &q->cursor, form) ||
+        !decode_part(&p->value, v.data, v.len, &q->cursor, form)) {
+        q->valid = 0;
+        q->count = 0;
+        return 0;
+    }
+    ++q->count;
+    return 1;
+}
+static Word finish_pairs(Context *c, int ordered) {
+    if (!c->pairs || ordered != c->ordered) nx_app_abort(c);
+    Word result = (Word)c->pairs;
+    c->pairs = NULL;
+    return result;
+}
+Word nx_app_query(Context *c) { return finish_pairs(c, 0); }
+Word nx_app_query_values(Context *c) { return finish_pairs(c, 1); }
 
 Word nx_app_query_valid(Context *c, Word query) {
     (void)c;

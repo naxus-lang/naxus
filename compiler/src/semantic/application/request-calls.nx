@@ -49,6 +49,9 @@ class RequestCalls {
     // Keep the entire receiver on the scoped path, including its callers.
     for (let n = 0; n < root; n = n + 1) {
       let item = g.nodeAt(f, n);
+      if (item.kind == NodeKind.Call) {
+        if (this.decl.transport(g, f, g.wordAt(f, n))) { return false; }
+      }
       let invoke = item.kind == NodeKind.Invoke;
       if (item.kind == NodeKind.GenericInvoke) { invoke = true; }
       if (invoke) { if (this.scoped(g.wordAt(f, item.left))) { return false; } }

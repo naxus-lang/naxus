@@ -5,6 +5,7 @@
 #define _DEFAULT_SOURCE 1
 #include "naxus_web.h"
 #include "naxus_http_reply.h"
+#include "naxus_http_fields.h"
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
@@ -556,6 +557,8 @@ int nx_web_read(void *out, size_t size) {
     if (k < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) &&
         nx_web_wait(c->fd, POLLIN, INT64_MAX) == 0)
       continue;
+    // EOF while waiting for a frame is a disconnect, not a close frame.
+    c->cancelled = 12;
     return -1;
   }
   return 0;
@@ -566,56 +569,13 @@ const NaxusString *nx_web_header(const char *key) {
   NaxusString k = {key, strlen(key)};
   return naxus_map_get_string(thread->current->headers, &k);
 }
-// Copy each line while the controller still owns the argument strings.
-// No arbitrary header text, and no join of multiple Set-Cookie fields.
-static int unreserved_token(const NaxusString *s) {
-  if (!s || !s->len || s->len > 2048) return 0;
-  for (size_t i = 0; i < s->len; i++) {
-    unsigned char v = s->data[i];
-    if (v >= 127 || !v || (!isalnum(v) && !strchr("-_.~", v))) return 0;
-  }
-  return 1;
-}
-
 // Buffer complete fields per request. An abort before reply() drops the
 // entire batch. Location and Set-Cookie are the only supported additions.
-static int append_field(Client *c, const char *line, size_t len) {
-  if (len > 8192 - c->field_bytes) return 0;
-  char *fields = realloc(c->fields, c->field_bytes + len);
-  if (!fields) return 0;
-  c->fields = fields;
-  memcpy(fields + c->field_bytes, line, len);
-  c->field_bytes += len;
-  return 1;
-}
-
 static void drop_fields(Client *c) {
   free(c->fields);
   c->fields = NULL;
   c->field_bytes = 0;
   c->redirect = 0;
-}
-
-static int path_char(unsigned char ch) {
-  return ch && ch < 127 && (isalnum(ch) || strchr("-._~/", ch));
-}
-
-static int local_path(const NaxusString *path, int query) {
-  if (!path || !path->len || path->len > 2048 || path->data[0] != '/') return 0;
-  const char *s = path->data;
-  if (path->len > 1 && s[1] == '/') return 0;
-  int in_query = 0;
-  for (size_t i = 1; i < path->len; i++) {
-    unsigned char ch = s[i];
-    if (path_char(ch)) continue;
-    if (query && ch == '?') { in_query = 1; continue; }
-    if (!in_query || !ch) return 0;
-    if (strchr("=&+", ch)) continue;
-    if (ch != '%' || i + 2 >= path->len || !isxdigit((unsigned char)s[i + 1]) ||
-        !isxdigit((unsigned char)s[i + 2])) return 0;
-    i += 2;
-  }
-  return 1;
 }
 
 int nx_web_location(const NaxusString *target) {
@@ -624,7 +584,7 @@ int nx_web_location(const NaxusString *target) {
   if (c->redirect) return 0;
   char line[2070];
   int n = snprintf(line, sizeof line, "Location: %.*s\r\n", (int)target->len, target->data);
-  if (n <= 0 || (size_t)n >= sizeof line || !append_field(c, line, (size_t)n)) return 0;
+  if (n <= 0 || (size_t)n >= sizeof line || !nx_http_append_field(&c->fields, &c->field_bytes, line, (size_t)n)) return 0;
   c->redirect = 1;
   return 1;
 }
@@ -659,54 +619,18 @@ int nx_web_location_query(const NaxusString *path, const NaxusString *key,
   return nx_web_location(&target);
 }
 
-static int cookie_domain(const NaxusString *domain) {
-  if (!domain || domain->len > 253) return 0;
-  if (!domain->len) return 1;
-  size_t label = 0;
-  for (size_t i = 0; i < domain->len; i++) {
-    unsigned char ch = domain->data[i];
-    if (ch == '.') {
-      if (!label || domain->data[i - 1] == '-') return 0;
-      label = 0;
-    } else {
-      if (ch >= 127 || (!isalnum(ch) && !(label && ch == '-'))) return 0;
-      if (++label > 63) return 0;
-    }
-  }
-  return label && domain->data[domain->len - 1] != '-';
-}
-
 int nx_web_cookie(const NaxusString *name, const NaxusString *value,
                   const NaxusString *path, const NaxusString *domain,
-                  int64_t seconds, int http_only, int secure, int clear) {
-  if (!nx_web_active() || !unreserved_token(name) || (!clear && !unreserved_token(value)) ||
-      !local_path(path, 0) || !cookie_domain(domain) || seconds < 0 || seconds > INT32_MAX)
-    return 0;
+                  int64_t seconds, int http_only, int secure,
+                  const NaxusString *same_site, const NaxusString *expires) {
+  if (!nx_web_active()) return 0;
   Client *c = thread->current;
 #ifdef NX_WEB_TLS
   if (c->tls) secure = 1;
 #endif
-  char age[80] = "";
-  if (clear)
-    strcpy(age, "; Max-Age=0; Expires=Thu, 01 Jan 1970 00:00:00 GMT");
-  else if (seconds)
-    snprintf(age, sizeof age, "; Max-Age=%lld", (long long)seconds);
-  char line[6700];
-  int n = snprintf(line, sizeof line,
-                   "Set-Cookie: %.*s=%.*s; Path=%.*s%s%.*s; SameSite=Lax%s%s%s\r\n",
-                   (int)name->len, name->data, clear ? 0 : (int)value->len,
-                   clear ? "" : value->data, (int)path->len, path->data,
-                   domain->len ? "; Domain=" : "", (int)domain->len,
-                   domain->len ? domain->data : "", http_only ? "; HttpOnly" : "",
-                   secure ? "; Secure" : "", age);
-  return n > 0 && (size_t)n < sizeof line && append_field(c, line, (size_t)n);
+  return nx_http_cookie_field(&c->fields, &c->field_bytes, name, value, path, domain,
+                              seconds, http_only, secure, same_site, expires);
 }
-
-int nx_web_set_cookie(const NaxusString *name, const NaxusString *value, int http_only) {
-  static const NaxusString root = {"/", 1}, host = {"", 0};
-  return nx_web_cookie(name, value, &root, &host, 0, http_only, 0, 0);
-}
-
 
 int nx_web_stream(int status) {
   if (!nx_web_active() || nx_web_cancelled())
@@ -978,30 +902,8 @@ static int headers(Client *c, Parsed *r) {
       }
     }
     NaxusString k = {p, strlen(p)}, value = {v, strlen(v)};
-    const NaxusString *prior = naxus_map_get_string(c->headers, &k);
-    if (prior &&
-        (!strncmp(p, "sec-websocket-", 14) || !strcmp(p, "origin") ||
-         !strcmp(p, "cookie") || !strcmp(p, "x-xsrf-token") || !strcmp(p, "content-type")))
-      return 400;
-    // Keep repeated field lines in wire order. A handler validating a
-    // single token must never see only the last of two competing values.
-    char *joined = NULL;
-    if (prior) {
-      size_t size = prior->len + 2 + value.len;
-      if (size > HeaderMax)
-        return 400;
-      joined = malloc(size + 1);
-      if (!joined)
-        return 503;
-      memcpy(joined, prior->data, prior->len);
-      memcpy(joined + prior->len, ", ", 2);
-      memcpy(joined + prior->len + 2, v, value.len + 1);
-      value = (NaxusString){joined, size};
-    }
-    double failed = naxus_map_set_string(c->headers, &k, &value);
-    free(joined);
-    if (failed != 0)
-      return 503;
+    int error = nx_http_store_header(c->headers, &k, &value, HeaderMax, 1);
+    if (error) return error;
   }
   return host ? 0 : 400;
 }

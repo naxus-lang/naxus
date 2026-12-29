@@ -25,7 +25,11 @@ typedef struct {
     void *connections[2];
     int valid, transaction;
     const char *decode_error;
-    const void *path_params;
+    const void *path_params, *captures;
+    void *pairs;
+    int ordered;
+    void *subscriptions;
+    void (*unsubscribe)(void *);
     void (*rollback)(void *);
 } Context;
 
@@ -52,7 +56,12 @@ Word nx_app_decode_input(Context *, Word, Word, Word, Word);
 Word nx_app_decode_error(Context *);
 Word nx_app_input_state(Context *, Word);
 Word nx_app_path_param(Context *, Word);
-Word nx_app_query_values(Context *, Word);
+Word nx_app_pairs_begin(Context *, Word, Word, Word);
+Word nx_app_pair(Context *, Word, Word, Word, Word, Word, Word);
+Word nx_app_query_values(Context *);
+Word nx_app_path_begin(Context *);
+Word nx_app_capture(Context *, Word, Word, Word, Word, Word, Word);
+Word nx_app_path_commit(Context *);
 Word nx_app_query_valid(Context *, Word);
 Word nx_app_query_count(Context *, Word, Word);
 Word nx_app_query_at(Context *, Word, Word, Word);

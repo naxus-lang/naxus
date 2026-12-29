@@ -1,0 +1,51 @@
+import { HttpRequest } from './http-request.nx';
+import { nx_http_ascii_equal, nx_http_ws, nx_http_ws_read, nx_http_ws_close, nx_http_ws_fail, nx_http_header_token } from './http-ffi.nx';
+
+class HttpSocket {
+  origin(req: HttpRequest): boolean {
+    let origin = req.headers.get("origin");
+    if (origin == null) { return true; }
+    let host = req.headers.get("host");
+    if (host == null) { return false; }
+    let skip = 0;
+    if (nx_http_ascii_equal(origin, 0, "https://")) { skip = 8; }
+    if (nx_http_ascii_equal(origin, 0, "http://")) { skip = 7; }
+    if (skip == 0) { return false; }
+    if (origin.byteLength() != host.byteLength() + skip) { return false; }
+    return nx_http_ascii_equal(origin, skip, host);
+  }
+
+  start(req: HttpRequest): boolean {
+    if (this.origin(req) == false) { nx_http_ws_fail(403); }
+    let key = req.headers.get("sec-websocket-key");
+    if (key == null) { return false; }
+    let version = req.headers.get("sec-websocket-version");
+    if (version == null) { return false; }
+    let upgrade = req.headers.get("upgrade");
+    if (upgrade == null) { return false; }
+    let connection = req.headers.get("connection");
+    if (connection == null) { return false; }
+    if (version != "13") { return false; }
+    if (upgrade.byteLength() != 9) { return false; }
+    if (nx_http_ascii_equal(upgrade, 0, "websocket") == false) { return false; }
+    if (nx_http_header_token(connection, "upgrade") == false) { return false; }
+    nx_http_ws(key, 101, 1048576);
+    return true;
+  }
+
+  read(binary: boolean): boolean {
+    let opcode = nx_http_ws_read();
+    if (opcode == 0) { return false; }
+    if (binary) {
+      if (opcode != 2) {
+        nx_http_ws_close(1003);
+        return false;
+      }
+    }
+    return true;
+  }
+
+  close(): void {
+    nx_http_ws_close(1000);
+  }
+}

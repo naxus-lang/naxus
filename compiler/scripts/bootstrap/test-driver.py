@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 
 from channel_close import check_channels
 from package_syntax import check_package_syntax
+from selection_cases import check_selection
 from channel_cancellation import check_cancellation
 from io_codecs import inspect as inspect_io, verify as verify_io_codecs
 from worker_capture import check_capture
@@ -947,6 +948,7 @@ def check(sdk, tmp):
     check_slice_impact(call, tmp)
     check_package_syntax(sdk, tmp)
     check_compiled_hit(call, tmp)
+    check_selection(sdk, tmp)
     check_native_hit(call, tmp)
     call("new", "demo", cwd=tmp)
     call("new", "demo", cwd=tmp, success=False)

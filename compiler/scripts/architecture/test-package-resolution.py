@@ -2,6 +2,8 @@
 from pathlib import Path
 import re
 
+from publication_paths import check_publication_paths
+
 ROOT = Path(__file__).resolve().parents[3]
 IMPORT = re.compile(r"""\bfrom\s+['"]([^'"]+)['"]""")
 IR = re.compile(r"""\bCheckedValue\b|\.\s*op\b|['"]library:""")
@@ -184,6 +186,7 @@ def publication(files):
 
 
 publication(sources)
+check_publication_paths(ROOT, sources)
 for path, change, reason in [
     (pm, 'this.interfaceFiles(root);', "past outputs"),
     (pm, 'this.config.profile(data, "release");', "past outputs"),

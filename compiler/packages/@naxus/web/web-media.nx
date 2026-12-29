@@ -1,0 +1,5 @@
+// Extensions eligible for the UTF-8 text bundle. Other files are never embedded.
+namespace WebMedia {
+  const html = "text/html; charset=utf-8";
+  const css = "text/css; charset=utf-8";
+}

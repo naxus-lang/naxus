@@ -39,6 +39,7 @@ python3 -B compiler/scripts/bootstrap/test-generation.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-templates.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-browser.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-static-web.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-routing.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-platform.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-hydration.py "$DEST"
@@ -64,6 +65,8 @@ python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 [状態管理の検索例](compiler/examples/store/)は画面単位の `Store<SearchState>` から検索語、都市の一覧と件数を導出します。App は親子コンポーネントの例と共通です。検索語と件数は画面に、変更された値と該当する都市はコンソールに表示します。
 
 [フォームの例](compiler/examples/forms/)では、同じ `FormGroup<Profile>` と保存ハンドラーをローカルと Store 連携で使えます。外部 HTML の `[storeForm]` で Selector を指定し、同じ構造体を受け取る Action と接続します。
+
+[静的 Web の例](compiler/examples/static-web/) はパッケージ直下の `public/` に置いた HTML と CSS を配信します。開発 SDK で例のディレクトリから `naxus build --release` を実行し、`./out/release/static-web --port 8081` で起動します。`http://127.0.0.1:8081/` を開き、Ctrl+C で停止できます。ファイルを変更したときは再ビルドしてください。実行時にソース一式、JS 実行環境、API、DB は不要です。
 
 [ルーティングの例](compiler/examples/browser-routing/)では、機能ごとのルート型を `@Routes` で画面に結び付けます。`naxus dev` で `/articles/123?from=home` を直接開き、履歴移動、再読み込み、画面の再生成を確認できます。
 

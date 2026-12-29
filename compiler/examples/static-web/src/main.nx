@@ -1,0 +1,11 @@
+import { WebApplication } from '@naxus/app';
+import { WebServer } from '@naxus/web';
+
+@WebApplication()
+class App {
+  constructor(private web: WebServer) {}
+
+  run() {
+    return this.web.listen(8080);
+  }
+}

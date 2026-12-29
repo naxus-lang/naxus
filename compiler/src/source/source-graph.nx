@@ -2,6 +2,7 @@ import { PublicMember } from './public-member.nx';
 import { PublicRoute } from './public-route.nx';
 import { ResolvedCall } from './resolved-call.nx';
 import { MemberLocation } from './member-location.nx';
+import { WebFile } from './web-file.nx';
 import { RouteTarget } from './route-target.nx';
 import { RouteGuard } from './route-guard.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
@@ -229,11 +230,24 @@ object SourceGraph {
   private nodeStarts: List<int>;
 
   // Match the exact SDK declaration for the selected renderer.
+  private webServer: int;
+  private webFiles: List<WebFile>;
+  private webPackages: string;
+  enableWeb(server: int, packages: string): void {
+    this.webServer = server;
+    this.webPackages = packages + "/@naxus/";
+  }
+  listener(): int { return this.webServer; }
+  addWebFile(file: WebFile): void { this.webFiles.add(file); }
+  webFileCount(): int { return this.webFiles.length(); }
+  webFile(i: int): WebFile { return this.webFiles[i]; }
+
   private desktopPackages: string;
   enableDesktop(packages: string): void { this.desktopPackages = packages + "/@naxus/"; }
   desktop(): boolean { if (this.desktopPackages == "") { return false; } return true; }
   uiDeclaration(file: int, path: string): boolean {
     let base = this.jsPackages;
+    if (this.webServer >= 0) { base = this.webPackages; }
     if (this.desktop()) { base = this.desktopPackages; }
     if (base == "") { return false; }
     if (file < 0) { return false; }

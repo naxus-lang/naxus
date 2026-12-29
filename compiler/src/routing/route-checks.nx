@@ -74,7 +74,17 @@ class RouteChecks {
         table = n;
       }
     }
-    if (table < 0) { return true; }
+    if (table < 0) {
+      if (root >= 0) {
+        if (g.listener() >= 0) {
+          let component = this.syntax.component(g, plan, 0, root);
+          if (component < 0) { return false; }
+          plan.mount(component);
+          plan.configure(-1, 0, root);
+        }
+      }
+      return true;
+    }
     if (root < 0) { return this.syntax.fail(g, 0, table, "routes require explicit root"); }
     if (plan.host() >= 0) { return this.syntax.fail(g, 0, table, "expected one route table"); }
     let file = this.syntax.component(g, plan, 0, root);

@@ -1,0 +1,252 @@
+"""Build real Native listeners and inspect complete HTTP replies, including HEAD."""
+from contextlib import contextmanager
+from pathlib import Path
+import os
+import runpy
+import shutil
+import socket
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+HTTP = runpy.run_path(str(Path(__file__).with_name("test-http-responses.py")))
+response = HTTP["response"]
+HTML = "text/html; charset=utf-8"
+CSS = "text/css; charset=utf-8"
+MISS = (404, "text/plain", "0", b"")
+
+
+def command(app, sdk, *args, error=None):
+    p = subprocess.run([sdk / "bin/naxus", *args], cwd=app, timeout=90,
+                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+    assert p.returncode == (1 if error else 0), (args, p)
+    if error:
+        assert error in p.stdout, p
+    return p.stdout
+
+
+def build(app, sdk, release):
+    command(app, sdk, "check")
+    command(app, sdk, "build", *(["--release"] if release else []))
+    assert not list(app.rglob("*.mjs")) and not list(app.rglob("*.js"))
+    return app / "out" / ("release" if release else "debug") / "static-web"
+
+
+def link_inputs(app, binary):
+    ir = (app / ".naxus/cache/self/main.ll").read_text()
+    assert ir.count("call i64 @nx_app_reply(") == ir.count("call i64 @nx_app_byte_length(") == 1
+    assert ir.count("call double @nx_web_serve(") == 1
+    assert "PRIVATE" not in ir and "call i64 @nx_app_query(" not in ir
+    libraries = subprocess.check_output(["otool", "-L", binary], text=True).splitlines()[1:]
+    symbols = subprocess.check_output(["nm", binary], text=True)
+    for name in ("libpq", "libcrypto", "libiconv", "libsqlite", "libnode"):
+        assert name not in "".join(libraries), libraries
+    for symbol in ("_nxpq_", "_naxus_kv_", "_nx_sse_", "_nx_ws_", "_nx_io_open_", "_nx_desktop_"):
+        assert symbol not in symbols, symbol
+    # Debug retains unused functions from shared HTTP translation units.
+    # Neither profile calls them. Release strips the unused symbols too.
+    for symbol in ("nx_app_match", "naxus_http_serve", "nx_app_query"):
+        assert "@" + symbol + "(" not in ir, symbol
+        if binary.parent.name == "release":
+            assert "_" + symbol not in symbols, symbol
+
+
+def free_port():
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@contextmanager
+def listening(binary, cwd, default=None):
+    port = default or free_port()
+    args = [] if default else ["--port", str(port)]
+    p = subprocess.Popen([binary, *args], cwd=cwd, env={"PATH": ""})
+    try:
+        for _ in range(150):
+            assert p.poll() is None, p.returncode
+            try:
+                socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                break
+            except ConnectionRefusedError:
+                time.sleep(.02)
+        else:
+            raise TimeoutError("Web listener did not start")
+        yield port
+    finally:
+        if p.poll() is None:
+            p.terminate()
+        assert p.wait(timeout=5) == 0, p.returncode
+    with socket.socket() as s:
+        assert s.connect_ex(("127.0.0.1", port)) != 0
+
+
+def pair(port, url, mime=None, body=b""):
+    want = (200, mime, str(len(body)), body) if mime else MISS
+    for method in ("GET", "HEAD"):
+        actual = response(port, url, method)
+        assert actual == (want if method == "GET" else (*want[:3], b"")), (url, method, actual)
+
+
+def site(folder):
+    shutil.copytree(ROOT / "examples/static-web", folder, ignore=shutil.ignore_patterns("out", ".naxus"))
+    for name in ("index.html", "i18n/en.json", "src/public/private.css", "secret.html"):
+        path = folder / name
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text("PRIVATE")
+    return folder
+
+
+def standalone(work, sdk, release):
+    app = site(work / "site")
+    public = app / "public"
+    index = (public / "index.html").read_bytes()
+    css = (public / "css/site.css").read_bytes()
+    (public / "empty.css").touch()
+    (public / "copy.html").write_bytes(b"\xef\xbb\xbf" + index)
+    (public / ".hidden.html").write_text("PRIVATE")
+    for name in ("out", "__naxus", ".cache"):
+        (public / name).mkdir()
+        (public / name / "private.css").write_text("PRIVATE")
+    (public / "private.nx").write_text("PRIVATE")
+    (public / "link.html").symlink_to(app / "secret.html")
+    os.link(app / "secret.html", public / "hard.html")
+    (public / "alias").symlink_to(app, target_is_directory=True)
+    binary = build(app, sdk, release)
+    link_inputs(app, binary)
+    for args in (["--port"], ["--port", "0"], ["--port", "65536"], ["--port", "1a"]):
+        assert subprocess.run([binary, *args], cwd=work, timeout=3).returncode == 1
+    # Run from another directory without any source files or public tree.
+    exe = shutil.copy2(binary, work / "listener")
+    public.rename(app / "saved")
+    public.symlink_to(app / "src/public", target_is_directory=True)
+    with listening(exe, work) as first:
+        pair(first, "/", HTML, index)
+        pair(first, "/css/site.css?v=2", CSS, css)
+        pair(first, "/empty.css", CSS)
+        pair(first, "/copy.html", HTML, b"\xef\xbb\xbf" + index)
+        for path in ("/missing", "/missing.css", "/api", "/api/text", "/index.html", "/i18n/en.json",
+                     "/src/main.nx", "/private.css", "/private.nx", "/.hidden.html", "/link.html",
+                     "/out/private.css", "/__naxus/private.css", "/.cache/private.css",
+                     "/hard.html", "/alias/secret.html", "/../secret.html", "/%2e%2e/secret.html",
+                     "//css/site.css", "/css%2fsite.css", "/css/../index.html"):
+            pair(first, path)
+        assert response(first, "/", "POST") == MISS
+        with listening(exe, work) as second:
+            assert first != second
+            pair(second, "/", HTML, index)
+        pair(first, "/", HTML, index)
+    with HTTP["server"](work / "api", sdk, release, True) as api:
+        pair(api, "/api/text", "text/plain", HTTP["TEXT"])
+        with listening(exe, work) as web:
+            assert web != api
+            pair(web, "/api/text")
+            pair(web, "/", HTML, index)
+        pair(api, "/api/text", "text/plain", HTTP["TEXT"])
+    with listening(build(app, sdk, release), work) as web:
+        pair(web, "/")
+        pair(web, "/private.css")
+    public.unlink()
+    with listening(build(app, sdk, release), work) as web:
+        pair(web, "/")
+    (app / "saved").rename(public)
+    (public / "index.html").write_text("更新")
+    (public / "added.html").write_text("new")
+    (public / "css/site.css").unlink()
+    with listening(build(app, sdk, release), work) as web:
+        pair(web, "/", HTML, "更新".encode())
+        pair(web, "/added.html", HTML, b"new")
+        pair(web, "/css/site.css")
+
+
+def screens(work, sdk, release):
+    app = site(work / "screens")
+    src = app / "src"
+    main = src / "main.nx"
+    original = main.read_text()
+    main.write_text(original.replace("@WebApplication()", """import { Shell } from './shell.nx';
+import { AppRoutes } from './app-routes.nx';
+@WebApplication({ root: Shell, routes: AppRoutes })"""))
+    for name in ("shell", "home"):
+        shutil.copy2(ROOT / f"scripts/bootstrap/fixtures/nested-routing/{name}.nx", src)
+    (src / "shell.html").write_text("<main><router-outlet></router-outlet></main>")
+    (src / "home.html").write_text("<h1>PRIVATE</h1>")
+    table = src / "app-routes.nx"
+    table.write_text("""import { Routes } from '@naxus/router/routes';
+import { Home } from './home.nx';
+import { Params } from './params.nx';
+@Routes({ pages: [
+  { path: "/", component: Home },
+  { path: "/article", children: [
+    { path: ":id", params: Params, component: Home }
+  ] }
+] })
+class AppRoutes {}
+""")
+    params = src / "params.nx"
+    params.write_text("struct Params { id: int; }")
+    public = app / "public"
+
+    def conflict(file, route, location=table):
+        for args in (["check"], ["build", *(["--release"] if release else [])]):
+            output = command(app, sdk, *args, error=f"public file {file} conflicts with route {route}")
+            assert str(location) in output, output
+
+    conflict(public / "index.html", "/")
+    (public / "index.html").unlink()
+    (public / "article").mkdir()
+    numeric = public / "article/7"
+    numeric.write_text("example")
+    conflict(numeric, "/article/:id")
+    word = numeric.rename(public / "article/help")
+    css = (public / "css/site.css").read_bytes()
+    binary = build(app, sdk, release)
+    link_inputs(app, binary)
+    with listening(binary, work) as web:
+        pair(web, "/css/site.css", CSS, css)
+        pair(web, "/")
+        pair(web, "/article/7")
+    params.write_text("struct Params { id: string; }")
+    conflict(word, "/article/:id")
+    public.rename(app / "saved")
+    with listening(build(app, sdk, release), work) as web:
+        pair(web, "/")
+        pair(web, "/css/site.css")
+
+    main.write_text(original.replace("@WebApplication()", """import { Home } from './home.nx';
+@WebApplication({ root: Home })"""))
+    command(app, sdk, "check")
+    public.mkdir()
+    (public / "index.html").write_text("duplicate")
+    conflict(public / "index.html", "/", main)
+
+
+def startup(work, sdk, release):
+    app = site(work / "startup")
+    main = app / "src/main.nx"
+    original = main.read_text()
+    main.write_text(original.replace("@WebApplication()", ""))
+    command(app, sdk, "check", error="unavailable dependency Cli -> @naxus/web/WebServer")
+    main.write_text(original.replace("WebApplication", "ApiApplication"))
+    command(app, sdk, "check", error="unavailable dependency Api -> @naxus/web/WebServer")
+    for bad in (0, 65536):
+        main.write_text(original.replace("8080", str(bad)))
+        command(app, sdk, "check", error="invalid Web listen port")
+    port = free_port()
+    aliased = original.replace("WebServer }", "WebServer as Site }").replace("web: WebServer", "web: Site")
+    main.write_text(aliased.replace("8080", str(port)))
+    with listening(build(app, sdk, release), work, default=port) as web:
+        pair(web, "/", HTML, (app / "public/index.html").read_bytes())
+
+
+if __name__ == "__main__":
+    sdk = Path(sys.argv[1]).resolve()
+    for release in (False, True):
+        with TemporaryDirectory() as temp:
+            work = Path(temp).resolve()
+            standalone(work, sdk, release)
+            screens(work, sdk, release)
+            startup(work, sdk, release)
+            print("Release" if release else "Debug", "static Web, request bytes, restart, API, links and routes passed")

@@ -20,8 +20,7 @@ class RouteSyntax {
   sdk(g: SourceGraph, file: int, name: string, module: string): boolean {
     let target = g.importedFile(file, name);
     if (target < 0) { return false; }
-    if (g.jsPackage(target) == false) { return false; }
-    return g.path(target).endsWith("/router/" + module + ".nx");
+    return g.uiDeclaration(target, "router/" + module);
   }
 
   metadata(g: SourceGraph, file: int, name: string, module: string): int {
@@ -34,7 +33,7 @@ class RouteSyntax {
     if (decl.left >= 0) { return -1; }
     let attr = g.nodeAt(file, wrapper.left);
     if (attr.left >= 0) { return -1; }
-    if (g.wordAt(file, attr.right) != name) { return -1; }
+    if (g.wordAt(file, attr.right) != g.symbol(file, name)) { return -1; }
     let args = g.nodeAt(file, attr.right).left;
     if (args < 0) { return -1; }
     let seq = g.nodeAt(file, args).left;

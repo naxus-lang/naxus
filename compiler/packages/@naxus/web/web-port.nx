@@ -1,0 +1,22 @@
+import { Process } from '@naxus/process/process';
+
+class WebPort {
+  constructor(private process: Process) {}
+
+  resolve(fallback: int): int {
+    let args = this.process.args();
+    if (args.length() == 0) { return fallback; }
+    if (args.length() != 2) { return 0; }
+    if (args[0] != "--port") { return 0; }
+    let text = args[1];
+    let port = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      let digit = text.codePointAt(i) - 48;
+      if (digit < 0) { return 0; }
+      if (digit > 9) { return 0; }
+      port = port * 10 + digit;
+      if (port > 65535) { return 0; }
+    }
+    return port;
+  }
+}

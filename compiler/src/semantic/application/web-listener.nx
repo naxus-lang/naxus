@@ -1,0 +1,57 @@
+import { Manifest } from 'tooling';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { RequestCalls } from './request-calls.nx';
+import { ServiceBody } from './service-body.nx';
+import { ServiceIr } from './service-ir.nx';
+
+// Share the HTTP request, failure, miss and send paths. Web supplies the
+// startup argument and a closed set of literal URLs with immutable data.
+class WebListener {
+  constructor(private body: ServiceBody, private native: RequestCalls, private ir: ServiceIr, private config: Manifest) {}
+
+  port(g: SourceGraph, value: string, out: List<CheckedValue>): int {
+    let fallback = this.config.number(value, 65535);
+    if (fallback < 1) { return -1; }
+    let file = g.importedFile(g.listener(), "WebPort");
+    if (file < 0) { return -1; }
+    let args = new List<int> {};
+    args.add(this.ir.number(out, fallback));
+    let method = this.body.method(g, file, "resolve", args, out);
+    if (method < 0) { return -1; }
+    let call = this.native.method(g, file, method, args, out);
+    if (out[call].typeName != "int") { return -1; }
+    return call;
+  }
+
+  files(g: SourceGraph, out: List<CheckedValue>): int {
+    if (g.webFileCount() == 0) { return 0; }
+    let req = this.ir.zero(out, "HttpRequest", "request");
+    let path = this.body.handler(g, out, g.listener(), "path", req);
+    if (path < 0) { return -1; }
+    if (out[path].typeName != "string") { return -1; }
+    let empty = this.ir.text(out, "");
+    let mime = this.ir.emit(out, "string", "slot:mime", empty, -1);
+    let text = this.ir.emit(out, "string", "slot:body", empty, -1);
+    for (let i = 0; i < g.webFileCount(); i = i + 1) {
+      let file = g.webFile(i);
+      let matched = this.ir.two(out, "boolean", "equal", path, this.ir.text(out, file.url));
+      let found = this.ir.emit(out, "void", "if", matched, -1);
+      this.ir.emit(out, "void", "store", mime, this.ir.text(out, file.mime));
+      this.ir.emit(out, "void", "store", text, this.ir.text(out, file.text));
+      this.ir.emit(out, "void", "end", found, -1);
+    }
+    let contentType = this.ir.emit(out, "string", "load", mime, -1);
+    let miss = this.ir.two(out, "boolean", "equal", contentType, empty);
+    let send = this.ir.emit(out, "void", "if", this.ir.emit(out, "boolean", "not", miss, -1), -1);
+    let args = new List<int> {};
+    args.add(contentType);
+    args.add(this.ir.emit(out, "string", "load", text, -1));
+    let method = this.body.method(g, g.listener(), "file", args, out);
+    let reply = this.body.invoke(g, g.listener(), method, args, out);
+    if (reply < 0) { return -1; }
+    if (out[reply].typeName != "HttpResponse") { return -1; }
+    this.ir.emit(out, "void", "result", reply, -1);
+    return this.ir.emit(out, "void", "end", send, -1);
+  }
+}

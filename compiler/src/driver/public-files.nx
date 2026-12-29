@@ -1,0 +1,158 @@
+import { Files } from '@naxus/io/files';
+import { Path } from '@naxus/path/path';
+import { Host, Manifest } from 'tooling';
+import { SourceGraph } from '../source/source-graph.nx';
+import { WebFile } from '../source/web-file.nx';
+import { ViewPlan } from '../template/view-plan.nx';
+import { RouteSyntax } from '../routing/route-syntax.nx';
+import { Declarations } from '../semantic/application/declarations.nx';
+import { IntegerLiteral } from '../semantic/types/integer-literal.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+
+// Bind package files to URLs before native lowering. Never interpret a
+// request as a filesystem path or defer discovery until process startup.
+class PublicFiles {
+  constructor(private files: Files, private paths: Path, private host: Host, private config: Manifest,
+              private routes: RouteSyntax, private decl: Declarations) {}
+
+  bind(g: SourceGraph, packages: string): boolean {
+    let base = this.paths.canonical(packages) + "/@naxus/web/";
+    for (let k = g.firstImport(0); k >= 0; k = g.nextImport(k)) {
+      let name = g.localName(k);
+      if (g.standard(0, name, base) == "WebServer") {
+        g.enableWeb(g.edge(k).target, packages);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  segment(name: string): boolean {
+    if (name.startsWith(".")) { return false; }
+    for (let i = 0; i < name.length(); i = i + 1) {
+      if ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.".contains(name.substring(i, i + 1)) == false) { return false; }
+    }
+    if (name == "") { return false; } return true;
+  }
+
+  // Use the checked route pattern, including the type of each parameter.
+  matches(pattern: string, url: string): boolean {
+    if (pattern == url) { return true; }
+    if (pattern.contains("/:") == false) { return false; }
+    if (url.contains(".")) { return false; }
+    let start = 1;
+    let pos = 1;
+    for (let i = 1; i <= pattern.length(); i = i + 1) {
+      let end = i == pattern.length();
+      if (end == false) { end = pattern.codePointAt(i) == 47; }
+      if (end) {
+        let part = pattern.substring(start, i);
+        if (pos >= url.length()) { return false; }
+        let stop = (url.substring(pos, url.length()) + "/").indexOf("/") + pos;
+        if (stop <= pos) { return false; }
+        let value = url.substring(pos, stop);
+        if (part.startsWith(":i")) {
+          let negative = value.startsWith("-");
+          if (negative) { value = value.substring(1, value.length()); }
+          if (value.length() > 19) { return false; }
+          if (value.startsWith("0x")) { return false; }
+          if (value.startsWith("0b")) { return false; }
+          let literal = new IntegerLiteral { text: value };
+          if (literal.checked("int", negative) == "") { return false; }
+        } else {
+          if (part.startsWith(":s") == false) { if (part != value) { return false; } }
+        }
+        start = i + 1;
+        pos = stop + 1;
+      }
+    }
+    return pos == url.length() + 1;
+  }
+
+  media(g: SourceGraph, file: int, name: string): string {
+    for (let p = this.decl.body(g, file); p >= 0; p = g.nodeAt(file, p).left) {
+      let n = g.nodeAt(file, p).right;
+      if (g.nodeAt(file, n).kind == NodeKind.Const) {
+        if (name.endsWith("." + g.wordAt(file, n))) {
+          return this.decl.literal(g.wordAt(file, g.nodeAt(file, n).left));
+        }
+      }
+    }
+    return "";
+  }
+
+  collect(g: SourceGraph, plan: ViewPlan, base: string, prefix: string, media: int, depth: int): boolean {
+    if (depth > 64) { return this.routes.fail(g, 0, -1, "public directory too deep " + prefix); }
+    let entries = this.files.list(base + prefix);
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let item = entries[i];
+      if (item.isSymlink == false) {
+        if (this.segment(item.name)) {
+          let url = prefix + "/" + item.name;
+          if (this.routes.reserved(url) == false) {
+            if (item.isDirectory) {
+              if (this.collect(g, plan, base, url, media, depth + 1) == false) { return false; }
+            }
+            if (item.isFile) {
+              if (this.add(g, plan, base, url, this.media(g, media, item.name)) == false) { return false; }
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  add(g: SourceGraph, plan: ViewPlan, base: string, relative: string, mime: string): boolean {
+    let url = relative;
+    if (relative == "/index.html") { url = "/"; }
+    let path = base + relative;
+    // Only reserve a URL for a regular file with one link. Unsupported
+    // extensions still participate in route checks, but are never bundled.
+    let hash = this.host.info("single-hash", path);
+    if (hash == "") { return true; }
+    if (url == "/") {
+      if (plan.entry() >= 0) {
+        return this.routes.fail(g, plan.routeSource(), plan.routes(), "public file " + path + " conflicts with route /");
+      }
+    }
+    for (let i = 0; i < g.routeCount(); i = i + 1) {
+      let route = g.route(i);
+      if (this.matches(route.pattern, url)) {
+        let site = -1;
+        if (route.page >= 0) { site = plan.page(route.page).site; }
+        return this.routes.fail(g, route.file, site, "public file " + path + " conflicts with route " + route.path);
+      }
+    }
+    if (mime == "") { return true; }
+    let text = this.files.readText(path);
+    if (this.host.info("digest", text) != hash) {
+      // Files.readText consumes a leading UTF-8 BOM. Restore it only
+      // when the resulting bytes match the original file exactly.
+      text = "﻿" + text;
+      if (this.host.info("digest", text) != hash) { return this.routes.fail(g, 0, -1, "changed public file " + path); }
+    }
+    g.addWebFile(new WebFile { url: url, mime: mime, text: text });
+    return true;
+  }
+
+  check(g: SourceGraph, plan: ViewPlan, options: List<string>): boolean {
+    let root = this.config.get(options, "/root", "");
+    if (root == "") { root = this.config.discoverCanonical(this.paths.parent(g.path(0))); }
+    if (root == "") { root = this.paths.parent(g.path(0)); }
+    let base = root + "/public";
+    if (this.host.perform("directory", base, "", 0) != 0) { return true; }
+    let media = g.importedFile(g.listener(), "WebMedia");
+    if (media < 0) { return this.routes.fail(g, 0, -1, "missing Web media types"); }
+    return this.collect(g, plan, base, "", media, 0);
+  }
+
+  fingerprint(g: SourceGraph, context: string): string {
+    let stamp = this.host.info("digest", context + "public-v1");
+    for (let i = 0; i < g.webFileCount(); i = i + 1) {
+      let file = g.webFile(i);
+      stamp = this.host.info("digest", stamp + this.host.info("digest", file.text) + file.url);
+    }
+    return stamp;
+  }
+}

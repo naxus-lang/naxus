@@ -321,6 +321,7 @@ WORKSPACE = {
     "compiler/self": "不正な外部依存: tooling",
     "examples/compiler-mini/self/src/main.nx": "不正な外部依存: tooling",
     "examples/web/main.nx": "@Available",
+    "examples/static-web/src/main.nx": "@Available",
     "examples/web-pg/main.nx": "@Available",
     "examples/store-desktop/main.nx": "search-component.nx\n14\n8\n(",
     "examples/text-editor/main.nx": "extern 専用ファイル名",

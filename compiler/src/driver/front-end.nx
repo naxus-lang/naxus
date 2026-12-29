@@ -22,6 +22,7 @@ import { UiNode } from '../template/ui-node.nx';
 import { RenderPlatform } from '../semantic/di/render-platform.nx';
 import { HtmlViews } from '../codegen/html/html-views.nx';
 import { ConstantBranches } from '../ir/constant-branches.nx';
+import { WebFile } from '../source/web-file.nx';
 import { RouteTarget } from '../source/route-target.nx';
 import { RouteGuard } from '../source/route-guard.nx';
 import { ViewPlan } from '../template/view-plan.nx';
@@ -32,6 +33,7 @@ import { Templates } from '../template/templates.nx';
 import { DependencyContract } from '../semantic/effects/dependency-contract.nx';
 import { CheckedEffects } from '../semantic/effects/checked-effects.nx';
 import { Requirements } from '../semantic/effects/requirements.nx';
+import { PublicFiles } from './public-files.nx';
 import { DirectInputs } from './direct-inputs.nx';
 import { JsEmitter } from '../codegen/js/js-emitter.nx';
 import { IrCache } from './ir-cache.nx';
@@ -62,7 +64,7 @@ import { FrontResult } from './front-result.nx';
 // Both entry points borrow the syntax cache. All other graph state belongs
 // to this invocation, including overlays, import indices and diagnostics.
 class FrontEnd {
-  constructor(private input: AnalysisInput, private modules: ModuleCheck,
+  constructor(private publicFiles: PublicFiles, private input: AnalysisInput, private modules: ModuleCheck,
               private jsChecks: JsChecks, private desktopChecks: DesktopChecks, private htmlChecks: HtmlChecks,
               private desktop: DesktopEmitter, private platforms: RenderPlatform, private html: HtmlViews, private branches: ConstantBranches, private templates: Templates, private effects: CheckedEffects, private requirements: Requirements, private js: JsEmitter, private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private host: Host, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
 
@@ -141,6 +143,7 @@ class FrontEnd {
   analyze(entry: string, packages: string, options: List<string>, syntax: SyntaxCache, values: List<CheckedValue>,
           moduleOutput: CheckedModule, command: string, file: string, cursor: int, mode: string, stop: AnalysisStop, initial: int): FrontResult {
     let graph = new SourceGraph {
+      webServer: -1, webPackages: "", webFiles: new List<WebFile> {},
       entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
       publicMembers: new List<PublicMember> {}, directLimits: 0, publications: new List<PublicRoute> {}, checkedBodies: new List<int> {}, injections: new List<int> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, guards: new List<RouteGuard> {}, templateOwners: new List<int> {}, probe: -1,
@@ -229,8 +232,13 @@ class FrontEnd {
       }
       return this.finished(0);
     }
-    let web = -1;
-    if (plan.javascript) { web = this.templates.webAttribute(graph, packages); }
+    let web = this.templates.webAttribute(graph, packages);
+    if (plan.javascript == false) {
+      if (web >= 0) {
+        if (this.publicFiles.bind(graph, packages) == false) { web = -1; }
+        else { compiler = ""; }
+      }
+    }
     if (this.analysis.application(graph, packages) == false) { return this.finished(1); }
     let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
     let key = "";
@@ -289,6 +297,9 @@ class FrontEnd {
     let platform = this.platforms.resolve(graph, packages, js);
     if (this.requirements.collect(graph, js, contracts) == false) { this.renderer.render(graph); return this.finished(1); }
     if (this.templates.check(graph, js, packages, options, views, web) == false) { this.renderer.render(graph); return this.finished(1); }
+    if (graph.listener() >= 0) {
+      if (this.publicFiles.check(graph, views, options) == false) { this.renderer.render(graph); return this.finished(1); }
+    }
     let workers = this.config.number(this.config.get(options, "/workers", "1"), 64);
     if (timed) { start = this.host.info("clock", ""); }
     preserve = contracts.length() > 0;
@@ -354,6 +365,13 @@ class FrontEnd {
       }
       if (cache.enabled()) { this.semantic.publish(cache, key, prior, graph.size(), options); }
       if (image.enabled()) { this.store.publish(image, graph.size(), options); }
+    }
+    // External files can be added without a source edit. Never publish
+    // the direct-input shortcut for a Web bundle.
+    if (graph.listener() >= 0) {
+      if (context != "") {
+        key = this.fingerprint.fingerprint(graph, this.publicFiles.fingerprint(graph, context), records);
+      }
     }
     return new FrontResult { status: 0, root: result, key: key, module: generated };
   }

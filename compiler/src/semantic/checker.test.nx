@@ -2,6 +2,7 @@ import { PublicMember } from '../source/public-member.nx';
 import { PublicRoute } from '../source/public-route.nx';
 import { ResolvedCall } from '../source/resolved-call.nx';
 import { MemberLocation } from '../source/member-location.nx';
+import { WebFile } from '../source/web-file.nx';
 import { RouteTarget } from '../source/route-target.nx';
 import { RouteGuard } from '../source/route-guard.nx';
 import { SourceFixture } from '../testing/source-fixture.nx';
@@ -22,6 +23,7 @@ class CheckerTest {
   @Test("report the first unresolved identifier in Unicode scalars after a newline")
   position() {
     let graph = new SourceGraph {
+      webServer: -1, webPackages: "", webFiles: new List<WebFile> {},
       entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
       publicMembers: new List<PublicMember> {}, directLimits: 0, publications: new List<PublicRoute> {}, checkedBodies: new List<int> {}, injections: new List<int> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, guards: new List<RouteGuard> {}, templateOwners: new List<int> {}, probe: -1,
@@ -49,6 +51,7 @@ class CheckerTest {
   @Test("folded service calls retain both AST ranges and their import")
   foldedReference() {
     let graph = new SourceGraph {
+      webServer: -1, webPackages: "", webFiles: new List<WebFile> {},
       entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
       publicMembers: new List<PublicMember> {}, directLimits: 0, publications: new List<PublicRoute> {}, checkedBodies: new List<int> {}, injections: new List<int> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, guards: new List<RouteGuard> {}, templateOwners: new List<int> {}, probe: -1,

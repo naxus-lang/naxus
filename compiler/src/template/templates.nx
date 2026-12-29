@@ -159,7 +159,7 @@ class Templates {
         for (let a = wrapper.left; a >= 0; a = g.nodeAt(f, a).left) {
           let attr = g.nodeAt(f, a).right;
           if (g.wordAt(f, attr) == "Component") {
-            if (js == false) { if (g.desktop() == false) { this.fail(g, f, attr, "requires target js"); return false; } }
+            if (web < 0) { if (js == false) { if (g.desktop() == false) { this.fail(g, f, attr, "requires target js"); return false; } } }
             if (g.nodeAt(f, wrapper.right).kind != NodeKind.Class) { this.fail(g, f, attr, "expected class"); return false; }
             if (g.nodeAt(f, wrapper.left).left >= 0) { this.fail(g, f, attr, "expected one component decorator"); return false; }
             if (schema == "") { schema = this.files.readText(packages + schemaPath); }

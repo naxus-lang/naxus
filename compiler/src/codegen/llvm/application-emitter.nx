@@ -79,6 +79,11 @@ class ApplicationEmitter {
     let slots = "";
     let code = "";
     let setup = "";
+    let entry = "define i32 @main() { entry: ";
+    let port = values[0].typeName;
+    let startupFailure = "";
+    let startup = -1;
+    if (values[0].op == "web") { startup = values[0].left; }
     let server = "";
     let shutdown = "";
     let failure = "";
@@ -154,14 +159,21 @@ class ApplicationEmitter {
       if (op == "http") { server = "naxus_http_serve"; }
       if (op == "web") { server = "nx_web_serve"; }
       names.add(name);
-      code = code + this.instructions(v, n, names, values);
+      if (n == startup) {
+        // Resolve the port exactly once, before starting any workers. Only
+        // scalar startup results cross this boundary. No request exists yet.
+        entry = "define i32 @main(i32 %argc, ptr %argv) { entry: call void @nx_process_init(i32 %argc, ptr %argv) ";
+        setup = setup + "%failed = alloca { i1, ptr, i64, i32, i1 } store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed ";
+        setup = setup + this.requests.invoke(v, id, names, values) + "%port = sitofp i64 " + name + " to double ";
+        startupFailure = "failure: ret i32 1 ";
+        port = "%port";
+      } else { code = code + this.instructions(v, n, names, values); }
     }
     let body = native + "define i64 @nx_application_body(ptr %ctx) { entry: " + slots + code + "ret i64 0 " + failure + "} ";
     if (server == "") {
       return header + body + "declare i64 @nx_app_invoke(ptr, ptr) define i32 @main() { %word = call i64 @nx_app_invoke(ptr null, ptr null) %status = trunc i64 %word to i32 ret i32 %status }";
     }
-    let port = values[0].typeName;
-    let main = "@instance = internal global i8 0 define i32 @main() { entry: " + setup + "%exit = call double @" + server + "(double " + port + ", ptr @instance, ptr @nx_app_dispatch) " + shutdown + "%status = fptosi double %exit to i32 ret i32 %status }";
+    let main = "@instance = internal global i8 0 " + entry + setup + "%exit = call double @" + server + "(double " + port + ", ptr @instance, ptr @nx_app_dispatch) " + shutdown + "%status = fptosi double %exit to i32 ret i32 %status " + startupFailure + "}";
     return header + "declare ptr @nx_app_dispatch(ptr, ptr, ptr) declare double @" + server + "(double, ptr, ptr) " + body + main;
   }
 }

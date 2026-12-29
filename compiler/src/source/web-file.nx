@@ -1,0 +1,6 @@
+// The verified snapshot is the only file data used by the listener.
+struct WebFile {
+  url: string;
+  mime: string;
+  text: string;
+}

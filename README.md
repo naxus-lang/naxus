@@ -45,6 +45,7 @@ python3 -B compiler/scripts/bootstrap/test-generation.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-templates.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-browser.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-static-web.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-routing.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-platform.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-hydration.py "$DEST"
@@ -67,6 +68,8 @@ The [external template example](compiler/examples/templates/) uses `@Component` 
 The [component search example](compiler/examples/components/) mounts a fixed external template with two instances of the same input component. It demonstrates scoped DI, typed inputs and outputs, and automatic cleanup of listeners and subscriptions.
 
 The [Store example](compiler/examples/store/) derives the query, matching cities and count from a scoped `Store<SearchState>`. It updates the query, attribute, input and count directly. The console shows which selectors changed. The application entry point is identical to the component example.
+
+The [static Web example](compiler/examples/static-web/) serves HTML and CSS from the package's `public/` directory. With a development SDK, run `naxus build --release` there and launch `./out/release/static-web --port 8081`. Open `http://127.0.0.1:8081/` and use Ctrl+C to stop. Rebuild after changing the files. The executable runs independently of the source tree, a JavaScript runtime, API and database.
 
 The [routing example](compiler/examples/browser-routing/) maps typed routes to screens in an external HTML shell. Run `naxus dev` there and open `/articles/123?from=home` to try direct navigation and reloads.
 

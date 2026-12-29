@@ -39,6 +39,23 @@ static int driver_hash(const char *file, char *out) {
     return driver_hash_fd(open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK), out);
 }
 
+// Only accept the original spelling of a regular file. A new symlink at
+// any depth or a case-only rename must go through normal import resolution.
+static int driver_input_hash(const char *file, char *digest, int single) {
+#ifdef O_NOFOLLOW_ANY
+    if (file[0] != '/') return 0;
+    int fd = open(file, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK);
+    if (fd < 0) return 0;
+    char path[PATH_MAX];
+    struct stat st;
+    if ((single && (fstat(fd, &st) || st.st_nlink != 1)) ||
+        fcntl(fd, F_GETPATH, path) || strcmp(file, path)) { close(fd); return 0; }
+    return driver_hash_fd(fd, digest);
+#else
+    return 0;
+#endif
+}
+
 // Follow no symlinks below the canonical project root.
 static int driver_tree(const char *base, const char *relative, int create) {
     if (*base != '/' || !*relative || *relative == '/') return 0;
@@ -115,19 +132,9 @@ static int driver_join(char *out, const char *dir, const char *name) {
     int n = snprintf(out, PATH_MAX, "%s/%s", dir, name);
     return n > 0 && n < PATH_MAX;
 }
-// Only accept the original spelling of a regular file. A new symlink at
-// any depth or a case-only rename must go through normal import resolution.
 static int driver_same_input(const char *file, const char *expected) {
-#ifdef O_NOFOLLOW_ANY
-    if (file[0] != '/' || strlen(expected) != 64) return 0;
-    int fd = open(file, O_RDONLY | O_NOFOLLOW_ANY | O_NONBLOCK);
-    if (fd < 0) return 0;
-    char path[PATH_MAX], digest[65];
-    if (fcntl(fd, F_GETPATH, path) || strcmp(file, path)) { close(fd); return 0; }
-    return driver_hash_fd(fd, digest) && !strcmp(expected, digest);
-#else
-    return 0;
-#endif
+    char digest[65];
+    return strlen(expected) == 64 && driver_input_hash(file, digest, 0) && !strcmp(expected, digest);
 }
 
 // Reuse a linked program only for the default macOS Command Line Tools.
@@ -411,6 +418,8 @@ const NaxusString *nx_bootstrap_info(const NaxusString *action, const NaxusStrin
         if (value->len > UINT32_MAX) return &empty;
         CC_SHA256(value->data, (CC_LONG)value->len, digest);
         driver_hex(buf, digest);
+    } else if (!strcmp(op, "single-hash")) {
+        if (!argument(path, value) || !driver_input_hash(path, buf, 1)) return &empty;
     } else if (!strcmp(op, "hash")) {
         if (!argument(path, value) || !driver_hash(path, buf)) return &empty;
     }

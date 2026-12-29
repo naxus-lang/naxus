@@ -38,14 +38,17 @@ def workspace_sdk():
 
 
 def rust_fixture(work):
-    """Current Rust binary with the last release's compatible workspace inputs."""
+    """Compile the pinned workspace with a matching Rust driver and runtime."""
     from bootstrap.seed import ALPHA, snapshot
 
     snapshot(ALPHA, work, "compiler/src", "compiler/spec", "compiler/examples", "compiler/naxus.toml",
-             "compiler/runtime", "compiler/packages")
+             "compiler/packages")
     # Rust source discovery returns physical paths, including /private/var
     # when macOS gives Python a temporary directory under /var.
     root = (work / "compiler").resolve(strict=True)
+    # The current driver selects runtime translation units by name. Alpha's
+    # monolithic I/O unit predates the separate encoding providers.
+    shutil.copytree(ROOT / "runtime", root / "runtime")
     (root / "bin").mkdir()
     shutil.copy2(ROOT / "target/debug/naxus", root / "bin/naxus")
     return root

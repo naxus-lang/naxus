@@ -1,5 +1,5 @@
 #pragma once
-#include "naxus_string.h"
+#include "naxus_http_reply.h"
 #include <setjmp.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -13,12 +13,13 @@ typedef struct {
     const Text *method, *path, *query, *body;
     void *headers;
 } Request;
-typedef struct { double status; Text *body, *type; } Response;
+typedef NxHttpResponse Response;
 typedef struct Allocation Allocation;
 typedef struct {
     Allocation *owned;
     const Request *request;
     Response *response;
+    Word bare, redirect;
     jmp_buf failure;
     const char *settings[2];
     void *connections[2];

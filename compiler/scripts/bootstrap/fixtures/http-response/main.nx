@@ -1,0 +1,10 @@
+import { Gateway } from './gateway.nx';
+
+class App {
+  constructor(private gateway: Gateway) {}
+
+  run() {
+    Http.serve(19080.0, this.gateway);
+    return 0.0;
+  }
+}

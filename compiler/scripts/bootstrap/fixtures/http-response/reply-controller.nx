@@ -1,0 +1,73 @@
+import { Controller, Get, Post, Head, HttpRequest, HttpResponse } from '@naxus/http';
+import { Label } from './label.nx';
+
+@Controller("/api")
+class ReplyController {
+  @Get("/tags/fixed")
+  fixed() {
+    return Http.ok("fixed");
+  }
+
+  @Get("/text")
+  text() {
+    return Http.ok("日本語");
+  }
+
+  @Head("/text")
+  head() {
+    return Http.ok("日本語");
+  }
+
+  @Get("/empty")
+  empty() {
+    return Http.empty();
+  }
+
+  @Get("/zero")
+  zero() {
+    return Http.ok("");
+  }
+
+  @Get("/bad")
+  bad() {
+    return Http.badRequest("入力");
+  }
+
+  @Get("/json")
+  json() {
+    return Http.json(new Label { label: "blue" });
+  }
+
+  @Get("/custom")
+  custom(req: HttpRequest) {
+    return new HttpResponse { body: req.query, contentType: "text/example", status: 201.0 };
+  }
+
+  @Get("/no-content")
+  noContent() {
+    return new HttpResponse { status: 204.0, body: "", contentType: "" };
+  }
+
+  @Get("/cached")
+  cached() {
+    return new HttpResponse { status: 304.0, body: "", contentType: "" };
+  }
+
+  @Post("/bytes")
+  bytes(req: HttpRequest) {
+    return Http.ok(req.body);
+  }
+
+  @Get("/fail")
+  fail(req: HttpRequest) {
+    if (req.query == "") { throw new Label { label: "failed" }; }
+    return Http.ok("retry");
+  }
+
+  @Get("/selected")
+  selected() {
+    let saved = Http.ok("first");
+    let unused = Http.badRequest("second");
+    return saved;
+  }
+}

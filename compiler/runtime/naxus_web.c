@@ -4,6 +4,7 @@
 #define _DARWIN_C_SOURCE 1
 #define _DEFAULT_SOURCE 1
 #include "naxus_web.h"
+#include "naxus_http_reply.h"
 #include <arpa/inet.h>
 #include <ctype.h>
 #include <errno.h>
@@ -42,10 +43,7 @@ typedef struct {
   const NaxusString *method, *path, *query, *body;
   void *headers;
 } Request;
-typedef struct {
-  double status;
-  NaxusString *body, *type;
-} Response;
+typedef NxHttpResponse Response;
 typedef const Response *(*Handler)(void *, Response *, const Request *);
 typedef struct {
   int workers, connections, requests, timeout;
@@ -136,7 +134,7 @@ struct Client {
   void *stack;
   Resource resource[4];
   char *fields;
-  int redirect, empty;
+  int redirect;
   size_t field_bytes;
   void *headers;
   char *data;
@@ -595,7 +593,7 @@ static void drop_fields(Client *c) {
   free(c->fields);
   c->fields = NULL;
   c->field_bytes = 0;
-  c->redirect = c->empty = 0;
+  c->redirect = 0;
 }
 
 static int path_char(unsigned char ch) {
@@ -620,18 +618,10 @@ static int local_path(const NaxusString *path, int query) {
   return 1;
 }
 
-int nx_web_empty(void) {
-  if (!nx_web_active()) return 0;
-  Client *c = thread->current;
-  if (c->redirect || c->empty) return 0;
-  c->empty = 1;
-  return 1;
-}
-
 int nx_web_location(const NaxusString *target) {
   if (!nx_web_active() || !local_path(target, 1)) return 0;
   Client *c = thread->current;
-  if (c->redirect || c->empty) return 0;
+  if (c->redirect) return 0;
   char line[2070];
   int n = snprintf(line, sizeof line, "Location: %.*s\r\n", (int)target->len, target->data);
   if (n <= 0 || (size_t)n >= sizeof line || !append_field(c, line, (size_t)n)) return 0;
@@ -1047,58 +1037,20 @@ static int request(Client *c, Parsed *r) {
   return 0;
 }
 static int reply(Client *c, Response *out, int code, int keep, int head) {
-  const char *type = "text/plain";
-  size_t typesize = 10, n = 0;
-  const char *body = "";
-  if (!code && out && out->status >= 200 && out->status < 600) {
-    code = (int)out->status;
-    if (out->type && out->type->len) {
-      type = out->type->data;
-      typesize = out->type->len;
-    }
-    if (out->body) {
-      body = out->body->data;
-      n = out->body->len;
-    }
-  }
-  if (!code || typesize > 1024 || memchr(type, '\r', typesize) ||
-      memchr(type, '\n', typesize))
-    return reply(c, NULL, 500, 0, 0);
   char buf[1280];
-  int k;
   const char *connection = keep ? "keep-alive" : "close";
-  if (c->redirect && code < 500 && code != 302)
-    return reply(c, NULL, 500, 0, 0);
-  if (c->empty && code < 500 && (code != 200 || !out || out->body || out->type))
-    return reply(c, NULL, 500, 0, 0);
-  if (c->empty && code == 200) {
-    k = snprintf(buf, sizeof buf,
-                 "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: %s\r\n\r\n",
-                 connection);
-  } else if (c->redirect && code == 302) {
-    n = 0;
-    k = snprintf(buf, sizeof buf,
-                 "HTTP/1.1 302 Found\r\nContent-Length: 0\r\nConnection: %s\r\n\r\n",
-                 connection);
-  } else if (code == 204) {
-    n = 0;
-    k = snprintf(buf, sizeof buf, "HTTP/1.1 204 No Content\r\nConnection: %s\r\n\r\n",
-                 connection);
-  } else if (code == 304) {
-    n = 0;
-    k = snprintf(buf, sizeof buf,
-                 "HTTP/1.1 %d \r\nContent-Type: %.*s\r\nConnection: %s\r\n\r\n",
-                 code, (int)typesize, type, connection);
-  } else {
-    k = snprintf(buf, sizeof buf,
-                 "HTTP/1.1 %d %s\r\nContent-Type: %.*s\r\nContent-Length: "
-                 "%zu\r\nConnection: %s\r\n\r\n",
-                 code, code == 200 ? "OK" : "", (int)typesize, type, n,
-                 connection);
+  Response view;
+  if (out && out->frame.state == NX_HTTP_FAILED) return 0;
+  if (code || !out || out->frame.state == NX_HTTP_RAW) {
+    view = nx_http_unframed(out, code, 1);
+    out = &view;
   }
+  const char *body = out->body ? out->body->data : NULL;
+  size_t n = out->frame.length;
+  int k = nx_http_header(buf, sizeof buf, out, connection);
   if (k <= 0 || k >= (int)sizeof buf)
     return 0;
-  if (c->field_bytes && code < 500) {
+  if (c->field_bytes && out->frame.send_fields) {
     if (write_bytes(c, buf, k - 2) < 0 ||
         write_bytes(c, c->fields, c->field_bytes) < 0) return 0;
     memcpy(buf, "\r\n", 2);

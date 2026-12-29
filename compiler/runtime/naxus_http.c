@@ -9,10 +9,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
-typedef struct NaxusString {
-    const char *data;
-    unsigned long len;
-} NaxusString;
+#include "naxus_http_reply.h"
 
 typedef struct {
     const NaxusString *method;
@@ -27,11 +24,7 @@ extern void naxus_map_free(void *);
 extern void naxus_string_free(NaxusString *);
 extern double naxus_map_set_string(void *inst, const NaxusString *key, const NaxusString *val);
 
-typedef struct {
-    double status;
-    const NaxusString *body;
-    const NaxusString *content_type;
-} NaxusHttpResponse;
+typedef NxHttpResponse NaxusHttpResponse;
 
 extern NaxusString *naxus_string_from_cstr(const char *s);
 
@@ -447,28 +440,19 @@ static int send_all(int fd, const char *data, size_t n) {
     return 1;
 }
 
-static void send_response(
-    int fd,
-    int code,
-    const char *status,
-    const char *content_type,
-    const char *body,
-    size_t body_len) {
-    const char *ctype = content_type;
-    if (ctype == NULL || ctype[0] == '\0') {
-        ctype = "text/plain";
-    }
-    char hdr[384];
-    int hlen = snprintf(
-        hdr,
-        sizeof(hdr),
-        "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nConnection: close\r\n\r\n",
-        code,
-        status,
-        ctype,
-        body_len);
-    if (hlen <= 0 || (size_t)hlen >= sizeof hdr) return;
-    if (send_all(fd, hdr, (size_t)hlen) && body) send_all(fd, body, body_len);
+static void send_response(int fd, const NaxusHttpResponse *out) {
+    char hdr[1280];
+    int n = nx_http_header(hdr, sizeof hdr, out, "close");
+    if (n > 0 && (size_t)n < sizeof hdr && send_all(fd, hdr, (size_t)n) && out->body)
+        send_all(fd, out->body->data, out->frame.length);
+}
+
+static void reject_request(int fd, int code, const char *reason, NaxusString *body) {
+    NaxusHttpResponse view = nx_http_unframed(NULL, code, 0);
+    snprintf(view.frame.reason, sizeof view.frame.reason, "%s", reason);
+    view.body = body;
+    view.frame.length = body ? body->len : 0;
+    send_response(fd, &view);
 }
 
 double naxus_http_serve(double port, void *inst, NaxusHttpHandleFn handle) {
@@ -532,7 +516,7 @@ double naxus_http_serve(double port, void *inst, NaxusHttpHandleFn handle) {
         size_t content_len = n - hdr_len;
         parse_content_length(buf, hdr_len, &content_len);
         if (content_len > 4095) {
-            send_response(cli, 413, "Content Too Large", NULL, "", 0);
+            reject_request(cli, 413, "Content Too Large", NULL);
             close(cli);
             continue;
         }
@@ -552,7 +536,8 @@ double naxus_http_serve(double port, void *inst, NaxusHttpHandleFn handle) {
         char query_buf[512];
         if (!parse_request_line(buf, (size_t)n, method_buf, sizeof(method_buf), path_buf, sizeof(path_buf))) {
             static const char bad[] = "Bad Request";
-            send_response(cli, 400, "Bad Request", NULL, bad, sizeof(bad) - 1);
+            NaxusString message = {bad, sizeof(bad) - 1};
+            reject_request(cli, 400, "Bad Request", &message);
             close(cli);
             continue;
         }
@@ -578,31 +563,12 @@ double naxus_http_serve(double port, void *inst, NaxusHttpHandleFn handle) {
 
         NaxusHttpResponse response = {0};
         const NaxusHttpResponse *resp = handle(inst, &response, &req);
-        int code = 404;
-        const char *status = "Not Found";
-        const char *body = "";
-        size_t body_len = 0;
-        const char *content_type = NULL;
-        if (resp != NULL) {
-            code = (int)resp->status;
-            if (code >= 100 && code < 600) {
-                if (code == 200) {
-                    status = "OK";
-                } else if (code == 404) {
-                    status = "Not Found";
-                } else {
-                    status = "OK";
-                }
-            }
-            if (resp->body != NULL && resp->body->data != NULL) {
-                body = resp->body->data;
-                body_len = resp->body->len;
-            }
-            if (resp->content_type != NULL && resp->content_type->data != NULL) {
-                content_type = resp->content_type->data;
-            }
+        if (response.frame.state == NX_HTTP_PREPARED) {
+            send_response(cli, &response);
+        } else if (response.frame.state == NX_HTTP_RAW) {
+            NaxusHttpResponse view = nx_http_unframed(resp, 0, 0);
+            send_response(cli, &view);
         }
-        send_response(cli, code, status, content_type, body, body_len);
         naxus_string_free((NaxusString *)response.body);
         naxus_string_free((NaxusString *)response.content_type);
         naxus_map_free(headers_map);

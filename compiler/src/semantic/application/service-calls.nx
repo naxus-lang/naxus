@@ -40,14 +40,30 @@ class ServiceCalls {
     return found;
   }
 
-  // The web adapter reads five ordered slots. Check the layout as well
+  // Native adapters read ordered slots. Check the layout as well
   // as the name so a local declaration cannot change the runtime ABI.
-  cookieField(g: SourceGraph, file: int, name: string, pos: int, kind: string): boolean {
+  layoutField(g: SourceGraph, file: int, name: string, pos: int, kind: string): boolean {
     if (this.ir.field(g, file, name) != pos) { return false; }
     let field = this.decl.find(g, file, this.decl.body(g, file), name);
     if (field < 0) { return false; }
     if (g.nodeAt(file, field).kind == NodeKind.Optional) { return false; }
     if (this.ir.typeOf(g, file, g.nodeAt(file, field).left) != kind) { return false; }
+    return true;
+  }
+
+  wireLayout(g: SourceGraph, rules: int): boolean {
+    let file = g.importedFile(rules, "HttpWire");
+    if (file < 0) { return false; }
+    let size = 0;
+    for (let p = this.decl.body(g, file); p >= 0; p = g.nodeAt(file, p).left) { size = size + 1; }
+    if (size != 7) { return false; }
+    if (this.layoutField(g, file, "status", 0, "double") == false) { return false; }
+    if (this.layoutField(g, file, "reason", 1, "string") == false) { return false; }
+    if (this.layoutField(g, file, "contentType", 2, "string") == false) { return false; }
+    if (this.layoutField(g, file, "body", 3, "string") == false) { return false; }
+    if (this.layoutField(g, file, "length", 4, "int") == false) { return false; }
+    if (this.layoutField(g, file, "hasLength", 5, "boolean") == false) { return false; }
+    if (this.layoutField(g, file, "sendFields", 6, "boolean") == false) { return false; }
     return true;
   }
 
@@ -60,11 +76,11 @@ class ServiceCalls {
     let size = 0;
     for (let p = this.decl.body(g, file); p >= 0; p = g.nodeAt(file, p).left) { size = size + 1; }
     if (size != 5) { return false; }
-    if (this.cookieField(g, file, "path", 0, "string") == false) { return false; }
-    if (this.cookieField(g, file, "domain", 1, "string") == false) { return false; }
-    if (this.cookieField(g, file, "maxAge", 2, "int") == false) { return false; }
-    if (this.cookieField(g, file, "httpOnly", 3, "boolean") == false) { return false; }
-    return this.cookieField(g, file, "secure", 4, "boolean");
+    if (this.layoutField(g, file, "path", 0, "string") == false) { return false; }
+    if (this.layoutField(g, file, "domain", 1, "string") == false) { return false; }
+    if (this.layoutField(g, file, "maxAge", 2, "int") == false) { return false; }
+    if (this.layoutField(g, file, "httpOnly", 3, "boolean") == false) { return false; }
+    return this.layoutField(g, file, "secure", 4, "boolean");
   }
 
   builtin(g: SourceGraph, generic: string, owner: string, key: string, args: List<int>, count: int, first: int, out: List<CheckedValue>): int {
@@ -117,20 +133,16 @@ class ServiceCalls {
       return -1;
     }
     if (owner == "Http") {
-      if (key == "empty") {
-        if (count != 0) { return -1; }
-        return this.ir.zero(out, "HttpResponse", "empty_response");
-      }
       if (key == "redirect") {
         if (count == 3) {
           if (out[first].typeName != "string") { return -1; }
           if (out[args[1]].typeName != "string") { return -1; }
           if (out[args[0]].typeName != "string") { return -1; }
-          return this.ir.three(out, "HttpResponse", "redirect_query", first, args[1], args[0]);
+          return this.ir.three(out, "void", "redirect_query", first, args[1], args[0]);
         }
         if (count != 1) { return -1; }
         if (out[first].typeName != "string") { return -1; }
-        return this.ir.one(out, "HttpResponse", "redirect", first);
+        return this.ir.one(out, "void", "redirect", first);
       }
       if (key == "clearCookie") {
         if (count != 2) { return -1; }
@@ -165,19 +177,7 @@ class ServiceCalls {
         return this.ir.one(out, "Http:QueryValues", "query_values", first);
       }
       if (key == "parseQuery") { return this.ir.one(out, "Map", "query", first); }
-      let status = "200.0";
-      let body = first;
-      let mime = "";
-      if (key == "json") {
-        mime = "application/json";
-        body = this.ir.codec(g, out, out[first].typeName, first, false);
-      } else {
-        if (out[body].typeName != "string") { return -1; }
-        if (key == "badRequest") { status = "400.0"; }
-        else { if (key != "ok") { return -1; } }
-      }
-      let code = this.ir.emit(out, "double", "float:" + status, -1, -1);
-      return this.ir.three(out, "HttpResponse", "reply", code, body, this.ir.text(out, mime));
+      return -1;
     }
     if (owner == "Task") {
       if (key != "sleep") { return -1; }

@@ -1,0 +1,8 @@
+import { HttpCompose } from '@naxus/http';
+import { UserController } from './user-controller.nx';
+import { ReplyController } from './reply-controller.nx';
+
+@HttpCompose()
+class Gateway {
+  constructor(private users: UserController, private replies: ReplyController) {}
+}

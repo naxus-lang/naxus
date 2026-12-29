@@ -1,0 +1,11 @@
+// Internal Native response. An empty media type or false hasLength omits
+// that field. The transport suppresses HEAD bytes after formatting the fields.
+struct HttpWire {
+  status: double;
+  reason: string;
+  contentType: string;
+  body: string;
+  length: int;
+  hasLength: boolean;
+  sendFields: boolean;
+}

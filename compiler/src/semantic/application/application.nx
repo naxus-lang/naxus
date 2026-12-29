@@ -288,6 +288,7 @@ class Application {
       let req = this.ir.zero(out, "HttpRequest", "request");
       let fallback = this.body.handler(g, out, router, "fallback", req);
       if (fallback < 0) { return -1; }
+      if (out[fallback].typeName != "HttpResponse") { return -1; }
       this.ir.emit(out, "void", "result", fallback, -1);
     }
     return count;
@@ -308,6 +309,13 @@ class Application {
       if (tx) { this.ir.one(out, "void", "end", this.ir.number(out, 0)); }
       this.ir.emit(out, "void", "result", result, -1);
     } else {
+      let none = new List<int> {};
+      let failed = this.ir.zero(out, "boolean", "handling_failure");
+      let recover = this.ir.emit(out, "void", "if", failed, -1);
+      let failure = this.body.reply(g, out, "failure", none);
+      if (failure < 0) { return -1; }
+      this.ir.emit(out, "void", "result", failure, -1);
+      this.ir.emit(out, "void", "end", recover, -1);
       let controllers = new List<int> {};
       if (op == "web") {
         if (this.api(g)) {
@@ -346,6 +354,10 @@ class Application {
           if (this.routes(g, controllers[j], phase == 1, out) < 0) { return -1; }
         }
       }
+      let miss = this.body.reply(g, out, "unmatched", none);
+      if (miss < 0) { return -1; }
+      this.ir.emit(out, "void", "result", miss, -1);
+      if (this.body.send(g, out) < 0) { return -1; }
     }
     let end = this.methods.attach(g, out);
     if (end < 0) { return -1; }

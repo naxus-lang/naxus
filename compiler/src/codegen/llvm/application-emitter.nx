@@ -38,7 +38,16 @@ class ApplicationEmitter {
     if (op == "end") { return "br label %no" + this.id(v.left) + " no" + this.id(v.left) + ": "; }
     if (op == "loop") { return "br label %loop" + id + " loop" + id + ": "; }
     if (op == "again") { return "br label %loop" + this.id(v.left) + " no" + this.id(v.right) + ": "; }
+    if (op == "init-slot") {
+      let field = values[v.left];
+      let addr = "%field" + id;
+      return addr + " = getelementptr i64, ptr %row" + this.id(field.left) + ", i64 " + this.id(field.right) + " store i64 " + b + ", ptr " + addr + " ";
+    }
+    if (op == "response") { return "br label %respond respond: " + dest + "load i64, ptr %selected "; }
     if (op == "result") {
+      if (values[0].op != "command") {
+        if (values[v.left].typeName == "HttpResponse") { return "store i64 " + a + ", ptr %selected br label %respond dead" + id + ": "; }
+      }
       if (values[v.left].typeName == "double") { return "%d" + id + " = bitcast i64 " + a + " to double %r" + id + " = fptosi double %d" + id + " to i64 ret i64 %r" + id + " dead" + id + ": "; }
       return "ret i64 0 dead" + id + ": ";
     }
@@ -83,6 +92,10 @@ class ApplicationEmitter {
       let op = v.op;
       let id = this.id(n);
       let name = "%v" + id;
+      if (op == "response") { slots = slots + "%selected = alloca i64 "; }
+      if (op == "local-row") {
+        slots = slots + "%row" + id + " = alloca i64, i64 " + this.id(v.left) + " " + name + " = ptrtoint ptr %row" + id + " to i64 ";
+      }
       if (op == "frame") { slots = slots + "%slot" + id + " = alloca i64 store i64 0, ptr %slot" + id + " "; }
       if (op.startsWith("slot:")) { slots = slots + "%slot" + id + " = alloca i64 "; }
       if (op.startsWith("num:")) { name = op.substring(4, op.length()); }

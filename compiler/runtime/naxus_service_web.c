@@ -24,22 +24,14 @@ Word nx_app_clear_cookie(Context *c, Word name, Word options) {
     return scoped_cookie(c, name, 0, options, 1);
 }
 
-Word nx_app_empty_response(Context *c) {
-    if (!nx_web_empty()) nx_app_abort(c);
-    c->response->status = 200;
-    return (Word)c->response;
-}
-
 Word nx_app_redirect(Context *c, Word target) {
     if (!nx_web_location(text(target))) nx_app_abort(c);
-    c->response->status = 302;
-    return (Word)c->response;
+    return 0;
 }
 
 Word nx_app_redirect_query(Context *c, Word path, Word key, Word value) {
     if (!nx_web_location_query(text(path), text(key), text(value))) nx_app_abort(c);
-    c->response->status = 302;
-    return (Word)c->response;
+    return 0;
 }
 
 Word nx_app_cookie(Context *c, Word name) {
@@ -63,11 +55,6 @@ Word nx_app_cookie(Context *c, Word name) {
     if (!value) return nx_app_string(c, "");
     Text view = {value, len};
     return (Word)nx_app_keep(c, naxus_string_dup(&view), naxus_string_free);
-}
-
-Word nx_app_byte_length(Context *c, Word value) {
-    if (!value) nx_app_abort(c);
-    return text(value)->len;
 }
 
 Word nx_app_is_json(Context *c, Word request) {

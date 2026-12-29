@@ -1,3 +1,4 @@
+import { HttpResponseRules } from './http-response-rules.nx';
 import { HttpRequest } from './http-request.nx';
 import { HttpResponse } from './http-response.nx';
 

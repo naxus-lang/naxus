@@ -80,6 +80,18 @@ class ServiceBody {
     return args.length();
   }
 
+  replySlot(out: List<CheckedValue>, kind: string, size: int): int {
+    let depth = 0;
+    for (let i = out.length() - 1; i >= 0; i = i - 1) {
+      if (out[i].op == "again") { depth = depth + 1; }
+      if (out[i].op == "loop") {
+        if (depth == 0) { return -1; }
+        depth = depth - 1;
+      }
+    }
+    return this.ir.emit(out, kind, "local-row", size, -1);
+  }
+
   create(g: SourceGraph, f: int, index: int, frame: int, out: List<CheckedValue>): int {
     let node = g.nodeAt(f, index);
     let kind = g.wordAt(f, node.left);
@@ -102,13 +114,15 @@ class ServiceBody {
       if (this.decl.find(g, f, node.right, g.wordAt(file, g.nodeAt(file, p).right)) < 0) { return -1; }
       total = total + 1;
     }
-    let result = this.ir.one(out, kind, "row", this.ir.number(out, total));
+    let result = -1;
+    // Request-local reply records normally have a fixed lifetime. Do not
+    // reuse a stack slot across loop iterations that may retain a prior row.
+    if (kind == "HttpResponse") { result = this.replySlot(out, kind, total); }
+    if (kind == "HttpWire") { result = this.replySlot(out, kind, total); }
+    if (result < 0) { result = this.ir.one(out, kind, "row", this.ir.number(out, total)); }
     let initializers = new List<int> {};
     for (let p = node.right; p >= 0; p = g.nodeAt(f, p).left) { initializers.add(g.nodeAt(f, p).right); }
     if (initializers.length() != total) { return -1; }
-    let status = -1;
-    let body = -1;
-    let mime = -1;
     for (let j = initializers.length() - 1; j >= 0; j = j - 1) {
       let init = initializers[j];
       let name = g.wordAt(f, init);
@@ -134,13 +148,11 @@ class ServiceBody {
         value = this.ir.copyRecord(g, out, value);
         if (value < 0) { return -1; }
       }
-      if (name == "status") { status = value; }
-      if (name == "body") { body = value; }
-      if (name == "contentType") { mime = value; }
-      let pos = this.ir.number(out, this.ir.field(g, file, name));
-      this.ir.three(out, "void", "set", result, pos, value);
+      let pos = this.ir.field(g, file, name);
+      if (out[result].op == "local-row") {
+        this.ir.emit(out, "void", "init-slot", this.ir.emit(out, "void", "row-field", result, pos), value);
+      } else { this.ir.three(out, "void", "set", result, this.ir.number(out, pos), value); }
     }
-    if (kind == "HttpResponse") { return this.ir.three(out, kind, "reply", status, body, mime); }
     return result;
   }
 
@@ -346,6 +358,28 @@ class ServiceBody {
     if (count < 0) { return -1; }
     let first = -1;
     if (count >= 1) { first = args[count - 1]; }
+    if (owner == "Http") {
+      if (key == "ok") { return this.reply(g, out, key, args); }
+      if (key == "badRequest") { return this.reply(g, out, key, args); }
+      if (key == "json") {
+        if (count != 1) { return -1; }
+        let encoded = this.ir.codec(g, out, out[first].typeName, first, false);
+        if (encoded < 0) { return -1; }
+        args[0] = encoded;
+        return this.reply(g, out, key, args);
+      }
+      if (key == "empty") {
+        let empty = this.reply(g, out, key, args);
+        return this.ir.one(out, "HttpResponse", "empty_response", empty);
+      }
+      if (key == "redirect") {
+        if (out[0].op != "web") { return -1; }
+        if (this.calls.builtin(g, generic, owner, key, args, count, first, out) < 0) { return -1; }
+        let none = new List<int> {};
+        let redirect = this.reply(g, out, key, none);
+        return this.ir.one(out, "HttpResponse", "redirect_response", redirect);
+      }
+    }
     let builtin = this.native.scoped(owner);
     if (owner == "console") { builtin = true; }
     if (builtin) { return this.calls.builtin(g, generic, owner, key, args, count, first, out); }
@@ -389,6 +423,44 @@ class ServiceBody {
       if (this.native.ordinary(g, service)) { return this.native.method(g, service, selected, args, out); }
     }
     return this.invoke(g, service, selected, args, out);
+  }
+
+  responseRules(g: SourceGraph): int {
+    let router = g.named("HttpRouter");
+    if (router < 0) { return -1; }
+    let rules = g.importedFile(router, "HttpResponseRules");
+    if (rules < 0) { return -1; }
+    if (g.path(rules).endsWith("/@naxus/http/http-response-rules.nx") == false) { return -1; }
+    return rules;
+  }
+
+  reply(g: SourceGraph, out: List<CheckedValue>, key: string, args: List<int>): int {
+    let rules = this.responseRules(g);
+    if (rules < 0) { return -1; }
+    let result = this.invoke(g, rules, this.method(g, rules, key, args, out), args, out);
+    if (result < 0) { return -1; }
+    if (out[result].typeName != "HttpResponse") { return -1; }
+    return result;
+  }
+
+  // All successful returns, including interceptor and custom router results,
+  // converge before the response crosses the transport ABI.
+  send(g: SourceGraph, out: List<CheckedValue>): int {
+    let rules = this.responseRules(g);
+    if (rules < 0) { return -1; }
+    if (this.calls.wireLayout(g, rules) == false) { return -1; }
+    let selected = this.ir.emit(out, "HttpResponse", "response", -1, -1);
+    let args = new List<int> {};
+    args.add(this.ir.one(out, "boolean", "is_redirect", selected));
+    args.add(this.ir.one(out, "boolean", "is_empty", selected));
+    let mode = "num:0";
+    if (out[0].op == "web") { mode = "num:1"; }
+    args.add(this.ir.emit(out, "boolean", mode, -1, -1));
+    args.add(selected);
+    let wire = this.invoke(g, rules, this.method(g, rules, "prepare", args, out), args, out);
+    if (wire < 0) { return -1; }
+    if (out[wire].typeName != "HttpWire") { return -1; }
+    return this.ir.one(out, "void", "reply", wire);
   }
 
   handler(g: SourceGraph, out: List<CheckedValue>, service: int, key: string, arg: int): int {

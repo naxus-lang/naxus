@@ -1,0 +1,74 @@
+import { HttpResponse } from './http-response.nx';
+import { HttpWire } from './http-wire.nx';
+
+// Shared by Http.serve and HttpServer. These methods run inside the request,
+// after JSON encoding and before any response bytes are written.
+class HttpResponseRules {
+  ok(body: string): HttpResponse {
+    return new HttpResponse { status: 200.0, body: body, contentType: "" };
+  }
+
+  badRequest(body: string): HttpResponse {
+    return new HttpResponse { status: 400.0, body: body, contentType: "" };
+  }
+
+  json(body: string): HttpResponse {
+    return new HttpResponse { status: 200.0, body: body, contentType: "application/json" };
+  }
+
+  // The implicit miss has always had an empty body. Explicit calls to
+  // HttpRouter.fallback and HttpResponses.notFound keep their own message.
+  unmatched(): HttpResponse {
+    return new HttpResponse { status: 404.0, body: "", contentType: "" };
+  }
+
+  failure(): HttpResponse {
+    return new HttpResponse { status: 500.0, body: "", contentType: "" };
+  }
+
+  empty(): HttpResponse {
+    return this.ok("");
+  }
+
+  redirect(): HttpResponse {
+    return new HttpResponse { status: 302.0, body: "", contentType: "" };
+  }
+
+  prepare(value: HttpResponse, web: boolean, bare: boolean, redirect: boolean): HttpWire {
+    if (web) {
+      if (value.status < 200.0) { value = this.failure(); }
+    }
+    let status = value.status;
+    let body = value.body;
+    let mime = value.contentType;
+    if (mime == "") { mime = "text/plain"; }
+    let reason = "OK";
+    let hasLength = true;
+    // Preserve each listener's existing reason phrases and framing.
+    if (web) {
+      if (status != 200.0) { reason = ""; }
+      if (status == 204.0) {
+        reason = "No Content";
+        body = "";
+        mime = "";
+        hasLength = false;
+      }
+      if (status == 304.0) {
+        body = "";
+        hasLength = false;
+      }
+    }
+    if (web == false) {
+      if (status == 404.0) { reason = "Not Found"; }
+    }
+    if (bare) { mime = ""; }
+    if (redirect) {
+      reason = "Found";
+      mime = "";
+    }
+    return new HttpWire {
+      status: status, reason: reason, contentType: mime, body: body,
+      length: Http.byteLength(body), hasLength: hasLength, sendFields: status < 500.0
+    };
+  }
+}

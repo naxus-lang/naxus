@@ -9,8 +9,13 @@ extern Word nx_app_lookup(Context *, Word, Word);
 
 const Response *nx_app_dispatch(void *unused, Response *out, const Request *req) {
     (void)unused;
-    *out = (Response){404, NULL, NULL};
-    nx_app_invoke(req, out);
+    // Unwind and release the failed request before running the package's
+    // failure handler. A second failure cannot re-enter application code.
+    if (nx_app_invoke(req, out) && nx_app_invoke(NULL, out)) {
+        // Close on persistent allocation failure. Never fabricate a miss.
+        out->frame.state = NX_HTTP_FAILED;
+        return NULL;
+    }
     return out;
 }
 static int named_match(Context *, const Text *, const Text *);
@@ -32,11 +37,62 @@ Word nx_app_request(Context *c) { return (Word)c->request; }
 Word nx_app_query(Context *c, Word raw) {
     return (Word)nx_app_keep(c, naxus_http_parse_query(text(raw)), naxus_map_free);
 }
-Word nx_app_reply(Context *c, Word status, Word body, Word type) {
-    c->response->status = number(status);
-    if (body && !(c->response->body = naxus_string_dup(text(body)))) nx_app_abort(c);
-    if (type && !(c->response->type = naxus_string_dup(text(type)))) nx_app_abort(c);
-    return (Word)c->response;
+Word nx_app_handling_failure(Context *c) { return c->request == NULL; }
+Word nx_app_byte_length(Context *c, Word value) {
+    if (!value) nx_app_abort(c);
+    return text(value)->len;
+}
+
+Word nx_app_empty_response(Context *c, Word row) {
+    if (c->bare || c->redirect) nx_app_abort(c);
+    return c->bare = row;
+}
+Word nx_app_redirect_response(Context *c, Word row) {
+    if (c->bare || c->redirect) nx_app_abort(c);
+    return c->redirect = row;
+}
+Word nx_app_is_empty(Context *c, Word row) {
+    if (c->bare && c->bare != row) nx_app_abort(c);
+    return c->bare != 0;
+}
+Word nx_app_is_redirect(Context *c, Word row) {
+    if (c->redirect && c->redirect != row) nx_app_abort(c);
+    return c->redirect != 0;
+}
+
+static int field_bytes(const Text *t, size_t limit) {
+    return t && t->len <= limit && !memchr(t->data, 0, t->len) &&
+           !memchr(t->data, '\r', t->len) && !memchr(t->data, '\n', t->len);
+}
+
+// HttpWire is borrowed until the request ends. Publish a complete response
+// only after both copies succeed, including when a handler returned a view.
+Word nx_app_reply(Context *c, Word wire) {
+    const Word *v = (const Word *)wire;
+    Response *out = c->response;
+    if (!v || !out) nx_app_abort(c);
+    double status = number(v[0]);
+    const Text *reason = text(v[1]), *type = text(v[2]), *body = text(v[3]);
+    if (!(status >= 100 && status < 600) || !body || body->len != v[4] ||
+        !field_bytes(reason, sizeof out->frame.reason - 1) || !field_bytes(type, 1024))
+        nx_app_abort(c);
+    Text *data = body->len ? naxus_string_dup(body) : NULL;
+    if (body->len && !data) nx_app_abort(c);
+    Text *mime = type->len ? naxus_string_dup(type) : NULL;
+    if (type->len && !mime) {
+        naxus_string_free(data);
+        nx_app_abort(c);
+    }
+    out->status = status;
+    out->body = data;
+    out->type = mime;
+    memcpy(out->frame.reason, reason->data, reason->len);
+    out->frame.reason[reason->len] = 0;
+    out->frame.length = v[4];
+    out->frame.has_length = v[5] != 0;
+    out->frame.send_fields = v[6] != 0;
+    out->frame.state = NX_HTTP_PREPARED;
+    return (Word)out;
 }
 
 // Keep order and duplicates. Decode only after splitting the raw query.

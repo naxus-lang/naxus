@@ -1,0 +1,13 @@
+import { ApiApplication } from '@naxus/app';
+import { HttpServer } from '@naxus/http';
+import { UserController } from './user-controller.nx';
+import { ReplyController } from './reply-controller.nx';
+
+@ApiApplication()
+class App {
+  constructor(private server: HttpServer) {}
+
+  run() {
+    return this.server.listen(19080);
+  }
+}

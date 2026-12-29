@@ -29,7 +29,6 @@ Word nx_app_invoke(const Request *req, Response *out) {
     Word result;
     if (setjmp(c->failure)) {
         if (c->transaction && c->rollback) c->rollback(c);
-        if (out) out->status = 500;
         result = 1;
     } else result = nx_application_body(c);
     while (c->owned) {

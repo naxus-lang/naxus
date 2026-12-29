@@ -27,7 +27,6 @@ int nx_web_waiting(int64_t slot);
 int nx_web_write(const void *p, size_t n);
 int nx_web_read(void *p, size_t n);
 int nx_web_stream(int status);
-int nx_web_empty(void);
 int nx_web_location(const NaxusString *target);
 int nx_web_location_query(const NaxusString *path, const NaxusString *key,
                           const NaxusString *value);

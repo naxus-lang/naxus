@@ -218,10 +218,13 @@ if __name__ == "__main__":
     signal.alarm(120)
     sdk = Path(sys.argv[1]).resolve()
     with TemporaryDirectory() as folder:
-        workspace(sdk, Path(folder) / "ws")
-        cached(sdk, Path(folder) / "cache")
+        # Use the same physical root as the compiler and LSP even when macOS
+        # exposes the temporary directory through /var or /tmp.
+        root = Path(folder).resolve(strict=True)
+        workspace(sdk, root / "ws")
+        cached(sdk, root / "cache")
         for decl in (False, True):
-            app = package(sdk, Path(folder) / str(decl), decl)
+            app = package(sdk, root / str(decl), decl)
             for calls in (False, True):
                 exercise(sdk, app, calls)
                 print("passed declaration reversal", decl, "call reversal", calls)

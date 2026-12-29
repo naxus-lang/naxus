@@ -1,10 +1,12 @@
 """Replay component lifetimes against the compiled Naxus client and HTTP server."""
 from base64 import b64encode
-from contextlib import contextmanager
+from contextlib import closing, contextmanager, ExitStack
+from http.client import HTTPConnection
 import json
 import os
 from pathlib import Path
 import runpy
+from select import select
 import shutil
 import socket
 import subprocess
@@ -34,6 +36,50 @@ READ = """
 """
 
 
+def request_lifetimes(port):
+    # Chrome pauses completed responses. Here the handlers are still suspended.
+    def cancel(sock):
+        sock.shutdown(socket.SHUT_WR)
+        assert sock.recv(1) == b"", "response delivered after disconnect"
+
+    with ExitStack() as stack:
+        def connect():
+            return stack.enter_context(closing(HTTPConnection("127.0.0.1", port, timeout=4)))
+
+        held = {}
+        for _ in range(17):  # HttpConfig admits 16 requests on two workers.
+            conn = connect()
+            conn.request("POST", "/test/search?hold", "東".encode())
+            held[conn.sock] = conn
+        # Any connection can lose the race. The 503 proves all slots are busy.
+        ready, _, _ = select(list(held), [], [], 4)
+        assert len(ready) == 1, len(ready)
+        overflow = held.pop(ready[0]).getresponse()
+        assert overflow.status == 503, overflow.status
+        overflow.read()
+
+        first, *others = held
+        cancel(first)
+        # Reuse the freed slot while 15 other responses have staged cookies.
+        # On the same connection only the marked request may return a cookie.
+        retry = connect()
+        retry.connect()
+        original = retry.sock
+        for suffix, query, status, body in [
+            ("?mark", "京", 200, b"2"), ("", "東", 200, b"1"),
+            ("", "?", 400, b"unknown query"), ("", "京", 200, b"2"),
+        ]:
+            retry.request("POST", "/test/search" + suffix, query.encode())
+            response = retry.getresponse()
+            actual = response.status, response.read()
+            assert actual == (status, body), actual
+            assert retry.sock is original
+            cookies = response.headers.get_all("Set-Cookie", [])
+            assert cookies == (["scope=current; Path=/; SameSite=Lax; HttpOnly"] if suffix else []), cookies
+        for sock in others:
+            cancel(sock)
+
+
 @contextmanager
 def server(sdk, root, profile, flags):
     app = root / "server"
@@ -52,6 +98,9 @@ def server(sdk, root, profile, flags):
             with socket.socket() as sock:
                 return sock.connect_ex(("127.0.0.1", port)) == 0
         until(ready)
+        for _ in range(2):  # Refill every slot to catch leaks after cancellation.
+            request_lifetimes(port)
+        print(profile, "request isolation, cancellation, keep-alive and slot reuse passed", flush=True)
         yield f"http://127.0.0.1:{port}/test/page"
     finally:
         proc.terminate()
@@ -141,6 +190,7 @@ def scenario(root, url, js, steps):
                         assert "exceptionDetails" not in result, result
                         return result["result"]["value"]
                     assert inspect("[state.raw,owner.live,pending.has(ticket)]") == ["1", True, True]
+                    assert inspect("owner.off.includes(state.cancel)")
                     # Run the actual listeners and flush each scheduled render
                     # while the old completion is suspended. Never edit the owner.
                     for operation in ("close", "open"):
@@ -148,6 +198,7 @@ def scenario(root, url, js, steps):
                         inspect(f"getEventListeners({button}).click[0].listener();nxFlush();true")
                     state = inspect("[owner.live,pending.has(ticket)]")
                     assert state == [False, False], state
+                    assert inspect("owner.off.length") == 0
                     print("held after body read; owner.live and ticket pending:", state)
                     command("Debugger.removeBreakpoint", breakpointId=pause["breakpointId"])
                     command("Debugger.resume")

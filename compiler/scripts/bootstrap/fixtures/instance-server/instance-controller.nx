@@ -1,8 +1,5 @@
 import { Controller, Get, Post, HttpRequest, HttpResponse } from '@naxus/http';
-import { Scoped } from '@naxus/di/scoped';
-import { HttpRequestScope } from '@naxus/http/http-request-scope';
 
-@Scoped(HttpRequestScope)
 @Controller("/test")
 class InstanceController {
   @Get("/page")
@@ -13,9 +10,20 @@ class InstanceController {
   // Chrome holds each real response before it reaches HttpClient.
   // This endpoint never receives a component or a generation number.
   @Post("/search")
-  search(req: HttpRequest) {
-    if (req.body == "東") { return Http.ok("1"); }
-    if (req.body == "京") { return Http.ok("2"); }
+  async search(req: HttpRequest) {
+    // Keep all state in this request, including fields staged before cancellation.
+    let query = req.body;
+    if (req.query == "hold") {
+      Http.setCookie("scope", "pending", true);
+      await Task.sleep(15000);
+    }
+    if (req.query == "mark") {
+      Http.setCookie("scope", "current", true);
+      await Task.sleep(1);
+    }
+    req.signal.throwIfAborted();
+    if (query == "東") { return Http.ok("1"); }
+    if (query == "京") { return Http.ok("2"); }
     return Http.badRequest("unknown query");
   }
 }

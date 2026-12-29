@@ -1,0 +1,14 @@
+import { ActionBar } from "./action-bar.nx";
+import { Editor } from "./editor.nx";
+
+class RowBase {
+  protected ready: boolean = false;
+  constructor(private bar: ActionBar) {}
+
+  onInit(): void { this.ready = true; }
+  onDestroy(): void { console.log("unexpected implicit base cleanup"); }
+
+  protected select(page: Editor, value: string): string {
+    return this.bar.apply(page, value);
+  }
+}

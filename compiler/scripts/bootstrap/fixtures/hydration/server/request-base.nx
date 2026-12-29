@@ -1,0 +1,8 @@
+import { Scoped } from '@naxus/di/scoped';
+import { RequestScope } from './request-scope.nx';
+
+@Scoped(RequestScope)
+class RequestBase {
+  protected city: int;
+  select(id: int): void { this.city = id; }
+}

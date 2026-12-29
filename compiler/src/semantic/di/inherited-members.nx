@@ -152,6 +152,23 @@ class InheritedMembers {
       }
     }
     syntax.add(new Node { kind: head.kind, token: head.token, left: members, right: head.right });
+    // An unannotated derived service owns a distinct instance with its
+    // parent's lifetime. Copy only @Scoped, never a component registration
+    // or a method/lifecycle decorator. Its argument tokens and imports have
+    // already been relocated with the inherited constructor.
+    if (root == g.declarationRoot(f)) {
+      let wrapper = g.nodeAt(base, g.declarationRoot(base));
+      if (wrapper.kind == NodeKind.Decorated) {
+        for (let p = wrapper.left; p >= 0; p = g.nodeAt(base, p).left) {
+          let attr = g.nodeAt(base, p).right;
+          if (g.wordAt(base, attr) == "Scoped") {
+            let body = syntax.length() - 1;
+            let attributes = this.sequence(syntax, -1, attr + n);
+            syntax.add(new Node { kind: NodeKind.Decorated, token: this.shift(wrapper.token, t), left: attributes, right: body });
+          }
+        }
+      }
+    }
     for (let j = root + 1; j < n; j = j + 1) {
       let wrapper = syntax[j];
       syntax.add(new Node { kind: wrapper.kind, token: wrapper.token, left: wrapper.left, right: syntax.length() - 1 });

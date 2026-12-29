@@ -8,8 +8,8 @@ def prepare_nested_routing(app):
     fixtures = Path(__file__).resolve().parent / "fixtures"
     shutil.copytree(fixtures / "nested-routing", app)
     for name in ("board-scope.nx", "city.nx", "naxus.toml", "pulse-state.nx", "pulse.nx",
-                 "pulse-model.nx", "cache.nx", "editor.nx", "action-bar.nx",
-                 "responses.nx", "row.html", "row.nx", "search.html", "search.nx"):
+                 "pulse-model.nx", "cache.nx", "editor.nx", "action-bar.nx", "row-base.nx",
+                 "responses.nx", "response-scope.nx", "row.html", "row.nx", "search.html", "search.nx"):
         shutil.copyfile(fixtures / "component-instances" / name, app / name)
 
 

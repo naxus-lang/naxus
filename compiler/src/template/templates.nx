@@ -153,12 +153,20 @@ class Templates {
     let schemaPath = "/@naxus/browser/template.types";
     if (g.desktop()) { schemaPath = "/@naxus/desktop/template.types"; }
     let schema = "";
+    let prepared = false;
     for (let f = 0; f < g.size(); f = f + 1) {
       let wrapper = g.nodeAt(f, g.declarationRoot(f));
       if (wrapper.kind == NodeKind.Decorated) {
         for (let a = wrapper.left; a >= 0; a = g.nodeAt(f, a).left) {
           let attr = g.nodeAt(f, a).right;
           if (g.wordAt(f, attr) == "Component") {
+            if (prepared == false) {
+              if (this.scopes.prepare(g) == false) { return false; }
+              // Expansion preserves the original decorator positions but
+              // updates the wrapper to the effective class declaration.
+              wrapper = g.nodeAt(f, g.declarationRoot(f));
+              prepared = true;
+            }
             if (web < 0) { if (js == false) { if (g.desktop() == false) { this.fail(g, f, attr, "requires target js"); return false; } } }
             if (g.nodeAt(f, wrapper.right).kind != NodeKind.Class) { this.fail(g, f, attr, "expected class"); return false; }
             if (g.nodeAt(f, wrapper.left).left >= 0) { this.fail(g, f, attr, "expected one component decorator"); return false; }

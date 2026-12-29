@@ -240,11 +240,33 @@ def scenario(root, url, js, steps):
         assert not requests and not held and not errors
 
 
+def inherited_scope(sdk, app):
+    board = app / "board.nx"
+    state = app / "pulse-state.nx"
+    source = board.read_text()
+    original = state.read_text()
+    # Only the base of Responses now requests BoardScope.
+    state.write_text(original.replace("@Scoped(BoardScope)", ""))
+    board.write_text(source.replace("scope: BoardScope,", ""))
+    reason = "missing DI scope BoardScope for Responses"
+    diagnostic = cli(sdk, app, "check", fail=True)
+    assert reason in diagnostic and str(board) in diagnostic, diagnostic
+    assert cli(sdk, app, "build", fail=True) == diagnostic
+    for binary in ("naxus", "naxus-editor"):
+        result = subprocess.run([sdk / "bin" / binary, "editor", app / "main.nx", "diagnostics",
+                                 "0", board, board], cwd=app, capture_output=True, text=True, timeout=15)
+        assert result.returncode == 1 and reason in result.stdout, result
+    state.write_text(original)
+    board.write_text(source)
+    cli(sdk, app, "check")
+
+
 def main(sdk):
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
         app = root / "app"
         shutil.copytree(FIXTURE, app, ignore=shutil.ignore_patterns("out", ".naxus"))
+        inherited_scope(sdk, app)
         for profile, flags in PROFILES:
             cli(sdk, app, "build", *flags)
             js = (app / "out" / profile / "main.mjs").read_bytes()

@@ -1,11 +1,11 @@
 import { Cache } from "./cache.nx";
 import { Editor } from "./editor.nx";
-import { ActionBar } from "./action-bar.nx";
+import { RowBase } from "./row-base.nx";
 import { Store } from '@naxus/store/store';
 import { PulseState } from './pulse-state.nx';
 
 @Component({ selector: "app-row", templateUrl: "./row.html" })
-class Row implements Editor {
+class Row extends RowBase implements Editor {
   @Input({ required: true })
   side: string;
   @Input({ required: true })
@@ -19,16 +19,19 @@ class Row implements Editor {
   count: int = 0;
   initialized: boolean = false;
 
-  constructor(private bar: ActionBar, private store: Store<PulseState>) {}
+  constructor(private store: Store<PulseState>) {}
 
   onChanges(): void { this.draft = this.name; }
 
-  onInit(): void {
+  override onInit(): void {
+    if (this.ready) { console.log("unexpected automatic onInit"); }
+    super.onInit();
+    if (this.ready == false) { console.log("missing explicit base onInit"); }
     console.log("+" + this.side + this.name);
     this.store.select(PulseState.current).subscribe(this, value => this.record(value));
   }
 
-  onDestroy(): void { console.log("-" + this.side + this.name); }
+  override onDestroy(): void { console.log("-" + this.side + this.name); }
 
   record(value: int): void {
     if (this.initialized) {
@@ -46,7 +49,7 @@ class Row implements Editor {
     this.cache.add(value);
     this.picks = this.picks + 1;
     if (this.cache.total() != this.picks + 4) { console.log("unexpected shared cache"); }
-    let selected = this.bar.apply(this, value);
+    let selected = this.select(this, value);
     console.log("pick" + this.side + value);
     this.picked.emit(selected);
   }

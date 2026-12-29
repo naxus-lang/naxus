@@ -1,4 +1,6 @@
 import { RouteChecks } from '../routing/route-checks.nx';
+import { ScopeDependencies } from '../semantic/di/scope-dependencies.nx';
+import { InheritedMembers } from '../semantic/di/inherited-members.nx';
 import { StoreChecks } from '../store/store-checks.nx';
 import { SourceGraph } from '../source/source-graph.nx';
 import { Diagnostics } from '../diagnostic/diagnostics.nx';
@@ -10,7 +12,41 @@ import { ViewPlan } from './view-plan.nx';
 // Component scopes outlive run(). Resolve each constructor against the
 // component tree, before passing ordinary service bodies to the shared checker.
 class ViewScopes {
-  constructor(private routing: RouteChecks, private diagnostics: Diagnostics, private stores: StoreChecks) {}
+  constructor(private routing: RouteChecks, private diagnostics: Diagnostics, private stores: StoreChecks,
+      private dependenciesPlan: ScopeDependencies, private inherited: InheritedMembers) {}
+
+  prepare(g: SourceGraph): boolean {
+    let scopes = new List<string> {};
+    let origins = new List<int> {};
+    return this.dependenciesPlan.hierarchy(g, scopes, origins);
+  }
+
+  // A derived service keeps its own identity and inherits only the scope.
+  // Registration, selectors and HTML remain local to each component.
+  serviceScopes(g: SourceGraph, plan: ViewPlan): boolean {
+    for (let f = 0; f < g.size(); f = f + 1) {
+      let root = g.declarationRoot(f);
+      if (g.nodeAt(f, root).kind == NodeKind.Class) {
+        let key = plan.find(f);
+        for (let p = this.inherited.base(g, f); p >= 0; p = this.inherited.base(g, p)) {
+          let index = plan.find(p);
+          if (index >= 0) {
+            let ancestor = plan.item(index);
+            if (ancestor.component == false) {
+              if (ancestor.scope >= 0) {
+                if (key < 0) {
+                  plan.declare(new ViewType { file: f, name: g.wordAt(f, root), selector: "", scope: ancestor.scope, component: false });
+                  key = plan.find(f);
+                }
+                if (plan.item(key).scope != ancestor.scope) { return this.fail(g, f, root, "cannot change inherited DI scope"); }
+              }
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
 
   fail(g: SourceGraph, file: int, n: int, message: string): boolean {
     this.diagnostics.error(g, file, g.tokenAt(file, g.nodeAt(file, n).token).start, message);
@@ -272,6 +308,7 @@ class ViewScopes {
       if (this.stores.declare(g, f, plan) == false) { return false; }
       if (this.service(g, f, plan) == false) { return false; }
     }
+    if (this.serviceScopes(g, plan) == false) { return false; }
     if (this.guards(g, plan) == false) { return false; }
     for (let f = 0; f < g.size(); f = f + 1) {
       if (plan.host() >= 0) { if (this.routing.injections(g, f, plan) == false) { return false; } }

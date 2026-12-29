@@ -1,9 +1,7 @@
-import { Scoped } from '@naxus/di/scoped';
-import { BoardScope } from './board-scope.nx';
+import { ResponseScope } from './response-scope.nx';
 
 // Two outstanding requests, completed explicitly in the chosen order.
-@Scoped(BoardScope)
-class Responses {
+class Responses extends ResponseScope {
   private first = new Subject<int>();
   private second = new Subject<int>();
   private issued: int;

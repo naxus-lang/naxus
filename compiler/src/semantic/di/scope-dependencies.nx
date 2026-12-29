@@ -30,14 +30,11 @@ class ScopeDependencies {
     return "";
   }
 
-  check(graph: SourceGraph): boolean {
-    let scopes = new List<string> {};
-    let origins = new List<int> {};
+  // Templates and their injection plans need the effective members before
+  // component decorators are consumed. Validate contracts on the original
+  // declarations, then flatten the class chain once per analysis.
+  prepare(graph: SourceGraph, scopes: List<string>, origins: List<int>): boolean {
     let hierarchy = false;
-    for (let i = 0; i < graph.size(); i = i + 1) {
-      scopes.add(this.scope(graph, i));
-      origins.add(i);
-    }
     for (let f = 0; f < graph.size(); f = f + 1) {
       let decl = graph.nodeAt(f, this.contracts.root(graph, f));
       let check = decl.kind == NodeKind.Interface;
@@ -54,7 +51,6 @@ class ScopeDependencies {
       }
       if (check) { if (this.contracts.check(graph, f, scopes, origins) == false) { return false; } }
     }
-    // Even an unscoped application must validate the provider declaration.
     if (hierarchy) {
       let done = new List<int> {};
       for (let i = 0; i < graph.size(); i = i + 1) { done.add(0); }
@@ -62,7 +58,23 @@ class ScopeDependencies {
         if (this.inherited.expand(graph, f, done) == false) { return false; }
       }
     }
-    // Walk class members only, without copying every method body.
+    return true;
+  }
+
+  hierarchy(graph: SourceGraph, scopes: List<string>, origins: List<int>): boolean {
+    for (let i = 0; i < graph.size(); i = i + 1) {
+      scopes.add(this.scope(graph, i));
+      origins.add(i);
+    }
+    if (graph.componentCount() > 0) { return true; }
+    return this.prepare(graph, scopes, origins);
+  }
+
+  check(graph: SourceGraph): boolean {
+    let scopes = new List<string> {};
+    let origins = new List<int> {};
+    if (this.hierarchy(graph, scopes, origins) == false) { return false; }
+    // Even an unscoped application must validate the provider declaration.
     for (let file = 0; file < graph.size(); file = file + 1) {
       let root = graph.declarationRoot(file);
       if (graph.nodeAt(file, root).kind == NodeKind.Decorated) { root = graph.nodeAt(file, root).right; }

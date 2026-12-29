@@ -1,0 +1,61 @@
+import { Block } from './block.nx';
+import { Choice } from './choice.nx';
+
+class App {
+  make(input: Array<u8, 4096>, n: int): Block {
+    let local = input;
+    local[4095] = u8(n);
+    return new Block { size: n, data: local, lead: u8(42) };
+  }
+
+  read(input: Array<u8, 4096>, n: int): Choice {
+    if (n == 0) { return Choice.End; }
+    return Choice.Data(this.make(input, n));
+  }
+
+  bytes(n: int): Array<u8, 4096> {
+    let data = new Array<u8, 4096> {};
+    data[0] = u8(n);
+    return data;
+  }
+
+  run() {
+    let original = this.bytes(17);
+    let copy = original;
+    copy[0] = u8(19);
+    let first = this.read(original, 31);
+    original[0] = u8(23);
+    let second = this.read(copy, 37);
+    match (first) {
+      .End => { console.log("unexpected end"); }
+      .Data(block) => {
+        let data = block.data;
+        data[0] = u8(29);
+        console.log(int(block.lead));
+        console.log(int(block.data[0]));
+        console.log(int(block.data[4095]));
+        console.log(int(data[0]));
+        console.log(block.size);
+      }
+    }
+    match (second) {
+      .End => { console.log("unexpected end"); }
+      .Data(block) => { console.log(int(block.data[0])); console.log(int(block.data[4095])); }
+    }
+    match (this.read(copy, 0)) {
+      .End => { console.log("end"); }
+      .Data(block) => { console.log(block.size); }
+    }
+    console.log(int(original[0]));
+    console.log(int(copy[4095]));
+    let a = [11, 12, 13];
+    let b = a;
+    b[2] = 21;
+    console.log(a[2]);
+    console.log(b[2]);
+    let empty = new Array<u8, 0> {};
+    let other = empty;
+    console.log(other.length());
+    return 0.0;
+  }
+}

@@ -71,7 +71,7 @@ object MethodContract {
       return this.reject("unsupported object ownership transfer " + result);
     }
     if (table.simple(members, result)) { return 0; }
-    if (result.startsWith("Array:u8:")) { return 0; }
+    if (result.startsWith("Array:")) { return 0; }
     return this.reject("unsupported result " + result);
   }
 
@@ -103,6 +103,7 @@ object MethodContract {
         let supported = param.typeName.startsWith("Object:");
         if (param.typeName == "Map:string") { supported = true; }
         if (param.typeName == "Map:int") { supported = true; }
+        if (param.typeName.startsWith("Array:")) { supported = true; }
         if (supported == false) {
           if (table.simple(members, param.typeName) == false) { return this.reject("unsupported parameter " + param.typeName); }
         }

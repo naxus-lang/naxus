@@ -8,18 +8,21 @@ import { LoopHints } from './loop-hints.nx';
 import { FixedObservers } from './fixed-observers.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { RecordEmitter } from './record-emitter.nx';
+import { ArrayStorage } from './array-storage.nx';
 import { LlvmFormat } from './llvm-format.nx';
 import { CleanupEmitter } from './cleanup-emitter.nx';
 import { InstructionEmitter } from './instruction-emitter.nx';
 
 class FunctionEmitter {
-  constructor(private methodCode: MethodInstructions, private loops: LoopHints, private fixed: FixedObservers, private records: RecordEmitter, private format: LlvmFormat, private cleanup: CleanupEmitter, private instructions: InstructionEmitter, private workers: WorkerBody, private writer: ModuleWriter, private events: LocalEvents, private groups: EventGroup) {}
+  constructor(private methodCode: MethodInstructions, private loops: LoopHints, private fixed: FixedObservers, private records: RecordEmitter, private arrays: ArrayStorage, private format: LlvmFormat, private cleanup: CleanupEmitter, private instructions: InstructionEmitter, private workers: WorkerBody, private writer: ModuleWriter, private events: LocalEvents, private groups: EventGroup) {}
 
   // Emit one method after all of its storage and unwind paths are known.
   method(batch: MethodOutput, deferred: boolean, values: List<CheckedValue>, methodStart: int, i: int, id: string, ty: string, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>, borrowedReturns: List<int>, scheduled: boolean, methodCleanup: string, methodUnwind: string, request: boolean, threads: boolean): string {
     let value = values[i];
     let piece = "";
-    if (ty != "void") { piece = piece + "%answer = alloca " + ty + " "; }
+    if (ty != "void") {
+      if (this.arrays.output(values, rows, methodStart, value.typeName) == false) { piece = piece + "%answer = alloca " + ty + " "; }
+    }
     let directResult = false;
     let freshText = false;
     if (value.typeName == "string") {
@@ -51,7 +54,12 @@ class FunctionEmitter {
     let piece = "";
     if (ty == "void") {
       piece = piece + methodCleanup + "ret void propagate: " + methodUnwind + "ret void ";
-    } else {
+    }
+    if (this.arrays.output(values, rows, methodStart, value.typeName)) {
+      piece = this.arrays.store(values, operands, rows, value.right, i, "%answer");
+      piece = piece + "br label %return return: " + methodCleanup + "ret ptr %answer propagate: " + methodUnwind + "ret ptr null ";
+    }
+    if (piece == "") {
       if (freshText) {
         // The fallthrough owns the final expression. Earlier returns
         // enter %return and must still duplicate their borrowed values.
@@ -74,7 +82,7 @@ class FunctionEmitter {
       }
       if (value.typeName.startsWith("Array:")) {
         let array = this.format.arrayType(value.typeName);
-        piece = piece + "%copy = load " + array + ", ptr %value store " + array + " %copy, ptr %output ";
+        piece = piece + this.arrays.copy(array, "%output", "%value");
         result = "%output";
       }
       let borrowedResult = false;

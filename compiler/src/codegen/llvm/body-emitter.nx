@@ -21,6 +21,7 @@ import { BinaryOp } from '../../ir/binary-op.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { RecordEmitter } from './record-emitter.nx';
 import { Literals } from './literals.nx';
+import { ArrayStorage } from './array-storage.nx';
 import { LlvmFormat } from './llvm-format.nx';
 import { RuntimeDeclarations } from './runtime-declarations.nx';
 import { CleanupEmitter } from './cleanup-emitter.nx';
@@ -30,7 +31,7 @@ import { EventGroup } from './event-group.nx';
 import { EventStep } from './event-step.nx';
 
 class BodyEmitter {
-  constructor(private preamble: ModuleHeader, private storage: SlotEmitter, private functions: FunctionEmitter, private eligibility: BodyEligibility, private locals: LocalValues, private loops: LoopHints, private fixed: FixedObservers, private scoped: ScopedObservers, private foreign: ForeignEmitter, private json: JsonDecoder, private records: RecordEmitter, private literals: Literals, private format: LlvmFormat, private runtime: RuntimeDeclarations, private cleanup: CleanupEmitter, private instructions: InstructionEmitter, private writer: ModuleWriter, private events: LocalEvents, private preparation: BodyPreparation, private timers: TimerEvents, private groups: EventGroup, private step: EventStep, private ends: TerminalEvents, private queues: StreamQueue) {}
+  constructor(private preamble: ModuleHeader, private storage: SlotEmitter, private functions: FunctionEmitter, private eligibility: BodyEligibility, private locals: LocalValues, private loops: LoopHints, private fixed: FixedObservers, private scoped: ScopedObservers, private foreign: ForeignEmitter, private json: JsonDecoder, private records: RecordEmitter, private literals: Literals, private arrays: ArrayStorage, private format: LlvmFormat, private runtime: RuntimeDeclarations, private cleanup: CleanupEmitter, private instructions: InstructionEmitter, private writer: ModuleWriter, private events: LocalEvents, private preparation: BodyPreparation, private timers: TimerEvents, private groups: EventGroup, private step: EventStep, private ends: TerminalEvents, private queues: StreamQueue) {}
 
   emit(values: List<CheckedValue>, root: int): string {
     return this.instrumented(values, root, false);
@@ -61,6 +62,8 @@ class BodyEmitter {
     let halfUp = false;
     let ioError = false;
     let rowLists = false;
+    let arrayValues = false;
+    let arrayTransfers = false;
     let timedEvents = false;
     let eventChild = false;
     let stackChild = false;
@@ -81,6 +84,14 @@ class BodyEmitter {
         if (seen == false) { rows.add(marker); }
       }
       if (values[j].op.startsWith("event:")) { timedEvents = true; }
+      if (values[j].typeName.startsWith("Array:")) {
+        arrayValues = true;
+        if (values[j].op == "array") { arrayTransfers = true; }
+        if (values[j].op == "finish") { arrayTransfers = true; }
+        if (values[j].op == "local") {
+          if (values[values[j].left].op == "load") { arrayTransfers = true; }
+        }
+      }
       if (values[j].op == "raise") { ioError = true; }
       if (values[j].op.startsWith("c:")) { external = true; }
       if (values[j].op.startsWith("native:")) { external = true; }
@@ -92,6 +103,8 @@ class BodyEmitter {
     }
     let dropFields = new List<CheckedValue> {};
     let definitions = this.preparation.layouts(values, rows, dropFields, rowLists);
+    let arrayBuffers = false;
+    if (arrayValues) { arrayBuffers = this.arrays.plan(values, rows, parts); }
     definitions = definitions + this.cleanup.ownedFields(dropFields, rows);
     let operands = new List<string> {};
     let header = "";
@@ -389,6 +402,10 @@ class BodyEmitter {
           let ty = this.format.typeName(value.typeName, rows);
           if (this.records.owns(rows, value.typeName)) { parameters = parameters + ", ptr %recordOut"; }
           if (value.typeName.startsWith("Array:")) { parameters = parameters + ", ptr %output"; }
+          if (this.arrays.output(values, rows, methodStart, value.typeName)) {
+            parameters = parameters + ", ptr %answer";
+            ty = "ptr";
+          }
           let piece = "";
           if (eventChild) {
             if (methodCleanup != "") { return ""; }
@@ -755,6 +772,18 @@ class BodyEmitter {
             frame.reserve(slotParts, methodStart, output);
           }
         }
+        if (arrayBuffers) {
+          let reserve = false;
+          if (op == "row") { reserve = true; }
+          if (op == "pack") { reserve = true; }
+          if (op == "variant") { reserve = true; }
+          if (invoke) { reserve = this.arrays.contains(rows, "out:" + op.substring(7, op.length())); }
+          if (reserve) {
+            if (this.arrays.buffered(rows, value.typeName)) {
+              frame.reserve(slotParts, methodStart, "%buffer" + id + " = alloca " + this.format.typeName(value.typeName, rows) + " ");
+            }
+          }
+        }
         let buffer = false;
         if (op == "array") { buffer = true; }
         if (op == "native:nx_io_read") { buffer = true; }
@@ -848,6 +877,10 @@ class BodyEmitter {
     if (checkUtf8) { header = header + "declare i32 @naxus_valid_utf8(ptr, i64) "; }
     header = header + this.preamble.errorSlots(objects, frame, catches.blocks(), logsInt, ioError, console);
     header = header + this.preamble.tools(tests, coverage, backend);
+    if (arrayBuffers) { arrayTransfers = true; }
+    if (arrayTransfers) {
+      definitions = definitions + "declare void @llvm.memmove.p0.p0.i64(ptr, ptr, i64, i1 immarg) declare void @llvm.memset.p0.i64(ptr, i8, i64, i1 immarg) ";
+    }
     if (smallInteger) { definitions = definitions + this.runtime.decimalInteger(); }
     if (halfUp) { definitions = definitions + this.runtime.decimalHalfUp(); }
     header = header + this.preamble.libraries(decimalRuntime, decoding, strings, floatInt, maps, kv);

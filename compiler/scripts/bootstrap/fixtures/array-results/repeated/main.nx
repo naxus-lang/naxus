@@ -1,0 +1,29 @@
+import { Files } from '@naxus/io/files';
+
+class App {
+  constructor(private files: Files) {}
+
+  run() {
+    let reader = this.files.openRead("packet.bin");
+    let first = reader.read();
+    let last = reader.read();
+    match (reader.read()) {
+      .Data(chunk) => { console.log(chunk.size); }
+      .Eof => { console.log("eof"); }
+    }
+    match (reader.read()) {
+      .Data(chunk) => { console.log(chunk.size); }
+      .Eof => { console.log("eof"); }
+    }
+    reader.close();
+    match (first) {
+      .Data(chunk) => { console.log(int(chunk.data[0])); console.log(int(chunk.data[4095])); }
+      .Eof => { console.log("empty"); }
+    }
+    match (last) {
+      .Data(chunk) => { console.log(int(chunk.data[0])); console.log(int(chunk.data[1])); }
+      .Eof => { console.log("empty"); }
+    }
+    return 0.0;
+  }
+}

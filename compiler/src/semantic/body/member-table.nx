@@ -297,6 +297,7 @@ object MemberTable {
     if (op == "region:list") { return false; }
     if (op == "native:nx_io_read") { return false; }
     if (op == "native:nx_io_encoded") { return false; }
+    if (kind.startsWith("Array:")) { return false; }
     return true;
   }
 

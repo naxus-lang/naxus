@@ -293,10 +293,18 @@ class Layouts {
               if (item.left >= 0) {
                 let ty = this.bindings.typeName(source, tokens, nodes, item.left);
                 if (ty != "string") {
-                  if (ty != "ByteChunk") {
+                  let file = graph.importedFile(binding.target, ty);
+                  let record = false;
+                  if (file >= 0) {
+                    let declaration = graph.nodeAt(file, graph.declarationRoot(file));
+                    if (declaration.kind == NodeKind.Decorated) { declaration = graph.nodeAt(file, declaration.right); }
+                    if (declaration.kind == NodeKind.Struct) { record = true; }
+                  }
+                  if (record == false) {
                     this.diagnostics.error(graph, binding.target, key.start, "unsupported enum payload " + owner + "." + name);
                     return false;
                   }
+                  ty = graph.symbol(binding.target, ty);
                 }
                 if (payload != "") {
                   this.diagnostics.error(graph, binding.target, key.start, "multiple payload variants " + owner);
@@ -384,6 +392,25 @@ class Layouts {
             }
             members.add(new Member { owner: owner, name: name, typeName: kind, position: position });
             position = position + 1;
+          }
+        }
+        // Keep variant slots contiguous. Resolve the payload in its defining
+        // module and require plain copyable fields, including inline arrays.
+        if (payload != "") {
+          if (payload != "payload:string") {
+            let record = payload.substring(8, payload.length());
+            if (this.classify(members, record, "|") < 0) {
+              for (let e = graph.firstImport(binding.target); e >= 0; e = graph.nextImport(e)) {
+                let edge = graph.edge(e);
+                if (graph.declaration(edge.declaration).name == record) {
+                  if (this.imported(graph, edge, members) == false) { return false; }
+                }
+              }
+            }
+            if (this.classify(members, record, "|") != 0) {
+              this.diagnostics.error(graph, binding.target, tokens[nodes[root].token].start, "unsupported enum payload " + owner + " (" + record + ")");
+              return false;
+            }
           }
         }
         if (nodes[root].kind == NodeKind.Struct) {
@@ -514,7 +541,9 @@ class Layouts {
         if (ty == "") { return -1; }
         if (ty.startsWith("payload:")) { return -1; }
         if (result < 0) { result = 0; }
-        if (this.plain(ty) == false) {
+        let scalar = this.plain(ty);
+        if (ty.startsWith("Array:u8:")) { scalar = true; }
+        if (scalar == false) {
           let list = ty.startsWith("List:");
           if (list) { result = 2; ty = ty.substring(5, ty.length()); }
           if (ty == "string") { if (result < 1) { result = 1; } }

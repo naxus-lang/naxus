@@ -48,6 +48,15 @@ and [CatchHandlers](catch-handlers.nx) collects dispatch labels with their bodie
 [NumericEmitter](numeric-emitter.nx) handles numeric instructions and atomics.
 [RuntimeCalls](runtime-calls.nx) lowers calls to the runtime.
 
+[ArrayStorage](array-storage.nx) follows inline array fields through plain
+records and enum payloads. Local methods write these results into caller
+storage. Imported calls and public forwarders keep their original signatures.
+Constructors and projections use typed field addresses and bulk transfers.
+LLVM computes the extent from the storage type, including padding. A fresh
+array can become a local directly. A binding copied from another local or a
+read-only parameter needs its own storage. The [array result tests](../../../scripts/bootstrap/test-array-results.py)
+check independent values, read failures and native code growth on macOS.
+
 For unsplit modules above 512 values, [Literals](literals.nx) can reuse an earlier
 immutable global. The cache is local to this module. It compares the entire
 spelling on every hit, so a collision only costs an extra definition.

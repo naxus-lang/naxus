@@ -1,0 +1,16 @@
+import { Files } from '@naxus/io/files';
+
+class App {
+  constructor(private files: Files) {}
+
+  run() {
+    let reader = this.files.openRead("packet.bin");
+    let first = reader.read();
+    match (first) {
+      .Data(chunk) => { console.log(chunk.size); }
+      .Eof => { console.log("eof"); }
+    }
+    reader.close();
+    return 0.0;
+  }
+}

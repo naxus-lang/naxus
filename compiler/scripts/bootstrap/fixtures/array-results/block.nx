@@ -1,0 +1,8 @@
+import { Align } from '@naxus/memory/align';
+
+@Align(16)
+struct Block {
+  lead: u8;
+  data: Array<u8, 4096>;
+  size: int;
+}

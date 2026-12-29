@@ -13,6 +13,11 @@ class SlotEmitter {
   local(values: List<CheckedValue>, slotParts: List<string>, rows: List<string>, value: CheckedValue, methodStart: int, i: int, id: string, name: string, op: string, frame: FramePlan): boolean {
     let owned = false;
     let storage = name + " = alloca " + this.format.typeName(value.typeName, rows) + " ";
+    if (value.typeName.startsWith("Array:")) {
+      if (values[value.left].op == "load") {
+        storage = storage + "%snapshot" + id + " = alloca " + this.format.arrayType(value.typeName) + " ";
+      }
+    }
     if (this.records.owns(rows, value.typeName)) {
       if (values[value.left].op == "parameter") {
         if (this.records.moves(rows, value.typeName)) {

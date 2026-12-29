@@ -1,0 +1,3 @@
+import { Block } from './block.nx';
+
+enum Choice { End; Data(Block); }

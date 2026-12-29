@@ -95,7 +95,26 @@ object LocalScope {
     return -1;
   }
 
+  arrayParameter(storage: int, out: List<CheckedValue>): boolean {
+    let slot = storage;
+    if (out[slot].op == "address") {
+      let base = out[slot].left;
+      if (out[base].op != "load") { return false; }
+      slot = out[base].left;
+    }
+    if (out[slot].op != "local") { return false; }
+    if (out[slot].typeName.startsWith("Array:") == false) { return false; }
+    if (out[out[slot].left].op == "parameter") { return true; }
+    return false;
+  }
+
   borrow(storage: int, write: boolean, site: int, nodes: List<Node>, syntax: BodySyntax, out: List<CheckedValue>): boolean {
+    if (write) {
+      if (this.arrayParameter(storage, out)) {
+        syntax.fail(nodes, site, "array parameter is read-only");
+        return false;
+      }
+    }
     for (let i = this.active - 1; i >= 0; i = i - 1) {
       if (i < this.genericBase) { return true; }
       let local = this.locals[i];

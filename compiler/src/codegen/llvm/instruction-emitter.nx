@@ -4,13 +4,14 @@ import { RuntimeCalls } from './runtime-calls.nx';
 import { ForeignEmitter } from './foreign-emitter.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { RecordEmitter } from './record-emitter.nx';
+import { ArrayStorage } from './array-storage.nx';
 import { LlvmFormat } from './llvm-format.nx';
 import { CleanupEmitter } from './cleanup-emitter.nx';
 import { WorkerEmitter } from './worker-emitter.nx';
 import { CallEmitter } from './call-emitter.nx';
 
 class InstructionEmitter {
-  constructor(private flow: ControlEmitter, private services: RuntimeCalls, private numeric: NumericEmitter, private foreign: ForeignEmitter, private workers: WorkerEmitter, private records: RecordEmitter, private format: LlvmFormat, private cleanup: CleanupEmitter, private calls: CallEmitter) {}
+  constructor(private flow: ControlEmitter, private services: RuntimeCalls, private numeric: NumericEmitter, private foreign: ForeignEmitter, private workers: WorkerEmitter, private records: RecordEmitter, private arrays: ArrayStorage, private format: LlvmFormat, private cleanup: CleanupEmitter, private calls: CallEmitter) {}
 
   threadRuntime(batch: boolean): string { return this.workers.runtime(batch); }
 
@@ -38,6 +39,7 @@ class InstructionEmitter {
     if (op.startsWith("json key:")) { return ""; }
     if (op == "row") {
       let row = values[index].typeName;
+      if (this.arrays.buffered(rows, row)) { return this.arrays.zero(this.format.typeName(row, rows), this.arrays.root(values, index)); }
       if (this.records.moves(rows, row)) {
         let slot = this.records.owner(values, index, operands);
         return "call void @drop." + row + "(ptr " + slot + ") " + this.records.disown(values, index, operands);
@@ -124,6 +126,9 @@ class InstructionEmitter {
     let kind = this.format.typeName(v.typeName, rows);
     let source = values[v.left].typeName;
     if (op == "return") {
+      if (this.arrays.buffered(rows, v.typeName)) {
+        return this.arrays.store(values, operands, rows, v.left, index, "%answer") + "br label %return dead" + id + ": ";
+      }
       let move = "";
       if (this.records.owns(rows, v.typeName)) {
         if (this.records.moves(rows, v.typeName)) { move = this.records.disown(values, v.left, operands); }
@@ -138,6 +143,13 @@ class InstructionEmitter {
     if (op == "different") { return "%same" + id + " = call double @naxus_string_eq(ptr " + a + ", ptr " + operands[v.right] + ") " + assign + "fsub double 1.0, %same" + id + " "; }
     if (op == "object address") { return assign + "getelementptr i64, ptr " + a + ", i64 " + this.format.id(v.right) + " "; }
     if (op == "local") {
+      if (v.typeName.startsWith("Array:")) {
+        if (values[v.left].op == "load") {
+          let slot = "%snapshot" + id;
+          return this.arrays.copy(this.format.arrayType(v.typeName), slot, a) + "store ptr " + slot + ", ptr " + name + " ";
+        }
+      }
+      if (this.arrays.buffered(rows, v.typeName)) { return this.arrays.store(values, operands, rows, v.left, index, name); }
       if (this.records.owns(rows, v.typeName)) {
         if (this.records.moves(rows, v.typeName)) {
           let store = "store " + kind + " " + a + ", ptr " + name + " ";
@@ -159,6 +171,15 @@ class InstructionEmitter {
       return "store " + kind + " " + a + ", ptr " + name + " ";
     }
     if (op == "extract") {
+      if (this.arrays.buffered(rows, source)) {
+        let address = this.arrays.address(values, operands, rows, v.left, index);
+        if (address != "") {
+          let ptr = "%field" + id;
+          let get = ptr + " = getelementptr " + this.format.typeName(source, rows) + ", ptr " + address + ", i32 0, i32 " + this.format.id(v.right) + " ";
+          if (v.typeName.startsWith("Array:")) { return get + this.arrays.copy(this.format.arrayType(v.typeName), name, ptr); }
+          return get + assign + "load " + kind + ", ptr " + ptr + " ";
+        }
+      }
       let extract = "extractvalue " + this.format.typeName(source, rows) + " " + a + ", " + this.format.id(v.right) + " ";
       if (v.typeName.startsWith("Array:")) {
         return "%field" + id + " = " + extract + "store " + this.format.arrayType(v.typeName) + " %field" + id + ", ptr " + name + " ";
@@ -298,6 +319,10 @@ class InstructionEmitter {
     }
     if (op == "variant") {
       let ty = this.format.typeName(v.typeName, rows);
+      if (this.arrays.buffered(rows, v.typeName)) {
+        let dest = this.arrays.root(values, index);
+        return this.arrays.zero(ty, dest) + "store i64 " + this.format.id(v.left) + ", ptr " + dest + " " + assign + "load " + ty + ", ptr " + dest + " ";
+      }
       if (ty.startsWith("%row.")) { return assign + "insertvalue " + ty + " zeroinitializer, i64 " + this.format.id(v.left) + ", 0 "; }
       return "";
     }
@@ -330,7 +355,7 @@ class InstructionEmitter {
       let previous = this.cleanup.dropList(element, release, id, "old");
       return previous + assign + "call ptr " + create + "() store ptr " + name + ", ptr %owned" + id + " %ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom");
     }
-    if (op == "array") { return "store " + this.format.arrayType(v.typeName) + " zeroinitializer, ptr " + name + " "; }
+    if (op == "array") { return this.arrays.zero(this.format.arrayType(v.typeName), name); }
     let a = operands[v.left];
     let kind = this.format.typeName(v.typeName, rows);
     let source = values[v.left].typeName;
@@ -348,6 +373,13 @@ class InstructionEmitter {
     if (op == "slice size") { return assign + "extractvalue { ptr, i64 } " + a + ", 1 "; }
     if (op == "cast") { return assign + this.numeric.cast(source, this.format.typeName(source, rows), kind, a); }
     if (op == "pack") {
+      if (this.arrays.buffered(rows, v.typeName)) {
+        let dest = this.arrays.root(values, index);
+        let slot = "%payload" + id;
+        let tag = "store i64 " + this.format.id(v.right) + ", ptr " + dest + " ";
+        let get = slot + " = getelementptr " + kind + ", ptr " + dest + ", i32 0, i32 1 ";
+        return tag + get + this.arrays.store(values, operands, rows, v.left, index, slot) + assign + "load " + kind + ", ptr " + dest + " ";
+      }
       return "%tag" + id + " = insertvalue " + kind + " zeroinitializer, i64 " + this.format.id(v.right) + ", 0 " + assign + "insertvalue " + kind + " %tag" + id + ", " + this.format.typeName(source, rows) + " " + a + ", 1 ";
     }
     if (op == "slice") {
@@ -472,6 +504,12 @@ class InstructionEmitter {
     if (op == "insert") {
       let field = values[v.left];
       let ty = values[v.right].typeName;
+      if (this.arrays.buffered(rows, v.typeName)) {
+        let dest = this.arrays.root(values, index);
+        let slot = "%field" + id;
+        let get = slot + " = getelementptr " + kind + ", ptr " + dest + ", i32 0, i32 " + this.format.id(field.right) + " ";
+        return get + this.arrays.store(values, operands, rows, v.right, index, slot) + assign + "load " + kind + ", ptr " + dest + " ";
+      }
       if (this.records.moves(rows, v.typeName)) {
         let row = this.records.owner(values, index, operands);
         let slot = "%field" + id;
@@ -518,8 +556,18 @@ class InstructionEmitter {
     if (this.records.owns(rows, v.typeName)) { arguments = arguments + ", ptr %resultRow" + id; }
     if (v.typeName.startsWith("Array:")) { arguments = arguments + ", ptr %output" + id; }
     let lhs = assign;
+    let materialize = "";
+    if (this.arrays.buffered(rows, v.typeName)) {
+      if (this.arrays.contains(rows, "out:" + method)) {
+        arguments = arguments + ", ptr %buffer" + id;
+        lhs = "";
+        materialize = assign + "load " + kind + ", ptr %buffer" + id + " ";
+        kind = "ptr";
+      }
+    }
     if (kind == "void") { lhs = ""; }
     let call = lhs + "call " + kind + " @" + this.format.symbol(method) + "(ptr " + a + arguments + ", ptr %failed) %threw" + id + " = load i1, ptr %failed br i1 %threw" + id + ", label %propagate, label %next" + id + " next" + id + ": ";
+    call = call + materialize;
     if (this.format.stringVariant(rows, v.typeName)) {
       call = call + "%line" + id + " = extractvalue " + kind + " " + name + ", 1 " + this.cleanup.replaceString("%saved" + id, "%line" + id);
     }

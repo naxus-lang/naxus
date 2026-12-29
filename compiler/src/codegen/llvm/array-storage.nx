@@ -1,0 +1,155 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { ValueStorage } from '../../ir/value-storage.nx';
+import { LlvmFormat } from './llvm-format.nx';
+
+// The LLVM row type is also the storage type. Only plain aggregates can
+// take this path. Owned fields still need RecordEmitter's copy/drop logic.
+class ArrayStorage {
+  constructor(private storage: ValueStorage, private format: LlvmFormat) {}
+
+  contains(rows: List<string>, key: string): boolean {
+    for (let i = rows.length() - 1; i >= 0; i = i - 1) {
+      if (rows[i] == key) { return true; }
+    }
+    return false;
+  }
+
+  buffered(rows: List<string>, kind: string): boolean {
+    if (rows.length() == 0) { return false; }
+    if (kind == "int") { return false; }
+    if (kind == "string") { return false; }
+    if (kind == "double") { return false; }
+    if (kind == "boolean") { return false; }
+    if (kind == "void") { return false; }
+    return this.contains(rows, "buffer:" + kind);
+  }
+
+  embedded(rows: List<string>, layout: string): boolean {
+    if (layout.startsWith("payload:")) { return this.buffered(rows, layout.substring(8, layout.length())); }
+    for (let i = 7; i < layout.length(); ) {
+      let end = this.storage.end(layout, i);
+      let field = layout.substring(i, end);
+      if (field.startsWith("a")) { return true; }
+      if (this.storage.nested(field)) {
+        if (this.buffered(rows, layout.substring(i + 1, end - 1))) { return true; }
+      }
+      i = end;
+    }
+    return false;
+  }
+
+  // Layouts need not be topologically sorted. Resolve embedded rows and
+  // enum payloads before selecting caller storage for local definitions.
+  plan(values: List<CheckedValue>, destination: List<string>, exports: List<string>): boolean {
+    let rows = new List<string> {};
+    let layouts = new List<int> {};
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].op.startsWith("inline:")) { layouts.add(i); }
+      if (values[i].op.startsWith("payload:")) { layouts.add(i); }
+    }
+    let changed = true;
+    for (; changed; ) {
+      changed = false;
+      for (let i = 0; i < layouts.length(); i = i + 1) {
+        let v = values[layouts[i]];
+        if (this.buffered(rows, v.typeName) == false) {
+          if (this.embedded(rows, v.op)) {
+            rows.add("buffer:" + v.typeName);
+            changed = true;
+          }
+        }
+      }
+    }
+    if (rows.length() == 0) { return false; }
+    // An imported type can bring in constructors that have no consumers.
+    // Do not create frames and transfers for those unused definitions.
+    let used = false;
+    for (let i = 0; i < values.length(); i = i + 1) {
+      let op = values[i].op;
+      if (op == "extract") {
+        if (this.buffered(rows, values[values[i].left].typeName)) { used = true; }
+      }
+      if (op.startsWith("invoke:")) {
+        if (this.buffered(rows, values[i].typeName)) { used = true; }
+      }
+      // Imported methods, public forwarding symbols and FFI retain their ABI.
+      if (op == "finish") {
+        if (this.buffered(rows, values[i].typeName)) {
+          let symbol = values[values[i].left].op;
+          if (this.contains(exports, symbol) == false) { rows.add("out:" + symbol.substring(7, symbol.length())); }
+        }
+      }
+    }
+    if (used == false) { return false; }
+    for (let i = 0; i < rows.length(); i = i + 1) { destination.add(rows[i]); }
+    return true;
+  }
+
+  output(values: List<CheckedValue>, rows: List<string>, method: int, kind: string): boolean {
+    if (this.buffered(rows, kind) == false) { return false; }
+    let symbol = values[method].op;
+    return this.contains(rows, "out:" + symbol.substring(7, symbol.length()));
+  }
+
+  copy(ty: string, dest: string, source: string): string {
+    let bytes = "ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64)";
+    return "call void @llvm.memmove.p0.p0.i64(ptr " + dest + ", ptr " + source + ", i64 " + bytes + ", i1 false) ";
+  }
+
+  zero(ty: string, dest: string): string {
+    let bytes = "ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64)";
+    return "call void @llvm.memset.p0.i64(ptr " + dest + ", i8 0, i64 " + bytes + ", i1 false) ";
+  }
+
+  // Insertions form one chain rooted in a fresh constructor. Its slot,
+  // like a call result, is reserved in the frame, never inside a loop.
+  root(values: List<CheckedValue>, index: int): string {
+    let at = index;
+    for (; values[at].op == "insert"; ) { at = values[values[at].left].left; }
+    return "%buffer" + this.format.id(at);
+  }
+
+  // A load separated from its consumer by a possible mutation must
+  // preserve the original SSA snapshot.
+  address(values: List<CheckedValue>, operands: List<string>, rows: List<string>, at: int, use: int): string {
+    let op = values[at].op;
+    if (op == "insert") { return this.root(values, at); }
+    if (op == "variant") { return this.root(values, at); }
+    if (op == "pack") { return this.root(values, at); }
+    if (op.startsWith("invoke:")) {
+      if (this.contains(rows, "out:" + op.substring(7, op.length()))) { return this.root(values, at); }
+    }
+    if (op == "load") {
+      // The tag test in a match separates a payload from the subject.
+      // Only a pure test may intervene when borrowing the original slot.
+      for (let i = at + 1; i < use; i = i + 1) {
+        let step = values[i].op;
+        if (step != "extract") {
+          if (step != "variant") {
+            if (step != "binary") { if (step != "if") { return ""; } }
+          }
+        }
+      }
+      return operands[values[at].left];
+    }
+    if (at + 1 == use) {
+      if (op == "extract") {
+        let parent = values[at].left;
+        if (this.buffered(rows, values[parent].typeName)) {
+          if (this.address(values, operands, rows, parent, at) != "") { return "%field" + this.format.id(at); }
+        }
+      }
+    }
+    return "";
+  }
+
+  store(values: List<CheckedValue>, operands: List<string>, rows: List<string>, at: int, use: int, dest: string): string {
+    let ty = this.format.layoutType(values[at].typeName, rows);
+    if (values[at].typeName.startsWith("Array:")) { return this.copy(ty, dest, operands[at]); }
+    if (this.buffered(rows, values[at].typeName)) {
+      let src = this.address(values, operands, rows, at, use);
+      if (src != "") { return this.copy(ty, dest, src); }
+    }
+    return "store " + ty + " " + operands[at] + ", ptr " + dest + " ";
+  }
+}

@@ -80,8 +80,9 @@ and selected regressions. Other over-rejections and diagnostic differences remai
 in the report. A successful survey does not certify full compatibility.
 
 Use `--filter numeric/overflow` to check the integer boundaries. The two negative cases
-require the historical Rust result and the exact current diagnostic for the
-[ADR 0048](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0048-fixed-width-numbers.md) range rules.
+require the historical Rust result and the exact current diagnostic under ADR 0048.
+An unconstrained literal must fit the signed default type. A magnitude above the
+`u64` maximum is invalid even with an explicit type.
 The report preserves the direct comparison in `rust_status` and records the current
 expectation separately. Strict mode still fails on these differences. The explicit
 `u64` case runs on all three compilers and compares both printed values.

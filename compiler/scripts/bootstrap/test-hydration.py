@@ -221,9 +221,21 @@ def scenario(root, linked, js, html):
                     assert ev('articleNode===find("article") && search===find("input")')
                 assert ev("liveForm() && !observers")
                 assert ev("probe()[1]") == int(linked)
+                if case in ("visible", "repair"):
+                    # Exercise both the claimed input and its replacement after repair.
+                    ev('window.model=find("form").nxGroup;window.field=model.controls[0];'
+                       'window.committed=field.value;window.savesBefore=probe()[6];'
+                       'model.disable();field.enable();find("form").requestSubmit()')
+                    assert ev('field.disabled && find("form input").disabled && probe()[6]===savesBefore')
+                    ev('field.disable();model.enable()')
+                    assert ev('field.disabled && find("form input").disabled && !model.failures')
+                    assert ev('field.value===committed && find("form input").value===committed')
                 ev('window.prior=find("form");window.stale=find("form input");window.n=probe()[6];'
                    'stale.value="変更";stale.dispatchEvent(new Event("input"));stop();'
                    'prior.dispatchEvent(new Event("submit"));window.late?.()')
+                if case in ("visible", "repair"):
+                    assert ev('field.disabled && !field.paint && !field.composing && !stale.disabled')
+                    assert ev('field.value===committed')
                 assert ev('probe().slice(0,4)') == [0, 0, 0, 0], (case, ev("probe()"))
                 assert ev("!observers && !prior.nxGroup && probe()[6]===n")
             print(case, "Store", linked, "OK", flush=True)

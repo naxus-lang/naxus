@@ -6,11 +6,14 @@ class NxControl {
     if (!group) this.current = initial;
     this.group = group;
     this.index = index;
-    this.dirty = this.touched = this.disabled = this.invalid = false;
+    this.dirty = this.touched = this.invalid = false;
+    this.ownDisabled = this.fixedDisabled = false;
     this.errors = [];
   }
   get value() { return this.group ? this.group.slots[this.index] : this.current; }
   get error() { return this.errors[0] ?? ""; }
+  get disabled() { return this.disabledWith(this.group?.disabled); }
+  disabledWith(parentDisabled) { return !!parentDisabled || this.ownDisabled || this.fixedDisabled; }
   get valid() { return !this.invalid && !this.disabled; }
   validate() {
     const value = this.value;
@@ -64,8 +67,13 @@ class NxControl {
   disable() { this.toggle(true); }
   enable() { this.toggle(false); }
   toggle(disabled) {
-    if (this.disabled === disabled) return;
-    this.disabled = disabled || !!this.fixedDisabled;
+    const previous = this.disabled;
+    this.ownDisabled = disabled;
+    this.refreshDisabled(previous);
+  }
+  refreshDisabled(previous) {
+    // A masked change is remembered, but does not interrupt the input adapter.
+    if (previous === this.disabled) return;
     this.validate();
     this.paint?.(true);
   }
@@ -97,19 +105,31 @@ class NxGroup {
       control.paint?.(true);
     }
   }
-  disable() { this.disabled = true; for (const control of this.controls) control.disable(); }
-  enable() { this.disabled = false; for (const control of this.controls) control.enable(); }
+  disable() { this.toggle(true); }
+  enable() { this.toggle(false); }
+  toggle(disabled) {
+    const previous = this.disabled;
+    if (previous === disabled) return;
+    this.disabled = disabled;
+    for (const control of this.controls) control.refreshDisabled(control.disabledWith(previous));
+  }
 }
 
 function nxControl(owner, node, control, index) {
   if (control.paint) throw Error("Control already bound");
   const key = typeof control.value === "boolean" ? "checked" : "value";
+  function syncBinding(fixedDisabled) {
+    const disabled = control.disabled, error = control.error;
+    control.fixedDisabled = fixedDisabled;
+    control.validate();
+    // A branch can bind after the component has rendered its status fields.
+    if (owner.component && (disabled !== control.disabled || error !== control.error))
+      nxInvalidate(owner.component);
+  }
   control.required = node.required;
   control.min = node.minLength ?? -1;
   control.max = node.maxLength ?? -1;
-  control.fixedDisabled = node.disabled;
-  control.disabled = control.group?.disabled || node.disabled || control.disabled;
-  control.validate();
+  syncBinding(!!node.disabled);
   const render = nxInput(owner, node, key, () => control.value, value => control.edit(value), control, index);
   control.paint = force => {
     nxProperty(node, "disabled", control.disabled, index, owner);
@@ -119,11 +139,9 @@ function nxControl(owner, node, control, index) {
   control.paint();
   owner.off.push(() => {
     control.paint = control.composing = null;
-    if (control.fixedDisabled) {
-      control.fixedDisabled = false;
-      control.disabled = !!control.group?.disabled;
-      control.validate();
-    }
+    // A reused node must expose its original attribute, not our last paint.
+    nxProperty(node, "disabled", control.fixedDisabled, index, owner);
+    if (control.fixedDisabled) syncBinding(false);
   });
 }
 

@@ -1,0 +1,29 @@
+import { Store } from '@naxus/store/store';
+import { ProfileState } from './profile-state.nx';
+import { Profile } from './profile.nx';
+
+@Component({ selector: "app-profile", templateUrl: "./profile.html" })
+class ProfileComponent {
+  profile: FormGroup<Profile> = new FormGroup<Profile>();
+  note: FormControl<string> = new FormControl<string>("初期値");
+  visible: boolean = true;
+  fixed: boolean = false;
+  saved: string = "";
+  saves: int = 0;
+
+  constructor(private store: Store<ProfileState>) {}
+
+  pause(): void { this.profile.disable(); }
+  resume(): void { this.profile.enable(); }
+  lock(): void { this.note.disable(); }
+  unlock(): void { this.note.enable(); }
+  hide(): void { this.visible = false; }
+  show(): void { this.visible = true; }
+  pin(): void { this.fixed = true; }
+  unpin(): void { this.fixed = false; }
+
+  save(value: Profile): void {
+    this.saves = this.saves + 1;
+    this.saved = value.name;
+  }
+}

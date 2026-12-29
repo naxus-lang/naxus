@@ -1,0 +1,29 @@
+<output id="status">{{ profile.disabled }} {{ profile.controls.name.disabled }} {{ profile.invalid }} {{ note.disabled }}</output>
+<output id="name-value">{{ profile.controls.name.value }}</output>
+<output id="note-value">{{ note.value }}</output>
+<form [formGroup]="profile" [storeForm]="ProfileState.editForm" (submit)="save($event)">
+  @if (visible) {
+    @if (fixed) {
+      <input formControlName="name" required disabled>
+    } @else {
+      <input formControlName="name" required>
+    }
+  }
+  <button type="submit" [disabled]="profile.invalid">保存</button>
+</form>
+@if (visible) {
+  @if (fixed) {
+    <textarea [formControl]="note" disabled></textarea>
+  } @else {
+    <textarea [formControl]="note"></textarea>
+  }
+}
+<output id="result">{{ saves }}:{{ saved }}</output>
+<button id="pause" (click)="pause()">停止</button>
+<button id="resume" (click)="resume()">再開</button>
+<button id="lock" (click)="lock()">メモを無効化</button>
+<button id="unlock" (click)="unlock()">メモを有効化</button>
+<button id="hide" (click)="hide()">非表示</button>
+<button id="show" (click)="show()">再表示</button>
+<button id="pin" (click)="pin()">固定属性あり</button>
+<button id="unpin" (click)="unpin()">固定属性なし</button>

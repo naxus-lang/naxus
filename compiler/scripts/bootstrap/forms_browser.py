@@ -1,9 +1,12 @@
 """Use identical HTML and submit handlers with a local and Store-backed model."""
 from pathlib import Path
+import runpy
 import shutil
+from tempfile import TemporaryDirectory
 from js_browser import PROFILES, cli
 
 EXAMPLE = Path(__file__).resolve().parents[2] / 'examples/forms'
+DISABLED = Path(__file__).parent / 'fixtures/forms-disabled'
 TRACE = """
 let dispatches = 0, external, snapshot, subscriber;
 const originalConnect = typeof nxConnect === 'function' && nxConnect;
@@ -23,6 +26,12 @@ nxGroup = (owner, node, group, save) => originalGroup(owner, node, group, value 
   save(value);
 });
 """
+
+
+def unlink_store(html, source):
+    html.write_text(html.read_text().replace(' [storeForm]="ProfileState.editForm"', ''))
+    source.write_text(''.join(line for line in source.read_text().splitlines(True)
+                              if 'Store' not in line and 'ProfileState' not in line))
 
 
 def verify(sdk, chrome, work, server, run):
@@ -64,9 +73,7 @@ def verify(sdk, chrome, work, server, run):
         path.write_text(original)
     for linked in (True, False):
         if not linked:
-            html.write_text(html.read_text().replace(' [storeForm]="ProfileState.editForm"', ''))
-            source.write_text(''.join(line for line in source.read_text().splitlines(True)
-                                      if 'Store' not in line and 'ProfileState' not in line))
+            unlink_store(html, source)
         previous = None
         for profile, flags in PROFILES:
             cli(sdk, work, 'build', *flags)
@@ -80,6 +87,7 @@ def verify(sdk, chrome, work, server, run):
             run(chrome, server, work, profile, 'Store forms' if linked else 'local forms',
                 action='if (!window.finished) throw Error("forms checks incomplete");',
                 before=TRACE, after=(folder / 'forms.test.js').read_text())
+    disabled(sdk, chrome, work.parent / "disabled", server, run)
     ime(sdk, chrome, work.parent / "ime")
     valid = html.read_text()
     for old, new, error in [
@@ -97,9 +105,91 @@ def verify(sdk, chrome, work, server, run):
     cli(sdk, work, 'check')
 
 
+def disabled(sdk, chrome, work, server, run):
+    shutil.copytree(EXAMPLE, work, ignore=shutil.ignore_patterns('out', '.naxus'))
+    folder = work / 'features/profile'
+    for name in ('profile-component.nx', 'profile.html'):
+        shutil.copyfile(DISABLED / name, folder / name)
+    for mode in ('Store', 'local'):
+        if mode == 'local':
+            unlink_store(folder / 'profile.html', folder / 'profile-component.nx')
+        cli(sdk, work, 'check')
+        for profile, flags in PROFILES:
+            cli(sdk, work, 'build', *flags)
+            js = (work / 'out' / profile / 'main.mjs').read_bytes()
+            assert (b'function nxConnect(' in js) == (mode == 'Store')
+            public_disabled(chrome, work, server, profile)
+            print(profile, mode, 'public disabled bindings passed')
+            run(chrome, server, work, profile, mode + ' internal disabled controls',
+                action='if (!window.finished) throw Error("disabled checks incomplete");',
+                before=TRACE, after=(DISABLED / 'runtime.test.js').read_text())
+            run(chrome, server, work, profile, mode + ' disabled ownership and lifetime',
+                action='if (!window.finished) throw Error("ownership checks incomplete");',
+                after=(DISABLED / 'structure.test.js').read_text())
+
+
+def public_disabled(chrome, work, server, profile):
+    # Serve the unmodified SDK output. Only the template and DOM are observable.
+    dev = runpy.run_path(str(Path(__file__).with_name('test-dev.py')))
+    page = (work / 'index.html').read_text().replace('/debug/', f'/{profile}/')
+    url = f'/out/{profile}/main.mjs'
+    server.files = {'/': ('text/html', page.encode()), url: ('text/javascript', (work / url[1:]).read_bytes())}
+    with TemporaryDirectory() as tmp, dev['tab'](chrome, tmp, f'http://127.0.0.1:{server.server_port}/',
+                                                commands=True) as (ev, command):
+        dev['until'](lambda: ev('!!document.querySelector("textarea")'))
+        ev('window.find = s => document.querySelector(s)')
+
+        def click(*ids):
+            for key in ids:
+                ev(f'find("#{key}").click()')
+
+        def state(parent, name, invalid, note):
+            expected = ' '.join(str(v).lower() for v in (parent, name, invalid, note))
+            actual = ev('[find("#status").textContent, find("input").disabled, '
+                        'find("button[type=submit]").disabled, find("textarea").disabled]')
+            assert actual == [expected, name, invalid, note], actual
+
+        def type_text(selector, text):
+            ev(f'find("{selector}").focus()')
+            assert ev(f'document.activeElement === find("{selector}")')
+            assert 'result' in command('Input.insertText', text=text)
+
+        state(False, False, True, False)
+        click('lock', 'pin', 'unpin')
+        state(False, False, True, True)
+        click('unlock', 'pin', 'lock', 'unpin', 'hide', 'show')
+        state(False, False, True, True)
+        ev('find("textarea").focus()')
+        assert ev('document.activeElement !== find("textarea") && find("#note-value").textContent === "初期値"')
+        click('unlock')
+        type_text('input', '東京')
+        click('pause', 'pause', 'hide', 'show')
+        state(True, True, False, False)
+        ev('find("input").focus(); find("form").requestSubmit()')
+        assert ev('document.activeElement !== find("input") && find("#result").textContent === "0:"')
+        click('pin', 'resume', 'resume', 'unlock')
+        state(False, True, False, True)
+        ev('find("form").requestSubmit()')
+        assert ev('find("#result").textContent === "1:東京" && find("#name-value").textContent === "東京"')
+        click('unpin')
+        state(False, False, False, False)
+        ev('find("input").select()')
+        type_text('input', '大阪')
+        assert ev('find("#name-value").textContent === "大阪"')
+        ev('find("input").select()')
+        assert 'result' in command('Input.imeSetComposition', text='おお', selectionStart=0, selectionEnd=2)
+        assert ev('find("input").value === "おお" && find("#name-value").textContent === "大阪"')
+        click('pause')
+        state(True, True, False, False)
+        assert ev('find("input").value === "大阪"')
+        click('resume', 'hide', 'show')
+        state(False, False, False, False)
+        ev('find("form").requestSubmit()')
+        assert ev('find("#result").textContent === "2:大阪"')
+
+
 def ime(sdk, chrome, work):
     # Exercise the real IME protocol on compiled, keyed child controls.
-    import runpy
     from store_browser import EXAMPLE as search
     dev = runpy.run_path(str(Path(__file__).with_name('test-dev.py')))
     shutil.copytree(search, work, ignore=shutil.ignore_patterns('out', '.naxus'))

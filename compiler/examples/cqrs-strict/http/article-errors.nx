@@ -2,7 +2,7 @@ import { PgError } from '@naxus/orm/pg-error';
 import { ArticleMissing } from '../article-missing.nx';
 import { DatabaseError } from '@naxus/cqrs/pg/database-error.nx';
 import { Interceptor } from '@naxus/di/interceptor';
-import { HttpResponse } from '@naxus/http/http-response';
+import { HttpResponse } from '@naxus/http';
 import { ArticleRejected } from '../article-rejected.nx';
 
 @Interceptor()

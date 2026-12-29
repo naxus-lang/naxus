@@ -1,6 +1,4 @@
-import { HttpRouter } from '@naxus/http/http-router';
-import { HttpRequest } from '@naxus/http/http-request';
-import { HttpResponse } from '@naxus/http/http-response';
+import { HttpRouter, HttpRequest, HttpResponse } from '@naxus/http';
 
 class ReportRouter {
   constructor(private standard: HttpRouter) {}

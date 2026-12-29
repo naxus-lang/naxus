@@ -30,17 +30,18 @@ class Application {
   }
 
   // Providers are evaluated before accepting a request, never in a worker.
-  httpOptionCall(g: SourceGraph, config: int, call: int, name: string): boolean {
+  optionCall(g: SourceGraph, config: int, call: int, name: string, path: string): boolean {
     if (call < 0) { return false; }
     if (g.nodeAt(config, call).kind != NodeKind.Invoke) { return false; }
     if (g.wordAt(config, call) != name) { return false; }
     let receiver = g.nodeAt(config, call).left;
+    if (receiver < 0) { return false; }
     if (g.nodeAt(config, receiver).kind != NodeKind.Field) { return false; }
     if (g.wordAt(config, g.nodeAt(config, receiver).left) != "this") { return false; }
     let ty = g.constructorType(config, g.wordAt(config, receiver));
     let origin = g.importedFile(config, ty);
     if (origin < 0) { return false; }
-    return g.path(origin).endsWith("/@naxus/http/http-options.nx");
+    return g.path(origin).endsWith("/@naxus/" + path);
   }
 
   httpOptions(g: SourceGraph, config: int, name: string, out: List<CheckedValue>): int {
@@ -49,11 +50,27 @@ class Application {
     let body = g.nodeAt(config, g.nodeAt(config, method).right).left;
     if (body < 0) { return -1; }
     let before = g.nodeAt(config, body).left;
+    // Lower the shared PgPoolSettings used by Pg.open/close through
+    // the same database setup and shutdown as the original provider.
+    if (before >= 0) {
+      let statement = g.nodeAt(config, before).right;
+      if (statement < 0) { return -1; }
+      let call = g.nodeAt(config, statement).left;
+      if (this.optionCall(g, config, call, "configure", "orm/async/pg-pool-settings.nx")) {
+        let fields = new List<string> {};
+        for (let p = g.nodeAt(config, call).right; p >= 0; p = g.nodeAt(config, p).left) {
+          fields.add(g.wordAt(config, g.nodeAt(config, p).right));
+        }
+        if (fields.length() != 4) { return -1; }
+        if (this.database(out, fields[3], fields[2], fields[1], fields[0]) < 0) { return -1; }
+        before = g.nodeAt(config, before).left;
+      }
+    }
     if (before >= 0) {
       let firstStmt = this.decl.single(g, config, before);
       if (firstStmt < 0) { return -1; }
       let bindCall = g.nodeAt(config, firstStmt).left;
-      if (this.httpOptionCall(g, config, bindCall, "bind") == false) { return -1; }
+      if (this.optionCall(g, config, bindCall, "bind", "http/http-options.nx") == false) { return -1; }
       let ip = this.decl.single(g, config, g.nodeAt(config, bindCall).right);
       if (ip < 0) { return -1; }
       let host = this.decl.literal(g.wordAt(config, ip));
@@ -64,7 +81,7 @@ class Application {
     let stmt = g.nodeAt(config, body).right;
     if (stmt < 0) { return -1; }
     let limits = g.nodeAt(config, stmt).left;
-    if (this.httpOptionCall(g, config, limits, "limits") == false) { return -1; }
+    if (this.optionCall(g, config, limits, "limits", "http/http-options.nx") == false) { return -1; }
     let args = new List<int> {};
     for (let p = g.nodeAt(config, limits).right; p >= 0; p = g.nodeAt(config, p).left) { args.add(g.nodeAt(config, p).right); }
     if (args.length() != 4) { return -1; }
@@ -108,19 +125,28 @@ class Application {
     if (config < 0) { return -1; }
     if (provider == "provideHttp") { return this.httpOptions(g, config, "configure", out); }
     if (provider == "providePostgres") {
-      let info = this.ir.text(out, this.decl.literal(this.option(g, config, "conninfo")));
-      let limit = this.option(g, config, "limit");
-      let pending = this.option(g, config, "pending");
-      let timeout = this.option(g, config, "timeout");
-      if (this.digits(limit) == false) { return -1; }
-      if (this.digits(pending) == false) { return -1; }
-      if (this.digits(timeout) == false) { return -1; }
-      this.ir.emit(out, "int", "num:" + limit, -1, -1);
-      this.ir.emit(out, "int", "num:" + pending, -1, -1);
-      this.ir.emit(out, "int", "num:" + timeout, -1, -1);
-      return this.ir.emit(out, "void", "database", info, -1);
+      return this.database(out, this.option(g, config, "conninfo"), this.option(g, config, "limit"),
+        this.option(g, config, "pending"), this.option(g, config, "timeout"));
     }
     return -1;
+  }
+
+  database(out: List<CheckedValue>, connection: string, limit: string, pending: string, timeout: string): int {
+    let text = this.decl.literal(connection);
+    if (text == "") {
+      if (connection.length() != 2) { return -1; }
+      let quote = connection.codePointAt(0);
+      if (quote != 34) { if (quote != 39) { return -1; } }
+      if (connection.codePointAt(1) != quote) { return -1; }
+    }
+    if (this.digits(limit) == false) { return -1; }
+    if (this.digits(pending) == false) { return -1; }
+    if (this.digits(timeout) == false) { return -1; }
+    let info = this.ir.text(out, text);
+    this.ir.emit(out, "int", "num:" + limit, -1, -1);
+    this.ir.emit(out, "int", "num:" + pending, -1, -1);
+    this.ir.emit(out, "int", "num:" + timeout, -1, -1);
+    return this.ir.emit(out, "void", "database", info, -1);
   }
 
   digits(text: string): boolean {

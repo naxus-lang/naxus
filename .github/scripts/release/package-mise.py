@@ -43,10 +43,10 @@ def metadata(directory):
 
 meta = metadata(ROOT)
 server_meta = metadata(lsp)
-for graph in (meta, server_meta):
-    syntax = [Path(p['manifest_path']).resolve() for p in graph['packages'] if p['name'] == 'naxus-syntax']
-    if syntax != [ROOT/'rust-compiler/crates/naxus-syntax/Cargo.toml']:
-        raise SystemExit('CLI and LSP must use the same syntax crate')
+# The Rust compiler is a bootstrap seed. Only the self-hosted archive
+# provides editor analysis, with no compiler linked into the LSP.
+guard = runpy.run_path(str(lsp/'scripts/check-analyzer.py'))
+guard['structure'](lsp, server_meta['packages'])
 version = next(p['version'] for p in meta['packages'] if p['name'] == 'naxus')
 dist = ROOT / 'out/seed-dist'
 dist.mkdir(parents=True, exist_ok=True)
@@ -135,6 +135,9 @@ sdk_tools = runpy.run_path('scripts/bootstrap/test-sdk.py')
 with TemporaryDirectory(dir=ROOT/'out') as folder:
     sdk = Path(folder)/'sdk'
     sdk_tools['assemble'](work, sdk, server)
+    subprocess.run(['python3', '-B', lsp/'scripts/check-analyzer.py', '--sdk', sdk], check=True)
+    subprocess.run(['python3', '-B', lsp/'scripts/test-analysis.py', sdk, '--issue', '56'],
+                   check=True, env=dict(os.environ, NAXUS_DAEMON='off'))
     for source in sdk.rglob('*'):
         if source.is_file():
             files[source.relative_to(sdk).as_posix()] = source

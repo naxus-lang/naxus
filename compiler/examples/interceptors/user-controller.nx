@@ -1,7 +1,5 @@
 import { UseInterceptor } from '@naxus/di/use-interceptor';
-import { Controller } from '@naxus/http/controller';
-import { Get } from '@naxus/http/get';
-import { HttpResponse } from '@naxus/http/http-response';
+import { Controller, Get, HttpResponse } from '@naxus/http';
 import { Audit } from './audit.nx';
 import { NotFound } from './not-found.nx';
 import { UserService } from './user-service.nx';

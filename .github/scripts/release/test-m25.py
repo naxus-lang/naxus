@@ -6,6 +6,7 @@ import json
 import xml.etree.ElementTree as ET
 import os
 import shutil
+import socket
 import subprocess
 import sys
 
@@ -33,6 +34,20 @@ with TemporaryDirectory() as temp:
         p = subprocess.run(args, cwd=cwd, env=env, capture_output=True, text=True, **kw)
         assert p.returncode == code, (args, p.returncode, p.stdout, p.stderr)
         return p.stdout.strip()
+
+    def private_port():
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            return str(sock.getsockname()[1])
+
+    def template_port(folder):
+        port = private_port()
+        for file in (folder/'src/main.nx', folder/'spec/health.spec.nx'):
+            text = file.read_text()
+            assert '8080' in text, file
+            file.write_text(text.replace('8080', port))
+        return port
+
     config = workspace/'mise.toml'
     correct = config.read_text()
     config.write_text(correct.replace(digest, '0'*64))
@@ -64,6 +79,8 @@ with TemporaryDirectory() as temp:
     assert server.resolve() == sdk/'bin/naxus-lsp'
     assert run(server, '--version') == f'naxus-lsp {version}'
     assert (sdk/'licenses/naxus-lsp/LICENSE').is_file()
+    scripts = root.parent/'tools/lsp/scripts'
+    print(run(sys.executable, '-B', scripts/'check-analyzer.py', '--sdk' if published else '--seed', sdk))
     if published:
         for helper in ('divide.mjs', 'format-double.mjs'):
             assert (sdk/'runtime/js'/helper).is_file()
@@ -71,18 +88,50 @@ with TemporaryDirectory() as temp:
         assert run(sdk/'bin/naxus-pm', '--version') == f'pm {version}'
         for mode in ('off', 'fresh', 'reuse'):
             env['NAXUS_DAEMON'] = mode
-            print(run(sys.executable, '-B', root.parent/'tools/lsp/scripts/test-lsp.py', server, sdk))
+            print(run(sys.executable, '-B', scripts/'test-lsp.py', server, sdk))
+            print(run(sys.executable, '-B', scripts/'test-analysis.py', sdk))
+            print(run(sys.executable, '-B', scripts/'test-language.py', sdk, '--completions'))
         del env['NAXUS_DAEMON']
-        for name, flags in [('hello', []), ('api', ['--template', 'http'])]:
-            run(nx, 'new', name, *flags)
-            run(nx, 'check', cwd=workspace/name)
-            run(nx, 'test', '--all', cwd=workspace/name)
+        run(nx, 'new', 'hello')
+        run(nx, 'check', cwd=workspace/'hello')
+        run(nx, 'test', '--all', cwd=workspace/'hello')
         assert run(nx, 'run', cwd=workspace/'hello') == 'Hello, Naxus!'
+        # HTTP templates and web require the same self-hosted compiler
+        # and packages as the language server. The Rust seed cannot check them.
+        run(nx, 'new', 'my-api', '--template', 'http')
+        api = workspace/'my-api'
+        port = template_port(api)
+        run(nx, 'check', cwd=api)
+        run(nx, 'build', '--release', cwd=api)
+        assert '2 passed' in run(nx, 'test', '--all', cwd=api)
+        run(sys.executable, '-B', root/'scripts/preview-health.py', api/'out/release/my-api', port, cwd=api)
+        print('HTTP template and /api/health on loopback OK', flush=True)
+        web = workspace/'server'
+        shutil.copytree(root/'examples/web', web)
+        (web/'naxus.toml').write_text('name = "server"\nversion = "0.1.0"\n')
+        port = private_port()
+        main = web/'main.nx'
+        main.write_text(main.read_text().replace("listen(19084)", f"listen({port})"))
+        config = web/'http-config.nx'
+        config.write_text(config.read_text().replace("this.http.limits(", 'this.http.bind("127.0.0.1"); this.http.limits('))
+        run(nx, 'build', '--release', cwd=web)
+        run(sys.executable, '-B', root/'scripts/preview-health.py', web/'out/release/server', port, cwd=web)
+        (web/'spec').mkdir()
+        (web/'spec/health.spec.nx').write_text("""import { Spec, Expect, TestApp, Server } from '@naxus/test';
+@Server(19084)
+class HealthSpec {
+  @Spec() listens() {
+    Expect.equal(TestApp.port(), 19084);
+    Expect.equal(TestApp.get("/api/health"), "ok");
+    Expect.equal(TestApp.status(), 200);
+  }
+}""".replace("19084", port))
+        assert '1 passed' in run(nx, 'spec', cwd=web)
+        print('installed web SDK and HTTP 200 ok',flush=True)
         for test in ('test-workspace.py', 'test-driver.py', 'test-pg-sdk.py'):
             subprocess.run([sys.executable, '-B', root/'scripts/bootstrap'/test, sdk], check=True)
         print('Self-hosted SDK installation, LSP, projects and workspace OK')
         sys.exit(0)
-    print(run(sys.executable, '-B', root.parent/'tools/lsp/scripts/test-lsp.py', server), flush=True)
     print('mise install OK',version, flush=True)
     llvm = (root/'backend/llvm/VERSION').read_text().strip()
     doctor = run(nx, 'doctor')
@@ -198,30 +247,6 @@ exec /usr/bin/xcrun --sdk macosx clang "$@"
     cli('build',code=1)
     assert (project/'out/debug/hello').read_text() == 'mine'
     print('project, incremental edit, exit status and clean OK', flush=True)
-    run(nx, 'new', 'my-api', '--template', 'http')
-    api = workspace/'my-api'
-    run(nx, 'check', cwd=api)
-    run(nx, 'build', '--release', cwd=api)
-    assert '2 passed' in run(nx, 'test', '--all', cwd=api)
-    run(sys.executable, '-B', root/'scripts/preview-health.py', api/'out/release/my-api', '8080', cwd=api)
-    print('HTTP template and /api/health on loopback OK', flush=True)
-    web=workspace/'server'
-    shutil.copytree(root/'examples/web',web)
-    (web/'naxus.toml').write_text('name = "server"\nversion = "0.1.0"\n')
-    run(nx,'build','--release',cwd=web)
-    run(sys.executable,'-B',root/'scripts/preview-health.py',web/'out/release/server',cwd=web)
-    (web/'spec').mkdir()
-    (web/'spec/health.spec.nx').write_text("""import { Spec, Expect, TestApp, Server } from '@naxus/test';
-@Server(19084)
-class HealthSpec {
-  @Spec() listens() {
-    Expect.equal(TestApp.port(), 19084);
-    Expect.equal(TestApp.get("/api/health"), "ok");
-    Expect.equal(TestApp.status(), 200);
-  }
-}""")
-    assert '1 passed' in run(nx,'spec',cwd=web)
-    print('installed web SDK and HTTP 200 ok',flush=True)
     ffi=workspace/'ffi'
     shutil.copytree(root/'examples/ffi',ffi)
     (ffi/'naxus.toml').write_text('name = "ffi"\nversion = "0.1.0"\n')

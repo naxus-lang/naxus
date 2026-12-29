@@ -1,5 +1,4 @@
-import { Get } from '@naxus/http/get.nx';
-import { HttpResponse } from '@naxus/http/http-response.nx';
+import { Get, HttpResponse } from '@naxus/http';
 
 class HealthController {
   constructor() {}

@@ -12,12 +12,15 @@ import sys
 import time
 
 
+PORT = 19084
+
+
 def connect(address='127.0.0.1'):
-    return socket.create_connection((address, 19084), timeout=4)
+    return socket.create_connection((address, PORT), timeout=4)
 
 
 def exchange(i):
-    c = http.client.HTTPConnection('127.0.0.1', 19084, timeout=5)
+    c = http.client.HTTPConnection('127.0.0.1', PORT, timeout=5)
     try:
         c.request("GET", "/api/health")
         assert c.getresponse().read() == b'ok'
@@ -187,7 +190,9 @@ def ipv6():
         assert headers(stream)[0] == 200
 
 
-def launch(binary, check, address='127.0.0.1'):
+def launch(binary, check, address='127.0.0.1', port=19084):
+    global PORT
+    PORT = port
     p = subprocess.Popen([binary])
     try:
         for _ in range(500):

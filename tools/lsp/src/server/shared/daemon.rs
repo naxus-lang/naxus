@@ -127,7 +127,6 @@ struct Key {
     root: PathBuf,
     executable: PathBuf,
     inode: u64,
-    config: Option<std::time::SystemTime>,
     marker: String,
     reuse: bool,
 }
@@ -164,17 +163,10 @@ pub(super) fn run(
     if marker.trim().len() != 64 || !marker.trim().bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    let parent = file.parent()?;
-    let root = parent
-        .ancestors()
-        .find(|p| p.join("naxus.toml").is_file())
-        .unwrap_or(parent)
-        .to_owned();
+    // Bucket by directory solely for transport reuse. Only the SDK
+    // decides which project and entry the requested document belongs to.
     let key = Key {
-        config: fs::metadata(root.join("naxus.toml"))
-            .and_then(|m| m.modified())
-            .ok(),
-        root,
+        root: file.parent()?.to_owned(),
         inode: fs::metadata(&executable).ok()?.ino(),
         executable,
         marker,

@@ -1,5 +1,5 @@
 use super::*;
-use naxus_syntax::editor::{self, Answer, Kind, Query, Symbol};
+use crate::protocol::{Answer, Kind, Symbol};
 use tower_lsp::lsp_types::*;
 
 fn offset(text: &str, pos: Position) -> Option<usize> {
@@ -23,40 +23,31 @@ impl Backend {
         &self,
         params: TextDocumentPositionParams,
         kind: Query,
-    ) -> Option<(Answer, Vec<CompletionItem>)> {
+    ) -> tower_lsp::jsonrpc::Result<Option<Answer>> {
         let uri = params.text_document.uri;
-        let file = uri_to_path(&uri)?;
+        let Some(file) = uri_to_path(&uri) else {
+            return Ok(None);
+        };
         let caller = Arc::new(());
         let (snapshot, buffers) = self.snapshot(&caller).await;
-        let text = buffers.get(&uri)?.text.clone();
-        let roots = self.workspaces.read().await.clone();
         tokio::task::spawn_blocking(move || {
-            let offset = offset(&text, params.position)?;
-            if let Some(bin) = shared::analyzer() {
-                let cursor = text.get(..offset)?.chars().count();
-                return shared::query(&bin, &file, &buffers, cursor, kind, &snapshot)
-                    .map(|a| (a, vec![]));
-            }
-            let main = resolve_main_nx(&file, &roots);
-            let builtin = if kind == Query::Complete {
-                source_completions(main.as_deref().unwrap_or(&file), &text, params.position)
-                    .unwrap_or_default()
-            } else {
-                vec![]
+            let Some(text) = buffers.get(&uri).map(|doc| &doc.text) else {
+                return Ok(None);
             };
-            let answer = editor::query(&file, main.as_deref(), &text, offset, kind);
-            Some((answer, builtin))
+            let Some(offset) = offset(text, params.position) else {
+                return Ok(None);
+            };
+            let cursor = text[..offset].chars().count();
+            let bin = shared::analyzer().map_err(shared::rpc_error)?;
+            shared::query(&bin, &file, &buffers, cursor, kind, &snapshot).map_err(shared::rpc_error)
         })
         .await
-        .ok()?
+        .map_err(|_| tower_lsp::jsonrpc::Error::internal_error())?
     }
 }
 
-pub(super) fn completion(
-    answer: Answer,
-    mut items: Vec<CompletionItem>,
-    pos: Position,
-) -> Option<CompletionResponse> {
+pub(super) fn completion(answer: Answer, pos: Position) -> Option<CompletionResponse> {
+    let mut items: Vec<CompletionItem> = vec![];
     for s in answer.symbols {
         let kind = match s.kind {
             Kind::Field => CompletionItemKind::FIELD,
@@ -149,4 +140,11 @@ pub(super) fn signature(answer: Answer) -> Option<SignatureHelp> {
         active_signature: Some(selected.unwrap_or(0) as u32),
         active_parameter: selected.map(|_| answer.argument as u32),
     })
+}
+
+#[test]
+fn offset_rejects_half_a_surrogate_pair() {
+    let text = "a\n𠮷b";
+    assert_eq!(offset(text, Position::new(1, 1)), None);
+    assert_eq!(offset(text, Position::new(1, 2)), Some(6));
 }

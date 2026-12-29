@@ -1,1 +1,18 @@
-class PgPoolSettings {}
+class PgPoolSettings {
+  private connection: string;
+  private connections: int;
+  private queue: int;
+  private timeoutMs: int;
+
+  configure(conninfo: string, limit: int, pending: int, timeout: int): void {
+    this.connection = conninfo;
+    this.connections = limit;
+    this.queue = pending;
+    this.timeoutMs = timeout;
+  }
+
+  conninfo(): string { return this.connection; }
+  limit(): int { return this.connections; }
+  pending(): int { return this.queue; }
+  timeout(): int { return this.timeoutMs; }
+}

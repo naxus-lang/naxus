@@ -88,13 +88,10 @@ def disconnect(port):
 def fixture(root, web, custom):
     if custom:
         shutil.copytree(ROOT / "examples/routing", root)
-        # The old sample imports internal files. Use the module entry point.
-        for file in root.glob("*.nx"):
-            file.write_text(re.sub(r"from '@naxus/http/[a-z-]+'", "from '@naxus/http'", file.read_text()))
         ctl = root / "report-controller.nx"
         if web:
             # ApiApplication discovers directly imported controllers.
-            ctl.write_text(ctl.read_text().replace("import { Get }", "import { Controller, Get }")
+            ctl.write_text(ctl.read_text().replace("import { Get,", "import { Controller, Get,")
                            .replace("@UseRouter(ReportRouter)", '@Controller("")\n@UseRouter(ReportRouter)'))
         # An earlier custom alias competes with a later literal candidate.
         ctl.write_text(ctl.read_text().rstrip()[:-1] +
@@ -161,22 +158,6 @@ def server(root, sdk, release, web, custom=False):
         proc.wait(timeout=5)
 
 
-@contextmanager
-def router_exports(sdk):
-    # M32.1.2 does not export these two names. Exercise the actual package
-    # implementation in a disposable SDK without changing the public API.
-    module = sdk / "packages/@naxus/http/main.nx"
-    original = module.read_text()
-    imports = ("import { HttpRouter } from './http-router.nx';\n"
-               "import { UseRouter } from './use-router.nx';\n")
-    assert original.count("exports: [") == 1
-    try:
-        module.write_text(imports + original.replace("exports: [", "exports: [HttpRouter, UseRouter, "))
-        yield
-    finally:
-        module.write_text(original)
-
-
 def verify(work, sdk, release, custom):
     results = []
     for web in (False, True):
@@ -197,7 +178,7 @@ def verify(work, sdk, release, custom):
                 disconnect(port)
     assert results[0] == results[1]
     print("release" if release else "debug", len(results[0]), "paired responses OK",
-          "(custom, test-only router exports)" if custom else "(public exports, bytes, framing, disconnect and retry)")
+          "(custom, public router exports)" if custom else "(public exports, bytes, framing, disconnect and retry)")
 
 
 def boundaries():
@@ -305,8 +286,6 @@ if __name__ == "__main__":
         http.write_text(http.read_text().replace("htonl(INADDR_ANY)", "htonl(INADDR_LOOPBACK)"))
         for release in (False, True):
             verify(work, sdk, release, False)
-        with router_exports(sdk):
-            for release in (False, True):
-                verify(work, sdk, release, True)
+            verify(work, sdk, release, True)
         reject_invalid(work, sdk)
         mutate(work, sdk)

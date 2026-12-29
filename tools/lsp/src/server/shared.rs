@@ -1,10 +1,6 @@
-//! Opt-in transport for the self-hosted compiler. Language queries and project
-//! resolution run in the selected compiler, even if that process reports errors.
+//! Transport for the self-hosted SDK. No project discovery in the client.
 use super::*;
-use naxus_syntax::{
-    ast::SourceSpan,
-    editor::{Answer, Kind, Symbol},
-};
+use crate::protocol::{self, Answer, Kind, SourceSpan, Symbol};
 use std::{
     fs, io,
     path::Path,
@@ -61,24 +57,50 @@ fn command(bin: &Path) -> Command {
     command
 }
 
-fn bundled(executable: &Path) -> Option<PathBuf> {
-    // Only the development SDK opts in. Never discover an executable by
-    // walking up from an open document or from the current working directory.
-    let bin = executable.parent()?;
-    let lib = bin.parent()?.join("lib");
-    if lib.join("naxus-editor-v2").is_file() {
-        return Some(bin.join("naxus-editor"));
+fn bundled(executable: &Path) -> io::Result<PathBuf> {
+    let bin = executable
+        .parent()
+        .ok_or_else(|| io::Error::other("missing SDK bin directory"))?;
+    let editor = bin.join("naxus-editor");
+    let marker = bin
+        .parent()
+        .ok_or_else(|| io::Error::other("missing SDK directory"))?
+        .join("lib/naxus-editor-v2");
+    if !marker.is_file() || !editor.is_file() {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            format!(
+                "missing SDK naxus-editor or lib/naxus-editor-v2 beside {}",
+                executable.display()
+            ),
+        ));
     }
-    lib.join("naxus-editor-v1")
-        .is_file()
-        .then(|| bin.join("naxus"))
+    Ok(editor)
 }
 
-pub(super) fn analyzer() -> Option<PathBuf> {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| bundled(&p))
-        .or_else(|| std::env::var_os("NAXUS_ANALYZER").map(PathBuf::from))
+pub(super) fn analyzer() -> io::Result<PathBuf> {
+    let server = std::env::current_exe()?;
+    // A Cargo build can select a development SDK explicitly. Installed
+    // servers must not borrow another installation, even if incomplete.
+    if server.parent().and_then(Path::file_name) != Some("bin".as_ref())
+        && let Some(path) = std::env::var_os("NAXUS_ANALYZER")
+    {
+        let path = PathBuf::from(path);
+        if !path.is_absolute() || path.file_name() != Some("naxus-editor".as_ref()) {
+            return Err(io::Error::other(
+                "NAXUS_ANALYZER must be an absolute SDK naxus-editor path",
+            ));
+        }
+        return bundled(&path);
+    }
+    bundled(&server)
+}
+
+pub(super) fn rpc_error(error: io::Error) -> tower_lsp::jsonrpc::Error {
+    tower_lsp::jsonrpc::Error {
+        message: format!("Naxus analyzer: {error}").into(),
+        ..tower_lsp::jsonrpc::Error::internal_error()
+    }
 }
 
 pub(super) struct Snapshot(PathBuf);
@@ -153,9 +175,6 @@ impl Overlays {
         cursor: usize,
         snapshot: &SnapshotId,
     ) -> io::Result<(bool, String)> {
-        if !bin.is_absolute() {
-            return Err(io::Error::other("NAXUS_ANALYZER must be an absolute path"));
-        }
         #[cfg(unix)]
         if let Some(result) = daemon::run(bin, file, mode, cursor, &self.paths, snapshot) {
             return Ok(result);
@@ -324,19 +343,26 @@ pub(super) fn query(
     cursor: usize,
     kind: Query,
     snapshot: &SnapshotId,
-) -> Option<Answer> {
+) -> io::Result<Option<Answer>> {
     let mode = match kind {
         Query::Complete => "complete",
         Query::Inspect => "inspect",
         Query::Call => "call",
     };
-    let (ok, data) = Overlays::prepare(buffers)
-        .ok()?
-        .run(bin, file, mode, cursor, snapshot)
-        .ok()?;
-    if !ok || snapshot.stale() {
-        return None;
+    let response = Overlays::prepare(buffers)?.run(bin, file, mode, cursor, snapshot);
+    if snapshot.stale() {
+        return Ok(None);
     }
+    let (ok, data) = response?;
+    if !ok {
+        return Ok(None);
+    }
+    decode(&data, buffers)
+        .map(Some)
+        .ok_or_else(|| io::Error::other("invalid editor response"))
+}
+
+fn decode(data: &str, buffers: &Buffers) -> Option<Answer> {
     let mut answer = Answer::default();
     let mut rows = data.lines();
     while let Some(tag) = rows.next() {
@@ -353,7 +379,13 @@ pub(super) fn query(
                     "decorator" => Kind::Decorator,
                     _ => return None,
                 };
-                let mut symbol = Symbol::new(rows.next()?, kind, rows.next()?);
+                let mut symbol = Symbol {
+                    name: rows.next()?.into(),
+                    kind,
+                    detail: rows.next()?.into(),
+                    parameters: vec![],
+                    target: None,
+                };
                 let path = PathBuf::from(rows.next()?);
                 let start = rows.next()?.parse().ok()?;
                 let count: usize = rows.next()?.parse().ok()?;
@@ -417,12 +449,11 @@ fn reports(file: &Path, data: &str, buffers: &Buffers) -> Vec<ProjectDiagnostic>
     items
 }
 pub(super) fn diagnostics(
-    bin: &Path,
     buffers: &Buffers,
     snapshot: &SnapshotId,
 ) -> HashMap<Url, Vec<Diagnostic>> {
     let mut result = HashMap::<Url, Vec<Diagnostic>>::new();
-    let overlays = Overlays::prepare(buffers);
+    let overlays = analyzer().and_then(|bin| Ok((bin, Overlays::prepare(buffers)?)));
     for uri in buffers.keys() {
         let Some(file) = uri_to_path(uri) else {
             continue;
@@ -431,7 +462,7 @@ pub(super) fn diagnostics(
         let issues = match overlays
             .as_ref()
             .map_err(|e| io::Error::new(e.kind(), e.to_string()))
-            .and_then(|s| s.run(bin, &file, "diagnostics", 0, snapshot))
+            .and_then(|(bin, s)| s.run(bin, &file, "diagnostics", 0, snapshot))
         {
             Ok((true, _)) => continue,
             Ok((false, data)) => reports(&file, &data, buffers),
@@ -445,8 +476,8 @@ pub(super) fn diagnostics(
                 continue;
             };
             let diag = match buffers.get(&target) {
-                Some(doc) => crate::analyze::to_lsp_for_source(&issue, &doc.text),
-                None => crate::analyze::to_lsp_diagnostic(&issue),
+                Some(doc) => protocol::to_lsp_for_source(&issue, &doc.text),
+                None => protocol::to_lsp_diagnostic(&issue),
             };
             let out = result.entry(target).or_default();
             if !out.contains(&diag) {
@@ -484,36 +515,28 @@ mod tests {
     }
 
     #[test]
-    fn dedicated_editor_takes_precedence_even_when_missing() {
+    fn missing_sdk_never_uses_another_cli() {
         let snapshot = Snapshot::new().unwrap();
-        let server = snapshot.0.join("bin/naxus-lsp");
-        let lib = snapshot.0.join("lib");
-        fs::create_dir(&lib).unwrap();
-        fs::write(lib.join("naxus-editor-v1"), "").unwrap();
-        fs::write(lib.join("naxus-editor-v2"), "").unwrap();
-        assert_eq!(
-            bundled(&server),
-            Some(server.with_file_name("naxus-editor"))
-        );
+        let bin = snapshot.0.join("bin");
+        fs::create_dir(&bin).unwrap();
+        fs::create_dir(snapshot.0.join("lib")).unwrap();
+        let server = bin.join("naxus-lsp");
+        fs::write(bin.join("naxus"), "").unwrap();
+        assert!(bundled(&server).is_err());
+        fs::write(snapshot.0.join("lib/naxus-editor-v2"), "").unwrap();
+        assert!(bundled(&server).is_err());
+        fs::write(bin.join("naxus-editor"), "").unwrap();
+        assert_eq!(bundled(&server).unwrap(), bin.join("naxus-editor"));
     }
 
     #[test]
-    fn bundled_analyzer_never_falls_back_when_the_cli_is_missing() {
+    fn dirty_overlay_keeps_original_intact() {
         let snapshot = Snapshot::new().unwrap();
-        let server = snapshot.0.join("bin/naxus-lsp");
-        assert!(bundled(&server).is_none());
-        fs::create_dir(snapshot.0.join("lib")).unwrap();
-        fs::write(snapshot.0.join("lib/naxus-editor-v1"), "").unwrap();
-        let compiler = bundled(&server).unwrap();
-        assert_eq!(compiler, snapshot.0.join("bin/naxus"));
         let file = snapshot.0.join("main.nx");
         fs::write(&file, "saved").unwrap();
-        let uri = path_to_uri(&file).unwrap();
-        let buffers = HashMap::from([(uri.clone(), document("unsaved"))]);
-        let caller = Arc::new(());
-        let snapshot = SnapshotId::capture(&Default::default(), &caller);
-        let issues = diagnostics(&compiler, &buffers, &snapshot);
-        assert!(issues[&uri][0].message.starts_with("Naxus analyzer:"));
+        let buffers = HashMap::from([(path_to_uri(&file).unwrap(), document("unsaved"))]);
+        let overlays = Overlays::prepare(&buffers).unwrap();
+        assert_eq!(fs::read_to_string(&overlays.paths[1]).unwrap(), "unsaved");
         assert_eq!(fs::read_to_string(file).unwrap(), "saved");
     }
 

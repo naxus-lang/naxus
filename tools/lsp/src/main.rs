@@ -1,6 +1,6 @@
 //! naxus-lsp — `.nx` 用 Language Server。
 
-mod analyze;
+mod protocol;
 mod server;
 
 pub const VERSION: &str = match option_env!("NAXUS_SDK_VERSION") {

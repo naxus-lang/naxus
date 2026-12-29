@@ -1,6 +1,5 @@
-import { Controller, Get, Post, HttpRequest, HttpResponse } from '@naxus/http';
+import { Controller, Get, Post, HttpRequest, HttpResponse, HttpRequestScope } from '@naxus/http';
 import { Scoped } from '@naxus/di/scoped';
-import { HttpRequestScope } from '@naxus/http/http-request-scope';
 
 @Scoped(HttpRequestScope)
 @Controller("/api")

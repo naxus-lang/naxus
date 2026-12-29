@@ -1,14 +1,15 @@
-import { FeedController } from "./feed-controller.nx";
-import { Application } from '@naxus/app/application';
-import { HttpServer } from '@naxus/http/http-server';
-import { WebModule } from './web-module.nx';
+import { ApiApplication } from '@naxus/app';
+import { HttpServer } from '@naxus/http';
+import { HttpConfig } from './http-config.nx';
 import { ApiController } from './api-controller.nx';
+import { FeedController } from './feed-controller.nx';
 
-@Application({ imports: [WebModule, ApiController, FeedController] })
+@ApiApplication()
 class App {
-  constructor(private server: HttpServer) {}
+  constructor(private server: HttpServer, private config: HttpConfig) {}
 
   run() {
+    this.config.configure();
     return this.server.listen(19084);
   }
 }

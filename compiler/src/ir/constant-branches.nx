@@ -13,6 +13,15 @@ class ConstantBranches {
   }
 
   fold(values: List<CheckedValue>): void {
+    // A native application appends ordinary methods after the request
+    // program. Their operands are relative to that second stream.
+    // NativeReachability.prepare separates it before folding the methods.
+    if (values.length() > 0) {
+      if (values[values.length() - 1].op != "application") { this.foldStream(values); }
+    }
+  }
+
+  foldStream(values: List<CheckedValue>): void {
     let skip = -1;
     let unused = new CheckedValue { typeName: "boolean", op: "false", binary: BinaryOp.None, left: -1, right: -1 };
     for (let i = 0; i < values.length(); i = i + 1) {

@@ -1,9 +1,12 @@
-import { HttpOptions } from '@naxus/http/http-options';
+import { HttpOptions } from '@naxus/http';
+import { PgPoolSettings } from '@naxus/orm/async/pg-pool-settings';
 
 class HttpConfig {
-  constructor(private http: HttpOptions) {}
+  constructor(private http: HttpOptions, private pool: PgPoolSettings) {}
 
   configure(): void {
+    // libpq reads PGHOST, PGDATABASE and PGUSER at startup.
+    this.pool.configure("application_name=naxus_m24", 2, 8, 1000);
     this.http.limits(1, 4096, 512, 30000);
   }
 }

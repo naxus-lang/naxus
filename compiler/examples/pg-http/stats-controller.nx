@@ -1,9 +1,7 @@
 import { Transactional } from '@naxus/db/transactional.nx';
 import { TransactionInterceptor } from '@naxus/db/transaction-interceptor.nx';
 import { StatsService } from './stats-service.nx';
-import { Controller } from '@naxus/http/controller.nx';
-import { Get } from '@naxus/http/get.nx';
-import { HttpResponse } from '@naxus/http/http-response.nx';
+import { Controller, Get, HttpResponse } from '@naxus/http';
 
 @Controller("/api")
 class StatsController {

@@ -147,7 +147,7 @@ naxus build --release
 
 1. プロジェクトで `mise which naxus-lsp` と `naxus-lsp --version` を実行します。言語サーバーの版は CLI と一致します。
 2. 拡張機能の「VSIX からインストール…」で同じリリースの `naxus-0.1.0.vsix` を選択します。ローカルでは `mise run check-release` で `compiler/out/dist/` に生成されます。
-3. 信頼できるプロジェクトをフォルダーで開き、`.nx` ファイルを開きます。補完、定義へ移動、ホバー、引数ヒントが使えます。保存するとプロジェクトやテストの意味解析まで実行します。
+3. 信頼できるプロジェクトをフォルダーで開き、`.nx` ファイルを開きます。補完、定義へ移動、ホバー、引数ヒントが使えます。開発版では同梱された Naxus 解析器が未保存の依存先も含めて診断します。
 
 拡張は mise が選択した CLI の隣から言語サーバーを起動します。CLI が見つからない場合は PATH を検索します。`naxus.languageServerPath` に絶対パスを設定するとその指定を優先します。制限モードではサーバーは起動しません。詳細は [エディタの導入と検証](tools/lsp) を参照してください。
 
@@ -291,7 +291,7 @@ mise run aot
 `mise run structure -- numeric --package naxus-syntax --tests` は共有解析器の数値試験を役割付きで返します。実装だけなら `--implementation`、設計判断だけなら `--adr` を使います。[案内の書式](compiler/scripts/architecture/README.md)も参照してください。
 
 引数の解釈は [CLI](compiler/rust-compiler/src/cli/commands)、コンパイル手順・キャッシュ・生成物の管理は [driver](compiler/rust-compiler/src/driver) にあります。
-[共有解析器](compiler/rust-compiler/crates/naxus-syntax/README.md) が検査済みの入力を [LLVM バックエンド](compiler/rust-compiler/crates/naxus-codegen-llvm/src) に渡します。LSP は共有解析器だけで動作します。
+[共有解析器](compiler/rust-compiler/crates/naxus-syntax/README.md) が検査済みの入力を [LLVM バックエンド](compiler/rust-compiler/crates/naxus-codegen-llvm/src) に渡します。M32.2.3 の [LSP](tools/lsp) は自己ホスト SDK の Naxus 解析器を使用します。
 Rust の外部仕様テストは各パッケージの `tests/**/*.spec.rs` を `Cargo.toml` に登録します。
 [Naxus 製コンパイラ](compiler) の単体テストは `src/**/*.test.nx`、外部仕様テストは `spec/**/*.spec.nx` に置きます。
 
@@ -375,16 +375,21 @@ async run() {
 
 ## M24 の HTTP サーバー
 
-以下は旧 SDK の例です。M32.1.2 の開発 SDK では `@Application` は廃止されています。新しいアプリは `naxus new my-api --template http` で作成できます。
-
-[web](compiler/examples/web/main.nx) は単独の Controller と、設定だけの [WebModule](compiler/examples/web/web-module.nx) を同時に取り込みます。構成はコンパイル時に解決します。既存の `Http.serve` は従来の同期経路を使います。
+M32.1.2 以降の開発 SDK では `naxus new my-api --template http` で API アプリを作成できます。[web](compiler/examples/web/main.nx) は Controller を直接 import し、注入した [HttpConfig](compiler/examples/web/http-config.nx) で待受前に設定します。
 
 ```ts
-@Application({ imports: [WebModule, ApiController, FeedController] })
+import { ApiApplication } from '@naxus/app';
+import { HttpServer } from '@naxus/http';
+import { HttpConfig } from './http-config.nx';
+import { ApiController } from './api-controller.nx';
+import { FeedController } from './feed-controller.nx';
+
+@ApiApplication()
 class App {
-  constructor(private server: HttpServer) {}
+  constructor(private server: HttpServer, private config: HttpConfig) {}
 
   run() {
+    this.config.configure();
     return this.server.listen(19084);
   }
 }
@@ -401,16 +406,17 @@ async echo(socket: WebSocketConnection) {
 }
 ```
 
-[web-pg](compiler/examples/web-pg/main.nx) は `providers: [providePostgres(DatabaseConfig)]` で一つのプールを設定します。web-pg では同じ providers に provideHttp(HttpConfig) も指定し、短い SQL の比較用にワーカー1本と接続2本を使用します。単発の SQL は完了時に返却し、`@Transactional()` はハンドラーの終了まで接続を固定します。[DbController](compiler/examples/web-pg/db-controller.nx) の `await this.pg.queryBound<ProbeRow>(sql, value)` は型付きの行を返します。SQL の値にはバインド引数を使用します。
+[web-pg](compiler/examples/web-pg/main.nx) は [HttpConfig](compiler/examples/web-pg/http-config.nx) で注入された `PgPoolSettings` に接続情報、接続上限、待ち件数、タイムアウト（ミリ秒）を設定してから HTTP の制限を指定します。短い SQL の比較用にワーカー1本と接続2本を使用します。単発の SQL は完了時に返却し、`@Transactional()` はハンドラーの終了まで接続を固定します。[DbController](compiler/examples/web-pg/db-controller.nx) の `await this.pg.queryBound<ProbeRow>(sql, value)` は型付きの行を返します。SQL の値にはバインド引数を使用します。
 
-| コマンド | 内容 |
-|---|---|
-| `mise run check-m24` | コンパイル時の診断、並行 HTTP、配信、切断、過負荷、停止 |
-| `mise run check-m24-linux` | ローカルにある alpine:3.22 の arm64 イメージで HTTP、TLS、配信、一時 PostgreSQL を検証。コンテナで apk の通信が必要です |
-| `mise run aot-web-pg-isolated` | 一時 PostgreSQL だけを使用したプール・キャンセル・トランザクション試験 |
-| `out/web/app` | check-m24 で生成したサーバーを起動。例は `http://127.0.0.1:19084/api/health` |
+自己ホスト SDK の絶対パスを `sdk` に設定し、リポジトリのルートで実行します。これらの例は M32 の API 宣言を使用します。旧 Rust シードの `check-m24` はこの宣言に対応していません。
 
-任意の入口は `mise run build` の後に `python3 -B scripts/build-web.py examples/web/main.nx -o out/web/app` でビルドします。サニタイザを有効にするときは `--sanitize` を追加します。WebSocket には OpenSSL の libcrypto、DB には pg_config と libpq が必要です。DB サーバー側での実行中断には libpq 17 以上を使用します。TLS は OpenSSL の libssl と libcrypto を使います。サーバーは AArch64 と x86-64 System V 向けです。
+```sh
+python3 -B compiler/scripts/bootstrap/test-web-sdk.py "$sdk"
+python3 -B compiler/scripts/bootstrap/test-applications.py "$sdk/bin/naxus-compiler" --installed --release
+python3 -B compiler/scripts/bootstrap/test-http-responses.py "$sdk"
+```
+
+最初の 2 つの試験は一時 PostgreSQL クラスターを作成します。WebSocket には OpenSSL の libcrypto、DB には pg_config と libpq が必要です。DB サーバー側での実行中断には libpq 17 以上を使用します。
 
 バイナリ専用の WebSocket では、受信した WebSocketBinary の bytes を List<int> として読み書きできます。各要素は 0〜255、1メッセージは最大 1 MiB です。
 
@@ -423,7 +429,7 @@ async binary(socket: WebSocketConnection) {
 }
 ```
 
-待ち受けの既定値は 127.0.0.1 です。IPv4 または IPv6 を指定できます。次の設定は `provideHttp(HttpConfig)` を使い、IPv6 ループバックで HTTPS、WSS、SSE を提供します。証明書チェーンと秘密鍵は実行環境で用意します。平文 HTTP の例は [HttpConfig](compiler/examples/web/http-config.nx) にあります。
+待ち受けの既定値は 127.0.0.1 です。IPv4 または IPv6 を指定できます。次の旧 SDK 用の設定は `provideHttp(HttpConfig)` を使い、IPv6 ループバックで HTTPS、WSS、SSE を提供します。証明書チェーンと秘密鍵は実行環境で用意します。平文 HTTP の例は [HttpConfig](compiler/examples/web/http-config.nx) にあります。
 
 ```ts
 import { HttpOptions } from '@naxus/http/http-options';

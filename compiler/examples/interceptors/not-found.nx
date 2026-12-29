@@ -1,5 +1,5 @@
 import { Interceptor } from '@naxus/di/interceptor';
-import { HttpResponse } from '@naxus/http/http-response';
+import { HttpResponse } from '@naxus/http';
 import { UserNotFound } from './user-not-found.nx';
 
 @Interceptor()

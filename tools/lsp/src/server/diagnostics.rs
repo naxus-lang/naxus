@@ -1,6 +1,7 @@
 //! Reconcile the complete set of open projects and suites. A partial result
 //! must never clear diagnostics owned by another entry point.
 use super::*;
+#[cfg(test)]
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::Poll;
@@ -12,8 +13,6 @@ use tower_lsp::lsp_types::{
     notification::{Notification, PublishDiagnostics},
 };
 use tower_service::Service;
-
-type Results = HashMap<Url, Vec<Diagnostic>>;
 
 #[derive(Debug, PartialEq)]
 struct Report {
@@ -34,64 +33,6 @@ pub(super) struct Diagnostics {
     pub(super) workers: shared::daemon::Pool,
     analysis: Mutex<()>,
     published: Mutex<HashMap<Url, Report>>,
-}
-
-fn collect(buffers: &Buffers, roots: &[PathBuf], snapshot: &shared::SnapshotId) -> Results {
-    if let Some(bin) = shared::analyzer() {
-        return shared::diagnostics(&bin, buffers, snapshot);
-    }
-    let mut mains = HashSet::new();
-    let mut reports = vec![];
-    let mut overlays = HashMap::new();
-    let mut result = Results::new();
-    for (uri, doc) in buffers {
-        let source = doc.text.as_ref();
-        let Some(path) = uri_to_path(uri) else {
-            continue;
-        };
-        result.entry(uri.clone()).or_default();
-        let dirty = std::fs::read_to_string(&path).as_deref().ok() != Some(source);
-        if dirty {
-            overlays.insert(path.clone(), analyze_source_text(&path, source));
-        }
-        if naxus_syntax::manifest::test_path(&path) {
-            if !dirty {
-                reports.extend(crate::analyze::analyze_suite(&path))
-            }
-            continue;
-        }
-        let project = path
-            .parent()
-            .map_or(Ok(None), naxus_syntax::manifest::Project::discover)
-            .and_then(|p| p.map(|p| p.main()).transpose());
-        match project {
-            Err(e) => reports.push(ProjectDiagnostic::opaque(&path, e)),
-            Ok(main) => match main.or_else(|| resolve_main_nx(&path, roots)) {
-                Some(main) => {
-                    mains.insert(main);
-                }
-                None if !dirty => reports.extend(analyze_source_text(&path, source)),
-                _ => {}
-            },
-        }
-    }
-    for main in mains {
-        reports.extend(analyze_project(&main))
-    }
-    reports.retain(|d| !overlays.contains_key(&d.file));
-    for d in reports.into_iter().chain(overlays.into_values().flatten()) {
-        if let Some(uri) = path_to_uri(&d.file) {
-            let diag = match buffers.get(&uri) {
-                Some(doc) => crate::analyze::to_lsp_for_source(&d, &doc.text),
-                None => crate::analyze::to_lsp_diagnostic(&d),
-            };
-            let values = result.entry(uri).or_default();
-            if !values.contains(&diag) {
-                values.push(diag)
-            }
-        }
-    }
-    result
 }
 
 impl Backend {
@@ -145,11 +86,11 @@ impl Backend {
         if snapshot.generation != generation {
             return None;
         }
-        let roots = self.workspaces.read().await.clone();
-        let (mut results, buffers) =
-            tokio::task::spawn_blocking(move || (collect(&buffers, &roots, &snapshot), buffers))
-                .await
-                .ok()?;
+        let (mut results, buffers) = tokio::task::spawn_blocking(move || {
+            (shared::diagnostics(&buffers, &snapshot), buffers)
+        })
+        .await
+        .ok()?;
 
         // Include clears for previously reported files (also disk dependencies)
         // which no longer occur in the complete result. Never retire them here.

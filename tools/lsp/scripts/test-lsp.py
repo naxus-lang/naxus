@@ -1,6 +1,4 @@
 """Exercise a real stdio language server, including installed SDK discovery."""
-import json
-import os
 from pathlib import Path
 import shutil
 import signal
@@ -8,6 +6,8 @@ import subprocess
 import sys
 import tempfile
 from urllib.parse import unquote, urlparse
+
+from lsp_client import Client
 
 signal.alarm(45)
 binary = Path(sys.argv[1]).resolve()
@@ -35,66 +35,26 @@ class GreetingServiceTest {
 
 
 def exercise(server, root, packages):
-    diagnostics = {}
+    wire = Client(server)
+    diagnostics = wire.diagnostics
+    read = wire.read
+    query = wire.query
     expected_versions = {}
-    reported_versions = {}
-    serial = 0
 
     def send(method, params, request=False):
-        nonlocal serial
         if method in ("textDocument/didOpen", "textDocument/didChange", "textDocument/didClose"):
             doc = params["textDocument"]
             expected_versions[doc["uri"]] = doc.get("version")
-        msg = dict(jsonrpc="2.0", method=method)
-        if params is not None:
-            msg["params"] = params
-        if request:
-            serial += 1
-            msg["id"] = serial
-        body = json.dumps(msg).encode()
-        server.stdin.write(f'Content-Length: {len(body)}\r\n\r\n'.encode() + body)
-        server.stdin.flush()
-        if request:
-            while True:
-                reply = read()
-                if reply.get("id") == serial:
-                    assert "error" not in reply, reply
-                    return reply["result"]
-
-    def read():
-        headers = {}
-        while (line := server.stdout.readline()) != b'\r\n':
-            assert line, "unexpected EOF"
-            key, value = line.split(b':', 1)
-            headers[key.lower()] = value.strip()
-        msg = json.loads(server.stdout.read(int(headers[b'content-length'])))
-        if msg.get("method") == "textDocument/publishDiagnostics":
-            p = msg["params"]
-            diagnostics[p["uri"]] = p["diagnostics"]
-            reported_versions[p["uri"]] = p.get("version")
-        return msg
+        return wire.send(method, params, request)
 
     def wait(path):
-        while path.as_uri() not in diagnostics:
-            read()
-        expected = expected_versions[path.as_uri()]
-        actual = reported_versions[path.as_uri()]
-        assert actual == expected, (path, actual, expected, diagnostics[path.as_uri()])
-        return diagnostics[path.as_uri()]
+        return wire.wait(path, expected_versions[path.as_uri()])
 
     def opened(path, text):
         path.write_text(text)
         send("textDocument/didOpen", dict(textDocument=dict(
             uri=path.as_uri(), text=text, languageId="naxus", version=1)))
         return wait(path)
-
-    def query(kind, file, text, marker):
-        prefix, suffix = marker.split('|')
-        before = text[:text.index(prefix + suffix) + len(prefix)]
-        pos = dict(line=before.count('\n'),
-                   character=len(before.split('\n')[-1].encode("utf-16-le")) // 2)
-        return send("textDocument/" + kind,
-                    dict(textDocument=dict(uri=file.as_uri()), position=pos), True)
 
     def labels(*args):
         return {item["label"] for item in query("completion", *args) or []}
@@ -179,55 +139,49 @@ def exercise(server, root, packages):
     loc = query("definition", app, changed, "1, v|alue")
     expected = len(changed.splitlines()[4].split("value")[0].encode("utf-16-le")) // 2
     assert loc[0]["range"]["start"]["character"] == expected, loc
-    analyzer = os.environ.get("NAXUS_ANALYZER")
-    if any((binary.parents[1] / f"lib/naxus-editor-{v}").is_file() for v in ("v1", "v2")):
-        analyzer = binary.with_name("naxus")
-    elif analyzer and Path(analyzer).name == "naxus-editor":
-        # The isolated editor only serves the editor protocol. Compare its
-        # diagnostics with the public check command in the same SDK.
-        analyzer = Path(analyzer).with_name("naxus")
-    if analyzer:
-        # Two dirty documents participate in a single compiler graph. Never
-        # write the buffer into the workspace to satisfy a navigation query.
-        shifted = "\n" + service
-        send("textDocument/didOpen", dict(textDocument=dict(
-            uri=dep.as_uri(), text=shifted, languageId="naxus", version=2)))
-        loc = query("definition", app, changed, "greeting.t|ext")
-        assert loc[0]["range"]["start"]["line"] == 2, loc
-        incomplete = changed.replace("this.greeting.text()", "this.greeting.")
-        send("textDocument/didChange", dict(textDocument=dict(uri=app.as_uri(), version=4),
-                                            contentChanges=[dict(text=incomplete)]))
-        assert labels(app, incomplete, "this.greeting.|;") == {"text", "choose"}
-        send("textDocument/didChange", dict(textDocument=dict(uri=app.as_uri(), version=5),
-                                            contentChanges=[dict(text=changed)]))
-        invalid = shifted.replace('return "Hello";', 'let x = "𠮷"; return ;')
-        diagnostics.pop(dep.as_uri(), None)
-        send("textDocument/didChange", dict(textDocument=dict(uri=dep.as_uri(), version=3),
-                                            contentChanges=[dict(text=invalid)]))
-        while not diagnostics.get(dep.as_uri()):
-            read()
-        index = invalid.index("return ;") + len("return ")
-        column = len(invalid[:index].splitlines()[-1].encode("utf-16-le")) // 2
-        at = wait(dep)[0]["range"]["start"]
-        assert at == dict(line=2, character=column), at
-        assert dep.read_text() == service and app.read_text() == main
-        send("textDocument/didClose", dict(textDocument=dict(uri=dep.as_uri())))
-        semantic = 'class App {\n  run() { let tag = "𠮷"; return missing; }\n}\n'
-        with tempfile.TemporaryDirectory() as scratch:
-            other = Path(scratch) / "main.nx"
-            other.write_text(semantic)
-            cli = subprocess.run([analyzer, "check", other], text=True, capture_output=True)
-            assert cli.returncode == 1, cli
-            _, row, scalar, message = cli.stdout.splitlines()
-        diagnostics.pop(app.as_uri(), None)
-        send("textDocument/didChange", dict(textDocument=dict(uri=app.as_uri(), version=6),
-                                            contentChanges=[dict(text=semantic)]))
-        while not diagnostics.get(app.as_uri()) or diagnostics[app.as_uri()][0]["message"] != message:
-            read()
-        first = wait(app)[0]
-        prefix = semantic.splitlines()[int(row) - 1][:int(scalar) - 1]
-        assert first["range"]["start"] == dict(line=int(row) - 1, character=len(prefix.encode("utf-16-le")) // 2)
-        assert app.read_text() == main
+    analyzer = packages.parent / "bin/naxus"
+    assert analyzer.is_file(), analyzer
+    # Two dirty documents participate in a single compiler graph. Never
+    # write the buffer into the workspace to satisfy a navigation query.
+    shifted = "\n" + service
+    send("textDocument/didOpen", dict(textDocument=dict(
+        uri=dep.as_uri(), text=shifted, languageId="naxus", version=2)))
+    loc = query("definition", app, changed, "greeting.t|ext")
+    assert loc[0]["range"]["start"]["line"] == 2, loc
+    incomplete = changed.replace("this.greeting.text()", "this.greeting.")
+    send("textDocument/didChange", dict(textDocument=dict(uri=app.as_uri(), version=4),
+                                        contentChanges=[dict(text=incomplete)]))
+    assert labels(app, incomplete, "this.greeting.|;") == {"text", "choose"}
+    send("textDocument/didChange", dict(textDocument=dict(uri=app.as_uri(), version=5),
+                                        contentChanges=[dict(text=changed)]))
+    invalid = shifted.replace('return "Hello";', 'let x = "𠮷"; return ;')
+    diagnostics.pop(dep.as_uri(), None)
+    send("textDocument/didChange", dict(textDocument=dict(uri=dep.as_uri(), version=3),
+                                        contentChanges=[dict(text=invalid)]))
+    while not diagnostics.get(dep.as_uri()):
+        read()
+    index = invalid.index("return ;") + len("return ")
+    column = len(invalid[:index].splitlines()[-1].encode("utf-16-le")) // 2
+    at = wait(dep)[0]["range"]["start"]
+    assert at == dict(line=2, character=column), at
+    assert dep.read_text() == service and app.read_text() == main
+    send("textDocument/didClose", dict(textDocument=dict(uri=dep.as_uri())))
+    semantic = 'class App {\n  run() { let tag = "𠮷"; return missing; }\n}\n'
+    with tempfile.TemporaryDirectory() as scratch:
+        other = Path(scratch) / "main.nx"
+        other.write_text(semantic)
+        cli = subprocess.run([analyzer, "check", other], text=True, capture_output=True)
+        assert cli.returncode == 1, cli
+        _, row, scalar, message = cli.stdout.splitlines()
+    diagnostics.pop(app.as_uri(), None)
+    send("textDocument/didChange", dict(textDocument=dict(uri=app.as_uri(), version=6),
+                                        contentChanges=[dict(text=semantic)]))
+    while not diagnostics.get(app.as_uri()) or diagnostics[app.as_uri()][0]["message"] != message:
+        read()
+    first = wait(app)[0]
+    prefix = semantic.splitlines()[int(row) - 1][:int(scalar) - 1]
+    assert first["range"]["start"] == dict(line=int(row) - 1, character=len(prefix.encode("utf-16-le")) // 2)
+    assert app.read_text() == main
     # The saved line is shorter. Only the current buffer has this astral character.
     broken = 'class App {\n  run() { let label = "𠮷"; let x = ; return 0.0; }\n}\n'
     diagnostics.pop(app.as_uri(), None)
@@ -250,7 +204,7 @@ def exercise(server, root, packages):
         uri=app.as_uri(), text=broken, languageId="naxus", version=10)))
     assert wait(app) == errors and app.read_text() == main
     print("Versioned diagnostics, dependency edits, clears and reopen passed")
-    if analyzer and (packages / "@naxus/browser/template.types").is_file():
+    if (packages / "@naxus/browser/template.types").is_file():
         # The disk copy has no astral character. Resolve the HTML diagnostic
         # against the overlay from this revision, then clear it on correction.
         page = root / "browser"
@@ -293,7 +247,7 @@ def exercise(server, root, packages):
                                            contentChanges=[dict(text=text.replace("123", "query"))]))
         assert not wait(html) and html.read_text() == saved
         print("Template and child input UTF-16 overlay and recovery passed")
-    if analyzer and (packages / "@naxus/store/store.nx").is_file():
+    if (packages / "@naxus/store/store.nx").is_file():
         example = Path(__file__).resolve().parents[3] / "compiler/examples/store"
         feature = root / "store"
         shutil.copytree(example, feature, ignore=shutil.ignore_patterns("out", ".naxus"))
@@ -314,7 +268,7 @@ def exercise(server, root, packages):
                                             contentChanges=[dict(text=source)]))
         assert not wait(component) and component.read_text() == source
         print("Store selector UTF-16 overlay and recovery passed")
-    if analyzer and (packages / "@naxus/router/router.nx").is_file():
+    if (packages / "@naxus/router/router.nx").is_file():
         example = Path(__file__).resolve().parents[3] / "compiler/examples/browser-routing"
         feature = root / "routing"
         shutil.copytree(example, feature, ignore=shutil.ignore_patterns("out", ".naxus"))

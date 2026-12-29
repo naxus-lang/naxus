@@ -1,0 +1,33 @@
+import { Test, Expect } from '@naxus/test';
+import { ConstantBranches } from './constant-branches.nx';
+import { CheckedValue } from './checked-value.nx';
+import { BinaryOp } from './binary-op.nx';
+
+class ConstantBranchesTest {
+  constructor(private branches: ConstantBranches) {}
+
+  @Test("request and ordinary methods use separate operand indices")
+  application() {
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "boolean", op: "false", left: -1, right: -1 });
+    // The following method's if refers to its own slot zero.
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "boolean", op: "true", left: -1, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "boolean", op: "if", left: 0, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "boolean", op: "end", left: 1, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "Application", op: "application", left: 1, right: -1 });
+    this.branches.fold(values);
+    Expect.equal(values[2].op, "if");
+    Expect.equal(values[4].op, "application");
+  }
+
+  @Test("ordinary streams still fold literal conditions")
+  method() {
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "boolean", op: "true", left: -1, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "boolean", op: "if", left: 0, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "boolean", op: "end", left: 1, right: -1 });
+    this.branches.fold(values);
+    Expect.equal(values[1].op, "true");
+    Expect.equal(values[2].op, "false");
+  }
+}

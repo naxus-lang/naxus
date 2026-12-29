@@ -194,8 +194,7 @@ The extension uses the SDK selected by mise and falls back to PATH if the
 CLI cannot be found. The absolute setting `naxus.languageServerPath`
 overrides discovery. For troubleshooting see **Output → Naxus** and
 **Naxus: Restart Language Server**. See the [editor guide](tools/lsp)
-for completion, hover, signature help and Go to Definition. Save for
-project diagnostics. In restricted mode the server stays off.
+for completion, hover, signature help and Go to Definition. The development SDK uses its bundled Naxus editor for queries and diagnostics, including unsaved changes to dependencies. In restricted mode the server stays off.
 
 ## Testing an application
 

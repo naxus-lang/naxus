@@ -1,0 +1,187 @@
+import { Declarations } from '../semantic/application/declarations.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+
+// Completion works on an incomplete expression, before body checking. Use
+// the loaded file's tokens and bindings, never names from another project.
+class MemberHints {
+  constructor(private decl: Declarations) {}
+
+  builtin(g: SourceGraph, f: int, ty: string): boolean {
+    let origin = g.importedFile(f, ty);
+    if (origin < 0) { return true; }
+    return g.path(origin).contains("/@naxus/");
+  }
+
+  instance(g: SourceGraph, f: int, owner: string): void {
+    if (this.builtin(g, f, owner)) {
+      let names = this.methods(owner);
+      if (names != "") { this.hints("method", names); }
+      if (owner == "HttpRequest") { this.hints("field", "method path query headers body signal"); }
+      if (owner == "WebSocketBinary") { this.hints("field", "bytes"); }
+    }
+  }
+
+  typeName(g: SourceGraph, f: int, index: int): string {
+    if (index < 0) { return ""; }
+    let value = g.nodeAt(f, index);
+    if (value.kind == NodeKind.Invoke) {
+      if (value.left < 0) { return ""; }
+      let owner = this.decl.dependency(g, f, g.wordAt(f, value.left));
+      let target = g.importedFile(f, owner);
+      if (target < 0) { return ""; }
+      let method = this.decl.find(g, target, this.decl.body(g, target), g.wordAt(f, index));
+      if (method < 0) { return ""; }
+      let fn = g.nodeAt(target, method);
+      let signature = g.nodeAt(target, fn.left);
+      if (signature.right >= 0) { return g.wordAt(target, signature.right); }
+      let ret = this.decl.single(g, target, g.nodeAt(target, fn.right).left);
+      if (ret >= 0) {
+        let expr = g.nodeAt(target, ret).left;
+        if (this.decl.literal(g.wordAt(target, expr)) != "") { return "string"; }
+      }
+    }
+    if (this.decl.literal(g.wordAt(f, index)) != "") { return "string"; }
+    return "";
+  }
+
+  word(g: SourceGraph, f: int, k: int): string {
+    if (k < 0) { return ""; }
+    if (k >= g.tokenCount(f)) { return ""; }
+    let t = g.tokenAt(f, k);
+    return g.source(f).substring(t.start, t.end);
+  }
+
+  hints(kind: string, names: string): void {
+    let start = 0;
+    let text = names + " ";
+    for (let i = 0; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) == 32) {
+        let name = text.substring(start, i);
+        console.log("symbol", kind, name, name, "-", 0, 0);
+        start = i + 1;
+      }
+    }
+  }
+
+  staticMembers(name: string): string {
+    if (name == "Http") { return "serve ok created json noContent badRequest notFound"; }
+    if (name == "Sse") { return "event"; }
+    if (name == "Task") { return "all spawn run yield sleep race allSettled readTextAsync writeTextAsync readLinesAsync readSocketAsync writeSocketAsync listenAsync connectAsync acceptAsync connectTlsAsync readBytesAsync writeBytesAsync acceptTlsAsync socketPort closeSocket"; }
+    if (name == "Overflow") { return "DropOldest DropNewest Latest Wait Error"; }
+    if (name == "Subject") { return "fixed"; }
+    if (name == "Observable") { return "merge combineLatest"; }
+    if (name == "Thread") { return "scope"; }
+    if (name == "MemoryOrder") { return "Relaxed Acquire Release AcqRel SeqCst"; }
+    if (name == "Parallel") { return "invoke forEach map filter sum count"; }
+    if (name == "Fields") { return "count name kind map"; }
+    if (name == "Field") { return "index name kind nullable value"; }
+    if (name == "Arena") { return "with"; }
+    if (name == "Pool") { return "with"; }
+    return "";
+  }
+
+  methods(name: string): string {
+    if (name == "HttpOptions") { return "bind limits"; }
+    if (name == "HttpsOptions") { return "tls"; }
+    if (name == "HttpServer") { return "listen"; }
+    if (name == "WebSocketConnection") { return "messages send binaryMessages sendBytes"; }
+    if (name == "Thread") { return "spawn spawnMut spawnOwned"; }
+    if (name == "Arena") { return "list map object withFrame"; }
+    if (name == "Pool") { return "insert get has remove"; }
+    if (name == "Atomic") { return "load store exchange compareExchange fetchAdd fetchSub fetchAnd fetchOr fetchXor"; }
+    if (name == "Mutex") { return "withLock"; }
+    if (name == "Channel") { return "send receive close"; }
+    if (name == "ThreadPool") { return "invoke forEach map filter sum count"; }
+    if (name == "Subscription") { return "unsubscribe unsubscribeAsync join"; }
+    let operators = "subscribe subscribeAsync filter map take distinctUntilChanged concatMap mergeMap switchMap debounce throttle toAsyncStream";
+    if (name == "Observable") { return operators; }
+    if (name == "Subject") { return "asObservable next nextAsync nextFrom error complete " + operators; }
+    return "";
+  }
+
+  // Skip closed blocks. Only a currently enclosing synchronous callback
+  // can supply an arena, pool or thread scope.
+  receiver(g: SourceGraph, f: int, pos: int, name: string, element: boolean): string {
+    let depth = 0;
+    for (let k = pos - 1; k >= 0; k = k - 1) {
+      let token = this.word(g, f, k);
+      if (token == "{") {
+        if (depth == 0) {
+          if (this.word(g, f, k - 1) == "=>") {
+            if (this.word(g, f, k - 2) == name) {
+              for (let j = k - 3; j >= 0; j = j - 1) {
+                let part = this.word(g, f, j);
+                if (part == ";") { return ""; }
+                if (part == "{") { return ""; }
+                if (part == ".") {
+                  let member = this.word(g, f, j + 1);
+                  if (member == "withFrame") { return "Arena"; }
+                  if (member == "with") { return this.word(g, f, j - 1); }
+                  if (member == "scope") { return this.word(g, f, j - 1); }
+                  return "";
+                }
+              }
+            }
+          }
+        } else { depth = depth - 1; }
+      }
+      if (token == "}") { depth = depth + 1; }
+      if (depth == 0) {
+        if (token == name) {
+          let next = this.word(g, f, k + 1);
+          if (next == ":") {
+            let ty = this.word(g, f, k + 2);
+            if (ty == "Ref") { return this.word(g, f, k + 4); }
+            if (ty == "MutRef") { return this.word(g, f, k + 4); }
+            if (element) { if (ty == "List") { return this.word(g, f, k + 4); } }
+            return ty;
+          }
+          if (this.word(g, f, k - 1) == "let") {
+            let first = this.word(g, f, k + 2);
+            if (first == "new") { return this.word(g, f, k + 3); }
+            if (first == "&") {
+              let ref = k + 3;
+              if (this.word(g, f, ref) == "mut") { ref = ref + 1; }
+              let indexed = false;
+              if (this.word(g, f, ref + 1) == "[") { indexed = true; }
+              return this.receiver(g, f, k, this.word(g, f, ref), indexed);
+            }
+            // Use the same return type as hover for a direct DI method call.
+            if (first == "this") {
+              let nodes = g.nodes(f);
+              for (let i = nodes.length() - 1; i >= 0; i = i - 1) {
+                if (nodes[i].kind == NodeKind.Let) {
+                  if (nodes[i].token == k) { return this.typeName(g, f, nodes[i].right); }
+                }
+              }
+            }
+            for (let j = k + 2; j < pos; j = j + 1) {
+              let word = this.word(g, f, j);
+              if (word == ";") { return ""; }
+              if (word == "subscribe") { return "Subscription"; }
+              if (word == "subscribeAsync") { return "Subscription"; }
+              if (word == "asObservable") { return "Observable"; }
+            }
+            return "";
+          }
+        }
+      }
+    }
+    return "";
+  }
+
+  offsetType(g: SourceGraph, f: int, pos: int): string {
+    if (this.word(g, f, pos - 1) != "(") { return ""; }
+    if (this.word(g, f, pos - 2) != ">") { return ""; }
+    for (let k = pos - 3; k >= 0; k = k - 1) {
+      let word = this.word(g, f, k);
+      if (word == ";") { return ""; }
+      if (word == "(") { return ""; }
+      if (word == "offsetOf") {
+        if (this.word(g, f, k + 1) == "<") { return this.word(g, f, k + 2); }
+      }
+    }
+    return "";
+  }
+}

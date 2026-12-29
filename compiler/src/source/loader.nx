@@ -236,13 +236,24 @@ class Loader {
       }
       if (this.declareType(graph, id, source, identifier, options) == false) { return -1; }
     }
-    if (declarationOnly) { graph.partial(id); return id; }
     let directory = this.paths.parent(path);
     let selected = -1;
-    if (inspect >= 0) { selected = this.editor.memberImport(graph, id, tokens, nodes, inspect); }
+    if (inspect >= 0) {
+      if (this.modules.candidate(graph, id) == false) {
+        selected = this.editor.memberImport(graph, id, tokens, nodes, inspect);
+      }
+    }
     for (let i = 0; i < nodes.length(); i = i + 1) {
       let visit = nodes[i].kind == NodeKind.Import;
-      if (selected >= 0) { visit = selected == i; }
+      if (visit) {
+        if (declarationOnly) {
+          visit = this.editor.receiverImport(graph, id, nodes, root, i);
+        } else {
+          if (selected >= 0) {
+            if (i != selected) { visit = this.editor.entryImport(graph, id, nodes, i); }
+          }
+        }
+      }
       if (visit) {
         let token = tokens[nodes[i].token];
         let spec = source.substring(token.start + 1, token.end - 1);
@@ -306,7 +317,7 @@ class Loader {
             }
           } else {
             let shallow = false;
-            if (selected >= 0) { if (published == false) { shallow = true; } }
+            if (i == selected) { if (published == false) { shallow = true; } }
             let target = -1;
             if (file.endsWith(".nxi") == false) {
               target = this.load(graph, file, packages, depth + 1, options, syntax, image, shallow, id, token.start, masks);
@@ -388,6 +399,7 @@ class Loader {
         }
       }
     }
+    if (declarationOnly) { graph.partial(id); return id; }
     if (selected >= 0) { graph.partial(id); }
     else { graph.finish(id); }
     return id;

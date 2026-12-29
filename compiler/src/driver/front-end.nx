@@ -212,6 +212,11 @@ class FrontEnd {
     if (timed) { console.log("timing load ns " + this.host.info("clock", start)); }
     let plan = this.policy.plan(graph, options, command, stop);
     if (plan.stop == AnalysisStop.Query) {
+      // Even a narrowed graph has the entry bindings and the selected
+      // receiver's injection path. Check them before returning a symbol.
+      if (plan.entry == AnalysisEntry.Application) {
+        if (this.analysis.application(graph, packages) == false) { return this.finished(1); }
+      }
       if (graph.publicationCount() > 0) {
         let temporary = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
         let workspace = this.modules.workspaceInspection(graph, options, mode);

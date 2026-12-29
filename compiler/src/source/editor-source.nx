@@ -23,13 +23,59 @@ class EditorSource {
     return cursor < token.end;
   }
 
+  local(nodes: List<Node>, original: int): int {
+    if (nodes[original].left >= 0) { return nodes[original].left; }
+    return original;
+  }
+
+  binds(g: SourceGraph, id: int, nodes: List<Node>, index: int, spelling: string): boolean {
+    for (let p = nodes[index].left; p >= 0; p = nodes[p].left) {
+      if (g.wordAt(id, this.local(nodes, nodes[p].right)) == spelling) { return true; }
+    }
+    return false;
+  }
+
+  // A local receiver can inherit a restriction from an injected service.
+  // Imports used only by unrelated method bodies are not needed here.
+  receiverImport(g: SourceGraph, id: int, nodes: List<Node>, root: int, index: int): boolean {
+    if (nodes[index].left < 0) { return true; }
+    if (this.entryImport(g, id, nodes, index)) { return true; }
+    if (nodes[root].kind != NodeKind.Class) { return false; }
+    for (let p = nodes[root].left; p >= 0; p = nodes[p].left) {
+      let member = nodes[nodes[p].right];
+      if (member.kind == NodeKind.Constructor) {
+        for (let a = member.left; a >= 0; a = nodes[a].left) {
+          let typeNode = nodes[nodes[a].right].left;
+          if (this.binds(g, id, nodes, index, g.wordAt(id, typeNode))) { return true; }
+        }
+      }
+    }
+    return false;
+  }
+
+  // Bind the names used by the entry's decorators, including references
+  // in their arguments. Only Availability interprets a resolved decorator.
+  entryImport(g: SourceGraph, id: int, nodes: List<Node>, index: int): boolean {
+    let root = nodes[g.declarationRoot(id)];
+    if (root.kind != NodeKind.Decorated) { return false; }
+    // Children precede their parent. The declaration body follows this
+    // sequence, so neither member attributes nor body uses widen the query.
+    for (let i = root.left; i >= 0; i = i - 1) {
+      let kind = nodes[i].kind;
+      if (kind == NodeKind.Import) { return false; }
+      let reference = kind == NodeKind.Decorator;
+      if (kind == NodeKind.Atom) { reference = true; }
+      if (reference) {
+        if (this.binds(g, id, nodes, index, g.wordAt(id, i))) { return true; }
+      }
+    }
+    return false;
+  }
+
   // The import name, an injected type and a member on that receiver
   // can use the same import closure. Match the local spelling for aliases.
   // Ambiguity, wildcards and general queries retain the full graph.
   memberImport(g: SourceGraph, id: int, tokens: List<Token>, nodes: List<Node>, cursor: int): int {
-    // An entry decorator is itself a dependency. Without it we cannot
-    // tell which entry is being inspected, so resolve all its imports.
-    if (g.nodeAt(id, g.declarationRoot(id)).kind == NodeKind.Decorated) { return -1; }
     let owner = "";
     for (let i = nodes.length() - 1; i >= 0; i = i - 1) {
       let node = nodes[i];
@@ -39,8 +85,7 @@ class EditorSource {
       if (node.kind == NodeKind.Import) {
         for (let p = node.left; p >= 0; p = nodes[p].left) {
           let original = nodes[p].right;
-          let local = original;
-          if (nodes[original].left >= 0) { local = nodes[original].left; }
+          let local = this.local(nodes, original);
           if (this.at(tokens[nodes[original].token], cursor)) { owner = g.wordAt(id, local); }
           if (this.at(tokens[nodes[local].token], cursor)) { owner = g.wordAt(id, local); }
         }
@@ -62,8 +107,7 @@ class EditorSource {
       if (nodes[i].kind == NodeKind.Import) {
         if (nodes[i].left < 0) { return -1; }
         for (let n = nodes[i].left; n >= 0; n = nodes[n].left) {
-          let name = nodes[n].right;
-          if (nodes[name].left >= 0) { name = nodes[name].left; }
+          let name = this.local(nodes, nodes[n].right);
           if (g.wordAt(id, name) == owner) {
             if (selected >= 0) { return -1; }
             selected = i;

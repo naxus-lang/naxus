@@ -3,7 +3,12 @@
 Resolve relative and official imports from a source entry and retain declaration spans and reverse references.
 
 [EditorSource](editor-source.nx) repairs an incomplete member only for completion
-and selects an unambiguous dependency for navigation. [SourceParser](source-parser.nx)
+and selects an unambiguous dependency for navigation. A narrowed inspection
+retains the entry decorator imports and the names used in their arguments.
+[Availability](availability.nx) identifies the SDK declaration after alias
+and re-export resolution. The driver checks injection on the retained graph
+before returning a definition or hover. Full validation still needs a new
+graph with every dependency. [SourceParser](source-parser.nx)
 handles ordinary parsing, worker trees and syntax reuse. Suites always use
 their own grammar. [Loader](loader.nx) resolves imports and updates the graph.
 
@@ -19,4 +24,5 @@ When checking method bodies, `tokenWords` slices the original source in token or
 
 - [CLI](../cli/cli.nx), [Driver](../driver/compiler-driver.nx), [Analysis](../analysis/analysis.nx), [Diagnostics](../diagnostic/diagnostic.nx), [Rendering](../diagnostic/diagnostic-renderer.nx), [Traversal](loader.nx), [Graph](source-graph.nx), [Canonical paths](../../packages/@naxus/path/path.nx)
 - [Resolution](loader.test.nx), [Arguments](../../spec/cli/arguments.spec.nx), [Project comparison](../../scripts/bootstrap/test-project.py)
+- [Entry navigation](../../scripts/bootstrap/test-entry-navigation.py), [Analysis boundary](../../scripts/bootstrap/test-entry-navigation-structure.py)
 - [ADR 0084](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0084-compiler-bootstrap.md)

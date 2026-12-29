@@ -46,10 +46,13 @@ def check(files):
     assert "if (graph.resolved() == false) { return this.finished(1); }" in front, "partial reuse"
     assert not re.search(r"\bsyntax\.(reused|parsed)\(", front), "syntax hits are not validation"
     assert "if (stop == AnalysisStop.Generate)" in front[:front.index("this.inputs.lookup(")]
+    application = "this.analysis.application("
+    assert front.count(application) == 2, "query and validation entry"
+    assert front.index("this.policy.plan(") < front.index(application) < front.index("this.queries.query("), "query entry"
     steps = ("this.analysis.load(", "this.policy.plan(", "this.queries.query(", "graph.resolved()",
              "this.modules.check(", "this.analysis.application(", "this.semantic.open(", "result = this.analysis.check(",
              "this.effects.check(", "this.validate(", "plan.stop != AnalysisStop.Generate", "this.semantic.publish(")
-    positions = [front.index(step) for step in steps]
+    positions = [front.rindex(step) if step == application else front.index(step) for step in steps]
     assert positions == sorted(positions), "analysis order"
     for source in dependencies(files, "driver/module-check.nx"):
         assert not source.startswith(("native/", "codegen/", "cli/")), source

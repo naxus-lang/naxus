@@ -1,6 +1,5 @@
 import { SourceGraph } from '../source/source-graph.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
-import { Availability } from '../source/availability.nx';
 import { Checker } from '../semantic/checker.nx';
 import { ModuleMethods } from '../semantic/body/module-methods.nx';
 import { Declarations } from '../semantic/application/declarations.nx';
@@ -9,8 +8,7 @@ import { CheckedValue } from '../ir/checked-value.nx';
 // Query graphs are disposable. Only a resolved graph can select an
 // overload. A failed or unfinished call keeps its candidate declarations.
 class ReferenceQuery {
-  constructor(private checker: Checker, private availability: Availability,
-              private modules: ModuleMethods, private decl: Declarations) {}
+  constructor(private checker: Checker, private modules: ModuleMethods, private decl: Declarations) {}
 
   selected(g: SourceGraph, file: int, token: int, packages: string): int {
     let prior = this.recorded(g, file, token);
@@ -19,7 +17,6 @@ class ReferenceQuery {
     let values = new List<CheckedValue> {};
     let root = this.decl.inner(g, 0, g.declarationRoot(0));
     if (g.wordAt(0, root) == "App") {
-      if (this.availability.application(g, 0, packages, true) == "") { return -1; }
       this.checker.method(g, 0, "run", values);
     } else {
       this.modules.inspect(g, file, packages, values);

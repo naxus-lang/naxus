@@ -8,9 +8,9 @@ object ClassDispatch {
   private params: List<int>;
   private selected: List<int>;
 
-  choice(members: List<Member>, ty: string, from: int): int {
+  choice(members: List<Member>, ty: string, start: int): int {
     let owner = "implementation:" + ty;
-    for (let k = from; k < members.length(); k = k + 1) {
+    for (let k = start; k < members.length(); k = k + 1) {
       if (members[k].owner == owner) { return k; }
     }
     return -1;

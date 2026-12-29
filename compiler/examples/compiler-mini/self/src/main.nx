@@ -62,6 +62,11 @@ class App {
       .Import => { return "Import"; }
       .From => { return "From"; }
       .As => { return "As"; }
+      .Interface => { return "Interface"; }
+      .Extends => { return "Extends"; }
+      .Implements => { return "Implements"; }
+      .Override => { return "Override"; }
+      .Protected => { return "Protected"; }
       .Function => { return "Function"; }
       .Extern => { return "Extern"; }
       .New => { return "New"; }
@@ -120,6 +125,9 @@ class App {
       .TypeParams => { return "TypeParams"; }
       .Spread => { return "Spread"; }
       .MapEntry => { return "MapEntry"; }
+      .Interface => { return "Interface"; }
+      .Base => { return "Base"; }
+      .Contract => { return "Contract"; }
       .GenericInvoke => { return "GenericInvoke"; }
       .Anonymous => { return "Anonymous"; }
       .ArrayLiteral => { return "ArrayLiteral"; }

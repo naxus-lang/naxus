@@ -334,6 +334,8 @@ WORKSPACE = {
     "fixtures/graph": "class SourceGraph.locatePublication(): 引数への代入はできません",
     # The Rust compiler supports scalar returns but requires MutRef for field writes.
     "fixtures/js-structs": "$DIR/main.nx\n22\n5\nclass App.change(): 書き込みには MutRef が必要です",
+    # The JS probe deliberately shadows the SDK reader with a local service.
+    "fixtures/http-integer": "!> クラス名が重複しています: JsonInteger",
     "fixtures/http-response": "Http.ok は未対応",
     "fixtures/instance-server": "@Available",
     "fixtures/pg-migration": "List の借用",

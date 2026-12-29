@@ -24,3 +24,6 @@ extern function nx_io_code(file: NativeHandle<IoFile>): int;
 extern function nx_io_path(file: NativeHandle<IoFile>): string;
 extern function nx_io_close(file: NativeHandle<IoFile>): void;
 extern function nx_io_release(file: NativeHandle<IoFile>): void;
+extern function nx_path_kind(path: string): int;
+extern function nx_sha256_file(path: string): string;
+extern function nx_sha256_text(text: string): string;

@@ -1,7 +1,8 @@
 // macOS file system and process primitives for the project driver. The caller
 // decides which inputs and outputs form a build. No shell or compiler fallback.
 #pragma once
-#include <CommonCrypto/CommonDigest.h>
+#include "naxus_file_kind.h"
+#include "naxus_sha256.h"
 #include <crt_externs.h>
 #include <mach-o/dyld.h>
 #include <fcntl.h>
@@ -9,35 +10,6 @@
 #include <sys/stat.h>
 #include <time.h>
 #include <signal.h>
-
-static void driver_hex(char *out, const unsigned char *hash) {
-    static const char hex[] = "0123456789abcdef";
-    for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; ++i) {
-        out[2 * i] = hex[hash[i] >> 4];
-        out[2 * i + 1] = hex[hash[i] & 15];
-    }
-    out[2 * CC_SHA256_DIGEST_LENGTH] = 0;
-}
-static int driver_hash_fd(int fd, char *out) {
-    struct stat st;
-    if (fd < 0) return 0;
-    if (fstat(fd, &st) || !S_ISREG(st.st_mode)) { close(fd); return 0; }
-    CC_SHA256_CTX ctx;
-    CC_SHA256_Init(&ctx);
-    unsigned char data[65536], digest[CC_SHA256_DIGEST_LENGTH];
-    ssize_t n;
-    while ((n = read(fd, data, sizeof data)) > 0)
-        CC_SHA256_Update(&ctx, data, (CC_LONG)n);
-    close(fd);
-    if (n < 0) return 0;
-    CC_SHA256_Final(digest, &ctx);
-    driver_hex(out, digest);
-    return 1;
-}
-
-static int driver_hash(const char *file, char *out) {
-    return driver_hash_fd(open(file, O_RDONLY | O_NOFOLLOW | O_NONBLOCK), out);
-}
 
 // Only accept the original spelling of a regular file. A new symlink at
 // any depth or a case-only rename must go through normal import resolution.
@@ -50,7 +22,7 @@ static int driver_input_hash(const char *file, char *digest, int single) {
     struct stat st;
     if ((single && (fstat(fd, &st) || st.st_nlink != 1)) ||
         fcntl(fd, F_GETPATH, path) || strcmp(file, path)) { close(fd); return 0; }
-    return driver_hash_fd(fd, digest);
+    return nx_sha256_fd(fd, digest);
 #else
     return 0;
 #endif
@@ -219,7 +191,7 @@ static int driver_toolchain(const char *llvm, char *out) {
     if (!ok) return 0;
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256_Final(digest, &ctx);
-    driver_hex(out, digest);
+    nx_sha256_hex(out, digest);
     return 1;
 }
 
@@ -254,7 +226,7 @@ static int driver_owned(const char *file, char *stamp) {
     }
     if (!S_ISREG(st.st_mode) || lstat(stamp, &st) || !S_ISREG(st.st_mode)) return -1;
     char actual[65], expected[65];
-    if (!driver_hash(file, actual)) return -1;
+    if (!nx_sha256_path(file, actual)) return -1;
     int fd = open(stamp, O_RDONLY | O_NOFOLLOW);
     if (fd < 0) return -1;
     ssize_t n = read(fd, expected, sizeof expected);
@@ -267,7 +239,7 @@ static int driver_owned(const char *file, char *stamp) {
 static int driver_publish(const char *file, const char *stage, const char *leaf, char *published) {
     char stamp[PATH_MAX], src[PATH_MAX], tmp[PATH_MAX], old[PATH_MAX], hash[65];
     if (!driver_join(src, stage, leaf) || !driver_join(tmp, stage, "new.stamp") ||
-        !driver_join(old, stage, "prior") || !driver_hash(src, hash)) return 1;
+        !driver_join(old, stage, "prior") || !nx_sha256_path(src, hash)) return 1;
     int fd = open(tmp, O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW, 0644);
     if (fd < 0) return 1;
     int failed = write(fd, hash, 64) != 64;
@@ -414,14 +386,11 @@ const NaxusString *nx_bootstrap_info(const NaxusString *action, const NaxusStrin
         strcpy(buf, "\n");
     }
     else if (!strcmp(op, "digest")) {
-        unsigned char digest[CC_SHA256_DIGEST_LENGTH];
-        if (value->len > UINT32_MAX) return &empty;
-        CC_SHA256(value->data, (CC_LONG)value->len, digest);
-        driver_hex(buf, digest);
+        if (!nx_sha256_string(value, buf)) return &empty;
     } else if (!strcmp(op, "single-hash")) {
         if (!argument(path, value) || !driver_input_hash(path, buf, 1)) return &empty;
     } else if (!strcmp(op, "hash")) {
-        if (!argument(path, value) || !driver_hash(path, buf)) return &empty;
+        if (!argument(path, value) || !nx_sha256_path(path, buf)) return &empty;
     }
 #ifndef NAXUS_EDITOR_ONLY
     else if (!strcmp(op, "text-next")) return text_next(&empty);
@@ -671,9 +640,9 @@ int64_t nx_bootstrap_fs(const NaxusString *action, const NaxusString *file,
 #endif
     if (!strcmp(op, "stderr")) return fwrite(file->data, 1, file->len, stderr) != (size_t)file->len;
     if (!argument(a, file) || !argument(b, more)) return 1;
-    if (!strcmp(op, "regular")) { struct stat st; return lstat(a, &st) || !S_ISREG(st.st_mode); }
+    if (!strcmp(op, "regular")) return nx_file_kind(a) != NX_REGULAR;
     if (!strcmp(op, "absent")) { struct stat st; return !lstat(a, &st) || errno != ENOENT; }
-    if (!strcmp(op, "directory")) { struct stat st; return lstat(a, &st) || !S_ISDIR(st.st_mode); }
+    if (!strcmp(op, "directory")) return nx_file_kind(a) != NX_DIRECTORY;
     if (!strcmp(op, "tree") && !index) return !driver_tree(a, b, 0);
     if (!strcmp(op, "file")) { struct stat st; return stat(a, &st) || !S_ISREG(st.st_mode); }
 #ifndef NAXUS_EDITOR_ONLY

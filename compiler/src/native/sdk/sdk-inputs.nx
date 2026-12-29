@@ -50,19 +50,35 @@ class SdkInputs {
     if (use.has(NativeFeature.Desktop)) { io = true; }
     let process = use.has(NativeFeature.Process);
     let path = use.has(NativeFeature.Path);
+    let kind = use.has(NativeFeature.FileKind);
     let backend = use.has(NativeFeature.Bootstrap);
-    if (this.either(this.either(io, process), this.either(path, backend))) {
+    let filesystem = this.either(io, this.either(path, kind));
+    if (this.either(filesystem, this.either(process, backend))) {
       let host = this.archive(root, "host", level);
-      if (host != "") { plan.add(NativeInputKind.Archive, host); }
-      else {
+      if (host != "") {
+        plan.add(NativeInputKind.Archive, host);
+        if (backend) {
+          // Older SDKs supplied this member inside host. New SDKs keep
+          // the temporary bridge out of unrelated apps' cache keys.
+          let bridge = root + "/lib/naxus_bootstrap";
+          if (level == 0) { bridge = bridge + "_debug"; }
+          if (this.host.exists(bridge + ".o")) { plan.add(NativeInputKind.Object, bridge + ".o"); }
+        }
+      } else {
         if (io) { plan.add(NativeInputKind.Source, runtime + "io_binary.c"); }
         if (this.either(use.has(NativeFeature.TextIo), use.has(NativeFeature.Files))) {
           plan.add(NativeInputKind.Source, runtime + "io_text.c");
         }
         if (process) { plan.add(NativeInputKind.Source, runtime + "process.c"); }
+        if (kind) { plan.add(NativeInputKind.Source, runtime + "file_kind.c"); }
         if (path) { plan.add(NativeInputKind.Source, runtime + "path.c"); }
         if (backend) { plan.add(NativeInputKind.Source, runtime + "bootstrap.c"); }
       }
+    }
+    if (use.has(NativeFeature.Sha256)) {
+      let hash = this.archive(root, "sha256", level);
+      if (hash != "") { plan.add(NativeInputKind.Archive, hash); }
+      else { plan.add(NativeInputKind.Source, runtime + "sha256.c"); }
     }
     if (use.has(NativeFeature.Kv)) { plan.add(NativeInputKind.Source, runtime + "kv.c"); }
     if (core == "") {

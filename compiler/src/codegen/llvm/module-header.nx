@@ -123,8 +123,10 @@ class ModuleHeader {
     return header;
   }
 
-  system(path: boolean, process: boolean): string {
+  system(path: boolean, process: boolean, fileKind: boolean, sha256: boolean): string {
     let header = "";
+    if (fileKind) { header = header + "declare i64 @nx_path_kind(ptr) "; }
+    if (sha256) { header = header + "declare ptr @nx_sha256_file(ptr) declare ptr @nx_sha256_text(ptr) "; }
     if (path) { header = header + "declare ptr @nx_path_canonical(ptr) "; }
     if (process) {
       header = header + "declare void @nx_process_init(i32, ptr) declare i64 @nx_process_count() declare ptr @nx_process_arg(i64) ";

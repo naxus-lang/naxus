@@ -1,0 +1,7 @@
+import { nx_path_kind } from './io-ffi.nx';
+
+// Inspect the directory entry without following a final symbolic link.
+class FileInfo {
+  isFile(path: string): boolean { return nx_path_kind(path) == 1; }
+  isDirectory(path: string): boolean { return nx_path_kind(path) == 2; }
+}

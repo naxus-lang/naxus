@@ -1,12 +1,14 @@
 import { Files } from '@naxus/io/files';
-import { Host } from './native/host.nx';
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
 import { MigrationText } from '@naxus/migration/migration-text';
 import { MigrationVersion } from '@naxus/migration/migration-version';
 import { MigrationFile } from '@naxus/migration/migration-file';
 import { SchemaChecks } from '@naxus/schema/schema-checks';
 
 class MigrationProject {
-  constructor(private io: Files, private host: Host, private text: MigrationText, private checks: SchemaChecks) {}
+  constructor(private io: Files, private info: FileInfo, private hash: Sha256,
+              private text: MigrationText, private checks: SchemaChecks) {}
 
   schema(file: string, lines: List<string>): void {
     let out = this.io.openWrite(file);
@@ -44,8 +46,8 @@ class MigrationProject {
   }
 
   load(pins: List<MigrationVersion>, files: List<MigrationFile>): string {
-    if (this.host.perform("directory", "migrations/versions", "", 0) != 0) { return "history-missing"; }
-    if (this.host.perform("regular", "migrations/approved", "", 0) != 0) { return "history-missing"; }
+    if (this.info.isDirectory("migrations/versions") == false) { return "history-missing"; }
+    if (this.info.isFile("migrations/approved") == false) { return "history-missing"; }
     let lines = new List<string> {};
     this.text.split(this.io.readText("migrations/approved"), 10, lines);
     let names = this.io.list("migrations/versions");
@@ -60,10 +62,13 @@ class MigrationProject {
       let parent = parts[1];
       if (parent == "-") { parent = ""; }
       let path = "migrations/versions/" + id + ".sql";
-      if (this.host.perform("regular", path, "", 0) != 0) { return "history-missing"; }
+      if (this.info.isFile(path) == false) { return "history-missing"; }
       let sql = this.io.readText(path);
-      if (this.host.info("hash", path) != parts[2]) { return "history-checksum"; }
-      if (this.host.info("digest", sql) != parts[2]) { return "history-checksum"; }
+      // Verify the stored bytes and the exact text passed to replay.
+      // For example, readText removes a leading UTF-8 BOM.
+      if (parts[2].length() != 64) { return "history-checksum"; }
+      if (this.hash.file(path) != parts[2]) { return "history-checksum"; }
+      if (this.hash.text(sql) != parts[2]) { return "history-checksum"; }
       pins.add(new MigrationVersion { version: id, parent: parent, sha256: parts[2] });
       files.add(new MigrationFile { version: id, sql: sql });
     }
@@ -81,8 +86,10 @@ class MigrationProject {
     let out = this.io.openWrite(file);
     for (let j = 0; j < sql.length(); j = j + 1) { out.writeLine(sql[j]); }
     out.close();
+    let digest = this.hash.file(file);
+    if (digest == "") { return "history-checksum"; }
     console.log("draft " + file);
-    console.log(version + " " + parent + " " + this.host.info("hash", file) + " transaction");
+    console.log(version + " " + parent + " " + digest + " transaction");
     return "ok";
   }
 }

@@ -80,16 +80,19 @@ def build(seed, destination, server):
     with TemporaryDirectory(dir=destination.parent) as folder:
         work = Path(folder)
         sdk = work / "sdk"
-        shutil.copytree(seed, sdk, ignore=shutil.ignore_patterns("runtime", "packages", "SHA256SUMS", "naxus-syntax"))
+        # Stage 1 uses the source SDK, just like the isolated stage test.
+        # An older compiler expects the bootstrap bridge in the host archive.
+        shutil.copytree(seed, sdk, ignore=shutil.ignore_patterns(
+            "runtime", "packages", "SHA256SUMS", "naxus-syntax", "migrate", "libnaxus_*.a", "naxus_bootstrap*.o"))
         for name in ("runtime", "packages"):
             shutil.copytree(COMPILER / name, sdk / name, dirs_exist_ok=True)
-        SDK["build_archives"](sdk)
         binary = sdk / "bin"
         shutil.copy2(server, binary / "naxus-lsp")
         shutil.copy2(ROOT / "tools/lsp/LICENSE", sdk / "licenses/LICENSE-LSP")
         subprocess.run([compiler, "build", COMPILER / "src/main.nx", sdk, work / "stage", "--release"], check=True)
         shutil.copy2(work / "stage/naxus", binary / "naxus")
         (work / "naxus-compiler").symlink_to(COMPILER, target_is_directory=True)
+        SDK["build_archives"](sdk)
         SDK["build_editor"](work, sdk)
         SDK["build_daemon"](work, sdk)
         SDK["build_tools"](sdk)

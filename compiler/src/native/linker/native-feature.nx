@@ -10,6 +10,8 @@ enum NativeFeature {
   Cp932;
   Process;
   Path;
+  FileKind;
+  Sha256;
   Bootstrap;
   Kv;
   Tasks;

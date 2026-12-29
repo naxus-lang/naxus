@@ -5,6 +5,9 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
+from file_metadata import check_boundaries, check_cache, check_files, check_source
+from migration_history import check_history
+
 ROOT = Path(__file__).resolve().parents[2]
 LAUNCHER = 'naxus-migrate'
 IMPORTS = """import { PgSync } from '@naxus/orm/pg-sync';
@@ -28,15 +31,13 @@ def installed(sdk):
     source = ROOT.parent / 'cli/migrate'
     target = sdk / 'lib/migrate'
     sources = {p.name: p for p in source.glob('*.nx')}
-    for name in ('host.nx', 'bootstrap-ffi.nx'):
-        sources['native/' + name] = ROOT.parent / 'tooling/src/native' / name
     assert {str(f.relative_to(target)) for f in target.rglob('*') if f.is_file()} == set(sources)
     for name, src in sources.items():
         assert (target / name).read_bytes() == src.read_bytes(), name
     launcher = sdk / 'bin' / LAUNCHER
     assert os.access(launcher, os.X_OK) and launcher.read_bytes() == (source / LAUNCHER).read_bytes()
     subprocess.run(['/bin/sh', '-n', launcher], check=True)
-    for module in ('schema', 'orm', 'migration'):
+    for module in ('schema', 'orm', 'migration', 'io'):
         folder = ROOT / 'packages/@naxus' / module
         for file in folder.rglob('*'):
             if file.suffix in ('.nx', '.toml', '.c'):
@@ -52,6 +53,7 @@ def installed(sdk):
 def verify(sdk, work, with_pq):
     env = {k: v for k, v in os.environ.items() if not k.startswith(('NAXUS_', 'PG'))}
     env['NAXUS_BOOTSTRAP_TRACE'] = '1'
+    env['PGSERVICEFILE'] = str(work / 'no-services')
     cli = sdk / 'bin/naxus'
 
     def run(*args, cwd=work, code=0):
@@ -74,6 +76,16 @@ def verify(sdk, work, with_pq):
         exe = out / 'naxus'
         ir = (out / 'main.ll').read_text()
         symbols = run('nm', '-u', exe).stdout
+        all_symbols = run('nm', exe).stdout
+        assert 'nx_bootstrap_' not in ir and '_nx_bootstrap_' not in all_symbols, label
+        assert 'naxus_bootstrap' not in result.stderr, result
+        both = label in ('history', 'migration', 'metadata')
+        assert ('libnaxus_sha256' in result.stderr) == (both or label == 'text-only'), label
+        assert ('_nx_path_kind' in all_symbols) == (both or label == 'kind-only'), label
+        assert ('_nx_sha256_' in all_symbols) == (both or label == 'text-only'), label
+        if both:
+            for symbol in ('nx_path_kind', 'nx_sha256_file', 'nx_sha256_text'):
+                assert f'@{symbol}(' in ir and f'_{symbol}' in all_symbols, label
         assert run('otool', '-L', exe).stdout.count('/libpq.') == count
         assert ('@PQconnectdb(' in ir) == bool(count)
         assert ('_PQconnectdb' in symbols) == bool(count)
@@ -98,8 +110,11 @@ def verify(sdk, work, with_pq):
         (directory / 'generated').mkdir()
         run(gen, cwd=directory)
         assert (directory / 'generated/shelf-query.nx').is_file()
-        if with_pq:
-            build('migration', sdk / 'lib/migrate/main.nx', 1)
+        migration = build('migration', sdk / 'lib/migrate/main.nx', 1) if with_pq else None
+        check_history(sdk, work / mode, run, build, migration)
+        check_files(work / mode, run, build)
+        check_source(sdk, work / mode, run, flags)
+        check_cache(sdk, work / mode, mode, flags)
     if with_pq:
         links(run(cli, 'migrate', 'init', 'library'), 1)
         assert (work / 'migrations/namespace').read_text() == 'library'
@@ -118,5 +133,6 @@ if __name__ == '__main__':
     args = parser.parse_args()
     sdk = args.sdk.resolve(strict=True)
     installed(sdk)
+    check_boundaries(sdk)
     with TemporaryDirectory(prefix='SDK test ') as folder:
         verify(sdk, Path(folder).resolve(), args.libpq)

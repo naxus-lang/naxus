@@ -74,6 +74,8 @@ class NativeSelection {
       if (op.startsWith("kv:")) { usage.require(NativeFeature.Kv); }
       if (op == "argc") { usage.require(NativeFeature.Process); }
       if (op == "argv") { usage.require(NativeFeature.Process); }
+      if (op == "native:nx_path_kind") { usage.require(NativeFeature.FileKind); }
+      if (op.startsWith("native:nx_sha256_")) { usage.require(NativeFeature.Sha256); }
       if (op == "native:nx_path_canonical") { usage.require(NativeFeature.Path); }
       if (op.startsWith("native:nx_bootstrap_")) { usage.require(NativeFeature.Bootstrap); }
       if (op == "file field") { usage.require(NativeFeature.Io); }

@@ -25,12 +25,16 @@ def digest(file):
 
 def build_archives(sdk):
     # Keep object boundaries so ld can select the members used by the IR.
-    # Both archives come from this SDK's verified runtime snapshot.
+    # All inputs come from this SDK's verified runtime snapshot.
     groups = {"core": ("rt_native.c", "legacy_prefix.c", "list.c", "map.c", "json.c"),
-              "host": ("io_binary.c", "io_text.c", "process.c", "path.c", "bootstrap.c"),
+              "host": ("io_binary.c", "io_text.c", "process.c", "path.c", "file_kind.c"),
+              "sha256": ("sha256.c",),
               "tasks": ("tasks.c", "switch.S", "reactive.c", "observers.c")}
     with TemporaryDirectory(prefix="naxus-archives-") as d:
         for level, suffix in ((0, "_debug"), (2, "")):
+            # Transitional input for tools still using the bootstrap ABI.
+            subprocess.run(["/usr/bin/clang", f"-O{level}", "-c", sdk / "runtime/naxus_bootstrap.c",
+                            "-o", sdk / f"lib/naxus_bootstrap{suffix}.o"], check=True)
             for group, units in groups.items():
                 objects = []
                 for unit in units:
@@ -105,9 +109,6 @@ def install_migration(sdk):
     dest.mkdir(exist_ok=True)
     for f in source.glob("*.nx"):
         shutil.copy2(f, dest / f.name)
-    (dest / "native").mkdir(exist_ok=True)
-    for name in ("host.nx", "bootstrap-ffi.nx"):
-        shutil.copy2(ROOT.parent / "tooling/src/native" / name, dest / "native" / name)
     shutil.copy2(source / "naxus-migrate", sdk / "bin/naxus-migrate")
 
 

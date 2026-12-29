@@ -1,0 +1,6 @@
+import { nx_sha256_file, nx_sha256_text } from './io-ffi.nx';
+
+class Sha256 {
+  file(path: string): string { return nx_sha256_file(path); }
+  text(value: string): string { return nx_sha256_text(value); }
+}

@@ -53,6 +53,13 @@ xcrun clang -O2 -Wno-override-module out/file-mini.ll runtime/naxus_rt.c runtime
 
 開発 SDK の Native ビルドでは、開閉・コピーにはバイナリ I/O、既定・明示の UTF-8 にはテキスト処理を選びます。追加の変換は文字コードごとに選びます。現在の macOS SDK で libiconv が必要になるのは、UTF-16LE・UTF-16BE・CP932 の実装を選んだ場合か、他の機能が要求した場合です。
 
+## ファイル種別と SHA-256
+
+macOS arm64 の Native アプリでは、[FileInfo](file-info.nx) と [Sha256](sha256.nx) をそれぞれ `@naxus/io/file-info` と `@naxus/io/sha256` から読み込み、コンストラクタで受け取ります。
+
+- `isFile(path)` は通常ファイル、`isDirectory(path)` はディレクトリのときに真を返します。末尾のシンボリックリンクや存在しないパスではどちらも偽です。
+- `file(path)` は通常ファイルの全バイト、`text(value)` は文字列の UTF-8 バイト列から SHA-256 を計算し、小文字の16進64桁で返します。末尾のリンク、読めないファイルなど、取得に失敗すると空文字列を返します。空ファイルでは空のバイト列の SHA-256 が得られます。
+
 ## 可変長のバイトストリーム
 
 [コピーの例](../../../examples/io/main.nx) の `packet.bin` には、通常ファイルのほか POSIX の名前付きパイプを指定できます。`read()` は同期式で、1 回の読み取りで得た 1〜4,096 バイトを返します。短い読み取りでも `.Eof` が返るまで続けます。パイプは書き手の接続やデータの到着を待つ場合があります。通常ファイルでは末尾で `.Eof` になり、追記を待ちません。`openWrite` は新規ファイル作成用です。

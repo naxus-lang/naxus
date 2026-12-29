@@ -32,6 +32,9 @@ object NativeSignature {
     if (name == "nx_bootstrap_info") { return this.define("string/string/string", "string"); }
     if (name == "nx_bootstrap_fs") { return this.define("string/string/string/int", "int"); }
     if (name == "nx_bootstrap_link") { return this.define("string/string/int/string", "int"); }
+    if (name == "nx_path_kind") { return this.define("string", "int"); }
+    if (name == "nx_sha256_file") { return this.define("string", "string"); }
+    if (name == "nx_sha256_text") { return this.define("string", "string"); }
     if (name == "nx_path_canonical") { return this.define("string", "string"); }
     if (name == "nx_io_size") { return this.define("handle:IoFile", "int"); }
     if (name == "nx_io_read") { return this.define("handle:IoFile", "Array:u8:4096"); }

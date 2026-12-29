@@ -70,11 +70,11 @@ def inspect(work, binary):
     return layout
 
 
-def llvm(work, definitions, flags):
+def llvm(work, definitions, flags, rows=ROWS):
     # Ask LLVM to fold offsets from the actual generated row declarations.
     # Array GEP goes to the second element, independent of sizeOf<T>().
     paths = []
-    for row, fields in ROWS.items():
+    for row, fields in rows.items():
         ty = '%row.' + row
         paths.extend([ty + ', ptr null, i32 1',
                       '{ i8, ' + ty + ' }, ptr null, i32 0, i32 1',
@@ -152,5 +152,6 @@ def test(work):
     print(f'{len(ROWS)} rows, {len(native)} values per ABI, native Debug/Release and i386 LLVM layouts passed')
 
 
-with TemporaryDirectory() as folder:
-    test(Path(folder))
+if __name__ == "__main__":
+    with TemporaryDirectory() as folder:
+        test(Path(folder))

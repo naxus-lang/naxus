@@ -78,6 +78,7 @@ runs:
         python3 -B compiler/scripts/bootstrap/test-integer-literals.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-layout-structure.py
         mise exec -- python3 -B compiler/scripts/bootstrap/test-layout-abi.py "$sdk"
+        mise exec -- python3 -B compiler/scripts/bootstrap/test-layout-cli.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-public-condition-structure.py
         python3 -B compiler/scripts/bootstrap/test-availability-diagnostics.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-navigation-structure.py

@@ -43,7 +43,9 @@ def rust_fixture(work):
 
     snapshot(ALPHA, work, "compiler/src", "compiler/spec", "compiler/examples", "compiler/naxus.toml",
              "compiler/runtime", "compiler/packages")
-    root = work / "compiler"
+    # Rust source discovery returns physical paths, including /private/var
+    # when macOS gives Python a temporary directory under /var.
+    root = (work / "compiler").resolve(strict=True)
     (root / "bin").mkdir()
     shutil.copy2(ROOT / "target/debug/naxus", root / "bin/naxus")
     return root

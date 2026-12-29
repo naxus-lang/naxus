@@ -1,0 +1,26 @@
+import { Test, Expect } from '@naxus/test';
+import { Token } from '../syntax/lexer/token.nx';
+import { TokenTags } from '../syntax/lexer/token-tags.nx';
+import { Node } from '../syntax/ast/node.nx';
+import { NodeStream } from '../syntax/ast/node-stream.nx';
+import { SyntaxImage } from './syntax-image.nx';
+
+class SyntaxImageTest {
+  constructor(private tokens: TokenTags, private nodes: NodeStream) {}
+
+  @Test("syntax cache indices invert every worker token and node tag")
+  indices() {
+    let image = new SyntaxImage {
+      priorRows: new List<string> {}, index: new List<int> {}, state: 0,
+      tokenTags: new List<Token> {}, nodeTags: new List<Node> {}, hits: 0
+    };
+    let tokens = this.tokens.tags();
+    let nodes = this.nodes.tags();
+    for (let t = 0; t < tokens.length(); t = t + 1) {
+      Expect.equal(image.tokenTag(tokens[t].kind), t);
+    }
+    for (let n = 0; n < nodes.length(); n = n + 1) {
+      Expect.equal(image.nodeTag(nodes[n].kind), n);
+    }
+  }
+}

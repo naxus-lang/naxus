@@ -11,6 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
+from fixtures_support import prepare_nested_routing as prepare
 from js_browser import cli, PROFILES
 
 HERE = Path(__file__).resolve().parent
@@ -18,13 +19,6 @@ FIXTURES = HERE / "fixtures"
 UI = runpy.run_path(str(HERE / "test-ui-roles.py"))
 INSTANCES = runpy.run_path(str(HERE / "test-component-instances.py"))
 until = INSTANCES["until"]
-
-
-def prepare(app):
-    shutil.copytree(FIXTURES / "nested-routing", app)
-    for name in ("board-scope.nx", "city.nx", "naxus.toml", "pulse-state.nx", "pulse.nx",
-                 "responses.nx", "row.html", "row.nx", "search.html", "search.nx"):
-        shutil.copyfile(FIXTURES / "component-instances" / name, app / name)
 
 
 def diagnostics(sdk, app, work):

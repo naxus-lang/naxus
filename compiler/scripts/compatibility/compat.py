@@ -12,7 +12,9 @@ import sys
 from tempfile import TemporaryDirectory
 
 from scripts.bootstrap.instrument import instrument
-from scripts.bootstrap.fixtures_support import copy_diagnostic, copy_graph
+from scripts.bootstrap.seed import ALPHA, snapshot
+from scripts.bootstrap.fixtures_support import copy_diagnostic, copy_graph, prepare_nested_routing
+from scripts.self_hosting.fixture import example_target
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILES = ("rust", "debug", "release")
@@ -84,7 +86,7 @@ RUN = set(IO_ERRORS) | {"examples/compiler-mini/main.nx", "examples/compiler-min
        "examples/enums/main.nx", "helpers/overloads", "helpers/inferred",
        "examples/bench/main.nx", "examples/struct/main.nx", "services/inferred",
        "services/overloaded", "services/record", "ownership/chain", "examples/strings/main.nx",
-       "fixtures/records", "fixtures/paths", "examples/io/main.nx",
+       "fixtures/records", "fixtures/graph", "fixtures/graph-alpha2", "fixtures/paths", "examples/io/main.nx",
        "arrays/valid", "types/condition", "numeric/nan", "numeric/predicates",
        "arrays/dynamic", "numeric/divide", "numeric/double", "numeric/compare", "strings/unicode"}
 
@@ -98,15 +100,24 @@ def cases(tmp):
     for entry in sorted(ROOT.glob("scripts/bootstrap/fixtures/*/main.nx")):
         name = entry.parent.name
         folder = tmp / "fixtures" / name
-        shutil.copytree(entry.parent, folder)
+        if name == "nested-routing":
+            prepare_nested_routing(folder)
+        else:
+            shutil.copytree(entry.parent, folder)
         if name == "http-response":
             for unit in ("user-controller", "create-user", "user-service"):
                 shutil.copy(ROOT / f"examples/http/{unit}.nx", folder)
-        if name in ("records", "graph"):
+        if name == "records":
             for file in ("declaration.nx", "import-edge.nx"):
                 shutil.copy(ROOT / "src/source" / file, folder)
         if name == "graph":
             copy_graph(ROOT / "src", folder)
+            # Keep the Rust-positive case alongside the current loader.
+            old = tmp / "alpha2"
+            snapshot(ALPHA, old, "compiler/src", "compiler/scripts/bootstrap/fixtures/graph")
+            legacy = old / "compiler/scripts/bootstrap/fixtures/graph"
+            copy_graph(old / "compiler/src", legacy)
+            yield "fixtures/graph-alpha2", legacy / "main.nx"
         if name in ("returned", "interceptor", "iostatus"):
             for file in ("syntax-error.nx", "errors.nx"):
                 copy_diagnostic(ROOT / "src", file, folder)
@@ -301,10 +312,12 @@ WORKSPACE = {
     "examples/web-pg/main.nx": "@Available",
     "examples/store-desktop/main.nx": "search-component.nx\n14\n8\n(",
     "examples/text-editor/main.nx": "extern 専用ファイル名",
+    "fixtures/graph": "class SourceGraph.locatePublication(): 引数への代入はできません",
     "fixtures/http-response": "Http.ok は未対応",
     "fixtures/instance-server": "@Available",
     "fixtures/pg-migration": "List の借用",
     "fixtures/component-instances": "board.nx\n10\n10\n(",
+    "fixtures/nested-routing": "search.nx\n9\n7\n(",
 }
 
 
@@ -321,11 +334,12 @@ def js_fixture(entry, profile, dest, stages):
 def survey(name, entry, folder, stages=None):
     results = {}
     ref = "stage1" if stages and name in WORKSPACE else "rust"
+    js = ref == "stage1" and name.startswith("fixtures/") and example_target(entry, entry.parent) == "js"
     profiles = ("rust", "stage1", *PROFILES[1:]) if ref == "stage1" else PROFILES
     for profile in profiles:
         dest = folder / profile
         try:
-            if name == "fixtures/component-instances" and stages and profile != "rust":
+            if js and profile != "rust":
                 result = js_fixture(entry, profile, dest, stages)
             else:
                 result = measure(entry, profile, dest, stages)

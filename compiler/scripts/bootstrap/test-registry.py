@@ -117,6 +117,20 @@ class App {
         server.data[files] = invalid
         call(client, *fetch, fails=True)
         assert not lock.exists()
+    # A valid transport hash for an old indirect package must not bypass
+    # the same distribution check used for a local registry and cached pins.
+    row, = (line for line in saved.splitlines() if line.endswith(b" gateway.nxi.inputs"))
+    key = row.split()[0].decode()
+    record = server.data["/v1/gateway/blobs/" + key]
+    previous = record.replace(b"interface-v2", b"interface-v1").replace(b"native-v3", b"native-v2")
+    previous = previous.replace(b"nxi-2", b"nxi-1")
+    assert previous != record
+    digest = sha256(previous).hexdigest()
+    server.data["/v1/gateway/blobs/" + digest] = previous
+    server.data[files] = saved.replace(key.encode(), digest.encode())
+    failure = call(client, *fetch, fails=True)
+    assert "gateway 1.0.0" in failure and "incompatible distribution format" in failure and "Rebuild" in failure, failure
+    assert not lock.exists()
     # A complete file list and valid transport hashes cannot make an
     # unrelated object match the public definition and its build record.
     records = saved.splitlines(keepends=True)

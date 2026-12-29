@@ -1,17 +1,18 @@
 import { NativePins } from './native-pins.nx';
+import { DefinitionFormat } from './definition-format.nx';
 import { ResolvedDependency } from './resolved-dependency.nx';
 import { ResolvedEdge } from './resolved-edge.nx';
 import { Host } from '../native/host.nx';
 import { Files } from '@naxus/io/files';
 import { Manifest } from './manifest.nx';
 
-// Receipt v2 describes the ABI used by the LLVM backend. Neither the
+// The receipt identifies the definition format and the native ABI. Neither the
 // compiler revision nor an absolute checkout path is an ABI requirement.
 class NativeRequirements {
-  constructor(private host: Host, private files: Files, private config: Manifest) {}
+  constructor(private host: Host, private files: Files, private config: Manifest, private format: DefinitionFormat) {}
 
   header(): string {
-    return "naxus-native-v2 arm64-apple-macos darwin-macos11 nxi-1 naxus-abi-1";
+    return "naxus-native-v3 arm64-apple-macos darwin-macos11 " + this.format.version() + " naxus-abi-1";
   }
 
   level(data: List<string>, mode: string): string {

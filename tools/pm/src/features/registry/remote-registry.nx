@@ -128,8 +128,11 @@ class RemoteRegistry {
       if (this.host.perform("directory", dir + "/src", "", 0) != 0) { return false; }
       return true;
     }
-    if (companions != 3) { return false; }
-    return this.files.readText(dir + "/" + api + ".inputs").contains(this.host.line() + "naxus-native-");
+    if (companions != 3) {
+      console.log("NX2613 public definition mismatch", name, version, "incomplete native package, rebuild package from source");
+      return false;
+    }
+    return true;
   }
 
   collect(root: string, path: string, rows: List<string>, api: string): boolean {

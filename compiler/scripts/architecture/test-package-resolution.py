@@ -160,3 +160,58 @@ combined = streams[RUNTIME].replace("use.has(NativeFeature.Sse)",
                                     "this.either(use.has(NativeFeature.Sse), use.has(NativeFeature.WebSocket))")
 assert "coupled stream requirements" in stream_violations(RUNTIME, combined)
 print("rejected combined SSE and WebSocket selection")
+
+
+# The PM, offline resolver and author must not disagree on the version gate.
+# These are structural checks. Actual SDK inputs are tested by test-native-requirements.
+def distribution(files):
+    graph = files["package-graph"]
+    store = files["package-store"]
+    assert "this.graph.select(" in files["package-resolver"], "acquisition"
+    assert "this.select(" in graph.split("  resolveProject(")[1], "pin reuse"
+    assert "this.store.verify(" in graph.split("  select(")[1].split("  compatible(")[0], "shared selection"
+    assert "this.store.verifyPair(root, source, true)" in files["registry"], "author"
+    assert "this.store.verifyPair(temp, api, false)" in files["registry"], "stage"
+    assert "return this.verify(" in store.split("  verifyPair(")[1].split("  verify(")[0], "shared pair"
+    verify = store.split("  verify(")[1].split("  candidates(")[0]
+    assert "text.startsWith(this.format.receipt())" in verify, "receipt"
+    assert "this.format.check(" in verify, "definition"
+    assert "this.native.check(" in verify, "native"
+    assert verify.index("this.format.check(") < verify.index("this.native.check(") < verify.index("this.remember("), "order"
+    assert "this.format.header()" in files["public-definition"] and "this.format.header()" in files["native-interface"], "header"
+    assert 'this.format.version()' in files["native-requirements"], "format requirement"
+    assert not re.search(r"naxus-native-v[12]|nxi-1|naxus-source-interface-v1", "\n".join(files.values())), "old format"
+    assert "if (start < 0) { return -1; }" in files["availability-text"], "origin omitted"
+    assert "if (note < 0) { return -1; }" in files["native-interface"], "member omitted"
+    assert "if (combined != mask) { return -1; }" in files["native-interface"], "inferred fallback"
+
+
+wire = {p.stem: p.read_text() for folder in ("tooling/src/project", "tools/pm/src/features", "compiler/src/source")
+        for p in (ROOT / folder).rglob("*.nx") if not p.name.endswith(".test.nx")}
+distribution(wire)
+for file, needle, reason in [
+    ("package-resolver", "this.graph.select(", "acquisition"),
+    ("package-graph", "this.select(", "pin reuse"),
+    ("package-graph", "this.store.verify(", "shared selection"),
+    ("registry", "this.store.verifyPair(root, source, true)", "author"),
+    ("registry", "this.store.verifyPair(temp, api, false)", "stage"),
+    ("package-store", "return this.verify(", "shared pair"),
+    ("package-store", "text.startsWith(this.format.receipt())", "receipt"),
+    ("package-store", "this.format.check(", "definition"),
+    ("package-store", "this.native.check(", "native"),
+    ("public-definition", "this.format.header()", "header"),
+    ("native-requirements", "this.format.version()", "format requirement"),
+    ("native-requirements", "naxus-native-v3", "old format"),
+    ("availability-text", "if (start < 0) { return -1; }", "origin omitted"),
+    ("native-interface", "if (note < 0) { return -1; }", "member omitted"),
+    ("native-interface", "if (combined != mask) { return -1; }", "inferred fallback"),
+]:
+    assert needle in wire[file], needle
+    replacement = "naxus-native-v1" if reason == "old format" else ""
+    try:
+        distribution({**wire, file: wire[file].replace(needle, replacement)})
+    except AssertionError as error:
+        assert str(error) == reason, (reason, error)
+        print("rejected distribution mutation", reason)
+    else:
+        raise AssertionError("surviving distribution mutation " + reason)

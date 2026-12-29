@@ -5,6 +5,7 @@ import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+from distribution_format import exercise
 
 SDK = Path(sys.argv[1]).resolve()
 
@@ -45,7 +46,7 @@ def library(folder, name, dep="", extra="", version="1.0.0", value=40):
         run(folder, "install", "--registry", registry)
     run(folder, "build")
     inputs = (folder / f"out/debug/{name}.nxi.inputs").read_text()
-    assert str(root) not in inputs and "naxus-native-v2 " in inputs, inputs
+    assert str(root) not in inputs and "naxus-native-v3 " in inputs, inputs
     return inputs
 
 
@@ -145,7 +146,7 @@ with TemporaryDirectory() as tmp:
     original = receipt.read_text()
     for key, error in (("arm64-apple-macos", "incompatible native target"),
                        ("darwin-macos11", "incompatible native target"),
-                       ("nxi-1", "incompatible native target"), ("naxus-abi-1", "incompatible native target"),
+                       ("nxi-2", "incompatible native target"), ("naxus-abi-1", "incompatible native target"),
                        ("runtime core-1", "unsupported runtime features"),
                        ("build debug O0", "incompatible build settings"),
                        ("dependency link", "native object or receipt changed")):
@@ -183,3 +184,5 @@ with TemporaryDirectory() as tmp:
     (isolated / "runtime/naxus_map.c").unlink()
     run(fallback, "check", sdk=isolated, error="missing release runtime")
     print("native package dependencies, ABI and runtime requirements passed")
+
+exercise(SDK)

@@ -1,6 +1,6 @@
 arm64-apple-macos
 darwin-macos11
-nxi-1
+nxi-2
 naxus-abi-1
 core-1
 list-1

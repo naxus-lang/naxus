@@ -213,12 +213,12 @@ def origins(sdk, top, source):
     lib, app, api = routes(top / "ws", source)
     run(sdk, lib, "build")
     body = api.read_text()
-    assert "// declared " not in body
+    assert body.count("// declared none\n") == 2 and "// declared @Available" not in body, body
     assert body.count("\n@Available(Api, Cli)\nclass Reader") == 1, body
     assert body.count("\n@Available(Cli)\nclass Reader") == 1, body
     assert body.count("// inherited @Available(Api, Cli)") == 1, body
     assert body.count("// inherited @Available(Cli)") == 1, body
-    assert body.count("read(n: int): int;\n") == 2, body
+    assert body.count("read(n: int): int; // @Available(Web, Api, Desktop, Cli)\n") == 2, body
     for signature in ("read(flag: boolean)", "build()", "make()"):
         assert body.count(signature + ": int; // @Available(Api, Cli)") == 2, body
     shipped(sdk, top, lib, api, source)

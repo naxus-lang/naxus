@@ -28,33 +28,34 @@ class Registry {
 
   // Use the same build selection for a local and a remote registry.
   // Validate against the staged files before making this version visible.
-  interfaceFiles(root: string, data: List<string>, temp: string, name: string): boolean {
+  interfaceFiles(root: string, data: List<string>, temp: string, name: string): string {
     let members = new List<string> {};
-    if (this.graph.locate(root, data, members) == false) { return false; }
+    if (this.graph.locate(root, data, members) == false) { return "invalid workspace"; }
     let storage = this.config.storage(data);
     for (let i = 0; i < 2; i = i + 1) {
       let mode = "release";
       if (i == 1) { mode = "debug"; }
       let folder = this.config.profile(data, mode);
       let source = storage + "/" + folder + "/" + name + ".nxi";
-      if (this.host.perform("absent", source, "", 0) != 0) {
-        if (this.host.perform("tree", storage, folder, 0) != 0) { return false; }
-        if (this.store.verifyPair(root, source, true) == false) { return false; }
+      if (this.store.present(source)) {
+        if (this.host.perform("tree", storage, folder, 0) != 0) { return "invalid output directory"; }
+        let reason = this.store.verifyPair(root, source, true);
+        if (reason != "") { return reason; }
         let output = temp + "/" + name + ".nxi";
         this.importer.copyFile(source, output);
         this.importer.copyFile(source + ".inputs", output + ".inputs");
         if (this.store.binary(source)) {
           let locked = new List<string> {};
-          if (this.config.read(root, locked) == false) { return false; }
-          if (this.graph.resolve(root, locked, false) == false) { return false; }
+          if (this.config.read(root, locked) == false) { return "invalid manifest"; }
+          if (this.graph.resolve(root, locked, false) == false) { return "unresolved dependencies"; }
           let conflict = this.store.resolved(output, "", locked, mode);
-          if (conflict != "") { console.log("NX2613", name, conflict); return false; }
+          if (conflict != "") { return conflict; }
           this.importer.copyFile(source + ".o", output + ".o");
         }
-        return true;
+        return "";
       }
     }
-    return true;
+    return "";
   }
 
   publish(root: string, args: List<string>): int {
@@ -95,15 +96,15 @@ class Registry {
       let compiler = this.host.info("sdk", "") + "/bin/naxus-compiler";
       if (this.host.perform("task", compiler, root, 0) != 0) { return 1; }
     }
-    let stage = dir;
-    if (network == false) { stage = this.host.info("stage", dir); }
-    if (stage == "") { console.log("cannot write registry", name); return 1; }
-    let temp = stage + "/package";
-    this.files.createDirectory(temp);
+    let temp = dir + "/package";
+    if (network) { this.files.createDirectory(temp); }
+    else { temp = this.importer.staging(dir); }
+    if (temp == "") { console.log("cannot write registry", name); return 1; }
     this.importer.copyFile(manifest, temp + "/naxus.toml");
     let api = temp + "/" + name + ".nxi";
-    if (this.interfaceFiles(root, data, temp, name) == false) {
-      console.log("NX2613 public definition mismatch", name, version);
+    let reason = this.interfaceFiles(root, data, temp, name);
+    if (reason != "") {
+      console.log(this.store.mismatch(name + " " + version, reason));
       return 1;
     }
     let binary = this.store.binary(api);
@@ -116,8 +117,9 @@ class Registry {
       if (this.store.digest(temp + "/src", 0) != hash) { return 1; }
     }
     if (this.host.info("hash", manifest) != this.host.info("hash", temp + "/naxus.toml")) { return 1; }
-    if (this.store.paired(temp, api) == false) {
-      console.log("NX2613 public definition mismatch", name, version);
+    reason = this.store.verifyPair(temp, api, false);
+    if (reason != "") {
+      console.log(this.store.mismatch(name + " " + version, reason));
       return 1;
     }
     if (network) {

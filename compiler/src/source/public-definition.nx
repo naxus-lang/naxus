@@ -272,7 +272,8 @@ class PublicDefinition {
     let edges = new List<int> {};
     for (let i = first; i < end; i = i + 1) { edges.add(g.publication(i).edge); }
     let lf = this.host.line();
-    if (cursor.consume("// Naxus public definitions" + lf) == false) { return false; }
+    if (cursor.consume(this.format.header() + lf) == false) { return false; }
+    if (first == end) { if (cursor.consume(this.format.noExports() + lf) == false) { return false; } }
     for (let i = end - 1; i >= first; i = i - 1) {
       let route = g.publication(i);
       let edge = g.edge(route.edge);
@@ -317,8 +318,7 @@ class PublicDefinition {
           if (line != "-") {
             let limit = this.limit(g, i, member);
             if (limit == 0) { return false; }
-            let condition = "";
-            if (limit != 15) { condition = " // " + this.format.available(limit); }
+            let condition = " // " + this.format.available(limit);
             ids.add(member);
             lines.add("  " + line + ";" + condition + lf);
           }

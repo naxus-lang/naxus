@@ -231,7 +231,7 @@ import {{ Bad }} from '{spec}';
             definition = lib / "out/debug/author.nxi"
             assert "value(): int" in definition.read_text()
             inputs = definition.with_suffix(".nxi.inputs").read_text()
-            assert ("naxus-native-v2" in inputs) == (not extra), (spec, extra, inputs)
+            assert ("naxus-native-v3" in inputs) == (not extra), (spec, extra, inputs)
 
     write(lib / "src/main.nx", """import { Module } from '@naxus/app';
 import { Bad } from '@app/bad';

@@ -98,6 +98,7 @@ class NativeInterface {
        masks: List<int>, positions: List<int>): int {
     let lf = this.host.line();
     let text = this.files.readText(path);
+    if (text.startsWith(this.format.header() + lf) == false) { return -1; }
     let marker = lf + "// " + key + lf;
     let at = text.indexOf(marker);
     let spec = "";
@@ -126,25 +127,20 @@ class NativeInterface {
     let section = body;
     let boundary = section.indexOf(lf + "// /");
     if (boundary >= 0) { section = section.substring(0, boundary + 1); }
-    let declared = this.format.origin(section, "declared", 0, lf);
-    let inherited = this.format.origin(section, "inherited", 0, lf);
+    let declared = this.format.origin(section, "declared", lf);
+    let inherited = this.format.origin(section, "inherited", lf);
+    let inferred = this.format.origin(section, "inferred", lf);
+    if (declared < 0) { return -1; }
+    if (inherited < 0) { return -1; }
+    if (inferred <= 0) { return -1; }
     let promised = 0;
     if (inherited != 0) { promised = mask; }
     else { inherited = 15; }
     if (declared != 0) { promised = mask; }
-    let inferred = this.format.origin(section, "inferred", 15, lf);
-    if (declared < 0) { return -1; }
-    if (inherited < 0) { return -1; }
-    if (inferred < 0) { return -1; }
-    let combined = inherited & inferred;
+    let combined = inherited;
     if (declared > 0) { combined = combined & declared; }
-    if (combined != mask) {
-      // An older nxi-1 header carries only the route's effective bound.
-      if (declared != 0) { return -1; }
-      if (combined != 15) { return -1; }
-      inherited = mask;
-      promised = mask;
-    }
+    if (combined != mask) { return -1; }
+    if ((mask & inferred) != mask) { return -1; }
     let publication = g.expose(new PublicRoute { entry: -1, key: key, edge: -1, declared: declared,
       inherited: inherited, promised: promised, inferred: inferred, available: mask });
     if (spec != "") {
@@ -169,14 +165,11 @@ class NativeInterface {
       if (end < 4) { return -1; }
       let signature = tail.substring(0, end);
       let note = signature.indexOf(" // ");
-      let condition = 15;
-      if (note >= 0) {
-        if (record) { return -1; }
-        let annotation = signature.substring(note + 4, signature.length());
-        condition = this.format.mask(annotation);
-        if (condition == 0) { return -1; }
-        signature = signature.substring(0, note);
-      }
+      if (note < 0) { return -1; }
+      let condition = this.format.mask(signature.substring(note + 4, signature.length()));
+      if ((condition & mask) != mask) { return -1; }
+      if (record) { if (condition != 15) { return -1; } }
+      signature = signature.substring(0, note);
       offsets.add(text.length() - tail.length() + 2);
       conditions.add(condition);
       if (signature.endsWith(";") == false) { return -1; }

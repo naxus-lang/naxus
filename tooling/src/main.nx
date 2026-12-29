@@ -5,6 +5,7 @@ import { DependencySnapshot } from './project/dependency-snapshot.nx';
 import { ResolvedEdge } from './project/resolved-edge.nx';
 import { PackageGraph } from './project/package-graph.nx';
 import { PackageStore } from './project/package-store.nx';
+import { DefinitionFormat } from './project/definition-format.nx';
 import { Workspace } from './project/workspace.nx';
 import { Versions } from './project/versions.nx';
 import { Errors } from './diagnostic/errors.nx';
@@ -16,7 +17,7 @@ import { JsLiteral } from './text/js-literal.nx';
 
 @Module({
   exports: [
-    Manifest, PackageGraph, PackageStore, Workspace, Versions,
+    Manifest, PackageGraph, PackageStore, DefinitionFormat, Workspace, Versions,
     ResolvedDependency, DependencySnapshot, ResolvedEdge,
     Errors, SyntaxError, Host, nx_bootstrap_info, nx_bootstrap_fs,
     Numbers, JsLiteral

@@ -45,6 +45,16 @@ class PackageImporter {
     return true;
   }
 
+  // The host discards the private registry subtree on exit, including a
+  // partially copied package if verification or the exclusive rename fails.
+  staging(dir: string): string {
+    let stage = this.host.info("stage", dir);
+    if (stage == "") { return ""; }
+    let temp = stage + "/registry";
+    this.files.createDirectory(temp);
+    return temp;
+  }
+
   // Publish a verified directory with exclusive rename. Never replace a cache entry.
   materialize(root: string, name: string, version: string, source: string, expected: string): boolean {
     let relative = ".naxus/packages/" + name;
@@ -57,10 +67,8 @@ class PackageImporter {
       return true;
     }
     if (this.host.perform("absent", dest, "", 0) != 0) { return false; }
-    let stage = this.host.info("stage", dir);
-    if (stage == "") { return false; }
-    let temp = stage + "/package";
-    this.files.createDirectory(temp);
+    let temp = this.staging(dir);
+    if (temp == "") { return false; }
     if (this.copyTree(source, temp, 0) == false) { return false; }
     if (this.store.digest(temp, 0) != expected) { return false; }
     return this.host.perform("swap", temp, dest, 0) == 0;

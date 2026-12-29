@@ -1,0 +1,92 @@
+// Shared wire format. Only the compiler can infer or approve a guarantee.
+// A missing row is invalid even for an unrestricted export.
+class DefinitionFormat {
+  version(): string { return "nxi-2"; }
+  header(): string { return "// Naxus public definitions " + this.version(); }
+  noExports(): string { return "// exports none"; }
+  receipt(): string { return "naxus-source-interface-v2 "; }
+
+  names(mask: int): string {
+    let names = "";
+    if ((mask & 1) != 0) { names = names + "Web, "; }
+    if ((mask & 2) != 0) { names = names + "Api, "; }
+    if ((mask & 4) != 0) { names = names + "Desktop, "; }
+    if ((mask & 8) != 0) { names = names + "Cli, "; }
+    return names.substring(0, names.length() - 2);
+  }
+
+  available(mask: int): string {
+    return "@Available(" + this.names(mask) + ")";
+  }
+
+  mask(text: string): int {
+    let value = 0;
+    if (text.contains("Web")) { value = value + 1; }
+    if (text.contains("Api")) { value = value + 2; }
+    if (text.contains("Desktop")) { value = value + 4; }
+    if (text.contains("Cli")) { value = value + 8; }
+    if (value != 0) { if (text == this.available(value)) { return value; } }
+    return 0;
+  }
+
+  // Only an explicit "none" means the author supplied no such bound.
+  bound(text: string, label: string): int {
+    if (label != "inferred") { if (text == "none") { return 0; } }
+    let value = this.mask(text);
+    if (value == 0) { return -1; }
+    return value;
+  }
+
+  // Check the envelope of every section, including unused exports, before
+  // installation. Signatures, type checking and source comparison stay in
+  // the compiler.
+  advance(next: string, row: string): string {
+    if (next == "route") {
+      if (row.startsWith("// /") == false) { return ""; }
+      return "effective";
+    }
+    if (next == "effective") {
+      if (this.mask(row) == 0) { return ""; }
+      return "signature";
+    }
+    if (next == "signature") {
+      if (row.startsWith("extern ")) { return "declared"; }
+      if (row.endsWith(" {") == false) { return ""; }
+      return "member";
+    }
+    if (next == "member") {
+      if (row == "}") { return "declared"; }
+      let note = row.indexOf("; // ");
+      if (note < 2) { return ""; }
+      if (this.mask(row.substring(note + 5, row.length())) == 0) { return ""; }
+      return "member";
+    }
+    if (next == "declared") { if (row.startsWith("// type ")) { return next; } }
+    let prefix = "// " + next + " ";
+    if (row.startsWith(prefix) == false) { return ""; }
+    if (this.bound(row.substring(prefix.length(), row.length()), next) < 0) { return ""; }
+    if (next == "declared") { return "inherited"; }
+    if (next == "inherited") { return "inferred"; }
+    return "route";
+  }
+
+  check(text: string, lf: string): string {
+    let first = this.header() + lf;
+    if (text.startsWith(first) == false) { return "incompatible public definition format, expected " + this.version(); }
+    if (text == first + this.noExports() + lf) { return ""; }
+    let problem = "missing or invalid availability in " + this.version();
+    let start = first.length();
+    let next = "route";
+    for (let i = start; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) == 10) {
+        next = this.advance(next, text.substring(start, i));
+        if (next == "") { return problem; }
+        start = i + 1;
+      }
+    }
+    if (next != "route") { return problem; }
+    if (start == first.length()) { return problem; }
+    if (start != text.length()) { return problem; }
+    return "";
+  }
+}

@@ -1,0 +1,20 @@
+import { Test, Expect } from '@naxus/test';
+import { DefinitionFormat } from './definition-format.nx';
+
+class DefinitionFormatTest {
+  constructor(private format: DefinitionFormat) {}
+
+  @Test("each nonempty application set has one canonical representation")
+  conditions() {
+    for (let i = 1; i <= 15; i = i + 1) {
+      Expect.equal(this.format.mask(this.format.available(i)), i);
+    }
+    Expect.equal(this.format.mask("@Available(Cli, Api)"), 0);
+    Expect.equal(this.format.mask("@Available(Api, Api)"), 0);
+    Expect.equal(this.format.bound("", "declared"), -1);
+    Expect.equal(this.format.bound("none", "declared"), 0);
+    Expect.equal(this.format.bound("none", "inherited"), 0);
+    Expect.equal(this.format.bound("none", "inferred"), -1);
+    Expect.equal(this.format.bound("@Available(Web, Api, Desktop, Cli)", "inherited"), 15);
+  }
+}

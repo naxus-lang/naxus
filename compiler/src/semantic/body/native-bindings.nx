@@ -1,3 +1,5 @@
+import { ArrayBounds } from '../types/array-bounds.nx';
+import { IntegerLiteral } from '../types/integer-literal.nx';
 import { Token } from '../../syntax/lexer/token.nx';
 import { TokenKind } from '../../syntax/lexer/token-kind.nx';
 import { Node } from '../../syntax/ast/node.nx';
@@ -30,15 +32,11 @@ class NativeBindings {
       if (this.word(source, tokens, nodes[first.right]) != "u8") { return ""; }
       let size = nodes[args.right];
       if (tokens[size.token].kind != TokenKind.Integer) { return ""; }
-      let digits = this.word(source, tokens, size);
-      let n = 0;
-      for (let k = 0; k < digits.length(); k = k + 1) {
-        let digit = digits.codePointAt(k) - 48;
-        if (digit < 0) { return ""; }
-        if (digit > 9) { return ""; }
-        n = n * 10 + digit;
-        if (n > 65536) { return ""; }
-      }
+      let literal = new IntegerLiteral { text: this.word(source, tokens, size) };
+      let digits = literal.normalize();
+      let bounds = new ArrayBounds { limit: 65536 };
+      if (digits == "") { return ""; }
+      if (bounds.bounded(digits) > 65536) { return ""; }
       return "Array:u8:" + digits;
     }
     if (name == "FormGroup") { return this.reference("FormGroup:", source, tokens, nodes, node.left); }

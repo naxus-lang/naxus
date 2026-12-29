@@ -6,6 +6,8 @@ import { BinaryOp } from './binary-op.nx';
 // method body at that index. It has its own symbol and no separate finish.
 // The optional right operand points to the integer literal to bind in
 // the original body or to its replacement just after a reused header.
+// An integer immediate has left = -3, its canonical signed decimal value in
+// op and its final integer type in typeName. No source digits reach a backend.
 // Negative operands mark missing children. The LLVM emitter allocates slots
 // before emitting instructions, including locals declared inside a loop.
 struct CheckedValue { binary: BinaryOp; typeName: string; op: string; left: int; right: int; }

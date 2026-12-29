@@ -65,6 +65,7 @@ object CollectionAccess {
       let mapType = out[base].typeName;
       return ops.emit(out, mapType.substring(4, mapType.length()), "map:get", base, sub);
     }
+    if (ops.requireType(sub, "int", nodes, syntax, out) == false) { return -1; }
     if (out[sub].typeName != "int") { return syntax.fail(nodes, nodes[index].right, "expected integer index"); }
     let kind = out[base].typeName;
     if (kind.startsWith("Array:")) {

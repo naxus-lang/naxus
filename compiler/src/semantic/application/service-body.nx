@@ -2,6 +2,8 @@ import { RequestCalls } from './request-calls.nx';
 import { ServiceCalls } from './service-calls.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { IntegerLiteral } from '../types/integer-literal.nx';
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { Declarations } from './declarations.nx';
 import { ServiceIr } from './service-ir.nx';
@@ -205,6 +207,19 @@ class ServiceBody {
     if (index < 0) { return -1; }
     let item = g.nodeAt(f, index);
     let text = g.wordAt(f, index);
+    if (item.kind == NodeKind.Unary) {
+      if (text == "-") {
+        let child = g.nodeAt(f, item.left);
+        if (child.kind == NodeKind.Atom) {
+          if (g.tokenAt(f, child.token).kind == TokenKind.Integer) {
+            let number = new IntegerLiteral { text: g.wordAt(f, item.left) };
+            let value = number.checked("int", true);
+            if (value == "") { return -1; }
+            return this.ir.emit(out, "int", "num:" + value, -1, -1);
+          }
+        }
+      }
+    }
     if (item.kind == NodeKind.Atom) {
       let slot = this.ir.variable(out, frame, text);
       if (slot >= 0) {
@@ -223,7 +238,10 @@ class ServiceBody {
       if (cp < 48) { return -1; }
       if (cp > 57) { return -1; }
       if (text.contains(".")) { return this.ir.emit(out, "double", "float:" + text, -1, -1); }
-      return this.ir.emit(out, "int", "num:" + text, -1, -1);
+      let literal = new IntegerLiteral { text: text };
+      let checked = literal.normalize();
+      if (checked == "") { return -1; }
+      return this.ir.emit(out, "int", "num:" + checked, -1, -1);
     }
     if (item.kind == NodeKind.Await) { return this.expr(g, f, item.left, frame, out); }
     if (item.kind == NodeKind.New) { return this.create(g, f, index, frame, out); }

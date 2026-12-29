@@ -23,6 +23,8 @@ object LocalBinding {
       if (expected.startsWith("List:")) {
         if (kind == "List:$mapped$" + expected.substring(5, expected.length())) { expected = kind; }
       }
+      if (ops.requireType(value, expected, nodes, syntax, out) == false) { return -1; }
+      kind = out[value].typeName;
       if (kind != expected) {
         if (this.owner == "") { return syntax.failAt(this.statementStart, "class App.run(): 型注釈 " + expected + " と式の型 " + kind + " が一致しません"); }
         return syntax.fail(nodes, index, "initializer type mismatch");
@@ -76,6 +78,7 @@ object LocalBinding {
       }
     }
     let slot = ops.emit(out, kind, "local", value, -1);
+    if (kind == "int") { ops.follow(slot, value); }
     return scope.bind(name, slot);
   }
 

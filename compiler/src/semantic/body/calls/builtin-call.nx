@@ -111,11 +111,13 @@ object BuiltinCall {
     }
     if (name == "cCopyBytes") {
       if (kind != "C:bytes") { return syntax.fail(nodes, index, "expected C bytes"); }
+      if (operators.requireType(b, "int", nodes, syntax, out) == false) { return -1; }
       if (out[b].typeName != "int") { return syntax.fail(nodes, index, "expected byte count"); }
       return operators.emit(out, "string", "c:bytes", a, b);
     }
     if (name == "cByteAt") {
       if (kind != "C:bytes") { return syntax.fail(nodes, index, "expected C bytes"); }
+      if (operators.requireType(b, "int", nodes, syntax, out) == false) { return -1; }
       if (out[b].typeName != "int") { return syntax.fail(nodes, index, "expected byte offset"); }
       return operators.emit(out, "u8", "c:byte", a, b);
     }
@@ -144,8 +146,20 @@ object BuiltinCall {
     }
     if (name == "ptrAdd") {
       if (kind != "Pointer:int") { return syntax.fail(nodes, index, "expected pointer"); }
+      if (operators.requireType(b, "int", nodes, syntax, out) == false) { return -1; }
       if (out[b].typeName != "int") { return syntax.fail(nodes, index, "expected int"); }
       return operators.emit(out, "Pointer:int", "ptradd", a, b);
+    }
+    if (table.bits(name) > 0) {
+      if (operators.pending(a)) {
+        // A direct literal is contextual. A negative input to an unsigned
+        // conversion first has to be representable as a signed value.
+        if (out[a].left < 0) {
+          let expected = name;
+          if (name.startsWith("u")) { if (out[a].op.startsWith("-")) { expected = "int"; } }
+          if (operators.requireType(a, expected, nodes, syntax, out) == false) { return -1; }
+        }
+      }
     }
     let cast = operators.cast(table, name, a, out);
     if (cast < 0) { return syntax.fail(nodes, index, operators.message()); }

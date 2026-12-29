@@ -1,3 +1,4 @@
+import { IntegerLiteral } from '../types/integer-literal.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
@@ -139,23 +140,22 @@ class Application {
       if (quote != 34) { if (quote != 39) { return -1; } }
       if (connection.codePointAt(1) != quote) { return -1; }
     }
-    if (this.digits(limit) == false) { return -1; }
-    if (this.digits(pending) == false) { return -1; }
-    if (this.digits(timeout) == false) { return -1; }
+    let checkedLimit = this.integer(limit);
+    if (checkedLimit == "") { return -1; }
+    let checkedPending = this.integer(pending);
+    if (checkedPending == "") { return -1; }
+    let checkedTimeout = this.integer(timeout);
+    if (checkedTimeout == "") { return -1; }
     let info = this.ir.text(out, text);
-    this.ir.emit(out, "int", "num:" + limit, -1, -1);
-    this.ir.emit(out, "int", "num:" + pending, -1, -1);
-    this.ir.emit(out, "int", "num:" + timeout, -1, -1);
+    this.ir.emit(out, "int", "num:" + checkedLimit, -1, -1);
+    this.ir.emit(out, "int", "num:" + checkedPending, -1, -1);
+    this.ir.emit(out, "int", "num:" + checkedTimeout, -1, -1);
     return this.ir.emit(out, "void", "database", info, -1);
   }
 
-  digits(text: string): boolean {
-    if (text == "") { return false; }
-    for (let i = 0; i < text.length(); i = i + 1) {
-      if (text.codePointAt(i) < 48) { return false; }
-      if (text.codePointAt(i) > 57) { return false; }
-    }
-    return true;
+  integer(text: string): string {
+    let literal = new IntegerLiteral { text: text };
+    return literal.normalize();
   }
 
   module(g: SourceGraph, f: int, attr: int, controllers: List<int>, out: List<CheckedValue>, depth: int): int {
@@ -463,7 +463,8 @@ class Application {
         if (g.nodeAt(0, callStmt).kind != NodeKind.Statement) { return -1; }
         if (g.nodeAt(0, callStmt).left != serve) { return -1; }
       }
-      if (this.digits(port) == false) { return this.diagnostics.error(g, 0, 0, "expected literal listen port"); }
+      port = this.integer(port);
+      if (port == "") { return this.diagnostics.error(g, 0, 0, "expected literal listen port"); }
       port = port + ".0";
     }
     let result = this.lower(g, run, method, op, port, serve, out);

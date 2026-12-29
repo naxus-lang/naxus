@@ -1,3 +1,4 @@
+import { IntegerLiteral } from '../types/integer-literal.nx';
 import { Test, Expect } from '@naxus/test';
 import { Member } from './member.nx';
 import { MemberTable } from './member-table.nx';
@@ -9,7 +10,8 @@ class MemberTableTest {
     members.add(new Member { owner: "A", name: "x", typeName: "int", position: 0 });
     members.add(new Member { owner: "B", name: "x", typeName: "int", position: 1 });
     members.add(new Member { owner: "A", name: "x", typeName: "string", position: 2 });
-    let table = new MemberTable { buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let widths = new IntegerLiteral { text: "" };
+    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
     table.indexMembers(members);
     Expect.equal(table.member(members, "A", "x"), 0);
     Expect.equal(table.member(members, "B", "x"), 1);
@@ -23,7 +25,8 @@ class MemberTableTest {
       members.add(new Member { owner: "injected", name: "aService", typeName: "A", position: i });
     }
     members.add(new Member { owner: "injected", name: "bService", typeName: "B", position: 127 });
-    let table = new MemberTable { buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let widths = new IntegerLiteral { text: "" };
+    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
     table.indexMembers(members);
     Expect.equal(table.member(members, "injected", "aService"), 0);
     Expect.equal(table.member(members, "injected", "bService"), 127);

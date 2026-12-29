@@ -1,3 +1,4 @@
+import { IntegerLiteral } from '../types/integer-literal.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { Member } from './member.nx';
 import { Node } from '../../syntax/ast/node.nx';
@@ -5,6 +6,7 @@ import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { BodySyntax } from './body-syntax.nx';
 
 object MemberTable {
+  private numbers: IntegerLiteral;
   private buckets: List<int>;
   private links: List<int>;
   private memberIndex: List<int>;
@@ -102,12 +104,7 @@ object MemberTable {
   }
 
   bits(kind: string): int {
-    if (kind == "int") { return 64; }
-    if (kind == "u64") { return 64; }
-    if (kind == "i32") { return 32; }
-    if (kind == "u32") { return 32; }
-    if (kind == "u8") { return 8; }
-    return 0;
+    return this.numbers.bits(kind);
   }
 
   scalarField(members: List<Member>, kind: string): boolean {

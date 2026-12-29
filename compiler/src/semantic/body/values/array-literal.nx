@@ -29,8 +29,9 @@ object ArrayLiteral {
       let count = this.items.length();
       this.array = operators.emit(out, "Array:" + kind + ":" + this.literal.decimal(count), "array", count, -1);
     }
-    if (kind != this.kind) { return syntax.fail(nodes, this.item(j), "mixed array elements"); }
-    let sub = operators.emit(out, "int", this.literal.decimal(j), -1, -1);
+    if (operators.requireType(value, this.kind, nodes, syntax, out) == false) { return -1; }
+    if (out[value].typeName != this.kind) { return syntax.fail(nodes, this.item(j), "mixed array elements"); }
+    let sub = operators.emit(out, "int", this.literal.decimal(j), -3, -1);
     let address = operators.emit(out, kind, "address", this.array, sub);
     operators.emit(out, kind, "store", address, value);
     return this.array;

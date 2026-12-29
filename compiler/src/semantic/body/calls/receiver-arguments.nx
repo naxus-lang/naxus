@@ -42,6 +42,7 @@ object ReceiverArguments {
     }
     if (value < 0) { return request.expr(plan.left()); }
     if (op == ReceiverOperation.Send) {
+      if (operators.requireType(value, "int", nodes, syntax, out) == false) { return request.done(-1); }
       if (out[value].typeName != "int") { return request.done(syntax.fail(nodes, index, "expected int")); }
       return request.done(operators.emit(out, "void", "threads:transfer", target, value));
     }

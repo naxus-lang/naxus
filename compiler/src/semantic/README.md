@@ -290,3 +290,25 @@ Check private fields, receiver borrows, moved locals and native handle initializ
 ## Completed method lookup
 
 The `finish` instruction points to the method header through its left operand. When looking for a layout or a published method, the checker walks backwards and skips each completed body. Layout declarations occur outside those bodies. Look up overloads by the full method name, including the parameter suffix.
+
+## Integer literals
+
+[IntegerLiteral](types/integer-literal.nx) reads the magnitude in the token's
+radix and keeps the sign separate until it can produce canonical decimal text.
+Constants, array lengths and template operands with a known type use the same
+reader and range check. Array storage limits are checked separately.
+
+[IntegerConstraints](types/integer-constraints.nx) groups unresolved operands
+by checked instruction index. A local, its loads and same-type operations share
+a group. A type annotation or a parameter of the selected overload settles the
+group. A fixed operand cannot be retagged. At the end of each method, remaining
+groups use the current default `int` (`i64`). A checked integer immediate has
+`left == -3`, its type in `typeName` and its decimal value in `op`.
+Backends use this value directly and apply width and signedness to operations.
+
+Run these checks from the repository root with a self-built SDK.
+
+```sh
+python3 -B compiler/scripts/bootstrap/test-integer-structure.py
+python3 -B compiler/scripts/bootstrap/test-integer-literals.py "$DEST"
+```

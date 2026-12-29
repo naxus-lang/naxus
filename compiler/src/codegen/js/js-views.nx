@@ -1,3 +1,4 @@
+import { JsScalar } from './js-scalar.nx';
 import { JsLive } from './js-live.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { JsStores } from './js-stores.nx';
@@ -12,7 +13,7 @@ import { JsLiteral } from 'tooling';
 // Input and handler identities are resolved before lowering. Never interpolate
 // raw expressions or source identifiers into JavaScript.
 class JsViews {
-  constructor(private stores: JsStores, private literal: JsLiteral, private types: NativeBindings) {}
+  constructor(private stores: JsStores, private literal: JsLiteral, private types: NativeBindings, private scalar: JsScalar) {}
 
   id(n: int): string {
     let numbers = new IntegerLiteral { text: "" };
@@ -73,7 +74,7 @@ class JsViews {
     }
     if (kind == "payload") { return "e"; }
     if (kind == "literal") {
-      if (ty == "int") { return this.literal.integer(token); }
+      if (this.scalar.integer(ty)) { return this.scalar.immediate(ty, token); }
       if (ty == "boolean") { if (token == "true") { return "true"; } return "false"; }
       return this.literal.quote(token.substring(1, token.length() - 1));
     }

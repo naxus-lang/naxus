@@ -68,6 +68,7 @@ object ForeignCall {
         if (out[value].op != "load") { return syntax.fail(nodes, index, "expected local C handle"); }
       }
     }
+    if (ops.requireType(value, ty, nodes, syntax, out) == false) { return -1; }
     if (out[value].typeName != ty) { return syntax.fail(nodes, index, "C argument type mismatch " + out[value].typeName + " expected " + ty); }
     let abi = table.cType(members, ty);
     if (abi == "") { return syntax.fail(nodes, index, "unsupported C ABI"); }

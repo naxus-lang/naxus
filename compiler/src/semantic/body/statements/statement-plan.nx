@@ -105,6 +105,7 @@ object StatementPlan {
     if (kind == NodeKind.If) { return walk.branch(index, depth, value, nodes, syntax, scope, operators, out); }
     if (value < 0) { return -1; }
     if (kind == NodeKind.Yield) {
+      if (operators.requireType(value, "int", nodes, syntax, out) == false) { return -1; }
       if (out[value].typeName != "int") { return syntax.fail(nodes, index, "expected int stream item"); }
       return operators.emit(out, "void", "task:yield", value, -1);
     }

@@ -50,6 +50,26 @@ object TemplateScope {
     t.fail(start, "unknown name " + name);
     return "";
   }
+  // Only propagate a parameter shared by every remaining overload.
+  parameter(name: string, prefix: string): string {
+    let kind = "";
+    for (let j = 0; j < this.methods.length(); j = j + 1) {
+      let item = this.methods[j];
+      if (item.name == name) {
+        if (item.typeName.startsWith(prefix)) {
+          let tail = item.typeName.substring(prefix.length(), item.typeName.length());
+          let end = tail.indexOf("/");
+          if (end >= 0) {
+            let candidate = tail.substring(0, end);
+            if (kind != "") { if (kind != candidate) { return ""; } }
+            kind = candidate;
+          }
+        }
+      }
+    }
+    return kind;
+  }
+
   // NativeBindings.signature encodes the ordered parameters followed by the result.
   // Prefer a complete overload match before locating the first incompatible argument.
   handler(t: TemplateTree, i: int, start: int, end: int, name: string, args: string, sites: List<int>): boolean {

@@ -1,3 +1,5 @@
+import { ArrayBounds } from '../types/array-bounds.nx';
+import { IntegerLiteral } from '../types/integer-literal.nx';
 import { Token } from '../../syntax/lexer/token.nx';
 import { TokenKind } from '../../syntax/lexer/token-kind.nx';
 import { Node } from '../../syntax/ast/node.nx';
@@ -46,6 +48,15 @@ object BodySyntax {
     return -1;
   }
 
+  arrayLength(nodes: List<Node>, index: int): string {
+    let literal = new IntegerLiteral { text: this.word(nodes, index) };
+    let length = literal.normalize();
+    let bounds = new ArrayBounds { limit: 65536 };
+    if (length == "") { this.fail(nodes, index, "integer literal out of range for array length"); }
+    if (bounds.bounded(length) > 65536) { this.fail(nodes, index, "unsupported array length"); return ""; }
+    return length;
+  }
+
   typeName(nodes: List<Node>, index: int): string {
     let name = this.word(nodes, index);
     let args = nodes[index].left;
@@ -75,7 +86,9 @@ object BodySyntax {
         if (element != "u8") { return ""; }
       }
       if (nodes[nodes[prior].right].left >= 0) { return ""; }
-      return "Array:" + element + ":" + this.word(nodes, last);
+      let length = this.arrayLength(nodes, last);
+      if (length == "") { return ""; }
+      return "Array:" + element + ":" + length;
     }
     if (prior < 0) {
       if (nodes[last].left < 0) {

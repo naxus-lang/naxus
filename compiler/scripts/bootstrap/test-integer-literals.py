@@ -1,0 +1,176 @@
+"""Integer semantics through the public SDK, before either backend and at runtime."""
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+ROOT = Path(__file__).resolve().parents[2]
+KINDS = {"i32": (-2**31, 2**31-1), "int": (-2**63, 2**63-1),
+         "i64": (-2**63, 2**63-1), "u64": (0, 2**64-1),
+         "u32": (0, 2**32-1), "u8": (0, 255)}
+POINTS = sorted({0, -1, 255, 256, *(sign * (2**k + d)
+                for k in (31, 32, 63, 64) for d in (-1, 0, 1) for sign in (-1, 1))})
+
+
+def invoke(work, *args, ok=True):
+    result = subprocess.run(args, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                            text=True, timeout=30)
+    assert result.returncode == (0 if ok else 1), (args, result.returncode, result.stdout)
+    return result.stdout
+
+
+def verify(sdk, work, target):
+    cli = sdk / 'bin/naxus'
+    work.mkdir()
+    (work/'naxus.toml').write_text(f'name="ints"\nversion="1"\nentry="main.nx"\ntarget="{target}"\n')
+    (work/'width.nx').write_text("""class Width {
+      wide(n: u64): u64 { return n; }
+      small(n: i32): i32 { return n; }
+      small(n: string): int { return 9; }
+      pair(s: string, n: u32): u32 { return n; }
+      mix(a: i32, b: u64): u64 { return b; }
+      last(): i32 { return -0x80000000; }
+    }""")
+    main = work/'main.nx'
+
+    def program(body):
+        main.write_text("import { Width } from './width.nx';\nclass App { "
+                        "constructor(private width: Width) {} run() {\n" + body + "\nreturn 0.0; } }\n")
+
+    def reject(body, message, build=False):
+        program(body)
+        checked = invoke(work, cli, 'check', ok=False)
+        assert message in checked, (body, checked)
+        if build:
+            diagnostic = invoke(work, cli, 'build', '--release', ok=False)
+            assert message in diagnostic and 'NX2603' not in diagnostic, (body, diagnostic)
+        return checked
+
+    def execute(body, expected):
+        program(body)
+        invoke(work, cli, 'check')
+        invoke(work, cli, 'build', '--release')
+        command = [work/'out/release/ints'] if target == 'native' else ['node', work/'out/release/main.mjs']
+        actual = invoke(work, *command)
+        assert actual.splitlines() == list(map(str, expected)), (body, expected, actual)
+
+    valid = []
+    results = []
+    errors = 0
+    for ty, (lo, hi) in KINDS.items():
+        for n in POINTS:
+            for fmt in (str, hex, bin):
+                text = fmt(n)
+                if lo <= n <= hi:
+                    name = f'n{len(results)}'
+                    valid.append(f'let {name}: {ty} = {text}; console.log({name});')
+                    results.append(n)
+                else:
+                    reject(f'let bad: {ty} = {text};', 'integer literal')
+                    errors += 1
+    execute('\n'.join(valid), results)
+    for fmt in (str, hex, bin):
+        for n in (2**63, 2**64-1, 2**64, -2**63-1):
+            reject(f'console.log({fmt(n)});', 'integer literal', True)
+        top = fmt(2**64-1)
+        low = fmt(-2**31)
+        reject(f'console.log(u64({fmt(2**64)}));', 'integer literal', True)
+        reject(f'console.log(i32({fmt(2**31)}));', 'integer literal')
+        reject(f'console.log(this.width.small({fmt(2**31)}));', 'integer literal')
+        reject(f'let x={top}; this.width.small(x);', 'integer literal')
+        execute(f"""let x={top}; let y=x; console.log(this.width.wide(y));
+          console.log(this.width.wide({top})); console.log(u64({top}));
+          let a={low}; console.log(this.width.small(a)); console.log(this.width.small({low}));
+          console.log(this.width.pair("s", {fmt(2**32-1)})); console.log(this.width.last());
+          console.log({fmt(-2**63)}); console.log(00007);""",
+                [2**64-1]*3 + [-2**31]*2 + [2**32-1, -2**31, -2**63, 7])
+    reject('let n=1; this.width.small(n); this.width.wide(n);', '型')
+    reject('let n=1; this.width.wide(n); this.width.small(n);', 'overload')
+    reject('let n=1; this.width.mix(n, n);', 'conflicting integer argument types')
+    reject('let n: int=1; this.width.wide(n);', '型')
+    reject('let n: i32=1; let other: i64=n;', '型')
+    reject('let n: u64=-1;', 'integer literal')
+    reject('let n = 18446744073709551615;', 'integer literal')
+    execute("""let word: u32=0xffffffff; let a: i32=2147483647; let b: u8=255;
+        console.log(word * word, a * a, a + 1, b + 1, u64(-1), i64(a), i32(word));
+        let id = 0xffffffffffffffff; console.log(id); console.log(this.width.wide(id)+1);
+        let n = 2147483647; let later = n + 1; console.log(this.width.small(later));
+        console.log(1 + this.width.small(2147483647));""",
+            [1, 1, -2**31, 0, 2**64-1, 2**31-1, -1, 2**64-1, 0, -2**31, -2**31])
+    reject('let n: i32 = 1 << 32;', 'shift count')
+    reject('let a = 1 << 8; let n: u8 = a;', 'shift count')
+    reject('let n = 1 << u64(0xffffffffffffffff);', 'shift count')
+    execute("""let high: u64 = 0xffffffffffffffff; let x: i32 = -41;
+        let w: u32 = 0xffffffff; let b: u8 = 1 << 7;
+        console.log(high / 2, high % 2, high >> 63, x / 5, x % 5, x >> 1);
+        console.log(w / 2, w >> 1, w << 1, b, b << 1);""",
+            [2**63-1, 1, 1, -8, -1, -21, 2**31-1, 2**31-1, 2**32-2, 128, 0])
+    execute("""let n = 2; n = n + 4; console.log(this.width.wide(n));
+        let signed: i32 = -1; let fixed: u64 = 0xffffffffffffffff;
+        console.log(u64(signed), i32(fixed), i64(fixed), i64(2147483648));
+        let bound: i32 = -2147483648; console.log(-bound);""",
+            [6, 2**64-1, -1, -1, 2**31, -2**31])
+    if target == 'native':
+        execute('let a = new Array<u8, 0x10> {}; console.log(a.length(), sizeOf<Array<u32, 0b10>>());', [16, 8])
+    reject('let a = new Array<u8, 0x10001> {};', 'array')
+    reject('let a = new Array<u8, 18446744073709551616> {};', 'integer literal')
+    print(target, len(valid), 'valid,', errors, 'out-of-range plus inference and conversions passed')
+
+
+def other_entries(sdk, work):
+    cli = sdk/'bin/naxus'
+    views = work/'views'
+    shutil.copytree(ROOT/'examples/store', views, ignore=shutil.ignore_patterns('.naxus', 'out'))
+    page = views/'features/search/search.html'
+    original = page.read_text()
+    component = page.with_name('search-component.nx')
+    component.write_text(component.read_text().replace('  onInit()',
+        '  handle(n: u64): void { console.log(n); }\n  onInit()'))
+    for fmt in (str, hex, bin):
+        page.write_text('<button (click)="handle(' + fmt(2**64-1) + ')">go</button>\n' + original)
+        invoke(views, cli, 'build', '--release')
+        assert '18446744073709551615n' in (views/'out/release/main.mjs').read_text()
+        page.write_text('<p>{{ ' + fmt(-2**63) + ' }}</p>\n' + original)
+        invoke(views, cli, 'build', '--release')
+        js = (views/'out/release/main.mjs').read_text()
+        assert '-9223372036854775808n' in js
+        page.write_text('<p>{{ ' + fmt(2**63) + ' }}</p>\n' + original)
+        for command in ('check', 'build'):
+            result = invoke(views, cli, command, ok=False)
+            assert 'integer literal' in result and 'search.html' in result, result
+
+    const = work/'constants'
+    const.mkdir()
+    (const/'naxus.toml').write_text('name="fold"\nversion="1"\nentry="main.nx"\n')
+    (const/'main.nx').write_text("""import { Tables } from './tables.nx';
+class App { run() { console.log(Tables.users.id._brand); return 0.0; } }""")
+    tables = (ROOT/'examples/pg/schema/tables.nx').read_text().replace('@naxus/orm/', './')
+    (const/'tables.nx').write_text(tables)
+    orm = ROOT/'packages/@naxus/orm'
+    for name in ('column-def', 'column-defs', 'column', 'pg-table'):
+        shutil.copy(orm/(name+'.nx'), const)
+    factory = (orm/'schema.nx').read_text()
+    for fmt in (str, hex, bin):
+        path = const/'schema.nx'
+        path.write_text(factory.replace('_brand: index', '_brand: '+fmt(-2**63)))
+        assert invoke(const, cli, 'run').strip() == str(-2**63)
+        path.write_text(factory.replace('_brand: index', '_brand: '+fmt(2**63)))
+        assert 'invalid namespace constant' in invoke(const, cli, 'check', ok=False)
+    column = const/'column.nx'
+    column.write_text(column.read_text().replace('_brand: int', '_brand: u64'))
+    for fmt in (str, hex, bin):
+        path.write_text(factory.replace('_brand: index', '_brand: '+fmt(2**64-1)))
+        assert invoke(const, cli, 'run').strip() == str(2**64-1)
+        path.write_text(factory.replace('_brand: index', '_brand: '+fmt(2**64)))
+        assert 'invalid namespace constant' in invoke(const, cli, 'check', ok=False)
+    print('constant fields and template operands passed')
+
+
+if __name__ == '__main__':
+    sdk = Path(sys.argv[1]).resolve()
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        other_entries(sdk, root)
+        for platform in ('native', 'js'):
+            verify(sdk, root/platform, platform)

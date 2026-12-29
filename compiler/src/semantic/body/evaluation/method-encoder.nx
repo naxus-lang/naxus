@@ -146,13 +146,10 @@ class MethodEncoder {
         if (whole) { if (this.mayReject(graph, item.file, node, source)) { op = 0; } }
       }
       if (op == 1) {
-        // An integer with at most 15 hex digits fits in a signed int.
-        // Decimal literals retain their spelling and need no conversion.
+        // Stage any potentially overflowing magnitude through the shared reader.
         if (whole) {
           let literal = graph.tokenAt(item.file, node.token);
-          if (literal.end - literal.start > 17) {
-            if (source.codePointAt(literal.start) == 48) { op = 5; }
-          }
+          if (literal.end - literal.start > 17) { op = 5; }
         }
       }
       // The two AST children share the current base even after a let.

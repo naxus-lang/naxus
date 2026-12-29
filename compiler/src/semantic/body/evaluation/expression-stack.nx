@@ -1,3 +1,4 @@
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
 import { LocalScope } from '../local-scope.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { ConstantAccess } from '../values/constant-access.nx';
@@ -49,7 +50,18 @@ object ExpressionStack {
         let node = nodes[next];
         if (node.kind == NodeKind.Atom) {
           let tag = syntax.token(node.token).kind;
-          value = operators.atom(tag, syntax.tokenWord(node.token), this.owner, scope, out);
+          if (tag == TokenKind.Integer) {
+            let site = next;
+            if (this.depth > base) {
+              let parent = this.frames[this.depth - 1].node;
+              if (nodes[parent].kind == NodeKind.Unary) {
+                site = parent;
+                this.depth = this.depth - 1;
+              }
+            }
+            value = operators.literal(syntax.tokenWord(node.token), site != next, site, out);
+            if (value < 0) { this.rewind(base); return syntax.fail(nodes, site, operators.message()); }
+          } else { value = operators.atom(tag, syntax.tokenWord(node.token), this.owner, scope, out); }
           if (value < 0) { this.rewind(base); return syntax.fail(nodes, next, operators.message()); }
         } else {
           if (node.kind == NodeKind.Field) {
@@ -130,6 +142,10 @@ object ExpressionStack {
     if (frame.left >= 0) {
       let result = operators.operation(table, members, parent, syntax, frame.left, value, out);
       if (result < 0) { return syntax.fail(nodes, frame.node, operators.message()); }
+      if (out[result].typeName == "int") {
+        if (parent.kind == NodeKind.Shift) { return operators.followShift(result, frame.left, frame.node); }
+        return operators.follow(result, frame.left);
+      }
       return result;
     }
     let pointer = out[value].typeName.startsWith("C:");

@@ -373,6 +373,21 @@ class InstructionEmitter {
     }
     if (op == "status") { return assign + "call i64 @nx_io_error(ptr " + a + ") "; }
     if (op == "close") { return "call void @nx_io_close(ptr " + a + ") "; }
+    // A logged local can acquire its width at a later invocation.
+    let logging = false;
+    if (op == "runtime log") { logging = true; }
+    if (op == "log") { logging = true; }
+    if (logging) {
+      let width = this.format.typeName(source, rows);
+      let extend = false;
+      if (width == "i32") { extend = true; }
+      if (width == "i8") { extend = true; }
+      if (extend) {
+        let cast = "%logged" + id + " = " + this.numeric.cast(source, width, "i64", a);
+        if (op == "log") { return cast + "call void @nx.line(i64 %logged" + id + ", i1 true) "; }
+        return cast + "call void @naxus_console_log_int(i64 %logged" + id + ") ";
+      }
+    }
     if (op == "runtime log") {
       if (source == "double") { return "call void @naxus_console_log(double " + a + ") "; }
       if (source == "u64") { return "call void @naxus_console_log_u64(i64 " + a + ") "; }

@@ -1,3 +1,6 @@
+import { IntegerLiteral } from '../types/integer-literal.nx';
+import { IntegerConstraints } from '../types/integer-constraints.nx';
+import { IntegerUse } from '../types/integer-use.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { Diagnostics } from '../../diagnostic/diagnostics.nx';
@@ -21,13 +24,16 @@ class RequestMethods {
   adapter(g: SourceGraph, f: int, n: int, call: CheckedValue, service: List<CheckedValue>, out: List<CheckedValue>): boolean {
     let members = new List<Member> {};
     if (this.bindings.collect(g, f, members) == false) { return false; }
-    let table = new MemberTable { buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let widths = new IntegerLiteral { text: "" };
+    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
     table.indexMembers(members);
     let tokens = g.tokens(f);
     let words = g.tokenWords(f, 96);
     let syntax = new BodySyntax { source: g.source(f), words: words, tokens: tokens, reason: "", offset: 0 };
     let nodes = g.nodes(f);
-    let ops = new BodyOperators { reason: "", jobLimit: 0 };
+    let numbers = new IntegerLiteral { text: "" };
+    let integers = new IntegerConstraints { numbers: numbers, uses: new List<IntegerUse> {}, used: 0, failure: -1 };
+    let ops = new BodyOperators { integers: integers, reason: "", jobLimit: 0 };
     let name = g.wordAt(f, n);
     let info = table.member(members, "c:func", name);
     let start = ops.emit(out, call.typeName, "method:" + call.op.substring(8, call.op.length()), -1, -1);

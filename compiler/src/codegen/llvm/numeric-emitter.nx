@@ -96,16 +96,26 @@ class NumericEmitter {
     let a = operands[v.left];
     let b = operands[v.right];
     let source = values[v.left].typeName;
-    let divide = false;
-    if (v.binary == BinaryOp.Divide) { if (source == "int") { divide = true; } }
-    if (v.binary == BinaryOp.Remainder) { divide = true; }
+    let divide = v.binary == BinaryOp.Remainder;
+    if (v.binary == BinaryOp.Divide) {
+      if (source != "double") { if (source != "f32") { divide = true; } }
+    }
     if (divide) {
       let id = this.suffix(name, index);
-      let check = "%nonzero" + id + " = icmp ne i64 " + b + ", 0 %safeL" + id + " = icmp ne i64 " + a + ", -9223372036854775808 %safeR" + id + " = icmp ne i64 " + b + ", -1 ";
-      check = check + "%safe" + id + " = or i1 %safeL" + id + ", %safeR" + id + " %ok" + id + " = and i1 %safe" + id + ", %nonzero" + id + this.cleanup.guard(id, "trap");
-      let instruction = "sdiv";
-      if (v.binary == BinaryOp.Remainder) { instruction = "srem"; }
-      return check + assign + instruction + " i64 " + a + ", " + b + " ";
+      let ty = this.format.typeName(source, rows);
+      let nonzero = "icmp ne " + ty + " " + b + ", 0 ";
+      let check = "%ok" + id + " = " + nonzero;
+      let sign = "u";
+      if (source.startsWith("u") == false) {
+        sign = "s";
+        let min = "-9223372036854775808";
+        if (ty == "i32") { min = "-2147483648"; }
+        check = "%nonzero" + id + " = " + nonzero + "%safeL" + id + " = icmp ne " + ty + " " + a + ", " + min + " %safeR" + id + " = icmp ne " + ty + " " + b + ", -1 ";
+        check = check + "%safe" + id + " = or i1 %safeL" + id + ", %safeR" + id + " %ok" + id + " = and i1 %safe" + id + ", %nonzero" + id;
+      }
+      let instruction = "div";
+      if (v.binary == BinaryOp.Remainder) { instruction = "rem"; }
+      return check + this.cleanup.guard(id, "trap") + assign + sign + instruction + " " + ty + " " + a + ", " + b + " ";
     }
     let shift = v.binary == BinaryOp.ShiftLeft;
     if (v.binary == BinaryOp.ShiftRight) { shift = true; }

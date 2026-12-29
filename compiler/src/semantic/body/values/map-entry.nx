@@ -23,6 +23,7 @@ object MapEntry {
       if (nodes[this.item].kind == NodeKind.Anonymous) { return request.aggregate(this.item, element); }
       return request.expr(this.item);
     }
+    if (operators.requireType(value, element, nodes, syntax, out) == false) { return request.done(-1); }
     if (out[value].typeName != element) { return request.done(syntax.fail(nodes, this.item, "map value type mismatch")); }
     let pair = operators.emit(out, "void", "range", frame.first(), value);
     return request.done(operators.emit(out, "double", "map:set", this.storage, pair));

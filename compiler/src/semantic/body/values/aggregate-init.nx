@@ -63,6 +63,7 @@ object AggregateInit {
 
   store(current: int, field: int, member: Member, value: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
     let row = current;
+    if (ops.requireType(value, member.typeName, nodes, syntax, out) == false) { return -1; }
     if (out[value].typeName != member.typeName) { return syntax.fail(nodes, field, "field type mismatch"); }
     if (this.isObject == 1) {
       if (out[value].typeName.startsWith("Object:")) {

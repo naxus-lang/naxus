@@ -1,3 +1,6 @@
+import { IntegerLiteral } from '../../types/integer-literal.nx';
+import { IntegerConstraints } from '../../types/integer-constraints.nx';
+import { IntegerUse } from '../../types/integer-use.nx';
 import { Test, Expect } from '@naxus/test';
 import { WorkerFrame } from './worker-frame.nx';
 import { BodySyntax } from '../body-syntax.nx';
@@ -23,7 +26,9 @@ class WorkerFrameTest {
     scope.bind("worker", 9);
     let frame = new WorkerFrame { index: 0, mode: "batch0", input: -1, start: 0,
       sequence: 2, returned: 3, saved: 2, outer: outer };
-    let ops = new BodyOperators { reason: "", jobLimit: 16 };
+    let numbers = new IntegerLiteral { text: "" };
+    let integers = new IntegerConstraints { numbers: numbers, uses: new List<IntegerUse> {}, used: 0, failure: -1 };
+    let ops = new BodyOperators { integers: integers, reason: "", jobLimit: 16 };
     let request = new EvaluationRequest { name: "", input: -1 };
     let out = new List<CheckedValue> {};
     let nodes = new List<Node> {};

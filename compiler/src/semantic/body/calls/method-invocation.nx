@@ -24,6 +24,37 @@ object MethodInvocation {
     return ops.emit(out, members[handler.position].typeName, "invoke:" + call, handlerTarget, param);
   }
 
+  // A fixed argument must match exactly. Only unresolved integer operands
+  // can match an integer parameter without an exact signature key.
+  candidate(signature: int, count: int, chain: int, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): boolean {
+    if (members[signature].position != count) { return false; }
+    let arg = chain;
+    for (let j = 1; j <= count; j = j + 1) {
+      let expected = members[signature - j].typeName;
+      if (out[arg].typeName != expected) {
+        if (table.bits(expected) == 0) { return false; }
+        if (ops.pending(out[arg].left) == false) { return false; }
+      }
+      arg = out[arg].right;
+    }
+    return true;
+  }
+
+  contextual(scope: string, count: int, chain: int, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let result = -1;
+    for (let k = table.first(scope); k >= 0; k = table.next(k)) {
+      if (members[k].owner == scope) {
+        if (members[k].name.startsWith("$")) {
+          if (this.candidate(k, count, chain, table, members, ops, out)) {
+            if (result >= 0) { return -1; }
+            result = k;
+          }
+        }
+      }
+    }
+    return result;
+  }
+
   resolve(selections: List<MethodSelection>, target: int, suffix: string, count: int, chain: int, current: string, declaration: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
     let index = this.index;
     let method = this.method;
@@ -42,8 +73,27 @@ object MethodInvocation {
       result = table.member(members, scope, suffix);
     }
     if (result < 0) {
+      result = this.contextual(lookup, count, chain, table, members, ops, out);
+    }
+    if (result < 0) {
       let problem = new CallDiagnostics { method: text };
       return syntax.fail(nodes, index, problem.arguments(lookup, count, chain, members, out));
+    }
+    // Apply the selected declaration, not the receiver's first overload.
+    // Check repeated uses again after each constraint has been committed.
+    let arg = chain;
+    for (let j = 1; j <= count; j = j + 1) {
+      let expected = members[result - j].typeName;
+      let value = out[arg].left;
+      if (out[arg].typeName == "int") {
+        if (ops.requireType(value, expected, nodes, syntax, out) == false) { return -1; }
+        if (out[value].typeName != expected) { return syntax.fail(nodes, index, "conflicting integer argument types"); }
+        if (expected != "int") {
+          let link = out[arg];
+          out[arg] = new CheckedValue { binary: link.binary, typeName: expected, op: link.op, left: value, right: link.right };
+        }
+      }
+      arg = out[arg].right;
     }
     if (members[result].typeName == "") {
       if (declaration >= 0) {

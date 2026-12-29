@@ -1,11 +1,48 @@
-import { JsLiteral } from 'tooling';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 
 class JsScalar {
-  constructor(private literals: JsLiteral) {}
-  scalar(kind: string): boolean {
+  wide(kind: string): boolean {
     if (kind == "int") { return true; }
+    if (kind == "u64") { return true; }
+    return false;
+  }
+
+  integer(kind: string): boolean {
+    if (this.wide(kind)) { return true; }
+    if (kind == "i32") { return true; }
+    if (kind == "u32") { return true; }
+    if (kind == "u8") { return true; }
+    return false;
+  }
+
+  immediate(kind: string, value: string): string {
+    if (this.wide(kind)) { return value + "n"; }
+    return value;
+  }
+
+  wrap(kind: string, value: string): string {
+    if (kind == "int") { return "BigInt.asIntN(64, " + value + ")"; }
+    if (kind == "u64") { return "BigInt.asUintN(64, " + value + ")"; }
+    if (kind == "i32") { return "((" + value + ") | 0)"; }
+    if (kind == "u32") { return "((" + value + ") >>> 0)"; }
+    return "((" + value + ") & 255)";
+  }
+
+  cast(source: string, kind: string, value: string): string {
+    if (this.integer(source) == false) { return ""; }
+    if (kind == "double") { return "Number(" + value + ")"; }
+    if (this.integer(kind) == false) { return ""; }
+    if (this.wide(kind)) { return this.wrap(kind, "BigInt(" + value + ")"); }
+    if (this.wide(source)) {
+      // Take the low word before converting to Number.
+      return this.wrap(kind, "Number(BigInt.asUintN(32, " + value + "))");
+    }
+    return this.wrap(kind, value);
+  }
+
+  scalar(kind: string): boolean {
+    if (this.integer(kind)) { return true; }
     if (kind == "double") { return true; }
     if (kind == "boolean") { return true; }
     if (kind == "string") { return true; }
@@ -38,30 +75,64 @@ class JsScalar {
       if (v.op == "false") { return "false"; }
       return "";
     }
-    if (v.typeName != "int") { if (v.typeName != "double") { return ""; } }
+    if (v.left == -3) { return this.immediate(v.typeName, v.op); }
+    if (v.typeName != "double") { return ""; }
     let text = v.op;
     if (text.length() == 0) { return ""; }
     for (let i = 0; i < text.length(); i = i + 1) {
       let c = text.codePointAt(i);
       if (c < 48) {
         if (c != 46) { return ""; }
-        if (v.typeName != "double") { return ""; }
       }
       if (c > 57) { return ""; }
     }
-    if (v.typeName == "int") { return this.literals.integer(text); }
     return "Number('" + text + "')";
+  }
+
+  shift(kind: string, a: string, b: string, right: boolean): string {
+    if (this.wide(kind)) {
+      let direction = "false";
+      if (right) { direction = "true"; }
+      let call = "shift(" + a + ", BigInt(" + b + "), " + direction + ")";
+      if (kind == "u64") { return this.wrap(kind, call); }
+      return call;
+    }
+    let width = "32";
+    if (kind == "u8") { width = "8"; }
+    let op = "<<";
+    if (right) {
+      op = ">>>";
+      if (kind == "i32") { op = ">>"; }
+    }
+    let guard = "if(n<0||n>=" + width + ")throw new RangeError('invalid shift count');";
+    return "((v,n)=>{" + guard + "return " + this.wrap(kind, "v " + op + " n") + "})(" + a + ", Number(" + b + "))";
+  }
+
+  divide(kind: string, a: string, b: string, remainder: boolean): string {
+    if (this.wide(kind)) {
+      if (remainder) { return "divide(" + a + ", " + b + ", true)"; }
+      return "divide(" + a + ", " + b + ", false)";
+    }
+    let error = "b===0";
+    if (kind == "i32") { error = error + "||(a===-2147483648&&b===-1)"; }
+    let expr = "a/b";
+    if (remainder) { expr = "a%b"; }
+    return "((a,b)=>{if(" + error + ")throw new RangeError('invalid division');return " + this.wrap(kind, expr) + "})(" + a + ", " + b + ")";
   }
 
   binary(v: CheckedValue, kind: string, a: string, b: string): string {
     let op = this.operator(v.binary);
     let expression = a + " " + op + " " + b;
-    if (v.typeName == "int") {
-      if (op == "<<") { return "shift(" + a + ", " + b + ", false)"; }
-      if (op == ">>") { return "shift(" + a + ", " + b + ", true)"; }
-      if (op == "/") { return "divide(" + a + ", " + b + ", false)"; }
-      if (op == "%") { return "divide(" + a + ", " + b + ", true)"; }
-      return "BigInt.asIntN(64, " + expression + ")";
+    if (this.integer(v.typeName)) {
+      let ty = v.typeName;
+      if (op == "<<") { return this.shift(ty, a, b, false); }
+      if (op == ">>") { return this.shift(ty, a, b, true); }
+      if (op == "/") { return this.divide(ty, a, b, false); }
+      if (op == "%") { return this.divide(ty, a, b, true); }
+      if (op == "*") {
+        if (this.wide(ty) == false) { expression = "Math.imul(" + a + ", " + b + ")"; }
+      }
+      return this.wrap(ty, expression);
     }
     if (kind == "double") {
       if (op == "!==") { expression = "(" + a + " < " + b + " || " + a + " > " + b + ")"; }

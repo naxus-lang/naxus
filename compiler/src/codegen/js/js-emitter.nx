@@ -1,3 +1,4 @@
+import { BinaryOp } from '../../ir/binary-op.nx';
 import { JsReachability } from './js-reachability.nx';
 import { JsLive } from './js-live.nx';
 import { JsLiteral } from 'tooling';
@@ -420,17 +421,22 @@ class JsEmitter {
           }
           if (op == "same") { expr = "Number(" + a + " === " + b + ")"; }
           if (op == "different") { expr = "Number(" + a + " !== " + b + ")"; }
+          if (op == "cast") {
+            expr = this.scalar.cast(values[v.left].typeName, v.typeName, a);
+            if (expr == "") { return this.unsupported(i); }
+          }
           if (op == "truth") { expr = "Boolean(" + a + ")"; }
           if (op == "binary") {
             let symbol = this.scalar.operator(v.binary);
             if (symbol == "") { return this.unsupported(i); }
             expr = this.scalar.binary(v, values[v.left].typeName, a, b);
-            if (expr.startsWith("shift(")) { if (emit) { shifts = true; } }
+            if (v.binary == BinaryOp.ShiftLeft) { if (emit) { if (this.scalar.wide(v.typeName)) { shifts = true; } } }
+            if (v.binary == BinaryOp.ShiftRight) { if (emit) { if (this.scalar.wide(v.typeName)) { shifts = true; } } }
             if (expr.startsWith("divide(")) { if (emit) { division = true; } }
           }
           if (op == "log") {
             let text = a;
-            if (values[v.left].typeName == "int") { text = "String(" + a + ")"; }
+            if (this.scalar.wide(values[v.left].typeName)) { text = "String(" + a + ")"; }
             if (values[v.left].typeName == "double") { if (emit) { decimals = true; } text = "formatDouble(" + a + ")"; }
             line = "console.log(" + text + ");";
           }

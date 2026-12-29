@@ -30,13 +30,18 @@ object ArrayBounds {
     let op = value.op;
     if (value.left < 0) {
       if (op.length() == 0) { return false; }
+      let negative = op.startsWith("-");
+      let start = 0;
+      if (negative) { start = 1; }
+      if (op.length() == start) { return false; }
       let n = 0;
-      for (let i = 0; i < op.length(); i = i + 1) {
+      for (let i = start; i < op.length(); i = i + 1) {
         let digit = op.codePointAt(i) - 48;
         if (digit < 0) { return false; }
         if (digit > 9) { return false; }
-        n = n * 10 + digit;
+        n = n * 10 - digit;
       }
+      if (negative == false) { n = 0 - n; }
       constants.add(n);
       return true;
     }

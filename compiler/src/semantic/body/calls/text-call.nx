@@ -55,7 +55,9 @@ object TextCall {
     let method = this.method;
     if (method == "length") { return ops.emit(out, "int", "text:length", base, -1); }
     if (method == "substring") {
+      if (ops.requireType(start, "int", nodes, syntax, out) == false) { return -1; }
       if (out[start].typeName != "int") { return syntax.fail(nodes, index, "expected integer start"); }
+      if (ops.requireType(arg, "int", nodes, syntax, out) == false) { return -1; }
       if (out[arg].typeName != "int") { return syntax.fail(nodes, index, "expected integer end"); }
       let problem = this.rangeError(base, start, arg, out);
       if (problem != "") { return syntax.fail(nodes, index, problem); }
@@ -77,6 +79,7 @@ object TextCall {
       if (method == "indexOf") { operation = "text:index_of"; result = "int"; }
     }
     if (operation == "") { return syntax.fail(nodes, index, "unsupported string call " + method); }
+    if (ops.requireType(arg, expected, nodes, syntax, out) == false) { return -1; }
     if (out[arg].typeName != expected) { return syntax.fail(nodes, index, method + " expects " + expected); }
     return ops.emit(out, result, operation, base, arg);
   }

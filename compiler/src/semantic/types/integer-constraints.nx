@@ -1,0 +1,172 @@
+import { ArrayBounds } from './array-bounds.nx';
+import { IntegerLiteral } from './integer-literal.nx';
+import { IntegerUse } from './integer-use.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+
+// One scratch buffer per receiver. Slots are in emission order, independent
+// of spelling, shadowing and the order in which call arguments are visited.
+object IntegerConstraints {
+  private numbers: IntegerLiteral;
+  private uses: List<IntegerUse>;
+  private used: int;
+  private failure: int;
+
+  location(): int {
+    if (this.failure < -1) { return -2 - this.failure; }
+    return this.failure;
+  }
+
+  reason(suffix: string): string {
+    if (this.failure < -1) { return "shift count exceeds width"; }
+    return "integer literal out of range" + suffix;
+  }
+
+  shiftError(slot: int, width: int, out: List<CheckedValue>): string {
+    let bounds = new ArrayBounds { limit: 65536 };
+    if (out[slot].left == -3) {
+      if (out[slot].op.startsWith("-")) { return "negative shift count"; }
+      if (bounds.bounded(out[slot].op) >= width) { return "shift count exceeds width"; }
+    } else {
+      if (out[slot].typeName == "int") {
+        let constants = new List<int> {};
+        if (bounds.position(slot, out, constants)) {
+          let count = constants[constants.length() - 1];
+          if (count < 0) { return "negative shift count"; }
+          if (count >= width) { return "shift count exceeds width"; }
+        }
+      }
+    }
+    return "";
+  }
+
+  pending(slot: int): int {
+    let lo = 0;
+    let hi = this.used;
+    for (; lo < hi;) {
+      let mid = (lo + hi) / 2;
+      let item = this.uses[mid];
+      if (item.slot == slot) { return this.root(mid); }
+      if (item.slot < slot) { lo = mid + 1; } else { hi = mid; }
+    }
+    return -1;
+  }
+
+  root(index: int): int {
+    let k = index;
+    for (; k >= 0;) {
+      let parent = this.uses[k].parent;
+      if (parent == k) { return k; }
+      k = parent;
+    }
+    return -1;
+  }
+
+  remember(slot: int, site: int, group: int): int {
+    let i = this.used;
+    let record = new IntegerUse { slot: slot, site: site, parent: i, next: i };
+    if (i == this.uses.length()) { this.uses.add(record); }
+    else { this.uses[i] = record; }
+    this.used = i + 1;
+    if (group >= 0) { this.join(group, i); }
+    return slot;
+  }
+
+  join(a: int, b: int): int {
+    if (a == b) { return a; }
+    let x = this.uses[a];
+    let y = this.uses[b];
+    this.uses[a] = new IntegerUse { slot: x.slot, site: x.site, parent: a, next: y.next };
+    this.uses[b] = new IntegerUse { slot: y.slot, site: y.site, parent: a, next: x.next };
+    return a;
+  }
+
+  follow(slot: int, source: int): int {
+    let group = this.pending(source);
+    if (group < 0) { return slot; }
+    return this.remember(slot, -1, group);
+  }
+
+  // An untyped value uses the default representation provisionally. Only
+  // the side table permits unification. Fixed int and casts never enter it.
+  literal(text: string, negative: boolean, site: int, out: List<CheckedValue>): int {
+    let canonical = this.numbers.read(text, negative);
+    if (canonical == "") { this.failure = site; return -1; }
+    let slot = out.length();
+    out.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: canonical, left: -3, right: -1 });
+    return this.remember(slot, site, -1);
+  }
+
+  fixed(text: string): string {
+    let canonical = this.numbers.read(text, false);
+    if (this.numbers.fits(canonical, "int")) { return canonical; }
+    return "";
+  }
+
+  settle(group: int, kind: string, out: List<CheckedValue>): boolean {
+    let k = group;
+    for (; k >= 0;) {
+      let item = this.uses[k];
+      if (item.site >= 0) {
+        if (out[item.slot].left == -3) {
+          if (this.numbers.fits(out[item.slot].op, kind) == false) {
+            this.failure = item.site;
+            return false;
+          }
+        } else {
+          // A later use may narrow the left operand of a checked shift.
+          if (kind != "int") {
+            if (this.shiftError(out[item.slot].right, this.numbers.bits(kind), out) != "") {
+              this.failure = -2 - item.site;
+              return false;
+            }
+          }
+        }
+      }
+      if (kind != "int") {
+        let value = out[item.slot];
+        out[item.slot] = new CheckedValue { binary: value.binary, typeName: kind, op: value.op, left: value.left, right: value.right };
+      }
+      this.uses[k] = new IntegerUse { slot: item.slot, site: item.site, parent: -1, next: -1 };
+      k = item.next;
+      if (k == group) {
+        // Recycle a settled tail immediately, including one-off typed literals.
+        for (; this.used > 0;) {
+          if (this.uses[this.used - 1].parent >= 0) { return true; }
+          this.used = this.used - 1;
+        }
+        return true;
+      }
+    }
+    return true;
+  }
+
+  constrain(slot: int, kind: string, out: List<CheckedValue>): boolean {
+    if (out[slot].typeName != "int") { return true; }
+    let group = this.pending(slot);
+    if (group < 0) { return true; }
+    if (this.numbers.bits(kind) == 0) { return true; }
+    return this.settle(group, kind, out);
+  }
+
+  unify(a: int, b: int, out: List<CheckedValue>): boolean {
+    let x = this.pending(a);
+    let y = this.pending(b);
+    if (x >= 0) {
+      if (y >= 0) { this.join(x, y); return true; }
+      return this.constrain(a, out[b].typeName, out);
+    }
+    if (y >= 0) { return this.constrain(b, out[a].typeName, out); }
+    return true;
+  }
+
+  finish(out: List<CheckedValue>): boolean {
+    for (let i = 0; i < this.used; i = i + 1) {
+      if (this.uses[i].parent == i) {
+        if (this.settle(i, "int", out) == false) { return false; }
+      }
+    }
+    this.used = 0;
+    return true;
+  }
+}

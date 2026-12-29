@@ -1,20 +1,108 @@
 object IntegerLiteral {
   private text: string;
 
-  normalize(): string {
-    let radix = 16;
-    if (this.text.startsWith("0b")) { radix = 2; }
-    let value = 0;
-    for (let i = 2; i < this.text.length(); i = i + 1) {
-      let cp = this.text.codePointAt(i);
-      let digit = cp - 48;
-      if (cp >= 65) { digit = cp - 55; }
-      if (cp >= 97) { digit = cp - 87; }
-      if (value > (9223372036854775807 - digit) / radix) { return ""; }
-      value = value * radix + digit;
+  // Keep the sign outside the magnitude until the target type is known.
+  // Decimal tokens already have validated digits. Avoid rebuilding their text.
+  read(text: string, negative: boolean): string {
+    // Single ASCII digits are already canonical, even for the smallest type.
+    if (text.length() == 1) {
+      let cp = text.codePointAt(0);
+      if (cp < 48) { return ""; }
+      if (cp > 57) { return ""; }
+      if (negative) { if (cp != 48) { return "-" + text; } }
+      return text;
     }
-    return this.decimal(value);
+    let radix = 10;
+    if (text.startsWith("0x")) { radix = 16; }
+    if (text.startsWith("0b")) { radix = 2; }
+    let start = 0;
+    if (radix != 10) { start = 2; }
+    if (start == text.length()) { return ""; }
+    let magnitude = u64(0);
+    let base = u64(radix);
+    let limit = u64(1844674407370955161);
+    let last = 5;
+    if (radix == 16) { limit = u64(-1) >> 4; last = 15; }
+    if (radix == 2) { limit = u64(-1) >> 1; last = 1; }
+    for (let i = start; i < text.length(); i = i + 1) {
+      let cp = text.codePointAt(i);
+      let digit = cp - 48;
+      if (cp < 48) { return ""; }
+      if (cp > 57) {
+        if (cp < 65) { return ""; }
+        if (cp > 70) {
+          if (cp < 97) { return ""; }
+          if (cp > 102) { return ""; }
+          digit = cp - 87;
+        } else { digit = cp - 55; }
+      }
+      if (digit >= radix) { return ""; }
+      if (magnitude > limit) { return ""; }
+      if (magnitude == limit) { if (digit > last) { return ""; } }
+      magnitude = magnitude * base + u64(digit);
+    }
+    if (magnitude == u64(0)) { return "0"; }
+    let result = text;
+    let convert = radix != 10;
+    if (text.startsWith("0")) { convert = true; }
+    if (convert) {
+      // floor(m/10) = floor(floor(m/2)/5), including UINT64_MAX.
+      let high = int(magnitude >> 1) / 5;
+      let low = int(magnitude - u64(high) * u64(10));
+      result = this.decimal(low);
+      if (high != 0) { result = this.decimal(high) + result; }
+    }
+    if (negative) { return "-" + result; }
+    return result;
   }
+
+  // Compare canonical magnitudes. Never negate a signed minimum.
+  fits(value: string, kind: string): boolean {
+    if (value == "") { return false; }
+    let negative = value.startsWith("-");
+    let start = 0;
+    if (negative) { start = 1; }
+    let limit = "";
+    if (kind == "int") {
+      limit = "9223372036854775807";
+      if (negative) { limit = "9223372036854775808"; }
+    }
+    if (kind == "i32") {
+      limit = "2147483647";
+      if (negative) { limit = "2147483648"; }
+    }
+    if (negative == false) {
+      if (kind == "u64") { return true; }
+      if (kind == "u32") { limit = "4294967295"; }
+      if (kind == "u8") { limit = "255"; }
+    }
+    if (limit == "") { return false; }
+    let length = value.length() - start;
+    if (length != limit.length()) { return length < limit.length(); }
+    for (let j = 0; j < length; j = j + 1) {
+      let digit = value.codePointAt(start + j);
+      let bound = limit.codePointAt(j);
+      if (digit != bound) { return digit < bound; }
+    }
+    return true;
+  }
+
+  checked(kind: string, negative: boolean): string {
+    let value = this.read(this.text, negative);
+    if (this.fits(value, kind)) { return value; }
+    return "";
+  }
+
+  bits(kind: string): int {
+    if (kind == "int") { return 64; }
+    if (kind == "u64") { return 64; }
+    if (kind == "i32") { return 32; }
+    if (kind == "u32") { return 32; }
+    if (kind == "u8") { return 8; }
+    return 0;
+  }
+
+  normalize(): string { return this.checked("int", false); }
 
   // Negate only the remainder so INT_MIN also has a decimal representation.
   decimal(value: int): string {

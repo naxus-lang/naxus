@@ -1,3 +1,6 @@
+import { IntegerLiteral } from '../types/integer-literal.nx';
+import { IntegerConstraints } from '../types/integer-constraints.nx';
+import { IntegerUse } from '../types/integer-use.nx';
 import { BodyOperators } from './body-operators.nx';
 import { LocalScope } from './local-scope.nx';
 import { Local } from './local.nx';
@@ -139,7 +142,9 @@ class ObjectFields {
           if (item.right >= 0) {
             let init = nodes[item.right];
             if (init.kind == NodeKind.Atom) {
-              let ops = new BodyOperators { reason: "", jobLimit: 0 };
+              let numbers = new IntegerLiteral { text: "" };
+              let integers = new IntegerConstraints { numbers: numbers, uses: new List<IntegerUse> {}, used: 0, failure: -1 };
+              let ops = new BodyOperators { integers: integers, reason: "", jobLimit: 0 };
               let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
               initial = ops.atom(tokens[init.token].kind, this.bindings.word(source, tokens, init), owner, scope, values);
               if (initial < 0) { this.reject(graph, id, tokens[init.token].start, ops.message()); return ""; }

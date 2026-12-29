@@ -18,7 +18,7 @@ object RecordFields {
 
   number(n: int, ops: BodyOperators, out: List<CheckedValue>): int {
     let literal = new IntegerLiteral { text: "" };
-    return ops.emit(out, "int", literal.decimal(n), -1, -1);
+    return ops.emit(out, "int", literal.decimal(n), -3, -1);
   }
 
   attribute(key: string, field: Member, nullable: boolean, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {

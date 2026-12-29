@@ -51,6 +51,7 @@ object MethodState {
   }
 
   returned(index: int, result: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (operators.requireType(result, this.resultType, nodes, syntax, out) == false) { return -1; }
     if (this.owner == "") {
       let status = this.entryResult(result, nodes, syntax, table, members, operators, out);
       if (status < 0) { return -1; }
@@ -87,6 +88,7 @@ object MethodState {
   }
 
   transfer(last: int, result: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (operators.requireType(result, this.resultType, nodes, syntax, out) == false) { return -1; }
     if (this.owner != "") {
       if (this.hooks("after", nodes, syntax, table, members, operators, out) < 0) { return -1; }
       if (table.escapes(members, result, out)) { return syntax.fail(nodes, last, "borrow escapes local scope"); }

@@ -19,7 +19,10 @@ object MethodBody {
 
   entry(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, sequence: int, out: List<CheckedValue>): int {
     if (this.eval.enter(nodes, syntax, members, out) < 0) { return -1; }
-    return this.checkedReturn(nodes, syntax, members, sequence, -1, out);
+    let value = this.checkedReturn(nodes, syntax, members, sequence, -1, out);
+    if (value < 0) { return value; }
+    if (this.eval.finishIntegers(nodes, syntax, out) == false) { return -1; }
+    return value;
   }
 
   methods(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, declarations: List<int>, entryIndex: int, signatures: SignatureIndex, file: int, out: List<CheckedValue>): int {
@@ -46,12 +49,13 @@ object MethodBody {
     if (expected == "void") { statements = true; }
     if (statements) {
       if (this.eval.block(nodes, syntax, members, body, out, 0) < 0) { return -1; }
-      if (generator) { result = this.eval.emit(out, "int", "0", -1, -1); }
+      if (generator) { result = this.eval.emit(out, "int", "0", -3, -1); }
     } else {
       if (body < 0) { return syntax.fail(nodes, index, "expected body"); }
       result = this.returning(nodes, syntax, members, body, planned, signatures, out);
       if (result < 0) { return -1; }
     }
+    if (this.eval.finishIntegers(nodes, syntax, out) == false) { return -1; }
     let finished = this.eval.finish(members, boundary, result, out);
     if (finished >= 0) { this.eval.returned(nodes, syntax, body, out[finished].left, out); }
     return finished;

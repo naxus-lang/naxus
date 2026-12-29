@@ -61,7 +61,7 @@ object ReceiverPlan {
         let batch = new ThreadCall { index: index, mode: "", input: -1 };
         let pool = batch.batchPool(out);
         if (pool < 0) {
-          let zero = operators.emit(out, "int", "0", -1, -1);
+          let zero = operators.emit(out, "int", "0", -3, -1);
           pool = operators.emit(out, "Pool:threads", "threads:pool", zero, target);
         }
         this.first = pool;
@@ -103,7 +103,9 @@ object ReceiverPlan {
 
   slice(target: int, start: int, end: int, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
     let index = this.index;
+    if (operators.requireType(start, "int", nodes, syntax, out) == false) { return -1; }
     if (out[start].typeName != "int") { return syntax.fail(nodes, index, "expected integer start"); }
+    if (operators.requireType(end, "int", nodes, syntax, out) == false) { return -1; }
     if (out[end].typeName != "int") { return syntax.fail(nodes, index, "expected integer end"); }
     let bounds = operators.emit(out, "void", "range", start, end);
     return operators.emit(out, this.view, "slice", target, bounds);

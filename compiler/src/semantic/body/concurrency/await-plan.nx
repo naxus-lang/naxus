@@ -28,7 +28,7 @@ object AwaitPlan {
       }
       if (name == "yield") {
         if (call.right >= 0) { return request.done(syntax.fail(nodes, index, "unexpected yield arguments")); }
-        return request.done(operators.emit(out, "void", "task:yieldNow", operators.emit(out, "int", "0", -1, -1), -1));
+        return request.done(operators.emit(out, "void", "task:yieldNow", operators.emit(out, "int", "0", -3, -1), -1));
       }
       let arg = syntax.single(nodes, call.right);
       if (arg < 0) { return request.done(syntax.fail(nodes, index, "expected one task argument")); }
@@ -43,6 +43,7 @@ object AwaitPlan {
     } else {
       if (this.group < 0) {
         if (syntax.word(nodes, index) == "nextAsync") { return request.done(value); }
+        if (operators.requireType(value, "int", nodes, syntax, out) == false) { return request.done(-1); }
         if (out[value].typeName != "int") { return request.done(syntax.fail(nodes, index, "expected int duration")); }
         return request.done(operators.emit(out, "void", "task:sleep", value, -1));
       }

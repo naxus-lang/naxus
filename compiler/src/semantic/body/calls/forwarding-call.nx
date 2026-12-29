@@ -63,6 +63,7 @@ object ForwardingCall {
     }
     if (value < 0) { return request.done(-1); }
     let expected = syntax.typeName(nodes, nodes[this.params[this.cursor]].left);
+    if (operators.requireType(value, expected, nodes, syntax, out) == false) { return request.done(-1); }
     if (out[value].typeName != expected) { return request.done(syntax.fail(nodes, this.index, "argument type mismatch")); }
     this.values.add(value);
     return this.next(request, nodes, syntax, scope, operators, out);

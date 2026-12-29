@@ -1,3 +1,6 @@
+import { IntegerLiteral } from '../../types/integer-literal.nx';
+import { IntegerConstraints } from '../../types/integer-constraints.nx';
+import { IntegerUse } from '../../types/integer-use.nx';
 import { Test, Expect } from '@naxus/test';
 import { ObserverFrame } from './observer-frame.nx';
 import { BodySyntax } from '../body-syntax.nx';
@@ -23,7 +26,9 @@ class ObserverFrameTest {
     scope.bind("item", 7);
     scope.bind("other", 8);
     let frame = new ObserverFrame { index: 2, start: -1, saved: 0, outer: new List<Local> {} };
-    let ops = new BodyOperators { reason: "", jobLimit: 16 };
+    let numbers = new IntegerLiteral { text: "" };
+    let integers = new IntegerConstraints { numbers: numbers, uses: new List<IntegerUse> {}, used: 0, failure: -1 };
+    let ops = new BodyOperators { integers: integers, reason: "", jobLimit: 16 };
     let out = new List<CheckedValue> {};
     Expect.equal(frame.enter(nodes, syntax, scope, ops, "int", out), 0);
     Expect.equal(scope.lookup("item"), 0);

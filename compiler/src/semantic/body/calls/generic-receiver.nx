@@ -33,6 +33,7 @@ object GenericReceiver {
         return request.done(patch.patch(frame.typeName(), frame.first(), value, nodes, syntax, members, operators, out));
       }
       if (frame.first() >= 0) {
+        if (operators.requireType(value, "int", nodes, syntax, out) == false) { return request.done(-1); }
         if (out[value].typeName != "int") { return request.done(syntax.fail(nodes, index, "expected int capacity")); }
         return request.done(operators.emit(out, "List:" + frame.typeName(), "region:list", frame.first(), value));
       }

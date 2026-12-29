@@ -1,3 +1,6 @@
+import { IntegerLiteral } from '../types/integer-literal.nx';
+import { IntegerConstraints } from '../types/integer-constraints.nx';
+import { IntegerUse } from '../types/integer-use.nx';
 import { MethodSelection } from './calls/method-selection.nx';
 import { MethodState } from './evaluation/method-state.nx';
 import { ExpressionFrame } from './evaluation/expression-frame.nx';
@@ -36,10 +39,13 @@ class BodyAnalysis {
       if (target.owner == "") { console.log("method", values.length(), "App.run"); }
     }
     let owner = target.owner;
-    let table = new MemberTable { buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let widths = new IntegerLiteral { text: "" };
+    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
     table.indexMembers(fields);
     let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
-    let operators = new BodyOperators { reason: "", jobLimit: signatures.expansionLimit() };
+    let numbers = new IntegerLiteral { text: "" };
+    let integers = new IntegerConstraints { numbers: numbers, uses: new List<IntegerUse> {}, used: 0, failure: -1 };
+    let operators = new BodyOperators { integers: integers, reason: "", jobLimit: signatures.expansionLimit() };
     let contract = new MethodContract { owner: owner, reason: "" };
     let stack = new ExpressionStack { owner: owner, frames: new List<ExpressionFrame> {}, depth: 0, pending: -1, target: -1, mapped: -1, constants: table.member(fields, "layout:constants", "") };
     let state = new MethodState { owner: owner, contract: contract, resultType: target.resultType, asynchronous: target.asynchronous, methodIndex: -1 };

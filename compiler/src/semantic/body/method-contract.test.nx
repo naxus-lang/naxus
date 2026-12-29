@@ -1,3 +1,4 @@
+import { IntegerLiteral } from '../types/integer-literal.nx';
 import { Test, Expect } from '@naxus/test';
 import { MethodContract } from './method-contract.nx';
 import { Member } from './member.nx';
@@ -14,7 +15,8 @@ class MethodContractTest {
     members.add(new Member { owner: "Object:App", name: "run", typeName: "method", position: 8 });
     members.add(new Member { owner: "Object:App.run", name: "$.int", typeName: "double", position: 1 });
     members.add(new Member { owner: "Object:App", name: "run", typeName: "method", position: 15 });
-    let table = new MemberTable { buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let widths = new IntegerLiteral { text: "" };
+    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
     table.indexMembers(members);
     Expect.equal(contract.signature(table, members, 15), 2);
     Expect.equal(contract.signature(table, members, 8), 0);

@@ -36,6 +36,7 @@ object ObserverFrame {
     if (result < 0) { return -1; }
     let kind = "void";
     if (sink == false) {
+      if (operators.requireType(result, "int", nodes, syntax, out) == false) { return -1; }
       if (out[result].typeName != "int") { return syntax.fail(nodes, index, "expected integer mapper"); }
       kind = "int";
     }

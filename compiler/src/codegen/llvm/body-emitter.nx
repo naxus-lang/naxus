@@ -168,11 +168,13 @@ class BodyEmitter {
       // A borrowed list parameter can be indexed without a local allocation.
       if (op == "parameter") { if (values[i].typeName.startsWith("List:")) { lists = true; } }
       let general = false;
-      if (this.eligibility.simple(op)) {
+      let simple = values[i].left == -3;
+      if (simple == false) { simple = this.eligibility.simple(op); }
+      if (simple) {
         if (values[i].left < 0) { name = op; }
         if (op == "binary") {
           let value = values[i];
-          if (value.binary == BinaryOp.Divide) { if (value.typeName == "int") { integerTrap = true; } }
+          if (value.binary == BinaryOp.Divide) { if (value.typeName != "double") { if (value.typeName != "f32") { integerTrap = true; } } }
           if (value.binary == BinaryOp.ShiftLeft) { integerTrap = true; }
           if (value.binary == BinaryOp.ShiftRight) { integerTrap = true; }
           if (value.binary == BinaryOp.Remainder) { integerTrap = true; }
@@ -419,7 +421,11 @@ class BodyEmitter {
           } else {
             values[i] = new CheckedValue { binary: value.binary, typeName: value.typeName, op: "runtime log", left: value.left, right: value.right };
           }
-          if (values[value.left].typeName == "int") { logsInt = true; }
+          let logged = values[value.left].typeName;
+          if (logged == "int") { logsInt = true; }
+          if (logged == "i32") { logsInt = true; }
+          if (logged == "u32") { logsInt = true; }
+          if (logged == "u8") { logsInt = true; }
           if (values[value.left].typeName == "string") { console = true; }
           if (values[value.left].typeName == "double") { logsDouble = true; }
           if (values[value.left].typeName == "u64") { logsUnsigned = true; }

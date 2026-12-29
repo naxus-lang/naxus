@@ -71,6 +71,7 @@ object ArgumentSequence {
       frame.saveFirst(extra);
       this.cursor = this.args.length();
     } else {
+      if (operators.requireType(value, out[slot].typeName, nodes, syntax, out) == false) { return request.done(-1); }
       if (out[value].typeName != out[slot].typeName) { return request.done(this.atomicCall.mismatch(syntax, statementStart)); }
       frame.saveSecond(operators.emit(out, "void", "argument", value, frame.second()));
     }

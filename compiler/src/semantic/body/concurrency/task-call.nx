@@ -26,6 +26,7 @@ object TaskCall {
     let name = members[target].name;
     let suffix = "$";
     if (arg >= 0) {
+      if (ops.requireType(arg, "int", nodes, syntax, out) == false) { return -1; }
       if (out[arg].typeName != "int") { return syntax.fail(nodes, index, "expected int argument"); }
       suffix = "$.int";
     }

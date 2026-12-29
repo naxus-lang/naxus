@@ -36,9 +36,21 @@ class ConstantFields {
         }
       }
       if (found < 0) { return false; }
+      let negative = g.nodeAt(f, found).kind == NodeKind.Unary;
+      if (negative) {
+        if (g.wordAt(f, found) != "-") { return false; }
+        found = g.nodeAt(f, found).left;
+      }
       if (g.nodeAt(f, found).kind != NodeKind.Atom) { return false; }
       let actual = this.syntax.literal(g, f, found);
       let value = g.wordAt(f, found);
+      if (ty == "i64") { ty = "int"; }
+      if (actual == "int") {
+        let literal = new IntegerLiteral { text: value };
+        value = literal.checked(ty, negative);
+        if (value == "") { return false; }
+        actual = ty;
+      } else { if (negative) { return false; } }
       if (key != "") {
         if (value == ordinal) {
           let digits = new IntegerLiteral { text: "" };

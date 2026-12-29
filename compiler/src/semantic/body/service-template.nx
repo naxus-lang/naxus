@@ -1,3 +1,5 @@
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { IntegerLiteral } from '../types/integer-literal.nx';
 import { TokenKind } from '../../syntax/lexer/token-kind.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { Declaration } from '../../source/declaration.nx';
@@ -44,8 +46,9 @@ object ServiceTemplate {
       if (body.length() != this.offset + (token.end - token.start) + this.suffix.length()) { return false; }
       if (body.endsWith(this.suffix) == false) { return false; }
       this.replacement = body.substring(this.offset, token.end - item.end);
-      if (this.replacement.startsWith("0x")) { return false; }
-      if (this.replacement.startsWith("0b")) { return false; }
+      let number = new IntegerLiteral { text: this.replacement };
+      this.replacement = number.normalize();
+      if (this.replacement == "") { return false; }
     }
     if (body.contains(item.name)) { return false; }
     // Relative paths can resolve differently in another directory.
@@ -151,6 +154,13 @@ object ServiceTemplate {
     this.body = text.substring(item.end, text.length());
     if (this.body.contains(item.name)) { return false; }
     this.number = -1;
+    // Varying a shift count requires rechecking the left operand width.
+    if (this.literal > start) {
+      for (let k = this.literal + 1; k < end; k = k + 1) {
+        if (values[k].binary == BinaryOp.ShiftLeft) { this.literal = -1; }
+        if (values[k].binary == BinaryOp.ShiftRight) { this.literal = -1; }
+      }
+    }
     if (this.literal > start) {
       this.number = this.integerToken(graph, item, graph.nodeAt(item.file, root).token, text, values[this.literal].op);
     }
@@ -191,7 +201,7 @@ object ServiceTemplate {
       }
       let binding = values.length() + 1;
       values.add(new CheckedValue { binary: header.binary, typeName: header.typeName, op: symbol, left: this.start, right: binding });
-      values.add(new CheckedValue { binary: header.binary, typeName: "int", op: this.replacement, left: -1, right: -1 });
+      values.add(new CheckedValue { binary: header.binary, typeName: "int", op: this.replacement, left: -3, right: -1 });
     }
     this.next = values.length();
   }

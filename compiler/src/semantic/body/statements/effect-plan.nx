@@ -48,7 +48,9 @@ object EffectPlan {
     if (value < 0) { return request.expr(node.left); }
     if (frame.first() >= 0) {
       if (out[frame.first()].typeName.startsWith("Object:")) { return request.done(value); }
-      if (out[frame.first()].typeName != "List:" + out[value].typeName) { return request.done(syntax.fail(nodes, index, "wrong list element")); }
+      let list = out[frame.first()].typeName;
+      if (operators.requireType(value, list.substring(5, list.length()), nodes, syntax, out) == false) { return request.done(-1); }
+      if (list != "List:" + out[value].typeName) { return request.done(syntax.fail(nodes, index, "wrong list element")); }
       return request.done(operators.emit(out, "void", "push", frame.first(), value));
     }
     if (scope.borrowedElement(table, syntax, nodes, index, value, out)) { return request.done(syntax.fail(nodes, index, "borrowed list element")); }

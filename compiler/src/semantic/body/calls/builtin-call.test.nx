@@ -1,3 +1,6 @@
+import { IntegerLiteral } from '../../types/integer-literal.nx';
+import { IntegerConstraints } from '../../types/integer-constraints.nx';
+import { IntegerUse } from '../../types/integer-use.nx';
 import { Test, Expect } from '@naxus/test';
 import { BuiltinCall } from './builtin-call.nx';
 import { MemberTable } from '../member-table.nx';
@@ -20,12 +23,15 @@ class BuiltinCallTest {
     nodes.add(new Node { kind: NodeKind.Call, token: -1, left: 3, right: -1 });
     let call = new BuiltinCall { index: 4, name: "naxus_string_eq", first: -1, second: -1 };
     let syntax = new BodySyntax { source: "", words: new List<string> {}, tokens: new List<Token> {}, offset: -1, reason: "" };
-    let table = new MemberTable { buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let widths = new IntegerLiteral { text: "" };
+    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
     let members = new List<Member> {};
     Expect.equal(call.prepare(0, nodes, syntax, table, members), 2);
     Expect.equal(call.left(), 0);
     Expect.equal(call.right(), 2);
-    let ops = new BodyOperators { reason: "", jobLimit: 16 };
+    let numbers = new IntegerLiteral { text: "" };
+    let integers = new IntegerConstraints { numbers: numbers, uses: new List<IntegerUse> {}, used: 0, failure: -1 };
+    let ops = new BodyOperators { integers: integers, reason: "", jobLimit: 16 };
     let out = new List<CheckedValue> {};
     let a = ops.emit(out, "string", "literal:foo", -1, -1);
     let b = ops.emit(out, "string", "literal:bar", -1, -1);
@@ -40,7 +46,8 @@ class BuiltinCallTest {
     let syntax = new BodySyntax { source: "", words: new List<string> {}, tokens: new List<Token> {}, offset: -1, reason: "" };
     let nodes = new List<Node> {};
     nodes.add(new Node { kind: NodeKind.Call, token: -1, left: -1, right: -1 });
-    let table = new MemberTable { buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let widths = new IntegerLiteral { text: "" };
+    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
     let members = new List<Member> {};
     let call = new BuiltinCall { index: 0, name: "ptrAdd", first: -1, second: -1 };
     Expect.equal(call.prepare(0, nodes, syntax, table, members), -1);

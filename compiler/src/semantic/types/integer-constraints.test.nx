@@ -1,0 +1,54 @@
+import { Test, Expect } from '@naxus/test';
+import { IntegerLiteral } from './integer-literal.nx';
+import { IntegerConstraints } from './integer-constraints.nx';
+import { IntegerUse } from './integer-use.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+
+class IntegerConstraintsTest {
+  @Test("all spellings expose the same checked u64 and signed minimum before lowering")
+  canonical() {
+    let numbers = new IntegerLiteral { text: "" };
+    let types = new IntegerConstraints { numbers: numbers, uses: new List<IntegerUse> {}, used: 0, failure: -1 };
+    let values = new List<CheckedValue> {};
+    types.literal("18446744073709551615", false, 5, values);
+    types.literal("0xffffffffffffffff", false, 6, values);
+    types.literal("0b1111111111111111111111111111111111111111111111111111111111111111", false, 7, values);
+    types.literal("9223372036854775808", true, 8, values);
+    types.literal("0x8000000000000000", true, 9, values);
+    types.literal("0b1000000000000000000000000000000000000000000000000000000000000000", true, 10, values);
+    for (let j = 0; j < 3; j = j + 1) {
+      Expect.equal(types.constrain(j, "u64", values), true);
+      Expect.equal(values[j].typeName, "u64");
+      Expect.equal(values[j].op, "18446744073709551615");
+      Expect.equal(values[j].left, -3);
+    }
+    Expect.equal(types.finish(values), true);
+    for (let k = 3; k < 6; k = k + 1) {
+      Expect.equal(values[k].typeName, "int");
+      Expect.equal(values[k].op, "-9223372036854775808");
+      Expect.equal(values[k].left, -3);
+    }
+  }
+
+  @Test("a late parameter settles every alias while unrelated literals keep the default")
+  alias() {
+    let numbers = new IntegerLiteral { text: "" };
+    let types = new IntegerConstraints { numbers: numbers, uses: new List<IntegerUse> {}, used: 0, failure: -1 };
+    let values = new List<CheckedValue> {};
+    let a = types.literal("0x80000000", true, 35, values);
+    let b = types.literal("2147483648", false, 36, values);
+    values.add(new CheckedValue { typeName: "int", op: "local", binary: BinaryOp.None, left: a, right: -1 });
+    types.follow(2, a);
+    Expect.equal(types.constrain(2, "i32", values), true);
+    Expect.equal(types.finish(values), true);
+    Expect.equal(values[a].typeName, "i32");
+    Expect.equal(values[a].op, "-2147483648");
+    Expect.equal(values[2].typeName, "i32");
+    Expect.equal(values[b].typeName, "int");
+    Expect.equal(types.pending(2), -1);
+    types.literal("0x80000000", false, 37, values);
+    Expect.equal(types.constrain(3, "i32", values), false);
+    Expect.equal(types.location(), 37);
+  }
+}

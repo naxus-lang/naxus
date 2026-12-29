@@ -1,3 +1,4 @@
+import { IntegerLiteral } from '../semantic/types/integer-literal.nx';
 import { TemplateTree } from './template-tree.nx';
 import { TemplateScope } from './template-scope.nx';
 import { BrowserTypes } from './browser-types.nx';
@@ -74,14 +75,34 @@ class TemplateExpressions {
     return "";
   }
 
-  operand(g: SourceGraph, f: int, t: TemplateTree, i: int, scope: TemplateScope, browser: BrowserTypes, eventType: string): string {
+  operand(g: SourceGraph, f: int, t: TemplateTree, i: int, scope: TemplateScope, browser: BrowserTypes, eventType: string, expected: string): string {
     t.skip();
     let start = t.cursor();
+    let negative = t.take("-");
+    if (negative) { t.skip(); }
     if (t.digit()) {
+      let first = t.cursor();
       for (; t.digit(); ) { t.step(); }
-      t.bind("literal", i, start, -1, -1, "int");
-      return "int";
+      if (t.since(first) == "0") {
+        if (t.take("x")) {
+          for (let more = true; more; ) {
+            more = t.digit();
+            if (t.letter()) { more = true; }
+            if (more) { t.step(); }
+          }
+        } else {
+          if (t.take("b")) { for (; t.digit(); ) { t.step(); } }
+        }
+      }
+      let literal = new IntegerLiteral { text: t.since(first) };
+      let kind = "int";
+      if (literal.bits(expected) > 0) { kind = expected; }
+      let value = literal.checked(kind, negative);
+      if (value == "") { t.fail(start, "integer literal out of range for " + kind); return ""; }
+      t.integer(i, start, value, kind);
+      return kind;
     }
+    if (negative) { t.fail(start, "expected integer literal"); return ""; }
     let quote = t.code();
     let quoted = quote == 34;
     if (quote == 39) { quoted = true; }
@@ -124,7 +145,11 @@ class TemplateExpressions {
   }
 
   expression(g: SourceGraph, f: int, t: TemplateTree, i: int, scope: TemplateScope, browser: BrowserTypes, eventType: string): string {
-    let left = this.operand(g, f, t, i, scope, browser, eventType);
+    return this.contextual(g, f, t, i, scope, browser, eventType, "");
+  }
+
+  contextual(g: SourceGraph, f: int, t: TemplateTree, i: int, scope: TemplateScope, browser: BrowserTypes, eventType: string, expected: string): string {
+    let left = this.operand(g, f, t, i, scope, browser, eventType, expected);
     if (left == "") { return ""; }
     t.skip();
     let op = t.cursor();
@@ -133,14 +158,15 @@ class TemplateExpressions {
     if (equal == false) {
       if (t.take(">") == false) { if (t.take("<") == false) { return left; } }
       t.take("=");
-      if (left != "int") { if (left != "double") { t.fail(op, "expected numeric comparison"); return ""; } }
+      let numbers = new IntegerLiteral { text: "" };
+      if (numbers.bits(left) == 0) { if (left != "double") { t.fail(op, "expected numeric comparison"); return ""; } }
     } else {
       if (left.startsWith("List:")) { t.fail(op, "cannot compare lists"); return ""; }
     }
     t.bind("compare", i, op, -1, -1, "boolean");
     t.skip();
     let start = t.cursor();
-    let right = this.operand(g, f, t, i, scope, browser, eventType);
+    let right = this.operand(g, f, t, i, scope, browser, eventType, left);
     if (right != left) { t.fail(start, "expected " + left + ", got " + right); return ""; }
     t.skip();
     return "boolean";
@@ -162,7 +188,7 @@ class TemplateExpressions {
       for (let more = true; more; ) {
         t.skip();
         sites.add(t.cursor());
-        let arg = this.expression(g, f, t, i, scope, browser, ty);
+        let arg = this.contextual(g, f, t, i, scope, browser, ty, scope.parameter(name, args));
         if (arg == "") { return false; }
         if (arg == ty) {
           if (ty.endsWith("Event")) {

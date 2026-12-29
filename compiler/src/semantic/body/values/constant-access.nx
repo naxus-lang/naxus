@@ -62,7 +62,7 @@ object ConstantAccess {
     let split = literal.indexOf(":");
     let ty = literal.substring(0, split);
     let raw = literal.substring(split + 1, literal.length());
-    if (ty == "int") { return ops.atom(TokenKind.Integer, raw, "", scope, out); }
+    if (table.bits(ty) > 0) { return ops.emit(out, ty, raw, -3, -1); }
     if (ty == "string") { return ops.atom(TokenKind.StringLiteral, raw, "", scope, out); }
     return ops.emit(out, ty, raw, -1, -1);
   }

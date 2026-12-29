@@ -44,7 +44,6 @@ object ObserverCall {
     if (name == "mergeMap") {
       if (first < 0) { return syntax.fail(nodes, index, "missing concurrency"); }
       if (syntax.token(nodes[arg].token).kind != TokenKind.Integer) { return syntax.fail(nodes, index, "expected constant concurrency"); }
-      if (syntax.word(nodes, arg) == "0") { return syntax.fail(nodes, index, "expected positive concurrency"); }
       return arg;
     }
     if (this.unary() == false) { return syntax.fail(nodes, index, "unknown observable operation"); }
@@ -70,6 +69,8 @@ object ObserverCall {
       if (this.width >= 0) { return request.expr(this.width); }
     } else {
       if (this.width < 0) { return request.done(this.finish(target, value, this.checkedWidth, nodes, syntax, operators, out)); }
+      if (operators.requireType(value, "int", nodes, syntax, out) == false) { return request.done(-1); }
+      if (out[value].op == "0") { return request.done(syntax.fail(nodes, this.index, "expected positive concurrency")); }
       this.checkedWidth = value;
       this.width = -1;
       if (this.argument < 0) { return request.done(syntax.fail(nodes, this.index, "expected callback")); }
@@ -119,11 +120,13 @@ object ObserverCall {
 
   finish(target: int, value: int, width: int, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
     if (this.sends()) {
+      if (operators.requireType(value, "int", nodes, syntax, out) == false) { return -1; }
       if (out[value].typeName != "int") { return syntax.fail(nodes, this.index, "expected int event"); }
       return operators.emit(out, "void", "rx:next", target, value);
     }
     if (this.subscribes()) { return operators.emit(out, "Subscription:int", this.operation, target, value); }
     if (this.name == "take") {
+      if (operators.requireType(value, "int", nodes, syntax, out) == false) { return -1; }
       if (out[value].typeName != "int") { return syntax.fail(nodes, this.index, "expected int limit"); }
     }
     let pair = operators.emit(out, "void", "argument", value, width);

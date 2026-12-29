@@ -38,6 +38,7 @@ object ScopePlan {
         if (capacity < 0) { return request.done(-1); }
         if (this.region.arena() == false) { return request.expr(capacity); }
       } else {
+        if (operators.requireType(value, "int", nodes, syntax, out) == false) { return request.done(-1); }
         if (out[value].typeName != "int") { return request.done(syntax.fail(nodes, index, "expected integer capacity")); }
         size = value;
       }

@@ -53,6 +53,7 @@ object DecimalCall {
   operand(): int { return this.divisor; }
 
   finish(target: int, divisor: int, scale: int, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {
+    if (ops.requireType(scale, "int", nodes, syntax, out) == false) { return -1; }
     if (out[scale].typeName != "int") { return syntax.fail(nodes, this.index, "expected integer scale"); }
     let args = ops.emit(out, "void", "range", divisor, scale);
     return ops.emit(out, "decimal", "dec:round" + this.mode, target, args);

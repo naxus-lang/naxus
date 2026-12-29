@@ -126,6 +126,10 @@ object BodyEvaluator {
   private scope: LocalScope;
   result(): string { return this.state.result(); }
 
+  finishIntegers(nodes: List<Node>, syntax: BodySyntax, out: List<CheckedValue>): boolean {
+    return this.operators.finishIntegers(nodes, syntax, out);
+  }
+
   emit(out: List<CheckedValue>, kind: string, op: string, a: int, b: int): int {
     return this.operators.emit(out, kind, op, a, b);
   }

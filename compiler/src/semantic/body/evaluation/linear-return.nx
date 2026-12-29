@@ -1,5 +1,3 @@
-import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
-import { BinaryOp } from '../../../ir/binary-op.nx';
 import { Member } from '../member.nx';
 import { MemberTable } from '../member-table.nx';
 import { Node } from '../../../syntax/ast/node.nx';
@@ -36,12 +34,6 @@ object LinearReturn {
     let node = nodes[i];
     if (node.kind == NodeKind.Atom) {
       let token = syntax.token(node.token);
-      if (token.kind == TokenKind.Integer) {
-        if (token.end - token.start < 3) {
-          out.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: syntax.tokenWord(node.token), left: -1, right: -1 });
-          return out.length() - 1;
-        }
-      }
       return operators.atom(token.kind, syntax.tokenWord(node.token), this.owner, scope, out);
     }
     if (node.kind == NodeKind.Shift) {

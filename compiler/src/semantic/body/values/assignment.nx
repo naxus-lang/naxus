@@ -20,6 +20,7 @@ object Assignment {
   store(destination: int, rhs: int, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
     let index = this.index;
     let slot = destination;
+    if (operators.unify(slot, rhs, nodes, syntax, out) == false) { return -1; }
     let kind = out[slot].typeName;
     if (kind != out[rhs].typeName) { return syntax.fail(nodes, index, "assignment type mismatch"); }
     if (out[slot].op == "atomic slot") { return syntax.fail(nodes, index, "use atomic store"); }
@@ -33,6 +34,6 @@ object Assignment {
     if (kind.contains(":")) {
       if (kind.startsWith("Wire:") == false) { return syntax.fail(nodes, index, "unsupported collection assignment"); }
     }
-    return operators.emit(out, kind, "store", slot, rhs);
+    return operators.follow(operators.emit(out, kind, "store", slot, rhs), slot);
   }
 }

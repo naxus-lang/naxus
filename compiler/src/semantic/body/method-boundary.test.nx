@@ -1,3 +1,6 @@
+import { IntegerLiteral } from '../types/integer-literal.nx';
+import { IntegerConstraints } from '../types/integer-constraints.nx';
+import { IntegerUse } from '../types/integer-use.nx';
 import { Test, Expect } from '@naxus/test';
 import { MethodBoundary } from './method-boundary.nx';
 import { MethodContract } from './method-contract.nx';
@@ -9,7 +12,9 @@ class MethodBoundaryTest {
   @Test("publish an inferred result and close only the current method range")
   inferredResult() {
     let contract = new MethodContract { owner: "Object:App", reason: "" };
-    let ops = new BodyOperators { reason: "", jobLimit: 16 };
+    let numbers = new IntegerLiteral { text: "" };
+    let integers = new IntegerConstraints { numbers: numbers, uses: new List<IntegerUse> {}, used: 0, failure: -1 };
+    let ops = new BodyOperators { integers: integers, reason: "", jobLimit: 16 };
     let boundary = new MethodBoundary { index: 3, signature: 0, start: 1 };
     let members = new List<Member> {};
     members.add(new Member { owner: "Object:App.run", name: "$", typeName: "", position: 0 });

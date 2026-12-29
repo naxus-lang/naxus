@@ -1,0 +1,3 @@
+// Only unresolved operands participate. The parent identifies a constraint
+// set, the circular next link permits settling it without scanning the body.
+struct IntegerUse { slot: int; site: int; parent: int; next: int; }

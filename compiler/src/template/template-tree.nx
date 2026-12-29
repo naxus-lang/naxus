@@ -121,6 +121,11 @@ object TemplateTree {
     if (end == start) { end = this.parts[i].valueEnd; }
     this.bindRange(kind, i, start, end, file, decl, ty);
   }
+  integer(i: int, start: int, value: string, kind: string): void {
+    this.uses.add(new UiExpression { kind: "literal", token: value, argument: this.argument,
+      part: i, start: start, end: this.pos, source: -1, declaration: -1, typeName: kind });
+  }
+
   bindRange(kind: string, i: int, start: int, end: int, file: int, decl: int, ty: string): void {
     this.uses.add(new UiExpression { kind: kind, token: this.text.substring(start, end), argument: this.argument,
       part: i, start: start, end: end, source: file, declaration: decl, typeName: ty });

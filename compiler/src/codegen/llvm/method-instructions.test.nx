@@ -9,13 +9,16 @@ class MethodInstructionsTest {
   @Test("operand-only values do not hide instructions without a left operand")
   operands() {
     let values = new List<CheckedValue> {};
-    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "27", left: -1, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "27", left: -3, right: -1 });
     Expect.equal(this.code.needsInstruction(values, 0, "27", false), false);
     Expect.equal(this.code.needsInstruction(values, 0, "argument", false), false);
     Expect.equal(this.code.needsInstruction(values, 0, "parameter", false), false);
+    values[0] = new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "argc", left: -1, right: -1 };
     Expect.equal(this.code.needsInstruction(values, 0, "argc", false), true);
     Expect.equal(this.code.needsInstruction(values, 0, "native:nx_io_size", false), true);
     Expect.equal(this.code.needsInstruction(values, 0, "binary", false), true);
+    values[0] = new CheckedValue { binary: BinaryOp.None, typeName: "i32", op: "-2147483648", left: -3, right: -1 };
+    Expect.equal(this.code.needsInstruction(values, 0, "-2147483648", false), false);
   }
 
   @Test("only a scheduled task handles yield outside the instruction stream")

@@ -1,3 +1,4 @@
+import { MethodSelection } from './method-selection.nx';
 import { JsBinding } from './js-binding.nx';
 import { ArgumentCursor } from './argument-cursor.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
@@ -20,13 +21,13 @@ object MethodArguments {
   private count: int;
   private args: ArgumentCursor;
 
-  next(value: int, target: int, request: EvaluationRequest, owner: string, declaration: int,
+  next(selections: List<MethodSelection>, value: int, target: int, request: EvaluationRequest, owner: string, declaration: int,
       nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>,
       operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
     let kind = members[this.method].typeName;
     if (kind != "method") {
       if (kind.startsWith("js:") == false) {
-        return this.special(value, request, owner, nodes, syntax, table, members, operators, out);
+        return this.special(selections, declaration, value, request, owner, nodes, syntax, table, members, operators, out);
       }
     }
     if (value < 0) {
@@ -45,15 +46,15 @@ object MethodArguments {
       // SDK signatures are not overloaded. Only a final JsHandler accepts a method reference.
       if (members[this.method - 1].name.endsWith(".JsHandler") == false) { return request.expr(arg); }
       let binding = new JsBinding { index: arg };
-      let handler = binding.handler(owner, nodes, syntax, table, members, operators, out);
+      let handler = binding.handler(selections, declaration, owner, nodes, syntax, table, members, operators, out);
       if (handler < 0) { return request.done(-1); }
       this.suffix = this.suffix + ".JsHandler";
       this.chain = operators.emit(out, "void", "argument", handler, this.chain);
     }
-    return request.done(this.finish(target, this.count, owner, declaration, nodes, syntax, table, members, operators, out));
+    return request.done(this.finish(selections, target, this.count, owner, declaration, nodes, syntax, table, members, operators, out));
   }
 
-  special(value: int, request: EvaluationRequest, owner: string, nodes: List<Node>, syntax: BodySyntax,
+  special(selections: List<MethodSelection>, declaration: int, value: int, request: EvaluationRequest, owner: string, nodes: List<Node>, syntax: BodySyntax,
       table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
     let index = this.index;
     let method = this.method;
@@ -61,7 +62,7 @@ object MethodArguments {
     let kind = members[method].typeName;
     let sequence = nodes[index].right;
     if (kind == "dispatch") {
-      if (value >= 0) { return request.done(call.dispatch(value, nodes, syntax, table, members, operators, out)); }
+      if (value >= 0) { return request.done(call.dispatch(selections, declaration, value, nodes, syntax, table, members, operators, out)); }
       if (sequence < 0) { return request.done(syntax.fail(nodes, index, "missing message")); }
       if (nodes[sequence].left >= 0) { return request.done(syntax.fail(nodes, index, "expected one message")); }
       return request.expr(nodes[sequence].right);
@@ -80,9 +81,9 @@ object MethodArguments {
     this.chain = operators.emit(out, ty, "argument", value, this.chain);
   }
 
-  finish(target: int, count: int, owner: string, declaration: int, nodes: List<Node>, syntax: BodySyntax,
+  finish(selections: List<MethodSelection>, target: int, count: int, owner: string, declaration: int, nodes: List<Node>, syntax: BodySyntax,
       table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
     let call = new MethodInvocation { index: this.index, method: this.method };
-    return call.resolve(target, this.suffix, count, this.chain, owner, declaration, nodes, syntax, table, members, operators, out);
+    return call.resolve(selections, target, this.suffix, count, this.chain, owner, declaration, nodes, syntax, table, members, operators, out);
   }
 }

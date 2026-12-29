@@ -10,6 +10,8 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 // identical declaration. No references survive beyond this member list.
 object ServiceTemplate {
   private file: int;
+  private firstCall: int;
+  private endCall: int;
   private prefix: string;
   private body: string;
   private method: int;
@@ -156,10 +158,22 @@ object ServiceTemplate {
     this.start = start;
     this.next = end + 1;
     this.file = item.file;
+    this.endCall = graph.callCount();
+    this.firstCall = this.endCall;
+    for (; this.firstCall > 0;) {
+      if (graph.call(this.firstCall - 1).file != this.file) { return true; }
+      this.firstCall = this.firstCall - 1;
+    }
     return true;
   }
 
-  copy(name: string, owner: string, members: List<Member>, values: List<CheckedValue>): void {
+  copy(graph: SourceGraph, file: int, name: string, owner: string, members: List<Member>, values: List<CheckedValue>): void {
+    // matches verified syntax and imports. Rebind the same AST nodes to
+    // the new receiver, whose name and literal can have different lengths.
+    for (let i = this.firstCall; i < this.endCall; i = i + 1) {
+      let use = graph.call(i);
+      if (use.method >= 0) { graph.recordCall(file, use.caller, use.site, use.receiver, use.method); }
+    }
     let method = members[this.method];
     // A negative position refers to the original method marker in this
     // caller. Its sole signature immediately precedes that marker.

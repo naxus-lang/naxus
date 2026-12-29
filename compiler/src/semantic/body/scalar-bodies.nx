@@ -1,3 +1,4 @@
+import { ResolvedCall } from '../../source/resolved-call.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { Node } from '../../syntax/ast/node.nx';
@@ -116,7 +117,14 @@ class ScalarBodies {
 
   // Zero is absent. Nonzero operands count from the start of this receiver,
   // never from the global stream (which can shift after an unrelated edit).
-  encode(values: List<CheckedValue>, start: int): string {
+  location(value: int): string {
+    return this.operand(value / 1024) + this.operand(value % 1024);
+  }
+
+  // Only local AST nodes and their token positions cross the cache
+  // boundary. File IDs, receiver IDs and import routes can all move.
+  encode(g: SourceGraph, file: int, firstCall: int, values: List<CheckedValue>, start: int): string {
+    let next = firstCall;
     if (values.length() - start > 1024) { return ""; }
     let row = "";
     let chunk = "";
@@ -149,8 +157,24 @@ class ScalarBodies {
         b = v.right - start + 1;
       }
       chunk = chunk + op + this.operand(a) + this.operand(b);
+      if (v.op.startsWith("invoke:")) {
+        if (next >= g.callCount()) { return ""; }
+        let use = g.call(next);
+        if (use.file != file) { return ""; }
+        if (use.method < 0) { return ""; }
+        let target = g.declaration(use.receiver).file;
+        let from = g.callToken(next).start;
+        let to = g.tokenAt(target, g.nodeAt(target, use.method).token).start;
+        if (use.site >= 1048576) { return ""; }
+        if (use.method >= 1048576) { return ""; }
+        if (from >= 1048576) { return ""; }
+        if (to >= 1048576) { return ""; }
+        chunk = chunk + this.location(use.site) + this.location(use.method) + this.location(from) + this.location(to);
+        next = next + 1;
+      }
       if (chunk.length() >= 512) { row = row + chunk; chunk = ""; }
     }
+    if (next != g.callCount()) { return ""; }
     return row + chunk;
   }
 
@@ -173,7 +197,7 @@ class ScalarBodies {
 
   // Argument chains run backwards. Check them against the current
   // signature before accepting its result type.
-  invocation(fields: List<Member>, target: string, op: string, last: int, base: int, local: List<CheckedValue>): string {
+  invocation(fields: List<Member>, target: string, op: string, last: int, base: int, local: List<CheckedValue>): int {
     for (let i = 1; i < fields.length(); i = i + 1) {
       if (fields[i].owner == target) {
         let symbol = this.symbol(fields[i], fields[i - 1]);
@@ -182,19 +206,19 @@ class ScalarBodies {
             let info = fields[i - 1];
             let link = last - 1;
             for (let j = 0; j < info.position; j = j + 1) {
-              if (link < 0) { return ""; }
+              if (link < 0) { return -1; }
               let arg = local[link];
-              if (arg.op != "argument") { return ""; }
-              if (arg.typeName != fields[i - 2 - j].typeName) { return ""; }
+              if (arg.op != "argument") { return -1; }
+              if (arg.typeName != fields[i - 2 - j].typeName) { return -1; }
               link = arg.right - base;
             }
-            if (link >= 0) { return ""; }
-            return info.typeName;
+            if (link >= 0) { return -1; }
+            return i;
           }
         }
       }
     }
-    return "";
+    return -1;
   }
 
   // The stream stores no separate type tags. Derive them from the
@@ -231,8 +255,10 @@ class ScalarBodies {
     return "";
   }
 
-  restore(row: string, owner: string, fields: List<Member>, values: List<CheckedValue>): boolean {
+  restore(g: SourceGraph, file: int, row: string, owner: string, fields: List<Member>, values: List<CheckedValue>): boolean {
     if (row == "") { return false; }
+    let pending = new List<ResolvedCall> {};
+    let lastSite = -1;
     let local = new List<CheckedValue> {};
     let base = values.length();
     let method = -1;
@@ -291,7 +317,28 @@ class ScalarBodies {
               if (op.startsWith("invoke:")) {
                 if (a == 0) { return false; }
                 if (local[a - 1].op != "service") { return false; }
-                kind = this.invocation(fields, local[a - 1].typeName, op, b, base, local);
+                let receiver = local[a - 1].typeName;
+                let selected = this.invocation(fields, receiver, op, b, base, local);
+                if (selected < 0) { return false; }
+                let declaration = g.declarationId(receiver.substring(7, receiver.length()));
+                if (declaration < 0) { return false; }
+                let target = g.declaration(declaration).file;
+                let site = reader.location();
+                let callee = reader.location();
+                let caller = fields[cursor - 1].position;
+                if (site <= lastSite) { return false; }
+                if (site <= g.nodeAt(file, caller).left) { return false; }
+                if (site >= g.nodeAt(file, caller).right) { return false; }
+                let node = g.nodeAt(file, site);
+                if (node.kind != NodeKind.Invoke) { return false; }
+                if (callee < 0) { return false; }
+                if (callee != fields[selected].position) { return false; }
+                if (g.wordAt(file, site) != fields[selected].name) { return false; }
+                if (reader.location() != g.tokenAt(file, node.token).start) { return false; }
+                if (reader.location() != g.tokenAt(target, g.nodeAt(target, callee).token).start) { return false; }
+                pending.add(g.resolveCall(file, caller, site, declaration, callee));
+                lastSite = site;
+                kind = fields[selected - 1].typeName;
               } else {
                 kind = this.scalar(op, binary, a, b, local);
                 if (binary != BinaryOp.None) { op = "binary"; }
@@ -311,6 +358,7 @@ class ScalarBodies {
     for (let i = cursor; i < fields.length(); i = i + 1) {
       if (fields[i].owner == owner) { return false; }
     }
+    g.restoreCalls(pending);
     for (let j = 0; j < local.length(); j = j + 1) { values.add(local[j]); }
     return true;
   }

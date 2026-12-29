@@ -125,8 +125,6 @@ class Loader {
       if (graph.edge(k).available != 15) { constrained = true; }
     }
     if (constrained) {
-      let methods = new List<int> {};
-      if (this.calls.visit(graph, 0, "run", this.availability.kind(application), application, methods) == false) { return false; }
       if (this.availability.injected(graph, 0, this.availability.kind(application), application, seen) == false) { return false; }
     }
     return true;
@@ -382,8 +380,7 @@ class Loader {
       if (masks[id] < 0) { return -1; }
       for (let k = graph.firstImport(id); k >= 0; k = graph.nextImport(k)) {
         if (graph.edge(k).available != 15) {
-          let direct = new List<int> {};
-          if (this.calls.visit(graph, id, "", 0, "", direct) == false) { return -1; }
+          this.calls.collect(graph, id);
           if (id > 0) {
             masks[id] = this.availability.effective(graph, id, masks[id]);
             if (masks[id] < 0) { return -1; }

@@ -1,3 +1,4 @@
+import { MethodSelection } from './calls/method-selection.nx';
 import { MethodState } from './evaluation/method-state.nx';
 import { ExpressionFrame } from './evaluation/expression-frame.nx';
 import { ExpressionStack } from './evaluation/expression-stack.nx';
@@ -53,7 +54,7 @@ class BodyAnalysis {
     let scalar = new ScalarArguments { request: scalarRequest };
     let flow = new OperandFlow { storage: storage, scalar: scalar };
     let evaluator = new BodyEvaluator {
-      probe: graph.requested(), flow: flow,
+      selections: new List<MethodSelection> {}, probe: graph.requested(), flow: flow,
       receivers: receivers,
       statements: statements,
       request: request,
@@ -64,6 +65,20 @@ class BodyAnalysis {
     let value = -1;
     if (target.owner == "") { value = session.entry(nodes, syntax, fields, target.sequence, values); }
     else { value = session.methods(nodes, syntax, fields, declarations, target.entryIndex, signatures, file, values); }
+    // Translate typed receiver keys to graph IDs while the local table
+    // is alive. The declaration node follows the exact overload signature.
+    // Earlier complete calls are usable even with a later editing error.
+    for (let i = 0; i < session.selectionCount(); i = i + 1) {
+      let selected = session.selection(i);
+      let kind = selected.receiver;
+      let receiver = graph.declarationId(kind.substring(7, kind.length()));
+      let caller = selected.caller;
+      if (caller < 0) { caller = target.entryIndex; }
+      if (receiver < 0) {
+        return this.diagnostics.error(graph, file, syntax.token(nodes[selected.site].token).start, "missing receiver declaration " + kind);
+      }
+      graph.recordCall(file, caller, selected.site, receiver, selected.method);
+    }
     if (value < 0) { return this.diagnostics.error(graph, file, syntax.location(), syntax.message()); }
     return value;
   }

@@ -1,0 +1,46 @@
+import { SourceGraph } from '../source/source-graph.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { Availability } from '../source/availability.nx';
+import { Checker } from '../semantic/checker.nx';
+import { ModuleMethods } from '../semantic/body/module-methods.nx';
+import { Declarations } from '../semantic/application/declarations.nx';
+import { CheckedValue } from '../ir/checked-value.nx';
+
+// Query graphs are disposable. Only a resolved graph can select an
+// overload. A failed or unfinished call keeps its candidate declarations.
+class ReferenceQuery {
+  constructor(private checker: Checker, private availability: Availability,
+              private modules: ModuleMethods, private decl: Declarations) {}
+
+  selected(g: SourceGraph, file: int, token: int, packages: string): int {
+    if (g.resolved() == false) { return -1; }
+    let values = new List<CheckedValue> {};
+    let root = this.decl.inner(g, 0, g.declarationRoot(0));
+    if (g.wordAt(0, root) == "App") {
+      if (this.availability.application(g, 0, packages, true) == "") { return -1; }
+      this.checker.method(g, 0, "run", values);
+    } else {
+      this.modules.inspect(g, file, packages, values);
+    }
+    for (let i = 0; i < g.callCount(); i = i + 1) {
+      let use = g.call(i);
+      if (use.file == file) {
+        if (use.method >= 0) { if (g.nodeAt(file, use.site).token == token) { return i; } }
+      }
+    }
+    return -1;
+  }
+
+  candidates(g: SourceGraph, file: int, key: string): List<int> {
+    let result = new List<int> {};
+    for (let p = this.decl.body(g, file); p >= 0; p = g.nodeAt(file, p).left) {
+      let id = this.decl.inner(g, file, g.nodeAt(file, p).right);
+      let kind = g.nodeAt(file, id).kind;
+      let method = kind == NodeKind.Method;
+      if (kind == NodeKind.AsyncMethod) { method = true; }
+      if (kind == NodeKind.Generator) { method = true; }
+      if (method) { if (g.wordAt(file, id) == key) { result.add(id); } }
+    }
+    return result;
+  }
+}

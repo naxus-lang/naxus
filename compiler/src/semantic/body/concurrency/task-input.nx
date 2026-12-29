@@ -1,3 +1,4 @@
+import { MethodSelection } from '../calls/method-selection.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { BodyOperators } from '../body-operators.nx';
@@ -13,7 +14,7 @@ object TaskInput {
   private index: int;
   private group: int;
 
-  next(stream: boolean, frame: OperandFrame, value: int, request: EvaluationRequest, nodes: List<Node>, syntax: BodySyntax,
+  next(selections: List<MethodSelection>, caller: int, stream: boolean, frame: OperandFrame, value: int, request: EvaluationRequest, nodes: List<Node>, syntax: BodySyntax,
       table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
     let index = this.index;
     let task = new TaskCall { group: this.group };
@@ -27,6 +28,6 @@ object TaskInput {
         return request.expr(item);
       }
     }
-    return request.done(task.queue(index, frame.first(), value, nodes, syntax, table, members, operators, out));
+    return request.done(task.queue(selections, caller, index, frame.first(), value, nodes, syntax, table, members, operators, out));
   }
 }

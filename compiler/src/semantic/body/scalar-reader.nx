@@ -26,10 +26,19 @@ object ScalarReader {
     return "";
   }
 
+  location(): int {
+    let high = this.operand();
+    let low = this.operand();
+    if (high < 0) { return -1; }
+    if (low < 0) { return -1; }
+    return high * 1024 + low;
+  }
+
   // Base 32. Codes 95..126 continue, 35..66 terminate.
   operand(): int {
     let value = 0;
     for (let i = 0; i < 2; i = i + 1) {
+      if (this.more() == false) { return -1; }
       let c = this.row.codePointAt(this.offset);
       if (c < 35) { return -1; }
       this.offset = this.offset + 1;

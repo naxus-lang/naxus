@@ -1,3 +1,4 @@
+import { ReferenceQuery } from './reference-query.nx';
 import { MemberHints } from './member-hints.nx';
 import { Files } from '@naxus/io/files';
 import { Declarations } from '../semantic/application/declarations.nx';
@@ -6,13 +7,18 @@ import { NodeKind } from '../syntax/ast/node-kind.nx';
 
 // Positions use Unicode scalar indices. The client handles UTF-16 conversion.
 class Editor {
-  constructor(private files: Files, private decl: Declarations, private hints: MemberHints) {}
+  constructor(private references: ReferenceQuery, private files: Files, private decl: Declarations, private hints: MemberHints) {}
 
   word(g: SourceGraph, f: int, source: string, k: int): string {
     if (k < 0) { return ""; }
     if (k >= g.tokenCount(f)) { return ""; }
     let token = g.tokenAt(f, k);
     return source.substring(token.start, token.end);
+  }
+
+  spelling(g: SourceGraph, f: int, node: int): string {
+    if (node < 0) { return ""; }
+    return this.word(g, f, g.source(f), g.nodeAt(f, node).token);
   }
 
   symbol(g: SourceGraph, f: int, index: int, kind: string, key: string, binding: int): int {
@@ -28,15 +34,16 @@ class Editor {
       let signature = g.nodeAt(f, node.left);
       for (let p = signature.left; p >= 0; p = g.nodeAt(f, p).left) {
         let param = g.nodeAt(f, p).right;
-        params.add(g.wordAt(f, param) + ": " + g.wordAt(f, g.nodeAt(f, param).left));
+        params.add(g.wordAt(f, param) + ": " + this.spelling(g, f, g.nodeAt(f, param).left));
       }
-      detail = g.wordAt(f, this.decl.inner(g, f, this.decl.root(g, f))) + "." + name + "(";
+      let owner = this.decl.inner(g, f, this.decl.root(g, f));
+      detail = this.spelling(g, f, owner) + "." + name + "(";
       for (let i = params.length() - 1; i >= 0; i = i - 1) {
         if (i < params.length() - 1) { detail = detail + ", "; }
         detail = detail + params[i];
       }
       detail = detail + ")";
-      if (signature.right >= 0) { detail = detail + ": " + g.wordAt(f, signature.right); }
+      if (signature.right >= 0) { detail = detail + ": " + this.spelling(g, f, signature.right); }
     }
     if (kind == "variable") {
       let ty = g.wordAt(f, node.left);
@@ -52,15 +59,8 @@ class Editor {
         path = edge.definition;
         offset = edge.offset;
         if (kind != "type") {
-          let text = this.files.readText(path);
-          let rest = text.substring(offset, text.length());
-          let end = rest.indexOf("}");
-          let suffix = ":";
-          if (kind == "method") { suffix = "("; }
-          let pos = rest.indexOf("  " + name + suffix);
-          if (pos < 0) { return 0; }
-          if (pos >= end) { return 0; }
-          offset = offset + pos + 2;
+          offset = g.memberOffset(f, index, binding);
+          if (offset < 0) { return 0; }
         }
       }
     }
@@ -71,6 +71,16 @@ class Editor {
 
   members(g: SourceGraph, f: int, key: string, local: boolean, binding: int): int {
     if (f < 0) { return 0; }
+    if (key != "") {
+      let candidates = this.references.candidates(g, f, key);
+      if (candidates.length() > 1) { if (g.resolved() == false) { return -1; } }
+      if (candidates.length() > 0) {
+        for (let i = candidates.length() - 1; i >= 0; i = i - 1) {
+          this.symbol(g, f, candidates[i], "method", "", binding);
+        }
+        return 0;
+      }
+    }
     let matched = false;
     let members = new List<int> {};
     for (let p = this.decl.body(g, f); p >= 0; p = g.nodeAt(f, p).left) { members.add(p); }
@@ -197,8 +207,19 @@ class Editor {
       key = "";
     } else { if (key == "") { return 0; } }
     if (this.word(g, f, source, pos - 1) == ".") {
+      if (key != "") {
+        if (this.word(g, f, source, pos + 1) == "(") {
+          let selected = this.references.selected(g, f, pos, packages);
+          if (selected >= 0) {
+            let use = g.call(selected);
+            let fileId = g.declaration(use.receiver).file;
+            this.symbol(g, fileId, use.method, "method", "", use.binding);
+            return 0;
+          }
+        }
+      }
       let base = this.word(g, f, source, pos - 2);
-      if (base == "this") { this.members(g, f, key, true, -1); return 0; }
+      if (base == "this") { return this.members(g, f, key, true, -1); }
       let owner = "";
       if (this.word(g, f, source, pos - 3) == ".") {
         if (this.word(g, f, source, pos - 4) == "this") { owner = this.decl.dependency(g, f, base); }

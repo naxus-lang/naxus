@@ -1,3 +1,4 @@
+import { MethodSelection } from '../calls/method-selection.nx';
 import { BlockAction } from '../statements/block-action.nx';
 import { ArgumentCursor } from '../calls/argument-cursor.nx';
 import { ForeignLoans } from '../calls/foreign-loans.nx';
@@ -82,6 +83,9 @@ import { Operand } from './operand.nx';
 // session's syntax, bindings and IR, and never call back into the evaluator.
 object BodyEvaluator {
   private probe: int;
+  private selections: List<MethodSelection>;
+  selectionCount(): int { return this.selections.length(); }
+  selection(index: int): MethodSelection { return this.selections[index]; }
 
   tracing(): boolean { return this.probe == 9223372036854775807; }
 
@@ -402,7 +406,7 @@ object BodyEvaluator {
     let frame = new OperandFrame { left: -1, right: item, kind: "" };
     let value = -1;
     for (; true;) {
-      let step = this.flow.next(action, index, argument, value, frame, this.request, this.owner, this.statements.depth(), this.statements.offset(), nodes, syntax, this.scope, this.table, members, this.operators, out);
+      let step = this.flow.next(this.selections, this.state.method(), action, index, argument, value, frame, this.request, this.owner, this.statements.depth(), this.statements.offset(), nodes, syntax, this.scope, this.table, members, this.operators, out);
       if (step.action == EvaluationAction.Complete) { return step.index; }
       value = this.evaluate(nodes, syntax, members, step, out);
       if (value < 0) { return -1; }
@@ -676,9 +680,9 @@ object BodyEvaluator {
       if (text == "dispatch") {
         let payload = this.expr(nodes, syntax, members, arg, out);
         if (payload < 0) { return -1; }
-        return call.dispatch(payload, nodes, syntax, this.table, members, this.operators, out);
+        return call.dispatch(this.selections, this.state.method(), payload, nodes, syntax, this.table, members, this.operators, out);
       }
-      return call.read(arg, nodes, syntax, this.table, members, this.operators, out);
+      return call.read(this.selections, this.state.method(), arg, nodes, syntax, this.table, members, this.operators, out);
     }
     let method = this.table.member(members, kind, text);
     if (method < 0) { return syntax.fail(nodes, index, "unresolved method " + kind.substring(7, kind.length()) + "." + text); }
@@ -686,9 +690,20 @@ object BodyEvaluator {
     let plan = new MethodArguments { index: index, method: method, suffix: "$", chain: -1, count: 0, args: args };
     let value = -1;
     for (; true;) {
-      let step = plan.next(value, target, this.request, this.owner, this.state.method(),
+      let step = plan.next(this.selections, value, target, this.request, this.owner, this.state.method(),
         nodes, syntax, this.table, members, this.operators, out);
-      if (step.action != EvaluationAction.Expression) { return this.evaluate(nodes, syntax, members, step, out); }
+      if (step.action != EvaluationAction.Expression) {
+        let result = this.evaluate(nodes, syntax, members, step, out);
+        if (result >= 0) {
+          let inline = step.action == EvaluationAction.Forward;
+          if (step.action == EvaluationAction.Specialize) { inline = true; }
+          if (inline) {
+            this.selections.add(new MethodSelection { caller: this.state.method(), site: index,
+              receiver: kind, method: members[method].position });
+          }
+        }
+        return result;
+      }
       value = this.expr(nodes, syntax, members, step.index, out);
       if (value < 0) { return -1; }
     }

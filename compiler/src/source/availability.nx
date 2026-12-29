@@ -150,10 +150,11 @@ class Availability {
       if (ctor.kind == NodeKind.Constructor) {
         for (let a = ctor.left; a >= 0; a = g.nodeAt(file, a).left) {
           let typeNode = g.nodeAt(file, g.nodeAt(file, a).right).left;
-          let ty = g.wordAt(file, typeNode);
+          let token = g.tokenAt(file, g.nodeAt(file, typeNode).token);
+          let ty = g.source(file).substring(token.start, token.end);
           for (let k = g.firstImport(file); k >= 0; k = g.nextImport(k)) {
             let edge = g.edge(k);
-            if (g.declaration(edge.declaration).name == ty) {
+            if (g.localName(k) == ty) {
               mask = mask & edge.available;
               if (mask == 0) { return this.invalid(g, file, typeNode, "no common application kind"); }
               if ((mask & declared) != declared) { return this.invalid(g, file, typeNode, "dependency excludes a declared application kind"); }
@@ -179,10 +180,11 @@ class Availability {
       if (ctor.kind == NodeKind.Constructor) {
         for (let a = ctor.left; a >= 0; a = g.nodeAt(file, a).left) {
           let typeNode = g.nodeAt(file, g.nodeAt(file, a).right).left;
-          let ty = g.wordAt(file, typeNode);
+          let token = g.tokenAt(file, g.nodeAt(file, typeNode).token);
+          let ty = g.source(file).substring(token.start, token.end);
           for (let k = g.firstImport(file); k >= 0; k = g.nextImport(k)) {
             let edge = g.edge(k);
-            if (g.declaration(edge.declaration).name == ty) {
+            if (g.localName(k) == ty) {
               let next = route + " -> " + edge.path + "/" + g.spelling(edge.declaration);
               if ((edge.available & app) == 0) {
                 this.invalid(g, file, typeNode, "unavailable dependency " + next);

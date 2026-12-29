@@ -127,6 +127,7 @@ class NativeInterface {
       return known;
     }
     let conditions = new List<int> {};
+    let offsets = new List<int> {};
     let source = head;
     let tail = body.substring(head.length(), body.length());
     for (; tail.startsWith("  "); ) {
@@ -145,6 +146,7 @@ class NativeInterface {
         if (condition == 0) { return -1; }
         signature = signature.substring(0, note);
       }
+      offsets.add(text.length() - tail.length() + 2);
       conditions.add(condition);
       if (signature.endsWith(";") == false) { return -1; }
       if (signature.contains("{")) { return -1; }
@@ -174,14 +176,15 @@ class NativeInterface {
     g.remember(tokens, nodes);
     // Bind only records used in signatures. They are in the service's
     // scope and do not become implicit imports in the consumer.
+    let member = conditions.length();
+    for (let p = nodes[root].left; p >= 0; p = nodes[p].left) {
+      member = member - 1;
+      if (member < 0) { return -1; }
+      g.memberLocation(file, nodes[p].right, positions[0], offsets[member]);
+      if (record == false) { g.constrainMethod(file, nodes[p].right, conditions[member]); }
+    }
+    if (member != 0) { return -1; }
     if (record == false) {
-      let member = conditions.length();
-      for (let p = nodes[root].left; p >= 0; p = nodes[p].left) {
-        member = member - 1;
-        if (member < 0) { return -1; }
-        g.constrainMethod(file, nodes[p].right, conditions[member]);
-      }
-      if (member != 0) { return -1; }
       for (let n = 0; n < root; n = n + 1) {
         if (nodes[n].kind == NodeKind.Type) {
           let t = tokens[nodes[n].token];

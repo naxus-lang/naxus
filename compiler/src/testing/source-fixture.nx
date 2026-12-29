@@ -10,8 +10,12 @@ class SourceFixture {
   line(): string { return this.host.line(); }
 
   main(graph: SourceGraph, code: string): void {
+    this.source(graph, "main.nx", code);
+  }
+
+  source(graph: SourceGraph, path: string, code: string): void {
     let tokens = this.lexer.tokenize(code);
-    graph.begin("main.nx", "/main.nx", code);
+    graph.begin(path, "/" + path, code);
     graph.remember(tokens, this.parser.parse(tokens));
   }
 }

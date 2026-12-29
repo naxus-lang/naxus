@@ -1,3 +1,4 @@
+import { MethodSelection } from './method-selection.nx';
 import { BodySyntax } from '../body-syntax.nx';
 import { BodyOperators } from '../body-operators.nx';
 import { MemberTable } from '../member-table.nx';
@@ -10,19 +11,20 @@ object MethodInvocation {
   private index: int;
   private method: int;
 
-  dispatch(request: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+  dispatch(selections: List<MethodSelection>, caller: int, request: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
     let index = this.index;
     let message = out[request].typeName;
     let dispatch = table.member(members, "dispatch:" + members[this.method].owner, message);
     if (dispatch < 0) { return syntax.fail(nodes, index, "unknown message " + message); }
     let handler = members[dispatch];
+    selections.add(new MethodSelection { caller: caller, site: index, receiver: handler.typeName, method: members[handler.position + 1].position });
     let handlerTarget = ops.emit(out, handler.typeName, "service", -1, -1);
     let param = ops.emit(out, message, "argument", request, -1);
     let call = handler.typeName.substring(7, handler.typeName.length()) + ".handle$." + message;
     return ops.emit(out, members[handler.position].typeName, "invoke:" + call, handlerTarget, param);
   }
 
-  resolve(target: int, suffix: string, count: int, chain: int, current: string, declaration: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+  resolve(selections: List<MethodSelection>, target: int, suffix: string, count: int, chain: int, current: string, declaration: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
     let index = this.index;
     let method = this.method;
     let text = members[method].name;
@@ -53,11 +55,12 @@ object MethodInvocation {
       }
       return syntax.fail(nodes, index, "method requires an explicit return type " + text);
     }
+    selections.add(new MethodSelection { caller: declaration, site: index, receiver: kind, method: members[result + 1].position });
     if (members[method].typeName.startsWith("js:")) {
       return ops.emit(out, members[result].typeName, members[method].typeName, target, chain);
     }
     let operation = "invoke:";
     if (members[result].typeName == kind) { operation = "borrow:"; }
-    return ops.emit(out, members[result].typeName, operation + scope.substring(7, scope.length()) + suffix, target, chain);
+    return ops.emit(out, members[result].typeName, operation + scope.substring(7, scope.length()) + members[result].name, target, chain);
   }
 }

@@ -34,7 +34,7 @@ class ModuleCheck {
     }
     let exports = new List<string> {};
     if (this.methods.check(graph, packages, owned, exports, values) == false) { this.renderer.render(graph); return false; }
-    if (this.limitsCheck.check(graph, values, true) == false) { this.renderer.render(graph); return false; }
+    if (this.limitsCheck.check(graph, true) == false) { this.renderer.render(graph); return false; }
     // Source mirrors are verified by the loader against the declarations.
     // Only source-free packages currently serialize transitive call limits.
     let nativeStatus = this.signatures.distribution(graph, local, edges);

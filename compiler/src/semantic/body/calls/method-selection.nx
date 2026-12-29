@@ -1,0 +1,4 @@
+// The member table is borrowed only while checking a body. The receiver
+// key is already scoped by the type checker. For a shared implementation
+// the AST index comes from the signature and the receiver from this call.
+struct MethodSelection { caller: int; site: int; receiver: string; method: int; }

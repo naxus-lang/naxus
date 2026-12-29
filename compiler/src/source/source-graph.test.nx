@@ -1,3 +1,5 @@
+import { ResolvedCall } from './resolved-call.nx';
+import { MemberLocation } from './member-location.nx';
 import { RouteTarget } from './route-target.nx';
 import { Test, Expect } from '@naxus/test';
 import { SourceGraph } from './source-graph.nx';
@@ -15,6 +17,7 @@ class SourceGraphTest {
   @Test("a matching bucket cannot resolve a different path or a still-loading file")
   paths() {
     let graph = new SourceGraph {
+      entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
@@ -40,6 +43,7 @@ class SourceGraphTest {
   @Test("alternate spellings do not shift later file ids or expose unfinished files")
   aliases() {
     let graph = new SourceGraph {
+      entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
@@ -66,6 +70,7 @@ class SourceGraphTest {
   @Test("interleaved imports keep per-file order and lookup scope")
   imports() {
     let graph = new SourceGraph {
+      entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
@@ -98,6 +103,7 @@ class SourceGraphTest {
   @Test("file-local token and node offsets survive appending another tree")
   trees() {
     let graph = new SourceGraph {
+      entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},

@@ -1,3 +1,5 @@
+import { ResolvedCall } from '../source/resolved-call.nx';
+import { MemberLocation } from '../source/member-location.nx';
 import { DesktopChecks } from '../codegen/desktop/desktop-checks.nx';
 import { DesktopStep } from '../codegen/desktop/desktop-step.nx';
 import { HtmlChecks } from '../codegen/html/html-checks.nx';
@@ -115,6 +117,7 @@ class FrontEnd {
   analyze(entry: string, packages: string, options: List<string>, syntax: SyntaxCache, values: List<CheckedValue>,
           moduleOutput: CheckedModule, command: string, file: string, cursor: int, mode: string, stop: AnalysisStop, initial: int): FrontResult {
     let graph = new SourceGraph {
+      entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
@@ -261,7 +264,7 @@ class FrontEnd {
     result = this.analysis.check(graph, values, workers, timed, cache, preserve);
     if (timed) { console.log("timing check ns " + this.host.info("clock", start)); }
     if (result < 0) { this.renderer.render(graph); return this.finished(1); }
-    if (this.limitsCheck.check(graph, values, false) == false) { this.renderer.render(graph); return this.finished(1); }
+    if (this.limitsCheck.check(graph, false) == false) { this.renderer.render(graph); return this.finished(1); }
     if (this.effects.check(graph, contracts, values, result, js) == false) { this.renderer.render(graph); return this.finished(1); }
     if (platform) { this.branches.fold(values); }
     let generate = plan.stop == AnalysisStop.Generate;

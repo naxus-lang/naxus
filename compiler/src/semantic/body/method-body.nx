@@ -1,3 +1,4 @@
+import { MethodSelection } from './calls/method-selection.nx';
 import { Node } from '../../syntax/ast/node.nx';
 import { BodySyntax } from './body-syntax.nx';
 import { Member } from './member.nx';
@@ -12,6 +13,9 @@ import { BodyEvaluator } from './evaluation/body-evaluator.nx';
 object MethodBody {
   private eval: BodyEvaluator;
   private owner: string;
+
+  selectionCount(): int { return this.eval.selectionCount(); }
+  selection(index: int): MethodSelection { return this.eval.selection(index); }
 
   entry(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, sequence: int, out: List<CheckedValue>): int {
     if (this.eval.enter(nodes, syntax, members, out) < 0) { return -1; }

@@ -1,3 +1,4 @@
+import { MethodSelection } from '../calls/method-selection.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { BodyOperators } from '../body-operators.nx';
@@ -22,7 +23,7 @@ object OperandFlow {
   private storage: StoragePlan;
   private scalar: ScalarArguments;
 
-  next(action: EvaluationAction, index: int, argument: int, value: int, frame: OperandFrame, request: EvaluationRequest,
+  next(selections: List<MethodSelection>, caller: int, action: EvaluationAction, index: int, argument: int, value: int, frame: OperandFrame, request: EvaluationRequest,
       owner: string, unsafeDepth: int, statementStart: int, nodes: List<Node>, syntax: BodySyntax,
       scope: LocalScope, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
     if (action == EvaluationAction.Scalar) { return this.scalar.next(index, argument, frame, value, nodes, syntax, operators, out); }
@@ -38,7 +39,7 @@ object OperandFlow {
     if (action == EvaluationAction.Stream) { enqueue = true; }
     if (enqueue) {
       let task = new TaskInput { index: index, group: argument };
-      return task.next(action == EvaluationAction.Stream, frame, value, request, nodes, syntax, table, members, operators, out);
+      return task.next(selections, caller, action == EvaluationAction.Stream, frame, value, request, nodes, syntax, table, members, operators, out);
     }
     if (action == EvaluationAction.Spawn) {
       if (value >= 0) { return request.done(operators.emit(out, "Job:" + out[value].typeName, "threads:spawn", argument, value)); }

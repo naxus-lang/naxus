@@ -1,3 +1,4 @@
+import { MethodSelection } from './method-selection.nx';
 import { SourceGraph } from '../../../source/source-graph.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { NodeKind } from '../../../syntax/ast/node-kind.nx';
@@ -32,7 +33,7 @@ object JsBinding {
   }
 
   // Keep the resolved edge for dependency checking, without invoking it now.
-  handler(owner: string, nodes: List<Node>, syntax: BodySyntax, table: MemberTable,
+  handler(selections: List<MethodSelection>, caller: int, owner: string, nodes: List<Node>, syntax: BodySyntax, table: MemberTable,
       members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
     let arg = this.index;
     let node = nodes[arg];
@@ -46,6 +47,7 @@ object JsBinding {
     let result = table.member(members, scope, "$");
     if (result < 0) { return syntax.fail(nodes, arg, error); }
     if (members[result].typeName != "void") { return syntax.fail(nodes, arg, error); }
+    selections.add(new MethodSelection { caller: caller, site: arg, receiver: receiver, method: members[result + 1].position });
     return operators.emit(out, "void", "listen:" + scope.substring(7, scope.length()) + "$", -1, -1);
   }
 }

@@ -44,7 +44,7 @@ class Checker {
     return -1;
   }
 
-  expression(graph: SourceGraph, file: int, tokens: List<Token>, nodes: List<Node>, members: int, index: int, values: List<CheckedValue>): int {
+  expression(graph: SourceGraph, file: int, tokens: List<Token>, nodes: List<Node>, members: int, caller: int, index: int, values: List<CheckedValue>): int {
     let source = graph.source(file);
     let node = nodes[index];
     if (node.token < 0) { return this.diagnostics.error(graph, file, 0, "unsupported expression"); }
@@ -77,9 +77,9 @@ class Checker {
       if (text == "==") { binary = BinaryOp.Equal; }
       if (text == "!=") { binary = BinaryOp.NotEqual; }
       if (binary != BinaryOp.None) {
-        let left = this.expression(graph, file, tokens, nodes, members, node.left, values);
+        let left = this.expression(graph, file, tokens, nodes, members, caller, node.left, values);
         if (left < 0) { return -1; }
-        let right = this.expression(graph, file, tokens, nodes, members, node.right, values);
+        let right = this.expression(graph, file, tokens, nodes, members, caller, node.right, values);
         if (right < 0) { return -1; }
         if (values[left].typeName != "double") { return this.diagnostics.error(graph, file, token.start, "expected double"); }
         if (values[right].typeName != "double") { return this.diagnostics.error(graph, file, token.start, "expected double"); }
@@ -97,7 +97,8 @@ class Checker {
             let field = this.word(source, tokens[receiver.token]);
             let target = this.injected(graph, file, tokens, nodes, members, field);
             if (target < 0) { return this.diagnostics.error(graph, file, tokens[receiver.token].start, "unknown injection " + field); }
-            return this.method(graph, target, text, values);
+            let nested = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
+            return this.resolveEntry(graph, target, text, values, 1, false, nested, false, file, caller, index);
           }
         }
       }
@@ -129,8 +130,11 @@ class Checker {
     if (target < 0) { return true; }
     if (graph.path(target).endsWith(".nxi")) { return true; }
     let service = graph.nodes(target);
+    let found = false;
     for (let i = 0; i < service.length(); i = i + 1) {
       if (service[i].kind == NodeKind.Method) {
+        if (found) { return true; }
+        found = true;
         let body = service[service[i].right].left;
         if (body >= 0) {
           if (service[body].left >= 0) { return true; }
@@ -146,6 +150,11 @@ class Checker {
   }
 
   configured(graph: SourceGraph, file: int, name: string, values: List<CheckedValue>, workers: int, timed: boolean, cache: CheckedBodies, preserveCalls: boolean): int {
+    return this.resolveEntry(graph, file, name, values, workers, timed, cache, preserveCalls, -1, -1, -1);
+  }
+
+  resolveEntry(graph: SourceGraph, file: int, name: string, values: List<CheckedValue>, workers: int, timed: boolean,
+      cache: CheckedBodies, preserveCalls: boolean, origin: int, caller: int, site: int): int {
     if (file == 0) {
       if (this.scopes.check(graph) == false) { return -1; }
       let app = this.application.check(graph, values);
@@ -191,11 +200,16 @@ class Checker {
       }
     }
     if (selected < 0) { return this.diagnostics.error(graph, file, 0, "missing method " + name); }
+    if (file == 0) { graph.setEntry(selected); }
     let method = nodes[selected];
     let signature = nodes[method.left];
     let offset = tokens[method.token].start;
     if (signature.token >= 0) { return this.diagnostics.error(graph, file, offset, "expected concrete entry method"); }
     if (signature.left >= 0) { return this.diagnostics.error(graph, file, offset, "expected zero parameters"); }
+    if (site >= 0) {
+      let receiver = graph.declarationId(graph.wordAt(file, root));
+      if (receiver >= 0) { graph.recordCall(origin, caller, site, receiver, selected); }
+    }
     let body = nodes[method.right].left;
     if (body < 0) { return this.diagnostics.error(graph, file, offset, "empty method"); }
     let useBody = nodes[body].left >= 0;
@@ -213,7 +227,7 @@ class Checker {
             // Folding away a call also loses its declared dependencies.
             if (preserveCalls) { useBody = true; }
             else {
-              let folded = this.projection.fold(graph, first.left, nodes[body].left);
+              let folded = this.projection.fold(graph, selected, first.left, nodes[body].left);
               if (folded != "") {
                 if (graph.tracing()) { console.log("file", file, "range", 0, 1, tokens[nodes[body].token].start); }
                 values.add(new CheckedValue { typeName: "string", op: folded, left: -1, right: -1, binary: BinaryOp.None });
@@ -303,7 +317,7 @@ class Checker {
       if (file == 0) { return this.diagnostics.error(graph, file, offset, "class App.run(): return がないか、return の型を決定できません"); }
       return this.diagnostics.error(graph, file, offset, "expected return");
     }
-    let result = this.expression(graph, file, tokens, nodes, members, stmt.left, values);
+    let result = this.expression(graph, file, tokens, nodes, members, selected, stmt.left, values);
     if (graph.tracing()) {
       console.log("file", file, "range", 0, values.length(), tokens[nodes[body].token].start);
     }

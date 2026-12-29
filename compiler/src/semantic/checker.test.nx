@@ -1,3 +1,5 @@
+import { ResolvedCall } from '../source/resolved-call.nx';
+import { MemberLocation } from '../source/member-location.nx';
 import { RouteTarget } from '../source/route-target.nx';
 import { SourceFixture } from '../testing/source-fixture.nx';
 import { Test, Expect } from '@naxus/test';
@@ -17,6 +19,7 @@ class CheckerTest {
   @Test("report the first unresolved identifier in Unicode scalars after a newline")
   position() {
     let graph = new SourceGraph {
+      entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
@@ -37,5 +40,46 @@ class CheckerTest {
     Expect.equal(graph.diagnostic(0).file, 0);
     Expect.equal(graph.diagnostic(0).start, code.indexOf("missing"));
     Expect.equal(graph.diagnostic(0).message.contains("missing"), true);
+  }
+
+  @Test("folded service calls retain both AST ranges and their import")
+  foldedReference() {
+    let graph = new SourceGraph {
+      entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
+      methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
+      errors: new List<Diagnostic> {},
+      allTokens: new List<Token> {}, allNodes: new List<Node> {},
+      tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
+      paths: new List<string> {}, sources: new List<string> {}, complete: new List<int> {},
+      declarations: new List<Declaration> {}, edges: new List<ImportEdge> {},
+      inputs: new List<string> {}, inputIndex: new List<int> {}, inputFiles: new List<int> {},
+      pathIndex: new List<int> {}, declarationIndex: new List<int> {}, scoped: new List<int> {}, importIndex: new List<int> {},
+      firstImports: new List<int> {}, lastImports: new List<int> {}, nextImports: new List<int> {}
+    };
+    let code = "class App { constructor(private r: Reader) {} run() { return this.r.read(); } }";
+    let service = "class Reader { read(): double { return 42.0; } }";
+    this.fixture.main(graph, code);
+    graph.declare(new Declaration { available: 15, file: 0, name: "App", start: 6, end: 9 });
+    this.fixture.source(graph, "reader.nx", service);
+    graph.declare(new Declaration { available: 15, file: 1, name: "Reader", start: 6, end: 12 });
+    graph.finish(1);
+    graph.connect(0, 1, "./reader.nx", "Reader", 35, 41);
+    graph.finish(0);
+    let values = new List<CheckedValue> {};
+    Expect.equal(this.checker.method(graph, 0, "run", values), 0);
+    Expect.equal(values.length(), 1);
+    Expect.equal(values[0].op, "42.0");
+    Expect.equal(graph.callCount(), 1);
+    let use = graph.call(0);
+    Expect.equal(use.file, 0);
+    Expect.equal(use.caller, graph.entry());
+    Expect.equal(use.receiver, graph.edge(use.binding).declaration);
+    Expect.equal(graph.callToken(0).start, code.indexOf("read"));
+    Expect.equal(graph.callToken(0).end, code.indexOf("read") + 4);
+    let target = graph.declaration(use.receiver).file;
+    Expect.equal(target, 1);
+    let token = graph.tokenAt(target, graph.nodeAt(target, use.method).token);
+    Expect.equal(token.start, service.indexOf("read"));
+    Expect.equal(token.end, service.indexOf("read") + 4);
   }
 }

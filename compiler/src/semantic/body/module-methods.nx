@@ -15,6 +15,19 @@ import { SourceGraph } from '../../source/source-graph.nx';
 class ModuleMethods {
   constructor(private rules: Requirements, private objects: ObjectMethods) {}
 
+  // Query only the edited receiver. Do not require a publishable module.
+  inspect(g: SourceGraph, file: int, packages: string, values: List<CheckedValue>): boolean {
+    let root = this.rules.inner(g, file, g.declarationRoot(file));
+    if (g.nodeAt(file, root).kind != NodeKind.Class) { return false; }
+    let signatures = new SignatureIndex {
+      jobLimit: 0, plans: new List<MethodJob> {}, code: new List<int> {}, records: new List<MethodLoad> {},
+      starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
+    };
+    let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
+    let members = new List<Member> {};
+    return this.objects.readBodies(g, signatures, cache, file, "Object:" + g.wordAt(file, root), members, values, -1, true, packages);
+  }
+
   check(g: SourceGraph, packages: string, edges: List<int>, exports: List<string>, values: List<CheckedValue>): boolean {
     let signatures = new SignatureIndex {
       jobLimit: 0, plans: new List<MethodJob> {}, code: new List<int> {}, records: new List<MethodLoad> {},

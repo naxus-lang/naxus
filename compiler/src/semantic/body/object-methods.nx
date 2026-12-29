@@ -44,7 +44,7 @@ class ObjectMethods {
     // Only ordinary classes use this shortcut. Objects and decorated services
     // still need field visibility, scopes and interceptor checks.
     let shared = new ServiceTemplate {
-      file: -1, prefix: "", body: "", method: 0, start: 0, next: 0,
+      file: -1, firstCall: 0, endCall: 0, prefix: "", body: "", method: 0, start: 0, next: 0,
       literal: -1, number: -1, offset: 0, leading: "", suffix: "", replacement: ""
     };
     let requested = new List<int> {};
@@ -65,7 +65,7 @@ class ObjectMethods {
           let reused = false;
           if (signatures.emitted(edge.target, owner) == false) {
             if (shared.matches(graph, item, before)) {
-              shared.copy(item.name, owner, members, values);
+              shared.copy(graph, edge.target, item.name, owner, members, values);
               // Other callers reconstruct ordinary, receiver-local signatures.
               signatures.mark(edge.target, owner, 0);
               reused = true;
@@ -556,6 +556,7 @@ class ObjectMethods {
         }
         let location = position;
         if (kind == "method") { location = i; }
+        if (kind.startsWith("js:")) { location = i; }
         let member = new Member { owner: owner, name: name, typeName: kind, position: location };
         members.add(member);
         fields.add(member);
@@ -613,7 +614,7 @@ class ObjectMethods {
         eligible = this.scalar.eligible(graph, id, nodes, declarations, owner, fields);
         if (eligible) {
           let row = cache.previous(id);
-          restored = this.scalar.restore(row, owner, fields, values);
+          restored = this.scalar.restore(graph, id, row, owner, fields, values);
           if (restored) { cache.record(id, row, true); }
         }
       }
@@ -631,13 +632,14 @@ class ObjectMethods {
       restored = true;
     }
     if (restored == false) {
+      let firstCall = graph.callCount();
       let tokenWords = graph.tokenWords(id, 96);
       let syntax = new BodySyntax { source: source, words: tokenWords, tokens: tokens, reason: "", offset: 0 };
       let target = new BodyTarget { owner: owner, entryIndex: entryIndex, sequence: -1,
         resultType: "", asynchronous: 0 };
       if (this.bodies.check(graph, id, target, signatures, declarations, fields, nodes, syntax, values) < 0) { return false; }
       if (eligible) {
-        let encoded = this.scalar.encode(values, beforeMethods);
+        let encoded = this.scalar.encode(graph, id, firstCall, values, beforeMethods);
         if (encoded != "") { cache.record(id, encoded, false); }
       }
     }

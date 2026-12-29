@@ -13,6 +13,16 @@ receivers also get a name index. [JobExpansion](body/job-expansion.nx) checks
 and remaps projections, finite stream forwarding and bounded job groups.
 [LoopReads](body/loop-reads.nx) checks which bindings survive a loop.
 
+[MethodInvocation](body/calls/method-invocation.nx) records the chosen
+signature before emitting a call. [BodyAnalysis](body/body-analysis.nx)
+translates the scoped receiver key and declaration into a graph-local
+[ResolvedCall](../source/resolved-call.nx). [ApplicationLimits](effects/application-limits.nx)
+uses those edges for propagation. [ReferenceQuery](../analysis/reference-query.nx)
+keeps unresolved candidates separate from selected calls. Run
+`python3 -B compiler/scripts/bootstrap/test-reference-structure.py` and
+`python3 -B compiler/scripts/bootstrap/test-resolved-calls.py "$DEST"` from
+the repository root with a self-built SDK.
+
 [MethodContract](body/method-contract.nx) resolves the declaration, binds
 parameters and checks or infers the return type. [BindingPattern](body/binding-pattern.nx)
 validates destructuring, [MatchArms](body/match-arms.nx) checks coverage, and

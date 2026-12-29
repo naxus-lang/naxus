@@ -435,6 +435,7 @@ class Application {
       }
     }
     if (op == "") { return -2; }
+    g.setEntry(method);
     if (op != "command") {
       let last = g.nodeAt(0, g.nodeAt(0, seq).right);
       if (last.kind != NodeKind.Return) { return -1; }

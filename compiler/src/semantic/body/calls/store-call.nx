@@ -1,3 +1,4 @@
+import { MethodSelection } from './method-selection.nx';
 import { BodySyntax } from '../body-syntax.nx';
 import { BodyOperators } from '../body-operators.nx';
 import { MemberTable } from '../member-table.nx';
@@ -12,17 +13,18 @@ object StoreCall {
   private index: int;
   private target: int;
 
-  dispatch(value: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+  dispatch(selections: List<MethodSelection>, caller: int, value: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
     let kind = out[this.target].typeName;
     let payload = out[value].typeName;
     let binding = table.member(members, "action:" + kind, payload);
     if (binding < 0) { return syntax.fail(nodes, this.index, "no Action handler for " + payload + " in " + kind.substring(7, kind.length())); }
+    selections.add(new MethodSelection { caller: caller, site: this.index, receiver: kind, method: members[binding].position });
     let param = ops.emit(out, payload, "argument", value, -1);
     let key = kind.substring(7, kind.length()) + "." + members[binding].typeName + "$." + payload;
     return ops.emit(out, "void", "action:" + key, this.target, param);
   }
 
-  read(arg: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+  read(selections: List<MethodSelection>, caller: int, arg: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
     let name = syntax.word(nodes, this.index);
     let kind = out[this.target].typeName;
     let owner = kind.substring(7, kind.length());
@@ -36,6 +38,7 @@ object StoreCall {
     let selector = syntax.word(nodes, arg);
     let signature = table.member(members, kind + "." + selector, "$");
     if (signature < 0) { return syntax.fail(nodes, arg, error); }
+    selections.add(new MethodSelection { caller: caller, site: arg, receiver: kind, method: members[signature + 1].position });
     let result = members[signature].typeName;
     let key = owner + "." + selector + "$";
     if (name == "select") { return ops.emit(out, "Selection:" + result, "select:" + key, this.target, -1); }

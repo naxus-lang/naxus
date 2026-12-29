@@ -1,3 +1,4 @@
+import { MethodSelection } from '../calls/method-selection.nx';
 import { BodySyntax } from '../body-syntax.nx';
 import { BodyOperators } from '../body-operators.nx';
 import { MemberTable } from '../member-table.nx';
@@ -21,7 +22,7 @@ object TaskCall {
     return target;
   }
 
-  queue(index: int, target: int, arg: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+  queue(selections: List<MethodSelection>, caller: int, index: int, target: int, arg: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
     let name = members[target].name;
     let suffix = "$";
     if (arg >= 0) {
@@ -31,6 +32,7 @@ object TaskCall {
     let info = table.member(members, "Object:App." + name, suffix);
     if (info < 0) { return syntax.fail(nodes, index, "invalid task arguments"); }
     if (members[info + 1].position != members[target].position) { return syntax.fail(nodes, index, "ambiguous task"); }
+    selections.add(new MethodSelection { caller: caller, site: index, receiver: members[info + 1].owner, method: members[info + 1].position });
     return ops.emit(out, "int", "task:add:App." + name + suffix, this.group, arg);
   }
 

@@ -22,7 +22,7 @@ class Projection {
     return expr;
   }
 
-  fold(g: SourceGraph, expression: int, prefix: int): string {
+  fold(g: SourceGraph, caller: int, expression: int, prefix: int): string {
     let end = g.nodeAt(0, expression);
     if (end.kind != NodeKind.Invoke) { return ""; }
     if (end.right >= 0) { return ""; }
@@ -163,6 +163,13 @@ class Projection {
     let sourceField = this.decl.find(g, factory, created.right, field);
     if (sourceField < 0) { return ""; }
     if (g.wordAt(factory, g.nodeAt(factory, sourceField).left) != g.wordAt(factory, param)) { return ""; }
+    let service = g.declarationId(g.wordAt(factory, g.declarationRoot(factory)));
+    let projected = g.declarationId(g.wordAt(f, g.declarationRoot(f)));
+    if (service < 0) { return ""; }
+    if (projected < 0) { return ""; }
+    g.recordCall(0, caller, selection.left, service, method);
+    g.recordCall(0, caller, end.left, projected, select);
+    g.recordCall(0, caller, expression, projected, finish);
     return identifier + this.decl.literal(g.wordAt(f, left.right)) + columns;
   }
 }

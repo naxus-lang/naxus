@@ -398,8 +398,9 @@ class ServiceBody {
       return this.calls.receiver(ty, receiver, key, args, count, first, out);
     }
     let name = ty.substring(8, ty.length());
-    let service = g.named(name);
-    if (service < 0) { return -1; }
+    let declaration = g.declarationId(name);
+    if (declaration < 0) { return -1; }
+    let service = g.declaration(declaration).file;
     if (name == "Files") {
       if (key == "openWrite") { return this.ir.two(out, "Writer", "open", first, this.ir.number(out, 1)); }
       if (key == "openText") { return this.ir.two(out, "Reader", "open", first, this.ir.number(out, 0)); }
@@ -419,6 +420,9 @@ class ServiceBody {
     }
     let selected = this.method(g, service, key, args, out);
     if (selected < 0) { return -1; }
+    if (frame >= 0) {
+      if (out[frame].op == "frame") { g.recordCall(f, out[frame].right, n, declaration, selected); }
+    }
     if (out[0].op != "command") {
       if (this.native.ordinary(g, service)) { return this.native.method(g, service, selected, args, out); }
     }

@@ -1,104 +1,45 @@
 import { SourceGraph } from './source-graph.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
-import { DiagnosticRenderer } from '../diagnostic/diagnostic-renderer.nx';
 
-// Inspect executable uses from the entry. A type in an import or a local
-// annotation alone must not pull an unused service into the application.
+// Loading knows the bindings of direct type uses and named functions.
+// Only the body checker can select a method on a receiver.
 class ApplicationCalls {
-  constructor(private renderer: DiagnosticRenderer) {}
-
-  // app == 0 collects direct constraints per declaration before checking.
-  // For an entry also retain the source path for unambiguous diagnostics.
-  visit(g: SourceGraph, file: int, method: string, app: int, route: string, seen: List<int>): boolean {
+  collect(g: SourceGraph, file: int): void {
     let root = g.nodeAt(file, g.declarationRoot(file));
     if (root.kind == NodeKind.Decorated) { root = g.nodeAt(file, root.right); }
-    if (root.kind != NodeKind.Class) { return true; }
-    let selected = -1;
-    for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
-      let index = g.nodeAt(file, p).right;
-      if (g.nodeAt(file, index).kind == NodeKind.Decorated) { index = g.nodeAt(file, index).right; }
-      let member = g.nodeAt(file, index);
-      let callable = member.kind == NodeKind.Method;
-      if (member.kind == NodeKind.AsyncMethod) { callable = true; }
-      if (member.kind == NodeKind.Generator) { callable = true; }
-      if (callable) {
-        if (app == 0) {
-          if (this.body(g, file, index, app, route, seen) == false) { return false; }
-        } else {
-          if (g.wordAt(file, index) == method) {
-            // Defer overloaded calls until the checked call symbol is known.
-            if (selected >= 0) { return true; }
-            selected = index;
-          }
-        }
+    if (root.kind == NodeKind.Class) {
+      for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
+        let index = g.nodeAt(file, p).right;
+        if (g.nodeAt(file, index).kind == NodeKind.Decorated) { index = g.nodeAt(file, index).right; }
+        let member = g.nodeAt(file, index);
+        let callable = member.kind == NodeKind.Method;
+        if (member.kind == NodeKind.AsyncMethod) { callable = true; }
+        if (member.kind == NodeKind.Generator) { callable = true; }
+        if (callable) { this.body(g, file, index); }
       }
     }
-    if (selected >= 0) { return this.body(g, file, selected, app, route, seen); }
-    return true;
   }
 
-  body(g: SourceGraph, file: int, index: int, app: int, route: string, seen: List<int>): boolean {
-    if (app != 0) {
-      for (let s = 0; s < seen.length(); s = s + 2) {
-        if (seen[s] == file) { if (seen[s + 1] == index) { return true; } }
-      }
-      seen.add(file);
-      seen.add(index);
-    }
+  body(g: SourceGraph, file: int, index: int): void {
     let method = g.nodeAt(file, index);
     let signature = method.left;
     if (g.nodeAt(file, signature).kind == NodeKind.TypeParams) { signature = g.nodeAt(file, signature).right; }
-    // Parser nodes are appended in postorder. The body immediately follows
-    // its signature and ends at the block, before any following methods.
     for (let i = signature + 1; i <= method.right; i = i + 1) {
       let node = g.nodeAt(file, i);
       let use = -1;
-      let name = "";
-      let next = "";
       if (node.kind == NodeKind.New) { use = node.left; }
       if (node.kind == NodeKind.NewCall) { use = node.left; }
       if (node.kind == NodeKind.Call) { use = i; }
       if (node.kind == NodeKind.GenericCall) { use = i; }
-      if (use >= 0) { name = g.wordAt(file, use); }
-      let invoke = node.kind == NodeKind.Invoke;
-      if (node.kind == NodeKind.GenericInvoke) { invoke = true; }
-      if (app == 0) { invoke = false; }
-      if (invoke) {
-        let receiver = g.nodeAt(file, node.left);
-        if (receiver.kind == NodeKind.Atom) {
-          if (g.wordAt(file, node.left) == "this") {
-            if (this.visit(g, file, g.wordAt(file, i), app, route, seen) == false) { return false; }
-          }
-        }
-        if (receiver.kind == NodeKind.Field) {
-          if (g.wordAt(file, receiver.left) == "this") {
-            name = g.constructorType(file, g.wordAt(file, node.left));
-            next = g.wordAt(file, i);
-            use = i;
-          }
-        }
-      }
-      if (name != "") {
+      if (use >= 0) {
+        let token = g.tokenAt(file, g.nodeAt(file, use).token);
+        let name = g.source(file).substring(token.start, token.end);
         for (let k = g.firstImport(file); k >= 0; k = g.nextImport(k)) {
-          let edge = g.edge(k);
-          let matchName = g.declaration(edge.declaration).name;
-          if (use == i) { if (next == "") { matchName = g.localName(k); } }
-          if (matchName == name) {
-            if (app == 0) { g.constrainMethod(file, index, edge.available); }
-            else {
-              let path = route + " -> " + edge.path + "/" + g.spelling(edge.declaration);
-              if ((edge.available & app) == 0) {
-                this.renderer.display(g, file, g.tokenAt(file, g.nodeAt(file, use).token).start, "@Available: unavailable dependency " + path);
-                return false;
-              }
-              if (next != "") {
-                if (this.visit(g, edge.target, next, app, path + "." + next, seen) == false) { return false; }
-              }
-            }
+          if (g.edge(k).available != 15) {
+            if (g.localName(k) == name) { g.directUse(file, index, use, k); }
           }
         }
       }
     }
-    return true;
   }
 }

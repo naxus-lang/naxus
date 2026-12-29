@@ -1,3 +1,5 @@
+import { ResolvedCall } from './resolved-call.nx';
+import { MemberLocation } from './member-location.nx';
 import { RouteTarget } from './route-target.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { Diagnostic } from '../diagnostic/diagnostic.nx';
@@ -7,6 +9,85 @@ import { Declaration } from './declaration.nx';
 import { ImportEdge } from './import-edge.nx';
 
 object SourceGraph {
+  private entryMethod: int;
+  setEntry(node: int): void { this.entryMethod = node; }
+  entry(): int { return this.entryMethod; }
+
+  private calls: List<ResolvedCall>;
+  private locations: List<MemberLocation>;
+
+  callCount(): int { return this.calls.length(); }
+  call(index: int): ResolvedCall { return this.calls[index]; }
+  callToken(index: int): Token {
+    let ref = this.calls[index];
+    return this.tokenAt(ref.file, this.nodeAt(ref.file, ref.site).token);
+  }
+
+  // Constructor types can bind the same declaration through distinct
+  // imports. Keep the spelling at the source token for that choice.
+  callRoute(file: int, site: int, receiver: int): int {
+    if (this.firstImport(file) < 0) { return -1; }
+    let first = -1;
+    let bucket = this.bucket(this.declaration(receiver).name, file);
+    for (let k = this.importIndex[bucket]; k >= 0; k = this.importIndex[1024 + k]) {
+      if (this.edges[k].origin == file) {
+        if (this.edges[k].declaration == receiver) {
+          if (first < 0) { first = k; }
+          else {
+            let target = this.nodeAt(file, site).left;
+            if (target >= 0) {
+              if (this.nodeAt(file, target).kind == NodeKind.Field) {
+                let name = this.constructorSpelling(file, this.wordAt(file, target));
+                for (let e = this.firstImport(file); e >= 0; e = this.nextImport(e)) {
+                  if (this.edges[e].declaration == receiver) {
+                    if (this.localName(e) == name) { return e; }
+                  }
+                }
+              }
+            }
+            return first;
+          }
+        }
+      }
+    }
+    return first;
+  }
+
+  directUse(file: int, caller: int, site: int, binding: int): void {
+    let edge = this.edge(binding);
+    this.constrainMethod(file, caller, edge.available);
+    this.calls.add(new ResolvedCall { file: file, caller: caller, site: site,
+      receiver: edge.declaration, method: -1, binding: binding });
+  }
+
+  recordCall(file: int, caller: int, site: int, receiver: int, method: int): void {
+    this.calls.add(this.resolveCall(file, caller, site, receiver, method));
+  }
+
+  resolveCall(file: int, caller: int, site: int, receiver: int, method: int): ResolvedCall {
+    return new ResolvedCall { file: file, caller: caller, site: site,
+      receiver: receiver, method: method, binding: this.callRoute(file, site, receiver) };
+  }
+
+  restoreCalls(pending: List<ResolvedCall>): void {
+    for (let i = 0; i < pending.length(); i = i + 1) { this.calls.add(pending[i]); }
+  }
+
+  memberLocation(file: int, node: int, section: int, offset: int): void {
+    this.locations.add(new MemberLocation { file: file, node: node, section: section, offset: offset });
+  }
+
+  memberOffset(file: int, node: int, binding: int): int {
+    let section = this.edges[binding].offset;
+    for (let i = this.locations.length() - 1; i >= 0; i = i - 1) {
+      let location = this.locations[i];
+      if (location.file == file) {
+        if (location.node == node) { if (location.section == section) { return location.offset; } }
+      }
+    }
+    return -1;
+  }
+
   // Sparse (file, declaration node, application mask) entries. Keep
   // overloads separate even when they have the same public spelling.
   private methodLimits: List<int>;
@@ -20,11 +101,13 @@ object SourceGraph {
     return 15;
   }
   constrainMethod(file: int, node: int, mask: int): boolean {
-    if (mask == 15) { return true; }
+    if (mask == 15) { return false; }
     for (let i = 0; i < this.methodLimits.length(); i = i + 3) {
       if (this.methodLimits[i] == file) {
         if (this.methodLimits[i + 1] == node) {
-          this.methodLimits[i + 2] = this.methodLimits[i + 2] & mask;
+          let narrowed = this.methodLimits[i + 2] & mask;
+          if (narrowed == this.methodLimits[i + 2]) { return false; }
+          this.methodLimits[i + 2] = narrowed;
           return true;
         }
       }
@@ -232,6 +315,10 @@ object SourceGraph {
   }
 
   constructorType(file: int, field: string): string {
+    return this.symbol(file, this.constructorSpelling(file, field));
+  }
+
+  constructorSpelling(file: int, field: string): string {
     let root = this.lastNode(file);
     if (this.nodeAt(file, root).kind == NodeKind.File) { root = this.nodeAt(file, root).right; }
     if (this.nodeAt(file, root).kind == NodeKind.Decorated) { root = this.nodeAt(file, root).right; }
@@ -240,7 +327,10 @@ object SourceGraph {
       if (member.kind == NodeKind.Constructor) {
         for (let arg = member.left; arg >= 0; arg = this.nodeAt(file, arg).left) {
           let param = this.nodeAt(file, arg).right;
-          if (this.wordAt(file, param) == field) { return this.wordAt(file, this.nodeAt(file, param).left); }
+          if (this.wordAt(file, param) == field) {
+            let token = this.tokenAt(file, this.nodeAt(file, this.nodeAt(file, param).left).token);
+            return this.source(file).substring(token.start, token.end);
+          }
         }
       }
     }

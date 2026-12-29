@@ -1,3 +1,5 @@
+import { ResolvedCall } from './resolved-call.nx';
+import { MemberLocation } from './member-location.nx';
 import { RouteTarget } from './route-target.nx';
 import { Diagnostic } from './diagnostic.nx';
 import { Node } from './node.nx';
@@ -8,6 +10,7 @@ import { ImportEdge } from './import-edge.nx';
 class App {
   run() {
     let graph = new SourceGraph {
+      entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", desktopPackages: "", jsPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},

@@ -297,4 +297,4 @@ def verify(tmp, sdk, *, copy_checked=False):
 
 if __name__ == "__main__":
     with TemporaryDirectory() as temp:
-        verify(Path(temp), Path(sys.argv[1]).resolve())
+        verify(Path(temp).resolve(), Path(sys.argv[1]).resolve())

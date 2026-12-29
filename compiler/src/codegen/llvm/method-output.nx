@@ -33,7 +33,7 @@ object MethodOutput {
   }
 
   put(a: string, b: string, fields: int): void {
-    if (nx_bootstrap_fs("text-put", a, b, fields) != 0) { this.failed = 1; }
+    if (nx_bootstrap_fs("text-put", a, b, i64(fields)) != 0) { this.failed = 1; }
   }
 
   // Traps, casts, and non-integer operations use the ordinary emitter.
@@ -55,7 +55,7 @@ object MethodOutput {
 
   publish(slots: List<int>, methods: List<string>, ordered: List<string>, workers: int, timed: boolean): boolean {
     if (this.active == 0) { return true; }
-    if (nx_bootstrap_fs("text-run", "", "", workers) != 0) { this.failed = 1; }
+    if (nx_bootstrap_fs("text-run", "", "", i64(workers)) != 0) { this.failed = 1; }
     let next = 0;
     for (let i = 0; i < methods.length(); i = i + 1) {
       let body = "";

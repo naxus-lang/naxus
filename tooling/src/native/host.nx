@@ -5,7 +5,8 @@ class Host {
   info(op: string, value: string): string { return nx_bootstrap_info(op, value, ""); }
   query(op: string, value: string, more: string): string { return nx_bootstrap_info(op, value, more); }
   perform(op: string, file: string, argument: string, mode: int): int {
-    return nx_bootstrap_fs(op, file, argument, mode);
+    // Status codes and daemon limits are bounded. Packed data uses the wide ABI directly.
+    return int(nx_bootstrap_fs(op, file, argument, i64(mode)));
   }
   command(args: List<string>, output: string): int {
     let command = "";

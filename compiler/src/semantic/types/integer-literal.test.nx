@@ -22,6 +22,6 @@ class IntegerLiteralTest {
   decimal() {
     let number = new IntegerLiteral { text: "" };
     Expect.equal(number.decimal(0), "0");
-    Expect.equal(number.decimal(-9223372036854775807 - 1), "-9223372036854775808");
+    Expect.equal(number.wideDecimal(-9223372036854775807 - 1), "-9223372036854775808");
   }
 }

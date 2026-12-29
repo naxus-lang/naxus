@@ -140,15 +140,15 @@ class Manifest {
 
   number(text: string, maximum: int): int {
     if (text == "") { return -1; }
-    let n = 0;
+    let n: i64 = 0;
     for (let i = 0; i < text.length(); i = i + 1) {
       let digit = text.codePointAt(i) - 48;
       if (digit < 0) { return -1; }
       if (digit > 9) { return -1; }
-      n = n * 10 + digit;
-      if (n > maximum) { return -1; }
+      n = n * 10 + i64(digit);
+      if (n > i64(maximum)) { return -1; }
     }
-    return n;
+    return int(n);
   }
 
   pair(options: List<string>, section: string, text: string): boolean {

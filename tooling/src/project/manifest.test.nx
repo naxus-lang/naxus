@@ -34,6 +34,10 @@ class ManifestTest {
     Expect.equal(this.manifest.number("0", 64), 0);
     Expect.equal(this.manifest.number("64", 64), 64);
     Expect.equal(this.manifest.number("65", 64), -1);
+    Expect.equal(this.manifest.number("2147483647", 2147483647), 2147483647);
+    Expect.equal(this.manifest.number("2147483648", 2147483647), -1);
+    Expect.equal(this.manifest.number("4294967296", 2147483647), -1);
+    Expect.equal(this.manifest.number("18446744073709551616", 2147483647), -1);
     Expect.equal(this.manifest.number("6x", 64), -1);
     Expect.equal(this.manifest.number("", 64), -1);
   }

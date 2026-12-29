@@ -64,10 +64,12 @@ class MethodBatch {
         pool.forEach(records, step => {
           for (; step.cursor < step.limit;) {
             if (bindings[step.cursor] == step.slot) {
-              step.slot = bindings[step.cursor + 1];
-              step.limit = 0 - 1;
+              if (bindings[step.cursor + 1] == step.high) {
+                step.slot = bindings[step.cursor + 2];
+                step.limit = 0 - 1;
+              }
             }
-            step.cursor = step.cursor + 2;
+            step.cursor = step.cursor + 3;
           }
         });
       }

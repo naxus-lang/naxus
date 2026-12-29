@@ -3,6 +3,7 @@
 // and sets limit to -1. A miss retains the original nonnegative limit.
 struct MethodLoad {
   slot: int;
+  high: int;
   limit: int;
   cursor: int;
 }

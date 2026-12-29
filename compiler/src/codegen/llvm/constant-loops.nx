@@ -37,9 +37,9 @@ class ConstantLoops {
   // low mask preserves exactly the low bits through both operations.
   // Nine-digit operands keep even the unmasked products within i64.
   affine(v: List<CheckedValue>, body: int, seed: int, count: int): int {
-    let a = this.literal(v[body + 1], "int");
-    let b = this.literal(v[body + 3], "int");
-    let mask = this.literal(v[body + 5], "int");
+    let a = i64(this.literal(v[body + 1], "int"));
+    let b = i64(this.literal(v[body + 3], "int"));
+    let mask = i64(this.literal(v[body + 5], "int"));
     if (a < 0) { return -1; }
     if (b < 0) { return -1; }
     if (mask < 0) { return -1; }
@@ -50,13 +50,13 @@ class ConstantLoops {
     for (let i = 2; i <= 6; i = i + 2) {
       if (this.edge(v[body + i], "binary", body + i - 2, body + i - 1) == false) { return -1; }
     }
-    let x = seed;
+    let x = i64(seed);
     for (let n = count; n > 0; n = n / 2) {
       if ((n & 1) != 0) { x = (a * x + b) & mask; }
       b = (a * b + b) & mask;
       a = (a * a) & mask;
     }
-    return x;
+    return int(x);
   }
 
   fold(v: List<CheckedValue>, end: int): boolean {
@@ -95,23 +95,23 @@ class ConstantLoops {
     if (this.edge(v[body], "load", target, -1) == false) { return false; }
     if (this.edge(v[end - 5], "store", target, end - 6) == false) { return false; }
     let count = limit - first;
-    let result = -1;
+    let result: i64 = -1;
     if (end - body == 8) {
       if (this.edge(v[body + 1], "load", counter, -1) == false) { return false; }
       if (this.edge(v[body + 2], "binary", body, body + 1) == false) { return false; }
       if (v[body + 2].binary != BinaryOp.Add) { return false; }
       // All additions are nonnegative. The last sum bounds every partial sum.
-      result = seed + (first + limit - 1) * count / 2;
+      result = i64(seed) + (i64(first) + i64(limit) - 1) * i64(count) / 2;
       if (kind == "double") { if (result > 9007199254740992) { return false; } }
     }
     if (end - body == 12) {
       if (kind != "int") { return false; }
-      result = this.affine(v, body, seed, count);
+      result = i64(this.affine(v, body, seed, count));
     }
     if (result < 0) { return false; }
     let suffix = "";
     if (kind == "double") { suffix = ".0"; }
-    v[target - 1] = new CheckedValue { binary: BinaryOp.None, op: this.numbers.decimal(result) + suffix, typeName: kind, left: -1, right: -1 };
+    v[target - 1] = new CheckedValue { binary: BinaryOp.None, op: this.numbers.wideDecimal(result) + suffix, typeName: kind, left: -1, right: -1 };
     v[counter - 1] = v[start + 2];
     for (let j = start; j <= end; j = j + 1) {
       v[j] = new CheckedValue { binary: BinaryOp.None, op: "0", typeName: "int", left: -1, right: -1 };

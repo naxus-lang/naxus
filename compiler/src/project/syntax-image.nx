@@ -65,15 +65,16 @@ object SyntaxImage {
     }
     let length = prior.length();
     for (let p = this.header.length(); p < length; ) {
-      if (p + 74 > length) { return false; }
-      let counts = nx_bootstrap_fs("unpack", prior, "", p + 64);
+      if (length - p < 74) { return false; }
+      let counts = nx_bootstrap_fs("unpack", prior, "", i64(p) + 64);
       let t = counts / 131072;
       let n = counts % 131072;
       if (t >= 131072) { return false; }
       if (t < 1) { return false; }
       if (n < 1) { return false; }
-      let end = p + 74 + (t + n) * 10;
-      if (end > length) { return false; }
+      let size = 74 + int(t + n) * 10;
+      if (size > length - p) { return false; }
+      let end = p + size;
       let key = this.bucket(prior.substring(p, p + 64));
       this.index.add(this.index[key]);
       this.index[key] = this.priorRows.length();
@@ -85,16 +86,22 @@ object SyntaxImage {
 
   read(row: string, length: int, tokens: List<Token>, nodes: List<Node>, shared: boolean): boolean {
     let counts = nx_bootstrap_fs("unpack", row, "", 64);
-    let t = counts / 131072;
-    let n = counts % 131072;
+    // Each count is 17 bits. Reject malformed rows before narrowing.
+    if (counts < 0) { return false; }
+    if (counts >= 17179869184) { return false; }
+    let t = int(counts / 131072);
+    let n = int(counts % 131072);
+    if (t == 0) { return false; }
+    if (n == 0) { return false; }
+    if (row.length() != 74 + (t + n) * 10) { return false; }
     let p = 74;
     let previous = 0;
     for (let i = 0; i < t; i = i + 1) {
-      let word = nx_bootstrap_fs("unpack", row, "", p);
+      let word: i64 = nx_bootstrap_fs("unpack", row, "", i64(p));
       if (word < 0) { return false; }
-      let tag = word / 4503599627370496;
-      let start = word / 67108864 % 67108864;
-      let end = word % 67108864;
+      let tag = int(word / 4503599627370496);
+      let start = int(word / 67108864 % 67108864);
+      let end = int(word % 67108864);
       if (tag >= this.tokenTags.length()) { return false; }
       if (start < previous) { return false; }
       if (end < start) { return false; }
@@ -106,12 +113,12 @@ object SyntaxImage {
     if (previous != length) { return false; }
     if (tokens[t - 1].kind != TokenKind.Eof) { return false; }
     for (let j = 0; j < n; j = j + 1) {
-      let word = nx_bootstrap_fs("unpack", row, "", p);
+      let word: i64 = nx_bootstrap_fs("unpack", row, "", i64(p));
       if (word < 0) { return false; }
-      let tag = word / 2251799813685248;
-      let token = word / 17179869184 % 131072;
-      let left = word / 131072 % 131072;
-      let right = word % 131072;
+      let tag = int(word / 2251799813685248);
+      let token = int(word / 17179869184 % 131072);
+      let left = int(word / 131072 % 131072);
+      let right = int(word % 131072);
       if (tag >= this.nodeTags.length()) { return false; }
       if (token > t) { return false; }
       if (left > j) { return false; }
@@ -303,20 +310,20 @@ object SyntaxImage {
     // Never publish a partial record after a size or encoding failure.
     this.state = -1;
     if (nx_bootstrap_fs("pack-bytes", id, "", 0) != 0) { return false; }
-    if (nx_bootstrap_fs("pack", "", "", tokens.length() * 131072 + nodes.length()) != 0) { return false; }
+    if (nx_bootstrap_fs("pack", "", "", i64(tokens.length()) * 131072 + i64(nodes.length())) != 0) { return false; }
     for (let i = 0; i < tokens.length(); i = i + 1) {
       let t = tokens[i];
       if (t.end >= 67108864) { return false; }
       let tag = this.tokenTag(t.kind);
       if (tag < 0) { return false; }
-      let word = (tag * 67108864 + t.start) * 67108864 + t.end;
+      let word = (i64(tag) * 67108864 + i64(t.start)) * 67108864 + i64(t.end);
       if (nx_bootstrap_fs("pack", "", "", word) != 0) { return false; }
     }
     for (let j = 0; j < nodes.length(); j = j + 1) {
       let n = nodes[j];
       let tag = this.nodeTag(n.kind);
       if (tag < 0) { return false; }
-      let word = ((tag * 131072 + n.token + 1) * 131072 + n.left + 1) * 131072 + n.right + 1;
+      let word = ((i64(tag) * 131072 + i64(n.token) + 1) * 131072 + i64(n.left) + 1) * 131072 + i64(n.right) + 1;
       if (nx_bootstrap_fs("pack", "", "", word) != 0) { return false; }
     }
     this.state = 2;

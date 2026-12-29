@@ -92,16 +92,15 @@ class MethodEncoder {
         count = params.length();
         for (let k = count - 1; k >= 0; k = k - 1) {
           let param = graph.tokenAt(item.file, graph.nodeAt(item.file, params[k]).token);
-          let spelling = 0;
+          let spelling: i64 = 0;
           // Identifiers are nonzero ASCII. Nine base-128 digits fit
-          // exactly in a signed int. Keep the cursor in this loop.
+          // exactly in a signed i64. Keep the cursor in this loop.
           if (param.end - param.start <= 9) {
             for (let pos = param.start; pos < param.end; pos = pos + 1) {
-              spelling = spelling * 128 + source.codePointAt(pos);
+              spelling = spelling * 128 + i64(source.codePointAt(pos));
             }
-          } else { spelling = symbols.intern(source.substring(param.start, param.end)); }
-          bindings.add(spelling);
-          bindings.add(k - count);
+          } else { spelling = i64(symbols.intern(source.substring(param.start, param.end))); }
+          symbols.append(spelling, k - count, bindings);
         }
       }
       this.body(graph, item, plans, code, records, bindings, symbols, source, whole, start, count);
@@ -127,12 +126,12 @@ class MethodEncoder {
       if (op == 3) { named = true; }
       if (named) {
         let token = graph.tokenAt(item.file, node.token);
-        let spelling = 0;
+        let spelling: i64 = 0;
         if (token.end - token.start <= 9) {
           for (let pos = token.start; pos < token.end; pos = pos + 1) {
-            spelling = spelling * 128 + source.codePointAt(pos);
+            spelling = spelling * 128 + i64(source.codePointAt(pos));
           }
-        } else { spelling = symbols.intern(source.substring(token.start, token.end)); }
+        } else { spelling = i64(symbols.intern(source.substring(token.start, token.end))); }
         if (op == 6) {
           op = 6 + symbols.load(spelling, start, bindings.length(), loads, records);
         } else {

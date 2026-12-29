@@ -43,7 +43,9 @@ class MethodSymbolsTest {
     Expect.equal(symbols.load(97, 4, 6, loads, records), 0);
     Expect.equal(symbols.load(97, 4, 8, loads, records), 0);
     Expect.equal(symbols.load(98, 4, 8, loads, records), 1);
-    Expect.equal(records.length(), 2);
+    Expect.equal(symbols.load(4294967393, 4, 8, loads, records), 2);
+    Expect.equal(records.length(), 3);
+    Expect.equal(records[2].high, 1);
     Expect.equal(records[0].cursor, 4);
     Expect.equal(records[0].limit, 6);
     Expect.equal(records[1].limit, 8);
@@ -55,9 +57,11 @@ class MethodSymbolsTest {
     let entries = new List<int> {};
     Expect.equal(symbols.bind(97, -1, 0, entries), true);
     Expect.equal(symbols.bind(97, 3, 0, entries), false);
-    Expect.equal(symbols.bind(97, 3, 2, entries), true);
-    Expect.equal(entries.length(), 4);
-    Expect.equal(entries[1], -1);
-    Expect.equal(entries[3], 3);
+    Expect.equal(symbols.bind(97, 3, 3, entries), true);
+    Expect.equal(entries.length(), 6);
+    Expect.equal(symbols.bind(4294967393, 4, 0, entries), true);
+    Expect.equal(symbols.bind(4294967393, 5, 0, entries), false);
+    Expect.equal(entries[2], -1);
+    Expect.equal(entries[5], 3);
   }
 }

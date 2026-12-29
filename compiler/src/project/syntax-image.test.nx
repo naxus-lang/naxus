@@ -1,4 +1,6 @@
 import { Test, Expect } from '@naxus/test';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { Token } from '../syntax/lexer/token.nx';
 import { TokenTags } from '../syntax/lexer/token-tags.nx';
 import { Node } from '../syntax/ast/node.nx';
@@ -7,6 +9,34 @@ import { SyntaxImage } from './syntax-image.nx';
 
 class SyntaxImageTest {
   constructor(private tokens: TokenTags, private nodes: NodeStream) {}
+
+  @Test("cache round trip preserves high tag bits, 26-bit positions and node references")
+  wide() {
+    let image = new SyntaxImage {
+      header: "", localRows: 0, sharedHits: 0,
+      priorRows: new List<string> {}, index: new List<int> {}, state: 0,
+      tokenTags: this.tokens.tags(), nodeTags: this.nodes.tags(), hits: 0
+    };
+    let tokens = new List<Token> {};
+    let nodes = new List<Node> {};
+    tokens.add(new Token { kind: TokenKind.Protected, start: 67108861, end: 67108863 });
+    tokens.add(new Token { kind: TokenKind.Eof, start: 67108863, end: 67108863 });
+    nodes.add(new Node { kind: NodeKind.StateSnapshot, token: 1, left: -1, right: -1 });
+    nodes.add(new Node { kind: NodeKind.File, token: 0, left: -1, right: 0 });
+    let id = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    Expect.equal(image.save(id, tokens, nodes), true);
+    let data = image.content();
+    let row = data.substring(data.length() - 114, data.length());
+    let ts = new List<Token> {};
+    let ns = new List<Node> {};
+    Expect.equal(image.read(row, 67108863, ts, ns, true), true);
+    Expect.equal(ts[0].kind == TokenKind.Protected, true);
+    Expect.equal(ts[0].start, 67108861);
+    Expect.equal(ts[0].end, 67108863);
+    Expect.equal(ns[0].kind == NodeKind.StateSnapshot, true);
+    Expect.equal(ns[0].token, 1);
+    Expect.equal(ns[1].right, 0);
+  }
 
   @Test("syntax cache indices invert every worker token and node tag")
   indices() {

@@ -86,7 +86,7 @@ import { Operand } from './operand.nx';
 // Keep evaluation in source order. The rule objects borrow this
 // session's syntax, bindings and IR, and never call back into the evaluator.
 object BodyEvaluator {
-  private probe: int;
+  private probe: i64;
   private selections: List<MethodSelection>;
   private failedSpecialization: int;
   failedSelection(): int { return this.failedSpecialization; }
@@ -109,8 +109,8 @@ object BodyEvaluator {
       }
       return 0;
     }
-    if (this.probe < first) { return 0; }
-    if (this.probe >= out.length()) { return 0; }
+    if (this.probe < i64(first)) { return 0; }
+    if (this.probe >= i64(out.length())) { return 0; }
     if (index < 0) { return 0; }
     if (nodes[index].kind == NodeKind.New) {
       let key = nodes[nodes[index].left].token;
@@ -192,14 +192,14 @@ object BodyEvaluator {
         }
       }
     }
-    if (this.probe >= first) {
-      if (this.probe < out.length()) {
+    if (this.probe >= i64(first)) {
+      if (this.probe < i64(out.length())) {
         // Parameters are bound in source order, but the syntax sequence ends at the last.
         let params = nodes[nodes[index].left].left;
         for (let i = out.length() - 1; i >= first; i = i - 1) {
           if (out[i].op == "parameter") {
             if (params < 0) { return syntax.fail(nodes, index, "instruction site"); }
-            if (i == this.probe) { return syntax.fail(nodes, nodes[params].right, "instruction site"); }
+            if (i64(i) == this.probe) { return syntax.fail(nodes, nodes[params].right, "instruction site"); }
             params = nodes[params].left;
           }
         }

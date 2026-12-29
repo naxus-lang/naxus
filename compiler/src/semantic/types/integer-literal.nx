@@ -47,10 +47,10 @@ object IntegerLiteral {
     if (text.startsWith("0")) { convert = true; }
     if (convert) {
       // floor(m/10) = floor(floor(m/2)/5), including UINT64_MAX.
-      let high = int(magnitude >> 1) / 5;
+      let high = i64(magnitude >> 1) / 5;
       let low = int(magnitude - u64(high) * u64(10));
       result = this.decimal(low);
-      if (high != 0) { result = this.decimal(high) + result; }
+      if (high != 0) { result = this.wideDecimal(high) + result; }
     }
     if (negative) { return "-" + result; }
     return result;
@@ -105,12 +105,14 @@ object IntegerLiteral {
   normalize(): string { return this.checked("int", false); }
 
   // Negate only the remainder so INT_MIN also has a decimal representation.
-  decimal(value: int): string {
+  decimal(value: int): string { return this.wideDecimal(i64(value)); }
+
+  wideDecimal(value: i64): string {
     let digits = "0123456789";
     let n = value;
     let result = "";
     for (let more = true; more; ) {
-      let digit = n % 10;
+      let digit = int(n % 10);
       if (digit < 0) { digit = 0 - digit; }
       result = digits.substring(digit, digit + 1) + result;
       n = n / 10;

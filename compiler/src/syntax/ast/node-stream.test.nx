@@ -41,6 +41,7 @@ class NodeStreamTest {
     let nodes = new List<Node> {};
     Expect.equal(this.stream.read("0" + lf + "1" + lf + "0" + lf, 1, nodes), false);
     Expect.equal(this.stream.read("x" + lf + "1" + lf + "0" + lf + "0" + lf, 1, nodes), false);
+    Expect.equal(this.stream.read("4294967296" + lf + "1" + lf + "0" + lf + "0" + lf, 1, nodes), false);
     Expect.equal(this.stream.read("2147483648" + lf + "1" + lf + "0" + lf + "0" + lf, 1, nodes), false);
   }
 }

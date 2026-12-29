@@ -205,7 +205,7 @@ class ObjectFields {
           }
         }
         slot = values.length();
-        if (graph.requested() == slot) {
+        if (graph.requested() == i64(slot)) {
           this.reject(graph, id, tokens[item.token].start, "instruction site");
           return "";
         }

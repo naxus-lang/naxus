@@ -107,7 +107,7 @@ class JsonDecoder {
           let literal = new IntegerLiteral { text: "" };
           let width = "i64";
           if (field.typeName == "i32") { width = "i32"; }
-          init = init + width + " " + literal.decimal(result.value);
+          init = init + width + " " + literal.wideDecimal(result.value);
           pos = end;
         } else {
           if (field.typeName != "string") { return ""; }

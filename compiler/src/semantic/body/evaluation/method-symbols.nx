@@ -25,25 +25,35 @@ object MethodSymbols {
     return -1 - index;
   }
 
+  // Worker captures carry List<int>. Keep both words of the signed key
+  // separate from the position, including the sign of interned names.
+  append(key: i64, slot: int, entries: List<int>): void {
+    entries.add(int(u32(key)));
+    entries.add(int(key >> 32));
+    entries.add(slot);
+  }
+
   // A straight-line scope only grows and cannot shadow an earlier local.
   // Reuse the first lookup, including its original visibility boundary.
-  load(key: int, start: int, end: int, loads: List<int>, records: List<MethodLoad>): int {
-    for (let j = 0; j < loads.length(); j = j + 2) {
-      if (loads[j] == key) { return loads[j + 1]; }
+  load(key: i64, start: int, end: int, loads: List<int>, records: List<MethodLoad>): int {
+    let low = int(u32(key));
+    let high = int(key >> 32);
+    for (let j = 0; j < loads.length(); j = j + 3) {
+      if (loads[j] == low) { if (loads[j + 1] == high) { return loads[j + 2]; } }
     }
     let slot = records.length();
-    records.add(new MethodLoad { slot: key, limit: end, cursor: start });
-    loads.add(key);
-    loads.add(slot);
+    records.add(new MethodLoad { slot: low, high: high, limit: end, cursor: start });
+    this.append(key, slot, loads);
     return slot;
   }
 
-  bind(key: int, slot: int, start: int, bindings: List<int>): boolean {
-    for (let b = start; b < bindings.length(); b = b + 2) {
-      if (bindings[b] == key) { return false; }
+  bind(key: i64, slot: int, start: int, bindings: List<int>): boolean {
+    let low = int(u32(key));
+    let high = int(key >> 32);
+    for (let b = start; b < bindings.length(); b = b + 3) {
+      if (bindings[b] == low) { if (bindings[b + 1] == high) { return false; } }
     }
-    bindings.add(key);
-    bindings.add(slot);
+    this.append(key, slot, bindings);
     return true;
   }
 

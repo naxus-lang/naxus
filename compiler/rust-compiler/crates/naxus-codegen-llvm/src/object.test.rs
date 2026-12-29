@@ -30,13 +30,14 @@ class App {
       let c = this.factory.make("draft");
       c.add(2.0).rename("x").rename("y");
       let moved = c;
-      let t = new Tally { counter: moved, origin: new Point { x: 1.0, y: 0.0 }, scorer: this.scorer };
-      sum = sum + t.bump().score();
+      let t = new Tally { counter: moved, origin: new Point { x: 1.0, y: 0.0 } };
+      t.bump();
+      sum = sum + this.scorer.score(t);
       sum = sum + this.factory.make("tmp").add(1.0).total();
       console.log(this.pick(1.0).name());
       console.log(this.pick(-1.0).name());
       console.log(this.pick(0.0).name());
-      new Tally { counter: this.factory.make("z"), origin: new Point { x: 0.0, y: 0.0 }, scorer: this.scorer };
+      new Tally { counter: this.factory.make("z"), origin: new Point { x: 0.0, y: 0.0 } };
     }
     return sum;
   }

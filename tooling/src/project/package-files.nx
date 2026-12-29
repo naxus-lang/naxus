@@ -1,0 +1,46 @@
+import { Files } from '@naxus/io/files';
+import { Host } from '../native/host.nx';
+
+class PackageFiles {
+  constructor(private files: Files, private host: Host) {}
+
+  copyFile(source: string, target: string): void {
+    let reader = this.files.openRead(source);
+    let writer = this.files.openWrite(target);
+    let done = false;
+    for (; done == false; ) {
+      match (reader.read()) {
+        .Data(chunk) => { writer.write(chunk.data.slice(0, chunk.size)); }
+        .Eof => { done = true; }
+      }
+    }
+    writer.close();
+    reader.close();
+  }
+
+  copyTree(source: string, target: string, depth: int, installed: boolean): boolean {
+    if (depth > 64) { return false; }
+    let entries = this.files.list(source);
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let item = entries[i];
+      if (item.isSymlink) { return false; }
+      let fromPath = source + "/" + item.name;
+      let toPath = target + "/" + item.name;
+      if (item.isDirectory) {
+        this.files.createDirectory(toPath);
+        if (this.copyTree(fromPath, toPath, depth + 1, installed) == false) { return false; }
+      } else {
+        if (item.isFile == false) { return false; }
+        this.copyFile(fromPath, toPath);
+        let protect = item.name.endsWith(".nxi");
+        if (item.name.endsWith(".nxi.inputs")) { protect = true; }
+        if (item.name.endsWith(".nxi.o")) { protect = true; }
+        if (installed == false) { protect = false; }
+        if (protect) {
+          if (this.host.perform("remove-write", toPath, "", 0) != 0) { return false; }
+        }
+      }
+    }
+    return true;
+  }
+}

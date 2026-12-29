@@ -1,7 +1,6 @@
 import { ResolvedDependency } from './resolved-dependency.nx';
 import { ResolvedEdge } from './resolved-edge.nx';
 import { DependencySnapshot } from './dependency-snapshot.nx';
-import { Path } from '@naxus/path/path';
 import { NativeRequirements } from './native-requirements.nx';
 import { DefinitionFormat } from './definition-format.nx';
 import { Manifest } from './manifest.nx';
@@ -10,7 +9,7 @@ import { Host } from '../native/host.nx';
 import { Versions } from './versions.nx';
 
 class PackageStore {
-  constructor(private snapshots: DependencySnapshot, private paths: Path, private native: NativeRequirements, private config: Manifest, private files: Files, private host: Host, private versions: Versions, private format: DefinitionFormat) {}
+  constructor(private snapshots: DependencySnapshot, private native: NativeRequirements, private config: Manifest, private files: Files, private host: Host, private versions: Versions, private format: DefinitionFormat) {}
 
   // The SDK lists entries in name order. Include relative names and tree shape.
   digest(dir: string, depth: int): string {
@@ -50,30 +49,9 @@ class PackageStore {
     return this.format.receipt() + manifest + " " + tree + " " + api + this.host.line();
   }
 
-  // Native packages ship the digest only. Keep the relative input list
-  // beside the author's build, never in the public definition or registry.
-  compiledSource(root: string, definition: string, inputs: string): string {
-    let data = new List<string> {};
-    if (this.config.read(root, data) == false) { return ""; }
-    let entry = this.config.entry(root, data);
-    let hash = this.host.info("digest", "naxus-module-inputs-v1");
-    let start = 0;
-    for (let i = 0; i < inputs.length(); i = i + 1) {
-      if (inputs.codePointAt(i) == 10) {
-        let relative = inputs.substring(start, i);
-        if (this.config.relative(relative) == false) { return ""; }
-        let path = root + "/" + relative;
-        if (start == 0) { if (path != entry) { return ""; } }
-        if (this.paths.canonical(path) != path) { return ""; }
-        if (this.host.perform("regular", path, "", 0) != 0) { return ""; }
-        let content = this.host.info("hash", path);
-        if (content == "") { return ""; }
-        hash = this.host.info("digest", hash + content + relative);
-        start = i + 1;
-      }
-    }
-    if (start == 0) { return ""; }
-    if (start != inputs.length()) { return ""; }
+  // The compiler owns source selection and supplies the digest of the
+  // checked inputs. An author-side inventory is never a publication input.
+  compiledRecord(root: string, definition: string, hash: string): string {
     let manifest = this.host.info("hash", root + "/naxus.toml");
     let api = this.host.info("hash", definition);
     if (manifest == "") { return ""; }
@@ -214,9 +192,9 @@ class PackageStore {
     return "NX2613 public definition mismatch " + label + " (" + reason + "). Rebuild package from source.";
   }
 
-  verifyPair(root: string, definition: string, author: boolean): string {
+  verifyPair(root: string, definition: string): string {
     let unused = new List<string> {};
-    return this.verify(root, definition, author, "", unused);
+    return this.verify(root, definition, "", unused);
   }
 
   // Offline resolution can precede target selection. A module may ship
@@ -238,7 +216,7 @@ class PackageStore {
 
   // Raw source trees have no generated companions. Once any companion
   // exists, neither an old record nor an incomplete pair can fall back to source.
-  verify(root: string, definition: string, author: boolean, name: string, state: List<string>): string {
+  verify(root: string, definition: string, name: string, state: List<string>): string {
     let record = definition + ".inputs";
     let objectFile = definition + ".o";
     if (this.present(definition) == false) {
@@ -257,19 +235,11 @@ class PackageStore {
       if (this.host.perform("absent", objectFile, "", 0) != 0) { return "missing native record"; }
       if (text != this.sourceRecord(root, definition)) { return "source or interface changed"; }
     } else {
-      let expected = "";
-      if (author) {
-        let files = definition + ".sources";
-        if (this.host.perform("regular", files, "", 0) != 0) { return "missing build inventory"; }
-        expected = this.compiledSource(root, definition, this.files.readText(files));
-      } else {
-        if (this.host.perform("absent", root + "/src", "", 0) != 0) { return "unexpected native package sources"; }
-        let head = this.format.receipt() + this.host.info("hash", root + "/naxus.toml") + " ";
-        if (line.startsWith(head) == false) { return "manifest changed"; }
-        if (line.length() < head.length() + 64) { return "missing source digest"; }
-        expected = line.substring(0, head.length() + 64) + " " + this.host.info("hash", definition) + this.host.line();
-      }
-      if (expected == "") { return "invalid build inputs"; }
+      if (this.host.perform("absent", root + "/src", "", 0) != 0) { return "unexpected native package sources"; }
+      let head = this.format.receipt() + this.host.info("hash", root + "/naxus.toml") + " ";
+      if (line.startsWith(head) == false) { return "manifest changed"; }
+      if (line.length() < head.length() + 64) { return "missing source digest"; }
+      let expected = line.substring(0, head.length() + 64) + " " + this.host.info("hash", definition) + this.host.line();
       let data = new List<string> {};
       if (this.config.read(root, data) == false) { return "invalid manifest"; }
       let sdk = this.config.get(state, "/dependency-sdk", this.host.info("sdk", ""));

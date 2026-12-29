@@ -1,6 +1,7 @@
 """One migration diagnostic for source declarations. Test only the installed SDK."""
 import os
 from pathlib import Path
+from publication_fixture import approve
 import runpy
 import shutil
 import signal
@@ -104,7 +105,7 @@ def modules(sdk, top):
         registry = root / "registry"
         write(registry / ".naxus-registry", "local-retirement")
         (registry / "tickets").mkdir()
-        run(sdk, lib, "publish", "--to", registry)
+        run(sdk, lib, *approve(lib, registry))
         installed = root / "consumer"
         public["client"](installed, "1")
         run(sdk, installed, "install", "--registry", registry)

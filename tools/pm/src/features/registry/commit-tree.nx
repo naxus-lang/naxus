@@ -1,0 +1,100 @@
+import { Manifest, Host } from 'tooling';
+import { Files } from '@naxus/io/files';
+import { Path } from '@naxus/path/path';
+
+// Materialize exact Git blobs. No checkout filters, working tree files,
+// build directories outside the commit, or import rules participate.
+class CommitTree {
+  constructor(private host: Host, private files: Files, private paths: Path, private config: Manifest) {}
+
+  git(root: string): List<string> {
+    let args = new List<string> {};
+    args.add("/usr/bin/git");
+    args.add("--no-replace-objects");
+    args.add("--literal-pathspecs");
+    args.add("-c");
+    args.add("core.quotePath=false");
+    args.add("-C");
+    args.add(root);
+    return args;
+  }
+
+  revision(value: string): boolean {
+    if (value.length() != 40) { if (value.length() != 64) { return false; } }
+    for (let i = 0; i < value.length(); i = i + 1) {
+      if ("0123456789abcdef".contains(value.substring(i, i + 1)) == false) { return false; }
+    }
+    return true;
+  }
+
+  checkout(root: string, base: string, sha: string, stage: string): boolean {
+    if (this.revision(sha) == false) { return false; }
+    let head = this.git(base);
+    head.add("rev-parse");
+    head.add("--verify");
+    head.add("HEAD^{commit}");
+    if (this.host.command(head, stage + "/head") != 0) { return false; }
+    if (this.files.readText(stage + "/head") != sha + this.host.line()) { return false; }
+    let tree = this.git(base);
+    tree.add("ls-tree");
+    tree.add("-r");
+    tree.add(sha);
+    tree.add("--");
+    let prefix = "";
+    if (root != base) {
+      prefix = root.substring(base.length() + 1, root.length()) + "/";
+      tree.add(prefix);
+      tree.add("naxus.lock");
+      tree.add("naxus.workspace.toml");
+    } else { tree.add("."); }
+    if (this.host.command(tree, stage + "/tree") != 0) { return false; }
+    let rows = this.files.readText(stage + "/tree");
+    let project = stage + "/project";
+    this.files.createDirectory(project);
+    let start = 0;
+    for (let i = 0; i < rows.length(); i = i + 1) {
+      if (rows.codePointAt(i) == 10) {
+        let line = rows.substring(start, i);
+        start = i + 1;
+        let tab = 12 + sha.length();
+        if (line.length() <= tab) { return false; }
+        if (line.codePointAt(tab) != 9) { return false; }
+        if (line.startsWith("100644 blob ") == false) {
+          if (line.startsWith("100755 blob ") == false) { return false; }
+        }
+        let id = line.substring(12, tab);
+        if (this.revision(id) == false) { return false; }
+        let path = line.substring(tab + 1, line.length());
+        if (path.startsWith('"')) { return false; }
+        let member = false;
+        if (prefix != "") {
+          if (path == "naxus.workspace.toml") { member = true; }
+        }
+        if (member == false) {
+          if (path != "naxus.lock") {
+            if (path.startsWith(prefix) == false) { return false; }
+            path = path.substring(prefix.length(), path.length());
+            if (prefix != "") { if (path == "naxus.lock") { return false; } }
+          }
+        }
+        if (this.config.relative(path) == false) { return false; }
+        if (path.startsWith(".naxus/")) { return false; }
+        if (this.host.perform("tree", project, this.paths.parent(path), 1) != 0) { return false; }
+        let read = this.git(base);
+        read.add("cat-file");
+        read.add("blob");
+        read.add(id);
+        let output = project + "/" + path;
+        if (member) { output = stage + "/workspace"; }
+        if (this.host.command(read, output) != 0) { return false; }
+      }
+    }
+    if (start != rows.length()) { return false; }
+    if (prefix != "") {
+      let workspace = this.host.info("hash", stage + "/workspace");
+      if (workspace == "") { return false; }
+      if (workspace != this.host.info("hash", base + "/naxus.workspace.toml")) { return false; }
+    }
+    return this.host.exists(project + "/naxus.toml");
+  }
+}

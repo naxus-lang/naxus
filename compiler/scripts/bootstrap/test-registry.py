@@ -3,6 +3,8 @@ from hashlib import sha256
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
+from publication_fixture import approve
+from publication_cases import exercise_publication
 import shutil
 import subprocess
 import sys
@@ -34,6 +36,9 @@ class Registry(BaseHTTPRequestHandler):
             return self.respond(403)
         data = self.rfile.read(int(self.headers["Content-Length"]))
         store = self.server.data
+        if getattr(self.server, "interrupt", None) == self.path:
+            self.server.interrupt = None
+            return self.respond(503)
         if key == "blobs":
             if sha256(data).hexdigest() != leaf:
                 return self.respond(400)
@@ -59,7 +64,7 @@ def native(binary, root, server, url, env):
     catalog = root / "catalog"
     shutil.copytree(Path(__file__).parent / "fixtures/native-values/catalog", catalog)
     call(catalog, "build", "--release")
-    call(catalog, "publish", "--to", url)
+    call(catalog, *approve(catalog, url))
     for package, dep, body in [
         ("bridge", "catalog", """import { Store as Original, Book as Entry } from 'catalog';
 @Module({ exports: [Original, Entry] }) class Bridge {}"""),
@@ -85,7 +90,7 @@ class Reader {
 """)
         call(folder, "install", "--registry", url)
         call(folder, "build")
-        call(folder, "publish", "--to", url)
+        call(folder, *approve(folder, url))
     for package in ("catalog", "bridge", "gateway", "wrapper"):
         rows = server.data[f"/v1/{package}/1.0.0/files"].decode().splitlines()
         assert {line.split(" ")[1] for line in rows} == {
@@ -185,15 +190,18 @@ def exercise(binary, root, server):
         assert not list(root.parent.rglob(".naxus-stage-*"))
         assert not (app / ".naxus").exists()
 
-    publish = ("publish", "--to", url)
     install = ("install", "--registry", url)
-    for name in ("books", "titles"):
+    for name in ("titles", "books"):
         project = root.parent / name
         (project / "src/nested/empty").mkdir(parents=True)
         (project / "src/nested/data.bin").write_bytes(bytes(range(256)))
         dependency = '[dependencies]\ntitles="1"\n' if name == "books" else ""
         manifest = project / "naxus.toml"
         manifest.write_text(f'name="{name}"\nversion="1.0.0"\n' + dependency)
+        (project / "src/nested/empty/.keep").touch()
+        if dependency:
+            call(*install, cwd=project)
+        publish = approve(project, url)
         call(*publish, cwd=project, success=False, NAXUS_REGISTRY_TOKEN="")
         call(*publish, cwd=project, success=False, NAXUS_REGISTRY_TOKEN="bad")
         call(*publish, cwd=project, success=False, NAXUS_REGISTRY_URL=url+"0")
@@ -203,8 +211,10 @@ def exercise(binary, root, server):
     before = lock.read_bytes()
     assert (packages / "titles/1.0.0/src/nested/data.bin").read_bytes() == bytes(range(256))
     assert (packages / "books/1.0.0/src/nested/empty").is_dir()
+    project = root.parent / "titles"
+    manifest = project / "naxus.toml"
     manifest.write_text('name="titles"\nversion="1.1.0"\n')
-    call(*publish, cwd=project)
+    call(*approve(project, url), cwd=project)
     shutil.rmtree(packages)
     server.requests.clear()
     call(*install, cwd=app)
@@ -232,4 +242,7 @@ if __name__ == "__main__":
         server.data = {"/v1/id": b"test-registry\n"}
         server.requests = []
         Thread(target=server.serve_forever, daemon=True).start()
+        exercise_publication(Path(sys.argv[1]).resolve(), server)
+        server.data = {"/v1/id": b"test-registry\n"}
+        server.requests.clear()
         exercise(Path(sys.argv[1]).resolve() / "bin/naxus", Path(folder).resolve() / "workspace", server)

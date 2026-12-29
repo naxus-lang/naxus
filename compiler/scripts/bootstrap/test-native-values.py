@@ -1,6 +1,7 @@
 """Exercise typed package boundaries through the SDK and the allocation tracker."""
 import os
 from pathlib import Path
+from publication_fixture import approve
 import re
 import shutil
 import subprocess
@@ -63,7 +64,7 @@ def exercise(cli, root):
     (registry / "catalog").mkdir(parents=True)
     (registry / ".naxus-registry").write_text("values\n")
     run(lib, cli, "build", "--release")
-    run(lib, cli, "publish", "--to", registry)
+    run(lib, cli, *approve(lib, registry))
     release = registry / "catalog/1.0.0"
     assert {p.name for p in release.iterdir()} == {
         "catalog.nxi", "catalog.nxi.o", "catalog.nxi.inputs", "naxus.toml"}
@@ -218,7 +219,7 @@ import { Book } from './book.nx';
     registry = root / "registry"
     (registry / "data").mkdir()
     run(lib, cli, "build")
-    run(lib, cli, "publish", "--to", registry)
+    run(lib, cli, *approve(lib, registry))
     assert not (registry / "data/1.0.0/src").exists()
     app = root / "reader"
     (app / "src").mkdir(parents=True)

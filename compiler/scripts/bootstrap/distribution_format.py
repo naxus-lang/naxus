@@ -1,6 +1,7 @@
 """Exercise the actual SDK and local registry. Supply a pre-change SDK for a two-way comparison."""
 from hashlib import sha256
 from pathlib import Path
+from publication_fixture import approve
 import runpy
 import shutil
 import sys
@@ -36,9 +37,10 @@ def author(lib, limit, version="1.0.0", source=False):
     return lib
 
 
-def publish(sdk, lib, store, version="1.0.0"):
+def publish(sdk, lib, store, version="1.0.0", legacy=False):
     run(sdk, lib, "build")
-    run(sdk, lib, "publish", "--to", store)
+    args = ("publish", "--to", store) if legacy else approve(lib, store)
+    run(sdk, lib, *args)
     return store / f"tickets/{version}/tickets.nxi"
 
 
@@ -78,7 +80,7 @@ def cross(sdk, old, root, limit, source):
         run(old, project, "check", error="public definition mismatch")
         previous = registry(root / "previous")
         legacy = author(root / "legacy", limit, source=source)
-        prior = publish(old, legacy, previous)
+        prior = publish(old, legacy, previous, legacy=True)
         assert prior.with_suffix(".nxi.o").exists() != source
         run(old, other, "install", "--registry", previous)
         accepted(old, other, limit)
@@ -92,8 +94,11 @@ def cross(sdk, old, root, limit, source):
         reject(sdk, fresh, "install", "--registry", previous, reason="incompatible distribution format")
         assert not (fresh / "naxus.lock").exists()
         restored = registry(root / "restored")
-        reject(sdk, legacy, "publish", "--to", restored, reason="incompatible distribution format")
-        assert not list((restored / "tickets").iterdir())
+        # The old definition remains on disk. Only the freshly built set can pass.
+        before = snapshot(legacy / "out")
+        run(sdk, legacy, *approve(legacy, restored))
+        assert before == snapshot(legacy / "out")
+        assert (restored / "tickets/1.0.0/tickets.nxi").read_text().startswith("// Naxus public definitions nxi-2")
         author(legacy, limit, "1.0.1", source)
         publish(sdk, legacy, restored, "1.0.1")
         run(sdk, other, "update", "--registry", restored)
@@ -142,6 +147,7 @@ def failures(sdk, root, limit):
     write(store / "parent/1.0.0/naxus.toml", 'name="parent"\nversion="1.0.0"\n[dependencies]\ntickets="1"\n')
     write(store / "parent/1.0.0/src/main.nx", "class Parent {}\n")
     write(via / "naxus.toml", 'name="demo"\nversion="1"\n[dependencies]\nparent="1"\n')
+    record.chmod(0o644)
     for path, value in mutations:
         original = path.read_bytes()
         path.chmod(0o644)
@@ -173,8 +179,8 @@ def failures(sdk, root, limit):
         for path in paths:
             path.rename(lib / path.name)
         pending = registry(root / f"pending{i}")
-        reject(sdk, lib, "publish", "--to", pending)
-        assert not list((pending / "tickets").iterdir())
+        run(sdk, lib, *approve(lib, pending))
+        assert (pending / "tickets/1.0.1/tickets.nxi.inputs").read_bytes() == record.read_bytes()
         for path in paths:
             (lib / path.name).rename(path)
     assert original == snapshot(lib / "out")
@@ -204,7 +210,7 @@ def exercise(sdk, old=None):
         reader = lib / "src/reader.nx"
         write(reader, reader.read_text().replace(restricted, ""))
         store = registry(root / "missing-registry")
-        for args in (("build",), ("publish", "--to", store)):
+        for args in (("build",), approve(lib, store)):
             run(sdk, lib, *args, error="missing @Available")
             assert not list(store.glob("tickets/*")) and not list(lib.rglob("*.nxi*"))
 

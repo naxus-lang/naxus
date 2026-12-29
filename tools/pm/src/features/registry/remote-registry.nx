@@ -13,7 +13,10 @@ class RemoteRegistry {
     if (this.host.perform("tree", root, ".naxus", 1) != 0) { return ""; }
     let stage = this.host.info("stage", root + "/.naxus");
     if (stage == "") { return ""; }
-    let dir = stage + "/registry";
+    return this.connect(stage + "/registry", url);
+  }
+
+  connect(dir: string, url: string): string {
     this.files.createDirectory(dir);
     if (this.host.perform("download", url + "/v1/id", dir + "/.naxus-registry", 1) != 0) { return ""; }
     return dir;
@@ -102,7 +105,6 @@ class RemoteRegistry {
           if (this.allowed(path) == false) { return false; }
           if (path != "naxus.toml") { source = true; }
         }
-        if (source) { if (companions > 0) { return false; } }
         let dest = dir + "/" + path;
         if (this.host.perform("absent", dest, "", 0) != 0) { return false; }
         if (hash == "-") {
@@ -126,7 +128,9 @@ class RemoteRegistry {
     // Never accept a partial native set as a source-only package.
     if (source) {
       if (this.host.perform("directory", dir + "/src", "", 0) != 0) { return false; }
-      return true;
+      if (this.host.exists(dir + "/" + api + ".o")) { return false; }
+      if (companions == 0) { return true; }
+      return companions == 2;
     }
     if (companions != 3) {
       console.log("NX2613 public definition mismatch", name, version, "incomplete native package, rebuild package from source");
@@ -155,16 +159,12 @@ class RemoteRegistry {
     return true;
   }
 
-  publish(url: string, name: string, version: string, root: string, binary: boolean): boolean {
+  publish(url: string, name: string, version: string, root: string): boolean {
     let rows = new List<string> {};
     let api = name + ".nxi";
-    if (this.collect(root, "naxus.toml", rows, api) == false) { return false; }
-    if (binary) {
-      if (this.collect(root, api, rows, api) == false) { return false; }
-      if (this.collect(root, api + ".inputs", rows, api) == false) { return false; }
-      if (this.collect(root, api + ".o", rows, api) == false) { return false; }
-    } else {
-      if (this.collect(root, "src", rows, api) == false) { return false; }
+    let entries = this.files.list(root);
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      if (this.collect(root, entries[i].name, rows, api) == false) { return false; }
     }
     let base = url + "/v1/" + name;
     let text = "";

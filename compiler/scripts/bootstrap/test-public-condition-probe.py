@@ -1,6 +1,7 @@
 """Trace pre-serialization public items in an isolated compiler, including a consumer-only mutation."""
 import os
 from pathlib import Path
+from publication_fixture import approve
 import runpy
 import shutil
 import subprocess
@@ -81,7 +82,7 @@ def compare(sdk, top, binary):
         else:
             write(store / ".naxus-registry", "availability-test")
             (store / "tickets").mkdir()
-            run(sdk, lib, "publish", "--to", store)
+            run(sdk, lib, *approve(lib, store))
         for route in ("tickets", "tickets/catalog"):
             project = root / route
             text = fixtures["APP"].replace("'tickets'", f"'{route}'")

@@ -1,5 +1,6 @@
 """Verify resolved external package pins, native requirements and transitive linking."""
 from pathlib import Path
+from publication_fixture import approve
 import os
 import shutil
 import subprocess
@@ -51,7 +52,7 @@ def library(folder, name, dep="", extra="", version="1.0.0", value=40):
 
 
 def publish(folder, dest, name, version="1.0.0"):
-    run(folder, "publish", "--to", dest)
+    run(folder, *approve(folder, dest))
     assert {p.name for p in (dest / name / version).iterdir()} == {
         "naxus.toml", name + ".nxi", name + ".nxi.o", name + ".nxi.inputs"}
 
@@ -102,9 +103,25 @@ with TemporaryDirectory() as tmp:
     library(stale, "stale", "leaf")
     library(root / "new", "leaf", version="1.1.0", value=50)
     publish(root / "new", registry, "leaf", "1.1.0")
+    lock = stale / "naxus.lock"
+    prior = lock.read_bytes()
     run(stale, "update", "--registry", registry)
-    run(stale, "publish", "--to", registry, error="resolved dependency mismatch")
+    current = lock.read_bytes()
+    assert current != prior
+    lock.unlink()
+    unpinned = approve(stale, registry)
+    lock.write_bytes(current)
+    run(stale, *unpinned, error="missing lock")
     assert not (registry / "stale/1.0.0").exists()
+    old = (stale / "out/debug/stale.nxi.inputs").read_text()
+    assert "dependency link leaf 1.0.0 " in old
+    pinned = approve(stale, registry)
+    lock.write_bytes(prior)
+    run(stale, *pinned)
+    assert lock.read_bytes() == prior
+    lock.write_bytes(current)
+    assert "dependency link leaf 1.1.0 " in (registry / "stale/1.0.0/stale.nxi.inputs").read_text()
+    assert old == (stale / "out/debug/stale.nxi.inputs").read_text()
 
     # The latest version satisfies the declared range but not the compiled dependency.
     app = client(root / "client")
@@ -148,7 +165,7 @@ with TemporaryDirectory() as tmp:
                        ("darwin-macos11", "incompatible native target"),
                        ("nxi-2", "incompatible native target"), ("naxus-abi-1", "incompatible native target"),
                        ("runtime core-1", "unsupported runtime features"),
-                       ("build debug O0", "incompatible build settings"),
+                       ("build release O2", "incompatible build settings"),
                        ("dependency link", "native object or receipt changed")):
         assert key in original
         receipt.write_text(original.replace(key, key + "9"))

@@ -1,5 +1,6 @@
 """Integration tests with an isolated VSA workspace and local registry."""
 from pathlib import Path
+from publication_fixture import approve
 import shutil
 import subprocess
 import sys
@@ -90,12 +91,18 @@ class Order { constructor(private title: Title) {} text(): string { return this.
     registry.mkdir()
     identity = registry / ".naxus-registry"
     identity.write_text("local-test\n")
-    publish = ("publish", "--to", registry)
+    publish = approve(lib, registry)
     call(*publish, cwd=lib, success=False)
     (registry / "books").mkdir()
+    descriptor = root / "naxus.workspace.toml"
+    approved = descriptor.read_bytes()
+    descriptor.write_bytes(approved + b"\n")
+    assert "approved commit" in call(*publish, cwd=lib, success=False)
+    assert not list((registry / "books").iterdir())
+    descriptor.write_bytes(approved)
     call(*publish, cwd=lib)
     title("three")
-    call(*publish, cwd=lib, success=False)
+    call(*approve(lib, registry), cwd=lib, success=False)
     manifest.write_text(base.replace("workspace:books", "^1.0.0"))
     call("check", cwd=app, success=False)
     install = ("install", "--registry", registry)

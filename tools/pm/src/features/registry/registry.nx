@@ -1,3 +1,5 @@
+import { CommitTree } from './commit-tree.nx';
+import { PackageFiles, Publication } from 'tooling';
 import { RemoteRegistry } from './remote-registry.nx';
 import { Path } from '@naxus/path/path';
 import { Files } from '@naxus/io/files';
@@ -10,7 +12,8 @@ import { PackageImporter } from '../install/package-importer.nx';
 // Local registries use a stable identity and pre-provisioned writable namespaces.
 class Registry {
   constructor(private remote: RemoteRegistry, private config: Manifest, private host: Host, private files: Files, private paths: Path,
-              private versions: Versions, private importer: PackageImporter, private store: PackageStore, private graph: PackageGraph) {}
+              private versions: Versions, private importer: PackageImporter, private store: PackageStore, private graph: PackageGraph,
+              private commits: CommitTree, private publication: Publication, private packages: PackageFiles) {}
 
   open(root: string, url: string): string {
     return this.remote.open(root, url);
@@ -26,104 +29,107 @@ class Registry {
     return id;
   }
 
-  // Use the same build selection for a local and a remote registry.
-  // Validate against the staged files before making this version visible.
-  interfaceFiles(root: string, data: List<string>, temp: string, name: string): string {
-    let members = new List<string> {};
-    if (this.graph.locate(root, data, members) == false) { return "invalid workspace"; }
-    let storage = this.config.storage(data);
-    for (let i = 0; i < 2; i = i + 1) {
-      let mode = "release";
-      if (i == 1) { mode = "debug"; }
-      let folder = this.config.profile(data, mode);
-      let source = storage + "/" + folder + "/" + name + ".nxi";
-      if (this.store.present(source)) {
-        if (this.host.perform("tree", storage, folder, 0) != 0) { return "invalid output directory"; }
-        let reason = this.store.verifyPair(root, source, true);
-        if (reason != "") { return reason; }
-        let output = temp + "/" + name + ".nxi";
-        this.importer.copyFile(source, output);
-        this.importer.copyFile(source + ".inputs", output + ".inputs");
-        if (this.store.binary(source)) {
-          let locked = new List<string> {};
-          if (this.config.read(root, locked) == false) { return "invalid manifest"; }
-          if (this.graph.resolve(root, locked, false) == false) { return "unresolved dependencies"; }
-          let conflict = this.store.resolved(output, "", locked, mode);
-          if (conflict != "") { return conflict; }
-          this.importer.copyFile(source + ".o", output + ".o");
-        }
-        return "";
-      }
+  // Restore only the pinned closure. Never use the author's output or
+  // their uncommitted lock to select a dependency.
+  restore(project: string, depot: string): boolean {
+    let installed = new List<string> {};
+    if (this.config.read(project, installed) == false) { return false; }
+    if (this.graph.resolveInstalled(project, installed, false, false, depot) == false) { return false; }
+    return this.importer.install(project, installed);
+  }
+
+  verify(dir: string, options: List<string>, request: string, proof: string): string {
+    let name = this.config.get(options, "/name", "");
+    let api = dir + "/" + name + ".nxi";
+    let reason = this.store.verifyPair(dir, api);
+    if (reason != "") { return reason; }
+    let kind = "data";
+    if (this.store.present(api)) { kind = "source"; }
+    if (this.store.binary(api)) {
+      kind = "native";
+      let conflict = this.store.resolved(api, "", options, "release");
+      if (conflict != "") { return conflict; }
     }
+    if (this.publication.accepts(options, kind) == false) { return "missing requested implementation"; }
+    if (proof == "") { return "missing publication evidence"; }
+    if (proof != this.publication.evidence(request, dir, name, kind)) { return "wrong or incomplete publication"; }
     return "";
   }
 
   publish(root: string, args: List<string>): int {
-    if (args.length() != 3) { return 2; }
+    if (args.length() != 7) { console.log("expected publish --to <directory|URL> --commit <SHA> --run <id>"); return 2; }
     if (args[1] != "--to") { return 2; }
-    let base = "";
-    let network = args[2].contains("://");
-    if (network) { base = this.remote.open(root, args[2]); }
-    else { base = this.paths.canonical(args[2]); }
-    if (base == "") { console.log("cannot open registry"); return 1; }
-    if (this.identity(base) == "") { console.log("invalid registry"); return 1; }
+    if (args[3] != "--commit") { return 2; }
+    if (args[5] != "--run") { return 2; }
+    if (this.config.validName(args[6]) == false) { return 2; }
+    let selected = new List<string> {};
+    let members = new List<string> {};
+    if (this.host.perform("regular", root + "/naxus.toml", "", 0) != 0) { return 1; }
+    if (this.config.read(root, selected) == false) { return 1; }
+    if (this.graph.locate(root, selected, members) == false) { return 1; }
+    let depot = this.config.storage(selected);
+    let scratch = this.host.info("stage", "");
+    if (scratch == "") { return 1; }
+    let base = this.paths.canonical(scratch);
+    if (base == "") { return 1; }
+    let stage = base + "/registry";
+    this.files.createDirectory(stage);
+    if (this.commits.checkout(root, depot, args[4], stage) == false) { console.log("expected approved commit at HEAD"); return 1; }
+    let project = stage + "/project";
+    if (this.host.info("hash", project + "/naxus.toml") != this.host.info("hash", root + "/naxus.toml")) {
+      console.log("manifest differs from approved commit");
+      return 1;
+    }
     let data = new List<string> {};
-    if (this.config.read(root, data) == false) { return 1; }
+    if (this.config.read(project, data) == false) { return 1; }
     let name = this.config.get(data, "/name", "");
     let version = this.config.get(data, "/version", "");
     if (this.versions.parts(version).length() != 3) { console.log("expected complete version"); return 1; }
+    if (this.publication.supported(data) == false) { console.log("cannot supply all package targets", name); return 1; }
     for (let i = 0; i < data.length(); i = i + 2) {
       if (this.config.trim(data[i + 1]).startsWith("workspace:")) { console.log("local dependency", data[i]); return 1; }
     }
+    if (this.restore(project, depot) == false) { return 1; }
+    if (this.graph.resolve(project, data, false) == false) { return 1; }
+    let request = this.publication.request(stage, args[4], args[6], data);
+    if (request == "") { return 1; }
+    let build = new List<string> {};
+    build.add(this.host.info("sdk", "") + "/bin/naxus-compiler");
+    build.add("package-build");
+    build.add(stage);
+    build.add(args[4]);
+    build.add(args[6]);
+    if (this.host.command(build, "") != 0) { return 1; }
+    if (this.host.perform("regular", stage + "/proof", "", 0) != 0) { return 1; }
+    let proof = this.files.readText(stage + "/proof");
+    let result = stage + "/result";
+    let reason = this.verify(result, data, request, proof);
+    if (reason != "") { console.log(this.store.mismatch(name + " " + version, reason)); return 1; }
+    return this.deliver(root, args[2], data, request, proof, result);
+  }
+
+  deliver(root: string, url: string, data: List<string>, request: string, proof: string, result: string): int {
+    let name = this.config.get(data, "/name", "");
+    let version = this.config.get(data, "/version", "");
+    let network = url.contains("://");
+    let base = "";
+    if (network) { base = this.remote.connect(this.paths.parent(result) + "/destination", url); }
+    else { base = this.paths.canonical(url); }
+    if (base == "") { console.log("cannot open registry"); return 1; }
+    if (this.identity(base) == "") { console.log("invalid registry"); return 1; }
     let dir = base + "/" + name;
     let dest = dir + "/" + version;
     if (network) { this.files.createDirectory(dir); }
     if (this.host.perform("directory", dir, "", 0) != 0) { console.log("unassigned package", name); return 1; }
     if (this.host.perform("absent", dest, "", 0) != 0) { console.log("version already published", version); return 1; }
-    let src = root + "/src";
-    if ((dir + "/").startsWith(src + "/")) { return 1; }
-    let manifest = root + "/naxus.toml";
-    if (this.paths.canonical(manifest) != manifest) { return 1; }
-    // The task forwards publish's arguments. The compiler handles only
-    // validation, before a staging directory or any output is created.
-    // Legacy data-only packages need no application or module entry.
-    let validate = false;
-    if (this.config.get(data, "/type", "") == "module") { validate = true; }
-    if (this.config.get(data, "/entry", "") != "") { validate = true; }
-    if (this.host.exists(root + "/src/main.nx")) { validate = true; }
-    if (this.host.exists(root + "/main.nx")) { validate = true; }
-    if (validate) {
-      let compiler = this.host.info("sdk", "") + "/bin/naxus-compiler";
-      if (this.host.perform("task", compiler, root, 0) != 0) { return 1; }
-    }
-    let temp = dir + "/package";
-    if (network) { this.files.createDirectory(temp); }
-    else { temp = this.importer.staging(dir); }
-    if (temp == "") { console.log("cannot write registry", name); return 1; }
-    this.importer.copyFile(manifest, temp + "/naxus.toml");
-    let api = temp + "/" + name + ".nxi";
-    let reason = this.interfaceFiles(root, data, temp, name);
-    if (reason != "") {
-      console.log(this.store.mismatch(name + " " + version, reason));
-      return 1;
-    }
-    let binary = this.store.binary(api);
-    if (binary == false) {
-      if (this.host.perform("directory", src, "", 0) != 0) { return 1; }
-      let hash = this.store.digest(src, 0);
-      if (hash == "") { return 1; }
-      this.files.createDirectory(temp + "/src");
-      if (this.importer.copyTree(src, temp + "/src", 0) == false) { return 1; }
-      if (this.store.digest(temp + "/src", 0) != hash) { return 1; }
-    }
-    if (this.host.info("hash", manifest) != this.host.info("hash", temp + "/naxus.toml")) { return 1; }
-    reason = this.store.verifyPair(temp, api, false);
-    if (reason != "") {
-      console.log(this.store.mismatch(name + " " + version, reason));
-      return 1;
-    }
+    if ((dir + "/").startsWith(root + "/src/")) { return 1; }
+    let temp = this.importer.staging(dir);
+    if (temp == "") { return 1; }
+    if (this.packages.copyTree(result, temp, 0, false) == false) { return 1; }
+    let reason = this.verify(temp, data, request, proof);
+    if (reason != "") { console.log(this.store.mismatch(name + " " + version, reason)); return 1; }
     if (network) {
-      if (this.remote.publish(args[2], name, version, temp, binary) == false) {
+      if (this.remote.publish(url, name, version, temp) == false) {
         console.log("registry upload failed", name, version);
         return 1;
       }

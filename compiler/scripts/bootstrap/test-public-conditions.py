@@ -2,6 +2,7 @@
 from hashlib import sha256
 import os
 from pathlib import Path
+from publication_fixture import approve
 import runpy
 import shutil
 import subprocess
@@ -111,7 +112,7 @@ def shipped(sdk, root, lib, api, source):
     else:
         write(store / ".naxus-registry", "availability-test")
         (store / "tickets").mkdir()
-        run(sdk, lib, "publish", "--to", store)
+        run(sdk, lib, *approve(lib, store))
         run(sdk, app, "install", "--registry", store)
     dep = app / ".naxus/packages/tickets/1.0.0"
     assert (dep / "src").exists() == source

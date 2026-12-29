@@ -1,0 +1,76 @@
+import { Host, Manifest, PackageFiles, PackageStore, Publication } from 'tooling';
+import { Files } from '@naxus/io/files';
+import { AnalysisInput } from '../driver/analysis-input.nx';
+import { CompilerDriver } from '../driver/compiler-driver.nx';
+
+// A package request has no destination registry, profile search or cache.
+// ModuleBuild identifies the result of this generation in the request.
+class PackageBuild {
+  constructor(private input: AnalysisInput, private driver: CompilerDriver, private config: Manifest,
+              private host: Host, private files: Files, private packages: PackageFiles,
+              private store: PackageStore, private publication: Publication) {}
+
+  build(stage: string, root: string, options: List<string>): string {
+    if (this.config.get(options, "/type", "") == "") {
+      if (this.config.get(options, "/entry", "") == "") {
+        if (this.host.exists(root + "/main.nx") == false) {
+          if (this.host.exists(root + "/src/main.nx") == false) { return "data"; }
+        }
+      }
+    }
+    let entry = this.input.entry(root, "", "", "build", options);
+    if (entry == "") { return ""; }
+    let sdk = this.host.info("sdk", "");
+    options.add("/mode");
+    options.add("release");
+    options.add("/publication");
+    options.add(stage);
+    let request = new List<string> {};
+    request.add("project");
+    request.add(entry);
+    request.add(sdk);
+    request.add("package-build");
+    if (this.driver.configured(request, sdk + "/packages", 2, options) != 0) { return ""; }
+    return this.config.get(options, "/generated-package", "");
+  }
+
+  run(args: List<string>): int {
+    if (args.length() != 4) { return 2; }
+    let stage = args[1];
+    let root = stage + "/project";
+    let dir = stage + "/result";
+    let options = new List<string> {};
+    if (this.config.read(root, options) == false) { return 1; }
+    if (this.publication.supported(options) == false) { return 1; }
+    if (this.host.perform("absent", dir, "", 0) != 0) { return 1; }
+    if (this.host.perform("absent", stage + "/build", "", 0) != 0) { return 1; }
+    let request = this.publication.request(stage, args[2], args[3], options);
+    if (request == "") { return 1; }
+    let name = this.config.get(options, "/name", "");
+    let kind = this.build(stage, root, options);
+    if (kind == "") { return 1; }
+    if (this.publication.request(stage, args[2], args[3], options) != request) { return 1; }
+    this.files.createDirectory(dir);
+    this.packages.copyFile(root + "/naxus.toml", dir + "/naxus.toml");
+    let api = dir + "/" + name + ".nxi";
+    if (kind != "data") {
+      let generated = stage + "/build/" + name + ".nxi";
+      this.packages.copyFile(generated, api);
+      this.packages.copyFile(generated + ".inputs", api + ".inputs");
+      if (kind == "native") { this.packages.copyFile(generated + ".o", api + ".o"); }
+    }
+    if (kind != "native") {
+      if (this.publication.accepts(options, kind) == false) { return 1; }
+      if (this.host.perform("directory", root + "/src", "", 0) != 0) { return 1; }
+      this.files.createDirectory(dir + "/src");
+      if (this.packages.copyTree(root + "/src", dir + "/src", 0, false) == false) { return 1; }
+      if (this.store.digest(root + "/src", 0) != this.store.digest(dir + "/src", 0)) { return 1; }
+    }
+    let reason = this.store.verifyPair(dir, api);
+    if (reason != "") { console.log(this.store.mismatch(name, reason)); return 1; }
+    let evidence = this.publication.evidence(request, dir, name, kind);
+    if (evidence == "") { return 1; }
+    this.files.writeText(stage + "/proof", evidence);
+    return 0;
+  }
+}

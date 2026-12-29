@@ -1,0 +1,63 @@
+import { Files } from '@naxus/io/files';
+import { Host } from '../native/host.nx';
+import { Manifest } from './manifest.nx';
+import { PackageStore } from './package-store.nx';
+
+// Private handoff between a single compiler child and its caller. This
+// evidence never travels with a package and cannot be supplied by a registry.
+class Publication {
+  constructor(private host: Host, private files: Files, private config: Manifest, private store: PackageStore) {}
+
+  // The development format has one implementation slot. Never silently
+  // drop a declared target or turn an explicit native request into source.
+  supported(data: List<string>): boolean {
+    if (this.config.get(data, "/target", "") == "js") { return false; }
+    if (this.config.get(data, "target.js/src", "") != "") { return false; }
+    return true;
+  }
+
+  accepts(data: List<string>, kind: string): boolean {
+    if (kind == "data") {
+      if (this.config.get(data, "/type", "") != "") { return false; }
+      if (this.config.get(data, "/entry", "") != "") { return false; }
+    }
+    if (kind != "native") {
+      if (this.config.get(data, "target.native/src", "") != "") { return false; }
+      if (this.config.get(data, "/target", "") == "native") { return false; }
+    }
+    return true;
+  }
+
+  request(stage: string, commit: string, run: string, options: List<string>): string {
+    let tree = this.store.digest(stage + "/project", 0);
+    if (tree == "") { return ""; }
+    let name = this.config.get(options, "/name", "");
+    let version = this.config.get(options, "/version", "");
+    let invocation = this.host.info("digest", stage);
+    return commit + " " + run + " " + invocation + " " + name + " " + version + " " + tree;
+  }
+
+  evidence(request: string, dir: string, name: string, kind: string): string {
+    if (request == "") { return ""; }
+    let api = dir + "/" + name + ".nxi";
+    if (this.host.perform("regular", dir + "/naxus.toml", "", 0) != 0) { return ""; }
+    let entries = this.files.list(dir);
+    if (kind == "data") {
+      if (entries.length() != 2) { return ""; }
+      if (this.store.present(api)) { return ""; }
+    } else {
+      if (entries.length() != 4) { return ""; }
+      if (this.host.perform("regular", api, "", 0) != 0) { return ""; }
+      if (this.host.perform("regular", api + ".inputs", "", 0) != 0) { return ""; }
+      if (kind == "native") {
+        if (this.host.perform("regular", api + ".o", "", 0) != 0) { return ""; }
+      } else { if (kind != "source") { return ""; } }
+    }
+    if (kind != "native") {
+      if (this.host.perform("directory", dir + "/src", "", 0) != 0) { return ""; }
+    }
+    let digest = this.store.digest(dir, 0);
+    if (digest == "") { return ""; }
+    return request + " " + kind + " " + digest + this.host.line();
+  }
+}

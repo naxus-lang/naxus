@@ -1,5 +1,6 @@
 """Check complete resolution before Native linking or JavaScript publication."""
 from pathlib import Path
+from publication_fixture import approve
 import os
 import shutil
 import subprocess
@@ -48,12 +49,14 @@ def library(root, registry, name, value, flags):
         f"@Module({{ exports: [{service}] }}) class Library {{}}\n")
     run(author, "build", *flags)
     (registry / name).mkdir(exist_ok=True)
-    run(author, "publish", "--to", registry)
+    run(author, *approve(author, registry))
     package = registry / name / "1.0.0"
     assert not (package / "src").exists()
     record = (package / f"{name}.nxi.inputs").read_text()
     profile = "release O2" if flags else "debug O0"
-    assert f"build {profile}\n" in record, record
+    built = author / "out" / ("release" if flags else "debug") / f"{name}.nxi.inputs"
+    assert f"build {profile}\n" in built.read_text()
+    assert "build release O2\n" in record, record
     if needs:
         assert record.count("dependency link leaf 1.0.0 ") == 1, record
     return package

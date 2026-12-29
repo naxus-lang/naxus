@@ -1,6 +1,7 @@
 """Verify selected package units, the recorded closure and executable reuse."""
 import os
 from pathlib import Path
+from publication_fixture import approve
 import runpy
 import shutil
 import subprocess
@@ -136,7 +137,7 @@ def exercise(root, profile, flags, sdk):
               error="module has no application entry")
     assert "link\t" not in bad.stderr and not (root / "invalid").exists()
     (mirror / "bridge").mkdir()
-    run(author, "publish", "--to", mirror)
+    run(author, *approve(author, mirror))
     library(root, mirror, "right", "", flags)
     app = project(root / "app", "demo", deps + 'bridge="1"\nright="1"\n')
     run(app, "install", "--registry", mirror)

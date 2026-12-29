@@ -1,5 +1,6 @@
 """Observe checked calls and extraction count in an isolated compiler."""
 from pathlib import Path
+from publication_fixture import approve
 import os
 import runpy
 import shutil
@@ -85,7 +86,7 @@ def exercise(root, probe):
         observe(author, "build", *flags)
         assert record.read_bytes() == original and b"dependency link leaf " in original
     (registry / "reader").mkdir()
-    run(author, "publish", "--to", registry)
+    run(author, *approve(author, registry))
     run(app, "install", "--registry", registry)
     for flags in ((), ("--release",)):
         expected = inputs(run(app, "build", *flags))
@@ -109,7 +110,7 @@ def exercise(root, probe):
         "value(): int { return this.n.value(); } }")
     run(lib, "build")
     (registry / "source").mkdir()
-    run(lib, "publish", "--to", registry)
+    run(lib, *approve(lib, registry))
     assert (registry / "source/1.0.0/src/hidden.nx").exists()
     consumer = project(root / "consumer", "demo", '[dependencies]\nsource="1"\n')
     run(consumer, "install", "--registry", registry)

@@ -1,24 +1,17 @@
+import { PackageBuild } from './package-build.nx';
 import { Host } from 'tooling';
 
 import { ProjectCli } from './project-cli.nx';
 
 class Cli {
-  constructor(private host: Host, private project: ProjectCli) {}
+  constructor(private host: Host, private project: ProjectCli, private packages: PackageBuild) {}
 
   run(args: List<string>): int {
     // Compiler strings stay on this thread. Parse jobs use child processes.
     this.host.perform("compiler-text", "", "", 0);
     if (args.length() > 0) {
       let cmd = args[0];
-      // Package manager preflight. Never interpret a destination as a
-      // compiler option or start a build from a publish request.
-      if (cmd == "publish") {
-        if (args.length() != 3) { return 2; }
-        if (args[1] != "--to") { return 2; }
-        let validation = new List<string> {};
-        validation.add("check");
-        return this.project.execute(validation);
-      }
+      if (cmd == "package-build") { return this.packages.run(args); }
       let legacy = false;
       if (args.length() >= 3) {
         if (args[2].startsWith("-") == false) {

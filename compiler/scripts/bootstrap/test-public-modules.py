@@ -1,5 +1,6 @@
 """Exercise public import resolution with the built SDK and a local mirror."""
 from pathlib import Path
+from publication_fixture import approve
 from tempfile import TemporaryDirectory
 import shutil
 import subprocess
@@ -114,7 +115,7 @@ import { Calc } from './calc.nx';
 }""")
     (registry / "maths").mkdir()
     run(lib, "build", "--release")
-    run(lib, "publish", "--to", str(registry))
+    run(lib, *approve(lib, str(registry)))
     app = root / "calculator"
     write(app / "naxus.toml", 'name="demo"\nversion="1"\n[dependencies]\nmaths="1"')
     source = """import { Calc } from 'maths';
@@ -278,13 +279,13 @@ class Bad { constructor(private helper: Helper) {} value(): int { return this.he
         run(lib, "build")
         inventory = lib / "out/debug" / (name + ".nxi.sources")
         inventory.unlink()
-        run(lib, "publish", "--to", registry, error="public definition mismatch")
-        run(lib, "build")
-        write(path, source.replace("2;", "3;"))
-        run(lib, "publish", "--to", registry, error="public definition mismatch")
+        write(path, 'class Bad { value(): int { return "text"; } }')
+        run(lib, *approve(lib, registry), error="expected int result")
         assert not (registry / name / "1.0.0").exists()
-        run(lib, "build")
-        run(lib, "publish", "--to", registry)
+        write(path, source.replace("2;", "3;"))
+        # No explicit rebuild, and the previous inventory is still missing.
+        run(lib, *approve(lib, registry))
+        assert not inventory.exists()
         assert not (registry / name / "1.0.0" / (name + ".nxi.sources")).exists()
         app = root / (name + "-client")
         write(app / "naxus.toml", f'name="client"\nversion="1"\n[dependencies]\n{name}="1"')
@@ -316,7 +317,7 @@ class Reader {
     write(ws / "shop/naxus.toml", 'name="shop"\nversion="1"\n[dependencies]\ntickets="workspace:tickets"')
     (registry / "tickets").mkdir()
     run(lib, "build")
-    run(lib, "publish", "--to", registry)
+    run(lib, *approve(lib, registry))
     api = (registry / "tickets/1.0.0/tickets.nxi").read_text()
     assert "Ticket {" not in api and api.count("// @Available(Api)") == 2, api
     for app, dep in ((ws / "shop", "workspace:tickets"), (root / "shipped", "1")):
@@ -523,7 +524,7 @@ def exercise():
         assert "/catalog/BookService" in text and "value(): int;" in text
         assert "Helper" not in text and "return" not in text and "Available(Cli)" in text
         if version == "1.0.0":
-            run(lib, "publish", "--to", str(registry))
+            run(lib, *approve(lib, str(registry)))
             consumer(root / "before-move", version, registry)
             original = text
             (lib / "src/internal/book-service.nx").unlink()
@@ -536,11 +537,11 @@ def exercise():
     run(ws / "shop", "check")
     write(lib / "src/main.nx", entry)
     moved = lib / "src/other/book-service.nx"
-    write(moved, service.replace("this.helper.value()", "43"))
-    run(lib, "publish", "--to", str(registry), error="public definition mismatch")
+    write(moved, service.replace("this.helper.value()", '"invalid"'))
+    run(lib, *approve(lib, str(registry)), error="expected int result")
     assert not (registry / "books/1.0.1").exists()
     write(moved, service)
-    run(lib, "publish", "--to", str(registry))
+    run(lib, *approve(lib, str(registry)))
     released = registry / "books/1.0.1"
     assert (released / "books.nxi").read_bytes() == definition.read_bytes()
     assert {f.name for f in released.iterdir()} == {
@@ -574,7 +575,7 @@ import { BookService as Catalogue } from 'books/catalog';
     (registry / "public").mkdir()
     run(public, "install", "--registry", str(registry))
     run(public, "build")
-    run(public, "publish", "--to", str(registry))
+    run(public, *approve(public, str(registry)))
     facade = registry / "public/1.0.0"
     assert not (facade / "src").exists()
     assert "/BookService from books/catalog" in (facade / "public.nxi").read_text()

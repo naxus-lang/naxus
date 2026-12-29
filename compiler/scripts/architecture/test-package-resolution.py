@@ -162,6 +162,55 @@ assert "coupled stream requirements" in stream_violations(RUNTIME, combined)
 print("rejected combined SSE and WebSocket selection")
 
 
+def publication(files):
+    pm = "\n".join(files[path] for path in files if path.startswith("tools/pm/"))
+    pm = re.sub(r"(?m)^import [^;]+;", "", pm)
+    registry = files["tools/pm/src/features/registry/registry.nx"]
+    store = files["tooling/src/project/package-store.nx"]
+    assert not re.search(r'interfaceFiles|\.profile\(|/out/|[.](?:sources|compiledSource)\b', pm), "past outputs"
+    assert not re.search(r'\.entry\(|\.nx["\x27]|\bLoader\b|\.allowedInput\(', pm), "source selection"
+    assert "this.compiledSource(" not in store and "if (author)" not in store, "saved inventory"
+    publish = registry.split("  publish(")[1].split("  deliver(")[0]
+    for needle in ("this.commits.checkout(", "this.restore(", "this.graph.resolve(", "this.publication.request(",
+                   "this.host.command(build,", "this.verify(result,", "this.deliver("):
+        assert needle in publish, "approved build"
+        publish = publish.split(needle)[1]
+    assert "this.store.resolved(" in registry, "resolved pins"
+    assert "proof != this.publication.evidence(" in registry, "run binding"
+    assert 'this.publication.supported(data)' in registry, "all targets"
+    for destination in ("this.remote.publish(", 'this.host.perform("swap",'):
+        assert registry.index("this.verify(temp,") < registry.index(destination), "destination verification"
+    assert 'this.host.info("stage", "")' in registry, "fresh output"
+
+
+publication(sources)
+for path, change, reason in [
+    (pm, 'this.interfaceFiles(root);', "past outputs"),
+    (pm, 'this.config.profile(data, "release");', "past outputs"),
+    (pm, 'this.files.readText(api + ".sources");', "past outputs"),
+    (pm, 'this.config.entry(root, data);', "source selection"),
+    ("tooling/src/project/package-store.nx", "this.compiledSource(root, file, old);", "saved inventory"),
+]:
+    try:
+        publication({**sources, path: sources[path] + change})
+    except AssertionError as e:
+        assert str(e) == reason, e
+        print("rejected publication mutation", reason)
+    else:
+        raise AssertionError(change)
+registry = "tools/pm/src/features/registry/registry.nx"
+for needle in ("this.commits.checkout(", "this.restore(", "this.host.command(build,", "this.verify(result,",
+               "this.verify(temp,", "this.store.resolved(", "this.publication.evidence(", "this.publication.supported(data)",
+               'this.host.info("stage", "")'):
+    assert needle in sources[registry]
+    try:
+        publication({**sources, registry: sources[registry].replace(needle, "removed")})
+    except (AssertionError, ValueError):
+        print("rejected publication omission", needle)
+    else:
+        raise AssertionError(needle)
+
+
 # The PM, offline resolver and author must not disagree on the version gate.
 # These are structural checks. Actual SDK inputs are tested by test-native-requirements.
 def distribution(files):
@@ -170,8 +219,8 @@ def distribution(files):
     assert "this.graph.select(" in files["package-resolver"], "acquisition"
     assert "this.select(" in graph.split("  resolveProject(")[1], "pin reuse"
     assert "this.store.verify(" in graph.split("  select(")[1].split("  compatible(")[0], "shared selection"
-    assert "this.store.verifyPair(root, source, true)" in files["registry"], "author"
-    assert "this.store.verifyPair(temp, api, false)" in files["registry"], "stage"
+    assert "this.store.verifyPair(dir, api)" in files["package-build"], "author"
+    assert "this.store.verifyPair(dir, api)" in files["registry"], "stage"
     assert "return this.verify(" in store.split("  verifyPair(")[1].split("  verify(")[0], "shared pair"
     verify = store.split("  verify(")[1].split("  candidates(")[0]
     assert "text.startsWith(this.format.receipt())" in verify, "receipt"
@@ -188,13 +237,14 @@ def distribution(files):
 
 wire = {p.stem: p.read_text() for folder in ("tooling/src/project", "tools/pm/src/features", "compiler/src/source")
         for p in (ROOT / folder).rglob("*.nx") if not p.name.endswith(".test.nx")}
+wire["package-build"] = (ROOT / "compiler/src/cli/package-build.nx").read_text()
 distribution(wire)
 for file, needle, reason in [
     ("package-resolver", "this.graph.select(", "acquisition"),
     ("package-graph", "this.select(", "pin reuse"),
     ("package-graph", "this.store.verify(", "shared selection"),
-    ("registry", "this.store.verifyPair(root, source, true)", "author"),
-    ("registry", "this.store.verifyPair(temp, api, false)", "stage"),
+    ("package-build", "this.store.verifyPair(dir, api)", "author"),
+    ("registry", "this.store.verifyPair(dir, api)", "stage"),
     ("package-store", "return this.verify(", "shared pair"),
     ("package-store", "text.startsWith(this.format.receipt())", "receipt"),
     ("package-store", "this.format.check(", "definition"),

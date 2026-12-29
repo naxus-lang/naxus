@@ -1,6 +1,7 @@
 """Check selected signatures and unfinished calls against physical declarations."""
 import os
 from pathlib import Path
+from publication_fixture import approve
 import runpy
 import shutil
 import signal
@@ -115,7 +116,7 @@ import { Reader as Original } from 'tickets/catalog';
         if project == facade:
             run(sdk, project, "install", "--registry", registry)
             run(sdk, project, "build")
-        run(sdk, project, "publish", "--to", registry)
+        run(sdk, project, *approve(project, registry))
     app = root / "consumer"
     write(app / "naxus.toml", 'name="shop"\nversion="1"\n[dependencies]\ntickets="1"\nfacade="1"\n')
     run(sdk, app, "install", "--registry", registry)

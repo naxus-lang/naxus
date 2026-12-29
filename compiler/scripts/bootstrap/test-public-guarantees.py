@@ -1,6 +1,7 @@
 """Author-side guarantees through the real CLI, package manager, editor and LSP."""
 import os
 from pathlib import Path
+from publication_fixture import approve
 import runpy
 import sys
 from tempfile import TemporaryDirectory
@@ -51,10 +52,13 @@ def rejected(sdk, lib, reason, names, via, store, target="reader"):
     expected = [str(path), str(start["line"] + 1), str(start["character"] + 1)]
     original = snapshot(store)
     diagnostic = None
-    for args in (("check",), ("build",), ("build", "--release"), ("publish", "--to", store),
+    for args in (("check",), ("build",), ("build", "--release"), approve(lib, store),
                  ("editor", path, "diagnostics", 0)):
         result = run(sdk, lib, *args, tool="naxus-editor" if args[0] == "editor" else "naxus", error=reason)
         rows = result.splitlines()[-6:]
+        if args[0] == "publish":
+            assert rows[0].endswith("/registry/project/src/" + path.name), rows
+            rows[0] = str(path)  # The compiler sees the isolated checkout.
         assert rows[:3] == expected and rows[-2:] == ["span", str(len(name))], result
         assert "unavailable " + names + " via " + via in rows[3], result
         if diagnostic is None:
@@ -97,7 +101,7 @@ def seven(sdk, top):
             text = out.read_text()
             assert "// /Reader\n@Available(Api)\nclass Reader" in text and "Ticket {" not in text
             assert ("// declared " if own else "// inherited ") + "@Available(Api)" in text
-            run(sdk, lib, "publish", "--to", store)
+            run(sdk, lib, *approve(lib, store))
             assert (store / "tickets/1.0.0/tickets.nxi").read_bytes() == out.read_bytes()
             run(sdk, lib, "build", "--release")
             before = snapshot(out.parents[1])
@@ -118,7 +122,7 @@ def consumers(sdk, top):
         lib, app, out = inputs(root / "ws", api, body=(fixtures["EXTRA"] if source else "") + reader)
         run(sdk, lib, "build")
         store = registry(root / "registry")
-        run(sdk, lib, "publish", "--to", store)
+        run(sdk, lib, *approve(lib, store))
         target = store / "tickets/1.0.0"
         assert (target / "src").exists() == source
         assert (target / "tickets.nxi.o").exists() != source

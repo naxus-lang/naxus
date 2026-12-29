@@ -2,6 +2,7 @@
 from hashlib import sha256
 import os
 from pathlib import Path
+from publication_fixture import approve
 import signal
 import subprocess
 import sys
@@ -56,7 +57,7 @@ import { Reader as Source } from 'tickets';
 @Module({ exports: [Source] }) class Facade {}""")
             run(sdk, project, "install", "--registry", registry)
         run(sdk, project, "build")
-        run(sdk, project, "publish", "--to", registry)
+        run(sdk, project, *approve(project, registry))
     api = registry / "tickets/1.0.0/tickets.nxi"
     assert api.read_text().count("// @Available(Api)") == 2
     app = root / "shop"

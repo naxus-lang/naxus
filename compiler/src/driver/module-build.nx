@@ -1,3 +1,4 @@
+import { Path } from '@naxus/path/path';
 import { CheckedValue } from '../ir/checked-value.nx';
 import { NativeModule } from './native-module.nx';
 import { Host } from 'tooling';
@@ -8,7 +9,7 @@ import { CheckedModule } from './checked-module.nx';
 
 class ModuleBuild {
   constructor(private nativeModule: NativeModule, private config: Manifest, private store: PackageStore,
-              private output: BuildOutput, private files: Files, private host: Host) {}
+              private paths: Path, private output: BuildOutput, private files: Files, private host: Host) {}
 
   write(checked: CheckedModule, values: List<CheckedValue>, packages: string, options: List<string>): int {
     let mode = this.config.get(options, "/mode", "debug");
@@ -26,8 +27,13 @@ class ModuleBuild {
         }
       }
     }
-    let root = this.config.storage(options);
-    let dir = this.output.profile(options, mode);
+    let publication = this.config.get(options, "/publication", "");
+    let root = publication;
+    let dir = "build";
+    if (publication == "") {
+      root = this.config.storage(options);
+      dir = this.output.profile(options, mode);
+    }
     if (this.output.tree(root, dir, 1) == false) { return 1; }
     let path = root + "/" + dir + "/" + this.config.get(options, "/name", "") + ".nxi";
     if (this.host.perform("absent", path, "", 0) != 0) {
@@ -40,20 +46,30 @@ class ModuleBuild {
     }
     let record = "";
     if (checked.compiled()) {
+      if (checked.count() == 0) { return 1; }
       let inputs = "";
+      let hash = this.host.info("digest", "naxus-module-inputs-v1");
       for (let i = 0; i < checked.count(); i = i + 1) {
         let file = checked.path(i);
         let relative = file.substring(project.length() + 1, file.length());
         if (relative.contains(this.host.line())) { return 1; }
-        if (checked.digest(i) != this.host.info("hash", file)) { return 1; }
-        inputs = inputs + relative + this.host.line();
+        if (this.config.relative(relative) == false) { return 1; }
+        if (this.paths.canonical(file) != file) { return 1; }
+        if (this.host.perform("regular", file, "", 0) != 0) { return 1; }
+        let content = checked.digest(i);
+        if (content == "") { return 1; }
+        if (content != this.host.info("hash", file)) { return 1; }
+        hash = this.host.info("digest", hash + content + relative);
+        if (publication == "") { inputs = inputs + relative + this.host.line(); }
       }
-      let inventory = path + ".sources";
-      if (this.host.perform("absent", inventory, "", 0) != 0) {
-        if (this.host.perform("regular", inventory, "", 0) != 0) { return 1; }
+      if (publication == "") {
+        let inventory = path + ".sources";
+        if (this.host.perform("absent", inventory, "", 0) != 0) {
+          if (this.host.perform("regular", inventory, "", 0) != 0) { return 1; }
+        }
+        this.files.replaceText(inventory, inputs);
       }
-      this.files.replaceText(inventory, inputs);
-      record = this.store.compiledSource(project, path, inputs);
+      record = this.store.compiledRecord(project, path, hash);
       if (record != "") {
         record = this.nativeModule.build(checked.symbols(), values, packages.substring(0, packages.length() - 9), path, record, mode, options);
       }
@@ -67,7 +83,10 @@ class ModuleBuild {
     }
     this.files.replaceText(companion, record);
     if (this.host.perform("remove-write", companion, "", 0) != 0) { return 1; }
-    console.log(path);
+    if (publication != "") {
+      options.add("/generated-package");
+      if (checked.compiled()) { options.add("native"); } else { options.add("source"); }
+    } else { console.log(path); }
     return 0;
   }
 }

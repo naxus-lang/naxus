@@ -118,7 +118,7 @@ class PackageGraph {
     let local = name.substring(name.indexOf("/") + 1, name.length());
     if (this.config.get(data, "/name", "") != local) { errors.add("wrong name " + label); return false; }
     if (this.config.get(data, "/version", "") != version) { errors.add("wrong version " + label); return false; }
-    let reason = this.store.verify(path, path + "/" + local + ".nxi", false, name, state);
+    let reason = this.store.verify(path, path + "/" + local + ".nxi", name, state);
     if (reason != "") {
       errors.add(this.store.mismatch(label, reason));
       return false;
@@ -298,11 +298,18 @@ class PackageGraph {
 
   // Read only the pinned closure. Never enumerate candidates or start pm.
   resolveProject(project: string, options: List<string>, dev: boolean, locate: boolean): boolean {
+    return this.resolveInstalled(project, options, dev, locate, "");
+  }
+
+  // Publication reads the committed lock and copies only matching installed
+  // dependencies into a private depot. Normal resolution uses its own root.
+  resolveInstalled(project: string, options: List<string>, dev: boolean, locate: boolean, depot: string): boolean {
     let state = new List<string> {};
     let sdk = this.config.get(options, "/dependency-sdk", "");
     if (sdk != "") { state.add("/dependency-sdk"); state.add(sdk); }
     if (this.prepare(project, options, dev, state) == false) { return false; }
     let root = this.config.storage(options);
+    if (depot == "") { depot = root; }
     let pins = new List<string> {};
     let errors = new List<string> {};
     let count = 0;
@@ -326,8 +333,8 @@ class PackageGraph {
         if (this.config.get(state, "version/" + name, "") == "") {
           if (count >= 128) { console.log("package count limit"); return false; }
           count = count + 1;
-          if (this.host.perform("tree", root, ".naxus/packages/" + name, 0) != 0) { console.log("invalid package path", name); return false; }
-          if (this.select(name, version, root + "/.naxus/packages/" + name + "/" + version, pin, state, errors) == false) {
+          if (this.host.perform("tree", depot, ".naxus/packages/" + name, 0) != 0) { console.log("invalid package path", name); return false; }
+          if (this.select(name, version, depot + "/.naxus/packages/" + name + "/" + version, pin, state, errors) == false) {
             let message = errors[errors.length() - 1];
             if (message.startsWith("NX2610")) { return this.missing(state, i, options, message, locate); }
             console.log(message);

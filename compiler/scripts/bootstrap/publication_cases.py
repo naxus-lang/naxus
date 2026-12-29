@@ -46,6 +46,111 @@ def snapshot(root):
             for p in root.rglob("*") if p.is_file()}
 
 
+def registered_files(dest, server, version):
+    if server:
+        index = server.data[f"/v1/books/{version}/files"].decode()
+        return {name: server.data["/v1/books/blobs/" + key]
+                for key, name in (row.split() for row in index.splitlines())}
+    return {p.name: p.read_bytes() for p in (dest / "books" / version).iterdir()}
+
+
+def clean_copy(lib, control):
+    shutil.copytree(lib, control, ignore=shutil.ignore_patterns("out", ".git", ".naxus"))
+    return control
+
+
+def wildcard_changes(book, added):
+    extra = added.with_name("extra.nx")
+    other = added.with_name("other.nx")
+    # Each edit has its own commit. A valid rename must also rename the class.
+    return [
+        ("first-member", lambda: extra.write_text("class Extra { value(): int { return 23; } }\n")),
+        ("second-member", lambda: other.write_text("class Other {}\n")),
+        ("rename", lambda: extra.rename(added.with_name("renamed.nx"))),
+        ("delete", other.unlink),
+        ("test", lambda: added.with_suffix(".test.nx").write_text("invalid test only")),
+        ("spec", lambda: added.with_suffix(".spec.nx").write_text("invalid spec only")),
+        ("implementation", lambda: book.write_text(book.read_text().replace("42", "43"))),
+    ]
+
+
+def retained_builds(sdk, lib, version):
+    # A different manifest alone could make a stale receipt look fresh.
+    (lib / "naxus.toml").write_text(f'name="books"\nversion="{version}"\n')
+    for flags in ((), ("--release",)):
+        invoke(sdk, lib, "build", *flags)
+    outputs = snapshot(lib / "out")
+    for profile in ("debug", "release"):
+        assert Path(profile, "books.nxi.o") in outputs
+    return outputs
+
+
+def registry_state(dest, server):
+    if server:
+        return dict(server.data)
+    # Include empty version directories as well as the files and their timestamps.
+    return snapshot(dest), set((dest / "books").iterdir())
+
+
+def check_rejection(sdk, lib, dest, env, server, request, diagnostic, outputs, code=1):
+    previous = registry_state(dest, server)
+    report = invoke(sdk, lib, *request, code=code, env=env)
+    assert diagnostic in report, report
+    assert registry_state(dest, server) == previous, diagnostic
+    assert not subprocess.check_output(["git", "tag"], cwd=lib)
+    assert outputs == snapshot(lib / "out")
+
+
+def reject_stale(sdk, lib, dest, env, server, book, added):
+    retained_builds(sdk, lib, "1.0.0")
+    first = approve(lib, dest, "first")
+    invoke(sdk, lib, *first, env=env)
+    previous = registry_state(dest, server)
+    outputs = retained_builds(sdk, lib, "1.0.1")
+
+    def reject(request, diagnostic, code=1):
+        check_rejection(sdk, lib, dest, env, server, request, diagnostic, outputs, code)
+
+    added.write_text(book.read_text())
+    broken = approve(lib, dest, "duplicate")
+    duplicate = "duplicate\nBook"
+    for project in (lib, clean_copy(lib, lib.with_name(lib.name + "-broken"))):
+        for flags in ((), ("--release",)):
+            report = invoke(sdk, project, "build", *flags, code=1)
+            assert duplicate in report, report
+    reject(("publish", "--to", dest), "--commit", code=2)
+    reject(first, "approved commit")
+    reject(broken, duplicate)
+    added.unlink()
+    # Fixing the working tree cannot rescue the still-broken commit.
+    reject(broken, duplicate)
+    approved = approve(lib, dest, "empty")
+    manifest = lib / "naxus.toml"
+    original = manifest.read_text()
+    manifest.write_text(original.replace("1.0.1", "1.0.9"))
+    reject(approved, "manifest differs")
+    manifest.write_text(original)
+    assert registry_state(dest, server) == previous
+    return outputs
+
+
+def check_publication(lib, control, published, case):
+    release = Path("out/release")
+    receipt = release / "books.nxi.inputs"
+    _, old_manifest, old_inputs, old_api = (lib / receipt).read_bytes().splitlines()[0].split()
+    _, manifest, inputs, api = (control / receipt).read_bytes().splitlines()[0].split()
+    assert (manifest, api) == (old_manifest, old_api), case
+    if case in ("test", "spec"):
+        assert inputs == old_inputs, case
+    else:
+        assert inputs != old_inputs, case
+    artifacts = ("books.nxi", "books.nxi.inputs", "books.nxi.o")
+    assert set(published) == {"naxus.toml", *artifacts}, case
+    assert published["naxus.toml"] == (control / "naxus.toml").read_bytes()
+    for name in artifacts:
+        assert published[name] == (control / release / name).read_bytes(), (case, name)
+
+
 def stale(sdk, root, dest, env, server=None):
     for layout in ("", "src"):
         if server:
@@ -56,68 +161,38 @@ def stale(sdk, root, dest, env, server=None):
             (dest / ".naxus-registry").write_text("fixture\n")
         lib = root / ("lib-" + layout)
         book, added = author(lib, layout)
-        for flags in ((), ("--release",)):
-            invoke(sdk, lib, "build", *flags)
-        first = approve(lib, dest, "first")
-        invoke(sdk, lib, *first, env=env)
-        previous = dict(server.data) if server else snapshot(dest)
-        manifest = lib / "naxus.toml"
-        manifest.write_text(manifest.read_text().replace("1.0.0", "1.0.1"))
-        for flags in ((), ("--release",)):
-            invoke(sdk, lib, "build", *flags)
-        outputs = snapshot(lib / "out")
-        added.write_text(book.read_text())
-        broken = approve(lib, dest, "duplicate")
-        for flags in ((), ("--release",)):
-            invoke(sdk, lib, "build", *flags, code=1)
-        old = invoke(sdk, lib, "publish", "--to", dest, code=2, env=env)
-        assert "--commit" in old
-        assert "approved commit" in invoke(sdk, lib, *first, code=1, env=env)
-        reported = invoke(sdk, lib, *broken, code=1, env=env)
-        assert "Book" in reported, reported
-        assert previous == (server.data if server else snapshot(dest))
-        assert outputs == snapshot(lib / "out")
-        for suffix in ("test", "spec"):
-            added.with_suffix(f".{suffix}.nx").write_text("invalid test only")
-        added.unlink()
-        # A valid first wildcard member gets past a check-only preflight.
-        # The previous build has a different input digest even though its API is identical.
-        extra = added.with_name("extra.nx")
-        extra.write_text("class Extra { value(): int { return 23; } }\n")
-        selected = approve(lib, dest, "addition")
-        approved = manifest.read_text()
-        manifest.write_text(approved.replace("1.0.1", "1.0.9"))
-        assert "manifest differs" in invoke(sdk, lib, *selected, code=1, env=env)
-        assert previous == (server.data if server else snapshot(dest))
-        manifest.write_text(approved)
-        invoke(sdk, lib, *selected, env=env)
-        assert outputs == snapshot(lib / "out")
-        control = root / ("clean-" + layout)
-        shutil.copytree(lib, control, ignore=shutil.ignore_patterns("out", ".git", ".naxus"))
-        invoke(sdk, control, "build", "--release")
-        receipt = Path("out/release/books.nxi.inputs")
-        fresh = (control / receipt).read_bytes().splitlines()[0]
-        assert fresh != (lib / receipt).read_bytes().splitlines()[0]
-        if server:
-            index = server.data["/v1/books/1.0.1/files"].decode()
-            digest, = (r.split()[0] for r in index.splitlines() if r.endswith(" books.nxi.inputs"))
-            published = server.data["/v1/books/blobs/" + digest]
-        else:
-            published = (dest / "books/1.0.1/books.nxi.inputs").read_bytes()
-        assert published.splitlines()[0] == fresh
-        extra.rename(extra.with_name("other.nx"))
-        extra.with_name("other.nx").write_text("class Other {}\n")
-        manifest.write_text(manifest.read_text().replace("1.0.1", "1.0.2"))
-        book.write_text(book.read_text().replace("42", "43"))
-        fixed = approve(lib, dest, "fixed")
-        # A changed working file must never supply the implementation.
-        book.write_text(book.read_text().replace("43", "44"))
-        invoke(sdk, lib, *fixed, env=env)
-        assert outputs == snapshot(lib / "out")
+        outputs = reject_stale(sdk, lib, dest, env, server, book, added)
+        previous = root / ("previous-" + layout)
+        consumer(sdk, previous, dest, 42)
+        pinned = (previous / "naxus.lock").read_bytes()
+        assert b"books 1.0.0 " in pinned
+        for patch, (case, edit) in enumerate(wildcard_changes(book, added), 1):
+            version = f"1.0.{patch}"
+            if patch > 1:
+                outputs = retained_builds(sdk, lib, version)
+            changed = edit()
+            if case == "rename":
+                invalid = approve(lib, dest, "filename-only")
+                check_rejection(sdk, lib, dest, env, server, invalid, "renamed.nx\nRenamed", outputs)
+                changed.write_text(changed.read_text().replace("Extra", "Renamed"))
+            selected = approve(lib, dest, case)
+            control = clean_copy(lib, root / f"clean-{layout}-{case}")
+            invoke(sdk, control, "build", "--release")
+            if case == "implementation":
+                # Old outputs are 42, the approved commit is 43 and the working tree is 44.
+                book.write_text(book.read_text().replace("43", "44"))
+            invoke(sdk, lib, *selected, env=env)
+            assert outputs == snapshot(lib / "out")
+            check_publication(lib, control, registered_files(dest, server, version), case)
+            print("fresh wildcard", layout or "flat", "HTTP" if server else "local", case, version)
+
         assert not subprocess.check_output(["git", "tag"], cwd=lib)
-        consumer(sdk, root / ("client-" + layout), dest, 43)
+        app = root / ("client-" + layout)
+        consumer(sdk, app, dest, 43)
+        assert f"books {version} " in (app / "naxus.lock").read_text()
+        assert invoke(sdk, previous, "run", "--release").strip() == "42"
+        assert (previous / "naxus.lock").read_bytes() == pinned
         assert not list(root.rglob(".naxus-stage-*"))
-        print("fresh wildcard", layout or "flat", "HTTP" if server else "local")
 
 
 # Mutate only the handoff after a successful, unmodified compiler run.

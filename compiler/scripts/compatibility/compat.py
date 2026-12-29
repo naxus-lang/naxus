@@ -100,7 +100,8 @@ RUN = set(IO_ERRORS) | {"examples/compiler-mini/main.nx", "examples/compiler-min
        "examples/enums/main.nx", "helpers/overloads", "helpers/inferred",
        "examples/bench/main.nx", "examples/struct/main.nx", "services/inferred",
        "services/overloaded", "services/record", "ownership/chain", "examples/strings/main.nx",
-       "fixtures/records", "fixtures/graph", "fixtures/graph-alpha2", "fixtures/paths", "examples/io/main.nx",
+       "fixtures/class-parameters", "fixtures/records", "fixtures/graph", "fixtures/graph-alpha2",
+       "fixtures/paths", "examples/io/main.nx",
        "fixtures/js-structs", "fixtures/js-structs-read", "fixtures/js-enums",
        "arrays/valid", "types/condition", "numeric/nan", "numeric/predicates",
        "arrays/dynamic", "numeric/divide", "numeric/double", "numeric/compare", "strings/unicode"}
@@ -331,6 +332,8 @@ WORKSPACE = {
     "examples/web-pg/main.nx": "@Available",
     "examples/store-desktop/main.nx": "search-component.nx\n14\n8\n(",
     "examples/text-editor/main.nx": "extern 専用ファイル名",
+    # Rust expects a class body at the first implements clause.
+    "fixtures/class-parameters": "$DIR/editor.nx\n2\n14\n{",
     "fixtures/graph": "class SourceGraph.locatePublication(): 引数への代入はできません",
     # The Rust compiler supports scalar returns but requires MutRef for field writes.
     "fixtures/js-structs": "$DIR/main.nx\n22\n5\nclass App.change(): 書き込みには MutRef が必要です",

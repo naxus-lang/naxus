@@ -130,6 +130,29 @@ class Compatibility(unittest.TestCase):
         with self.assertRaises(AssertionError):
             probe(dict(legacy, diagnostics=["$DIR/main.nx", "22", "5", "unrelated rejection"]))
 
+    def test_class_parameters_require_dispatch_and_the_legacy_diagnostic(self):
+        name = "fixtures/class-parameters"
+        entry = compat.ROOT / "scripts/bootstrap" / name / "main.nx"
+        self.assertTrue(entry.is_file())
+        self.assertFalse(regression(name, "run-match"))
+        for status in ("compile-match", "false-accept", "runtime-diff", "reject-match"):
+            self.assertTrue(regression(name, status))
+
+        def probe(column):
+            legacy = {"accepted": False, "diagnostics": ["$DIR/editor.nx", "2", column, "{"]}
+            results = [legacy] + [{"accepted": True} for _ in range(3)]
+            expected = dict(exit=0, stdout=b"dirty\nclean\n".hex(), stderr="", files={})
+            wrong = dict(expected, stdout=b"clean\nclean\n".hex())
+            with patch.object(compat, "measure", side_effect=results), \
+                    patch.object(compat, "execute", side_effect=[expected, expected, wrong]):
+                return compat.survey(name, entry, Path("out"), Path("stages"))
+
+        result = probe("14")
+        self.assertEqual(result["reference"], "stage1")
+        self.assertEqual(result["status"], {"debug": "run-match", "release": "runtime-diff"})
+        with self.assertRaises(AssertionError):
+            probe("15")
+
     def test_incomplete_integer_survey(self):
         probes = {"numeric/overflow", "numeric/overflow-magnitude", "numeric/overflow-u64"}
         for missing in probes:

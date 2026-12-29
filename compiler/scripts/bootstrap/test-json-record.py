@@ -30,18 +30,16 @@ class App {
   }
 }
 """
-SERVER = """import { Application } from "@naxus/app/application";
-import { HttpServer } from "@naxus/http/http-server";
+SERVER = """import { ApiApplication } from "@naxus/app";
+import { HttpServer } from "@naxus/http";
 import { DemoController } from "./demo-controller.nx";
-@Application({ imports: [DemoController] })
+@ApiApplication()
 class App {
   constructor(private server: HttpServer) {}
   run() { return this.server.listen(19273); }
 }
 """
-CONTROLLER = """import { Controller } from "@naxus/http/controller";
-import { Get } from "@naxus/http/get";
-import { HttpResponse } from "@naxus/http/http-response";
+CONTROLLER = """import { Controller, Get, HttpResponse } from "@naxus/http";
 import { Labels } from "./labels.nx";
 @Controller("/api")
 class DemoController {
@@ -141,9 +139,7 @@ class App {
     row.write_text(fields)
     app.write_text(SERVER)
     controller = root / "demo-controller.nx"
-    endpoint = """import { Controller } from "@naxus/http/controller";
-import { Post } from "@naxus/http/post";
-import { HttpRequest } from "@naxus/http/http-request";
+    endpoint = """import { Controller, Post, HttpRequest } from "@naxus/http";
 import { Entry } from "./entry.nx";
 @Controller("/test")
 class DemoController {
@@ -200,9 +196,7 @@ class App {
     run(root, cli, "check", ok=False)
     entry.write_text(SERVER)
     controller = root / "demo-controller.nx"
-    read = """import { Controller } from "@naxus/http/controller";
-import { Post } from "@naxus/http/post";
-import { HttpRequest } from "@naxus/http/http-request";
+    read = """import { Controller, Post, HttpRequest } from "@naxus/http";
 import { Box } from "./box.nx";
 @Controller("/api")
 class DemoController {
@@ -261,10 +255,7 @@ class App {
     run(root, cli, "check", ok=False)
     entry.write_text(SERVER)
     controller = root / "demo-controller.nx"
-    update = """import { Controller } from "@naxus/http/controller";
-import { Put } from "@naxus/http/put";
-import { Delete } from "@naxus/http/delete";
-import { HttpRequest } from "@naxus/http/http-request";
+    update = """import { Controller, Put, Delete, HttpRequest } from "@naxus/http";
 import { Box } from "./box.nx";
 @Controller("/api")
 class DemoController {

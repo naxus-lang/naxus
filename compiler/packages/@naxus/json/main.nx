@@ -1,0 +1,6 @@
+import { Module } from '@naxus/app';
+import { JsonInteger } from './json-integer.nx';
+import { JsonIntegerResult } from './json-integer-result.nx';
+
+@Module({ exports: [JsonInteger, JsonIntegerResult] })
+class JsonModule {}

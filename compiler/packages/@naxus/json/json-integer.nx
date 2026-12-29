@@ -1,0 +1,114 @@
+import { JsonIntegerResult } from './json-integer-result.nx';
+
+// Read one complete JSON number in the Unicode scalar range [start, end).
+class JsonInteger {
+  readI32(text: string, start: int, end: int): JsonIntegerResult {
+    let result = this.readI64(text, start, end);
+    if (result.ok == false) { return result; }
+    if (result.value >= -2147483648) {
+      if (result.value <= 2147483647) { return result; }
+    }
+    return new JsonIntegerResult { ok: false, value: 0, error: "range" };
+  }
+
+  readI64(text: string, start: int, end: int): JsonIntegerResult {
+    let invalid = new JsonIntegerResult { ok: false, value: 0, error: "syntax" };
+    if (start < 0) { return invalid; }
+    if (start >= end) { return invalid; }
+    let c = text.codePointAt(start);
+    let negative = c == 45;
+    let begin = start;
+    if (negative) {
+      begin = begin + 1;
+      if (begin == end) { return invalid; }
+      c = text.codePointAt(begin);
+    }
+    // Digit positions exclude the sign and point. Keep only the positions
+    // of the first and last nonzero digits, even for a very long mantissa.
+    let pos = begin;
+    let digits = 0;
+    let whole = -1;
+    let first = -1;
+    let last = -1;
+    let leadingZero = c == 48;
+    let inMantissa = true;
+    for (; inMantissa; ) {
+      if (c == 46) {
+        if (digits == 0) { return invalid; }
+        if (whole >= 0) { return invalid; }
+        whole = digits;
+      } else {
+        if (c < 48) { return invalid; }
+        if (c > 57) { return invalid; }
+        if (c != 48) {
+          if (first < 0) { first = digits; }
+          last = digits;
+        }
+        digits = digits + 1;
+      }
+      pos = pos + 1;
+      inMantissa = pos < end;
+      if (inMantissa) {
+        c = text.codePointAt(pos);
+        if (c == 69) { inMantissa = false; }
+        if (c == 101) { inMantissa = false; }
+      }
+    }
+    if (whole == digits) { return invalid; }
+    if (whole < 0) { whole = digits; }
+    if (leadingZero) { if (whole > 1) { return invalid; } }
+
+    let exponent: i64 = 0;
+    if (pos < end) {
+      pos = pos + 1;
+      if (pos == end) { return invalid; }
+      let sign = text.codePointAt(pos);
+      if (sign == 43) { pos = pos + 1; }
+      if (sign == 45) { pos = pos + 1; }
+      if (pos == end) { return invalid; }
+      for (; pos < end; pos = pos + 1) {
+        let digit = text.codePointAt(pos) - 48;
+        if (digit < 0) { return invalid; }
+        if (digit > 9) { return invalid; }
+        // A larger exponent cannot be cancelled by the mantissa of this
+        // string. Still check every remaining character, including for zero.
+        if (exponent > (9223372036854775807 - i64(digit)) / 10) {
+          exponent = 9223372036854775807;
+        } else {
+          exponent = exponent * 10 + i64(digit);
+        }
+      }
+      if (sign == 45) { exponent = 0 - exponent; }
+    }
+    if (first < 0) { return new JsonIntegerResult { ok: true, value: 0, error: "" }; }
+
+    // The shifted point must lie after the last nonzero digit. Check the
+    // upper bound before adding a positive width to a large exponent.
+    if (exponent < i64(last + 1 - whole)) {
+      return new JsonIntegerResult { ok: false, value: 0, error: "fraction" };
+    }
+    let overflow = new JsonIntegerResult { ok: false, value: 0, error: "range" };
+    let width = i64(whole - first);
+    if (width > 0) { if (exponent > 19 - width) { return overflow; } }
+    width = width + exponent;
+    if (width > 19) { return overflow; }
+
+    // Accumulate negatively so the magnitude of INT64_MIN is never needed.
+    // Division truncates toward zero. Check before multiplying or subtracting.
+    let limit: i64 = -9223372036854775807;
+    if (negative) { limit = limit - 1; }
+    let value: i64 = 0;
+    for (let n = 0; i64(n) < width; n = n + 1) {
+      let digit: i64 = 0;
+      if (n <= last - first) {
+        let index = begin + first + n;
+        if (first + n >= whole) { index = index + 1; }
+        digit = i64(text.codePointAt(index) - 48);
+      }
+      if (value < (limit + digit) / 10) { return overflow; }
+      value = value * 10 - digit;
+    }
+    if (negative == false) { value = 0 - value; }
+    return new JsonIntegerResult { ok: true, value: value, error: "" };
+  }
+}

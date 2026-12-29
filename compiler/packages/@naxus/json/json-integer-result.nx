@@ -1,0 +1,7 @@
+// Only ok distinguishes a valid zero from a failed conversion.
+// The error is a literal, never a slice of the input.
+struct JsonIntegerResult {
+  ok: boolean;
+  value: i64;
+  error: string;
+}

@@ -1,0 +1,56 @@
+import { JsonInteger, JsonIntegerResult } from '@naxus/json';
+
+class IntegerProbe {
+  constructor(private numbers: JsonInteger) {}
+
+  show(result: JsonIntegerResult): void {
+    if (result.ok) {
+      if (result.error != "") { console.log("unexpected error"); }
+      console.log(result.value);
+    } else {
+      if (result.value != 0) { console.log("nonzero failure"); }
+      console.log(result.error);
+    }
+  }
+
+  read(text: string, start: int, end: int): void {
+    let current = this.numbers.readI64(text, start, end);
+    let narrow = this.numbers.readI32(text, start, end);
+    let wide = this.numbers.readI64(text, start, end);
+    if (current.ok) {
+      let n: int = current.value;
+      if (i64(n) != current.value) { console.log("lost int"); }
+    }
+    if (narrow.ok) {
+      let n: i32 = i32(narrow.value);
+      if (i64(n) != narrow.value) { console.log("lost i32"); }
+    }
+    this.show(current);
+    this.show(narrow);
+    this.show(wide);
+  }
+
+  token(text: string): void {
+    this.read(text, 0, text.length());
+    // Offsets count Unicode scalars. The adjacent digits are not part of the token.
+    this.read("𠮷9" + text + "8", 2, 2 + text.length());
+  }
+
+  temporary(suffix: string): JsonIntegerResult {
+    let text = "900719925474" + suffix;
+    return this.numbers.readI64(text, 0, text.length());
+  }
+
+  reuse(): void {
+    let saved = this.temporary("0993");
+    let bad = this.temporary(".25");
+    let zero = this.numbers.readI32("-0", 0, 2);
+    let overflow = this.numbers.readI32("2147483648", 0, 10);
+    let next = this.numbers.readI64("-17", 0, 3);
+    this.show(saved);
+    this.show(bad);
+    this.show(zero);
+    this.show(overflow);
+    this.show(next);
+  }
+}

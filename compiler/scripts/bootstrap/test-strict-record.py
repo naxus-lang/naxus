@@ -1,6 +1,8 @@
-"""Use arbitrary DTO names to exercise strict decode, tree encode and copies."""
+"""Exercise strict records and exact JSON integers on both targets."""
+import csv
 from pathlib import Path
 import runpy
+import shutil
 import sys
 import os
 from tempfile import TemporaryDirectory
@@ -44,9 +46,7 @@ class App {
 '''
 EXPECTED = ["9007199254740993", "1", "1", "2", "updated", "1", "items[0].child.name",
             "n", "number", "1.2300E+2", "s", "string", "123", "big", "number", "9007199254740993"]
-CONTROLLER = '''import { Controller } from "@naxus/http/controller";
-import { Get } from "@naxus/http/get";
-import { HttpResponse } from "@naxus/http/http-response";
+CONTROLLER = '''import { Controller, Get, HttpResponse } from "@naxus/http";
 import { Catalog } from "./catalog.nx";
 import { Entry } from "./entry.nx";
 import { Details } from "./details.nx";
@@ -109,18 +109,49 @@ def check(work, sdk):
     print("JS copies, nullable text, typed parameters, diagnostics, Native nested IR and refusal cases OK")
 
 
-# Feed the same decimal lexemes to the generated JS and the actual Native
-# application decoder. Do not round the expected results through a float.
-INTEGERS = {
-    "0": 0, "-0": 0, "1.0": 1, "1e2": 100, "-12.30e1": -123, "1.20e+1": 12,
-    "9007199254740991": 9007199254740991, "9007199254740992": 9007199254740992,
-    "9007199254740993": 9007199254740993, "9223372036854775807": 9223372036854775807,
-    "-9223372036854775808": -9223372036854775808, "92233720368547758070e-1": 9223372036854775807,
-    "-92233720368547758080e-1": -9223372036854775808, "1" + "0" * 512 + "e-512": 1,
-    "0e99999999999999999": 0, "1.00000000000000001": None, "1.25": None, "1e-400": None,
-    "9223372036854775808": None, "-9223372036854775809": None, "1e999999999999999999": None,
-    "1e-99999999999999999": None, "1.0e": None, "01": None, "0x10": None, "1.": None, '"5"': None,
+# All tokens and expectations are literal text, including the quotes in "5".
+FIXTURE = Path(__file__).with_name("fixtures") / "json-integer"
+with (FIXTURE / "cases.tsv").open(encoding="utf-8") as cases:
+    INTEGERS = list(csv.DictReader(cases, delimiter="\t", quoting=csv.QUOTE_NONE))
+assert len({row["token"] for row in INTEGERS}) == len(INTEGERS) >= 90
+
+
+def integer_module(work, sdk):
+    shutil.copyfile(FIXTURE / "integer-probe.nx", work / "integer-probe.nx")
+    calls = [f"    this.probe.token('{row['token']}');" for row in INTEGERS]
+    invalid = [("", 0, 0), ("1", -1, 1), ("12", 2, 1), ("1", 0, 2),
+               ("1e2", 0, 2), (" 1", 0, 2), ("1 ", 0, 2), ("7", 2, 3),
+               ("--2", 0, 3), ("1e--2", 0, 5), ("1e++2", 0, 5), ("-.5", 0, 3)]
+    calls.extend(f"    this.probe.read('{text}', {start}, {end});" for text, start, end in invalid)
+    (work / "main.nx").write_text('''import { IntegerProbe } from "./integer-probe.nx";
+class App {
+  constructor(private probe: IntegerProbe) {}
+  run() {
+''' + "\n".join(calls) + '''
+    this.probe.reuse();
+    return 0.0;
+  }
 }
+''')
+    columns = ("int_now", "int_after_i32", "i64")
+    for target in ("native", "js"):
+        BASE["project"](work, target)
+        run(work, sdk / "bin/naxus", "check")
+        for profile in ("debug", "release"):
+            run(work, sdk / "bin/naxus", "build", *(["--release"] if profile == "release" else []))
+            out = work / "out" / profile
+            command = [out / "probe"] if target == "native" else ["node", out / "main.mjs"]
+            lines = run(work, *command).stdout.splitlines()
+            index = 0
+            for row in INTEGERS:
+                for source in ("token", "span"):
+                    for column in columns:
+                        assert lines[index] == row[column], (
+                            target, profile, source, row["token"], column, row[column], lines[index])
+                        index += 1
+            assert lines[index:] == ["syntax"] * (len(invalid) * len(columns)) + [
+                "9007199254740993", "fraction", "0", "range", "-17"], (target, profile, lines[index:])
+            print(target, profile, len(INTEGERS), "JSON numbers, spans, target ranges and reuse OK")
 
 
 def integers(work, sdk):
@@ -148,13 +179,14 @@ int main(int argc, char **argv) {
     BASE["project"](work, "js")
     (work / "amount.nx").write_text("struct Amount { number: int; }")
     calls = []
-    inputs = ['{"number":' + token + '}' for token in INTEGERS]
+    inputs = ['{"number":' + row["token"] + '}' for row in INTEGERS]
     for i, raw in enumerate(inputs):
         calls.append(f"""let value{i} = Json.decodeStrict<Amount>('{raw}');
     if (Json.peekDecodeOk()) {{ console.log(value{i}.number); }} else {{ console.log("invalid"); }}""")
     (work / "main.nx").write_text('import { Amount } from "./amount.nx";\nclass App { run() {\n    ' +
                                  "\n    ".join(calls) + "\n    return 0.0;\n  }\n}\n")
-    expected = ["invalid" if v is None else str(v) for v in INTEGERS.values()]
+    expected = ["invalid" if row["int_now"] in ("syntax", "fraction", "range") else row["int_now"]
+                for row in INTEGERS]
     for profile, opt in (("debug", "-O0"), ("release", "-O2")):
         run(work, sdk / "bin/naxus", "build", *(["--release"] if profile == "release" else []))
         module = work / "out" / profile / "main.mjs"
@@ -167,7 +199,10 @@ int main(int argc, char **argv) {
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Enable assertions")
     with TemporaryDirectory() as tmp:
         sdk = Path(sys.argv[1]).resolve()
+        integer_module(Path(tmp).resolve(), sdk)
         check(Path(tmp).resolve(), sdk)
         integers(Path(tmp).resolve(), sdk)

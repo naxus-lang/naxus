@@ -93,34 +93,69 @@ def workspace(binary, root, order, target):
         independent = record(other, opening=True)
         assert len(independent) == 1 and "parse" in independent[0]["message"], trace
         # A watched dependency changes on disk without a notification.
-        # Only the save scan can discover this new error, so waiting for it
+        # Only the save scan can discover this change, so waiting for it
         # cannot accidentally pass by cancelling the save with another edit.
         barrier = root / "barrier/main.nx"
         barrier.parent.mkdir(exist_ok=True)
         barrier.write_text("import { Dep } from './dep.nx'; class App { constructor(private d: Dep) {} run() { return this.d.ok(); } }")
         dependency = barrier.with_name("dep.nx")
-        dependency.write_text("class Dep { ok() { return 0.0; } }")
+        valid = "class Dep { ok() { return 0.0; } }"
+        broken = "class Dep { ok() { return ; }"
+        dependency.write_text(valid)
         assert not record(barrier, opening=True), trace
+
+        def save(text, dep, expected):
+            app.write_text(text)
+            dependency.write_text(dep)
+            client.diagnostics.pop(dependency.as_uri(), None)
+            client.send("textDocument/didSave", dict(textDocument=dict(uri=app.as_uri())))
+            saved = client.wait(dependency, None)
+            if dep == broken:
+                assert len(saved) == 1 and "parse" in saved[0]["message"], saved
+            else:
+                assert not saved, saved
+            trace.append((dependency.as_uri(), None, saved))
+            assert client.diagnostics[app.as_uri()] == expected, trace
+
         error = record(app, 2, BAD)
         assert error == independent and app.read_text() == PROBE, trace
-        app.write_text(BAD)
-        dependency.write_text("class Dep { ok() { return ; }")
-        client.send("textDocument/didSave", dict(textDocument=dict(uri=app.as_uri())))
-        saved = client.wait(dependency, None)
-        assert len(saved) == 1 and "parse" in saved[0]["message"], saved
-        trace.append((dependency.as_uri(), None, saved))
-        assert client.diagnostics[app.as_uri()] == error
+        save(BAD, broken, error)
         assert not record(app, None)
         assert record(app, opening=True) == error
         assert not record(app, 2, PROBE)
         navigation()
-        app.write_text(PROBE)
+
+        # Without a project entry, the document determines the application kind.
+        # HttpServer is public, but only Api may inject it.
+        assert not record(app, 3, API)
+        denied = record(app, 4, CLI)
+        issue, = denied
+        prefix = CLI[:CLI.rindex("HttpServer")]
+        assert issue["message"] == "@Available: unavailable dependency Cli -> @naxus/http/HttpServer", issue
+        assert issue["severity"] == 1 and issue["range"] == dict(
+            start=position(prefix), end=position(prefix + "H")), issue
+        assert app.read_text() == BAD
+        save(CLI, valid, denied)
+        assert not record(app, None)
+        assert record(app, opening=True) == denied
+        assert not record(app, 2, IMPORT)
+        assert not record(app, 3, API)
+        assert app.read_text() == CLI
+        save(API, broken, [])
+        assert not record(app, None)
+        assert not record(app, opening=True)
         assert client.diagnostics[other.as_uri()] == independent
+    app.write_text(PROBE)
     assert [p["uri"] for p in client.notifications].count(other.as_uri()) == 1
     assert all(p["uri"] in {app.as_uri(), other.as_uri(), barrier.as_uri(), dependency.as_uri()}
                for p in client.notifications), client.notifications
-    assert [p["diagnostics"] for p in client.notifications if p["uri"] == app.as_uri()] == [
-        [], error, [], error, []], client.notifications
+    reports = [(p.get("version"), p["diagnostics"]) for p in client.notifications if p["uri"] == app.as_uri()]
+    assert reports == [
+        (1, []), (2, error), (None, []),
+        (1, error), (2, []), (3, []), (4, denied), (None, []),
+        (1, denied), (2, []), (3, []), (None, []),
+        (1, []),
+    ], reports
     return trace
 
 
@@ -132,7 +167,8 @@ def isolation(sdk, root):
         for order in ("AB", "BA", "ABC", "CBA"):
             actual = workspace(binary, root, order, target)
             assert actual == alone, (target, order, actual, alone)
-    print("#50 B/E standalone and AB BA ABC CBA: definitions, ranges, completions, diagnostics and reopen OK")
+    print("#50 B/E standalone and AB BA ABC CBA: definitions, ranges, completions, "
+          "public type availability, diagnostics and reopen OK")
 
 
 def check(sdk, file, valid=True):

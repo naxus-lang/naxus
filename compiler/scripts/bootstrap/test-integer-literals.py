@@ -146,6 +146,9 @@ def verify(sdk, work, target):
             [6, 2**64-1, -1, -1, 2**31, -2**31])
     if target == 'native':
         execute('let a = new Array<u8, 0x10> {}; console.log(a.length(), sizeOf<Array<u32, 0b10>>());', [16, 8])
+        execute('let a = [u8(1), 2, 0xff, 0b11]; console.log(int(a[0]), int(a[1]), int(a[2]), int(a[3]));',
+                [1, 2, 255, 3])
+        reject('let a = [u8(1), 256];', 'integer literal out of range for u8')
     reject('let a = new Array<u8, 0x10001> {};', 'array')
     reject('let a = new Array<u8, 18446744073709551616> {};', 'integer literal')
     print(target, len(valid), 'valid,', errors, 'out-of-range plus inference and conversions passed')

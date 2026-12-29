@@ -748,7 +748,8 @@ class App {
     assert changed.count("freeze i64 4 ") == 1
     right.write_text(body.replace("NAME", "Right").replace("+ 2", "+ 0x04"))
     radix = execute(binary, main, tmp, "radix", 25, "", rt)
-    assert "freeze i64" not in radix
+    # ADR 0048 normalizes both spellings before a method binding is emitted.
+    assert radix == changed
     right.write_text(body.replace("NAME", "Right").replace("+ 2", "+ 2 + 2"))
     multiple = execute(binary, main, tmp, "multiple", 25, "", rt)
     assert "freeze i64" not in multiple

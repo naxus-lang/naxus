@@ -22,8 +22,8 @@ object ArrayLiteral {
   item(j: int): int { return this.items[this.items.length() - j - 1]; }
 
   store(j: int, value: int, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
-    let kind = out[value].typeName;
     if (j == 0) {
+      let kind = out[value].typeName;
       if (kind != "u8") { if (kind != "int") { return syntax.fail(nodes, this.sequence, "unsupported array element"); } }
       this.kind = kind;
       let count = this.items.length();
@@ -32,8 +32,8 @@ object ArrayLiteral {
     if (operators.requireType(value, this.kind, nodes, syntax, out) == false) { return -1; }
     if (out[value].typeName != this.kind) { return syntax.fail(nodes, this.item(j), "mixed array elements"); }
     let sub = operators.emit(out, "int", this.literal.decimal(j), -3, -1);
-    let address = operators.emit(out, kind, "address", this.array, sub);
-    operators.emit(out, kind, "store", address, value);
+    let address = operators.emit(out, this.kind, "address", this.array, sub);
+    operators.emit(out, this.kind, "store", address, value);
     return this.array;
   }
 }

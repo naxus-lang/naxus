@@ -91,6 +91,7 @@ runs:
         for suite in public-guarantees public-conditions public-condition-probe resolved-calls public-modules resolved-dependencies native-requirements retired-requires standalone package-definitions http-responses js-structs js-enums; do
           python3 -B "compiler/scripts/bootstrap/test-$suite.py" "$sdk"
         done
+        python3 -B compiler/scripts/bootstrap/test-reactive.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-static-web.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-native-plan.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-native-plan-probe.py "$sdk"

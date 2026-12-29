@@ -16,9 +16,7 @@ function nxChannel() {
       if (sending) throw new Error("Reentrant notification");
       sending = true;
       try {
-        for (const handler of [...handlers]) {
-          if (handlers.has(handler)) handler(value);
-        }
+        nxDeliver(handlers, value);
       } finally {
         sending = false;
       }

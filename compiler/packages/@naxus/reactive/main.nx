@@ -1,0 +1,6 @@
+import { Module } from '@naxus/app';
+import { ReactiveError } from './reactive-error.nx';
+import { ReactivePolicy } from './reactive-policy.nx';
+
+@Module({ exports: [ReactiveError, ReactivePolicy] })
+class ReactiveModule {}

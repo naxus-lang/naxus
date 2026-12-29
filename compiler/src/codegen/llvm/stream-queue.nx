@@ -1,0 +1,146 @@
+import { LlvmFormat } from './llvm-format.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { ReactivePolicy } from '@naxus/reactive';
+
+// Identical word layout for entry-local storage and a borrowed request
+// buffer. Specialize the four transitions once, not once per next().
+class StreamQueue {
+  constructor(private fmt: LlvmFormat) {}
+
+  failure(): string {
+    let policy = new ReactivePolicy { api: "local" };
+    return "call void @rx.raise(ptr %failed, i64 " + this.fmt.id(policy.overflowCode()) + ") ";
+  }
+
+  fields(): string {
+    return "%limit = load i64, ptr %q %first = getelementptr i64, ptr %q, i64 1 %count = getelementptr i64, ptr %q, i64 2 %closed = getelementptr i64, ptr %q, i64 3 %data = getelementptr i64, ptr %q, i64 4 %n = load i64, ptr %count %head = load i64, ptr %first ";
+  }
+
+  common(): string {
+    let policy = new ReactivePolicy { api: "local" };
+    let complete = "store i64 1, ptr %closed ";
+    if (policy.pending("complete", true) == "discard") { complete = complete + "store i64 0, ptr %count "; }
+    let code = "define internal void @rx.complete(ptr %q) alwaysinline { " + this.fields() + complete + "ret void } ";
+    code = code + "define internal i1 @rx.pending(ptr %q) alwaysinline { %p = getelementptr i64, ptr %q, i64 2 %n = load i64, ptr %p %ready = icmp ne i64 %n, 0 ret i1 %ready } ";
+    code = code + "define internal i64 @rx.shift(ptr %q) alwaysinline { " + this.fields();
+    code = code + "%at = getelementptr i64, ptr %data, i64 %head %item = load i64, ptr %at %len = sub i64 %n, 1 store i64 %len, ptr %count ";
+    return code + this.advance() + "ret i64 %item } ";
+  }
+
+  advance(): string {
+    return "%inc = add i64 %head, 1 %wrap = icmp eq i64 %inc, %limit %next = select i1 %wrap, i64 0, i64 %inc store i64 %next, ptr %first ";
+  }
+
+  operation(step: string): string {
+    if (step == "ignore") { return "ret i1 true "; }
+    if (step == "fail") { return "ret i1 false "; }
+    if (step == "replace") {
+      return "%old = getelementptr i64, ptr %data, i64 %head store i64 %x, ptr %old " + this.advance() + "ret i1 true ";
+    }
+    if (step == "append") {
+      return "%sum = add i64 %head, %n %past = icmp uge i64 %sum, %limit %low = sub i64 %sum, %limit %tail = select i1 %past, i64 %low, i64 %sum %slot = getelementptr i64, ptr %data, i64 %tail store i64 %x, ptr %slot %new = add i64 %n, 1 store i64 %new, ptr %count ret i1 true ";
+    }
+    return "unreachable ";
+  }
+
+  offer(action: string, api: string): string {
+    let policy = new ReactivePolicy { api: api };
+    let code = "define internal i1 @rx.offer." + action + "(ptr %q, i64 %x) alwaysinline { " + this.fields();
+    code = code + "%done = load i64, ptr %closed %open = icmp eq i64 %done, 0 br i1 %open, label %check, label %stop stop: " + this.operation(policy.offer(action, true, false));
+    code = code + "check: %full = icmp eq i64 %n, %limit br i1 %full, label %limitReached, label %space limitReached: ";
+    return code + this.operation(policy.offer(action, false, true)) + "space: " + this.operation(policy.offer(action, false, false)) + "} ";
+  }
+
+  local(action: string): string {
+    let code = this.offer(action, "local");
+    let fail = "store i1 true, ptr %failed ";
+    if (action == "fail") { fail = this.failure(); }
+    code = code + "define internal void @rx.push." + action + "(ptr %q, i64 %x, ptr %failed) alwaysinline { %ok = call i1 @rx.offer." + action + "(ptr %q, i64 %x) br i1 %ok, label %exit, label %error error: " + fail + "br label %exit exit: ret void } ";
+    return code;
+  }
+
+  buffered(value: CheckedValue, id: string, values: List<CheckedValue>, operands: List<string>): string {
+    let callback = values[value.right];
+    let settings = values[callback.right];
+    let capacity = operands[settings.left];
+    let action = value.op.substring(10, value.op.length());
+    let q = "%buffer" + id;
+    let init = "store [4 x i64] [i64 " + capacity + ", i64 0, i64 0, i64 0], ptr " + q + " ";
+    let bind = "%v" + id + " = call ptr @nx_rx_register(ptr " + operands[value.left] + ", ptr " + q + ", ptr null, ptr @rx.push." + action + ", i64 -1, i64 0, ptr @deliver, ptr @rx.flush." + id + ") ";
+    return init + bind + "%ok" + id + " = icmp ne ptr %v" + id + ", null br i1 %ok" + id + ", label %next" + id + ", label %oom next" + id + ": ";
+  }
+
+  // Concurrency one needs only a ring and direct calls. Wider windows
+  // lend their tasks to the same cooperative scheduler as mergeMap.
+  flush(id: string, callback: string, width: string): string {
+    let code = "";
+    if (width != "1") {
+      code = "define internal i64 @rx.job." + id + "(ptr %unused, i64 %x, ptr %failed) { call void @observer" + callback + "(ptr null, i64 %x, ptr %failed) ret i64 0 } ";
+    }
+    code = code + "define internal void @rx.flush." + id + "(ptr %q, i64 %mode, ptr %failed) { entry: %join = icmp eq i64 %mode, 1 br i1 %join, label %init, label %skip skip: ret void init: ";
+    if (width != "1") { code = code + "%group = alloca ptr store ptr null, ptr %group "; }
+    code = code + "br label %test test: %ready = call i1 @rx.pending(ptr %q) br i1 %ready, label %read, label %exit read: %item = call i64 @rx.shift(ptr %q) ";
+    if (width == "1") { code = code + "call void @observer" + callback + "(ptr null, i64 %item, ptr %failed) "; }
+    else { code = code + "call void @nx_tasks_admit(ptr %group, ptr @rx.job." + id + ", ptr @rx.ignore, ptr null, i64 " + width + ", i64 %item, ptr %failed) "; }
+    code = code + "%bad = load i1, ptr %failed br i1 %bad, label %exit, label %test exit: ";
+    if (width != "1") { code = code + "%pending = load ptr, ptr %group call void @nx_tasks_drain(ptr %pending, ptr @rx.ignore, ptr null, ptr %failed) call void @nx_tasks_free(ptr %pending) "; }
+    return code + "ret void } ";
+  }
+
+  storage(limit: string, name: string): string {
+    return name + " = alloca { [4 x i64], [" + limit + " x i64] } ";
+  }
+
+  queue(v: CheckedValue, id: string, name: string, a: string, operands: List<string>, dynamic: boolean): string {
+    if (v.op == "rx:view") { return name + " = getelementptr i8, ptr " + a + ", i64 0 "; }
+    if (v.op == "rx:pending") { return name + " = call i1 @rx.pending(ptr " + a + ") "; }
+    if (v.op == "rx:shift") { return name + " = call i64 @rx.shift(ptr " + a + ") "; }
+    let cap = operands[v.right];
+    let init = "store [4 x i64] [i64 " + cap + ", i64 0, i64 0, i64 0], ptr " + name + " ";
+    if (dynamic == false) { return init; }
+    let action = v.op.substring(10, v.op.length());
+    let bind = "%bridge" + id + " = call ptr @nx_observe(ptr " + a + ", ptr " + name + ", ptr null, ptr @rx.push." + action + ", i64 -1, i64 0) ";
+    return init + bind + "%ok" + id + " = icmp ne ptr %bridge" + id + ", null br i1 %ok" + id + ", label %next" + id + ", label %oom next" + id + ": ";
+  }
+
+  // Use the same static registration order as synchronous sinks. A closed
+  // source stops publishing without changing the ring's unread contents.
+  send(v: CheckedValue, event: CheckedValue, operands: List<string>, id: string, name: string): string {
+    let source = operands[event.left];
+    let same = "%same" + id + " = icmp eq ptr " + source + ", " + operands[v.left] + " ";
+    let open = "%state" + id + " = load ptr, ptr " + source + " %open" + id + " = icmp eq ptr %state" + id + ", null ";
+    let send = "%send" + id + " = and i1 %same" + id + ", %open" + id + " br i1 %send" + id + ", label %push" + id + ", label %after" + id + " push" + id + ": ";
+    let push = "%ok" + id + " = call i1 @rx.offer." + v.op.substring(10, v.op.length()) + "(ptr " + name + ", i64 " + operands[event.right] + ") ";
+    let reject = "%propagate ";
+    if (v.op == "rx:buffer:fail") { reject = "%raise" + id + " raise" + id + ": " + this.failure() + "br label %propagate "; }
+    return same + open + send + push + "br i1 %ok" + id + ", label %after" + id + ", label " + reject + "after" + id + ": ";
+  }
+
+  web(op: string, id: string, a: string, b: string): string {
+    let q = "%queue" + id;
+    let dest = "%v" + id + " = ";
+    let mode = "0";
+    if (op == "offer") { mode = "1"; }
+    if (op == "shift") { mode = "2"; }
+    let borrow = q + " = call ptr @nx_app_queue(ptr %ctx, i64 " + a + ", i64 " + mode + ") ";
+    if (op == "offer") { return borrow + "call void @rx.send(ptr %ctx, ptr " + q + ", i64 " + b + ") "; }
+    if (op == "complete") { return borrow + "call void @rx.complete(ptr " + q + ") "; }
+    if (op == "pending") {
+      return borrow + "%ready" + id + " = call i1 @rx.ready(ptr %ctx, ptr " + q + ") " + dest + "zext i1 %ready" + id + " to i64 ";
+    }
+    return borrow + dest + "call i64 @rx.shift(ptr " + q + ") ";
+  }
+
+  service(action: string): string {
+    let policy = new ReactivePolicy { api: "web" };
+    let cancel = "define void @nx_stream_cancel(ptr %q) { " + this.fields() + "store i64 1, ptr %closed ";
+    if (policy.pending("unsubscribe", true) == "discard") { cancel = cancel + "store i64 0, ptr %count "; }
+    let ready = "define internal i1 @rx.ready(ptr %ctx, ptr %q) alwaysinline { ";
+    if (policy.needsCompletion()) {
+      ready = ready + "%end = getelementptr i64, ptr %q, i64 3 %flag = load i64, ptr %end %done = icmp eq i64 %flag, 1 br i1 %done, label %read, label %stop stop: call void @nx_app_abort(ptr %ctx) unreachable read: ";
+    }
+    ready = ready + "%yes = call i1 @rx.pending(ptr %q) ret i1 %yes } ";
+    let send = "declare ptr @nx_app_queue(ptr, i64, i64) declare void @nx_app_abort(ptr) define internal void @rx.send(ptr %ctx, ptr %q, i64 %x) alwaysinline { %ok = call i1 @rx.offer." + action + "(ptr %q, i64 %x) br i1 %ok, label %done, label %stop stop: call void @nx_app_abort(ptr %ctx) unreachable done: ret void } ";
+    return cancel + "ret void } " + this.common() + this.offer(action, "web") + send + ready;
+  }
+}

@@ -1,5 +1,7 @@
+import { ObserverLifetime } from './observer-lifetime.nx';
 import { BinaryOp } from '../../../ir/binary-op.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { BodyOperators } from '../body-operators.nx';
 import { BodySyntax } from '../body-syntax.nx';
@@ -24,6 +26,24 @@ object StreamLoop {
     let index = this.index;
     if (this.group < 0) {
       if (asynchronous == 0) { return request.done(syntax.fail(nodes, index, "expected async method")); }
+      let input = nodes[index].left;
+      let local = -1;
+      if (nodes[input].kind == NodeKind.Atom) { local = scope.lookup(syntax.word(nodes, input)); }
+      if (local >= 0) {
+        if (out[local].typeName == "Stream:int") {
+          let lifetime = new ObserverLifetime { start: local };
+          if (lifetime.active(local, out) >= 0) { return request.done(syntax.fail(nodes, index, "stream already has an active reader")); }
+          this.group = local;
+          this.stream = operators.loadLocal(local, out);
+          this.start = operators.emit(out, "void", "loop", -1, -1);
+          let ready = operators.emit(out, "boolean", "rx:pending", this.stream, -1);
+          operators.emit(out, "void", "test", this.start, ready);
+          this.slot = operators.emit(out, "int", "local", operators.emit(out, "int", "rx:shift", this.stream, -1), -1);
+          this.saved = scope.size();
+          scope.bind(syntax.word(nodes, index), this.slot);
+          return request.next(EvaluationAction.Block, nodes[nodes[index].right].left, this.depth + 1);
+        }
+      }
       this.group = operators.emit(out, "Task:group", "task:new", 0, -1);
       return request.next(EvaluationAction.Stream, nodes[index].left, this.group);
     }
@@ -39,6 +59,9 @@ object StreamLoop {
       return request.next(EvaluationAction.Block, nodes[nodes[index].right].left, this.depth + 1);
     }
     scope.rewind(this.saved);
+    if (out[this.group].typeName == "Stream:int") {
+      return request.done(operators.emit(out, "void", "repeat", this.start, -1));
+    }
     let streams = new JobExpansion { limit: operators.expansionLimit() };
     let forwarded = streams.forwardStream(out, this.group, this.stream, this.slot);
     if (forwarded >= 0) { return request.done(forwarded); }

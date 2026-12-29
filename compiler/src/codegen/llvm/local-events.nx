@@ -1,35 +1,132 @@
+import { ReactivePolicy } from '@naxus/reactive';
+import { TerminalEvents } from './terminal-events.nx';
+import { StreamQueue } from './stream-queue.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { LlvmFormat } from './llvm-format.nx';
 import { CleanupEmitter } from './cleanup-emitter.nx';
 
 class LocalEvents {
-  constructor(private format: LlvmFormat, private cleanup: CleanupEmitter) {}
+  constructor(private format: LlvmFormat, private cleanup: CleanupEmitter, private ends: TerminalEvents, private queues: StreamQueue) {}
 
-  dispatchHelper(): string {
-    let code = "define internal i1 @deliver(ptr %source, ptr %bound, ptr %slot, ptr %map, ptr %sink, i64 %value, ptr %failed) alwaysinline { entry: ";
-    code = code + "%same = icmp eq ptr %source, %bound %closed = load ptr, ptr %source %open = icmp eq ptr %closed, null %active = and i1 %same, %open ";
-    code = code + "%n = load i64, ptr %slot %live = icmp ne i64 %n, 0 %send = and i1 %active, %live br i1 %send, label %apply, label %skip ";
-    code = code + "apply: %limited = icmp sgt i64 %n, 0 %step = zext i1 %limited to i64 %left = sub i64 %n, %step store i64 %left, ptr %slot ";
-    code = code + "%direct = icmp eq ptr %map, null br i1 %direct, label %notify, label %convert convert: %mapped = call i64 %map(ptr null, i64 %value, ptr %failed) ";
-    code = code + "%bad = load i1, ptr %failed br i1 %bad, label %error, label %notify notify: %event = phi i64 [ %value, %apply ], [ %mapped, %convert ] ";
-    return code + "call void %sink(ptr null, i64 %event, ptr %failed) %failure = load i1, ptr %failed br i1 %failure, label %error, label %skip skip: ret i1 true error: ret i1 false } ";
+  // On a failed drain skip subsequent joins, but still visit and detach
+  // every live slot before releasing the source's backing storage.
+  finish(fn: string, event: string): string {
+    let policy = new ReactivePolicy { api: "owner" };
+    let order = "0";
+    if (policy.reverse(true)) { order = "1"; }
+    let code = "define internal void @" + fn + ".slot(ptr %sub, i64 %unused, ptr %failed) { ";
+    if (policy.flush(event, false)) { code = code + "call void @nx_rx_join(ptr %sub, ptr %failed) "; }
+    code = code + "call void @nx_unsubscribe(ptr %sub) ret void } ";
+    return code + "define internal void @" + fn + "(ptr %src, ptr %failed) alwaysinline { call i32 @nx_rx_visit(ptr %src, i64 0, ptr %failed, ptr @" + fn + ".slot, i32 " + order + ", i32 0) call void @nx_rx_close(ptr %src) ret void } ";
+  }
+
+  dynamic(): string {
+    let policy = new ReactivePolicy { api: "owner" };
+    let reverse = "0";
+    if (policy.reverse(false)) { reverse = "1"; }
+    let halt = "0";
+    if (policy.deliver(true, true, true) == false) { halt = "1"; }
+    let code = "declare i32 @nx_rx_visit(ptr, i64, ptr, ptr, i32, i32) ";
+    let walk = "@nx_rx_visit(ptr %src, i64 %x, ptr %failed, ptr null, i32 " + reverse + ", i32 " + halt + ")";
+    if (reverse == "0") {
+      if (halt == "1") {
+        code = code + "declare i32 @nx_rx_forward(ptr, i64, ptr) ";
+        walk = "@nx_rx_forward(ptr %src, i64 %x, ptr %failed)";
+      }
+    }
+    code = code + "define internal i32 @nx_rx_emit(ptr %src, i64 %x, ptr %failed) alwaysinline { %sent = call i32 " + walk + " ret i32 %sent } ";
+    code = code + "declare ptr @nx_rx_register(ptr, ptr, ptr, ptr, i64, i64, ptr, ptr) ";
+    code = code + "declare void @nx_rx_on_end(ptr, ptr) ";
+    // Prefix of Subscription in naxus_observers.c. The runtime passes
+    // this stable storage directly, including during table growth.
+    code = code + "%rx.slot = type { ptr, i64, ptr, ptr, ptr, i64, ptr } ";
+    code = code + "define internal void @nx_rx_end(ptr %sub, i64 %unused, ptr %state) { %p = getelementptr %rx.slot, ptr %sub, i32 0, i32 6 %hook = load ptr, ptr %p %registered = icmp ne ptr %hook, null ";
+    let enabled = "%registered";
+    if (policy.deliver(true, false, false) == false) {
+      code = code + "%slot = getelementptr %rx.slot, ptr %sub, i32 0, i32 1 %n = load i64, ptr %slot %live = icmp ne i64 %n, 0 %send = and i1 %registered, %live ";
+      enabled = "%send";
+    }
+    code = code + "br i1 " + enabled + ", label %notify, label %done notify: %owner = load ptr, ptr %sub call void %hook(ptr %owner, i64 0, ptr %state) br label %done done: ret void } ";
+    code = code + "declare void @nx_tasks_restart(ptr, ptr, ptr, ptr, i64, ptr) declare void @nx_tasks_admit(ptr, ptr, ptr, ptr, i64, i64, ptr) ";
+    code = code + this.finish("nx_complete", "complete") + this.finish("rx.abort", "error");
+    code = code + "define internal ptr @nx_observe(ptr %src, ptr %owner, ptr %map, ptr %sink, i64 %take, i64 %width) alwaysinline { ";
+    code = code + "%sub = call ptr @nx_rx_register(ptr %src, ptr %owner, ptr %map, ptr %sink, i64 %take, i64 %width, ptr @deliver, ptr null) ret ptr %sub } ";
+    return code + this.dispatchHelper(true);
+  }
+
+  dispatchHelper(dynamic: boolean): string {
+    let policy = new ReactivePolicy { api: "local" };
+    let code = "";
+    let test = "true";
+    let owner = "%slot";
+    if (dynamic) {
+      owner = "%owner";
+      code = "define internal void @rx.schedule(ptr %pending, ptr %map, ptr %sink, ptr %owner, i64 %width, i64 %value, ptr %failed) noinline { ";
+      code = code + "%replace = icmp slt i64 %width, 0 br i1 %replace, label %cancel, label %admit cancel: tail call void @nx_tasks_restart(ptr %pending, ptr %map, ptr %sink, ptr %owner, i64 %value, ptr %failed) ret void admit: tail call void @nx_tasks_admit(ptr %pending, ptr %map, ptr %sink, ptr %owner, i64 %width, i64 %value, ptr %failed) ret void } ";
+      code = code + "define internal void @deliver(ptr %sub, i64 %value, ptr %failed) { entry: %owner = load ptr, ptr %sub ";
+      code = code + "%slot = getelementptr %rx.slot, ptr %sub, i32 0, i32 1 %m = getelementptr %rx.slot, ptr %sub, i32 0, i32 2 %map = load ptr, ptr %m ";
+      code = code + "%s = getelementptr %rx.slot, ptr %sub, i32 0, i32 3 %sink = load ptr, ptr %s %pending = getelementptr %rx.slot, ptr %sub, i32 0, i32 4 ";
+      code = code + "%w = getelementptr %rx.slot, ptr %sub, i32 0, i32 5 %width = load i64, ptr %w ";
+    } else {
+      code = "define internal i1 @deliver(ptr %source, ptr %bound, ptr %slot, ptr %map, ptr %sink, i64 %value, ptr %failed) alwaysinline { entry: ";
+      code = code + "%same = icmp eq ptr %source, %bound ";
+      test = "%same";
+      if (policy.deliver(false, true, false) == false) {
+        code = code + "%closed = load ptr, ptr %source %open = icmp eq ptr %closed, null %active = and i1 %same, %open ";
+        test = "%active";
+      }
+    }
+    code = code + "%n = load i64, ptr %slot ";
+    if (policy.deliver(true, false, false) == false) {
+      code = code + "%live = icmp ne i64 %n, 0 %send = and i1 " + test + ", %live ";
+      test = "%send";
+    }
+    code = code + "br i1 " + test + ", label %apply, label %skip ";
+    code = code + "apply: %limited = icmp sgt i64 %n, 0 br i1 %limited, label %decrement, label %handle decrement: %left = sub i64 %n, 1 store i64 %left, ptr %slot br label %handle handle: ";
+    if (dynamic) {
+      code = code + "%async = icmp ne i64 %width, 0 br i1 %async, label %start, label %sync start: tail call void @rx.schedule(ptr %pending, ptr %map, ptr %sink, ptr %owner, i64 %width, i64 %value, ptr %failed) ret void sync: ";
+    } else { code = code + "br label %sync sync: "; }
+    code = code + "%direct = icmp eq ptr %map, null br i1 %direct, label %notify, label %convert convert: %mapped = call i64 %map(ptr " + owner + ", i64 %value, ptr %failed) ";
+    if (policy.deliver(true, true, true)) { code = code + "br label %notify "; }
+    else { code = code + "%bad = load i1, ptr %failed br i1 %bad, label %error, label %notify "; }
+    code = code + "notify: %event = phi i64 [ %value, %sync ], [ %mapped, %convert ] ";
+    if (dynamic) { code = code + "tail "; }
+    code = code + "call void %sink(ptr " + owner + ", i64 %event, ptr %failed) ";
+    if (dynamic) { return code + "ret void skip: ret void error: ret void } "; }
+    return code + "%failure = load i1, ptr %failed br i1 %failure, label %error, label %skip skip: ret i1 true error: ret i1 false } ";
   }
 
   localEvent(values: List<CheckedValue>, index: int, operands: List<string>): string {
     let event = values[index];
+    if (event.op == "rx:view") { return this.queues.queue(event, this.format.id(index), operands[index], operands[event.left], operands, false); }
+    if (event.op.startsWith("rx:buffer:")) { return this.queues.queue(event, this.format.id(index), operands[index], operands[event.left], operands, false); }
+    if (event.op == "rx:pending") { return this.queues.queue(event, this.format.id(index), operands[index], operands[event.left], operands, false); }
+    if (event.op == "rx:shift") { return this.queues.queue(event, this.format.id(index), operands[index], operands[event.left], operands, false); }
+    if (event.op == "rx:release") { return "store i64 0, ptr " + operands[event.left] + " "; }
     if (event.op == "rx:unsubscribe") { return "store i64 0, ptr " + operands[event.left] + " "; }
-    if (event.op == "rx:complete") { return "store ptr " + operands[event.left] + ", ptr " + operands[event.left] + " "; }
-    if (event.op == "rx:subscribe:global") {
+    let end = false; if (event.op == "rx:complete") { end = true; }
+    if (event.op == "rx:error") { end = true; }
+    if (end) {
+      let notify = this.ends.publish(values, event, operands, this.format.id(index), index);
+      return notify + "store ptr " + operands[event.left] + ", ptr " + operands[event.left] + " ";
+    }
+    if (event.op.startsWith("rx:subscribe:")) {
       let take = "-1";
       for (let j = event.left; values[j].op.startsWith("rx:pipe:"); j = values[j].left) {
         if (values[j].op == "rx:pipe:take") { take = operands[values[values[j].right].left]; }
       }
-      return operands[index] + " = alloca i64 store i64 " + take + ", ptr " + operands[index] + " ";
+      let ticket = operands[index] + " = alloca i64 store i64 " + take + ", ptr " + operands[index] + " ";
+      return ticket + this.ends.attach(values, event, this.format.id(index), operands[index], false);
     }
     if (event.op != "rx:next") { return ""; }
     let ir = "";
-    for (let k = 0; k < index; k = k + 1) {
-      if (values[k].op == "rx:subscribe:global") {
+    let policy = new ReactivePolicy { api: "local" };
+    for (let k = policy.first(index); k >= 0; k = policy.advance(k, index)) {
+      if (values[k].op.startsWith("rx:buffer:")) {
+        let key = this.format.id(index) + "." + this.format.id(k);
+        ir = ir + this.queues.send(values[k], event, operands, key, operands[k]);
+      }
+      if (values[k].op.startsWith("rx:subscribe:")) {
         let source = values[k].left;
         let mapper = "null";
         for (; values[source].op.startsWith("rx:pipe:"); source = values[source].left) {
@@ -37,7 +134,7 @@ class LocalEvents {
         }
         let id = this.format.id(index) + "." + this.format.id(k);
         let args = "ptr " + operands[event.left] + ", ptr " + operands[source] + ", ptr " + operands[k] + ", ptr " + mapper;
-        ir = ir + "%ok" + id + " = call i1 @deliver(" + args + ", ptr @observer" + this.format.id(values[k].right) + ", i64 " + operands[event.right] + ", ptr %failed)" + this.cleanup.guard(id, "propagate");
+        ir = ir + "%ok" + id + " = call i1 @deliver(" + args + ", ptr " + this.ends.next(values, values[k]) + ", i64 " + operands[event.right] + ", ptr %failed)" + this.cleanup.guard(id, "propagate");
       }
     }
     return ir;

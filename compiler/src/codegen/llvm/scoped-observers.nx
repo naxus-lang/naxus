@@ -1,3 +1,4 @@
+import { ReactivePolicy } from '@naxus/reactive';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { LlvmFormat } from './llvm-format.nx';
 
@@ -6,6 +7,28 @@ import { LlvmFormat } from './llvm-format.nx';
 // iteration always follows registration order, even during a callback.
 class ScopedObservers {
   constructor(private format: LlvmFormat) {}
+
+  // A stateless singleton normally uses null as its receiver. Only a
+  // lifecycle owner needs an identity so close() can detach just that
+  // service. Use its close-site service value as the token's stable id.
+  hasOwner(values: List<CheckedValue>): boolean {
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].op == "rx:subscribe:self") { return true; }
+    }
+    return false;
+  }
+
+  owner(values: List<CheckedValue>, index: int): int {
+    for (let j = values.length() - 1; j >= 0; j = j - 1) {
+      if (values[j].op == "rx:detach") {
+        let target = values[j].left;
+        if (values[target].op == "service") {
+          if (values[target].typeName == values[index].typeName) { return target; }
+        }
+      }
+    }
+    return -1;
+  }
 
   capacity(values: List<CheckedValue>): int {
     let entry = 0;
@@ -65,12 +88,15 @@ class ScopedObservers {
     let detach = "define internal void @nx_unbind_owner(ptr %owner) alwaysinline { ";
     // Share the bounded scan across emits, including lifecycle callbacks.
     let send = "define internal i32 @nx_rx_emit(ptr %src, i64 %x, ptr %failed) noinline { %busy = load i1, ptr @sending br i1 %busy, label %nested, label %start nested: ret i32 -1 start: store i1 true, ptr @sending ";
-    for (let i = 0; i < count; i = i + 1) {
+    let policy = new ReactivePolicy { api: "owner" };
+    send = send + "%frontier = load i64, ptr @used ";
+    for (let i = policy.first(count); i >= 0; i = policy.advance(i, count)) {
       let id = this.format.id(i);
       let load = "%p" + id + " = getelementptr %binding, ptr @bindings, i64 " + id + " %q" + id + " = getelementptr %binding, ptr %p" + id + ", i32 0, i32 1 %o" + id + " = load ptr, ptr %p" + id + " %s" + id + " = load ptr, ptr %q" + id + " ";
       detach = detach + load + "%same" + id + " = icmp eq ptr %o" + id + ", %owner %new" + id + " = select i1 %same" + id + ", ptr null, ptr %s" + id + " store ptr %new" + id + ", ptr %q" + id + " ";
+      send = send + "%seen" + id + " = icmp ult i64 " + id + ", %frontier br i1 %seen" + id + ", label %slot" + id + ", label %done slot" + id + ": ";
       send = send + load + "%live" + id + " = icmp ne ptr %s" + id + ", null br i1 %live" + id + ", label %call" + id + ", label %next" + id + " call" + id + ": call void %s" + id + "(ptr %o" + id + ", i64 %x, ptr %failed) %bad" + id + " = load i1, ptr %failed br i1 %bad" + id + ", label %error, label %next" + id + " next" + id + ": ";
     }
-    return code + detach + "ret void } " + send + "store i1 false, ptr @sending ret i32 1 error: store i1 false, ptr @sending ret i32 0 } define internal void @nx_rx_close(ptr %src) { ret void } ";
+    return code + detach + "ret void } " + send + "br label %done done: store i1 false, ptr @sending ret i32 1 error: store i1 false, ptr @sending ret i32 0 } define internal void @nx_rx_close(ptr %src) { ret void } ";
   }
 }

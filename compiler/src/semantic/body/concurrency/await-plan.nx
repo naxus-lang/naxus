@@ -24,6 +24,8 @@ object AwaitPlan {
       let name = syntax.word(nodes, index);
       if (syntax.word(nodes, call.left) != "Task") {
         if (name == "nextAsync") { return request.expr(index); }
+        if (name == "join") { return request.expr(index); }
+        if (name == "unsubscribeAsync") { return request.expr(index); }
         return request.done(syntax.fail(nodes, index, "expected Task"));
       }
       if (name == "yield") {
@@ -42,7 +44,10 @@ object AwaitPlan {
       if (this.remaining == 0) { return request.done(syntax.fail(nodes, index, "empty race")); }
     } else {
       if (this.group < 0) {
-        if (syntax.word(nodes, index) == "nextAsync") { return request.done(value); }
+        if (out[value].op == "rx:join") { return request.done(value); }
+        if (out[value].op == "rx:unsubscribe") { return request.done(value); }
+        if (out[value].op == "rx:next") { return request.done(value); }
+        if (syntax.word(nodes, index) != "sleep") { return request.done(syntax.fail(nodes, index, "expected asynchronous operation")); }
         if (operators.requireType(value, "int", nodes, syntax, out) == false) { return request.done(-1); }
         if (out[value].typeName != "int") { return request.done(syntax.fail(nodes, index, "expected int duration")); }
         return request.done(operators.emit(out, "void", "task:sleep", value, -1));

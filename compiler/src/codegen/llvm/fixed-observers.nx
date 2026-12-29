@@ -1,3 +1,4 @@
+import { ReactivePolicy } from '@naxus/reactive';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { LlvmFormat } from './llvm-format.nx';
@@ -102,6 +103,7 @@ class FixedObservers {
 
   // Mirror the cooperative group's round-robin cursor and swap removal.
   schedule(v: List<CheckedValue>, sub: int, sends: List<int>, end: int, plan: List<int>): boolean {
+    let policy = new ReactivePolicy { api: "local" };
     let pipe = v[v[sub].left];
     let pair = v[pipe.right];
     let width = 1;
@@ -122,7 +124,7 @@ class FixedObservers {
       if (n < sends.length()) {
         at = sends[n];
         limit = width;
-        if (pipe.op == "rx:pipe:switchMap") { live = 0; cursor = 0; }
+        if (policy.replacePending(pipe.op.substring(8, pipe.op.length()))) { live = 0; cursor = 0; }
       }
       for (; live >= limit;) {
         budget = budget - 1;
@@ -245,12 +247,11 @@ class FixedObservers {
     let draining = false; if (v[at].op == "rx:complete") { draining = true; }
     if (draining == false) { if (v[at].op != "rx:next") { return ""; } }
     let code = "";
-    // Admission follows registration order. Completion drains the newest
-    // subscription first, without reversing jobs inside a subscription.
+    let policy = new ReactivePolicy { api: "local" };
     let prior = -1;
-    for (let j = 0; j < plan.length(); j = j + 3) {
-      let pos = j;
-      if (draining) { pos = plan.length() - 3 - j; }
+    let count = plan.length() / 3;
+    for (let j = policy.first(count); j >= 0; j = policy.advance(j, count)) {
+      let pos = policy.position(j, count, draining) * 3;
       let sub = plan[pos + 1];
       if (prior != sub) {
         prior = sub;
@@ -261,6 +262,7 @@ class FixedObservers {
               let mapper = v[v[v[sub].left].right].left;
               let id = this.format.id(k);
               code = code + "%mapped" + id + " = call i64 @observer" + this.format.id(mapper) + "(ptr null, i64 " + operands[input] + ", ptr %failed) ";
+              code = code + "%mapFailed" + id + " = load i1, ptr %failed br i1 %mapFailed" + id + ", label %propagate, label %mappedOk" + id + " mappedOk" + id + ": ";
               code = code + "call void @observer" + this.format.id(v[sub].right) + "(ptr null, i64 %mapped" + id + ", ptr %failed) %okrx" + id + " = load i1, ptr %failed br i1 %okrx" + id + ", label %propagate, label %rx" + id + " rx" + id + ": ";
             }
           }

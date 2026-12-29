@@ -1,0 +1,107 @@
+// Specialize the finite choices at the registration site. No allocation,
+// transport, compiler IR or machine types are needed to decide delivery.
+object ReactivePolicy {
+  private api: string;
+  overflow(name: string, stream: boolean): string {
+    if (name == "DropOldest") { return "replace"; }
+    if (this.api == "web") { return ""; }
+    if (name == "DropNewest") { return "ignore"; }
+    if (name == "Latest") { return "latest"; }
+    if (name == "") { return "fail"; }
+    if (name == "Error") { return "fail"; }
+    if (name == "Wait") { if (stream == false) { return "wait"; } }
+    return "";
+  }
+
+  overflowCode(): int { return 1; }
+
+  capacity(action: string, requested: int): int {
+    if (requested < 1) { return 0; }
+    if (requested > 1024) { return 0; }
+    if (action == "latest") { return 1; }
+    return requested;
+  }
+
+  offer(action: string, closed: boolean, full: boolean): string {
+    if (closed) {
+      if (this.api == "web") { return "fail"; }
+      return "ignore";
+    }
+    if (full == false) { return "append"; }
+    if (action == "latest") { return "replace"; }
+    // Wait is statically restricted to awaited sends. The preceding
+    // send must already have made space before another can be admitted.
+    if (action == "wait") { return "fail"; }
+    return action;
+  }
+
+  // A request hands the completed queue to the response body. A local
+  // reader can instead consume the current prefix and resume later.
+  needsCompletion(): boolean {
+    if (this.api == "web") { return true; }
+    return false;
+  }
+
+  // A pull stream retains the unread tail. An async sink drains it on
+  // join or completion. Cancellation never delivers a pending result.
+  pending(event: string, stream: boolean): string {
+    if (event == "unsubscribe") { return "discard"; }
+    if (event == "error") { return "discard"; }
+    if (stream) { return "retain"; }
+    return "drain";
+  }
+
+  // First termination wins. A later subscriber sees the recorded
+  // terminal event once. A failure without a handler escapes the send.
+  terminal(ended: boolean, subscribing: boolean): string {
+    if (ended) {
+      if (subscribing) { return "replay"; }
+      return "ignore";
+    }
+    if (subscribing) { return "attach"; }
+    return "publish";
+  }
+
+  propagate(error: boolean, handled: boolean): boolean {
+    if (handled) { return false; }
+    return error;
+  }
+
+  // All backends specialize the same predicates. Evaluating the three
+  // independent vetoes at compile time keeps the hot path branch-only.
+  deliver(open: boolean, attached: boolean, failed: boolean): boolean {
+    if (failed) { return false; }
+    if (open == false) { return false; }
+    return attached;
+  }
+
+  // Snapshot the registration frontier, never the live status of a slot.
+  first(count: int): int {
+    if (count == 0) { return -1; }
+    return 0;
+  }
+
+  advance(current: int, count: int): int {
+    let next = current + 1;
+    if (next >= count) { return -1; }
+    return next;
+  }
+
+  // Cooperative operators finish pending groups in stack order. The
+  // completion order within each group belongs to the task scheduler.
+  reverse(finishing: boolean): boolean { return finishing; }
+
+  position(index: int, count: int, finishing: boolean): int {
+    if (this.reverse(finishing)) { return count - 1 - index; }
+    return index;
+  }
+
+  // A stream reader may consume a prefix and resume later. A buffered
+  // handler is driven by nextAsync, join or completion.
+  flush(event: string, stream: boolean): boolean {
+    if (this.pending(event, stream) == "drain") { return true; }
+    return false;
+  }
+
+  replacePending(operator: string): boolean { if (operator == "switchMap") { return true; } return false; }
+}

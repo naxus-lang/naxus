@@ -43,6 +43,9 @@ def listener(work, sdk, release, web, streams=False):
         for op in required:
             assert "call i64 @nx_app_" + op + "(" in ir, op
         assert "@nx_app_match(" not in ir and "@nx_http_fields = constant" in ir
+        if streams:
+            assert "@rx.offer.replace(" in ir and "@nx_stream_cancel" in ir
+            assert "@rx.shift(" in ir and "@rx.complete(" in ir
         symbols = subprocess.check_output(["nm", dest / "naxus"], text=True)
         for obsolete in ("_nx_sse_event", "_nx_ws_start", "_naxus_http_parse_query", "_nx_app_match"):
             assert obsolete not in symbols, obsolete
@@ -135,9 +138,11 @@ def observe(sdk):
     runtime = sdk / "runtime"
     service = runtime / "naxus_service_queue.c"
     change(service, "q->previous = c->subscriptions;", 'fprintf(stderr, "subscribe\\n"); q->previous = c->subscriptions;')
-    change(service, "q->count = 0;", 'fprintf(stderr, "cancel %zu\\n", q->count); q->count = 0;')
-    change(service, "Word n = q->data", 'fprintf(stderr, "shift\\n"); Word n = q->data')
-    change(service, "q->data[(q->first", 'fprintf(stderr, "notify\\n"); q->data[(q->first')
+    change(service, "nx_stream_cancel(q->words);",
+           'fprintf(stderr, "cancel %zu\\n", (size_t)q->words[2]); nx_stream_cancel(q->words); '
+           'if (!q->words[3] || q->words[2]) abort();')
+    change(service, "return ((Queue *)handle)->words;",
+           'if (access == 1) fprintf(stderr, "notify\\n"); if (access == 2) fprintf(stderr, "shift\\n"); return ((Queue *)handle)->words;')
     app = runtime / "naxus_application.c"
     change(app, "    if (c->unsubscribe) {", "    void *queue = c->subscriptions;\n    if (c->unsubscribe) {")
     change(app, "        a->drop(a->ptr);", '        int done = a->ptr == queue; a->drop(a->ptr); if (done) { queue = NULL; fprintf(stderr, "released\\n"); }')

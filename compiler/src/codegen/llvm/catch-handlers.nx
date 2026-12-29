@@ -19,7 +19,9 @@ object CatchHandlers {
         this.handlers = this.handlers + "call void @naxus_console_log_string(ptr %msg) call void @naxus_console_log_string(ptr %path) ";
       } else {
         this.handlers = this.handlers + "catch" + id + ": ";
-        if (op != "catch:DecimalError") { this.handlers = this.handlers + "call void @naxus_console_log_string(ptr %phase) "; }
+        if (op != "catch:DecimalError") {
+          if (op != "catch:ReactiveError") { this.handlers = this.handlers + "call void @naxus_console_log_string(ptr %phase) "; }
+        }
         this.handlers = this.handlers + "call void @naxus_console_log_int(i64 %offset) ";
       }
       this.handlers = this.handlers + "%result" + id + " = fptosi double " + value.typeName + " to i32 store i32 %result" + id + ", ptr %code br label %handled ";

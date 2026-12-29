@@ -1,6 +1,7 @@
-// Ownership and asynchronous admission for generated integer observers.
-// Dispatch and subscription order are provided by the shared reactive runtime.
+// Storage for self-hosted observer tickets and suspended task groups.
+// The generated delivery function owns admission, mapping and sink selection.
 #include "naxus_thread_slot.h"
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 
@@ -11,43 +12,39 @@ typedef int64_t (*Map)(void *, int64_t, void *);
 typedef void (*Sink)(void *, int64_t, void *);
 extern int nx_rx_bind(Source **, Ticket **, void *, Sink);
 extern void nx_rx_detach(Ticket **);
-extern int nx_rx_emit(Source **, int64_t, void *);
-extern void nx_rx_close(Source **);
-extern void nx_tasks_admit(Group **, Map, Sink, void *, int64_t, int64_t, void *);
 extern void nx_tasks_drain(Group *, Sink, void *, void *);
-extern void nx_tasks_free(Group *);
+extern void nx_tasks_discard(Group **);
 
+// The prefix through finish is %rx.slot in LocalEvents. A registration
+// has either terminal notifications or a queue, never both. Its generated
+// finish hook distinguishes terminal notification (0) from joining (1).
 typedef struct Subscription {
-  Source **source;
-  Ticket *ticket;
   void *owner;
+  int64_t remaining;
   Map map;
   Sink sink;
-  int64_t remaining, width;
   Group *pending;
+  int64_t width;
+  Sink finish;
+  Ticket *ticket;
   struct Subscription *next;
 } Subscription;
 
+_Static_assert(offsetof(Subscription, remaining) == sizeof(void *) &&
+               offsetof(Subscription, map) == sizeof(void *) + sizeof(int64_t) &&
+               offsetof(Subscription, width) == 4 * sizeof(void *) + sizeof(int64_t) &&
+               offsetof(Subscription, finish) == 4 * sizeof(void *) + 2 * sizeof(int64_t),
+               "unexpected observer layout");
+
 NX_THREAD_SLOT head;
 
-static void accept(void *ctx, int64_t n, void *failed) {
-  Subscription *s = ctx;
-  if (!s->remaining) return;
-  if (s->remaining > 0) s->remaining--;
-  if (s->width) {
-    nx_tasks_admit(&s->pending, s->map, s->sink, s->owner, s->width, n, failed);
-    return;
-  }
-  if (s->map) n = s->map(s->owner, n, failed);
-  if (!*(unsigned char *)failed) s->sink(s->owner, n, failed);
-}
-
-void *nx_observe(Source **source, void *owner, Map map, Sink sink,
-                 int64_t take, int64_t width) {
+void *nx_rx_register(Source **source, void *owner, Map map, Sink sink,
+                     int64_t take, int64_t width, Sink deliver, Sink finish) {
   Subscription *s = calloc(1, sizeof *s);
   if (!s) return NULL;
-  *s = (Subscription){source, NULL, owner, map, sink, take, width, NULL, nx_slot_get(&head)};
-  if (!nx_rx_bind(source, &s->ticket, s, accept)) {
+  *s = (Subscription){owner ? owner : &s->remaining, take, map, sink, NULL,
+                      width, finish, NULL, nx_slot_get(&head)};
+  if (!nx_rx_bind(source, &s->ticket, s, deliver)) {
     free(s);
     return NULL;
   }
@@ -55,24 +52,43 @@ void *nx_observe(Source **source, void *owner, Map map, Sink sink,
   return s;
 }
 
+void nx_rx_on_end(Subscription *s, Sink terminal) {
+  s->finish = terminal;
+}
+
 void nx_unsubscribe(Subscription *s) {
   nx_rx_detach(&s->ticket);
-  nx_tasks_free(s->pending);
-  s->pending = NULL;
+  nx_tasks_discard(&s->pending);
+  s->finish = NULL;
+  s->owner = NULL;
+}
+
+// An explicit unsubscribe leaves a reusable handle. The last lexical
+// owner also releases that handle, so a loop retains no dead tickets.
+void nx_rx_release(Subscription *s) {
+  Subscription *first = nx_slot_get(&head);
+  Subscription **p = &first;
+  while (*p && *p != s) p = &(*p)->next;
+  if (!*p) return;
+  *p = s->next;
+  nx_slot_set(&head, first);
+  nx_unsubscribe(s);
+  free(s);
 }
 
 void nx_unbind_owner(void *owner) {
-  for (Subscription *s = nx_slot_get(&head); s; s = s->next)
-    if (s->owner == owner) nx_unsubscribe(s);
+  Subscription *s = nx_slot_get(&head);
+  while (s) {
+    Subscription *next = s->next;
+    if (s->owner == owner) nx_rx_release(s);
+    s = next;
+  }
 }
 
-void nx_complete(Source **source, void *failed) {
-  for (Subscription *s = nx_slot_get(&head); s; s = s->next) {
-    if (s->source != source) continue;
-    nx_tasks_drain(s->pending, s->sink, s->owner, failed);
-    nx_unsubscribe(s);
-  }
-  nx_rx_close(source);
+void nx_rx_join(Subscription *s, void *failed) {
+  if (!s->ticket || *(unsigned char *)failed) return;
+  if (s->finish) s->finish(s->owner, 1, failed);
+  nx_tasks_drain(s->pending, s->sink, s->owner, failed);
 }
 
 void nx_observers_free(void) {

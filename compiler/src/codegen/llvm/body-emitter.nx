@@ -1,4 +1,6 @@
 import { ExternalPolicy } from './external-policy.nx';
+import { TerminalEvents } from './terminal-events.nx';
+import { StreamQueue } from './stream-queue.nx';
 import { MethodOutput } from './method-output.nx';
 import { ModuleHeader } from './module-header.nx';
 import { CatchHandlers } from './catch-handlers.nx';
@@ -28,7 +30,7 @@ import { EventGroup } from './event-group.nx';
 import { EventStep } from './event-step.nx';
 
 class BodyEmitter {
-  constructor(private preamble: ModuleHeader, private storage: SlotEmitter, private functions: FunctionEmitter, private eligibility: BodyEligibility, private locals: LocalValues, private loops: LoopHints, private fixed: FixedObservers, private scoped: ScopedObservers, private foreign: ForeignEmitter, private json: JsonDecoder, private records: RecordEmitter, private literals: Literals, private format: LlvmFormat, private runtime: RuntimeDeclarations, private cleanup: CleanupEmitter, private instructions: InstructionEmitter, private writer: ModuleWriter, private events: LocalEvents, private preparation: BodyPreparation, private timers: TimerEvents, private groups: EventGroup, private step: EventStep) {}
+  constructor(private preamble: ModuleHeader, private storage: SlotEmitter, private functions: FunctionEmitter, private eligibility: BodyEligibility, private locals: LocalValues, private loops: LoopHints, private fixed: FixedObservers, private scoped: ScopedObservers, private foreign: ForeignEmitter, private json: JsonDecoder, private records: RecordEmitter, private literals: Literals, private format: LlvmFormat, private runtime: RuntimeDeclarations, private cleanup: CleanupEmitter, private instructions: InstructionEmitter, private writer: ModuleWriter, private events: LocalEvents, private preparation: BodyPreparation, private timers: TimerEvents, private groups: EventGroup, private step: EventStep, private ends: TerminalEvents, private queues: StreamQueue) {}
 
   emit(values: List<CheckedValue>, root: int): string {
     return this.instrumented(values, root, false);
@@ -147,6 +149,11 @@ class BodyEmitter {
     let batch = false;
     let observers = false;
     let localRx = false;
+    let serviceChecked = false;
+    let ownedReceivers = false;
+    let buffers = "";
+    let wideBuffer = false;
+    let reactiveError = false;
     let initialState = "";
     let plan = new List<int> {};
     let scheduled = false;
@@ -228,7 +235,21 @@ class BodyEmitter {
           if (op == "false") { general = false; }
         }
         if (op == "self") { name = "%self"; general = false; }
-        if (op == "service") { name = "null"; general = false; }
+        if (op == "service") {
+          name = "null";
+          general = false;
+          if (serviceChecked == false) {
+            ownedReceivers = this.scoped.hasOwner(values);
+            serviceChecked = true;
+          }
+          if (ownedReceivers) {
+            let identity = this.scoped.owner(values, i);
+            if (identity >= 0) {
+              name = "@rx.owner." + this.format.id(identity);
+              if (identity == i) { definitions = definitions + name + " = internal global i8 0 "; }
+            }
+          }
+        }
         if (op.startsWith("library:")) {
           general = false;
           let symbol = op.substring(8, op.length());
@@ -429,14 +450,50 @@ class BodyEmitter {
         if (op.startsWith("rx:")) {
           if (observers == false) { localRx = this.eligibility.localObservers(values); }
           observers = true; fallible = true; objects = true; }
+        let queued = op.startsWith("rx:queued:");
+        if (queued) {
+          let callback = values[value.right];
+          let settings = values[callback.right];
+          let width = operands[settings.right];
+          frame.entrySlot(this.queues.storage(operands[settings.left], "%buffer" + id));
+          definitions = definitions + this.queues.flush(id, this.format.id(callback.left), width);
+          if (width != "1") { wideBuffer = true; tasks = true; }
+        }
+        let ring = queued;
+        if (op.startsWith("rx:buffer:")) {
+          frame.entrySlot(this.queues.storage(operands[value.right], name));
+          ring = true;
+        }
+        if (ring) {
+          let action = op.substring(10, op.length());
+          if (buffers == "") { definitions = definitions + this.queues.common(); }
+          if (buffers.contains("|" + action + "|") == false) {
+            definitions = definitions + this.queues.local(action);
+            buffers = buffers + "|" + action + "|";
+          }
+        }
+        if (op == "rx:error") { reactiveError = true; }
+        if (op == "rx:buffer:fail") { reactiveError = true; }
+        if (op == "rx:queued:fail") { reactiveError = true; }
+        if (op == "rx:subscribe:terminal") { definitions = definitions + this.ends.definition(values, value, id); }
         if (op == "rx:source") {
+          frame.entrySlot(this.ends.storage(values, i));
           frame.entrySlot(name + " = alloca ptr store ptr null, ptr " + name + " ");
           if (scheduled == false) { if (localRx == false) { frame.entryRelease("call void @nx_rx_close(ptr " + name + ") "); } }
         }
-        if (op == "rx:input") { name = "%event"; }
+        if (op == "rx:input") {
+          name = "%event";
+          if (value.typeName == "ReactiveError") {
+            header = header + this.format.row(rows, value.typeName, 1);
+            name = "%reason";
+          }
+        }
         if (op == "rx:callback") {
           let ty = this.format.typeName(value.typeName, rows);
           let callback = "define internal " + ty + " @observer" + id + "(ptr %self, i64 %event, ptr %failed) { entry: ";
+          if (values[value.left].typeName == "ReactiveError") {
+            callback = callback + "%reason = insertvalue " + this.format.typeName("ReactiveError", rows) + " zeroinitializer, i64 %event, 0 ";
+          }
           for (let n = value.left + 1; n < i; n = n + 1) {
             callback = callback + this.instructions.instruction(values, n, operands, rows, dropFields);
           }
@@ -713,8 +770,12 @@ class BodyEmitter {
       header = header + this.instructions.threadRuntime(batch);
       frame.entrySlot("%thread.state = alloca [5 x i64] store [5 x i64] zeroinitializer, ptr %thread.state ");
     }
+    if (reactiveError) { definitions = definitions + this.ends.failure(values); }
+    if (wideBuffer) {
+      definitions = definitions + "define internal void @rx.ignore(ptr %owner, i64 %x, ptr %failed) { ret void } declare void @nx_tasks_drain(ptr, ptr, ptr, ptr) ";
+    }
     if (scheduled) { observers = false; }
-    if (localRx) { definitions = definitions + this.events.dispatchHelper(); observers = false; }
+    if (localRx) { definitions = definitions + this.events.dispatchHelper(false); observers = false; }
     if (observers) {
       if (capacity > 0) {
         definitions = definitions + this.scoped.helpers(capacity);
@@ -723,7 +784,8 @@ class BodyEmitter {
       }
     }
     if (observers) {
-      header = header + "declare ptr @nx_observe(ptr, ptr, ptr, ptr, i64, i64) declare i32 @nx_rx_emit(ptr, i64, ptr) declare void @nx_rx_close(ptr) declare void @nx_complete(ptr, ptr) declare void @nx_unsubscribe(ptr) declare void @nx_unbind_owner(ptr) declare void @nx_observers_free() ";
+      definitions = definitions + this.events.dynamic();
+      header = header + "declare void @nx_rx_close(ptr) declare void @nx_rx_join(ptr, ptr) declare void @nx_unsubscribe(ptr) declare void @nx_rx_release(ptr) declare void @nx_unbind_owner(ptr) declare void @nx_observers_free() ";
       frame.prepend("call void @nx_observers_free() ", "");
     }
     header = header + this.preamble.runtimeHeader(regions, tasks, comparison, io);

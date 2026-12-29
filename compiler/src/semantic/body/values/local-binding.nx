@@ -1,3 +1,4 @@
+import { ObserverLifetime } from '../concurrency/observer-lifetime.nx';
 import { Member } from '../member.nx';
 import { BodySyntax } from '../body-syntax.nx';
 import { BodyOperators } from '../body-operators.nx';
@@ -42,6 +43,18 @@ object LocalBinding {
     if (kind.startsWith("Object:")) {
       if (table.member(members, "class:argument", kind) >= 0) {
         if (op == "load") { return scope.bind(name, out[value].left); }
+      }
+    }
+    if (kind == "Stream:int") {
+      if (op.startsWith("rx:buffer:") == false) { return syntax.fail(nodes, index, "stream already has a reader"); }
+      return scope.declare(name, ops.emit(out, kind, "local", value, -1), index);
+    }
+    if (kind == "Subscription:int") {
+      if (op == "rx:subscribe:self") { return syntax.fail(nodes, index, "subscription is bound to this"); }
+      if (op == "load") {
+        let lifetime = new ObserverLifetime { start: out[value].left };
+        if (lifetime.nested(out)) { return syntax.fail(nodes, index, "cannot move subscription into a child block"); }
+        return scope.move(out[value].left, name);
       }
     }
     if (op.startsWith("rx:pipe:")) { return scope.bind(name, value); }

@@ -1,19 +1,32 @@
+import { ReactivePolicy } from '@naxus/reactive';
+import { TerminalEvents } from './terminal-events.nx';
+import { StreamQueue } from './stream-queue.nx';
 import { LocalValues } from './local-values.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { LlvmFormat } from './llvm-format.nx';
 import { CleanupEmitter } from './cleanup-emitter.nx';
 
 class RuntimeCalls {
-  constructor(private locals: LocalValues, private format: LlvmFormat, private cleanup: CleanupEmitter) {}
+  constructor(private locals: LocalValues, private format: LlvmFormat, private cleanup: CleanupEmitter, private ends: TerminalEvents, private queues: StreamQueue) {}
 
   observe(values: List<CheckedValue>, operands: List<string>, v: CheckedValue, id: string, name: string, op: string, a: string, assign: string): string {
+    if (op == "rx:view") { return this.queues.queue(v, id, name, a, operands, true); }
+    if (op.startsWith("rx:queued:")) { return this.queues.buffered(v, id, values, operands); }
+    if (op.startsWith("rx:buffer:")) { return this.queues.queue(v, id, name, a, operands, true); }
+    if (op == "rx:pending") { return this.queues.queue(v, id, name, a, operands, true); }
+    if (op == "rx:shift") { return this.queues.queue(v, id, name, a, operands, true); }
     if (op == "rx:source") { return ""; }
+    if (op == "rx:ticket") { return ""; }
+    if (op == "rx:cancel-self") { return "store i64 0, ptr %self "; }
     if (op == "rx:detach") { return "call void @nx_unbind_owner(ptr " + a + ") "; }
     if (op == "rx:next") {
       let emit = "%sent" + id + " = call i32 @nx_rx_emit(ptr " + a + ", i64 " + operands[v.right] + ", ptr %failed) ";
       return emit + "%ok" + id + " = icmp eq i32 %sent" + id + ", 1" + this.cleanup.guard(id, "propagate");
     }
-    if (op == "rx:complete") { return "call void @nx_complete(ptr " + a + ", ptr %failed) "; }
+    if (op == "rx:complete") { return this.ends.publish(values, v, operands, id, -1) + this.finish("nx_complete", a, id); }
+    if (op == "rx:error") { return this.ends.publish(values, v, operands, id, -1) + this.finish("rx.abort", a, id); }
+    if (op == "rx:join") { return this.finish("nx_rx_join", a, id); }
+    if (op == "rx:release") { return "call void @nx_rx_release(ptr " + a + ") "; }
     if (op == "rx:unsubscribe") { return "call void @nx_unsubscribe(ptr " + a + ") "; }
     if (op.startsWith("rx:pipe:")) { return ""; }
     if (op.startsWith("rx:subscribe:")) {
@@ -30,13 +43,19 @@ class RuntimeCalls {
         else {
           mapper = "@observer" + this.format.id(pair.left);
           if (step.op == "rx:pipe:mergeMap") { width = operands[pair.right]; }
-          if (step.op == "rx:pipe:switchMap") { width = "-1"; }
+          let policy = new ReactivePolicy { api: "local" };
+          if (policy.replacePending(step.op.substring(8, step.op.length()))) { width = "-1"; }
         }
       }
-      let bind = assign + "call ptr @nx_observe(ptr " + operands[sourceIndex] + ", ptr " + owner + ", ptr " + mapper + ", ptr @observer" + this.format.id(v.right) + ", i64 " + take + ", i64 " + width + ") ";
-      return bind + "%ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom");
+      let bind = assign + "call ptr @nx_observe(ptr " + operands[sourceIndex] + ", ptr " + owner + ", ptr " + mapper + ", ptr " + this.ends.next(values, v) + ", i64 " + take + ", i64 " + width + ") ";
+      return bind + "%ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom") + this.ends.attach(values, v, id, name, true);
     }
     return "";
+  }
+
+  finish(fn: string, target: string, id: string): string {
+    let call = "call void @" + fn + "(ptr " + target + ", ptr %failed) ";
+    return call + "%failed" + id + " = load i1, ptr %failed %ok" + id + " = xor i1 %failed" + id + ", true" + this.cleanup.guard(id, "propagate");
   }
 
   region(values: List<CheckedValue>, rows: List<string>, operands: List<string>, v: CheckedValue, index: int, id: string, name: string, op: string, a: string, assign: string, kind: string): string {

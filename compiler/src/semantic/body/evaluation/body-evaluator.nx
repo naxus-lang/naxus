@@ -993,14 +993,83 @@ object BodyEvaluator {
     if (call.publisher(target, this.scope, nodes, syntax, out) == false) {
       return syntax.fail(nodes, index, "Observable is read-only: " + syntax.word(nodes, index) + " requires Subject");
     }
+    let name = syntax.word(nodes, index);
+    if (name == "error") {
+      if (this.table.member(members, "import:reactive", "ReactiveError") < 0) { return syntax.fail(nodes, index, "import ReactiveError"); }
+      if (out[call.source(target, out)].op != "rx:source") { return syntax.fail(nodes, index, "expected local subject"); }
+    }
+    if (name == "subscribe") {
+      let arg = syntax.single(nodes, nodes[index].right);
+      if (arg >= 0) {
+        if (nodes[arg].kind == NodeKind.Anonymous) {
+          if (out[call.source(target, out)].op != "rx:source") { return syntax.fail(nodes, index, "expected local subject"); }
+          return this.handlers(nodes, syntax, members, arg, target, out);
+        }
+      }
+    }
     let value = -1;
     for (; true;) {
       let step = call.next(value, target, this.owner, this.request, nodes, syntax, this.operators, out);
-      if (step.action == EvaluationAction.Complete) { return step.index; }
-      value = this.evaluate(nodes, syntax, members, step, out);
+      if (step.action == EvaluationAction.Complete) {
+        if (step.index >= 0) {
+          // A lexical registration outlives its last use, even with no
+          // variable or after a move. Its block owns the original ticket.
+          let op = out[step.index].op;
+          if (op == "rx:next") { return call.afterSend(target, this.scope, nodes, syntax, this.operators, out, step.index); }
+          if (op.endsWith(":fail")) {
+            if (this.table.member(members, "import:reactive", "ReactiveError") < 0) { return syntax.fail(nodes, index, "import ReactiveError for Overflow.Error"); }
+          }
+          if (op.startsWith("rx:queued:")) { this.scope.bind("", step.index); }
+          if (op.startsWith("rx:subscribe:")) { if (op != "rx:subscribe:self") { this.scope.bind("", step.index); } }
+          if (op.startsWith("rx:buffer:")) { this.scope.bind("", step.index); }
+        }
+        return step.index;
+      }
+      if (call.future()) {
+        if (step.action != EvaluationAction.Expression) {
+          let fn = nodes[step.index];
+          if (fn.kind != NodeKind.Lambda) { return syntax.fail(nodes, index, "expected asynchronous callback"); }
+          if (nodes[fn.right].kind != NodeKind.Invoke) { return syntax.fail(nodes, index, "expected future method"); }
+          if (syntax.word(nodes, nodes[fn.right].left) != "this") { return syntax.fail(nodes, index, "expected local future method"); }
+          if (this.table.member(members, "Future", syntax.word(nodes, fn.right)) < 0) { return syntax.fail(nodes, index, "expected future method"); }
+        }
+      }
+      if (step.action == EvaluationAction.ObserverSink) {
+        value = this.observer(nodes, syntax, members, step.index, true, call.input(), out);
+      } else { value = this.evaluate(nodes, syntax, members, step, out); }
       if (value < 0) { return -1; }
     }
     return -1;
+  }
+
+  handlers(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, target: int, out: List<CheckedValue>): int {
+    let next = -1;
+    let complete = -1;
+    let error = -1;
+    if (nodes[index].left < 0) { return syntax.fail(nodes, index, "empty observer"); }
+    for (let p = nodes[index].left; p >= 0; p = nodes[p].left) {
+      let field = nodes[p].right;
+      if (nodes[field].kind != NodeKind.Initializer) { return syntax.fail(nodes, field, "expected callback"); }
+      let key = syntax.word(nodes, field);
+      let input = "";
+      if (key == "next") { if (next < 0) { input = "next"; } }
+      if (key == "complete") { if (complete < 0) { input = "complete"; } }
+      if (key == "error") {
+        if (this.table.member(members, "import:reactive", "ReactiveError") < 0) { return syntax.fail(nodes, field, "import ReactiveError"); }
+        if (error < 0) { input = "ReactiveError"; }
+      }
+      if (input == "") { return syntax.fail(nodes, field, "unknown or duplicate observer callback"); }
+      let sink = this.observer(nodes, syntax, members, nodes[field].left, true, input, out);
+      if (sink < 0) { return -1; }
+      if (key == "next") { next = sink; }
+      if (key == "complete") { complete = sink; }
+      if (key == "error") { error = sink; }
+    }
+    let end = this.operators.emit(out, "void", "argument", complete, error);
+    let all = this.operators.emit(out, "void", "argument", next, end);
+    let sub = this.operators.emit(out, "Subscription:int", "rx:subscribe:terminal", target, all);
+    this.scope.bind("", sub);
+    return sub;
   }
 
   observer(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, sink: boolean, input: string, out: List<CheckedValue>): int {
@@ -1008,7 +1077,21 @@ object BodyEvaluator {
     let body = frame.enter(nodes, syntax, this.scope, this.operators, input, out);
     if (body < 0) { return -1; }
     let result = -1;
-    if (sink) { result = this.effect(nodes, syntax, members, body, out); }
+    if (sink) {
+      if (nodes[body].kind == NodeKind.Block) {
+        // A synchronous observer block may perform several effects on
+        // the input, including unsubscribing its own ticket in flight.
+        let statements = new List<int> {};
+        syntax.arguments(nodes, nodes[body].left, statements);
+        if (statements.length() == 0) { result = syntax.fail(nodes, body, "empty observer block"); }
+        for (let i = statements.length() - 1; i >= 0; i = i - 1) {
+          let stmt = nodes[statements[i]];
+          if (stmt.kind != NodeKind.Statement) { result = syntax.fail(nodes, statements[i], "expected observer effect"); }
+          else { result = this.effect(nodes, syntax, members, stmt.left, out); }
+          if (result < 0) { i = 0; }
+        }
+      } else { result = this.effect(nodes, syntax, members, body, out); }
+    }
     else { result = this.expr(nodes, syntax, members, body, out); }
     return frame.finish(result, sink, nodes, syntax, this.scope, this.operators, out);
   }

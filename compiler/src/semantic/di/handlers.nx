@@ -235,7 +235,10 @@ class Handlers {
       let second = nodes[body].left;
       if (second < 0) { return false; }
       let first = nodes[second].left;
-      if (kind == "DecimalError") {
+      let numeric = false;
+      if (kind == "DecimalError") { numeric = true; }
+      if (kind == "ReactiveError") { numeric = true; }
+      if (numeric) {
         if (first >= 0) { return false; }
         if (this.logged(source, tokens, nodes, nodes[second].right, name) != "code") { return false; }
       } else {

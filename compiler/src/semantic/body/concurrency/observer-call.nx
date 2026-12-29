@@ -1,3 +1,5 @@
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { StreamOptions } from './stream-options.nx';
 import { EvaluationAction } from '../evaluation/evaluation-action.nx';
 import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
 import { EvaluationStep } from '../evaluation/evaluation-step.nx';
@@ -16,6 +18,13 @@ object ObserverCall {
   private operation: string;
   private index: int;
   private name: string;
+
+  awaited(): boolean {
+    if (this.name == "join") { return true; }
+    if (this.name == "unsubscribeAsync") { return true; }
+    if (this.name == "nextAsync") { return true; }
+    return false;
+  }
 
   sends(): boolean {
     if (this.name == "next") { return true; }
@@ -45,6 +54,59 @@ object ObserverCall {
       value = out[value].left;
     }
     return false;
+  }
+
+  source(value: int, out: List<CheckedValue>): int {
+    for (let i = value; i >= 0; i = out[i].left) {
+      let op = out[i].op;
+      if (op != "load") { if (op != "local") { if (op != "rx:view") { return i; } } }
+    }
+    return -1;
+  }
+
+  future(): boolean {
+    if (this.name == "subscribeAsync") { return true; }
+    if (this.name == "mergeMap") { return true; }
+    if (this.name == "concatMap") { return true; }
+    if (this.name == "switchMap") { return true; }
+    return false;
+  }
+
+  // A direct async sink and an async operator both suspend the publisher.
+  // A buffered sink has its own admission rule.
+  suspended(slot: int, source: int, out: List<CheckedValue>): boolean {
+    let op = out[slot].op;
+    if (op.startsWith("rx:subscribe:") == false) { return false; }
+    let waits = false;
+    if (op == "rx:subscribe:async") { waits = true; }
+    let p = out[slot].left;
+    for (; out[p].op.startsWith("rx:pipe:"); p = out[p].left) {
+      if (out[p].op == "rx:pipe:mergeMap") { waits = true; }
+      if (out[p].op == "rx:pipe:concatMap") { waits = true; }
+      if (out[p].op == "rx:pipe:switchMap") { waits = true; }
+    }
+    if (waits == false) { return false; }
+    return this.source(p, out) == source;
+  }
+
+  afterSend(target: int, scope: LocalScope, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>, result: int): int {
+    let source = this.source(target, out);
+    let last = result;
+    for (let i = 0; i < scope.size(); i = i + 1) {
+      let slot = scope.slot(i);
+      if (slot >= 0) {
+        if (this.name == "next") {
+          if (this.suspended(slot, source, out)) { return syntax.fail(nodes, this.index, "asynchronous handler requires nextAsync"); }
+        }
+        if (out[slot].op.startsWith("rx:queued:")) {
+          if (this.source(out[slot].left, out) == source) {
+            if (this.name == "nextAsync") { last = ops.emit(out, "void", "rx:join", slot, -1); }
+            else { if (out[slot].op == "rx:queued:wait") { return syntax.fail(nodes, this.index, "Wait requires nextAsync"); } }
+          }
+        }
+      }
+    }
+    return last;
   }
 
   subscribes(): boolean {
@@ -105,7 +167,13 @@ object ObserverCall {
     return request.next(EvaluationAction.ObserverMap, this.argument, -1);
   }
 
+  input(): string {
+    if (this.operation == "rx:subscribe:global") { if (this.name == "subscribe") { return "next"; } }
+    return "int";
+  }
+
   needsValue(): boolean {
+    if (this.name == "error") { return true; }
     if (this.name == "take") { return true; }
     return this.sends();
   }
@@ -114,10 +182,33 @@ object ObserverCall {
     let index = this.index;
     let name = this.name;
     let args = nodes[index].right;
+    if (this.awaited()) {
+      let parent = index + 1;
+      if (parent >= nodes.length()) { return syntax.fail(nodes, index, "expected await"); }
+      if (nodes[parent].kind != NodeKind.Await) { return syntax.fail(nodes, index, "expected await"); }
+      if (nodes[parent].left != index) { return syntax.fail(nodes, index, "expected await"); }
+    }
     if (out[target].typeName == "Subscription:int") {
-      if (name != "unsubscribe") { return syntax.fail(nodes, index, "expected unsubscribe"); }
       if (args >= 0) { return syntax.fail(nodes, index, "unexpected arguments"); }
+      if (out[target].op == "rx:ticket") {
+        if (name != "unsubscribe") { return syntax.fail(nodes, index, "expected synchronous unsubscribe"); }
+        return operators.emit(out, "void", "rx:cancel-self", target, -1);
+      }
+      if (name == "join") { return operators.emit(out, "void", "rx:join", target, -1); }
+      if (name != "unsubscribe") { if (name != "unsubscribeAsync") { return syntax.fail(nodes, index, "expected unsubscribe"); } }
       return operators.emit(out, "void", "rx:unsubscribe", target, -1);
+    }
+    if (name == "asObservable") {
+      if (args >= 0) { return syntax.fail(nodes, index, "unexpected arguments"); }
+      return operators.emit(out, "Observable:int", "rx:view", target, -1);
+    }
+    if (name == "toAsyncStream") {
+      if (out[target].op.startsWith("rx:pipe:")) { return syntax.fail(nodes, index, "expected untransformed int source"); }
+      let options = new StreamOptions { action: "", capacity: 0, width: 0 };
+      if (options.read(syntax.single(nodes, args), true, nodes, syntax) == false) {
+        return syntax.fail(nodes, index, "expected capacity 1..1024 and a non-waiting stream overflow");
+      }
+      return options.buffer(target, operators, out);
     }
     if (name == "complete") {
       if (args >= 0) { return syntax.fail(nodes, index, "unexpected arguments"); }
@@ -126,12 +217,29 @@ object ObserverCall {
     if (args < 0) { return syntax.fail(nodes, index, "missing observer argument"); }
     this.argument = nodes[args].right;
     let first = nodes[args].left;
+    if (name == "error") {
+      if (first >= 0) { return syntax.fail(nodes, index, "expected one error"); }
+      return -2;
+    }
     if (this.sends()) {
       if (first >= 0) { return syntax.fail(nodes, index, "unexpected arguments"); }
       return -2;
     }
     if (this.subscribes()) {
+      if (name == "subscribeAsync") {
+        if (nodes[this.argument].kind == NodeKind.Anonymous) {
+          if (out[target].op.startsWith("rx:pipe:")) { return syntax.fail(nodes, index, "expected untransformed int source"); }
+          let options = new StreamOptions { action: "", capacity: 0, width: 0 };
+          if (options.read(this.argument, false, nodes, syntax) == false) { return syntax.fail(nodes, index, "invalid subscription buffer"); }
+          this.operation = "rx:queued:" + options.mode();
+          this.checkedWidth = options.settings(operators, out);
+          this.argument = syntax.single(nodes, first);
+          if (this.argument < 0) { return syntax.fail(nodes, index, "expected callback"); }
+          return -2;
+        }
+      }
       this.operation = this.subscription(first, owner, nodes, syntax);
+      if (this.operation == "rx:subscribe:global") { if (name == "subscribeAsync") { this.operation = "rx:subscribe:async"; } }
       if (this.operation == "") { return -1; }
       return -2;
     }
@@ -144,10 +252,19 @@ object ObserverCall {
   }
 
   finish(target: int, value: int, width: int, nodes: List<Node>, syntax: BodySyntax, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (this.name == "error") {
+      if (out[value].typeName != "ReactiveError") { return syntax.fail(nodes, this.index, "expected ReactiveError"); }
+      let code = operators.emit(out, "int", "extract", value, 0);
+      return operators.emit(out, "void", "rx:error", target, code);
+    }
     if (this.sends()) {
       if (operators.requireType(value, "int", nodes, syntax, out) == false) { return -1; }
       if (out[value].typeName != "int") { return syntax.fail(nodes, this.index, "expected int event"); }
       return operators.emit(out, "void", "rx:next", target, value);
+    }
+    if (this.operation.startsWith("rx:queued:")) {
+      let pair = operators.emit(out, "void", "argument", value, width);
+      return operators.emit(out, "Subscription:int", this.operation, target, pair);
     }
     if (this.subscribes()) { return operators.emit(out, "Subscription:int", this.operation, target, value); }
     if (this.name == "take") {

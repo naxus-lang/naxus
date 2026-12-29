@@ -178,6 +178,13 @@ class Layouts {
   }
 
   imported(graph: SourceGraph, binding: ImportEdge, members: List<Member>): boolean {
+    // A full buffer raises this error even when no constructor appears
+    // in the consumer. Require the package declaration, not a namesake.
+    if (binding.name == "ReactiveError") {
+      if (graph.path(binding.target).endsWith("/@naxus/reactive/reactive-error.nx")) {
+        members.add(new Member { owner: "import:reactive", name: binding.name, typeName: binding.name, position: binding.target });
+      }
+    }
     // Classes and native declarations cannot contribute a row layout.
     let top = graph.declarationRoot(binding.target);
     let category = graph.nodeAt(binding.target, top).kind;
@@ -187,7 +194,7 @@ class Layouts {
     if (category == NodeKind.Class) { return true; }
     if (category == NodeKind.ExternBlock) { return true; }
     if (category == NodeKind.Struct) {
-      if (this.usesRecord(graph, binding) == false) { return true; }
+      if (binding.name != "ReactiveError") { if (this.usesRecord(graph, binding) == false) { return true; } }
       if (this.strictUse(graph, binding.origin, binding.name)) {
         if (this.wire(graph, binding.target, binding.name, "|", members)) { return true; }
         this.diagnostics.error(graph, binding.origin, binding.start, "invalid strict JSON schema " + binding.name);

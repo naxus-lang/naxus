@@ -18,14 +18,34 @@ object ObserverFrame {
     let fn = nodes[index];
     if (fn.kind != NodeKind.Lambda) { return syntax.fail(nodes, index, "expected observer lambda"); }
     let key = syntax.single(nodes, fn.left);
-    if (key < 0) { return syntax.fail(nodes, index, "expected one parameter"); }
+    if (input == "complete") {
+      if (fn.left >= 0) { return syntax.fail(nodes, index, "complete takes no parameters"); }
+    } else {
+      if (key < 0) {
+        if (input != "next") { return syntax.fail(nodes, index, "expected one parameter"); }
+        if (fn.left < 0) { return syntax.fail(nodes, index, "expected event parameter"); }
+        key = syntax.single(nodes, nodes[fn.left].left);
+        if (key < 0) { return syntax.fail(nodes, index, "expected event and subscription"); }
+        let handle = syntax.word(nodes, nodes[fn.left].right);
+        if (handle == syntax.word(nodes, key)) { return syntax.fail(nodes, index, "duplicate parameter"); }
+      }
+    }
     let saved = scope.size();
-    let start = operators.emit(out, input, "rx:input", -1, -1);
+    let kind = input;
+    if (input == "next") { kind = "int"; }
+    if (input == "complete") { kind = "int"; }
+    let start = operators.emit(out, kind, "rx:input", -1, -1);
     this.saved = saved;
     this.start = start;
     scope.snapshot(saved, this.outer);
     scope.rewind(0);
-    scope.bind(syntax.word(nodes, key), start);
+    if (input == "next") {
+      if (nodes[fn.left].left >= 0) {
+        let handle = operators.emit(out, "Subscription:int", "rx:ticket", start, -1);
+        scope.bind(syntax.word(nodes, nodes[fn.left].right), handle);
+      }
+    }
+    if (key >= 0) { scope.bind(syntax.word(nodes, key), start); }
     return fn.right;
   }
 

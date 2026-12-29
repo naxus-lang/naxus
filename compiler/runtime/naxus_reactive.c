@@ -6,6 +6,15 @@
 #include <string.h>
 
 typedef void (*Callback)(void *, int64_t, void *);
+// The legacy scalar backend passes an opaque function address plus kind.
+// Recover the entry point with its original ABI before calling it.
+typedef union {
+  Callback integer;
+  void (*number)(void *, double, void *);
+  void (*boolean)(void *, uint8_t, void *);
+  void (*text)(void *, void *, void *);
+} LegacyCallback;
+_Static_assert(sizeof(LegacyCallback) == sizeof(Callback), "scalar callback ABI");
 typedef struct {
   uint64_t generation;
   size_t prev, next;
@@ -143,39 +152,50 @@ void nx_rx_detach(Ticket **tickets) {
   }
 }
 
-int nx_rx_emit(Source **field, int64_t value, void *state) {
+// Borrow a stable range of slots. A callback can grow the table, so
+// retain indices, never pointers. The caller selects direction, failure
+// handling and the entry point for the borrowed payload.
+static inline __attribute__((always_inline))
+int walk(Source **field, int64_t value, void *state, Callback visit,
+         int reverse, int halt, int legacy) {
   Source *s = *field;
   if (!s || s == &closed)
     return 1;
   if (s->dispatching)
     return -1;
   s->dispatching = 1;
-  size_t stop = s->tail;
+  size_t stop = reverse ? s->head : s->tail;
   int32_t error = 0;
-  for (size_t i = s->head; i; i = s->slots[i].next) {
+  for (size_t i = reverse ? s->tail : s->head; i;
+       i = reverse ? s->slots[i].prev : s->slots[i].next) {
     Slot current = s->slots[i];
     if (current.call) {
-      switch (s->kind) {
-      case 1: {
-        double number;
-        memcpy(&number, &value, sizeof number);
-        ((void (*)(void *, double, void *))current.call)(current.owner, number,
-                                                         state);
-        break;
-      }
-      case 2:
-        ((void (*)(void *, uint8_t, void *))current.call)(
-            current.owner, (uint8_t)value, state);
-        break;
-      case 3:
-        ((void (*)(void *, void *, void *))current.call)(
-            current.owner, (void *)(uintptr_t)value, state);
-        break;
-      default:
-        current.call(current.owner, value, state);
+      if (visit) visit(current.owner, value, state);
+      else if (!legacy) current.call(current.owner, value, state);
+      else {
+        LegacyCallback entry = {.integer = current.call};
+        switch (s->kind) {
+        case 1: {
+          double number;
+          memcpy(&number, &value, sizeof number);
+          entry.number(current.owner, number, state);
+          break;
+        }
+        case 2:
+          entry.boolean(current.owner, (uint8_t)value, state);
+          break;
+        case 3:
+          entry.text(current.owner, (void *)(uintptr_t)value, state);
+          break;
+        default:
+          entry.integer(current.owner, value, state);
+        }
       }
     }
-    memcpy(&error, state, sizeof error);
+    // The self-hosted failure flag is i1. Only the older scalar ABI
+    // supplies a full int32_t. Never inspect uninitialized padding.
+    if (legacy) memcpy(&error, state, sizeof error);
+    else if (halt) error = *(const unsigned char *)state;
     if (error || i == stop)
       break;
   }
@@ -189,6 +209,23 @@ int nx_rx_emit(Source **field, int64_t value, void *state) {
       unlink_slot(s, i);
   }
   return error ? 0 : 1;
+}
+
+// Specialize the common forward walk at the call site. No direction,
+// callback selection or legacy ABI dispatch in its inner loop.
+int nx_rx_forward(Source **field, int64_t value, void *state) {
+  return walk(field, value, state, NULL, 0, 1, 0);
+}
+
+int nx_rx_visit(Source **field, int64_t value, void *state, Callback visit,
+                int reverse, int halt) {
+  return walk(field, value, state, visit, reverse, halt, 0);
+}
+
+// Compatibility entry point for the frozen Rust backend's scalar ABI.
+// Self-hosted code supplies its own traversal plan to nx_rx_visit.
+int nx_rx_emit(Source **field, int64_t value, void *state) {
+  return walk(field, value, state, NULL, 0, 1, 1);
 }
 
 // Only the outer app boundary closes sources, after all child and app owners

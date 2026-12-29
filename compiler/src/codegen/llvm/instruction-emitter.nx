@@ -49,6 +49,7 @@ class InstructionEmitter {
     if (op == "argc") { return operands[index] + " = call i64 @nx_process_count() "; }
     if (op == "argv") { return operands[index] + " = call ptr @nx_process_arg(i64 " + operands[values[index].left] + ") "; }
     if (op.startsWith("loopRead:")) { return ""; }
+    if (op == "stream:break") { return "br label %done" + operands[values[index].left] + " afterbreak" + this.format.id(index) + ": "; }
     if (op == "loop") { return this.flow.loop(values, index, operands); }
     if (op == "if") { return this.flow.control(values[index], operands[index], operands); }
     if (op == "else") { return this.flow.control(values[index], "", operands); }

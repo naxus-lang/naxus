@@ -1,4 +1,5 @@
 import { BlockStep } from './block-step.nx';
+import { ObserverLifetime } from '../concurrency/observer-lifetime.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { NodeKind } from '../../../syntax/ast/node-kind.nx';
 import { Node } from '../../../syntax/ast/node.nx';
@@ -34,6 +35,19 @@ object StatementPlan {
       scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
     if (step.action == BlockAction.Visit) {
       this.statementStart = step.offset;
+      if (nodes[step.index].kind == NodeKind.Statement) {
+        let expr = nodes[step.index].left;
+        if (nodes[expr].kind == NodeKind.Atom) {
+          if (syntax.word(nodes, expr) == "break") {
+            let lifetime = new ObserverLifetime { start: 0 };
+            let loop = lifetime.active(-1, out);
+            if (loop < 0) { return this.request.done(syntax.fail(nodes, expr, "expected pull stream loop")); }
+            let inner = new ObserverLifetime { start: loop };
+            inner.unwind(0, scope, operators, out);
+            return this.request.done(operators.emit(out, "void", "stream:break", loop, -1));
+          }
+        }
+      }
       return this.begin(step.index, step.depth, walk, state, step.offset, nodes, syntax, scope);
     }
     if (step.action == BlockAction.TestLoop) {

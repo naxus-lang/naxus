@@ -1,3 +1,4 @@
+import { ObserverLifetime } from '../concurrency/observer-lifetime.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { NodeKind } from '../../../syntax/ast/node-kind.nx';
 import { Node } from '../../../syntax/ast/node.nx';
@@ -107,14 +108,8 @@ object BlockWalk {
     if (step.action == BlockAction.Restore) {
       // End inner handle lifetimes before the next loop iteration. The
       // frame keeps null-clearing cleanup for return, throw and failures.
-      for (let j = scope.size() - 1; j >= step.saved; j = j - 1) {
-        let slot = scope.slot(j);
-        if (slot >= 0) {
-          if (out[slot].typeName.startsWith("C:handle:")) {
-            if (out[slot].op == "local") { operators.emit(out, "void", "c:release", out[slot].left, -1); }
-          }
-        }
-      }
+      let lifetime = new ObserverLifetime { start: 0 };
+      lifetime.unwind(step.saved, scope, operators, out);
       this.restore(step, scope);
       return 0;
     }

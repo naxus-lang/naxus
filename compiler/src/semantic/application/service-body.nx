@@ -1,3 +1,4 @@
+import { ReactivePolicy } from '@naxus/reactive';
 import { RequestCalls } from './request-calls.nx';
 import { ServiceCalls } from './service-calls.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
@@ -373,10 +374,18 @@ class ServiceBody {
       let overflow = this.decl.find(g, f, fields, "overflow");
       if (capacity < 0) { return -1; }
       if (overflow < 0) { return -1; }
-      if (g.wordAt(f, g.nodeAt(f, overflow).left) != "DropOldest") { return -1; }
+      let choice = g.nodeAt(f, overflow).left;
+      if (g.nodeAt(f, choice).kind != NodeKind.Field) { return -1; }
+      if (g.wordAt(f, g.nodeAt(f, choice).left) != "Overflow") { return -1; }
+      let policy = new ReactivePolicy { api: "web" };
+      let action = policy.overflow(g.wordAt(f, choice), true);
+      if (action == "") { return -1; }
       let limit = this.expr(g, f, g.nodeAt(f, capacity).left, frame, out);
+      if (limit < 0) { return -1; }
+      if (out[limit].typeName != "int") { return -1; }
       let queue = this.ir.one(out, "Stream", "buffer", limit);
       if (queue < 0) { return -1; }
+      this.ir.emit(out, "void", "stream:" + action, queue, -1);
       this.ir.emit(out, "void", "store", slot, queue);
       return queue;
     }
@@ -672,9 +681,9 @@ class ServiceBody {
       let stream = this.expr(g, f, node.left, frame, out);
       if (stream < 0) { return -1; }
       if (out[stream].typeName != "Stream") { return -1; }
-      let ready = this.ir.one(out, "boolean", "pending", stream);
+      let ready = this.ir.emit(out, "boolean", "queue:pending", stream, -1);
       flag = this.ir.emit(out, "void", "if", ready, -1);
-      value = this.ir.one(out, "int", "shift", stream);
+      value = this.ir.emit(out, "int", "queue:shift", stream, -1);
     }
     this.ir.bind(out, frame, g.wordAt(f, n), value);
     if (this.block(g, f, g.nodeAt(f, node.right).left, frame, out) < 0) { return -1; }

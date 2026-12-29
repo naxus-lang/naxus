@@ -1,0 +1,56 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { LocalScope } from '../local-scope.nx';
+
+// The binding, not a later reference to its ticket, determines the end
+// of a registration. Unwind the same bindings on fallthrough and break.
+object ObserverLifetime {
+  private start: int;
+
+  nested(out: List<CheckedValue>): boolean {
+    let depth = 0;
+    for (let i = this.start + 1; i < out.length(); i = i + 1) {
+      let op = out[i].op;
+      if (op == "loop") { depth = depth + 1; }
+      if (op == "if") { depth = depth + 1; }
+      if (op == "repeat") { depth = depth - 1; }
+      if (op == "end") { depth = depth - 1; }
+    }
+    return depth > 0;
+  }
+
+  // With a named reader find an overlapping borrow. Without one find
+  // the innermost active loop, which must be a pull stream for break.
+  active(reader: int, out: List<CheckedValue>): int {
+    let depth = 0;
+    for (let i = out.length() - 1; i >= this.start; i = i - 1) {
+      if (out[i].op == "repeat") { depth = depth + 1; }
+      if (out[i].op == "loop") {
+        if (depth > 0) { depth = depth - 1; }
+        else {
+          if (out[i + 1].op == "rx:pending") {
+            if (reader < 0) { return i; }
+            if (out[out[i + 1].left].left == reader) { return i; }
+          }
+          if (reader < 0) { return -1; }
+        }
+      }
+    }
+    return -1;
+  }
+
+  unwind(saved: int, scope: LocalScope, operators: BodyOperators, out: List<CheckedValue>): void {
+    for (let j = scope.size() - 1; j >= saved; j = j - 1) {
+      let slot = scope.slot(j);
+      if (slot >= this.start) {
+        let op = out[slot].op;
+        if (op.startsWith("rx:queued:")) { operators.emit(out, "void", "rx:release", slot, -1); }
+        if (op.startsWith("rx:subscribe:")) { if (op != "rx:subscribe:self") { operators.emit(out, "void", "rx:release", slot, -1); } }
+        if (op.startsWith("rx:buffer:")) { operators.emit(out, "void", "rx:detach", slot, -1); }
+        if (out[slot].typeName.startsWith("C:handle:")) {
+          if (op == "local") { operators.emit(out, "void", "c:release", out[slot].left, -1); }
+        }
+      }
+    }
+  }
+}

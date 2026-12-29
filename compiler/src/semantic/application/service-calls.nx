@@ -185,8 +185,15 @@ class ServiceCalls {
       if (key == "throwIfAborted") { return this.ir.zero(out, "void", "cancel"); }
     }
     if (ty == "Subject") {
-      if (key == "next") { return this.ir.two(out, "void", "enqueue", receiver, first); }
-      if (key == "complete") { return this.ir.one(out, "void", "complete", receiver); }
+      if (key == "next") {
+        if (count != 1) { return -1; }
+        if (out[first].typeName != "int") { return -1; }
+        return this.ir.emit(out, "void", "queue:offer", receiver, first);
+      }
+      if (key == "complete") {
+        if (count != 0) { return -1; }
+        return this.ir.emit(out, "void", "queue:complete", receiver, -1);
+      }
     }
     if (ty == "WebSocketConnection") {
       if (key == "send") { return this.ir.one(out, "void", "ws_send", first); }

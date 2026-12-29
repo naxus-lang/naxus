@@ -1,3 +1,4 @@
+import { ReactivePolicy } from '@naxus/reactive';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { JsKind } from './js-kind.nx';
 import { JsLive } from './js-live.nx';
@@ -540,11 +541,27 @@ class JsEmitter {
     }
     if (indexed) { helpers = this.helper("nxIndex") + helpers; }
     if (collections) { helpers = this.helper("nxValueCopy") + helpers; }
-    if (channels) { helpers = this.helper("nxChannel") + helpers; }
+    if (channels) { helpers = this.channelDispatch() + helpers; }
     if (helpers != "") { code = helpers + code; }
     if (state != "") { code = state + code; }
     if (positions) { console.log("prefix", code.length() - bodyLength); }
     return new JsOutput { module: code + end, unsupported: -1, missingRoute: -1 };
+  }
+
+  // JS Set provides stable identities and insertion order. Materialize
+  // the registration frontier once, then check each live ticket in turn.
+  channelDispatch(): string {
+    let policy = new ReactivePolicy { api: "owner" };
+    let channel = this.helper("nxChannel");
+    let marker = "nxDeliver(handlers, value);";
+    let at = channel.indexOf(marker);
+    if (at < 0) { return channel; }
+    let selected = "";
+    if (policy.deliver(true, false, false) == false) { selected = "if (handlers.has(handler)) "; }
+    let order = "[...handlers]";
+    if (policy.reverse(false)) { order = order + ".reverse()"; }
+    let loop = "for (const handler of " + order + ") {" + this.host.line() + "          " + selected + "handler(value);" + this.host.line() + "        }";
+    return channel.substring(0, at) + loop + channel.substring(at + marker.length(), channel.length());
   }
 
   helper(name: string): string {

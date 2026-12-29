@@ -1,0 +1,79 @@
+import { ReactivePolicy } from '@naxus/reactive';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
+import { ArrayBounds } from '../../types/array-bounds.nx';
+import { IntegerLiteral } from '../../types/integer-literal.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+
+object StreamOptions {
+  private action: string;
+  private capacity: int;
+  private width: int;
+
+  number(nodes: List<Node>, syntax: BodySyntax, value: int): int {
+    if (nodes[value].kind != NodeKind.Atom) { return 0; }
+    if (syntax.token(nodes[value].token).kind != TokenKind.Integer) { return 0; }
+    let text = new IntegerLiteral { text: syntax.word(nodes, value) };
+    let bounds = new ArrayBounds { limit: 1024 };
+    return bounds.bounded(text.normalize());
+  }
+
+  read(index: int, stream: boolean, nodes: List<Node>, syntax: BodySyntax): boolean {
+    if (index < 0) { return false; }
+    if (nodes[index].kind != NodeKind.Anonymous) { return false; }
+    let policy = new ReactivePolicy { api: "local" };
+    let name = "";
+    let count = -1;
+    let concurrency = -1;
+    for (let p = nodes[index].left; p >= 0; p = nodes[p].left) {
+      let field = nodes[p].right;
+      if (nodes[field].kind != NodeKind.Initializer) { return false; }
+      let key = syntax.word(nodes, field);
+      let value = nodes[field].left;
+      if (key == "overflow") {
+        if (name != "") { return false; }
+        if (nodes[value].kind != NodeKind.Field) { return false; }
+        let owner = nodes[value].left;
+        if (nodes[owner].kind != NodeKind.Atom) { return false; }
+        if (syntax.word(nodes, owner) != "Overflow") { return false; }
+        name = syntax.word(nodes, value);
+      } else {
+        if (key == "capacity") {
+          if (count >= 0) { return false; }
+          count = this.number(nodes, syntax, value);
+        } else {
+          if (stream) { return false; }
+          if (key != "concurrency") { return false; }
+          if (concurrency >= 0) { return false; }
+          concurrency = this.number(nodes, syntax, value);
+        }
+      }
+    }
+    this.action = policy.overflow(name, stream);
+    if (this.action == "") { return false; }
+    this.capacity = policy.capacity(this.action, count);
+    if (this.capacity == 0) { return false; }
+    if (concurrency < 0) { concurrency = 1; }
+    this.width = concurrency;
+    if (this.width < 1) { return false; }
+    return this.width <= this.capacity;
+  }
+
+  mode(): string { return this.action; }
+
+  settings(ops: BodyOperators, out: List<CheckedValue>): int {
+    let number = new IntegerLiteral { text: "" };
+    let limit = ops.emit(out, "int", number.decimal(this.capacity), -3, -1);
+    let width = ops.emit(out, "int", number.decimal(this.width), -3, -1);
+    return ops.emit(out, "void", "argument", limit, width);
+  }
+
+  buffer(source: int, ops: BodyOperators, out: List<CheckedValue>): int {
+    let number = new IntegerLiteral { text: "" };
+    let limit = ops.emit(out, "int", number.decimal(this.capacity), -3, -1);
+    return ops.emit(out, "Stream:int", "rx:buffer:" + this.action, source, limit);
+  }
+}

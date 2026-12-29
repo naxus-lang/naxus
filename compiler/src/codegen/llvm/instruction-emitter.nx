@@ -293,8 +293,7 @@ class InstructionEmitter {
     if (op.startsWith("offsetOf:")) { layout = true; }
     if (layout) {
       let key = op.substring(op.indexOf(":") + 1, op.length());
-      let ty = this.format.typeName(key, rows);
-      if (key.startsWith("Array:")) { ty = this.format.arrayType(key); }
+      let ty = this.format.layoutType(key, rows);
       let path = ty + ", ptr null, i64 1";
       if (op.startsWith("alignOf:")) { path = "{ i8, " + ty + " }, ptr null, i32 0, i32 1"; }
       if (op.startsWith("offsetOf:")) { path = ty + ", ptr null, i32 0, i32 " + this.format.id(v.right); }

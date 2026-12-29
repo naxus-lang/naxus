@@ -1,0 +1,70 @@
+// The checked row stream preserves ownership (s/l) independently of the
+// pointer representation. A List field never embeds its elements.
+class ValueStorage {
+  scalar(name: string): string {
+    if (name == "int") { return "i"; }
+    if (name == "string") { return "s"; }
+    if (name == "boolean") { return "b"; }
+    if (name == "double") { return "d"; }
+    if (name == "u8") { return "c"; }
+    if (name == "i32") { return "w"; }
+    if (name == "u32") { return "w"; }
+    if (name == "f32") { return "f"; }
+    if (name == "u64") { return "i"; }
+    if (name == "i64") { return "i"; }
+    if (name == "decimal") { return "s"; }
+    if (name == "SliceInt") { return "v"; }
+    if (name == "SliceU8") { return "v"; }
+    if (name.startsWith("List:")) { return "l"; }
+    if (name.startsWith("Ref:")) { return "p"; }
+    if (name.startsWith("Pointer:")) { return "p"; }
+    if (name.startsWith("Map:")) { return "p"; }
+    return "";
+  }
+
+  arrayLength(name: string): string {
+    if (name.startsWith("Array:u8:")) { return name.substring(9, name.length()); }
+    return name.substring(10, name.length());
+  }
+
+  element(name: string): string {
+    if (name.startsWith("Array:u8:")) { return "u8"; }
+    if (name.startsWith("Array:u32:")) { return "u32"; }
+    if (name.startsWith("Array:int:")) { return "int"; }
+    return "";
+  }
+
+  // A single byte identifies a scalar. Variable-length operands end in
+  // ';', so a letter in a record name can never become a field or alignment.
+  end(fields: string, start: int): int {
+    let tag = fields.codePointAt(start);
+    let operand = tag == 97;
+    if (tag == 114) { operand = true; }
+    if (tag == 82) { operand = true; }
+    if (tag == 76) { operand = true; }
+    if (tag == 80) { operand = true; }
+    if (tag == 122) { operand = true; }
+    if (operand == false) { return start + 1; }
+    for (let i = start + 1; i < fields.length(); i = i + 1) {
+      if (fields.codePointAt(i) == 59) { return i + 1; }
+    }
+    return fields.length();
+  }
+
+  list(code: string): boolean {
+    if (code == "l") { return true; }
+    if (code.startsWith("P")) { return true; }
+    return code.startsWith("L");
+  }
+
+  nested(code: string): boolean {
+    if (code.startsWith("r")) { return true; }
+    return code.startsWith("R");
+  }
+
+  indirect(code: string): boolean {
+    if (code == "s") { return true; }
+    if (code == "p") { return true; }
+    return this.list(code);
+  }
+}

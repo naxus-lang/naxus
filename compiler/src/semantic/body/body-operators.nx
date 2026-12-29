@@ -262,6 +262,30 @@ object BodyOperators {
     return this.emit(out, kind, "object address", base, members[field].position);
   }
 
+  // List construction uses element slots. A layout query validates the
+  // same element type, then asks for the ABI of the list reference itself.
+  listWidth(table: MemberTable, members: List<Member>, element: string): int {
+    if (element == "string") { return 1; }
+    if (element == "double") { return 1; }
+    if (element == "boolean") { return 1; }
+    return table.width(members, element);
+  }
+
+  mapError(table: MemberTable, members: List<Member>, kind: string): string {
+    let element = kind.substring(4, kind.length());
+    if (element != "string") {
+      if (element != "int") {
+        if (table.width(members, element) != 2) { return "unsupported map value"; }
+        for (let j = table.first(element); j >= 0; j = table.next(j)) {
+          if (members[j].owner == element) {
+            if (members[j].typeName != "double") { return "expected a pair of doubles"; }
+          }
+        }
+      }
+    }
+    return "";
+  }
+
   layout(table: MemberTable, members: List<Member>, scope: LocalScope, syntax: BodySyntax, nodes: List<Node>, node: Node, text: string, out: List<CheckedValue>): int {
     if (nodes[node.right].left >= 0) { return this.reject("expected one type"); }
     let ty = nodes[node.right].right;
@@ -283,7 +307,19 @@ object BodyOperators {
       let bounds = new ArrayBounds { limit: 65536 };
       if (bounds.lengthOf(kind) > 65536) { return this.reject("unsupported array length"); }
     } else {
-      if (table.simple(members, kind) == false) { return this.reject("unknown layout"); }
+      if (kind.startsWith("List:")) {
+        let item = kind.substring(5, kind.length());
+        if (this.listWidth(table, members, item) < 1) { return this.reject("invalid list element"); }
+      } else {
+        if (kind.startsWith("Map:")) {
+          let error = this.mapError(table, members, kind);
+          if (error != "") { return this.reject(error); }
+        } else {
+          if (kind != "SliceInt") {
+            if (table.simple(members, kind) == false) { return this.reject("unknown layout"); }
+          }
+        }
+      }
     }
     if (text == "offsetOf") {
       if (node.left < 0) { return this.reject("missing field"); }

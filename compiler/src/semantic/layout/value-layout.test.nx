@@ -1,0 +1,59 @@
+import { Test, Expect } from '@naxus/test';
+import { Member } from '../body/member.nx';
+import { LayoutTable } from './layout-table.nx';
+import { ValueLayout } from './value-layout.nx';
+import { TypeLayout } from './type-layout.nx';
+
+class ValueLayoutTest {
+  constructor(private layouts: ValueLayout) {}
+
+  @Test("one result per concrete type and ABI, even with repeated embedded rows")
+  reuse() {
+    let fields = new List<Member> {};
+    fields.add(new Member { owner: "Pair", name: "first", typeName: "Cell", position: 0 });
+    fields.add(new Member { owner: "Pair", name: "second", typeName: "Cell", position: 1 });
+    fields.add(new Member { owner: "Cell", name: "flag", typeName: "u8", position: 0 });
+    fields.add(new Member { owner: "Cell", name: "value", typeName: "int", position: 1 });
+    let wide = new LayoutTable { pointerBytes: 8, pointerAlign: 8, wideAlign: 8,
+      entries: new List<TypeLayout> {}, offsets: new List<int> {}, failure: "" };
+    let pair = this.layouts.resolve(fields, wide, "Pair", "Pair", "|");
+    Expect.equal(wide.entry(pair).size, 32);
+    Expect.equal(wide.offset(1), 16);
+    Expect.equal(wide.offset(3), 8);
+    for (let i = 0; i < 256; i = i + 1) {
+      Expect.equal(this.layouts.resolve(fields, wide, "Pair", "Pair", "|"), pair);
+    }
+    Expect.equal(wide.count(), 4);
+    let list = this.layouts.resolve(fields, wide, "List:Pair", "List", "|");
+    Expect.equal(wide.entry(list).size, 8);
+    Expect.equal(wide.entry(pair).stride, 32);
+    let narrow = new LayoutTable { pointerBytes: 4, pointerAlign: 4, wideAlign: 4,
+      entries: new List<TypeLayout> {}, offsets: new List<int> {}, failure: "" };
+    let other = this.layouts.resolve(fields, narrow, "Pair", "Pair", "|");
+    Expect.equal(narrow.entry(other).size, 24);
+    Expect.equal(narrow.offset(1), 12);
+    Expect.equal(narrow.offset(3), 4);
+    let handle = this.layouts.resolve(fields, narrow, "List:Pair", "List", "|");
+    Expect.equal(narrow.entry(handle).size, 4);
+    Expect.equal(narrow.entry(handle).alignment, 4);
+    Expect.equal(wide.entry(list).size, 8);
+    let array = this.layouts.resolve(fields, narrow, "Array:u32:3", "Array", "|");
+    Expect.equal(narrow.entry(array).stride, 4);
+    Expect.equal(narrow.entry(array).size, 12);
+  }
+
+  @Test("a failed field never publishes a partial parent")
+  invalid() {
+    let fields = new List<Member> {};
+    fields.add(new Member { owner: "Outer", name: "child", typeName: "Child", position: 0 });
+    fields.add(new Member { owner: "Child", name: "bad", typeName: "Absent", position: 0 });
+    let table = new LayoutTable { pointerBytes: 8, pointerAlign: 8, wideAlign: 8,
+      entries: new List<TypeLayout> {}, offsets: new List<int> {}, failure: "" };
+    Expect.equal(this.layouts.resolve(fields, table, "Outer", "Outer", "|"), -1);
+    Expect.equal(table.count(), 0);
+    Expect.equal(table.reason(), "Outer.child.bad (Absent): no supported native storage");
+    fields[1] = new Member { owner: "Child", name: "back", typeName: "Outer", position: 0 };
+    Expect.equal(this.layouts.resolve(fields, table, "Outer", "Outer", "|"), -1);
+    Expect.equal(table.reason(), "Outer.child.back (Outer): recursive value field");
+  }
+}

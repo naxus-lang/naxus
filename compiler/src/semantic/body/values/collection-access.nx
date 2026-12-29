@@ -27,7 +27,7 @@ object CollectionAccess {
           return ops.emit(out, "List:" + element, "list", size, -1);
         }
       }
-      let width = table.width(members, element);
+      let width = ops.listWidth(table, members, element);
       // A default expression is copied from its declaring module. Its
       // record may be private there, so use the imported signature layout
       // without making the name available to user expressions here.
@@ -35,9 +35,6 @@ object CollectionAccess {
         let typeToken = syntax.token(nodes[node.left].token);
         if (typeToken.start == typeToken.end) { width = table.width(members, "inferred:" + element); }
       }
-      if (kind == "List:string") { width = 1; }
-      if (kind == "List:double") { width = 1; }
-      if (kind == "List:boolean") { width = 1; }
       if (width < 1) { return syntax.fail(nodes, index, "invalid list element"); }
       return ops.emit(out, kind, "list", width, -1);
     }
@@ -49,17 +46,8 @@ object CollectionAccess {
       return ops.emit(out, kind, "array", length, -1);
     }
     if (kind.startsWith("Map:") == false) { return -2; }
-    let element = kind.substring(4, kind.length());
-    if (element != "string") {
-      if (element != "int") {
-        if (table.width(members, element) != 2) { return syntax.fail(nodes, index, "unsupported map value"); }
-        for (let j = table.first(element); j >= 0; j = table.next(j)) {
-          if (members[j].owner == element) {
-            if (members[j].typeName != "double") { return syntax.fail(nodes, index, "expected a pair of doubles"); }
-          }
-        }
-      }
-    }
+    let error = ops.mapError(table, members, kind);
+    if (error != "") { return syntax.fail(nodes, index, error); }
     return ops.emit(out, kind, "map:new", 0, -1);
   }
 

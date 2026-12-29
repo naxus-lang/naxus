@@ -1,0 +1,103 @@
+import { Member } from '../body/member.nx';
+import { ValueStorage } from '../../ir/value-storage.nx';
+
+// Only concrete checked fields enter the native row stream. Never infer
+// the storage of an unknown type from the spelling of a field or its owner.
+class RecordStorage {
+  constructor(private storage: ValueStorage) {}
+
+  plain(kind: string): boolean {
+    let code = this.storage.scalar(kind);
+    if (code == "") { return false; }
+    return "ibcwfd".contains(code);
+  }
+
+  concrete(field: Member): boolean {
+    if (field.position != 0) { return false; }
+    if (field.owner.contains(":")) { return false; }
+    if (field.typeName == "") { return false; }
+    if (field.typeName.startsWith("payload:")) { return false; }
+    return true;
+  }
+
+  // Each nested layout records the strongest cleanup it needs. Plain = 0,
+  // text = 1, movable lists = 2. A variant is not a record.
+  recordKind(members: List<Member>, kind: string): int {
+    for (let i = 0; i < members.length(); i = i + 1) {
+      if (members[i].owner == "layout:row") {
+        if (members[i].name == kind) { return members[i].position; }
+      }
+    }
+    return -1;
+  }
+
+  field(members: List<Member>, kind: string): string {
+    let code = this.storage.scalar(kind);
+    if (code == "l") {
+      if (kind != "List:string") {
+        let element = kind.substring(5, kind.length());
+        if (this.recordKind(members, element) > 0) { return "L" + element + ";"; }
+        return "P" + element + ";";
+      }
+    }
+    if (code != "") { return code; }
+    let nested = this.recordKind(members, kind);
+    if (nested > 0) { return "R" + kind + ";"; }
+    if (nested == 0) { return "r" + kind + ";"; }
+    if (kind.startsWith("Array:u8:")) { return "a" + this.storage.arrayLength(kind) + ";"; }
+    for (let i = 0; i < members.length(); i = i + 1) {
+      let item = members[i];
+      if (item.owner == "layout:tag") { if (item.name == kind) { return "i"; } }
+      if (item.owner == kind) {
+        if (item.typeName == "") { return "i"; }
+        if (item.typeName.startsWith("payload:")) { return ""; }
+        return "r" + kind + ";";
+      }
+    }
+    return "";
+  }
+
+  alignment(members: List<Member>, owner: string): string {
+    for (let i = 0; i < members.length(); i = i + 1) {
+      if (members[i].owner == "layout:align") {
+        if (members[i].name == owner) { return members[i].typeName; }
+      }
+    }
+    return "";
+  }
+
+  record(members: List<Member>, start: int): string {
+    let owner = members[start].owner;
+    let layout = "";
+    let owned = false;
+    let lists = false;
+    let empty = true;
+    for (let j = start; j < members.length(); j = j + 1) {
+      if (members[j].owner == owner) {
+        let kind = members[j].typeName;
+        if (kind.startsWith("payload:")) { return kind; }
+        if (kind != "") {
+          let code = this.field(members, kind);
+          if (code == "") { return ""; }
+          if (code == "s") { owned = true; }
+          if (this.storage.list(code)) { lists = true; }
+          if (code.startsWith("R")) {
+            owned = true;
+            if (this.recordKind(members, kind) == 2) { lists = true; }
+          }
+          if (code != "a0;") { empty = false; }
+          layout = layout + code;
+        }
+      }
+    }
+    if (layout == "") { return ""; }
+    // ADR 0063: a zero-length array stays zero-sized, but a struct must
+    // occupy at least a byte. Append padding after the declared slots.
+    if (empty) { layout = layout + "c"; }
+    let alignment = this.alignment(members, owner);
+    if (alignment != "") { layout = layout + "z" + alignment + ";"; }
+    if (lists) { return "layout:!" + layout; }
+    if (owned) { return "layout:" + layout; }
+    return "inline:" + layout;
+  }
+}

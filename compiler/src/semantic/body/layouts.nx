@@ -1,3 +1,4 @@
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
 import { RecordMetadata } from './record-metadata.nx';
 import { NamespaceConstants } from '../constants/namespace-constants.nx';
 import { SignatureIndex } from './signature-index.nx';
@@ -9,12 +10,13 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { Member } from './member.nx';
+import { RecordStorage } from '../layout/record-storage.nx';
 import { FieldDefaults } from './field-defaults.nx';
 import { WireDefaults } from './wire-defaults.nx';
 
 // Index fields and variants by declaration order, independent of initializer order.
 class Layouts {
-  constructor(private bindings: NativeBindings, private diagnostics: Diagnostics, private constants: NamespaceConstants, private metadata: RecordMetadata, private defaults: FieldDefaults, private wireDefaults: WireDefaults) {}
+  constructor(private bindings: NativeBindings, private diagnostics: Diagnostics, private constants: NamespaceConstants, private metadata: RecordMetadata, private defaults: FieldDefaults, private wireDefaults: WireDefaults, private storage: RecordStorage) {}
 
   // Emit one description per aggregate with a non-scalar layout, before any method
   // can use it. The field order follows the declaration, not the initializer.
@@ -23,71 +25,7 @@ class Layouts {
       let field = members[i];
       if (field.position == 0) {
         if (field.owner.contains(":") == false) {
-          let layout = "";
-          let payload = "";
-          let inline = false;
-          let owned = false;
-          let lists = false;
-          if (field.typeName != "") {
-            if (field.typeName.startsWith("payload:") == false) { inline = true; }
-          }
-          for (let j = i; j < members.length(); j = j + 1) {
-            if (members[j].owner == field.owner) {
-              let kind = members[j].typeName;
-              if (kind.startsWith("payload:")) { payload = kind; }
-              if (kind.startsWith("Array:u8:")) {
-                inline = true;
-                layout = layout + "a" + kind.substring(9, kind.length()) + ";";
-              } else {
-                // The LLVM body emitter lowers decimal values to owned text.
-                if (kind == "decimal") { kind = "string"; }
-                if (kind == "string") { owned = true; layout = layout + "s"; }
-                else {
-                  let code = "i";
-                  if (kind.startsWith("List:")) {
-                    lists = true;
-                    code = "l";
-                    if (kind != "List:string") {
-                      let element = kind.substring(5, kind.length());
-                      code = "P" + element + ";";
-                      if (this.recordKind(members, element) > 0) { code = "L" + element + ";"; }
-                    }
-                  }
-                  if (kind.startsWith("Ref:")) { code = "p"; }
-                  if (kind == "SliceInt") { code = "v"; }
-                  if (kind == "boolean") { code = "b"; }
-                  if (kind == "double") { code = "d"; }
-                  if (kind == "f32") { code = "f"; }
-                  if (kind == "u8") { code = "c"; }
-                  if (kind == "i32") { code = "w"; }
-                  if (kind == "u32") { code = "w"; }
-                  if (this.plain(kind) == false) {
-                    if (kind.contains(":") == false) {
-                      let nested = this.recordKind(members, kind);
-                      if (nested == 0) { code = "r" + kind + ";"; }
-                      if (nested > 0) {
-                        code = "R" + kind + ";";
-                        owned = true;
-                        if (nested == 2) { lists = true; }
-                      }
-                    }
-                  }
-                  layout = layout + code;
-                }
-              }
-            }
-          }
-          for (let k = 0; k < members.length(); k = k + 1) {
-            if (members[k].owner == "layout:align") {
-              if (members[k].name == field.owner) { layout = layout + "z" + members[k].typeName + ";"; }
-            }
-          }
-          let description = payload;
-          if (layout.contains("b")) { inline = true; }
-          if (inline) { description = "inline:" + layout; }
-          if (owned) { description = "layout:" + layout; }
-          // A list anywhere in the tree requires a move between locals.
-          if (lists) { description = "layout:!" + layout; }
+          let description = this.storage.record(members, i);
           if (description != "") {
             let seen = false;
             // Layouts are emitted between methods. A finish instruction
@@ -207,6 +145,20 @@ class Layouts {
     return pos > 0;
   }
 
+  fieldType(graph: SourceGraph, file: int, node: int): string {
+    let index = graph.nodeAt(file, node).token;
+    let start = graph.tokenAt(file, index).start;
+    let end = graph.tokenAt(file, index).end;
+    for (let i = index + 1; i < graph.tokenCount(file); i = i + 1) {
+      let token = graph.tokenAt(file, i);
+      if (token.kind == TokenKind.Semi) { return graph.source(file).substring(start, end); }
+      if (token.kind == TokenKind.Equal) { return graph.source(file).substring(start, end); }
+      if (token.kind == TokenKind.RBrace) { return graph.source(file).substring(start, end); }
+      end = token.end;
+    }
+    return graph.source(file).substring(start, end);
+  }
+
   // Loading a package declaration does not by itself construct a native
   // value. Only request the field layout when the consumer uses the type.
   usesRecord(g: SourceGraph, edge: ImportEdge): boolean {
@@ -312,7 +264,7 @@ class Layouts {
           if (item.kind == NodeKind.Optional) {
             optional = true;
             if (this.bindings.word(source, tokens, nodes[item.left]) == "List") {
-              this.diagnostics.error(graph, binding.target, tokens[item.token].start, "unsupported optional list field");
+              this.diagnostics.error(graph, binding.target, tokens[item.token].start, "unsupported optional list field " + owner + "." + graph.wordAt(binding.target, i) + " (" + this.fieldType(graph, binding.target, item.left) + ")");
               return false;
             }
           }
@@ -364,7 +316,7 @@ class Layouts {
                 }
               }
               if (invalid) {
-                this.diagnostics.error(graph, binding.target, key.start, "unsupported field type " + owner + "." + name);
+                this.diagnostics.error(graph, binding.target, key.start, "unsupported field type " + owner + "." + name + " (" + this.fieldType(graph, binding.target, item.left) + ")");
                 return false;
               }
             }
@@ -420,7 +372,7 @@ class Layouts {
             if (listField >= 0) {
               if (optional) { valid = false; }
               if (valid == false) {
-                this.diagnostics.error(graph, binding.target, listField, "unsupported field in list-bearing struct " + owner);
+                this.diagnostics.error(graph, binding.target, listField, "unsupported field in list-bearing struct " + owner + "." + members[j].name + " (" + ty + ")");
                 return false;
               }
             }
@@ -507,17 +459,6 @@ class Layouts {
     return this.metadata.collect(graph, file, members.length(), members);
   }
 
-  // Each nested layout records the strongest cleanup it needs. Plain = 0,
-  // text = 1, movable lists = 2. A variant is not a record.
-  recordKind(members: List<Member>, kind: string): int {
-    for (let i = 0; i < members.length(); i = i + 1) {
-      if (members[i].owner == "layout:row") {
-        if (members[i].name == kind) { return members[i].position; }
-      }
-    }
-    return -1;
-  }
-
   classify(members: List<Member>, kind: string, path: string): int {
     if (path.contains("|" + kind + "|")) { return -2; }
     let result = -1;
@@ -543,14 +484,7 @@ class Layouts {
   }
 
   plain(kind: string): boolean {
-    if (kind == "double") { return true; }
-    if (kind == "boolean") { return true; }
-    if (kind == "f32") { return true; }
-    if (kind == "i32") { return true; }
-    if (kind == "u32") { return true; }
-    if (kind == "u8") { return true; }
-    if (kind == "int") { return true; }
-    return false;
+    return this.storage.plain(kind);
   }
 
   // Only rows with scalar fields can be copied inline without nested cleanup.

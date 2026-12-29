@@ -77,6 +77,27 @@ visibility boundary. Worker and observer callbacks save the active prefix
 before reusing its slots. [ObjectFields](body/object-fields.nx) checks fields
 and injection during declaration processing.
 
+### Native layout
+
+[RecordStorage](layout/record-storage.nx) binds checked member types to the
+[storage codes](../ir/value-storage.nx) in declaration order. A list field
+stores a pointer. Its element type controls the operations on the backing
+store. A zero-length array retains its element alignment. A struct containing
+only zero-length arrays gets a trailing byte to keep its stride positive.
+
+[ValueLayout](layout/value-layout.nx) places fields in a fresh
+[table](layout/layout-table.nx) per declaration set and target ABI. Nested
+rows include their tail padding. The native SDK targets its host and takes
+pointer size and alignment from the compiler built for that host. Inspection
+prints the completed rows or a diagnostic with the failing field path.
+[LLVM](../codegen/llvm/llvm-format.nx) maps the same codes to physical
+types. Its layout intrinsics still use GEPs over those types.
+
+Run `python3 -B scripts/bootstrap/test-layout-structure.py` and
+`python3 -B scripts/bootstrap/test-layout-abi.py "$NAXUS_SDK"` from
+`compiler/`. The latter checks native execution and compares a second,
+32-bit set of ABI inputs against LLVM's i386 layout without a target runtime.
+
 ### Record metadata and namespace constants
 
 [RecordMetadata](body/record-metadata.nx) reads concrete struct declarations

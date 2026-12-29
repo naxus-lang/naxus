@@ -1,0 +1,3 @@
+// Allocation size includes trailing padding. For a fixed array, stride
+// describes the distance between its elements, including their padding.
+struct TypeLayout { name: string; size: int; alignment: int; stride: int; }

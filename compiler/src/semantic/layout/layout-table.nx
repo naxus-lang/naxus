@@ -1,0 +1,59 @@
+import { TypeLayout } from './type-layout.nx';
+
+// One table per checked declaration set and target. Only publish completed
+// shapes, so a recursive reference can never reuse a partially placed row.
+object LayoutTable {
+  private pointerBytes: int;
+  private pointerAlign: int;
+  private wideAlign: int;
+  private entries: List<TypeLayout>;
+  private offsets: List<int>;
+  private failure: string;
+
+  count(): int { return this.entries.length(); }
+  entry(index: int): TypeLayout { return this.entries[index]; }
+  offset(index: int): int { return this.offsets[index]; }
+  reason(): string { return this.failure; }
+
+  reject(path: string, name: string, reason: string): int {
+    this.failure = path + " (" + name + "): " + reason;
+    return -1;
+  }
+
+  find(name: string): int {
+    for (let i = 0; i < this.entries.length(); i = i + 1) {
+      if (this.entries[i].name == name) { return i; }
+    }
+    return -1;
+  }
+
+  save(name: string, size: int, alignment: int, stride: int): int {
+    this.entries.add(new TypeLayout { name: name, size: size, alignment: alignment, stride: stride });
+    return this.entries.length() - 1;
+  }
+
+  round(size: int, alignment: int): int { return (size + alignment - 1) / alignment * alignment; }
+
+  place(index: int, offset: int): void {
+    for (; this.offsets.length() <= index;) { this.offsets.add(0); }
+    this.offsets[index] = offset;
+  }
+
+  pointer(name: string): int { return this.save(name, this.pointerBytes, this.pointerAlign, this.pointerBytes); }
+
+  scalar(name: string, code: string): int {
+    if (code == "b") { return this.save(name, 1, 1, 1); }
+    if (code == "c") { return this.save(name, 1, 1, 1); }
+    if (code == "w") { return this.save(name, 4, 4, 4); }
+    if (code == "f") { return this.save(name, 4, 4, 4); }
+    if (code == "i") { return this.save(name, 8, this.wideAlign, 8); }
+    if (code == "d") { return this.save(name, 8, this.wideAlign, 8); }
+    if (code == "v") {
+      let alignment = this.wideAlign;
+      if (this.pointerAlign > alignment) { alignment = this.pointerAlign; }
+      let size = this.round(this.round(this.pointerBytes, this.wideAlign) + 8, alignment);
+      return this.save(name, size, alignment, size);
+    }
+    return -1;
+  }
+}

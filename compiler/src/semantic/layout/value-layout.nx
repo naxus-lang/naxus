@@ -1,0 +1,90 @@
+import { ValueStorage } from '../../ir/value-storage.nx';
+import { Member } from '../body/member.nx';
+import { Layouts } from '../body/layouts.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { ArrayBounds } from '../types/array-bounds.nx';
+import { LayoutTable } from './layout-table.nx';
+import { TypeLayout } from './type-layout.nx';
+import { FieldPosition } from './field-position.nx';
+import { RecordStorage } from './record-storage.nx';
+
+class ValueLayout {
+  constructor(private declarations: Layouts, private records: RecordStorage, private storage: ValueStorage) {}
+
+  resolve(fields: List<Member>, table: LayoutTable, name: string, path: string, active: string): int {
+    let prior = table.find(name);
+    if (prior >= 0) { return prior; }
+    let code = this.records.field(fields, name);
+    if (this.storage.indirect(code)) { return table.pointer(name); }
+    if (name.startsWith("Array:")) {
+      let element = this.storage.element(name);
+      let bounds = new ArrayBounds { limit: 65536 };
+      if (element == "") { return table.reject(path, name, "unsupported array element"); }
+      let length = bounds.lengthOf(name);
+      if (length > 65536) { return table.reject(path, name, "invalid array length"); }
+      let slot = this.resolve(fields, table, element, path, active);
+      if (slot < 0) { return -1; }
+      let shape = table.entry(slot);
+      return table.save(name, length * shape.size, shape.alignment, shape.size);
+    }
+    if (this.storage.nested(code) == false) {
+      let index = table.scalar(name, code);
+      if (index >= 0) { return index; }
+      return table.reject(path, name, "no supported native storage");
+    }
+    if (active.contains("|" + name + "|")) { return table.reject(path, name, "recursive value field"); }
+    let size = 0;
+    let alignment = 1;
+    let chain = active + name + "|";
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let field = fields[i];
+      if (field.owner == name) {
+        let slot = this.resolve(fields, table, field.typeName, path + "." + field.name, chain);
+        if (slot < 0) { return -1; }
+        let shape = table.entry(slot);
+        if (shape.alignment > alignment) { alignment = shape.alignment; }
+        size = table.round(size, shape.alignment);
+        table.place(i, size);
+        size = size + shape.size;
+      }
+    }
+    let requested = this.records.alignment(fields, name);
+    if (requested != "") {
+      let bounds = new ArrayBounds { limit: 64 };
+      let value = bounds.bounded(requested);
+      if (value > alignment) { alignment = value; }
+    }
+    if (size == 0) { size = 1; }
+    size = table.round(size, alignment);
+    return table.save(name, size, alignment, size);
+  }
+
+  inspect(graph: SourceGraph, rows: List<TypeLayout>, positions: List<FieldPosition>): string {
+    let fields = new List<Member> {};
+    if (this.declarations.collect(graph, 0, fields) == false) {
+      if (graph.errorCount() > 0) { return graph.diagnostic(0).message; }
+      return "could not collect native field declarations";
+    }
+    // The self-hosted native driver targets its host. Query its ABI once,
+    // without asking the code generator to emit or load the inspected file.
+    let table = new LayoutTable {
+      pointerBytes: sizeOf<string>(), pointerAlign: alignOf<string>(), wideAlign: alignOf<u64>(),
+      entries: new List<TypeLayout> {}, offsets: new List<int> {}, failure: ""
+    };
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let field = fields[i];
+      let owner = field.owner;
+      if (this.records.concrete(field)) {
+        let slot = this.resolve(fields, table, owner, owner, "|");
+        if (slot < 0) { return table.reason(); }
+        rows.add(table.entry(slot));
+        for (let j = i; j < fields.length(); j = j + 1) {
+          if (fields[j].owner == owner) {
+            positions.add(new FieldPosition { owner: owner, name: fields[j].name, offset: table.offset(j) });
+          }
+        }
+      }
+    }
+    return "";
+  }
+}

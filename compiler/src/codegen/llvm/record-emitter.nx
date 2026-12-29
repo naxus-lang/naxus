@@ -1,10 +1,12 @@
+import { LlvmFormat } from './llvm-format.nx';
+import { ValueStorage } from '../../ir/value-storage.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { Numbers } from 'tooling';
 
 // Rows move between locals. A collection boundary requires an independent
 // value, including every nested allocation, even for a self-replacement.
 class RecordEmitter {
-  constructor(private numbers: Numbers) {}
+  constructor(private numbers: Numbers, private storage: ValueStorage, private format: LlvmFormat) {}
 
   owns(rows: List<string>, name: string): boolean {
     if (name == "int") { return false; }
@@ -86,73 +88,45 @@ class RecordEmitter {
     let copy = "";
     let helpers = "";
     let index = 0;
-    for (let i = 0; i < fields.length(); i = i + 1) {
+    for (let i = 0; i < fields.length(); ) {
+      let end = this.storage.end(fields, i);
+      let code = fields.substring(i, end);
+      let field = this.format.storageType(code);
       let id = this.numbers.decimal(index);
       index = index + 1;
       if (i > 0) { types = types + ", "; }
       let address = "%slot" + id + " = getelementptr " + ty + ", ptr %row, i32 0, i32 " + id + " ";
       copy = copy + address + "%src" + id + " = extractvalue " + ty + " %source, " + id + " ";
-      if (fields.codePointAt(i) == 115) {
-        types = types + "ptr";
+      types = types + field;
+      i = end;
+      if (code == "s") {
         drop = drop + address + "%old" + id + " = load ptr, ptr %slot" + id + " call void @naxus_string_free(ptr %old" + id + ") ";
         copy = copy + "%dup" + id + " = call ptr @naxus_string_dup(ptr %src" + id + ") store ptr %dup" + id + ", ptr %slot" + id + " ";
         copy = copy + "%ok" + id + " = icmp ne ptr %dup" + id + ", null br i1 %ok" + id + ", label %next" + id + ", label %rollback next" + id + ": ";
       } else {
-        let field = "i64";
-        let tag = fields.codePointAt(i);
         // l = string list, P = list of plain rows, L = list of owned rows.
-        if ("lPL".contains(fields.substring(i, i + 1))) {
+        if (this.storage.list(code)) {
           let element = "string";
           let release = "@naxus_list_string_free(ptr %old" + id + ")";
-          if (tag != 108) {
-            let start = i + 1;
-            for (; fields.codePointAt(i) != 59; i = i + 1) {}
-            element = fields.substring(start, i);
+          if (code != "l") {
+            element = code.substring(1, code.length() - 1);
             let callback = "null";
-            if (tag == 76) { callback = "@drop." + element; }
+            if (code.startsWith("L")) { callback = "@drop." + element; }
             release = "@naxus_list_ptr_free(ptr %old" + id + ", ptr " + callback + ")";
           }
-          types = types + "ptr";
           drop = address + "%old" + id + " = load ptr, ptr %slot" + id + " call void " + release + " " + drop;
           if (snapshots) {
             let symbol = "@clone." + name + "." + id;
-            helpers = helpers + this.cloneList(symbol, element, tag == 76);
+            helpers = helpers + this.cloneList(symbol, element, code.startsWith("L"));
             copy = copy + "%ok" + id + " = call i1 " + symbol + "(ptr %src" + id + ", ptr %slot" + id + ") br i1 %ok" + id + ", label %next" + id + ", label %rollback next" + id + ": ";
           }
         } else {
-          if (tag == 82) {
-            let start = i + 1;
-            for (; fields.codePointAt(i) != 59; i = i + 1) {}
-            let nested = fields.substring(start, i);
-            field = "%row." + nested;
-            types = types + field;
+          if (code.startsWith("R")) {
+            let nested = code.substring(1, code.length() - 1);
             drop = address + "call void @drop." + nested + "(ptr %slot" + id + ") " + drop;
             copy = copy + "%ptr" + id + " = call ptr @copy." + nested + "(" + field + " %src" + id + ") %ok" + id + " = icmp ne ptr %ptr" + id + ", null br i1 %ok" + id + ", label %next" + id + ", label %rollback next" + id + ": ";
             copy = copy + "%data" + id + " = load " + field + ", ptr %ptr" + id + " store " + field + " %data" + id + ", ptr %slot" + id + " call void @free(ptr %ptr" + id + ") ";
           } else {
-            if (fields.codePointAt(i) == 112) { field = "ptr"; }
-            if (fields.codePointAt(i) == 118) { field = "{ ptr, i64 }"; }
-            if (fields.codePointAt(i) == 102) { field = "float"; }
-            if (fields.codePointAt(i) == 99) { field = "i8"; }
-            if (fields.codePointAt(i) == 119) { field = "i32"; }
-            if (fields.codePointAt(i) == 100) { field = "double"; }
-            if (fields.codePointAt(i) == 98) { field = "i1"; }
-            if (fields.codePointAt(i) == 122) {
-              let at = i + 1;
-              for (; fields.codePointAt(i) != 59; i = i + 1) {}
-              field = "[0 x <" + fields.substring(at, i) + " x i8>]";
-            }
-            if (fields.codePointAt(i) == 114) {
-              let begin = i + 1;
-              for (; fields.codePointAt(i) != 59; i = i + 1) {}
-              field = "%row." + fields.substring(begin, i);
-            }
-            if (fields.codePointAt(i) == 97) {
-              let start = i + 1;
-              for (; fields.codePointAt(i) != 59; i = i + 1) {}
-              field = "[" + fields.substring(start, i) + " x i8]";
-            }
-            types = types + field;
             copy = copy + "store " + field + " %src" + id + ", ptr %slot" + id + " ";
           }
         }

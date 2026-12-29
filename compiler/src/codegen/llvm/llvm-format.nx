@@ -1,26 +1,34 @@
+import { ValueStorage } from '../../ir/value-storage.nx';
 import { Numbers } from 'tooling';
 
 class LlvmFormat {
-  constructor(private numbers: Numbers) {}
+  constructor(private numbers: Numbers, private storage: ValueStorage) {}
 
   pairs(): string { return this.numbers.pairs(); }
 
   id(index: int): string { return this.numbers.decimal(index); }
 
+  storageType(code: string): string {
+    if (code == "i") { return "i64"; }
+    if (this.storage.indirect(code)) { return "ptr"; }
+    if (code == "b") { return "i1"; }
+    if (code == "d") { return "double"; }
+    if (code == "f") { return "float"; }
+    if (code == "c") { return "i8"; }
+    if (code == "w") { return "i32"; }
+    if (code == "v") { return "{ ptr, i64 }"; }
+    let operand = code.substring(1, code.length() - 1);
+    if (this.storage.nested(code)) { return "%row." + operand; }
+    if (code.startsWith("z")) { return "[0 x <" + operand + " x i8>]"; }
+    if (code.startsWith("a")) { return this.arrayType("Array:u8:" + operand); }
+    return "";
+  }
+
   typeName(name: string, rows: List<string>): string {
-    if (name == "int") { return "i64"; }
-    if (name == "u64") { return "i64"; }
+    let code = this.storage.scalar(name);
+    if (code != "") { return this.storageType(code); }
     if (name == "SettledInt") { return "{ i1, i64 }"; }
-    if (name == "SliceInt") { return "{ ptr, i64 }"; }
-    if (name == "SliceU8") { return "{ ptr, i64 }"; }
     if (name == "void") { return "void"; }
-    if (name == "string") { return "ptr"; }
-    if (name == "f32") { return "float"; }
-    if (name == "u32") { return "i32"; }
-    if (name == "i32") { return "i32"; }
-    if (name == "u8") { return "i8"; }
-    if (name == "double") { return "double"; }
-    if (name == "boolean") { return "i1"; }
     if (name.contains(":")) { return "ptr"; }
     for (let i = 0; i < rows.length(); i = i + 1) {
       if (rows[i] == name) { return "%row." + name; }
@@ -28,16 +36,16 @@ class LlvmFormat {
     return "i64";
   }
 
-  arrayLength(kind: string): string {
-    if (kind.startsWith("Array:u8:")) { return kind.substring(9, kind.length()); }
-    return kind.substring(10, kind.length());
-  }
+  arrayLength(kind: string): string { return this.storage.arrayLength(kind); }
 
   arrayType(kind: string): string {
-    let element = "i64";
-    if (kind.startsWith("Array:u8:")) { element = "i8"; }
-    if (kind.startsWith("Array:u32:")) { element = "i32"; }
-    return "[" + this.arrayLength(kind) + " x " + element + "]";
+    return "[" + this.arrayLength(kind) + " x " + this.storageType(this.storage.scalar(this.storage.element(kind))) + "]";
+  }
+
+  // Array values travel by address, but a layout query names the array itself.
+  layoutType(kind: string, rows: List<string>): string {
+    if (kind.startsWith("Array:")) { return this.arrayType(kind); }
+    return this.typeName(kind, rows);
   }
 
   row(rows: List<string>, name: string, size: int): string {

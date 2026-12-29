@@ -1,0 +1,1 @@
+struct FieldPosition { owner: string; name: string; offset: int; }

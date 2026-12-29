@@ -172,6 +172,18 @@ class App {
         (project / 'naxus.toml').write_text(CONFIG + '[dependencies]\ntools="1.0.0"\n')
         (project / 'src').mkdir()
         (project / 'src/main.nx').write_text(IMPORT + 'class App { ' + USED + ' }\n')
+        # A declared source root must exist. Neither it nor the other
+        # target can hide a partial generated distribution.
+        native = package / 'native'
+        native.rename(package / 'unlisted')
+        run(cli, 'install', cwd=project, error='missing public definition and sources')
+        assert not (project / 'naxus.lock').exists()
+        (package / 'unlisted').rename(native)
+        receipt = package / 'tools.nxi.inputs'
+        receipt.write_text('orphan\n')
+        run(cli, 'install', cwd=project, error='missing or invalid public definition')
+        assert not (project / 'naxus.lock').exists()
+        receipt.unlink()
         run(cli, 'install', cwd=project)
         assert 'tools 1.0.0 ' in (project / 'naxus.lock').read_text()
         run(cli, 'compile', 'src/main.nx', '--no-extern', '-o', 'denied.ll', cwd=project, error='extern disabled')
@@ -187,6 +199,21 @@ class SizeTest {
         checked = run(cli, 'test', '--coverage', cwd=project)
         assert '1 passed' in checked.stdout, checked
         print('locked offline package, build and test coverage OK')
+
+    with TemporaryDirectory() as temp:
+        project = Path(temp).resolve()
+        package = project / '.naxus/packages/tools/1.0.0'
+        (package / 'browser').mkdir(parents=True)
+        (package / 'naxus.toml').write_text(MODULE.replace('"1"', '"1.0.0"') + TARGETS)
+        (package / 'browser/reader.nx').write_text((module / 'browser/reader.nx').read_text())
+        (project / 'naxus.toml').write_text(CONFIG + 'target="js"\n[dependencies]\ntools="1.0.0"\n')
+        (project / 'src').mkdir()
+        (project / 'src/main.nx').write_text(entry.read_text())
+        run(cli, 'install', cwd=project)
+        result = run(cli, 'build', cwd=project)
+        assert 'link\t' not in result.stderr
+        assert run('node', project / 'out/debug/main.mjs', cwd=project).stdout == '7\n'
+        print('offline JS source root independent of Native OK')
 
 
 if __name__ == '__main__':

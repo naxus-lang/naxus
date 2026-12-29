@@ -219,13 +219,30 @@ class PackageStore {
     return this.verify(root, definition, author, "", unused);
   }
 
+  // Offline resolution can precede target selection. A module may ship
+  // only one implementation and omit the conventional src directory.
+  rawSources(root: string): boolean {
+    if (this.host.perform("directory", root + "/src", "", 0) == 0) { return true; }
+    let data = new List<string> {};
+    if (this.config.read(root, data) == false) { return false; }
+    for (let i = 0; i < 2; i = i + 1) {
+      let key = "target.native/src";
+      if (i == 1) { key = "target.js/src"; }
+      let dir = this.config.get(data, key, "");
+      if (dir != "") {
+        if (this.host.perform("directory", root + "/" + dir, "", 0) == 0) { return true; }
+      }
+    }
+    return false;
+  }
+
   // Raw source trees have no generated companions. Once any companion
   // exists, neither an old record nor an incomplete pair can fall back to source.
   verify(root: string, definition: string, author: boolean, name: string, state: List<string>): string {
     let record = definition + ".inputs";
     let objectFile = definition + ".o";
     if (this.present(definition) == false) {
-      if (this.host.perform("directory", root + "/src", "", 0) != 0) { return "missing public definition and sources"; }
+      if (this.rawSources(root) == false) { return "missing public definition and sources"; }
       return "";
     }
     if (this.host.perform("regular", definition, "", 0) != 0) { return "missing or invalid public definition"; }

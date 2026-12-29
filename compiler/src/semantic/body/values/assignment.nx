@@ -13,6 +13,8 @@ object Assignment {
     let left = nodes[this.index].left;
     let slot = scope.lookup(syntax.word(nodes, left));
     if (slot < 0) { return -1; }
+    if (out[slot].op == "threads:copy") { return syntax.fail(nodes, left, "worker capture is read-only"); }
+    if (out[slot].op == "threads:atomic") { return syntax.fail(nodes, left, "use atomic store"); }
     let kind = out[slot].typeName;
     if (kind.startsWith("$nullable$")) { return syntax.fail(nodes, left, "nullable 変数への再代入には未対応です"); }
     if (syntax.sliceType(kind)) { return syntax.fail(nodes, left, "cannot reassign a slice"); }

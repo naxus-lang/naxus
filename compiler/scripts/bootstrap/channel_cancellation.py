@@ -95,10 +95,12 @@ def cases():
           });""" % (THROW % (101, 111), THROW % (202, 212), join), 2, expected
 
 
-def build_observer(runtime, tmp, opt):
+def build_observer(runtime, tmp, opt, fail_second=False):
     flags = ["/usr/bin/clang", "-Wno-override-module", f"-O{opt}", "-fsanitize=address,undefined",
              "-DNX_TRACK_THREADS", "-DNX_CORE_ONLY", "-include", ROOT / "scripts/track-alloc.h",
              "-I", runtime]
+    if fail_second:
+        flags.append("-DNX_TEST_FAIL_SECOND")
     sources = [Path(__file__).with_name("observe-channel.c"), runtime / "naxus_rt.c",
                runtime / "naxus_list.c", ROOT / "scripts/track-alloc.c"]
     subprocess.run([*flags, "-c", *sources], cwd=tmp, check=True)

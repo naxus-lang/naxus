@@ -1,8 +1,8 @@
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { LlvmFormat } from './llvm-format.nx';
 
-// State follows the LP64 ABI of naxus_threads.c. Worker closures borrow
-// capture slots until join, and never retain pointers to their own frames.
+// Each spawn owns an LP64 frame in its caller until leave joins every job.
+// One word holds either a borrowed pointer or the scalar itself.
 class WorkerEmitter {
   constructor(private format: LlvmFormat) {}
 
@@ -79,6 +79,9 @@ class WorkerEmitter {
     }
     if (op == "threads:shared") { return this.capture(id, name, v.right); }
     if (op == "threads:atomic") { return this.capture(id, name, v.right); }
+    if (op == "threads:copy") {
+      return assign + "getelementptr ptr, ptr %ctx, i64 " + this.format.id(v.right) + " ";
+    }
     let init = "";
     if (op == "threads:scope") { init = "call ptr @naxus_threads_scope() "; }
     if (op == "threads:channel") { init = "call ptr @naxus_threads_channel(i64 " + a + ") "; }
@@ -117,22 +120,38 @@ class WorkerEmitter {
       let setup = "";
       let binding = "null";
       if (values[start].left >= 0) { binding = operands[values[start].left]; }
-      for (let k = start + 1; k < v.right; k = k + 1) {
+      let context = "null";
+      let count = values[start].right;
+      if (count > 0) { context = "%frame" + id; }
+      for (let k = start + 1; k <= start + count; k = k + 1) {
         let item = values[k];
-        let capture = false;
-        if (item.op == "threads:shared") { capture = true; }
-        if (item.op == "threads:atomic") { capture = true; }
-        if (capture) {
-          let slot = "%capture" + this.format.id(k);
-          setup = setup + slot + " = getelementptr ptr, ptr %frame" + id + ", i64 " + this.format.id(item.right) + " store ptr " + operands[item.left] + ", ptr " + slot + " ";
+        let slot = "%capture" + this.format.id(k);
+        setup = setup + slot + " = getelementptr ptr, ptr " + context + ", i64 " + this.format.id(item.right) + " ";
+        let ty = "ptr";
+        let source = operands[item.left];
+        if (item.op == "threads:copy") {
+          ty = this.format.typeName(item.typeName, rows);
+          setup = setup + slot + ".value = load " + ty + ", ptr " + source + " ";
+          source = slot + ".value";
         }
+        setup = setup + "store " + ty + " " + source + ", ptr " + slot + " ";
       }
-      return setup + assign + "call ptr @naxus_threads_spawn(ptr " + a + ", ptr @worker" + this.format.id(v.right) + ", ptr %frame" + id + ", ptr " + binding + ", ptr %thread.state) " + this.check(id);
+      return setup + assign + "call ptr @naxus_threads_spawn(ptr " + a + ", ptr @worker" + this.format.id(v.right) + ", ptr " + context + ", ptr " + binding + ", ptr %thread.state) " + this.check(id);
     }
     if (op == "threads:join") {
       let call = "call i64 @naxus_threads_join(ptr " + a + ", ptr %thread.state, ptr @discard.worker) ";
-      if (v.typeName.startsWith("List:")) { return "%joined" + id + " = " + call + assign + "inttoptr i64 %joined" + id + " to ptr " + this.check(id); }
-      return assign + call + this.check(id);
+      let ty = this.format.typeName(v.typeName, rows);
+      if (ty == "i64") { return assign + call + this.check(id); }
+      if (ty == "void") { return assign + call + this.check(id); }
+      let joined = "%joined" + id;
+      let unpack = "trunc i64 " + joined + " to " + ty + " ";
+      if (ty == "ptr") { unpack = "inttoptr i64 " + joined + " to ptr "; }
+      if (ty == "double") { unpack = "bitcast i64 " + joined + " to double "; }
+      if (ty == "float") {
+        call = call + joined + ".bits = trunc i64 " + joined + " to i32 ";
+        unpack = "bitcast i32 " + joined + ".bits to float ";
+      }
+      return joined + " = " + call + assign + unpack + this.check(id);
     }
     if (op == "threads:leave") {
       return "call void @naxus_threads_leave(ptr " + a + ", ptr %thread.state, ptr @discard.worker) store ptr null, ptr %thread" + this.format.id(v.left) + " " + this.check(id);

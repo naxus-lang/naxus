@@ -87,19 +87,46 @@ object WorkerFrame {
     return -2;
   }
 
+  // A spawn site has one context for the lifetime of its group. Skip
+  // completed bodies, but never re-enter the site before the group's join.
+  direct(group: int, out: List<CheckedValue>): boolean {
+    for (let i = out.length() - 1; i > group; i = i - 1) {
+      let item = out[i];
+      if (item.op == "loop") { return false; }
+      if (item.op == "if") { return false; }
+      if (item.op == "threads:scope") { return false; }
+      if (item.op == "threads:spawn") {
+        if (item.left == group) {
+          if (out[out[item.right].left].typeName == "spawn") { return true; }
+        }
+      }
+      if (item.op == "repeat") { i = item.left; }
+      if (item.op == "end") { i = item.left; }
+      if (item.op == "threads:leave") { i = item.left; }
+      if (item.op == "threads:end") { i = item.left; }
+    }
+    return true;
+  }
+
   enter(group: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
     let index = this.index;
     let input = this.input;
     let mode = this.mode;
     let fn = nodes[index];
     if (fn.kind != NodeKind.Lambda) { return syntax.fail(nodes, index, "expected worker callback"); }
+    if (mode == "spawn") {
+      if (this.direct(group, out) == false) { return syntax.fail(nodes, index, "spawn must be directly inside Thread.scope"); }
+    }
     let saved = scope.size();
     this.saved = saved;
     scope.snapshot(saved, this.outer);
-    scope.rewind(0);
-    let start = ops.emit(out, mode, "threads:begin", input, group);
+    // Batches store the pool here. A scoped spawn uses its capture count.
+    let context = 0;
+    if (mode.startsWith("batch")) { context = group; }
+    let start = ops.emit(out, mode, "threads:begin", input, context);
     this.start = start;
     if (input >= 0) {
+      scope.rewind(0);
       let key = syntax.single(nodes, fn.left);
       if (key < 0) { return syntax.fail(nodes, index, "expected worker parameter"); }
       let ty = out[input].typeName;
@@ -118,7 +145,14 @@ object WorkerFrame {
       scope.bind(syntax.word(nodes, key), binding);
     } else {
       if (fn.left >= 0) { return syntax.fail(nodes, index, "expected no parameters"); }
-      scope.capture(this.outer, out);
+      if (scope.capture(index, nodes, syntax, out) == false) { return -1; }
+      // The capture prefix is the complete context. Nested callbacks have
+      // their own prefix and must never contribute slots to this one.
+      let header = out[start];
+      out[start] = new CheckedValue { binary: header.binary, typeName: mode, op: header.op, left: input, right: scope.size() };
+      for (let i = start + 1; i < out.length(); i = i + 1) {
+        if (out[i].op == "threads:copy") { ops.follow(i, out[i].left); }
+      }
     }
     let body = nodes[fn.right];
     if (body.kind == NodeKind.Block) {
@@ -182,11 +216,17 @@ object WorkerFrame {
       if (out[out.length() - 1].op == "threads:throw") { kind = out[this.input].typeName; }
       if (kind != out[this.input].typeName) { return syntax.fail(nodes, this.index, "expected returned ownership"); }
     } else {
-      if (kind != "int") {
-        if (kind != "boolean") {
-          if (kind != "void") { return syntax.fail(nodes, this.index, "unsupported worker result"); }
+      let allowed = false;
+      if (kind == "void") { allowed = true; }
+      if (kind == "int") { allowed = true; }
+      if (kind == "boolean") { allowed = true; }
+      if (this.mode == "spawn") {
+        if (syntax.workerScalar(kind)) { allowed = true; }
+        if (kind == "int") {
+          if (ops.requireType(result, kind, nodes, syntax, out) == false) { return -1; }
         }
       }
+      if (allowed == false) { return syntax.fail(nodes, this.index, "unsupported worker result"); }
     }
     return ops.emit(out, kind, "threads:end", this.start, result);
   }

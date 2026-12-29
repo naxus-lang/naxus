@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from channel_close import check_channels
 from package_syntax import check_package_syntax
 from channel_cancellation import check_cancellation
+from worker_capture import check_capture
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -929,6 +930,7 @@ def check(sdk, tmp):
     check_archives(sdk, tmp)
     check_channels(sdk)
     check_cancellation(sdk)
+    check_capture(sdk)
     project = tmp / "demo"
 
     def call(*args, cwd=project, success=True):

@@ -11,9 +11,46 @@ import { EvaluationAction } from '../evaluation/evaluation-action.nx';
 import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
 import { Token } from '../../../syntax/lexer/token.nx';
 
 class WorkerFrameTest {
+  @Test("a spawn copies only the visible slot once and restores the caller")
+  capture() {
+    let words = new List<string> {};
+    words.add("unused"); words.add("=>"); words.add("x"); words.add("+"); words.add("x");
+    let syntax = new BodySyntax { source: "", words: words, tokens: new List<Token> {}, offset: -1, reason: "" };
+    let nodes = new List<Node> {};
+    nodes.add(new Node { kind: NodeKind.Atom, token: 0, left: -1, right: -1 });
+    nodes.add(new Node { kind: NodeKind.Atom, token: 2, left: -1, right: -1 });
+    nodes.add(new Node { kind: NodeKind.Atom, token: 4, left: -1, right: -1 });
+    nodes.add(new Node { kind: NodeKind.Binary, token: 3, left: 1, right: 2 });
+    nodes.add(new Node { kind: NodeKind.Lambda, token: 1, left: -1, right: 3 });
+    let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
+    let numbers = new IntegerLiteral { text: "" };
+    let integers = new IntegerConstraints { numbers: numbers, uses: new List<IntegerUse> {}, used: 0, failure: -1 };
+    let ops = new BodyOperators { integers: integers, reason: "", jobLimit: 16 };
+    let out = new List<CheckedValue> {};
+    scope.bind("x", ops.emit(out, "boolean", "local", -1, -1));
+    scope.bind("unused", ops.emit(out, "int", "local", -1, -1));
+    let group = ops.emit(out, "Thread:scope", "threads:scope", 0, -1);
+    let visible = ops.emit(out, "int", "local", -1, -1);
+    scope.bind("x", visible);
+    let frame = new WorkerFrame { index: 4, mode: "spawn", input: -1, start: -1,
+      sequence: -1, returned: -1, saved: -1, outer: new List<Local> {} };
+    Expect.equal(frame.enter(group, nodes, syntax, scope, ops, out), 3);
+    Expect.equal(scope.size(), 1);
+    let slot = scope.lookup("x");
+    Expect.equal(out[slot - 1].op, "threads:begin");
+    Expect.equal(out[slot - 1].right, 1);
+    Expect.equal(out[slot].op, "threads:copy");
+    Expect.equal(out[slot].left, visible);
+    Expect.equal(out[slot].right, 0);
+    frame.restore(scope);
+    Expect.equal(scope.lookup("x"), visible);
+    Expect.equal(scope.lookup("unused"), 1);
+  }
+
   @Test("a failed worker block restores its caller and skips the return expression")
   abort() {
     let syntax = new BodySyntax { source: "", words: new List<string> {}, tokens: new List<Token> {}, offset: -1, reason: "" };

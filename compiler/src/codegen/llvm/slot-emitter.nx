@@ -42,7 +42,10 @@ class SlotEmitter {
   }
 
   worker(dropFields: List<CheckedValue>, values: List<CheckedValue>, rows: List<string>, operands: List<string>, value: CheckedValue, i: int, id: string, op: string, slotParts: List<string>, methodStart: int, frame: FramePlan): string {
-    if (op == "threads:spawn") { frame.reserve(slotParts, methodStart, "%frame" + id + " = alloca [" + this.format.id(values.length()) + " x ptr] "); }
+    if (op == "threads:spawn") {
+      let count = values[values[value.right].left].right;
+      if (count > 0) { frame.reserve(slotParts, methodStart, "%frame" + id + " = alloca [" + this.format.id(count) + " x ptr] "); }
+    }
     if (op == "threads:batch") {
       if (values[values[value.left].left + 1].op == "threads:shared") {
         frame.reserve(slotParts, methodStart, "%batch" + id + " = alloca [2 x ptr] ");

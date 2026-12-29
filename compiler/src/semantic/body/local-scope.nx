@@ -152,22 +152,59 @@ object LocalScope {
     return false;
   }
 
-  capture(outer: List<Local>, out: List<CheckedValue>): void {
-    for (let j = 0; j < outer.length(); j = j + 1) {
-      let slot = outer[j].slot;
-      if (slot >= 0) {
-        let ty = out[slot].typeName;
-        let op = "";
-        if (ty.startsWith("Array:")) { op = "threads:shared"; }
-        if (ty.startsWith("Mutex:")) { op = "threads:shared"; }
-        if (ty == "Channel:int") { op = "threads:shared"; }
-        if (out[slot].op == "atomic slot") { op = "threads:atomic"; }
-        if (op != "") {
-          out.add(new CheckedValue { binary: BinaryOp.None, typeName: ty, op: op, left: slot, right: this.size() });
-          this.bind(outer[j].name, out.length() - 1);
+  captureKind(value: CheckedValue, syntax: BodySyntax): string {
+    if (value.op == "atomic slot") { return "threads:atomic"; }
+    let ty = value.typeName;
+    if (ty.startsWith("Array:")) { return "threads:shared"; }
+    if (ty.startsWith("Mutex:")) { return "threads:shared"; }
+    if (ty == "Channel:int") { return "threads:shared"; }
+    if (value.op == "local") {
+      if (syntax.workerScalar(ty)) { return "threads:copy"; }
+    }
+    return "";
+  }
+
+  captureAtom(n: int, names: List<string>, nodes: List<Node>, syntax: BodySyntax, out: List<CheckedValue>): boolean {
+    let name = syntax.word(nodes, n);
+    let slot = this.lookup(name);
+    if (slot < 0) { return true; }
+    let op = this.captureKind(out[slot], syntax);
+    if (op == "") { return true; }
+    for (let j = 0; j < names.length(); j = j + 1) {
+      if (names[j] == name) { return true; }
+    }
+    if (op == "threads:copy") {
+      if (this.borrow(slot, false, n, nodes, syntax, out) == false) { return false; }
+    }
+    out.add(new CheckedValue { binary: BinaryOp.None, typeName: out[slot].typeName, op: op, left: slot, right: names.length() });
+    names.add(name);
+    return true;
+  }
+
+  // The parser appends the lambda after its body. Resolve identifier atoms
+  // in the intact parent scope, including hidden, moved and lent bindings.
+  // Only the selected inputs get consecutive slots in this spawn's frame.
+  capture(worker: int, nodes: List<Node>, syntax: BodySyntax, out: List<CheckedValue>): boolean {
+    let start = out.length();
+    let names = new List<string> {};
+    for (let n = worker - 1; n >= 0; n = n - 1) {
+      let node = nodes[n];
+      if (node.token >= 0) {
+        if (node.token < nodes[worker].token) { n = 0; }
+        else {
+          // A nested binding callback (e.g. withLock) has its own scope.
+          if (node.kind == NodeKind.Lambda) {
+            if (node.left >= 0) { n = nodes[node.left].right; }
+          }
+          if (node.kind == NodeKind.Atom) {
+            if (this.captureAtom(n, names, nodes, syntax, out) == false) { return false; }
+          }
         }
       }
     }
+    this.rewind(0);
+    for (let i = 0; i < names.length(); i = i + 1) { this.bind(names[i], start + i); }
+    return true;
   }
 
   move(source: int, name: string): int {

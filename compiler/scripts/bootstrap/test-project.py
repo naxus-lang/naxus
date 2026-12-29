@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.bootstrap.channel_close import check_channels
 from scripts.bootstrap.channel_cancellation import check_cancellation
+from scripts.bootstrap.worker_capture import check_capture
 from scripts.bootstrap.seed import ALPHA, snapshot
 from scripts.self_hosting.fixture import workspace_sdk
 
@@ -60,6 +61,13 @@ def compare(binary, entry, sdk=None):
                           if origin == decoder and path == "@naxus/json") == [
                 ("JsonInteger", str(package / "json-integer.nx")),
                 ("JsonIntegerResult", str(package / "json-integer-result.nx")),
+            ]
+            reactive = ROOT / "packages/@naxus/reactive"
+            roots.add(str(reactive / "main.nx"))
+            options = str(ROOT / "src/semantic/body/concurrency/stream-options.nx")
+            assert [(name, target) for origin, path, name, target in bindings
+                    if origin == options and path == "@naxus/reactive"] == [
+                ("ReactivePolicy", str(reactive / "reactive-policy.nx")),
             ]
     assert set(actual) - targets == roots
     return len(actual), len(lines) // 9
@@ -126,6 +134,7 @@ class App {
 def project(sdk):
     check_channels(sdk)
     check_cancellation(sdk)
+    check_capture(sdk)
     cli = sdk / "bin/naxus"
     driver = sdk / "bin/naxus-compiler"
     run(driver, "check", ROOT / ENTRIES[0], ROOT / "packages")

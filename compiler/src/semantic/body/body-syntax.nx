@@ -71,6 +71,11 @@ object BodySyntax {
     return false;
   }
 
+  // A single non-owning value in the scoped worker ABI.
+  workerScalar(kind: string): boolean {
+    return "|int|i32|u32|u64|u8|double|f32|boolean|".contains("|" + kind + "|");
+  }
+
   typeName(nodes: List<Node>, index: int): string {
     let name = this.word(nodes, index);
     let args = nodes[index].left;

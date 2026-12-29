@@ -251,6 +251,7 @@ object BodyOperators {
     if (out[ref].op == "rx:ticket") { return ref; }
     if (out[ref].op.startsWith("rx:pipe:")) { return ref; }
     if (out[ref].op == "atomic slot") { return this.reject("use atomic load"); }
+    if (out[ref].op == "threads:atomic") { return this.reject("use atomic load"); }
     let kind = out[ref].typeName;
     let slot = this.emit(out, kind, "load", ref, -1);
     if (kind == "int") { return this.follow(slot, ref); }

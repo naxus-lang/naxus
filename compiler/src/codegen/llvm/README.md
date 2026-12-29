@@ -16,6 +16,14 @@ Numeric emission formats extra SSA names only for operations that use them.
 For synchronous numeric worker loops, the context holds the jobs and the
 borrowed input list until the pool joins. Only the current job is writable.
 
+For scoped threads, the checked worker header counts the captures immediately
+following it. Each spawn has a separate stack frame with one LP64 word per
+input. The caller stores a typed scalar directly in its word or a pointer for
+a shared input. Workers read scalars from the frame. Scope exit joins every
+started worker before releasing the caller's storage, including on failure.
+Run `python3 -B scripts/bootstrap/worker_capture.py "$NAXUS_SDK"` in `compiler/`
+to check synchronized reads, rejection cases and cleanup in both profiles.
+
 String assignment and replacement of an owned temporary use one internal `nx.text.replace` function. It consumes the supplied value, frees the prior owner and updates the slot. Acquire a copy before replacing a local that may alias its source. Keep error branches in the caller so each operation retains its existing failure behavior. The helper and the record drop functions stay out of line. This prevents LLVM from promoting thousands of independent owners into values that have to be merged on the way to a common error exit.
 
 The first eight owned string temporaries in each function use individual slots. Additional temporaries share a zero-initialized stack array. Both return and error paths release the occupied slots through a single loop. This limits the number of independent values that LLVM must track across branches. The [temporaries fixture](../../../scripts/bootstrap/fixtures/temporaries/main.nx) exercises repeated assignment and early exits.

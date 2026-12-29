@@ -32,6 +32,8 @@ class Manifest {
     return this.get(options, "/cache-dir", ".naxus/cache/self");
   }
 
+  memberCache(name: string): string { return ".naxus/cache/" + name; }
+
   coverage(options: List<string>): string {
     return this.get(options, "/coverage-dir", ".naxus/coverage");
   }

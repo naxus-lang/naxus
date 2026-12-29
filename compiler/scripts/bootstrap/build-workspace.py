@@ -41,7 +41,7 @@ def build(seed, destination, server):
     with TemporaryDirectory(dir=destination.parent) as folder:
         work = Path(folder)
         sdk = work / "sdk"
-        shutil.copytree(seed, sdk, ignore=shutil.ignore_patterns("runtime", "packages", "SHA256SUMS"))
+        shutil.copytree(seed, sdk, ignore=shutil.ignore_patterns("runtime", "packages", "SHA256SUMS", "naxus-syntax"))
         for name in ("runtime", "packages"):
             shutil.copytree(COMPILER / name, sdk / name, dirs_exist_ok=True)
         SDK["build_archives"](sdk)
@@ -55,6 +55,7 @@ def build(seed, destination, server):
         SDK["build_editor"](work, sdk)
         SDK["build_daemon"](work, sdk)
         SDK["build_tools"](sdk)
+        SDK["build_package_syntax"](work, sdk)
         shutil.copytree(COMPILER / "templates", sdk / "templates", dirs_exist_ok=True)
         SDK["checksums"](sdk)
         sdk.rename(destination)

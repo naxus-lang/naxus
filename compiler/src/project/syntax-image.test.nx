@@ -11,6 +11,7 @@ class SyntaxImageTest {
   @Test("syntax cache indices invert every worker token and node tag")
   indices() {
     let image = new SyntaxImage {
+      header: "", localRows: 0, sharedHits: 0,
       priorRows: new List<string> {}, index: new List<int> {}, state: 0,
       tokenTags: new List<Token> {}, nodeTags: new List<Node> {}, hits: 0
     };

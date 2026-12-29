@@ -210,7 +210,7 @@ class PackageGraph {
     options.add("/workspace");
     options.add(base);
     options.add("/cache-dir");
-    options.add(".naxus/cache/" + name);
+    options.add(this.config.memberCache(name));
     options.add("/coverage-dir");
     options.add(".naxus/coverage/" + name);
     options.add("/out-dir");

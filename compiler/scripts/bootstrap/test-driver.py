@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 
 from channel_close import check_channels
+from package_syntax import check_package_syntax
 from channel_cancellation import check_cancellation
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -939,6 +940,7 @@ def check(sdk, tmp):
     call("doctor", cwd=tmp)
     check_packages(call, tmp, sdk)
     check_slice_impact(call, tmp)
+    check_package_syntax(sdk, tmp)
     check_compiled_hit(call, tmp)
     check_native_hit(call, tmp)
     call("new", "demo", cwd=tmp)

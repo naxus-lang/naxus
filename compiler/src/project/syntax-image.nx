@@ -15,6 +15,9 @@ object SyntaxImage {
   private tokenTags: List<Token>;
   private nodeTags: List<Node>;
   private hits: int;
+  private header: string;
+  private localRows: int;
+  private sharedHits: int;
 
   identity(path: string, source: string): string {
     return nx_bootstrap_info("digest", nx_bootstrap_info("digest", path, "") + source, "");
@@ -22,9 +25,11 @@ object SyntaxImage {
 
   enabled(): boolean { return this.state != 0; }
   reused(): int { return this.hits; }
+  shared(): int { return this.sharedHits; }
+  hasShared(): boolean { return this.priorRows.length() > this.localRows; }
   dirty(): boolean {
     if (this.state < 0) { return false; }
-    if (this.hits != this.priorRows.length()) { return true; }
+    if (this.hits - this.sharedHits != this.localRows) { return true; }
     return this.state > 1;
   }
 
@@ -32,7 +37,7 @@ object SyntaxImage {
     return (id.codePointAt(0) * 127 + id.codePointAt(1) * 37 + id.codePointAt(2)) % 1024;
   }
 
-  open(header: string, prior: string, tokens: List<Token>, nodes: List<Node>): boolean {
+  open(compiler: string, prior: string, tokens: List<Token>, nodes: List<Node>): boolean {
     // Verify the inverse tables once, keeping linear searches out of the
     // per-token and per-node loops. Disable reuse on any schema mismatch.
     for (let i = 0; i < tokens.length(); i = i + 1) {
@@ -43,12 +48,23 @@ object SyntaxImage {
       if (this.nodeTag(nodes[i].kind) != i) { return false; }
       this.nodeTags.add(nodes[i]);
     }
-    if (nx_bootstrap_fs("pack-bytes", header, "", 0) != 0) { return false; }
+    this.header = "syntax-v1-" + compiler;
+    if (nx_bootstrap_fs("pack-bytes", this.header, "", 0) != 0) { return false; }
     this.state = 1;
-    if (prior.startsWith(header) == false) { return false; }
-    for (let b = 0; b < 1024; b = b + 1) { this.index.add(-1); }
+    let valid = this.append(prior);
+    this.localRows = this.priorRows.length();
+    return valid;
+  }
+
+  // Index the app first, then any SDK images reached by this request.
+  // Shared rows are immutable and never enter the app's output buffer.
+  append(prior: string): boolean {
+    if (prior.startsWith(this.header) == false) { return false; }
+    if (this.index.length() == 0) {
+      for (let b = 0; b < 1024; b = b + 1) { this.index.add(-1); }
+    }
     let length = prior.length();
-    for (let p = header.length(); p < length; ) {
+    for (let p = this.header.length(); p < length; ) {
       if (p + 74 > length) { return false; }
       let counts = nx_bootstrap_fs("unpack", prior, "", p + 64);
       let t = counts / 131072;
@@ -67,7 +83,7 @@ object SyntaxImage {
     return true;
   }
 
-  read(row: string, length: int, tokens: List<Token>, nodes: List<Node>): boolean {
+  read(row: string, length: int, tokens: List<Token>, nodes: List<Node>, shared: boolean): boolean {
     let counts = nx_bootstrap_fs("unpack", row, "", 64);
     let t = counts / 131072;
     let n = counts % 131072;
@@ -106,7 +122,8 @@ object SyntaxImage {
     if (nodes[n - 1].kind == NodeKind.File) {
       if (nodes[n - 1].right < 0) { return false; }
     }
-    if (nx_bootstrap_fs("pack-bytes", row, "", 0) != 0) { this.state = -1; }
+    if (shared) { this.sharedHits = this.sharedHits + 1; }
+    else { if (nx_bootstrap_fs("pack-bytes", row, "", 0) != 0) { this.state = -1; } }
     this.hits = this.hits + 1;
     return true;
   }
@@ -116,7 +133,7 @@ object SyntaxImage {
     for (let i = this.index[this.bucket(id)]; i >= 0; i = this.index[1024 + i]) {
       let row = this.priorRows[i];
       if (row.startsWith(id)) {
-        return this.read(row, length, tokens, nodes);
+        return this.read(row, length, tokens, nodes, i >= this.localRows);
       }
     }
     return false;

@@ -12,13 +12,14 @@ import { SyntaxCache } from './syntax-cache.nx';
 import { Node } from '../syntax/ast/node.nx';
 import { Path } from '@naxus/path/path';
 import { Files } from '@naxus/io/files';
+import { PackageSyntax } from '../project/package-syntax.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { Token } from '../syntax/lexer/token.nx';
 import { Declaration } from './declaration.nx';
 import { SourceGraph } from './source-graph.nx';
 
 class Loader {
-  constructor(private interfaces: NativeInterface, private calls: ApplicationCalls, private availability: Availability, private modules: PublicModules, private targets: ModuleTarget, private renderer: DiagnosticRenderer, private imports: PackageImports, private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser) {}
+  constructor(private interfaces: NativeInterface, private calls: ApplicationCalls, private availability: Availability, private modules: PublicModules, private targets: ModuleTarget, private renderer: DiagnosticRenderer, private imports: PackageImports, private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser, private shared: PackageSyntax) {}
 
   declareType(graph: SourceGraph, id: int, source: string, token: Token, options: List<string>): boolean {
     let name = source.substring(token.start, token.end);
@@ -178,10 +179,25 @@ class Loader {
     // expose only complete trees to declaration and import resolution.
     let identity = "";
     if (image.enabled()) {
-      identity = image.identity(path, source);
       let savedTokens = new List<Token> {};
       let savedNodes = new List<Node> {};
-      if (image.restore(identity, source.length(), savedTokens, savedNodes)) {
+      if (depth > 0) {
+        if (path.endsWith("/main.nx")) { this.shared.attach(image, packages, path, this.imports.owner(path, options), options); }
+      }
+      // The SDK moves as a unit. Workspace and application records keep
+      // canonical absolute paths. Both keys include the current source.
+      let restored = false;
+      if (image.hasShared()) {
+        if (path.startsWith(packages + "/@naxus/")) {
+          let relative = path.substring(packages.length() + 1, path.length());
+          restored = image.restore(image.identity(relative, source), source.length(), savedTokens, savedNodes);
+        }
+      }
+      if (restored == false) {
+        identity = image.identity(path, source);
+        if (savedTokens.length() == 0) { restored = image.restore(identity, source.length(), savedTokens, savedNodes); }
+      }
+      if (restored) {
         return this.resolve(graph, id, packages, depth, options, syntax, image, declarationOnly, suite, inspect, masks, savedTokens, savedNodes);
       }
     }

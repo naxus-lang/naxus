@@ -164,6 +164,7 @@ class FrontEnd {
       firstImports: new List<int> {}, lastImports: new List<int> {}, nextImports: new List<int> {}
     };
     let image = new SyntaxImage {
+      header: "", localRows: 0, sharedHits: 0,
       priorRows: new List<string> {}, index: new List<int> {}, state: 0,
       tokenTags: new List<Token> {}, nodeTags: new List<Node> {}, hits: 0
     };
@@ -255,6 +256,9 @@ class FrontEnd {
       let publish = plan.stop == AnalysisStop.Generate;
       if (this.modules.check(graph, plan.attribute, masks, packages, options, values, publish, moduleOutput) == false) {
         return this.finished(1);
+      }
+      if (image.enabled()) {
+        if (this.config.get(options, "/workspace", "") != "") { this.store.publish(image, graph.size(), options); }
       }
       return this.finished(0);
     }

@@ -12,6 +12,12 @@ graph with every dependency. [SourceParser](source-parser.nx)
 handles ordinary parsing, worker trees and syntax reuse. Suites always use
 their own grammar. [Loader](loader.nx) resolves imports and updates the graph.
 
+[PackageSyntax](../project/package-syntax.nx) attaches read-only syntax from
+the [SDK build](../cli/package-syntax/main.nx) or a built workspace member.
+The loader still reads each source, checks the content key and resolves
+imports for this application. [Regression tests](../../scripts/bootstrap/package_syntax.py)
+cover relocation, edits, missing dependencies and fallback to local parsing.
+
 A source graph maps each exact input spelling to a canonical file ID. A new
 spelling always goes through path resolution. Once it resolves to a completed
 file, subsequent imports with the same spelling reuse the ID for this graph.

@@ -1,0 +1,83 @@
+import { Process } from '@naxus/process/process';
+import { Files } from '@naxus/io/files';
+import { UseInterceptor } from '@naxus/di/use-interceptor';
+import { Errors, Host } from 'tooling';
+import { SyntaxImage } from '../../project/syntax-image.nx';
+import { SyntaxCache } from '../../source/syntax-cache.nx';
+import { SourceParser } from '../../source/source-parser.nx';
+import { Loader } from '../../source/loader.nx';
+import { Token } from '../../syntax/lexer/token.nx';
+import { TokenTags } from '../../syntax/lexer/token-tags.nx';
+import { Node } from '../../syntax/ast/node.nx';
+import { NodeStream } from '../../syntax/ast/node-stream.nx';
+
+// Build-time only. Parse ordinary SDK sources with the same grammar and
+// local checks as Loader. Never serialize bindings or assume a target.
+class App {
+  constructor(private process: Process, private errors: Errors, private files: Files, private host: Host, private parser: SourceParser,
+              private tokens: TokenTags, private nodes: NodeStream, private loader: Loader) {}
+
+  collect(root: string, dir: string, image: SyntaxImage, syntax: SyntaxCache, options: List<string>): boolean {
+    let entries = this.files.list(root + dir);
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let entry = entries[i];
+      let relative = dir + "/" + entry.name;
+      if (entry.isDirectory) {
+        if (this.collect(root, relative, image, syntax, options) == false) { return false; }
+      }
+      if (entry.isFile) {
+        if (this.loader.allowed(relative)) {
+          let path = root + relative;
+          let source = this.files.readText(path);
+          let tokens = new List<Token> {};
+          let nodes = new List<Node> {};
+          if (this.parser.parse(path, path, source, false, options, syntax, tokens, nodes) == false) { return false; }
+          if (image.save(image.identity(relative, source), tokens, nodes) == false) { return false; }
+        }
+      }
+    }
+    return true;
+  }
+
+  prepare(root: string, name: string, compiler: string, dest: string): boolean {
+    if (this.host.perform("pack-reset", "", "", 0) != 0) { return false; }
+    let image = new SyntaxImage {
+      header: "", localRows: 0, sharedHits: 0,
+      priorRows: new List<string> {}, index: new List<int> {}, state: 0,
+      tokenTags: new List<Token> {}, nodeTags: new List<Node> {}, hits: 0
+    };
+    image.open(compiler, "", this.tokens.tags(), this.nodes.tags());
+    if (image.enabled() == false) { return false; }
+    let syntax = new SyntaxCache {
+      keys: new List<string> {}, index: new List<int> {}, offsets: new List<int> {}, tokens: new List<Token> {}, nodes: new List<Node> {},
+      limit: 0, used: 0, hits: 0, misses: 0
+    };
+    let options = new List<string> {};
+    if (this.collect(root, "@naxus/" + name, image, syntax, options) == false) { return false; }
+    let stage = this.host.info("stage", dest);
+    if (stage == "") { return false; }
+    this.files.writeText(stage + "/naxus", image.content());
+    return this.host.perform("publish", dest + "/" + name, stage, 0) == 0;
+  }
+
+  @UseInterceptor(Errors)
+  run() {
+    let args = this.process.args();
+    if (args.length() != 1) { return 2.0; }
+    let compiler = this.host.info("hash", args[0] + "/bin/naxus-compiler");
+    if (compiler.length() != 64) { return 1.0; }
+    let root = args[0] + "/packages/";
+    let dest = args[0] + "/lib/naxus-syntax";
+    this.files.createDirectory(dest);
+    let entries = this.files.list(root + "@naxus");
+    for (let i = 0; i < entries.length(); i = i + 1) {
+      let entry = entries[i];
+      if (entry.isDirectory) {
+        if (this.host.exists(root + "@naxus/" + entry.name + "/main.nx")) {
+          if (this.prepare(root, entry.name, compiler, dest) == false) { return 1.0; }
+        }
+      }
+    }
+    return 0.0;
+  }
+}

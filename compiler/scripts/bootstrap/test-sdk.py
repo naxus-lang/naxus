@@ -127,6 +127,15 @@ def build_tools(sdk):
     subprocess.run([binary / "naxus", "--package", "pm", "check"], cwd=ROOT.parent, env=env, check=True)
 
 
+def build_package_syntax(work, sdk):
+    entry = work / "naxus-compiler/src/cli/package-syntax/main.nx"
+    with TemporaryDirectory(prefix="naxus-package-syntax-") as folder:
+        out = Path(folder) / "builder"
+        subprocess.run([sdk / "bin/naxus-compiler", "build", entry, sdk, out, "--release"],
+                       check=True, timeout=180)
+        subprocess.run([out / "naxus", sdk], check=True, timeout=60)
+
+
 def checksums(sdk):
     manifest = sdk / "SHA256SUMS"
     manifest.write_text("".join(f"{digest(f)}  {f.relative_to(sdk)}\n"
@@ -153,6 +162,7 @@ def assemble(work, destination, server):
     build_editor(work.resolve(), destination.resolve())
     build_daemon(work.resolve(), destination.resolve())
     build_tools(destination.resolve())
+    build_package_syntax(work.resolve(), destination.resolve())
     templates = destination / "templates"
     for file in (ROOT / "rust-compiler/src/templates").rglob("*.nx"):
         target = templates / file.relative_to(ROOT / "rust-compiler/src/templates")

@@ -1,0 +1,28 @@
+import { Files } from '@naxus/io/files';
+import { Path } from '@naxus/path/path';
+import { Host, Manifest } from 'tooling';
+import { SyntaxImage } from './syntax-image.nx';
+
+// Only load images from the SDK itself or a resolved workspace member.
+// Installed dependencies never supply parser records.
+class PackageSyntax {
+  constructor(private files: Files, private paths: Path, private host: Host, private config: Manifest) {}
+
+  attach(image: SyntaxImage, packages: string, path: string, owner: string, options: List<string>): boolean {
+    let file = "";
+    if (owner.startsWith("@naxus/")) {
+      if (path != packages + "/" + owner + "/main.nx") { return false; }
+      file = this.paths.parent(packages) + "/lib/naxus-syntax/" + owner.substring(7, owner.length());
+    } else {
+      if (owner.startsWith("#") == false) { return false; }
+      let root = this.config.get(options, "/workspace", "");
+      if (root == "") { return false; }
+      let dir = this.config.memberCache(owner.substring(1, owner.length()));
+      if (this.host.perform("tree", root, dir, 0) != 0) { return false; }
+      file = root + "/" + dir + "/syntax";
+    }
+    if (this.host.exists(file) == false) { return false; }
+    if (this.host.perform("owned", file, "", 0) != 0) { return false; }
+    return image.append(this.files.readText(file));
+  }
+}

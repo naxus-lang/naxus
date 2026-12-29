@@ -18,12 +18,13 @@ class SyntaxStore {
     if (this.host.perform("owned", file, "", 0) != 0) { return false; }
     let prior = "";
     if (this.host.exists(file)) { prior = this.files.readText(file); }
-    return image.open("syntax-v1-" + compiler, prior, this.tokens.tags(), this.nodes.tags());
+    return image.open(compiler, prior, this.tokens.tags(), this.nodes.tags());
   }
 
   publish(image: SyntaxImage, count: int, options: List<string>): boolean {
     if (this.config.get(options, "/explain-cache", "") != "") {
       console.log("syntax reused " + this.numbers.decimal(image.reused()) + " parsed " + this.numbers.decimal(count - image.reused()));
+      if (image.shared() > 0) { console.log("syntax shared " + this.numbers.decimal(image.shared())); }
     }
     if (image.dirty() == false) { return true; }
     let root = this.config.storage(options);

@@ -154,8 +154,15 @@ with TemporaryDirectory(dir=ROOT/'out') as folder:
             subprocess.run(['codesign', '--verify', '--strict', binary], check=True)
     for tool, expected in [('naxus', f'naxus {version} (self-hosted)'), ('naxus-pm', f'pm {version}')]:
         assert subprocess.check_output([sdk/'bin'/tool, '--version'], text=True).strip() == expected
-    if not seed:
-        shutil.copytree(sdk/'bin', ROOT/'out/self-hosted/bin', dirs_exist_ok=True)
     release = ROOT/'out'/('local-dist' if seed else 'dist')/archive.name
     release.parent.mkdir(exist_ok=True)
     pack(release, files)
+    if not seed:
+        # All source checks use this exact package in a fresh directory.
+        candidate = work / 'candidate'
+        candidate.mkdir()
+        subprocess.run(['tar', '-xzf', release], cwd=candidate, check=True)
+        for name, source in files.items():
+            assert (candidate / name).read_bytes() == source.read_bytes(), name
+        shutil.copytree(candidate/'bin', ROOT/'out/self-hosted/bin', dirs_exist_ok=True)
+        (ROOT/'out/self-hosted/stages').write_text(str(work) + '\n')

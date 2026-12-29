@@ -1,7 +1,6 @@
 """Compare Rust and split AOT link inputs without requiring OpenSSL or a PostgreSQL server."""
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -10,6 +9,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 import split_build
+from self_hosting.fixture import example_target, rust_fixture
 
 
 def split(parts):
@@ -38,38 +38,22 @@ def check(probe, work, names, ops=()):
     return rust
 
 
-def example_target(source, examples):
-    # Only the root scalar selects a target. [target.js] is a source directory.
-    for folder in source.parents:
-        manifest = folder / "naxus.toml"
-        if manifest.is_file():
-            target = None
-            for line in manifest.read_text().splitlines():
-                if line.lstrip().startswith("["):
-                    break
-                key, _, value = line.partition("=")
-                if key.strip() not in ("target", "'target'", '"target"'):
-                    continue
-                match = re.fullmatch(r"""\s*(['"])(native|js)\1\s*(?:#.*)?""", value)
-                if target or not match:
-                    raise ValueError(f"{manifest}: invalid target: {line}")
-                target = match[2]
-            return target or "native"
-        if folder == examples:
-            break
-    return "native"
-
-
 def check_examples(probe, work):
-    compiler = ROOT / "target/debug/naxus"
+    old = rust_fixture(work / "legacy")
     examples = ROOT / "examples"
     count = 0
     for source in sorted(examples.rglob("main.nx")):
         name = source.relative_to(examples)
+        compiler = ROOT / "target/debug/naxus"
+        # Four-unit emission belongs to Rust. Keep it on its original
+        # parser and HTTP applications. check-examples builds today's sources.
+        if name.as_posix() in ("compiler-mini/self/src/main.nx", "web/main.nx", "web-pg/main.nx"):
+            compiler = old / "bin/naxus"
+            source = old / "examples" / name
         if source == ROOT / "examples/di-scopes/invalid/main.nx":
             print(f"{name}: negative DI fixture")
             continue
-        target = example_target(source, examples)
+        target = example_target(examples / name, examples)
         if target == "js" and source == examples / "browser/main.nx":
             # The DOM entry is JS-only. Run both native link plans against the
             # same portable search implementation exercised by test-browser.py.

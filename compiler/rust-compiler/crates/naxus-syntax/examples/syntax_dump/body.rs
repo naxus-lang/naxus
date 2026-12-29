@@ -10,6 +10,13 @@ pub(super) fn expr(x: &Expr) -> Supported {
         Expr::Bool(b) => println!("bool {b}"),
         Expr::Null => println!("null"),
         Expr::String(s) => println!("str {}", hex(s)),
+        Expr::AnonStructLit { fields } => {
+            for (name, value) in fields {
+                expr(value)?;
+                println!("init {name}");
+            }
+            println!("anonymous {}", fields.len());
+        }
         Expr::ArrayLit { elements } => {
             for item in elements {
                 expr(item)?;

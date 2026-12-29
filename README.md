@@ -20,7 +20,7 @@ class App {
 
 ## Self-hosted development workspace
 
-The [workspace](naxus.workspace.toml) builds the [CLI](cli), [compiler](compiler), [development server](tools/dev), [debugger](tools/debug) and [package manager](tools/pm) separately. The [language server](tools/lsp) still uses Cargo. On macOS arm64, use an existing self-hosted development SDK as the seed and a new directory as the destination.
+The [workspace](naxus.workspace.toml) builds the [CLI](cli), [compiler](compiler), [development server](tools/dev), [debugger](tools/debug) and [package manager](tools/pm) separately. The [language server](tools/lsp) still uses Cargo. On macOS arm64, start with a full Git checkout. Follow the [local SDK setup](#building-and-testing-a-local-sdk-contributors) and run `mise run package-mise`. The [bootstrap](compiler/scripts/bootstrap/seed.py) verifies the published alpha.2 archive and rebuilds the workspace-capable compiler at `81f9c7f`. The current tree is compiled unchanged. To repeat development builds, set `SEED="$(cat compiler/out/self-hosted/stages)/candidate"` and choose a new absolute path for `DEST`.
 
 ```sh
 cargo build --locked --release --manifest-path tools/lsp/Cargo.toml
@@ -314,7 +314,7 @@ for directories, unit test files and registered specs.
 Combine filters with `mise run structure -- numeric --package naxus-syntax --tests`.
 Use `--implementation` or `--adr` for other link types. See [the guide format](compiler/scripts/architecture/README.md).
 
-Run `mise exec -- cargo test --workspace --locked` and `mise run check-examples`.
+Run `mise exec -- cargo test --manifest-path compiler/Cargo.toml --workspace --locked`. Build the local SDK before running `mise run check-examples`.
 Use `mise run check-architecture` to check dependencies and test discovery,
 `mise run check-build-id` to test cache invalidation after an LLVM change, and
 `mise run check-parser-project` to run both parser test profiles.

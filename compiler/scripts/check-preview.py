@@ -20,7 +20,10 @@ for name in ("README.md", "README.ja.md", "THIRD_PARTY.md", "compiler/README.md"
              "tools/lsp/README.md", *Path("compiler/packages/@naxus").rglob("README.md")):
     path = Path(name)
     for url in re.findall(r'\]\(([^) ]+)\)', path.read_text()):
-        if re.search(r'github.com/naxus-lang/naxus-(docs|kickstart)', url):
+        # The public issue tracker and CLI guide are part of the preview.
+        if re.fullmatch(r'https://github[.]com/naxus-lang/naxus-docs/(issues|blob/main/tooling/cli[.]md#[^/?#]+)', url):
+            continue
+        if re.search(r'github[.]com/naxus-lang/naxus-(docs|kickstart)', url):
             errors.append(f"{name} links to a private repository")
         elif not url.startswith(("https://", "http://", "#")):
             if not (path.parent / url.split("#")[0]).exists():

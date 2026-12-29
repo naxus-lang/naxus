@@ -811,8 +811,9 @@ dir = "compiler"
 description = "Rust と Naxus Debug・Release の受理、診断、IR 検証、実行結果を JSON に記録"
 depends = ["build"]
 run = """
-(target/debug/naxus build && target/debug/naxus build --release)
-python3 -B -m scripts.compatibility.compat "$@"
+set -eu
+stages=$(cat out/self-hosted/stages)
+python3 -B -m scripts.compatibility.compat --stages "$stages" "$@"
 """
 
 [tasks.check-bootstrap-sdk]

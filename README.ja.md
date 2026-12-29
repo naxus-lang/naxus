@@ -10,7 +10,11 @@ Naxus は TypeScript に近い構文でネイティブアプリを開発する�
 
 [メンバー一覧](naxus.workspace.toml) に従い、[cli](cli/src/main.nx)、[compiler](compiler/src/main.nx)、[pm](tools/pm/src/main.nx)、[開発サーバー](tools/dev/src/main.nx)、[デバッガー](tools/debug) を個別にビルドします。ツール間で共有する設定の読み取り、版の比較、固定版の検証は [tooling](tooling/src/main.nx) の公開 API から利用します。各ツールは `workspace:tooling` を通常依存として宣言します。LLVM の生成・リンクと JS の生成はコンパイラに残し、数値と文字列の整形だけを共有します。候補探索と書き込みは pm が担当します。Rust 版 [LSP と VS Code 拡張](tools/lsp) も同じリポジトリで管理します。
 
-macOS arm64 では `@Module` の公開名と明示した入口からのワークスペース依存解決に対応する自己ビルド済みの開発版を `SEED`、新規出力先の絶対パスを `DEST` に指定します。ワークスペースに未対応の SDK から直接ビルドすることはできません。alpha.1 の Rust 製 CLI とは機能が異なります。
+初回は macOS arm64 で履歴を含む checkout を用意し、[ローカル SDK の手順](#開発者向けのローカル-sdk-作成試験)で `mise run package-mise` を実行します。[起点の復元](compiler/scripts/bootstrap/seed.py)では公開版 alpha.2 の SHA-256 を検証してから、`81f9c7f` の一時コピーで tooling の import を相対指定に戻します。その出力で同じコミットの未変更ソースを再ビルドし、固定した IR の SHA-256 と両方のオブジェクト・実行ファイルの一致を確認します。現行ソースはそのまま使用します。オフラインで再実行する場合は `NAXUS_ALPHA_ARCHIVE` に取得済みの同じアーカイブの絶対パスを指定できます。
+
+`SEED="$(cat compiler/out/self-hosted/stages)/candidate"` で直近の配布候補を参照できます。検査の一時ディレクトリを削除した後は再作成してください。`check-architecture`、`check-parser-project`、`check-self-hosting`、`check-examples` はこの候補を使います。開発 SDK と比較する場合だけ `NAXUS_VERIFY_SDK` で明示します。`survey-compat` には同じビルドの世代別の記録も必要です。
+
+既存の開発 SDK から繰り返しビルドする場合は、`@Module` の公開名と明示した入口からのワークスペース依存解決に対応する自己ビルド済みの開発版を `SEED`、新規出力先の絶対パスを `DEST` に指定します。ワークスペースに未対応の SDK から直接ビルドすることはできません。alpha.1 の Rust 製 CLI とは機能が異なります。
 
 ```sh
 cargo build --locked --release --manifest-path tools/lsp/Cargo.toml
@@ -297,7 +301,7 @@ Rust の外部仕様テストは各パッケージの `tests/**/*.spec.rs` を `
 
 | 確認する内容 | コマンド |
 |---|---|
-| Rust の全パッケージとサンプル | `mise exec -- cargo test --workspace --locked`、`mise run check-examples` |
+| Rust の全パッケージとサンプル | `mise exec -- cargo test --manifest-path compiler/Cargo.toml --workspace --locked`、SDK 作成後に `mise run check-examples` |
 | 依存方向、ビルド対象、テスト登録、案内のリンク、並列数とリンク対象の整合 | `mise run check-architecture` |
 | 未完成の構文・深い式・循環依存・生成した入力の診断と IR | `mise run check-frontend` |
 | LLVM 側の変更による増分キャッシュの失効 | `mise run check-build-id` |

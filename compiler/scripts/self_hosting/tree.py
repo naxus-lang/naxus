@@ -1,7 +1,7 @@
 """Read Naxus arena edges, independent of Rust AST storage and node numbers."""
 import struct
 
-NAMES = {"Identifier", "ArrayWord", "TypeWord", "Object", "Enum", "Match", "Throw",
+NAMES = {"From", "Identifier", "ArrayWord", "TypeWord", "Object", "Enum", "Match", "Throw",
          "Async", "Await", "Yield", "Of", "Unsafe", "Mut", "View", "Namespace", "Const"}
 
 
@@ -229,6 +229,8 @@ class Tree:
                 emit("bool " + text)
             else:
                 raise ValueError(f"unexpected atom {kind}")
+        elif tag == "Anonymous":
+            emit(f"anonymous {self.visit_all(left)}")
         elif tag == "ArrayLiteral":
             emit(f"array {self.visit_all(left)}")
         elif tag == "Shift":

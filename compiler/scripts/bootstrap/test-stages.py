@@ -5,13 +5,13 @@ import json
 import os
 from pathlib import Path
 import platform
+import runpy
 import shutil
 import subprocess
 import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-SEED = ROOT / "target/debug/naxus"
 PRODUCTS = ("main.ll", "main.o", "naxus")
 
 
@@ -51,7 +51,8 @@ def snapshot(work):
 
 
 def main(seed_sdk=None):
-    bootstrap = (seed_sdk.resolve() / "bin/naxus-compiler") if seed_sdk else SEED
+    if not __debug__:
+        raise SystemExit("Enable assertions")
     assert platform.system() == "Darwin" and platform.machine() == "arm64"
     work = Path(tempfile.mkdtemp(prefix="naxus-bootstrap-")).resolve()
     print(f"Evidence: {work}", flush=True)
@@ -61,16 +62,28 @@ def main(seed_sdk=None):
     invalid.parent.mkdir()
     invalid.write_text("class App { run() { return unknown; } }")
     files = {str(p.relative_to(work)): digest(p) for p in sorted(work.rglob("*")) if p.is_file()}
+    if seed_sdk:
+        bootstrap = seed_sdk.resolve() / "bin/naxus-compiler"
+        origin = {"local": str(seed_sdk.resolve())}
+    else:
+        restore = runpy.run_path(str(Path(__file__).with_name("seed.py")))["restore"]
+        # The transition commit rejects workspaces nested in another workspace.
+        with tempfile.TemporaryDirectory(prefix="naxus-seed-") as tmp:
+            driver, origin = restore(Path(tmp).resolve())
+            bootstrap = work / "stage0"
+            shutil.copy2(driver, bootstrap)
+            assert digest(bootstrap) == origin["workspace-seed"]["naxus"]
     profile = f'''(version 1)
 (allow default)
 (deny file-read* (subpath {json.dumps(str(ROOT.parent), ensure_ascii=False)}))
+(deny file-read* (literal {json.dumps(str(bootstrap), ensure_ascii=False)}))
 (deny process-exec (regex #"/(cargo|rustc|rustup|syntax-dump|rust-analyzer)$"))
 '''
     sandbox = ["/usr/bin/sandbox-exec", "-p", profile]
     env = {"PATH": "/usr/bin:/bin", "HOME": str(work), "TMPDIR": str(work),
            "NAXUS_BOOTSTRAP_TRACE": "1", "LC_ALL": "C"}
     report = {"head": output("git", "rev-parse", "HEAD"), "dirty": bool(output("git", "status", "--porcelain")),
-              "stage0": digest(bootstrap), "os": platform.platform(), "cpu": output("sysctl", "-n", "machdep.cpu.brand_string"),
+              "origin": origin, "stage0": digest(bootstrap), "os": platform.platform(), "cpu": output("sysctl", "-n", "machdep.cpu.brand_string"),
               "clang": output("/usr/bin/clang", "--version"), "ld":
               subprocess.run(["xcrun", "ld", "-v"], capture_output=True, text=True).stderr,
               "sdk": output("xcrun", "--show-sdk-path"), "sdk_version": output("xcrun", "--show-sdk-version"),
@@ -92,19 +105,16 @@ def main(seed_sdk=None):
         return p
 
     run("/usr/bin/true")
-    blocked = run("/bin/cat", ROOT / "Cargo.toml", status=1)
-    assert "Operation not permitted" in blocked.stderr
-    packages = [sdk / "packages"] if seed_sdk else []
+    for path in (ROOT / "Cargo.toml", bootstrap):
+        blocked = run("/bin/cat", path, status=1)
+        assert "Operation not permitted" in blocked.stderr
+    packages = [sdk / "packages"]
     run(bootstrap, "check", invalid, *packages, isolated=False, status=1)
     for sample in ("examples/main.nx", "examples/io/main.nx"):
         run(bootstrap, "check", work / sample, *packages, isolated=False)
-    if seed_sdk:
-        assert "self-hosted" in output(bootstrap, "--version")
-        run(bootstrap, "build", entry, sdk, work / "stage1", "--release", isolated=False)
-        seed = work / "stage1/naxus"
-    else:
-        run(bootstrap, "build", "--release", cwd=work / "naxus-compiler", isolated=False)
-        seed = work / "naxus-compiler/out/release/compiler"
+    assert "self-hosted" in output(bootstrap, "--version")
+    run(bootstrap, "build", entry, sdk, work / "stage1", "--release", isolated=False)
+    seed = work / "stage1/naxus"
     report["stage1"] = digest(seed)
     for mode in ("debug", "release"):
         flags = ["--release"] if mode == "release" else []

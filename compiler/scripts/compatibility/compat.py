@@ -3,6 +3,7 @@ import argparse
 from collections import Counter
 from hashlib import sha256
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -98,6 +99,9 @@ def cases(tmp):
         name = entry.parent.name
         folder = tmp / "fixtures" / name
         shutil.copytree(entry.parent, folder)
+        if name == "http-response":
+            for unit in ("user-controller", "create-user", "user-service"):
+                shutil.copy(ROOT / f"examples/http/{unit}.nx", folder)
         if name in ("records", "graph"):
             for file in ("declaration.nx", "import-edge.nx"):
                 shutil.copy(ROOT / "src/source" / file, folder)
@@ -248,6 +252,8 @@ def execute(ir, name, profile):
 
 
 def compiler(profile, stages=None):
+    if profile == "stage1":
+        return stages / "stage1/naxus"
     if stages and profile != "rust":
         return stages / f"{profile}-3" / "naxus"
     return ROOT / ("target/debug/naxus" if profile == "rust" else f"out/{profile}/compiler")
@@ -286,14 +292,45 @@ def compare(ref, actual):
     return "run-match" if ref == actual else "runtime-diff"
 
 
+# Every entry still runs on Rust. Only these known language gaps require
+# an additional reference for successful code generation (including ASan).
+WORKSPACE = {
+    "compiler/self": "不正な外部依存: tooling",
+    "examples/compiler-mini/self/src/main.nx": "不正な外部依存: tooling",
+    "examples/web/main.nx": "@Available",
+    "examples/web-pg/main.nx": "@Available",
+    "examples/store-desktop/main.nx": "search-component.nx\n14\n8\n(",
+    "examples/text-editor/main.nx": "extern 専用ファイル名",
+    "fixtures/http-response": "Http.ok は未対応",
+    "fixtures/instance-server": "@Available",
+    "fixtures/pg-migration": "List の借用",
+    "fixtures/component-instances": "board.nx\n10\n10\n(",
+}
+
+
+def js_fixture(entry, profile, dest, stages):
+    shutil.copytree(entry.parent, dest, ignore=shutil.ignore_patterns("out", ".naxus"))
+    sdk = stages / "candidate" if (stages / "candidate").is_dir() else stages / "SDK 日本"
+    env = dict(os.environ, NAXUS_SDK=str(sdk))
+    subprocess.run([compiler(profile, stages), "build"], cwd=dest, env=env, check=True, timeout=60)
+    module = dest / "out/debug/main.mjs"
+    subprocess.run(["node", "--check", module], check=True, timeout=30)
+    return {"accepted": True, "js": sha256(module.read_bytes()).hexdigest()}
+
+
 def survey(name, entry, folder, stages=None):
     results = {}
-    for profile in PROFILES:
+    ref = "stage1" if stages and name in WORKSPACE else "rust"
+    profiles = ("rust", "stage1", *PROFILES[1:]) if ref == "stage1" else PROFILES
+    for profile in profiles:
         dest = folder / profile
         try:
-            result = measure(entry, profile, dest, stages)
+            if name == "fixtures/component-instances" and stages and profile != "rust":
+                result = js_fixture(entry, profile, dest, stages)
+            else:
+                result = measure(entry, profile, dest, stages)
             if name in RUN and result.get("accepted") and (
-                    profile == "rust" or results["rust"].get("accepted")):
+                    profile in ("rust", ref) or results[ref].get("accepted")):
                 runtime = execute(dest / "program.ll", name, profile)
                 if "error" in runtime:
                     result.update(runtime)
@@ -302,7 +339,15 @@ def survey(name, entry, folder, stages=None):
         except subprocess.TimeoutExpired:
             result = {"error": "timeout"}
         results[profile] = result
-    return {"results": results, "status": {p: compare(results["rust"], results[p]) for p in PROFILES[1:]}}
+    status = {p: compare(results[ref], results[p]) for p in PROFILES[1:]}
+    if ref == "stage1":
+        rust = results["rust"]
+        if WORKSPACE[name] not in "\n".join(rust.get("diagnostics", [])):
+            raise AssertionError((name, "unexpected Rust result", rust))
+        for profile in PROFILES[1:]:
+            if results[profile].get("js") != results[ref].get("js"):
+                status[profile] = "js-diff"
+    return {"results": results, "reference": ref, "status": status}
 
 
 # These applications need network or database fixtures to run. The isolated
@@ -314,7 +359,7 @@ SERVICES = {f"examples/{app}/main.nx" for app in (
 
 
 def regression(name, status):
-    if name in SERVICES:
+    if name in SERVICES or (name in WORKSPACE and name not in RUN):
         return status != "compile-match"
     if name in RUN:
         return status != "run-match"
@@ -343,6 +388,8 @@ def main():
     if args.stages:
         args.stages = args.stages.resolve()
         evidence = json.loads((args.stages / "report.json").read_text())
+        if sha256(compiler("stage1", args.stages).read_bytes()).hexdigest() != evidence["stage1"]:
+            parser.error("Stage 1 executable failed verification")
         for profile in PROFILES[1:]:
             actual = sha256(compiler(profile, args.stages).read_bytes()).hexdigest()
             for stage in (2, 3):
@@ -372,6 +419,9 @@ def main():
               "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)),
               "binaries": {p: sha256(compiler(p, args.stages).read_bytes()).hexdigest() for p in PROFILES},
               "counts": counts, "features": groups, "regressions": regressions, "cases": rows}
+    if args.stages:
+        report["binaries"]["stage1"] = evidence["stage1"]
+        print("References:", Counter(row["reference"] for row in rows.values()))
     with args.report.open("x", encoding="utf-8") as output:
         json.dump(report, output, ensure_ascii=False, indent=2)
         output.write("\n")
@@ -388,6 +438,8 @@ def main():
         allowed.update(("diagnostic-diff", "over-reject"))
     if regressions:
         print("Regressions:", regressions)
+    if args.strict and any(row["reference"] != "rust" for row in rows.values()):
+        return 1
     return int(bool(regressions) or any(set(c) - allowed for c in counts.values()))
 
 

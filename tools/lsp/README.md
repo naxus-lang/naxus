@@ -14,7 +14,7 @@ Naxus 用の言語サーバーと VS Code・Cursor 用の拡張です。解析�
 
 Rust サーバーは JSON-RPC、開いた文書と未保存の本文、Unicode スカラー位置と UTF-16 位置の変換、診断配信を担当します。定義、補完、ホバー、引数ヒント、診断には同じ SDK の `bin/naxus-editor` と `lib/naxus-editor-v2` が必要です。欠落時は初期化でエラーを返します。Rust のブートストラップ用シードだけでは利用できません。SDK の bin に置いたサーバーは別の SDK を探索しません。
 
-[EditorInput](../../compiler/src/analysis/editor-input.nx) が対象ファイルから CLI と共通のマニフェスト、依存解決と入口の選択を行い、[FrontEnd](../../compiler/src/driver/front-end.nx) に渡します。所属と入口を特定できない場合は対象ファイルを単独で扱います。エディタのフォルダー登録順は使いません。未保存の依存先も権限を制限した一時ファイルと元のパスを組にして渡します。
+[AnalysisInput](../../compiler/src/driver/analysis-input.nx) が対象ファイルから CLI と共通のマニフェスト、依存解決と入口の選択を行い、[FrontEnd](../../compiler/src/driver/front-end.nx) に渡します。所属と入口を特定できない場合は対象ファイルを単独で扱います。エディタのフォルダー登録順は使いません。未保存の依存先も権限を制限した一時ファイルと元のパスを組にして渡します。
 
 既定は単発です。macOS では同じ SDK に `bin/naxus-daemon` と `lib/naxus-daemon-v1` があれば、`NAXUS_DAEMON=fresh` で常駐、`reuse` で字句・構文解析結果の再利用も選べます。通信の再利用には文書ディレクトリ単位で最大 4 子プロセスを保持します。通信失敗時だけ同じ SDK の単発解析に再試行し、正常に届いた言語エラーはそのまま返します。
 子プロセスに渡す環境変数は設定済みの `PATH`、`HOME`、`TMPDIR`、`LANG`、`LC_ALL`、`LC_CTYPE`、`SystemRoot` です。

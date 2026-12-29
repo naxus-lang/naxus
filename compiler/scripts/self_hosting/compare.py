@@ -1,6 +1,6 @@
 """Run both parsers in isolation. Only language errors are comparable results."""
 from pathlib import Path
-from .fixture import parser_fixture
+from .fixture import parser_fixture, rust_fixture, workspace_sdk
 import subprocess
 
 from .tree import normalize, tokens
@@ -13,24 +13,30 @@ ORACLE = Path("target/debug/examples/syntax-dump").resolve()
 ALPHA = "1991c10e61e7031d3039a9dbe5b4239864167009"
 
 
-def reachable(entry):
-    listing = subprocess.check_output([ORACLE, "--sources", entry], text=True)
-    files = [Path(line) for line in listing.splitlines()]
-    if not files:
-        raise ValueError("no reachable parser sources")
-    return set(files)
-
-
-def sources():
-    parser = reachable(PROJECT / "src/main.nx")
-    for relative in ("src/main.nx", "../../../src/syntax/parser/parser.nx", "../../../src/syntax/lexer/lexer.nx"):
-        if (PROJECT / relative).resolve() not in parser:
-            raise ValueError(f"missing parser input {relative}")
-    files = sorted(parser | reachable(Path("src/main.nx").resolve()))
-    root = Path.cwd()
-    print(f"parser closure: {len(parser)}, combined: {len(files)}", flush=True)
-    return {str(p.relative_to(root)): p.read_bytes().decode()
-            for p in files}
+def sources(base):
+    # Discover each generation with its own loader. The independent Rust
+    # token/AST oracle below still receives every file in both closures.
+    old = rust_fixture(base / "legacy")
+    sdk = workspace_sdk()
+    result = {}
+    for root, prefix, command, extra in (
+        (old, "alpha2/", [ORACLE, "--sources"], []),
+        (Path.cwd(), "", [sdk / "bin/naxus-compiler", "sources"], [Path.cwd() / "packages"]),
+    ):
+        files = set()
+        for entry in ("examples/compiler-mini/self/src/main.nx", "src/main.nx"):
+            listing = subprocess.check_output([*command, root / entry, *extra], text=True)
+            reached = set(map(Path, listing.splitlines()))
+            required = {root / entry, root / "src/syntax/parser/parser.nx", root / "src/syntax/lexer/lexer.nx"}
+            if not prefix:
+                required.add(root.parent / "tooling/src/main.nx")
+            if not required <= reached:
+                raise ValueError(f"missing parser inputs {required - reached}")
+            files.update(reached)
+        print(f"{prefix or 'workspace'} combined: {len(files)}", flush=True)
+        for path in sorted(files):
+            result[prefix + str(path.relative_to(root.parent))] = path.read_bytes().decode()
+    return result
 
 
 def alpha_sources():

@@ -13,11 +13,13 @@ from self_hosting.compare import (
     check_tokens, compare, reference, sources,
 )
 from self_hosting.tree import normalize
+from self_hosting.fixture import workspace_sdk
 
 
 def instrumented(base, project=PROJECT, extra=()):
     ir, exe = base / "self.ll", base / "self-asan"
-    subprocess.run(["target/debug/naxus", "compile", project / "src/main.nx", "-o", ir], check=True)
+    subprocess.run([workspace_sdk() / "bin/naxus-compiler", "compile",
+                    project / "src/main.nx", "packages", ir], check=True)
     subprocess.run(["llvm-as", ir, "-o", "/dev/null"], check=True)
     instrument(ir)
     clang = ["xcrun", "clang", "-liconv"] if sys.platform == "darwin" else ["clang"]
@@ -44,6 +46,22 @@ def check_driver_memory(base):
 def check_case(base, programs, label, src, valid, diagnostic=None):
     (base / "input.nx").write_bytes(src.encode())
     ref = reference(base)
+    # Rust reserves 'from' even for local names. Retain its actual lexer
+    # output and check its precise rejection, then compare the entire AST
+    # with an equal-width identifier in the reference input only.
+    if valid and ref[-1].startswith("parse ") and "let from =" in src:
+        start = src.index("let from =") + 4
+        compare([f"parse {start}"], ref[-1:], label)
+        assert "nxid" not in src
+        renamed = list(src)
+        for token in ref[:ref.index("AST")]:
+            kind, left, right = token.split()
+            if kind == "From" and int(left) >= start:
+                renamed[int(left):int(right)] = "nxid"
+        (base / "input.nx").write_text("".join(renamed))
+        other = reference(base)
+        (base / "input.nx").write_text(src)
+        ref = ref[:-1] + [row.replace("nxid", "from") for row in other[other.index("AST")+1:]]
     failed = ref[-1].startswith(("lex ", "parse "))
     if failed == valid:
         raise AssertionError(f"{label}: unexpected Rust result {ref[-2:]} for {src[:200]}")
@@ -78,17 +96,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--generated", type=int, default=0)
     parser.add_argument("--tokens-only", action="store_true")
-    parser.add_argument("--compiler", type=Path, default=Path("target/debug/naxus"),
+    parser.add_argument("--compiler", type=Path,
                         help="compiler for both project profiles, e.g. the Alpha SDK bin/naxus")
     parser.add_argument("--project-only", action="store_true",
                         help="check both profiles without the separately instrumented runtime")
     parser.add_argument("--alpha-inputs", action="store_true",
                         help="also read the fixed ten parser sources from Git v0.1.0-alpha.1")
     args = parser.parse_args()
-    compiler = args.compiler.resolve()
+    compiler = args.compiler.resolve() if args.compiler else workspace_sdk() / "bin/naxus"
     with TemporaryDirectory() as tmp:
         base = Path(tmp)
-        current = sources()
+        current = sources(base)
         baseline = alpha_sources() if args.alpha_inputs else {}
         files = current | {"alpha/" + name: src for name, src in baseline.items()}
         check_tokens(compiler, base, files)

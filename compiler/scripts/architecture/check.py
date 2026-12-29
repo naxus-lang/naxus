@@ -8,7 +8,7 @@ import tempfile
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from self_hosting.fixture import parser_fixture
+from self_hosting.fixture import parser_fixture, rust_fixture, workspace_sdk
 
 from inventory import ROOT, collect, metadata
 
@@ -118,11 +118,13 @@ def check_self_dependencies():
 
 def check_parser():
     with tempfile.TemporaryDirectory() as tmp:
-        check_discovery(ROOT, parser_fixture(Path(tmp)))
+        work = Path(tmp)
+        check_discovery(workspace_sdk() / "bin/naxus", ROOT, parser_fixture(work))
+        old = rust_fixture(work / "legacy")
+        check_discovery(old / "bin/naxus", old, old / "examples/compiler-mini/self")
 
 
-def check_discovery(project, example):
-    compiler = ROOT / "target/debug/naxus"
+def check_discovery(compiler, project, example):
     for project_root, command, directory, suffix in [
         (project, "test", "src", ".test.nx"),
         (project, "spec", "spec", ".spec.nx"),
@@ -133,6 +135,7 @@ def check_discovery(project, example):
         ))
         listed = {case["name"].split(":", 1)[0] for case in cases}
         files = {p.relative_to(project_root).as_posix() for p in (project_root / directory).rglob("*" + suffix)}
+        print(f"{project_root.name} {command}: {len(cases)} cases in {len(listed)} files")
         require(files and listed == files, f"{project_root} {command}: check discovery: {files ^ listed}")
 
 

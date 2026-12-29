@@ -55,6 +55,17 @@ class JsEmitter {
     return true;
   }
 
+  // The native layout descriptor is metadata for a JS row. Only accept
+  // fields already represented as scalar slots, never nested memory layouts.
+  scalarRow(op: string): boolean {
+    if (op.startsWith("inline:") == false) { return false; }
+    if (op.length() == 7) { return false; }
+    for (let i = 7; i < op.length(); i = i + 1) {
+      if ("bid".contains(op.substring(i, i + 1)) == false) { return false; }
+    }
+    return true;
+  }
+
   // Validate value operations via the same walk as unreachable code. No
   // mount, view factories, route versions, positions or module are produced.
   check(values: List<CheckedValue>, root: int, graph: SourceGraph, plan: ViewPlan): int {
@@ -143,6 +154,7 @@ class JsEmitter {
     if (mounted) { rows = this.stores.rows(graph); }
     else {
       for (let r = 0; r < values.length(); r = r + 1) {
+        if (this.scalarRow(values[r].op)) { rows = rows + values[r].typeName + "|"; }
         if (values[r].op.startsWith("layout:!")) { rows = rows + values[r].typeName + "|"; }
         // In a standalone JS program there is no component graph to register
         // the checked string rows used by the envelope and its modes.
@@ -258,6 +270,7 @@ class JsEmitter {
               if (emit) { code = code + "}" + lf; }
             } else {
               known = op.startsWith("layout:!");
+              if (this.scalarRow(op)) { known = rows.contains("|" + v.typeName + "|"); }
               if (mounted == false) {
                 if (op.startsWith("layout:")) { known = rows.contains("|" + v.typeName + "|"); }
               }

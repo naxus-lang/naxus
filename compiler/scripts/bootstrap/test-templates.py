@@ -117,6 +117,38 @@ def verify(sdk, work):
     run('build')
     html.write_text('<button (click)="typed($event)"></button>')
     assert 'expected InputEvent, got MouseEvent' in run('check', ok=False)
+    # A service consumes a value returned by a component. The
+    # boolean field produces a checked inline layout, not a JS expression.
+    (folder / 'edit.nx').write_text('struct Edit { changed: boolean; }')
+    (folder / 'policy.nx').write_text("""import { Edit } from './edit.nx';
+class Policy {
+  mayDiscard(edit: Edit): boolean {
+    if (edit.changed) { return false; }
+    return true;
+  }
+}""")
+    page.write_text("import { Edit } from './edit.nx';\nimport { Policy } from './policy.nx';\n" +
+                    component.replace('  clear()', '''  constructor(private policy: Policy) {}
+  edit(): Edit {
+    if (this.query == "") { return new Edit { changed: false }; }
+    return new Edit { changed: true };
+  }
+  discard(): void {
+    if (this.policy.mayDiscard(this.edit())) { console.log("clean"); }
+    else { console.log("changed"); }
+  }
+  clear()'''))
+    html.write_text('<button (click)="discard()"></button>')
+    entry = work / 'main.nx'
+    entry.write_text(entry.read_text().replace('this.page.clear();',
+                     'this.page.discard(); this.page.search("value"); this.page.discard();'))
+    run('check')
+    for profile, flags in [('debug', []), ('release', ['--release'])]:
+        run('build', *flags)
+        script = work / 'out' / profile / 'main.mjs'
+        assert script.read_bytes() == js.read_bytes()
+        result = subprocess.run(['node', script], cwd=work, capture_output=True, text=True, timeout=10, check=True)
+        assert result.stdout == 'clean\nchanged\n', result
     print(f'Templates: {len(cases)} paired failure positions, metadata, typed events and overlay recovery passed')
 
 

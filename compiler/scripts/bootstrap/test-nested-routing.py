@@ -286,6 +286,48 @@ def browser(work, url, module):
         print("100 round trips per host, no parent/menu recreation or resubscription, released", ev("lost"), flush=True)
 
 
+def parameters(sdk, work):
+    # Reuse SettingsRoutes under a second prefix, including a typed path
+    # parameter. A change of parent key must also replace an identical leaf.
+    app = work / "teams"
+    prepare(app)
+    (app / "team.nx").write_text("struct Team { id: int; }\n")
+    for name in ("app-routes.nx", "settings-layout.nx"):
+        target = app / name
+        target.write_text("import { Team } from './team.nx';\n" + target.read_text())
+    routes = app / "app-routes.nx"
+    routes.write_text(routes.read_text().replace(
+        "children: SettingsRoutes }", "children: SettingsRoutes },\n"
+        '      { path: "teams/:id", params: Team, component: SettingsLayout, children: SettingsRoutes }'))
+    layout = app / "settings-layout.nx"
+    layout.write_text(layout.read_text().replace(
+        'navigate("/settings/security")', 'navigate("/teams/:id/security", new Team { id: 5 })').replace(
+        'replace("/settings")', 'replace("/teams/:id/copy", new Team { id: 5 })').replace(
+        'this.responses.finishFirst()', 'this.router.navigate("/teams/:id/copy", new Team { id: 6 })'))
+    source = cli(sdk, app, "check", "--ssr-source")
+    for profile, flags in PROFILES:
+        root = work / ("teams-" + profile)
+        root.mkdir()
+        cli(sdk, app, "build", *flags)
+        module = (app / "out" / profile / "main.mjs").read_bytes()
+        script = "data:text/javascript;base64," + b64encode(module).decode()
+        with server(sdk, root, profile, flags, source) as url, INSTANCES["DEV"]["tab"](
+                INSTANCES["CHROME"], root / "chrome", url, commands=True) as (ev, send):
+            until(lambda: ev("!!document.querySelector('#other h1')"))
+            reply = send("Runtime.evaluate", expression=f'import("{script}")', awaitPromise=True)
+            assert "exceptionDetails" not in reply["result"], str(reply)[:500]
+            for button, path, keep in [(3, "/teams/5/security", False), (4, "/teams/5/copy", True),
+                                       (1, "/teams/6/copy", False)]:
+                ev("""window.parents = [...document.querySelectorAll('section')];
+                      window.headings = [...document.querySelectorAll('h1')];0""")
+                ev(f"parents[0].querySelectorAll('button')[{button}].click()")
+                assert ev("location.pathname") == path
+                assert ev("parents.map(n=>n.isConnected)") == [keep, keep]
+                assert ev("headings.map(n=>n.isConnected)") == [False, False]
+                assert ev("document.querySelectorAll('h1').length") == 2
+        print(profile, "shared table, typed parent parameter retained then replaced on both hosts", flush=True)
+
+
 def main(sdk, work):
     app = work / "app"
     prepare(app)
@@ -300,6 +342,7 @@ def main(sdk, work):
         root.mkdir()
         with server(sdk, root, profile, flags, source) as url:
             browser(root, url, module)
+    parameters(sdk, work)
 
 
 if __name__ == "__main__":

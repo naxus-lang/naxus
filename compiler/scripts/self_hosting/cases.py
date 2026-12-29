@@ -50,6 +50,9 @@ def legacy(generated, baseline):
 def extensions():
     valid = [
         wrap("a | b ^ c & d << 2 + 1 >> 1"), wrap("[0x2A, 0b111, a[0]]"),
+        wrap("sizeOf<string>()"), wrap("alignOf<string>()"), wrap("alignOf<u64>()"),
+        wrap("sizeOf<Array<u8, 3>>()"), wrap("alignOf<List<string>>()"),
+        wrap('offsetOf<Box<i64>>("value")'),
         wrap("a >> b > c"), wrap("a << b < c"),
         "struct Packet { data: Array<u8, 0>; }",
         "struct Nested { data: List<Array<u8, 32>>; }",

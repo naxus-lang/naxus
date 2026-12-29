@@ -263,6 +263,12 @@ class Tree:
         elif tag == "Field":
             self.visit(left)
             emit("field " + text)
+        elif tag == "GenericCall":
+            # Direct calls store the type and value sequences on separate edges.
+            types = ", ".join(self.typ(arg) for arg in self.sequence(right))
+            if not types:
+                raise ValueError("missing call type arguments")
+            emit(f"generic {text}<{types}> {self.visit_all(left)}")
         elif tag in ("Call", "Invoke"):
             if tag == "Invoke":
                 self.visit(left)

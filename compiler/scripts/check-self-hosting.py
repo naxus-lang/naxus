@@ -100,6 +100,9 @@ def check_case(base, programs, label, src, valid, diagnostic=None):
             previous = lines
         except Exception as err:
             raise AssertionError(f"{where}: {src[:160]}: {err}") from err
+    if src == wrap('offsetOf<Box<i64>>("value")'):
+        compare(["str 76616c7565", "generic offsetOf<Box<int>> 1", "return", "endblock", "end"],
+                ref[-5:], label)
     if src == wrap("1+2*3"):
         compare(["int 1", "int 2", "int 3", "bin *", "bin +", "return", "endblock", "end"],
                 ref[-8:], label)

@@ -42,6 +42,20 @@ pub(super) fn expr(x: &Expr) -> Supported {
                 println!("call {callee} {}", args.len());
             }
         }
+        // The Rust parser represents a free layout query as a method on
+        // #layout. Project its name, type arguments and values independently.
+        Expr::MethodCall {
+            receiver,
+            method,
+            type_args,
+            args,
+            ..
+        } if matches!(receiver.as_ref(), Expr::Variable { name, .. } if name == "#layout") => {
+            for arg in args {
+                expr(arg)?;
+            }
+            println!("generic {} {}", ty(method, type_args), args.len());
+        }
         Expr::MethodCall {
             receiver,
             method,

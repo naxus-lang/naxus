@@ -49,6 +49,8 @@ object LocalBinding {
       if (op.startsWith("c:call:") == false) { return syntax.fail(nodes, index, "cannot copy C resource"); }
     }
     if (table.listRow(members, kind)) {
+      if (op.startsWith("sample:")) { return scope.declare(name, ops.emit(out, kind, "local", value, -1), index); }
+      if (op == "state:copy") { return scope.declare(name, ops.emit(out, kind, "local", value, -1), index); }
       if (op == "snapshot") { return scope.declare(name, ops.emit(out, kind, "local", value, -1), index); }
       if (op == "pop") { return scope.declare(name, ops.emit(out, kind, "local", value, -1), index); }
       if (op == "json:record") { return scope.bind(name, ops.emit(out, kind, "local", value, -1)); }
@@ -66,6 +68,10 @@ object LocalBinding {
       }
     }
     if (table.ownedLocal(kind, op)) {
+      if (kind.startsWith("List:")) {
+        if (op == "state:copy") { return scope.declare(name, ops.emit(out, kind, "local", value, -1), index); }
+        if (op.startsWith("sample:")) { return scope.declare(name, ops.emit(out, kind, "local", value, -1), index); }
+      }
       let init = nodes[node.right].kind;
       let error = scope.allocationError(kind, init, this.owner, depth);
       if (error != "") { return syntax.fail(nodes, index, error); }

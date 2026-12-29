@@ -180,6 +180,7 @@ object MemberTable {
     if (this.listRow(members, out[value].typeName)) {
       if (out[value].op == "insert") { return false; }
       if (out[value].op == "snapshot") { return false; }
+      if (out[value].op == "state:copy") { return false; }
       if (out[value].op == "pop") { return false; }
       if (out[value].op.startsWith("invoke:")) { return false; }
       if (out[value].op != "load") { return true; }

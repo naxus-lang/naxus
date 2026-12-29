@@ -1,0 +1,3 @@
+struct ExamplesModel {
+  selected: int = 1;
+}

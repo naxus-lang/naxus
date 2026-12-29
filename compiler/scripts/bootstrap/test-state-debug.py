@@ -160,7 +160,10 @@ def city(sdk, root):
         dom(page, '1/0000', 'back')
         wait_actions(c, 12)
         assert not any(r['event'] == 'domWrite' for r in events(c, actionId=12))
-        c.call('break', file='features/search/search-state.nx', line=16)
+        source = 'features/search/search-state.nx'
+        update, = [n for n, line in enumerate((app / source).read_text().splitlines(), 1)
+                   if 'ctx.setState(' in line]
+        c.call('break', file=source, line=update)
         page.commands.put('q:京'.encode())
         stop = c.event('paused')['pauseId']
         assert read(c, 'actionHistory', pauseId=stop)['actions'][-1]['result'] == 'running'
@@ -297,17 +300,18 @@ def nested(sdk, root):
     # synchronously during delivery, with a snapshot read inside that callback.
     app = fixture(root, 'store')
     folder = app / 'features/search'
+    (folder / 'audit-model.nx').write_text('struct AuditModel { recent: string = ""; }\n')
     (folder / 'audit-state.nx').write_text("""import { State } from '@naxus/store/state';
 import { Action } from '@naxus/store/action';
 import { Selector } from '@naxus/store/selector';
 import { SetQuery } from './set-query.nx';
-@State()
+import { AuditModel } from './audit-model.nx';
+@State(AuditModel)
 class AuditState {
-  private recent: string = "";
   @Action(SetQuery)
-  save(action: SetQuery): void { this.recent = action.value; }
+  save(ctx: StateContext<AuditModel>, action: SetQuery): void { ctx.setState(patch({ recent: action.value })); }
   @Selector()
-  last(): string { return this.recent; }
+  last(model: AuditModel): string { return model.recent; }
 }
 """)
     entry = folder / 'search-component.nx'

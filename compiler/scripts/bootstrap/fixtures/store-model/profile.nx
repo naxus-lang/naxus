@@ -1,0 +1,5 @@
+struct Profile {
+  id: int = 0;
+  name: string = "before";
+  tags: List<string> = new List<string> { "initial" };
+}

@@ -1,0 +1,49 @@
+import { State } from '@naxus/store/state';
+import { Action } from '@naxus/store/action';
+import { Selector } from '@naxus/store/selector';
+import { SetQuery } from './set-query.nx';
+import { City } from './city.nx';
+import { Profile } from './profile.nx';
+import { SearchModel } from './search-model.nx';
+
+@State(SearchModel)
+class SearchState {
+  @Action(SetQuery)
+  setQuery(ctx: StateContext<SearchModel>, action: SetQuery): void {
+    let local = ctx.getState();
+    local.tags.add("detached");
+    if (action.value == "none") {
+      ctx.setState(patch({ rows: updateItem(row => row.id == 99, patch({ name: "ignored" })) }));
+      ctx.setState(patch({ rows: removeItem(9), tags: insertItem("ignored", 9) }));
+    } else {
+      ctx.setState(patch({ current: patch({ name: action.value }) }));
+      ctx.setState(patch({ query: ctx.getState().current.name }));
+      if (action.value == "first") {
+        ctx.setState(patch({ rows: updateItem(row => row.id == 7, patch({ name: action.value })) }));
+        ctx.setState(patch({ rows: insertItem(new Profile { id: 8, name: "C" }, 1) }));
+        ctx.setState(patch({ tags: append(["tag", action.value]) }));
+        ctx.setState(patch({ tags: updateItem(0, "updated") }));
+      } else {
+        ctx.setState(patch({ rows: removeItem(row => row.id == 7) }));
+      }
+    }
+  }
+
+  @Selector()
+  keyword(model: SearchModel): string { return model.query; }
+
+  @Selector()
+  results(model: SearchModel): List<City> { return new List<City> {}; }
+
+  @Selector()
+  count(model: SearchModel): int { return model.rows.length(); }
+
+  @Selector()
+  rows(model: SearchModel): List<Profile> { return model.rows; }
+
+  @Selector()
+  tags(model: SearchModel): List<string> { return model.tags; }
+
+  @Selector()
+  current(model: SearchModel): Profile { return model.current; }
+}

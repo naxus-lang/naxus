@@ -1,0 +1,5 @@
+struct ProfileModel {
+  title: string = "";
+  city: string = "";
+  active: boolean = false;
+}

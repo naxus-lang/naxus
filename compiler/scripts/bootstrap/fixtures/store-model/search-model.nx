@@ -1,0 +1,11 @@
+import { Profile } from './profile.nx';
+
+struct SearchModel {
+  query: string = "";
+  current: Profile = new Profile {};
+  rows: List<Profile> = new List<Profile> {
+    new Profile { id: 7, name: "A" },
+    new Profile { id: 7, name: "B" }
+  };
+  tags: List<string> = new List<string>();
+}

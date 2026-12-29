@@ -136,7 +136,9 @@ object AggregateInit {
     } else {
       if (member.typeName.startsWith("List:")) {
         if (out[value].op != "list") {
-          if (out[value].op.startsWith("invoke:") == false) { return syntax.fail(nodes, field, "expected fresh list field"); }
+          if (out[value].op != "state:copy") {
+            if (out[value].op.startsWith("invoke:") == false) { return syntax.fail(nodes, field, "expected fresh list field"); }
+          }
         }
       }
       let slot = ops.emit(out, this.kind, "field slot", row, member.position);

@@ -3,14 +3,15 @@ import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { TokenKind } from '../syntax/lexer/token-kind.nx';
 import { Diagnostics } from '../diagnostic/diagnostics.nx';
 import { NativeBindings } from '../semantic/body/native-bindings.nx';
-import { ComponentFields } from '../template/component-fields.nx';
+import { StateValues } from './state-values.nx';
 import { ViewPlan } from '../template/view-plan.nx';
 import { ViewType } from '../template/view-type.nx';
+import { StateModel } from './state-model.nx';
 
 // Resolve SDK identities and consume metadata on the request's private tree.
 // The normal object checker still checks the complete method bodies.
 class StoreChecks {
-  constructor(private diagnostics: Diagnostics, private types: NativeBindings, private fields: ComponentFields) {}
+  constructor(private diagnostics: Diagnostics, private types: NativeBindings, private values: StateValues, private model: StateModel) {}
 
   fail(g: SourceGraph, f: int, n: int, message: string): boolean {
     this.diagnostics.error(g, f, g.tokenAt(f, g.nodeAt(f, n).token).start, message);
@@ -49,7 +50,11 @@ class StoreChecks {
     }
     if (state < 0) { return true; }
     if (this.sdk(g, f, "State", "store/state") == false) { return this.fail(g, f, state, "expected @naxus/store/state"); }
-    if (this.argument(g, f, state) != -1) { return this.fail(g, f, state, "expected @State()"); }
+    let argument = this.argument(g, f, state);
+    if (argument < 0) { return this.fail(g, f, state, "expected @State(Model)"); }
+    if (this.model.lower(g, f, argument) == false) { return false; }
+    root = g.declarationRoot(f);
+    wrapper = g.nodeAt(f, root);
     let scope = -1;
     for (let p = wrapper.left; p >= 0; p = g.nodeAt(f, p).left) {
       let attr = g.nodeAt(f, p).right;
@@ -78,7 +83,8 @@ class StoreChecks {
         hasValue = true;
         if (g.tokenAt(f, member.token - 1).kind != TokenKind.Private) { return this.fail(g, f, n, "expected private State field"); }
         if (member.right < 0) { return this.fail(g, f, n, "expected initial State value"); }
-        if (this.fields.scalar(g.wordAt(f, member.left)) == false) { return this.fail(g, f, n, "expected scalar State field"); }
+        let kind = g.symbol(f, this.types.typeName(g.source(f), g.tokens(f), g.nodes(f), member.left));
+        if (this.values.literal(g, f, member.right, kind, 0) == "") { return this.fail(g, f, argument, "invalid default in State model"); }
       } else {
         if (member.kind != NodeKind.Constructor) {
           if (member.kind != NodeKind.Decorated) { return this.fail(g, f, n, "expected @Action or @Selector"); }
@@ -92,14 +98,14 @@ class StoreChecks {
           let sig = g.nodeAt(f, method.left);
           let arg = this.argument(g, f, attr);
           if (g.wordAt(f, attr) == "Selector") {
-            let error = "expected @Selector() with no parameters and a value result";
+            let error = "expected @Selector() with a model parameter and a value result";
             if (this.sdk(g, f, "Selector", "store/selector") == false) { return this.fail(g, f, attr, error); }
             if (arg != -1) { return this.fail(g, f, attr, error); }
             if (sig.left >= 0) { return this.fail(g, f, attr, error); }
             let ty = this.types.typeName(g.source(f), g.tokens(f), g.nodes(f), sig.right);
-            if (this.fields.valid(g, f, ty) == false) { if (this.fields.model(g, f, ty) == false) { return this.fail(g, f, attr, error); } }
+            if (this.values.data(g, f, ty) == false) { return this.fail(g, f, attr, error); }
           } else {
-            let error = "expected @Action(T) with one matching struct parameter and void result";
+            let error = "expected @Action(T) with StateContext, matching struct parameter and void result";
             if (g.wordAt(f, attr) != "Action") { return this.fail(g, f, attr, error); }
             if (this.sdk(g, f, "Action", "store/action") == false) { return this.fail(g, f, attr, error); }
             if (arg < 0) { return this.fail(g, f, attr, error); }
@@ -117,7 +123,6 @@ class StoreChecks {
       }
     }
     if (hasValue == false) { return this.fail(g, f, state, "expected an initial State field"); }
-    if (this.fields.check(g, f, wrapper.right, plan) == false) { return false; }
     g.replaceNode(f, root, decl);
     g.addState(f);
     plan.declare(new ViewType { file: f, name: g.wordAt(f, root), selector: "", scope: scope, component: false });
@@ -162,11 +167,18 @@ class StoreChecks {
               } else {
                 let local = false;
                 if (callee == "add") {
+                  let base = item.left;
+                  if (selector == false) {
+                    for (; g.nodeAt(f, base).kind == NodeKind.Field; ) { base = g.nodeAt(f, base).left; }
+                  }
                   for (let k = method.left + 1; k < j; k = k + 1) {
                     if (g.nodeAt(f, k).kind == NodeKind.Let) {
-                      if (g.wordAt(f, k) == g.wordAt(f, item.left)) {
+                      if (g.wordAt(f, k) == g.wordAt(f, base)) {
                         let init = g.nodeAt(f, k).right;
-                        if (init >= 0) { if (g.nodeAt(f, init).kind == NodeKind.New) { local = true; } }
+                        if (init >= 0) {
+                          if (g.nodeAt(f, init).kind == NodeKind.New) { local = true; }
+                          if (selector == false) { if (g.nodeAt(f, init).kind == NodeKind.StateSnapshot) { local = true; } }
+                        }
                       }
                     }
                   }

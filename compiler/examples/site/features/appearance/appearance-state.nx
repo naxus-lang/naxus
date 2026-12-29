@@ -2,24 +2,23 @@ import { State } from '@naxus/store/state';
 import { Action } from '@naxus/store/action';
 import { Selector } from '@naxus/store/selector';
 import { SetLight } from './set-light.nx';
+import { AppearanceModel } from './appearance-model.nx';
 
-@State()
+@State(AppearanceModel)
 class AppearanceState {
-  private light: boolean = false;
-
   @Action(SetLight)
-  setLight(action: SetLight): void {
-    this.light = action.value;
+  setLight(ctx: StateContext<AppearanceModel>, action: SetLight): void {
+    ctx.setState(patch({ light: action.value }));
   }
 
   @Selector()
-  theme(): string {
-    if (this.light) { return "light"; }
+  theme(model: AppearanceModel): string {
+    if (model.light) { return "light"; }
     return "dark";
   }
 
   @Selector()
-  isLight(): boolean {
-    return this.light;
+  isLight(model: AppearanceModel): boolean {
+    return model.light;
   }
 }

@@ -1,2 +1,4 @@
 @decorator()
-class State {}
+class State {
+  constructor(model: StructRef) {}
+}

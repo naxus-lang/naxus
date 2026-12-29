@@ -1,0 +1,4 @@
+interface Editor {
+  currentQuery(): string;
+  search(value: string): void;
+}

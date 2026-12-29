@@ -2,22 +2,19 @@ import { State } from '@naxus/store/state';
 import { Action } from '@naxus/store/action';
 import { Selector } from '@naxus/store/selector';
 import { Profile } from './profile.nx';
+import { ProfileModel } from './profile-model.nx';
 
-@State()
+@State(ProfileModel)
 class ProfileState {
-  private title: string = "";
-  private city: string = "";
-  private active: boolean = false;
-
   @Action(Profile)
-  edit(value: Profile): void {
-    this.title = value.name;
-    this.city = value.city;
-    this.active = value.enabled;
+  edit(ctx: StateContext<ProfileModel>, value: Profile): void {
+    ctx.setState(patch({ title: value.name }));
+    ctx.setState(patch({ city: value.city }));
+    ctx.setState(patch({ active: value.enabled }));
   }
 
   @Selector()
-  editForm(): Profile {
-    return new Profile { name: this.title, city: this.city, enabled: this.active };
+  editForm(model: ProfileModel): Profile {
+    return new Profile { name: model.title, city: model.city, enabled: model.active };
   }
 }

@@ -79,6 +79,7 @@ class NodeStream {
     tags.add(new Node { kind: NodeKind.Interface, token: -1, left: -1, right: -1 });
     tags.add(new Node { kind: NodeKind.Base, token: -1, left: -1, right: -1 });
     tags.add(new Node { kind: NodeKind.Contract, token: -1, left: -1, right: -1 });
+    tags.add(new Node { kind: NodeKind.StateSnapshot, token: -1, left: -1, right: -1 });
     return tags;
   }
 

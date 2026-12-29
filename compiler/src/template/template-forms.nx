@@ -142,9 +142,20 @@ class TemplateForms {
           if (item.kind == NodeKind.Decorated) {
             let m = g.nodeAt(file, item.right);
             if (m.kind == NodeKind.Method) {
-              let sig = this.types.signature(g.source(file), g.tokens(file), g.nodes(file), g.nodeAt(file, m.left));
-              if (sig == model) { if (g.wordAt(file, item.right) == selector) { read = wrapper; } }
-              if (sig == model + "/void") { write = wrapper; }
+              let sig = g.nodeAt(file, m.left);
+              let result = this.types.typeName(g.source(file), g.tokens(file), g.nodes(file), sig.right);
+              let decorator = g.wordAt(file, g.nodeAt(file, item.left).right);
+              if (decorator == "Selector") {
+                if (result == model) { if (g.wordAt(file, item.right) == selector) { read = wrapper; } }
+              }
+              if (decorator == "Action") {
+                if (result == "void") {
+                  if (sig.left >= 0) {
+                    let param = g.nodeAt(file, g.nodeAt(file, sig.left).right);
+                    if (g.wordAt(file, param.left) == model) { write = wrapper; }
+                  }
+                }
+              }
             }
           }
         }

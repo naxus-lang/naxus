@@ -63,6 +63,44 @@ nxStore = (initial, plan) => {
 CHECK = 'if (!window.finished) throw Error("Store checks incomplete");'
 
 
+def models(sdk, chrome, work, server, run):
+    shutil.copytree(EXAMPLE, work, ignore=shutil.ignore_patterns('out', '.naxus'))
+    folder = work / 'features/search'
+    data = Path(__file__).parent / 'fixtures/store-model'
+    for source in data.glob('*.nx'):
+        shutil.copyfile(source, folder / source.name)
+    page = folder / 'search-component.nx'
+    page.write_text(page.read_text().replace('  onInit(): void {', '''  onInit(): void {
+    this.search("first");
+    let local = this.store.snapshot(SearchState.rows);
+    local.add(new Profile {});
+    this.store.snapshot(SearchState.tags);
+    let profile = this.store.snapshot(SearchState.current);
+    profile.name = "detached";
+    profile.tags.add("private");''').replace(
+        "import { City }", "import { Profile } from './profile.nx';\nimport { City }"))
+    before = """
+const original = nxStore;
+let captured;
+nxStore = (initial,plan) => {
+  let failure = false;
+  const store = original(initial,plan.map(([key, project, inputs]) =>
+    [key, s => { if (failure) throw Error("selector"); return project(s); }, inputs]));
+  const dispatch = store.dispatch;
+  store.dispatch = (reduce, action) => {
+    captured = {store, keys:plan.map(p=>p[0]), failProjection: flag => failure=flag,
+      send: (name, fail) => dispatch((s,a) => { reduce(s,a); if (fail) throw Error("action"); },[name])};
+    return dispatch(reduce, action);
+  };
+  return store;
+};
+"""
+    for profile, flags in PROFILES:
+        cli(sdk, work, 'build', *flags)
+        run(chrome, server, work, profile, 'nested model and transactional list patches',
+            action=CHECK, before=before, after=(data / 'check.js').read_text())
+
+
 def verify(sdk, chrome, work, server, run):
     shutil.copytree(EXAMPLE, work, ignore=shutil.ignore_patterns('out', '.naxus'))
     page = work / 'index.html'
@@ -129,25 +167,25 @@ def verify(sdk, chrome, work, server, run):
     # consume SetQuery; each dispatch must reach exactly its typed receiver.
     source.write_text((EXAMPLE / 'features/search/search-state.nx').read_text())
     original_entry = entry.read_bytes()
+    (folder / 'history-model.nx').write_text('struct HistoryModel { last: string = ""; saves: int = 0; }\n')
     (folder / 'history.nx').write_text("""import { State } from '@naxus/store/state';
 import { Action } from '@naxus/store/action';
 import { Selector } from '@naxus/store/selector';
 import { SetQuery } from './set-query.nx';
-@State()
+import { HistoryModel } from './history-model.nx';
+@State(HistoryModel)
 class History {
-  private last: string = "";
-  private saves: int = 0;
   @Action(SetQuery)
-  save(action: SetQuery): void {
-    this.last = action.value;
-    this.saves = this.saves + 1;
+  save(ctx: StateContext<HistoryModel>, action: SetQuery): void {
+    ctx.setState(patch({ last: action.value }));
+    ctx.setState(patch({ saves: ctx.getState().saves + 1 }));
   }
   @Selector()
-  width(): int { return this.recent().length(); }
+  width(model: HistoryModel): int { return this.recent().length(); }
   @Selector()
-  recent(): string { return this.last; }
+  recent(model: HistoryModel): string { return model.last; }
   @Selector()
-  total(): int { return this.saves; }
+  total(model: HistoryModel): int { return model.saves; }
 }
 """)
     parent = folder / 'search-component.nx'

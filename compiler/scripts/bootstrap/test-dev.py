@@ -443,7 +443,7 @@ def template_edits(sdk, tmp, name='templates'):
             assert f",{tracks[0]['id']},()=>".encode() in js
             state = app / 'features/search/search-state.nx'
             original = state.read_text()
-            state.write_text(original.replace('return this.query;', 'return this.keyword();'))
+            state.write_text(original.replace('return model.query;', 'return this.keyword();'))
             until(lambda: 'cyclic Selector' in log.read_text())
             assert get(path) == (url, js)
             state.write_text(original.replace('大阪', '大阪市'))

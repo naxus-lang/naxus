@@ -4,6 +4,8 @@ import { JsLive } from './js-live.nx';
 import { JsLiteral } from 'tooling';
 import { JsViews } from './js-views.nx';
 import { JsStores } from './js-stores.nx';
+import { StateValues } from '../../store/state-values.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { ViewPlan } from '../../template/view-plan.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { JsOutput } from './js-output.nx';
@@ -15,9 +17,18 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 import { Host } from 'tooling';
 
 class JsEmitter {
-  constructor(private stores: JsStores, private literal: JsLiteral, private views: JsViews, private files: Files, private host: Host, private scalar: JsScalar) {}
+  constructor(private stores: JsStores, private literal: JsLiteral, private views: JsViews, private files: Files, private host: Host, private scalar: JsScalar, private stateValues: StateValues) {}
 
   quote(text: string): string { return this.literal.quote(text); }
+
+  objectReceiver(graph: SourceGraph, symbol: string): boolean {
+    let end = symbol.indexOf(".");
+    if (end < 8) { return false; }
+    let id = graph.declarationId(symbol.substring(7, end));
+    if (id < 0) { return false; }
+    let file = graph.declaration(id).file;
+    return graph.nodeAt(file, graph.declarationRoot(file)).kind == NodeKind.Object;
+  }
 
   arguments(values: List<CheckedValue>, names: List<string>, index: int): string {
     let args = "";
@@ -154,7 +165,8 @@ class JsEmitter {
             if (positions) { console.log("generated", i, code.length()); }
             let params = this.parameters(values, live, i);
             contextBound = owner >= 0;
-            if (owner >= 0) {
+            if (this.objectReceiver(graph, op)) { contextBound = true; }
+            if (contextBound) {
               if (params != "") { params = "," + params; }
               params = "c" + params;
             }
@@ -185,7 +197,15 @@ class JsEmitter {
             if (owner < 0) { state = state + "let " + name + " = " + zero + ";" + lf; }
             else {
               init = zero;
-              if (graph.isState(plan.item(owner).file)) { name = "c." + name; }
+              if (v.typeName.startsWith("Object:")) {
+                init = this.stateValues.initial(graph, plan.item(owner).file, op, v.typeName.substring(7, v.typeName.length()));
+                if (init == "") { return this.unsupported(i); }
+              }
+              if (graph.isState(plan.item(owner).file)) {
+                name = "c." + name;
+                init = this.stateValues.initial(graph, plan.item(owner).file, op, v.typeName);
+                if (init == "") { return this.unsupported(i); }
+              }
               else { name = this.views.slot(plan, live, owner, name); }
             }
           }
@@ -214,11 +234,17 @@ class JsEmitter {
           .Store => {
             let copy = v.typeName.startsWith("List:");
             if (v.typeName.startsWith("Wire:")) { copy = true; }
+            if (stores) { if (this.scalar.wide(v.typeName) == false) {
+              if ("|string|double|boolean|".contains("|" + v.typeName + "|") == false) { copy = true; }
+            } }
             if (copy) { b = "nxValueCopy(" + b + ")"; collections = true; }
             line = a + "=" + b + ";";
             name = a;
           }
-          .Load => { expr = a; }
+          .Load => {
+            expr = a;
+            if (op != "load") { expr = "nxValueCopy(" + a + ")"; collections = true; }
+          }
           .Row => { expr = "[]"; }
           .Field => { name = a; }
           .LocalField => {
@@ -280,13 +306,23 @@ class JsEmitter {
           .Success => { expr = a + "!==null"; }
           .ErrorValue => { expr = "e" + ids.decimal(live.slot(v.left)); }
           .Push => {
-            if (values[v.right].typeName.startsWith("Wire:")) { b = "nxValueCopy(" + b + ")"; collections = true; }
+            let copy = values[v.right].typeName.startsWith("Wire:");
+            if (live.step(v.right).kind == JsKind.Load) {
+              if (values[v.right].op == "snapshot") { copy = true; }
+            }
+            if (stores) {
+              if (graph.declarationId(values[v.right].typeName) >= 0) { copy = true; }
+            }
+            if (copy) { b = "nxValueCopy(" + b + ")"; collections = true; }
             line = a + ".push(" + b + ");";
           }
           .Length => { expr = "BigInt(" + a + ".length)"; }
           .Address => {
-            indexed = true;
-            name = a + "[nxIndex(" + a + ", " + b + ")]";
+            if (op == "object address") { name = a + "[" + ids.decimal(v.right) + "]"; }
+            else {
+              indexed = true;
+              name = a + "[nxIndex(" + a + ", " + b + ")]";
+            }
           }
           .Range => { name = a + ", " + b; }
           .Same => { expr = "Number(" + a + " === " + b + ")"; }
@@ -351,6 +387,10 @@ class JsEmitter {
           }
           .Call => {
             let args = this.arguments(values, names, v.right);
+            if (this.objectReceiver(graph, op)) {
+              if (args != "") { args = "," + args; }
+              args = a + args;
+            }
             if (mounted) {
               if (owner >= 0) {
                 if (args != "") { args = "," + args; }

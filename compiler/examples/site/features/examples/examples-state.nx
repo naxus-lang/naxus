@@ -2,20 +2,19 @@ import { State } from '@naxus/store/state';
 import { Action } from '@naxus/store/action';
 import { Selector } from '@naxus/store/selector';
 import { SelectExample } from './select-example.nx';
+import { ExamplesModel } from './examples-model.nx';
 
-@State()
+@State(ExamplesModel)
 class ExamplesState {
-  private selected: int = 1;
-
   @Action(SelectExample)
-  select(action: SelectExample): void {
+  select(ctx: StateContext<ExamplesModel>, action: SelectExample): void {
     if (action.id >= 1) {
-      if (action.id <= 3) { this.selected = action.id; }
+      if (action.id <= 3) { ctx.setState(patch({ selected: action.id })); }
     }
   }
 
   @Selector()
-  current(): int {
-    return this.selected;
+  current(model: ExamplesModel): int {
+    return model.selected;
   }
 }

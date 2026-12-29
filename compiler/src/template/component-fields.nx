@@ -5,9 +5,10 @@ import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { TokenKind } from '../syntax/lexer/token-kind.nx';
 import { NativeBindings } from '../semantic/body/native-bindings.nx';
 import { Diagnostics } from '../diagnostic/diagnostics.nx';
+import { StateValues } from '../store/state-values.nx';
 
 class ComponentFields {
-  constructor(private types: NativeBindings, private diagnostics: Diagnostics) {}
+  constructor(private types: NativeBindings, private diagnostics: Diagnostics, private values: StateValues) {}
 
   scalar(ty: string): boolean {
     if (ty == "string") { return true; }
@@ -130,6 +131,14 @@ class ComponentFields {
         let ty = this.types.typeName(source, tokens, nodes, item.left);
         let start = tokens[item.token].start;
         let form = ty.startsWith("FormGroup:");
+        let owned = false;
+        let target = g.importedFile(f, ty);
+        if (target >= 0) {
+          if (g.nodeAt(target, g.declarationRoot(target)).kind == NodeKind.Object) {
+            if (this.values.literal(g, f, item.right, ty, 0) == "") { return this.fail(g, f, index, "expected owned object initializer"); }
+            owned = true;
+          }
+        }
         if (ty.startsWith("FormControl:")) { form = true; }
         if (form) {
           forms = forms + g.wordAt(f, index) + "|";
@@ -154,29 +163,31 @@ class ComponentFields {
             if (ty != expected) { return this.fail(g, f, index, bad); }
           }
         } else {
-          if (this.valid(g, f, ty) == false) {
-            this.diagnostics.error(g, f, start, "expected a scalar or List<T> component field");
-            return false;
-          }
-          if (item.right >= 0) {
-            let init = nodes[item.right];
-            let actual = "";
-            if (init.kind == NodeKind.Atom) {
-              let tag = tokens[init.token].kind;
-              if (tag == TokenKind.Integer) { actual = "int"; }
-              if (tag == TokenKind.Number) { actual = "double"; }
-              if (tag == TokenKind.True) { actual = "boolean"; }
-              if (tag == TokenKind.False) { actual = "boolean"; }
-              if (tag == TokenKind.StringLiteral) { actual = "string"; }
-            }
-            if (init.kind == NodeKind.New) {
-              if (ty.startsWith("List:")) {
-                if (init.right < 0) { actual = this.types.typeName(source, tokens, nodes, init.left); }
-              }
-            }
-            if (actual != ty) {
-              this.diagnostics.error(g, f, start, "expected " + ty + " literal or empty list initializer");
+          if (owned == false) {
+            if (this.valid(g, f, ty) == false) {
+              this.diagnostics.error(g, f, start, "expected a scalar or List<T> component field");
               return false;
+            }
+            if (item.right >= 0) {
+              let init = nodes[item.right];
+              let actual = "";
+              if (init.kind == NodeKind.Atom) {
+                let tag = tokens[init.token].kind;
+                if (tag == TokenKind.Integer) { actual = "int"; }
+                if (tag == TokenKind.Number) { actual = "double"; }
+                if (tag == TokenKind.True) { actual = "boolean"; }
+                if (tag == TokenKind.False) { actual = "boolean"; }
+                if (tag == TokenKind.StringLiteral) { actual = "string"; }
+              }
+              if (init.kind == NodeKind.New) {
+                if (ty.startsWith("List:")) {
+                  if (init.right < 0) { actual = this.types.typeName(source, tokens, nodes, init.left); }
+                }
+              }
+              if (actual != ty) {
+                this.diagnostics.error(g, f, start, "expected " + ty + " literal or empty list initializer");
+                return false;
+              }
             }
           }
         }

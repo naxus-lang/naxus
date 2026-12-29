@@ -128,6 +128,7 @@ class App {
       .Interface => { return "Interface"; }
       .Base => { return "Base"; }
       .Contract => { return "Contract"; }
+      .StateSnapshot => { return "StateSnapshot"; }
       .GenericInvoke => { return "GenericInvoke"; }
       .Anonymous => { return "Anonymous"; }
       .ArrayLiteral => { return "ArrayLiteral"; }

@@ -5,39 +5,38 @@ import { Selector } from '@naxus/store/selector';
 import { SearchScope } from './search-scope.nx';
 import { SetQuery } from './set-query.nx';
 import { City } from './city.nx';
+import { SearchModel } from './search-model.nx';
 
-@State()
+@State(SearchModel)
 @Scoped(SearchScope)
 class SearchState {
-  private query: string = "";
-
   @Action(SetQuery)
-  setQuery(action: SetQuery): void {
-    this.query = action.value;
+  setQuery(ctx: StateContext<SearchModel>, action: SetQuery): void {
+    ctx.setState(patch({ query: action.value }));
   }
 
   @Selector()
-  keyword(): string {
-    return this.query;
+  keyword(model: SearchModel): string {
+    return model.query;
   }
 
   @Selector()
-  results(): List<City> {
+  results(model: SearchModel): List<City> {
     let cities = new List<City> {};
-    if ("東京".contains(this.query)) {
+    if ("東京".contains(model.query)) {
       cities.add(new City { id: 1, name: "東京" });
     }
-    if ("京都".contains(this.query)) {
+    if ("京都".contains(model.query)) {
       cities.add(new City { id: 2, name: "京都" });
     }
-    if ("大阪".contains(this.query)) {
+    if ("大阪".contains(model.query)) {
       cities.add(new City { id: 3, name: "大阪" });
     }
     return cities;
   }
 
   @Selector()
-  count(): int {
+  count(model: SearchModel): int {
     return this.results().length();
   }
 }

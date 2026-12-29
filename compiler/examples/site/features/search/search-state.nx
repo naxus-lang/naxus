@@ -4,19 +4,18 @@ import { Action } from '@naxus/store/action';
 import { Selector } from '@naxus/store/selector';
 import { SearchScope } from './search-scope.nx';
 import { FilterDocs } from './filter-docs.nx';
+import { SearchModel } from './search-model.nx';
 
-@State()
+@State(SearchModel)
 @Scoped(SearchScope)
 class SearchState {
-  private query: string = "";
-
   @Action(FilterDocs)
-  filter(action: FilterDocs): void {
-    this.query = action.query;
+  filter(ctx: StateContext<SearchModel>, action: FilterDocs): void {
+    ctx.setState(patch({ query: action.query }));
   }
 
   @Selector()
-  keyword(): string {
-    return this.query;
+  keyword(model: SearchModel): string {
+    return model.query;
   }
 }

@@ -1,0 +1,167 @@
+import { Node } from '../syntax/ast/node.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { Token } from '../syntax/lexer/token.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+
+// A private syntax image for a State. Existing source locations remain
+// unchanged. Only the compiler-generated model slots have synthetic names.
+object StateSyntax {
+  private source: string;
+  private tokens: List<Token>;
+  private nodes: List<Node>;
+  private origin: int;
+  private methods: string;
+
+  slot(key: string): string {
+    if (this.methods.contains("|" + key + "|")) { return "$model$" + key; }
+    return key;
+  }
+
+  word(index: int): string {
+    let key = this.nodes[index].token;
+    if (key < 0) { return ""; }
+    let t = this.tokens[key];
+    return this.source.substring(t.start, t.end);
+  }
+
+  name(kind: TokenKind, text: string): int {
+    let start = this.source.length();
+    this.source = this.source + text;
+    this.tokens.add(new Token { kind: kind, start: start, end: this.source.length() });
+    return this.tokens.length() - 1;
+  }
+
+  node(index: int): Node { return this.nodes[index]; }
+
+  replace(index: int, kind: NodeKind, token: int, left: int, right: int): void {
+    this.nodes[index] = new Node { kind: kind, token: token, left: left, right: right };
+  }
+
+  add(kind: NodeKind, token: int, left: int, right: int): int {
+    this.nodes.add(new Node { kind: kind, token: token, left: left, right: right });
+    return this.nodes.length() - 1;
+  }
+
+  anchor(token: int): void { this.origin = token; }
+
+  seq(prior: int, item: int): int { return this.add(NodeKind.Sequence, this.origin, prior, item); }
+
+  atom(kind: TokenKind, text: string): int {
+    let token = this.name(kind, text);
+    return this.add(NodeKind.Atom, token, -1, -1);
+  }
+
+  binary(kind: TokenKind, text: string, a: int, b: int): int {
+    let token = this.name(kind, text);
+    return this.add(NodeKind.Binary, token, a, b);
+  }
+
+  assign(left: int, right: int): int {
+    let token = this.name(TokenKind.Equal, "=");
+    return this.add(NodeKind.Assign, token, left, right);
+  }
+
+  read(token: int): int { return this.add(NodeKind.Atom, token, -1, -1); }
+
+  local(seq: int, token: int, value: int): int {
+    let variable = this.add(NodeKind.Let, token, -1, value);
+    return this.seq(seq, variable);
+  }
+
+  action(seq: int, expr: int): int {
+    let statement = this.add(NodeKind.Statement, -1, expr, -1);
+    return this.seq(seq, statement);
+  }
+
+  conditional(seq: int, condition: int, yes: int, no: int): int {
+    let body = this.add(NodeKind.Block, -1, yes, -1);
+    let other = -1;
+    if (no >= 0) { other = this.add(NodeKind.Block, -1, no, -1); }
+    let branches = this.add(NodeKind.Branches, -1, body, other);
+    let statement = this.add(NodeKind.If, -1, condition, branches);
+    return this.seq(seq, statement);
+  }
+
+  invoke(target: int, name: string, value: int): int {
+    let token = this.name(TokenKind.Identifier, name);
+    let args = -1;
+    if (value >= 0) { args = this.seq(-1, value); }
+    return this.add(NodeKind.Invoke, token, target, args);
+  }
+
+  list(element: string): int {
+    let item = this.name(TokenKind.Identifier, element);
+    let ty = this.add(NodeKind.Type, item, -1, -1);
+    let key = this.name(TokenKind.Identifier, "List");
+    let args = this.seq(-1, ty);
+    let list = this.add(NodeKind.Type, key, args, -1);
+    return this.add(NodeKind.New, key, list, -1);
+  }
+
+  self(): int {
+    let key = this.name(TokenKind.This, "this");
+    return this.add(NodeKind.Atom, key, -1, -1);
+  }
+
+  shifted(index: int, offset: int): int {
+    if (index < 0) { return -1; }
+    return index + offset;
+  }
+
+  // Retain the type and default expression of each field, including
+  // imported nested records. The public State declaration owns no data.
+  project(g: SourceGraph, f: int, model: int, prior: int): int {
+    for (let p = prior; p >= 0; p = g.nodeAt(f, p).left) {
+      let wrapper = g.nodeAt(f, g.nodeAt(f, p).right);
+      if (wrapper.kind == NodeKind.Decorated) {
+        this.methods = this.methods + g.wordAt(f, wrapper.right) + "|";
+      }
+    }
+    let offset = this.source.length();
+    let base = this.nodes.length();
+    let start = this.tokens.length();
+    this.source = this.source + g.source(model);
+    for (let i = 0; i < g.tokenCount(model); i = i + 1) {
+      let t = g.tokenAt(model, i);
+      this.tokens.add(new Token { kind: t.kind, start: offset + t.start, end: offset + t.end });
+    }
+    for (let i = 0; i < g.declarationRoot(model); i = i + 1) {
+      let n = g.nodeAt(model, i);
+      this.add(n.kind, this.shifted(n.token, start), this.shifted(n.left, base), this.shifted(n.right, base));
+    }
+    for (let i = g.firstImport(model); i >= 0; i = g.nextImport(i)) {
+      let edge = g.edge(i);
+      if (g.importedFile(f, edge.name) != edge.target) {
+        if (g.bind(f, edge.target, edge.path, g.spelling(edge.declaration), edge.name,
+            offset + edge.start, offset + edge.end, edge.available, edge.definition, edge.offset, edge.publication) == false) { return -1; }
+      }
+    }
+    let fields = new List<int> {};
+    for (let p = g.nodeAt(model, g.declarationRoot(model)).left; p >= 0; p = g.nodeAt(model, p).left) {
+      let field = g.nodeAt(model, p).right;
+      let item = this.nodes[base + field];
+      if (item.kind != NodeKind.Property) { return -1; }
+      if (item.right < 0) { return -1; }
+      this.name(TokenKind.Private, "private");
+      let name = this.slot(g.wordAt(model, field));
+      let key = this.name(TokenKind.Identifier, name);
+      fields.add(this.add(NodeKind.Property, key, item.left, item.right));
+    }
+    let head = prior;
+    for (let j = fields.length() - 1; j >= 0; j = j - 1) { head = this.seq(head, fields[j]); }
+    return head;
+  }
+
+  publish(g: SourceGraph, f: int, decl: Node, members: int): void {
+    let root = g.declarationRoot(f);
+    let wrapper = g.nodeAt(f, root);
+    let body = this.add(decl.kind, decl.token, members, decl.right);
+    let index = this.add(wrapper.kind, wrapper.token, wrapper.left, body);
+    if (g.lastNode(f) != root) {
+      let file = g.nodeAt(f, g.lastNode(f));
+      this.add(file.kind, file.token, file.left, index);
+    }
+    g.extend(f, this.source, this.tokens, this.nodes);
+  }
+}

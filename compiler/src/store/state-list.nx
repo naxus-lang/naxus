@@ -1,0 +1,108 @@
+import { StateSyntax } from './state-syntax.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+
+// Lower list operators to the ordinary typed list and loop operations.
+// No callback or mutable reference to the State crosses a dispatch.
+object StateList {
+  private target: int;
+  private cursor: int;
+  private found: int;
+  private item: int;
+  private suffix: string;
+
+  setup(s: StateSyntax, name: string, condition: int): boolean {
+    this.suffix = "$" + name;
+    this.target = s.name(TokenKind.Identifier, "$result" + this.suffix);
+    this.cursor = s.name(TokenKind.Identifier, "$index" + this.suffix);
+    this.found = s.name(TokenKind.Identifier, "$found" + this.suffix);
+    this.item = s.name(TokenKind.Identifier, "$item" + this.suffix);
+    if (condition >= 0) {
+      let argument = s.node(condition);
+      if (argument.kind == NodeKind.Lambda) {
+        if (argument.left < 0) { return false; }
+        if (s.node(argument.left).left >= 0) { return false; }
+        if (s.node(argument.right).kind == NodeKind.Block) { return false; }
+        this.item = s.node(s.node(argument.left).right).token;
+      }
+    }
+    return true;
+  }
+
+  current(s: StateSyntax): int { return s.read(this.item); }
+  result(s: StateSyntax): int { return s.read(this.target); }
+
+  push(s: StateSyntax, seq: int, value: int): int {
+    let target = this.result(s);
+    let expr = s.invoke(target, "add", value);
+    return s.action(seq, expr);
+  }
+
+  loop(s: StateSyntax, seq: int, src: int, index: int, body: int): int {
+    let zero = s.atom(TokenKind.Integer, "0");
+    let init = s.add(NodeKind.Let, index, -1, zero);
+    let length = s.invoke(src, "length", -1);
+    let test = s.binary(TokenKind.Lt, "<", s.read(index), length);
+    let one = s.atom(TokenKind.Integer, "1");
+    let next = s.binary(TokenKind.Plus, "+", s.read(index), one);
+    let advance = s.assign(s.read(index), next);
+    let step = s.add(NodeKind.TestStep, -1, test, advance);
+    let header = s.add(NodeKind.Header, -1, init, step);
+    let block = s.add(NodeKind.Block, -1, body, -1);
+    let loop = s.add(NodeKind.For, -1, header, block);
+    return s.seq(seq, loop);
+  }
+
+  // A missing index leaves an equal list. The normal commit machinery
+  // suppresses the field, dependent selectors and notifications.
+  lower(s: StateSyntax, seq: int, current: int, element: string, op: string, condition: int, value: int): int {
+    let list = s.list(element);
+    let init = s.local(seq, this.target, list);
+    let old = current;
+    let index = s.read(this.cursor);
+    let member = s.add(NodeKind.Index, -1, old, index);
+    let body = s.local(-1, this.item, member);
+    let item = this.current(s);
+    if (op == "append") {
+      let copy = this.push(s, body, item);
+      let prior = this.loop(s, init, old, this.cursor, copy);
+      if (s.node(value).kind == NodeKind.ArrayLiteral) {
+        let items = new List<int> {};
+        for (let p = s.node(value).left; p >= 0; p = s.node(p).left) { items.add(s.node(p).right); }
+        for (let j = items.length() - 1; j >= 0; j = j - 1) { prior = this.push(s, prior, items[j]); }
+        return prior;
+      }
+      let tail = s.name(TokenKind.Identifier, "$tail" + this.suffix);
+      let start = s.local(prior, tail, value);
+      let k = s.name(TokenKind.Identifier, "$more" + this.suffix);
+      let more = s.read(tail);
+      let row = s.add(NodeKind.Index, -1, more, s.read(k));
+      let add = this.push(s, -1, row);
+      return this.loop(s, start, more, k, add);
+    }
+    if (op == "insertItem") {
+      let test = s.binary(TokenKind.Eq, "==", index, condition);
+      let insert = this.push(s, -1, value);
+      let branch = s.conditional(body, test, insert, -1);
+      let copy = this.push(s, branch, item);
+      let prior = this.loop(s, init, old, this.cursor, copy);
+      let length = s.invoke(old, "length", -1);
+      let end = s.binary(TokenKind.Eq, "==", length, condition);
+      return s.conditional(prior, end, insert, -1);
+    }
+    let no = s.atom(TokenKind.False, "false");
+    let start = s.local(init, this.found, no);
+    let matched = s.read(this.found);
+    let test = condition;
+    if (s.node(condition).kind == NodeKind.Lambda) { test = s.node(condition).right; }
+    else { test = s.binary(TokenKind.Eq, "==", index, condition); }
+    let yes = s.atom(TokenKind.True, "true");
+    let mark = s.assign(matched, yes);
+    let replace = s.action(-1, mark);
+    if (op == "updateItem") { replace = this.push(s, replace, value); }
+    let copy = this.push(s, -1, item);
+    let check = s.conditional(-1, test, replace, copy);
+    let once = s.conditional(body, matched, copy, check);
+    return this.loop(s, start, old, this.cursor, once);
+  }
+}

@@ -1,8 +1,11 @@
+import { Cache } from "./cache.nx";
+import { Editor } from "./editor.nx";
+import { ActionBar } from "./action-bar.nx";
 import { Store } from '@naxus/store/store';
 import { PulseState } from './pulse-state.nx';
 
 @Component({ selector: "app-row", templateUrl: "./row.html" })
-class Row {
+class Row implements Editor {
   @Input({ required: true })
   side: string;
   @Input({ required: true })
@@ -10,11 +13,13 @@ class Row {
   @Output()
   picked: EventEmitter<string> = new EventEmitter<string>();
   draft: string = "";
+  private cache: Cache = new Cache {};
+  private picks: int = 0;
   // The synchronous initial Store snapshot precedes later notifications.
   count: int = 0;
   initialized: boolean = false;
 
-  constructor(private store: Store<PulseState>) {}
+  constructor(private bar: ActionBar, private store: Store<PulseState>) {}
 
   onChanges(): void { this.draft = this.name; }
 
@@ -35,9 +40,14 @@ class Row {
     }
   }
 
+  currentQuery(): string { return this.draft; }
+  search(value: string): void { this.draft = value; }
   pick(value: string): void {
-    this.draft = value;
+    this.cache.add(value);
+    this.picks = this.picks + 1;
+    if (this.cache.total() != this.picks + 4) { console.log("unexpected shared cache"); }
+    let selected = this.bar.apply(this, value);
     console.log("pick" + this.side + value);
-    this.picked.emit(value);
+    this.picked.emit(selected);
   }
 }

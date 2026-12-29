@@ -200,8 +200,12 @@ def composed(folder, sdk):
         manifest = case / "naxus.toml"
         native = manifest.read_text()
         manifest.write_text(native.replace('target="native"', 'target="js"'))
-        for action in ("check", "build"):
-            command(case, cli, action, error="NX2603")
+        if name == "defaults":
+            build(case, cli, "js", expected)
+            diagnose(case, cli, None)
+        else:
+            for action in ("check", "build"):
+                command(case, cli, action, error="NX2603")
         manifest.write_text(native)
 
     case = folder / "defaults"
@@ -271,11 +275,7 @@ def imported(folder, cli, target):
     service.write_text(header + 'class Service { make(): Group { let xs = new List<string> {}; '
                        'return new Group { names: xs }; } }')
     main.write_text(main.read_text().replace("g.names[0]", "g.count()"))
-    if target == "native":
-        build(folder, cli, target, "0\n")
-    else:
-        for action in ("check", "build"):
-            command(folder, cli, action, error="NX2603")
+    build(folder, cli, target, "0\n")
     (folder / "group.nx").write_text(RECORD)
     service.write_text(header + 'object Service { private rows: List<Group>; '
                        'count(): int { return this.rows.length(); } }')
@@ -342,11 +342,7 @@ def transfers(folder, cli, target):
     for statement in ["return new Group { names: xs };", "let g = new Group { names: xs }; return g;"]:
         methods = "make(): Group { let xs = new List<string> {}; " + statement + " }"
         write(folder, target, OBJECT, methods, "let g = this.make(); console.log(g.count());")
-        if target == "native":
-            build(folder, cli, target, "0\n")
-        else:
-            for action in ("check", "build"):
-                command(folder, cli, action, error="NX2603")
+        build(folder, cli, target, "0\n")
 
 
 def negative(folder, cli, target):

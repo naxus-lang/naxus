@@ -49,11 +49,11 @@ def verify(sdk, chrome, work, server, run):
     initial = [p.read_text() for p in (entry, page, state, source, html)]
     entry.write_text(initial[0].replace('return 0.0;', 'this.ui.mount<ProfileComponent>("other"); return 0.0;'))
     page.write_text(initial[1].replace('</main>', '</main><main id="other"></main>'))
-    state.write_text(initial[2].replace('this.title = value.name;', '''this.title = value.name;
-    if (value.name == "大阪市") { this.title = "大阪"; }''').replace('  @Action', '''  @Selector()
-  count(): int {
-    if (this.title == "東京") { return 1; }
-    if (this.title == "大阪") { return 1; }
+    state.write_text(initial[2].replace('ctx.setState(patch({ title: value.name }));', '''ctx.setState(patch({ title: value.name }));
+    if (value.name == "大阪市") { ctx.setState(patch({ title: "大阪" })); }''').replace('  @Action', '''  @Selector()
+  count(model: ProfileModel): int {
+    if (model.title == "東京") { return 1; }
+    if (model.title == "大阪") { return 1; }
     return 0;
   }
 

@@ -1,0 +1,7 @@
+object Cache {
+  private items: List<string> = new List<string> { "A" };
+  private offset: int = 3;
+
+  add(value: string): void { this.items.add(value); }
+  total(): int { return this.items.length() + this.offset; }
+}

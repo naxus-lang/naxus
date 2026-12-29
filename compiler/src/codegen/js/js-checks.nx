@@ -45,6 +45,12 @@ class JsChecks {
     if (op == "self") { return true; }
     if (op == "service") { return true; }
     if (v.typeName.startsWith("Object:")) {
+      let objectName = v.typeName.substring(7, v.typeName.length());
+      let declaration = graph.declarationId(objectName);
+      if (declaration >= 0) {
+        let source = graph.declaration(declaration).file;
+        if (graph.nodeAt(source, graph.declarationRoot(source)).kind == NodeKind.Object) { return true; }
+      }
       if ("|parameter|local|load|argument|".contains("|" + op + "|")) {
         let decl = graph.declarationId(v.typeName.substring(7, v.typeName.length()));
         if (decl >= 0) {
@@ -89,6 +95,10 @@ class JsChecks {
     if (op == "service") { return JsKind.Metadata; }
     if (op == "parameter") { return JsKind.Metadata; }
     if (op == "argument") { return JsKind.Metadata; }
+    if (op.startsWith("owned field:")) { return JsKind.Metadata; }
+    if (op == "object") { return JsKind.Row; }
+    if (op == "object address") { return JsKind.Address; }
+    if (op == "transfer") { if (v.typeName.startsWith("Object:")) { return JsKind.Metadata; } }
     if (op == "variant") {
       // Match arms carry the tag to test as an internal int.
       if (tag) { return JsKind.Variant; }
@@ -147,6 +157,8 @@ class JsChecks {
     if (op == "local") { return JsKind.Local; }
     if (op == "store") { return JsKind.Store; }
     if (op == "load") { return JsKind.Load; }
+    if (op == "state:copy") { if (mounted) { return JsKind.Load; } }
+    if (op == "snapshot") { if (rows.contains("|" + v.typeName + "|")) { return JsKind.Load; } }
     if (op == "row") { return JsKind.Row; }
     if (op == "field slot") { return JsKind.Field; }
     if (op.startsWith("fieldptr:")) {
@@ -154,6 +166,11 @@ class JsChecks {
       let base = values[v.left];
       if (base.op != "local") { return JsKind.Invalid; }
       if (tag == false) { if (this.types.scalar(v.typeName) == false) { return JsKind.Invalid; } }
+      if (mounted) {
+        let origin = values[base.left].op;
+        if (origin.startsWith("sample:")) { return JsKind.LocalField; }
+        if (origin == "state:copy") { return JsKind.LocalField; }
+      }
       if (scalarRows.contains("|" + base.typeName + "|")) { return JsKind.LocalField; }
       return JsKind.Invalid;
     }

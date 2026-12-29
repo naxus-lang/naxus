@@ -35,15 +35,25 @@ def verify(sdk, work, editor=True):
         (parent, 'scope: SearchScope,', '', 'missing DI scope'),
         (child, 'subscribe(this,', 'subscribe(n,', 'expected component owner'),
         (child, 'this.store.snapshot(SearchState.keyword)', 'this.store.snapshot(SearchState.absent)', 'expected Selector reference'),
-        (state, '@State()', '@State(1)', 'expected @State()'),
+        (state, '@State(SearchModel)', '@State(1)', 'struct model'),
+        (state, '@State(SearchModel)', '@State()', 'expected @State(Model)'),
+        (state, '@State(SearchModel)', '@State(City)', 'empty initializer'),
+        (state, 'StateContext<SearchModel>', 'StateContext<City>', 'expected Action'),
+        (state, 'ctx.setState(patch({ query: action.value }));', 'this.query = action.value;', 'model'),
+        (state, 'ctx.setState(patch({ query: action.value }));', 'ctx.getState().query = action.value;', 'local copy'),
+        (state, 'ctx.setState(patch({ query: action.value }));', 'let alias = this;', 'cannot escape'),
+        (state, 'ctx.setState(patch({ query: action.value }));', 'let local = ctx;', 'cannot escape'),
+        (state, 'query: action.value', 'absent: action.value', 'invalid State patch'),
+        (state, 'query: action.value', 'query: action.value, query: ""', 'invalid State patch'),
+        (state, 'query: action.value', 'query: 1', 'assignment type mismatch'),
         (state, '@Action(SetQuery)', '@Action(City)', 'matching struct'),
-        (state, '  @Selector()', '  @Action(SetQuery)\n  duplicate(a: SetQuery): void {}\n  @Selector()', 'ambiguous Action'),
-        (state, 'count(): int', 'count(n: int): int', 'no parameters'),
-        (state, 'count(): int', 'count(): string', 'expected string result'),
-        (state, 'return this.query;', 'this.query = ""; return this.query;', 'cannot mutate'),
-        (state, 'return this.query;', 'console.log(this.query); return this.query;', 'side effect'),
-        (state, 'return this.query;', 'return this.keyword();', 'cyclic Selector'),
-        (state, 'return this.query;', 'return this.unknown();', 'Selector dependency'),
+        (state, '  @Selector()', '  @Action(SetQuery)\n  duplicate(ctx: StateContext<SearchModel>, a: SetQuery): void {}\n  @Selector()', 'ambiguous Action'),
+        (state, 'count(model: SearchModel): int', 'count(n: int): int', 'expected Selector'),
+        (state, 'count(model: SearchModel): int', 'count(model: SearchModel): string', 'expected string result'),
+        (state, 'return model.query;', 'model.query = ""; return model.query;', 'cannot mutate'),
+        (state, 'return model.query;', 'console.log(model.query); return model.query;', 'side effect'),
+        (state, 'return model.query;', 'return this.keyword();', 'cyclic Selector'),
+        (state, 'return model.query;', 'return this.unknown();', 'Selector dependency'),
     ]
 
     def reject(reason):
@@ -64,14 +74,15 @@ def verify(sdk, work, editor=True):
     # A second state receives the same action type. No selector is needed
     # at this call site, and a bare import must not register an instance.
     extra = folder / 'history.nx'
+    (folder / 'history-model.nx').write_text('struct HistoryModel { last: string = ""; }\n')
     history = """import { State } from '@naxus/store/state';
 import { Action } from '@naxus/store/action';
 import { SetQuery } from './set-query.nx';
-@State()
+import { HistoryModel } from './history-model.nx';
+@State(HistoryModel)
 class History {
-  private last: string = "";
   @Action(SetQuery)
-  save(action: SetQuery): void { this.last = action.value; }
+  save(ctx: StateContext<HistoryModel>, action: SetQuery): void { ctx.setState(patch({ last: action.value })); }
 }
 """
     extra.write_text(history)
@@ -99,7 +110,7 @@ class History {
         overlay = work / 'buffer'
         for binary in ('naxus', 'naxus-editor'):
             for valid in (True, False, True):
-                overlay.write_text(old if valid else old.replace('return this.query;', 'return this.keyword();'))
+                overlay.write_text(old if valid else old.replace('return model.query;', 'return this.keyword();'))
                 result = subprocess.run([sdk / 'bin' / binary, 'editor', parent, 'diagnostics', '0', state, overlay],
                                         cwd=work, capture_output=True, text=True, timeout=15)
                 assert result.returncode == int(not valid), result

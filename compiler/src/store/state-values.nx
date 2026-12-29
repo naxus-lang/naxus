@@ -1,0 +1,106 @@
+import { SourceGraph } from '../source/source-graph.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+import { NativeBindings } from '../semantic/body/native-bindings.nx';
+import { WireDefaults } from '../semantic/body/wire-defaults.nx';
+
+// Store data uses the same dense value slots as a struct expression. Resolve
+// every omitted field in the module that declares it, and only evaluate a
+// supplied initializer in its caller. Each Store owns a fresh value tree.
+class StateValues {
+  constructor(private types: NativeBindings, private defaults: WireDefaults) {}
+
+  data(g: SourceGraph, file: int, ty: string): boolean {
+    if ("|string|int|boolean|double|".contains("|" + ty + "|")) { return true; }
+    if (ty.startsWith("List:")) { return this.data(g, file, ty.substring(5, ty.length())); }
+    let f = g.importedFile(file, ty);
+    if (f < 0) { return false; }
+    return g.nodeAt(f, g.declarationRoot(f)).kind == NodeKind.Struct;
+  }
+
+  literal(g: SourceGraph, file: int, index: int, ty: string, depth: int): string {
+    if (index < 0) { return ""; }
+    if (depth > g.size() + g.size()) { return ""; }
+    if (ty == "int") {
+      let value = this.defaults.encode(g, file, index, ty);
+      if (value == "") { return ""; }
+      return value + "n";
+    }
+    if (ty == "boolean") { return this.defaults.encode(g, file, index, ty); }
+    if (ty == "string") { return this.defaults.encode(g, file, index, ty); }
+    let init = g.nodeAt(file, index);
+    if (ty == "double") {
+      if (init.kind != NodeKind.Atom) { return ""; }
+      if (g.tokenAt(file, init.token).kind != TokenKind.Number) { return ""; }
+      return g.wordAt(file, index);
+    }
+    if (init.kind != NodeKind.New) {
+      if (init.kind != NodeKind.NewCall) { return ""; }
+      if (init.right >= 0) { return ""; }
+      if (ty.startsWith("List:") == false) { return ""; }
+    }
+    let actual = g.symbol(file, this.types.typeName(g.source(file), g.tokens(file), g.nodes(file), init.left));
+    if (ty != actual) { return ""; }
+    let values = "";
+    if (ty.startsWith("List:")) {
+      let element = ty.substring(5, ty.length());
+      if (this.data(g, file, element) == false) { return ""; }
+      for (let k = init.right; k >= 0; k = g.nodeAt(file, k).left) {
+        let item = g.nodeAt(file, g.nodeAt(file, k).right);
+        if (item.kind != NodeKind.Arguments) { return ""; }
+        let literal = this.literal(g, file, item.left, element, depth + 1);
+        if (literal == "") { return ""; }
+        if (values != "") { values = "," + values; }
+        values = literal + values;
+      }
+      return "[" + values + "]";
+    }
+    let target = g.importedFile(file, ty);
+    if (target < 0) { return ""; }
+    let decl = g.nodeAt(target, g.declarationRoot(target));
+    if (decl.kind != NodeKind.Struct) { if (decl.kind != NodeKind.Object) { return ""; } }
+    let remaining = 0;
+    for (let k = init.right; k >= 0; k = g.nodeAt(file, k).left) { remaining = remaining + 1; }
+    for (let p = decl.left; p >= 0; p = g.nodeAt(target, p).left) {
+      let slot = g.nodeAt(target, p).right;
+      let field = g.nodeAt(target, slot);
+      if (field.kind != NodeKind.Method) {
+        if (field.kind != NodeKind.Property) { return ""; }
+        let kind = g.symbol(target, this.types.typeName(g.source(target), g.tokens(target), g.nodes(target), field.left));
+        let source = target;
+        let value = field.right;
+        let supplied = false;
+        for (let k = init.right; k >= 0; k = g.nodeAt(file, k).left) {
+          let entry = g.nodeAt(file, k).right;
+          if (g.nodeAt(file, entry).kind != NodeKind.Initializer) { return ""; }
+          if (g.wordAt(file, entry) == g.wordAt(target, slot)) {
+            if (supplied) { return ""; }
+            supplied = true;
+            source = file;
+            value = g.nodeAt(file, entry).left;
+            remaining = remaining - 1;
+          }
+        }
+        let text = this.literal(g, source, value, kind, depth + 1);
+        if (text == "") { return ""; }
+        if (values != "") { values = "," + values; }
+        values = text + values;
+      }
+    }
+    if (remaining != 0) { return ""; }
+    return "[" + values + "]";
+  }
+
+  initial(g: SourceGraph, file: int, marker: string, ty: string): string {
+    let root = g.declarationRoot(file);
+    let prefix = "static:Object:" + g.wordAt(file, root) + ".";
+    for (let p = g.nodeAt(file, root).left; p >= 0; p = g.nodeAt(file, p).left) {
+      let id = g.nodeAt(file, p).right;
+      let field = g.nodeAt(file, id);
+      if (field.kind == NodeKind.Property) {
+        if (prefix + g.wordAt(file, id) == marker) { return this.literal(g, file, field.right, ty, 0); }
+      }
+    }
+    return "";
+  }
+}

@@ -36,7 +36,15 @@ object StoragePlan {
     if (node.kind == NodeKind.Atom) {
       let slot = address.local(nodes, syntax, scope, out);
       if (slot >= 0) {
-        if (table.listRow(members, out[slot].typeName)) { return this.request.done(syntax.fail(nodes, index, "unsupported owning record address")); }
+        if (table.listRow(members, out[slot].typeName)) {
+          let detached = false;
+          if (out[slot].op == "local") {
+            let origin = out[out[slot].left].op;
+            if (origin.startsWith("sample:")) { detached = true; }
+            if (origin == "state:copy") { detached = true; }
+          }
+          if (detached == false) { return this.request.done(syntax.fail(nodes, index, "unsupported owning record address")); }
+        }
       }
       return this.request.done(slot);
     }
@@ -63,6 +71,15 @@ object StoragePlan {
       // Only component list fields accept a value snapshot. Local lists
       // retain their ownership rules and inputs remain read-only.
       let slot = frame.second();
+      if (out[slot].op.startsWith("static:")) {
+        let field = table.member(members, "store-value:" + owner, syntax.word(nodes, nodes[index].left));
+        if (field >= 0) {
+          if (members[field].position == slot) {
+            if (out[slot].typeName != out[value].typeName) { return this.request.done(syntax.fail(nodes, index, "assignment type mismatch")); }
+            return this.request.done(operators.emit(out, out[slot].typeName, "store", slot, value));
+          }
+        }
+      }
       if (table.listRow(members, out[slot].typeName)) {
         if (out[slot].op != "address") {
           return this.request.done(syntax.fail(nodes, index, "cannot replace owning record"));

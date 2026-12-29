@@ -4,32 +4,28 @@ import { Action } from '@naxus/store/action';
 import { Selector } from '@naxus/store/selector';
 import { ArticleScope } from './article-scope.nx';
 import { Snapshot } from './snapshot.nx';
+import { ArticleModel } from './article-model.nx';
 
-@State()
+@State(ArticleModel)
 @Scoped(ArticleScope)
 class ArticleState {
-  private title: string = "";
-  private description: string = "";
-  private body: string = "";
-  private version: int = 0;
-
   @Action(Snapshot)
-  accept(row: Snapshot): void {
-    this.title = row.title;
-    this.description = row.description;
-    this.body = row.body;
-    this.version = row.version;
+  accept(ctx: StateContext<ArticleModel>, row: Snapshot): void {
+    ctx.setState(patch({ title: row.title }));
+    ctx.setState(patch({ description: row.description }));
+    ctx.setState(patch({ body: row.body }));
+    ctx.setState(patch({ version: row.version }));
   }
 
   @Selector()
-  savedTitle(): string { return this.title; }
+  savedTitle(model: ArticleModel): string { return model.title; }
 
   @Selector()
-  savedDescription(): string { return this.description; }
+  savedDescription(model: ArticleModel): string { return model.description; }
 
   @Selector()
-  savedBody(): string { return this.body; }
+  savedBody(model: ArticleModel): string { return model.body; }
 
   @Selector()
-  savedVersion(): int { return this.version; }
+  savedVersion(model: ArticleModel): int { return model.version; }
 }

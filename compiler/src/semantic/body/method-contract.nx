@@ -212,6 +212,7 @@ object MethodContract {
       label = "map";
     }
     if (collection) {
+      if (out[result].op == "state:copy") { return result; }
       if (out[result].op.startsWith("invoke:")) { ops.emit(out, resultType, "transfer", result, -1); return result; }
       if (out[result].op == "list") { ops.emit(out, resultType, "transfer", result, -1); return result; }
       if (out[result].op != "load") { return syntax.fail(nodes, last, "expected owned " + label); }

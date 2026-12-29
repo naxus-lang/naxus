@@ -131,6 +131,12 @@ class ObjectFields {
       }
     }
     let component = graph.component(id);
+    if (component) {
+      let target = graph.importedFile(id, kind);
+      if (target >= 0) {
+        if (graph.nodeAt(target, graph.declarationRoot(target)).kind == NodeKind.Object) { kind = "Object:" + kind; }
+      }
+    }
     if (graph.isState(id)) { component = true; }
     if (service) {
       if (component == false) {
@@ -192,6 +198,9 @@ class ObjectFields {
       let state = new Member { owner: "state:" + owner, name: key, typeName: kind, position: slot };
       fields.add(state);
       members.add(state);
+      if (graph.isState(id)) {
+        fields.add(new Member { owner: "store-value:" + owner, name: key, typeName: kind, position: slot });
+      }
       if (graph.component(id)) {
         if (kind.startsWith("List:")) {
           fields.add(new Member { owner: "view-list:" + owner, name: key, typeName: kind, position: slot });

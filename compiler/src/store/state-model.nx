@@ -1,0 +1,342 @@
+import { SourceGraph } from '../source/source-graph.nx';
+import { Node } from '../syntax/ast/node.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+import { Diagnostics } from '../diagnostic/diagnostics.nx';
+import { StateSyntax } from './state-syntax.nx';
+import { StateList } from './state-list.nx';
+
+// Resolve the parameter identities before consuming the context. Selectors
+// keep precise, per-field dependencies. A context is never a runtime value.
+class StateModel {
+  constructor(private diagnostics: Diagnostics) {}
+
+  fail(g: SourceGraph, f: int, n: int, message: string): boolean {
+    this.diagnostics.error(g, f, g.tokenAt(f, g.nodeAt(f, n).token).start, message);
+    return false;
+  }
+
+  single(s: StateSyntax, args: int): int {
+    if (args < 0) { return -1; }
+    if (s.node(args).left >= 0) { return -1; }
+    return s.node(args).right;
+  }
+
+  field(g: SourceGraph, file: int, name: string): int {
+    for (let p = g.nodeAt(file, g.declarationRoot(file)).left; p >= 0; p = g.nodeAt(file, p).left) {
+      let n = g.nodeAt(file, p).right;
+      if (g.wordAt(file, n) == name) { return n; }
+    }
+    return -1;
+  }
+
+  entries(s: StateSyntax, index: int): int {
+    if (index < 0) { return -2; }
+    let op = s.node(index);
+    if (op.kind != NodeKind.Call) { return -2; }
+    if (s.word(index) != "patch") { return -2; }
+    let obj = this.single(s, op.left);
+    if (obj < 0) { return -2; }
+    if (s.node(obj).kind != NodeKind.Anonymous) { return -2; }
+    s.replace(index, NodeKind.Atom, op.token, -1, -1);
+    return s.node(obj).left;
+  }
+
+  // Construct a complete value out of an explicitly supplied patch and
+  // reads from the previous value. No nested array is mutated in place.
+  snapshot(g: SourceGraph, model: int, s: StateSyntax, receiver: int, entries: int, key: int): int {
+    let remaining = 0;
+    for (let k = entries; k >= 0; k = s.node(k).left) { remaining = remaining + 1; }
+    let items = new List<int> {};
+    for (let p = g.nodeAt(model, g.declarationRoot(model)).left; p >= 0; p = g.nodeAt(model, p).left) {
+      let slot = g.nodeAt(model, p).right;
+      let name = g.wordAt(model, slot);
+      let token = s.name(TokenKind.Identifier, name);
+      let source = token;
+      if (s.word(receiver) == "this") {
+        let slotName = s.slot(name);
+        if (slotName != name) { source = s.name(TokenKind.Identifier, slotName); }
+      }
+      let current = s.add(NodeKind.Field, source, receiver, -1);
+      let value = current;
+      for (let k = entries; k >= 0; k = s.node(k).left) {
+        let entry = s.node(k).right;
+        if (s.node(entry).kind != NodeKind.Initializer) { return -1; }
+        if (s.word(entry) == name) {
+          if (value != current) { return -1; }
+          value = this.update(g, model, slot, s, current, s.node(entry).left);
+          if (value < 0) { return -1; }
+          remaining = remaining - 1;
+        }
+      }
+      if (value == current) { value = s.add(NodeKind.StateSnapshot, token, current, -1); }
+      items.add(s.add(NodeKind.Initializer, token, value, -1));
+    }
+    if (remaining != 0) { return -1; }
+    let values = -1;
+    for (let i = items.length() - 1; i >= 0; i = i - 1) { values = s.seq(values, items[i]); }
+    let ty = s.add(NodeKind.Type, key, -1, -1);
+    return s.add(NodeKind.New, key, ty, values);
+  }
+
+  update(g: SourceGraph, model: int, field: int, s: StateSyntax, current: int, value: int): int {
+    if (s.node(value).kind != NodeKind.Call) { return value; }
+    let items = this.entries(s, value);
+    if (items == -2) { return -1; }
+    let member = g.nodeAt(model, field);
+    if (member.kind != NodeKind.Property) { return -1; }
+    if (g.nodeAt(model, member.left).kind != NodeKind.Type) { return -1; }
+    let name = g.wordAt(model, member.left);
+    let target = g.importedFile(model, name);
+    if (target < 0) { return -1; }
+    if (g.nodeAt(target, g.declarationRoot(target)).kind != NodeKind.Struct) { return -1; }
+    let key = s.name(TokenKind.Identifier, name);
+    return this.snapshot(g, target, s, current, items, key);
+  }
+
+  list(g: SourceGraph, model: int, field: int, s: StateSyntax, seq: int, current: int, call: int, list: StateList): int {
+    let ty = g.nodeAt(model, field).left;
+    if (g.wordAt(model, ty) != "List") { return -1; }
+    let args = g.nodeAt(model, ty).left;
+    if (args < 0) { return -1; }
+    let element = g.wordAt(model, g.nodeAt(model, args).right);
+    let name = s.word(call);
+    if ("|append|insertItem|updateItem|removeItem|".contains("|" + name + "|") == false) { return -1; }
+    let input = s.node(call).left;
+    if (input < 0) { return -1; }
+    let last = s.node(input);
+    let first = this.single(s, last.left);
+    if (last.left >= 0) { if (first < 0) { return -1; } }
+    let condition = -1;
+    let value = last.right;
+    if (name == "append") { if (first >= 0) { return -1; } }
+    if (name == "insertItem") {
+      if (first < 0) { condition = s.atom(TokenKind.Integer, "0"); }
+      else { value = first; condition = last.right; }
+      if (s.node(condition).kind == NodeKind.Lambda) { return -1; }
+    }
+    if (name == "updateItem") { if (first < 0) { return -1; } condition = first; }
+    if (name == "removeItem") { if (first >= 0) { return -1; } condition = value; }
+    if (list.setup(s, g.wordAt(model, field), condition) == false) { return -1; }
+    if (name == "updateItem") {
+      if (s.node(value).kind == NodeKind.Call) {
+        let entries = this.entries(s, value);
+        if (entries < -1) { return -1; }
+        let target = g.importedFile(model, element);
+        if (target < 0) { return -1; }
+        if (g.nodeAt(target, g.declarationRoot(target)).kind != NodeKind.Struct) { return -1; }
+        let key = s.name(TokenKind.Identifier, element);
+        let item = list.current(s);
+        value = this.snapshot(g, target, s, item, entries, key);
+        if (value < 0) { return -1; }
+      }
+    }
+    s.replace(call, NodeKind.Atom, s.node(call).token, -1, -1);
+    return list.lower(s, seq, current, element, name, condition, value);
+  }
+
+  set(g: SourceGraph, model: int, s: StateSyntax, index: int, args: int): boolean {
+    let entries = this.entries(s, this.single(s, args));
+    if (entries == -2) { return false; }
+    let names = "|";
+    let fields = new List<int> {};
+    for (let p = entries; p >= 0; p = s.node(p).left) {
+      let n = s.node(p).right;
+      if (s.node(n).kind != NodeKind.Initializer) { return false; }
+      let name = s.word(n);
+      if (names.contains("|" + name + "|")) { return false; }
+      names = names + name + "|";
+      fields.add(n);
+    }
+    let seq = -1;
+    let writes = new List<int> {};
+    // Evaluate the entire patch against the state at entry to setState.
+    for (let i = fields.length() - 1; i >= 0; i = i - 1) {
+      let entry = fields[i];
+      let item = s.node(entry);
+      let field = this.field(g, model, s.word(entry));
+      if (field < 0) { return false; }
+      let receiver = s.self();
+      let storage = s.slot(s.word(entry));
+      let token = item.token;
+      if (storage != s.word(entry)) { token = s.name(TokenKind.Identifier, storage); }
+      let current = s.add(NodeKind.Field, token, receiver, -1);
+      let operator = false;
+      if (s.node(item.left).kind == NodeKind.Call) { if (s.word(item.left) != "patch") { operator = true; } }
+      let value = -1;
+      if (operator) {
+        let list = new StateList { target: -1, cursor: -1, found: -1, item: -1, suffix: "" };
+        seq = this.list(g, model, field, s, seq, current, item.left, list);
+        if (seq < 0) { return false; }
+        value = list.result(s);
+      } else { value = this.update(g, model, field, s, current, item.left); }
+      if (value < 0) { return false; }
+      if (fields.length() == 1) {
+        let equal = s.name(TokenKind.Equal, "=");
+        let assign = s.add(NodeKind.Assign, equal, current, value);
+        if (seq < 0) { s.replace(index, NodeKind.Statement, -1, assign, -1); }
+        else { seq = s.action(seq, assign); s.replace(index, NodeKind.Block, -1, seq, -1); }
+        return true;
+      }
+      let read = value;
+      if (operator == false) {
+        let key = s.name(TokenKind.Identifier, "$patch$" + s.word(entry));
+        let local = s.add(NodeKind.Let, key, -1, value);
+        seq = s.seq(seq, local);
+        read = s.add(NodeKind.Atom, key, -1, -1);
+      }
+      let op = s.name(TokenKind.Equal, "=");
+      let assign = s.add(NodeKind.Assign, op, current, read);
+      writes.add(s.add(NodeKind.Statement, -1, assign, -1));
+    }
+    for (let j = 0; j < writes.length(); j = j + 1) { seq = s.seq(seq, writes[j]); }
+    s.replace(index, NodeKind.Block, -1, seq, -1);
+    return true;
+  }
+
+  project(g: SourceGraph, model: int, s: StateSyntax, receiver: int): void {
+    let token = s.name(TokenKind.This, "this");
+    s.replace(receiver, NodeKind.Atom, token, -1, -1);
+    let slot = this.field(g, model, s.word(receiver + 1));
+    let ty = g.wordAt(model, g.nodeAt(model, slot).left);
+    let storage = s.slot(s.word(receiver + 1));
+    if (storage != s.word(receiver + 1)) {
+      let key = s.name(TokenKind.Identifier, storage);
+      s.replace(receiver + 1, NodeKind.Field, key, receiver, -1);
+    }
+    if ("|int|double|string|boolean|".contains("|" + ty + "|") == false) {
+      let member = s.node(receiver + 1);
+      let read = s.add(NodeKind.Field, member.token, receiver, -1);
+      s.replace(receiver + 1, NodeKind.StateSnapshot, member.token, read, -1);
+    }
+  }
+
+  method(g: SourceGraph, f: int, model: int, key: int, s: StateSyntax, id: int, selector: boolean): boolean {
+    let member = s.node(id);
+    let sig = s.node(member.left);
+    let message = "expected Selector(model: Model)";
+    if (selector == false) { message = "expected Action(ctx: StateContext<Model>, action: T)"; }
+    if (sig.left < 0) { return this.fail(g, f, id, message); }
+    let list = s.node(sig.left);
+    let param = list.right;
+    let params = -1;
+    if (selector == false) {
+      param = this.single(s, list.left);
+      if (param < 0) { return this.fail(g, f, id, message); }
+      params = s.seq(-1, list.right);
+    } else { if (list.left >= 0) { return this.fail(g, f, id, message); } }
+    let ty = s.node(param).left;
+    if (ty < 0) { return this.fail(g, f, id, message); }
+    if (selector == false) {
+      if (s.word(ty) != "StateContext") { return this.fail(g, f, id, message); }
+      ty = this.single(s, s.node(ty).left);
+      if (ty < 0) { return this.fail(g, f, id, message); }
+    }
+    if (s.node(ty).left >= 0) { return this.fail(g, f, id, message); }
+    if (g.importedFile(f, s.word(ty)) != model) { return this.fail(g, f, id, message); }
+    let name = s.word(param);
+    s.replace(member.left, NodeKind.Signature, sig.token, params, sig.right);
+    for (let j = member.left + 1; j <= member.right; j = j + 1) {
+      let item = g.nodeAt(f, j);
+      // Projection rewrites reads to a private slot. A write through a
+      // temporary must never turn into an untracked write to that slot.
+      if (item.kind == NodeKind.Assign) {
+        let base = item.left;
+        for (; g.nodeAt(f, base).kind == NodeKind.Field; ) { base = g.nodeAt(f, base).left; }
+        if (g.nodeAt(f, base).kind == NodeKind.Invoke) {
+          let source = g.nodeAt(f, base).left;
+          if (g.wordAt(f, source) == name) { return this.fail(g, f, j, "assign to a local copy or use setState(patch(...))"); }
+        }
+      }
+      if (item.kind == NodeKind.Field) {
+        if (g.wordAt(f, item.left) == "this") { return this.fail(g, f, j, "State fields belong to the model"); }
+      }
+      if (item.kind == NodeKind.Atom) {
+        if (g.wordAt(f, j) == "this") {
+          let use = g.nodeAt(f, j + 1);
+          if (use.kind != NodeKind.Invoke) { if (use.kind != NodeKind.Field) { return this.fail(g, f, j, "State instance cannot escape"); } }
+        }
+        if (g.wordAt(f, j) == name) {
+          let use = g.nodeAt(f, j + 1);
+          if (selector) {
+            if (use.kind == NodeKind.Field) {
+              if (this.field(g, model, g.wordAt(f, j + 1)) < 0) { return this.fail(g, f, j + 1, "unknown model field"); }
+              this.project(g, model, s, j);
+            } else {
+              let receiver = s.self();
+              let snapshot = this.snapshot(g, model, s, receiver, -1, key);
+              if (snapshot < 0) { return this.fail(g, f, j, message); }
+              let value = s.node(snapshot);
+              s.replace(j, value.kind, value.token, value.left, value.right);
+            }
+          } else {
+            let found = false;
+            for (let k = j + 1; k <= member.right; k = k + 1) {
+              let call = g.nodeAt(f, k);
+              if (call.left == j) {
+                if (call.kind == NodeKind.Invoke) { found = true; }
+              }
+            }
+            if (found == false) { return this.fail(g, f, j, "StateContext cannot escape the Action"); }
+          }
+        }
+      }
+      if (item.kind == NodeKind.Invoke) {
+        if (selector == false) {
+          if (g.wordAt(f, item.left) == name) {
+            let method = g.wordAt(f, j);
+            if (method == "getState") {
+              if (item.right >= 0) { return this.fail(g, f, j, "expected getState()"); }
+              if (g.nodeAt(f, j + 1).kind == NodeKind.Field) {
+                if (this.field(g, model, g.wordAt(f, j + 1)) < 0) { return this.fail(g, f, j + 1, "unknown model field"); }
+                this.project(g, model, s, j);
+              } else {
+                let receiver = s.self();
+                let snapshot = this.snapshot(g, model, s, receiver, -1, key);
+                if (snapshot < 0) { return this.fail(g, f, j, message); }
+                s.replace(j, NodeKind.StateSnapshot, item.token, snapshot, -1);
+              }
+            } else {
+              if (method != "setState") { return this.fail(g, f, j, "unknown StateContext method"); }
+              if (g.nodeAt(f, j + 1).kind != NodeKind.Statement) { return this.fail(g, f, j, "expected setState statement"); }
+              s.anchor(item.token);
+              if (this.set(g, model, s, j + 1, item.right) == false) { return this.fail(g, f, j, "invalid State patch"); }
+              s.replace(j, NodeKind.Atom, item.token, -1, -1);
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  lower(g: SourceGraph, f: int, argument: int): boolean {
+    let model = g.importedFile(f, g.wordAt(f, argument));
+    if (model < 0) { return this.fail(g, f, argument, "expected struct model"); }
+    if (g.nodeAt(model, g.declarationRoot(model)).kind != NodeKind.Struct) { return this.fail(g, f, argument, "expected struct model"); }
+    let wrapper = g.nodeAt(f, g.declarationRoot(f));
+    let decl = g.nodeAt(f, wrapper.right);
+    if (decl.kind != NodeKind.Class) { return this.fail(g, f, argument, "expected State class"); }
+    let tokens = g.tokens(f);
+    let nodes = g.nodes(f);
+    let s = new StateSyntax { source: g.source(f), tokens: tokens, nodes: nodes, origin: g.nodeAt(f, argument).token, methods: "|" };
+    let members = s.project(g, f, model, decl.left);
+    if (members < 0) { return this.fail(g, f, argument, "State model must support an empty initializer"); }
+    for (let p = decl.left; p >= 0; p = g.nodeAt(f, p).left) {
+      let n = g.nodeAt(f, p).right;
+      let member = g.nodeAt(f, n);
+      if (member.kind == NodeKind.Property) { return this.fail(g, f, n, "declare State fields on its model"); }
+      if (member.kind == NodeKind.Decorated) {
+        if (g.nodeAt(f, member.right).kind == NodeKind.Method) {
+          let attr = g.nodeAt(f, member.left).right;
+          let key = g.nodeAt(f, argument).token;
+          let selector = false;
+          if (g.wordAt(f, attr) == "Selector") { selector = true; }
+          if (this.method(g, f, model, key, s, member.right, selector) == false) { return false; }
+        }
+      }
+    }
+    s.publish(g, f, decl, members);
+    return true;
+  }
+}

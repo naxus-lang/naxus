@@ -4,15 +4,14 @@ import { Action } from '@naxus/store/action';
 import { Selector } from '@naxus/store/selector';
 import { BoardScope } from './board-scope.nx';
 import { Pulse } from './pulse.nx';
+import { PulseModel } from './pulse-model.nx';
 
-@State()
+@State(PulseModel)
 @Scoped(BoardScope)
 class PulseState {
-  private serial: int = 0;
-
   @Action(Pulse)
-  advance(action: Pulse): void { this.serial = this.serial + action.step; }
+  advance(ctx: StateContext<PulseModel>, action: Pulse): void { ctx.setState(patch({ serial: ctx.getState().serial + action.step })); }
 
   @Selector()
-  current(): int { return this.serial; }
+  current(model: PulseModel): int { return model.serial; }
 }

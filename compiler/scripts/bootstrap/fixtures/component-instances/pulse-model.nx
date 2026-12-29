@@ -1,0 +1,3 @@
+struct PulseModel {
+  serial: int = 0;
+}

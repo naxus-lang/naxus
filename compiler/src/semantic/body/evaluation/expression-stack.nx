@@ -73,6 +73,7 @@ object ExpressionStack {
               let binary = node.kind == NodeKind.Binary;
               if (node.kind == NodeKind.Shift) { binary = true; }
               if (node.kind == NodeKind.Index) { binary = true; }
+              if (node.kind == NodeKind.StateSnapshot) { binary = true; }
               if (binary == false) { return this.defer(next, -1); }
               value = -2;
             }
@@ -126,6 +127,11 @@ object ExpressionStack {
   // -2 requests the right subtree. Field and unary frames finish in one step.
   resume(frame: ExpressionFrame, parent: Node, value: int, statementStart: int,
       nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): int {
+    if (parent.kind == NodeKind.StateSnapshot) {
+      if (out[value].typeName.startsWith("List:")) { return operators.emit(out, out[value].typeName, "state:copy", value, -1); }
+      if (table.listRow(members, out[value].typeName)) { return operators.emit(out, out[value].typeName, "state:copy", value, -1); }
+      return value;
+    }
     if (parent.kind == NodeKind.Field) {
       let access = new FieldAccess { index: frame.node };
       return access.read(syntax.word(nodes, frame.node), value, this.owner, nodes, syntax, table, members, operators, out);

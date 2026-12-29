@@ -11,6 +11,23 @@ COMPILER = ROOT / "compiler"
 SDK = runpy.run_path(str(Path(__file__).with_name("test-sdk.py")))
 
 
+def build_desktop(work, sdk, runtime):
+    # Private AppKit adapter for the local macOS development SDK.
+    for opt, suffix in ((0, "_debug"), (2, "")):
+        objects = []
+        for unit in ("desktop", "platform_macos", "graphics_macos",
+                     "document/bridge", "document/window", "document/directory",
+                     "document/folder", "document/rows", "document/dock"):
+            obj = work / (unit.replace("/", "_") + ".o")
+            source = unit if "/" in unit else "naxus_" + unit
+            subprocess.run(["/usr/bin/clang", "-fobjc-arc", "-fmodules",
+                            f"-fmodules-cache-path={work / 'modules'}", f"-O{opt}",
+                            "-c", runtime / f"{source}.m", "-o", obj], check=True)
+            objects.append(obj)
+        subprocess.run(["/usr/bin/ar", "rcs", sdk / f"lib/libnaxus_desktop{suffix}.a",
+                        *objects], check=True)
+
+
 def build(seed, destination, server):
     seed = seed.resolve()
     destination = destination.resolve()
@@ -28,20 +45,7 @@ def build(seed, destination, server):
         for name in ("runtime", "packages"):
             shutil.copytree(COMPILER / name, sdk / name, dirs_exist_ok=True)
         SDK["build_archives"](sdk)
-        # Private AppKit adapter for the local macOS development SDK.
-        for opt, suffix in ((0, "_debug"), (2, "")):
-            objects = []
-            for unit in ("desktop", "platform_macos", "graphics_macos",
-                         "document/bridge", "document/window", "document/directory",
-                         "document/folder", "document/rows", "document/dock"):
-                obj = work / (unit.replace("/", "_") + ".o")
-                source = unit if "/" in unit else "naxus_" + unit
-                subprocess.run(["/usr/bin/clang", "-fobjc-arc", "-fmodules",
-                                f"-fmodules-cache-path={work / 'modules'}", f"-O{opt}",
-                                "-c", sdk / f"runtime/{source}.m", "-o", obj], check=True)
-                objects.append(obj)
-            subprocess.run(["/usr/bin/ar", "rcs", sdk / f"lib/libnaxus_desktop{suffix}.a",
-                            *objects], check=True)
+        build_desktop(work, sdk, sdk / "runtime")
         binary = sdk / "bin"
         shutil.copy2(server, binary / "naxus-lsp")
         shutil.copy2(ROOT / "tools/lsp/LICENSE", sdk / "licenses/LICENSE-LSP")

@@ -106,6 +106,11 @@ def instrument(seed, top):
     console.write_text('#include <unistd.h>\n' + source.replace(head, head + sink.replace(
         "TRACE_FILE", json.dumps(str(top / "events")))))
     SDK["build_archives"](sdk)
+    # The preview candidate excludes the private macOS adapter and its .m
+    # sources. Build it only in the probe, using the workspace SDK recipe.
+    if not (sdk / "lib/libnaxus_desktop_debug.a").is_file():
+        workspace = runpy.run_path(str(HERE / "build-workspace.py"))
+        workspace["build_desktop"](top, sdk, ROOT / "compiler/runtime")
     binary = sdk / "bin"
     subprocess.run([seed / "bin/naxus-compiler", "build", src / "main.nx", sdk, top / "probe", "--release"],
                    cwd=top / "naxus-compiler", check=True, timeout=180)

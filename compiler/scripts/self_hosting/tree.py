@@ -29,7 +29,7 @@ def tokens(source, lines):
     return out
 
 
-def normalize(source, lines):
+def normalize(source, lines, *, rust_types=False):
     if lines[0] == "lex":
         return tokens(source, lines)
     boundary = lines.index("AST")
@@ -41,7 +41,7 @@ def normalize(source, lines):
         return out + [f"parse {int(data[1])}"]
     words = [(lines[i], source[int(lines[i+1]):int(lines[i+2])])
              for i in range(0, boundary, 3)]
-    tree = Tree(words, data)
+    tree = Tree(words, data, rust_types)
     tree.visit(len(tree.nodes) - 1)
     if len(tree.seen) != len(tree.nodes):
         raise ValueError("unreachable AST node")
@@ -49,7 +49,8 @@ def normalize(source, lines):
 
 
 class Tree:
-    def __init__(self, words, data):
+    def __init__(self, words, data, rust_types=False):
+        self.rust_types = rust_types
         self.words = words
         self.nodes = []
         self.seen = set()
@@ -93,6 +94,9 @@ class Tree:
             return str(int(self.words[token][1]))
         _, token, args, _ = self.read(idx, "Type")
         name = self.words[token][1]
+        # Rust parse_type_ref canonicalizes the type only, never i64(expr).
+        if self.rust_types and name == "i64":
+            name = "int"
         if args != -1:
             name += "<" + ", ".join(self.typ(arg) for arg in self.sequence(args)) + ">"
         return name

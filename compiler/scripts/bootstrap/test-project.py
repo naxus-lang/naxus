@@ -49,9 +49,18 @@ def compare(binary, entry, sdk=None):
         assert sorted(bindings) == sorted(expected_edges[i:i+4] for i in range(0, len(expected_edges), 4))
     roots = {str(entry.resolve())}
     if sdk:
-        # Workspace imports bind to declarations re-exported by these two entry files.
+        # Workspace imports bind to declarations re-exported by entry files.
         roots.update(str(p.resolve()) for p in (ROOT.parent / "tooling/src/main.nx",
                                                ROOT / "packages/@naxus/app/main.nx"))
+        if entry.resolve() == ROOT / ENTRIES[0]:
+            package = ROOT / "packages/@naxus/json"
+            roots.add(str(package / "main.nx"))
+            decoder = str(ROOT / "src/codegen/llvm/json-decoder.nx")
+            assert sorted((name, target) for origin, path, name, target in bindings
+                          if origin == decoder and path == "@naxus/json") == [
+                ("JsonInteger", str(package / "json-integer.nx")),
+                ("JsonIntegerResult", str(package / "json-integer-result.nx")),
+            ]
     assert set(actual) - targets == roots
     return len(actual), len(lines) // 9
 

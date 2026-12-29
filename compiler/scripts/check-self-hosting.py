@@ -43,7 +43,7 @@ def check_driver_memory(base):
     print("driver: imports, DI and failed check passed under ASan, live=0")
 
 
-def check_case(base, programs, label, src, valid, diagnostic=None):
+def case_reference(base, label, src, valid):
     (base / "input.nx").write_bytes(src.encode())
     ref = reference(base)
     # Rust reserves 'from' even for local names. Retain its actual lexer
@@ -65,15 +65,36 @@ def check_case(base, programs, label, src, valid, diagnostic=None):
     failed = ref[-1].startswith(("lex ", "parse "))
     if failed == valid:
         raise AssertionError(f"{label}: unexpected Rust result {ref[-2:]} for {src[:200]}")
+    return ref
+
+
+def check_case(base, programs, label, src, valid, diagnostic=None):
+    ref = case_reference(base, label, src, valid)
     if diagnostic is not None:
         compare([diagnostic], ref[-1:], label)
+    # Rust erases the spelling of the i64 type. Check its original projection
+    # AND each spelling using the same Naxus arena and equal-width token spans.
+    # A wrong edge from an i64 annotation to an int token must still fail.
+    shadow = None
+    if valid and "i64" in src:
+        renamed = list(src)
+        for token in ref[:ref.index("AST")]:
+            kind, left, right = token.split()
+            if kind == "Identifier" and src[int(left):int(right)] == "i64":
+                renamed[int(left):int(right)] = "z64"
+        alternate = "".join(renamed)
+        if alternate != src:
+            shadow = case_reference(base, label, alternate, True)
+            (base / "input.nx").write_bytes(src.encode())
     previous = None
     for profile, exe in programs.items():
         where = f"{label} {profile}"
         try:
             lines = actual(exe, base, valid, tracked=profile == "asan")
-            out = normalize(src, lines)
+            out = normalize(src, lines, rust_types=True)
             compare(ref, out, where)
+            if shadow is not None:
+                compare(shadow, normalize(alternate, lines), where + " exact type spelling")
             if previous is not None:
                 compare(previous, lines, where + " raw output")
             previous = lines
@@ -121,6 +142,8 @@ def main():
             check_declarations(base, programs[profile])
         for name, source in files.items():
             check_case(base, programs, name, source, True)
+        check_case(base, programs, "integer type spellings",
+                   "struct Widths { native: int; wide: i64; small: i32; }", True)
         print(f"{', '.join(programs)}: {len(files)} sources, import and declaration controls passed", flush=True)
         # Fixed offsets independent of both implementations, including Unicode.
         check_case(base, programs, "unterminated string", "'猫𠮷", False, "lex 3")

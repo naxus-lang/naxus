@@ -1,0 +1,2 @@
+import { Part } from './part.nx';
+struct Bundle { part: Part; lines: List<Part>; tags: List<string>; }

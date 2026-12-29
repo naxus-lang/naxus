@@ -27,7 +27,10 @@ class App {
     console.log(result.items[0].tags[1]);
     console.log(result.items[1].tags.length());
     if (result.items[0].child.name.isNull == false) { return 1.0; }
-    let bad = Json.decodeStrict<Catalog>('{"items":[{"tags":[],"child":{} }],"total":0}');
+    let missing = Json.decodeStrict<Catalog>('{"items":[{"tags":[],"child":{} }],"total":0}');
+    if (Json.peekDecodeOk() == false) { return 1.0; }
+    if (missing.items[0].child.name.isNull == false) { return 1.0; }
+    let bad = Json.decodeStrict<Catalog>('{"items":[{"tags":[],"child":{"name":123} }],"total":0}');
     console.log(Json.peekDecodeError());
     let message = Json.decodeStrict<Problem>('{"params":{"n":1.2300E+2,"s":"123","big":9007199254740993}}');
     if (Json.peekDecodeOk() == false) { return 1.0; }
@@ -46,6 +49,32 @@ class App {
 '''
 EXPECTED = ["9007199254740993", "1", "1", "2", "updated", "1", "items[0].child.name",
             "n", "number", "1.2300E+2", "s", "string", "123", "big", "number", "9007199254740993"]
+DEFAULTS = r'''import { Preferences } from "./preferences.nx";
+class App {
+  run() {
+    let a = Json.decodeStrict<Preferences>('{"required":"yes"}');
+    if (Json.peekDecodeOk() == false) { return 1.0; }
+    console.log(a.total, a.label, a.tags[0], a.child.name.text);
+    if (a.visible == false) { return 1.0; }
+    a.tags.add("changed");
+    let b = Json.decodeStrict<Preferences>('{"required":"yes"}');
+    if (Json.peekDecodeOk() == false) { return 1.0; }
+    console.log(b.tags.length());
+    let c = Json.decodeStrict<Preferences>('{"required":"","total":0,"visible":false,"label":"","tags":[],"child":{"name":null}}');
+    if (Json.peekDecodeOk() == false) { return 1.0; }
+    if (c.visible) { return 1.0; }
+    if (c.child.name.isNull == false) { return 1.0; }
+    console.log(c.total, c.label.length(), c.tags.length());
+    let missing = Json.decodeStrict<Preferences>('{}');
+    console.log(Json.peekDecodeError());
+    let invalid = Json.decodeStrict<Preferences>('{"required":"yes","label":null}');
+    console.log(Json.peekDecodeError());
+    let wrong = Json.decodeStrict<Preferences>('{"required":"yes","total":"12"}');
+    console.log(Json.peekDecodeError());
+    return 0.0;
+  }
+}
+'''
 CONTROLLER = '''import { Controller, Get, HttpResponse } from "@naxus/http";
 import { Catalog } from "./catalog.nx";
 import { Entry } from "./entry.nx";
@@ -87,6 +116,23 @@ def check(work, sdk):
         assert module.read_text().count("function nxJsonStrict(") == 1
         p = run(work, "node", module)
         assert p.stdout.splitlines() == EXPECTED, p
+    details.write_text('struct Details { name?: string = "初"; }')
+    (work / "preferences.nx").write_text('''import { Details } from "./details.nx";
+struct Preferences {
+  required: string;
+  visible: boolean = true;
+  total: int = 9007199254740993;
+  label: string = "京都";
+  tags: List<string> = new List<string> { "青" };
+  child: Details = new Details {};
+}''')
+    entry.write_text(DEFAULTS)
+    for profile in ("debug", "release"):
+        run(work, cli, "build", *(["--release"] if profile == "release" else []))
+        p = run(work, "node", work / "out" / profile / "main.mjs")
+        assert p.stdout.splitlines() == ["9007199254740993", "京都", "青", "初", "1", "0", "0", "0",
+                                         "required", "label", "total"], p
+    entry.write_text(JS)
     for field in ("name?: int;", "name: double;", "name?: List<string>;", "name: Details;"):
         details.write_text("struct Details { " + field + " }")
         run(work, cli, "check", ok=False)

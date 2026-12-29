@@ -34,10 +34,36 @@ object AggregateInit {
     return ops.emit(out, kind, operation, words, -1);
   }
 
+  // Treat omitted initializers like ordinary fields. Their expressions
+  // go through the same type checks, allocation and ownership transfer.
+  defaults(fields: List<int>, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>): void {
+    let owner = "initial:" + this.kind;
+    for (let i = table.first(owner); i >= 0; i = table.next(i)) {
+      if (members[i].owner == owner) {
+        let key = members[i].name;
+        let supplied = false;
+        for (let j = 0; j < fields.length(); j = j + 1) {
+          if (syntax.word(nodes, fields[j]) == key) { supplied = true; }
+        }
+        if (supplied == false) { fields.add(members[i].position); }
+      }
+    }
+  }
+
+  initialize(row: int, member: Member, value: int, allocation: int, ops: BodyOperators, out: List<CheckedValue>): void {
+    let kind = member.typeName;
+    let address = ops.emit(out, kind, "object address", row, member.position);
+    ops.emit(out, kind, "store", address, value);
+    // Until the store commits the source still owns the allocation. The
+    // zeroed parent now covers this field, including every later error edge.
+    if (allocation >= 0) { ops.emit(out, kind, "transfer", allocation, -1); }
+  }
+
   // The consumed suffix stores member indices. Compare those instead of
   // decoding field names again for every preceding initializer.
   resolve(fields: List<int>, k: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>): int {
     let field = fields[k];
+    if (nodes[field].kind != NodeKind.Initializer) { return syntax.fail(nodes, field, "expected named field"); }
     let tag = table.member(members, this.kind, syntax.word(nodes, field));
     if (tag < 0) { return syntax.fail(nodes, field, "unknown field"); }
     for (let p = k + 1; p < fields.length(); p = p + 1) {
@@ -47,12 +73,28 @@ object AggregateInit {
     return tag;
   }
 
+  crossesLoop(slot: int, out: List<CheckedValue>): boolean {
+    let closed = 0;
+    for (let i = out.length() - 1; i > slot; i = i - 1) {
+      if (out[i].op == "repeat") { closed = closed + 1; }
+      if (out[i].op == "loop") {
+        if (closed == 0) { return true; }
+        closed = closed - 1;
+      }
+    }
+    return false;
+  }
+
   takeList(field: int, value: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, out: List<CheckedValue>): int {
     if (out[value].op != "load") { return syntax.fail(nodes, field, "expected owned list"); }
     let slot = out[value].left;
     if (out[slot].op != "local") { return syntax.fail(nodes, field, "cannot move borrowed list"); }
     if (out[out[slot].left].op == "parameter") { return syntax.fail(nodes, field, "cannot move list parameter"); }
-    // The list and its enclosing object share the same cleanup frame.
+    let origin = out[out[slot].left].op;
+    if (origin != "list") {
+      if (origin.startsWith("invoke:") == false) { return syntax.fail(nodes, field, "expected owned list"); }
+    }
+    if (this.crossesLoop(slot, out)) { return syntax.fail(nodes, field, "cannot move across loop"); }
     for (let j = 0; j < scope.size(); j = j + 1) {
       if (scope.slot(j) == slot) {
         scope.consume(j, syntax.word(nodes, nodes[field].left));
@@ -66,19 +108,33 @@ object AggregateInit {
     if (ops.requireType(value, member.typeName, nodes, syntax, out) == false) { return -1; }
     if (out[value].typeName != member.typeName) { return syntax.fail(nodes, field, "field type mismatch"); }
     if (this.isObject == 1) {
-      if (out[value].typeName.startsWith("Object:")) {
-        if (out[value].op != "service") {
-          if (out[value].op != "load") { return syntax.fail(nodes, field, "expected local object"); }
-          let original = out[value].left;
-          if (out[original].op != "local") { return syntax.fail(nodes, field, "cannot move a field"); }
-          if (out[out[original].left].op == "parameter") { return syntax.fail(nodes, field, "cannot move a borrow"); }
-          scope.replaceSlot(original, -2);
+      let allocation = -1;
+      if (member.typeName.startsWith("List:")) {
+        allocation = value;
+        if (out[value].op == "load") { allocation = out[out[value].left].left; }
+        if (out[allocation].op != "list") {
+          if (out[allocation].op.startsWith("invoke:") == false) { return syntax.fail(nodes, field, "expected owned list"); }
         }
       }
-      let address = ops.emit(out, out[value].typeName, "object address", row, member.position);
-      ops.emit(out, out[value].typeName, "store", address, value);
+      if (member.typeName.startsWith("Object:")) {
+        if (out[value].op != "service") {
+          allocation = value;
+          if (out[value].op == "load") {
+            let original = out[value].left;
+            if (out[original].op != "local") { return syntax.fail(nodes, field, "cannot move a field"); }
+            if (out[out[original].left].op == "parameter") { return syntax.fail(nodes, field, "cannot move a borrow"); }
+            if (this.crossesLoop(original, out)) { return syntax.fail(nodes, field, "cannot move across loop"); }
+            allocation = out[original].left;
+            scope.replaceSlot(original, -2);
+          }
+          if (out[allocation].op != "object") {
+            if (out[allocation].op.startsWith("invoke:") == false) { return syntax.fail(nodes, field, "expected local object"); }
+          }
+        }
+      }
+      this.initialize(row, member, value, allocation, ops, out);
     } else {
-      if (member.typeName == "List:string") {
+      if (member.typeName.startsWith("List:")) {
         if (out[value].op != "list") {
           if (out[value].op.startsWith("invoke:") == false) { return syntax.fail(nodes, field, "expected fresh list field"); }
         }
@@ -95,12 +151,17 @@ object AggregateInit {
     let list = member.typeName.startsWith("List:");
     let owned = list;
     if (member.typeName.startsWith("Array:u8:")) { owned = true; }
+    if (member.typeName.startsWith("Object:")) { owned = true; }
     let kind = nodes[nodes[field].left].kind;
+    if (kind == NodeKind.NewCall) {
+      if (list) { if (nodes[nodes[field].left].right < 0) { return FieldSource.Construct; } }
+    }
     if (kind == NodeKind.New) {
       if (owned) { return FieldSource.Construct; }
     } else {
       if (list) {
         if (this.isObject == 0) { return FieldSource.Expression; }
+        if (kind == NodeKind.Invoke) { return FieldSource.Expression; }
         if (kind != NodeKind.Atom) { syntax.fail(nodes, field, "expected owned list"); return FieldSource.Invalid; }
         return FieldSource.Transfer;
       }

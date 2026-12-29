@@ -1,0 +1,114 @@
+import { JsLiteral } from 'tooling';
+import { IntegerLiteral } from '../types/integer-literal.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
+import { FieldDefaults } from './field-defaults.nx';
+import { NativeBindings } from './native-bindings.nx';
+
+// Encode only checked initializer values. The wire reader handles the same
+// integer range and nested schema as it does for a supplied field.
+class WireDefaults {
+  constructor(private literal: JsLiteral, private defaults: FieldDefaults, private bindings: NativeBindings) {}
+
+  descriptor(g: SourceGraph, file: int, index: int, ty: string): string {
+    let value = this.encode(g, file, index, ty);
+    if (value == "") { return ""; }
+    return this.literal.quote(value);
+  }
+
+  encode(g: SourceGraph, file: int, index: int, ty: string): string {
+    if (index < 0) { return ""; }
+    let n = g.nodeAt(file, index);
+    if (n.kind == NodeKind.Field) {
+      let atom = this.defaults.constant(g, file, index);
+      if (atom < 0) { return ""; }
+      let target = g.importedFile(file, g.wordAt(file, n.left));
+      if (g.nodeAt(target, g.declarationRoot(target)).kind != NodeKind.Namespace) { return ""; }
+      return this.encode(g, target, atom, ty);
+    }
+    if (ty == "int") {
+      let negative = n.kind == NodeKind.Unary;
+      let value = index;
+      if (negative) {
+        if (g.wordAt(file, index) != "-") { return ""; }
+        value = n.left;
+      }
+      let number = g.nodeAt(file, value);
+      if (number.kind != NodeKind.Atom) { return ""; }
+      if (g.tokenAt(file, number.token).kind != TokenKind.Integer) { return ""; }
+      let literal = new IntegerLiteral { text: g.wordAt(file, value) };
+      return literal.checked("int", negative);
+    }
+    if (n.kind == NodeKind.Atom) {
+      let tag = g.tokenAt(file, n.token).kind;
+      if (ty == "boolean") {
+        if (tag == TokenKind.True) { return "true"; }
+        if (tag == TokenKind.False) { return "false"; }
+      }
+      if (ty == "Json:Text") { if (tag == TokenKind.Null) { return "null"; } }
+      if (ty != "string") { if (ty != "Json:Text") { return ""; } }
+      if (tag != TokenKind.StringLiteral) { return ""; }
+      let text = g.wordAt(file, index);
+      return this.literal.quote(text.substring(1, text.length() - 1));
+    }
+    if (n.kind != NodeKind.New) {
+      if (n.kind != NodeKind.NewCall) { return ""; }
+      if (n.right >= 0) { return ""; }
+      if (ty.startsWith("List:") == false) { return ""; }
+    }
+    let actual = g.symbol(file, this.bindings.typeName(g.source(file), g.tokens(file), g.nodes(file), n.left));
+    if (ty.startsWith("List:")) {
+      let element = ty.substring(5, ty.length());
+      let expected = ty;
+      if (element.startsWith("Wire:")) { expected = "List:" + element.substring(5, element.length()); }
+      if (actual != expected) { return ""; }
+      let items = "";
+      for (let p = n.right; p >= 0; p = g.nodeAt(file, p).left) {
+        let item = g.nodeAt(file, g.nodeAt(file, p).right);
+        if (item.kind != NodeKind.Arguments) { return ""; }
+        let value = this.encode(g, file, item.left, element);
+        if (value == "") { return ""; }
+        if (items != "") { items = "," + items; }
+        items = value + items;
+      }
+      return "[" + items + "]";
+    }
+    if (ty != "Wire:" + actual) { return ""; }
+    let target = g.importedFile(file, actual);
+    if (target < 0) { return ""; }
+    let root = g.nodeAt(target, g.declarationRoot(target));
+    let fields = "";
+    let remaining = 0;
+    for (let k = n.right; k >= 0; k = g.nodeAt(file, k).left) { remaining = remaining + 1; }
+    for (let p = root.left; p >= 0; p = g.nodeAt(target, p).left) {
+      let slot = g.nodeAt(target, p).right;
+      let field = g.nodeAt(target, slot);
+      let key = g.wordAt(target, slot);
+      let supplied = false;
+      for (let k = n.right; k >= 0; k = g.nodeAt(file, k).left) {
+        let entry = g.nodeAt(file, k).right;
+        if (g.wordAt(file, entry) == key) {
+          if (supplied) { return ""; }
+          supplied = true;
+          remaining = remaining - 1;
+          let kind = this.bindings.typeName(g.source(target), g.tokens(target), g.nodes(target), field.left);
+          if (field.kind == NodeKind.Optional) { kind = "Json:Text"; }
+          if ("|int|string|boolean|List:string|Json:Text|".contains("|" + kind + "|") == false) {
+            if (kind.startsWith("List:")) { kind = "List:Wire:" + kind.substring(5, kind.length()); }
+            else { kind = "Wire:" + kind; }
+          }
+          let value = this.encode(g, file, g.nodeAt(file, entry).left, kind);
+          if (value == "") { return ""; }
+          if (fields != "") { fields = fields + ","; }
+          fields = fields + this.literal.quote(key) + ":" + value;
+        }
+      }
+      if (supplied == false) {
+        if (field.kind != NodeKind.Optional) { if (field.right < 0) { return ""; } }
+      }
+    }
+    if (remaining != 0) { return ""; }
+    return "{" + fields + "}";
+  }
+}

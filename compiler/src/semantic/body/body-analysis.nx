@@ -26,11 +26,12 @@ import { SpecialReceiver } from './calls/special-receiver.nx';
 import { StatementPlan } from './statements/statement-plan.nx';
 import { EvaluationRequest } from './evaluation/evaluation-request.nx';
 import { BodyTarget } from './body-target.nx';
+import { FieldDefaults } from './field-defaults.nx';
 
 // One evaluation session per entry or receiver. Only the syntax input,
 // signatures and the ordered destination cross this boundary.
 class BodyAnalysis {
-  constructor(private diagnostics: Diagnostics) {}
+  constructor(private diagnostics: Diagnostics, private defaults: FieldDefaults) {}
 
   check(graph: SourceGraph, file: int, target: BodyTarget, signatures: SignatureIndex,
       declarations: List<int>, fields: List<Member>, nodes: List<Node>, syntax: BodySyntax, values: List<CheckedValue>): int {
@@ -45,6 +46,7 @@ class BodyAnalysis {
         typeName: graph.symbol(reader, "JsonIntegerResult"), position: reader });
     }
     let widths = new IntegerLiteral { text: "" };
+    this.defaults.prepare(graph, fields, nodes, syntax);
     let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
     table.indexMembers(fields);
     let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };

@@ -11,13 +11,14 @@ import { BinaryOp } from '../../ir/binary-op.nx';
 import { Diagnostics } from '../../diagnostic/diagnostics.nx';
 import { NativeBindings } from './native-bindings.nx';
 import { Layouts } from './layouts.nx';
+import { FieldDefaults } from './field-defaults.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { Member } from './member.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 
 class ObjectFields {
-  constructor(private diagnostics: Diagnostics, private bindings: NativeBindings, private layouts: Layouts) {}
+  constructor(private diagnostics: Diagnostics, private bindings: NativeBindings, private layouts: Layouts, private defaults: FieldDefaults) {}
 
   reject(graph: SourceGraph, file: int, offset: int, message: string): boolean {
     this.diagnostics.error(graph, file, offset, message);
@@ -86,19 +87,47 @@ class ObjectFields {
     return true;
   }
 
-  property(graph: SourceGraph, id: int, owner: string, source: string, tokens: List<Token>, nodes: List<Node>, item: Node, fields: List<Member>, members: List<Member>, dependencies: List<int>, service: boolean, requestScope: string, values: List<CheckedValue>): string {
-    let kind = graph.symbol(id, this.bindings.typeName(source, tokens, nodes, item.left));
-    // A field can introduce a list type without a local constructor.
-    // Reject implicit copies here as well, including component state.
-    if (kind.startsWith("List:")) {
-      let element = kind.substring(5, kind.length());
-      for (let k = 0; k < fields.length(); k = k + 1) {
-        if (fields[k].owner == element) {
-          if (fields[k].typeName == "List:string") {
-            this.reject(graph, id, tokens[item.token].start, "unsupported list of owning records");
-            return "";
+  // Follow only owning fields. Method signatures and imports in the other
+  // direction do not by themselves form an ownership cycle.
+  reaches(graph: SourceGraph, file: int, destination: int, visited: List<int>): boolean {
+    if (file == destination) { return true; }
+    for (let i = 0; i < visited.length(); i = i + 1) {
+      if (visited[i] == file) { return false; }
+    }
+    visited.add(file);
+    let root = graph.nodeAt(file, graph.declarationRoot(file));
+    for (let p = root.left; p >= 0; p = graph.nodeAt(file, p).left) {
+      let field = graph.nodeAt(file, graph.nodeAt(file, p).right);
+      if (field.kind == NodeKind.Property) {
+        if (field.left >= 0) {
+          let target = graph.importedFile(file, graph.wordAt(file, field.left));
+          if (target >= 0) {
+            if (graph.nodeAt(target, graph.declarationRoot(target)).kind == NodeKind.Object) {
+              if (this.reaches(graph, target, destination, visited)) { return true; }
+            }
           }
         }
+      }
+    }
+    return false;
+  }
+
+  property(graph: SourceGraph, id: int, owner: string, source: string, tokens: List<Token>, nodes: List<Node>, item: Node, fields: List<Member>, members: List<Member>, dependencies: List<int>, service: boolean, requestScope: string, values: List<CheckedValue>): string {
+    let kind = graph.symbol(id, this.bindings.typeName(source, tokens, nodes, item.left));
+    if (service == false) {
+      let name = this.bindings.word(source, tokens, item);
+      if (kind == graph.wordAt(id, graph.declarationRoot(id))) {
+        this.reject(graph, id, tokens[item.token].start, "cyclic object ownership");
+        return "";
+      }
+      if (item.right >= 0) {
+        if (this.defaults.valid(graph, id, item.right, kind) == false) {
+          this.reject(graph, id, tokens[item.token].start, "unsupported object initializer " + name);
+          return "";
+        }
+        let initial = new Member { owner: "default-source:" + owner, name: name, typeName: kind, position: id };
+        fields.add(initial);
+        members.add(initial);
       }
     }
     let component = graph.component(id);
@@ -183,6 +212,16 @@ class ObjectFields {
           if (tag == NodeKind.Object) { isClass = true; }
           if (isClass) {
             kind = "Object:" + kind;
+            if (tag == NodeKind.Object) {
+              let visited = new List<int> {};
+              if (this.reaches(graph, edge.target, id, visited)) {
+                this.reject(graph, id, tokens[item.token].start, "cyclic object ownership");
+                return "";
+              }
+              let child = new Member { owner: "child:" + owner, name: this.bindings.word(source, tokens, item), typeName: kind, position: edge.target };
+              fields.add(child);
+              members.add(child);
+            }
             fields.add(new Member { owner: "service:field", name: "", typeName: kind, position: edge.target });
             dependencies.add(fields.length() - 1);
             supported = true;

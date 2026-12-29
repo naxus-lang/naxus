@@ -1,0 +1,159 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { Node } from '../../syntax/ast/node.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
+import { BodySyntax } from './body-syntax.nx';
+import { NativeBindings } from './native-bindings.nx';
+import { Member } from './member.nx';
+
+// Default expressions belong to their declaring file. Record their source
+// once, then copy only literal syntax into the current evaluation session.
+class FieldDefaults {
+  constructor(private bindings: NativeBindings) {}
+
+  // Resolve names once in the declaring file. A caller can have unrelated
+  // imports or locals with exactly the same spelling.
+  constant(g: SourceGraph, file: int, index: int): int {
+    let n = g.nodeAt(file, index);
+    if (g.nodeAt(file, n.left).kind != NodeKind.Atom) { return -1; }
+    let target = g.importedFile(file, g.wordAt(file, n.left));
+    if (target < 0) { return -1; }
+    let root = g.declarationRoot(target);
+    let decl = g.nodeAt(target, root);
+    let position = 0;
+    for (let i = 0; i < root; i = i + 1) {
+      let item = g.nodeAt(target, i);
+      if (decl.kind == NodeKind.Enum) {
+        if (item.kind == NodeKind.Variant) {
+          if (g.wordAt(target, i) == g.wordAt(file, index)) {
+            if (item.left >= 0) { return -1; }
+            return position;
+          }
+          position = position + 1;
+        }
+      }
+      if (decl.kind == NodeKind.Namespace) {
+        if (item.kind == NodeKind.Const) {
+          if (g.wordAt(target, i) == g.wordAt(file, index)) {
+            let atom = g.nodeAt(target, item.left);
+            if (atom.kind != NodeKind.Atom) { return -1; }
+            if (g.tokenAt(target, atom.token).kind == TokenKind.StringLiteral) { return item.left; }
+          }
+        }
+      }
+    }
+    return -1;
+  }
+
+  allowed(g: SourceGraph, file: int, index: int): boolean {
+    if (index < 0) { return true; }
+    let n = g.nodeAt(file, index);
+    if (n.kind == NodeKind.Atom) {
+      let tag = g.tokenAt(file, n.token).kind;
+      if (tag == TokenKind.Integer) { return true; }
+      if (tag == TokenKind.Number) { return true; }
+      if (tag == TokenKind.Decimal) { return true; }
+      if (tag == TokenKind.True) { return true; }
+      if (tag == TokenKind.False) { return true; }
+      return tag == TokenKind.StringLiteral;
+    }
+    if (n.kind == NodeKind.Unary) {
+      if (g.wordAt(file, index) != "-") { return false; }
+      if (g.nodeAt(file, n.left).kind != NodeKind.Atom) { return false; }
+      return this.allowed(g, file, n.left);
+    }
+    if (n.kind == NodeKind.Field) {
+      if (this.constant(g, file, index) >= 0) { return true; }
+      return false;
+    }
+    if (n.kind == NodeKind.NewCall) {
+      if (n.right >= 0) { return false; }
+      if (g.wordAt(file, n.left) == "List") { return true; }
+      return false;
+    }
+    if (n.kind != NodeKind.New) { return false; }
+    for (let p = n.right; p >= 0; p = g.nodeAt(file, p).left) {
+      let item = g.nodeAt(file, g.nodeAt(file, p).right);
+      if (item.kind != NodeKind.Initializer) { if (item.kind != NodeKind.Arguments) { return false; } }
+      if (this.allowed(g, file, item.left) == false) { return false; }
+    }
+    return true;
+  }
+
+  valid(g: SourceGraph, file: int, value: int, ty: string): boolean {
+    if (this.allowed(g, file, value) == false) { return false; }
+    let n = g.nodeAt(file, value);
+    let allocation = n.kind == NodeKind.New;
+    if (n.kind == NodeKind.NewCall) { allocation = true; }
+    if (allocation) {
+      if (g.symbol(file, this.bindings.typeName(g.source(file), g.tokens(file), g.nodes(file), n.left)) == ty) { return true; }
+      return false;
+    }
+    if (n.kind == NodeKind.Field) {
+      let target = g.importedFile(file, g.wordAt(file, n.left));
+      let root = g.declarationRoot(target);
+      if (g.nodeAt(target, root).kind == NodeKind.Enum) {
+        if (g.wordAt(target, root) == ty) { return true; }
+        return false;
+      }
+      if (ty == "string") { return true; }
+      return false;
+    }
+    if (n.kind == NodeKind.Unary) { n = g.nodeAt(file, n.left); }
+    let tag = g.tokenAt(file, n.token).kind;
+    let expected = "int";
+    if (tag == TokenKind.True) { expected = "boolean"; }
+    if (tag == TokenKind.False) { expected = "boolean"; }
+    if (tag == TokenKind.StringLiteral) { expected = "string"; }
+    if (tag == TokenKind.Number) { expected = "double"; }
+    if (tag == TokenKind.Decimal) { expected = "decimal"; }
+    if (ty == expected) { return true; }
+    return false;
+  }
+
+  copy(g: SourceGraph, file: int, index: int, nodes: List<Node>, syntax: BodySyntax): int {
+    if (index < 0) { return -1; }
+    let n = g.nodeAt(file, index);
+    if (n.kind == NodeKind.Field) {
+      let target = g.importedFile(file, g.wordAt(file, n.left));
+      let root = g.declarationRoot(target);
+      let value = this.constant(g, file, index);
+      if (g.nodeAt(target, root).kind == NodeKind.Enum) {
+        let tag = syntax.literalToken(TokenKind.Enum, g.wordAt(target, root));
+        nodes.add(new Node { kind: NodeKind.Variant, token: tag, left: -1, right: value });
+        return nodes.length() - 1;
+      }
+      return this.copy(g, target, value, nodes, syntax);
+    }
+    let left = this.copy(g, file, n.left, nodes, syntax);
+    let right = this.copy(g, file, n.right, nodes, syntax);
+    let token = -1;
+    if (n.token >= 0) { token = syntax.literalToken(g.tokenAt(file, n.token).kind, g.wordAt(file, index)); }
+    nodes.add(new Node { kind: n.kind, token: token, left: left, right: right });
+    return nodes.length() - 1;
+  }
+
+  prepare(g: SourceGraph, members: List<Member>, nodes: List<Node>, syntax: BodySyntax): void {
+    let end = members.length();
+    for (let i = 0; i < end; i = i + 1) {
+      let value = members[i];
+      if (value.owner.startsWith("default-source:")) {
+        let file = value.position;
+        let root = g.nodeAt(file, g.declarationRoot(file));
+        for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
+          let key = g.nodeAt(file, p).right;
+          let field = g.nodeAt(file, key);
+          if (field.kind == NodeKind.Property) {
+            if (g.wordAt(file, key) == value.name) {
+              let expr = this.copy(g, file, field.right, nodes, syntax);
+              let token = syntax.literalToken(TokenKind.Identifier, value.name);
+              nodes.add(new Node { kind: NodeKind.Initializer, token: token, left: expr, right: -1 });
+              let owner = "initial:" + value.owner.substring(15, value.owner.length());
+              members.add(new Member { owner: owner, name: value.name, typeName: value.typeName, position: nodes.length() - 1 });
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -229,7 +229,20 @@ class ObjectMethods {
   }
 
   read(graph: SourceGraph, signatures: SignatureIndex, cache: CheckedBodies, id: int, owner: string, members: List<Member>, values: List<CheckedValue>): boolean {
-    return this.readMethods(graph, signatures, cache, id, owner, members, values, -1, false);
+    let start = members.length();
+    if (this.readMethods(graph, signatures, cache, id, owner, members, values, -1, false) == false) { return false; }
+    // A child constructed by a field default may be private to the parent's
+    // file. Publish its layout to the caller that materializes the default.
+    let end = members.length();
+    for (let i = start; i < end; i = i + 1) {
+      let child = members[i];
+      if (child.owner == "child:" + owner) {
+        if (this.hasOwner(members, child.typeName) == false) {
+          if (this.read(graph, signatures, cache, child.position, child.typeName, members, values) == false) { return false; }
+        }
+      }
+    }
+    return true;
   }
 
   injected(members: List<Member>, owner: string): boolean {
@@ -633,6 +646,18 @@ class ObjectMethods {
     for (let j = 0; j < fields.length(); j = j + 1) {
       if (fields[j].owner == owner) {
         if (service == false) {
+          let fieldType = fields[j].typeName;
+          let owned = fieldType.startsWith("List:");
+          if (fieldType.startsWith("Object:")) {
+            for (let n = 0; n < fields.length(); n = n + 1) {
+              if (fields[n].owner == "child:" + owner) {
+                if (fields[n].name == fields[j].name) { owned = true; }
+              }
+            }
+          }
+          if (owned) {
+            values.add(new CheckedValue { binary: BinaryOp.None, typeName: owner, op: "owned field:" + fieldType, left: -1, right: fields[j].position });
+          }
           if (fields[j].typeName == "string") {
             values.add(new CheckedValue { binary: BinaryOp.None, typeName: owner, op: "string field", left: -1, right: fields[j].position });
           }

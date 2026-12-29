@@ -64,7 +64,9 @@ object StoragePlan {
       // retain their ownership rules and inputs remain read-only.
       let slot = frame.second();
       if (table.listRow(members, out[slot].typeName)) {
-        return this.request.done(syntax.fail(nodes, index, "cannot replace owning record"));
+        if (out[slot].op != "address") {
+          return this.request.done(syntax.fail(nodes, index, "cannot replace owning record"));
+        }
       }
       if (out[slot].typeName.startsWith("List:")) {
         if (out[slot].typeName == out[value].typeName) {

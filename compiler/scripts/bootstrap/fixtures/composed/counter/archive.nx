@@ -1,0 +1,15 @@
+import { Ledger } from './ledger.nx';
+
+object Archive {
+  private child: Ledger;
+  private notes: List<string> = new List<string>();
+  private tag: string;
+
+  append(value: string): void { this.child.record(value); this.notes.add(value); }
+  show(): void {
+    console.log(this.tag + this.child.first());
+    console.log(this.child.size());
+    console.log(this.child.total());
+    console.log(this.notes[0]);
+  }
+}

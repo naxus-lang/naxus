@@ -1,0 +1,21 @@
+import { Leaf } from './leaf.nx';
+import { Branch } from './branch.nx';
+import { Grove } from './grove.nx';
+class App {
+  make(): Grove {
+    let g = new Grove {};
+    let one = new Leaf { number: 1, on: true };
+    let b = new Branch { point: one, leaves: new List<Leaf> {} };
+    b.leaves.add(one);
+    g.push(b);
+    b.leaves[0] = new Leaf { number: 7, on: false };
+    return g;
+  }
+  run() {
+    let g = this.make();
+    let item = g.first();
+    console.log(item.point.number);
+    if (item.leaves[0].on) { console.log(item.leaves[0].number); }
+    return 0.0;
+  }
+}

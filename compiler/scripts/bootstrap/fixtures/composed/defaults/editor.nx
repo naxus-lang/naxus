@@ -1,0 +1,8 @@
+import { Cache } from './cache.nx';
+
+object Editor {
+  private cache: Cache = new Cache {};
+
+  add(value: string): void { this.cache.add(value); }
+  total(): int { return this.cache.total(); }
+}

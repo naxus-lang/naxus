@@ -24,6 +24,9 @@ object FieldInitializers {
     this.row = this.init.begin(this.index, nodes, syntax, table, members, operators, out);
     if (this.row < 0) { return -1; }
     syntax.arguments(nodes, sequence, this.fields);
+    if (this.fields.length() < this.init.width()) {
+      this.init.defaults(this.fields, nodes, syntax, table, members);
+    }
     this.cursor = this.fields.length();
     if (this.cursor != this.init.width()) { return syntax.fail(nodes, this.index, "missing or extra fields"); }
     return this.row;

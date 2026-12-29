@@ -43,10 +43,13 @@ object MethodState {
     return this.contract.entry(result, this.resultType, syntax, operators, out);
   }
 
+  ownedResult(): boolean {
+    if (this.resultType.startsWith("Object:")) { return true; }
+    return this.resultType.startsWith("List:");
+  }
+
   early(index: int, nodes: List<Node>, syntax: BodySyntax): int {
-    if (this.resultType.startsWith("Object:")) { return syntax.fail(nodes, index, "unsupported early object transfer"); }
     if (this.resultType.startsWith("Map:")) { return syntax.fail(nodes, index, "unsupported early map transfer"); }
-    if (this.resultType.startsWith("List:")) { return syntax.fail(nodes, index, "unsupported early list transfer"); }
     return nodes[index].left;
   }
 
@@ -61,6 +64,12 @@ object MethodState {
     if (this.hooks("after", nodes, syntax, table, members, operators, out) < 0) { return -1; }
     if (out[result].typeName != this.resultType) { return syntax.fail(nodes, index, "return type mismatch"); }
     if (table.escapes(members, result, out)) { return syntax.fail(nodes, index, "borrow escapes local scope"); }
+    if (this.ownedResult()) {
+      // Only the taken branch relinquishes its cleanup slot. A chain result
+      // borrows its receiver, so it cannot be mixed into an owned return.
+      if (out[result].op == "self") { return syntax.fail(nodes, index, "unsupported early object transfer"); }
+      if (this.contract.transfer(result, this.resultType, index, nodes, syntax, operators, out) < 0) { return -1; }
+    }
     return operators.emit(out, this.resultType, "return", result, -1);
   }
 

@@ -1,8 +1,9 @@
-"""Check ownership of List<string> fields through both SDK backends."""
+"""Check object and nested record ownership through the SDK backends."""
 import os
 from pathlib import Path
 import re
 import signal
+import shutil
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
@@ -89,7 +90,8 @@ def tracked(folder, sdk, expected, error=None, inject=False):
     ir.unlink(missing_ok=True)
     command(folder, sdk / "bin/naxus-compiler", "compile", folder / "main.nx", sdk / "packages", ir)
     command(folder, "llvm-as", ir, "-o", os.devnull)
-    assert "@copy.Group(" not in ir.read_text()
+    if (folder / "group.nx").exists() and "struct Group" in (folder / "group.nx").read_text():
+        assert "@copy.Group(" not in ir.read_text()
     instrument(ir)
     binary = folder / "tracked"
     for opt in ("-O0", "-O2"):
@@ -163,6 +165,96 @@ def bounds(folder, cli, target):
             assert failed.returncode in (-signal.SIGTRAP, -signal.SIGILL), failed
 
 
+def diagnose(folder, cli, expected):
+    messages = []
+    for args in [("check",), ("build",), ("build", "--release"),
+                 ("editor", folder / "main.nx", "diagnostics", "0")]:
+        p = command(folder, cli, *args, error=expected)
+        lines = (p.stdout + p.stderr).splitlines()
+        while lines and lines[0] == "source":
+            del lines[:2]
+        if expected is not None:
+            assert lines[0].endswith(".nx") and int(lines[1]) > 0 and int(lines[2]) > 0, p
+            messages.append(lines[:4])
+        elif args[0] == "editor":
+            assert not lines, p
+    assert all(m == messages[0] for m in messages), messages
+
+
+def composed(folder, sdk):
+    cli = sdk / "bin/naxus"
+    fixtures = Path(__file__).parent / "fixtures/composed"
+    for name, expected in [
+        ("counter", "記録二先\n1\n1\n先\n記録A一\n2\n2\n一\nC初\n4\n"),
+        ("plain", "1\n1\n"),
+        ("defaults", "20\n初\n3\n0\n2\n0\n5\n4\n京都\n"),
+        ("records", "1\n甲\n甲\n甲\n甲\n乙\n乙\n乙\n1\n甲\n乙\n乙\n乙\n乙\n乙\n乙\n乙\n丙\n2\n"),
+    ]:
+        case = folder / name
+        shutil.copytree(fixtures / name, case)
+        (case / "naxus.toml").write_text('name="probe"\nversion="1"\ntype="application"\n'
+                                         'entry="main.nx"\ntarget="native"\n')
+        build(case, cli, "native", expected)
+        diagnose(case, cli, None)
+        tracked(case, sdk, expected, inject=True)
+        manifest = case / "naxus.toml"
+        native = manifest.read_text()
+        manifest.write_text(native.replace('target="native"', 'target="js"'))
+        for action in ("check", "build"):
+            command(case, cli, action, error="NX2603")
+        manifest.write_text(native)
+
+    case = folder / "defaults"
+    settings = case / "settings.nx"
+    original = settings.read_text()
+    for old, new, reason in [
+        ("limit: int = 20", "limit: int", "missing or extra fields"),
+        ("limit: int = 20", "limit: int = this.load()", "unsupported struct initializer"),
+        ('"1", "初"', '10, "初"', "wrong list element"),
+        ("limit: int = 20", 'limit: int = "20"', "unsupported struct initializer"),
+        ("\n}", "\n  limit: int = 2;\n}", "duplicate member"),
+    ]:
+        assert old in original
+        settings.write_text(original.replace(old, new))
+        diagnose(case, cli, reason)
+    settings.write_text(original)
+
+    case = folder / "counter"
+    main = case / "main.nx"
+    source = main.read_text()
+    for old, new, reason in [
+        ("title: title", "", "missing or extra fields"),
+        ("let moved = parent;", "let moved = parent; parent.show();", "移動済み"),
+        ("let moved = parent;", "book.record(title); let moved = parent;", "移動済み"),
+        ("console.log(c.first());", "console.log(steps.length());", "移動済み"),
+        ("class App {", 'class App { wrap(book: Ledger): Archive { '
+                       'return new Archive { child: book, tag: "" }; }', "cannot move a borrow"),
+        ("let parent =", 'for (let i = 0; i < 2; i = i + 1) { '
+                         'let p = new Archive { child: book, tag: "" }; } let parent =',
+         "cannot move across loop"),
+    ]:
+        main.write_text(source.replace(old, new))
+        diagnose(case, cli, reason)
+    main.write_text(source.replace('let book = new Ledger { title: title };', '')
+                    .replace('child: book', 'child: new Ledger { title: title }'))
+    build(case, cli, "native", "記録二先\n1\n1\n先\n記録A一\n2\n2\n一\nC初\n4\n")
+    main.write_text(source)
+    ledger = case / "ledger.nx"
+    declaration = ledger.read_text()
+    for value in ["true", "this.total()", "new List<string>()"]:
+        ledger.write_text(declaration.replace("= 0", "= " + value))
+        diagnose(case, cli, "unsupported object initializer")
+    ledger.write_text(declaration.replace("private title: string;", "private other: Ledger;"))
+    diagnose(case, cli, "cyclic object ownership")
+    ledger.write_text("import { Archive } from './archive.nx';\n" +
+                      declaration.replace("private title: string;", "private parent: Archive;"))
+    diagnose(case, cli, "import cycle")
+    ledger.write_text(declaration)
+    for file in (fixtures / "partial").glob("*.nx"):
+        shutil.copyfile(file, case / file.name)
+    tracked(case, sdk, "", error="unhandled error")
+
+
 def imported(folder, cli, target):
     service = folder / "service.nx"
     header = 'import { Group } from "./group.nx";\n'
@@ -179,14 +271,20 @@ def imported(folder, cli, target):
     service.write_text(header + 'class Service { make(): Group { let xs = new List<string> {}; '
                        'return new Group { names: xs }; } }')
     main.write_text(main.read_text().replace("g.names[0]", "g.count()"))
-    for action in ("check", "build"):
-        command(folder, cli, action, error="unsupported object ownership transfer")
+    if target == "native":
+        build(folder, cli, target, "0\n")
+    else:
+        for action in ("check", "build"):
+            command(folder, cli, action, error="NX2603")
     (folder / "group.nx").write_text(RECORD)
     service.write_text(header + 'object Service { private rows: List<Group>; '
                        'count(): int { return this.rows.length(); } }')
     main.write_text('import { Service } from "./service.nx";\n'
                     'class App { bad(s: Service): int { return s.count(); } run() { return 0.0; } }')
-    command(folder, cli, "check", error="unsupported list of owning records")
+    if target == "native":
+        build(folder, cli, target, "")
+    else:
+        command(folder, cli, "check", error="NX2603")
 
 
 def invalid():
@@ -195,7 +293,7 @@ def invalid():
     yield RECORD, "", "let xs = new List<string> {}; let row = new Group { names: xs };", "expected fresh list field"
     yield RECORD, "", LOCAL + "row.names = new List<string> {};", "unsupported owning record address"
     yield RECORD, "", LOCAL + "let xs = row.names;", "cannot move borrowed"
-    yield RECORD, "", LOCAL + "let xs = new List<Group> {}; xs.add(row);", "unsupported list of owning records"
+    yield RECORD, "", LOCAL + "let xs = new List<Group> {}; xs.add(row); let v = xs; xs.add(row);", "移動済み"
     yield RECORD, "", LOCAL + "let map = new Map<string, Group> {};", "unsupported map value"
     yield RECORD, "", LOCAL + "if (true) { let b = row; }", "unsupported conditional record move"
     yield RECORD, "", LOCAL + f"row = {NEW};", "cannot replace owning record"
@@ -204,8 +302,8 @@ def invalid():
     yield RECORD, f"bad(row: Group): Group {{ if (true) {{ return row; }} return {NEW}; }}", LOCAL, "borrow escapes"
     yield RECORD, "bad(row: Group): List<string> { return row.names; }", LOCAL, "expected owned list"
     yield RECORD, "bad(row: Group): void { let copied = row; }", LOCAL, "cannot move borrowed record"
-    yield RECORD, "bad(rows: List<Group>): void {}", LOCAL, "unsupported list of owning records"
-    yield RECORD, "bad(): List<Group> { return new List<Group> {}; }", LOCAL, "unsupported list of owning records"
+    yield RECORD, "bad(rows: List<Group>): List<Group> { return rows; }", LOCAL, "expected new local list"
+    yield RECORD, "bad(): List<Group> { return new List<string> {}; }", LOCAL, "expected List:Group result"
     for field in ["List<int>", "List<string>?"]:
         yield RECORD.replace("List<string>", field), "", LOCAL, "unsupported field type"
     yield RECORD.replace("names:", "names?:"), "", LOCAL, "unsupported optional list field"
@@ -213,8 +311,42 @@ def invalid():
     yield RECORD.replace("struct", "view"), "", LOCAL, "unsupported field type"
     yield RECORD.replace("Group", "Group<T>"), "", LOCAL, "unsupported field type"
     for statement in ["return new Group { names: xs };", "let g = new Group { names: xs }; return g;"]:
-        methods = "bad(): Group { let xs = new List<string> {}; " + statement + " }"
-        yield OBJECT, methods, "let g = this.bad(); console.log(g.count());", "unsupported object ownership transfer"
+        methods = "bad(xs: List<string>): Group { " + statement + " }"
+        yield OBJECT, methods, "let g = this.bad(new List<string> {}); console.log(g.count());", "cannot move list parameter"
+
+
+def transfers(folder, cli, target):
+    # These programs previously failed before the backend saw their types.
+    # Keep the exact inputs and exercise both fallthrough return forms.
+    methods = """
+      empty(): List<Group> { return new List<Group> {}; }
+      read(rows: List<Group>): void { console.log(rows[0].names[0]); }
+      pick(first: boolean): List<Group> {
+        let local = new List<Group> {};
+        if (first) { return local; }
+        return this.empty();
+      }
+    """
+    write(folder, target, RECORD, methods, LOCAL + """
+      row.names.add("stored");
+      let xs = new List<Group> {};
+      xs.add(row);
+      this.read(xs);
+      console.log(this.pick(true).length());
+      console.log(this.pick(false).length());""")
+    if target == "native":
+        build(folder, cli, target, "stored\n0\n0\n")
+    else:
+        for action in ("check", "build"):
+            command(folder, cli, action, error="NX2603")
+    for statement in ["return new Group { names: xs };", "let g = new Group { names: xs }; return g;"]:
+        methods = "make(): Group { let xs = new List<string> {}; " + statement + " }"
+        write(folder, target, OBJECT, methods, "let g = this.make(); console.log(g.count());")
+        if target == "native":
+            build(folder, cli, target, "0\n")
+        else:
+            for action in ("check", "build"):
+                command(folder, cli, action, error="NX2603")
 
 
 def negative(folder, cli, target):
@@ -231,7 +363,10 @@ if __name__ == "__main__":
     for target in ("native", "js"):
         with TemporaryDirectory() as temp:
             folder = Path(temp).resolve()
+            if target == "native":
+                composed(folder, sdk)
             positive(folder, sdk, target)
             bounds(folder, sdk / "bin/naxus", target)
+            transfers(folder, sdk / "bin/naxus", target)
             imported(folder, sdk / "bin/naxus", target)
             negative(folder, sdk / "bin/naxus", target)

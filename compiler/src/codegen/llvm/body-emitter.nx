@@ -67,6 +67,7 @@ class BodyEmitter {
     let rows = new List<string> {};
     let dropFields = new List<CheckedValue> {};
     let definitions = this.preparation.layouts(values, rows, dropFields);
+    definitions = definitions + this.cleanup.ownedFields(dropFields, rows);
     let operands = new List<string> {};
     let header = "";
     let tests = false;
@@ -164,6 +165,7 @@ class BodyEmitter {
       let id = prefix + pairs.substring(digitStart, pair + 2);
       let name = "%v" + id;
       let op = values[i].op;
+      if (op.startsWith("owned field:List:")) { lists = true; strings = true; }
       if (op.startsWith("layout:!")) { lists = true; strings = true; fallible = true; }
       // A borrowed list parameter can be indexed without a local allocation.
       if (op == "parameter") { if (values[i].typeName.startsWith("List:")) { lists = true; } }
@@ -557,6 +559,14 @@ class BodyEmitter {
         if (op == "variant") {
           name = this.format.id(value.left);
           if (this.format.typeName(value.typeName, rows).startsWith("%row.")) { name = "%v" + id; }
+        }
+        if (op == "snapshot") {
+          this.storage.invocation(slotParts, rows, value, methodStart, id, frame);
+        }
+        if (op == "pop") {
+          if (this.records.moves(rows, value.typeName)) {
+            this.storage.invocation(slotParts, rows, value, methodStart, id, frame);
+          }
         }
         if (op == "row") {
           if (this.records.moves(rows, value.typeName)) {

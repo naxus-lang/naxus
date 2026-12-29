@@ -179,6 +179,8 @@ object MemberTable {
     if (this.member(members, "layout:view", out[value].typeName) >= 0) { return true; }
     if (this.listRow(members, out[value].typeName)) {
       if (out[value].op == "insert") { return false; }
+      if (out[value].op == "snapshot") { return false; }
+      if (out[value].op == "pop") { return false; }
       if (out[value].op.startsWith("invoke:")) { return false; }
       if (out[value].op != "load") { return true; }
       let local = out[value].left;
@@ -215,30 +217,35 @@ object MemberTable {
     return "i64";
   }
 
-  // Only ordinary records own their list fields across calls. Object lists
-  // still live in the allocating frame and must never escape it.
+  // Ordinary records with lists move between locals and borrow across calls.
   listRow(members: List<Member>, kind: string): boolean {
     if (kind.contains(":")) { return false; }
     if (kind == "int") { return false; }
     if (kind == "string") { return false; }
     if (kind == "double") { return false; }
     if (kind == "boolean") { return false; }
+    let nested = this.member(members, "layout:row", kind);
+    if (nested >= 0) { return members[nested].position == 2; }
     for (let i = this.first(kind); i >= 0; i = this.next(i)) {
       if (members[i].owner == kind) {
-        if (members[i].typeName == "List:string") { return true; }
+        let ty = members[i].typeName;
+        if (ty.startsWith("List:")) { return true; }
+        let child = this.member(members, "layout:row", ty);
+        if (child >= 0) { if (members[child].position == 2) { return true; } }
       }
     }
     return false;
   }
 
-  // A local list field has a separate cleanup slot and cannot escape yet.
+  // A class field has no owned allocation to transfer with its receiver.
   transferable(members: List<Member>, kind: string): boolean {
     if (kind.startsWith("Object:") == false) { return false; }
     if (this.width(members, kind) < 1) { return false; }
     for (let i = 0; i < members.length(); i = i + 1) {
       if (members[i].owner == kind) {
-        if (members[i].typeName.startsWith("List:")) { return false; }
-        if (members[i].typeName.startsWith("Object:")) { return false; }
+        if (members[i].typeName.startsWith("Object:")) {
+          if (this.member(members, "child:" + kind, members[i].name) < 0) { return false; }
+        }
       }
     }
     return true;

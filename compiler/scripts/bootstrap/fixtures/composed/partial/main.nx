@@ -1,0 +1,15 @@
+import { Ledger } from './ledger.nx';
+import { Archive } from './archive.nx';
+import { Fault } from './fault.nx';
+class App {
+  fail(status: int): string {
+    if (status == 1) { throw new Fault { phase: "build", offset: 1 }; }
+    return "unused";
+  }
+  make(): Archive {
+    let child = new Ledger { title: "pending" };
+    child.record("data");
+    return new Archive { child: child, tag: this.fail(1) };
+  }
+  run() { let v = this.make(); v.show(); return 0.0; }
+}

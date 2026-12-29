@@ -70,6 +70,7 @@ class NativeReachability {
   // would still generate copy, push and drop functions in Debug. Keep
   // composite types, payloads and encoded operands conservatively.
   metadata(op: string): boolean {
+    if (op.startsWith("owned field:")) { return true; }
     if (op == "string field") { return true; }
     if (op == "file field") { return true; }
     return op.startsWith("layout:");

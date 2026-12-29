@@ -508,10 +508,24 @@ object BodyEvaluator {
     }
     if (this.probe >= 0) { if (this.locate(nodes, syntax, index, first, out) < 0) { return -1; } }
     if (storage < 0) { return -1; }
-    // Only maps accept entries. Empty collections need no argument buffer.
+    // Evaluate list elements in source order with the same constraints as add.
     if (node.right < 0) { return storage; }
     let entries = new List<int> {};
     syntax.arguments(nodes, node.right, entries);
+    if (kind.startsWith("List:")) {
+      let element = out[storage].typeName;
+      element = element.substring(5, element.length());
+      for (let k = entries.length() - 1; k >= 0; k = k - 1) {
+        let item = nodes[entries[k]];
+        if (item.kind != NodeKind.Arguments) { return syntax.fail(nodes, index, "invalid list initializer"); }
+        let value = this.expr(nodes, syntax, members, item.left, out);
+        if (value < 0) { return -1; }
+        if (this.operators.requireType(value, element, nodes, syntax, out) == false) { return -1; }
+        if (element != out[value].typeName) { return syntax.fail(nodes, entries[k], "wrong list element"); }
+        this.operators.emit(out, "void", "push", storage, value);
+      }
+      return storage;
+    }
     for (let k = entries.length() - 1; k >= 0; k = k - 1) {
       let item = nodes[entries[k]];
       if (item.kind != NodeKind.MapEntry) { return syntax.fail(nodes, index, "expected map entry"); }

@@ -30,7 +30,7 @@ class FieldInitializersTest {
     let syntax = new BodySyntax { source: "  x", words: new List<string> {}, tokens: tokens, offset: -1, reason: "" };
     let nodes = new List<Node> {};
     nodes.add(new Node { kind: NodeKind.Atom, token: -1, left: -1, right: -1 });
-    nodes.add(new Node { kind: NodeKind.Field, token: 0, left: 0, right: -1 });
+    nodes.add(new Node { kind: NodeKind.Initializer, token: 0, left: 0, right: -1 });
     nodes.add(new Node { kind: NodeKind.Sequence, token: -1, left: -1, right: 1 });
     let init = new AggregateInit { kind: "Row", isObject: 0, count: 0 };
     let fields = new FieldInitializers { index: 2, init: init, fields: new List<int> {}, cursor: 0, field: -1, tag: -1, row: -1 };

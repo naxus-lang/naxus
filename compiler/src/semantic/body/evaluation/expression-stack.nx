@@ -64,14 +64,18 @@ object ExpressionStack {
           } else { value = operators.atom(tag, syntax.tokenWord(node.token), this.owner, scope, out); }
           if (value < 0) { this.rewind(base); return syntax.fail(nodes, next, operators.message()); }
         } else {
-          if (node.kind == NodeKind.Field) {
-            value = this.field(next, node, nodes, syntax, scope, table, members, operators, out);
+          if (node.kind == NodeKind.Variant) {
+            value = operators.emit(out, syntax.tokenWord(node.token), "variant", node.right, -1);
           } else {
-            let binary = node.kind == NodeKind.Binary;
-            if (node.kind == NodeKind.Shift) { binary = true; }
-            if (node.kind == NodeKind.Index) { binary = true; }
-            if (binary == false) { return this.defer(next, -1); }
-            value = -2;
+            if (node.kind == NodeKind.Field) {
+              value = this.field(next, node, nodes, syntax, scope, table, members, operators, out);
+            } else {
+              let binary = node.kind == NodeKind.Binary;
+              if (node.kind == NodeKind.Shift) { binary = true; }
+              if (node.kind == NodeKind.Index) { binary = true; }
+              if (binary == false) { return this.defer(next, -1); }
+              value = -2;
+            }
           }
         }
         if (value == -2) {
@@ -132,7 +136,11 @@ object ExpressionStack {
       let address = collection.element(frame.left, value, statementStart, nodes, syntax, operators, out);
       if (address < 0) { return -1; }
       if (out[address].op == "map:get") { return address; }
-      return operators.emit(out, out[address].typeName, "load", address, -1);
+      let element = out[address].typeName;
+      if (table.listRow(members, element)) {
+        return operators.emit(out, element, "snapshot", address, -1);
+      }
+      return operators.emit(out, element, "load", address, -1);
     }
     if (parent.kind == NodeKind.Unary) {
       let negative = operators.negate(value, out);

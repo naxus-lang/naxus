@@ -40,6 +40,9 @@ object LocalInitializer {
     if (kind == NodeKind.New) { return request.next(EvaluationAction.Construct, expr, -1); }
     if (kind == NodeKind.NewCall) {
       let ty = syntax.typeName(nodes, nodes[expr].left);
+      if (ty.startsWith("List:")) {
+        if (nodes[expr].right < 0) { return request.next(EvaluationAction.Construct, expr, -1); }
+      }
       let shared = new SharedLocal { index: index, kind: ty };
       if (ty == "Subject$int") {
         if (nodes[index].left >= 0) {

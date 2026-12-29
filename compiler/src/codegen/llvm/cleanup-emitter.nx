@@ -61,8 +61,53 @@ class CleanupEmitter {
     return copy + this.replaceString(slot, "%copy" + id);
   }
 
+  // Each composed type has one null-safe destructor shared by its normal,
+  // error and loop exits. A child invokes its own field cleanup, including
+  // resources whose release functions came from the foreign declaration.
+  ownedFields(fields: List<CheckedValue>, rows: List<string>): string {
+    let definitions = "";
+    let seen = "|";
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      if (fields[i].op.startsWith("owned field:")) {
+        let owner = fields[i].typeName;
+        if (seen.contains("|" + owner + "|") == false) {
+          seen = seen + owner + "|";
+          let code = "";
+          for (let j = i; j < fields.length(); j = j + 1) {
+            let field = fields[j];
+            if (field.typeName == owner) {
+              if (field.op.startsWith("owned field:")) {
+                let kind = field.op.substring(12, field.op.length());
+                let id = this.format.id(field.right);
+                let name = "%child" + id;
+                let load = "%slot" + id + " = getelementptr i64, ptr %owner, i64 " + id + " " + name + " = load ptr, ptr %slot" + id + " ";
+                let release = "";
+                if (kind.startsWith("Object:")) { release = this.dropObject(fields, kind, name); }
+                else {
+                  let element = kind.substring(5, kind.length());
+                  if (element == "string") { release = "call void @naxus_list_string_free(ptr " + name + ") "; }
+                  else {
+                    let drop = "null";
+                    for (let k = 0; k < rows.length(); k = k + 1) {
+                      if (rows[k] == "owned:" + element) { drop = "@drop." + element; }
+                    }
+                    release = "call void @naxus_list_ptr_free(ptr " + name + ", ptr " + drop + ") ";
+                  }
+                }
+                code = load + release + code;
+              }
+            }
+          }
+          definitions = definitions + "define internal void @drop.fields." + this.format.symbol(owner) + "(ptr %owner) { %empty = icmp eq ptr %owner, null br i1 %empty, label %done, label %fields fields: " + code + "br label %done done: ret void } ";
+        }
+      }
+    }
+    return definitions;
+  }
+
   dropObject(fields: List<CheckedValue>, kind: string, name: string): string {
     let code = "";
+    let composed = false;
     for (let j = 0; j < fields.length(); j = j + 1) {
       let op = fields[j].op;
       if (op.startsWith("handle field:")) {
@@ -70,6 +115,9 @@ class CleanupEmitter {
           // Prepend native releases without reordering unrelated fields.
           code = "call void @drop.resource(ptr " + name + ", i64 " + this.format.id(fields[j].right) + ", ptr @" + op.substring(13, op.length()) + ") " + code;
         }
+      }
+      if (op.startsWith("owned field:")) {
+        if (fields[j].typeName == kind) { composed = true; }
       }
       if (fields[j].op == "string field") {
         if (fields[j].typeName == kind) {
@@ -82,6 +130,7 @@ class CleanupEmitter {
         }
       }
     }
+    if (composed) { code = "call void @drop.fields." + this.format.symbol(kind) + "(ptr " + name + ") " + code; }
     return code + "call void @free(ptr " + name + ") ";
   }
 }

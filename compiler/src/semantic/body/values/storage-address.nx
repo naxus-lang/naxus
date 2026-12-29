@@ -25,6 +25,7 @@ object StorageAddress {
     if (slot < 0) { return -1; }
     if (out[slot].op != "address") { return syntax.fail(nodes, index, "expected writable element"); }
     if (out[out[slot].left].typeName.startsWith("List:")) {
+      if (table.listRow(members, out[slot].typeName)) { return syntax.fail(nodes, index, "unsupported owning record address"); }
       if (table.member(members, out[slot].typeName, "$") < 0) {
         let record = false;
         for (let k = table.first(out[slot].typeName); k >= 0; k = table.next(k)) {

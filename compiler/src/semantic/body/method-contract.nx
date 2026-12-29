@@ -62,7 +62,6 @@ object MethodContract {
     if (result == "Map:string") { return 0; }
     if (result.startsWith("List:")) {
       let element = result.substring(5, result.length());
-      if (table.listRow(members, element)) { return this.reject("unsupported list of owning records"); }
       if (table.simple(members, element) == false) { return this.reject("unsupported list result"); }
       return 0;
     }
@@ -99,7 +98,6 @@ object MethodContract {
       if (scope.lookup(param.name) != -1) { return this.reject("duplicate parameter"); }
       if (param.typeName.startsWith("List:")) {
         let element = param.typeName.substring(5, param.typeName.length());
-        if (table.listRow(members, element)) { return this.reject("unsupported list of owning records"); }
         if (table.simple(members, element) == false) { return this.reject("unsupported list parameter " + element); }
       } else {
         let supported = param.typeName.startsWith("Object:");
@@ -200,7 +198,9 @@ object MethodContract {
       let slot = out[result].left;
       if (out[slot].op != "local") { return syntax.fail(nodes, last, "cannot return borrowed object"); }
       let owned = out[slot].left;
-      if (out[owned].op != "object") { return syntax.fail(nodes, last, "expected new local object"); }
+      if (out[owned].op != "object") {
+        if (out[owned].op.startsWith("invoke:") == false) { return syntax.fail(nodes, last, "expected new local object"); }
+      }
       ops.emit(out, resultType, "transfer", owned, -1);
     }
     let collection = resultType.startsWith("List:");
@@ -213,6 +213,7 @@ object MethodContract {
     }
     if (collection) {
       if (out[result].op.startsWith("invoke:")) { ops.emit(out, resultType, "transfer", result, -1); return result; }
+      if (out[result].op == "list") { ops.emit(out, resultType, "transfer", result, -1); return result; }
       if (out[result].op != "load") { return syntax.fail(nodes, last, "expected owned " + label); }
       let slot = out[result].left;
       if (out[slot].op != "local") { return syntax.fail(nodes, last, "cannot return borrowed " + label); }

@@ -56,10 +56,19 @@ function nxJsonStrict(source, schema, readInteger) {
       } while (take(","));
       if (!take("}")) fail(path);
     }
-    fields?.forEach(([key, type], i) => {
+    fields?.forEach(([key, type, child, initial], i) => {
       if (seen.has(key)) return;
-      if (type === "Json:Params") result[i] = null;
-      else fail((path ? path + "." : "") + key);
+      const at = (path ? path + "." : "") + key;
+      if (initial !== undefined) {
+        const input = source, next = pos;
+        source = initial;
+        pos = 0;
+        result[i] = read(at, type, child);
+        if (pos !== initial.length) fail(at);
+        source = input;
+        pos = next;
+      } else if (type === "Json:Params" || type === "Json:Text") result[i] = null;
+      else fail(at);
     });
     return result;
   }

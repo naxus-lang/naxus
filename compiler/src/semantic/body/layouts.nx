@@ -9,10 +9,12 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { Member } from './member.nx';
+import { FieldDefaults } from './field-defaults.nx';
+import { WireDefaults } from './wire-defaults.nx';
 
 // Index fields and variants by declaration order, independent of initializer order.
 class Layouts {
-  constructor(private bindings: NativeBindings, private diagnostics: Diagnostics, private constants: NamespaceConstants, private metadata: RecordMetadata) {}
+  constructor(private bindings: NativeBindings, private diagnostics: Diagnostics, private constants: NamespaceConstants, private metadata: RecordMetadata, private defaults: FieldDefaults, private wireDefaults: WireDefaults) {}
 
   // Emit one description per aggregate with a non-scalar layout, before any method
   // can use it. The field order follows the declaration, not the initializer.
@@ -42,7 +44,15 @@ class Layouts {
                 if (kind == "string") { owned = true; layout = layout + "s"; }
                 else {
                   let code = "i";
-                  if (kind == "List:string") { lists = true; code = "l"; }
+                  if (kind.startsWith("List:")) {
+                    lists = true;
+                    code = "l";
+                    if (kind != "List:string") {
+                      let element = kind.substring(5, kind.length());
+                      code = "P" + element + ";";
+                      if (this.recordKind(members, element) > 0) { code = "L" + element + ";"; }
+                    }
+                  }
                   if (kind.startsWith("Ref:")) { code = "p"; }
                   if (kind == "SliceInt") { code = "v"; }
                   if (kind == "boolean") { code = "b"; }
@@ -52,7 +62,15 @@ class Layouts {
                   if (kind == "i32") { code = "w"; }
                   if (kind == "u32") { code = "w"; }
                   if (this.plain(kind) == false) {
-                    if (this.plainRow(members, kind)) { code = "r" + kind + ";"; }
+                    if (kind.contains(":") == false) {
+                      let nested = this.recordKind(members, kind);
+                      if (nested == 0) { code = "r" + kind + ";"; }
+                      if (nested > 0) {
+                        code = "R" + kind + ";";
+                        owned = true;
+                        if (nested == 2) { lists = true; }
+                      }
+                    }
                   }
                   layout = layout + code;
                 }
@@ -68,7 +86,7 @@ class Layouts {
           if (layout.contains("b")) { inline = true; }
           if (inline) { description = "inline:" + layout; }
           if (owned) { description = "layout:" + layout; }
-          // A move-only layout owns lists. Never lower it as a copyable row.
+          // A list anywhere in the tree requires a move between locals.
           if (lists) { description = "layout:!" + layout; }
           if (description != "") {
             let seen = false;
@@ -177,6 +195,11 @@ class Layouts {
         for (let j = 0; j < members.length(); j = j + 1) {
           if (members[j].owner == record) { if (members[j].name == key) { return false; } }
         }
+        if (item.right >= 0) {
+          let initial = this.wireDefaults.descriptor(g, file, item.right, ty);
+          if (initial == "") { return false; }
+          members.add(new Member { owner: "wire-default:" + record, name: key, typeName: initial, position: pos });
+        }
         members.add(new Member { owner: record, name: key, typeName: ty, position: pos });
         pos = pos + 1;
       }
@@ -283,6 +306,7 @@ class Layouts {
         let payload = "";
         let listField = -1;
         let optional = false;
+        let initializers = new List<Member> {};
         for (let i = 0; i < root; i = i + 1) {
           let item = nodes[i];
           if (item.kind == NodeKind.Optional) {
@@ -315,15 +339,22 @@ class Layouts {
                 kind = payload;
               }
             } else {
-              kind = this.bindings.typeName(source, tokens, nodes, item.left);
+              kind = graph.symbol(binding.target, this.bindings.typeName(source, tokens, nodes, item.left));
               let invalid = false;
               if (kind == "") { invalid = true; }
               if (nodes[item.left].left >= 0) {
                 if (kind.startsWith("Array:u8:") == false) { invalid = true; }
-                if (kind == "List:string") {
+                if (kind.startsWith("List:")) {
                   if (nodes[root].kind == NodeKind.Struct) {
                     if (parameter == "") {
-                      if (root == top) { invalid = false; listField = key.start; }
+                      if (root == top) {
+                        let target = graph.importedFile(binding.target, kind.substring(5, kind.length()));
+                        if (kind == "List:string") { invalid = false; }
+                        if (target >= 0) {
+                          if (graph.nodeAt(target, graph.declarationRoot(target)).kind == NodeKind.Struct) { invalid = false; }
+                        }
+                        listField = key.start;
+                      }
                     }
                   }
                 }
@@ -346,17 +377,47 @@ class Layouts {
             if (parameter != "") {
               if (kind == parameter) { kind = "$"; }
             }
+            if (item.right >= 0) {
+              if (this.defaults.valid(graph, binding.target, item.right, kind) == false) {
+                this.diagnostics.error(graph, binding.target, key.start, "unsupported struct initializer " + name);
+                return false;
+              }
+              initializers.add(new Member { owner: "default-source:" + owner, name: name, typeName: kind, position: binding.target });
+            }
             members.add(new Member { owner: owner, name: name, typeName: kind, position: position });
             position = position + 1;
           }
         }
         if (nodes[root].kind == NodeKind.Struct) {
-          if (listField >= 0) {
-            for (let j = members.length() - position; j < members.length(); j = j + 1) {
-              let ty = members[j].typeName;
-              let valid = this.plain(ty);
-              if (ty == "List:string") { valid = true; }
-              if (ty == "string") { valid = true; }
+          let start = members.length() - position;
+          this.scalarTags(graph, binding.target, members, start);
+          // Native field slots are contiguous. Append default metadata only
+          // after every field, including fields that have no default.
+          for (let j = 0; j < initializers.length(); j = j + 1) { members.add(initializers[j]); }
+          // Resolve nested declarations in their defining module. Register the
+          // complete outer row first, so import order cannot interleave slots.
+          for (let j = start; j < start + position; j = j + 1) {
+            let ty = members[j].typeName;
+            let valid = this.plain(ty);
+            if (ty == "string") { valid = true; }
+            if (ty == "List:string") { valid = true; }
+            if (valid == false) {
+              if (ty.startsWith("List:")) { ty = ty.substring(5, ty.length()); }
+              if (ty == owner) {
+                this.diagnostics.error(graph, binding.target, tokens[nodes[root].token].start, "cyclic struct ownership");
+                return false;
+              }
+              for (let e = graph.firstImport(binding.target); e >= 0; e = graph.nextImport(e)) {
+                let edge = graph.edge(e);
+                if (graph.declaration(edge.declaration).name == ty) {
+                  if (graph.nodeAt(edge.target, graph.declarationRoot(edge.target)).kind == NodeKind.Struct) {
+                    if (this.imported(graph, edge, members) == false) { return false; }
+                    valid = true;
+                  }
+                }
+              }
+            }
+            if (listField >= 0) {
               if (optional) { valid = false; }
               if (valid == false) {
                 this.diagnostics.error(graph, binding.target, listField, "unsupported field in list-bearing struct " + owner);
@@ -364,7 +425,6 @@ class Layouts {
               }
             }
           }
-          this.scalarTags(graph, binding.target, members, members.length() - position);
           // Optional fields are absent from an ordinary row. Do not let a
           // flat wire projection silently discard them.
           if (optional) {
@@ -416,8 +476,24 @@ class Layouts {
       let row = members[k];
       if (row.owner.contains(":") == false) {
         if (row.typeName != "") {
-          if (this.plainRow(members, row.typeName)) {
-            members.add(new Member { owner: "layout:row", name: row.typeName, typeName: "", position: 0 });
+          let target = row.typeName;
+          if (target.startsWith("List:")) { target = target.substring(5, target.length()); }
+          if (this.plain(target) == false) {
+            if (target != "string") {
+              let kind = this.classify(members, target, "|");
+              if (kind == -2) {
+                this.diagnostics.error(graph, file, 0, "cyclic struct ownership");
+                return false;
+              }
+              if (kind >= 0) {
+                members.add(new Member { owner: "layout:row", name: target, typeName: "", position: kind });
+              } else {
+                if (row.typeName.startsWith("List:")) {
+                  this.diagnostics.error(graph, file, 0, "unsupported list element " + target);
+                  return false;
+                }
+              }
+            }
           }
         }
       }
@@ -429,6 +505,41 @@ class Layouts {
       }
     }
     return this.metadata.collect(graph, file, members.length(), members);
+  }
+
+  // Each nested layout records the strongest cleanup it needs. Plain = 0,
+  // text = 1, movable lists = 2. A variant is not a record.
+  recordKind(members: List<Member>, kind: string): int {
+    for (let i = 0; i < members.length(); i = i + 1) {
+      if (members[i].owner == "layout:row") {
+        if (members[i].name == kind) { return members[i].position; }
+      }
+    }
+    return -1;
+  }
+
+  classify(members: List<Member>, kind: string, path: string): int {
+    if (path.contains("|" + kind + "|")) { return -2; }
+    let result = -1;
+    for (let i = 0; i < members.length(); i = i + 1) {
+      if (members[i].owner == kind) {
+        let ty = members[i].typeName;
+        if (ty == "") { return -1; }
+        if (ty.startsWith("payload:")) { return -1; }
+        if (result < 0) { result = 0; }
+        if (this.plain(ty) == false) {
+          let list = ty.startsWith("List:");
+          if (list) { result = 2; ty = ty.substring(5, ty.length()); }
+          if (ty == "string") { if (result < 1) { result = 1; } }
+          else {
+            let nested = this.classify(members, ty, path + kind + "|");
+            if (nested < 0) { return nested; }
+            if (nested > result) { result = nested; }
+          }
+        }
+      }
+    }
+    return result;
   }
 
   plain(kind: string): boolean {

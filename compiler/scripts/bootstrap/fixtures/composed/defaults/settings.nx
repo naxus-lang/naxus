@@ -1,0 +1,4 @@
+struct Settings {
+  limit: int = 20;
+  tags: List<string> = new List<string> { "1", "初" };
+}

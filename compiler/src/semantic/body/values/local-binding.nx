@@ -44,6 +44,8 @@ object LocalBinding {
       if (op.startsWith("c:call:") == false) { return syntax.fail(nodes, index, "cannot copy C resource"); }
     }
     if (table.listRow(members, kind)) {
+      if (op == "snapshot") { return scope.declare(name, ops.emit(out, kind, "local", value, -1), index); }
+      if (op == "pop") { return scope.declare(name, ops.emit(out, kind, "local", value, -1), index); }
       if (op == "json:record") { return scope.bind(name, ops.emit(out, kind, "local", value, -1)); }
       if (op != "insert") {
         if (op.startsWith("invoke:") == false) {

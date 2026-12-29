@@ -1,0 +1,2 @@
+import { Bundle } from './bundle.nx';
+struct Batch { top: Bundle; rows: List<Bundle>; }

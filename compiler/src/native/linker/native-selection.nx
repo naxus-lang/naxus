@@ -75,6 +75,7 @@ class NativeSelection {
       if (op == "file field") { usage.require(NativeFeature.Io); }
       if (op.startsWith("c:call:nx_desktop_")) { usage.require(NativeFeature.Desktop); }
       if (op.startsWith("native:nx_io_")) { usage.require(NativeFeature.Io); }
+      if (op.startsWith("owned field:List:")) { usage.require(NativeFeature.Lists); }
       if (op.startsWith("layout:!")) { usage.require(NativeFeature.Lists); }
       if (op.startsWith("library:") == false) {
         if (values[i].typeName.startsWith("List:")) { usage.require(NativeFeature.Lists); }

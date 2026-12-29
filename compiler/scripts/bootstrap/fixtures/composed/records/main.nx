@@ -1,0 +1,49 @@
+import { Part } from './part.nx';
+import { Bundle } from './bundle.nx';
+import { Batch } from './batch.nx';
+
+class App {
+  make(name: string): Bundle {
+    let entry = new Part { name: name };
+    let result = new Bundle { part: entry, lines: new List<Part> {}, tags: new List<string> {} };
+    result.lines.add(entry);
+    result.tags.add(name);
+    return result;
+  }
+  rows(): List<Batch> {
+    let rows = new List<Batch> {};
+    let first = this.make("甲");
+    let second = this.make("乙");
+    let item = new Batch { top: first, rows: new List<Bundle> {} };
+    item.rows.add(first);
+    item.rows.add(second);
+    rows.add(item);
+    first.tags.add("changed");
+    item.rows[0] = second;
+    rows.add(item);
+    return rows;
+  }
+  read(rows: List<Batch>): Batch { return rows[0]; }
+  run() {
+    let rows = this.rows();
+    let changed = this.read(rows);
+    changed.rows[1] = this.make("丙");
+    changed.top.tags.add("changed");
+    for (let i = 0; i < rows.length(); i = i + 1) {
+      let item = rows[i];
+      console.log(item.top.tags.length());
+      console.log(item.top.part.name);
+      for (let n = 0; n < item.rows.length(); n = n + 1) {
+        let line = item.rows[n];
+        console.log(line.tags[0]);
+        console.log(line.lines[0].name);
+        console.log(line.part.name);
+      }
+    }
+    let last = rows.pop();
+    console.log(last.rows[0].part.name);
+    console.log(changed.rows[1].part.name);
+    console.log(changed.top.tags.length());
+    return 0.0;
+  }
+}

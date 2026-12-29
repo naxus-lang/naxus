@@ -1,0 +1,29 @@
+import { Archive } from './archive.nx';
+import { Ledger } from './ledger.nx';
+import { Step } from './step.nx';
+
+class App {
+  make(title: string, early: boolean): Archive {
+    let book = new Ledger { title: title };
+    let parent = new Archive { child: book, tag: "記録" };
+    let moved = parent;
+    if (early) { moved.append("先"); return moved; }
+    moved.append("一");
+    return moved;
+  }
+  relay(): Archive { let result = this.make("二", true); return result; }
+  run() {
+    let a = this.make("A", false);
+    let b = this.relay();
+    let moved = a;
+    moved.append("三");
+    b.show();
+    moved.show();
+    let steps = new List<Step> {};
+    steps.add(new Step { name: "初" });
+    let c = new Ledger { title: "C", count: 4, steps: steps };
+    console.log(c.first());
+    console.log(c.total());
+    return 0.0;
+  }
+}

@@ -86,6 +86,9 @@ object StatementPlan {
     if (node.kind == NodeKind.Return) {
       let expr = state.early(index, nodes, syntax);
       if (expr < 0) { return this.request.done(-1); }
+      if (state.ownedResult()) {
+        if (nodes[expr].kind == NodeKind.New) { return this.request.next(EvaluationAction.Construct, expr, -1); }
+      }
       return this.request.expr(expr);
     }
     if (node.kind == NodeKind.Throw) { return this.request.next(EvaluationAction.Throw, node.left, -1); }

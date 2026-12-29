@@ -15,7 +15,6 @@ object CollectionAccess {
     let index = this.index;
     let node = nodes[index];
     if (kind.startsWith("List:")) {
-      if (node.right >= 0) { return syntax.fail(nodes, index, "invalid list initializer"); }
       let element = kind.substring(5, kind.length());
       // Nullable mappings have a physical slot for each null bit. The
       // element stride and the list copy/drop functions must use that row.
@@ -28,8 +27,14 @@ object CollectionAccess {
           return ops.emit(out, "List:" + element, "list", size, -1);
         }
       }
-      if (table.listRow(members, element)) { return syntax.fail(nodes, index, "unsupported list of owning records"); }
       let width = table.width(members, element);
+      // A default expression is copied from its declaring module. Its
+      // record may be private there, so use the imported signature layout
+      // without making the name available to user expressions here.
+      if (width < 1) {
+        let typeToken = syntax.token(nodes[node.left].token);
+        if (typeToken.start == typeToken.end) { width = table.width(members, "inferred:" + element); }
+      }
       if (kind == "List:string") { width = 1; }
       if (kind == "List:double") { width = 1; }
       if (kind == "List:boolean") { width = 1; }
@@ -91,6 +96,7 @@ object CollectionAccess {
       if (node.right >= 0) { return syntax.fail(nodes, index, "unexpected arguments"); }
       let element = kind.substring(5, kind.length());
       if (element == "string") { return syntax.fail(nodes, index, "expected value list"); }
+      if (table.listRow(members, element)) { return ops.emit(out, element, "pop", target, -1); }
       for (let j = table.first(element); j >= 0; j = table.next(j)) {
         if (members[j].owner == element) {
           if (members[j].typeName == "string") { return syntax.fail(nodes, index, "unsupported owned pop"); }

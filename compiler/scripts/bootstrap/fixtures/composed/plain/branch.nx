@@ -1,0 +1,2 @@
+import { Leaf } from './leaf.nx';
+struct Branch { point: Leaf; leaves: List<Leaf>; }

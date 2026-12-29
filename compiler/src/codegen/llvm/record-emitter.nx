@@ -1,8 +1,8 @@
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { Numbers } from 'tooling';
 
-// Copyable rows duplicate their strings, even for a source in the same list.
-// A row that owns lists has a destructor but no copy or push routine.
+// Rows move between locals. A collection boundary requires an independent
+// value, including every nested allocation, even for a self-replacement.
 class RecordEmitter {
   constructor(private numbers: Numbers) {}
 
@@ -40,12 +40,51 @@ class RecordEmitter {
     return "store %row." + values[index].typeName + " zeroinitializer, ptr " + this.owner(values, index, operands) + " ";
   }
 
-  definition(name: string, fields: string): string {
+  // A standalone list-bearing local only needs move/drop. Emit copy helpers
+  // when a list or an enclosing value actually requires a snapshot.
+  snapshots(values: List<CheckedValue>, name: string): boolean {
+    let list = "List:" + name;
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].typeName == list) { return true; }
+      if (values[i].op.startsWith("layout:")) {
+        if (values[i].op.contains("R" + name + ";")) { return true; }
+        if (values[i].op.contains("L" + name + ";")) { return true; }
+      }
+    }
+    return false;
+  }
+
+  // Append into a zero-length destination. On failure the enclosing row's
+  // ordinary destructor owns exactly the successfully appended prefix.
+  cloneList(symbol: string, element: string, owned: boolean): string {
+    let length = "ptr";
+    let append = "";
+    if (element == "string") {
+      length = "string";
+      append = "%text = call ptr @naxus_list_string_get_cstr(ptr %source, i64 %i) %added = call i32 @naxus_list_string_push_cstr(ptr %dest, ptr %text) %ok = icmp ne i32 %added, 0 ";
+    } else {
+      let ty = "%row." + element;
+      append = "%p = call ptr @naxus_list_ptr_get(ptr %source, i64 %i) ";
+      if (owned) {
+        append = append + "%item = load " + ty + ", ptr %p %ok = call i1 @push." + element + "(ptr %dest, " + ty + " %item) ";
+      } else {
+        let size = "ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64)";
+        let align = "ptrtoint (ptr getelementptr ({ i8, " + ty + " }, ptr null, i32 0, i32 1) to i64)";
+        append = append + "%added = call i32 @naxus_list_value_push(ptr %dest, ptr %p, i64 " + size + ", i64 " + align + ") %ok = icmp ne i32 %added, 0 ";
+      }
+    }
+    let api = "@naxus_list_" + length;
+    let start = "define internal i1 " + symbol + "(ptr %source, ptr %slot) { entry: %dest = call ptr " + api + "_new() store ptr %dest, ptr %slot %valid = icmp ne ptr %dest, null br i1 %valid, label %begin, label %failed ";
+    let loop = "begin: %n = call i64 " + api + "_len(ptr %source) br label %loop loop: %i = phi i64 [ 0, %begin ], [ %next, %append ] %end = icmp eq i64 %i, %n br i1 %end, label %done, label %append append: ";
+    return start + loop + append + "%next = add i64 %i, 1 br i1 %ok, label %loop, label %failed failed: ret i1 false done: ret i1 true } ";
+  }
+
+  definition(name: string, fields: string, snapshots: boolean): string {
     let ty = "%row." + name;
     let types = "";
     let drop = "";
     let copy = "";
-    let moving = false;
+    let helpers = "";
     let index = 0;
     for (let i = 0; i < fields.length(); i = i + 1) {
       let id = this.numbers.decimal(index);
@@ -60,42 +99,71 @@ class RecordEmitter {
         copy = copy + "%ok" + id + " = icmp ne ptr %dup" + id + ", null br i1 %ok" + id + ", label %next" + id + ", label %rollback next" + id + ": ";
       } else {
         let field = "i64";
-        if (fields.codePointAt(i) == 108) {
-          moving = true;
-          field = "ptr";
-          drop = address + "%old" + id + " = load ptr, ptr %slot" + id + " call void @naxus_list_string_free(ptr %old" + id + ") " + drop;
+        let tag = fields.codePointAt(i);
+        // l = string list, P = list of plain rows, L = list of owned rows.
+        if ("lPL".contains(fields.substring(i, i + 1))) {
+          let element = "string";
+          let release = "@naxus_list_string_free(ptr %old" + id + ")";
+          if (tag != 108) {
+            let start = i + 1;
+            for (; fields.codePointAt(i) != 59; i = i + 1) {}
+            element = fields.substring(start, i);
+            let callback = "null";
+            if (tag == 76) { callback = "@drop." + element; }
+            release = "@naxus_list_ptr_free(ptr %old" + id + ", ptr " + callback + ")";
+          }
+          types = types + "ptr";
+          drop = address + "%old" + id + " = load ptr, ptr %slot" + id + " call void " + release + " " + drop;
+          if (snapshots) {
+            let symbol = "@clone." + name + "." + id;
+            helpers = helpers + this.cloneList(symbol, element, tag == 76);
+            copy = copy + "%ok" + id + " = call i1 " + symbol + "(ptr %src" + id + ", ptr %slot" + id + ") br i1 %ok" + id + ", label %next" + id + ", label %rollback next" + id + ": ";
+          }
+        } else {
+          if (tag == 82) {
+            let start = i + 1;
+            for (; fields.codePointAt(i) != 59; i = i + 1) {}
+            let nested = fields.substring(start, i);
+            field = "%row." + nested;
+            types = types + field;
+            drop = address + "call void @drop." + nested + "(ptr %slot" + id + ") " + drop;
+            copy = copy + "%ptr" + id + " = call ptr @copy." + nested + "(" + field + " %src" + id + ") %ok" + id + " = icmp ne ptr %ptr" + id + ", null br i1 %ok" + id + ", label %next" + id + ", label %rollback next" + id + ": ";
+            copy = copy + "%data" + id + " = load " + field + ", ptr %ptr" + id + " store " + field + " %data" + id + ", ptr %slot" + id + " call void @free(ptr %ptr" + id + ") ";
+          } else {
+            if (fields.codePointAt(i) == 112) { field = "ptr"; }
+            if (fields.codePointAt(i) == 118) { field = "{ ptr, i64 }"; }
+            if (fields.codePointAt(i) == 102) { field = "float"; }
+            if (fields.codePointAt(i) == 99) { field = "i8"; }
+            if (fields.codePointAt(i) == 119) { field = "i32"; }
+            if (fields.codePointAt(i) == 100) { field = "double"; }
+            if (fields.codePointAt(i) == 98) { field = "i1"; }
+            if (fields.codePointAt(i) == 122) {
+              let at = i + 1;
+              for (; fields.codePointAt(i) != 59; i = i + 1) {}
+              field = "[0 x <" + fields.substring(at, i) + " x i8>]";
+            }
+            if (fields.codePointAt(i) == 114) {
+              let begin = i + 1;
+              for (; fields.codePointAt(i) != 59; i = i + 1) {}
+              field = "%row." + fields.substring(begin, i);
+            }
+            if (fields.codePointAt(i) == 97) {
+              let start = i + 1;
+              for (; fields.codePointAt(i) != 59; i = i + 1) {}
+              field = "[" + fields.substring(start, i) + " x i8]";
+            }
+            types = types + field;
+            copy = copy + "store " + field + " %src" + id + ", ptr %slot" + id + " ";
+          }
         }
-        if (fields.codePointAt(i) == 112) { field = "ptr"; }
-        if (fields.codePointAt(i) == 118) { field = "{ ptr, i64 }"; }
-        if (fields.codePointAt(i) == 102) { field = "float"; }
-        if (fields.codePointAt(i) == 99) { field = "i8"; }
-        if (fields.codePointAt(i) == 119) { field = "i32"; }
-        if (fields.codePointAt(i) == 100) { field = "double"; }
-        if (fields.codePointAt(i) == 98) { field = "i1"; }
-        if (fields.codePointAt(i) == 122) {
-          let at = i + 1;
-          for (; fields.codePointAt(i) != 59; i = i + 1) {}
-          field = "[0 x <" + fields.substring(at, i) + " x i8>]";
-        }
-        if (fields.codePointAt(i) == 114) {
-          let begin = i + 1;
-          for (; fields.codePointAt(i) != 59; i = i + 1) {}
-          field = "%row." + fields.substring(begin, i);
-        }
-        if (fields.codePointAt(i) == 97) {
-          let start = i + 1;
-          for (; fields.codePointAt(i) != 59; i = i + 1) {}
-          field = "[" + fields.substring(start, i) + " x i8]";
-        }
-        types = types + field;
-        copy = copy + "store " + field + " %src" + id + ", ptr %slot" + id + " ";
       }
     }
     let result = ty + " = type { " + types + " } ";
     if (drop == "") { return result; }
     // Keeping the drop out of line also bounds live fields at error joins.
     result = result + "define internal void @drop." + name + "(ptr %row) noinline { " + drop + "ret void } ";
-    if (moving) { return result; }
+    if (snapshots == false) { return result; }
+    result = result + helpers;
     // Clear all fields first so rollback can use the normal drop operation.
     result = result + "define internal ptr @copy." + name + "(" + ty + " %source) { ";
     result = result + "%row = call ptr @malloc(i64 ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64)) ";

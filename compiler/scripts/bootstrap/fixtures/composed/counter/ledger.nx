@@ -1,0 +1,15 @@
+import { Step } from './step.nx';
+
+object Ledger {
+  private steps: List<Step> = new List<Step>();
+  private count: int = 0;
+  private title: string;
+
+  record(name: string): void {
+    this.steps.add(new Step { name: name });
+    this.count = this.count + 1;
+  }
+  size(): int { return this.steps.length(); }
+  total(): int { return this.count; }
+  first(): string { return this.title + this.steps[0].name; }
+}

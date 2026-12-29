@@ -28,7 +28,7 @@ class AggregateInitTest {
     let nodes = new List<Node> {};
     let fields = new List<int> {};
     for (let j = 0; j < 3; j = j + 1) {
-      nodes.add(new Node { kind: NodeKind.Atom, token: j, left: -1, right: -1 });
+      nodes.add(new Node { kind: NodeKind.Initializer, token: j, left: -1, right: -1 });
       fields.add(2 - j);
     }
     let init = new AggregateInit { kind: "Pair", isObject: 0, count: 2 };

@@ -119,7 +119,9 @@ object MethodBody {
   returnValue(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, first: int, out: List<CheckedValue>): int {
     let node = nodes[index];
     if (node.kind == NodeKind.New) {
-      if (this.eval.result().startsWith("Object:")) { return this.eval.construct(nodes, syntax, members, index, out); }
+      let kind = this.eval.result();
+      if (kind.startsWith("Object:")) { return this.eval.construct(nodes, syntax, members, index, out); }
+      if (kind.startsWith("List:")) { return this.eval.construct(nodes, syntax, members, index, out); }
     }
     if (syntax.message() != "") { return -1; }
     if (first >= 0) {

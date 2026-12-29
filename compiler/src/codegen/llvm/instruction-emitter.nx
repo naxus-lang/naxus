@@ -353,9 +353,18 @@ class InstructionEmitter {
       let previous = "%prior" + id + " = load ptr, ptr %owned" + id + " call void @naxus_list_ptr_free(ptr %prior" + id + ", ptr @drop." + row + ") ";
       return previous + assign + "call ptr @decode." + id + "(ptr " + a + ") store ptr " + name + ", ptr %owned" + id + " ";
     }
+    if (op == "snapshot") {
+      let slot = "%resultRow" + id;
+      let load = "%source" + id + " = load " + kind + ", ptr " + a + " ";
+      return load + this.cleanup.storeRecord(slot, "%source" + id, id, v.typeName) + assign + "load " + kind + ", ptr " + slot + " ";
+    }
     if (op == "pop") {
       let pop = "%pop" + id + " = call ptr @naxus_list_ptr_pop(ptr " + a + ") %ok" + id + " = icmp ne ptr %pop" + id + ", null" + this.cleanup.guard(id, "trap");
-      return pop + assign + "load " + kind + ", ptr %pop" + id + " call void @free(ptr %pop" + id + ") ";
+      let take = pop + assign + "load " + kind + ", ptr %pop" + id + " call void @free(ptr %pop" + id + ") ";
+      if (this.records.moves(rows, v.typeName)) {
+        take = take + "call void @drop." + v.typeName + "(ptr %resultRow" + id + ") store " + kind + " " + name + ", ptr %resultRow" + id + " ";
+      }
+      return take;
     }
     if (op.startsWith("map:")) { return this.services.mapping(values, rows, operands, v, id, name, op, a, assign, source, kind); }
     if (op.startsWith("kv:")) { return this.services.mapping(values, rows, operands, v, id, name, op, a, assign, source, kind); }
@@ -452,7 +461,8 @@ class InstructionEmitter {
         let address = slot + " = getelementptr " + kind + ", ptr " + row + ", i32 0, i32 " + this.format.id(field.right) + " ";
         let store = "store " + this.format.typeName(ty, rows) + " " + b + ", ptr " + slot + " ";
         if (ty == "string") { store = this.cleanup.storeString(slot, b, id); }
-        if (ty == "List:string") { store = store + "store ptr null, ptr %owned" + this.format.id(v.right) + " "; }
+        if (ty.startsWith("List:")) { store = store + "store ptr null, ptr %owned" + this.format.id(v.right) + " "; }
+        if (this.records.owns(rows, ty)) { store = this.cleanup.storeRecord(slot, b, id, ty); }
         return address + store + assign + "load " + kind + ", ptr " + row + " ";
       }
       if (ty.startsWith("Array:")) {

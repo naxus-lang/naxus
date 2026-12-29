@@ -188,9 +188,20 @@ object ParseSession {
         this.expect(tokens, TokenKind.Colon);
         child = this.typeRef(tokens, nodes);
       }
+      let initial = -1;
+      let data = kind == NodeKind.Property;
+      if (kind == NodeKind.Optional) { data = true; }
+      if (data) {
+        if (spread == false) {
+          if (tokens[this.pos].kind == TokenKind.Equal) {
+            this.pos = this.pos + 1;
+            initial = this.expression(tokens, nodes);
+          }
+        }
+      }
       this.expect(tokens, TokenKind.Semi);
       if (spread) { kind = NodeKind.Spread; }
-      let member = this.append(nodes, kind, key, child, -1);
+      let member = this.append(nodes, kind, key, child, initial);
       members = this.append(nodes, NodeKind.Sequence, -1, members, member);
     }
     if (isEnum) {
@@ -923,10 +934,18 @@ object ParseSession {
           let expr = this.expression(tokens, nodes);
           item = this.append(nodes, NodeKind.Spread, dot, expr, -1);
         } else {
-          let key = this.name(tokens);
-          this.expect(tokens, TokenKind.Colon);
-          let value = this.expression(tokens, nodes);
-          item = this.append(nodes, NodeKind.Initializer, key, value, -1);
+          let field = false;
+          if (this.isName(tokens[this.pos].kind)) { field = tokens[this.pos + 1].kind == TokenKind.Colon; }
+          if (field) {
+            let key = this.name(tokens);
+            this.expect(tokens, TokenKind.Colon);
+            let value = this.expression(tokens, nodes);
+            item = this.append(nodes, NodeKind.Initializer, key, value, -1);
+          } else {
+            let start = this.pos;
+            let element = this.expression(tokens, nodes);
+            item = this.append(nodes, NodeKind.Arguments, start, element, -1);
+          }
         }
       }
       members = this.append(nodes, NodeKind.Sequence, -1, members, item);

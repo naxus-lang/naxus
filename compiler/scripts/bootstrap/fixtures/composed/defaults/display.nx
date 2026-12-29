@@ -1,0 +1,7 @@
+import { Text } from './text.nx';
+import { Mode } from './mode.nx';
+
+struct Display {
+  label: string = Text.Name;
+  mode: Mode = Mode.Long;
+}

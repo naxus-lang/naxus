@@ -15,6 +15,14 @@ object BodySyntax {
 
   token(index: int): Token { return this.tokens[index]; }
 
+  literalToken(tag: TokenKind, spelling: string): int {
+    let count = this.tokens.length();
+    for (let i = this.words.length(); i < count; i = i + 1) { this.words.add(this.tokenWord(i)); }
+    this.words.add(spelling);
+    this.tokens.add(new Token { kind: tag, start: 0, end: 0 });
+    return count;
+  }
+
   message(): string { return this.reason; }
   location(): int { return this.offset; }
 

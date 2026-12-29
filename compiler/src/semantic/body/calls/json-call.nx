@@ -31,7 +31,7 @@ object JsonCall {
     return syntax.fail(nodes, index, "expected preceding decode");
   }
 
-  // Only declared identifiers and checked type names enter the descriptor.
+  // The fourth element, when present, is a quoted, checked JSON value.
   schema(kind: string, members: List<Member>): string {
     let fields = "";
     for (let i = 0; i < members.length(); i = i + 1) {
@@ -42,7 +42,11 @@ object JsonCall {
         if (ty.startsWith("Wire:")) { child = this.schema(ty, members); }
         if (ty.startsWith("List:Wire:")) { child = this.schema(ty.substring(5, ty.length()), members); }
         if (fields != "") { fields = fields + ","; }
-        fields = fields + '["' + field.name + '","' + ty + '",' + child + "]";
+        let initial = "";
+        if (i > 0) {
+          if (members[i - 1].owner == "wire-default:" + kind) { initial = "," + members[i - 1].typeName; }
+        }
+        fields = fields + '["' + field.name + '","' + ty + '",' + child + initial + "]";
       }
     }
     return "[" + fields + "]";

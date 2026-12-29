@@ -76,10 +76,13 @@ def exercise(cli, root):
     shutil.copyfile(workspace / ".naxus/out/catalog/release/catalog.nxi.ll", library)
     store = lib / "src/store.nx"
     source = store.read_text()
+    store.write_text(source.rstrip()[:-1] + "shelves(): List<Shelf> { return new List<Shelf> {}; }\n}\n")
+    run(lib, cli, "check")
+    run(lib, cli, "build")
     for change, error in [
         ("bad(m: Map<string, int>): Map<string, int> { return m; }", "expected new local map"),
         ("bad(xs: List<string>): List<string> { return xs; }", "expected new local list"),
-        ("bad(): List<Shelf> { return new List<Shelf> {}; }", "unsupported list of owning records"),
+        ("bad(xs: List<Shelf>): List<Shelf> { return xs; }", "expected new local list"),
     ]:
         store.write_text(source.rstrip()[:-1] + change + "\n}\n")
         run(lib, cli, "check", error=error)

@@ -1,0 +1,6 @@
+import { Branch } from './branch.nx';
+object Grove {
+  private rows: List<Branch> = new List<Branch>();
+  push(row: Branch): void { this.rows.add(row); }
+  first(): Branch { return this.rows[0]; }
+}

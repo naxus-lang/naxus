@@ -1,0 +1,23 @@
+import { Settings } from './settings.nx';
+import { Editor } from './editor.nx';
+import { Display } from './display.nx';
+
+class App {
+  make(): Editor { return new Editor {}; }
+
+  run() {
+    let a = new Settings {};
+    let b = new Settings { limit: 0 };
+    let c = new Settings { tags: new List<string>() };
+    a.tags.add("2");
+    console.log(a.limit, a.tags[1], a.tags.length());
+    console.log(b.limit, b.tags.length(), c.tags.length());
+    let left = this.make();
+    let right = this.make();
+    left.add("B");
+    console.log(left.total(), right.total());
+    let display = new Display {};
+    console.log(display.label);
+    return 0.0;
+  }
+}

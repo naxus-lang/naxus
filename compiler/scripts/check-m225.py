@@ -10,6 +10,7 @@ import re
 
 from split_build import ROOT, Builder, clang_path, runtime_links
 from standalone import BOARD
+from deadline_cases import check_deadlines
 
 compiler = ROOT / "target/debug/naxus"
 
@@ -66,6 +67,7 @@ with TemporaryDirectory(dir=ROOT/"target") as tmp:
     run([clang_path(),"-O2",ROOT/"scripts/test-reactor.c",ROOT/"runtime/naxus_core.c",
          "-lm","-pthread","-o",exe],check=True)
     run([exe],check=True,timeout=10,cwd=d)
+    check_deadlines(d, compile_case, ir)
     clock = ROOT/"examples/async-clock"
     source = (clock/"main.nx").read_text()
     compile_case(source, "--entry", "baremetal", reject="禁止")

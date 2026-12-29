@@ -157,7 +157,7 @@ impl Lower<'_> {
                     return Ok(());
                 }
                 if matches!(&v,Expr::Call{callee,..} if callee=="#controller") {
-                    let id = self.save(out, event(7, vec![]), None);
+                    let id = self.save(out, controller(), None);
                     env.controllers.insert(name.clone());
                     env.signals.insert(name, id);
                     return Ok(());
@@ -293,7 +293,7 @@ impl Lower<'_> {
                     }
                     let job = self.prepare(job, env, out)?;
                     if spawn && env.cancellable.contains(&name) {
-                        let id = self.save(out, event(7, vec![]), None);
+                        let id = self.save(out, controller(), None);
                         env.signals.insert(name.clone(), id);
                     }
                     env.pending.push((name, job, spawn));

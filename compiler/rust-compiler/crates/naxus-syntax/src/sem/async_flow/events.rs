@@ -1,4 +1,12 @@
 use super::*;
+
+// Registration input only. Negative event results still signal failure.
+const NO_DEADLINE: i64 = -1;
+
+pub(super) fn controller() -> Expr {
+    event(7, vec![Expr::Int(0), Expr::Int(NO_DEADLINE)])
+}
+
 pub(super) fn stateless(m: &MethodDecl) -> bool {
     let mut stateful = false;
     crate::visit::walk_stmts(&m.body.stmts, &mut |e| stateful |= matches!(e, Expr::This));
@@ -49,7 +57,11 @@ impl Lower<'_> {
         strings: Vec<Expr>,
         out: &mut Vec<Stmt>,
     ) -> Expr {
-        let mut args = vec![x, self.limit.clone().unwrap_or(Expr::Int(0)), signal];
+        let mut args = vec![
+            x,
+            self.limit.clone().unwrap_or(Expr::Int(NO_DEADLINE)),
+            signal,
+        ];
         args.extend(strings);
         let id = self.save(out, event(op, args), None);
         out.push(Stmt::For {

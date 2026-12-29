@@ -94,7 +94,7 @@ static int64_t now(void) {
 }
 static int64_t deadline(int64_t ms) {
   int64_t t = now();
-  if (ms < 0 || ms > (INT64_MAX - t) / 1000000)
+  if (t < 0 || ms < 0 || ms > (INT64_MAX - t) / 1000000)
     return -13;
   return t + ms * 1000000;
 }
@@ -134,7 +134,7 @@ static void sift_timer(size_t i, Job *j) {
   put_timer(i, j);
 }
 static int arm(Job *j) {
-  if (!j->deadline)
+  if (j->deadline == NX_ASYNC_NO_DEADLINE)
     return 0;
   if (loop.used == loop.capacity) {
     if (loop.capacity > SIZE_MAX / sizeof(Job *) / 2 - 1)
@@ -431,7 +431,8 @@ static int submit(Job *j) {
 static int plain_timer(Job *j) {
   // A separate timeout or signal can set aborted between park and unpark.
   // Only count timers whose classification stays stable during polling.
-  return j->op == 1 && !j->limit && !j->signal && !j->aborted;
+  return j->op == 1 && j->limit == NX_ASYNC_NO_DEADLINE &&
+         !j->signal && !j->aborted;
 }
 static void unpark(Job *j) {
   if (!j->queue)
@@ -495,7 +496,7 @@ static void socket_io(Job *j) {
 }
 // Rebuild the wait set from live registrations. No pointer survives a wait.
 // Always check completion both before registration and after returning.
-static int wait_io(int64_t ns, Job *self, const void *queue) {
+static int wait_io(int64_t ns, int timed, Job *self, const void *queue) {
 #ifdef __APPLE__
   int k = kqueue();
 #else
@@ -531,11 +532,11 @@ static int wait_io(int64_t ns, Job *self, const void *queue) {
 #ifdef __APPLE__
   struct kevent out;
   struct timespec t = {ns / 1000000000, ns % 1000000000};
-  rc = kevent(k, NULL, 0, &out, 1, ns == INT64_MAX ? NULL : &t);
+  rc = kevent(k, NULL, 0, &out, 1, timed ? &t : NULL);
 #else
   struct epoll_event out;
   rc = epoll_wait(k, &out, 1,
-                  ns == INT64_MAX           ? -1
+                  !timed                    ? -1
                   : ns / 1000000 >= INT_MAX ? INT_MAX
                                             : (int)((ns + 999999) / 1000000));
 #endif
@@ -603,6 +604,14 @@ static int wait_workers(Job *self, const void *queue, int mixed) {
   pthread_mutex_unlock(&loop.lock);
   return mixed;
 }
+static int timed_out(const Job *j, int64_t t) {
+  if (j->op == 1)
+    return nx_async_timeout_first(j->limit, j->due) && t >= j->limit;
+  // A published I/O result can win a tie, even if it finished at zero.
+  if (j->limit == NX_ASYNC_NO_DEADLINE)
+    return 0;
+  return j->done ? j->finished > j->limit : t >= j->limit;
+}
 static int pending(Job *self, const void *queue, int64_t live) {
   for (;;) {
 #ifdef NX_WEB
@@ -610,7 +619,7 @@ static int pending(Job *self, const void *queue, int64_t live) {
     if (cancelled) return -cancelled;
 #endif
     int count = 0, ready = 0, io = 0, workers = 0;
-    int64_t t = now(), next = INT64_MAX;
+    int64_t t = now();
     for (Job *j = loop.list; j; j = j->next) {
       if (j->op > 6 || (self ? self != j : j->queue != queue))
         continue;
@@ -627,20 +636,18 @@ static int pending(Job *self, const void *queue, int64_t live) {
           }
 #endif
         } else {
-          if (j->limit && t >= j->limit)
+          if (j->limit != NX_ASYNC_NO_DEADLINE && t >= j->limit)
             disarm(j);
           workers = 1;
           continue;
         }
       }
-      int64_t completed = j->finished ? j->finished : t;
-      if (j->limit && completed >= j->limit && !j->aborted &&
-          (j->op != 1 || j->limit <= j->due))
+      if (!j->aborted && timed_out(j, t))
         j->aborted = 11;
       if (signal && signal->aborted &&
-          (!j->finished || signal->finished < j->finished) &&
+          (!j->done || signal->finished < j->finished) &&
           (j->op != 1 || signal->finished < j->due) &&
-          (!j->limit || signal->finished < j->limit))
+          (j->limit == NX_ASYNC_NO_DEADLINE || signal->finished < j->limit))
         j->aborted = 12;
       if (j->aborted) {
         j->done = 1;
@@ -674,20 +681,21 @@ static int pending(Job *self, const void *queue, int64_t live) {
       return 0;
     if (ready || count < live)
       return 1;
+    Job *next = NULL;
     if (loop.used) {
       // Nested executors may own earlier deadlines. Only wait on this queue.
       Job *first = loop.timers[1];
       if (self ? self == first : first->queue == queue)
-        next = first->deadline;
+        next = first;
       else
         for (size_t k = 1; k <= loop.used; k++) {
           Job *entry = loop.timers[k];
           if ((self ? self == entry : entry->queue == queue) &&
-              entry->deadline < next)
-            next = entry->deadline;
+              (!next || entry->deadline < next->deadline))
+            next = entry;
         }
     }
-    int64_t ns = next == INT64_MAX ? INT64_MAX : next - now();
+    int64_t ns = next ? next->deadline - now() : INT64_MAX;
     if (ns <= 0)
       continue;
 #ifdef NX_WEB
@@ -700,14 +708,14 @@ static int pending(Job *self, const void *queue, int64_t live) {
     }
 #endif
     if (NX_ASYNC_FILES && workers) {
-      int armed = wait_workers(self, queue, io || ns != INT64_MAX);
+      int armed = wait_workers(self, queue, io || next);
       if (armed < 0)
         return -13;
       if (!armed)
         continue;
     }
     if (NX_ASYNC_IO && (io || workers)) {
-      if (wait_io(ns, self, queue) < 0)
+      if (wait_io(ns, next != NULL, self, queue) < 0)
         return -13;
     } else {
       wait_timer(ns);
@@ -755,7 +763,9 @@ int64_t nx_async_cmd(void *scope, int op, int64_t x, int64_t y, int64_t z,
   if (op == 8)
     return deadline(x);
   if (op == 18)
-    return now() >= x ? -11 : 0;
+    return x < 0 ? -13 : now() >= x ? -11 : 0;
+  if (op >= 1 && op <= 7 && y < NX_ASYNC_NO_DEADLINE)
+    return -13;
   // Keep the descriptor and stdio buffer between pulls, never the line.
   if (NX_ASYNC_LINES && op == 4 && x) {
     Job *j = find(x);
@@ -772,7 +782,7 @@ int64_t nx_async_cmd(void *scope, int op, int64_t x, int64_t y, int64_t z,
         j->finished = now();
         j->done = 1;
         j->buffered = 1;
-        if (j->limit && j->finished >= j->limit)
+        if (timed_out(j, j->finished))
           j->status = 11;
         return j->id;
       }
@@ -805,21 +815,22 @@ int64_t nx_async_cmd(void *scope, int op, int64_t x, int64_t y, int64_t z,
     if (z && (!sig || sig->op != 7))
       return registration_error(j, 12);
     if (sig && sig->aborted) {
-      j->status = 12;
+      j->aborted = j->status = 12;
       j->done = 1;
       return j->id;
     }
-    if (y && y <= now()) {
-      j->status = 11;
-      j->done = 1;
-      return j->id;
-    }
+    j->deadline = y;
     if (op == 1) {
       j->due = deadline(x);
       if (j->due < 0)
         return registration_error(j, 13);
+      if (!nx_async_timeout_first(y, j->due))
+        j->deadline = j->due;
+    } else if (y != NX_ASYNC_NO_DEADLINE && y <= now()) {
+      j->status = 11;
+      j->done = 1;
+      return j->id;
     }
-    j->deadline = op == 1 && (!y || j->due < y) ? j->due : y;
     if (arm(j))
       return registration_error(j, 5);
     if (NX_ASYNC_FILES && op >= 2 && op <= 4) {

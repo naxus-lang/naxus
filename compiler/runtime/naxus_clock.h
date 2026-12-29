@@ -1,7 +1,8 @@
 // Single-executor, freestanding timer driver. Include in exactly one host C
-// file. The host provides a monotonic millisecond clock and a blocking
-// wait-until.
+// file. The host provides a nonnegative monotonic millisecond clock and
+// a blocking wait-until.
 #pragma once
+#include "naxus_async.h"
 #include <stddef.h>
 #include <stdint.h>
 #ifndef NX_CLOCK_CAPACITY
@@ -30,12 +31,12 @@ static void update_alarm(NxAlarm *a) {
   int64_t t = nx_clock_ms();
   if (a->discard || (s && s->cancelled))
     a->error = -12;
-  else if (a->limit && a->limit <= a->due && t >= a->limit)
+  else if (nx_async_timeout_first(a->limit, a->due) && t >= a->limit)
     a->error = -11;
   a->ready = a->error || t >= a->due;
 }
 static int64_t next_alarm(NxAlarm *a) {
-  return a->limit && a->limit < a->due ? a->limit : a->due;
+  return nx_async_timeout_first(a->limit, a->due) ? a->limit : a->due;
 }
 int64_t nx_async_cmd(void *scope, int op, int64_t x, int64_t y, int64_t z,
                      const void *p, const void *q) {
@@ -54,13 +55,15 @@ int64_t nx_async_cmd(void *scope, int op, int64_t x, int64_t y, int64_t z,
     return 0;
   }
   if (op == 18)
-    return nx_clock_ms() >= x ? -11 : 0;
+    return x < 0 ? -13 : nx_clock_ms() >= x ? -11 : 0;
   if (op == 1 || op == 7 || op == 8) {
     int64_t t = nx_clock_ms();
-    if (x < 0 || x > INT64_MAX - t)
+    if (t < 0 || x < 0 || x > INT64_MAX - t)
       return -13;
     if (op == 8)
-      return x + t ? x + t : 1;
+      return x + t;
+    if (y < NX_ASYNC_NO_DEADLINE)
+      return -13;
     for (int i = 0; i < NX_CLOCK_CAPACITY; i++)
       if (!alarms[i].id) {
         NxAlarm *a = &alarms[i];
@@ -100,6 +103,9 @@ int64_t nx_async_cmd(void *scope, int op, int64_t x, int64_t y, int64_t z,
     }
     return 0;
   case 12:
+    // Failed awaits unwind without issuing op 16, including allSettled.
+    if (a->error)
+      a->id = 0;
     return a->error;
   case 16:
     a->id = 0;

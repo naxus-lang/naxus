@@ -69,7 +69,7 @@ static void mixed_io(void) {
   assert(!pthread_create(&thread, NULL, feed, path));
   NaxusString input = {path, strlen(path)};
   int32_t q[3], tail = 0, live = 2;
-  int64_t file = call(4, 0, 0, 0, &input);
+  int64_t file = call(4, 0, NX_ASYNC_NO_DEADLINE, 0, &input);
   int64_t blocked = call(5, pair[0], deadline(3000), 0, NULL);
   assert(file > 0 && blocked > 0);
   assert(call(11, file, 0, 0, q) == 1 && call(11, blocked, 1, 0, q) == 1);
@@ -94,7 +94,7 @@ static void buffered_lines(void) {
   int32_t q[3], tail = 0, live = 1;
   int64_t id = 0;
   for (int i = 0; i < 2; i++) {
-    id = call(4, id, 0, 0, &input);
+    id = call(4, id, NX_ASYNC_NO_DEADLINE, 0, &input);
     assert(id > 0 && call(11, id, 1, 0, q) == 1);
     nx_async_wake(q, &tail, &live, NULL, 3, 0);
     assert(tail == i + 1 && !call(11, id, 1, 0, q));
@@ -110,10 +110,10 @@ static void buffered_lines(void) {
 }
 static void timer_queues(void) {
   int32_t outer[4], inner[4], tail = 0, live = 3;
-  int64_t timer = call(1, 5000, 0, 0, NULL);
+  int64_t timer = call(1, 5000, NX_ASYNC_NO_DEADLINE, 0, NULL);
   assert(timer > 0 && call(11, timer, 2, 0, outer) == 1);
-  int64_t signal = call(7, 0, 0, 0, NULL);
-  int64_t cancelled = call(1, 5000, 0, signal, NULL);
+  int64_t signal = call(7, 0, NX_ASYNC_NO_DEADLINE, 0, NULL);
+  int64_t cancelled = call(1, 5000, NX_ASYNC_NO_DEADLINE, signal, NULL);
   assert(cancelled > 0 && call(11, cancelled, 1, 0, inner) == 1);
   assert(!call(9, signal, 0, 0, NULL));
   nx_async_wake(inner, &tail, &live, NULL, 4, 0);
@@ -135,7 +135,7 @@ static void timer_queues(void) {
   assert(tail == 1 && !loop.simple && !loop.parked);
   assert(call(12, short_limit, 0, 0, NULL) == -11);
   assert(!call(99, 0, 0, 0, NULL));
-  assert(call(1, -1, 0, 0, NULL) == -13 && !loop.list);
+  assert(call(1, -1, NX_ASYNC_NO_DEADLINE, 0, NULL) == -13 && !loop.list);
 }
 
 static void worker_lifetime(void) {
@@ -144,16 +144,16 @@ static void worker_lifetime(void) {
   timer_queues();
   assert(!starts && !loop.started);
   deny_create = 1;
-  assert(call(2, 0, 0, 0, &path) == -13 && !loop.list && !loop.started);
+  assert(call(2, 0, NX_ASYNC_NO_DEADLINE, 0, &path) == -13 && !loop.list && !loop.started);
   deny_create = 0;
   // Hold the first worker while queuing to force overlap, even on fast disks.
   pthread_mutex_lock(&gate);
-  assert(call(2, 0, 0, 0, &path) > 0 && starts == 1);
+  assert(call(2, 0, NX_ASYNC_NO_DEADLINE, 0, &path) > 0 && starts == 1);
   deny_create = 1;
-  assert(call(2, 0, 0, 0, &path) > 0 && starts == 1);
+  assert(call(2, 0, NX_ASYNC_NO_DEADLINE, 0, &path) > 0 && starts == 1);
   deny_create = 0;
   for (int i = 0; i < 8; i++)
-    assert(call(2, 0, 0, 0, &path) > 0);
+    assert(call(2, 0, NX_ASYNC_NO_DEADLINE, 0, &path) > 0);
   assert(starts == 4);
   pthread_mutex_unlock(&gate);
   assert(!call(99, 0, 0, 0, NULL)); // discard in-flight reads
@@ -177,7 +177,7 @@ int main(void) {
   clock_t cpu = clock();
   int64_t start = now();
   for (int i = 0; i < 101; i++) {
-    int64_t id = call(1, 1, 0, 0, NULL);
+    int64_t id = call(1, 1, NX_ASYNC_NO_DEADLINE, 0, NULL);
     assert(id > 0);
     int64_t due = find(id)->due;
     assert(!call(11, id, 0, 0, NULL));
@@ -193,7 +193,7 @@ int main(void) {
          "us wall=%.3fms cpu=%.3fms\n",
          skew[50] / 1000, skew[95] / 1000, skew[99] / 1000, wall, cpu_ms);
   for (int i = 0; i < 1024; i++) {
-    int64_t id = call(1, 3000 + (17 * i) % 31, 0, 0, NULL);
+    int64_t id = call(1, 3000 + (17 * i) % 31, NX_ASYNC_NO_DEADLINE, 0, NULL);
     assert(id > 0);
   }
   assert(loop.used == 1024);
@@ -214,7 +214,7 @@ int main(void) {
       assert(write(pair[1], "ab", 2) == 2);
     else
       assert(!pthread_create(&thread, NULL, notify, &pair[1]));
-    int64_t id = call(5, pair[0], 0, 0, NULL);
+    int64_t id = call(5, pair[0], NX_ASYNC_NO_DEADLINE, 0, NULL);
     assert(id > 0 && call(11, id, 1, 0, queue) == 1);
     nx_async_wake(queue, &tail, &live, NULL, 2, 0);
     nx_async_wake(queue, &tail, &live, NULL, 2, 0);

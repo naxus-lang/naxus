@@ -138,6 +138,12 @@ class Checker {
         let body = service[service[i].right].left;
         if (body >= 0) {
           if (service[body].left >= 0) { return true; }
+          // A forwarding method can look trivial while its callee needs
+          // normal lowering, including runtime and external calls.
+          let statement = service[service[body].right];
+          if (statement.kind != NodeKind.Return) { return true; }
+          if (statement.left < 0) { return true; }
+          if (service[statement.left].kind != NodeKind.Atom) { return true; }
         }
       }
     }
@@ -224,7 +230,7 @@ class Checker {
             if (this.needsLowering(tokens, nodes, first.left)) { useBody = true; }
           }
           if (nodes[first.left].kind == NodeKind.Invoke) {
-            // Folding away a call also loses its declared dependencies.
+            // Retain calls needed to propagate application-kind limits.
             if (preserveCalls) { useBody = true; }
             else {
               let folded = this.projection.fold(graph, selected, first.left, nodes[body].left);
@@ -292,7 +298,7 @@ class Checker {
           console.log("method jobs", count, "linear plans", plans.length(), "body plans", bodies, "operand steps", operands, "worker limit", workers, "load records", records.length());
         }
       }
-      // Inlining a task before dependency checking erases the callee's contract.
+      // Availability propagation needs the selected callee before task inlining.
       let jobLimit = 16;
       if (preserveCalls) { jobLimit = 0; }
       let signatures = new SignatureIndex {

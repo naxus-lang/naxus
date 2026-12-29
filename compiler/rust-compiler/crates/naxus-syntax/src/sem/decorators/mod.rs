@@ -1,4 +1,4 @@
-//! コンパイル時デコレータ基盤（依存制約は effects で処理）。
+//! コンパイル時デコレータ基盤。
 
 pub(crate) mod class_rules;
 mod compose;
@@ -56,7 +56,6 @@ pub struct DecoratorApplication {
 #[derive(Debug, Clone, Default)]
 pub struct DecoratorArtifacts {
     pub server: Option<String>,
-    pub requirements: HashMap<(String, String), Vec<String>>,
     pub regions: bool,
     pub allocation_errors: bool,
     pub provider_subscriptions: bool,
@@ -414,6 +413,9 @@ fn resolve_application<'a>(
     dec: &Decorator,
     definitions: &'a HashMap<String, DecoratorDefinition>,
 ) -> Result<&'a DecoratorDefinition, String> {
+    if dec.name == "Requires" {
+        return Err("NX2620 remove @Requires (no longer supported)".into());
+    }
     if !dec.paren {
         return Err(format!(
             "デコレータ `@{}` は `@{}(...)` の形で書いてください（`()` 必須）",

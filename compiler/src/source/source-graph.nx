@@ -380,10 +380,7 @@ object SourceGraph {
     return spelling;
   }
 
-  // Only this request's AST is modified. The reusable syntax image keeps
-  // all original attributes, including the dependency contracts.
-  consumeRequirements(file: int): void { this.consumeAttribute(file, "Requires"); }
-
+  // Keep original attributes in the reusable syntax image.
   consumeAttribute(file: int, attribute: string): void {
     let offset = this.nodeStarts[file];
     for (let i = 0; i <= this.lastNode(file); i = i + 1) {

@@ -1,4 +1,4 @@
-import { Requirements } from '../effects/requirements.nx';
+import { NativeBindings } from './native-bindings.nx';
 import { Diagnostic } from '../../diagnostic/diagnostic.nx';
 import { ObjectMethods } from './object-methods.nx';
 import { CheckedBodies } from './checked-bodies.nx';
@@ -13,11 +13,33 @@ import { SourceGraph } from '../../source/source-graph.nx';
 // Check local bodies once, before any choice of distribution format.
 // Re-exports use the defining package's implementation.
 class ModuleMethods {
-  constructor(private rules: Requirements, private objects: ObjectMethods) {}
+  constructor(private bindings: NativeBindings, private objects: ObjectMethods) {}
+
+  declaration(g: SourceGraph, file: int): int {
+    let index = g.declarationRoot(file);
+    if (g.nodeAt(file, index).kind == NodeKind.Decorated) { return g.nodeAt(file, index).right; }
+    return index;
+  }
+
+  // Match the checked overload, including package-scoped parameter types.
+  symbol(g: SourceGraph, f: int, root: int, index: int): string {
+    let signature = g.nodeAt(f, g.nodeAt(f, index).left);
+    let suffix = "";
+    if (signature.left >= 0) {
+      let nodes = g.nodes(f);
+      let tokens = g.tokens(f);
+      for (let p = signature.left; p >= 0; p = nodes[p].left) {
+        let param = nodes[nodes[p].right];
+        let ty = this.bindings.typeName(g.source(f), tokens, nodes, param.left);
+        suffix = "." + g.symbol(f, ty) + suffix;
+      }
+    }
+    return g.symbol(f, g.wordAt(f, root)) + "." + g.wordAt(f, index) + "$" + suffix;
+  }
 
   // Query only the edited receiver. Do not require a publishable module.
   inspect(g: SourceGraph, file: int, packages: string, values: List<CheckedValue>): boolean {
-    let root = this.rules.inner(g, file, g.declarationRoot(file));
+    let root = this.declaration(g, file);
     if (g.nodeAt(file, root).kind != NodeKind.Class) { return false; }
     let signatures = new SignatureIndex {
       jobLimit: 0, plans: new List<MethodJob> {}, code: new List<int> {}, records: new List<MethodLoad> {},
@@ -38,8 +60,7 @@ class ModuleMethods {
     for (let i = 0; i < edges.length(); i = i + 1) {
       let edge = g.edge(edges[i]);
       let name = g.declaration(edge.declaration).name;
-      let root = g.nodeAt(edge.target, g.declarationRoot(edge.target));
-      if (root.kind == NodeKind.Decorated) { root = g.nodeAt(edge.target, root.right); }
+      let root = g.nodeAt(edge.target, this.declaration(g, edge.target));
       if (root.kind == NodeKind.Class) {
         let members = new List<Member> {};
         if (this.objects.readBodies(g, signatures, cache, edge.target, "Object:" + name, members, values, -1, true, packages) == false) { return false; }
@@ -86,7 +107,7 @@ class ModuleMethods {
     let file = g.declaration(declaration).file;
     if (g.checkedBody(file) == false) {
       if (g.path(file).endsWith(".nxi") == false) {
-        let root = this.rules.inner(g, file, g.declarationRoot(file));
+        let root = this.declaration(g, file);
         if (g.nodeAt(file, root).kind == NodeKind.Class) {
           let members = new List<Member> {};
           let owner = "Object:" + g.declaration(declaration).name;
@@ -101,7 +122,7 @@ class ModuleMethods {
     for (let i = 0; i < edges.length(); i = i + 1) {
       let edge = g.edge(edges[i]);
       let name = g.declaration(edge.declaration).name;
-      let declaration = this.rules.inner(g, edge.target, g.declarationRoot(edge.target));
+      let declaration = this.declaration(g, edge.target);
       let root = g.nodeAt(edge.target, declaration);
       if (root.kind == NodeKind.Class) {
         // The declaration and the checked stream must agree on each
@@ -110,7 +131,7 @@ class ModuleMethods {
           let method = g.nodeAt(edge.target, p).right;
           let item = g.nodeAt(edge.target, method);
           if (item.kind == NodeKind.Method) {
-            let symbol = this.rules.symbol(g, edge.target, declaration, method);
+            let symbol = this.symbol(g, edge.target, declaration, method);
             let found = false;
             for (let j = 0; j < values.length(); j = j + 1) {
               if (values[j].op == "method:" + symbol) { found = true; }

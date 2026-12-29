@@ -1,155 +1,24 @@
-import { CallTarget } from '../../ir/call-target.nx';
 import { Diagnostic } from '../../diagnostic/diagnostic.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
-import { DependencyContract } from './dependency-contract.nx';
-import { Requirements } from './requirements.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 
-// The checked stream contains selected overloads, injected service calls and
-// generated hooks. Walk only reachable bodies, once per constrained caller.
 class CheckedEffects {
-  constructor(private rules: Requirements, private targets: CallTarget) {}
-
-  display(symbol: string): string {
-    let end = symbol.indexOf("$");
-    if (end < 0) { return symbol; }
-    return symbol.substring(0, end);
-  }
-
-  needs(op: string, js: boolean): string {
-    if (op == "log") {
-      if (js) { return ""; }
-      return "|os|";
-    }
-    if (op.startsWith("js:")) { return "|runtime|"; }
-    if (op == "argc") { return "|os|runtime|"; }
-    if (op == "argv") { return "|os|runtime|"; }
-    if (op == "application") { return "|os|heap|runtime|"; }
-    if (op.startsWith("kv:")) { return "|os|heap|runtime|"; }
-    if (op.startsWith("action:")) { return "|heap|runtime|"; }
-    if (op.startsWith("select:")) { return "|heap|runtime|"; }
-    if (op.startsWith("sample:")) { return "|heap|runtime|"; }
-    if (op.startsWith("rx:")) { return "|heap|runtime|"; }
-    if (op == "list") { return "|heap|runtime|"; }
-    if (op == "object") { return "|heap|runtime|"; }
-    if (op == "push") { return "|heap|runtime|"; }
-    if (op == "text:concat") { if (js) { return "|heap|"; } return "|heap|runtime|"; }
-    if (js) {
-      if (op == "text:starts_with") { return ""; }
-      if (op == "text:ends_with") { return ""; }
-    }
-    if (op == "text:substring") { return "|heap|runtime|"; }
-    if (op == "text:char_at") { return "|heap|runtime|"; }
-    if (op.startsWith("text:")) { return "|runtime|"; }
-    if (op.startsWith("map:")) { return "|heap|runtime|"; }
-    if (op.startsWith("json:")) { return "|heap|runtime|"; }
-    if (op.startsWith("region:")) { return "|runtime|"; }
-    if (op.startsWith("native:")) { return "|os|heap|runtime|"; }
-    if (op.startsWith("task:")) { return "|os|heap|runtime|"; }
-    if (op.startsWith("threads:")) { return "|os|heap|runtime|"; }
-    if (op.startsWith("c:")) { return "|os|heap|runtime|"; }
-    if (op == "read") { return "|os|runtime|"; }
-    if (op == "close") { return "|os|runtime|"; }
+  // Ordinary LLVM bodies have a list-of-records decoder only. Service
+  // bodies use the separate request-scoped app:decode operation.
+  restriction(op: string): string {
+    if (op == "json:envelope") { return "envelope encoding requires JS"; }
+    if (op == "json:record") { return "record JSON decode requires JS or an HTTP service"; }
+    if (op == "json:strict") { return "record JSON decode requires JS or an HTTP service"; }
     return "";
   }
 
-  body(values: List<CheckedValue>, headers: List<int>, symbol: string): int {
-    for (let i = 0; i < headers.length(); i = i + 1) {
-      let index = headers[i];
-      if (values[index].op == "method:" + symbol) {
-        if (values[index].left >= 0) { return values[index].left + 1; }
-        return index + 1;
-      }
-    }
-    return -1;
-  }
-
-  trace(values: List<CheckedValue>, headers: List<int>, contracts: List<DependencyContract>, start: int, allowed: string, js: boolean, seen: List<int>): string {
-    for (let s = 0; s < seen.length(); s = s + 1) { if (seen[s] == start) { return ""; } }
-    if (seen.length() > 1024) { return "dependency analysis limit"; }
-    seen.add(start);
-    for (let i = start; i < values.length(); i = i + 1) {
-      let op = values[i].op;
-      if (op == "finish") { return ""; }
-      if (op.startsWith("method:")) { return ""; }
-      // Observer bodies occur inline between rx:input and rx:callback.
-      // Queued tasks instead carry the selected method in their opcode.
-      let needs = this.needs(op, js);
-      // contains shares the indexOf opcode but does not convert a JS offset.
-      if (js) {
-        if (op == "text:index_of") { if (values[i].typeName == "boolean") { needs = ""; } }
-      }
-      if (needs != "") {
-        let missing = this.rules.missing(allowed, needs);
-        if (missing != "") { return "requires " + missing + " (" + op + ")"; }
-      }
-      let symbol = this.targets.symbol(op);
-      if (symbol != "") {
-        let declared = "";
-        for (let c = 0; c < contracts.length(); c = c + 1) {
-          if (contracts[c].symbol == symbol) { declared = contracts[c].allowed; }
-        }
-        let error = "";
-        if (declared != "") {
-          let missing = this.rules.missing(allowed, declared);
-          if (missing != "") { error = "requires " + missing; }
-        } else {
-          let child = this.body(values, headers, symbol);
-          if (child < 0) { return "unverified call " + symbol; }
-          error = this.trace(values, headers, contracts, child, allowed, js, seen);
-        }
-        if (error != "") { return "-> " + this.display(symbol) + " " + error; }
-      }
-    }
-    return "";
-  }
-
-  check(g: SourceGraph, contracts: List<DependencyContract>, values: List<CheckedValue>, root: int, js: boolean): boolean {
-    // Ordinary LLVM bodies have a list-of-records decoder only. Service
-    // bodies use the separate request-scoped app:decode operation.
-    if (js == false) {
-      for (let n = 0; n < root; n = n + 1) {
-        let isRecordDecode = false;
-        if (values[n].op == "json:envelope") {
-          g.report(new Diagnostic { end: -1, file: 0, start: 0, message: "envelope encoding requires JS" });
-          return false;
-        }
-        if (values[n].op == "json:record") { isRecordDecode = true; }
-        if (values[n].op == "json:strict") { isRecordDecode = true; }
-        if (isRecordDecode) {
-          g.report(new Diagnostic { end: -1, file: 0, start: 0, message: "record JSON decode requires JS or an HTTP service" });
-          return false;
-        }
-      }
-    }
-    if (contracts.length() == 0) { return true; }
-    let headers = new List<int> {};
-    let entry = 0;
-    for (let i = 0; i < values.length(); i = i + 1) {
-      if (values[i].op.startsWith("method:")) { headers.add(i); }
-      if (values[i].op == "finish") { entry = i + 1; }
-    }
-    for (let c = 0; c < contracts.length(); c = c + 1) {
-      let contract = contracts[c];
-      let start = this.body(values, headers, contract.symbol);
-      if (contract.symbol == "App.run$") {
-        start = entry;
-        if (values[root].op == "application") {
-          let required = this.rules.missing(contract.allowed, this.needs("application", js));
-          if (required != "") { return this.rules.fail(g, contract.file, contract.node, "App.run requires " + required + " (application)"); }
-          start = 0;
-        }
-        // A folded string entry stores raw user text in op, not an instruction.
-        if (values[root].typeName == "string") { start = -1; }
-      }
-      if (start < 0) {
-        if (contract.symbol != "App.run$") {
-          return this.rules.fail(g, contract.file, contract.node, "unverified method " + this.display(contract.symbol));
-        }
-      } else {
-        let seen = new List<int> {};
-        let reason = this.trace(values, headers, contracts, start, contract.allowed, js, seen);
-        if (reason != "") { return this.rules.fail(g, contract.file, contract.node, this.display(contract.symbol) + " " + reason); }
+  check(g: SourceGraph, values: List<CheckedValue>, root: int, js: boolean): boolean {
+    if (js) { return true; }
+    for (let n = 0; n < root; n = n + 1) {
+      let reason = this.restriction(values[n].op);
+      if (reason != "") {
+        g.report(new Diagnostic { end: -1, file: 0, start: 0, message: reason });
+        return false;
       }
     }
     return true;

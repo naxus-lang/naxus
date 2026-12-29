@@ -1,6 +1,7 @@
 import { Host } from 'tooling';
 import { Numbers } from 'tooling';
 import { Emitter } from '../codegen/llvm/emitter.nx';
+import { ExternalPolicy } from '../codegen/llvm/external-policy.nx';
 import { BodyEmitter } from '../codegen/llvm/body-emitter.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
 import { Path } from '@naxus/path/path';
@@ -64,20 +65,21 @@ class SplitBuild {
     return true;
   }
 
-  write(entry: string, dest: string, count: int, policy: string, values: List<CheckedValue>, root: int): int {
+  write(entry: string, dest: string, count: int, policy: string, values: List<CheckedValue>, root: int, external: ExternalPolicy): int {
     let parent = this.paths.canonical(this.paths.parent(dest));
     if (parent == "") { return 1; }
     let header = "naxus-units-v1 " + this.host.info("digest", this.paths.canonical(entry)) + this.host.line();
     let manifest = header;
-    let stage = this.host.info("stage", parent);
-    if (stage == "") { return 1; }
     let parts = new List<string> {};
     let main = "";
     let ordinary = true;
     if (values[root].op == "application") { ordinary = false; }
     if (values[root].typeName == "string") { ordinary = false; }
-    if (ordinary) { main = this.body.generate(values, root, false, true, parts, false); }
-    else { main = this.emitter.emit(values, root); parts.add(""); }
+    if (ordinary) { main = this.body.configured(values, root, false, true, parts, false, 1, false, external); }
+    else { main = this.emitter.configured(values, root, 1, false, external); parts.add(""); }
+    if (main == "") { return 1; }
+    let stage = this.host.info("stage", parent);
+    if (stage == "") { return 1; }
     let slots = new List<int> {};
     for (let i = 0; i < parts.length() - 1; i = i + 3) { slots.add(this.slot(parts, i, count, policy)); }
     for (let unit = 0; unit < count; unit = unit + 1) {

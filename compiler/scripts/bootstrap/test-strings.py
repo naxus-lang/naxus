@@ -145,11 +145,11 @@ def verify(cli, work, target):
         for _, flags in PROFILES:
             assert run(work, cli, "build", *flags, status=1) == checked
             assert all(path.read_bytes() == data for path, data in previous.items())
-    for expr, reason in (("byteLength()", None), ("charAt(0)", "requires heap")):
-        main.write_text('class App { @Requires("runtime") run() { let n = "日".' + expr + '; return 0.0; } }')
-        diagnostic = run(work, cli, "check", status=1 if reason else 0)
-        if reason:
-            assert reason in diagnostic, diagnostic
+    for expr in ("byteLength()", "charAt(0)"):
+        main.write_text('class App { run() { let n = "日".' + expr + '; return 0.0; } }')
+        run(work, cli, "check")
+        run(work, *editor)
+        run(work, cli, "build")
     print(target, "Debug/Release literals, runtime indexing, ownership, unused code and diagnostics passed")
 
 

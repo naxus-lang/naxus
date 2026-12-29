@@ -47,24 +47,28 @@ fn worker_capture_restrictions() {
 }
 
 #[test]
-fn atomic_only_needs_no_effects() {
+fn concurrency_without_dependency_declarations() {
     let fx = TempNx::new("thread-effects");
-    let src = |args: &str, body: &str| {
-        fx.write(
+    for body in [
+        "let x=new Atomic<int>(1); x.fetchAdd(1);",
+        "Thread.scope(s => { s.spawn(() => 1); });",
+    ] {
+        let file = fx.write(
             "main.nx",
-            &format!("@Requires({args}) class App {{ run() {{ {body} return 0.0; }} }}"),
-        )
-    };
-    assert_check_ok(&src("", "let x=new Atomic<int>(1); x.fetchAdd(1);"));
-    for args in [r#""heap","runtime""#, r#""os","runtime""#, r#""os","heap""#] {
-        assert_check_err(
-            &src(args, "Thread.scope(s => { s.spawn(() => 1); });"),
-            &["Requires"],
+            &format!("class App {{ run() {{ {body} return 0.0; }} }}"),
         );
+        assert_check_ok(&file);
     }
-    for args in [r#""os","os""#, r#""dom""#] {
-        let program = naxus_syntax::load_program(&src(args, "")).unwrap();
-        let err = naxus_syntax::resolve(&program).err().expect("invalid dependency");
-        assert!(err.contains("@Requires"), "{err}");
+    for source in [
+        "@Requires() class App { run() { return 0.0; } }",
+        r#"class App { @Requires("os") run() { return 0.0; } }"#,
+        r#"@Requires("os","os") class App { run() { return 0.0; } }"#,
+        r#"@Requires("dom") class App { run() { return 0.0; } }"#,
+    ] {
+        let program = naxus_syntax::load_program(&fx.write("main.nx", source)).unwrap();
+        let err = naxus_syntax::resolve(&program)
+            .err()
+            .expect("retired decorator");
+        assert!(err.contains("NX2620 remove @Requires"), "{err}");
     }
 }

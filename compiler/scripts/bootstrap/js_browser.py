@@ -83,13 +83,13 @@ def bindings(sdk, work):
                  source.replace('clear(): void', 'clear(): int').replace('this.render();', 'this.render(); return 1;', 1),
                  source.replace('this.clear);', 'this.unknown);'),
                  source.replace('this.clear);', 'this.clear());')]:
-        reject(code, 'expected this.method with signature (): void', '21\n40\n')
-    reject(source.replace('this.browser.setValue', 'let s="x";console.log(s+s);this.browser.setValue'),
-           'App.run -> App.clear requires heap', '19\n3\n')
-    reject(source.replace('@Requires("runtime")', '@Requires()'),
-           'App.run -> App.render requires runtime', '19\n3\n')
+        reject(code, 'expected this.method with signature (): void', '20\n40\n')
+    reject(source.replace('run()', '@Requires() run()'), 'NX2620 remove @Requires', '18\n3\n')
     reject(source.replace('this.browser.onClick("clear", this.clear)', 'this.browser.onClick("clear")'),
-           'invalid argument count for onClick', '21\n18\n')
+           'invalid argument count for onClick', '20\n18\n')
+    entry.write_text(source.replace('this.browser.setValue', 'let s="x";console.log(s+s);this.browser.setValue'))
+    build()
+    assert snapshot() != good
     entry.write_text(source)
     build()
     assert snapshot() == good

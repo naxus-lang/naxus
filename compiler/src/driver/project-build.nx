@@ -6,6 +6,7 @@ import { IrCache } from './ir-cache.nx';
 import { Host } from 'tooling';
 import { Manifest } from 'tooling';
 import { NativeBuild } from '../native/native-build.nx';
+import { ExternalPolicy } from '../codegen/llvm/external-policy.nx';
 import { Emitter } from '../codegen/llvm/emitter.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
 
@@ -41,13 +42,27 @@ class ProjectBuild {
     return 0;
   }
 
+  externalPolicy(options: List<string>): ExternalPolicy {
+    if (this.manifest.get(options, "/strict", "") != "") { return ExternalPolicy.NoExtern; }
+    if (this.manifest.get(options, "/entry-mode", "main") == "baremetal") {
+      if (this.manifest.get(options, "/clock", "") != "") {
+        if (this.manifest.get(options, "/no-runtime", "") == "") { return ExternalPolicy.BareClock; }
+      }
+      return ExternalPolicy.Bare;
+    }
+    if (this.manifest.get(options, "/no-runtime", "") != "") { return ExternalPolicy.NoRuntime; }
+    return ExternalPolicy.Default;
+  }
+
   compile(key: string, options: List<string>, values: List<CheckedValue>, result: int): string {
     let root = this.manifest.storage(options);
-    if (this.manifest.get(options, "/entry-mode", "main") != "main") { return this.emitter.hosted(values, result); }
+    let entry = this.manifest.get(options, "/entry-mode", "main");
+    let policy = this.externalPolicy(options);
+    if (entry != "main") { return this.emitter.hosted(values, result, policy); }
     let workers = this.manifest.number(this.manifest.get(options, "/workers", "1"), 64);
     let timed = false;
     if (this.manifest.get(options, "/timings", "") != "") { timed = true; }
-    if (this.manifest.get(options, "/cache", "") == "") { return this.emitter.configured(values, result, workers, timed); }
+    if (this.manifest.get(options, "/cache", "") == "") { return this.emitter.configured(values, result, workers, timed, policy); }
     let cache = this.manifest.cache(options);
     if (this.output.tree(root, cache, 1) == false) { return ""; }
     let dir = root + "/" + cache;
@@ -60,7 +75,9 @@ class ProjectBuild {
     let hit = this.cache.match(ir, digest);
     this.cache.report(hit, options);
     if (hit != "") { return hit; }
-    return this.cache.publish(dir, ir, stamp, key, this.emitter.configured(values, result, workers, timed));
+    let generated = this.emitter.configured(values, result, workers, timed, policy);
+    if (generated == "") { return ""; }
+    return this.cache.publish(dir, ir, stamp, key, generated);
   }
 
   build(args: List<string>, key: string, level: int, values: List<CheckedValue>, result: int, options: List<string>, generated: string): int {

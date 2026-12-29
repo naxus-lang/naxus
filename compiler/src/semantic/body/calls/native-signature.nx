@@ -38,6 +38,8 @@ object NativeSignature {
   }
 
   effect(name: string): boolean {
+    // ADR 0069: the board borrows the Naxus string for this call.
+    if (name == "nx_uart_write") { return this.define("string", "void"); }
     if (name == "nx_test_hit") { return this.define("int", "void"); }
     if (name == "nx_test_cover") { return this.define("int", "void"); }
     if (name == "nx_test_fail") { return this.define("string", "void"); }

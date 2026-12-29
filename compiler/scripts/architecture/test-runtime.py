@@ -62,15 +62,7 @@ def check_examples(probe, work):
             source.write_text('import { Search } from "./search.nx";\n'
                               'class App { constructor(private search: Search) {} '
                               'run() { console.log(this.search.sum("京")); return 0.0; } }')
-        elif target == "js" and source.parent in (examples / "js", examples / "js-calculation"):
-            # Native console output requires os, heap and runtime. Change only run's
-            # dependency contract in the temporary native fixture.
-            text = source.read_text()
-            contract = text.rindex("@Requires(")
-            source = work / "main.nx"
-            body = text.index(")", contract) + 1
-            source.write_text(text[:contract] + '@Requires("os", "heap", "runtime")' + text[body:])
-        elif target == "js":
+        elif target == "js" and source.parent not in (examples / "js", examples / "js-calculation"):
             print(f"{name}: JS entry, no native link inputs (SDK browser tests)")
             continue
         elif name.as_posix() == "static-web/src/main.nx":

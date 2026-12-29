@@ -1,6 +1,5 @@
 import { Uart } from './uart.nx';
 
-@Requires()
 class App {
   constructor(private uart: Uart) {}
 

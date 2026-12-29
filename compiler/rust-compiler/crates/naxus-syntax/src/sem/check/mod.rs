@@ -37,7 +37,6 @@ pub(crate) fn check_with_calls(di: &mut ResolvedDi) -> Result<ResolvedCalls, Dia
     hooks::validate(di)?;
     entry_run_return_type(di)?;
     check_layouts(di)?;
-    super::effects::check(di)?;
     Ok(calls)
 }
 

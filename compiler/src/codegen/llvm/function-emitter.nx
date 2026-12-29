@@ -165,7 +165,7 @@ class FunctionEmitter {
     return ir;
   }
 
-  exit(answer: string, hosted: boolean, fallible: boolean, traps: boolean, objects: boolean, foreignFailure: boolean, handlers: string, cases: string, cleanup: string, trapCleanup: string, threads: boolean, decoding: boolean, timers: boolean): string {
+  exit(answer: string, hosted: boolean, fallible: boolean, traps: boolean, objects: boolean, foreignFailure: boolean, handlers: string, cases: string, cleanup: string, trapCleanup: string, threads: boolean, decoding: boolean, timers: boolean, report: boolean): string {
     let ir = "";
     ir = ir + "store double " + answer + ", ptr %answer br label %return return: %value = load double, ptr %answer ";
     if (hosted) { ir = ir + "store double %value, ptr %out %exit = add i32 0, 0 "; }
@@ -186,7 +186,7 @@ class FunctionEmitter {
         if (threads) { ir = ir + "store i32 4, ptr %thread.state "; }
         ir = ir + trapCleanup + "call void @llvm.trap() unreachable ";
       }
-      ir = ir + "oom: " + this.failure("5", threads);
+      ir = ir + "oom: " + this.failure("5", threads, report);
       let caught = "";
       let failures = "";
       if (threads) {
@@ -201,13 +201,13 @@ class FunctionEmitter {
         failures = failures + "i32 -13, label %invalidList ";
         // Keep the internal tag until worker failures have been merged.
         ir = ir + "invalidList: ";
-        if (threads) { ir = ir + this.failure("-13", true); }
+        if (threads) { ir = ir + this.failure("-13", true, report); }
         else { ir = ir + "call void @naxus_report_type_error() br label %cleanup "; }
         caught = caught + ", [ 1, %invalidList ]";
       }
       if (foreignFailure) {
         failures = failures + "i32 -7, label %ffi i32 -8, label %ffi i32 -9, label %ffi i32 -10, label %ffi ";
-        ir = ir + "ffi: %reason = sub i32 0, %tag " + this.failure("%reason", threads);
+        ir = ir + "ffi: %reason = sub i32 0, %tag " + this.failure("%reason", threads, report);
         caught = caught + ", [ 1, %ffi ]";
       }
       if (objects) {
@@ -223,7 +223,7 @@ class FunctionEmitter {
           else { ir = ir + "%nomem = icmp eq i32 %tag, -1 br i1 %nomem, label %oom, label %bounds "; }
         }
       }
-      ir = ir + "bounds: " + this.failure("4", threads);
+      ir = ir + "bounds: " + this.failure("4", threads, report);
       ir = ir + error + "cleanup: %status = phi i32 [ %exit, %success ], [ 1, %oom ], [ 1, %bounds ]" + caught + branch + " " + cleanup;
       if (threads) {
         // All live scopes have now merged their jobs, innermost first.
@@ -242,8 +242,10 @@ class FunctionEmitter {
     return ir;
   }
 
-  failure(code: string, threads: boolean): string {
+  failure(code: string, threads: boolean, report: boolean): string {
     if (threads) { return "store i32 " + code + ", ptr %thread.state br label %cleanup "; }
+    // Freestanding callers receive the same nonzero status via cleanup.
+    if (report == false) { return "br label %cleanup "; }
     return "call void @naxus_report_error(i32 " + code + ") br label %cleanup ";
   }
 }

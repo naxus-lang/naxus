@@ -15,7 +15,6 @@ class App {
     this.render();
   }
 
-  @Requires("runtime")
   run() {
     this.browser.onInput("query", this.render);
     this.browser.onClick("clear", this.clear);

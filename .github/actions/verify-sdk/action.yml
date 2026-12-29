@@ -80,6 +80,7 @@ runs:
         mise exec -- python3 -B compiler/scripts/bootstrap/test-layout-abi.py "$sdk"
         mise exec -- python3 -B compiler/scripts/bootstrap/test-layout-cli.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-public-condition-structure.py
+        python3 -B compiler/scripts/bootstrap/test-retired-requires-structure.py
         python3 -B compiler/scripts/bootstrap/test-availability-diagnostics.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-navigation-structure.py
         python3 -B compiler/scripts/bootstrap/test-workspace-navigation.py "$sdk"
@@ -87,7 +88,7 @@ runs:
         python3 -B compiler/scripts/bootstrap/test-overload-navigation.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-entry-navigation-structure.py
         python3 -B compiler/scripts/bootstrap/test-entry-navigation.py "$sdk"
-        for suite in public-guarantees public-conditions public-condition-probe resolved-calls public-modules resolved-dependencies native-requirements package-definitions http-responses js-structs js-enums; do
+        for suite in public-guarantees public-conditions public-condition-probe resolved-calls public-modules resolved-dependencies native-requirements retired-requires standalone package-definitions http-responses js-structs js-enums; do
           python3 -B "compiler/scripts/bootstrap/test-$suite.py" "$sdk"
         done
         python3 -B compiler/scripts/bootstrap/test-static-web.py "$sdk"

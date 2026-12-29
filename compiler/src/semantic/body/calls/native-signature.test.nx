@@ -24,6 +24,10 @@ class NativeSignatureTest {
   @Test("native effects and values enforce separate signatures")
   effects() {
     let signature = new NativeSignature { inputs: "", output: "" };
+    Expect.equal(signature.value("nx_uart_write"), false);
+    Expect.equal(signature.effect("nx_uart_write"), true);
+    Expect.equal(signature.arguments(), "string");
+    Expect.equal(signature.result(), "void");
     Expect.equal(signature.effect("nx_io_read"), false);
     Expect.equal(signature.value("nx_io_read"), true);
     Expect.equal(signature.result(), "Array:u8:4096");

@@ -197,6 +197,18 @@ class Loader {
     let path = graph.path(id);
     let source = graph.source(id);
     graph.remember(tokens, nodes);
+    // Diagnose the original decorator before import narrowing, availability
+    // processing or publication. Strings and ordinary names are unaffected.
+    if (source.contains("Requires")) {
+      for (let n = 0; n < nodes.length(); n = n + 1) {
+        if (nodes[n].kind == NodeKind.Decorator) {
+          if (graph.wordAt(id, n) == "Requires") {
+            this.renderer.display(graph, id, tokens[nodes[n].token - 1].start, "NX2620 remove @Requires (no longer supported)");
+            return -1;
+          }
+        }
+      }
+    }
     let root = nodes.length() - 1;
     if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
     if (nodes[root].kind == NodeKind.Decorated) { root = nodes[root].right; }

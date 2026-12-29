@@ -22,9 +22,6 @@ class IrOutput {
 
   save(path: string, ir: string, options: List<string>): int {
     if (ir == "") { console.log("unsupported entry"); return 1; }
-    if (this.config.get(options, "/no-runtime", "") != "") {
-      if (ir.contains("declare ")) { console.log("runtime required"); return 1; }
-    }
     if (this.config.get(options, "/clock", "") != "") {
       if (ir.contains("@nx_task")) { console.log("external clock unsupported"); return 1; }
     }

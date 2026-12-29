@@ -26,6 +26,7 @@ class BodyPreparation {
           this.optimizeText(values, pos, item, split, depth);
         }
       }
+      if (item.op == "native:nx_uart_write") { this.borrowText(values, pos); }
       if (item.op == "map:new") { this.locals.map(values, pos); }
       if (item.op == "region:map") { this.locals.map(values, pos); }
       if (item.op == "atomic slot") {
@@ -34,6 +35,34 @@ class BodyPreparation {
         }
       }
     }
+  }
+
+  // The board borrows its argument synchronously. Forward an unmodified
+  // string parameter only when the slot has no other uses in this method.
+  borrowText(values: List<CheckedValue>, call: int): boolean {
+    if (call < 4) { return false; }
+    if (values[call].left != call - 1) { return false; }
+    let arg = values[call - 1];
+    if (arg.op != "argument") { return false; }
+    if (arg.left != call - 2) { return false; }
+    let read = values[call - 2];
+    if (read.op != "load") { return false; }
+    let slot = call - 3;
+    if (read.left != slot) { return false; }
+    if (values[slot].op != "local") { return false; }
+    if (values[slot].left != slot - 1) { return false; }
+    if (values[slot - 1].op != "parameter") { return false; }
+    if (values[slot - 1].typeName != "string") { return false; }
+    for (let i = call + 1; i < values.length(); i = i + 1) {
+      if (values[i].left == slot) { return false; }
+      if (values[i].right == slot) { return false; }
+      if (values[i].op == "finish") {
+        values[slot] = new CheckedValue { binary: BinaryOp.None, typeName: "string", op: "forward", left: slot - 1, right: -1 };
+        values[call - 2] = values[slot];
+        return true;
+      }
+    }
+    return false;
   }
 
   optimizeText(values: List<CheckedValue>, pos: int, item: CheckedValue, split: boolean, depth: int): void {

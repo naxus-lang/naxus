@@ -1,3 +1,4 @@
+import { ExternalPolicy } from './external-policy.nx';
 import { MethodOutput } from './method-output.nx';
 import { ModuleHeader } from './module-header.nx';
 import { CatchHandlers } from './catch-handlers.nx';
@@ -39,10 +40,10 @@ class BodyEmitter {
   }
 
   generate(values: List<CheckedValue>, root: int, coverage: boolean, split: boolean, parts: List<string>, hosted: boolean): string {
-    return this.configured(values, root, coverage, split, parts, hosted, 1, false);
+    return this.configured(values, root, coverage, split, parts, hosted, 1, false, ExternalPolicy.Default);
   }
 
-  configured(values: List<CheckedValue>, root: int, coverage: boolean, split: boolean, parts: List<string>, hosted: boolean, workers: int, timed: boolean): string {
+  configured(values: List<CheckedValue>, root: int, coverage: boolean, split: boolean, parts: List<string>, hosted: boolean, workers: int, timed: boolean, policy: ExternalPolicy): string {
     let borrowedReturns = new List<int> {};
     // A request owns returned strings until the response is complete.
     // Its callers cannot participate in the borrowed-return optimization.
@@ -98,7 +99,9 @@ class BodyEmitter {
     let maps = false;
     let decoding = false;
     let objects = false;
+    let invoked = false;
     let foreignFailure = false;
+    let uart = false;
     let foreignImports = new List<string> {};
     let checkUtf8 = false;
     let checkText = false;
@@ -284,7 +287,7 @@ class BodyEmitter {
           if (values[i].typeName == "double") { general = false; }
           if (values[i].typeName == "boolean") { general = false; }
           if (values[i].typeName == "void") { general = false; }
-          objects = true;
+          invoked = true;
           fallible = true;
         }
         if (op == "same") { comparison = true; general = false; }
@@ -590,6 +593,7 @@ class BodyEmitter {
             this.storage.text(slotParts, methodStart, index, scalarSlots, id, frame);
           }
         }
+        if (op == "native:nx_uart_write") { uart = true; }
         if (op == "native:nx_path_canonical") { path = true; }
         if (op.startsWith("native:nx_io_")) { io = true; }
         if (op.startsWith("native:nx_test_")) { tests = true; }
@@ -717,7 +721,8 @@ class BodyEmitter {
     }
     header = header + this.preamble.runtimeHeader(regions, tasks, comparison, io);
     if (timedEvents) {
-      header = header + this.timers.declarations();
+      // Only an explicitly selected board clock supplies the timer ABI.
+      if (policy != ExternalPolicy.BareClock) { header = header + this.timers.declarations(); }
       frame.entrySlot("%ev.scope = alloca i8 %ev.reason = alloca i64 ");
       frame.prepend(this.timers.release(), this.timers.release());
     }
@@ -734,8 +739,15 @@ class BodyEmitter {
     if (integerTrap) { traps = true; }
     let declareTrap = traps;
     if (methods.length() > 0) { declareTrap = true; }
-    header = header + this.preamble.collections(strings, lists, declareTrap, fallible);
+    let deferTrap = false;
+    if (policy != ExternalPolicy.Default) { deferTrap = declareTrap; declareTrap = false; }
+    let report = policy == ExternalPolicy.Default;
+    let reportErrors = fallible;
+    if (report == false) { reportErrors = false; }
+    header = header + this.preamble.collections(strings, lists, declareTrap, reportErrors);
     let heap = objects;
+    // A scalar invocation needs the stack failure slot, not an allocator.
+    if (invoked) { objects = true; }
     if (threads) { heap = true; }
     if (definitions != "") {
       heap = true;
@@ -760,6 +772,25 @@ class BodyEmitter {
     if (halfUp) { definitions = definitions + this.runtime.decimalHalfUp(); }
     header = header + this.preamble.libraries(decimalRuntime, decoding, strings, floatInt, maps, kv);
     header = header + this.preamble.system(path, process);
+    // Check runtime declarations before merging user imports, LLVM
+    // intrinsics and literal data. Explicit C calls are legal without a
+    // runtime, but cannot satisfy a missing board implementation.
+    if (policy != ExternalPolicy.Default) {
+      if (policy == ExternalPolicy.NoExtern) {
+        if (uart) { console.log("extern disabled"); return ""; }
+        if (foreignImports.length() > 0) { console.log("extern disabled"); return ""; }
+      }
+      if (foreignImports.length() > 0) {
+        if (policy != ExternalPolicy.NoRuntime) { console.log("external function unavailable on baremetal"); return ""; }
+      }
+      if (imported != "") { console.log("external implementation required"); return ""; }
+      if (header.contains("declare ")) { console.log("runtime required"); return ""; }
+    }
+    if (deferTrap) { header = header + this.preamble.trap(); }
+    if (timedEvents) {
+      if (policy == ExternalPolicy.BareClock) { header = header + this.timers.declarations(); }
+    }
+    if (uart) { foreignImports.add("declare void @nx_uart_write(ptr) "); }
     header = this.foreign.declarations(header, foreignImports);
     let main = this.preamble.entry(initialState, external, split, process, hosted);
     if (main == "") { return ""; }
@@ -783,7 +814,7 @@ class BodyEmitter {
     if (split) { parts.add(header + definitions); }
     let prologue = main + "%answer = alloca double " + slots;
     let ir = this.functions.entry(values, entry, operands, rows, dropFields, plan, scheduled, localRx, split, hosted, prologue);
-    ir = ir + this.functions.exit(operands[root], hosted, fallible, traps, objects, foreignFailure, catches.blocks(), catches.labels(), frame.cleanup(), frame.abort(), threads, decoding, timedEvents);
+    ir = ir + this.functions.exit(operands[root], hosted, fallible, traps, objects, foreignFailure, catches.blocks(), catches.labels(), frame.cleanup(), frame.abort(), threads, decoding, timedEvents, report);
     // Include the entry in the balanced join to avoid retaining a second
     // complete module just to append its final function.
     if (ordered.length() > 0) {

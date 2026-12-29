@@ -20,6 +20,9 @@ class SourceFingerprint {
     if (key == "") { return ""; }
     key = this.host.info("digest", "imports-v1" + key + packages);
     key = this.host.info("digest", key + this.config.get(options, "/mode", "debug"));
+    // A cached LLVM module is valid only under its checked output policy.
+    if (this.config.get(options, "/no-runtime", "") != "") { key = this.host.info("digest", key + "no-runtime"); }
+    if (this.config.get(options, "/strict", "") != "") { key = this.host.info("digest", key + "no-extern"); }
     for (let k = 0; k < options.length(); k = k + 2) {
       // The virtual native tree omits conditions. A source mirror may
       // likewise change only its interface. Neither may reuse prior IR.

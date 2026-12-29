@@ -196,7 +196,7 @@ def expected(name, text, reports, app):
         "generic-add(true)": (4, "main.nx:6:23"), "array-0": (2, "一致しません"), "array-1": (2, "mixed array"),
         "array-2": (2, "範囲外"), "array-3": (2, "borrow"), "loans": (3, "2:"),
         "observable": (1, "Observable"), "parse": (1, "parse"), "nullable": (7, "nullable"),
-        "effect": (3, "@Requires: App.run -> Worker.work"),
+        "effect": (3, "NX2620 remove @Requires"),
     }
     row, reason = reasons[name]
     return line == row and reason in message

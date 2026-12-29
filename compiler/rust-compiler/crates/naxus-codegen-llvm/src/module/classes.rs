@@ -35,13 +35,6 @@ pub(crate) fn emit_class_methods(
                 continue;
             }
             let symbol = method_symbol(name, &method.name);
-            let contracts = &di.decorator_artifacts.requirements;
-            if !contracts.is_empty()
-                && contracts.contains_key(&(class.name.clone(), method.name.clone()))
-            {
-                // Contracts also apply to unused decorated methods.
-                queue.push_back(symbol.clone());
-            }
             if pending
                 .insert(symbol.clone(), (owner, class, method, false))
                 .is_some()

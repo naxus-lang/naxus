@@ -1,0 +1,9 @@
+// Restrictions apply to the whole output, after selecting live methods.
+// The board supplies one borrowed-string function, not a C library.
+enum ExternalPolicy {
+  Default;
+  NoRuntime;
+  NoExtern;
+  Bare;
+  BareClock;
+}

@@ -4,27 +4,13 @@ import { Expect, Test } from '@naxus/test';
 class CheckedEffectsTest {
   constructor(private effects: CheckedEffects) {}
 
-  @Test("dependency classification uses typed operations and the selected host")
+  @Test("ordinary native bodies reject JS-only JSON operations")
   operations() {
-    Expect.equal(this.effects.needs("text:concat", false), "|heap|runtime|");
-    Expect.equal(this.effects.needs("text:bytes", false), "|runtime|");
-    Expect.equal(this.effects.needs("text:bytes", true), "|runtime|");
-    Expect.equal(this.effects.needs("text:char_at", false), "|heap|runtime|");
-    Expect.equal(this.effects.needs("text:char_at", true), "|heap|runtime|");
-    Expect.equal(this.effects.needs("threads:spawn", false), "|os|heap|runtime|");
-    Expect.equal(this.effects.needs("rx:subscribe:self", false), "|heap|runtime|");
-    Expect.equal(this.effects.needs("action:S.set$.Set", true), "|heap|runtime|");
-    Expect.equal(this.effects.needs("select:S.value$", true), "|heap|runtime|");
-    Expect.equal(this.effects.needs("sample:S.value$", true), "|heap|runtime|");
-    Expect.equal(this.effects.needs("text:concat", true), "|heap|");
-    Expect.equal(this.effects.needs("text:starts_with", true), "");
-    Expect.equal(this.effects.needs("text:ends_with", false), "|runtime|");
-    Expect.equal(this.effects.needs("text:index_of", true), "|runtime|");
-    Expect.equal(this.effects.needs("binary", false), "");
-    Expect.equal(this.effects.needs("log", false), "|os|");
-    Expect.equal(this.effects.needs("log", true), "");
-    Expect.equal(this.effects.needs("js:nxOnInput", true), "|runtime|");
-    Expect.equal(this.effects.needs("c:call:read", false), "|os|heap|runtime|");
-    Expect.equal(this.effects.display("Worker.work$.int"), "Worker.work");
+    Expect.equal(this.effects.restriction("json:envelope"), "envelope encoding requires JS");
+    Expect.equal(this.effects.restriction("json:record"), "record JSON decode requires JS or an HTTP service");
+    Expect.equal(this.effects.restriction("json:strict"), "record JSON decode requires JS or an HTTP service");
+    Expect.equal(this.effects.restriction("json:decode"), "");
+    Expect.equal(this.effects.restriction("app:decode"), "");
+    Expect.equal(this.effects.restriction("log"), "");
   }
 }

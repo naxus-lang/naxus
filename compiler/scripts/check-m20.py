@@ -54,12 +54,13 @@ int main(void){
         assert ("@main(" in ir.read_text()) == (mode=="main")
     app.write_text('class App { run(){console.log(1); return 0.0;} }')
     reject("naxus_console_log","--runtime","none")
-    for deps in ('"os","runtime"', '"os","heap"', '"heap","runtime"'):
-        (d/"worker.nx").write_text("class Worker { work() {console.log(1); return 0.0;} }")
-        app.write_text("import { Worker } from './worker.nx';\nclass App { constructor(private worker: Worker) {} @Requires("+deps+") run(){return this.worker.work();} }")
-        reject("@Requires")
-    app.write_text('@Requires("os","runtime") class App { run(){let a = new List<int> {}; return 0.0;} }')
-    reject("@Requires")
+    (d/"worker.nx").write_text("class Worker { work() {console.log(1); return 0.0;} }")
+    app.write_text("import { Worker } from './worker.nx'; class App { constructor(private worker: Worker) {} run(){return this.worker.work();} }")
+    compile_app()
+    reject("naxus_console_log", "--runtime", "none")
+    app.write_text('class App { run(){let a = new List<int> {}; return 0.0;} }')
+    compile_app()
+    reject("出力構成で禁止", "--no-extern")
     (d/"status-ffi.nx").write_text("extern function nx_open(): double; extern function nx_close(): double;")
     (d/"service.nx").write_text("""import { Lifecycle } from '@naxus/di/lifecycle.nx';
 import { nx_open, nx_close } from './status-ffi.nx';
@@ -82,10 +83,13 @@ int main(void){
         compile_app("--entry","host",*storage)
         command(cc,"-fsanitize=address,undefined",ir,host,"-o",d/"host")
         command(d/"host")
-    app.write_text("class App { @Requires(\"os\",\"runtime\") size(text: string): int {return text.length();} run(){return 0.0;} }")
-    compile_app()
-    app.write_text("class App { @Requires(\"os\",\"runtime\") join(text: string): string {return text + text;} run(){return 0.0;} }")
-    reject("naxus_string_concat")
+    for body in ("size(text: string): int {return text.length();}",
+                 "join(text: string): string {return text + text;}"):
+        app.write_text("class App { " + body + " run(){return 0.0;} }")
+        assert "naxus_string_" not in compile_app(*flags)
+    app.write_text('class App { join(text: string): string {return text + text;} run(){return this.join("a");} }')
+    assert "naxus_string_concat" in compile_app()
+    reject("出力構成で禁止", "--runtime", "none")
     app.write_text("class App { run(){return 42.0;} }")
     command(sys.executable,"-B","scripts/split_build.py",app,"--compiler",compiler,"--cache",d/"objects","--no-extern","-o",d/"minimal")
     assert run([d/"minimal"]).returncode==42

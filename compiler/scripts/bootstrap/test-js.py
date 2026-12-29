@@ -226,36 +226,27 @@ def verify(sdk, folder):
     select('wasm')
     call('build', error='NX2601', cwd=app)
     select('native')
-    for code, reason in [
-        ('@Requires() class App { run(){return 0.0;} }', None),
-        ('class App { @Requires("heap","runtime") run(){let a=new List<int> {}; return 0.0;} }', None),
-        ('@Requires() class App { run(){let a=new List<int> {}; return 0.0;} }', 'requires heap'),
-        ('class App { @Requires() run(){return this.f();} f(): double {console.log("x"); return 0.0;} }', 'requires os'),
-        ('@Requires("os","os") class App { run(){return 0.0;} }', 'NX2620'),
-        ('@Requires("dom") class App { run(){return 0.0;} }', 'NX2620'),
+    # These operations have no per-method dependency limits. Keep their
+    # checked bodies and verify the runtime actually selected for each.
+    for source, expected in [
+        ('class App { run(){return 0.0;} }', b''),
+        ('class App { run(){let a=new List<int> {}; return 0.0;} }', b''),
+        ('class App { run(){return this.f();} f(): double {console.log("x"); return 0.0;} }', b'x\n'),
+        ('class App { run(){let updates = new Subject<int>(); updates.subscribe(x => console.log(x));'
+         'updates.next(1); updates.complete(); return 0.0;} }', b'1\n'),
+        ('class App { async load(id: int): Future<int> { await Task.yield(); return id; } '
+         'async run() { let [a,b] = await Task.all([this.load(1),this.load(2)]); '
+         'console.log(a+b); return 0.0; } }', b'3\n'),
+        ('class App { run(){ Thread.scope(scope => { let job = scope.spawn(() => { return 1; }); '
+         'console.log(job.join()); }); return 0.0; } }', b'1\n'),
     ]:
-        entry.write_text(code)
-        call(*package, 'check', error=reason)
-    # Subscription callbacks execute later but remain subject to the caller's contract.
-    for allowed, reason in [('', 'requires heap'), ('"heap","runtime"', 'requires os'),
-                            ('"os","heap","runtime"', None)]:
-        entry.write_text('class App { @Requires(' + allowed + ') run(){'
-                         'let updates = new Subject<int>(); updates.subscribe(x => console.log(x));'
-                         'updates.next(1); updates.complete(); return 0.0;} }')
-        call(*package, 'check', error=reason)
-    for allowed, reason in [('', 'requires os'), ('"os","heap","runtime"', None)]:
-        entry.write_text('class App { async load(id: int): Future<int> { await Task.yield(); return id; } '
-                         '@Requires(' + allowed + ') async run() { '
-                         'let [a,b] = await Task.all([this.load(1),this.load(2)]); return 0.0; } }')
-        call(*package, 'check', error=reason)
-        entry.write_text('class App { @Requires(' + allowed + ') run(){ '
-                         'Thread.scope(scope => { let job = scope.spawn(() => { return 1; }); '
-                         'console.log(job.join()); }); return 0.0; } }')
-        call(*package, 'check', error=reason)
+        entry.write_text(source)
+        for cmd in ('check', 'build'):
+            call(*package, cmd)
+        assert execute('native') == expected
     select('js')
-    for allowed, reason in [('', 'requires heap'), ('"heap"', None)]:
-        entry.write_text('class App { @Requires(' + allowed + ') run(){let s="a"; return s+"b";} }')
-        call(*package, 'build', error=reason)
+    entry.write_text('class App { run(){let s="a"; return s+"b";} }')
+    call(*package, 'build')
     assert execute('js') == b'ab\n'
     select('native')
     # A recovery edge can select a handler even if the normal body is pure.
@@ -263,24 +254,24 @@ def verify(sdk, folder):
     shutil.copyfile(recovery / 'file-fallback.nx', app / 'file-fallback.nx')
     (app / 'file-service.nx').write_text((recovery / 'file-service.nx').read_text().replace(
         'return this.files.readText(path);', 'return path;'))
-    entry.write_text((recovery / 'main.nx').read_text().replace('run()', '@Requires() run()'))
+    entry.write_text((recovery / 'main.nx').read_text())
     for cmd in ('check', 'build'):
-        call(*package, cmd, error='App.run -> FileService.read -> FileFallback.error')
-    # Force the checked call path even when an injected result could be folded.
+        call(*package, cmd)
+    # Exercise the checked call path and a foldable injected result.
     leaf = app / 'leaf.nx'
     worker = app / 'worker.nx'
     entry.write_text('import { Worker } from "./worker.nx"; class App { '
-                     'constructor(private worker: Worker) {} @Requires() run(){return this.worker.work();} }')
+                     'constructor(private worker: Worker) {} run(){return this.worker.work();} }')
     worker.write_text('import { Leaf } from "./leaf.nx"; class Worker { '
                       'constructor(private leaf: Leaf) {} work(): double {return this.leaf.work();} }')
     leaf.write_text('class Leaf { work(): double {let a="a";let b=a;let c=a+b;return 1.0;} }')
     for cmd in ('check', 'build'):
-        call(*package, cmd, error='App.run -> Worker.work -> Leaf.work requires heap')
+        call(*package, cmd)
     leaf.write_text('class Leaf { work(): double {let a=1.0;let b=a;return b+a;} }')
     call(*package, 'build')
     worker.write_text('class Worker { @Requires("os") work(): double {return 1.0;} }')
-    call(*package, 'build', error='Worker.work requires os')
-    worker.write_text('class Worker { @Requires() work(): double {return 1.0;} }')
+    call(*package, 'build', error='NX2620 remove @Requires')
+    worker.write_text('class Worker { work(): double {return 1.0;} }')
     call(*package, 'build')
     for target in ('js', 'native'):
         select(target)
@@ -288,7 +279,10 @@ def verify(sdk, folder):
                           'constructor(private leaf: Leaf) {} work(): double {return this.leaf.work();} }')
         leaf.write_text('class Leaf { work(): double {let a="a";let b=a;let c=a+b;return 1.0;} }')
         for cmd in ('check', 'build'):
-            call(*package, cmd, error='App.run -> Worker.work -> Leaf.work requires heap')
+            call(*package, cmd)
+        leaf.write_text('class Leaf {work(): double {console.log("forwarded"); return 0.0;}}')
+        call(*package, 'build')
+        assert execute(target) == b'forwarded\n'
         leaf.write_text('class Leaf {work(): double {return 0.0;}}')
         call(*package, 'check')
         call(*package, 'build')
@@ -311,7 +305,7 @@ def verify(sdk, folder):
         for cmd in ('check', 'build'):
             call(*package, cmd, error=f'{file}\n{line}\n{col}\nNX2603 unsupported JS operation: {op}')
         assert js.read_bytes() == saved
-    predicates = ('class App { @Requires() run(){if(this.matches("A𠮷")){console.log("ok");}return 0.0;} '
+    predicates = ('class App { run(){if(this.matches("A𠮷")){console.log("ok");}return 0.0;} '
                   'matches(s:string):boolean{if(s.startsWith("A")){if(s.endsWith("𠮷")){'
                   'return s.contains("𠮷");}}return false;} }')
     entry.write_text(predicates)
@@ -319,11 +313,14 @@ def verify(sdk, folder):
     assert execute('js') == b'ok\n'
     entry.write_text(predicates.replace('s.contains("𠮷")', 's.indexOf("𠮷")==1'))
     for cmd in ('check', 'build'):
-        call(*package, cmd, error='App.run -> App.matches requires runtime (text:index_of)')
+        call(*package, cmd)
+    assert execute('js') == b'ok\n'
     select('native')
-    entry.write_text('class App { @Requires("os","runtime") join(text: string): string {'
+    entry.write_text('class App { join(text: string): string {'
                      'let alias=text;return alias+alias;} run(){return 0.0;} }')
-    call(*package, 'check', error='App.join requires heap')
+    call(*package, 'check')
+    call(*package, 'build')
+    assert execute('native') == b''
     select('js')
     entry.write_text('import { DecimalError } from "@naxus/math/decimal-error"; class App { run(){return "ok";} }')
     call(*package, 'build')
@@ -331,7 +328,7 @@ def verify(sdk, folder):
     call('clean', cwd=app)
     assert not native.exists() and not js.exists()
     select('js')
-    entry.write_text('@Requires() class App { run(){console.log("ok");return 0.0;} }')
+    entry.write_text('class App { run(){console.log("ok");return 0.0;} }')
     js.parent.mkdir(parents=True, exist_ok=True)
     js.write_text('unmanaged')
     call(*package, 'build', error='unmanaged output')

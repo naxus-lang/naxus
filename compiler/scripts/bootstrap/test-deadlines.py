@@ -101,6 +101,8 @@ def check(sdk, d):
                 board(d, ir)
 
     compile_case(MIXED.replace("if (a.ok)", "if (b.ok)"), *clock, reject="check result.ok")
+    compile_case(OVERLAP, "--entry", "host", "--no-extern", reject="runtime required")
+    compile_case(OVERLAP, "--entry", "baremetal", reject="runtime required")
     compile_case(OVERLAP, *clock, "--runtime", "none", reject="runtime required")
     # The clock requires external timer callbacks. Strict mode forbids them.
     assert run([compiler, "compile", main, *clock, "--no-extern", "-o", ir],

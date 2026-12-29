@@ -288,6 +288,13 @@ class NativeBindings {
       if (item.kind == NodeKind.ExternFunction) {
         if (item.right < 0) {
           if (this.word(source, tokens, item) == name) {
+            // The board supplies this ABI regardless of the importing
+            // module's path. NativeArguments verifies the complete signature.
+            if (name == "nx_uart_write") {
+              let signature = this.signature(source, tokens, nodes, nodes[item.left]);
+              members.add(new Member { owner: "native", name: name, typeName: signature, position: n });
+              return true;
+            }
             return this.resourceCall(graph, target, source, tokens, nodes, n, name, members);
           }
         } else {

@@ -25,6 +25,7 @@ class BuildOptions {
     let entryMode = "main";
     let runtime = "auto";
     let strict = false;
+    let stack = false;
     let clock = false;
     let policy = "";
     let links = "";
@@ -80,7 +81,7 @@ class BuildOptions {
         found = true;
       }
       if (cmd == "compile") {
-        if (flag == "--di-stack") { options.add("/stack"); options.add("yes"); found = true; }
+        if (flag == "--di-stack") { stack = true; found = true; }
         if (flag == "--no-extern") { strict = true; found = true; }
         if (flag == "--runtime") {
           i = i + 1;
@@ -192,6 +193,9 @@ class BuildOptions {
       if (incremental) { return this.error(2); }
       options.add("/jobs"); options.add(this.numbers.decimal(parseJobs));
     }
+    if (strict) { stack = true; }
+    if (entryMode == "baremetal") { stack = true; }
+    if (stack) { options.add("/stack"); options.add("yes"); }
     if (runtime == "none") { options.add("/no-runtime"); options.add("yes"); }
     if (strict) { options.add("/strict"); options.add("yes"); }
     if (count == 0) { if (policy != "") { return this.error(2); } }

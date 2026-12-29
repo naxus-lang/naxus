@@ -100,8 +100,8 @@ with TemporaryDirectory(dir=ROOT/"target") as tmp:
         print("native AArch64 hosted clock passed",flush=True)
     compile_case(app("await Task.yield();"))
     assert "nx_async_" not in ir.read_text()
-    for deps in ('"os","runtime"', '"os","heap"', '"heap","runtime"'):
-        compile_case(app("await Task.sleep(1);").replace("async run", f"@Requires({deps}) async run"), reject="Requires")
+    compile_case(app("await Task.sleep(1);"))
+    compile_case(app("await Task.sleep(1);"), "--runtime", "none", reject="出力構成で禁止")
     compile_case(app('await Task.writeTextAsync("input","a");'),"--entry","baremetal","--async-driver","clock",reject="時計ドライバ")
     compile_case("""class App {
       async unused(): Future<string>{return await Task.readTextAsync("unreachable");}

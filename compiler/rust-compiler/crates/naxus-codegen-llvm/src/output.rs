@@ -65,70 +65,6 @@ impl Output {
             "  ret double %ret\n}\n"
         }
     }
-    fn check_contracts(self, di: &ResolvedDi, graph: &HashMap<&str, &str>) -> Result<(), String> {
-        for c in di.classes.values() {
-            for m in &c.methods {
-                let Some(deps) = di
-                    .decorator_artifacts
-                    .requirements
-                    .get(&(c.name.clone(), m.name.clone()))
-                else {
-                    continue;
-                };
-                for effect in ["os", "heap", "runtime"] {
-                    if deps.iter().any(|d| d == effect) {
-                        continue;
-                    }
-                    let plain = method_symbol(&c.name, &m.name);
-                    let entry = entry::symbol(di, &c.name, &m.name);
-                    for symbol in [Some(&plain), (plain != entry).then_some(&entry)]
-                        .into_iter()
-                        .flatten()
-                    {
-                        if !graph.contains_key(symbol.as_str()) {
-                            continue;
-                        }
-                        trace(graph, symbol, |sym| {
-                            if self.allowed(effect, sym, di) {
-                                Ok(())
-                            } else {
-                                Err(format!("@Requires() の依存制約違反 ({effect}): {sym}"))
-                            }
-                        })?;
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    fn allowed(self, effect: &str, sym: &str, di: &ResolvedDi) -> bool {
-        if sym == "llvm.trap" || (sym == "nx_uart_write" && self.entry == Entry::Bare) {
-            return true;
-        }
-        if effect == "runtime" {
-            return !runtime_symbol(sym) && !di.extern_fns.contains_key(sym);
-        }
-        // Only audited leaf operations are accepted. Unknown FFI fails closed.
-        match sym {
-            "strlen"
-            | "memcmp"
-            | "memcpy"
-            | "memset"
-            | "naxus_string_eq"
-            | "naxus_valid_utf8"
-            | "naxus_string_length"
-            | "naxus_string_bytes"
-            | "naxus_string_byte_offset"
-            | "naxus_string_scalar_index"
-            | "naxus_string_code_point_at"
-            | "naxus_string_starts_with"
-            | "naxus_string_ends_with"
-            | "naxus_string_index_of" => true,
-            "naxus_string_free" | "free" => effect == "heap",
-            _ => false,
-        }
-    }
     pub(super) fn finish(
         self,
         di: &ResolvedDi,
@@ -150,9 +86,6 @@ impl Output {
                     return Err(format!("関数定義が衝突しています: {name}"));
                 }
             }
-        }
-        if !di.decorator_artifacts.requirements.is_empty() {
-            self.check_contracts(di, &graph)?;
         }
         let live = trace(&graph, root, |sym| {
             if self.clock_driver && matches!(sym, "nx_async_net" | "nx_async_tls") {

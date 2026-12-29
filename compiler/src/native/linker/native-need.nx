@@ -1,0 +1,3 @@
+import { NativeFeature } from './native-feature.nx';
+
+struct NativeNeed { feature: NativeFeature; }

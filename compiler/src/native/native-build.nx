@@ -1,45 +1,66 @@
-import { ResolvedDependency, ResolvedEdge } from 'tooling';
-import { PackageStore } from 'tooling';
+import { Host, PackageStore, ResolvedDependency, ResolvedEdge } from 'tooling';
 import { Files } from '@naxus/io/files';
 import { Path } from '@naxus/path/path';
 import { CheckedValue } from '../ir/checked-value.nx';
 import { LlvmBackend } from './llvm/llvm-backend.nx';
 import { ClangLinker } from './linker/clang-linker.nx';
+import { NativeInput } from './linker/native-input.nx';
+import { NativeInputKind } from './linker/native-input-kind.nx';
+import { NativePlan } from './linker/native-plan.nx';
+import { NativeNeed } from './linker/native-need.nx';
+import { NativeUsage } from './linker/native-usage.nx';
+import { NativeSelection } from './linker/native-selection.nx';
+import { SdkInputs } from './sdk/sdk-inputs.nx';
 import { SdkResolver } from './sdk/sdk-resolver.nx';
 
 class NativeBuild {
-  constructor(private store: PackageStore, private files: Files, private paths: Path, private sdkResolver: SdkResolver, private llvm: LlvmBackend, private linker: ClangLinker) {}
+  constructor(private store: PackageStore, private files: Files, private paths: Path, private sdkResolver: SdkResolver,
+              private llvm: LlvmBackend, private linker: ClangLinker, private selection: NativeSelection,
+              private runtime: SdkInputs, private host: Host) {}
 
-  build(sdk: string, destination: string, level: int, ir: string, values: List<CheckedValue>, options: List<string>): int {
+  build(sdk: string, destination: string, level: int, ir: string, values: List<CheckedValue>, options: List<string>, desktop: boolean): int {
     this.files.createDirectory(destination);
-    return this.generate(sdk, destination, level, ir, values, "", options);
+    return this.generate(sdk, destination, level, ir, values, "", options, desktop);
   }
 
-  generate(sdk: string, destination: string, level: int, ir: string, values: List<CheckedValue>, extra: string, options: List<string>): int {
-    let inputs = this.inputs(sdk, level, values, options);
-    if (inputs == "") { return 1; }
-    return this.linked(sdk, destination, level, ir, inputs + extra);
+  generate(sdk: string, destination: string, level: int, ir: string, values: List<CheckedValue>, extra: string, options: List<string>, desktop: boolean): int {
+    let plan = new NativePlan { items: new List<NativeInput> {} };
+    let root = this.inputs(sdk, level, values, options, desktop, plan);
+    if (root == "") { return 1; }
+    plan.extra(extra);
+    return this.linked(root, destination, level, ir, plan);
   }
 
-  desktop(sdk: string, level: int): string {
-    let dir = this.sdkResolver.resolve(sdk);
-    if (dir == "") { return ""; }
-    return this.linker.desktop(dir, level);
-  }
-
-  inputs(sdk: string, level: int, values: List<CheckedValue>, options: List<string>): string {
+  inputs(sdk: string, level: int, values: List<CheckedValue>, options: List<string>, desktop: boolean, plan: NativePlan): string {
     let root = this.sdkResolver.resolve(sdk);
     if (root == "") { console.log("missing SDK"); return ""; }
+    if (root.contains("|")) { return ""; }
     let dependencies = new List<ResolvedDependency> {};
     let edges = new List<ResolvedEdge> {};
     if (this.store.snapshot(options, dependencies, edges) == false) { return ""; }
     if (this.store.compatibleSdk(dependencies, root, level, options) == false) { return ""; }
-    return this.linker.inputs(root, level, values, options, dependencies, edges);
+    if (desktop) {
+      // The UI emitter currently generates only the desktop ABI.
+      this.runtime.desktop(root, level, plan);
+    } else {
+      let usage = new NativeUsage { features: new List<NativeNeed> {}, packages: new List<string> {}, libraries: new List<string> {} };
+      if (this.selection.collect(values, options, dependencies, usage) == false) { return ""; }
+      let objects = new List<string> {};
+      if (this.selection.objects(usage, dependencies, edges, objects) == false) { return ""; }
+      this.runtime.select(root, level, usage, plan);
+      for (let i = 0; i < objects.length(); i = i + 1) { plan.add(NativeInputKind.Object, objects[i]); }
+      for (let j = 0; j < usage.count(); j = j + 1) { plan.add(NativeInputKind.Library, "-l" + usage.name(j)); }
+    }
+    for (let k = 0; k < plan.count(); k = k + 1) {
+      let arg = plan.item(k).value;
+      if (arg.startsWith("/")) {
+        if (this.host.exists(arg) == false) { console.log("missing native input", arg); return ""; }
+      }
+    }
+    return root;
   }
 
-  linked(sdk: string, destination: string, level: int, ir: string, inputs: string): int {
-    let root = this.sdkResolver.resolve(sdk);
-    if (root == "") { console.log("missing SDK"); return 1; }
+  linked(root: string, destination: string, level: int, ir: string, plan: NativePlan): int {
     let dir = this.paths.canonical(destination);
     if (dir == "") { console.log("invalid destination"); return 1; }
     let input = dir + "/main.ll";
@@ -47,6 +68,6 @@ class NativeBuild {
     this.files.writeText(input, ir);
     let status = this.llvm.emit(root, input, objectPath, level);
     if (status != 0) { return status; }
-    return this.linker.link(objectPath, dir, level, inputs);
+    return this.linker.link(objectPath, dir, level, plan);
   }
 }

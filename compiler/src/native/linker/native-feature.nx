@@ -1,0 +1,24 @@
+// A capability requested by checked code, independent of SDK filenames.
+enum NativeFeature {
+  Lists;
+  Maps;
+  Json;
+  Io;
+  Process;
+  Path;
+  Bootstrap;
+  Kv;
+  Tasks;
+  Reactive;
+  Threads;
+  Memory;
+  Application;
+  Http;
+  Web;
+  WebSocket;
+  Sse;
+  Settings;
+  Database;
+  Files;
+  Desktop;
+}

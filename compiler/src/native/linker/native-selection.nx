@@ -1,0 +1,127 @@
+import { Host, Manifest, PackageStore, ResolvedDependency, ResolvedEdge } from 'tooling';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { CallTarget } from '../../ir/call-target.nx';
+import { NativeFeature } from './native-feature.nx';
+import { NativeUsage } from './native-usage.nx';
+
+class NativeSelection {
+  constructor(private store: PackageStore, private manifest: Manifest, private targets: CallTarget, private host: Host) {}
+
+  // Resolve the selected call, not a library declaration or a type in
+  // the overload suffix. Receiver prefixes include both fixed digests.
+  external(symbol: string, dependencies: List<ResolvedDependency>, usage: NativeUsage): boolean {
+    for (let i = 0; i < dependencies.length(); i = i + 1) {
+      let item = dependencies[i];
+      if (item.unit != "") {
+        if (symbol.startsWith(this.store.receiver(item.name, item.unit))) {
+          usage.addPackage(item.name);
+          return true;
+        }
+      }
+    }
+    console.log("missing native implementation", symbol);
+    return false;
+  }
+
+  // Both the module author and the application hand off the stream
+  // actually emitted. Calls checked only for publication are absent.
+  collect(values: List<CheckedValue>, options: List<string>, dependencies: List<ResolvedDependency>, usage: NativeUsage): boolean {
+    // The standalone text entry is raw user text, not an instruction.
+    if (values.length() == 1) { if (values[0].typeName == "string") { return true; } }
+    for (let i = 0; i < values.length(); i = i + 1) {
+      let op = values[i].op;
+      let symbol = this.targets.symbol(op);
+      if (symbol.startsWith("nxunit_")) {
+        if (symbol.contains("@")) {
+          if (this.external(symbol, dependencies, usage) == false) { return false; }
+        }
+      }
+      if (op.startsWith("link-source:")) {
+        if (values[i].typeName == "void") {
+          let name = this.manifest.get(options, "/native-library/" + op.substring(12, op.length()), "");
+          if (name != "") {
+            if (this.manifest.libraryName(name) == false) { return false; }
+            usage.library(name);
+          }
+        }
+      }
+      if (op == "application") { usage.require(NativeFeature.Application); }
+      if (op == "http") { usage.require(NativeFeature.Http); }
+      if (op == "web") { usage.require(NativeFeature.Web); }
+      if (op == "app:ws") { usage.require(NativeFeature.WebSocket); }
+      if (op == "app:sse") { usage.require(NativeFeature.Sse); }
+      if (op == "app:settings") { usage.require(NativeFeature.Settings); }
+      if (op == "database") { usage.require(NativeFeature.Database); }
+      if (op == "app:open") { usage.require(NativeFeature.Files); }
+      if (op == "region:map") { usage.require(NativeFeature.Maps); }
+      if (op.startsWith("map:")) { usage.require(NativeFeature.Maps); }
+      if (op.startsWith("json:")) {
+        usage.require(NativeFeature.Json);
+        usage.require(NativeFeature.Maps);
+        usage.require(NativeFeature.Lists);
+      }
+      if (op.startsWith("rx:")) { usage.require(NativeFeature.Reactive); }
+      if (op.startsWith("task:")) { usage.require(NativeFeature.Tasks); }
+      if (op.startsWith("threads:")) { usage.require(NativeFeature.Threads); }
+      if (op.startsWith("region:")) { usage.require(NativeFeature.Memory); }
+      if (op.startsWith("kv:")) { usage.require(NativeFeature.Kv); }
+      if (op == "argc") { usage.require(NativeFeature.Process); }
+      if (op == "argv") { usage.require(NativeFeature.Process); }
+      if (op == "native:nx_path_canonical") { usage.require(NativeFeature.Path); }
+      if (op.startsWith("native:nx_bootstrap_")) { usage.require(NativeFeature.Bootstrap); }
+      if (op == "file field") { usage.require(NativeFeature.Io); }
+      if (op.startsWith("c:call:nx_desktop_")) { usage.require(NativeFeature.Desktop); }
+      if (op.startsWith("native:nx_io_")) { usage.require(NativeFeature.Io); }
+      if (op.startsWith("layout:!")) { usage.require(NativeFeature.Lists); }
+      if (op.startsWith("library:") == false) {
+        if (values[i].typeName.startsWith("List:")) { usage.require(NativeFeature.Lists); }
+        if (values[i].typeName.startsWith("Map:")) { usage.require(NativeFeature.Maps); }
+      }
+    }
+    return true;
+  }
+
+  // Only recorded implementation edges extend this queue. Visit each
+  // qualified owner once and include each distinct unit exactly once.
+  objects(usage: NativeUsage, dependencies: List<ResolvedDependency>, edges: List<ResolvedEdge>, paths: List<string>): boolean {
+    let names = usage.links();
+    let units = new List<string> {};
+    for (let i = 0; i < names.length(); i = i + 1) {
+      let index = -1;
+      for (let j = 0; j < dependencies.length(); j = j + 1) {
+        if (dependencies[j].name == names[i]) { index = j; }
+      }
+      if (index < 0) { console.log("missing native dependency", names[i]); return false; }
+      let item = dependencies[index];
+      if (item.unit == "") { console.log("missing native implementation", item.name); return false; }
+      let seen = false;
+      for (let u = 0; u < units.length(); u = u + 1) {
+        if (units[u] == item.unit) { seen = true; }
+      }
+      if (seen == false) {
+        let path = item.definition + ".o";
+        if (path.startsWith("/") == false) { return false; }
+        if (path.contains("|")) { return false; }
+        if (this.host.perform("regular", path, "", 0) != 0) { console.log("missing native object", item.name); return false; }
+        paths.add(path);
+        units.add(item.unit);
+        if (item.needsList) { usage.require(NativeFeature.Lists); }
+        if (item.needsMap) { usage.require(NativeFeature.Maps); }
+        if (item.needsJson) { usage.require(NativeFeature.Json); }
+      }
+      for (let k = 0; k < edges.length(); k = k + 1) {
+        let edge = edges[k];
+        if (edge.owner == item.name) {
+          if (edge.recordedLink) {
+            let queued = false;
+            for (let n = 0; n < names.length(); n = n + 1) {
+              if (names[n] == edge.target) { queued = true; }
+            }
+            if (queued == false) { names.add(edge.target); }
+          }
+        }
+      }
+    }
+    return true;
+  }
+}

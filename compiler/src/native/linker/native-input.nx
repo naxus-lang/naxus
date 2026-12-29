@@ -1,0 +1,3 @@
+import { NativeInputKind } from './native-input-kind.nx';
+
+struct NativeInput { kind: NativeInputKind; value: string; }

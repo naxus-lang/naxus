@@ -8,6 +8,17 @@ import { ConstantBranches } from '../../ir/constant-branches.nx';
 class NativeReachability {
   constructor(private targets: CallTarget, private branches: ConstantBranches) {}
 
+  // A specialized header may share a previous method's body.
+  mark(values: List<CheckedValue>, header: int, queue: List<int>, live: List<int>): void {
+    if (live[header] == 0) { live[header] = 1; }
+    let body = header;
+    if (values[header].left >= 0) { body = values[header].left; }
+    if (live[body] != 2) {
+      live[body] = 2;
+      queue.add(body + 1);
+    }
+  }
+
   visit(values: List<CheckedValue>, start: int, queue: List<int>, live: List<int>, headers: List<int>): void {
     let stop = values.length();
     for (let i = start; i < stop; i = i + 1) {
@@ -19,14 +30,7 @@ class NativeReachability {
         for (let k = 0; k < headers.length(); k = k + 1) {
           let method = headers[k];
           if (values[method].op == name) {
-            // A specialized header may share a previous method's code.
-            if (live[method] == 0) { live[method] = 1; }
-            let body = method;
-            if (values[method].left >= 0) { body = values[method].left; }
-            if (live[body] != 2) {
-              live[body] = 2;
-              queue.add(body + 1);
-            }
+            this.mark(values, method, queue, live);
           }
         }
       }
@@ -36,13 +40,17 @@ class NativeReachability {
   needed(values: List<CheckedValue>, root: int): boolean {
     if (values[root].typeName == "string") { return false; }
     if (values[root].op == "application") { return values[root].left < root; }
+    // Keep ordinary lowering (including specialized async bodies)
+    // unchanged unless the unit can reference an external implementation.
     for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].op.startsWith("library:")) { return true; }
       if (values[i].op.startsWith("link-source:")) { return true; }
     }
     return false;
   }
 
   prepare(values: List<CheckedValue>): void {
+    let exports = new List<string> {};
     let end = values.length() - 1;
     if (values[end].op == "application") {
       // Keep the scoped control flow separate from the ordinary methods.
@@ -53,9 +61,9 @@ class NativeReachability {
       for (let i = 0; i < start; i = i + 1) {
         if (values[i].op.startsWith("request:")) { methods.add(values[i]); }
       }
-      this.prune(methods);
+      this.prune(methods, exports);
       for (let i = start; i < end; i = i + 1) { values[i] = methods[i - start]; }
-    } else { this.prune(values); }
+    } else { this.prune(values, exports); }
   }
 
   // Layouts are emitted outside method bodies. An orphaned owned row
@@ -81,7 +89,7 @@ class NativeReachability {
     return false;
   }
 
-  prune(values: List<CheckedValue>): void {
+  prune(values: List<CheckedValue>, exports: List<string>): void {
     this.branches.fold(values);
     let headers = new List<int> {};
     let live = new List<int> {};
@@ -95,7 +103,16 @@ class NativeReachability {
       }
     }
     let queue = new List<int> {};
-    queue.add(entry);
+    // Each exported method is an independent root for a package.
+    if (exports.length() == 0) { queue.add(entry); }
+    for (let e = 0; e < exports.length(); e = e + 1) {
+      for (let k = 0; k < headers.length(); k = k + 1) {
+        let header = headers[k];
+        if (values[header].op == exports[e]) {
+          this.mark(values, header, queue, live);
+        }
+      }
+    }
     for (let i = 0; i < queue.length(); i = i + 1) {
       this.visit(values, queue[i], queue, live, headers);
     }

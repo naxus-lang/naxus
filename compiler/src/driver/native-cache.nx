@@ -1,3 +1,5 @@
+import { NativeInputKind } from '../native/linker/native-input-kind.nx';
+import { NativePlan } from '../native/linker/native-plan.nx';
 import { Files } from '@naxus/io/files';
 import { Host } from 'tooling';
 import { nx_bootstrap_info } from 'tooling';
@@ -9,32 +11,26 @@ import { Numbers } from 'tooling';
 class NativeCache {
   constructor(private host: Host, private files: Files, private config: Manifest, private numbers: Numbers) {}
 
-  fingerprint(sdk: string, exe: string, key: string, ir: string, level: int, inputs: string, extra: string): string {
+  fingerprint(sdk: string, exe: string, key: string, ir: string, level: int, plan: NativePlan): string {
     if (key.length() < 64) { return ""; }
-    if (extra != "") { return ""; }
-    if (inputs == "") { return ""; }
+    if (plan.count() == 0) { return ""; }
     let digest = this.host.info("digest", ir);
     if (digest == "") { return ""; }
     let id = key.substring(0, 64) + digest + this.numbers.decimal(level) + this.host.info("digest", exe);
-    // Additional source files, linker flags and external libraries can
-    // depend on headers and search paths outside the SDK. Always relink.
-    let start = 0;
-    let parts = inputs + "|";
-    for (let i = 0; i < parts.length(); i = i + 1) {
-      if (parts.codePointAt(i) == 124) {
-        if (start < i) {
-          let archive = parts.substring(start, i);
-          if (archive.endsWith(".a") == false) { return ""; }
-          let hash = this.host.info("hash", archive);
-          if (hash == "") { return ""; }
-          id = id + hash;
-        }
-        start = i + 1;
+    // Only selected SDK archives and verified package objects have
+    // closed inputs. Source, external libraries and --link must relink.
+    for (let i = 0; i < plan.count(); i = i + 1) {
+      let item = plan.item(i);
+      if (item.kind != NativeInputKind.Archive) {
+        if (item.kind != NativeInputKind.Object) { return ""; }
       }
+      let hash = this.host.info("hash", item.value);
+      if (hash == "") { return ""; }
+      id = id + this.host.info("digest", item.value) + hash;
     }
     let tools = this.host.info("toolchain", sdk + "/lib/libnaxus_llvm.dylib");
     if (tools == "") { return ""; }
-    return this.host.info("digest", id + tools + inputs);
+    return this.host.info("digest", id + tools);
   }
 
   matches(record: string, exe: string, id: string): boolean {

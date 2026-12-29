@@ -10,6 +10,14 @@ NATIVE = "compiler/src/native/native-build.nx"
 MODULE = "compiler/src/driver/native-module.nx"
 LINKER = "compiler/src/native/linker/clang-linker.nx"
 JS = "compiler/src/codegen/js/js-build.nx"
+PLAN = "compiler/src/native/linker/native-plan.nx"
+SELECT = "compiler/src/native/linker/native-selection.nx"
+REACH = "compiler/src/native/linker/native-reachability.nx"
+RUNTIME = "compiler/src/native/sdk/sdk-inputs.nx"
+PROJECT = "compiler/src/driver/project-build.nx"
+CACHE = "compiler/src/driver/native-cache.nx"
+DRIVER = "compiler/src/driver/compiler-driver.nx"
+NATIVE_FILES = (NATIVE, MODULE, LINKER, PLAN, SELECT, REACH, RUNTIME, PROJECT, CACHE, DRIVER)
 
 
 def violations(path, source):
@@ -27,20 +35,53 @@ def violations(path, source):
                 yield "reverse import"
         if path.startswith("tools/pm/") and RECEIPT.search(source):
             yield "PM receipt interpretation"
-    if path in (NATIVE, MODULE, LINKER, JS):
+    if path in (*NATIVE_FILES, JS) or path.startswith("compiler/src/native/"):
         if RECEIPT.search(source) or re.search(r"""['"](?:compiled/|/receipt/|/unit/|/recorded-link/)""", source):
             yield "raw package data"
+    if path in (NATIVE, MODULE, SELECT, JS):
         if "List<ResolvedDependency>" not in source or "List<ResolvedEdge>" not in source:
             yield "untyped handoff"
+    if path in (NATIVE, MODULE):
+        if source.count(".selection.collect(") != 1 or source.count(".snapshot(") != 1:
+            yield "extract once"
     if path == NATIVE:
-        order = [source.find(call) for call in (".snapshot(", ".compatibleSdk(", ".linker.inputs(")]
+        order = [source.find(call) for call in (".snapshot(", ".compatibleSdk(", ".selection.collect(",
+                                                 ".selection.objects(", ".runtime.select(")]
         if min(order) < 0 or order != sorted(order):
             yield "SDK before selection"
+    if path == MODULE:
+        order = [source.find(call) for call in (".snapshot(", ".selection.collect(", ".store.buildInputs(")]
+        if min(order) < 0 or order != sorted(order) or ".reachability.prune(values, exports)" not in source:
+            yield "module roots"
+    if path == SELECT:
+        if source.count("this.targets.symbol(op)") != 1 or "this.store.receiver(item.name, item.unit)" not in source:
+            yield "selected receiver"
+        if "edge.recordedLink" not in source or "units[u] == item.unit" not in source:
+            yield "object closure"
+    if path in (LINKER, CACHE, RUNTIME, PLAN):
+        if IR.search(source) or re.search(r"Resolved(?:Dependency|Edge)|CallTarget|PackageStore", source):
+            yield "reinterpreted input"
+    if path in (LINKER, CACHE, RUNTIME):
+        if "plan: NativePlan" not in source:
+            yield "untyped plan"
+    if path == PROJECT:
+        if (source.count(".native.inputs(") != 1 or
+                not all(re.search(r"\." + call + r"\([^;]+, plan\)", source)
+                        for call in ("inputs", "fingerprint", "linked"))):
+            yield "shared plan"
+    if path == DRIVER and source.index(".reachability.prepare(") > source.index(".projects.build("):
+        yield "late reachability"
+    if path in (NATIVE, MODULE, PROJECT, DRIVER) or path.startswith("compiler/src/native/"):
+        if path not in (REACH, SELECT) and (re.search(r"""['"](?:library:|link-source:|invoke:|borrow:)""", source)
+                                            or "targets.symbol(" in source):
+            yield "duplicate instruction reader"
     if path == JS and (".checked(" not in source or "ClangLinker" in source or ".nxi.o" in source):
         yield "JS resolution"
 
 
-sources = {path: (ROOT / path).read_text() for path in (NATIVE, MODULE, LINKER, JS)}
+sources = {path: (ROOT / path).read_text() for path in (*NATIVE_FILES, JS)}
+for file in (ROOT / "compiler/src/native").rglob("*.nx"):
+    sources[file.relative_to(ROOT).as_posix()] = file.read_text()
 for package in ("tooling", "tools/pm"):
     for file in [ROOT / package / "naxus.toml", *(ROOT / package / "src").rglob("*.nx")]:
         sources[file.relative_to(ROOT).as_posix()] = file.read_text()
@@ -59,11 +100,22 @@ for path, change, expected in [
     ("tooling/src/project/package-graph.nx", "let items = new List<CheckedValue> {};", "compiler instruction"),
     (pm, 'let row = "dependency link ";', "PM receipt interpretation"),
     (LINKER, 'let receipt = this.store.linkEdges(api);', "raw package data"),
+    (LINKER, 'if (values[i].op.startsWith("library:")) {}', "reinterpreted input"),
+    (CACHE, 'let name = values[i].op;', "reinterpreted input"),
+    (RUNTIME, 'let calls = new List<CheckedValue> {};', "reinterpreted input"),
+    (MODULE, 'if (op.startsWith("library:")) {}', "duplicate instruction reader"),
+    (NATIVE, 'this.selection.collect(values, options, dependencies, usage);', "extract once"),
+    (PROJECT, 'this.native.inputs(sdk, level, values, options, desktop, plan);', "shared plan"),
     (JS, 'let objectPath = item.definition + ".nxi.o";', "JS resolution"),
 ]:
     assert expected in violations(path, sources[path] + "\n" + change), (path, expected)
     print("rejected", path, expected)
 for path, name, expected in [(NATIVE, ".compatibleSdk(", "SDK before selection"),
+                             (LINKER, "plan: NativePlan", "untyped plan"),
+                             (MODULE, ".reachability.prune(", "module roots"),
+                             (SELECT, "edge.recordedLink", "object closure"),
+                             (SELECT, "units[u] == item.unit", "object closure"),
+                             (SELECT, "this.store.receiver(", "selected receiver"),
                              (JS, ".checked(", "JS resolution"),
                              (MODULE, "List<ResolvedEdge>", "untyped handoff")]:
     assert expected in violations(path, sources[path].replace(name, "removed")), (path, expected)

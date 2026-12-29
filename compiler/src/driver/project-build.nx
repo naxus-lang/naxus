@@ -1,3 +1,5 @@
+import { NativeInput } from '../native/linker/native-input.nx';
+import { NativePlan } from '../native/linker/native-plan.nx';
 import { BuildOutput } from '../project/build-output.nx';
 import { NativeCache } from './native-cache.nx';
 import { IrCache } from './ir-cache.nx';
@@ -72,19 +74,21 @@ class ProjectBuild {
     let ir = generated;
     if (ir == "") { ir = this.compile(key, options, values, result); }
     if (ir == "") { return 1; }
-    let extra = this.manifest.get(options, "/links", "");
-    let inputs = this.native.inputs(args[2], level, values, options);
-    if (generated != "") { inputs = this.native.desktop(args[2], level); }
-    if (inputs == "") { return 1; }
+    let plan = new NativePlan { items: new List<NativeInput> {} };
+    let desktop = false;
+    if (generated != "") { desktop = true; }
+    let sdk = this.native.inputs(args[2], level, values, options, desktop, plan);
+    if (sdk == "") { return 1; }
+    plan.extra(this.manifest.get(options, "/links", ""));
     let cacheDir = root + "/" + this.manifest.cache(options);
     let record = cacheDir + "/native-" + mode;
-    let id = this.programs.fingerprint(args[2], exe, key, ir, level, inputs, extra);
+    let id = this.programs.fingerprint(sdk, exe, key, ir, level, plan);
     let hit = this.programs.matches(record, exe, id);
     this.programs.report(hit, options);
     if (hit == false) {
       let stage = this.host.info("stage", root + "/" + dir);
       if (stage == "") { return 1; }
-      let status = this.native.linked(args[2], stage, level, ir, inputs + extra);
+      let status = this.native.linked(sdk, stage, level, ir, plan);
       if (status != 0) { return status; }
       if (this.output.tree(root, dir, 0) == false) { return 1; }
       if (this.output.tree(root, this.manifest.cache(options), 0) == false) { return 1; }

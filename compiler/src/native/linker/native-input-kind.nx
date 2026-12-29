@@ -1,0 +1,8 @@
+enum NativeInputKind {
+  Archive;
+  Object;
+  Source;
+  Flag;
+  Library;
+  Extra;
+}

@@ -1,3 +1,8 @@
+import { NativeFeature } from '../native/linker/native-feature.nx';
+import { NativeUsage } from '../native/linker/native-usage.nx';
+import { NativeNeed } from '../native/linker/native-need.nx';
+import { NativeSelection } from '../native/linker/native-selection.nx';
+import { NativeReachability } from '../native/linker/native-reachability.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
 import { BodyEmitter } from '../codegen/llvm/body-emitter.nx';
 import { LlvmBackend } from '../native/llvm/llvm-backend.nx';
@@ -6,36 +11,21 @@ import { Host, PackageStore, ResolvedDependency, ResolvedEdge } from 'tooling';
 
 class NativeModule {
   constructor(private emitter: BodyEmitter, private llvm: LlvmBackend,
-              private files: Files, private host: Host, private store: PackageStore) {}
+              private files: Files, private host: Host, private store: PackageStore,
+              private selection: NativeSelection, private reachability: NativeReachability) {}
 
   inputs(source: string, options: List<string>, values: List<CheckedValue>, mode: string): string {
-    let list = false;
-    let map = false;
-    let json = false;
-    let references = "";
-    for (let i = 0; i < values.length(); i = i + 1) {
-      let op = values[i].op;
-      if (op.startsWith("library:")) { references = references + op; }
-      if (op.startsWith("map:")) { map = true; }
-      if (op.startsWith("layout:!")) { list = true; }
-      if (values[i].typeName.startsWith("List:")) { list = true; }
-      if (values[i].typeName.startsWith("Map:")) { map = true; }
-      if (op.startsWith("json:")) { json = true; map = true; list = true; }
-    }
     let dependencies = new List<ResolvedDependency> {};
     let edges = new List<ResolvedEdge> {};
     if (this.store.snapshot(options, dependencies, edges) == false) { return ""; }
-    let links = new List<string> {};
-    for (let j = 0; j < dependencies.length(); j = j + 1) {
-      let item = dependencies[j];
-      if (item.unit != "") {
-        if (references.contains(this.store.receiver(item.name, item.unit))) { links.add(item.name); }
-      }
-    }
-    return this.store.buildInputs(source, options, mode, list, map, json, dependencies, edges, links);
+    let usage = new NativeUsage { features: new List<NativeNeed> {}, packages: new List<string> {}, libraries: new List<string> {} };
+    if (this.selection.collect(values, options, dependencies, usage) == false) { return ""; }
+    return this.store.buildInputs(source, options, mode, usage.has(NativeFeature.Lists), usage.has(NativeFeature.Maps),
+      usage.has(NativeFeature.Json), dependencies, edges, usage.links());
   }
 
   build(exports: List<string>, values: List<CheckedValue>, sdk: string, path: string, source: string, mode: string, options: List<string>): string {
+    this.reachability.prune(values, exports);
     let record = this.inputs(source, options, values, mode);
     if (record == "") { return ""; }
     let symbols = new List<string> {};

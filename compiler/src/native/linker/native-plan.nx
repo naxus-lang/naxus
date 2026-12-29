@@ -1,0 +1,33 @@
+import { NativeInput } from './native-input.nx';
+import { NativeInputKind } from './native-input-kind.nx';
+
+// Ordered inputs shared by executable reuse and the actual link. Only
+// the bridge adapter serializes this list. Preserve explicit --link order.
+object NativePlan {
+  private items: List<NativeInput>;
+
+  add(kind: NativeInputKind, value: string): void {
+    let seen = false;
+    if (kind != NativeInputKind.Extra) {
+      for (let i = 0; i < this.items.length(); i = i + 1) {
+        if (this.items[i].value == value) { seen = true; }
+      }
+    }
+    if (seen == false) { this.items.add(new NativeInput { kind: kind, value: value }); }
+  }
+
+  extra(paths: string): void {
+    let start = 0;
+    for (let i = 0; i <= paths.length(); i = i + 1) {
+      let end = i == paths.length();
+      if (end == false) { end = paths.codePointAt(i) == 124; }
+      if (end) {
+        if (start < i) { this.add(NativeInputKind.Extra, paths.substring(start, i)); }
+        start = i + 1;
+      }
+    }
+  }
+
+  count(): int { return this.items.length(); }
+  item(i: int): NativeInput { return this.items[i]; }
+}

@@ -53,6 +53,8 @@ runs:
         for suite in public-guarantees public-conditions public-condition-probe resolved-calls public-modules resolved-dependencies native-requirements package-definitions http-responses; do
           python3 -B "compiler/scripts/bootstrap/test-$suite.py" "$sdk"
         done
+        python3 -B compiler/scripts/bootstrap/test-native-plan.py "$sdk"
+        python3 -B compiler/scripts/bootstrap/test-native-plan-probe.py "$sdk"
     - name: Source preview
       working-directory: naxus
       shell: bash

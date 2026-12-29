@@ -1,0 +1,39 @@
+import { NativeFeature } from './native-feature.nx';
+import { NativeNeed } from './native-need.nx';
+
+// Direct uses in one compilation unit. Keep package identities distinct
+// until final linking, even if their implementations are identical.
+object NativeUsage {
+  private features: List<NativeNeed>;
+  private packages: List<string>;
+  private libraries: List<string>;
+
+  has(feature: NativeFeature): boolean {
+    for (let i = 0; i < this.features.length(); i = i + 1) {
+      if (this.features[i].feature == feature) { return true; }
+    }
+    return false;
+  }
+
+  require(feature: NativeFeature): void {
+    if (this.has(feature) == false) { this.features.add(new NativeNeed { feature: feature }); }
+  }
+
+  addPackage(name: string): void {
+    let seen = false;
+    for (let i = 0; i < this.packages.length(); i = i + 1) {
+      if (this.packages[i] == name) { seen = true; }
+    }
+    if (seen == false) { this.packages.add(name); }
+  }
+
+  links(): List<string> {
+    let names = new List<string> {};
+    for (let i = 0; i < this.packages.length(); i = i + 1) { names.add(this.packages[i]); }
+    return names;
+  }
+
+  library(name: string): void { this.libraries.add(name); }
+  count(): int { return this.libraries.length(); }
+  name(i: int): string { return this.libraries[i]; }
+}

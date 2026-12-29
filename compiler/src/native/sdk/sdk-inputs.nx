@@ -1,0 +1,108 @@
+import { Host } from 'tooling';
+import { NativeFeature } from '../linker/native-feature.nx';
+import { NativeUsage } from '../linker/native-usage.nx';
+import { NativePlan } from '../linker/native-plan.nx';
+import { NativeInputKind } from '../linker/native-input-kind.nx';
+
+// SDK implementation groups and their dependencies. A source SDK or a
+// nonstandard optimization level uses the corresponding individual files.
+class SdkInputs {
+  constructor(private host: Host) {}
+
+  either(first: boolean, second: boolean): boolean { if (first) { return true; } return second; }
+
+  archive(root: string, group: string, level: int): string {
+    let suffix = "";
+    if (level == 0) { suffix = "_debug.a"; }
+    if (level == 2) { suffix = ".a"; }
+    if (suffix == "") { return ""; }
+    let path = root + "/lib/libnaxus_" + group + suffix;
+    if (this.host.exists(path)) { return path; }
+    return "";
+  }
+
+  desktop(root: string, level: int, plan: NativePlan): void {
+    let path = root + "/lib/libnaxus_desktop";
+    if (level == 0) { path = path + "_debug"; }
+    plan.add(NativeInputKind.Archive, path + ".a");
+  }
+
+  select(root: string, level: int, use: NativeUsage, plan: NativePlan): void {
+    let runtime = root + "/runtime/naxus_";
+    let app = use.has(NativeFeature.Application);
+    let core = this.archive(root, "core", level);
+    if (core != "") { plan.add(NativeInputKind.Archive, core); }
+    else {
+      plan.add(NativeInputKind.Source, runtime + "rt.c");
+      if (this.either(app, use.has(NativeFeature.Lists))) { plan.add(NativeInputKind.Source, runtime + "list.c"); }
+    }
+    let io = use.has(NativeFeature.Io);
+    if (use.has(NativeFeature.Files)) { io = true; }
+    if (use.has(NativeFeature.Desktop)) { io = true; }
+    let process = use.has(NativeFeature.Process);
+    let path = use.has(NativeFeature.Path);
+    let backend = use.has(NativeFeature.Bootstrap);
+    if (this.either(this.either(io, process), this.either(path, backend))) {
+      let host = this.archive(root, "host", level);
+      if (host != "") { plan.add(NativeInputKind.Archive, host); }
+      else {
+        if (io) { plan.add(NativeInputKind.Source, runtime + "io.c"); }
+        if (process) { plan.add(NativeInputKind.Source, runtime + "process.c"); }
+        if (path) { plan.add(NativeInputKind.Source, runtime + "path.c"); }
+        if (backend) { plan.add(NativeInputKind.Source, runtime + "bootstrap.c"); }
+      }
+    }
+    if (use.has(NativeFeature.Kv)) { plan.add(NativeInputKind.Source, runtime + "kv.c"); }
+    if (core == "") {
+      if (this.either(app, use.has(NativeFeature.Maps))) { plan.add(NativeInputKind.Source, runtime + "map.c"); }
+      if (this.either(app, use.has(NativeFeature.Json))) { plan.add(NativeInputKind.Source, runtime + "json.c"); }
+    }
+    let web = use.has(NativeFeature.Web);
+    let reactive = use.has(NativeFeature.Reactive);
+    let tasks = this.either(use.has(NativeFeature.Tasks), reactive);
+    let group = "";
+    if (tasks) {
+      group = this.archive(root, "tasks", level);
+      if (group != "") { plan.add(NativeInputKind.Archive, group); }
+      else { plan.add(NativeInputKind.Source, runtime + "tasks.c"); }
+    }
+    if (group == "") {
+      if (this.either(tasks, web)) { plan.add(NativeInputKind.Source, runtime + "switch.S"); }
+    }
+    if (use.has(NativeFeature.Threads)) { plan.add(NativeInputKind.Source, runtime + "threads.c"); }
+    if (use.has(NativeFeature.Memory)) { plan.add(NativeInputKind.Source, runtime + "memory.c"); }
+    if (reactive) {
+      if (group == "") {
+        plan.add(NativeInputKind.Source, runtime + "reactive.c");
+        plan.add(NativeInputKind.Source, runtime + "observers.c");
+      }
+    }
+    if (app) { plan.add(NativeInputKind.Source, runtime + "application.c"); }
+    if (this.either(web, use.has(NativeFeature.Http))) {
+      plan.add(NativeInputKind.Source, runtime + "http.c");
+      plan.add(NativeInputKind.Source, runtime + "service_http.c");
+    }
+    if (web) {
+      plan.add(NativeInputKind.Source, runtime + "web.c");
+      plan.add(NativeInputKind.Source, runtime + "service_web.c");
+      plan.add(NativeInputKind.Flag, "-DNX_WEB");
+    }
+    if (this.either(use.has(NativeFeature.WebSocket), use.has(NativeFeature.Sse))) {
+      plan.add(NativeInputKind.Source, runtime + "ws.c");
+      plan.add(NativeInputKind.Source, runtime + "sse.c");
+      plan.add(NativeInputKind.Flag, "-DNX_WS_BINARY");
+      plan.add(NativeInputKind.Library, "-lcrypto");
+    }
+    if (this.either(use.has(NativeFeature.Settings), use.has(NativeFeature.Database))) {
+      plan.add(NativeInputKind.Source, runtime + "service_pg.c");
+      plan.add(NativeInputKind.Library, "-lpq");
+    }
+    if (use.has(NativeFeature.Database)) {
+      plan.add(NativeInputKind.Source, root + "/packages/@naxus/orm/async/pool.c");
+      plan.add(NativeInputKind.Flag, "-DNX_WEB_POOL");
+    }
+    if (use.has(NativeFeature.Files)) { plan.add(NativeInputKind.Source, runtime + "service_io.c"); }
+    if (use.has(NativeFeature.Desktop)) { this.desktop(root, level, plan); }
+    if (io) { plan.add(NativeInputKind.Library, "-liconv"); }
+  }
+}

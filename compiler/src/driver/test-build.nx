@@ -21,8 +21,8 @@ class TestBuild {
 
   generate(sdk: string, dir: string, level: int, flags: string, values: List<CheckedValue>, result: int, options: List<string>): int {
     if (flags.contains("coverage")) {
-      return this.native.generate(sdk, dir, level, this.emitter.covered(values, result), values, "|" + sdk + "/runtime/naxus_test.c", options);
+      return this.native.generate(sdk, dir, level, this.emitter.covered(values, result), values, "|" + sdk + "/runtime/naxus_test.c", options, false);
     }
-    return this.native.generate(sdk, dir, level, this.emitter.emit(values, result), values, "|" + sdk + "/runtime/naxus_test.c", options);
+    return this.native.generate(sdk, dir, level, this.emitter.emit(values, result), values, "|" + sdk + "/runtime/naxus_test.c", options, false);
   }
 }

@@ -250,9 +250,29 @@ Word nx_app_input_state(Context *c, Word value) {
     return nx_app_string(c, value == (Word)&omitted ? "omit" : value ? "value" : "null");
 }
 
-// Flat requests and single-level envelopes use the same ordered slots as the response writer.
-// Inspect all known keys for duplicates before applying any defaults.
-Word nx_app_decode_input(Context *c, Word input, Word schema, Word count, Word optional) {
+// A rule points at a checked JSON literal. An empty descriptor marks
+// @Required(), distinct from an encoded empty string (two quotation marks).
+// The JSON parser represents explicit null by a real node.
+static const Json *input_value(Context *c, const Json *v, const Text *rule) {
+    if (v || !rule || !rule->len) return v;
+    Json *initial = parse_input(c, rule);
+    return nx_app_keep(c, initial, naxus_json_free);
+}
+
+static char *input_path(Context *c, const Text *outer, const Text *field) {
+    size_t n = outer->len, m = field->len;
+    char *path = nx_app_alloc(c, n + m + 2);
+    memcpy(path, outer->data, n);
+    path[n] = '.';
+    memcpy(path+n+1, field->data, m);
+    path[n+m+1] = 0;
+    return path;
+}
+
+// Flat requests and single-level envelopes share the response writer's
+// field layout. Only request decoding uses the parallel rule table.
+static Word decode_input(Context *c, Word input, Word schema, Word count, Word optional,
+                         const Text *const *rules) {
     const WireField *fields = (const WireField *)schema;
     Word *row = nx_app_alloc(c, count * sizeof *row);
     c->valid = 0;
@@ -272,10 +292,32 @@ Word nx_app_decode_input(Context *c, Word input, Word schema, Word count, Word o
         for (size_t j = 0; j < outer->count; ++j)
             if (naxus_json_duplicate_key(obj, outer->child[j].key->data)) return (Word)row;
     }
+    // Check presence on the original input before materializing defaults.
+    if (rules) {
+        size_t k = 0;
+        for (size_t i = 0; i < count; ++i) {
+            const WireField *outer = fields + i;
+            const Json *obj = naxus_json_object_field(doc, outer->key->data);
+            const Text *rule = rules[k++];
+            if (!obj && rule && !rule->len) {
+                c->decode_error = outer->key->data;
+                return (Word)row;
+            }
+            for (size_t j = 0; j < outer->count; ++j) {
+                const Text *key = outer->child[j].key;
+                rule = rules[k++];
+                if (rule && !rule->len && !naxus_json_object_field(obj, key->data)) {
+                    c->decode_error = input_path(c, outer->key, key);
+                    return (Word)row;
+                }
+            }
+        }
+    }
     for (size_t i = 0; i < count; ++i) {
         const WireField *outer = fields + i;
         c->decode_error = outer->key->data;
         const Json *obj = naxus_json_object_field(doc, outer->key->data);
+        if (rules) obj = input_value(c, obj, *rules++);
         if (outer->kind == NX_TEXT) {
             int kind = naxus_json_value_kind(obj);
             if (!kind) return (Word)row;
@@ -295,12 +337,9 @@ Word nx_app_decode_input(Context *c, Word input, Word schema, Word count, Word o
         for (size_t j = 0; j < outer->count; ++j) {
             const WireField *field = outer->child + j;
             const Json *v = naxus_json_object_field(obj, field->key->data);
+            if (rules) v = input_value(c, v, *rules++);
             int kind = naxus_json_value_kind(v);
-            size_t n = outer->key->len, m = field->key->len;
-            char *path = nx_app_alloc(c, n + m + 2);
-            memcpy(path, outer->key->data, n);
-            path[n] = '.';
-            memcpy(path+n+1, field->key->data, m);
+            char *path = input_path(c, outer->key, field->key);
             c->decode_error = path;
             if (field->kind == NX_NULLABLE_TEXT && !kind) {
                 child[j] = v ? 0 : (Word)&omitted;
@@ -309,7 +348,7 @@ Word nx_app_decode_input(Context *c, Word input, Word schema, Word count, Word o
                 child[j] = nx_app_string(c, naxus_json_value_as_cstr(v));
             } else if (field->kind == NX_STRINGS) {
                 child[j] = nx_app_rows(c);
-                if (!kind && !strcmp(path, bytes(optional))) continue;
+                if (!v && optional && !strcmp(path, bytes(optional))) continue;
                 if (kind != 5) return (Word)row;
                 for (long long k = 0; k < naxus_json_array_len(v); ++k) {
                     const Json *item = naxus_json_array_at(v, k);
@@ -322,6 +361,14 @@ Word nx_app_decode_input(Context *c, Word input, Word schema, Word count, Word o
     c->valid = 1;
     c->decode_error = NULL;
     return (Word)row;
+}
+
+Word nx_app_decode_input(Context *c, Word input, Word schema, Word count, Word optional) {
+    return decode_input(c, input, schema, count, optional, NULL);
+}
+
+Word nx_app_decode_input_rules(Context *c, Word input, Word schema, Word count, Word optional, Word rules) {
+    return decode_input(c, input, schema, count, optional, (const Text *const *)rules);
 }
 
 Word nx_app_decode_error(Context *c) {

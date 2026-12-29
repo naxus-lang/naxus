@@ -1,12 +1,32 @@
 import { SyntaxCache } from './syntax-cache.nx';
 import { NodeStream } from '../syntax/ast/node-stream.nx';
 import { Node } from '../syntax/ast/node.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { SyntaxError } from 'tooling';
 import { Lexer } from '../syntax/lexer/lexer.nx';
 import { Parser } from '../syntax/parser/parser.nx';
 import { Token } from '../syntax/lexer/token.nx';
 
 class SourceParser {
   constructor(private stream: NodeStream, private lexer: Lexer, private parser: Parser) {}
+
+  markers(source: string, tokens: List<Token>, nodes: List<Node>): boolean {
+    let n = nodes.length() - 1;
+    if (n < 0) { return false; }
+    if (nodes[n].kind == NodeKind.File) { n = nodes[n].right; }
+    if (n < 0) { return false; }
+    if (nodes[n].kind == NodeKind.Decorated) { n = nodes[n].right; }
+    if (nodes[n].kind != NodeKind.Struct) { return true; }
+    for (let p = nodes[n].left; p >= 0; p = nodes[p].left) {
+      if (nodes[p].token >= 0) {
+        let key = tokens[nodes[p].token];
+        if (source.substring(key.start, key.end) != "Required") {
+          throw new SyntaxError { phase: "parse", offset: key.start };
+        }
+      }
+    }
+    return true;
+  }
 
   // Do not construct a file-specific key for unrelated driver options.
   matches(key: string, prefix: string, path: string): boolean {
@@ -39,6 +59,7 @@ class SourceParser {
       if (syntax.restore(key, source, tokens, nodes) == false) {
         this.lexer.scan(source, tokens);
         if (this.tree(options, path, source, tokens, nodes) == false) { return false; }
+        if (this.markers(source, tokens, nodes) == false) { return false; }
         syntax.save(key, source, tokens, nodes);
       }
     }

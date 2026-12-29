@@ -2,13 +2,14 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { IntegerLiteral } from '../types/integer-literal.nx';
 import { Declarations } from './declarations.nx';
+import { WireDefaults } from '../body/wire-defaults.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 
 // Application methods specialize into a request entry. Each inlined call has
 // its own lexical frame and result join. Runtime operands use a reverse chain.
 class ServiceIr {
-  constructor(private decl: Declarations) {}
+  constructor(private decl: Declarations, private defaults: WireDefaults) {}
 
   emit(out: List<CheckedValue>, kind: string, op: string, a: int, b: int): int {
     out.add(new CheckedValue { binary: BinaryOp.None, typeName: kind, op: op, left: a, right: b });
@@ -184,7 +185,41 @@ class ServiceIr {
     return this.emit(out, "void", op, this.arg(out, chain, this.number(out, out[fields].right)), -1);
   }
 
-  // The default is a checked path, not an implicit conversion for every list.
+  // Walk in reverse declaration order. Lowering reverses this list to
+  // match the wire tree, with a slot for each parent followed by its fields.
+  // A missing rule, @Required(), and a JSON string literal "" are distinct.
+  inputRules(g: SourceGraph, out: List<CheckedValue>, rules: List<int>, row: string, patch: boolean): boolean {
+    let f = g.named(row);
+    if (f < 0) { return false; }
+    for (let p = this.decl.body(g, f); p >= 0; p = g.nodeAt(f, p).left) {
+      let link = g.nodeAt(f, p);
+      let field = g.nodeAt(f, link.right);
+      let ty = this.typeOf(g, f, field.left);
+      if (ty != "string") {
+        if (ty != "List:string") {
+          if (this.inputRules(g, out, rules, ty, patch) == false) { return false; }
+          ty = "Wire:" + ty;
+        }
+      }
+      if (field.kind == NodeKind.Optional) { ty = "Json:Text"; }
+      let rule = -1;
+      if (field.right >= 0) {
+        let encoded = this.defaults.encode(g, f, field.right, ty);
+        if (encoded == "") { return false; }
+        if (patch == false) {
+          if (link.token < 0) { rule = this.text(out, encoded); }
+        }
+      }
+      if (link.token >= 0) {
+        if (g.wordAt(f, p) != "Required") { return false; }
+        rule = this.text(out, "");
+      }
+      rules.add(rule);
+    }
+    return true;
+  }
+
+  // The legacy optional list path still has to name a declared field.
   input(g: SourceGraph, out: List<CheckedValue>, row: string, body: int, optional: int): int {
     let fields = this.tree(g, row, "|", out);
     if (fields < 0) { return -1; }
@@ -223,7 +258,20 @@ class ServiceIr {
     if (found == false) { return -1; }
     let chain = this.arg(out, this.arg(out, -1, body), fields);
     chain = this.arg(out, chain, this.number(out, out[fields].right));
-    return this.emit(out, row, "app:decode_input", this.arg(out, chain, optional), -1);
+    chain = this.arg(out, chain, optional);
+    let rules = new List<int> {};
+    if (this.inputRules(g, out, rules, row, patch) == false) { return -1; }
+    let needed = false;
+    for (let k = 0; k < rules.length(); k = k + 1) {
+      if (rules[k] >= 0) { needed = true; }
+    }
+    if (needed == false) { return this.emit(out, row, "app:decode_input", chain, -1); }
+    let start = out.length();
+    for (let j = rules.length() - 1; j >= 0; j = j - 1) {
+      this.emit(out, "void", "input-rule", rules[j], -1);
+    }
+    let table = this.emit(out, "void", "input-rules", start, rules.length());
+    return this.emit(out, row, "app:decode_input_rules", this.arg(out, chain, table), -1);
   }
 
   codec(g: SourceGraph, out: List<CheckedValue>, row: string, value: int, decode: boolean): int {

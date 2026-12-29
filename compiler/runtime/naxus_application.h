@@ -53,6 +53,7 @@ Word nx_app_encode_tree(Context *, Word, Word, Word);
 Word nx_app_decode(Context *, Word, Word, Word);
 Word nx_app_json_container(Context *, Word);
 Word nx_app_decode_input(Context *, Word, Word, Word, Word);
+Word nx_app_decode_input_rules(Context *, Word, Word, Word, Word, Word);
 Word nx_app_decode_error(Context *);
 Word nx_app_input_state(Context *, Word);
 Word nx_app_path_param(Context *, Word);

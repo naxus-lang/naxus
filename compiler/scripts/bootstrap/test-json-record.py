@@ -1,10 +1,13 @@
 """Check two independent List<string> fields without application-specific names."""
+from http.client import HTTPConnection
 import os
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import time
 
 ROOT = Path(__file__).resolve().parents[2]
 CLANG = ["xcrun", "clang"] if sys.platform == "darwin" else ["clang"]
@@ -316,6 +319,79 @@ class DemoController {
     print("JS partial text values and modes, Native named parameters, patch IR and refusal cases OK", flush=True)
 
 
+def input_defaults(root, sdk):
+    project(root, "native")
+    cli = sdk / "bin/naxus"
+    row = root / "entry.nx"
+    fields = 'struct Entry { @Required() label: string = "unused"; text: string = "default"; }'
+    row.write_text(fields)
+    (root / "payload.nx").write_text('struct Payload { @Required() first?: string; second?: string = "unused"; }')
+    (root / "box.nx").write_text('import { Payload } from "./payload.nx";\nstruct Box { entry: Payload; }')
+    (root / "demo-controller.nx").write_text("""import { Controller, Post, HttpRequest } from "@naxus/http";
+import { Entry } from "./entry.nx";
+import { Box } from "./box.nx";
+@Controller("/test")
+class DemoController {
+  @Post("/create")
+  create(req: HttpRequest) {
+    let row = Json.decodeInput<Entry>(req.body, "");
+    if (Json.peekDecodeOk() == false) { return Http.badRequest(Json.peekDecodeError()); }
+    return Http.ok(row.label + row.text);
+  }
+  @Post("/patch")
+  update(req: HttpRequest) {
+    let box = Json.decodePatch<Box>(req.body);
+    if (Json.peekDecodeOk() == false) { return Http.badRequest(Json.peekDecodeError()); }
+    return Http.ok(Json.inputState(box.entry, "first") + Json.inputState(box.entry, "second"));
+  }
+}
+""")
+    cases = [
+        ("create", '{}', 400, "label"),
+        ("create", '{"label":null}', 400, "label"),
+        ("create", '{"label":""}', 200, "default"),
+        ("create", '{"label":"x","text":""}', 200, "x"),
+        ("create", '{"label":"x","text":null}', 400, "text"),
+        ("create", '{"label":"x","text":42}', 400, "$type.text"),
+        ("create", '{"label":"x","label":"x"}', 400, "$duplicate"),
+        ("patch", '{"entry":{}}', 400, "entry.first"),
+        ("patch", '{"entry":{"first":null}}', 200, "nullomit"),
+        ("patch", '{"entry":{"first":"","second":null}}', 200, "valuenull"),
+    ]
+    for profile in ("debug", "release"):
+        with socket.socket() as bound:
+            bound.bind(("127.0.0.1", 0))
+            port = bound.getsockname()[1]
+            (root / "main.nx").write_text(SERVER.replace("19273", str(port)))
+            run(root, cli, "build", *(["--release"] if profile == "release" else []))
+        proc = subprocess.Popen([root / "out" / profile / "probe"], cwd=root)
+        conn = HTTPConnection("127.0.0.1", port, timeout=5)
+        try:
+            for _ in range(200):
+                assert proc.poll() is None
+                try:
+                    conn.connect()
+                    break
+                except ConnectionRefusedError:
+                    time.sleep(0.01)
+            for route, data, status, body in cases:
+                conn.request("POST", "/test/" + route, data, {"Content-Type": "application/json"})
+                response = conn.getresponse()
+                actual = response.status, response.read()
+                assert actual == (status, body.encode()), (route, data, actual)
+        finally:
+            conn.close()
+            if proc.poll() is None:
+                proc.terminate()
+            proc.wait(timeout=10)
+        print(profile, len(cases), "HTTP presence, defaults, null and partial updates passed", flush=True)
+    for wrong in ("@Require()", "@Required(true)", "@Required", "@Required() @Required()"):
+        row.write_text(fields.replace("@Required()", wrong))
+        run(root, cli, "check", ok=False)
+    row.write_text(fields)
+    run(root, cli, "check")
+
+
 def tracked(root):
     binary = root / "tracked"
     for opt in ("-O0", "-O2"):
@@ -346,5 +422,6 @@ if __name__ == "__main__":
         flat(root, sdk)
         envelope(root, sdk)
         patch(root, sdk)
+        input_defaults(root, sdk)
         print(run(ROOT, "node", "scripts/bootstrap/http-record.mjs", sdk / "runtime/js").stdout, end="")
         tracked(root)

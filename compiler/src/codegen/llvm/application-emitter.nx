@@ -114,6 +114,17 @@ class ApplicationEmitter {
         header = header + "@text" + id + " = private unnamed_addr constant {ptr, i64} {ptr @bytes" + id + ", i64 " + this.id(literal.byteOffset(literal.length())) + "} ";
         name = "ptrtoint (ptr @text" + id + " to i64)";
       }
+      if (op == "input-rules") {
+        let entries = "";
+        for (let k = v.left; k < n; k = k + 1) {
+          if (entries != "") { entries = entries + ", "; }
+          let initial = values[k].left;
+          if (initial < 0) { entries = entries + "ptr null"; }
+          else { entries = entries + "ptr @text" + this.id(initial); }
+        }
+        header = header + "@input" + id + " = private constant [" + this.id(v.right) + " x ptr] [" + entries + "] ";
+        name = "ptrtoint (ptr @input" + id + " to i64)";
+      }
       if (op == "tree") {
         let data = "";
         for (let k = v.left; k < n; k = k + 1) {

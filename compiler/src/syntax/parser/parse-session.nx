@@ -164,8 +164,20 @@ object ParseSession {
     this.expect(tokens, TokenKind.LBrace);
     let members = -1;
     for (; tokens[this.pos].kind != TokenKind.RBrace; ) {
+      // Keep the marker on the field's sequence link. The field still
+      // carries its type and initializer, including for nullable fields.
+      let required = -1;
+      if (tokens[this.pos].kind == TokenKind.At) {
+        if (isEnum) { throw new SyntaxError { phase: "parse", offset: tokens[this.pos].start }; }
+        if (isView) { throw new SyntaxError { phase: "parse", offset: tokens[this.pos].start }; }
+        this.pos = this.pos + 1;
+        required = this.name(tokens);
+        this.expect(tokens, TokenKind.LParen);
+        this.expect(tokens, TokenKind.RParen);
+      }
       let spread = tokens[this.pos].kind == TokenKind.Dot;
       if (spread) {
+        if (required >= 0) { throw new SyntaxError { phase: "parse", offset: tokens[this.pos].start }; }
         this.pos = this.pos + 1;
         this.expect(tokens, TokenKind.Dot);
         this.expect(tokens, TokenKind.Dot);
@@ -202,7 +214,7 @@ object ParseSession {
       this.expect(tokens, TokenKind.Semi);
       if (spread) { kind = NodeKind.Spread; }
       let member = this.append(nodes, kind, key, child, initial);
-      members = this.append(nodes, NodeKind.Sequence, -1, members, member);
+      members = this.append(nodes, NodeKind.Sequence, required, members, member);
     }
     if (isEnum) {
       if (members < 0) { throw new SyntaxError { phase: "parse", offset: tokens[this.pos].start }; }

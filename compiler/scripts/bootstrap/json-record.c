@@ -74,6 +74,29 @@ Word nx_application_body(Context *c) {
     assert(!strcmp(bytes(nx_app_at(c, nested[1], 2)), "日"));
     assert(text(nx_app_decode_error(c))->len == 0);
 
+    static const Text required = TEXT(""), fallback = TEXT("[\"日本語\"]");
+    static const Text *const rules[] = {NULL, &required, &fallback};
+    static const Text absent = TEXT("{\"detail\":{}}");
+    static const Text defaults = TEXT("{\"detail\":{\"name\":\"\"}}");
+    static const Text supplied = TEXT("{\"detail\":{\"name\":\"x\",\"second\":[]}}");
+    static const Text explicit_null = TEXT("{\"detail\":{\"name\":\"x\",\"second\":null}}");
+    nx_app_decode_input_rules(c, (Word)&absent, (Word)envelope, 1, (Word)&optional, (Word)rules);
+    if (c->valid || strcmp(c->decode_error, "detail.name")) nx_app_abort(c);
+    nx_app_decode_input_rules(c, (Word)&explicit_null, (Word)envelope, 1, (Word)&optional, (Word)rules);
+    if (c->valid || strcmp(c->decode_error, "detail.second")) nx_app_abort(c);
+    Word *given = (Word *)nx_app_decode_input_rules(c, (Word)&supplied, (Word)envelope, 1, (Word)&optional, (Word)rules);
+    if (!c->valid) nx_app_abort(c);
+    assert(nx_app_length(c, ((Word *)given[0])[1]) == 0);
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        Word *record = (Word *)nx_app_decode_input_rules(c, (Word)&defaults, (Word)envelope, 1, (Word)&optional, (Word)rules);
+        if (!c->valid) nx_app_abort(c);
+        Word *entry = (Word *)record[0];
+        assert(!text(entry[0])->len);
+        assert(nx_app_length(c, entry[1]) == 1);
+        assert(!strcmp(bytes(nx_app_at(c, entry[1], 0)), "日本語"));
+        nx_app_push_text(c, entry[1], entry[0]);
+    }
+
     static const WireField flat[] = {{&name, NX_TEXT, 0, NULL}, {&first, NX_TEXT, 0, NULL}};
     static const Text flat_body = TEXT("{\"first\":\"next\",\"extra\":1,\"name\":\"日𠮷\"}");
     Word *values = (Word *)nx_app_decode_input(c, (Word)&flat_body, (Word)flat, 2, 0);
@@ -98,6 +121,13 @@ Word nx_application_body(Context *c) {
     };
     static const WireField patch[] = {{&detail, NX_RECORD, 3, patch_fields}};
     static const Text update = TEXT("{\"detail\":{\"name\":\"\",\"first\":null}}");
+    static const Text *const required_first[] = {NULL, NULL, &required, NULL};
+    nx_app_decode_input_rules(c, (Word)&absent, (Word)patch, 1, 0, (Word)required_first);
+    if (c->valid || strcmp(c->decode_error, "detail.first")) nx_app_abort(c);
+    Word *present = (Word *)nx_app_decode_input_rules(c, (Word)&update, (Word)patch, 1, 0, (Word)required_first);
+    if (!c->valid) nx_app_abort(c);
+    assert(!strcmp(bytes(nx_app_input_state(c, ((Word *)present[0])[1])), "null"));
+    assert(!strcmp(bytes(nx_app_input_state(c, ((Word *)present[0])[2])), "omit"));
     Word *delta = (Word *)nx_app_decode_input(c, (Word)&update, (Word)patch, 1, (Word)&optional);
     if (!c->valid) nx_app_abort(c);
     Word *saved = (Word *)nx_app_copy_record(c, delta[0], (Word)patch_fields, 3);

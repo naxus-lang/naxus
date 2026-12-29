@@ -1,11 +1,16 @@
-import { Manifest, Host } from 'tooling';
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
+import { FileEntries } from '@naxus/io/file-entries';
+import { ChildProcess } from '@naxus/process/child-process';
+import { LineEnding } from '@naxus/io/line-ending';
+import { Manifest } from 'tooling';
 import { Files } from '@naxus/io/files';
 import { Path } from '@naxus/path/path';
 
 // Materialize exact Git blobs. No checkout filters, working tree files,
 // build directories outside the commit, or import rules participate.
 class CommitTree {
-  constructor(private host: Host, private files: Files, private paths: Path, private config: Manifest) {}
+  constructor(private info: FileInfo, private sha: Sha256, private entries: FileEntries, private child: ChildProcess, private ending: LineEnding, private files: Files, private paths: Path, private config: Manifest) {}
 
   git(root: string): List<string> {
     let args = new List<string> {};
@@ -33,8 +38,8 @@ class CommitTree {
     head.add("rev-parse");
     head.add("--verify");
     head.add("HEAD^{commit}");
-    if (this.host.command(head, stage + "/head") != 0) { return false; }
-    if (this.files.readText(stage + "/head") != sha + this.host.line()) { return false; }
+    if (this.child.command(head, stage + "/head") != 0) { return false; }
+    if (this.files.readText(stage + "/head") != sha + this.ending.lf()) { return false; }
     let tree = this.git(base);
     tree.add("ls-tree");
     tree.add("-r");
@@ -47,7 +52,7 @@ class CommitTree {
       tree.add("naxus.lock");
       tree.add("naxus.workspace.toml");
     } else { tree.add("."); }
-    if (this.host.command(tree, stage + "/tree") != 0) { return false; }
+    if (this.child.command(tree, stage + "/tree") != 0) { return false; }
     let rows = this.files.readText(stage + "/tree");
     let project = stage + "/project";
     this.files.createDirectory(project);
@@ -79,22 +84,22 @@ class CommitTree {
         }
         if (this.config.relative(path) == false) { return false; }
         if (path.startsWith(".naxus/")) { return false; }
-        if (this.host.perform("tree", project, this.paths.parent(path), 1) != 0) { return false; }
+        if (this.entries.createTree(project, this.paths.parent(path)) == false) { return false; }
         let read = this.git(base);
         read.add("cat-file");
         read.add("blob");
         read.add(id);
         let output = project + "/" + path;
         if (member) { output = stage + "/workspace"; }
-        if (this.host.command(read, output) != 0) { return false; }
+        if (this.child.command(read, output) != 0) { return false; }
       }
     }
     if (start != rows.length()) { return false; }
     if (prefix != "") {
-      let workspace = this.host.info("hash", stage + "/workspace");
+      let workspace = this.sha.file(stage + "/workspace");
       if (workspace == "") { return false; }
-      if (workspace != this.host.info("hash", base + "/naxus.workspace.toml")) { return false; }
+      if (workspace != this.sha.file(base + "/naxus.workspace.toml")) { return false; }
     }
-    return this.host.exists(project + "/naxus.toml");
+    return this.info.pointsToFile(project + "/naxus.toml");
   }
 }

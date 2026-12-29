@@ -1,2 +1,8 @@
 extern function nx_process_count(): int;
 extern function nx_process_arg(index: int): string;
+extern function nx_sys_child_run(file: string, directory: string, skip: int): int;
+extern function nx_sys_child_replace(file: string, directory: string, skip: int): int;
+extern function nx_sys_environment_executable(): string;
+extern function nx_sys_environment_value(name: string): string;
+extern function nx_sys_environment_nonempty(name: string): int;
+extern function nx_sys_child_command(lines: string, output: string): int;

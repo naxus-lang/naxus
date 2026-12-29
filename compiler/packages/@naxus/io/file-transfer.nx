@@ -1,0 +1,13 @@
+import { nx_sys_transfer_get, nx_sys_transfer_put } from './io-ffi.nx';
+
+class FileTransfer {
+  download(url: string, file: string, maximum: int): int {
+    return nx_sys_transfer_get(url, file, maximum);
+  }
+
+  upload(url: string, file: string, maximum: int, origin: string, token: string, exclusive: boolean): int {
+    let create = 0;
+    if (exclusive) { create = 1; }
+    return nx_sys_transfer_put(url, file, maximum, origin, token, create);
+  }
+}

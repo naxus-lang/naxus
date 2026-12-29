@@ -1,9 +1,15 @@
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
+import { FileEntries } from '@naxus/io/file-entries';
+import { ChildProcess } from '@naxus/process/child-process';
+import { LineEnding } from '@naxus/io/line-ending';
 import { CommitTree } from './commit-tree.nx';
 import { PackageFiles, Publication } from 'tooling';
 import { RemoteRegistry } from './remote-registry.nx';
 import { Path } from '@naxus/path/path';
 import { Files } from '@naxus/io/files';
-import { Host } from 'tooling';
+import { Installation } from '@naxus/process/installation';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
 import { Versions } from 'tooling';
 import { Manifest } from 'tooling';
 import { PackageGraph, PackageStore } from 'tooling';
@@ -11,7 +17,7 @@ import { PackageImporter } from '../install/package-importer.nx';
 
 // Local registries use a stable identity and pre-provisioned writable namespaces.
 class Registry {
-  constructor(private remote: RemoteRegistry, private config: Manifest, private host: Host, private files: Files, private paths: Path,
+  constructor(private remote: RemoteRegistry, private config: Manifest, private info: FileInfo, private sha: Sha256, private entries: FileEntries, private child: ChildProcess, private ending: LineEnding, private location: Installation, private temporary: TemporaryDirectory, private files: Files, private paths: Path,
               private versions: Versions, private importer: PackageImporter, private store: PackageStore, private graph: PackageGraph,
               private commits: CommitTree, private publication: Publication, private packages: PackageFiles) {}
 
@@ -21,10 +27,10 @@ class Registry {
 
   identity(dir: string): string {
     let file = dir + "/.naxus-registry";
-    if (this.host.exists(file) == false) { return ""; }
+    if (this.info.pointsToFile(file) == false) { return ""; }
     if (this.paths.canonical(file) != file) { return ""; }
     let id = this.config.trim(this.files.readText(file));
-    if (id.endsWith(this.host.line())) { id = this.config.trim(id.substring(0, id.length() - 1)); }
+    if (id.endsWith(this.ending.lf())) { id = this.config.trim(id.substring(0, id.length() - 1)); }
     if (this.config.validName(id) == false) { return ""; }
     return id;
   }
@@ -64,11 +70,11 @@ class Registry {
     if (this.config.validName(args[6]) == false) { return 2; }
     let selected = new List<string> {};
     let members = new List<string> {};
-    if (this.host.perform("regular", root + "/naxus.toml", "", 0) != 0) { return 1; }
+    if (this.info.isFile(root + "/naxus.toml") == false) { return 1; }
     if (this.config.read(root, selected) == false) { return 1; }
     if (this.graph.locate(root, selected, members) == false) { return 1; }
     let depot = this.config.storage(selected);
-    let scratch = this.host.info("stage", "");
+    let scratch = this.temporary.create("", ".naxus-stage-");
     if (scratch == "") { return 1; }
     let base = this.paths.canonical(scratch);
     if (base == "") { return 1; }
@@ -76,7 +82,7 @@ class Registry {
     this.files.createDirectory(stage);
     if (this.commits.checkout(root, depot, args[4], stage) == false) { console.log("expected approved commit at HEAD"); return 1; }
     let project = stage + "/project";
-    if (this.host.info("hash", project + "/naxus.toml") != this.host.info("hash", root + "/naxus.toml")) {
+    if (this.sha.file(project + "/naxus.toml") != this.sha.file(root + "/naxus.toml")) {
       console.log("manifest differs from approved commit");
       return 1;
     }
@@ -94,13 +100,15 @@ class Registry {
     let request = this.publication.request(stage, args[4], args[6], data);
     if (request == "") { return 1; }
     let build = new List<string> {};
-    build.add(this.host.info("sdk", "") + "/bin/naxus-compiler");
+    let sdk = this.location.root("NAXUS_SDK");
+    if (sdk == "") { return 1; }
+    build.add(sdk + "/bin/naxus-compiler");
     build.add("package-build");
     build.add(stage);
     build.add(args[4]);
     build.add(args[6]);
-    if (this.host.command(build, "") != 0) { return 1; }
-    if (this.host.perform("regular", stage + "/proof", "", 0) != 0) { return 1; }
+    if (this.child.command(build, "") != 0) { return 1; }
+    if (this.info.isFile(stage + "/proof") == false) { return 1; }
     let proof = this.files.readText(stage + "/proof");
     let result = stage + "/result";
     let reason = this.verify(result, data, request, proof);
@@ -120,8 +128,8 @@ class Registry {
     let dir = base + "/" + name;
     let dest = dir + "/" + version;
     if (network) { this.files.createDirectory(dir); }
-    if (this.host.perform("directory", dir, "", 0) != 0) { console.log("unassigned package", name); return 1; }
-    if (this.host.perform("absent", dest, "", 0) != 0) { console.log("version already published", version); return 1; }
+    if (this.info.isDirectory(dir) == false) { console.log("unassigned package", name); return 1; }
+    if (this.info.isMissing(dest) == false) { console.log("version already published", version); return 1; }
     if ((dir + "/").startsWith(root + "/src/")) { return 1; }
     let temp = this.importer.staging(dir);
     if (temp == "") { return 1; }
@@ -134,7 +142,7 @@ class Registry {
         return 1;
       }
     } else {
-      if (this.host.perform("swap", temp, dest, 0) != 0) { return 1; }
+      if (this.entries.move(temp, dest) != 0) { return 1; }
     }
     console.log("published", name, version);
     return 0;

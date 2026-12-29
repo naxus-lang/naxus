@@ -1,0 +1,27 @@
+import { LineEnding } from '@naxus/io/line-ending';
+import { nx_sys_child_run, nx_sys_child_replace, nx_sys_child_command } from './process-ffi.nx';
+
+class ChildProcess {
+  constructor(private ending: LineEnding) {}
+
+  command(args: List<string>, output: string): int {
+    if (args.length() == 0) { return 1; }
+    if (args.length() > 32) { return 1; }
+    let lines = "";
+    for (let i = 0; i < args.length(); i = i + 1) {
+      if (args[i] == "") { return 1; }
+      if (args[i].contains(this.ending.lf())) { return 1; }
+      if (i > 0) { lines = lines + this.ending.lf(); }
+      lines = lines + args[i];
+    }
+    return nx_sys_child_command(lines, output);
+  }
+
+  runForwarded(file: string, directory: string, skip: int): int {
+    return nx_sys_child_run(file, directory, skip);
+  }
+
+  replace(file: string, directory: string, skip: int): int {
+    return nx_sys_child_replace(file, directory, skip);
+  }
+}

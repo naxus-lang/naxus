@@ -1,0 +1,6 @@
+import { nx_sys_lines_lf, nx_sys_lines_crlf } from './io-ffi.nx';
+
+class LineEnding {
+  lf(): string { return nx_sys_lines_lf(); }
+  crlf(): string { return nx_sys_lines_crlf(); }
+}

@@ -59,14 +59,15 @@ class App { constructor(private f: Files) {} run() { console.log(this.f.readText
         assert 'executable cache miss' in build()
         body = exe.read_bytes()
         symbols = subprocess.check_output(['nm', exe], text=True)
-        assert not re.search(r'_nx_(?:bootstrap_|path_kind|sha256_)', symbols), name
+        assert not re.search(r'_nx_(?:bootstrap_|sys_|path_kind|sha256_)', symbols), name
         assert subprocess.check_output([exe], cwd=app) == {'plain': b'', 'args': b'0\n', 'io': b'ok\n'}[name]
         initial = build()
         reusable = 'executable cache hit' in initial
         if not reusable:
             assert not (app / '.naxus/cache/self' / ('native-' + mode)).exists(), initial
         previous = exe.stat().st_ino
-        for file in (bridge, archive):
+        for file in (bridge, archive, *(copy / f'lib/libnaxus_{unit}{suffix}.a'
+                                      for unit in ('entries', 'environment', 'child', 'lines', 'temporary', 'transfer'))):
             saved = file.with_suffix('.saved')
             file.rename(saved)
             try:

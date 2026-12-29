@@ -174,15 +174,15 @@ def publication(files):
     assert "this.compiledSource(" not in store and "if (author)" not in store, "saved inventory"
     publish = registry.split("  publish(")[1].split("  deliver(")[0]
     for needle in ("this.commits.checkout(", "this.restore(", "this.graph.resolve(", "this.publication.request(",
-                   "this.host.command(build,", "this.verify(result,", "this.deliver("):
+                   "this.child.command(build,", "this.verify(result,", "this.deliver("):
         assert needle in publish, "approved build"
         publish = publish.split(needle)[1]
     assert "this.store.resolved(" in registry, "resolved pins"
     assert "proof != this.publication.evidence(" in registry, "run binding"
     assert 'this.publication.supported(data)' in registry, "all targets"
-    for destination in ("this.remote.publish(", 'this.host.perform("swap",'):
+    for destination in ("this.remote.publish(", 'this.entries.move('):
         assert registry.index("this.verify(temp,") < registry.index(destination), "destination verification"
-    assert 'this.host.info("stage", "")' in registry, "fresh output"
+    assert 'this.temporary.create("", ".naxus-stage-")' in registry, "fresh output"
 
 
 publication(sources)
@@ -202,9 +202,9 @@ for path, change, reason in [
     else:
         raise AssertionError(change)
 registry = "tools/pm/src/features/registry/registry.nx"
-for needle in ("this.commits.checkout(", "this.restore(", "this.host.command(build,", "this.verify(result,",
+for needle in ("this.commits.checkout(", "this.restore(", "this.child.command(build,", "this.verify(result,",
                "this.verify(temp,", "this.store.resolved(", "this.publication.evidence(", "this.publication.supported(data)",
-               'this.host.info("stage", "")'):
+               'this.temporary.create("", ".naxus-stage-")'):
     assert needle in sources[registry]
     try:
         publication({**sources, registry: sources[registry].replace(needle, "removed")})

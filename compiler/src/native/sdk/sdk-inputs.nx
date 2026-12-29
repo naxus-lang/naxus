@@ -22,6 +22,12 @@ class SdkInputs {
     return "";
   }
 
+  component(root: string, group: string, level: int, plan: NativePlan): void {
+    let archive = this.archive(root, group, level);
+    if (archive != "") { plan.add(NativeInputKind.Archive, archive); }
+    else { plan.add(NativeInputKind.Source, root + "/runtime/naxus_" + group + ".c"); }
+  }
+
   desktop(root: string, level: int, plan: NativePlan): void {
     let path = root + "/lib/libnaxus_desktop";
     if (level == 0) { path = path + "_debug"; }
@@ -75,11 +81,13 @@ class SdkInputs {
         if (backend) { plan.add(NativeInputKind.Source, runtime + "bootstrap.c"); }
       }
     }
-    if (use.has(NativeFeature.Sha256)) {
-      let hash = this.archive(root, "sha256", level);
-      if (hash != "") { plan.add(NativeInputKind.Archive, hash); }
-      else { plan.add(NativeInputKind.Source, runtime + "sha256.c"); }
-    }
+    if (use.has(NativeFeature.ChildProcess)) { this.component(root, "child", level, plan); }
+    if (use.has(NativeFeature.Environment)) { this.component(root, "environment", level, plan); }
+    if (use.has(NativeFeature.Entries)) { this.component(root, "entries", level, plan); }
+    if (use.has(NativeFeature.LineEnding)) { this.component(root, "lines", level, plan); }
+    if (use.has(NativeFeature.TemporaryDirectory)) { this.component(root, "temporary", level, plan); }
+    if (use.has(NativeFeature.FileTransfer)) { this.component(root, "transfer", level, plan); }
+    if (use.has(NativeFeature.Sha256)) { this.component(root, "sha256", level, plan); }
     if (use.has(NativeFeature.Kv)) { plan.add(NativeInputKind.Source, runtime + "kv.c"); }
     if (core == "") {
       if (this.either(app, use.has(NativeFeature.Maps))) { plan.add(NativeInputKind.Source, runtime + "map.c"); }

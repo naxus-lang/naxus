@@ -1,13 +1,14 @@
+import { FileInfo } from '@naxus/io/file-info';
+import { LineEnding } from '@naxus/io/line-ending';
 import { Registry } from './features/registry/registry.nx';
 import { Workspace } from 'tooling';
 import { Path } from '@naxus/path/path';
 import { Files } from '@naxus/io/files';
-import { Host } from 'tooling';
 import { Manifest } from 'tooling';
 import { PackageResolver } from './features/resolve/package-resolver.nx';
 
 class PackageCli {
-  constructor(private registry: Registry, private workspace: Workspace, private paths: Path, private files: Files, private host: Host, private config: Manifest, private resolver: PackageResolver) {}
+  constructor(private registry: Registry, private workspace: Workspace, private paths: Path, private files: Files, private info: FileInfo, private ending: LineEnding, private config: Manifest, private resolver: PackageResolver) {}
 
   handles(cmd: string): boolean {
     if (cmd == "publish") { return true; }
@@ -46,7 +47,7 @@ class PackageCli {
         options.add("/remote");
         options.add(args[2]);
       } else { mirror = this.paths.canonical(args[2]); }
-      if (this.host.perform("directory", mirror, "", 0) != 0) { console.log("missing package source", args[2]); return 1; }
+      if (this.info.isDirectory(mirror) == false) { console.log("missing package source", args[2]); return 1; }
       if (args[1] == "--registry") {
         let id = this.registry.identity(mirror);
         if (id == "") { console.log("invalid registry"); return 1; }
@@ -96,13 +97,13 @@ class PackageCli {
     if (this.config.parse(root, before, options, locate, span) == false) { console.log("invalid naxus.toml"); return 1; }
     let after = "";
     if (add) {
-      let newline = this.host.line();
+      let newline = this.ending.lf();
       let first = before.indexOf(newline);
       if (first > 0) { if (before.codePointAt(first - 1) == 13) { newline = before.substring(first - 1, first + 1); } }
       let row = '"' + name + '" = "' + rule + '"' + newline;
       if (span.length() == 0) {
         after = before;
-        if (before.endsWith(this.host.line()) == false) { after = after + newline; }
+        if (before.endsWith(this.ending.lf()) == false) { after = after + newline; }
         after = after + "[" + section + "]" + newline + row;
       } else {
         let at = span[1];

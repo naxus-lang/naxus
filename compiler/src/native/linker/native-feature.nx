@@ -12,6 +12,12 @@ enum NativeFeature {
   Path;
   FileKind;
   Sha256;
+  FileTransfer;
+  TemporaryDirectory;
+  LineEnding;
+  ChildProcess;
+  Environment;
+  Entries;
   Bootstrap;
   Kv;
   Tasks;

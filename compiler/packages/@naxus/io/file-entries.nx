@@ -1,0 +1,15 @@
+import { nx_sys_entries_tree, nx_sys_entries_protect, nx_sys_entries_move } from './io-ffi.nx';
+
+class FileEntries {
+  checkTree(base: string, relative: string): boolean {
+    return nx_sys_entries_tree(base, relative, 0) == 1;
+  }
+
+  createTree(base: string, relative: string): boolean {
+    return nx_sys_entries_tree(base, relative, 1) == 1;
+  }
+
+  removeWrite(path: string): int { return nx_sys_entries_protect(path); }
+  move(source: string, dest: string): int { return nx_sys_entries_move(source, dest, 0); }
+  exchange(source: string, dest: string): int { return nx_sys_entries_move(source, dest, 1); }
+}

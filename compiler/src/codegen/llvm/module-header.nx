@@ -8,6 +8,17 @@ import { RuntimeDeclarations } from './runtime-declarations.nx';
 class ModuleHeader {
   constructor(private json: JsonDecoder, private literals: Literals, private format: LlvmFormat, private runtime: RuntimeDeclarations) {}
 
+  // Only scalar and borrowed string calls use this ABI. The semantic
+  // signature has already checked the arguments in their source order.
+  systemCall(values: List<CheckedValue>, call: CheckedValue, rows: List<string>): string {
+    let args = "";
+    for (let k = call.left; k >= 0; k = values[k].right) {
+      if (args != "") { args = ", " + args; }
+      args = this.format.typeName(values[k].typeName, rows) + args;
+    }
+    return "declare " + this.format.typeName(call.typeName, rows) + " @" + call.op.substring(7, call.op.length()) + "(" + args + ") ";
+  }
+
   errorPhase(values: List<CheckedValue>, value: CheckedValue, i: int, id: string, op: string): string {
     let header = "";
     let phase = op.substring(6, op.length());

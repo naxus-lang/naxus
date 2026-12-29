@@ -1,12 +1,12 @@
 import { PackageGraph } from 'tooling';
 import { Manifest } from 'tooling';
-import { Host } from 'tooling';
+import { FileInfo } from '@naxus/io/file-info';
 import { Files } from '@naxus/io/files';
 
 // Member indices are offsets in Workspace.read's alternating name/path list.
 // Edges point from a consumer to its local dependency, including import aliases.
 class PackagePlan {
-  constructor(private graph: PackageGraph, private config: Manifest, private host: Host, private files: Files) {}
+  constructor(private graph: PackageGraph, private config: Manifest, private info: FileInfo, private files: Files) {}
 
   index(members: List<string>, name: string): int {
     for (let i = 0; i < members.length(); i = i + 2) {
@@ -17,7 +17,7 @@ class PackagePlan {
 
   tests(path: string, suffix: string, depth: int): boolean {
     if (depth > 64) { return true; }
-    if (this.host.perform("directory", path, "", 0) != 0) { return false; }
+    if (this.info.isDirectory(path) == false) { return false; }
     let entries = this.files.list(path);
     for (let i = 0; i < entries.length(); i = i + 1) {
       let item = entries[i];
@@ -41,8 +41,8 @@ class PackagePlan {
     // A legacy package with no entry is compiled through its consumers. Never hide
     // an explicitly configured entry that is missing or ambiguous.
     if (this.config.get(data, "/entry", "") != "") { return true; }
-    if (this.host.exists(path + "/src/main.nx")) { return true; }
-    return this.host.exists(path + "/main.nx");
+    if (this.info.pointsToFile(path + "/src/main.nx")) { return true; }
+    return this.info.pointsToFile(path + "/main.nx");
   }
 
   load(members: List<string>, cmd: string, specs: boolean, edges: List<int>, tasks: List<int>): boolean {

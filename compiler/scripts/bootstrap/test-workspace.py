@@ -1,6 +1,7 @@
 """Integration tests with an isolated VSA workspace and local registry."""
 from pathlib import Path
 from publication_fixture import approve
+import child_process
 import shutil
 import subprocess
 import sys
@@ -226,6 +227,8 @@ class App {
 
 
 if __name__ == "__main__":
+    child_process.boundaries(Path(__file__).resolve().parents[3])
+    child_process.check(Path(sys.argv[1]).resolve())
     with TemporaryDirectory() as tmp:
         batch(Path(sys.argv[1]).resolve() / "bin/naxus", Path(tmp).resolve())
     with TemporaryDirectory() as tmp:

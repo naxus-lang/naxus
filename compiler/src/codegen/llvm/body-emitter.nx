@@ -124,6 +124,7 @@ class BodyEmitter {
     let invoked = false;
     let foreignFailure = false;
     let uart = false;
+    let systemCalls = "";
     let foreignImports = new List<string> {};
     let checkUtf8 = false;
     let checkText = false;
@@ -713,6 +714,10 @@ class BodyEmitter {
           }
         }
         if (op == "native:nx_uart_write") { uart = true; }
+        if (op.startsWith("native:nx_sys_")) {
+          let declaration = this.preamble.systemCall(values, value, rows);
+          if (systemCalls.contains(declaration) == false) { systemCalls = systemCalls + declaration; }
+        }
         if (op == "native:nx_path_kind") { fileKind = true; }
         if (op.startsWith("native:nx_sha256_")) { sha256 = true; }
         if (op == "native:nx_path_canonical") { path = true; }
@@ -917,7 +922,7 @@ class BodyEmitter {
     if (smallInteger) { definitions = definitions + this.runtime.decimalInteger(); }
     if (halfUp) { definitions = definitions + this.runtime.decimalHalfUp(); }
     header = header + this.preamble.libraries(decimalRuntime, decoding, strings, floatInt, maps, kv);
-    header = header + this.preamble.system(path, process, fileKind, sha256);
+    header = header + systemCalls + this.preamble.system(path, process, fileKind, sha256);
     // Check runtime declarations before merging user imports, LLVM
     // intrinsics and literal data. Explicit C calls are legal without a
     // runtime, but cannot satisfy a missing board implementation.

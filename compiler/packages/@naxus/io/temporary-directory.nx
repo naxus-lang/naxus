@@ -1,0 +1,7 @@
+import { nx_sys_temporary_directory } from './io-ffi.nx';
+
+class TemporaryDirectory {
+  create(parent: string, prefix: string): string {
+    return nx_sys_temporary_directory(parent, prefix);
+  }
+}

@@ -1,14 +1,16 @@
+import { FileInfo } from '@naxus/io/file-info';
+import { FileEntries } from '@naxus/io/file-entries';
+import { LineEnding } from '@naxus/io/line-ending';
 import { RemoteRegistry } from '../registry/remote-registry.nx';
 import { PackageGraph } from 'tooling';
 import { PackageImporter } from '../install/package-importer.nx';
 import { Files } from '@naxus/io/files';
-import { Host } from 'tooling';
 import { Manifest } from 'tooling';
 import { Versions } from 'tooling';
 import { PackageStore } from 'tooling';
 
 class PackageResolver {
-  constructor(private remote: RemoteRegistry, private graph: PackageGraph, private importer: PackageImporter, private config: Manifest, private store: PackageStore, private versions: Versions, private files: Files, private host: Host) {}
+  constructor(private remote: RemoteRegistry, private graph: PackageGraph, private importer: PackageImporter, private config: Manifest, private store: PackageStore, private versions: Versions, private files: Files, private info: FileInfo, private entries: FileEntries, private ending: LineEnding) {}
 
   // Branch state is private until every remaining edge has been satisfied.
   solve(root: string, prefix: string, state: List<string>, at: int, pins: List<string>, write: boolean, update: boolean, errors: List<string>, attempts: List<int>, depth: int): boolean {
@@ -31,7 +33,7 @@ class PackageResolver {
           let prior = pin;
           if (update) { pin = ""; }
           let choices = new List<string> {};
-          if (this.host.perform("tree", root, prefix + name, 0) != 0) { errors.add("invalid package path " + name); return false; }
+          if (this.entries.checkTree(root, prefix + name) == false) { errors.add("invalid package path " + name); return false; }
           if (pin != "") {
             let fixed = pin.substring(0, pin.indexOf(" "));
             if (this.versions.matches(rule, fixed) == false) {
@@ -49,7 +51,7 @@ class PackageResolver {
                 return false;
               }
             }
-            if (this.host.perform("directory", dir, "", 0) == 0) { this.store.candidates(dir, rule, choices); }
+            if (this.info.isDirectory(dir)) { this.store.candidates(dir, rule, choices); }
           }
           if (choices.length() == 0) { errors.add("offline missing " + name + " " + rule); return false; }
           for (let j = 0; j < choices.length(); j = j + 1) {
@@ -106,10 +108,10 @@ class PackageResolver {
     let file = root + "/naxus.lock";
     let registry = this.config.get(options, "/registry", "");
     let pins = new List<string> {};
-    if (this.host.exists(file)) {
+    if (this.info.pointsToFile(file)) {
       let text = this.files.readText(file);
       if (this.graph.pins(text, pins) == false) { console.log("invalid naxus.lock"); return false; }
-      let prior = this.graph.registry(text.substring(0, text.indexOf(this.host.line())));
+      let prior = this.graph.registry(text.substring(0, text.indexOf(this.ending.lf())));
       if (prior != "") {
         if (this.config.get(options, "/mirror", "") != "") {
           if (registry != prior) { console.log("registry mismatch", prior); return false; }
@@ -139,10 +141,10 @@ class PackageResolver {
       if (mirror != "") { if (this.importer.install(root, state) == false) { return false; } }
       let text = "naxus-lock-v1 .naxus/packages";
       if (registry != "") { text = text + " " + registry; }
-      text = text + this.host.line();
+      text = text + this.ending.lf();
       for (let i = 0; i < state.length(); i = i + 2) {
         let key = state[i];
-        if (key.startsWith("locked/")) { text = text + key.substring(7, key.length()) + " " + state[i + 1] + this.host.line(); }
+        if (key.startsWith("locked/")) { text = text + key.substring(7, key.length()) + " " + state[i + 1] + this.ending.lf(); }
       }
       this.files.replaceText(file, text);
     }

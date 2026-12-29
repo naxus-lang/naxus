@@ -8,16 +8,6 @@ class Host {
     // Status codes and daemon limits are bounded. Packed data uses the wide ABI directly.
     return int(nx_bootstrap_fs(op, file, argument, i64(mode)));
   }
-  command(args: List<string>, output: string): int {
-    let command = "";
-    for (let i = 0; i < args.length(); i = i + 1) {
-      if (args[i] == "") { return 1; }
-      if (args[i].contains(this.line())) { return 1; }
-      if (i > 0) { command = command + this.line(); }
-      command = command + args[i];
-    }
-    return this.perform("command", command, output, 0);
-  }
   exists(path: string): boolean {
     return nx_bootstrap_fs("file", path, "", 0) == 0;
   }

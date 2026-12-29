@@ -1,0 +1,33 @@
+import { FileTransfer } from '@naxus/io/file-transfer';
+import { Environment } from '@naxus/process/environment';
+
+// The versioned route, size limits and credentials belong to this protocol.
+class RegistryTransfer {
+  constructor(private files: FileTransfer, private environment: Environment) {}
+
+  valid(url: string): boolean {
+    let start = url.indexOf("://");
+    if (start < 0) { return false; }
+    let rest = url.substring(start + 3, url.length());
+    let slash = rest.indexOf("/");
+    if (slash < 1) { return false; }
+    return rest.substring(slash, rest.length()).startsWith("/v1/");
+  }
+
+  limit(metadata: int): int {
+    if (metadata == 1) { return 262144; }
+    return 16777216;
+  }
+
+  download(url: string, file: string, metadata: int): int {
+    if (this.valid(url) == false) { return 1; }
+    return this.files.download(url, file, this.limit(metadata));
+  }
+
+  upload(url: string, file: string, metadata: int): int {
+    if (this.valid(url) == false) { return 1; }
+    let origin = this.environment.value("NAXUS_REGISTRY_URL");
+    let token = this.environment.value("NAXUS_REGISTRY_TOKEN");
+    return this.files.upload(url, file, this.limit(metadata), origin, token, metadata == 1);
+  }
+}

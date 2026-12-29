@@ -1,33 +1,38 @@
-import { Host } from 'tooling';
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
+import { FileEntries } from '@naxus/io/file-entries';
+import { LineEnding } from '@naxus/io/line-ending';
+import { RegistryTransfer } from './registry-transfer.nx';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
 import { Workspace } from 'tooling';
 import { Versions } from 'tooling';
 import { Files } from '@naxus/io/files';
 
 // A private mirror per invocation. Only verified selections reach the package store.
 class RemoteRegistry {
-  constructor(private host: Host, private files: Files, private workspace: Workspace, private versions: Versions) {}
+  constructor(private info: FileInfo, private sha: Sha256, private entries: FileEntries, private ending: LineEnding, private transfer: RegistryTransfer, private temporary: TemporaryDirectory, private files: Files, private workspace: Workspace, private versions: Versions) {}
 
   open(project: string, url: string): string {
     let root = this.workspace.discover(project);
     if (root == "") { root = project; }
-    if (this.host.perform("tree", root, ".naxus", 1) != 0) { return ""; }
-    let stage = this.host.info("stage", root + "/.naxus");
+    if (this.entries.createTree(root, ".naxus") == false) { return ""; }
+    let stage = this.temporary.create(root + "/.naxus", ".naxus-stage-");
     if (stage == "") { return ""; }
     return this.connect(stage + "/registry", url);
   }
 
   connect(dir: string, url: string): string {
     this.files.createDirectory(dir);
-    if (this.host.perform("download", url + "/v1/id", dir + "/.naxus-registry", 1) != 0) { return ""; }
+    if (this.transfer.download(url + "/v1/id", dir + "/.naxus-registry", 1) != 0) { return ""; }
     return dir;
   }
 
   index(url: string, root: string, name: string): boolean {
     let dir = root + "/" + name;
     let file = dir + "/versions";
-    if (this.host.exists(file)) { return true; }
-    if (this.host.perform("tree", root, name, 1) != 0) { return false; }
-    if (this.host.perform("download", url + "/v1/" + name + "/versions", file, 1) != 0) { return false; }
+    if (this.info.pointsToFile(file)) { return true; }
+    if (this.entries.createTree(root, name) == false) { return false; }
+    if (this.transfer.download(url + "/v1/" + name + "/versions", file, 1) != 0) { return false; }
     let text = this.files.readText(file);
     let start = 0;
     let count = 0;
@@ -37,7 +42,7 @@ class RemoteRegistry {
         count = count + 1;
         if (count > 4096) { return false; }
         if (this.versions.parts(version).length() != 3) { return false; }
-        if (this.host.perform("tree", dir, version, 1) != 0) { return false; }
+        if (this.entries.createTree(dir, version) == false) { return false; }
         start = i + 1;
       }
     }
@@ -83,9 +88,9 @@ class RemoteRegistry {
     let companions = 0;
     let source = false;
     let file = dir + ".files";
-    if (this.host.exists(file)) { return true; }
-    if (this.host.perform("tree", root, name + "/" + version, 1) != 0) { return false; }
-    if (this.host.perform("download", base + "/" + version + "/files", file, 1) != 0) { return false; }
+    if (this.info.pointsToFile(file)) { return true; }
+    if (this.entries.createTree(root, name + "/" + version) == false) { return false; }
+    if (this.transfer.download(base + "/" + version + "/files", file, 1) != 0) { return false; }
     let text = this.files.readText(file);
     let start = 0;
     let count = 0;
@@ -106,29 +111,29 @@ class RemoteRegistry {
           if (path != "naxus.toml") { source = true; }
         }
         let dest = dir + "/" + path;
-        if (this.host.perform("absent", dest, "", 0) != 0) { return false; }
+        if (this.info.isMissing(dest) == false) { return false; }
         if (hash == "-") {
           if (path == "naxus.toml") { return false; }
-          if (this.host.perform("tree", dir, path, 1) != 0) { return false; }
+          if (this.entries.createTree(dir, path) == false) { return false; }
         } else {
           if (path == "src") { return false; }
           if (hash.length() != 64) { return false; }
           for (let j = 0; j < 64; j = j + 1) {
             if ("0123456789abcdef".contains(hash.substring(j, j + 1)) == false) { return false; }
           }
-          if (this.host.perform("download", base + "/blobs/" + hash, dest, 0) != 0) { return false; }
-          if (this.host.info("hash", dest) != hash) { return false; }
+          if (this.transfer.download(base + "/blobs/" + hash, dest, 0) != 0) { return false; }
+          if (this.sha.file(dest) != hash) { return false; }
         }
         start = i + 1;
       }
     }
     if (start != text.length()) { return false; }
-    if (this.host.perform("file", dir + "/naxus.toml", "", 0) != 0) { return false; }
+    if (this.info.pointsToFile(dir + "/naxus.toml") == false) { return false; }
     // The shared package graph checks hashes, pairing and resolved pins.
     // Never accept a partial native set as a source-only package.
     if (source) {
-      if (this.host.perform("directory", dir + "/src", "", 0) != 0) { return false; }
-      if (this.host.exists(dir + "/" + api + ".o")) { return false; }
+      if (this.info.isDirectory(dir + "/src") == false) { return false; }
+      if (this.info.pointsToFile(dir + "/" + api + ".o")) { return false; }
       if (companions == 0) { return true; }
       return companions == 2;
     }
@@ -143,7 +148,7 @@ class RemoteRegistry {
     if (this.allowed(path) == false) { if (this.companion(path, api) == false) { return false; } }
     if (rows.length() >= 4096) { return false; }
     let file = root + "/" + path;
-    if (this.host.perform("directory", file, "", 0) == 0) {
+    if (this.info.isDirectory(file)) {
       if (this.companion(path, api)) { return false; }
       rows.add("- " + path);
       let entries = this.files.list(file);
@@ -152,7 +157,7 @@ class RemoteRegistry {
         if (this.collect(root, path + "/" + entries[i].name, rows, api) == false) { return false; }
       }
     } else {
-      let hash = this.host.info("hash", file);
+      let hash = this.sha.file(file);
       if (hash == "") { return false; }
       rows.add(hash + " " + path);
     }
@@ -170,19 +175,19 @@ class RemoteRegistry {
     let text = "";
     for (let i = 0; i < rows.length(); i = i + 1) {
       let row = rows[i];
-      text = text + row + this.host.line();
+      text = text + row + this.ending.lf();
       if (text.length() > 262144) { return false; }
     }
     for (let j = 0; j < rows.length(); j = j + 1) {
       let item = rows[j];
       if (item.startsWith("- ") == false) {
         let dest = base + "/blobs/" + item.substring(0, 64);
-        if (this.host.perform("upload", dest, root + "/" + item.substring(65, item.length()), 0) != 0) { return false; }
+        if (this.transfer.upload(dest, root + "/" + item.substring(65, item.length()), 0) != 0) { return false; }
       }
     }
     let file = root + "/files";
     this.files.writeText(file, text);
-    if (this.host.perform("upload", base + "/" + version + "/files", file, 1) != 0) { return false; }
+    if (this.transfer.upload(base + "/" + version + "/files", file, 1) != 0) { return false; }
     return true;
   }
 }

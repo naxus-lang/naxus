@@ -1,11 +1,11 @@
 import { PackagePlan } from './package-plan.nx';
 import { Workspace } from 'tooling';
 import { Manifest } from 'tooling';
-import { Host } from 'tooling';
+import { ChildProcess } from '@naxus/process/child-process';
 import { Path } from '@naxus/path/path';
 
 class WorkspaceTasks {
-  constructor(private plan: PackagePlan, private workspace: Workspace, private config: Manifest, private paths: Path, private host: Host) {}
+  constructor(private plan: PackagePlan, private workspace: Workspace, private config: Manifest, private paths: Path, private child: ChildProcess) {}
 
   supports(cmd: string): boolean {
     if (cmd == "build") { return true; }
@@ -84,7 +84,7 @@ class WorkspaceTasks {
       let id = order[n];
       console.log(members[id] + "#" + cmd);
       if (dry == false) {
-        let status = this.host.perform("task", file, members[id + 1], skip);
+        let status = this.child.runForwarded(file, members[id + 1], skip);
         if (status != 0) { console.log("failed", members[id], cmd); return status; }
       }
     }

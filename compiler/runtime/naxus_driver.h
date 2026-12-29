@@ -55,7 +55,6 @@ static int driver_tree(const char *base, const char *relative, int create) {
 
 #ifndef NAXUS_EDITOR_ONLY
 #include "naxus_text_batch.h"
-#include "naxus_transfer.h"
 #include <removefile.h>
 __attribute__((destructor)) static void driver_text_close(void) { text_reset(); }
 
@@ -533,28 +532,6 @@ static int driver_start(char *dir, char *project, int64_t index, int parse) {
     return !!err;
 }
 
-// Tooling supplies a bounded argv vector, with one nonempty argument
-// per line. An optional stdout destination must be a new file.
-static int driver_command(char *command, char *output) {
-    char *args[33];
-    int n = 0;
-    while (command) {
-        if (n == 32 || !*command) return 1;
-        args[n++] = strsep(&command, "\n");
-    }
-    if (!n || args[0][0] != '/') return 1;
-    args[n] = NULL;
-    posix_spawn_file_actions_t actions;
-    if (posix_spawn_file_actions_init(&actions)) return 1;
-    int err = 0;
-    if (*output) err = posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO, output,
-                                                       O_WRONLY | O_CREAT | O_EXCL, 0600);
-    pid_t child;
-    if (!err) err = posix_spawn(&child, args[0], &actions, NULL, args, environ);
-    posix_spawn_file_actions_destroy(&actions);
-    return err ? 1 : driver_wait(child, 0);
-}
-
 static int driver_exec(char *exe, char *cwd, int64_t start, int capture, int64_t timeout_ms, int forward) {
     int argc = *_NSGetArgc();
     char **argv = *_NSGetArgv();
@@ -646,18 +623,6 @@ int64_t nx_bootstrap_fs(const NaxusString *action, const NaxusString *file,
     if (!strcmp(op, "tree") && !index) return !driver_tree(a, b, 0);
     if (!strcmp(op, "file")) { struct stat st; return stat(a, &st) || !S_ISREG(st.st_mode); }
 #ifndef NAXUS_EDITOR_ONLY
-    if (!strcmp(op, "download")) return driver_transfer(a, b, 0, index);
-    if (!strcmp(op, "upload")) return driver_transfer(a, b, 1, index);
-    if (!strcmp(op, "dispatch")) {
-        // Replace this process, preserving stdio, signals and the original argument bytes.
-        int count = *_NSGetArgc();
-        if (index < 0 || index >= count || (*b && chdir(b))) return 1;
-        char **argv = *_NSGetArgv() + index;
-        argv[0] = a;
-        if (fflush(stdout) == EOF) return 1;
-        execv(a, argv);
-        return 1;
-    }
     if (!strcmp(op, "compiler-text")) { nx_text_scratch_open(); return 0; }
     if (!strcmp(op, "get")) return driver_get(a, b, index);
     if (!strcmp(op, "retain")) return driver_retain(a, b);
@@ -702,11 +667,6 @@ int64_t nx_bootstrap_fs(const NaxusString *action, const NaxusString *file,
         if (posix_spawn(&child, argv[0], NULL, NULL, argv, environ)) return 1;
         int status;
         return waitpid(child, &status, 0) != child || status;
-    }
-    if (!strcmp(op, "command")) return driver_command(a, b);
-    if (!strcmp(op, "task")) {
-        if (fflush(stdout) == EOF) return 1;
-        return driver_exec(a, b, index, 0, 0, 1);
     }
     if (!strcmp(op, "run")) return driver_exec(a, b, index, 0, 0, index != 0);
     if (!strcmp(op, "capture")) return driver_exec(a, b, 0, 1, index, 0);

@@ -1,7 +1,10 @@
-import { nx_path_kind } from './io-ffi.nx';
+import { nx_path_kind, nx_sys_entries_target, nx_sys_entries_missing } from './io-ffi.nx';
 
 // Inspect the directory entry without following a final symbolic link.
 class FileInfo {
+  // Explicitly follow the final link when checking the target.
+  pointsToFile(path: string): boolean { return nx_sys_entries_target(path) == 1; }
+  isMissing(path: string): boolean { return nx_sys_entries_missing(path) == 1; }
   isFile(path: string): boolean { return nx_path_kind(path) == 1; }
   isDirectory(path: string): boolean { return nx_path_kind(path) == 2; }
 }

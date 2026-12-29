@@ -1,0 +1,15 @@
+import { Environment } from '@naxus/process/environment';
+import { Path } from '@naxus/path/path';
+
+class Installation {
+  constructor(private environment: Environment, private paths: Path) {}
+
+  root(variable: string): string {
+    if (this.environment.nonempty(variable)) {
+      return this.paths.canonical(this.environment.value(variable));
+    }
+    let file = this.environment.executable();
+    if (file == "") { return ""; }
+    return this.paths.parent(this.paths.parent(file));
+  }
+}

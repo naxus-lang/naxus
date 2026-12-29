@@ -28,6 +28,12 @@ def build_archives(sdk):
     # All inputs come from this SDK's verified runtime snapshot.
     groups = {"core": ("rt_native.c", "legacy_prefix.c", "list.c", "map.c", "json.c"),
               "host": ("io_binary.c", "io_text.c", "process.c", "path.c", "file_kind.c"),
+              "child": ("child.c",),
+              "environment": ("environment.c",),
+              "entries": ("entries.c",),
+              "lines": ("lines.c",),
+              "temporary": ("temporary.c",),
+              "transfer": ("transfer.c",),
               "sha256": ("sha256.c",),
               "tasks": ("tasks.c", "switch.S", "reactive.c", "observers.c")}
     with TemporaryDirectory(prefix="naxus-archives-") as d:

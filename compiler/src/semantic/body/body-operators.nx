@@ -145,6 +145,15 @@ object BodyOperators {
       if (tag == TokenKind.Ne) { return this.emit(out, "double", "different", a, b); }
     }
     let equal = table.isEnum(members, kind);
+    if (equal) {
+      // A single payload makes the whole enum an aggregate, even when
+      // comparing two of its empty variants. Match tests compare tags.
+      for (let i = table.first(kind); i >= 0; i = table.next(i)) {
+        if (members[i].owner == kind) {
+          if (members[i].typeName != "") { equal = false; }
+        }
+      }
+    }
     if (kind == "boolean") { equal = true; }
     if (equal) {
       if (tag == TokenKind.Eq) { return this.binary(out, "boolean", BinaryOp.Equal, a, b); }

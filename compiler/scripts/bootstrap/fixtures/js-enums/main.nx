@@ -1,0 +1,41 @@
+import { Signal } from './signal.nx';
+import { Reading } from './reading.nx';
+
+class App {
+  next(phase: Signal): Signal {
+    if (phase == Signal.Stop) { return Signal.Ready; }
+    return Signal.Go;
+  }
+
+  read(phase: Signal): Reading {
+    return new Reading { count: 17, phase: phase };
+  }
+
+  update(item: Reading): Reading {
+    return this.read(this.next(item.phase));
+  }
+
+  label(phase: Signal): string {
+    match (phase) {
+      .Stop => { return "stop"; }
+      .Ready => { return "ready"; }
+      .Go => { return "go"; }
+    }
+  }
+
+  run() {
+    let current = Signal.Stop;
+    let saved = current;
+    current = this.next(current);
+    if (saved != current) { console.log("changed"); }
+    if (saved == current) { console.log("unexpected"); }
+    let first = this.read(current);
+    let second = this.update(first);
+    if (first.phase == Signal.Ready) { console.log(first.count); }
+    if (second.phase != Signal.Go) { console.log("unexpected"); }
+    console.log(this.label(second.phase));
+    console.log(this.label(first.phase));
+    console.log(this.label(saved));
+    return 0.0;
+  }
+}

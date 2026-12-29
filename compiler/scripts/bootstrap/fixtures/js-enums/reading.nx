@@ -1,0 +1,3 @@
+import { Signal } from './signal.nx';
+
+struct Reading { phase: Signal; count: int; }

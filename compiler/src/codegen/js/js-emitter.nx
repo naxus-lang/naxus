@@ -141,6 +141,8 @@ class JsEmitter {
             if (op == "service") { name = ""; }
           }
           .Literal => { name = this.scalar.literal(v); }
+          // Construction and match tests use the same declaration position.
+          .Variant => { name = ids.decimal(v.left); }
           .EventType => { expr = a + ".type"; }
           .Extract => { expr = a + "[" + ids.decimal(v.right) + "]"; }
           .Text => { expr = strings.call(op, v.typeName, a, b); }

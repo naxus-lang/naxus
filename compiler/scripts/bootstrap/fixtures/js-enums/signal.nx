@@ -1,0 +1,1 @@
+enum Signal { Stop; Ready; Go; }

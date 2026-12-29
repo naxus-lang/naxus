@@ -101,7 +101,7 @@ RUN = set(IO_ERRORS) | {"examples/compiler-mini/main.nx", "examples/compiler-min
        "examples/bench/main.nx", "examples/struct/main.nx", "services/inferred",
        "services/overloaded", "services/record", "ownership/chain", "examples/strings/main.nx",
        "fixtures/records", "fixtures/graph", "fixtures/graph-alpha2", "fixtures/paths", "examples/io/main.nx",
-       "fixtures/js-structs", "fixtures/js-structs-read",
+       "fixtures/js-structs", "fixtures/js-structs-read", "fixtures/js-enums",
        "arrays/valid", "types/condition", "numeric/nan", "numeric/predicates",
        "arrays/dynamic", "numeric/divide", "numeric/double", "numeric/compare", "strings/unicode"}
 

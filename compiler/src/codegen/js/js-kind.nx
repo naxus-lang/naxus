@@ -3,6 +3,7 @@ enum JsKind {
   Invalid;
   Metadata;
   Literal;
+  Variant;
   EventType;
   Extract;
   Text;

@@ -84,7 +84,7 @@ runs:
         python3 -B compiler/scripts/bootstrap/test-workspace-navigation.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-reference-structure.py
         python3 -B compiler/scripts/bootstrap/test-overload-navigation.py "$sdk"
-        for suite in public-guarantees public-conditions public-condition-probe resolved-calls public-modules resolved-dependencies native-requirements package-definitions http-responses js-structs; do
+        for suite in public-guarantees public-conditions public-condition-probe resolved-calls public-modules resolved-dependencies native-requirements package-definitions http-responses js-structs js-enums; do
           python3 -B "compiler/scripts/bootstrap/test-$suite.py" "$sdk"
         done
         python3 -B compiler/scripts/bootstrap/test-static-web.py "$sdk"

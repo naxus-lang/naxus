@@ -70,13 +70,19 @@ class JsChecks {
     return false;
   }
 
-  operation(values: List<CheckedValue>, i: int, events: string, rows: string, scalarRows: string, mounted: boolean, instance: boolean): JsKind {
+  operation(values: List<CheckedValue>, i: int, events: string, rows: string, scalarRows: string, mounted: boolean, instance: boolean, tag: boolean): JsKind {
     let v = values[i];
     let op = v.op;
     if (op == "self") { return JsKind.Metadata; }
     if (op == "service") { return JsKind.Metadata; }
     if (op == "parameter") { return JsKind.Metadata; }
     if (op == "argument") { return JsKind.Metadata; }
+    if (op == "variant") {
+      // Match arms carry the tag to test as an internal int.
+      if (tag) { return JsKind.Variant; }
+      if (v.typeName == "int") { return JsKind.Variant; }
+      return JsKind.Invalid;
+    }
     if (op.startsWith("json field:")) { return JsKind.Metadata; }
     if (op.startsWith("json schema:")) { return JsKind.Metadata; }
     if (op.startsWith("layout:!")) { return JsKind.Metadata; }
@@ -135,7 +141,7 @@ class JsChecks {
       // Only a local scalar row can be replaced without updating an owner.
       let base = values[v.left];
       if (base.op != "local") { return JsKind.Invalid; }
-      if (this.types.scalar(v.typeName) == false) { return JsKind.Invalid; }
+      if (tag == false) { if (this.types.scalar(v.typeName) == false) { return JsKind.Invalid; } }
       if (scalarRows.contains("|" + base.typeName + "|")) { return JsKind.LocalField; }
       return JsKind.Invalid;
     }
@@ -230,8 +236,17 @@ class JsChecks {
     let instance = false;
     for (let i = 0; i < limit; i = i + 1) {
       let v = values[i];
-      if (this.accepts(v, plan, events, rows, mounted) == false) { return i; }
-      let kind = this.operation(values, i, events, rows, scalarRows, mounted, instance);
+      let tag = false;
+      if (this.accepts(v, plan, events, rows, mounted) == false) {
+        // Layouts emits payload metadata before any use of a mixed enum.
+        // Reject the whole type even when only its empty variant is used.
+        if (v.op.startsWith("payload:")) { return i; }
+        let file = graph.named(v.typeName);
+        if (file < 0) { return i; }
+        if (graph.nodeAt(file, graph.declarationRoot(file)).kind != NodeKind.Enum) { return i; }
+        tag = true;
+      }
+      let kind = this.operation(values, i, events, rows, scalarRows, mounted, instance, tag);
       if (kind == JsKind.Invalid) { return i; }
       let owner = -1;
       let target = -1;

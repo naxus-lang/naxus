@@ -511,13 +511,20 @@ class ObjectMethods {
     // their original positions as fields grows with methods and parameters.
     let objectImports = new List<int> {};
     let inferred = new List<Member> {};
+    // Adjacent fields of the same row share an immutable qualifier.
+    let inferredOwner = "";
+    let qualifier = "inferred:";
     // Inferred return types need variant and field lookup at the call site.
     // Keep this metadata separate from directly imported type names.
     for (let j = 0; j < fields.length(); j = j + 1) {
       let field = fields[j];
       if (field.owner == "import:object") { objectImports.add(j); }
       if (field.owner.contains(":") == false) {
-        let item = new Member { owner: "inferred:" + field.owner, name: field.name, typeName: field.typeName, position: field.position };
+        if (inferredOwner != field.owner) {
+          inferredOwner = field.owner;
+          qualifier = "inferred:" + inferredOwner;
+        }
+        let item = new Member { owner: qualifier, name: field.name, typeName: field.typeName, position: field.position };
         inferred.add(item);
       }
     }

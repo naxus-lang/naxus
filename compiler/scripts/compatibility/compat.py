@@ -103,6 +103,14 @@ RUN = set(IO_ERRORS) | {"examples/compiler-mini/main.nx", "examples/compiler-min
        "arrays/dynamic", "numeric/divide", "numeric/double", "numeric/compare", "strings/unicode"}
 
 
+def alpha_graph(old):
+    """Keep a complete Rust-positive loader input at one known revision."""
+    snapshot(ALPHA, old, "compiler/src", "compiler/scripts/bootstrap/fixtures/graph")
+    legacy = old / "compiler/scripts/bootstrap/fixtures/graph"
+    copy_graph(old / "compiler/src", legacy)
+    return legacy / "main.nx"
+
+
 def cases(tmp):
     for entry in sorted((ROOT / "examples").rglob("main.nx")):
         yield str(entry.relative_to(ROOT)), entry
@@ -124,12 +132,7 @@ def cases(tmp):
                 shutil.copy(ROOT / "src/source" / file, folder)
         if name == "graph":
             copy_graph(ROOT / "src", folder)
-            # Keep the Rust-positive case alongside the current loader.
-            old = tmp / "alpha2"
-            snapshot(ALPHA, old, "compiler/src", "compiler/scripts/bootstrap/fixtures/graph")
-            legacy = old / "compiler/scripts/bootstrap/fixtures/graph"
-            copy_graph(old / "compiler/src", legacy)
-            yield "fixtures/graph-alpha2", legacy / "main.nx"
+            yield "fixtures/graph-alpha2", alpha_graph(tmp / "alpha2")
         if name in ("returned", "interceptor", "iostatus"):
             for file in ("syntax-error.nx", "errors.nx"):
                 copy_diagnostic(ROOT / "src", file, folder)

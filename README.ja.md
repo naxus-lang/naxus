@@ -305,12 +305,18 @@ Rust の外部仕様テストは各パッケージの `tests/**/*.spec.rs` を `
 
 | 確認する内容 | コマンド |
 |---|---|
-| Rust の全パッケージとサンプル | `mise exec -- cargo test --manifest-path compiler/Cargo.toml --workspace --locked`、SDK 作成後に `mise run check-examples` |
+| 現行コンパイラの単体・仕様、依存解決、配列・数値、確保失敗時の解放 | 自己ホスト SDK を用意し `mise run check-compiler-current` |
+| 旧 Rust コンパイラの全パッケージ | `mise exec -- cargo test --manifest-path compiler/Cargo.toml --workspace --locked` |
+| 両世代のサンプル | SDK 作成後に `mise run check-examples` |
 | 依存方向、ビルド対象、テスト登録、案内のリンク、並列数とリンク対象の整合 | `mise run check-architecture` |
 | 未完成の構文・深い式・循環依存・生成した入力の診断と IR | `mise run check-frontend` |
 | LLVM 側の変更による増分キャッシュの失効 | `mise run check-build-id` |
 | Naxus 製パーサーの Debug・Release テスト | `mise run check-parser-project` |
 | 展開済み Alpha SDK との IR・診断・終了コードの比較 | `mise run compare-alpha -- /path/to/bin/naxus` |
+
+`check-compiler-current` は直近の配布候補か `NAXUS_VERIFY_SDK` で指定した開発 SDK を使い、旧コンパイラを起動しません。依存解決、生成 IR、実行結果を旧版とも照合する場合は `mise run check-bootstrap` を使います。
+
+Developer Preview の push とプルリクエストでは、[検証手順](.github/actions/verify-sdk/action.yml)に列挙した自己ホスト側のソース・試験だけを変更した場合、旧版単独の Cargo 試験、`check-frontend`、`check-build-id` を省きます。旧版のビルド、両世代の比較、SDK と LSP の検証は続けます。共通パッケージ、ランタイム、LLVM、サンプル、CI 設定を含む変更、比較元が不明な場合、手動実行、リリースでは全項目を実行します。
 
 `compile --emit-units` の出力先は入力ごとに分けます。分割数を減らすと、前回の `.naxus-units` の記録と内容が一致する余分な IR だけが削除されます。変更済みのファイルや、記録のない旧版の IR がある場合は、空の出力先を指定してください。
 

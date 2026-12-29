@@ -1,5 +1,9 @@
 name: Verify Naxus SDK
 description: Build and test the source preview and the exact macOS archive for mise
+inputs:
+  preview-base:
+    description: Base commit for a preview push or pull request. Empty runs all checks.
+    default: ''
 runs:
   using: composite
   steps:
@@ -20,11 +24,31 @@ runs:
         mise trust
         mise install
         mise run doctor
-    - name: Rust compiler and diagnostics
+    - name: Build the Rust reference compiler and select its standalone tests
+      id: rust
+      working-directory: naxus
+      shell: bash
+      env:
+        BASE: ${{ inputs.preview-base }}
+      run: |
+        mise exec -- cargo build --manifest-path compiler/Cargo.toml --locked
+        # Only skip for known self-hosted paths. Check both sides of renames.
+        if [[ "$BASE" =~ ^[0-9a-f]{40}$ && "$BASE" != "$GITHUB_SHA" ]] &&
+           git rev-parse --verify --quiet "$BASE^{commit}" > /dev/null &&
+           git merge-base --is-ancestor "$BASE" HEAD &&
+           git diff --quiet --no-renames "$BASE" HEAD -- . \
+             ':(exclude)compiler/src/' ':(exclude)compiler/spec/' \
+             ':(exclude)compiler/scripts/bootstrap/' ':(exclude)compiler/scripts/compatibility/' \
+             ':(exclude)tooling/src/' ':(exclude)cli/src/' \
+             ':(exclude)tools/pm/src/' ':(exclude)tools/dev/src/' ':(exclude)tools/debug/src/'
+        then
+          echo 'skip=true' >> "$GITHUB_OUTPUT"
+        fi
+    - name: Standalone Rust compiler, diagnostics and cache tests
+      if: steps.rust.outputs.skip != 'true'
       working-directory: naxus
       shell: bash
       run: |
-        mise exec -- cargo build --manifest-path compiler/Cargo.toml --locked
         mise exec -- cargo test --manifest-path compiler/Cargo.toml --workspace --locked
         mise run check-frontend
         mise run check-build-id

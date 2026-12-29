@@ -777,17 +777,28 @@ python3 -B ../.github/scripts/release/test-release.py
 python3 -B ../.github/scripts/release/release.py
 """
 
+[tasks.check-compiler-current]
+dir = "compiler"
+description = "自己ホスト SDK でコンパイラの単体・仕様、依存解決、値とレコードの解放を両構成で確認"
+run = """
+set -eu
+python3 -B scripts/bootstrap/test-project.py --current-only
+python3 -B scripts/bootstrap/test-records.py --current-only
+python3 -B scripts/bootstrap/test-values.py --current-only
+"""
+
 [tasks.check-bootstrap]
 dir = "compiler"
 description = "Naxus 版の依存解決・型検査・LLVM 実行・資源解放を Rust 版と照合"
 depends = ["build-self-hosting"]
 run = """
+set -eu
 python3 -B -m scripts.compatibility.test-compat
 python3 -B scripts/bootstrap/test-project.py
+python3 -B scripts/bootstrap/test-records.py
 python3 -B -m scripts.bootstrap.test-codegen
 python3 -B scripts/bootstrap/test-values.py
 python3 -B scripts/bootstrap/test-effects.py
-python3 -B scripts/bootstrap/test-records.py
 """
 
 [tasks.check-bootstrap-stages]

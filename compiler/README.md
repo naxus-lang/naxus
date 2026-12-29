@@ -50,11 +50,17 @@ in nanoseconds. Use a clean serial compile for comparisons. The driver omits
 the emit measurement when the IR cache is enabled. It also omits the
 check measurement if an exact module hit skips semantic analysis.
 
-The public SDK still uses Rust. From the repository root, run these checks and inspect the generated file in a fresh directory.
+From the repository root, use the packaged self-hosted candidate or set
+`NAXUS_VERIFY_SDK` to a development SDK. Run `mise run check-compiler-current`
+for the compiler tests, import graphs, value layouts and record allocation checks without Rust.
+The wider checks below also exercise the Rust reference compiler. They use
+alpha.2 inputs for positive Rust loader comparisons and verify the expected
+Rust rejection of the current source graph separately.
 
 ```sh
 mise run check-bootstrap
 mise run check-self-hosting-generated
+cd compiler
 bin=../.naxus/out/compiler/debug/compiler
 "$bin" sources src/main.nx packages
 "$bin" imports examples/main.nx packages

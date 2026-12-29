@@ -318,7 +318,17 @@ for directories, unit test files and registered specs.
 Combine filters with `mise run structure -- numeric --package naxus-syntax --tests`.
 Use `--implementation` or `--adr` for other link types. See [the guide format](compiler/scripts/architecture/README.md).
 
-Run `mise exec -- cargo test --manifest-path compiler/Cargo.toml --workspace --locked`. Build the local SDK before running `mise run check-examples`.
+For current compiler work, run `mise run check-compiler-current` with the packaged
+candidate or set `NAXUS_VERIFY_SDK` to a self-hosted development SDK. This runs
+unit and spec tests, loader checks, array and numeric cases and allocation failure tests without the Rust compiler.
+Build the local SDK before running `mise run check-examples`.
+
+On pushes and pull requests confined to the self-hosted paths in the
+[verification action](.github/actions/verify-sdk/action.yml), Developer Preview
+skips the standalone Rust workspace tests, `check-frontend` and `check-build-id`.
+It still builds the reference compiler and checks both generations, the SDK and LSP.
+Other changes, missing history, manual runs and releases run all checks.
+Run the Rust suite locally with `mise exec -- cargo test --manifest-path compiler/Cargo.toml --workspace --locked`.
 Use `mise run check-architecture` to check dependencies and test discovery,
 `mise run check-build-id` to test cache invalidation after an LLVM change, and
 `mise run check-parser-project` to run both parser test profiles.

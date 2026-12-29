@@ -17,3 +17,5 @@ jobs:
           path: naxus
           persist-credentials: false
       - uses: ./naxus/.github/actions/verify-sdk
+        with:
+          preview-base: ${{ github.event.pull_request.base.sha || github.event.before || '' }}

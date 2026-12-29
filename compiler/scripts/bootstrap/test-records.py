@@ -1,4 +1,5 @@
 """Exercise actual loader records, including partial copy and list growth failure."""
+import argparse
 from pathlib import Path
 import os
 import re
@@ -11,6 +12,9 @@ from instrument import instrument
 from fixtures_support import copy_graph
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+from scripts.compatibility.compat import WORKSPACE, alpha_graph, compiler, diagnostics
+
 LOAD = ROOT / "src/source"
 CLANG = ["xcrun", "clang"] if sys.platform == "darwin" else ["clang"]
 
@@ -28,7 +32,31 @@ def exercise(binary, expected, fail=None):
     return p.stderr
 
 
-def check(folder, fixture, expected):
+def rejection(p, source, reason, rust):
+    assert p.returncode == 1 and not (p.stdout if rust else p.stderr), p
+    lines = diagnostics(p.stderr if rust else p.stdout, source)
+    assert len(lines) == 4 and lines[0] == "$DIR/" + source.name and lines[3] == reason, p
+    assert all(n.isdecimal() and int(n) > 0 for n in lines[1:3]), p
+
+
+def reject_calls(binary, entry, rust):
+    good = entry.read_text()
+    wrong_type = "引数 `id` の型が合いません（期待 Int、いま String）"
+    for original, invalid, reason, legacy in (
+            ('begin("./main.nx", "main.nx", "class App {}")', 'begin("main.nx")',
+             "no matching overload begin", "SourceGraph.begin: 引数の個数が合いません（期待 3 個、いま: 1 個）"),
+            ('graph.finish(second)', 'graph.finish("second")', wrong_type, wrong_type),
+            ('graph.path(graph.find("語.nx"))', 'graph.path(0, 1)',
+             "no matching overload path", "SourceGraph.path: 引数の個数が合いません（期待 1 個、いま: 2 個）")):
+        assert good.count(original) == 1
+        entry.write_text(good.replace(original, invalid))
+        p = subprocess.run([binary, "check", entry, *([] if rust else [ROOT / "packages"])],
+                           capture_output=True, timeout=30)
+        rejection(p, entry, legacy if rust else reason, rust)
+    entry.write_text(good)
+
+
+def check(folder, fixture, expected, profiles):
     folder.mkdir()
     entry = folder / "main.nx"
     shutil.copy(Path(__file__).parent / "fixtures" / fixture / "main.nx", entry)
@@ -36,12 +64,18 @@ def check(folder, fixture, expected):
         shutil.copy(LOAD / name, folder)
     if fixture == "graph":
         copy_graph(LOAD.parent, folder)
-    for profile in ("rust", "debug", "release"):
+    for profile in profiles:
+        entry = folder / "main.nx"
         ir = folder / (profile + ".ll")
-        compiler = ROOT / "out" / profile / "compiler"
-        command = ([ROOT / "target/debug/naxus", "compile", entry, "-o", ir] if profile == "rust"
-                   else [compiler, "compile", entry, ROOT / "packages", ir])
-        subprocess.run(command, check=True, timeout=30)
+        binary = compiler(profile)
+        rust = profile == "rust"
+        if rust and fixture == "graph":
+            p = subprocess.run([binary, "compile", entry, "-o", ir], capture_output=True, timeout=30)
+            rejection(p, folder / "source-graph.nx", WORKSPACE["fixtures/graph"], rust)
+            assert not ir.exists()
+            entry = alpha_graph(folder.parent / "alpha2")
+        subprocess.run([binary, "compile", entry, "-o" if rust else ROOT / "packages", ir],
+                       check=True, timeout=30)
         subprocess.run(["llvm-as", ir, "-o", "/dev/null"], check=True)
         if fixture == "temporaries" and profile != "rust":
             code = ir.read_text()
@@ -75,22 +109,15 @@ def check(folder, fixture, expected):
         else:
             assert not stderr, stderr
 
-
-    if fixture == "graph":
-        good = entry.read_text()
-        for invalid in (good.replace('begin("./main.nx", "main.nx", "class App {}")', 'begin("main.nx")'),
-                        good.replace('graph.finish(second)', 'graph.finish("second")'),
-                        good.replace('graph.path(graph.find("語.nx"))', 'graph.path(0, 1)')):
-            assert invalid != good
-            entry.write_text(invalid)
-            for profile in ("rust", "debug", "release"):
-                command = ([ROOT / "target/debug/naxus", "check", entry] if profile == "rust" else
-                           [ROOT / "out" / profile / "compiler", "check", entry, ROOT / "packages"])
-                p = subprocess.run(command, capture_output=True, timeout=30)
-                assert p.returncode == 1, p
+        if fixture == "graph":
+            reject_calls(binary, entry, rust)
+            print(f"{profile}: graph output and three invalid calls checked")
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--current-only", action="store_true")
+    profiles = ("debug", "release") if parser.parse_args().current_only else ("debug", "release", "rust")
     with TemporaryDirectory() as tmp:
         if sys.platform == "darwin":
             for unit in ("text-scratch", "text-batch"):
@@ -99,6 +126,6 @@ if __name__ == "__main__":
                                 "-fno-sanitize-recover=all", Path(__file__).with_name(f"test-{unit}.c"),
                                 "-o", exe], check=True)
                 subprocess.run([exe], check=True, timeout=15)
-        check(Path(tmp) / "temporaries", "temporaries", (42, ""))
-        check(Path(tmp) / "records", "records", (42, "最初\n./日本語.nx\n最後\n"))
-        check(Path(tmp) / "graph", "graph", (13, "語.nx\nclass App {}\nValue\nValue\n"))
+        check(Path(tmp) / "temporaries", "temporaries", (42, ""), profiles)
+        check(Path(tmp) / "records", "records", (42, "最初\n./日本語.nx\n最後\n"), profiles)
+        check(Path(tmp) / "graph", "graph", (13, "語.nx\nclass App {}\nValue\nValue\n"), profiles)

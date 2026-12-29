@@ -11,6 +11,7 @@ KINDS = {"i32": (-2**31, 2**31-1), "int": (-2**63, 2**63-1),
          "u32": (0, 2**32-1), "u8": (0, 255)}
 POINTS = sorted({0, -1, 255, 256, *(sign * (2**k + d)
                 for k in (31, 32, 63, 64) for d in (-1, 0, 1) for sign in (-1, 1))})
+PROFILES = (('debug', ()), ('release', ('--release',)))
 
 
 def invoke(work, *args, ok=True):
@@ -38,22 +39,46 @@ def verify(sdk, work, target):
         main.write_text("import { Width } from './width.nx';\nclass App { "
                         "constructor(private width: Width) {} run() {\n" + body + "\nreturn 0.0; } }\n")
 
-    def reject(body, message, build=False):
-        program(body)
+    def outputs():
+        return {p: p.read_bytes() for p in (work/'out').rglob('*') if p.is_file()}
+
+    def rejected(message, location=None):
+        before = outputs()
         checked = invoke(work, cli, 'check', ok=False)
-        assert message in checked, (body, checked)
-        if build:
-            diagnostic = invoke(work, cli, 'build', '--release', ok=False)
-            assert message in diagnostic and 'NX2603' not in diagnostic, (body, diagnostic)
-        return checked
+        assert message in checked and 'NX2603' not in checked, (main.read_text(), checked)
+        if location:
+            line, column = location
+            assert checked.splitlines() == [str(main), str(line), str(column), message], (main.read_text(), checked)
+        for _, flags in PROFILES:
+            diagnostic = invoke(work, cli, 'build', *flags, ok=False)
+            assert diagnostic == checked, (main.read_text(), checked, diagnostic)
+            assert outputs() == before, (main.read_text(), flags)
+
+    def reject(body, message):
+        program(body)
+        rejected(message)
+
+    def outside(body, n, text, ty):
+        program(body)
+        kind = 'int' if ty == 'i64' else ty
+        reason = ('integer literal exceeds u64 magnitude' if abs(n) >= 2**64 else
+                  f'integer literal out of range for {kind}')
+        rejected(reason, (3, body.index(text) + 1))
 
     def execute(body, expected):
         program(body)
         invoke(work, cli, 'check')
-        invoke(work, cli, 'build', '--release')
-        command = [work/'out/release/ints'] if target == 'native' else ['node', work/'out/release/main.mjs']
-        actual = invoke(work, *command)
-        assert actual.splitlines() == list(map(str, expected)), (body, expected, actual)
+        for profile, flags in PROFILES:
+            invoke(work, cli, 'build', *flags)
+            dest = work/'out'/profile
+            command = [dest/'ints'] if target == 'native' else ['node', dest/'main.mjs']
+            actual = invoke(work, *command)
+            assert actual.splitlines() == list(map(str, expected)), (profile, body, expected, actual)
+
+    # Keep the differential survey input intact, including its original location.
+    main.write_text('class App { run() { return double(9223372036854775808); } }')
+    rejected('integer literal out of range for int', (1, 35))
+    assert not outputs()
 
     valid = []
     results = []
@@ -67,29 +92,37 @@ def verify(sdk, work, target):
                     valid.append(f'let {name}: {ty} = {text}; console.log({name});')
                     results.append(n)
                 else:
-                    reject(f'let bad: {ty} = {text};', 'integer literal')
+                    outside(f'let bad: {ty} = {text};', n, text, ty)
                     errors += 1
     execute('\n'.join(valid), results)
     for fmt in (str, hex, bin):
-        for n in (2**63, 2**64-1, 2**64, -2**63-1):
-            reject(f'console.log({fmt(n)});', 'integer literal', True)
+        for n in (2**63, 2**63+1, 2**64-1, 2**64, 2**64+1, -2**63-1):
+            outside(f'console.log({fmt(n)});', n, fmt(n), 'int')
         top = fmt(2**64-1)
         low = fmt(-2**31)
-        reject(f'console.log(u64({fmt(2**64)}));', 'integer literal', True)
-        reject(f'console.log(i32({fmt(2**31)}));', 'integer literal')
-        reject(f'console.log(this.width.small({fmt(2**31)}));', 'integer literal')
-        reject(f'let x={top}; this.width.small(x);', 'integer literal')
+        huge = fmt(2**64)
+        outside(f'console.log(u64({huge}));', 2**64, huge, 'u64')
+        outside(f'console.log(this.width.wide({huge}));', 2**64, huge, 'u64')
+        outside(f'let x={huge}; this.width.wide(x);', 2**64, huge, 'u64')
+        outside(f'console.log(i32({fmt(2**31)}));', 2**31, fmt(2**31), 'i32')
+        outside(f'console.log(this.width.small({fmt(2**31)}));', 2**31, fmt(2**31), 'i32')
+        outside(f'let x={top}; this.width.small(x);', 2**64-1, top, 'i32')
+        high = fmt(2**63)
         execute(f"""let x={top}; let y=x; console.log(this.width.wide(y));
           console.log(this.width.wide({top})); console.log(u64({top}));
           let a={low}; console.log(this.width.small(a)); console.log(this.width.small({low}));
           console.log(this.width.pair("s", {fmt(2**32-1)})); console.log(this.width.last());
-          console.log({fmt(-2**63)}); console.log(00007);""",
-                [2**64-1]*3 + [-2**31]*2 + [2**32-1, -2**31, -2**63, 7])
+          console.log({fmt(-2**63)}); console.log(00007);
+          console.log({fmt(2**31)}, {fmt(2**63-1)}, i64({fmt(2**31)}));
+          let z={high}; console.log(this.width.wide(z), this.width.wide({high}), u64({high}));
+          console.log(double(u64({high})) > 0.0);""",
+                [2**64-1]*3 + [-2**31]*2 + [2**32-1, -2**31, -2**63, 7,
+                 2**31, 2**63-1, 2**31] + [2**63]*3 + [1])
     reject('let n=1; this.width.small(n); this.width.wide(n);', '型')
     reject('let n=1; this.width.wide(n); this.width.small(n);', 'overload')
     reject('let n=1; this.width.mix(n, n);', 'conflicting integer argument types')
     reject('let n: int=1; this.width.wide(n);', '型')
-    reject('let n: i32=1; let other: i64=n;', '型')
+    reject('let n: i32=1; let other: i64=n;', '型注釈 int と式の型 i32 が一致しません')
     reject('let n: u64=-1;', 'integer literal')
     reject('let n = 18446744073709551615;', 'integer literal')
     execute("""let word: u32=0xffffffff; let a: i32=2147483647; let b: u8=255;
@@ -168,9 +201,11 @@ class App { run() { console.log(Tables.users.id._brand); return 0.0; } }""")
 
 
 if __name__ == '__main__':
+    if not __debug__:
+        raise SystemExit('Enable assertions')
     sdk = Path(sys.argv[1]).resolve()
     with TemporaryDirectory() as tmp:
-        root = Path(tmp)
+        root = Path(tmp).resolve()
         other_entries(sdk, root)
         for platform in ('native', 'js'):
             verify(sdk, root/platform, platform)

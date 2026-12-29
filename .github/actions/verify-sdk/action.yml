@@ -45,7 +45,10 @@ runs:
         mise run check-examples
         mise run check-parser-project
         mise run check-self-hosting
+        (cd compiler && python3 -B -m scripts.compatibility.test-compat)
         mise run survey-compat -- "$(mktemp -d)/compat.json"
+        python3 -B compiler/scripts/bootstrap/test-integer-structure.py
+        python3 -B compiler/scripts/bootstrap/test-integer-literals.py "$sdk"
         for suite in public-modules resolved-dependencies native-requirements package-definitions http-responses; do
           python3 -B "compiler/scripts/bootstrap/test-$suite.py" "$sdk"
         done

@@ -5,6 +5,7 @@ import unittest
 from unittest.mock import patch
 from subprocess import CompletedProcess
 
+from scripts.compatibility import compat
 from scripts.compatibility.compat import compare, diagnostics, measure, regression
 
 
@@ -43,9 +44,74 @@ class Compatibility(unittest.TestCase):
                     result = measure(Path(tmp) / "main.nx", "debug", Path(tmp) / str(code))
                     self.assertEqual(result["error"], "compiler")
 
+    def test_rejection_with_generated_ir_is_a_compiler_error(self):
+        with TemporaryDirectory() as tmp:
+            main = Path(tmp) / "main.nx"
+
+            def emit_on_error(args):
+                args[-1].write_text("unexpected output")
+                message = f"{main}\n1\n35\ninteger literal out of range for int\n"
+                return CompletedProcess(args, 1, message.encode(), b"")
+
+            with patch.object(compat, "run", side_effect=emit_on_error):
+                result = measure(main, "debug", Path(tmp) / "debug")
+            self.assertEqual(result["error"], "compiler")
+
     def test_application_regression(self):
         self.assertTrue(regression("examples/web-pg/main.nx", "over-reject"))
         self.assertFalse(regression("examples/web-pg/main.nx", "compile-match"))
+
+    def test_integer_rejection_is_checked_independently_of_rust(self):
+        name = "numeric/overflow"
+        self.assertEqual(compat.PROBES[name], "return double(9223372036854775808);")
+        accepted = {"accepted": True}
+        diagnostic = ["$DIR/main.nx", "1", "35", "integer literal out of range for int"]
+        rejected = {"accepted": False, "diagnostics": diagnostic}
+
+        def probe(rust, debug, release):
+            with patch.object(compat, "measure", side_effect=[rust, debug, release]):
+                return compat.survey(name, Path("main.nx"), Path("out"))
+
+        row = probe(accepted, rejected, rejected)
+        self.assertEqual(row["rust_status"], {"debug": "over-reject", "release": "over-reject"})
+        self.assertEqual(row["status"], {"debug": "reject-match", "release": "reject-match"})
+        self.assertNotEqual(row["reference"], "rust")  # --strict must still fail.
+        self.assertFalse(regression(name, "reject-match"))
+        self.assertTrue(regression(name, "over-reject"))
+        for bad in [accepted, {"error": "invalid-ir"}, {"error": "compiler"}, {"error": "timeout"},
+                    dict(rejected, diagnostics=[]), dict(rejected, diagnostics=diagnostic + ["extra"]),
+                    *(dict(rejected, diagnostics=diagnostic[:i] + [value] + diagnostic[i+1:])
+                      for i, value in enumerate(["other.nx", "2", "36", "unsupported integer literal"]))]:
+            with self.subTest(bad=bad):
+                self.assertTrue(regression(name, probe(accepted, bad, rejected)["status"]["debug"]))
+                self.assertTrue(regression(name, probe(accepted, rejected, bad)["status"]["release"]))
+        self.assertTrue(regression(name, probe(rejected, rejected, rejected)["status"]["debug"]))
+
+    def test_explicit_u64_requires_execution(self):
+        name = "numeric/overflow-u64"
+        self.assertIn(name, compat.RUN)
+        self.assertIn("u64(9223372036854775808)", compat.PROBES[name])
+        self.assertIn("u64(18446744073709551615)", compat.PROBES[name])
+        results = [{"accepted": True}, {"accepted": False, "diagnostics": ["unsupported"]}, {"accepted": True}]
+        output = b"9223372036854775808\n18446744073709551615\n"
+        runtime = {"exit": 0, "stdout": output.hex(), "stderr": "", "files": {}}
+        with patch.object(compat, "measure", side_effect=results), patch.object(compat, "execute", return_value=runtime):
+            row = compat.survey(name, Path("main.nx"), Path("out"))
+        self.assertEqual(row["status"], {"debug": "over-reject", "release": "run-match"})
+        for status in ("over-reject", "reject-match", "compile-match", "runtime-diff", "invalid-ir"):
+            self.assertTrue(regression(name, status))
+        self.assertFalse(regression(name, "run-match"))
+
+    def test_incomplete_integer_survey(self):
+        probes = {"numeric/overflow", "numeric/overflow-magnitude", "numeric/overflow-u64"}
+        for missing in probes:
+            entries = [(name, Path("main.nx")) for name in probes - {missing}]
+            with TemporaryDirectory() as tmp, patch.object(compat, "cases", return_value=entries), \
+                    patch.object(compat, "survey"), patch("sys.argv", ["compat", tmp + "/report.json"]), \
+                    patch("argparse.ArgumentParser.error", side_effect=ValueError) as error:
+                with self.assertRaises(ValueError):
+                    compat.main()
+                error.assert_called_once_with("missing integer probe: " + missing)
 
     def test_regressions(self):
         self.assertTrue(regression("arrays/negative", "compile-match"))

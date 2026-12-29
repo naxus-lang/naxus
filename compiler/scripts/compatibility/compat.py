@@ -52,6 +52,8 @@ PROBES = {
     "arrays/valid": "let a = new Array<int, 3> {}; a[a.length() - 1] = 5; return double(a[2]);",
     "arrays/dynamic": "let a = new Array<int, 3> {}; let i = 3; return double(a[i]);",
     "numeric/overflow": "return double(9223372036854775808);",
+    "numeric/overflow-magnitude": "console.log(18446744073709551616); return 0.0;",
+    "numeric/overflow-u64": "console.log(u64(9223372036854775808), u64(18446744073709551615)); return 0.0;",
     "numeric/divide": "return double(12 / 3);",
     "numeric/double": "return 2.0 * 3.0;",
     "numeric/nan": "if (0.0 / 0.0) { return 1.0; } return 2.0;",
@@ -61,6 +63,16 @@ PROBES = {
     "arrays/literal": "let a = [1, 2, 3]; a[1] = a[2]; return double(a[1]);",
     "numeric/compare": "if (1.0 < 2.0) { return 7.0; } return 0.0;",
     "strings/unicode": 'console.log("日本語"); return double("日本語".length());',
+}
+# ADR 0048: the current default is signed int. Rust inferred u64 at 2^63
+# and diagnosed 2^64 at the end of the literal. Pin both sides of the change.
+INTEGER_REJECTIONS = {
+    "numeric/overflow": (
+        {"accepted": True},
+        ["$DIR/main.nx", "1", "35", "integer literal out of range for int"]),
+    "numeric/overflow-magnitude": (
+        {"accepted": False, "diagnostics": ["$DIR/main.nx", "1", "53", "整数リテラルが不正か u64 の範囲を超えています"]},
+        ["$DIR/main.nx", "1", "33", "integer literal exceeds u64 magnitude"]),
 }
 IO_ERRORS = {
     "invalid-input/lexer": ("examples/compiler-mini/file/main.nx", "input.nx", b"let x = 1 - 2;"),
@@ -81,7 +93,7 @@ RUN = set(IO_ERRORS) | {"examples/compiler-mini/main.nx", "examples/compiler-min
        "examples/generics/main.nx", "patterns/order", "patterns/text", "generics/multiple", "kv/snapshot",
        "examples/destructure/main.nx", "examples/kv/main.nx",
        "examples/numeric/main.nx", "examples/arrays/main.nx", "examples/io/pcm/main.nx",
-       "spec/primitives/4", "numeric/bits", "numeric/casts", "arrays/literal",
+       "spec/primitives/4", "numeric/bits", "numeric/casts", "numeric/overflow-u64", "arrays/literal",
        "examples/compiler-mini/self/src/main.nx", "examples/cqrs-basic/main.nx",
        "examples/enums/main.nx", "helpers/overloads", "helpers/inferred",
        "examples/bench/main.nx", "examples/struct/main.nx", "services/inferred",
@@ -354,6 +366,13 @@ def survey(name, entry, folder, stages=None):
             result = {"error": "timeout"}
         results[profile] = result
     status = {p: compare(results[ref], results[p]) for p in PROFILES[1:]}
+    if name in INTEGER_REJECTIONS:
+        legacy, diagnostic = INTEGER_REJECTIONS[name]
+        expected = {"accepted": False, "diagnostics": diagnostic}
+        checked = {p: compare(expected, results[p]) if results["rust"] == legacy else "reference-error"
+                   for p in PROFILES[1:]}
+        return {"results": results, "reference": "ADR 0048", "expected": expected,
+                "rust_status": status, "status": checked}
     if ref == "stage1":
         rust = results["rust"]
         if WORKSPACE[name] not in "\n".join(rust.get("diagnostics", [])):
@@ -373,6 +392,8 @@ SERVICES = {f"examples/{app}/main.nx" for app in (
 
 
 def regression(name, status):
+    if name in INTEGER_REJECTIONS:
+        return status != "reject-match"
     if name in SERVICES or (name in WORKSPACE and name not in RUN):
         return status != "compile-match"
     if name in RUN:
@@ -384,7 +405,7 @@ def regression(name, status):
                 "ownership/second", "spec/primitives/0", "spec/errors/6", "spec/errors/7",
                 "spec/errors/8", "spec/errors/9"):
         return status != "reject-match"
-    if name.startswith("fixtures/") or name in ("compiler/self", "examples/main.nx", "numeric/overflow"):
+    if name.startswith("fixtures/") or name in ("compiler/self", "examples/main.nx"):
         return status != "compile-match"
     return False
 
@@ -416,12 +437,17 @@ def main():
                 continue
             with TemporaryDirectory() as out:
                 rows[name] = survey(name, entry, Path(out).resolve(), args.stages)
+    for name in (*INTEGER_REJECTIONS, "numeric/overflow-u64"):
+        if args.filter in name and name not in rows:
+            parser.error(f"missing integer probe: {name}")
     if not rows:
         parser.error("no matching cases")
     counts = {p: Counter(row["status"][p] for row in rows.values()) for p in PROFILES[1:]}
     groups = {}
     regressions = []
     for name, row in rows.items():
+        if "rust_status" in row:
+            print(name, "vs Rust:", row["rust_status"], "vs ADR 0048:", row["status"])
         parts = name.split("/")
         feature = parts[1] if parts[0] in ("examples", "spec", "fixtures") else parts[0]
         group = groups.setdefault(feature, {p: Counter() for p in PROFILES[1:]})

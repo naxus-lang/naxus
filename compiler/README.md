@@ -68,7 +68,8 @@ mise exec -- llvm-as "$tmp/main.ll" -o /dev/null
 
 From the repository root, run `mise run survey-compat -- /tmp/naxus-compat.json`.
 Use a fresh report path. Add `--filter arrays/` for a subset or `--strict` to fail on every difference.
-The task rebuilds both Naxus profiles with the local Rust compiler. The report records the
+The task checks the local Rust compiler against the verified Debug and Release Stage 3
+compilers from the SDK build. The report records the
 checkout, binary hashes, per-feature counts and ordered diagnostics. It covers example entry
 points, the compiler, bootstrap fixtures, selected standalone Rust spec inputs and boundary cases.
 A compile match includes LLVM assembly verification. Only the explicit run list is linked
@@ -77,6 +78,13 @@ Debug execution also uses ASan and checks tracked allocations.
 The default survey fails on false accepts, tool or runtime failures, output differences
 and selected regressions. Other over-rejections and diagnostic differences remain visible
 in the report. A successful survey does not certify full compatibility.
+
+Use `--filter numeric/overflow` to check the integer boundaries. The two negative cases
+require the historical Rust result and the exact current diagnostic for the
+[ADR 0048](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0048-fixed-width-numbers.md) range rules.
+The report preserves the direct comparison in `rust_status` and records the current
+expectation separately. Strict mode still fails on these differences. The explicit
+`u64` case runs on all three compilers and compares both printed values.
 
 The run list includes decimal and atomic operations, object transfer, references,
 views, scoped allocation, layout, JSON collections, CQRS, async and reactive

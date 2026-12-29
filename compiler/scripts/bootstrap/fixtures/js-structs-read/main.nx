@@ -1,0 +1,24 @@
+import { Reading } from './reading.nx';
+
+class App {
+  read(success: boolean, n: i64): Reading {
+    if (success) { return new Reading { valid: true, amount: n }; }
+    return new Reading { valid: false, amount: 0 };
+  }
+
+  run() {
+    let saved = this.read(true, 9007199254740993);
+    let failed = this.read(false, 42);
+    let zero = this.read(true, 0);
+    let negative = this.read(true, -17);
+    let low = this.read(true, -9223372036854775808);
+    let high = this.read(true, 9223372036854775807);
+    if (saved.valid) { console.log(saved.amount); }
+    if (failed.valid == false) { console.log(failed.amount); }
+    if (zero.valid) { console.log(zero.amount); }
+    if (negative.valid) { console.log(negative.amount); }
+    if (low.valid) { console.log(low.amount); }
+    if (high.valid) { console.log(high.amount); }
+    return 0.0;
+  }
+}

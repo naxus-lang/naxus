@@ -102,6 +102,34 @@ class Compatibility(unittest.TestCase):
             self.assertTrue(regression(name, status))
         self.assertFalse(regression(name, "run-match"))
 
+    def test_struct_returns_and_updates_require_execution(self):
+        read, update = "fixtures/js-structs-read", "fixtures/js-structs"
+        self.assertNotIn(read, compat.WORKSPACE)
+        for name in (read, update):
+            self.assertTrue((compat.ROOT / "scripts/bootstrap" / name / "main.nx").is_file())
+            self.assertIn(name, compat.RUN)
+            self.assertFalse(regression(name, "run-match"))
+            for status in ("compile-match", "false-accept", "reject-match", "runtime-diff"):
+                self.assertTrue(regression(name, status))
+
+        legacy = {"accepted": False, "diagnostics": [
+            "$DIR/main.nx", "22", "5", "class App.change(): 書き込みには MutRef が必要です"]}
+
+        def probe(rust):
+            entry = compat.ROOT / "scripts/bootstrap" / update / "main.nx"
+            results = [rust] + [{"accepted": True} for _ in range(3)]
+            same = {"exit": 0, "stdout": "30", "stderr": "", "files": {}}
+            with patch.object(compat, "measure", side_effect=results), \
+                    patch.object(compat, "execute", side_effect=[same, dict(same, stdout="31"), same]):
+                return compat.survey(update, entry, Path("out"), Path("stages"))
+
+        row = probe(legacy)
+        self.assertEqual(row["reference"], "stage1")
+        self.assertEqual(row["results"]["rust"], legacy)
+        self.assertEqual(row["status"], {"debug": "runtime-diff", "release": "run-match"})
+        with self.assertRaises(AssertionError):
+            probe(dict(legacy, diagnostics=["$DIR/main.nx", "22", "5", "unrelated rejection"]))
+
     def test_incomplete_integer_survey(self):
         probes = {"numeric/overflow", "numeric/overflow-magnitude", "numeric/overflow-u64"}
         for missing in probes:

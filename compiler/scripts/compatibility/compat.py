@@ -101,6 +101,7 @@ RUN = set(IO_ERRORS) | {"examples/compiler-mini/main.nx", "examples/compiler-min
        "examples/bench/main.nx", "examples/struct/main.nx", "services/inferred",
        "services/overloaded", "services/record", "ownership/chain", "examples/strings/main.nx",
        "fixtures/records", "fixtures/graph", "fixtures/graph-alpha2", "fixtures/paths", "examples/io/main.nx",
+       "fixtures/js-structs", "fixtures/js-structs-read",
        "arrays/valid", "types/condition", "numeric/nan", "numeric/predicates",
        "arrays/dynamic", "numeric/divide", "numeric/double", "numeric/compare", "strings/unicode"}
 
@@ -331,6 +332,8 @@ WORKSPACE = {
     "examples/store-desktop/main.nx": "search-component.nx\n14\n8\n(",
     "examples/text-editor/main.nx": "extern 専用ファイル名",
     "fixtures/graph": "class SourceGraph.locatePublication(): 引数への代入はできません",
+    # The Rust compiler supports scalar returns but requires MutRef for field writes.
+    "fixtures/js-structs": "$DIR/main.nx\n22\n5\nclass App.change(): 書き込みには MutRef が必要です",
     "fixtures/http-response": "Http.ok は未対応",
     "fixtures/instance-server": "@Available",
     "fixtures/pg-migration": "List の借用",

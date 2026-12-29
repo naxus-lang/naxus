@@ -1,0 +1,12 @@
+import { Editor } from './editor.nx';
+import { Security } from './security.nx';
+import { Inspector } from './inspector.nx';
+
+class App {
+  constructor(private other: Editor, private page: Security, private inspector: Inspector) {}
+  run() {
+    if (this.inspector.check(this.page)) { console.log("clean"); } else { console.log("dirty"); }
+    if (this.inspector.check(this.other)) { console.log("clean"); } else { console.log("dirty"); }
+    return 0.0;
+  }
+}

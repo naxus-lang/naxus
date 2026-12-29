@@ -1,0 +1,4 @@
+import { Editable } from './editable.nx';
+class Editor implements Editable {
+  clean(): boolean { return true; }
+}

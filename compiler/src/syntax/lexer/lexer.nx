@@ -35,6 +35,11 @@ class Lexer {
     if (text == "Array") { return TokenKind.ArrayWord; }
     if (text == "type") { return TokenKind.TypeWord; }
     if (text == "class") { return TokenKind.Class; }
+    if (text == "interface") { return TokenKind.Interface; }
+    if (text == "extends") { return TokenKind.Extends; }
+    if (text == "implements") { return TokenKind.Implements; }
+    if (text == "override") { return TokenKind.Override; }
+    if (text == "protected") { return TokenKind.Protected; }
     if (text == "if") { return TokenKind.If; }
     if (text == "else") { return TokenKind.Else; }
     if (text == "let") { return TokenKind.Let; }

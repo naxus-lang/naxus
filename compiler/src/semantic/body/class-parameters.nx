@@ -1,0 +1,149 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
+import { ClassContracts } from '../di/class-contracts.nx';
+import { NativeBindings } from './native-bindings.nx';
+import { Member } from './member.nx';
+
+// A synchronous parameter exposes the public signatures of its declared type.
+// Importing that type must never construct a provider or schedule its hooks.
+class ClassParameters {
+  constructor(private contracts: ClassContracts, private bindings: NativeBindings) {}
+
+  target(g: SourceGraph, file: int, name: string): int {
+    let f = g.importedFile(file, name);
+    if (f < 0) {
+      if (g.wordAt(file, this.contracts.root(g, file)) != name) { return -1; }
+      f = file;
+    }
+    let decl = g.nodeAt(f, this.contracts.root(g, f));
+    if (decl.kind == NodeKind.Class) { return f; }
+    if (decl.kind == NodeKind.Interface) { return f; }
+    return -1;
+  }
+
+  parents(g: SourceGraph, file: int, origin: string, fields: List<Member>, members: List<Member>, seen: List<int>): boolean {
+    for (let i = 0; i < seen.length(); i = i + 1) { if (seen[i] == file) { return false; } }
+    seen.add(file);
+    let root = g.nodeAt(file, this.contracts.root(g, file));
+    for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
+      let n = g.nodeAt(file, p).right;
+      let kind = g.nodeAt(file, n).kind;
+      let edge = kind == NodeKind.Base;
+      if (kind == NodeKind.Contract) { edge = true; }
+      if (edge) {
+        let name = g.wordAt(file, n);
+        let parent = g.importedFile(file, name);
+        if (parent >= 0) {
+          let rule = new Member { owner: "accept:" + origin, name: "Object:" + name, typeName: "", position: parent };
+          fields.add(rule);
+          members.add(rule);
+          this.parents(g, parent, origin, fields, members, seen);
+        }
+      }
+    }
+    return true;
+  }
+
+  conversions(g: SourceGraph, file: int, fields: List<Member>, members: List<Member>): void {
+    let receiver = "Object:" + g.wordAt(file, this.contracts.root(g, file));
+    let seen = new List<int> {};
+    this.parents(g, file, receiver, fields, members, seen);
+  }
+
+  argument(g: SourceGraph, f: int, index: int): string {
+    let ty = g.symbol(f, this.bindings.typeName(g.source(f), g.tokens(f), g.nodes(f), index));
+    if (this.target(g, f, ty) >= 0) { return "Object:" + ty; }
+    return ty;
+  }
+
+  visible(g: SourceGraph, file: int, fields: List<Member>): boolean {
+    let owner = "Object:" + g.wordAt(file, this.contracts.root(g, file));
+    for (let k = 0; k < fields.length(); k = k + 1) {
+      if (fields[k].owner == "class:argument") { if (fields[k].name == owner) { return false; } }
+    }
+    fields.add(new Member { owner: "class:argument", name: owner, typeName: "", position: file });
+    this.implementations(g, file, owner, fields);
+    for (let k = 0; k < fields.length(); k = k + 1) { if (fields[k].owner == owner) { return false; } }
+    let parents = new List<Member> {};
+    let seen = new List<int> {};
+    this.parents(g, file, owner, fields, parents, seen);
+    this.methods(g, file, owner, fields);
+    for (let i = 0; i < parents.length(); i = i + 1) { this.methods(g, parents[i].position, owner, fields); }
+    return true;
+  }
+
+  // The compiler already knows all providers in this application. Specialize
+  // only for constructed receivers; imported types alone are not services.
+  implementations(g: SourceGraph, file: int, owner: string, fields: List<Member>): void {
+    let used = new List<int> {};
+    for (let f = 0; f < g.size(); f = f + 1) { used.add(0); }
+    for (let f = 0; f < g.size(); f = f + 1) {
+      if (g.component(f)) { used[f] = 1; }
+      let root = g.nodeAt(f, this.contracts.root(g, f));
+      if (root.kind == NodeKind.Class) {
+        for (let p = root.left; p >= 0; p = g.nodeAt(f, p).left) {
+          let item = g.nodeAt(f, g.nodeAt(f, p).right);
+          if (item.kind == NodeKind.Constructor) {
+            for (let arg = item.left; arg >= 0; arg = g.nodeAt(f, arg).left) {
+              let entry = g.nodeAt(f, g.nodeAt(f, arg).right);
+              let target = g.importedFile(f, g.wordAt(f, entry.left));
+              if (target >= 0) { used[target] = 1; }
+            }
+          }
+        }
+      }
+    }
+    for (let f = 0; f < g.size(); f = f + 1) {
+      if (used[f] == 1) {
+        let decl = this.contracts.root(g, f);
+        if (g.nodeAt(f, decl).kind == NodeKind.Class) {
+          let actual = "Object:" + g.wordAt(f, decl);
+          let valid = file == f;
+          let edges = new List<Member> {};
+          let parents = new List<Member> {};
+          let seen = new List<int> {};
+          this.parents(g, f, actual, edges, parents, seen);
+          for (let j = 0; j < parents.length(); j = j + 1) {
+            if (parents[j].position == file) { valid = true; }
+          }
+          if (valid) {
+            fields.add(new Member { owner: "implementation:" + owner, name: actual, typeName: owner, position: f });
+          }
+        }
+      }
+    }
+  }
+
+  methods(g: SourceGraph, f: int, owner: string, fields: List<Member>): void {
+    let root = g.nodeAt(f, this.contracts.root(g, f));
+    for (let p = root.left; p >= 0; p = g.nodeAt(f, p).left) {
+      let index = g.nodeAt(f, p).right;
+      if (g.nodeAt(f, index).kind == NodeKind.Decorated) { index = g.nodeAt(f, index).right; }
+      let item = g.nodeAt(f, index);
+      if (item.kind == NodeKind.Method) {
+        let token = item.token - 1;
+        if (g.tokenAt(f, token).kind == TokenKind.Override) { token = token - 1; }
+        let tag = g.tokenAt(f, token).kind;
+        let exposed = tag != TokenKind.Private;
+        if (tag == TokenKind.Protected) { exposed = false; }
+        if (exposed) {
+          let name = g.wordAt(f, index);
+          let scope = owner + "." + name;
+          let sig = g.nodeAt(f, item.left);
+          let params = new List<int> {};
+          for (let a = sig.left; a >= 0; a = g.nodeAt(f, a).left) { params.add(g.nodeAt(f, a).right); }
+          let key = "$";
+          for (let a = params.length() - 1; a >= 0; a = a - 1) {
+            let ty = this.argument(g, f, g.nodeAt(f, params[a]).left);
+            fields.add(new Member { owner: scope, name: g.wordAt(f, params[a]), typeName: ty, position: params.length() - a - 1 });
+            key = key + "." + ty;
+          }
+          let result = g.symbol(f, this.bindings.typeName(g.source(f), g.tokens(f), g.nodes(f), sig.right));
+          fields.add(new Member { owner: scope, name: key, typeName: result, position: params.length() });
+          fields.add(new Member { owner: owner, name: name, typeName: "method", position: index });
+        }
+      }
+    }
+  }
+}

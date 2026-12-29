@@ -1,0 +1,154 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
+import { NativeBindings } from '../body/native-bindings.nx';
+import { Member } from '../body/member.nx';
+
+// Resolve contracts from imports in the file that declares each edge.
+// A matching method is sufficient only after an explicit implements edge.
+class ClassContracts {
+  constructor(private diagnostics: Diagnostics, private bindings: NativeBindings) {}
+
+  root(g: SourceGraph, file: int): int {
+    let id = g.declarationRoot(file);
+    if (g.nodeAt(file, id).kind == NodeKind.Decorated) { return g.nodeAt(file, id).right; }
+    return id;
+  }
+
+  fail(g: SourceGraph, file: int, node: int, message: string): boolean {
+    let token = g.tokenAt(file, g.nodeAt(file, node).token);
+    this.diagnostics.range(g, file, token.start, token.end, message);
+    return false;
+  }
+
+  signature(g: SourceGraph, f: int, method: int): string {
+    let sig = g.nodeAt(f, g.nodeAt(f, method).left);
+    if (sig.kind != NodeKind.Signature) { return ""; }
+    let source = g.source(f);
+    let tokens = g.tokens(f);
+    let nodes = g.nodes(f);
+    let signature = g.symbol(f, this.bindings.typeName(source, tokens, nodes, sig.right));
+    for (let p = sig.left; p >= 0; p = nodes[p].left) {
+      let param = nodes[nodes[p].right];
+      let name = this.bindings.typeName(source, tokens, nodes, param.left);
+      signature = g.symbol(f, name) + "/" + signature;
+    }
+    return signature;
+  }
+
+  find(methods: List<Member>, key: string): int {
+    for (let i = methods.length() - 1; i >= 0; i = i - 1) {
+      if (methods[i].name == key) { return i; }
+    }
+    return -1;
+  }
+
+  collect(g: SourceGraph, f: int, required: List<Member>, seen: List<int>): boolean {
+    for (let i = 0; i < seen.length(); i = i + 1) { if (seen[i] == f) { return true; } }
+    seen.add(f);
+    let decl = g.nodeAt(f, this.root(g, f));
+    for (let p = decl.left; p >= 0; p = g.nodeAt(f, p).left) {
+      let n = g.nodeAt(f, p).right;
+      let node = g.nodeAt(f, n);
+      let key = g.wordAt(f, n);
+      if (node.kind == NodeKind.Contract) {
+        let target = g.importedFile(f, key);
+        if (target < 0) { return this.fail(g, f, n, "expected imported interface " + key); }
+        if (g.nodeAt(target, this.root(g, target)).kind != NodeKind.Interface) {
+          return this.fail(g, f, n, "expected interface " + key);
+        }
+        if (this.collect(g, target, required, seen) == false) { return false; }
+      }
+      if (decl.kind == NodeKind.Interface) {
+        if (node.kind == NodeKind.Method) {
+          let signature = this.signature(g, f, n);
+          let matchIndex = this.find(required, key);
+          if (matchIndex >= 0) {
+            if (required[matchIndex].typeName != signature) { return this.fail(g, f, n, "conflicting interface method " + key); }
+          } else {
+            required.add(new Member { owner: "contract", name: key, typeName: signature, position: n });
+          }
+        }
+      }
+    }
+    return true;
+  }
+
+  check(g: SourceGraph, f: int, scopes: List<string>, origins: List<int>): boolean {
+    let chain = new List<int> {};
+    let required = new List<Member> {};
+    let seen = new List<int> {};
+    for (let file = f; file >= 0; ) {
+      if (chain.length() >= g.size()) { return this.fail(g, f, this.root(g, f), "cyclic class inheritance"); }
+      chain.add(file);
+      if (this.collect(g, file, required, seen) == false) { return false; }
+      let decl = g.nodeAt(file, this.root(g, file));
+      if (decl.kind == NodeKind.Interface) { return true; }
+      let base = -1;
+      for (let p = decl.left; p >= 0; p = g.nodeAt(file, p).left) {
+        let n = g.nodeAt(file, p).right;
+        if (g.nodeAt(file, n).kind == NodeKind.Base) {
+          let key = g.wordAt(file, n);
+          base = g.importedFile(file, key);
+          if (base < 0) { return this.fail(g, file, n, "expected imported base class " + key); }
+          if (g.nodeAt(base, this.root(g, base)).kind != NodeKind.Class) { return this.fail(g, file, n, "expected base class " + key); }
+        }
+      }
+      file = base;
+    }
+    let methods = new List<Member> {};
+    for (let i = chain.length() - 1; i >= 0; i = i - 1) {
+      let file = chain[i];
+      let root = this.root(g, file);
+      if (i + 1 < chain.length()) {
+        let origin = origins[chain[i + 1]];
+        let inherited = scopes[origin];
+        if (inherited != "") {
+          if (scopes[file] != "") { if (scopes[file] != inherited) { return this.fail(g, file, root, "cannot change inherited DI scope"); } }
+          origins[file] = origin;
+        }
+      }
+      let boundary = methods.length();
+      for (let p = g.nodeAt(file, root).left; p >= 0; p = g.nodeAt(file, p).left) {
+        let n = g.nodeAt(file, p).right;
+        if (g.nodeAt(file, n).kind == NodeKind.Decorated) { n = g.nodeAt(file, n).right; }
+        let item = g.nodeAt(file, n);
+        if (item.kind == NodeKind.Method) {
+          let key = g.wordAt(file, n);
+          let token = item.token - 1;
+          let replacing = g.tokenAt(file, token).kind == TokenKind.Override;
+          if (replacing) { token = token - 1; }
+          let visibility = "public";
+          if (g.tokenAt(file, token).kind == TokenKind.Private) { visibility = "private"; }
+          if (g.tokenAt(file, token).kind == TokenKind.Protected) { visibility = "protected"; }
+          let signature = this.signature(g, file, n);
+          let prior = -1;
+          for (let k = boundary - 1; k >= 0; k = k - 1) {
+            if (methods[k].name == key) { if (prior < 0) { prior = k; } }
+          }
+          if (prior >= 0) {
+            if (methods[prior].owner == "private") { return this.fail(g, file, n, "cannot override private method " + key); }
+            if (replacing == false) { return this.fail(g, file, n, "expected override " + key); }
+            if (methods[prior].typeName != signature) { return this.fail(g, file, n, "override signature mismatch " + key); }
+            if (methods[prior].owner == "public") {
+              if (visibility != "public") { return this.fail(g, file, n, "expected public method " + key); }
+            }
+            if (visibility == "private") { return this.fail(g, file, n, "cannot hide inherited method " + key); }
+          } else {
+            if (replacing) { return this.fail(g, file, n, "no base method to override " + key); }
+          }
+          methods.add(new Member { owner: visibility, name: key, typeName: signature, position: n });
+        }
+      }
+    }
+    for (let i = 0; i < required.length(); i = i + 1) {
+      let rule = required[i];
+      let index = this.find(methods, rule.name);
+      if (index < 0) { return this.fail(g, f, this.root(g, f), "missing interface method " + rule.name); }
+      if (methods[index].owner != "public") { return this.fail(g, f, this.root(g, f), "expected public method " + rule.name); }
+      if (methods[index].typeName != rule.typeName) { return this.fail(g, f, this.root(g, f), "interface signature mismatch " + rule.name); }
+    }
+    return true;
+  }
+}

@@ -1,0 +1,9 @@
+import { Editable } from './editable.nx';
+class Inspector {
+  check(page: Editable): boolean {
+    let same = page;
+    return this.verify(same);
+  }
+
+  verify(page: Editable): boolean { return page.clean(); }
+}

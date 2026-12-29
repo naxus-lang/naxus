@@ -39,6 +39,11 @@ object LocalBinding {
       if (loan.owner(value, out) < 0) { return syntax.fail(nodes, index, "slice storage requires a named array"); }
     }
     let op = out[value].op;
+    if (kind.startsWith("Object:")) {
+      if (table.member(members, "class:argument", kind) >= 0) {
+        if (op == "load") { return scope.bind(name, out[value].left); }
+      }
+    }
     if (op.startsWith("rx:pipe:")) { return scope.bind(name, value); }
     if (kind.startsWith("C:")) {
       if (op.startsWith("c:call:") == false) { return syntax.fail(nodes, index, "cannot copy C resource"); }

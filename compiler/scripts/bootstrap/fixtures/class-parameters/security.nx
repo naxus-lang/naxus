@@ -1,0 +1,5 @@
+import { Editable } from './editable.nx';
+import { BasePage } from './base-page.nx';
+class Security extends BasePage implements Editable {
+  override clean(): boolean { return false; }
+}

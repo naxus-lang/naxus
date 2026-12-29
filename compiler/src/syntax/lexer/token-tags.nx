@@ -72,6 +72,11 @@ class TokenTags {
     tags.add(new Token { kind: TokenKind.Question, start: 0, end: 0 });
     tags.add(new Token { kind: TokenKind.Decimal, start: 0, end: 0 });
     tags.add(new Token { kind: TokenKind.As, start: 0, end: 0 });
+    tags.add(new Token { kind: TokenKind.Interface, start: 0, end: 0 });
+    tags.add(new Token { kind: TokenKind.Extends, start: 0, end: 0 });
+    tags.add(new Token { kind: TokenKind.Implements, start: 0, end: 0 });
+    tags.add(new Token { kind: TokenKind.Override, start: 0, end: 0 });
+    tags.add(new Token { kind: TokenKind.Protected, start: 0, end: 0 });
     return tags;
   }
 }

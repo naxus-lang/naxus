@@ -24,16 +24,20 @@ object MethodInvocation {
     return ops.emit(out, members[handler.position].typeName, "invoke:" + call, handlerTarget, param);
   }
 
-  // A fixed argument must match exactly. Only unresolved integer operands
-  // can match an integer parameter without an exact signature key.
+  // A class reference may widen along a declared edge. Other fixed arguments
+  // still need an exact match unless an integer literal is unresolved.
   candidate(signature: int, count: int, chain: int, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): boolean {
     if (members[signature].position != count) { return false; }
     let arg = chain;
     for (let j = 1; j <= count; j = j + 1) {
       let expected = members[signature - j].typeName;
       if (out[arg].typeName != expected) {
-        if (table.bits(expected) == 0) { return false; }
-        if (ops.pending(out[arg].left) == false) { return false; }
+        if (expected.startsWith("Object:")) {
+          if (table.member(members, "accept:" + out[arg].typeName, expected) < 0) { return false; }
+        } else {
+          if (table.bits(expected) == 0) { return false; }
+          if (ops.pending(out[arg].left) == false) { return false; }
+        }
       }
       arg = out[arg].right;
     }
@@ -82,9 +86,17 @@ object MethodInvocation {
     // Apply the selected declaration, not the receiver's first overload.
     // Check repeated uses again after each constraint has been committed.
     let arg = chain;
+    let widened = false;
     for (let j = 1; j <= count; j = j + 1) {
       let expected = members[result - j].typeName;
       let value = out[arg].left;
+      if (expected.startsWith("Object:")) {
+        if (out[arg].typeName != expected) {
+          let link = out[arg];
+          out[arg] = new CheckedValue { binary: link.binary, typeName: expected, op: link.op, left: value, right: link.right };
+          widened = true;
+        }
+      }
       if (out[arg].typeName == "int") {
         if (ops.requireType(value, expected, nodes, syntax, out) == false) { return -1; }
         if (out[value].typeName != expected) { return syntax.fail(nodes, index, "conflicting integer argument types"); }
@@ -111,6 +123,13 @@ object MethodInvocation {
     }
     let operation = "invoke:";
     if (members[result].typeName == kind) { operation = "borrow:"; }
-    return ops.emit(out, members[result].typeName, operation + scope.substring(7, scope.length()) + members[result].name, target, chain);
+    let symbol = operation + scope.substring(7, scope.length()) + members[result].name;
+    if (widened) {
+      symbol = symbol + "$via";
+      for (let p = chain; p >= 0; p = out[p].right) {
+        if (out[p].typeName.startsWith("Object:")) { symbol = symbol + "." + out[out[p].left].typeName; }
+      }
+    }
+    return ops.emit(out, members[result].typeName, symbol, target, chain);
   }
 }

@@ -7,6 +7,7 @@ import { BodyTarget } from './body-target.nx';
 import { Node } from '../../syntax/ast/node.nx';
 import { Token } from '../../syntax/lexer/token.nx';
 import { ObjectFields } from './object-fields.nx';
+import { ClassParameters } from './class-parameters.nx';
 import { ServiceTemplate } from './service-template.nx';
 import { SignatureIndex } from './signature-index.nx';
 import { MethodJob } from './evaluation/method-job.nx';
@@ -23,7 +24,7 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 // Receiver methods have an implicit borrowed pointer. Collect signatures before
 // checking bodies so a recursive call resolves to the same declaration.
 class ObjectMethods {
-  constructor(private scalar: ScalarBodies, private bodies: BodyAnalysis, private properties: ObjectFields, private diagnostics: Diagnostics, private bindings: NativeBindings, private layouts: Layouts) {}
+  constructor(private scalar: ScalarBodies, private bodies: BodyAnalysis, private properties: ObjectFields, private diagnostics: Diagnostics, private bindings: NativeBindings, private layouts: Layouts, private parameters: ClassParameters) {}
 
   reject(graph: SourceGraph, file: int, offset: int, message: string): boolean {
     this.diagnostics.error(graph, file, offset, message);
@@ -315,10 +316,27 @@ class ObjectMethods {
     let suffix = "$";
     let params = new List<int> {};
     for (let arg = signature.left; arg >= 0; arg = nodes[arg].left) { params.add(nodes[arg].right); }
+    if (service) {
+      if (item.kind == NodeKind.Method) {
+        for (let j = 0; j < params.length(); j = j + 1) {
+          let typeNode = nodes[params[j]].left;
+          let keyName = graph.symbol(id, this.bindings.typeName(source, tokens, nodes, typeNode));
+          let file = this.parameters.target(graph, id, keyName);
+          if (file >= 0) {
+            if (file != id) { this.parameters.visible(graph, file, fields); }
+          }
+        }
+      }
+    }
     for (let j = params.length() - 1; j >= 0; j = j - 1) {
       let param = nodes[params[j]];
       let token = tokens[param.token];
       let ty = graph.symbol(id, this.bindings.typeName(source, tokens, nodes, param.left));
+      if (service) {
+        if (item.kind == NodeKind.Method) {
+          if (this.parameters.target(graph, id, ty) >= 0) { ty = "Object:" + ty; }
+        }
+      }
       for (let pos = 0; pos < objectImports.length(); pos = pos + 1) {
         let k = objectImports[pos];
         if (fields[k].name == ty) {
@@ -475,6 +493,7 @@ class ObjectMethods {
     }
     let fields = new List<Member> {};
     if (this.layouts.collectMethods(graph, id, fields, signatures) == false) { return false; }
+    if (service) { this.parameters.conversions(graph, id, fields, members); }
     // Component row declarations supply template types, not native storage descriptors.
     if (graph.component(id) == false) { if (graph.isState(id) == false) { this.layouts.describe(fields, values); } }
     // Object imports are declared by layouts before any signatures. Keep

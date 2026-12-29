@@ -114,6 +114,7 @@ class JsEmitter {
     let channels = false;
     let division = false;
     let decimals = false;
+    let contextBound = false;
     for (let i = 0; i < limit; i = i + 1) {
       if (i == entry) { code = code + main; }
       let init = "";
@@ -137,8 +138,11 @@ class JsEmitter {
         match (step.kind) {
           .Invalid => { return this.unsupported(i); }
           .Metadata => {
-            if (op == "self") { name = ""; }
-            if (op == "service") { name = ""; }
+            if (op == "self") {
+              name = "null";
+              if (contextBound) { name = "c"; }
+            }
+            if (op == "service") { name = "null"; }
           }
           .Literal => { name = this.scalar.literal(v); }
           // Construction and match tests use the same declaration position.
@@ -149,6 +153,7 @@ class JsEmitter {
           .Method => {
             if (positions) { console.log("generated", i, code.length()); }
             let params = this.parameters(values, live, i);
+            contextBound = owner >= 0;
             if (owner >= 0) {
               if (params != "") { params = "," + params; }
               params = "c" + params;
@@ -156,6 +161,7 @@ class JsEmitter {
             code = code + "function m" + id + "(" + params + ") {" + lf;
           }
           .Finish => {
+            contextBound = false;
             if (v.typeName != "void") {
               if (positions) { console.log("generated", i, code.length()); }
               code = code + "return " + b + ";" + lf;
@@ -343,7 +349,13 @@ class JsEmitter {
             if (mounted) {
               if (owner >= 0) {
                 if (args != "") { args = "," + args; }
-                args = "c" + args;
+                let receiver = "c";
+                if (v.left >= 0) {
+                  if (values[v.left].op == "load") {
+                    if (values[v.left].typeName.startsWith("Object:")) { receiver = a; }
+                  }
+                }
+                args = receiver + args;
               }
             }
             let call = "m" + ids.decimal(live.slot(target)) + "(" + args + ")";

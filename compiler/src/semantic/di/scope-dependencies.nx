@@ -1,11 +1,14 @@
 import { Diagnostics } from '../../diagnostic/diagnostics.nx';
 import { Handlers } from './handlers.nx';
+import { ClassContracts } from './class-contracts.nx';
+import { InheritedMembers } from './inherited-members.nx';
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 
 // A constructor retains its dependencies even when run() never reads the field.
 class ScopeDependencies {
-  constructor(private handlers: Handlers, private diagnostics: Diagnostics) {}
+  constructor(private handlers: Handlers, private diagnostics: Diagnostics, private contracts: ClassContracts, private inherited: InheritedMembers) {}
 
   scope(graph: SourceGraph, file: int): string {
     if (this.handlers.target(graph, file, "Scoped") < 0) { return ""; }
@@ -29,10 +32,36 @@ class ScopeDependencies {
 
   check(graph: SourceGraph): boolean {
     let scopes = new List<string> {};
+    let origins = new List<int> {};
+    let hierarchy = false;
     for (let i = 0; i < graph.size(); i = i + 1) {
       scopes.add(this.scope(graph, i));
+      origins.add(i);
+    }
+    for (let f = 0; f < graph.size(); f = f + 1) {
+      let decl = graph.nodeAt(f, this.contracts.root(graph, f));
+      let check = decl.kind == NodeKind.Interface;
+      if (decl.kind == NodeKind.Class) {
+        for (let p = decl.left; p >= 0; p = graph.nodeAt(f, p).left) {
+          let item = graph.nodeAt(f, graph.nodeAt(f, p).right);
+          if (item.kind == NodeKind.Base) { check = true; hierarchy = true; }
+          if (item.kind == NodeKind.Contract) { check = true; }
+          if (item.kind == NodeKind.Decorated) { item = graph.nodeAt(f, item.right); }
+          if (item.kind == NodeKind.Method) {
+            if (graph.tokenAt(f, item.token - 1).kind == TokenKind.Override) { check = true; }
+          }
+        }
+      }
+      if (check) { if (this.contracts.check(graph, f, scopes, origins) == false) { return false; } }
     }
     // Even an unscoped application must validate the provider declaration.
+    if (hierarchy) {
+      let done = new List<int> {};
+      for (let i = 0; i < graph.size(); i = i + 1) { done.add(0); }
+      for (let f = 0; f < graph.size(); f = f + 1) {
+        if (this.inherited.expand(graph, f, done) == false) { return false; }
+      }
+    }
     // Walk class members only, without copying every method body.
     for (let file = 0; file < graph.size(); file = file + 1) {
       let root = graph.declarationRoot(file);
@@ -51,17 +80,21 @@ class ScopeDependencies {
               if (target >= 0) {
                 let provider = graph.nodeAt(target, graph.declarationRoot(target));
                 if (provider.kind == NodeKind.Decorated) { provider = graph.nodeAt(target, provider.right); }
+                if (provider.kind == NodeKind.Interface) {
+                  this.diagnostics.range(graph, file, ty.start, ty.end, "interface " + name + " は DI で注入できません");
+                  return false;
+                }
                 if (provider.kind == NodeKind.Object) {
                   this.diagnostics.range(graph, file, ty.start, ty.end, "object " + name + " は DI で注入できません。new で生成してください");
                   return false;
                 }
-                if (scopes[target] != "") {
-                  if (scopes[target] != scopes[file]) {
+                if (scopes[origins[target]] != "") {
+                  if (scopes[origins[target]] != scopes[origins[file]]) {
                     let owner = graph.wordAt(file, root);
-                    let kind = scopes[file];
+                    let kind = scopes[origins[file]];
                     if (kind == "") { kind = "アプリ共有"; }
                     let key = graph.wordAt(file, arg);
-                    let message = "DI スコープ違反: " + owner + " (" + kind + ") → " + name + " (" + scopes[target] + ")。コンストラクタ引数 `" + key + "` は同じスコープまたは親のインスタンスだけを保持できます";
+                    let message = "DI スコープ違反: " + owner + " (" + kind + ") → " + name + " (" + scopes[origins[target]] + ")。コンストラクタ引数 `" + key + "` は同じスコープまたは親のインスタンスだけを保持できます";
                     this.diagnostics.error(graph, file, graph.tokenAt(file, param.token).start, message);
                     return false;
                   }

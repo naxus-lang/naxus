@@ -1,0 +1,173 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { Node } from '../../syntax/ast/node.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { Token } from '../../syntax/lexer/token.nx';
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
+import { ClassContracts } from './class-contracts.nx';
+
+// Build the effective receiver from already parsed declarations. A base body
+// and a derived body operate on the same slots. Only explicitly requested
+// super calls select the shadowed base implementation.
+class InheritedMembers {
+  constructor(private contracts: ClassContracts) {}
+
+  method(g: SourceGraph, f: int, name: string): int {
+    let root = g.nodeAt(f, this.contracts.root(g, f));
+    for (let p = root.left; p >= 0; p = g.nodeAt(f, p).left) {
+      let index = g.nodeAt(f, p).right;
+      if (g.nodeAt(f, index).kind == NodeKind.Decorated) { index = g.nodeAt(f, index).right; }
+      if (g.nodeAt(f, index).kind == NodeKind.Method) {
+        if (g.wordAt(f, index) == name) { return index; }
+      }
+    }
+    return -1;
+  }
+
+  base(g: SourceGraph, f: int): int {
+    let root = g.nodeAt(f, this.contracts.root(g, f));
+    if (root.kind != NodeKind.Class) { return -1; }
+    for (let p = root.left; p >= 0; p = g.nodeAt(f, p).left) {
+      let item = g.nodeAt(f, p).right;
+      if (g.nodeAt(f, item).kind == NodeKind.Base) { return g.importedFile(f, g.wordAt(f, item)); }
+    }
+    return -1;
+  }
+
+  shift(index: int, offset: int): int {
+    if (index < 0) { return index; }
+    return index + offset;
+  }
+
+  sequence(nodes: List<Node>, prior: int, item: int): int {
+    nodes.add(new Node { kind: NodeKind.Sequence, token: -1, left: prior, right: item });
+    return nodes.length() - 1;
+  }
+
+  hidden(g: SourceGraph, file: int, name: string): boolean {
+    let root = g.nodeAt(file, this.contracts.root(g, file));
+    for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
+      let id = g.nodeAt(file, p).right;
+      let member = g.nodeAt(file, id);
+      if (member.kind == NodeKind.Decorated) { id = member.right; member = g.nodeAt(file, id); }
+      if (member.kind == NodeKind.Constructor) {
+        for (let a = member.left; a >= 0; a = g.nodeAt(file, a).left) {
+          let param = g.nodeAt(file, a).right;
+          if (g.wordAt(file, param) == name) {
+            if (g.tokenAt(file, g.nodeAt(file, param).token - 1).kind == TokenKind.Private) { return true; }
+          }
+        }
+      }
+      if (g.wordAt(file, id) == name) {
+        let token = member.token - 1;
+        if (g.tokenAt(file, token).kind == TokenKind.Override) { token = token - 1; }
+        if (g.tokenAt(file, token).kind == TokenKind.Private) { return true; }
+      }
+    }
+    return false;
+  }
+
+  append(g: SourceGraph, f: int, base: int): boolean {
+    let syntax = g.nodes(f);
+    let tokens = g.tokens(f);
+    let source = g.source(f);
+    let initial = source.length();
+    let n = syntax.length();
+    let t = tokens.length();
+    let root = this.contracts.root(g, f);
+    let parent = this.contracts.root(g, base);
+    let inherited = g.nodeAt(base, parent);
+    let head = syntax[root];
+    let prefix = "$base$" + g.wordAt(base, parent) + "$";
+    source = source + g.source(base);
+    for (let i = 0; i < g.tokenCount(base); i = i + 1) {
+      let old = g.tokenAt(base, i);
+      tokens.add(new Token { kind: old.kind, start: initial + old.start, end: initial + old.end });
+    }
+    for (let i = 0; i < parent; i = i + 1) {
+      let old = g.nodeAt(base, i);
+      syntax.add(new Node { kind: old.kind, token: this.shift(old.token, t),
+        left: this.shift(old.left, n), right: this.shift(old.right, n) });
+    }
+    for (let e = g.firstImport(base); e >= 0; e = g.nextImport(e)) {
+      let edge = g.edge(e);
+      let name = g.spelling(edge.declaration);
+      if (g.importedFile(f, edge.name) != edge.target) {
+        if (g.bind(f, edge.target, edge.path, name, edge.name, initial + edge.start, initial + edge.end,
+            edge.available, edge.definition, edge.offset, edge.publication) == false) { return false; }
+      }
+    }
+    let include = new List<int> {};
+    for (let p = inherited.left; p >= 0; p = g.nodeAt(base, p).left) {
+      let id = g.nodeAt(base, p).right;
+      let item = g.nodeAt(base, id);
+      if (item.kind != NodeKind.Base) {
+        if (item.kind != NodeKind.Contract) { include.add(n + id); }
+      }
+      if (item.kind == NodeKind.Decorated) { id = item.right; item = g.nodeAt(base, id); }
+      if (item.kind == NodeKind.Method) {
+        let name = g.wordAt(base, id);
+        if (this.method(g, f, name) >= 0) {
+          let start = source.length();
+          source = source + prefix + name;
+          tokens[t + item.token] = new Token { kind: TokenKind.Identifier, start: start, end: source.length() };
+        }
+      }
+    }
+    let members = -1;
+    for (let k = include.length() - 1; k >= 0; k = k - 1) { members = this.sequence(syntax, members, include[k]); }
+    let declared = new List<int> {};
+    for (let p = head.left; p >= 0; p = syntax[p].left) { declared.add(syntax[p].right); }
+    for (let k = declared.length() - 1; k >= 0; k = k - 1) { members = this.sequence(syntax, members, declared[k]); }
+    for (let j = 0; j < root; j = j + 1) {
+      let call = syntax[j];
+      let access = call.kind == NodeKind.Field;
+      if (call.kind == NodeKind.Invoke) { access = true; }
+      if (access) {
+        if (syntax[call.left].kind == NodeKind.Atom) {
+          if (g.wordAt(f, call.left) == "this") {
+            let name = g.wordAt(f, j);
+            if (this.hidden(g, base, name)) { return this.contracts.fail(g, f, j, "private base member " + name); }
+          }
+        }
+      }
+      if (call.kind == NodeKind.Invoke) {
+        if (syntax[call.left].kind == NodeKind.Atom) {
+          if (g.wordAt(f, call.left) == "super") {
+            let name = g.wordAt(f, j);
+            let original = this.method(g, base, name);
+            if (original < 0) { return this.contracts.fail(g, f, j, "unknown base method " + name); }
+            if (g.tokenAt(base, g.nodeAt(base, original).token - 1).kind == TokenKind.Private) {
+              return this.contracts.fail(g, f, j, "private base method " + name);
+            }
+            let start = source.length();
+            source = source + "this";
+            tokens[syntax[call.left].token] = new Token { kind: TokenKind.This, start: start, end: source.length() };
+            if (this.method(g, f, name) >= 0) {
+              start = source.length();
+              source = source + prefix + name;
+              tokens[call.token] = new Token { kind: TokenKind.Identifier, start: start, end: source.length() };
+            }
+          }
+        }
+      }
+    }
+    syntax.add(new Node { kind: head.kind, token: head.token, left: members, right: head.right });
+    for (let j = root + 1; j < n; j = j + 1) {
+      let wrapper = syntax[j];
+      syntax.add(new Node { kind: wrapper.kind, token: wrapper.token, left: wrapper.left, right: syntax.length() - 1 });
+    }
+    g.extend(f, source, tokens, syntax);
+    return true;
+  }
+
+  expand(g: SourceGraph, f: int, done: List<int>): boolean {
+    if (done[f] == 1) { return true; }
+    let parent = this.base(g, f);
+    if (parent >= 0) {
+      if (this.expand(g, parent, done) == false) { return false; }
+      if (this.append(g, f, parent) == false) { return false; }
+    }
+    done[f] = 1;
+    return true;
+  }
+}

@@ -59,6 +59,7 @@ class ComponentFields {
     if (seq.left >= 0) { return this.fail(g, f, id, "expected one field decorator"); }
     if (attr.left < 0) { return this.fail(g, f, id, "expected decorator arguments"); }
     if (g.tokenAt(f, field.token - 1).kind == TokenKind.Private) { return this.fail(g, f, id, "expected public component binding"); }
+    if (g.tokenAt(f, field.token - 1).kind == TokenKind.Protected) { return this.fail(g, f, id, "expected public component binding"); }
     if (plan.lookup(f, name) >= 0) { return this.fail(g, f, id, "duplicate binding " + name); }
     let args = g.nodeAt(f, attr.left).left;
     let ty = this.types.typeName(g.source(f), g.tokens(f), g.nodes(f), field.left);

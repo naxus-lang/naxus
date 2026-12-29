@@ -1,0 +1,104 @@
+import { Member } from './member.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+
+// The method is checked using only its declared operations. At a synchronous
+// call the concrete argument types are known, including forwarded parameters.
+// Select the correct method symbol while keeping the original receiver operand.
+object ClassDispatch {
+  private params: List<int>;
+  private selected: List<int>;
+
+  choice(members: List<Member>, ty: string, from: int): int {
+    let owner = "implementation:" + ty;
+    for (let k = from; k < members.length(); k = k + 1) {
+      if (members[k].owner == owner) { return k; }
+    }
+    return -1;
+  }
+
+  begin(members: List<Member>, values: List<CheckedValue>, first: int): void {
+    for (let i = first + 1; i < values.length(); i = i + 1) {
+      if (values[i].op == "parameter") {
+        if (values[i].typeName.startsWith("Object:")) {
+          this.params.add(i - first);
+          this.selected.add(this.choice(members, values[i].typeName, 0));
+        }
+      }
+    }
+  }
+
+  advance(members: List<Member>, values: List<CheckedValue>, first: int): boolean {
+    for (let i = 0; i < this.params.length(); i = i + 1) {
+      if (this.selected[i] >= 0) {
+        let ty = values[first + this.params[i]].typeName;
+        let next = this.choice(members, ty, this.selected[i] + 1);
+        if (next >= 0) { this.selected[i] = next; return true; }
+        this.selected[i] = this.choice(members, ty, 0);
+      }
+    }
+    return false;
+  }
+
+  actual(members: List<Member>, values: List<CheckedValue>, first: int, index: int): string {
+    let i = index;
+    for (; i > first; ) {
+      let op = values[i].op;
+      if (op == "parameter") {
+        for (let j = 0; j < this.params.length(); j = j + 1) {
+          if (this.params[j] == i - first) {
+            if (this.selected[j] >= 0) { return members[this.selected[j]].name; }
+          }
+        }
+        return values[i].typeName;
+      }
+      if (op != "local") { if (op != "load") { return values[i].typeName; } }
+      i = values[i].left;
+    }
+    return values[index].typeName;
+  }
+
+  rename(values: List<CheckedValue>, index: int, symbol: string): void {
+    let v = values[index];
+    values[index] = new CheckedValue { binary: v.binary, typeName: v.typeName, op: symbol, left: v.left, right: v.right };
+  }
+
+  bind(members: List<Member>, values: List<CheckedValue>, first: int): void {
+    let via = "$via";
+    let different = false;
+    for (let j = this.params.length() - 1; j >= 0; j = j - 1) {
+      let i = first + this.params[j];
+      let concrete = this.actual(members, values, first, i);
+      if (concrete != values[i].typeName) { different = true; }
+      via = via + "." + concrete;
+    }
+    if (different) {
+      this.rename(values, first, values[first].op + via);
+      for (let i = first + 1; i < values.length(); i = i + 1) {
+        let call = values[i];
+        if (call.op.startsWith("invoke:")) {
+          let symbol = call.op;
+          let end = symbol.indexOf("$via");
+          if (end >= 0) { symbol = symbol.substring(0, end); }
+          if (call.left >= 0) {
+            let target = this.actual(members, values, first, call.left);
+            if (target != values[call.left].typeName) {
+              symbol = "invoke:" + target.substring(7, target.length()) + symbol.substring(symbol.indexOf("."), symbol.length());
+            }
+          }
+          let suffix = "$via";
+          let widen = false;
+          for (let p = call.right; p >= 0; p = values[p].right) {
+            let link = values[p];
+            if (link.typeName.startsWith("Object:")) {
+              let ty = this.actual(members, values, first, link.left);
+              if (ty != link.typeName) { widen = true; }
+              suffix = suffix + "." + ty;
+            }
+          }
+          if (widen) { symbol = symbol + suffix; }
+          this.rename(values, i, symbol);
+        }
+      }
+    }
+  }
+}

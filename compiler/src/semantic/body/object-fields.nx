@@ -135,8 +135,10 @@ class ObjectFields {
     if (service) {
       if (component == false) {
         if (tokens[item.token - 1].kind != TokenKind.Private) {
-          this.reject(graph, id, tokens[item.token].start, "public field requires @Component");
-          return "";
+          if (tokens[item.token - 1].kind != TokenKind.Protected) {
+            this.reject(graph, id, tokens[item.token].start, "public field requires @Component");
+            return "";
+          }
         }
         if (item.right >= 0) {
           let init = nodes[item.right];

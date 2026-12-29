@@ -21,7 +21,7 @@ class App {
       errors: new List<Diagnostic> {},
       allTokens: new List<Token> {}, allNodes: new List<Node> {},
       tokenStarts: new List<int> {}, nodeStarts: new List<int> {},
-      paths: new List<string> {}, sources: new List<string> {}, complete: new List<int> {},
+      paths: new List<string> {}, sources: new List<string> {}, expandedFiles: new List<int> {}, expandedSources: new List<string> {}, complete: new List<int> {},
       declarations: new List<Declaration> {}, edges: new List<ImportEdge> {},
       inputs: new List<string> {}, inputIndex: new List<int> {}, inputFiles: new List<int> {},
       pathIndex: new List<int> {}, declarationIndex: new List<int> {}, scoped: new List<int> {}, importIndex: new List<int> {},

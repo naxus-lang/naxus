@@ -69,4 +69,7 @@ enum NodeKind {
   TypeParams;
   Spread;
   MapEntry;
+  Interface;
+  Base;
+  Contract;
 }

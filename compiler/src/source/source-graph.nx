@@ -217,6 +217,8 @@ object SourceGraph {
 
   private paths: List<string>;
   private sources: List<string>;
+  private expandedFiles: List<int>;
+  private expandedSources: List<string>;
   private complete: List<int>;
   private declarations: List<Declaration>;
   private edges: List<ImportEdge>;
@@ -320,7 +322,7 @@ object SourceGraph {
   // cursor. ASCII spellings can be read on demand without scanning UTF-8.
   tokenWords(file: int, minimum: int): List<string> {
     let words = new List<string> {};
-    let source = this.sources[file];
+    let source = this.source(file);
     let count = this.tokenCount(file);
     if (this.hasScopedNames() == false) {
       if (count < minimum) { count = 0; }
@@ -371,7 +373,7 @@ object SourceGraph {
     let key = this.nodeAt(file, index).token;
     if (key < 0) { return ""; }
     let token = this.allTokens[this.tokenStarts[file] + key];
-    let spelling = this.sources[file].substring(token.start, token.end);
+    let spelling = this.source(file).substring(token.start, token.end);
     if (this.hasScopedNames()) {
       if (this.typeUse(this.nodeAt(file, index).kind)) { return this.symbol(file, spelling); }
     }
@@ -408,6 +410,35 @@ object SourceGraph {
   // Consume checked component metadata on this request's private syntax only.
   replaceNode(file: int, index: int, node: Node): void {
     this.allNodes[this.nodeStarts[file] + index] = node;
+  }
+
+  // Preserve all original token and node numbers. Additional checked
+  // declarations live only in this request, after the original file text.
+  extend(file: int, source: string, tokens: List<Token>, nodes: List<Node>): void {
+    let oldTokens = this.tokenCount(file);
+    let oldNodes = this.lastNode(file) + 1;
+    let tokenDelta = tokens.length() - oldTokens;
+    let nodeDelta = nodes.length() - oldNodes;
+    let tokenBase = this.tokenStarts[file];
+    let nodeBase = this.nodeStarts[file];
+    let tokenEnd = this.allTokens.length();
+    let nodeEnd = this.allNodes.length();
+    for (let k = oldTokens; k < tokens.length(); k = k + 1) { this.allTokens.add(tokens[k]); }
+    for (let k = oldNodes; k < nodes.length(); k = k + 1) { this.allNodes.add(nodes[k]); }
+    for (let k = tokenEnd - 1; k >= tokenBase + oldTokens; k = k - 1) {
+      this.allTokens[k + tokenDelta] = this.allTokens[k];
+    }
+    for (let k = nodeEnd - 1; k >= nodeBase + oldNodes; k = k - 1) {
+      this.allNodes[k + nodeDelta] = this.allNodes[k];
+    }
+    for (let k = 0; k < tokens.length(); k = k + 1) { this.allTokens[tokenBase + k] = tokens[k]; }
+    for (let k = 0; k < nodes.length(); k = k + 1) { this.allNodes[nodeBase + k] = nodes[k]; }
+    for (let k = file + 1; k < this.nodeStarts.length(); k = k + 1) {
+      this.nodeStarts[k] = this.nodeStarts[k] + nodeDelta;
+      this.tokenStarts[k] = this.tokenStarts[k] + tokenDelta;
+    }
+    this.expandedFiles.add(file);
+    this.expandedSources.add(source);
   }
 
   totalNodes(): int { return this.allNodes.length(); }
@@ -476,6 +507,9 @@ object SourceGraph {
   typeUse(kind: NodeKind): boolean {
     if (kind == NodeKind.Type) { return true; }
     if (kind == NodeKind.Class) { return true; }
+    if (kind == NodeKind.Interface) { return true; }
+    if (kind == NodeKind.Base) { return true; }
+    if (kind == NodeKind.Contract) { return true; }
     if (kind == NodeKind.Object) { return true; }
     if (kind == NodeKind.Struct) { return true; }
     if (kind == NodeKind.Enum) { return true; }
@@ -630,7 +664,12 @@ object SourceGraph {
   }
 
   path(id: int): string { return this.paths[id]; }
-  source(id: int): string { return this.sources[id]; }
+  source(id: int): string {
+    for (let k = this.expandedFiles.length() - 1; k >= 0; k = k - 1) {
+      if (this.expandedFiles[k] == id) { return this.expandedSources[k]; }
+    }
+    return this.sources[id];
+  }
   private guards: List<RouteGuard>;
   addGuard(item: RouteGuard): void { this.guards.add(item); }
   guardCount(): int { return this.guards.length(); }

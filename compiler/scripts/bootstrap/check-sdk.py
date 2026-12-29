@@ -31,6 +31,7 @@ def main():
     check("test-package-definitions.py", args.destination)
     check("test-list-fields.py", args.destination)
     check("test-record-fields.py", args.destination)
+    check("test-class-parameters.py", args.destination)
     check("test-schema.py", args.destination)
     check("test-c-abi.py", args.destination)
     check("test-native-handles.py", args.destination)

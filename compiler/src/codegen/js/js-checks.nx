@@ -40,10 +40,22 @@ class JsChecks {
     return true;
   }
 
-  accepts(v: CheckedValue, plan: ViewPlan, events: string, rows: string, mounted: boolean): boolean {
+  accepts(v: CheckedValue, graph: SourceGraph, plan: ViewPlan, events: string, rows: string, mounted: boolean): boolean {
     let op = v.op;
     if (op == "self") { return true; }
     if (op == "service") { return true; }
+    if (v.typeName.startsWith("Object:")) {
+      if ("|parameter|local|load|argument|".contains("|" + op + "|")) {
+        let decl = graph.declarationId(v.typeName.substring(7, v.typeName.length()));
+        if (decl >= 0) {
+          let file = graph.declaration(decl).file;
+          let node = graph.nodeAt(file, graph.declarationRoot(file));
+          if (node.kind == NodeKind.Decorated) { node = graph.nodeAt(file, node.right); }
+          if (node.kind == NodeKind.Class) { return true; }
+          if (node.kind == NodeKind.Interface) { return true; }
+        }
+      }
+    }
     if (v.typeName == "void") { return true; }
     if (this.types.scalar(v.typeName)) { return true; }
     if (op.startsWith("static:")) { if (v.typeName.startsWith("List:")) { return true; } }
@@ -237,7 +249,7 @@ class JsChecks {
     for (let i = 0; i < limit; i = i + 1) {
       let v = values[i];
       let tag = false;
-      if (this.accepts(v, plan, events, rows, mounted) == false) {
+      if (this.accepts(v, graph, plan, events, rows, mounted) == false) {
         // Layouts emits payload metadata before any use of a mixed enum.
         // Reject the whole type even when only its empty variant is used.
         if (v.op.startsWith("payload:")) { return i; }

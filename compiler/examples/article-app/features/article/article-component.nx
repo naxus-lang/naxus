@@ -42,9 +42,15 @@ class ArticleComponent {
 
   load(): void {
     if (this.busy == false) {
-      this.busy = true;
-      this.message = "取得中";
-      this.ticket = this.http.request("GET", "/api/articles/" + this.http.segment(this.slug), "", this.loaded);
+      let part = this.http.segment(this.slug);
+      if (part == "") {
+        this.ticket = 0;
+        this.message = "記事の識別子を確認してください";
+      } else {
+        this.busy = true;
+        this.message = "取得中";
+        this.ticket = this.http.request("GET", "/api/articles/" + part, "", this.loaded);
+      }
     }
   }
 

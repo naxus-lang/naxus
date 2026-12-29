@@ -12,6 +12,8 @@ python3 -B scripts/bootstrap/test-article.py "$SDK" --serve
 
 ## 結合試験
 
+パス要素の検査は `python3 -B scripts/bootstrap/test-http-segment.py "$SDK"` で実行します。PostgreSQL は不要です。ルーターが正規化する前の値を一時コピーの入力欄から渡し、Chrome で送信件数、解決後のパス、クエリ値の復元を Debug・Release の両方で確認します。
+
 一覧だけを検査する場合は `python3 -B scripts/bootstrap/test-article.py "$SDK" --list-only` を実行します。PostgreSQL を起動せず、Chrome で同じ slug が 2 件ある応答を受けたときに旧一覧とエラーを表示し、その後の正常な応答や空一覧に切り替わることを確認します。次のコマンドでは更新と復旧も検査します。
 
 ```sh

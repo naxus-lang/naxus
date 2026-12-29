@@ -11,7 +11,9 @@ class ClassParameters {
   constructor(private contracts: ClassContracts, private bindings: NativeBindings) {}
 
   target(g: SourceGraph, file: int, name: string): int {
-    let f = g.importedFile(file, name);
+    // Callers have already resolved aliases on the complete type.
+    if (name.startsWith("List:")) { return -1; }
+    let f = g.importedSymbol(file, name);
     if (f < 0) {
       if (g.wordAt(file, this.contracts.root(g, file)) != name) { return -1; }
       f = file;

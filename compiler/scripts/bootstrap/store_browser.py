@@ -63,6 +63,63 @@ nxStore = (initial, plan) => {
 CHECK = 'if (!window.finished) throw Error("Store checks incomplete");'
 
 
+def nullable_model(work):
+    folder = work / 'features/search'
+    model = folder / 'search-model.nx'
+    model.write_text("import { City } from './city.nx';\n" +
+                     model.read_text().replace('  query:', '  destination?: City;\n'
+                                               '  tags: List<string> = new List<string>();\n  query:'))
+    state = folder / 'search-state.nx'
+    old = state.read_text()
+    assert 'ctx.setState(patch({ query: action.value }));' in old and 'return model.query;' in old
+    source = old.replace('ctx.setState(patch({ query: action.value }));', '''let copy = ctx.getState();
+    copy.tags.add("private");
+    if (action.value == "clear") {
+      ctx.setState(patch({ destination: null }));
+    } else {
+      if (ctx.getState().destination != null) {
+        ctx.setState(patch({ query: action.value }));
+        ctx.setState(patch({ destination: patch({ name: action.value }) }));
+      } else {
+        ctx.setState(patch({ destination: new City { id: 7, name: action.value } }));
+      }
+    }
+    if (copy.destination != null) {
+      if (copy.destination.name == action.value) { ctx.setState(patch({ query: "not detached" })); }
+    }''').replace('return model.query;', '''let result = "lost id";
+    if (model.tags.length() != 0) { return "shared list"; }
+    if (model.query == "not detached") { return "shared value"; }
+    if (model.destination == null) {
+      result = "empty";
+    } else {
+      if (model.destination.id == 7) { result = model.destination.name; }
+    }
+    return result;''')
+    state.write_text(source)
+    return source
+
+
+def nullable(sdk, chrome, work, server, run):
+    shutil.copytree(EXAMPLE, work, ignore=shutil.ignore_patterns('out', '.naxus'))
+    nullable_model(work)
+    for profile, flags in PROFILES:
+        cli(sdk, work, 'build', *flags)
+        run(chrome, server, work, profile, 'nullable Store and guarded patch', action=CHECK, after="""
+{
+  const input = document.querySelector("input");
+  const result = document.querySelector("p");
+  if (result.dataset.query !== "empty") throw Error("unexpected default");
+  for (const [value, expected] of [["A","A"],["B","B"],["clear","empty"],["C","C"]]) {
+    input.value = value;
+    input.dispatchEvent(new Event("input"));
+    await Promise.resolve();
+    if (result.dataset.query !== expected) throw Error("incorrect destination " + result.dataset.query);
+  }
+  window.finished = true;
+}
+""")
+
+
 def models(sdk, chrome, work, server, run):
     shutil.copytree(EXAMPLE, work, ignore=shutil.ignore_patterns('out', '.naxus'))
     folder = work / 'features/search'

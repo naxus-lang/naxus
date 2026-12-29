@@ -4,6 +4,26 @@ import { Member } from './member.nx';
 import { MemberTable } from './member-table.nx';
 
 class MemberTableTest {
+  @Test("list ownership follows row layouts and excludes receiver fields")
+  owningRows() {
+    let members = new List<Member> {};
+    members.add(new Member { owner: "Box", name: "item", typeName: "Entry", position: 0 });
+    members.add(new Member { owner: "Flat", name: "label", typeName: "string", position: 0 });
+    members.add(new Member { owner: "Names", name: "tags", typeName: "List:string", position: 0 });
+    members.add(new Member { owner: "Object:Editor", name: "tags", typeName: "List:string", position: 0 });
+    members.add(new Member { owner: "layout:row", name: "Entry", typeName: "", position: 2 });
+    members.add(new Member { owner: "layout:row", name: "Flat", typeName: "", position: 1 });
+    let widths = new IntegerLiteral { text: "" };
+    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {}, listRows: new List<int> {} };
+    table.indexMembers(members);
+    Expect.equal(table.listRow(members, "Box"), true);
+    Expect.equal(table.listRow(members, "Entry"), true);
+    Expect.equal(table.listRow(members, "Names"), true);
+    Expect.equal(table.listRow(members, "Flat"), false);
+    Expect.equal(table.listRow(members, "Object:Editor"), false);
+    Expect.equal(table.listRow(members, "int"), false);
+  }
+
   @Test("owner collisions keep declaration order and compare both names")
   collisions() {
     let members = new List<Member> {};
@@ -11,7 +31,7 @@ class MemberTableTest {
     members.add(new Member { owner: "B", name: "x", typeName: "int", position: 1 });
     members.add(new Member { owner: "A", name: "x", typeName: "string", position: 2 });
     let widths = new IntegerLiteral { text: "" };
-    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {}, listRows: new List<int> {} };
     table.indexMembers(members);
     Expect.equal(table.member(members, "A", "x"), 0);
     Expect.equal(table.member(members, "B", "x"), 1);
@@ -26,7 +46,7 @@ class MemberTableTest {
     }
     members.add(new Member { owner: "injected", name: "bService", typeName: "B", position: 127 });
     let widths = new IntegerLiteral { text: "" };
-    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {}, listRows: new List<int> {} };
     table.indexMembers(members);
     Expect.equal(table.member(members, "injected", "aService"), 0);
     Expect.equal(table.member(members, "injected", "bService"), 127);

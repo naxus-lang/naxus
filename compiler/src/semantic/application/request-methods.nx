@@ -26,7 +26,7 @@ class RequestMethods {
     let members = new List<Member> {};
     if (this.bindings.collect(g, f, members) == false) { return false; }
     let widths = new IntegerLiteral { text: "" };
-    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {}, listRows: new List<int> {} };
     table.indexMembers(members);
     let tokens = g.tokens(f);
     let words = g.tokenWords(f, 96);

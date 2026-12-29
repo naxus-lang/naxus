@@ -99,6 +99,27 @@ object StateSyntax {
     return this.add(NodeKind.New, key, list, -1);
   }
 
+  // A nullable slot has zero or one element. Reuse the typed value and
+  // copy operations of List, without exposing the container to user code.
+  optional(element: string, value: int): int {
+    let slot = this.list(element);
+    if (value < 0) { return slot; }
+    let item = this.node(value);
+    if (item.kind == NodeKind.Atom) {
+      if (this.tokens[item.token].kind == TokenKind.Null) { return slot; }
+    }
+    let list = this.node(slot);
+    let arg = this.add(NodeKind.Arguments, list.token, value, -1);
+    let values = this.seq(-1, arg);
+    this.replace(slot, NodeKind.New, list.token, list.left, values);
+    return slot;
+  }
+
+  present(slot: int): int {
+    let zero = this.atom(TokenKind.Integer, "0");
+    return this.add(NodeKind.Index, this.origin, slot, zero);
+  }
+
   self(): int {
     let key = this.name(TokenKind.This, "this");
     return this.add(NodeKind.Atom, key, -1, -1);
@@ -141,12 +162,20 @@ object StateSyntax {
     for (let p = g.nodeAt(model, g.declarationRoot(model)).left; p >= 0; p = g.nodeAt(model, p).left) {
       let field = g.nodeAt(model, p).right;
       let item = this.nodes[base + field];
-      if (item.kind != NodeKind.Property) { return -1; }
-      if (item.right < 0) { return -1; }
+      let ty = item.left;
+      let value = item.right;
+      if (item.kind == NodeKind.Optional) {
+        if (this.node(ty).left >= 0) { return -1; }
+        value = this.optional(this.word(ty), value);
+        ty = this.node(value).left;
+      } else {
+        if (item.kind != NodeKind.Property) { return -1; }
+        if (value < 0) { return -1; }
+      }
       this.name(TokenKind.Private, "private");
       let name = this.slot(g.wordAt(model, field));
       let key = this.name(TokenKind.Identifier, name);
-      fields.add(this.add(NodeKind.Property, key, item.left, item.right));
+      fields.add(this.add(NodeKind.Property, key, ty, value));
     }
     let head = prior;
     for (let j = fields.length() - 1; j >= 0; j = j - 1) { head = this.seq(head, fields[j]); }

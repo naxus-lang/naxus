@@ -700,14 +700,20 @@ object SourceGraph {
     }
     return -1;
   }
+  // Each State and its resolved model use file identities. The same model
+  // can be imported under different names or used by multiple States.
   private states: List<int>;
-  addState(file: int): void { this.states.add(file); }
-  isState(file: int): boolean {
-    for (let i = 0; i < this.states.length(); i = i + 1) {
-      if (this.states[i] == file) { return true; }
-    }
-    return false;
+  addState(file: int, model: int): void {
+    this.states.add(file);
+    this.states.add(model);
   }
+  stateModel(file: int): int {
+    for (let i = 0; i < this.states.length(); i = i + 2) {
+      if (this.states[i] == file) { return this.states[i + 1]; }
+    }
+    return -1;
+  }
+  isState(file: int): boolean { return this.stateModel(file) >= 0; }
   hasStates(): boolean { return this.states.length() > 0; }
 
   // Templates follow the completed .nx closure. They participate in diagnostics
@@ -768,7 +774,10 @@ object SourceGraph {
   }
 
   importedFile(file: int, raw: string): int {
-    let name = this.symbol(file, raw);
+    return this.importedSymbol(file, this.symbol(file, raw));
+  }
+
+  importedSymbol(file: int, name: string): int {
     let first = this.firstImports[file];
     if (first < 0) { return -1; }
     if (first == this.lastImports[file]) {

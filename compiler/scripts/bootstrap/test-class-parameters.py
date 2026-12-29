@@ -34,6 +34,19 @@ def verify(sdk, root, target):
             assert run(folder, *command).splitlines() == expected
 
     execute(["dirty", "clean"])
+    # Discovering a second receiver must not insert its declarations
+    # between the parameter slots of the method being resolved.
+    entry = root / "main.nx"
+    main = entry.read_text()
+    entry.write_text(main.replace("check(this.page)", 'check("a", this.page, this.page)')
+                         .replace("check(this.other)", 'check("b", this.other, this.page)'))
+    inspector.write_text("import { BasePage } from './base-page.nx';\n" +
+                         check.replace("check(page: Editable)", "check(label: string, page: Editable, base: BasePage)")
+                              .replace("let same = page;", 'if (label == "") { return false; } '
+                                       'if (base.clean()) { return true; } let same = page;'))
+    execute(["dirty", "clean"])
+    entry.write_text(main)
+    inspector.write_text(check)
     page.write_text(source.replace("return false;", "return super.clean();"))
     execute(["clean", "clean"])
     page.write_text(source.replace("override clean(): boolean { return false; }", ""))
@@ -89,6 +102,8 @@ def verify(sdk, root, target):
         (page, " extends BasePage", "", "no base method to override"),
         (page, "override clean", "private override clean", "expected public method"),
         (page, "override clean()", "override clean(value: int)", "override signature mismatch clean"),
+        (inspector, "class Inspector {", "class Inspector { override orphan(): void {}",
+         "no base method to override orphan"),
         (inspector, "class Inspector {", "class Inspector { constructor(private e: Editable) {}", "DI"),
         (inspector, "page.clean()", "page.changePassword()", "unresolved method"),
         (inspector, "return page.clean();", "let xs = new List<Editable> {}; return page.clean();", "list"),

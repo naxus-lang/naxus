@@ -42,4 +42,16 @@ class LexerTest {
     Expect.equal(tokens[5].kind, TokenKind.Import);
     Expect.equal(tokens[6].kind, TokenKind.From);
   }
+
+  @Test("resolves class keywords at each width without matching nearby names")
+  contracts() {
+    let tokens = this.lexer.tokenize("extends override interface protected implements extendsX overrideX interfaced protector implement");
+    Expect.equal(tokens[0].kind, TokenKind.Extends);
+    Expect.equal(tokens[1].kind, TokenKind.Override);
+    Expect.equal(tokens[2].kind, TokenKind.Interface);
+    Expect.equal(tokens[3].kind, TokenKind.Protected);
+    Expect.equal(tokens[4].kind, TokenKind.Implements);
+    for (let i = 5; i < 10; i = i + 1) { Expect.equal(tokens[i].kind, TokenKind.Identifier); }
+    Expect.equal(tokens[10].kind, TokenKind.Eof);
+  }
 }

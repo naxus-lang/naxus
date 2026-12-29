@@ -10,6 +10,7 @@ object MemberTable {
   private buckets: List<int>;
   private links: List<int>;
   private memberIndex: List<int>;
+  private listRows: List<int>;
 
   first(owner: string): int {
     return this.buckets[this.bucket(owner)];
@@ -73,7 +74,18 @@ object MemberTable {
     if (indexed) {
       for (let n = 0; n < 1024 + count; n = n + 1) { this.memberIndex.add(-1); }
     }
+    let nested = false;
     for (let i = count - 1; i >= 0; i = i - 1) {
+      // Layouts are fixed before expression checking. Index only fields
+      // that own lists, leaving scalar-only receivers with an empty index.
+      let item = members[i];
+      if (item.owner == "layout:row") {
+        if (item.position == 2) { nested = true; this.listRows.add(i); }
+      } else {
+        if (item.typeName.startsWith("List:")) {
+          if (item.owner.contains(":") == false) { this.listRows.add(i); }
+        }
+      }
       let key = this.bucket(members[i].owner);
       this.links[i] = this.buckets[key];
       this.buckets[key] = i;
@@ -81,6 +93,19 @@ object MemberTable {
         let slot = this.memberKey(members[i].owner, members[i].name);
         this.memberIndex[1024 + i] = this.memberIndex[slot];
         this.memberIndex[slot] = i;
+      }
+    }
+    // A top-level record need not appear as a nested layout itself.
+    // Resolve its children once, after the name index has been built.
+    if (nested) {
+      for (let i = 0; i < count; i = i + 1) {
+        let field = members[i];
+        if (field.owner.contains(":") == false) {
+          let child = this.member(members, "layout:row", field.typeName);
+          if (child >= 0) {
+            if (members[child].position == 2) { this.listRows.add(i); }
+          }
+        }
       }
     }
   }
@@ -220,20 +245,11 @@ object MemberTable {
 
   // Ordinary records with lists move between locals and borrow across calls.
   listRow(members: List<Member>, kind: string): boolean {
-    if (kind.contains(":")) { return false; }
-    if (kind == "int") { return false; }
-    if (kind == "string") { return false; }
-    if (kind == "double") { return false; }
-    if (kind == "boolean") { return false; }
-    let nested = this.member(members, "layout:row", kind);
-    if (nested >= 0) { return members[nested].position == 2; }
-    for (let i = this.first(kind); i >= 0; i = this.next(i)) {
-      if (members[i].owner == kind) {
-        let ty = members[i].typeName;
-        if (ty.startsWith("List:")) { return true; }
-        let child = this.member(members, "layout:row", ty);
-        if (child >= 0) { if (members[child].position == 2) { return true; } }
-      }
+    for (let i = 0; i < this.listRows.length(); i = i + 1) {
+      let item = members[this.listRows[i]];
+      if (item.owner == "layout:row") {
+        if (item.name == kind) { return true; }
+      } else { if (item.owner == kind) { return true; } }
     }
     return false;
   }

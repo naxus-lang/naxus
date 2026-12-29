@@ -2,7 +2,7 @@
 import shutil
 import subprocess
 from js_browser import cli
-from store_browser import EXAMPLE
+from store_browser import EXAMPLE, nullable_model
 
 
 def verify(sdk, work, editor=True):
@@ -115,4 +115,29 @@ class History {
                                         cwd=work, capture_output=True, text=True, timeout=15)
                 assert result.returncode == int(not valid), result
                 assert ('cyclic Selector' in result.stdout) == (not valid), result
-    print(f'Store: {len(cases)} paired failures, dispatch-only, no App edits, DI lifetime, cycle and recovery passed')
+    source = nullable_model(work)
+    cli(sdk, work, 'build')
+    saved = js.read_bytes()
+    write = 'ctx.setState(patch({ destination: patch({ name: action.value }) }));'
+    for old, new, reason in (
+        ('ctx.getState().destination != null', 'ctx.getState().destination == null', 'invalid State patch'),
+        ('ctx.getState().destination != null', 'action.value != ""', 'invalid State patch'),
+        ('ctx.getState().destination != null', 'copy.destination != null', 'invalid State patch'),
+        (write, 'ctx.setState(patch({ destination: null })); ' + write, 'invalid State patch'),
+        ('model.destination == null', 'model.destination != null', 'check nullable State field'),
+        ('model.destination == null', 'model.query == ""', 'check nullable State field'),
+    ):
+        assert old in source
+        invalid = source.replace(old, new, 1)
+        state.write_text(invalid)
+        reject(reason)
+        state.write_text(source)
+        if editor:
+            for binary in ('naxus', 'naxus-editor'):
+                for valid in (False, True):
+                    overlay.write_text(source if valid else invalid)
+                    result = subprocess.run([sdk / 'bin' / binary, 'editor', parent, 'diagnostics', '0', state, overlay],
+                                            cwd=work, capture_output=True, text=True, timeout=15)
+                    assert result.returncode == int(not valid), result
+                    assert (reason in result.stdout) == (not valid), result
+    print(f'Store: {len(cases)} paired failures, six nullable guards, dispatch-only, no App edits, DI lifetime, cycle and recovery passed')

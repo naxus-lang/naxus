@@ -124,7 +124,7 @@ class StoreChecks {
     }
     if (hasValue == false) { return this.fail(g, f, state, "expected an initial State field"); }
     g.replaceNode(f, root, decl);
-    g.addState(f);
+    g.addState(f, g.importedFile(f, g.wordAt(f, argument)));
     plan.declare(new ViewType { file: f, name: g.wordAt(f, root), selector: "", scope: scope, component: false });
     return this.order(g, f, methods, plan);
   }

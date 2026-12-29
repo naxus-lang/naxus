@@ -5,6 +5,7 @@ import { TokenKind } from '../syntax/lexer/token-kind.nx';
 import { Diagnostics } from '../diagnostic/diagnostics.nx';
 import { StateSyntax } from './state-syntax.nx';
 import { StateList } from './state-list.nx';
+import { StatePresence } from './state-presence.nx';
 
 // Resolve the parameter identities before consuming the context. Selectors
 // keep precise, per-field dependencies. A context is never a runtime value.
@@ -58,6 +59,9 @@ class StateModel {
         if (slotName != name) { source = s.name(TokenKind.Identifier, slotName); }
       }
       let current = s.add(NodeKind.Field, source, receiver, -1);
+      if (g.nodeAt(model, slot).kind == NodeKind.Optional) {
+        token = s.name(TokenKind.Identifier, "$present$" + name);
+      }
       let value = current;
       for (let k = entries; k >= 0; k = s.node(k).left) {
         let entry = s.node(k).right;
@@ -84,7 +88,7 @@ class StateModel {
     let items = this.entries(s, value);
     if (items == -2) { return -1; }
     let member = g.nodeAt(model, field);
-    if (member.kind != NodeKind.Property) { return -1; }
+    if (member.kind != NodeKind.Property) { if (member.kind != NodeKind.Optional) { return -1; } }
     if (g.nodeAt(model, member.left).kind != NodeKind.Type) { return -1; }
     let name = g.wordAt(model, member.left);
     let target = g.importedFile(model, name);
@@ -135,7 +139,7 @@ class StateModel {
     return list.lower(s, seq, current, element, name, condition, value);
   }
 
-  set(g: SourceGraph, model: int, s: StateSyntax, index: int, args: int): boolean {
+  set(g: SourceGraph, model: int, s: StateSyntax, index: int, args: int, presence: StatePresence): boolean {
     let entries = this.entries(s, this.single(s, args));
     if (entries == -2) { return false; }
     let names = "|";
@@ -164,14 +168,34 @@ class StateModel {
       let operator = false;
       if (s.node(item.left).kind == NodeKind.Call) { if (s.word(item.left) != "patch") { operator = true; } }
       let value = -1;
-      if (operator) {
-        let list = new StateList { target: -1, cursor: -1, found: -1, item: -1, suffix: "" };
-        seq = this.list(g, model, field, s, seq, current, item.left, list);
-        if (seq < 0) { return false; }
-        value = list.result(s);
-      } else { value = this.update(g, model, field, s, current, item.left); }
+      let declaration = g.nodeAt(model, field);
+      if (declaration.kind == NodeKind.Optional) {
+        if (operator) { return false; }
+        let source = item.left;
+        if (s.node(source).kind == NodeKind.Call) {
+          if (presence.guarded(g, index - 1, s.word(entry)) == false) { return false; }
+          let old = s.present(current);
+          source = this.update(g, model, field, s, old, source);
+          if (source < 0) { return false; }
+        }
+        value = s.optional(g.wordAt(model, declaration.left), source);
+      } else {
+        if (operator) {
+          let list = new StateList { target: -1, cursor: -1, found: -1, item: -1, suffix: "" };
+          seq = this.list(g, model, field, s, seq, current, item.left, list);
+          if (seq < 0) { return false; }
+          value = list.result(s);
+        } else { value = this.update(g, model, field, s, current, item.left); }
+      }
       if (value < 0) { return false; }
-      if (fields.length() == 1) {
+      // A newly built collection needs its own local before the field
+      // assignment, even when a patch only writes one nullable slot.
+      let direct = fields.length() == 1;
+      if (declaration.kind == NodeKind.Optional) { direct = false; }
+      if (s.node(value).kind == NodeKind.New) {
+        if (s.word(s.node(value).left) == "List") { direct = false; }
+      }
+      if (direct) {
         let equal = s.name(TokenKind.Equal, "=");
         let assign = s.add(NodeKind.Assign, equal, current, value);
         if (seq < 0) { s.replace(index, NodeKind.Statement, -1, assign, -1); }
@@ -194,21 +218,61 @@ class StateModel {
     return true;
   }
 
-  project(g: SourceGraph, model: int, s: StateSyntax, receiver: int): void {
+  project(g: SourceGraph, model: int, s: StateSyntax, receiver: int, presence: StatePresence): boolean {
     let token = s.name(TokenKind.This, "this");
     s.replace(receiver, NodeKind.Atom, token, -1, -1);
     let slot = this.field(g, model, s.word(receiver + 1));
     let ty = g.wordAt(model, g.nodeAt(model, slot).left);
-    let storage = s.slot(s.word(receiver + 1));
-    if (storage != s.word(receiver + 1)) {
+    let field = s.word(receiver + 1);
+    let storage = s.slot(field);
+    if (storage != field) {
       let key = s.name(TokenKind.Identifier, storage);
       s.replace(receiver + 1, NodeKind.Field, key, receiver, -1);
+    }
+    if (g.nodeAt(model, slot).kind == NodeKind.Optional) {
+      return presence.read(g, s, receiver + 1, field);
     }
     if ("|int|double|string|boolean|".contains("|" + ty + "|") == false) {
       let member = s.node(receiver + 1);
       let read = s.add(NodeKind.Field, member.token, receiver, -1);
       s.replace(receiver + 1, NodeKind.StateSnapshot, member.token, read, -1);
     }
+    return true;
+  }
+
+  // A detached model has its own lifetime and its own null checks. Its
+  // fields must never establish a proof about a later read of the Store.
+  detached(g: SourceGraph, f: int, model: int, s: StateSyntax, local: int, end: int): boolean {
+    let binding = g.nodeAt(f, local);
+    if (binding.kind != NodeKind.Let) { return true; }
+    if (binding.right != local - 1) { return true; }
+    let presence = new StatePresence { file: f, end: end, parameter: local };
+    for (let i = local + 1; i <= end; i = i + 1) {
+      let item = g.nodeAt(f, i);
+      if (item.kind == NodeKind.Block) {
+        if (item.left >= 0) {
+          for (let p = item.left; p >= 0; p = g.nodeAt(f, p).left) {
+            if (g.nodeAt(f, p).right == local) { return true; }
+          }
+        }
+      }
+      if (item.kind == NodeKind.Field) {
+        if (g.nodeAt(f, item.left).kind == NodeKind.Atom) {
+          if (g.wordAt(f, item.left) == g.wordAt(f, local)) {
+            let name = g.wordAt(f, i);
+            let slot = this.field(g, model, name);
+            if (slot >= 0) {
+              if (g.nodeAt(model, slot).kind == NodeKind.Optional) {
+                let key = s.name(TokenKind.Identifier, "$present$" + name);
+                s.replace(i, NodeKind.Field, key, item.left, -1);
+                if (presence.read(g, s, i, name) == false) { return this.fail(g, f, i, "check nullable State field before reading"); }
+              }
+            }
+          }
+        }
+      }
+    }
+    return true;
   }
 
   method(g: SourceGraph, f: int, model: int, key: int, s: StateSyntax, id: int, selector: boolean): boolean {
@@ -235,6 +299,7 @@ class StateModel {
     if (s.node(ty).left >= 0) { return this.fail(g, f, id, message); }
     if (g.importedFile(f, s.word(ty)) != model) { return this.fail(g, f, id, message); }
     let name = s.word(param);
+    let presence = new StatePresence { file: f, end: member.right, parameter: param };
     s.replace(member.left, NodeKind.Signature, sig.token, params, sig.right);
     for (let j = member.left + 1; j <= member.right; j = j + 1) {
       let item = g.nodeAt(f, j);
@@ -261,7 +326,7 @@ class StateModel {
           if (selector) {
             if (use.kind == NodeKind.Field) {
               if (this.field(g, model, g.wordAt(f, j + 1)) < 0) { return this.fail(g, f, j + 1, "unknown model field"); }
-              this.project(g, model, s, j);
+              if (this.project(g, model, s, j, presence) == false) { return this.fail(g, f, j + 1, "check nullable State field before reading"); }
             } else {
               let receiver = s.self();
               let snapshot = this.snapshot(g, model, s, receiver, -1, key);
@@ -289,18 +354,19 @@ class StateModel {
               if (item.right >= 0) { return this.fail(g, f, j, "expected getState()"); }
               if (g.nodeAt(f, j + 1).kind == NodeKind.Field) {
                 if (this.field(g, model, g.wordAt(f, j + 1)) < 0) { return this.fail(g, f, j + 1, "unknown model field"); }
-                this.project(g, model, s, j);
+                if (this.project(g, model, s, j, presence) == false) { return this.fail(g, f, j + 1, "check nullable State field before reading"); }
               } else {
                 let receiver = s.self();
                 let snapshot = this.snapshot(g, model, s, receiver, -1, key);
                 if (snapshot < 0) { return this.fail(g, f, j, message); }
                 s.replace(j, NodeKind.StateSnapshot, item.token, snapshot, -1);
+                if (this.detached(g, f, model, s, j + 1, member.right) == false) { return false; }
               }
             } else {
               if (method != "setState") { return this.fail(g, f, j, "unknown StateContext method"); }
               if (g.nodeAt(f, j + 1).kind != NodeKind.Statement) { return this.fail(g, f, j, "expected setState statement"); }
               s.anchor(item.token);
-              if (this.set(g, model, s, j + 1, item.right) == false) { return this.fail(g, f, j, "invalid State patch"); }
+              if (this.set(g, model, s, j + 1, item.right, presence) == false) { return this.fail(g, f, j, "invalid State patch"); }
               s.replace(j, NodeKind.Atom, item.token, -1, -1);
             }
           }

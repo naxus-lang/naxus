@@ -13,7 +13,7 @@ class ForeignCallTest {
     members.add(new Member { owner: "c:func", name: "read", typeName: "int", position: 1 });
     members.add(new Member { owner: "c:param", name: "read", typeName: "string", position: 0 });
     let widths = new IntegerLiteral { text: "" };
-    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {}, listRows: new List<int> {} };
     table.indexMembers(members);
     let call = new ForeignCall { index: 0, info: 2, chain: -1 };
     Expect.equal(call.parameter(0, members, table), "i32");

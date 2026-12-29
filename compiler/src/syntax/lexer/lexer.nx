@@ -22,45 +22,77 @@ class Lexer {
     return this.isIdentifierStart(cp);
   }
 
-  keyword(text: string): TokenKind {
-    if (text == "async") { return TokenKind.Async; }
-    if (text == "await") { return TokenKind.Await; }
-    if (text == "yield") { return TokenKind.Yield; }
-    if (text == "of") { return TokenKind.Of; }
-    if (text == "unsafe") { return TokenKind.Unsafe; }
-    if (text == "mut") { return TokenKind.Mut; }
-    if (text == "view") { return TokenKind.View; }
-    if (text == "namespace") { return TokenKind.Namespace; }
-    if (text == "const") { return TokenKind.Const; }
-    if (text == "Array") { return TokenKind.ArrayWord; }
-    if (text == "type") { return TokenKind.TypeWord; }
-    if (text == "class") { return TokenKind.Class; }
-    if (text == "interface") { return TokenKind.Interface; }
-    if (text == "extends") { return TokenKind.Extends; }
-    if (text == "implements") { return TokenKind.Implements; }
-    if (text == "override") { return TokenKind.Override; }
-    if (text == "protected") { return TokenKind.Protected; }
-    if (text == "if") { return TokenKind.If; }
-    if (text == "else") { return TokenKind.Else; }
-    if (text == "let") { return TokenKind.Let; }
-    if (text == "return") { return TokenKind.Return; }
-    if (text == "this") { return TokenKind.This; }
-    if (text == "true") { return TokenKind.True; }
-    if (text == "false") { return TokenKind.False; }
-    if (text == "import") { return TokenKind.Import; }
-    if (text == "from") { return TokenKind.From; }
-    if (text == "function") { return TokenKind.Function; }
-    if (text == "extern") { return TokenKind.Extern; }
-    if (text == "new") { return TokenKind.New; }
-    if (text == "for") { return TokenKind.For; }
-    if (text == "struct") { return TokenKind.Struct; }
-    if (text == "constructor") { return TokenKind.Constructor; }
-    if (text == "private") { return TokenKind.Private; }
-    if (text == "null") { return TokenKind.Null; }
-    if (text == "enum") { return TokenKind.Enum; }
-    if (text == "object") { return TokenKind.Object; }
-    if (text == "throw") { return TokenKind.Throw; }
-    if (text == "match") { return TokenKind.Match; }
+  // Scanning has already measured the identifier. Limit comparisons to
+  // matching widths, including for ordinary names next to a keyword.
+  keyword(text: string, width: int): TokenKind {
+    if (width == 2) {
+      if (text == "of") { return TokenKind.Of; }
+      if (text == "if") { return TokenKind.If; }
+      return TokenKind.Identifier;
+    }
+    if (width == 3) {
+      if (text == "mut") { return TokenKind.Mut; }
+      if (text == "let") { return TokenKind.Let; }
+      if (text == "new") { return TokenKind.New; }
+      if (text == "for") { return TokenKind.For; }
+      return TokenKind.Identifier;
+    }
+    if (width == 4) {
+      if (text == "view") { return TokenKind.View; }
+      if (text == "type") { return TokenKind.TypeWord; }
+      if (text == "else") { return TokenKind.Else; }
+      if (text == "this") { return TokenKind.This; }
+      if (text == "true") { return TokenKind.True; }
+      if (text == "from") { return TokenKind.From; }
+      if (text == "null") { return TokenKind.Null; }
+      if (text == "enum") { return TokenKind.Enum; }
+      return TokenKind.Identifier;
+    }
+    if (width == 5) {
+      if (text == "async") { return TokenKind.Async; }
+      if (text == "await") { return TokenKind.Await; }
+      if (text == "yield") { return TokenKind.Yield; }
+      if (text == "const") { return TokenKind.Const; }
+      if (text == "Array") { return TokenKind.ArrayWord; }
+      if (text == "class") { return TokenKind.Class; }
+      if (text == "false") { return TokenKind.False; }
+      if (text == "throw") { return TokenKind.Throw; }
+      if (text == "match") { return TokenKind.Match; }
+      return TokenKind.Identifier;
+    }
+    if (width == 6) {
+      if (text == "unsafe") { return TokenKind.Unsafe; }
+      if (text == "return") { return TokenKind.Return; }
+      if (text == "import") { return TokenKind.Import; }
+      if (text == "extern") { return TokenKind.Extern; }
+      if (text == "struct") { return TokenKind.Struct; }
+      if (text == "object") { return TokenKind.Object; }
+      return TokenKind.Identifier;
+    }
+    if (width == 7) {
+      if (text == "extends") { return TokenKind.Extends; }
+      if (text == "private") { return TokenKind.Private; }
+      return TokenKind.Identifier;
+    }
+    if (width == 8) {
+      if (text == "override") { return TokenKind.Override; }
+      if (text == "function") { return TokenKind.Function; }
+      return TokenKind.Identifier;
+    }
+    if (width == 9) {
+      if (text == "namespace") { return TokenKind.Namespace; }
+      if (text == "interface") { return TokenKind.Interface; }
+      if (text == "protected") { return TokenKind.Protected; }
+      return TokenKind.Identifier;
+    }
+    if (width == 10) {
+      if (text == "implements") { return TokenKind.Implements; }
+      return TokenKind.Identifier;
+    }
+    if (width == 11) {
+      if (text == "constructor") { return TokenKind.Constructor; }
+      return TokenKind.Identifier;
+    }
     return TokenKind.Identifier;
   }
 
@@ -133,7 +165,7 @@ class Lexer {
         if (cp == 34) { quote = true; }
         if (this.isIdentifierStart(cp)) {
           for (; this.isIdentifierPart(source.codePointAt(i)); i = i + 1) {}
-          if (this.mayBeKeyword(start, i)) { kind = this.keyword(source.substring(start, i)); }
+          if (this.mayBeKeyword(start, i)) { kind = this.keyword(source.substring(start, i), i - start); }
         } else {
           if (this.isDigit(cp)) {
             kind = TokenKind.Integer;

@@ -1,0 +1,117 @@
+import { StateSyntax } from './state-syntax.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
+
+// Inspect the original, postorder syntax, before rewriting projections.
+// A proof is local to a branch and to the model parameter of this method.
+object StatePresence {
+  private file: int;
+  private end: int;
+  private parameter: int;
+
+  comparison(g: SourceGraph, index: int, field: string): int {
+    let expr = g.nodeAt(this.file, index);
+    if (expr.kind != NodeKind.Binary) { return -1; }
+    let op = g.tokenAt(this.file, expr.token).kind;
+    if (op != TokenKind.Ne) { if (op != TokenKind.Eq) { return -1; } }
+    let key = expr.left;
+    let empty = expr.right;
+    if (g.nodeAt(this.file, key).kind != NodeKind.Field) {
+      key = expr.right;
+      empty = expr.left;
+    }
+    let literal = g.nodeAt(this.file, empty);
+    if (literal.kind != NodeKind.Atom) { return -1; }
+    if (g.tokenAt(this.file, literal.token).kind != TokenKind.Null) { return -1; }
+    let item = g.nodeAt(this.file, key);
+    if (item.kind != NodeKind.Field) { return -1; }
+    if (g.wordAt(this.file, key) != field) { return -1; }
+    let receiver = item.left;
+    let binding = g.nodeAt(this.file, this.parameter);
+    let context = false;
+    if (binding.kind != NodeKind.Let) { context = g.nodeAt(this.file, binding.left).left >= 0; }
+    if (context) {
+      if (g.nodeAt(this.file, receiver).kind != NodeKind.Invoke) { return -1; }
+      if (g.wordAt(this.file, receiver) != "getState") { return -1; }
+      receiver = g.nodeAt(this.file, receiver).left;
+    }
+    if (g.nodeAt(this.file, receiver).kind != NodeKind.Atom) { return -1; }
+    if (g.wordAt(this.file, receiver) != g.wordAt(this.file, this.parameter)) { return -1; }
+    return key;
+  }
+
+  // setState is synchronous. An unrelated patch preserves the proof, but
+  // overwriting the slot requires a new test before projecting its value.
+  writes(g: SourceGraph, first: int, end: int, field: string): boolean {
+    if (g.nodeAt(this.file, this.parameter).kind == NodeKind.Let) { return false; }
+    for (let j = first + 1; j < end; j = j + 1) {
+      let call = g.nodeAt(this.file, j);
+      if (call.kind == NodeKind.Invoke) {
+        if (g.wordAt(this.file, j) == "setState") {
+          if (call.right < 0) { return true; }
+          let patch = g.nodeAt(this.file, g.nodeAt(this.file, call.right).right);
+          if (patch.kind != NodeKind.Call) { return true; }
+          if (patch.left < 0) { return true; }
+          let obj = g.nodeAt(this.file, g.nodeAt(this.file, patch.left).right);
+          for (let p = obj.left; p >= 0; p = g.nodeAt(this.file, p).left) {
+            let entry = g.nodeAt(this.file, p).right;
+            if (g.wordAt(this.file, entry) == field) { return true; }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  guarded(g: SourceGraph, index: int, field: string): boolean {
+    for (let i = index + 1; i <= this.end; i = i + 1) {
+      let test = g.nodeAt(this.file, i);
+      if (test.kind == NodeKind.If) {
+        if (test.left < index) {
+          let branches = g.nodeAt(this.file, test.right);
+          if (this.comparison(g, test.left, field) >= 0) {
+            let yes = index <= branches.left;
+            let present = g.tokenAt(this.file, g.nodeAt(this.file, test.left).token).kind == TokenKind.Ne;
+            if (yes == present) {
+              let first = test.left;
+              if (yes == false) { first = branches.left; }
+              if (this.writes(g, first, index, field)) { return false; }
+              // A later write in a loop can reach this read on the next
+              // iteration, unless the test itself is inside the loop.
+              for (let j = index + 1; j < i; j = j + 1) {
+                let loop = g.nodeAt(this.file, j);
+                if (loop.kind == NodeKind.For) {
+                  if (loop.left < index) {
+                    if (this.writes(g, index - 1, j, field)) { return false; }
+                  }
+                }
+              }
+              return true;
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  read(g: SourceGraph, s: StateSyntax, index: int, field: string): boolean {
+    let node = s.node(index);
+    let slot = s.add(NodeKind.Field, node.token, node.left, -1);
+    for (let i = index + 1; i <= index + 2; i = i + 1) {
+      if (i <= this.end) {
+        if (this.comparison(g, i, field) == index) {
+          let size = s.invoke(slot, "length", -1);
+          let zero = s.atom(TokenKind.Integer, "0");
+          s.replace(i, NodeKind.Binary, s.node(i).token, size, zero);
+          return true;
+        }
+      }
+    }
+    if (this.guarded(g, index, field) == false) { return false; }
+    let value = s.present(slot);
+    s.replace(index, NodeKind.StateSnapshot, node.token, value, -1);
+    return true;
+  }
+}

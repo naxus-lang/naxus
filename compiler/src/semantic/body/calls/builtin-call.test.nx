@@ -24,7 +24,7 @@ class BuiltinCallTest {
     let call = new BuiltinCall { index: 4, name: "naxus_string_eq", first: -1, second: -1 };
     let syntax = new BodySyntax { source: "", words: new List<string> {}, tokens: new List<Token> {}, offset: -1, reason: "" };
     let widths = new IntegerLiteral { text: "" };
-    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {}, listRows: new List<int> {} };
     let members = new List<Member> {};
     Expect.equal(call.prepare(0, nodes, syntax, table, members), 2);
     Expect.equal(call.left(), 0);
@@ -47,7 +47,7 @@ class BuiltinCallTest {
     let nodes = new List<Node> {};
     nodes.add(new Node { kind: NodeKind.Call, token: -1, left: -1, right: -1 });
     let widths = new IntegerLiteral { text: "" };
-    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {}, listRows: new List<int> {} };
     let members = new List<Member> {};
     let call = new BuiltinCall { index: 0, name: "ptrAdd", first: -1, second: -1 };
     Expect.equal(call.prepare(0, nodes, syntax, table, members), -1);

@@ -56,7 +56,7 @@ class BodyAnalysis {
         owned.add(new ServiceObject { file: item.file, target: item.target, scope: item.scope, expression: expression, slot: item.slot });
       }
     }
-    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {}, listRows: new List<int> {} };
     table.indexMembers(fields);
     let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
     let numbers = new IntegerLiteral { text: "" };

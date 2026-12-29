@@ -269,11 +269,19 @@ class Layouts {
         for (let i = 0; i < root; i = i + 1) {
           let item = nodes[i];
           if (item.kind == NodeKind.Optional) {
-            optional = true;
             if (this.bindings.word(source, tokens, nodes[item.left]) == "List") {
               this.diagnostics.error(graph, binding.target, tokens[item.token].start, "unsupported optional list field " + owner + "." + graph.wordAt(binding.target, i) + " (" + this.fieldType(graph, binding.target, item.left) + ")");
               return false;
             }
+            if (graph.stateModel(binding.origin) == binding.target) {
+              // Whole-model snapshots use the same presence slot as the
+              // State. Keep that slot private to this resolved model edge.
+              let ty = graph.symbol(binding.target, this.bindings.typeName(source, tokens, nodes, item.left));
+              let key = "$present$" + graph.wordAt(binding.target, i);
+              members.add(new Member { owner: owner, name: key, typeName: "List:" + ty, position: position });
+              listField = tokens[item.token].start;
+              position = position + 1;
+            } else { optional = true; }
           }
           let field = item.kind == NodeKind.Property;
           if (item.kind == NodeKind.Variant) { field = true; }

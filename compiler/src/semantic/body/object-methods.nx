@@ -247,9 +247,10 @@ class ObjectMethods {
     // A child constructed by a field default may be private to the parent's
     // file. Publish its layout to the caller that materializes the default.
     let end = members.length();
+    let childOwner = "child:" + owner;
     for (let i = start; i < end; i = i + 1) {
       let child = members[i];
-      if (child.owner == "child:" + owner) {
+      if (child.owner == childOwner) {
         if (this.hasOwner(members, child.typeName) == false) {
           if (this.read(graph, signatures, cache, child.position, child.typeName, members, values) == false) { return false; }
         }
@@ -328,25 +329,18 @@ class ObjectMethods {
     let suffix = "$";
     let params = new List<int> {};
     for (let arg = signature.left; arg >= 0; arg = nodes[arg].left) { params.add(nodes[arg].right); }
-    if (service) {
-      if (item.kind == NodeKind.Method) {
-        for (let j = 0; j < params.length(); j = j + 1) {
-          let typeNode = nodes[params[j]].left;
-          let keyName = graph.symbol(id, this.bindings.typeName(source, tokens, nodes, typeNode));
-          let file = this.parameters.target(graph, id, keyName);
-          if (file >= 0) {
-            if (file != id) { this.parameters.visible(graph, file, fields); }
-          }
-        }
-      }
-    }
+    let firstParam = members.length();
     for (let j = params.length() - 1; j >= 0; j = j - 1) {
       let param = nodes[params[j]];
       let token = tokens[param.token];
       let ty = graph.symbol(id, this.bindings.typeName(source, tokens, nodes, param.left));
       if (service) {
         if (item.kind == NodeKind.Method) {
-          if (this.parameters.target(graph, id, ty) >= 0) { ty = "Object:" + ty; }
+          let file = this.parameters.target(graph, id, ty);
+          if (file >= 0) {
+            if (file != id) { this.parameters.visible(graph, file, fields); }
+            ty = "Object:" + ty;
+          }
         }
       }
       for (let pos = 0; pos < objectImports.length(); pos = pos + 1) {
@@ -371,9 +365,11 @@ class ObjectMethods {
       }
       suffix = suffix + "." + ty;
       let entry = new Member { owner: scope, name: source.substring(token.start, token.end), typeName: ty, position: params.length() - 1 - j };
-      fields.add(entry);
       members.add(entry);
     }
+    // Resolve each parameter once. The caller walks backwards from the
+    // signature, so declarations discovered above must precede all slots.
+    for (let p = firstParam; p < members.length(); p = p + 1) { fields.add(members[p]); }
     for (let prior = 0; prior < fields.length(); prior = prior + 1) {
       if (fields[prior].owner == scope) {
         if (fields[prior].name == suffix) {

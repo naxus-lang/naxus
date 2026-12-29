@@ -16,7 +16,7 @@ class AggregateInitTest {
     members.add(new Member { owner: "Pair", name: "x", typeName: "int", position: 0 });
     members.add(new Member { owner: "Pair", name: "y", typeName: "int", position: 1 });
     let widths = new IntegerLiteral { text: "" };
-    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
+    let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {}, listRows: new List<int> {} };
     table.indexMembers(members);
     let tokens = new List<Token> {};
     for (let i = 0; i < 3; i = i + 1) {

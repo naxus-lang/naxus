@@ -1,14 +1,17 @@
 import { CheckedValue } from '../../ir/checked-value.nx';
+import { CallTarget } from '../../ir/call-target.nx';
+import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
+import { JsonInteger, JsonIntegerResult } from '@naxus/json';
 import { LlvmFormat } from './llvm-format.nx';
 import { Literals } from './literals.nx';
 
 // Decode arrays of flat records. String views borrow the parsed tree until
 // push copies them. Failure drops the entire prefix, including its strings.
 class JsonDecoder {
-  constructor(private format: LlvmFormat, private literals: Literals) {}
+  constructor(private format: LlvmFormat, private literals: Literals, private integers: JsonInteger, private targets: CallTarget) {}
 
   declarations(): string {
-    return "declare ptr @naxus_json_parse_value(ptr) declare void @naxus_json_free(ptr) declare i32 @naxus_json_value_kind(ptr) declare i64 @naxus_json_array_len(ptr) declare ptr @naxus_json_array_at(ptr, i64) declare ptr @naxus_json_object_field(ptr, ptr) declare i32 @naxus_json_object_unknown_key(ptr, ptr, i64) declare ptr @naxus_json_value_as_cstr(ptr) declare double @naxus_json_value_as_number(ptr) ";
+    return "declare ptr @naxus_json_parse_value(ptr) declare void @naxus_json_free(ptr) declare i32 @naxus_json_value_kind(ptr) declare i64 @naxus_json_array_len(ptr) declare ptr @naxus_json_array_at(ptr, i64) declare ptr @naxus_json_object_field(ptr, ptr) declare i32 @naxus_json_object_unknown_key(ptr, ptr, i64) declare ptr @naxus_json_value_as_cstr(ptr) declare ptr @naxus_json_number_token(ptr) declare double @naxus_json_value_as_number(ptr) ";
   }
 
   // Recognize a bounded subset only. A miss (including valid alternate
@@ -29,25 +32,20 @@ class JsonDecoder {
     return this.spaces(text, end);
   }
 
-  // The runtime converts via double. Up to 15 decimal digits are exact.
-  integerEnd(text: string, pos: int): int {
-    let start = pos;
-    if (text.codePointAt(start) == 45) { start = start + 1; }
-    if (start >= text.length()) { return -1; }
-    let end = start;
-    for (let more = true; more;) {
-      if (end == text.length()) { more = false; }
-      else {
-        let c = text.codePointAt(end);
-        if (c < 48) { more = false; }
-        if (c > 57) { more = false; }
-        if (more) { end = end + 1; }
-      }
+  // Locate a field boundary only. JsonInteger owns the entire token grammar.
+  tokenEnd(text: string, pos: int): int {
+    for (let i = pos; i < text.length(); i = i + 1) {
+      let c = text.codePointAt(i);
+      if (c == 44) { return i; }
+      if (c == 125) { return i; }
+      if (c <= 32) { return i; }
     }
-    if (end == start) { return -1; }
-    if (end - start > 15) { return -1; }
-    if (end - start > 1) { if (text.codePointAt(start) == 48) { return -1; } }
-    return end;
+    return text.length();
+  }
+
+  read(text: string, start: int, end: int, kind: string): JsonIntegerResult {
+    if (kind == "i32") { return this.integers.readI32(text, start, end); }
+    return this.integers.readI64(text, start, end);
   }
 
   quotedEnd(text: string, pos: int): int {
@@ -102,10 +100,14 @@ class JsonDecoder {
         pos = this.consume(text, pos, ":");
         if (pos < 0) { return ""; }
         if (pos >= text.length()) { return ""; }
-        if (field.typeName == "int") {
-          let end = this.integerEnd(text, pos);
-          if (end < 0) { return ""; }
-          init = init + "i64 " + text.substring(pos, end);
+        if (field.left >= 0) {
+          let end = this.tokenEnd(text, pos);
+          let result = this.read(text, pos, end, field.typeName);
+          if (result.ok == false) { return ""; }
+          let literal = new IntegerLiteral { text: "" };
+          let width = "i64";
+          if (field.typeName == "i32") { width = "i32"; }
+          init = init + width + " " + literal.decimal(result.value);
           pos = end;
         } else {
           if (field.typeName != "string") { return ""; }
@@ -131,6 +133,19 @@ class JsonDecoder {
     return "";
   }
 
+  // ASCII number tokens have one byte per Unicode scalar. Only the view
+  // borrows the tree. The returned row owns its error string on either path.
+  integerField(n: string, reader: string, result: string): string {
+    let ty = "%row." + result;
+    let code = "%raw" + n + " = call ptr @naxus_json_number_token(ptr %f" + n + ") %digits" + n + " = call i64 @strlen(ptr %raw" + n + ") ";
+    code = code + "store ptr %raw" + n + ", ptr %token store i64 %digits" + n + ", ptr %end ";
+    code = code + "store " + ty + " zeroinitializer, ptr %result ";
+    code = code + "%number" + n + " = call " + ty + " @" + reader + "(ptr null, ptr %token, i64 0, i64 %digits" + n + ", ptr %result, ptr %failed) ";
+    code = code + "call void @drop." + result + "(ptr %result) %threw" + n + " = load i1, ptr %failed br i1 %threw" + n + ", label %fail, label %check" + n + " check" + n + ": ";
+    code = code + "%exact" + n + " = extractvalue " + ty + " %number" + n + ", 0 br i1 %exact" + n + ", label %convert" + n + ", label %fail convert" + n + ": ";
+    return code + "%int" + n + " = extractvalue " + ty + " %number" + n + ", 1 ";
+  }
+
   definition(values: List<CheckedValue>, index: int): string {
     let id = this.format.id(index);
     let kind = values[index].typeName;
@@ -141,6 +156,7 @@ class JsonDecoder {
     let constants = "";
     let keys = "";
     let slots = "";
+    let result = "";
     let fields = "";
     let current = "zeroinitializer";
     let count = 0;
@@ -161,18 +177,28 @@ class JsonDecoder {
         fields = fields + "%data" + n + " = call ptr @naxus_json_value_as_cstr(ptr %f" + n + ") %len" + n + " = call i64 @strlen(ptr %data" + n + ") ";
         fields = fields + "store ptr %data" + n + ", ptr %s" + n + " %size" + n + " = getelementptr { ptr, i64 }, ptr %s" + n + ", i32 0, i32 1 store i64 %len" + n + ", ptr %size" + n + " ";
         value = "ptr %s" + n;
-      } else {
+      }
+      if (field.typeName == "double") {
         fields = fields + "%num" + n + " = call double @naxus_json_value_as_number(ptr %f" + n + ") ";
         value = "double %num" + n;
-        if (field.typeName == "int") {
-          fields = fields + "%low" + n + " = fcmp oge double %num" + n + ", 0xC3E0000000000000 %high" + n + " = fcmp olt double %num" + n + ", 0x43E0000000000000 %fits" + n + " = and i1 %low" + n + ", %high" + n + " br i1 %fits" + n + ", label %convert" + n + ", label %fail convert" + n + ": ";
-          fields = fields + "%int" + n + " = fptosi double %num" + n + " to i64 ";
-          value = "i64 %int" + n;
+      }
+      if (field.left >= 0) {
+        let reader = values[field.left];
+        result = reader.typeName;
+        fields = fields + this.integerField(n, this.targets.symbol(reader.op), result);
+        value = "i64 %int" + n;
+        if (field.typeName == "i32") {
+          fields = fields + "%narrow" + n + " = trunc i64 %int" + n + " to i32 ";
+          value = "i32 %narrow" + n;
         }
       }
       fields = fields + "%r" + n + " = insertvalue " + ty + " " + current + ", " + value + ", " + n + " ";
       current = "%r" + n;
       count = count + 1;
+    }
+    if (result != "") {
+      slots = slots + "%token = alloca { ptr, i64 } %end = getelementptr { ptr, i64 }, ptr %token, i32 0, i32 1 %result = alloca %row." + result + " ";
+      slots = slots + "%failed = alloca { i1, ptr, i64, i32, i1 } store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed ";
     }
     let width = this.format.id(count);
     constants = constants + "@keys." + id + " = private constant [" + width + " x ptr] [" + keys + "] ";

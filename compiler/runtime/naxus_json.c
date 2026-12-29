@@ -528,6 +528,12 @@ int naxus_json_fill_map_decimal(const NaxusJsonValue *obj, void *map) {
     return 0;
 }
 
+// Borrow the complete ASCII token held by the tree. The caller checks
+// the JSON tag and must finish reading before naxus_json_free.
+const char *naxus_json_number_token(const NaxusJsonValue *v) {
+    return v && v->kind == NX_JSON_NUMBER ? v->as.str : NULL;
+}
+
 double naxus_json_value_as_number(const NaxusJsonValue *v) {
     if (v != NULL && v->kind == NX_JSON_NUMBER) {
         return strtod(v->as.str, NULL);

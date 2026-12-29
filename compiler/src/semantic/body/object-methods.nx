@@ -55,8 +55,18 @@ class ObjectMethods {
     return true;
   }
 
+  // Intrinsics and explicit injection share the same checked receiver.
+  jsonReader(graph: SourceGraph, signatures: SignatureIndex, cache: CheckedBodies, values: List<CheckedValue>): boolean {
+    let id = graph.completedInput("@naxus/json/JsonInteger");
+    if (id < 0) { return true; }
+    let local = new List<Member> {};
+    let owner = "Object:" + graph.symbol(id, "JsonInteger");
+    return this.readMethods(graph, signatures, cache, id, owner, local, values, -1, true);
+  }
+
   collect(graph: SourceGraph, signatures: SignatureIndex, cache: CheckedBodies, file: int, members: List<Member>, values: List<CheckedValue>): boolean {
     if (this.bindings.collect(graph, file, members) == false) { return this.reject(graph, file, 0, "invalid native bindings"); }
+    if (this.jsonReader(graph, signatures, cache, values) == false) { return false; }
     // Template children have no constructor edge from their parent. Check
     // each component body with a separate member table and shared signatures.
     for (let i = 0; i < graph.componentCount(); i = i + 1) {

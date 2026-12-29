@@ -163,16 +163,27 @@ object JsonCall {
     }
     let row = kind.substring(5, kind.length());
     let owns = false;
+    let binding = -1;
+    for (let k = members.length() - 1; k >= 0; k = k - 1) {
+      if (members[k].owner == "json:reader") { binding = k; k = -1; }
+    }
     for (let j = members.length() - 1; j >= 0; j = j - 1) {
       let member = members[j];
       if (member.owner == row) {
+        let reader = -1;
         if (member.typeName == "string") { owns = true; }
         else {
-          if (member.typeName != "int") {
-            if (member.typeName != "double") { return syntax.fail(nodes, index, "unsupported JSON field"); }
+          if (member.typeName != "double") {
+            // i64 and int share the wide representation until the int migration.
+            let method = "readI64";
+            if (member.typeName == "i32") { method = "readI32"; }
+            else { if (member.typeName != "int") { return syntax.fail(nodes, index, "unsupported JSON field"); } }
+            if (binding < 0) { return syntax.fail(nodes, index, "missing JSON integer reader"); }
+            let symbol = members[binding].name + "." + method + "$.string.int.int";
+            reader = ops.emit(out, members[binding].typeName, "json reader:" + symbol, -1, -1);
           }
         }
-        chain = ops.emit(out, member.typeName, "json key:" + member.name, -1, chain);
+        chain = ops.emit(out, member.typeName, "json key:" + member.name, reader, chain);
       }
     }
     if (owns == false) { return syntax.fail(nodes, index, "expected a string-bearing record"); }

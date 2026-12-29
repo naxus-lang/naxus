@@ -35,6 +35,7 @@ class InstructionEmitter {
     if (op == "argument") { return ""; }
     if (op == "range") { return ""; }
     if (op == "field slot") { return ""; }
+    if (op.startsWith("json key:")) { return ""; }
     if (op == "row") {
       let row = values[index].typeName;
       if (this.records.moves(rows, row)) {

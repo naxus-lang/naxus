@@ -39,6 +39,11 @@ class BodyAnalysis {
       if (target.owner == "") { console.log("method", values.length(), "App.run"); }
     }
     let owner = target.owner;
+    let reader = graph.completedInput("@naxus/json/JsonInteger");
+    if (reader >= 0) {
+      fields.add(new Member { owner: "json:reader", name: graph.symbol(reader, "JsonInteger"),
+        typeName: graph.symbol(reader, "JsonIntegerResult"), position: reader });
+    }
     let widths = new IntegerLiteral { text: "" };
     let table = new MemberTable { numbers: widths, buckets: new List<int> {}, links: new List<int> {}, memberIndex: new List<int> {} };
     table.indexMembers(fields);

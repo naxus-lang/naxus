@@ -7,11 +7,15 @@ import { Checker } from '../semantic/checker.nx';
 import { DependencyPolicy } from '../semantic/di/dependency-policy.nx';
 import { FieldVisibility } from '../semantic/body/field-visibility.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { Manifest } from 'tooling';
+import { ModuleTarget } from '../project/module-target.nx';
 
 // Each invocation owns its graph and checked values. Only validated local
 // syntax and relocatable scalar bodies can cross the request boundary.
 class Analysis {
-  constructor(private loader: Loader, private checker: Checker, private policy: DependencyPolicy, private fields: FieldVisibility) {}
+  constructor(private loader: Loader, private checker: Checker, private policy: DependencyPolicy, private fields: FieldVisibility,
+              private config: Manifest, private targets: ModuleTarget) {}
 
   declarations(graph: SourceGraph, suite: boolean): boolean {
     if (this.policy.check(graph) == false) { return false; }
@@ -20,7 +24,39 @@ class Analysis {
   }
 
   load(graph: SourceGraph, entry: string, packages: string, options: List<string>, syntax: SyntaxCache, image: SyntaxImage, masks: List<int>): boolean {
-    return this.loader.load(graph, entry, packages, 0, options, syntax, image, false, -1, 0, masks) >= 0;
+    if (this.loader.load(graph, entry, packages, 0, options, syntax, image, false, -1, 0, masks) < 0) { return false; }
+    if (graph.resolved() == false) { return true; }
+    // Load the intrinsic's implementation through the ordinary SDK loader
+    // before fingerprinting. It is not an import into the user's scope.
+    if (this.jsonReader(graph, this.config.javascript(options))) {
+      let base = this.targets.official(packages, "@naxus/json", options);
+      if (base.startsWith("NX26")) { console.log(base); return false; }
+      let reader = this.loader.load(graph, base + "/json-integer.nx", packages, 0, options, syntax, image, false, -1, 0, masks);
+      if (reader < 0) { return false; }
+      graph.rememberInput("@naxus/json/JsonInteger", reader);
+    }
+    return true;
+  }
+
+  jsonReader(g: SourceGraph, js: boolean): boolean {
+    let method = "decode";
+    if (js) { method = "decodeStrict"; }
+    for (let file = 0; file < g.size(); file = file + 1) {
+      if (g.source(file).contains(method)) {
+        for (let i = 0; i <= g.lastNode(file); i = i + 1) {
+          let node = g.nodeAt(file, i);
+          if (node.kind == NodeKind.GenericInvoke) {
+            if (g.wordAt(file, i) == method) {
+              if (g.wordAt(file, node.left) == "Json") {
+                if (js) { return true; }
+                if (g.wordAt(file, g.nodeAt(file, node.right).right) == "List") { return true; }
+              }
+            }
+          }
+        }
+      }
+    }
+    return false;
   }
 
   application(graph: SourceGraph, packages: string): boolean {

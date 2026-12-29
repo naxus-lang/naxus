@@ -2,6 +2,7 @@
 // while scheduled tasks and error handlers carry the selected symbol.
 class CallTarget {
   symbol(op: string): string {
+    if (op.startsWith("json reader:")) { return op.substring(12, op.length()); }
     if (op.startsWith("request:")) { return op.substring(8, op.length()); }
     if (op.startsWith("invoke:")) { return op.substring(7, op.length()); }
     if (op.startsWith("borrow:")) { return op.substring(7, op.length()); }

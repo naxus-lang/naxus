@@ -34,6 +34,7 @@ class ModuleMethods {
       starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
     };
     let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
+    if (this.objects.jsonReader(g, signatures, cache, values) == false) { return false; }
     for (let i = 0; i < edges.length(); i = i + 1) {
       let edge = g.edge(edges[i]);
       let name = g.declaration(edge.declaration).name;

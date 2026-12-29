@@ -1,5 +1,5 @@
 function nxHttpKind(ticket, row, key) {
-  if (typeof nxHttpRequest === "undefined") throw new Error("No HTTP request");
-  const value = nxHttpRequest.pending?.get(ticket)?.rows?.[row]?.[key];
+  const value = nxHttpRow(ticket, row)?.[key];
+  if (typeof value === "symbol") return ""; // First numeric access.
   return typeof value === "bigint" ? "int" : typeof value;
 }

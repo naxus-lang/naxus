@@ -43,6 +43,8 @@ class HttpClient {
   }
 
   kind(ticket: int, row: int, key: string): string {
+    let cached = this.fields.kind(ticket, row, key);
+    if (cached != "") { return cached; }
     this.fields.resolve(ticket, row, key);
     return this.fields.kind(ticket, row, key);
   }

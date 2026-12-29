@@ -98,6 +98,13 @@ def rows(ev, command, server, reader):
     click("inspect", outside)
     command("Profiler.enable")
     command("Profiler.startPreciseCoverage", callCount=True, detailed=False)
+
+    def reader_calls():
+        scripts = command("Profiler.takePreciseCoverage")["result"]["result"]
+        return sum(fn["ranges"][0]["count"]
+                   for script in scripts if script["url"].endswith("/main.mjs")
+                   for fn in script["functions"] if fn["functionName"] == reader)
+
     for status, body, count, strict, kind, value in cases():
         server.response = status, body
         expected = [str(status), body, str(count)]
@@ -109,13 +116,41 @@ def rows(ev, command, server, reader):
         click("inspect", outside)
         # The strict read visits one slot for a single object and none for
         # an array. Repeated HTTP reads must not recheck either outcome.
-        scripts = command("Profiler.takePreciseCoverage")["result"]["result"]
+        calls = reader_calls()
         if status == 200 and (count == 2 or body in ('{"version":1}', '{"version":1.25}')):
-            functions = [fn for script in scripts if script["url"].endswith("/main.mjs")
-                         for fn in script["functions"] if fn["functionName"] == reader]
-            calls = sum(fn["ranges"][0]["count"] for fn in functions)
             expected = 1 if kind in ("string", "object") else 2
             assert calls == expected, (body, calls, expected)
+    # Repeated wire objects may share a resolved field within this reply only.
+    # A matching prefix, a rounded value or a delimiter inside JSON is not enough.
+    first = '{"name":"𠮷","version":7.0}'
+    fraction = '{"name":"𠮷","version":7.00000000000000001}'
+    tricky = '{"version":8.0,"label":"},{","children":[{},{}]}'
+    distinct = ['{"version":' + str(i) + '}' for i in range(48)]
+    for parts, result, calls in (
+        ([first] * 64, "7", 1),
+        ([first, fraction] * 32, None, 2),
+        ([first] * 64, "7", 1),
+        ([first, tricky] * 32, "8", 2),
+        ([first] + distinct, "0", 2),
+    ):
+        body = "[" + ",".join(parts) + "]"
+        server.response = 200, body
+        kind = "number" if result is None else "int"
+        expected = ["200", body, str(len(parts)), "7", "int", "𠮷", "invalid", kind, kind]
+        click("send", expected + ([TYPE_ERROR] if result is None else [result, result]))
+        click("inspect", outside)
+        assert reader_calls() == calls, parts[:2]
+
+    for last in ("", "{", "null", '{"version":1.}', '[{}]'):
+        body = "[" + (first + ",") * 64 + last + "]"
+        server.response = 200, body
+        click("send", ["200", body, "-1", "invalid", "undefined", "undefined", TYPE_ERROR])
+        click("inspect", outside)
+    # Cancelling the active ticket must release even a previously resolved value.
+    body = "[" + ",".join(['{"name":"𠮷","version":7.0,"cancel":true}'] * 64) + "]"
+    server.response = 200, body
+    click("send", ["200", body, "64", "7", "int", "𠮷"] + outside)
+    click("inspect", outside)
     command("Profiler.stopPreciseCoverage")
     command("Profiler.disable")
 
@@ -175,7 +210,8 @@ class App {
     cli(sdk, app, "build", "--release")
     output = (app / "out/release/main.mjs").read_text()
     assert "function nxHttpCount(" in output
-    for unused in ('"fraction"', "function nxHttpNumberSource(", "function nxHttpToken(", "function nxJsonStrict("):
+    for unused in ('"fraction"', "function nxHttpNumberSource(", "function nxHttpToken(",
+                   "function nxHttpInternRows(", "function nxHttpRow(", "function nxJsonStrict("):
         assert unused not in output, unused
 
 
@@ -209,7 +245,7 @@ def check(sdk, chrome):
                 }
                 with DEV["tab"](chrome, root / ("article-" + profile), origin + route) as ev:
                     editor(ev, server)
-                print(profile, len(list(cases())), "HTTP replies, scoped errors, shared reader and article save OK")
+                print(profile, len(list(cases())), "HTTP replies + 11 row arrays, scoped errors, shared reader and article save OK")
         finally:
             server.shutdown()
             worker.join()

@@ -32,6 +32,10 @@ class App {
       console.log(this.http.integer(t, 0, "version"));
       console.log(this.http.kind(t, 0, "version"));
       console.log(this.http.text(t, 0, "name"));
+      if (this.http.kind(t, 0, "cancel") == "boolean") {
+        this.http.cancel(t);
+        this.inspect();
+      }
     }
     let amount = Json.decodeStrict<Amount>(text);
     if (Json.peekDecodeOk()) { console.log(amount.version); }

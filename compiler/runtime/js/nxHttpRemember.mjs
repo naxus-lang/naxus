@@ -1,4 +1,4 @@
 function nxHttpRemember(ticket, row, key, accepted, value) {
-  const item = nxHttpRequest.pending?.get(ticket)?.rows?.[row];
+  const item = nxHttpRow(ticket, row);
   if (typeof item?.[key] === "symbol") item[key] = accepted ? value : NaN;
 }

@@ -14,13 +14,18 @@ function nxHttpRequest(method, url, body, done, headers) {
       if (rows !== undefined) return rows;
       if (this.status < 200n || this.status >= 300n) return null;
       rows = null;
+      // Count/text-only programs do not link the numeric token reader.
+      const capture = typeof nxHttpNumberSource === "function" ? nxHttpNumberSource : undefined;
       try {
-        // Count/text-only programs do not link the numeric token reader.
-        const capture = typeof nxHttpNumberSource === "function" ? nxHttpNumberSource : undefined;
-        const value = JSON.parse(this.raw, capture);
-        const items = Array.isArray(value) ? value : [value];
-        if (items.every(r => r && typeof r === "object" && !Array.isArray(r))) rows = items;
+        if (capture) rows = nxHttpInternRows(this.raw);
+        if (!rows) {
+          const value = JSON.parse(this.raw, capture);
+          const items = Array.isArray(value) ? value : [value];
+          if (items.every(r => r && typeof r === "object" && !Array.isArray(r))) rows = items;
+        }
       } catch { /* Malformed JSON retains the HTTP status. */ }
+      // This is the one synchronous callback currently reading fields.
+      if (capture && rows) nxHttpRequest.reading = {ticket, rows};
       return rows;
     }
   };
@@ -34,8 +39,12 @@ function nxHttpRequest(method, url, body, done, headers) {
       if (index >= 0) owner.off.splice(index, 1);
     }
   }
+  function forget() {
+    if (nxHttpRequest.reading?.ticket === ticket) nxHttpRequest.reading = undefined;
+    return pending.delete(ticket);
+  }
   function cancel() {
-    if (!pending.delete(ticket)) return;
+    if (!forget()) return;
     release();
     controller.abort();
   }
@@ -62,7 +71,7 @@ function nxHttpRequest(method, url, body, done, headers) {
         try { done.invoke(); } finally { owner.invalidate?.(); }
       }
     } finally {
-      pending.delete(ticket);
+      forget();
     }
   }
   queueMicrotask(() => { if (pending.has(ticket)) send(); });

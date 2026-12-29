@@ -199,7 +199,10 @@ class FunctionEmitter {
       }
       if (decoding) {
         failures = failures + "i32 -13, label %invalidList ";
-        ir = ir + "invalidList: " + this.failure("13", threads);
+        // Keep the internal tag until worker failures have been merged.
+        ir = ir + "invalidList: ";
+        if (threads) { ir = ir + this.failure("-13", true); }
+        else { ir = ir + "call void @naxus_report_type_error() br label %cleanup "; }
         caught = caught + ", [ 1, %invalidList ]";
       }
       if (foreignFailure) {
@@ -225,7 +228,14 @@ class FunctionEmitter {
       if (threads) {
         // All live scopes have now merged their jobs, innermost first.
         ir = ir + "%selected = load i32, ptr %thread.state %clean = icmp eq i32 %selected, 0 br i1 %clean, label %finished, label %report ";
-        ir = ir + "report: call void @naxus_report_error(i32 %selected) call void @discard.worker(ptr %thread.state) ret i32 1 finished: ";
+        ir = ir + "report: ";
+        if (decoding) {
+          ir = ir + "%listError = icmp eq i32 %selected, -13 br i1 %listError, label %reportType, label %reportOther ";
+          ir = ir + "reportType: call void @naxus_report_type_error() br label %discardFailure reportOther: ";
+        }
+        ir = ir + "call void @naxus_report_error(i32 %selected) ";
+        if (decoding) { ir = ir + "br label %discardFailure discardFailure: "; }
+        ir = ir + "call void @discard.worker(ptr %thread.state) ret i32 1 finished: ";
       }
       ir = ir + "ret i32 %status }";
     } else { ir = ir + "ret i32 %exit }"; }

@@ -108,6 +108,7 @@ class ModuleHeader {
     }
     if (decoding) {
       header = header + this.json.declarations();
+      header = header + "declare void @naxus_report_type_error() ";
       if (strings == false) { header = header + "declare i64 @strlen(ptr) "; }
     }
     if (floatInt) { header = header + "declare i64 @llvm.fptosi.sat.i64.f32(float) "; }

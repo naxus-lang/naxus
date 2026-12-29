@@ -11,8 +11,7 @@ void naxus_report_error(int code) {
         return;
     }
 #endif
-    const char *cause = code == 13 ? "TypeError" :
-                        code == 10 ? "CIntegerRangeError" :
+    const char *cause = code == 10 ? "CIntegerRangeError" :
                         code == 9 ? "InvalidCStringError" :
                         code == 8 ? "AllocationSizeError" :
                         code == 6 ? "PoolCapacityError" :
@@ -22,6 +21,11 @@ void naxus_report_error(int code) {
                         code == 2 ? "after failed" :
                         code == 3 ? "lifecycle open failed" : "unhandled error";
     fprintf(stderr, "naxus: %s\n", cause);
+}
+
+// Codes from 11 identify user exceptions. Negative reports belong to async I/O.
+void naxus_report_type_error(void) {
+    fputs("naxus: TypeError\n", stderr);
 }
 
 void naxus_print_string(const NaxusString *s) {

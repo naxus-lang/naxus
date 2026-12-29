@@ -38,7 +38,43 @@ GOOD = '[{"name":"first","n":7}]'
 BAD = ('[{"name":"first","n":7},null]', '[{"name":"bad","n":1.25}]', '[')
 
 
+def check_reports(work, sdk):
+    # Rust and worker exceptions start at 11. TruncatedSample in the Rust
+    # PCM example is 13, and negative reports already belong to async I/O.
+    probe = work / "reports.c"
+    probe.write_text("""void naxus_report_error(int);
+int main(void) {
+    naxus_report_error(11);
+    naxus_report_error(13);
+    naxus_report_error(14);
+    naxus_report_error(-13);
+    return 0;
+}
+""")
+    generic = "naxus: unhandled error\n"
+    for profile, opt in LIST["PROFILES"]:
+        for events in (False, True):
+            app = work / "reports"
+            run(work, "clang", opt, *(["-DNX_ASYNC_EVENTS"] if events else []),
+                probe, sdk / "runtime/naxus_console.c", "-o", app)
+            result = run(work, app)
+            expected = generic * 3 + ("naxus: AsyncIoError\n" if events else generic)
+            assert result.stdout == "" and result.stderr == expected, result
+        source = LIST["ROOT"] / "examples/io/pcm/main.nx"
+        out = work / (profile + "-pcm")
+        run(work, sdk / "bin/naxus-compiler", "build", source, sdk, out,
+            *(["--release"] if profile == "release" else []))
+        (work / "audio.pcm").write_bytes(b"\x01")
+        result = run(work, out / "naxus", ok=False)
+        assert result.stdout == "" and result.stderr == generic, result
+        (work / "audio.pcm").write_bytes(b"\x00\x80\x01\x00\xff\x7f")
+        result = run(work, out / "naxus")
+        assert result.stdout == "3\n32768\n" and result.stderr == "", result
+        print(profile, "user and async reports, truncated and valid PCM passed")
+
+
 def check(work, sdk):
+    check_reports(work, sdk)
     LIST["BASE"]["project"](work, "native")
     (work / "item.nx").write_text("struct Item { name: string; n: int; }")
     # pop() on an owning row is already rejected before code generation.
@@ -77,6 +113,26 @@ class App {
                     assert result.stdout == "bad\n8\n", result
                     assert result.stderr.startswith("naxus: TypeError\n") and result.stderr.endswith(cleanup), result
         print(profile, "empty, failed, valid, reuse and 15 invalid list operations passed with ASan")
+    # A program with workers chooses the error after cleanup and joining.
+    (work / "detail.nx").write_text("struct Detail { code: int; }")
+    threaded = "import { Detail } from './detail.nx';\n" + ENTRY
+    (work / "main.nx").write_text(threaded.replace("let rows =", """if (args[1] == "worker") {
+      Thread.scope(scope => { scope.spawn(() => { throw new Detail { code: 7 }; }); });
+    }
+    Thread.scope(scope => {
+      let job = scope.spawn(() => { return 7; });
+      console.log(job.join());
+    });
+    let rows ="""))
+    for profile, _ in LIST["PROFILES"]:
+        exe, ir = LIST["build"](work, sdk, profile, "threaded")
+        assert "@discard.worker" in ir
+        result = run(work, exe, GOOD, "worker", ok=False)
+        assert result.stdout == "" and result.stderr == "naxus: unhandled error\n", result
+        for op in ("length", "parameter"):
+            result = run(work, exe, BAD[0], op, ok=False)
+            assert result.stdout == "7\nbad\n8\n" and result.stderr == "naxus: TypeError\n", result
+        print(profile, "worker exception, direct and propagated list errors passed")
 
 
 if __name__ == "__main__":

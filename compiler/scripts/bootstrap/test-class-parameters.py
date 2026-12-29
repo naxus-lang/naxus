@@ -25,13 +25,13 @@ def verify(sdk, root, target):
     inspector = root / "inspector.nx"
     check = inspector.read_text()
 
-    def execute(expected):
-        run(root, cli, "check")
+    def execute(expected, folder=root):
+        run(folder, cli, "check")
         for profile in ("debug", "release"):
-            run(root, cli, "build", *(["--release"] if profile == "release" else []))
-            out = root / "out" / profile
+            run(folder, cli, "build", *(["--release"] if profile == "release" else []))
+            out = folder / "out" / profile
             command = ["node", out / "main.mjs"] if target == "js" else [out / "receivers"]
-            assert run(root, *command).splitlines() == expected
+            assert run(folder, *command).splitlines() == expected
 
     execute(["dirty", "clean"])
     page.write_text(source.replace("return false;", "return super.clean();"))
@@ -75,18 +75,31 @@ def verify(sdk, root, target):
     editor.write_text(original.replace("implements Editable {", "implements Editable { save(): boolean { return false; }"))
     inspector.write_text(check.replace("Editable", "Readable").replace("editable.nx", "readable.nx"))
     execute(["dirty", "clean"])
+    (root / "writable.nx").write_text("interface Writable { clean(value: int): boolean; }")
+    for args in (("check",), ("editor", root / "main.nx", "diagnostics", "0")):
+        assert "conflicting interface method clean" in run(root, cli, *args, status=1)
     contract.write_text(declared)
     editor.write_text(original)
     inspector.write_text(check)
     page.write_text(source)
+    observer = "class Inspector { private events = new Subject<int>(); hold(page: Editable): void { "
     for file, old, new, reason in (
         (page, " implements Editable", "", "Object:Editable"),
         (page, "override ", "", "expected override clean"),
         (page, " extends BasePage", "", "no base method to override"),
         (page, "override clean", "private override clean", "expected public method"),
+        (page, "override clean()", "override clean(value: int)", "override signature mismatch clean"),
         (inspector, "class Inspector {", "class Inspector { constructor(private e: Editable) {}", "DI"),
         (inspector, "page.clean()", "page.changePassword()", "unresolved method"),
         (inspector, "return page.clean();", "let xs = new List<Editable> {}; return page.clean();", "list"),
+        (inspector, "class Inspector {", "class Inspector { private kept: Editable;", "unsupported service field"),
+        (inspector, "class Inspector {", "class Inspector { leak(page: Editable): Editable { return page; }",
+         "unsupported result Editable"),
+        (inspector, "class Inspector {", "class Inspector { async launch(page: Editable): Future<int> { return 0; }",
+         "unsupported parameter Editable"),
+        (inspector, "class Inspector {", observer + "this.events.subscribe(page, n => page.clean()); }", "expected this"),
+        (inspector, "class Inspector {", observer + "this.events.subscribe(this, n => this.verify(page)); }",
+         "undefined variable page"),
     ):
         before = file.read_text()
         assert old in before
@@ -97,7 +110,65 @@ def verify(sdk, root, target):
             assert reason in output, (args, new, output)
         file.write_text(before)
     assert inspector.read_text() == check
+    # Rename the whole chain, including both backends' selected operations.
+    # A router or a particular user-defined class must never be required.
+    relocated = root.with_name(target + "-shipment")
+    relocated.mkdir()
+    shutil.copyfile(root / "naxus.toml", relocated / "naxus.toml")
+    for path in FIXTURE.glob("*.nx"):
+        code = path.read_text()
+        name = path.name
+        for old, new in (("inspector.nx", "dispatch-gate.nx"), ("editable.nx", "shippable.nx"),
+                         ("security.nx", "parcel.nx"), ("editor.nx", "crate.nx"), ("base-page.nx", "container.nx")):
+            name = name.replace(old, new)
+            code = code.replace(old, new)
+        for old, new in (("Inspector", "DispatchGate"), ("Editable", "Shippable"),
+                         ("Security", "Parcel"), ("Editor", "Crate"), ("BasePage", "Container"),
+                         ("check(", "approveShipment("), ("verify(", "review("), ("clean(", "ready(")):
+            code = code.replace(old, new)
+        (relocated / name).write_text(code)
+    execute(["dirty", "clean"], relocated)
+    dependency_direction(sdk, root)
     print(target, "dynamic receiver, super, inherited implementation and diagnostics passed")
+
+
+def dependency_direction(sdk, root):
+    entry = root / "main.nx"
+    owner = root / "collector.nx"
+    cli = sdk / "bin/naxus"
+    source = """import { Collector } from './collector.nx';
+class App {
+  run() {
+    let local = new Collector { total: 1 };
+    console.log(local.count());
+    return 0.0;
+  }
+}
+"""
+    entry.write_text(source)
+    collector = "object Collector { private total: int; %s count(): int { return this.total; } }"
+    owner.write_text(collector % "")
+    run(root, cli, "check")
+    for exported, file, use in (
+            ("Security", "security", "private page: Port;"),
+            ("Security", "security", "private pages: List<Port>;"),
+            ("Security", "security", "read(page: Port): boolean { return page.clean(); }"),
+            ("Security", "security", "read(): Port { throw new Port {}; }"),
+            ("Security", "security", "read(): void { let list = new List<Port> {}; }"),
+            ("Security", "security", "read(): void { let feed = new Subject<Port>(); }"),
+            ("Editable", "editable", "read(page: Port): boolean { return page.clean(); }"),
+            ("Editable", "editable", "private feed: Observable<Port>;")):
+        owner.write_text(f"import {{ {exported} as Port }} from './{file}.nx';\n" + collector % use)
+        reason = "object cannot depend on class or interface " + exported
+        diagnostics = run(root, cli, "check", status=1)
+        assert reason in diagnostics and str(owner) in diagnostics, (use, diagnostics)
+        for command in (("build",), ("build", "--release")):
+            assert reason in run(root, cli, *command, status=1), use
+        for binary in ("naxus", "naxus-editor"):
+            report = run(root, sdk / "bin" / binary, "editor", entry, "diagnostics", "0", status=1)
+            assert reason in report and str(owner) in report, (use, report)
+    owner.write_text(collector % "")
+    run(root, cli, "check")
 
 
 if __name__ == "__main__":

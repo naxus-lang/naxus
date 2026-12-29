@@ -1,0 +1,8 @@
+import { EntryBox } from './entry-box.nx';
+class Catalog {
+  private left: EntryBox = new EntryBox {};
+  private right: EntryBox = new EntryBox {};
+  add(): void { this.left.add(); }
+  size(): int { return this.left.count(); }
+  other(): int { return this.right.count(); }
+}

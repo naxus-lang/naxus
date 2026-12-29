@@ -1,3 +1,4 @@
+import { ServiceObject } from './service-object.nx';
 import { JsBinding } from './calls/js-binding.nx';
 import { ScalarBodies } from './scalar-bodies.nx';
 import { CheckedBodies } from './checked-bodies.nx';
@@ -37,7 +38,7 @@ class ObjectMethods {
       if (ctor.kind == NodeKind.Constructor) {
         let signatures = new SignatureIndex {
           jobLimit: 0, plans: new List<MethodJob> {}, code: new List<int> {}, records: new List<MethodLoad> {},
-          starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
+          starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}, owned: new List<ServiceObject> {}
         };
         let scratch = new List<CheckedValue> {};
         for (let p = ctor.left; p >= 0; p = graph.nodeAt(0, p).left) {
@@ -226,6 +227,17 @@ class ObjectMethods {
       }
     }
     members.add(new Member { owner: owner, name: "execute", typeName: "dispatch", position: file });
+    return true;
+  }
+
+  serviceObjects(graph: SourceGraph, signatures: SignatureIndex, cache: CheckedBodies, members: List<Member>, values: List<CheckedValue>): boolean {
+    for (let i = 0; i < signatures.ownedCount(); i = i + 1) {
+      let field = signatures.ownedAt(i);
+      let ty = values[field.slot].typeName;
+      if (this.hasOwner(members, ty) == false) {
+        if (this.read(graph, signatures, cache, field.target, ty, members, values) == false) { return false; }
+      }
+    }
     return true;
   }
 
@@ -462,7 +474,7 @@ class ObjectMethods {
           if (attr.left < 0) { return this.reject(graph, id, 0, "missing scope type"); }
           let args = nodes[attr.left].left;
           if (args < 0) { return this.reject(graph, id, 0, "missing scope"); }
-          requestScope = this.bindings.word(source, tokens, nodes[nodes[args].right]);
+          requestScope = graph.symbol(id, this.bindings.word(source, tokens, nodes[nodes[args].right]));
           members.add(new Member { owner: "scope", name: owner, typeName: requestScope, position: id });
           root = nodes[root].right;
         }
@@ -530,7 +542,7 @@ class ObjectMethods {
         if (this.properties.injections(graph, id, source, tokens, nodes, item, fields, dependencies) == false) { return false; }
       }
       if (item.kind == NodeKind.Property) {
-        kind = this.properties.property(graph, id, owner, source, tokens, nodes, item, fields, members, dependencies, service, requestScope, values);
+        kind = this.properties.property(graph, id, owner, source, tokens, nodes, item, fields, members, dependencies, service, requestScope, values, signatures);
         if (kind == "") { return false; }
       }
       let method = item.kind == NodeKind.Method;

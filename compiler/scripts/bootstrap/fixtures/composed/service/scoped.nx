@@ -1,0 +1,20 @@
+import { Catalog } from './catalog.nx';
+import { AppScope } from '@naxus/di/app-scope';
+import { LocalScope } from './local-scope.nx';
+class App {
+  constructor(private session: AppScope) {}
+  run() {
+    this.session.withScope<LocalScope>(outer => {
+      outer.resolve<Catalog>().add();
+      this.session.withScope<LocalScope>(inner => {
+        console.log(inner.resolve<Catalog>().size());
+        inner.resolve<Catalog>().add();
+        inner.resolve<Catalog>().add();
+        console.log(inner.resolve<Catalog>().size());
+      });
+      console.log(outer.resolve<Catalog>().size());
+      console.log(outer.resolve<Catalog>().other());
+    });
+    return 0.0;
+  }
+}

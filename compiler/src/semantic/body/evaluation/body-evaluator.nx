@@ -1,3 +1,4 @@
+import { ServiceObject } from '../service-object.nx';
 import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
 import { MethodSelection } from '../calls/method-selection.nx';
 import { BlockAction } from '../statements/block-action.nx';
@@ -124,6 +125,7 @@ object BodyEvaluator {
   private request: EvaluationRequest;
   private stack: ExpressionStack;
   private owner: string;
+  private owned: List<ServiceObject>;
   private table: MemberTable;
   private state: MethodState;
   private operators: BodyOperators;
@@ -138,7 +140,37 @@ object BodyEvaluator {
     return this.operators.emit(out, kind, op, a, b);
   }
 
+  // An application service borrows its field from the entry frame. A nested
+  // scope owns a separate allocation until notifications have stopped.
+  serviceFields(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, scope: int, allocations: List<int>, out: List<CheckedValue>): boolean {
+    for (let i = 0; i < this.owned.length(); i = i + 1) {
+      let field = this.owned[i];
+      let matches = field.scope == "";
+      if (scope >= 0) { matches = out[scope].typeName == "Scope:" + field.scope; }
+      if (matches) {
+        let value = this.construct(nodes, syntax, members, field.expression, out);
+        if (value < 0) { return false; }
+        let slot = field.slot;
+        let kind = out[slot].typeName;
+        if (out[value].typeName != kind) {
+          syntax.fail(nodes, field.expression, "owned object type mismatch");
+          return false;
+        }
+        if (scope >= 0) {
+          allocations.add(value);
+          slot = this.operators.emit(out, kind, "object address", scope, out[slot].right);
+        }
+        this.operators.emit(out, kind, "store", slot, value);
+      }
+    }
+    return true;
+  }
+
   enter(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, out: List<CheckedValue>): int {
+    if (this.owned.length() > 0) {
+      let allocations = new List<int> {};
+      if (this.serviceFields(nodes, syntax, members, -1, allocations, out) == false) { return -1; }
+    }
     if (this.state.hooks("before", nodes, syntax, this.table, members, this.operators, out) < 0) { return -1; }
     return this.state.lifecycle("open", nodes, syntax, this.table, members, this.operators, out);
   }
@@ -261,9 +293,22 @@ object BodyEvaluator {
     let region = new RegionScope { index: index, kind: "Arena", args: -1, region: -1 };
     let plan = new ScopePlan { index: index, service: service, saved: -1, slot: -1, frame: frame, region: region };
     let value = -1;
+    let allocations = new List<int> {};
     for (; true;) {
       let step = plan.next(action, value, this.request, this.owner, nodes, syntax, this.scope, this.table, members, this.operators, out);
-      if (step.action == EvaluationAction.Complete) { return step.index; }
+      if (step.action == EvaluationAction.Complete) {
+        if (step.index < 0) { return -1; }
+        for (let i = allocations.length() - 1; i >= 0; i = i - 1) {
+          this.operators.emit(out, "void", "release owned object", allocations[i], -1);
+        }
+        return step.index;
+      }
+      if (service >= 0) {
+        if (step.action == EvaluationAction.Block) {
+          let slot = out.length() - 1;
+          if (this.serviceFields(nodes, syntax, members, slot, allocations, out) == false) { return -1; }
+        }
+      }
       value = this.evaluate(nodes, syntax, members, step, out);
       if (value < 0) { if (step.action != EvaluationAction.Block) { return -1; } }
     }

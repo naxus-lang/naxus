@@ -22,6 +22,25 @@ class ClassContracts {
     return false;
   }
 
+  // Check the resolved import once. The same restriction applies to an
+  // alias in a field, a type argument, a callback and a local declaration.
+  objectImports(g: SourceGraph, file: int): boolean {
+    for (let i = g.firstImport(file); i >= 0; i = g.nextImport(i)) {
+      let edge = g.edge(i);
+      if (edge.target >= 0) {
+        let declaration = this.root(g, edge.target);
+        let kind = g.nodeAt(edge.target, declaration).kind;
+        let invalid = kind == NodeKind.Class;
+        if (kind == NodeKind.Interface) { invalid = true; }
+        if (invalid) {
+          this.diagnostics.range(g, file, edge.start, edge.end, "object cannot depend on class or interface " + g.wordAt(edge.target, declaration));
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
   signature(g: SourceGraph, f: int, method: int): string {
     let sig = g.nodeAt(f, g.nodeAt(f, method).left);
     if (sig.kind != NodeKind.Signature) { return ""; }

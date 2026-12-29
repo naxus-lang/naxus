@@ -24,7 +24,7 @@ class ScopeDependencies {
         if (attr.left < 0) { return ""; }
         let args = nodes[attr.left].left;
         if (args < 0) { return ""; }
-        return this.handlers.word(source, tokens, nodes[nodes[args].right]);
+        return graph.symbol(file, this.handlers.word(source, tokens, nodes[nodes[args].right]));
       }
     }
     return "";
@@ -37,6 +37,9 @@ class ScopeDependencies {
     let hierarchy = false;
     for (let f = 0; f < graph.size(); f = f + 1) {
       let decl = graph.nodeAt(f, this.contracts.root(graph, f));
+      if (decl.kind == NodeKind.Object) {
+        if (this.contracts.objectImports(graph, f) == false) { return false; }
+      }
       let check = decl.kind == NodeKind.Interface;
       if (decl.kind == NodeKind.Class) {
         for (let p = decl.left; p >= 0; p = graph.nodeAt(f, p).left) {

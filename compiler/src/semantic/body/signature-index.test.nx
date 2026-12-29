@@ -1,3 +1,4 @@
+import { ServiceObject } from './service-object.nx';
 import { Test, Expect } from '@naxus/test';
 import { SignatureIndex } from './signature-index.nx';
 import { MethodJob } from './evaluation/method-job.nx';
@@ -13,7 +14,7 @@ class SignatureIndexTest {
     jobs.add(new MethodJob { cursor: 0, depth: 0, opcode: 0, arithmetic: 0, file: 1, method: 40, first: 12, offset: 0, parameters: -1, end: 60, result: 1, validationEnd: 0, firstLoad: 0, endLoad: 0 });
     let table = new SignatureIndex {
       jobLimit: 16,
-      plans: jobs, code: new List<int> {}, records: new List<MethodLoad> {}, starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
+      plans: jobs, code: new List<int> {}, records: new List<MethodLoad> {}, starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}, owned: new List<ServiceObject> {}
     };
     Expect.equal(table.find(0, 70, "int"), 0);
     Expect.equal(table.find(0, 40, "boolean"), 1);
@@ -32,7 +33,7 @@ class SignatureIndexTest {
     let table = new SignatureIndex {
       jobLimit: 16,
       plans: new List<MethodJob> {}, code: new List<int> {}, records: records,
-      starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
+      starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}, owned: new List<ServiceObject> {}
     };
     let first = new MethodJob { cursor: 0, depth: 0, opcode: 0, arithmetic: 0, file: 0, method: 30, first: 1, offset: 0, parameters: 1,
       end: 20, result: 1, validationEnd: 5, firstLoad: 0, endLoad: 1 };

@@ -1,0 +1,12 @@
+object EntryBox {
+  private words: List<string> = new List<string> { "one" };
+  private labels: List<string> = new List<string> { "first" };
+  add(): void {
+    this.words.add("more");
+    this.labels.add("next");
+  }
+  count(): int {
+    if (this.words.length() != this.labels.length()) { return 0; }
+    return this.words.length();
+  }
+}

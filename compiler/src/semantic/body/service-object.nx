@@ -1,0 +1,9 @@
+// The expression is in the declaring file until the entry body imports it.
+// The slot identifies the service field independently of its spelling.
+struct ServiceObject {
+  file: int;
+  target: int;
+  scope: string;
+  expression: int;
+  slot: int;
+}

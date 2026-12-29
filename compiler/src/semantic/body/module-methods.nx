@@ -1,3 +1,4 @@
+import { ServiceObject } from './service-object.nx';
 import { NativeBindings } from './native-bindings.nx';
 import { Diagnostic } from '../../diagnostic/diagnostic.nx';
 import { ObjectMethods } from './object-methods.nx';
@@ -43,7 +44,7 @@ class ModuleMethods {
     if (g.nodeAt(file, root).kind != NodeKind.Class) { return false; }
     let signatures = new SignatureIndex {
       jobLimit: 0, plans: new List<MethodJob> {}, code: new List<int> {}, records: new List<MethodLoad> {},
-      starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
+      starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}, owned: new List<ServiceObject> {}
     };
     let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
     let members = new List<Member> {};
@@ -53,7 +54,7 @@ class ModuleMethods {
   check(g: SourceGraph, packages: string, edges: List<int>, exports: List<string>, values: List<CheckedValue>): boolean {
     let signatures = new SignatureIndex {
       jobLimit: 0, plans: new List<MethodJob> {}, code: new List<int> {}, records: new List<MethodLoad> {},
-      starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
+      starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}, owned: new List<ServiceObject> {}
     };
     let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
     if (this.objects.jsonReader(g, signatures, cache, values) == false) { return false; }
@@ -74,7 +75,7 @@ class ModuleMethods {
   complete(g: SourceGraph, packages: string, cache: CheckedBodies, masks: List<int>): boolean {
     let signatures = new SignatureIndex {
       jobLimit: 0, plans: new List<MethodJob> {}, code: new List<int> {}, records: new List<MethodLoad> {},
-      starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
+      starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}, owned: new List<ServiceObject> {}
     };
     let scratch = new List<CheckedValue> {};
     for (let i = 0; i < g.publicationCount(); i = i + 1) {

@@ -286,6 +286,10 @@ class InstructionEmitter {
     else { id = this.format.id(index); }
     let assign = name + " = ";
     if (op.startsWith("c:")) { return this.foreign.call(values, index, operands, rows); }
+    if (op == "release owned object") {
+      let allocation = this.format.id(v.left);
+      return "store ptr null, ptr %owned" + allocation + " " + this.cleanup.dropObject(dropFields, values[v.left].typeName, operands[v.left]);
+    }
     if (op == "transfer") {
       let slot = "%owned";
       if (v.typeName.startsWith("Map:")) { slot = "%map"; }

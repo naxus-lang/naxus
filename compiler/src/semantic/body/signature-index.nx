@@ -1,3 +1,4 @@
+import { ServiceObject } from './service-object.nx';
 import { MethodJob } from './evaluation/method-job.nx';
 import { MethodLoad } from './evaluation/method-load.nx';
 import { Member } from './member.nx';
@@ -13,6 +14,11 @@ object SignatureIndex {
   private starts: List<int>;
   private ends: List<int>;
   private entries: List<Member>;
+  private owned: List<ServiceObject>;
+
+  own(field: ServiceObject): void { this.owned.add(field); }
+  ownedCount(): int { return this.owned.length(); }
+  ownedAt(index: int): ServiceObject { return this.owned[index]; }
 
   expansionLimit(): int { return this.jobLimit; }
 

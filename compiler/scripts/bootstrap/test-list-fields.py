@@ -181,6 +181,67 @@ def diagnose(folder, cli, expected):
     assert all(m == messages[0] for m in messages), messages
 
 
+def service_fields(folder, sdk):
+    cli = sdk / "bin/naxus"
+    case = folder / "service"
+    shutil.copytree(Path(__file__).parent / "fixtures/composed/service", case)
+    manifest = case / "naxus.toml"
+    catalog = case / "catalog.nx"
+    source = catalog.read_text()
+    for target in ("js", "native"):
+        manifest.write_text('name="probe"\nversion="1"\ntype="application"\n'
+                            f'entry="main.nx"\ntarget="{target}"\n')
+        build(case, cli, target, "2\n1\n")
+        diagnose(case, cli, None)
+        for initializer, reason in [
+            ("", "expected owned object initializer"),
+            (" = this.create()", "unsupported owned object initializer"),
+            (" = new List<string>()", "unsupported owned object initializer"),
+        ]:
+            catalog.write_text(source.replace(" = new EntryBox {}", initializer, 1))
+            diagnose(case, cli, reason)
+        for method, reason in [
+            ("steal(): EntryBox { return this.left; }", "cannot return borrowed object"),
+            ("copy(): void { let box = this.left; box.add(); }", "cannot move borrowed field"),
+            ("copy(): void { this.left = this.right; }", "unsupported collection assignment"),
+        ]:
+            catalog.write_text(source.replace("class Catalog {", "class Catalog { " + method))
+            diagnose(case, cli, reason)
+        # Forwarded private fields still resolve in their declaring file.
+        (case / "base-catalog.nx").write_text(
+            source.replace("Catalog", "BaseCatalog").replace("EntryBox", "Bucket")
+                  .replace("import { Bucket }", "import { EntryBox as Bucket }"))
+        catalog.write_text("import { BaseCatalog } from './base-catalog.nx';\nclass Catalog extends BaseCatalog {}")
+        build(case, cli, target, "2\n1\n")
+        diagnose(case, cli, None)
+        catalog.write_text(source)
+    tracked(case, sdk, "2\n1\n", inject=True)
+
+    # The inner request starts with fresh lists. Closing it keeps the
+    # outer request's two fields alive and independent until its own exit.
+    (case / "main.nx").write_text((case / "scoped.nx").read_text())
+    catalog.write_text("import { Scoped } from '@naxus/di/scoped';\n"
+                       "import { LocalScope } from './local-scope.nx';\n" +
+                       source.replace("class Catalog", "@Scoped(LocalScope)\nclass Catalog"))
+    build(case, cli, "native", "1\n3\n2\n1\n")
+    diagnose(case, cli, None)
+    tracked(case, sdk, "1\n3\n2\n1\n", inject=True)
+    # Equivalent names on a base and derived class identify one scope.
+    (case / "base-catalog.nx").write_text(catalog.read_text().replace("class Catalog", "class BaseCatalog"))
+    service = """import { Scoped } from '@naxus/di/scoped';
+import { LocalScope as Nearby } from './local-scope.nx';
+import { BaseCatalog } from './base-catalog.nx';
+@Scoped(Nearby)
+class Catalog extends BaseCatalog {}
+"""
+    catalog.write_text(service)
+    build(case, cli, "native", "1\n3\n2\n1\n")
+    diagnose(case, cli, None)
+    (case / "other-scope.nx").write_text("class OtherScope {}")
+    catalog.write_text(service.replace("LocalScope as", "OtherScope as").replace("local-scope", "other-scope"))
+    diagnose(case, cli, "cannot change inherited DI scope")
+
+
 def composed(folder, sdk):
     cli = sdk / "bin/naxus"
     fixtures = Path(__file__).parent / "fixtures/composed"
@@ -360,6 +421,7 @@ if __name__ == "__main__":
         with TemporaryDirectory() as temp:
             folder = Path(temp).resolve()
             if target == "native":
+                service_fields(folder, sdk)
                 composed(folder, sdk)
             positive(folder, sdk, target)
             bounds(folder, sdk / "bin/naxus", target)

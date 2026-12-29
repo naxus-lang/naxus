@@ -20,6 +20,16 @@ def dependencies(files, entry):
 
 
 def check(files):
+    # A normal parameter is checked by its declaration and dispatched from
+    # the passed operand. Application and framework names are not contracts.
+    receivers = "\n".join(source for path, source in files.items()
+                          if path.startswith(("semantic/body/", "semantic/di/")))
+    assert not re.search(r'"[^"\n]*\b(Security|BasePage|Editable|Inspector|canDeactivate|canLeave|'
+                         r'approveShipment|DispatchGate|Tally|Scorer|IoStatus)\b[^"\n]*"', receivers), "receiver name exception"
+    contracts = files["semantic/di/class-contracts.nx"]
+    assert "g.edge(i)" in contracts and "this.root(g, edge.target)" in contracts, "resolved dependency"
+    assert "this.contracts.objectImports(" in files["semantic/di/scope-dependencies.nx"], "object dependency"
+    assert "dispatch.bind(" in files["semantic/body/method-body.nx"], "receiver dispatch"
     entry = "driver/analysis-policy.nx"
     front = files["driver/front-end.nx"]
     policy = files[entry]
@@ -92,6 +102,11 @@ if __name__ == "__main__":
     check(files)
     print("single request plan and independent module publication verified")
     for name, old, new, reason in [
+        ("semantic/body/class-dispatch.nx", 'let via = "$via";',
+         'if (symbol == "approveShipment") { return; } let via = "$via";', "receiver name exception"),
+        ("semantic/di/scope-dependencies.nx", "this.contracts.objectImports(", "this.skip(", "object dependency"),
+        ("semantic/body/method-body.nx", "dispatch.begin(", 'if (name == "Security") { return -1; } dispatch.begin(',
+         "receiver name exception"),
         ("codegen/js/js-types.nx", "class JsTypes", "import { JsText } from './js-text.nx'; class JsTypes",
          "emitter dependency"),
         ("codegen/js/js-checks.nx", "text:substring", "text:unknown", "text coverage"),

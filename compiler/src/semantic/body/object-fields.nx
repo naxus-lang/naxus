@@ -1,3 +1,5 @@
+import { ServiceObject } from './service-object.nx';
+import { SignatureIndex } from './signature-index.nx';
 import { IntegerLiteral } from '../types/integer-literal.nx';
 import { IntegerConstraints } from '../types/integer-constraints.nx';
 import { IntegerUse } from '../types/integer-use.nx';
@@ -112,7 +114,7 @@ class ObjectFields {
     return false;
   }
 
-  property(graph: SourceGraph, id: int, owner: string, source: string, tokens: List<Token>, nodes: List<Node>, item: Node, fields: List<Member>, members: List<Member>, dependencies: List<int>, service: boolean, requestScope: string, values: List<CheckedValue>): string {
+  property(graph: SourceGraph, id: int, owner: string, source: string, tokens: List<Token>, nodes: List<Node>, item: Node, fields: List<Member>, members: List<Member>, dependencies: List<int>, service: boolean, requestScope: string, values: List<CheckedValue>, signatures: SignatureIndex): string {
     let kind = graph.symbol(id, this.bindings.typeName(source, tokens, nodes, item.left));
     if (service == false) {
       let name = this.bindings.word(source, tokens, item);
@@ -131,10 +133,19 @@ class ObjectFields {
       }
     }
     let component = graph.component(id);
-    if (component) {
+    let childFile = -1;
+    if (service) {
       let target = graph.importedFile(id, kind);
       if (target >= 0) {
-        if (graph.nodeAt(target, graph.declarationRoot(target)).kind == NodeKind.Object) { kind = "Object:" + kind; }
+        if (graph.nodeAt(target, graph.declarationRoot(target)).kind == NodeKind.Object) {
+          if (item.right < 0) { this.reject(graph, id, tokens[item.token].start, "expected owned object initializer"); return ""; }
+          if (this.defaults.valid(graph, id, item.right, kind) == false) {
+            this.reject(graph, id, tokens[item.token].start, "unsupported owned object initializer");
+            return "";
+          }
+          childFile = target;
+          kind = "Object:" + kind;
+        }
       }
     }
     if (graph.isState(id)) { component = true; }
@@ -146,16 +157,21 @@ class ObjectFields {
             return "";
           }
         }
-        if (item.right >= 0) {
-          let init = nodes[item.right];
-          if (init.kind != NodeKind.NewCall) { this.reject(graph, id, 0, "unsupported service initializer"); return ""; }
-          if (this.bindings.typeName(source, tokens, nodes, init.left) != "Observable:int") { this.reject(graph, id, 0, "expected subject"); return ""; }
-          if (init.right >= 0) { this.reject(graph, id, 0, "unexpected arguments"); return ""; }
-          kind = "Observable:int";
-        }
-        if (kind != "Observable:int") {
-          if (kind != "int") {
-            if (kind != "double") { this.reject(graph, id, tokens[item.token].start, "unsupported service field"); return ""; }
+        if (childFile >= 0) {
+          fields.add(new Member { owner: "service:field", name: "", typeName: kind, position: childFile });
+          dependencies.add(fields.length() - 1);
+        } else {
+          if (item.right >= 0) {
+            let init = nodes[item.right];
+            if (init.kind != NodeKind.NewCall) { this.reject(graph, id, 0, "unsupported service initializer"); return ""; }
+            if (this.bindings.typeName(source, tokens, nodes, init.left) != "Observable:int") { this.reject(graph, id, 0, "expected subject"); return ""; }
+            if (init.right >= 0) { this.reject(graph, id, 0, "unexpected arguments"); return ""; }
+            kind = "Observable:int";
+          }
+          if (kind != "Observable:int") {
+            if (kind != "int") {
+              if (kind != "double") { this.reject(graph, id, tokens[item.token].start, "unsupported service field"); return ""; }
+            }
           }
         }
       }
@@ -194,6 +210,11 @@ class ObjectFields {
           return "";
         }
         values.add(new CheckedValue { binary: BinaryOp.None, typeName: kind, op: marker, left: initial, right: offset });
+        if (component == false) {
+          if (childFile >= 0) {
+            signatures.own(new ServiceObject { file: id, target: childFile, scope: requestScope, expression: item.right, slot: slot });
+          }
+        }
       }
       let state = new Member { owner: "state:" + owner, name: key, typeName: kind, position: slot };
       fields.add(state);
@@ -208,6 +229,7 @@ class ObjectFields {
       }
     }
     if (component) { return kind; }
+    if (childFile >= 0) { return kind; }
     let supported = false;
     if (kind == "Observable:int") { supported = true; }
     if (kind == "int") { supported = true; }

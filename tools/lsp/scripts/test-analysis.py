@@ -171,15 +171,17 @@ def isolation(sdk, root):
           "public type availability, diagnostics and reopen OK")
 
 
-def check(sdk, file, valid=True):
+UNAVAILABLE = "@Available: unavailable dependency Cli -> @naxus/http/HttpServer"
+
+
+def check(sdk, file, denied_at=None):
     result = subprocess.run([sdk / "bin/naxus", "check", file], cwd=file.parent,
                             text=True, capture_output=True, timeout=30)
-    assert result.returncode == (0 if valid else 1), result
-    if not valid:
+    assert result.returncode == int(denied_at is not None), result
+    if denied_at is not None:
         path, row, column, message = result.stdout.splitlines()
-        assert (Path(path), row, column) == (file, "4", "31"), result
-        assert message == "@Available: unavailable dependency Cli -> @naxus/http/HttpServer", result
-        return dict(line=int(row)-1, character=int(column)-1), message
+        assert Path(path) == file and (int(row), int(column)) == denied_at, result
+        assert message == UNAVAILABLE, result
 
 
 def availability(sdk, root):
@@ -189,23 +191,27 @@ def availability(sdk, root):
     (project / "src").mkdir(parents=True)
     (project / "naxus.toml").write_text('name = "demo"\nversion = "0.1.0"\n')
     app = project / "src/main.nx"
-    for source in (IMPORT, CLI, API):
+    # With a supplementary character before the injection, subtracting one
+    # from the CLI column would give the wrong UTF-16 offset.
+    wide = CLI.replace("class App {\n", 'class App { note() { console.log("文𠮷"); } ')
+    denied = {CLI: (4, 31), wide: (3, 73)}
+    for source in (IMPORT, CLI, wide, API):
         app.write_text(source)
-        expected = check(sdk, app, source != CLI)
-        if expected:
-            start, reason = expected
+        check(sdk, app, denied.get(source))
         with session(binary, root) as client:
             def verify(text, version):
                 issues = client.update(app, version, text, opening=version == 1)
-                if text == CLI:
-                    assert len(issues) == 1 and issues[0]["message"] == reason, issues
-                    assert issues[0]["severity"] == 1 and issues[0]["range"]["start"] == start, issues
+                if text in denied:
+                    prefix = text[:text.rindex("HttpServer")]
+                    span = dict(start=position(prefix), end=position(prefix + "H"))
+                    assert len(issues) == 1 and issues[0]["message"] == UNAVAILABLE, issues
+                    assert issues[0]["severity"] == 1 and issues[0]["range"] == span, issues
                 else:
                     assert not issues, issues
                 assert app.read_text() == source
             verify(source, 1)
             if source == API:
-                for version, text in enumerate((CLI, API, IMPORT, CLI, API), 2):
+                for version, text in enumerate((CLI, API, IMPORT, CLI, API, wide, API), 2):
                     verify(text, version)
         assert all(p["uri"] == app.as_uri() for p in client.notifications), client.notifications
 

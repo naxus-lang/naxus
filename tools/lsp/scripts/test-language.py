@@ -141,7 +141,7 @@ def diagnostics(sdk, root, gaps):
 def expected(name, text, reports, app):
     """Preserve language expectations independently of whatever check currently emits."""
     errors = [(Path(unquote(urlsplit(path).path)).name, issue) for path, items in reports.items() for issue in items]
-    if name == "handle-ok":
+    if name in ("handle-ok", "ffi", "ffi-min", "ffi-max"):
         return not errors
     if len(errors) != 1:
         return False
@@ -165,6 +165,12 @@ def expected(name, text, reports, app):
     if file != "main.nx":
         return False
     point = issue["range"]["start"]
+    if name == "ffi-type":
+        return (point == position(text.split("probe(")[0])
+                and message == "C argument type mismatch u32 expected i32")
+    if name in ("ffi-underflow", "ffi-overflow"):
+        return (point == position(text[:text.index("probe(") + len("probe(")])
+                and message == "integer literal out of range for i32")
     if name.startswith("string-"):
         if point != position(text.split(name[7:])[0]):
             return False
@@ -188,7 +194,7 @@ def expected(name, text, reports, app):
         "generic-same(u8(1), 2)": (6, "generic argument type mismatch"),
         "generic-same<int,int>(1, 2)": (6, "type argument"), "generic-empty()": (6, "explicit"),
         "generic-add(true)": (4, "main.nx:6:23"), "array-0": (2, "一致しません"), "array-1": (2, "mixed array"),
-        "array-2": (2, "範囲外"), "array-3": (2, "borrow"), "loans": (3, "2:"), "ffi": (1, "i32"),
+        "array-2": (2, "範囲外"), "array-3": (2, "borrow"), "loans": (3, "2:"),
         "observable": (1, "Observable"), "parse": (1, "parse"), "nullable": (7, "nullable"),
         "effect": (3, "@Requires: App.run -> Worker.work"),
     }

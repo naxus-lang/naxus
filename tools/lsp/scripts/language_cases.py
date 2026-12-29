@@ -35,7 +35,12 @@ class App { run() {
         yield f"array-{i}", "class App { run() { let a = [1];\n" + stmt + "\nreturn 0.0; } }"
     yield "loans", "class App { run() {\nlet x=1; let r=&x;\nlet w=&mut x; console.log(*r); return 0.0; } }"
     (root/"probe-ffi.nx").write_text('extern "C" function probe(n:CInt):void;')
-    yield "ffi", "import { probe } from './probe-ffi.nx'; class App { run(){probe(1);return 0.0;} }"
+    # CInt supplies the i32 constraint for an untyped literal (#14). A value
+    # already typed as u32 must still fail the C argument check.
+    for name, value in (("ffi", "1"), ("ffi-min", "-2147483648"), ("ffi-max", "2147483647"),
+                        ("ffi-underflow", "-2147483649"), ("ffi-overflow", "2147483648"),
+                        ("ffi-type", "u32(1)")):
+        yield name, "import { probe } from './probe-ffi.nx'; class App { run(){probe(" + value + ");return 0.0;} }"
     yield "observable", "class App {run(){let s=new Subject<int>();let o:Observable<int> = s;o.next(1);return 0.0;}}"
     yield "parse", "class App { run() { return +; } }\n"
     (root/"worker.nx").write_text("class Worker { work(){ let values = new List<int> {}; return 1.0; } }")

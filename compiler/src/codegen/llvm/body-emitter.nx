@@ -54,7 +54,18 @@ class BodyEmitter {
     let smallInteger = false;
     let halfUp = false;
     let ioError = false;
+    // The failed result may be passed on before the first list operation.
+    // Keep the decoded types ahead of the layout markers, across methods.
+    let rows = new List<string> {};
     for (let j = 0; j < values.length(); j = j + 1) {
+      if (values[j].op == "json:decode") {
+        let marker = "decoded:" + values[j].typeName;
+        let seen = false;
+        for (let k = 0; k < rows.length(); k = k + 1) {
+          if (rows[k] == marker) { seen = true; }
+        }
+        if (seen == false) { rows.add(marker); }
+      }
       if (values[j].op == "raise") { ioError = true; }
       if (values[j].op.startsWith("c:")) { external = true; }
       if (values[j].op.startsWith("native:")) { external = true; }
@@ -64,7 +75,6 @@ class BodyEmitter {
         values[j] = new CheckedValue { binary: v.binary, typeName: "string", op: v.op, left: v.left, right: v.right };
       }
     }
-    let rows = new List<string> {};
     let dropFields = new List<CheckedValue> {};
     let definitions = this.preparation.layouts(values, rows, dropFields);
     definitions = definitions + this.cleanup.ownedFields(dropFields, rows);
@@ -722,7 +732,7 @@ class BodyEmitter {
     if (split) { parts.add(header + definitions); }
     let prologue = main + "%answer = alloca double " + slots;
     let ir = this.functions.entry(values, entry, operands, rows, dropFields, plan, scheduled, localRx, split, hosted, prologue);
-    ir = ir + this.functions.exit(operands[root], hosted, fallible, traps, objects, foreignFailure, catches.blocks(), catches.labels(), frame.cleanup(), frame.abort(), threads);
+    ir = ir + this.functions.exit(operands[root], hosted, fallible, traps, objects, foreignFailure, catches.blocks(), catches.labels(), frame.cleanup(), frame.abort(), threads, decoding);
     // Include the entry in the balanced join to avoid retaining a second
     // complete module just to append its final function.
     if (ordered.length() > 0) {

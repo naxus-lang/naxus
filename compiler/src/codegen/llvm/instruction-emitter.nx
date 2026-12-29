@@ -165,9 +165,21 @@ class InstructionEmitter {
       return assign + extract;
     }
     if (source != "List:string") {
-      return "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 " + assign + "load i64, ptr %lenPtr" + id + " ";
+      return this.listGuard(rows, source, id, a) + "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 " + assign + "load i64, ptr %lenPtr" + id + " ";
     }
     return assign + "call i64 @naxus_list_string_len(ptr " + a + ") ";
+  }
+
+  // Decode failure is observable through peekDecodeOk. A null list is
+  // allowed to flow through a binding, but cannot be used as a receiver.
+  listGuard(rows: List<string>, source: string, id: string, ptr: string): string {
+    for (let i = 0; i < rows.length(); i = i + 1) {
+      if (rows[i].startsWith("decoded:") == false) { return ""; }
+      if (rows[i] == "decoded:" + source) {
+        return "%oklist" + id + " = icmp ne ptr " + ptr + ", null" + this.cleanup.guard("list" + id, "invalidList");
+      }
+    }
+    return "";
   }
 
   // NaxusListPtr (LP64). The first append, growth and boxed lists still
@@ -364,7 +376,7 @@ class InstructionEmitter {
       if (this.records.moves(rows, v.typeName)) {
         take = take + "call void @drop." + v.typeName + "(ptr %resultRow" + id + ") store " + kind + " " + name + ", ptr %resultRow" + id + " ";
       }
-      return take;
+      return this.listGuard(rows, source, id, a) + take;
     }
     if (op.startsWith("map:")) { return this.services.mapping(values, rows, operands, v, id, name, op, a, assign, source, kind); }
     if (op.startsWith("kv:")) { return this.services.mapping(values, rows, operands, v, id, name, op, a, assign, source, kind); }
@@ -479,8 +491,8 @@ class InstructionEmitter {
       let limit = op.substring(6, op.length());
       return "%ok" + id + " = icmp ult i64 " + b + ", " + limit + this.cleanup.guard(id, "trap") + assign + "getelementptr " + kind + ", ptr " + a + ", i64 " + b + " ";
     }
-    if (op == "address") { return this.address(rows, v, id, name, a, b, assign, source, kind); }
-    if (op == "push") { return this.push(values, rows, v, index, id, a, b, source); }
+    if (op == "address") { return this.listGuard(rows, source, id, a) + this.address(rows, v, id, name, a, b, assign, source, kind); }
+    if (op == "push") { return this.listGuard(rows, source, id, a) + this.push(values, rows, v, index, id, a, b, source); }
     return this.numeric.arithmetic(values, index, operands, rows);
   }
 

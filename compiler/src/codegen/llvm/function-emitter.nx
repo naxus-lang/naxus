@@ -111,6 +111,11 @@ class FunctionEmitter {
       }
       piece = piece + "ret " + ty + " zeroinitializer ";
     }
+    if (rows.length() > 0) {
+      if (rows[0].startsWith("decoded:")) {
+        piece = piece + "invalidList: %typeCause = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 -13, ptr %typeCause store i1 true, ptr %failed br label %propagate ";
+      }
+    }
     piece = piece + "oom: %cause = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 -1, ptr %cause store i1 true, ptr %failed br label %propagate bounds: store i1 true, ptr %failed br label %propagate trap: ";
     // A failed runtime guard must unwind this request without terminating
     // the worker process. Standalone programs retain their trap behavior.
@@ -156,7 +161,7 @@ class FunctionEmitter {
     return ir;
   }
 
-  exit(answer: string, hosted: boolean, fallible: boolean, traps: boolean, objects: boolean, foreignFailure: boolean, handlers: string, cases: string, cleanup: string, trapCleanup: string, threads: boolean): string {
+  exit(answer: string, hosted: boolean, fallible: boolean, traps: boolean, objects: boolean, foreignFailure: boolean, handlers: string, cases: string, cleanup: string, trapCleanup: string, threads: boolean, decoding: boolean): string {
     let ir = "";
     ir = ir + "store double " + answer + ", ptr %answer br label %return return: %value = load double, ptr %answer ";
     if (hosted) { ir = ir + "store double %value, ptr %out %exit = add i32 0, 0 "; }
@@ -178,6 +183,11 @@ class FunctionEmitter {
           failures = "i32 -2, label %thread.restore ";
           ir = ir + "thread.restore: call void @take.worker(ptr %thread.state, ptr %failed) br label %thread.failure ";
         }
+      }
+      if (decoding) {
+        failures = failures + "i32 -13, label %invalidList ";
+        ir = ir + "invalidList: " + this.failure("13", threads);
+        caught = caught + ", [ 1, %invalidList ]";
       }
       if (foreignFailure) {
         failures = failures + "i32 -7, label %ffi i32 -8, label %ffi i32 -9, label %ffi i32 -10, label %ffi ";

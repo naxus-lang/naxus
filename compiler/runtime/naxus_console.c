@@ -11,7 +11,8 @@ void naxus_report_error(int code) {
         return;
     }
 #endif
-    const char *cause = code == 10 ? "CIntegerRangeError" :
+    const char *cause = code == 13 ? "TypeError" :
+                        code == 10 ? "CIntegerRangeError" :
                         code == 9 ? "InvalidCStringError" :
                         code == 8 ? "AllocationSizeError" :
                         code == 6 ? "PoolCapacityError" :

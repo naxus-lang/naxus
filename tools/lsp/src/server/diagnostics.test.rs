@@ -177,6 +177,86 @@ async fn batch(server: &Backend) -> HashMap<Url, Publication> {
         .collect()
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn alias_keeps_the_open_uri_version_and_unsaved_source() {
+    let (mut session, files) = Session::new(2).await;
+    let server = session.service.inner().clone();
+    let _paused = server.diagnostics.analysis.lock().await;
+    let root = session._root.path();
+    let alias = root.join("linked");
+    std::os::unix::fs::symlink(root.join("0").canonicalize().unwrap(), &alias).unwrap();
+    let main = path_to_uri(&alias.join("main.nx")).unwrap();
+    let other = &files[1];
+    // The saved file is a single line. Offsets and UTF-16 columns must use
+    // the edited document, even when the parser reports a physical path.
+    let prefix = "class App { run() {\n  console.log(\"猫𠮷\"); let value = ";
+    session.open(other, 1, GOOD).await;
+    session
+        .open(&main, 7, &format!("{prefix}; return 0.0; }} }}"))
+        .await;
+    let reports = batch(&server).await;
+    assert_eq!(reports.len(), 2);
+    assert!(reports[other].report.diagnostics.is_empty());
+    let item = &reports[&main].report;
+    assert_eq!(item.revision.unwrap().version, 7);
+    assert_eq!(item.diagnostics.len(), 1);
+    let pos = item.diagnostics[0].range.start;
+    assert_eq!(pos.line, 1);
+    assert_eq!(
+        pos.character as usize,
+        prefix.lines().last().unwrap().encode_utf16().count()
+    );
+    session.edit(&main, 8, GOOD).await;
+    let mut cleared = batch(&server).await;
+    assert_eq!(cleared.len(), 2);
+    assert!(server.publish(cleared.remove(&main).unwrap()).await);
+    assert_eq!(session.receive(Some(8), false).await, main);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn imported_warning_uses_the_open_alias_and_clears_on_edit() {
+    let (mut session, files) = Session::new(1).await;
+    let server = session.service.inner().clone();
+    let _paused = server.diagnostics.analysis.lock().await;
+    let root = session._root.path();
+    let src = root.join("0").canonicalize().unwrap();
+    let alias = root.join("linked");
+    std::os::unix::fs::symlink(&src, &alias).unwrap();
+    let main = &files[0];
+    let service = path_to_uri(&alias.join("service.nx")).unwrap();
+    let app = "import { Service } from './service.nx'; class App {
+      constructor(private s: Service) {} run() { return 0.0; } }";
+    let good = "import { Tag } from './tag.nx';\nclass Service {}";
+    fs::write(src.join("main.nx"), app).unwrap();
+    fs::write(src.join("tag.nx"), "@decorator() class Tag {}").unwrap();
+    fs::write(src.join("service.nx"), good).unwrap();
+    session.open(main, 3, app).await;
+    session
+        .open(&service, 7, &good.replace("class", "@Tag() class"))
+        .await;
+    let mut reports = batch(&server).await;
+    assert_eq!(reports.len(), 2);
+    assert!(reports[main].report.diagnostics.is_empty());
+    assert!(server.publish(reports.remove(&service).unwrap()).await);
+    let published = session.socket.next().await.unwrap();
+    let params: PublishDiagnosticsParams =
+        serde_json::from_value(published.into_parts().2.unwrap()).unwrap();
+    assert_eq!(params.uri, service);
+    assert_eq!(params.version, Some(7));
+    assert_eq!(params.diagnostics.len(), 1);
+    assert_eq!(
+        params.diagnostics[0].severity,
+        Some(tower_lsp::lsp_types::DiagnosticSeverity::WARNING)
+    );
+    session.edit(&service, 8, good).await;
+    let mut cleared = batch(&server).await;
+    assert_eq!(cleared.len(), 2);
+    assert!(server.publish(cleared.remove(&service).unwrap()).await);
+    assert_eq!(session.receive(Some(8), false).await, service);
+}
+
 #[tokio::test]
 async fn late_clear_error_and_close_cannot_replace_reopened_history() {
     for (old_error, closing) in [(false, false), (true, false), (false, true)] {

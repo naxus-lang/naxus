@@ -2,6 +2,7 @@
 use super::*;
 use crate::protocol::{self, Answer, Kind, SourceSpan, Symbol};
 use std::{
+    cell::OnceCell,
     fs, io,
     path::Path,
     process::{Command, Stdio},
@@ -318,8 +319,8 @@ fn finish(
     }
 }
 
-fn source(path: &Path, buffers: &Buffers) -> Option<String> {
-    if let Some(doc) = buffers.get(&path_to_uri(path)?) {
+fn source(path: &Path, document: Option<&Document>) -> Option<String> {
+    if let Some(doc) = document {
         return Some(doc.text.to_string());
     }
     fs::read_to_string(path).ok()
@@ -393,7 +394,8 @@ fn decode(data: &str, buffers: &Buffers) -> Option<Answer> {
                     symbol.parameters.push(rows.next()?.to_owned());
                 }
                 if path.is_absolute()
-                    && let Some(text) = source(&path, buffers)
+                    && let Some(uri) = path_to_uri(&path)
+                    && let Some(text) = source(&path, buffers.get(&uri))
                 {
                     symbol.target = Some((path, span(&text, start)));
                 }
@@ -405,7 +407,59 @@ fn decode(data: &str, buffers: &Buffers) -> Option<Answer> {
     Some(answer)
 }
 
-fn reports(file: &Path, data: &str, buffers: &Buffers, success: bool) -> Vec<ProjectDiagnostic> {
+// The SDK can return a physical path (e.g. /private/var) for a document
+// opened through a symlink. Resolve only within this analysis snapshot.
+// Preserve exact URIs and never choose arbitrarily between two aliases.
+struct DiagnosticFiles<'a> {
+    buffers: &'a Buffers,
+    physical: OnceCell<HashMap<PathBuf, Option<&'a Url>>>,
+}
+
+impl<'a> DiagnosticFiles<'a> {
+    fn new(buffers: &'a Buffers) -> Self {
+        Self {
+            buffers,
+            physical: OnceCell::new(),
+        }
+    }
+
+    fn target(&self, path: &Path) -> Option<Url> {
+        let direct = path_to_uri(path)?;
+        if self.buffers.contains_key(&direct) {
+            return Some(direct);
+        }
+        let physical = self.physical.get_or_init(|| {
+            let mut paths = HashMap::new();
+            for uri in self.buffers.keys() {
+                if let Some(file) = uri_to_path(uri).and_then(|p| p.canonicalize().ok()) {
+                    paths
+                        .entry(file)
+                        .and_modify(|entry| *entry = None)
+                        .or_insert(Some(uri));
+                }
+            }
+            paths
+        });
+        let opened = physical
+            .get(path)
+            .or_else(|| physical.get(&path.canonicalize().ok()?));
+        match opened {
+            Some(Some(uri)) => Some((*uri).clone()),
+            _ => Some(direct),
+        }
+    }
+
+    fn text(&self, path: &Path) -> Option<String> {
+        source(path, self.buffers.get(&self.target(path)?))
+    }
+}
+
+fn reports(
+    file: &Path,
+    data: &str,
+    files: &DiagnosticFiles<'_>,
+    success: bool,
+) -> Vec<ProjectDiagnostic> {
     let mut origin = file;
     let mut rows = data.lines().peekable();
     while rows.peek() == Some(&"source") {
@@ -419,7 +473,7 @@ fn reports(file: &Path, data: &str, buffers: &Buffers, success: bool) -> Vec<Pro
         if first == "parse" || first == "lex" {
             let mut d = ProjectDiagnostic::opaque(origin, format!("Naxus {first} error"));
             if let Some(offset) = rows.next().and_then(|s| s.parse().ok())
-                && let Some(text) = source(origin, buffers)
+                && let Some(text) = files.text(origin)
             {
                 let pos = span(&text, offset);
                 d.line = Some(pos.line);
@@ -461,6 +515,7 @@ pub(super) fn diagnostics(
     snapshot: &SnapshotId,
 ) -> HashMap<Url, Vec<Diagnostic>> {
     let mut result = HashMap::<Url, Vec<Diagnostic>>::new();
+    let files = DiagnosticFiles::new(buffers);
     let overlays = analyzer().and_then(|bin| Ok((bin, Overlays::prepare(buffers)?)));
     for uri in buffers.keys() {
         let Some(file) = uri_to_path(uri) else {
@@ -472,14 +527,14 @@ pub(super) fn diagnostics(
             .map_err(|e| io::Error::new(e.kind(), e.to_string()))
             .and_then(|(bin, s)| s.run(bin, &file, "diagnostics", 0, snapshot))
         {
-            Ok((success, data)) => reports(&file, &data, buffers, success),
+            Ok((success, data)) => reports(&file, &data, &files, success),
             Err(e) => vec![ProjectDiagnostic::opaque(
                 &file,
                 format!("Naxus analyzer: {e}"),
             )],
         };
         for issue in issues {
-            let Some(target) = path_to_uri(&issue.file) else {
+            let Some(target) = files.target(&issue.file) else {
                 continue;
             };
             let diag = match buffers.get(&target) {
@@ -551,7 +606,7 @@ mod tests {
     fn imported_warning_does_not_change_the_next_diagnostic() {
         let entry = Path::new("/src/main.nx");
         let data = "/src/tagged.nx\n1\n2\nmarker\nspan\n3\nwarning\n/src/main.nx\n2\n4\nbad\n";
-        let issues = reports(entry, data, &Buffers::new(), false);
+        let issues = reports(entry, data, &DiagnosticFiles::new(&Buffers::new()), false);
         assert_eq!(issues.len(), 2);
         assert_eq!(issues[0].file, Path::new("/src/tagged.nx"));
         assert_eq!(issues[0].length, Some(3));
@@ -564,8 +619,32 @@ mod tests {
     fn successful_analysis_can_have_only_source_records() {
         let entry = Path::new("/src/main.nx");
         let data = "source\n/src/main.nx\nsource\n/src/service.nx\n";
-        assert!(reports(entry, data, &Buffers::new(), true).is_empty());
-        assert_eq!(reports(entry, data, &Buffers::new(), false).len(), 1);
+        let buffers = Buffers::new();
+        let files = DiagnosticFiles::new(&buffers);
+        assert!(reports(entry, data, &files, true).is_empty());
+        assert_eq!(reports(entry, data, &files, false).len(), 1);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn physical_path_cannot_select_one_of_two_aliases_by_hash_order() {
+        let root = Snapshot::new().unwrap();
+        let file = root.path().join("main.nx");
+        fs::write(&file, "saved").unwrap();
+        let physical = file.canonicalize().unwrap();
+        let direct = path_to_uri(&physical).unwrap();
+        let mut buffers = Buffers::new();
+        for name in ["first.nx", "second.nx"] {
+            let alias = root.path().join(name);
+            std::os::unix::fs::symlink(&physical, &alias).unwrap();
+            buffers.insert(path_to_uri(&alias).unwrap(), document(name));
+        }
+        let files = DiagnosticFiles::new(&buffers);
+        assert_eq!(files.target(&physical).unwrap(), direct);
+        assert_eq!(files.text(&physical).unwrap(), "saved");
+        for uri in buffers.keys() {
+            assert_eq!(files.target(&uri_to_path(uri).unwrap()).as_ref(), Some(uri));
+        }
     }
 
     #[test]
@@ -579,7 +658,7 @@ mod tests {
             entry.display(),
             file.display()
         );
-        let issues = reports(&entry, &data, &buffers, false);
+        let issues = reports(&entry, &data, &DiagnosticFiles::new(&buffers), false);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].file, file);
         assert_eq!((issues[0].line, issues[0].column), (Some(2), Some(2)));

@@ -8,7 +8,8 @@ class WorkerEmitter {
 
   runtime(batch: boolean): string {
     let ir = "declare ptr @naxus_threads_scope() declare ptr @naxus_threads_spawn(ptr, ptr, ptr, ptr, ptr) declare i64 @naxus_threads_join(ptr, ptr, ptr) declare void @naxus_threads_leave(ptr, ptr, ptr) ";
-    ir = ir + "declare ptr @naxus_threads_mutex(ptr) declare i64 @naxus_threads_lock(ptr, ptr, ptr, ptr) declare void @naxus_threads_unlock_free(ptr) declare ptr @naxus_threads_channel(i64) declare i64 @naxus_threads_transfer(ptr, i32, i64, ptr) declare void @naxus_threads_channel_free(ptr) ";
+    ir = ir + "declare ptr @naxus_threads_mutex(ptr) declare i64 @naxus_threads_lock(ptr, ptr, ptr, ptr) declare void @naxus_threads_unlock_free(ptr) ";
+    ir = ir + "declare ptr @naxus_threads_channel(i64) declare i64 @naxus_threads_transfer(ptr, i32, i64, ptr) declare void @naxus_threads_close(ptr) declare void @naxus_threads_channel_free(ptr) ";
     ir = ir + "declare ptr @naxus_threads_pool(i64) declare void @naxus_threads_pool_free(ptr) declare i64 @naxus_threads_batch(ptr, i32, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr) ";
     ir = ir + "define internal void @discard.worker(ptr %state) { ret void } ";
     ir = ir + "define internal void @leave.worker(ptr %slot, ptr %state) { %g = load ptr, ptr %slot %absent = icmp eq ptr %g, null br i1 %absent, label %end, label %leave leave: store i32 5, ptr %state call void @naxus_threads_leave(ptr %g, ptr %state, ptr @discard.worker) br label %end end: ret void } ";
@@ -65,6 +66,7 @@ class WorkerEmitter {
       let save = "store ptr " + name + ", ptr %thread" + id + " ";
       return assign + init + save + "%ok" + id + " = icmp ne ptr " + name + ", null br i1 %ok" + id + ", label %next" + id + ", label %oom next" + id + ": ";
     }
+    if (op == "threads:close") { return "call void @naxus_threads_close(ptr " + a + ") "; }
     if (op == "threads:transfer") {
       let input = "i32 0, i64 0";
       if (v.right >= 0) { input = "i32 1, i64 " + operands[v.right]; }

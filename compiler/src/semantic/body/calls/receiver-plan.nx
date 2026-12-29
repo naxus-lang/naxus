@@ -29,6 +29,11 @@ object ReceiverPlan {
     let index = this.index;
     let node = nodes[index];
     if (kind == "Channel:int") {
+      if (text == "close") {
+        if (node.right >= 0) { return this.reject(nodes, syntax, "unexpected arguments"); }
+        this.first = operators.emit(out, "void", "threads:close", target, -1);
+        return ReceiverOperation.Complete;
+      }
       if (text == "receive") {
         if (node.right >= 0) { return this.reject(nodes, syntax, "unexpected arguments"); }
         this.first = operators.emit(out, "int", "threads:transfer", target, -1);

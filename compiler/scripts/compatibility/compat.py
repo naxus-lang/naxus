@@ -11,6 +11,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 
+from scripts.bootstrap.channel_close import DRAIN
 from scripts.bootstrap.instrument import instrument
 from scripts.bootstrap.seed import ALPHA, snapshot
 from scripts.bootstrap.fixtures_support import copy_diagnostic, copy_graph, prepare_nested_routing
@@ -19,6 +20,7 @@ from scripts.self_hosting.fixture import example_target
 ROOT = Path(__file__).resolve().parents[2]
 PROFILES = ("rust", "debug", "release")
 PROBES = {
+    "threads/close": DRAIN + " return 0.0;",
     "diagnostics/unknown": "return missing;",
     "diagnostics/unicode": 'let s = "語"; return missing;',
     "diagnostics/order": "let n = missing; return other;",
@@ -82,7 +84,7 @@ RUN = set(IO_ERRORS) | {"examples/compiler-mini/main.nx", "examples/compiler-min
        "examples/async/main.nx", "examples/async-clock/main.nx", "examples/async-state/main.nx",
        "examples/async-events/main.nx",
        "examples/projection/main.nx", "examples/ffi/main.nx", "examples/io/fallback/main.nx", "examples/compose/main.nx",
-       "examples/threads/main.nx", "examples/thread-ownership/main.nx", "examples/parallel/main.nx",
+       "threads/close", "examples/threads/main.nx", "examples/thread-ownership/main.nx", "examples/parallel/main.nx",
        "examples/reactive/main.nx", "examples/reactive-async/main.nx",
        "examples/reactive-di/main.nx", "examples/reactive-window/main.nx",
        "examples/di-scopes/main.nx", "examples/allocators/main.nx", "examples/views/main.nx", "examples/references/main.nx",

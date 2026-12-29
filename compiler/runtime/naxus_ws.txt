@@ -1,0 +1,4 @@
+source naxus_ws
+source naxus_service_ws
+depend digest
+source naxus_service_stream

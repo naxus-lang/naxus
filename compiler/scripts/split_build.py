@@ -47,7 +47,7 @@ def runtime_links(parts):
         required.add("sse")
     ws = any(n.startswith("nx_ws_") for n in names)
     if ws:
-        required.add("ws")
+        required.update(("ws", "digest_openssl"))
     binary = "nx_ws_bytes" in names or "nx_ws_send_bytes" in names
     if binary:
         required.add("list")

@@ -133,7 +133,7 @@ def observe(sdk):
     # Instrument a private runtime. Observe the real queue, cleanup and
     # socket release, with no new callback in the production build.
     runtime = sdk / "runtime"
-    service = runtime / "naxus_service_web.c"
+    service = runtime / "naxus_service_queue.c"
     change(service, "q->previous = c->subscriptions;", 'fprintf(stderr, "subscribe\\n"); q->previous = c->subscriptions;')
     change(service, "q->count = 0;", 'fprintf(stderr, "cancel %zu\\n", q->count); q->count = 0;')
     change(service, "Word n = q->data", 'fprintf(stderr, "shift\\n"); Word n = q->data')
@@ -215,7 +215,7 @@ def verify(work, sdk):
         inputs(work, sdk, release)
     mutate(work, sdk)
     runtime = sdk / "runtime"
-    original = {p: p.read_bytes() for p in (runtime / "naxus_service_web.c", runtime / "naxus_application.c",
+    original = {p: p.read_bytes() for p in (runtime / "naxus_service_queue.c", runtime / "naxus_application.c",
                                            runtime / "naxus_ws.c")}
     try:
         observe(sdk)

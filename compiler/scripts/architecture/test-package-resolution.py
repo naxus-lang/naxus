@@ -58,7 +58,7 @@ def violations(path, source):
             yield "selected receiver"
         if "edge.recordedLink" not in source or "units[u] == item.unit" not in source:
             yield "object closure"
-    if path in (LINKER, CACHE, RUNTIME, PLAN):
+    if path in (LINKER, CACHE, RUNTIME, PLAN) or path.startswith("compiler/src/native/sdk/"):
         if IR.search(source) or re.search(r"Resolved(?:Dependency|Edge)|CallTarget|PackageStore", source):
             yield "reinterpreted input"
     if path in (LINKER, CACHE, RUNTIME):
@@ -120,3 +120,43 @@ for path, name, expected in [(NATIVE, ".compatibleSdk(", "SDK before selection")
                              (MODULE, "List<ResolvedEdge>", "untyped handoff")]:
     assert expected in violations(path, sources[path].replace(name, "removed")), (path, expected)
     print("rejected omission", path, name)
+
+# Stream protocols use SDK contracts. Keep the old combined selection and
+# direct OpenSSL calls out of the self-hosted path, even in dead branches.
+def stream_violations(path, source):
+    if path.startswith("compiler/src/native/"):
+        if re.search(r'NX_WS_BINARY|(?:service_)?(?:sse|ws|ws_binary|queue)\.c|\bcrypto\b|-lcrypto|digest_openssl', source):
+            yield "concrete stream provider"
+        if path == RUNTIME:
+            for feature, contract in (("Sse", "sse"), ("StreamQueue", "stream_queue"),
+                                      ("WebSocket", "ws"), ("WebSocketBinary", "ws_binary")):
+                condition = rf'if\s*\(use\.has\(NativeFeature\.{feature}\)\)\s*{{\s*streams\.add\("{contract}"\);\s*}}'
+                if not re.search(condition, source) or source.count(f'"{contract}"') != 1:
+                    yield "coupled stream requirements"
+    elif re.search(r'openssl/|\b(?:EVP_|SHA1\b|CC_SHA)|-lcrypto|digest_openssl', source, re.I):
+        yield "protocol imports provider"
+    if path.endswith("naxus_service_web.c") and re.search(r'NX_WS_BINARY|nx_(?:app_)?(?:ws|sse|buffer|enqueue)', source):
+        yield "stream in common listener"
+
+
+protocols = [*sorted((ROOT / "compiler/packages/@naxus/http").glob("*.nx")),
+             *(ROOT / f"compiler/runtime/naxus_{name}.c" for name in
+               ("ws", "sse", "service_web", "service_sse", "service_stream", "service_queue",
+                "service_ws", "service_ws_binary"))]
+streams = {k: v for k, v in sources.items() if k.startswith("compiler/src/native/")}
+streams.update({file.relative_to(ROOT).as_posix(): file.read_text() for file in protocols})
+errors = [(path, reason) for path, source in streams.items() for reason in stream_violations(path, source)]
+assert not errors, errors
+for path, change, reason in [
+    (RUNTIME, 'plan.add(NativeInputKind.Flag, "-DNX_WS_BINARY");', "concrete stream provider"),
+    (LINKER, 'inputs = inputs + "|-lcrypto";', "concrete stream provider"),
+    ("compiler/runtime/naxus_service_web.c", "#ifdef NX_WS_BINARY", "stream in common listener"),
+    ("compiler/runtime/naxus_ws.c", "#include <openssl/evp.h>", "protocol imports provider"),
+    ("compiler/packages/@naxus/http/http-socket.nx", "EVP_Digest();", "protocol imports provider"),
+]:
+    assert reason in stream_violations(path, streams[path] + "\n" + change), (path, reason)
+    print("rejected", path, reason)
+combined = streams[RUNTIME].replace("use.has(NativeFeature.Sse)",
+                                    "this.either(use.has(NativeFeature.Sse), use.has(NativeFeature.WebSocket))")
+assert "coupled stream requirements" in stream_violations(RUNTIME, combined)
+print("rejected combined SSE and WebSocket selection")

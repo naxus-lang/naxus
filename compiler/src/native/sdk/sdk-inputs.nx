@@ -1,4 +1,5 @@
 import { Host } from 'tooling';
+import { SdkProvider } from './sdk-provider.nx';
 import { NativeFeature } from '../linker/native-feature.nx';
 import { NativeUsage } from '../linker/native-usage.nx';
 import { NativePlan } from '../linker/native-plan.nx';
@@ -7,7 +8,7 @@ import { NativeInputKind } from '../linker/native-input-kind.nx';
 // SDK implementation groups and their dependencies. A source SDK or a
 // nonstandard optimization level uses the corresponding individual files.
 class SdkInputs {
-  constructor(private host: Host) {}
+  constructor(private host: Host, private provider: SdkProvider) {}
 
   either(first: boolean, second: boolean): boolean { if (first) { return true; } return second; }
 
@@ -27,7 +28,7 @@ class SdkInputs {
     plan.add(NativeInputKind.Archive, path + ".a");
   }
 
-  select(root: string, level: int, use: NativeUsage, plan: NativePlan): void {
+  select(root: string, level: int, use: NativeUsage, plan: NativePlan): boolean {
     let runtime = root + "/runtime/naxus_";
     let app = use.has(NativeFeature.Application);
     let core = this.archive(root, "core", level);
@@ -87,12 +88,12 @@ class SdkInputs {
       plan.add(NativeInputKind.Source, runtime + "web.c");
       plan.add(NativeInputKind.Source, runtime + "service_web.c");
       plan.add(NativeInputKind.Flag, "-DNX_WEB");
-    }
-    if (this.either(use.has(NativeFeature.WebSocket), use.has(NativeFeature.Sse))) {
-      plan.add(NativeInputKind.Source, runtime + "ws.c");
-      plan.add(NativeInputKind.Source, runtime + "sse.c");
-      plan.add(NativeInputKind.Flag, "-DNX_WS_BINARY");
-      plan.add(NativeInputKind.Library, "-lcrypto");
+      let streams = new List<string> {};
+      if (use.has(NativeFeature.Sse)) { streams.add("sse"); }
+      if (use.has(NativeFeature.StreamQueue)) { streams.add("stream_queue"); }
+      if (use.has(NativeFeature.WebSocket)) { streams.add("ws"); }
+      if (use.has(NativeFeature.WebSocketBinary)) { streams.add("ws_binary"); }
+      if (this.provider.select(root, streams, plan) == false) { return false; }
     }
     if (this.either(use.has(NativeFeature.Settings), use.has(NativeFeature.Database))) {
       plan.add(NativeInputKind.Source, runtime + "service_pg.c");
@@ -105,5 +106,6 @@ class SdkInputs {
     if (use.has(NativeFeature.Files)) { plan.add(NativeInputKind.Source, runtime + "service_io.c"); }
     if (use.has(NativeFeature.Desktop)) { this.desktop(root, level, plan); }
     if (io) { plan.add(NativeInputKind.Library, "-liconv"); }
+    return true;
   }
 }

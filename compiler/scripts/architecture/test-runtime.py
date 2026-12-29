@@ -113,6 +113,16 @@ def main():
                       "nx_web_serve nx_ws_bytes nx_sse_send", "nx_web_serve nxpq_start",
                       "naxus_list_get naxus_map_get naxus_kv_set", "nx_async_net nx_async_tls"):
             check(probe, work, names)
+        for tls in (False, True):
+            for socket in (False, True):
+                names = "nx_web_serve nx_sse_send" + (" nx_web_tls" if tls else "") + (" nx_ws_next" if socket else "")
+                inputs = check(probe, work, names)
+                assert inputs.count("-lcrypto") == int(tls or socket)
+                assert inputs.count("-lssl") == inputs.count("-DNX_WEB_TLS") == int(tls)
+                assert inputs.count("runtime/naxus_digest_openssl.c") == int(socket)
+                assert inputs.count("runtime/naxus_ws.c") == int(socket)
+                assert "-DNX_WS_BINARY" not in inputs
+        print("SSE with optional WebSocket, TLS and shared crypto OK")
         assert check(probe, work, "PQconnectdb") == ["-I/pg/include", "-L/pg/lib", "-lpq"]
         cmd = "nx_async_cmd"
         conservative = check(probe, work, cmd)

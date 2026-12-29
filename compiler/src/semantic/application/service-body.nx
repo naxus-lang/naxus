@@ -666,7 +666,8 @@ class ServiceBody {
       let next = this.streamRule(g, out, false, "read", args);
       if (next < 0) { return -1; }
       flag = this.ir.emit(out, "void", "if", next, -1);
-      value = this.ir.zero(out, ty, "ws_next");
+      if (ty == "BinaryMessage") { value = this.ir.zero(out, ty, "ws_binary"); }
+      else { value = this.ir.zero(out, ty, "ws_next"); }
     } else {
       let stream = this.expr(g, f, node.left, frame, out);
       if (stream < 0) { return -1; }

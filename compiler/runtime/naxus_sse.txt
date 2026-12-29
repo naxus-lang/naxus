@@ -1,0 +1,3 @@
+source naxus_sse
+source naxus_service_sse
+source naxus_service_stream

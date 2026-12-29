@@ -47,7 +47,7 @@ class NativeBuild {
       if (this.selection.collect(values, options, dependencies, usage) == false) { return ""; }
       let objects = new List<string> {};
       if (this.selection.objects(usage, dependencies, edges, objects) == false) { return ""; }
-      this.runtime.select(root, level, usage, plan);
+      if (this.runtime.select(root, level, usage, plan) == false) { return ""; }
       for (let i = 0; i < objects.length(); i = i + 1) { plan.add(NativeInputKind.Object, objects[i]); }
       for (let j = 0; j < usage.count(); j = j + 1) { plan.add(NativeInputKind.Library, "-l" + usage.name(j)); }
     }

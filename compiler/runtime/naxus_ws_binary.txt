@@ -1,0 +1,1 @@
+source naxus_service_ws_binary

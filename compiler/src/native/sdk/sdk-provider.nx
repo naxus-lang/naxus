@@ -1,0 +1,67 @@
+import { Host, Manifest } from 'tooling';
+import { Files } from '@naxus/io/files';
+import { NativeInputKind } from '../linker/native-input-kind.nx';
+import { NativePlan } from '../linker/native-plan.nx';
+
+// Each SDK record describes one private contract. Only bare names are
+// allowed, so a record cannot add an arbitrary path or linker option.
+class SdkProvider {
+  constructor(private host: Host, private files: Files, private names: Manifest) {}
+
+  dependency(kind: string, name: string, pending: List<string>, plan: NativePlan): boolean {
+    if (kind == "library") {
+      if (this.names.libraryName(name) == false) { return false; }
+      plan.add(NativeInputKind.Library, "-l" + name);
+      return true;
+    }
+    if (kind != "depend") { return false; }
+    for (let i = 0; i < pending.length(); i = i + 1) {
+      if (pending[i] == name) { return true; }
+    }
+    pending.add(name);
+    return true;
+  }
+
+  read(dir: string, contract: string, pending: List<string>, plan: NativePlan): boolean {
+    let path = dir + "naxus_" + contract + ".txt";
+    if (this.host.exists(path) == false) { return false; }
+    let data = this.files.readText(path) + this.host.line();
+    let start = 0;
+    let implementation = false;
+    for (let end = 0; end < data.length(); end = end + 1) {
+      if (data.codePointAt(end) == 10) {
+        let entry = this.names.trim(data.substring(start, end));
+        start = end + 1;
+        if (entry != "") {
+          let space = entry.indexOf(" ");
+          if (space < 1) { return false; }
+          let kind = entry.substring(0, space);
+          let name = entry.substring(space + 1, entry.length());
+          if (this.names.validName(name) == false) { return false; }
+          if (kind == "source") {
+            plan.add(NativeInputKind.Source, dir + name + ".c");
+            implementation = true;
+          } else {
+            if (kind == "object") {
+              plan.add(NativeInputKind.Object, dir + name + ".o");
+              implementation = true;
+            } else {
+              if (this.dependency(kind, name, pending, plan) == false) { return false; }
+            }
+          }
+        }
+      }
+    }
+    return implementation;
+  }
+
+  select(root: string, pending: List<string>, plan: NativePlan): boolean {
+    for (let i = 0; i < pending.length(); i = i + 1) {
+      if (this.read(root + "/runtime/", pending[i], pending, plan) == false) {
+        console.log("invalid SDK runtime provider", pending[i]);
+        return false;
+      }
+    }
+    return true;
+  }
+}

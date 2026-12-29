@@ -16,6 +16,8 @@ enum NativeFeature {
   Http;
   Web;
   WebSocket;
+  WebSocketBinary;
+  StreamQueue;
   Sse;
   Settings;
   Database;

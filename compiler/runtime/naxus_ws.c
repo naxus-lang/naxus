@@ -1,7 +1,7 @@
 // RFC 6455, no extensions. Control frames may interleave fragments. One
 // writer per connection, bounded messages, no unbounded outbound queue.
 #include "naxus_web.h"
-#include <openssl/evp.h>
+#include "naxus_digest.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -75,16 +75,12 @@ int64_t nx_ws_start(void) {
 int nx_ws_open(const NaxusString *key, int status, size_t limit) {
   if (!key || key->len != 24 || memcmp(key->data + 22, "==", 2) || !limit || limit > MAX_MESSAGE)
     return -1;
-  unsigned char decoded[24], check[25], hash[EVP_MAX_MD_SIZE], accept[32];
-  unsigned int n;
-  if (EVP_DecodeBlock(decoded, (const unsigned char *)key->data, 24) != 18 ||
-      EVP_EncodeBlock(check, decoded, 16) != 24 || memcmp(key->data, check, 24))
+  if (!nx_base64_valid_16(key->data))
     return -1;
-  char data[61];
+  char data[60], accept[29];
   memcpy(data, key->data, 24);
   memcpy(data + 24, "258EAFA5-E914-47DA-95CA-C5AB0DC85B11", 36);
-  if (!EVP_Digest(data, 60, hash, &n, EVP_sha1(), NULL) || n != 20 ||
-      EVP_EncodeBlock(accept, hash, n) != 28)
+  if (!nx_sha1_base64(data, sizeof data, accept))
     return -1;
   void **r = nx_web_resource(0, release);
   if (!r || *r || !(*r = calloc(1, sizeof(Socket))) || nx_web_stream(status))

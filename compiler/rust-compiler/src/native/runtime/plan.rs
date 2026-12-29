@@ -46,7 +46,7 @@ pub(super) fn select(ir: &str, test: bool) -> Result<Vec<Input>, String> {
         units.extend(["web", "map", "core"]);
     }
     if ws {
-        units.insert("ws");
+        units.extend(["ws", "digest_openssl"]);
     }
     if prefix("nx_sse_") {
         units.insert("sse");

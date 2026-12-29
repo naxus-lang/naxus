@@ -224,7 +224,8 @@ def boundaries():
     for file in files:
         inspect(file.read_text())
     runtime = ROOT / "runtime"
-    for name in ("application", "service_http", "service_web"):
+    for name in ("application", "service_http", "service_web", "service_stream",
+                 "service_sse", "service_queue", "service_ws", "service_ws_binary"):
         code = (runtime / f"naxus_{name}.c").read_text()
         inspect(code)
         assert not re.search(r"nx_app_match\(|named_match\(|naxus_http_parse_query\(|nx_sse_event\(|nx_ws_start\(", code)
@@ -344,4 +345,6 @@ if __name__ == "__main__":
         finally:
             router.write_bytes(original)
         protocol["verify"](work, sdk)
+        links = runpy.run_path(str(Path(__file__).with_name("http-stream-links.py")))
+        links["verify"](work / "links", sdk)
         mutate(work, sdk)

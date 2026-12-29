@@ -189,8 +189,8 @@ class ServiceCalls {
       if (key == "complete") { return this.ir.one(out, "void", "complete", receiver); }
     }
     if (ty == "WebSocketConnection") {
-      if (key == "send") { return this.ir.two(out, "void", "ws_send", first, this.ir.number(out, 0)); }
-      if (key == "sendBytes") { return this.ir.two(out, "void", "ws_send", first, this.ir.number(out, 1)); }
+      if (key == "send") { return this.ir.one(out, "void", "ws_send", first); }
+      if (key == "sendBytes") { return this.ir.one(out, "void", "ws_send_bytes", first); }
     }
     if (ty == "Http:QueryValues") {
       if (key == "valid") {

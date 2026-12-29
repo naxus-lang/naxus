@@ -81,7 +81,7 @@ int64_t nx_bootstrap_link(const NaxusString *input, const NaxusString *output,
             args[n++] = arm ? "-I/opt/homebrew/opt/openssl@3/include" : "-I/usr/local/opt/openssl@3/include";
             args[n++] = arm ? "-L/opt/homebrew/opt/openssl@3/lib" : "-L/usr/local/opt/openssl@3/lib";
         } else if (*arg != '/' && strcmp(arg, "-liconv") && strcmp(arg, "-DNX_WEB") &&
-                   strcmp(arg, "-DNX_HTTP_PACKAGE") && strcmp(arg, "-DNX_WS_BINARY") && strcmp(arg, "-DNX_WEB_POOL")) return 1;
+                   strcmp(arg, "-DNX_HTTP_PACKAGE") && strcmp(arg, "-DNX_WEB_POOL")) return 1;
         args[n++] = arg;
     }
     args[n++] = "-o";

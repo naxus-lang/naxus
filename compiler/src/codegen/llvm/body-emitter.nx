@@ -22,9 +22,12 @@ import { LlvmFormat } from './llvm-format.nx';
 import { RuntimeDeclarations } from './runtime-declarations.nx';
 import { CleanupEmitter } from './cleanup-emitter.nx';
 import { InstructionEmitter } from './instruction-emitter.nx';
+import { TimerEvents } from './timer-events.nx';
+import { EventGroup } from './event-group.nx';
+import { EventStep } from './event-step.nx';
 
 class BodyEmitter {
-  constructor(private preamble: ModuleHeader, private storage: SlotEmitter, private functions: FunctionEmitter, private eligibility: BodyEligibility, private locals: LocalValues, private loops: LoopHints, private fixed: FixedObservers, private scoped: ScopedObservers, private foreign: ForeignEmitter, private json: JsonDecoder, private records: RecordEmitter, private literals: Literals, private format: LlvmFormat, private runtime: RuntimeDeclarations, private cleanup: CleanupEmitter, private instructions: InstructionEmitter, private writer: ModuleWriter, private events: LocalEvents, private preparation: BodyPreparation) {}
+  constructor(private preamble: ModuleHeader, private storage: SlotEmitter, private functions: FunctionEmitter, private eligibility: BodyEligibility, private locals: LocalValues, private loops: LoopHints, private fixed: FixedObservers, private scoped: ScopedObservers, private foreign: ForeignEmitter, private json: JsonDecoder, private records: RecordEmitter, private literals: Literals, private format: LlvmFormat, private runtime: RuntimeDeclarations, private cleanup: CleanupEmitter, private instructions: InstructionEmitter, private writer: ModuleWriter, private events: LocalEvents, private preparation: BodyPreparation, private timers: TimerEvents, private groups: EventGroup, private step: EventStep) {}
 
   emit(values: List<CheckedValue>, root: int): string {
     return this.instrumented(values, root, false);
@@ -54,6 +57,9 @@ class BodyEmitter {
     let smallInteger = false;
     let halfUp = false;
     let ioError = false;
+    let timedEvents = false;
+    let eventChild = false;
+    let stackChild = false;
     // The failed result may be passed on before the first list operation.
     // Keep the decoded types ahead of the layout markers, across methods.
     let rows = new List<string> {};
@@ -66,6 +72,7 @@ class BodyEmitter {
         }
         if (seen == false) { rows.add(marker); }
       }
+      if (values[j].op.startsWith("event:")) { timedEvents = true; }
       if (values[j].op == "raise") { ioError = true; }
       if (values[j].op.startsWith("c:")) { external = true; }
       if (values[j].op.startsWith("native:")) { external = true; }
@@ -252,6 +259,10 @@ class BodyEmitter {
             this.writer.writeMethod(methods, parts, split, coverage, i, op, sharedType, parameters, sharedSlots + binding, sharedBody);
           } else {
             methodStart = i;
+            if (timedEvents) {
+              eventChild = this.groups.method(values, op, "event:add:");
+              if (eventChild) { stackChild = this.groups.method(values, op, "task:add:"); }
+            }
             methodThreads = false;
             boundLiteral = values[i].right;
             methodSaved = 0;
@@ -345,8 +356,30 @@ class BodyEmitter {
           let ty = this.format.typeName(value.typeName, rows);
           if (this.records.owns(rows, value.typeName)) { parameters = parameters + ", ptr %recordOut"; }
           if (value.typeName.startsWith("Array:")) { parameters = parameters + ", ptr %output"; }
-          let deferred = batchOutput.begin(values, methodStart, i, pending, methods.length());
-          let piece = this.functions.method(batchOutput, deferred, values, methodStart, i, id, ty, operands, rows, dropFields, borrowedReturns, scheduled, methodCleanup, methodUnwind, request, methodThreads);
+          let piece = "";
+          if (eventChild) {
+            if (methodCleanup != "") { return ""; }
+            if (ty != "i64") { return ""; }
+            let stepArgs = ", ptr %ev.scope, i64 %ev.lane, i64 %ev.limit" + parameters;
+            let stepName = "method:event." + symbol.substring(7, symbol.length());
+            piece = this.step.generate(values, methodStart, i, operands, rows, dropFields);
+            if (piece == "") { return ""; }
+            // A method also passed to race/all retains its task callback ABI.
+            if (stackChild) {
+              this.writer.writeMethod(methods, parts, split, coverage, methodStart, stepName, ty, stepArgs, "", piece);
+              piece = "";
+              stackChild = false;
+            } else {
+              parameters = stepArgs;
+              symbol = stepName;
+              methodSlots = "";
+            }
+            eventChild = false;
+          }
+          if (piece == "") {
+            let deferred = batchOutput.begin(values, methodStart, i, pending, methods.length());
+            piece = this.functions.method(batchOutput, deferred, values, methodStart, i, id, ty, operands, rows, dropFields, borrowedReturns, scheduled, methodCleanup, methodUnwind, request, methodThreads);
+          }
           originalBinding = "";
           let slotsForBody = methodSlots;
           if (boundLiteral >= 0) {
@@ -419,6 +452,7 @@ class BodyEmitter {
         }
         if (op == "float int") { floatInt = true; }
         if (op == "argc") { process = true; name = "%v" + id; }
+        if (op == "event:controller") { name = "%v" + id; }
         if (op == "argv") { process = true; }
         if (op == "log") {
           if (external == false) {
@@ -491,7 +525,19 @@ class BodyEmitter {
         if (op.startsWith("kv:")) { kv = true; }
         if (op == "kv:get") { producesText = true; }
         if (op == "map:get") { if (value.typeName == "string") { producesText = true; } }
-        if (op.startsWith("task:")) { tasks = true; fallible = true; }
+        if (op.startsWith("event:")) {
+          if (methodStart >= 0) {
+            if (eventChild == false) { return ""; }
+            if (stackChild) { return ""; }
+          }
+        }
+        if (op == "event:new") {
+          if (methodStart >= 0) { return ""; }
+          let queueSlots = this.groups.slots(values, i);
+          if (queueSlots == "") { return ""; }
+          frame.entrySlot(queueSlots);
+        }
+        if (op.startsWith("task:")) { if (eventChild == false) { tasks = true; fallible = true; } }
         if (op.startsWith("task:add:")) {
           if (value.right < 0) {
             let target = this.format.symbol(op.substring(9, op.length()));
@@ -670,6 +716,11 @@ class BodyEmitter {
       frame.prepend("call void @nx_observers_free() ", "");
     }
     header = header + this.preamble.runtimeHeader(regions, tasks, comparison, io);
+    if (timedEvents) {
+      header = header + this.timers.declarations();
+      frame.entrySlot("%ev.scope = alloca i8 %ev.reason = alloca i64 ");
+      frame.prepend(this.timers.release(), this.timers.release());
+    }
     if (numberLines) { usesPuts = true; }
     if (usesPuts) { header = header + "declare i32 @puts(ptr) "; }
     if (numberLines) {
@@ -732,7 +783,7 @@ class BodyEmitter {
     if (split) { parts.add(header + definitions); }
     let prologue = main + "%answer = alloca double " + slots;
     let ir = this.functions.entry(values, entry, operands, rows, dropFields, plan, scheduled, localRx, split, hosted, prologue);
-    ir = ir + this.functions.exit(operands[root], hosted, fallible, traps, objects, foreignFailure, catches.blocks(), catches.labels(), frame.cleanup(), frame.abort(), threads, decoding);
+    ir = ir + this.functions.exit(operands[root], hosted, fallible, traps, objects, foreignFailure, catches.blocks(), catches.labels(), frame.cleanup(), frame.abort(), threads, decoding, timedEvents);
     // Include the entry in the balanced join to avoid retaining a second
     // complete module just to append its final function.
     if (ordered.length() > 0) {

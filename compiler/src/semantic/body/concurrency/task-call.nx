@@ -34,6 +34,9 @@ object TaskCall {
     if (info < 0) { return syntax.fail(nodes, index, "invalid task arguments"); }
     if (members[info + 1].position != members[target].position) { return syntax.fail(nodes, index, "ambiguous task"); }
     selections.add(new MethodSelection { caller: caller, site: index, receiver: members[info + 1].owner, method: members[info + 1].position });
+    if (out[this.group].op == "event:new") {
+      return ops.emit(out, "int", "event:add:App." + name + suffix, this.group, arg);
+    }
     return ops.emit(out, "int", "task:add:App." + name + suffix, this.group, arg);
   }
 

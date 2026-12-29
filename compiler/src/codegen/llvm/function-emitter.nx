@@ -1,6 +1,7 @@
 import { MethodInstructions } from './method-instructions.nx';
 import { MethodOutput } from './method-output.nx';
 import { LocalEvents } from './local-events.nx';
+import { EventGroup } from './event-group.nx';
 import { ModuleWriter } from './module-writer.nx';
 import { WorkerBody } from './worker-body.nx';
 import { LoopHints } from './loop-hints.nx';
@@ -12,7 +13,7 @@ import { CleanupEmitter } from './cleanup-emitter.nx';
 import { InstructionEmitter } from './instruction-emitter.nx';
 
 class FunctionEmitter {
-  constructor(private methodCode: MethodInstructions, private loops: LoopHints, private fixed: FixedObservers, private records: RecordEmitter, private format: LlvmFormat, private cleanup: CleanupEmitter, private instructions: InstructionEmitter, private workers: WorkerBody, private writer: ModuleWriter, private events: LocalEvents) {}
+  constructor(private methodCode: MethodInstructions, private loops: LoopHints, private fixed: FixedObservers, private records: RecordEmitter, private format: LlvmFormat, private cleanup: CleanupEmitter, private instructions: InstructionEmitter, private workers: WorkerBody, private writer: ModuleWriter, private events: LocalEvents, private groups: EventGroup) {}
 
   // Emit one method after all of its storage and unwind paths are known.
   method(batch: MethodOutput, deferred: boolean, values: List<CheckedValue>, methodStart: int, i: int, id: string, ty: string, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>, borrowedReturns: List<int>, scheduled: boolean, methodCleanup: string, methodUnwind: string, request: boolean, threads: boolean): string {
@@ -146,7 +147,10 @@ class FunctionEmitter {
             if (scheduled) { chunk = this.fixed.emit(values, j, operands, plan); }
             else { chunk = this.events.localEvent(values, j, operands); }
           }
-          else { chunk = this.instructions.instruction(values, j, operands, rows, dropFields); }
+          else {
+            if (values[j].op.startsWith("event:")) { chunk = this.groups.entry(values, j, operands); }
+            else { chunk = this.instructions.instruction(values, j, operands, rows, dropFields); }
+          }
           if (exact) {
             if (values[j].op == "binary") {
               if (values[j].typeName == "double") {
@@ -161,11 +165,20 @@ class FunctionEmitter {
     return ir;
   }
 
-  exit(answer: string, hosted: boolean, fallible: boolean, traps: boolean, objects: boolean, foreignFailure: boolean, handlers: string, cases: string, cleanup: string, trapCleanup: string, threads: boolean, decoding: boolean): string {
+  exit(answer: string, hosted: boolean, fallible: boolean, traps: boolean, objects: boolean, foreignFailure: boolean, handlers: string, cases: string, cleanup: string, trapCleanup: string, threads: boolean, decoding: boolean, timers: boolean): string {
     let ir = "";
     ir = ir + "store double " + answer + ", ptr %answer br label %return return: %value = load double, ptr %answer ";
     if (hosted) { ir = ir + "store double %value, ptr %out %exit = add i32 0, 0 "; }
     else { ir = ir + "%exit = fptosi double %value to i32 "; }
+    let error = "";
+    let branch = "";
+    if (timers) {
+      error = "ev.error: %ev.status = load i64, ptr %ev.reason %ev.exit = trunc i64 %ev.status to i32 br label %cleanup ";
+      branch = ", [ %ev.exit, %ev.error ]";
+      if (fallible == false) {
+        return ir + "br label %cleanup " + error + "cleanup: %status = phi i32 [ %exit, %return ]" + branch + " " + cleanup + "ret i32 %status }";
+      }
+    }
     if (fallible) {
       ir = ir + "br label %success success: br label %cleanup ";
       if (traps) {
@@ -208,7 +221,7 @@ class FunctionEmitter {
         }
       }
       ir = ir + "bounds: " + this.failure("4", threads);
-      ir = ir + "cleanup: %status = phi i32 [ %exit, %success ], [ 1, %oom ], [ 1, %bounds ]" + caught + " " + cleanup;
+      ir = ir + error + "cleanup: %status = phi i32 [ %exit, %success ], [ 1, %oom ], [ 1, %bounds ]" + caught + branch + " " + cleanup;
       if (threads) {
         // All live scopes have now merged their jobs, innermost first.
         ir = ir + "%selected = load i32, ptr %thread.state %clean = icmp eq i32 %selected, 0 br i1 %clean, label %finished, label %report ";

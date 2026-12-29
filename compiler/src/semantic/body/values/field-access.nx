@@ -10,6 +10,32 @@ import { Member } from '../member.nx';
 object FieldAccess {
   private index: int;
 
+  // A settled result stores either the value or the failure code.
+  // Only a test of this binding's ok flag can distinguish them.
+  settled(base: int, success: boolean, out: List<CheckedValue>): boolean {
+    if (out[base].op != "load") { return false; }
+    let slot = out[base].left;
+    for (let i = base - 1; i > slot; i = i - 1) {
+      let item = out[i];
+      if (item.op == "end") { i = item.left; }
+      else {
+        let yes = false;
+        if (item.op == "if") { yes = true; }
+        if (item.op == "else") { i = item.left; item = out[i]; }
+        if (item.op == "if") {
+          let cond = out[item.left];
+          if (cond.op == "extract") {
+            if (cond.right == 0) {
+              let source = out[cond.left];
+              if (source.op == "load") { if (source.left == slot) { return yes == success; } }
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
   // Consume the enclosing comparison only when it tests a mapped nullable
   // field. Ordinary field access must never expose its placeholder.
   nullTest(parent: int, value: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable,
@@ -100,6 +126,10 @@ object FieldAccess {
     }
     if (out[base].typeName == "SettledInt") {
       if (text == "ok") { return ops.emit(out, "boolean", "extract", base, 0); }
+      let success = false;
+      if (text == "value") { success = true; }
+      if (this.settled(base, success, out) == false) { return syntax.fail(nodes, index, "check result.ok before selecting value or error"); }
+      if (text == "error") { return ops.emit(out, "int", "extract", base, 1); }
       if (text == "value") { return ops.emit(out, "int", "extract", base, 1); }
     }
     let deref = table.pointee(out[base].typeName);

@@ -65,6 +65,7 @@ class NativeSelection {
       }
       if (op.startsWith("rx:")) { usage.require(NativeFeature.Reactive); }
       if (op.startsWith("task:")) { usage.require(NativeFeature.Tasks); }
+      if (op.startsWith("event:")) { usage.require(NativeFeature.Events); }
       if (op.startsWith("threads:")) { usage.require(NativeFeature.Threads); }
       if (op.startsWith("region:")) { usage.require(NativeFeature.Memory); }
       if (op.startsWith("kv:")) { usage.require(NativeFeature.Kv); }

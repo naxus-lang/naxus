@@ -43,6 +43,13 @@ object LocalInitializer {
       if (ty.startsWith("List:")) {
         if (nodes[expr].right < 0) { return request.next(EvaluationAction.Construct, expr, -1); }
       }
+      if (ty == "AbortController") {
+        if (nodes[expr].right >= 0) { return request.done(syntax.fail(nodes, expr, "unexpected controller arguments")); }
+        let controller = operators.emit(out, "int", "event:controller", -1, -1);
+        let saved = operators.emit(out, "int", "local", controller, -1);
+        let handle = operators.emit(out, "AbortController", "event:handle", saved, -1);
+        return request.done(scope.declare(this.name, handle, index));
+      }
       let shared = new SharedLocal { index: index, kind: ty };
       if (ty == "Subject$int") {
         if (nodes[index].left >= 0) {

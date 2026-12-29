@@ -1,0 +1,129 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { LlvmFormat } from './llvm-format.nx';
+import { TimerEvents } from './timer-events.nx';
+
+// Fixed groups own their child frames and a ring with one unoccupied slot.
+// A child is runnable, parked in the event driver or finished, never two.
+class EventGroup {
+  constructor(private format: LlvmFormat, private events: TimerEvents) {}
+
+  method(values: List<CheckedValue>, symbol: string, prefix: string): boolean {
+    let add = prefix + symbol.substring(7, symbol.length());
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].op == add) { return true; }
+    }
+    return false;
+  }
+
+  size(values: List<CheckedValue>, item: int): int {
+    let op = values[item].op;
+    let symbol = "method:" + op.substring(10, op.length());
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].op == symbol) {
+        let words = 4;
+        for (let k = i + 1; k < values.length(); k = k + 1) {
+          if (values[k].op == "finish") { return words; }
+          if (values[k].op == "local") { words = words + 1; }
+        }
+      }
+    }
+    return -1;
+  }
+
+  slots(values: List<CheckedValue>, group: int): string {
+    let name = "%g" + this.format.id(group);
+    let count = 0;
+    let slots = "";
+    for (let j = group + 1; j < values.length(); j = j + 1) {
+      if (values[j].left == group) {
+        if (values[j].op == "event:wait") {
+          if (count == 0) { return ""; }
+          slots = slots + name + ".q = alloca [" + this.format.id(count + 1) + " x i32] ";
+          return slots + name + ".head = alloca i32 " + name + ".tail = alloca i32 " + name + ".live = alloca i32 ";
+        }
+        if (values[j].op.startsWith("event:add:")) {
+          let n = this.size(values, j);
+          if (n < 0) { return ""; }
+          let frame = "%child" + this.format.id(j);
+          slots = slots + frame + " = alloca [" + this.format.id(n) + " x i64] ";
+          slots = slots + frame + ".error = getelementptr i64, ptr " + frame + ", i64 2 ";
+          slots = slots + frame + ".value = getelementptr i64, ptr " + frame + ", i64 3 ";
+          count = count + 1;
+        }
+      }
+    }
+    return "";
+  }
+
+  // A suspended child returns 1 if parked, 2 if it yielded. Only a
+  // completed child decrements live. The event driver requeues parked ids.
+  dispatch(values: List<CheckedValue>, operands: List<string>, group: int, end: int): string {
+    let id = "g" + this.format.id(group);
+    let p = "%" + id;
+    let setup = "";
+    let cases = "";
+    let calls = "";
+    let count = 0;
+    let limit = "-1";
+    if (values[group].right >= 0) {
+      limit = p + ".limit";
+      setup = this.events.checked(limit, this.events.command("8", operands[values[group].right], "0", "0", "null"));
+    }
+    for (let j = group + 1; j < end; j = j + 1) {
+      let item = values[j];
+      if (item.op.startsWith("event:add:")) {
+        if (item.left == group) {
+          let frame = "%child" + this.format.id(j);
+          let lane = this.format.id(count);
+          let label = id + ".run" + lane;
+          let target = this.format.symbol("event." + item.op.substring(10, item.op.length()));
+          let arg = "";
+          if (item.right >= 0) { arg = ", i64 " + operands[item.right]; }
+          setup = setup + "store i64 0, ptr " + frame + " store i64 0, ptr " + frame + ".error ";
+          setup = setup + frame + ".slot = getelementptr i32, ptr " + p + ".q, i64 " + lane + " store i32 " + lane + ", ptr " + frame + ".slot ";
+          cases = cases + "i32 " + lane + ", label %" + label + " ";
+          calls = calls + label + ": " + frame + ".state = call i64 @" + target + "(ptr " + frame + ", ptr %ev.scope, i64 " + lane + ", i64 " + limit + arg + ", ptr " + p + ".q) ";
+          calls = calls + "switch i64 " + frame + ".state, label " + p + ".done [ i64 1, label " + p + ".loop i64 2, label " + p + ".yield ] ";
+          count = count + 1;
+        }
+      }
+    }
+    let n = this.format.id(count);
+    let width = this.format.id(count + 1);
+    let code = setup + "store i32 0, ptr " + p + ".head store i32 " + n + ", ptr " + p + ".tail store i32 " + n + ", ptr " + p + ".live ";
+    code = code + "br label " + p + ".loop " + id + ".loop: call void @nx_async_wake(ptr " + p + ".q, ptr " + p + ".tail, ptr " + p + ".live, ptr null, i64 " + width + ", i32 0) ";
+    code = code + p + ".h = load i32, ptr " + p + ".head " + p + ".front = getelementptr i32, ptr " + p + ".q, i32 " + p + ".h " + p + ".lane = load i32, ptr " + p + ".front ";
+    code = code + this.advance(id, "h", "head", width);
+    code = code + "switch i32 " + p + ".lane, label " + p + ".invalid [ " + cases + "] " + id + ".invalid: unreachable " + calls;
+    code = code + id + ".yield: " + p + ".t = load i32, ptr " + p + ".tail " + p + ".back = getelementptr i32, ptr " + p + ".q, i32 " + p + ".t store i32 " + p + ".lane, ptr " + p + ".back ";
+    code = code + this.advance(id, "t", "tail", width) + "br label " + p + ".loop ";
+    code = code + id + ".done: " + p + ".n = load i32, ptr " + p + ".live " + p + ".left = sub i32 " + p + ".n, 1 store i32 " + p + ".left, ptr " + p + ".live ";
+    return code + p + ".last = icmp eq i32 " + p + ".left, 0 br i1 " + p + ".last, label " + p + ".end, label " + p + ".loop " + id + ".end: ";
+  }
+
+  advance(id: string, index: string, slot: string, width: string): string {
+    let name = "%" + id + "." + index;
+    return name + "1 = add i32 " + name + ", 1 " + name + "2 = urem i32 " + name + "1, " + width + " store i32 " + name + "2, ptr %" + id + "." + slot + " ";
+  }
+
+  entry(values: List<CheckedValue>, index: int, operands: List<string>): string {
+    let v = values[index];
+    let name = operands[index];
+    if (v.op == "event:wait") { return this.dispatch(values, operands, v.left, index); }
+    if (v.op == "event:controller") { return this.events.checked(name, this.events.command("7", "0", "-1", "0", "null")); }
+    if (v.op == "event:abort") { return this.events.checked(name, this.events.command("9", operands[v.left], "0", "0", "null")); }
+    if (v.op == "event:sleep") { return this.events.pause(values, operands, index, false); }
+    if (v.op == "event:result") {
+      let child = "%child" + this.format.id(v.right);
+      return this.events.checked(name + ".status", "load i64, ptr " + child + ".error ") + name + " = load i64, ptr " + child + ".value ";
+    }
+    if (v.op == "event:settled") {
+      let child = "%child" + this.format.id(v.right);
+      let code = name + ".err = load i64, ptr " + child + ".error " + name + ".ok = icmp eq i64 " + name + ".err, 0 ";
+      code = code + name + ".value = load i64, ptr " + child + ".value " + name + ".item = select i1 " + name + ".ok, i64 " + name + ".value, i64 " + name + ".err ";
+      code = code + name + ".flag = insertvalue { i1, i64 } zeroinitializer, i1 " + name + ".ok, 0 ";
+      return code + name + " = insertvalue { i1, i64 } " + name + ".flag, i64 " + name + ".item, 1 ";
+    }
+    return "";
+  }
+}

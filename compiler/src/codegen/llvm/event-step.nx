@@ -1,0 +1,56 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { InstructionEmitter } from './instruction-emitter.nx';
+import { LlvmFormat } from './llvm-format.nx';
+import { TimerEvents } from './timer-events.nx';
+
+// The caller owns the frame until the group completes. The first four
+// words are the resume point, registration, error and result. Scalar
+// locals use the remaining words, with addresses dominating every resume.
+class EventStep {
+  constructor(private instructions: InstructionEmitter, private format: LlvmFormat, private events: TimerEvents) {}
+
+  generate(values: List<CheckedValue>, begin: int, end: int, operands: List<string>, rows: List<string>, fields: List<CheckedValue>): string {
+    let slots = "%answer = getelementptr i64, ptr %self, i64 3 %ev.reason = getelementptr i64, ptr %self, i64 2 %ev.ticket = getelementptr i64, ptr %self, i64 1 ";
+    let n = 4;
+    let cases = "";
+    let body = "";
+    for (let i = begin + 1; i < end; i = i + 1) {
+      let v = values[i];
+      let op = v.op;
+      if (op == "local") {
+        let scalar = false; if (v.typeName == "int") { scalar = true; }
+        if (v.typeName == "boolean") { scalar = true; }
+        if (v.typeName == "double") { scalar = true; }
+        if (scalar == false) { return ""; }
+        slots = slots + operands[i] + " = getelementptr i64, ptr %self, i64 " + this.format.id(n) + " ";
+        n = n + 1;
+      }
+      let pause = false;
+      if (op == "task:sleep") { pause = true; }
+      if (op == "event:sleep") { pause = true; }
+      if (op == "task:yieldNow") { pause = true; }
+      if (pause) {
+        let id = this.format.id(i);
+        cases = cases + "i64 " + id + ", label %resume." + id + " ";
+        body = body + this.events.pause(values, operands, i, true);
+      } else {
+        if (op == "event:controller") {
+          body = body + this.events.checked(operands[i], this.events.command("7", "0", "-1", "0", "null"));
+        } else {
+          if (op == "event:abort") {
+            body = body + this.events.checked(operands[i], this.events.command("9", operands[v.left], "0", "0", "null"));
+          } else {
+            if (op.startsWith("event:") == false) {
+              if (op != "parameter") {
+                if (v.left != -3) { body = body + this.instructions.instruction(values, i, operands, rows, fields); }
+              }
+            }
+          }
+        }
+      }
+    }
+    let start = slots + "%pc = load i64, ptr %self switch i64 %pc, label %begin [ " + cases + "] begin: ";
+    let done = "store i64 " + operands[values[end].right] + ", ptr %answer br label %return return: ret i64 0 ";
+    return start + body + done + "bounds: store i64 -13, ptr %ev.reason br label %ev.error ev.error: store i64 0, ptr %answer ret i64 0 trap: call void @llvm.trap() unreachable } ";
+  }
+}

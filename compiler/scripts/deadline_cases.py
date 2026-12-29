@@ -59,6 +59,10 @@ def check_io_limits(compile_case, ir):
 
 def check_deadlines(directory, compile_case, ir):
     check_io_limits(compile_case, ir)
+    check_timer_cases(directory, compile_case, ir, False)
+
+
+def check_timer_cases(directory, compile_case, ir, self_hosted):
     runtime = ROOT / "runtime"
     source = ROOT / "scripts/test-deadlines.c"
     clang = clang_path()
@@ -85,11 +89,22 @@ def check_deadlines(directory, compile_case, ir):
             limits = re.findall(r"@nx_async_cmd\(ptr [^,]+, i32 [17], i64 [^,]+, i64 ([^,]+),", text)
             count = program.count("Task.sleep") + program.count("new AbortController")
             timed = int(".timeout(" in program and "Task.sleep" in program)
+            if self_hosted and "allSettled" in program:
+                # The frame receives its inherited limit at dispatch. Verify
+                # all incoming arguments before resolving that SSA parameter.
+                inherited = re.findall(r"call i64 @event\.[^(]+\(ptr [^,]+, ptr %ev.scope, i64 \d+, i64 ([^,]+),", text)
+                assert inherited == ["-1", "-1"], inherited
+                limits = ["-1" if v == "%ev.limit" else v for v in limits]
             assert len(limits) == count and limits.count("-1") == count - timed, limits
             assert all(v == "-1" or v.startswith("%") for v in limits), limits
             assert ("i32 8, i64" in text) == (".timeout(" in program)
             assert ("i32 18, i64" in text) == ("Task.yield" in program)
-            assert ("call void @nx_async_wake" in text) == ("allSettled" in program)
+            queued = "allSettled" in program or (self_hosted and "this.work()" in program)
+            assert ("call void @nx_async_wake" in text) == queued
+            if self_hosted:
+                assert "@nx_tasks_" not in text and "@malloc" not in text
+                assert ("switch i64 %pc" in text) == queued
+                assert "i32 99, i64" in text
             run([clang, "-Wno-override-module", "-O2", ir, drivers[driver], "-o", exe], check=True)
             actual = check_output([exe], timeout=5, text=True)
             expected = f"{status} {value} {elapsed}\n" * 3

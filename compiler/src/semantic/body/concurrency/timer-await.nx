@@ -1,0 +1,132 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { LocalScope } from '../local-scope.nx';
+import { EvaluationAction } from '../evaluation/evaluation-action.nx';
+import { EvaluationRequest } from '../evaluation/evaluation-request.nx';
+import { EvaluationStep } from '../evaluation/evaluation-step.nx';
+
+// Argument expressions are evaluated at construction. The absolute deadline
+// is created only when the future is driven. No clock reading is a sentinel.
+object TimerAwait {
+  private index: int;
+  private duration: int;
+  private signal: int;
+  private input: int;
+  private timeout: int;
+  private child: int;
+  private group: int;
+
+  controller(index: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, out: List<CheckedValue>): int {
+    if (nodes[index].kind != NodeKind.Atom) { return -1; }
+    let slot = scope.lookup(syntax.word(nodes, index));
+    if (slot < 0) { return -1; }
+    if (out[slot].op != "event:handle") { return -1; }
+    return out[slot].left;
+  }
+
+  // -2 delegates unrelated expressions to the ordinary expression evaluator.
+  begin(deferred: boolean, entry: boolean, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    let index = this.index;
+    if (nodes[index].kind == NodeKind.Atom) {
+      if (deferred) { return -2; }
+      let name = syntax.word(nodes, index);
+      let slot = scope.lookup(name);
+      if (slot < 0) { return -2; }
+      if (out[slot].op != "event:future") { return -2; }
+      for (let i = scope.size() - 1; i >= 0; i = i - 1) {
+        if (scope.slot(i) == slot) { scope.consume(i, name); i = 0; }
+      }
+      let saved = out[out[slot].left];
+      let ms = ops.emit(out, "int", "load", saved.left, -1);
+      let signal = saved.right;
+      if (signal >= 0) { signal = ops.emit(out, "int", "load", signal, -1); }
+      let limit = out[slot].right;
+      if (limit >= 0) { limit = ops.emit(out, "int", "load", limit, -1); }
+      let args = ops.emit(out, "Timer:input", "event:input", ms, signal);
+      return ops.emit(out, "void", "event:sleep", args, limit);
+    }
+    if (nodes[index].kind != NodeKind.Invoke) { return -2; }
+    if (syntax.word(nodes, index) == "timeout") {
+      index = nodes[index].left;
+      if (nodes[index].kind != NodeKind.Invoke) { return -2; }
+      let receiver = syntax.word(nodes, nodes[index].left);
+      if (receiver != "Task") {
+        if (receiver != "this") { return -2; }
+        if (deferred) { return -2; }
+        this.child = index;
+      }
+      this.timeout = syntax.single(nodes, nodes[this.index].right);
+      if (this.timeout < 0) { return syntax.fail(nodes, this.index, "expected one timeout argument"); }
+      if (this.child >= 0) { return 0; }
+    }
+    if (entry) {
+      if (deferred == false) {
+        if (syntax.word(nodes, index) == "yield") {
+          if (syntax.word(nodes, nodes[index].left) != "Task") { return -2; }
+          if (this.timeout >= 0) { return -2; }
+          if (nodes[index].right >= 0) { return syntax.fail(nodes, index, "unexpected yield arguments"); }
+          // The root has no runnable peer. A group child yields to its FIFO.
+          return ops.emit(out, "void", "event:yield", -1, -1);
+        }
+      }
+    }
+    if (syntax.word(nodes, index) != "sleep") { return -2; }
+    if (syntax.word(nodes, nodes[index].left) != "Task") { return -2; }
+    let args = new List<int> {};
+    syntax.arguments(nodes, nodes[index].right, args);
+    if (args.length() == 2) {
+      let field = nodes[args[0]];
+      if (field.kind != NodeKind.Field) { return syntax.fail(nodes, args[0], "expected AbortSignal"); }
+      if (syntax.word(nodes, args[0]) != "signal") { return syntax.fail(nodes, args[0], "expected AbortSignal"); }
+      this.signal = this.controller(field.left, nodes, syntax, scope, out);
+      if (this.signal < 0) { return syntax.fail(nodes, args[0], "expected AbortController"); }
+    } else {
+      if (args.length() != 1) { return syntax.fail(nodes, index, "expected sleep duration"); }
+      if (entry == false) { if (deferred == false) { if (this.timeout < 0) { return -2; } } }
+    }
+    this.duration = args[args.length() - 1];
+    return 0;
+  }
+
+  first(request: EvaluationRequest): EvaluationStep {
+    if (this.child >= 0) { return request.expr(this.timeout); }
+    return request.expr(this.duration);
+  }
+
+  complete(): boolean {
+    if (this.child >= 0) { return false; }
+    return this.duration < 0;
+  }
+
+  accept(value: int, deferred: boolean, request: EvaluationRequest, nodes: List<Node>, syntax: BodySyntax,
+      ops: BodyOperators, out: List<CheckedValue>): EvaluationStep {
+    if (this.group >= 0) {
+      ops.emit(out, "void", "event:wait", this.group, -1);
+      return request.done(ops.emit(out, "int", "event:result", this.group, value));
+    }
+    if (ops.requireType(value, "int", nodes, syntax, out) == false) { return request.done(-1); }
+    if (out[value].typeName != "int") { return request.done(syntax.fail(nodes, this.index, "expected int duration")); }
+    if (this.child >= 0) {
+      this.group = ops.emit(out, "Task:group", "event:new", -1, value);
+      return request.next(EvaluationAction.Enqueue, this.child, this.group);
+    }
+    if (this.duration >= 0) {
+      this.duration = -1;
+      let ms = value;
+      if (deferred) { ms = ops.emit(out, "int", "local", ms, -1); }
+      else { if (this.signal >= 0) { this.signal = ops.emit(out, "int", "load", this.signal, -1); } }
+      this.input = ops.emit(out, "Timer:input", "event:input", ms, this.signal);
+      if (this.timeout >= 0) { return request.expr(this.timeout); }
+    }
+    let limit = -1;
+    if (this.timeout >= 0) { limit = value; }
+    if (deferred) {
+      if (limit >= 0) { limit = ops.emit(out, "int", "local", limit, -1); }
+      return request.done(ops.emit(out, "Future:sleep", "event:future", this.input, limit));
+    }
+    return request.done(ops.emit(out, "void", "event:sleep", this.input, limit));
+  }
+}

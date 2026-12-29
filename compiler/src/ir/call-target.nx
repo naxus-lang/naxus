@@ -11,6 +11,7 @@ class CallTarget {
     if (op.startsWith("sample:")) { return op.substring(7, op.length()); }
     if (op.startsWith("listen:")) { return op.substring(7, op.length()); }
     if (op.startsWith("task:add:")) { return op.substring(9, op.length()); }
+    if (op.startsWith("event:add:")) { return op.substring(10, op.length()); }
     if (op.startsWith("recover:")) { return op.substring(8, op.length()); }
     return "";
   }

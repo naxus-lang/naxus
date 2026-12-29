@@ -1,0 +1,71 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { LlvmFormat } from './llvm-format.nx';
+
+// The same registration ABI serves direct awaits and queued child frames.
+// All status checks precede use of a returned timestamp or registration id.
+class TimerEvents {
+  constructor(private format: LlvmFormat) {}
+
+  declarations(): string {
+    return "declare i64 @nx_async_cmd(ptr, i32, i64, i64, i64, ptr, ptr) declare void @nx_async_wake(ptr, ptr, ptr, ptr, i64, i32) ";
+  }
+
+  command(op: string, x: string, y: string, z: string, queue: string): string {
+    return "call i64 @nx_async_cmd(ptr %ev.scope, i32 " + op + ", i64 " + x + ", i64 " + y + ", i64 " + z + ", ptr " + queue + ", ptr null) ";
+  }
+
+  checked(name: string, call: string): string {
+    let id = name.substring(1, name.length());
+    let code = name + " = " + call + "%neg." + id + " = icmp slt i64 " + name + ", 0 ";
+    code = code + "br i1 %neg." + id + ", label %bad." + id + ", label %ok." + id + " bad." + id + ": ";
+    return code + "store i64 " + name + ", ptr %ev.reason br label %ev.error ok." + id + ": ";
+  }
+
+  release(): string { return this.command("99", "0", "0", "0", "null"); }
+
+  pause(values: List<CheckedValue>, operands: List<string>, index: int, child: boolean): string {
+    let v = values[index];
+    let id = this.format.id(index);
+    let timer = "%timer." + id;
+    let limit = "-1";
+    let code = "";
+    let lane = "0";
+    let queue = "null";
+    if (child) {
+      limit = "%ev.limit";
+      queue = "%failed";
+      lane = "%ev.lane";
+    }
+    if (v.op == "task:yieldNow") {
+      code = "store i64 " + id + ", ptr %self ret i64 2 resume." + id + ": ";
+      code = code + "%timed." + id + " = icmp ne i64 %ev.limit, -1 br i1 %timed." + id + ", label %check." + id + ", label %yield." + id + " check." + id + ": ";
+      return code + this.checked(timer, this.command("18", limit, "0", "0", "null")) + "br label %yield." + id + " yield." + id + ": ";
+    }
+    let duration = operands[v.left];
+    let signal = "0";
+    if (v.op == "event:sleep") {
+      let args = values[v.left];
+      duration = operands[args.left];
+      if (args.right >= 0) { signal = operands[args.right]; }
+      if (v.right >= 0) {
+        limit = "%limit." + id;
+        code = this.checked(limit, this.command("8", operands[v.right], "0", "0", "null"));
+        if (child) {
+          code = code + "%outer." + id + " = icmp ult i64 %ev.limit, " + limit + " %earlier." + id + " = select i1 %outer." + id + ", i64 %ev.limit, i64 " + limit + " ";
+          limit = "%earlier." + id;
+        }
+      }
+    }
+    code = code + this.checked(timer, this.command("1", duration, limit, signal, "null"));
+    code = code + this.checked("%wait." + id, this.command("11", timer, lane, "0", queue));
+    if (child) {
+      code = code + "store i64 " + timer + ", ptr %ev.ticket %park." + id + " = icmp ne i64 %wait." + id + ", 0 ";
+      code = code + "br i1 %park." + id + ", label %parked." + id + ", label %resume." + id + " parked." + id + ": ";
+      code = code + "store i64 " + id + ", ptr %self ret i64 1 resume." + id + ": ";
+      timer = "%ready." + id;
+      code = code + timer + " = load i64, ptr %ev.ticket ";
+    }
+    code = code + this.checked("%status." + id, this.command("12", timer, "0", "0", "null"));
+    return code + this.checked("%free." + id, this.command("16", timer, "0", "0", "null"));
+  }
+}

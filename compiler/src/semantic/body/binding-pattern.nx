@@ -65,7 +65,10 @@ object BindingPattern {
         if (jobsPlan.expandJobs(out, group, this.values)) { group = -1; }
       }
     }
-    if (group >= 0) { ops.emit(out, "int", "task:wait", group, 0); }
+    if (group >= 0) {
+      if (settled) { ops.emit(out, "void", "event:wait", group, -1); }
+      else { ops.emit(out, "int", "task:wait", group, 0); }
+    }
     let count = 0;
     for (let n = nodes[this.index].left; n >= 0; n = nodes[n].left) {
       let name = syntax.word(nodes, nodes[n].right);
@@ -81,7 +84,7 @@ object BindingPattern {
       if (pos >= this.values.length()) { return syntax.failAt(this.offset, "分割代入の形または個数が一致しません"); }
       let selected = this.values[this.values.length() - pos - 1];
       if (group >= 0) {
-        if (settled) { selected = ops.emit(out, "SettledInt", "task:settled", group, selected); }
+        if (settled) { selected = ops.emit(out, "SettledInt", "event:settled", group, selected); }
         else { selected = ops.emit(out, "int", "task:result", group, selected); }
       }
       let local = ops.emit(out, out[selected].typeName, "local", selected, -1);
@@ -108,7 +111,8 @@ object BindingPattern {
       let arg = syntax.single(nodes, call.right);
       if (arg < 0) { return syntax.fail(nodes, index, "expected task collection"); }
       input = arg;
-      this.group = operators.emit(out, "Task:group", "task:new", 0, -1);
+      if (this.settled == 1) { this.group = operators.emit(out, "Task:group", "event:new", -1, -1); }
+      else { this.group = operators.emit(out, "Task:group", "task:new", 0, -1); }
     }
     return this.prepare(syntax, nodes, nodes[input]);
   }

@@ -23,4 +23,5 @@ enum NativeFeature {
   Database;
   Files;
   Desktop;
+  Events;
 }

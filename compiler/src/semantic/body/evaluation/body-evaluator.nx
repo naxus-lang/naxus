@@ -40,6 +40,7 @@ import { StoreCall } from '../calls/store-call.nx';
 import { SpecialReceiver } from '../calls/special-receiver.nx';
 import { Specialization } from '../calls/specialization.nx';
 import { AwaitPlan } from '../concurrency/await-plan.nx';
+import { TimerAwait } from '../concurrency/timer-await.nx';
 import { CallbackScope } from '../concurrency/callback-scope.nx';
 import { LocalBinding } from '../values/local-binding.nx';
 import { NullableInit } from '../values/nullable-init.nx';
@@ -398,6 +399,13 @@ object BodyEvaluator {
     let plan = new LocalInitializer { index: index, depth: depth, name: syntax.word(nodes, index), sharedType: "", binding: binding };
     let step = plan.begin(this.request, this.owner, nodes, syntax, this.scope, this.operators, out);
     if (step.action == EvaluationAction.Complete) { return step.index; }
+    if (this.state.asyncMode() != 0) {
+      if (nodes[nodes[index].right].kind == NodeKind.Invoke) {
+        let future = this.timer(nodes, syntax, members, nodes[index].right, true, out);
+        if (future == -1) { return -1; }
+        if (future >= 0) { return this.scope.declare(syntax.word(nodes, index), future, index); }
+      }
+    }
     if (this.stack.hasConstants()) {
       let constant = new ConstantAccess { index: index };
       let alias = constant.alias(nodes, syntax, this.scope, this.table, members, this.operators, out);
@@ -608,6 +616,19 @@ object BodyEvaluator {
   }
 
   invoke(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, out: List<CheckedValue>): int {
+    if (syntax.word(nodes, index) == "abort") {
+      let base = nodes[index].left;
+      if (nodes[base].kind == NodeKind.Atom) {
+        let id = this.scope.lookup(syntax.word(nodes, base));
+        if (id >= 0) {
+          if (out[id].op == "event:handle") {
+            if (nodes[index].right >= 0) { return syntax.fail(nodes, index, "unexpected abort arguments"); }
+            let controller = this.operators.emit(out, "int", "load", out[id].left, -1);
+            return this.operators.emit(out, "void", "event:abort", controller, -1);
+          }
+        }
+      }
+    }
     let mapped = this.stack.mappedField();
     if (mapped >= 0) {
       let fields = new RecordFields { index: index };
@@ -868,7 +889,29 @@ object BodyEvaluator {
     return step.index;
   }
 
+  timer(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, deferred: boolean, out: List<CheckedValue>): int {
+    let plan = new TimerAwait { index: index, duration: -1, signal: -1, input: -1, timeout: -1, child: -1, group: -1 };
+    let rootTask = false;
+    if (this.owner == "") { rootTask = true; }
+    let begin = plan.begin(deferred, rootTask, nodes, syntax, this.scope, this.operators, out);
+    if (begin < 0) { return begin; }
+    if (plan.complete()) { return begin; }
+    let step = plan.first(this.request);
+    for (; step.action != EvaluationAction.Complete;) {
+      let value = this.evaluate(nodes, syntax, members, step, out);
+      if (value < 0) { return -1; }
+      step = plan.accept(value, deferred, this.request, nodes, syntax, this.operators, out);
+    }
+    return step.index;
+  }
+
   taskLoop(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, action: EvaluationAction, index: int, argument: int, out: List<CheckedValue>): int {
+    if (action == EvaluationAction.Wait) {
+      if (this.state.asyncMode() != 0) {
+        let result = this.timer(nodes, syntax, members, index, false, out);
+        if (result != -2) { return result; }
+      }
+    }
     let loop = new TaskGroup { group: argument, address: -1, start: -1, limit: -1, one: -1 };
     let mapped = new MappedTasks { index: index, group: argument, saved: -1, loop: loop };
     let stream = new StreamLoop { index: index, depth: argument, group: -1, start: -1, stream: -1, slot: -1, saved: -1 };

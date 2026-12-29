@@ -61,6 +61,7 @@ class SdkInputs {
     let web = use.has(NativeFeature.Web);
     let reactive = use.has(NativeFeature.Reactive);
     let tasks = this.either(use.has(NativeFeature.Tasks), reactive);
+    if (use.has(NativeFeature.Events)) { plan.add(NativeInputKind.Source, runtime + "async.c"); }
     let group = "";
     if (tasks) {
       group = this.archive(root, "tasks", level);

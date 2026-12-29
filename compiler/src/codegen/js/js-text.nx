@@ -23,6 +23,16 @@ object JsText {
       this.count = 1;
       return "scalarCount(" + a + ")";
     }
+    if (op == "text:bytes") {
+      this.count = 1;
+      this.bytes = 1;
+      return "utf8Boundary(" + a + ", scalarCount(" + a + "), false)";
+    }
+    if (op == "text:char_at") {
+      this.offset = 1;
+      // codePointAt returns undefined for both -1 and the end offset.
+      return '((cp) => cp === undefined ? "" : String.fromCodePoint(cp))(' + a + ".codePointAt(scalarOffset(" + a + ", " + b + ")))";
+    }
     if (op == "text:code_point_at") {
       this.offset = 1;
       return "BigInt(" + a + ".codePointAt(scalarOffset(" + a + ", " + b + ")) ?? -1)";

@@ -39,6 +39,7 @@ class CheckedEffects {
       if (op == "text:ends_with") { return ""; }
     }
     if (op == "text:substring") { return "|heap|runtime|"; }
+    if (op == "text:char_at") { return "|heap|runtime|"; }
     if (op.startsWith("text:")) { return "|runtime|"; }
     if (op.startsWith("map:")) { return "|heap|runtime|"; }
     if (op.startsWith("json:")) { return "|heap|runtime|"; }

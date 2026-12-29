@@ -1,0 +1,162 @@
+"""Scalar indexing, UTF-8 byte lengths and owned results through the public SDK."""
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+from instrument import instrument
+
+ROOT = Path(__file__).resolve().parents[2]
+PROFILES = (("debug", ()), ("release", ("--release",)))
+# No normalization. The last two scalars in the mixed case are separate.
+CASES = (
+    ("", 0, ()),
+    ("日", 3, ("日",)),
+    ("𐐀", 4, ("𐐀",)),
+    ("A日𐐀", 8, ("A", "日", "𐐀")),
+    ("é", 2, ("é",)),
+    ("é", 3, ("e", "́")),
+    ("Aé日𐐀é", 13, ("A", "é", "日", "𐐀", "e", "́")),
+)
+RUNTIME = """class App {
+  at(s: string, i: int): string { return s.charAt(i); }
+  read(s: string): void {
+    console.log(s.length());
+    console.log(s.byteLength());
+    for (let i = -1; i <= s.length() + 1; i = i + 1) {
+      console.log(this.at(s, i));
+    }
+    console.log(s.charAt(9223372036854775807));
+    console.log(s.charAt(-9223372036854775808));
+    console.log(s.charAt(0));
+  }
+  run() {
+"""
+OWNERSHIP = """class App {
+  select(s: string, i: int): string { return s.charAt(i); }
+  replace(s: string): void {
+    let first = s.charAt(0);
+    let next = first;
+    for (let i = 1; i <= s.length(); i = i + 1) {
+      next = s.charAt(i);
+      console.log(next.byteLength());
+    }
+    console.log(first);
+    console.log(this.select(s, 1));
+  }
+  run() { this.replace("日𐐀"); return 0.0; }
+}"""
+
+
+def run(work, *args, status=0, env=None):
+    p = subprocess.run(args, cwd=work, text=True, capture_output=True, env=env, timeout=45)
+    assert p.returncode == status, p
+    return p.stdout + p.stderr
+
+
+def track(cli, work):
+    ir = work / "owned.ll"
+    run(work, cli, "compile", "main.nx", "-o", ir)
+    assert "call ptr @naxus_string_char_at(" in ir.read_text()
+    assert "call i64 @naxus_string_bytes(" in ir.read_text()
+    instrument(ir)
+    for level in ("-O0", "-O2"):
+        binary = work / "tracked"
+        run(ROOT, "xcrun", "clang", "-Wno-override-module", level, "-fsanitize=address",
+            "-DNX_ALLOC_PROFILE", "-include", "scripts/track-alloc.h", "scripts/track-alloc.c",
+            ir, "runtime/naxus_rt.c", "-o", binary)
+        env = os.environ.copy()
+        env.pop("NX_FAIL_AT", None)
+        result = run(work, binary, env=env)
+        assert result.endswith("remaining=0 live=0\n"), result
+        count = int(re.search(r"allocations=(\d+)", result)[1])
+        assert count >= 4
+        for n in range(1, count + 1):
+            env["NX_FAIL_AT"] = str(n)
+            result = run(work, binary, status=1, env=env)
+            assert "OutOfMemoryError" in result and result.endswith("remaining=0 live=0\n"), (n, result)
+        print(level, count, "allocation failures unwound")
+
+
+def verify(cli, work, target):
+    work.mkdir()
+    (work / "naxus.toml").write_text(f'name="probe"\nversion="1"\nentry="main.nx"\ntarget="{target}"\n')
+    main = work / "main.nx"
+    editor = (cli.with_name("naxus-editor"), "editor", main, "diagnostics", "0")
+    outputs = set()
+
+    def execute(source, expected):
+        main.write_text(source)
+        run(work, cli, "check")
+        run(work, *editor)
+        for profile, flags in PROFILES:
+            run(work, cli, "build", *flags)
+            out = work / "out" / profile
+            command = [out / "probe"] if target == "native" else ["node", out / "main.mjs"]
+            actual = run(work, *command)
+            assert actual == expected, (target, profile, actual, expected)
+            outputs.add(command[-1])
+
+    literals = "class App { run() {\n"
+    calls = RUNTIME
+    lines = []
+    for text, size, scalars in CASES:
+        calls += f'this.read("{text}");\n'
+        literals += f'console.log("{text}".length()); console.log("{text}".byteLength());\n'
+        for i in (*range(-1, len(scalars) + 2), 9223372036854775807, -9223372036854775808, 0):
+            literals += f'console.log("{text}".charAt({i}));\n'
+        lines.extend([str(len(scalars)), str(size), "", *scalars, "", "", "", "",
+                      scalars[0] if scalars else ""])
+    expected = "\n".join(lines) + "\n"
+    for source in (literals, calls):
+        execute(source + "return 0.0; } }", expected)
+    execute(OWNERSHIP, "4\n0\n日\n𐐀\n")
+    if target == "native":
+        track(cli, work)
+
+    execute('class App { size(s: string): int { return s.length(); } '
+            'run() { console.log(this.size("日")); return 0.0; } }', "1\n")
+    if target == "js":
+        module = (work / "out/release/main.mjs").read_text()
+        assert "utf8Boundary" not in module and "scalarOffset" not in module
+    else:
+        ir = work / "length.ll"
+        run(work, cli, "compile", "main.nx", "-o", ir)
+        assert "call i64 @naxus_string_length(" in ir.read_text()
+        symbols = run(work, "nm", work / "out/release/probe")
+        for name in ("naxus_string_bytes", "naxus_string_char_at"):
+            assert name not in symbols and name not in ir.read_text()
+    previous = {path: path.read_bytes() for path in outputs}
+    for expr, reason in (
+        ("byteLength(1)", "unexpected string argument"),
+        ("charAt()", "missing string argument"),
+        ("charAt(0, 1)", "unexpected string argument"),
+        ("charAt(0.0)", "charAt expects int"),
+        ('charAt("0")', "charAt expects int"),
+        ("charAt(true)", "charAt expects int"),
+        ("charAt(9223372036854775808)", "integer literal out of range for int"),
+    ):
+        main.write_text('class App { run() { console.log("日".' + expr + '); return 0.0; } }')
+        checked = run(work, cli, "check", status=1)
+        assert reason in checked, (expr, checked)
+        assert run(work, *editor, status=1).endswith(checked), expr
+        for _, flags in PROFILES:
+            assert run(work, cli, "build", *flags, status=1) == checked
+            assert all(path.read_bytes() == data for path, data in previous.items())
+    for expr, reason in (("byteLength()", None), ("charAt(0)", "requires heap")):
+        main.write_text('class App { @Requires("runtime") run() { let n = "日".' + expr + '; return 0.0; } }')
+        diagnostic = run(work, cli, "check", status=1 if reason else 0)
+        if reason:
+            assert reason in diagnostic, diagnostic
+    print(target, "Debug/Release literals, runtime indexing, ownership, unused code and diagnostics passed")
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Enable assertions")
+    sdk = Path(sys.argv[1]).resolve()
+    with TemporaryDirectory() as tmp:
+        for target in ("native", "js"):
+            verify(sdk / "bin/naxus", Path(tmp).resolve() / target, target)

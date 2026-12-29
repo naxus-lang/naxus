@@ -116,6 +116,8 @@ class BodyEmitter {
     let comparison = false;
     let returnedText = false;
     let textRuntime = false;
+    let textBytes = false;
+    let textCharAt = false;
     let textFields = false;
     let logsInt = false;
     let threads = false;
@@ -512,6 +514,8 @@ class BodyEmitter {
         if (op.startsWith("loopRead:text:")) { textRuntime = true; }
         if (op.startsWith("text:")) {
           textRuntime = true;
+          if (op == "text:bytes") { textBytes = true; }
+          if (op == "text:char_at") { textCharAt = true; }
           if (value.typeName == "string") { producesText = true; }
         }
         if (op.startsWith("borrow:")) { objects = true; fallible = true; }
@@ -637,7 +641,7 @@ class BodyEmitter {
     }
     let ordered = new List<string> {};
     if (batchOutput.publish(pending, methods, ordered, workers, timed) == false) { return ""; }
-    if (textRuntime) { returnedText = true; header = header + this.runtime.textRuntime(); }
+    if (textRuntime) { returnedText = true; header = header + this.runtime.textRuntime(textBytes, textCharAt); }
     if (threads) {
       header = header + this.instructions.threadRuntime(batch);
       frame.entrySlot("%thread.state = alloca [5 x i64] store [5 x i64] zeroinitializer, ptr %thread.state ");

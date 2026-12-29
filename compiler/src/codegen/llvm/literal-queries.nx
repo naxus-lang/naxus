@@ -79,6 +79,7 @@ class LiteralQueries {
     if (raw.length() > 4104) { return ""; }
     let text = raw.substring(8, raw.length());
     if (v.op == "text:length") { return this.number(text.length()); }
+    if (v.op == "text:bytes") { return this.number(text.byteOffset(text.length())); }
     if (v.right < 0) { return ""; }
     let arg = values[v.right];
     if (v.op == "text:substring") {
@@ -92,6 +93,10 @@ class LiteralQueries {
     if (arg.typeName == "int") {
       let n = this.bound(values, v.right, 0);
       if (n < 0) { return ""; }
+      if (v.op == "text:char_at") {
+        if (n >= text.length()) { return "literal:"; }
+        return "literal:" + text.substring(n, n + 1);
+      }
       if (v.op == "text:scalar_index") { return this.number(text.scalarIndex(n)); }
       if (n > text.length()) { return ""; }
       if (v.op == "text:byte_offset") { return this.number(text.byteOffset(n)); }

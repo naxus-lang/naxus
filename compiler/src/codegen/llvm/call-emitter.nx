@@ -8,6 +8,7 @@ class CallEmitter {
   textCall(v: CheckedValue, values: List<CheckedValue>, operands: List<string>, name: string, id: string): string {
     let method = v.op.substring(5, v.op.length());
     let args = "ptr " + operands[v.left];
+    if (method == "bytes") { return name + " = call i64 @naxus_string_bytes(" + args + ") "; }
     let cursor = "null";
     if (values[v.left].op == "load") {
       let slot = values[v.left].left;

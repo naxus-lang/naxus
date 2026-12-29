@@ -6,6 +6,21 @@ import { LiteralQueries } from './literal-queries.nx';
 class LiteralQueriesTest {
   constructor(private queries: LiteralQueries) {}
 
+  @Test("a literal byte count and a single scalar use different units")
+  characters() {
+    let ops = new List<CheckedValue> {};
+    ops.add(new CheckedValue { op: "literal:A日𐐀", typeName: "string", left: -1, right: -1, binary: BinaryOp.None });
+    ops.add(new CheckedValue { op: "2", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    let bytes = new CheckedValue { op: "text:bytes", typeName: "int", left: 0, right: -1, binary: BinaryOp.None };
+    let char = new CheckedValue { op: "text:char_at", typeName: "string", left: 0, right: 1, binary: BinaryOp.None };
+    Expect.equal(this.queries.query(ops, bytes), "8");
+    Expect.equal(this.queries.query(ops, char), "literal:𐐀");
+    ops[1] = new CheckedValue { op: "3", typeName: "int", left: -1, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.queries.query(ops, char), "literal:");
+    ops[1] = new CheckedValue { op: "parameter", typeName: "int", left: -1, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.queries.query(ops, char), "");
+  }
+
   @Test("a scalar lookup needs an immutable literal with no slot escape")
   local() {
     let ops = new List<CheckedValue> {};

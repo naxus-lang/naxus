@@ -93,7 +93,7 @@ class JsChecks {
       return JsKind.Invalid;
     }
     if (op.startsWith("text:")) {
-      if ("|text:concat|text:starts_with|text:ends_with|text:index_of|text:length|text:code_point_at|text:substring|text:scalar_index|text:byte_offset|".contains("|" + op + "|")) { return JsKind.Text; }
+      if ("|text:concat|text:starts_with|text:ends_with|text:index_of|text:length|text:bytes|text:char_at|text:code_point_at|text:substring|text:scalar_index|text:byte_offset|".contains("|" + op + "|")) { return JsKind.Text; }
       return JsKind.Invalid;
     }
     if (op.startsWith("method:")) {

@@ -22,4 +22,25 @@ class JsTextTest {
     Expect.equal(text.counts(), false);
     Expect.equal(text.boundaries(), false);
   }
+
+  @Test("charAt seeks a scalar without substring bounds or byte conversions")
+  character() {
+    let text = new JsText { count: 0, offset: 0, slice: 0, bytes: 0 };
+    let expr = text.call("text:char_at", "string", "s", "i");
+    Expect.equal(expr.contains("s.codePointAt(scalarOffset(s, i))"), true);
+    Expect.equal(text.offsets(), true);
+    Expect.equal(text.slices(), false);
+    Expect.equal(text.boundaries(), false);
+    Expect.equal(text.counts(), false);
+  }
+
+  @Test("byte length uses the UTF-8 boundary after the last scalar")
+  byteCount() {
+    let text = new JsText { count: 0, offset: 0, slice: 0, bytes: 0 };
+    Expect.equal(text.call("text:bytes", "int", "s", ""), "utf8Boundary(s, scalarCount(s), false)");
+    Expect.equal(text.counts(), true);
+    Expect.equal(text.boundaries(), true);
+    Expect.equal(text.offsets(), false);
+    Expect.equal(text.slices(), false);
+  }
 }

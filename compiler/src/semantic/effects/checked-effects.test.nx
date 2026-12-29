@@ -7,6 +7,10 @@ class CheckedEffectsTest {
   @Test("dependency classification uses typed operations and the selected host")
   operations() {
     Expect.equal(this.effects.needs("text:concat", false), "|heap|runtime|");
+    Expect.equal(this.effects.needs("text:bytes", false), "|runtime|");
+    Expect.equal(this.effects.needs("text:bytes", true), "|runtime|");
+    Expect.equal(this.effects.needs("text:char_at", false), "|heap|runtime|");
+    Expect.equal(this.effects.needs("text:char_at", true), "|heap|runtime|");
     Expect.equal(this.effects.needs("threads:spawn", false), "|os|heap|runtime|");
     Expect.equal(this.effects.needs("rx:subscribe:self", false), "|heap|runtime|");
     Expect.equal(this.effects.needs("action:S.set$.Set", true), "|heap|runtime|");

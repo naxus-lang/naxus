@@ -103,6 +103,7 @@ class InstructionEmitter {
       let op = values[source].op;
       let fresh = op.startsWith("dec:");
       if (op == "text:substring") { fresh = true; }
+      if (op == "text:char_at") { fresh = true; }
       if (fresh) {
         return "store ptr null, ptr %saved" + this.format.id(source) + " " + this.cleanup.replaceString(slot, input);
       }

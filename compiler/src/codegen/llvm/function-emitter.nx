@@ -27,6 +27,7 @@ class FunctionEmitter {
         directResult = last.startsWith("dec:");
         if (last == "text:concat") { freshText = true; }
         if (last == "text:substring") { freshText = true; }
+        if (last == "text:char_at") { freshText = true; }
       }
     }
     if (deferred) { batch.put(piece, "", 0); }

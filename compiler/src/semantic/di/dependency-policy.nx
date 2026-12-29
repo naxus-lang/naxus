@@ -30,7 +30,7 @@ class DependencyPolicy {
 
   // Build a shortest path only on failure. An unrelated import is not
   // an injection and cannot be used to shorten the diagnostic path.
-  path(g: SourceGraph, from: int, target: int): string {
+  path(g: SourceGraph, sourceFile: int, target: int): string {
     let parent = new List<int> {};
     let queue = new List<int> {};
     for (let i = 0; i < g.size(); i = i + 1) { parent.add(-1); }
@@ -45,7 +45,7 @@ class DependencyPolicy {
       }
     }
     let path = g.wordAt(target, this.owner(g, target));
-    for (let f = from; f >= 0; f = parent[f]) {
+    for (let f = sourceFile; f >= 0; f = parent[f]) {
       path = g.wordAt(f, this.owner(g, f)) + " -> " + path;
     }
     return path;

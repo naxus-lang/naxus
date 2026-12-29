@@ -4,8 +4,7 @@ const nxOutlets = new Set();
 let nxChanging = false;
 let nxActive;
 
-function nxResolve(path) {
-  const route = nxMatch(path);
+function nxSelection(route) {
   const leaf = nxRoutes[route.index ?? nxRoutes.length - 1];
   const steps = [];
   if (leaf.page) {
@@ -19,7 +18,13 @@ function nxResolve(path) {
 }
 
 function nxInitialRoute() {
-  return nxActive ??= nxResolve(location.pathname);
+  return nxActive ??= nxTransition(undefined, false, true);
+}
+
+function nxCommit(url, replace, state) {
+  if (replace) history.replaceState(history.state, "", url);
+  else history.pushState(state, "", url);
+  if (url.href !== location.href) throw Error("Browser rejected history update");
 }
 
 function nxSwitch(root, selection) {
@@ -55,12 +60,8 @@ function nxLocation(moveFocus, url, replace) {
   if (nxChanging) throw Error("Reentrant navigation");
   nxChanging = true;
   try {
-    const next = nxResolve((url ?? location).pathname);
-    if (url) {
-      if (replace) history.replaceState(history.state, "", url);
-      else history.pushState(null, "", url);
-      if (url.href !== location.href) throw Error("Browser rejected history update");
-    }
+    const next = nxTransition(url, replace, false);
+    if (!next) return;
     nxActive = next;
     let focus, failure;
     for (const slot of nxOutlets) {

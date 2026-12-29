@@ -8,6 +8,9 @@ class JsReachability {
   constructor(private views: JsViews) {}
 
   roots(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive): void {
+    for (let i = 0; i < g.guardCount(); i = i + 1) {
+      live.require(g, values, g.guardKey(i));
+    }
     for (let j = 0; j < plan.count(); j = j + 1) {
       let view = plan.item(j);
       if (view.component) {

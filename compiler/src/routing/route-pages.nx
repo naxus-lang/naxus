@@ -1,5 +1,6 @@
 import { RouteSyntax } from './route-syntax.nx';
 import { RoutePage } from './route-page.nx';
+import { RouteGuard } from '../source/route-guard.nx';
 import { RouteTarget } from '../source/route-target.nx';
 import { SourceGraph } from '../source/source-graph.nx';
 import { ViewPlan } from '../template/view-plan.nx';
@@ -51,6 +52,22 @@ class RoutePages {
     return true;
   }
 
+  guards(g: SourceGraph, file: int, field: int, page: int, kind: string): boolean {
+    let array = g.nodeAt(file, g.nodeAt(file, field).left);
+    let message = "expected array of imported " + kind + " guards";
+    if (array.kind != NodeKind.ArrayLiteral) { return this.syntax.fail(g, file, field, message); }
+    let sites = new List<int> {};
+    for (let k = array.left; k >= 0; k = g.nodeAt(file, k).left) { sites.add(g.nodeAt(file, k).right); }
+    for (let j = sites.length() - 1; j >= 0; j = j - 1) {
+      let site = sites[j];
+      if (g.nodeAt(file, site).kind != NodeKind.Atom) { return this.syntax.fail(g, file, site, message); }
+      let target = g.importedFile(file, g.wordAt(file, site));
+      if (target < 0) { return this.syntax.fail(g, file, site, message); }
+      g.addGuard(new RouteGuard { page: page, file: target, site: site, kind: kind });
+    }
+    return true;
+  }
+
   page(g: SourceGraph, plan: ViewPlan, file: int, node: int, parent: int): boolean {
     let page = g.nodeAt(file, node);
     if (page.kind != NodeKind.Anonymous) { return this.syntax.fail(g, file, node, "expected route object"); }
@@ -76,8 +93,12 @@ class RoutePages {
       if (seen.contains("|" + key + "|")) { return this.syntax.fail(g, file, n, "duplicate route " + key); }
       seen = seen + key + "|";
       let value = g.nodeAt(file, field.left);
-      if ("|path|component|children|params|render|".contains("|" + key + "|") == false) {
-        return this.syntax.fail(g, file, n, "unsupported route option " + key);
+      if ("|canMatch|canActivate|canActivateChild|canDeactivate|".contains("|" + key + "|")) {
+        if (this.guards(g, file, n, plan.pageCount(), key) == false) { return false; }
+      } else {
+        if ("|path|component|children|params|render|".contains("|" + key + "|") == false) {
+          return this.syntax.fail(g, file, n, "unsupported route option " + key);
+        }
       }
       if (key == "path") {
         site = field.left;
@@ -150,8 +171,18 @@ class RoutePages {
       let other = g.route(i);
       if (this.syntax.shape(other.path) == shape) {
         let prior = plan.page(other.page);
-        this.syntax.fail(g, file, site, "ambiguous route " + path);
-        return this.syntax.fail(g, prior.table, prior.site, "previous route " + other.path);
+        let alternative = false;
+        if (prior.parent == parent) {
+          if (prior.table == file) {
+            if (path == other.path) {
+              if (model == other.params) { alternative = g.conditional(other.page); }
+            }
+          }
+        }
+        if (alternative == false) {
+          this.syntax.fail(g, file, site, "ambiguous route " + path);
+          return this.syntax.fail(g, prior.table, prior.site, "previous route " + other.path);
+        }
       }
     }
     g.addRoute(new RouteTarget { file: file, page: index, screen: screen, server: server, params: model, pattern: pattern, path: path });

@@ -1,0 +1,9 @@
+class Access {
+  private blocked: int;
+  lock(): void { this.blocked = 1; }
+  unlock(): void { this.blocked = 0; }
+  allowed(): boolean {
+    if (this.blocked == 0) { return true; }
+    return false;
+  }
+}

@@ -1,0 +1,16 @@
+import { Routes } from '@naxus/router/routes';
+import { RenderMode } from '@naxus/router/render-mode';
+import { Profile } from './profile.nx';
+import { Security } from './security.nx';
+import { DraftGuard } from './draft-guard.nx';
+import { SettingsGuard } from './settings-guard.nx';
+
+@Routes({ pages: [
+  { path: "", component: Profile, canDeactivate: [DraftGuard] },
+  { path: "security", component: Security, render: RenderMode.Server,
+    canActivate: [SettingsGuard], canDeactivate: [DraftGuard] },
+  { path: "copy", component: Profile, canMatch: [SettingsGuard] },
+  { path: "copy", component: Security, canDeactivate: [DraftGuard] },
+  { path: "closed", component: Profile, canActivate: [SettingsGuard] }
+] })
+class SettingsRoutes {}

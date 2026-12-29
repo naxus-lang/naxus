@@ -1,0 +1,27 @@
+import { RouteSnapshot } from '@naxus/router/route-snapshot';
+import { Access } from './access.nx';
+
+class SettingsGuard {
+  constructor(private access: Access) {}
+
+  canMatch(route: RouteSnapshot): boolean {
+    console.log("match");
+    console.log(route.path);
+    return false;
+  }
+
+  canActivate(route: RouteSnapshot): boolean {
+    console.log("enter");
+    console.log(route.path);
+    console.log(route.url);
+    if (route.url == "/settings/security?tab=denied") { return false; }
+    if (route.path == "/settings/closed") { return false; }
+    return true;
+  }
+
+  canActivateChild(route: RouteSnapshot): boolean {
+    console.log("child");
+    console.log(route.path);
+    return this.access.allowed();
+  }
+}

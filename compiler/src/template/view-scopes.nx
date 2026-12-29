@@ -193,6 +193,43 @@ class ViewScopes {
     return true;
   }
 
+  // Leaving guards run before destruction, so they can resolve a service from
+  // the current screen or a retained layout. Entry has no new screen yet.
+  guards(g: SourceGraph, plan: ViewPlan): boolean {
+    for (let i = 0; i < g.guardCount(); i = i + 1) {
+      let edge = g.guard(i);
+      let page = plan.page(edge.page);
+      let f = edge.file;
+      let root = g.declarationRoot(f);
+      if (g.nodeAt(f, root).kind != NodeKind.Class) { return this.fail(g, page.table, edge.site, "expected guard service class"); }
+      if (edge.kind == "canDeactivate") {
+        if (page.screen < 0) { return this.fail(g, page.table, edge.site, "canDeactivate requires a route component"); }
+      }
+      if (edge.kind == "canActivateChild") {
+        if (page.children < 0) { return this.fail(g, page.table, edge.site, "canActivateChild requires children"); }
+      }
+      if (this.routing.guardMethod(g, f, edge.kind) == false) {
+        return this.fail(g, page.table, edge.site, "expected " + edge.kind + "(route: RouteSnapshot): boolean");
+      }
+      let service = plan.find(f);
+      if (service >= 0) {
+        let guard = plan.item(service);
+        if (guard.component) { return this.fail(g, page.table, edge.site, "expected guard service class"); }
+        if (g.isState(f)) { return this.fail(g, page.table, edge.site, "expected guard service class"); }
+        if (guard.scope >= 0) {
+          if (edge.kind != "canDeactivate") { return this.fail(g, page.table, edge.site, "entry guard requires an application service"); }
+          let ok = plan.item(plan.find(plan.entry())).scope == guard.scope;
+          for (let k = edge.page; k >= 0; k = plan.page(k).parent) {
+            let screen = plan.page(k).screen;
+            if (screen >= 0) { if (plan.item(plan.find(screen)).scope == guard.scope) { ok = true; } }
+          }
+          if (ok == false) { return this.fail(g, page.table, edge.site, "missing DI scope for " + g.wordAt(f, root)); }
+        }
+      }
+    }
+    return true;
+  }
+
   check(g: SourceGraph, plan: ViewPlan): boolean {
     if (this.mounts(g, plan) == false) { return false; }
     if (plan.host() >= 0) {
@@ -235,6 +272,7 @@ class ViewScopes {
       if (this.stores.declare(g, f, plan) == false) { return false; }
       if (this.service(g, f, plan) == false) { return false; }
     }
+    if (this.guards(g, plan) == false) { return false; }
     for (let f = 0; f < g.size(); f = f + 1) {
       if (plan.host() >= 0) { if (this.routing.injections(g, f, plan) == false) { return false; } }
       if (this.dependencies(g, f, plan) == false) { return false; }

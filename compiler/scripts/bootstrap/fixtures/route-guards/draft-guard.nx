@@ -1,0 +1,16 @@
+import { Scoped } from '@naxus/di/scoped';
+import { RouteSnapshot } from '@naxus/router/route-snapshot';
+import { BoardScope } from './board-scope.nx';
+import { Draft } from './draft.nx';
+
+@Scoped(BoardScope)
+class DraftGuard {
+  constructor(private draft: Draft) {}
+
+  canDeactivate(route: RouteSnapshot): boolean {
+    console.log("leave");
+    console.log(route.path);
+    console.log(route.url);
+    return this.draft.isSaved();
+  }
+}

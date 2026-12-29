@@ -62,6 +62,22 @@ class JsViews {
     return "method:" + plan.item(plan.find(f)).name + "." + g.wordAt(f, n) + suffix + args;
   }
 
+  guardList(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive, page: int, kind: string): string {
+    let items = "";
+    for (let i = 0; i < g.guardCount(); i = i + 1) {
+      let edge = g.guard(i);
+      if (edge.page == page) {
+        if (edge.kind == kind) {
+          let callback = "m" + this.id(this.lookup(g, values, live, g.guardKey(i)));
+          if (plan.find(edge.file) < 0) { callback = "(_,r)=>" + callback + "(r)"; }
+          items = items + callback + ",";
+        }
+      }
+    }
+    if (items == "") { return ""; }
+    return "," + kind + ":[" + items + "]";
+  }
+
   operand(token: string, kind: string, ty: string): string {
     if (kind == "separator") { return ", "; }
     if (kind == "compare") {
@@ -473,7 +489,15 @@ class JsViews {
               if (page.path.codePointAt(j) == 47) { segments = segments + 1; }
             }
           }
-          code = code + "nxPages.push({parent:" + parent + ",create:" + create + ",segments:" + this.id(segments) + "});" + lf;
+          let guards = "";
+          if (g.guardCount() > 0) {
+            guards = ",pattern:" + this.literal.quote(page.path);
+            guards = guards + this.guardList(g, plan, values, live, i, "canMatch");
+            guards = guards + this.guardList(g, plan, values, live, i, "canActivate");
+            guards = guards + this.guardList(g, plan, values, live, i, "canActivateChild");
+            guards = guards + this.guardList(g, plan, values, live, i, "canDeactivate");
+          }
+          code = code + "nxPages.push({parent:" + parent + ",create:" + create + ",segments:" + this.id(segments) + guards + "});" + lf;
         }
       }
       code = code + "const nxRoutes=[" + lf;

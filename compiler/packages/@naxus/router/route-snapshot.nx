@@ -1,0 +1,6 @@
+// Guard input. path is the registered pattern up to the guarded page.
+// url is the application's full relative URL at this navigation.
+struct RouteSnapshot {
+  path: string;
+  url: string;
+}

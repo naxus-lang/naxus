@@ -1,0 +1,7 @@
+// One guard registration, in array order, for a concrete route occurrence.
+struct RouteGuard {
+  page: int;
+  file: int;
+  site: int;
+  kind: string;
+}

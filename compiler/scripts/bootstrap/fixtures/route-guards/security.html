@@ -1,0 +1,8 @@
+<h1>{{ title }}</h1>
+<input [(value)]="draft">
+<p>{{ draft }}</p>
+<button (click)="edit()">編集</button>
+<button (click)="save()">保存</button>
+<button (click)="lock()">制限</button>
+<button (click)="unlock()">解除</button>
+<a [routerLink]="/settings/closed">入場不可</a>

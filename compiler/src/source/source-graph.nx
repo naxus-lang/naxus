@@ -3,6 +3,7 @@ import { PublicRoute } from './public-route.nx';
 import { ResolvedCall } from './resolved-call.nx';
 import { MemberLocation } from './member-location.nx';
 import { RouteTarget } from './route-target.nx';
+import { RouteGuard } from './route-guard.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { Diagnostic } from '../diagnostic/diagnostic.nx';
 import { Token } from '../syntax/lexer/token.nx';
@@ -604,6 +605,21 @@ object SourceGraph {
 
   path(id: int): string { return this.paths[id]; }
   source(id: int): string { return this.sources[id]; }
+  private guards: List<RouteGuard>;
+  addGuard(item: RouteGuard): void { this.guards.add(item); }
+  guardCount(): int { return this.guards.length(); }
+  guard(i: int): RouteGuard { return this.guards[i]; }
+  guardKey(i: int): string {
+    let guard = this.guards[i];
+    let owner = this.wordAt(guard.file, this.declarationRoot(guard.file));
+    return "method:" + owner + "." + guard.kind + "$.RouteSnapshot";
+  }
+  conditional(page: int): boolean {
+    for (let i = 0; i < this.guards.length(); i = i + 1) {
+      if (this.guards[i].page == page) { if (this.guards[i].kind == "canMatch") { return true; } }
+    }
+    return false;
+  }
   private routes: List<RouteTarget>;
   addRoute(edge: RouteTarget): void { this.routes.add(edge); }
   hasServerRoutes(): boolean {

@@ -40,6 +40,16 @@ class ObjectMethods {
         if (this.readMethods(graph, signatures, cache, f, ty, local, values, -1, true) == false) { return false; }
       }
     }
+    // Registered guards are called by the router, not by the root class.
+    // Check the same service body and DI graph as a constructor injection.
+    for (let i = 0; i < graph.guardCount(); i = i + 1) {
+      let f = graph.guard(i).file;
+      let ty = "Object:" + graph.wordAt(f, graph.declarationRoot(f));
+      if (signatures.emitted(f, ty) == false) {
+        let local = new List<Member> {};
+        if (this.readMethods(graph, signatures, cache, f, ty, local, values, -1, true) == false) { return false; }
+      }
+    }
     // The entry has already resolved each injected service to a unique file.
     // Only ordinary classes use this shortcut. Objects and decorated services
     // still need field visibility, scopes and interceptor checks.

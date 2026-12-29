@@ -58,10 +58,12 @@ class JsEmitter {
   // The native layout descriptor is metadata for a JS row. Only accept
   // fields already represented as scalar slots, never nested memory layouts.
   scalarRow(op: string): boolean {
-    if (op.startsWith("inline:") == false) { return false; }
+    if (op.startsWith("inline:") == false) {
+      if (op.startsWith("layout:") == false) { return false; }
+    }
     if (op.length() == 7) { return false; }
     for (let i = 7; i < op.length(); i = i + 1) {
-      if ("bid".contains(op.substring(i, i + 1)) == false) { return false; }
+      if ("bids".contains(op.substring(i, i + 1)) == false) { return false; }
     }
     return true;
   }
@@ -585,6 +587,8 @@ class JsEmitter {
       }
       if (graph.routeCount() > 0) {
         if (graph.hasServerRoutes()) { helpers = this.helper("nxHydrate") + helpers; }
+        if (graph.guardCount() > 0) { helpers = this.helper("nxGuards") + helpers; }
+        else { helpers = this.helper("nxNavigation") + helpers; }
         helpers = this.helper("nxHistory") + this.files.readText(this.host.info("sdk", "") + "/packages/@naxus/router/router.mjs") + helpers;
         if (positions) {
           for (let r = 0; r < graph.routeCount() - 1; r = r + 1) { console.log("route", graph.route(r).pattern); }

@@ -10,7 +10,7 @@ function nxSegment(text) {
   return true;
 }
 
-function nxMatch(path) {
+function nxMatch(path, candidates) {
   if (path === "/index.html") path = "/";
   if (path.length > 1 && !path.endsWith("//") && path.endsWith("/")) path = path.slice(0, -1);
   const parts = path.split("/").slice(1);
@@ -19,7 +19,7 @@ function nxMatch(path) {
   let best = "", match = missing;
   next: for (let k = 0; k < nxRoutes.length - 1; k++) {
     const {parts: pattern, rank, create} = nxRoutes[k];
-    if (pattern.length !== parts.length || rank <= best) continue;
+    if (pattern.length !== parts.length || (!candidates && rank <= best)) continue;
     const params = [];
     for (let i = 0; i < parts.length; i++) {
       const key = pattern[i], value = parts[i];
@@ -38,8 +38,12 @@ function nxMatch(path) {
         params[Number(key.slice(2))] = decoded;
       }
     }
-    best = rank;
-    match = {path, create, params, index: k};
+    const candidate = {path, create, params, index: k};
+    if (candidates) candidates.push(candidate);
+    else {
+      best = rank;
+      match = candidate;
+    }
   }
   return match;
 }
@@ -51,7 +55,12 @@ function nxHref(index, params) {
     if (!nxSegment(value)) throw Error("Invalid route segment");
     return encodeURIComponent(value).replaceAll(".", "%2E");
   }).join("/");
-  if (params && nxMatch(path).index !== index) throw Error("Shadowed route");
+  if (params) {
+    const match = nxMatch(path).index;
+    // Alternatives share a checked pattern and parameter layout.
+    if (match !== index && nxRoutes[match]?.parts.join("/") !== nxRoutes[index].parts.join("/"))
+      throw Error("Shadowed route");
+  }
   return path;
 }
 

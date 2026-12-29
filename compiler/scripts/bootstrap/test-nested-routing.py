@@ -11,6 +11,7 @@ import sys
 from tempfile import TemporaryDirectory
 import time
 
+import route_guards
 from fixtures_support import prepare_nested_routing as prepare
 from js_browser import cli, PROFILES
 
@@ -22,7 +23,6 @@ until = INSTANCES["until"]
 
 
 def diagnostics(sdk, app, work):
-    invoke, position = UI["invoke"], UI["position"]
     tag = "<router-outlet></router-outlet>"
     cases = [
         ("main.nx", "root: Shell, ", "", "main.nx", "routes", "routes require explicit root"),
@@ -42,6 +42,11 @@ def diagnostics(sdk, app, work):
         ("app-routes.nx", "import { Home }", "import { Profile } from './profile.nx';\nimport { Home }",
          "search.nx", "responses", "missing DI scope BoardScope"),
     ]
+    check_cases(sdk, app, work, cases)
+
+
+def check_cases(sdk, app, work, cases):
+    invoke, position = UI["invoke"], UI["position"]
     builds = []
     for profile, flags in PROFILES:
         invoke(sdk, app, "build", *flags)
@@ -338,11 +343,13 @@ def main(sdk, work):
         print(profile, flush=True)
         cli(sdk, app, "build", *flags)
         module = (app / "out" / profile / "main.mjs").read_bytes()
+        assert b"nxPermitted" not in module and b"canActivate" not in module
         root = work / profile
         root.mkdir()
         with server(sdk, root, profile, flags, source) as url:
             browser(root, url, module)
     parameters(sdk, work)
+    route_guards.run(sdk, work, server, INSTANCES, check_cases, UI)
 
 
 if __name__ == "__main__":

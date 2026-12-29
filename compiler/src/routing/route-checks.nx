@@ -14,6 +14,41 @@ class RouteChecks {
     return this.syntax.sdk(g, file, name, module);
   }
 
+  guardMethod(g: SourceGraph, file: int, key: string): boolean {
+    let root = g.nodeAt(file, g.declarationRoot(file));
+    if (root.kind != NodeKind.Class) { return false; }
+    if (root.right >= 0) { return false; }
+    let found = false;
+    for (let i = root.left; i >= 0; i = g.nodeAt(file, i).left) {
+      let n = g.nodeAt(file, i).right;
+      let method = g.nodeAt(file, n);
+      if (method.kind == NodeKind.Method) {
+        if (g.wordAt(file, n) == key) {
+          let sig = g.nodeAt(file, method.left);
+          if (sig.token >= 0) { return false; }
+          if (sig.left < 0) { return false; }
+          if (sig.right < 0) { return false; }
+          let seq = g.nodeAt(file, sig.left);
+          if (seq.left >= 0) { return false; }
+          let param = g.nodeAt(file, seq.right);
+          if (param.kind != NodeKind.Param) { return false; }
+          if (param.left < 0) { return false; }
+          let ty = g.nodeAt(file, param.left);
+          if (ty.kind != NodeKind.Type) { return false; }
+          if (ty.left >= 0) { return false; }
+          if (this.sdk(g, file, g.wordAt(file, param.left), "route-snapshot") == false) { return false; }
+          let result = g.nodeAt(file, sig.right);
+          if (result.kind != NodeKind.Type) { return false; }
+          if (result.left >= 0) { return false; }
+          if (g.wordAt(file, sig.right) != "boolean") { return false; }
+          if (found) { return false; }
+          found = true;
+        }
+      }
+    }
+    return found;
+  }
+
   registration(g: SourceGraph, plan: ViewPlan, attr: int): boolean {
     let args = g.nodeAt(0, attr).left;
     if (args < 0) { return true; }

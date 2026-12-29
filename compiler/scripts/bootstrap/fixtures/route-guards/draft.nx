@@ -1,0 +1,13 @@
+import { Scoped } from '@naxus/di/scoped';
+import { BoardScope } from './board-scope.nx';
+
+@Scoped(BoardScope)
+class Draft {
+  private changes: int;
+  edit(): void { this.changes = this.changes + 1; }
+  save(): void { this.changes = 0; }
+  isSaved(): boolean {
+    if (this.changes == 0) { return true; }
+    return false;
+  }
+}

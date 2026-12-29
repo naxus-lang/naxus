@@ -1,0 +1,17 @@
+import { Draft } from './draft.nx';
+import { Access } from './access.nx';
+
+@Component({ templateUrl: "./security.html" })
+class Security {
+  title: string = "";
+  draft: string = "";
+
+  constructor(private changes: Draft, private access: Access) {}
+
+  edit(): void { this.changes.edit(); }
+  save(): void { this.changes.save(); }
+  lock(): void { this.access.lock(); }
+  unlock(): void { this.access.unlock(); }
+  onInit(): void { console.log("+security"); }
+  onDestroy(): void { console.log("-security"); }
+}

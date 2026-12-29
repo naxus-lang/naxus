@@ -185,6 +185,9 @@ object BodyEvaluator {
     }
   }
 
+  unsafeDepth(): int { return this.statements.depth(); }
+  restoreUnsafe(depth: int): void { this.statements.restore(depth); }
+
   terminal(nodes: List<Node>, syntax: BodySyntax, sequence: int): int {
     return this.statements.terminal(sequence, nodes, syntax);
   }

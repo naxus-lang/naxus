@@ -34,10 +34,14 @@ object FramePlan {
 
   // Foreign resources are released in reverse acquisition order.
   prependDrop(method: int, dispose: string): void {
-    if (method < 0) { this.prepend(dispose, dispose); }
+    this.prependOwner(method, dispose, dispose);
+  }
+
+  prependOwner(method: int, ok: string, failed: string): void {
+    if (method < 0) { this.prepend(ok, failed); }
     else {
-      this.release = dispose + this.release;
-      this.unwind = dispose + this.unwind;
+      this.release = ok + this.release;
+      this.unwind = failed + this.unwind;
     }
   }
 

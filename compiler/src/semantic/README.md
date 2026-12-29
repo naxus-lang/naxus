@@ -248,6 +248,9 @@ Three rules depend on when evaluation takes place.
   requests. [WorkerFrame](body/concurrency/worker-frame.nx) requests the
   worker block before the optional return value and restores shadowed
   locals on both success and failure.
+- [ResourceBindings](body/resource-bindings.nx) resolves the resource and
+  its release function in the declaring FFI file. The object owns a field
+  initialized by a factory. A synchronous call borrows that field.
 - [NativeSignature](body/calls/native-signature.nx) separates resources,
   values and effects. Check the declaration before evaluating native arguments.
   [FileCall](body/calls/file-call.nx) validates the handle before the line flag.

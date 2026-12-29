@@ -138,7 +138,15 @@ class SlotEmitter {
     let storage = "%owned" + id + " = alloca ptr store ptr null, ptr %owned" + id + " ";
     let drop = "%release" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(dropFields, value.typeName, "%release" + id);
     let unwind = "%drop" + id + " = load ptr, ptr %owned" + id + " " + this.cleanup.dropObject(dropFields, value.typeName, "%drop" + id);
-    frame.own(slotParts, methodStart, storage, drop, unwind);
+    let resource = false;
+    for (let i = 0; i < dropFields.length(); i = i + 1) {
+      if (dropFields[i].typeName == value.typeName) {
+        if (dropFields[i].op.startsWith("handle field:")) { resource = true; }
+      }
+    }
+    frame.reserve(slotParts, methodStart, storage);
+    if (resource) { frame.prependOwner(methodStart, drop, unwind); }
+    else { frame.deferDrop(methodStart, drop, unwind); }
   }
 
   list(slotParts: List<string>, rows: List<string>, methodStart: int, id: string, element: string, frame: FramePlan): void {

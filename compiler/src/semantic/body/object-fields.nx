@@ -193,8 +193,14 @@ class ObjectFields {
       }
     }
     if (kind == "string") { supported = true; }
-    if (kind == "handle:IoFile") {
-      supported = true;
+    if (kind.startsWith("handle:")) {
+      if (service == false) {
+        if (tokens[item.token - 1].kind == TokenKind.Private) {
+          let handle = this.bindings.field(graph, id, kind, fields);
+          if (handle != "") { return handle; }
+          if (graph.errorCount() > 0) { return ""; }
+        }
+      }
     }
     if (kind == "IoStatus") {
       for (let j = graph.firstImport(id); j >= 0; j = graph.nextImport(j)) {

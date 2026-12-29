@@ -65,7 +65,10 @@ class ObjectMethods {
   }
 
   collect(graph: SourceGraph, signatures: SignatureIndex, cache: CheckedBodies, file: int, members: List<Member>, values: List<CheckedValue>): boolean {
-    if (this.bindings.collect(graph, file, members) == false) { return this.reject(graph, file, 0, "invalid native bindings"); }
+    if (this.bindings.collect(graph, file, members) == false) {
+      if (graph.errorCount() > 0) { return false; }
+      return this.reject(graph, file, 0, "invalid native bindings");
+    }
     if (this.jsonReader(graph, signatures, cache, values) == false) { return false; }
     // Template children have no constructor edge from their parent. Check
     // each component body with a separate member table and shared signatures.
@@ -636,6 +639,16 @@ class ObjectMethods {
         }
         if (fields[j].typeName == "handle:IoFile") {
           values.add(new CheckedValue { binary: BinaryOp.None, typeName: owner, op: "file field", left: -1, right: fields[j].position });
+        } else {
+          if (fields[j].typeName.startsWith("handle:")) {
+            for (let r = 0; r < fields.length(); r = r + 1) {
+              if (fields[r].owner == "resource:drop") {
+                if (fields[r].name == fields[j].typeName) {
+                  values.add(new CheckedValue { binary: BinaryOp.None, typeName: owner, op: "handle field:" + fields[r].typeName, left: -1, right: fields[j].position });
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -653,7 +666,10 @@ class ObjectMethods {
         }
       }
     }
-    if (this.bindings.collect(graph, id, fields) == false) { return this.reject(graph, id, 0, "invalid native bindings"); }
+    if (this.bindings.collect(graph, id, fields) == false) {
+      if (graph.errorCount() > 0) { return false; }
+      return this.reject(graph, id, 0, "invalid native bindings");
+    }
     let beforeMethods = values.length();
     let eligible = false;
     let restored = false;

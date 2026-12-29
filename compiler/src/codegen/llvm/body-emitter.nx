@@ -452,6 +452,9 @@ class BodyEmitter {
             }
           }
         }
+        if (op.startsWith("handle field:")) {
+          foreignImports.add("declare void @" + op.substring(13, op.length()) + "(ptr) ");
+        }
         if (op.startsWith("c:drop:")) {
           foreignImports.add("declare void @" + op.substring(7, op.length()) + "(ptr) ");
           header = header + this.foreign.declare(values, i);

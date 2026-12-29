@@ -17,7 +17,11 @@ object LocalScope {
   }
 
   declare(name: string, slot: int, declaration: int): int {
-    let variable = new Local { name: name, slot: slot, declaration: declaration };
+    return this.declareOwner(name, slot, declaration, false);
+  }
+
+  declareOwner(name: string, slot: int, declaration: int, ownsHandle: boolean): int {
+    let variable = new Local { name: name, slot: slot, declaration: declaration, ownsHandle: ownsHandle };
     if (this.active == this.locals.length()) { this.locals.add(variable); }
     else { this.locals[this.active] = variable; }
     this.active = this.active + 1;
@@ -32,6 +36,16 @@ object LocalScope {
     return -1;
   }
 
+  // Only needed on a failed lookup. Preserve the ordinary move diagnostic
+  // for lists, records and objects without an owned handle.
+  ownsHandle(name: string): boolean {
+    for (let i = this.active - 1; i >= 0; i = i - 1) {
+      if (i < this.genericBase) { return false; }
+      if (this.locals[i].name == name) { return this.locals[i].ownsHandle; }
+    }
+    return false;
+  }
+
   size(): int { return this.active; }
   rewind(count: int): void { this.active = count; }
   expanding(): boolean { return this.genericBase >= 0; }
@@ -44,11 +58,12 @@ object LocalScope {
   slot(index: int): int { return this.locals[index].slot; }
   name(index: int): string { return this.locals[index].name; }
   consume(index: int, name: string): void {
-    this.locals[index] = new Local { name: name, slot: -2, declaration: -1 };
+    this.locals[index] = new Local { name: name, slot: -2, declaration: -1, ownsHandle: false };
   }
 
   rebind(index: int, slot: int): void {
-    this.locals[index] = new Local { name: this.locals[index].name, slot: slot, declaration: this.locals[index].declaration };
+    let local = this.locals[index];
+    this.locals[index] = new Local { name: local.name, slot: slot, declaration: local.declaration, ownsHandle: local.ownsHandle };
   }
 
   snapshot(count: int, target: List<Local>): void {
@@ -160,7 +175,7 @@ object LocalScope {
     for (let old = 0; old < this.size(); old = old + 1) {
       if (this.slot(old) == source) {
         this.rebind(old, -2);
-        return this.bind(name, source);
+        return this.declareOwner(name, source, -1, this.locals[old].ownsHandle);
       }
     }
     return -1;

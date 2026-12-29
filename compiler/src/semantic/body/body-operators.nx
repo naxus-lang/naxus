@@ -191,7 +191,7 @@ object BodyOperators {
     if (tag == TokenKind.Identifier) {
       let ref = scope.lookup(text);
       if (ref >= 0) { return this.loadLocal(ref, out); }
-      return this.localValue(ref, text, owner, out);
+      return this.scopedValue(ref, text, owner, scope, out);
     }
     if (tag == TokenKind.This) {
       if (owner == "") { return this.reject("expected object method"); }
@@ -209,7 +209,14 @@ object BodyOperators {
     if (tag == TokenKind.Number) { return this.emit(out, "double", text, -1, -1); }
     if (tag == TokenKind.True) { return this.emit(out, "boolean", "true", -1, -1); }
     if (tag == TokenKind.False) { return this.emit(out, "boolean", "false", -1, -1); }
-    return this.localValue(scope.lookup(text), text, owner, out);
+    return this.scopedValue(scope.lookup(text), text, owner, scope, out);
+  }
+
+  scopedValue(ref: int, text: string, owner: string, scope: LocalScope, out: List<CheckedValue>): int {
+    if (ref == -2) {
+      if (scope.ownsHandle(text)) { return this.reject("use of moved value: 変数 `" + text + "` は所有権が移動済みのため参照できません"); }
+    }
+    return this.localValue(ref, text, owner, out);
   }
 
   localValue(ref: int, text: string, owner: string, out: List<CheckedValue>): int {

@@ -60,6 +60,14 @@ object ForeignCall {
         }
         if (out[value].typeName == "SliceU8") { value = ops.emit(out, ty, "c:slice", value, -1); }
       }
+      if (ty.startsWith("handle:")) {
+        if (out[value].typeName != ty) {
+          let target = ty.substring(7, ty.indexOf("@"));
+          return syntax.fail(nodes, index, "expected NativeHandle<" + target + "> from the declaring FFI file");
+        }
+        if (out[value].op != "load") { return syntax.fail(nodes, index, "expected borrowed NativeHandle field"); }
+        if (out[out[value].left].op != "object address") { return syntax.fail(nodes, index, "expected borrowed NativeHandle field"); }
+      }
       if (ty.startsWith("C:handle:")) {
         let drop = table.member(members, "c:drop", ty);
         if (drop >= 0) {
@@ -148,6 +156,9 @@ object ForeignCall {
     ops.emit(out, "void", "link-source:" + members[source].typeName, -1, -1);
     let desc = ops.emit(out, abi, "argument", drop, this.chain);
     let value = ops.emit(out, result, "c:call:" + call.name, desc, loan);
+    // A field receives the pointer immediately. The enclosing object's
+    // cleanup owns it, so there must be no second local destructor slot.
+    if (result.startsWith("handle:")) { ops.emit(out, "void", "c:required", value, -1); }
     if (result.startsWith("C:")) {
       if (table.member(members, "c:nullable", call.name) < 0) { ops.emit(out, "void", "c:required", value, -1); }
     }

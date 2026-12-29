@@ -18,6 +18,20 @@ object NamedLookup {
       table: MemberTable, members: List<Member>): NamedCall {
     let name = this.name;
     if (site == CallSite.File) { return NamedCall.File; }
+    this.info = table.member(members, "c:func", name);
+    if (this.info >= 0) {
+      if (members[this.info].typeName == "resource:release") {
+        syntax.fail(nodes, this.index, "cannot call a release function directly");
+        return NamedCall.Invalid;
+      }
+      if (members[this.info].typeName.startsWith("handle:")) {
+        if (site == CallSite.Resource) {
+          if (nodes[this.index].kind == NodeKind.Call) { return NamedCall.Foreign; }
+        }
+        syntax.fail(nodes, this.index, "NativeHandle requires direct field initialization");
+        return NamedCall.Invalid;
+      }
+    }
     if (site == CallSite.Resource) {
       if (nodes[this.index].kind != NodeKind.Call) { syntax.fail(nodes, this.index, "expected native initializer"); }
       else {
@@ -26,7 +40,6 @@ object NamedLookup {
       }
       return NamedCall.Invalid;
     }
-    this.info = table.member(members, "c:func", name);
     if (site == CallSite.Effect) {
       if (this.info < 0) {
         if (signature.effect(name)) { return NamedCall.Native; }

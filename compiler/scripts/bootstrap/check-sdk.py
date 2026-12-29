@@ -33,6 +33,7 @@ def main():
     check("test-record-fields.py", args.destination)
     check("test-schema.py", args.destination)
     check("test-c-abi.py", args.destination)
+    check("test-native-handles.py", args.destination)
     check("test-native-links.py", args.destination)
     check("test-pg-sdk.py", args.destination)
     check("test-request-methods.py", args.destination)

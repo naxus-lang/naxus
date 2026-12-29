@@ -78,7 +78,9 @@ object ForeignLoans {
             let initial = out[out[slot].left];
             if (initial.op.startsWith("c:call:")) {
               if (initial.right == owner) {
-                if (syntax.referenceLive(nodes, this.index, scope.name(j))) { return syntax.fail(nodes, this.index, "C handle still borrowed"); }
+                let declaration = scope.declaration(slot);
+                if (declaration < 0) { return syntax.fail(nodes, this.index, "C handle still borrowed"); }
+                if (syntax.liveAfter(nodes, this.index, declaration, scope.name(j))) { return syntax.fail(nodes, this.index, "C handle still borrowed"); }
               }
             }
           }

@@ -61,6 +61,12 @@ class BodyPreparation {
     for (let r = 0; r < values.length(); r = r + 1) {
       if (values[r].op == "string field") { dropFields.add(values[r]); }
       if (values[r].op == "file field") { dropFields.add(values[r]); }
+      if (values[r].op.startsWith("handle field:")) {
+        if (definitions.contains("@drop.resource(") == false) {
+          definitions = definitions + "define internal void @drop.resource(ptr %owner, i64 %index, ptr %drop) { %absent = icmp eq ptr %owner, null br i1 %absent, label %done, label %check check: %slot = getelementptr i64, ptr %owner, i64 %index %handle = load ptr, ptr %slot %empty = icmp eq ptr %handle, null br i1 %empty, label %done, label %release release: call void %drop(ptr %handle) br label %done done: ret void } ";
+        }
+        dropFields.add(values[r]);
+      }
       if (values[r].op.startsWith("payload:")) {
         let layout = values[r];
         rows.add(layout.typeName);

@@ -97,7 +97,7 @@ object SpecialReceiver {
     if (diagnostic != "") { return this.request.done(syntax.fail(nodes, index, diagnostic)); }
     let token = nodes[node.left].token;
     if (syntax.token(token).kind != TokenKind.Identifier) { return this.request.expr(node.left); }
-    let target = operators.localValue(local, owner, caller, out);
+    let target = operators.scopedValue(local, owner, caller, scope, out);
     if (target < 0) { return this.request.done(syntax.fail(nodes, node.left, operators.message())); }
     return this.request.next(EvaluationAction.Receiver, index, target);
   }

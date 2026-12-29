@@ -78,6 +78,7 @@ const NaxusString *test_case(void) {
 }
 int64_t *test_new(int64_t id) {
     int64_t *p = malloc(sizeof(*p));
+    if (!p) return NULL;
     *p = id;
     return p;
 }

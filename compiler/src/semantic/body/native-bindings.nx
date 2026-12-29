@@ -6,10 +6,12 @@ import { Node } from '../../syntax/ast/node.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { Member } from './member.nx';
+import { ResourceBindings } from './resource-bindings.nx';
 
 // The Stage 0 runtime has a fixed ABI. Check the imported declaration against
 // the supported subset before allowing the backend to call a native symbol.
 class NativeBindings {
+  constructor(private resources: ResourceBindings) {}
 
   word(source: string, tokens: List<Token>, node: Node): string {
     if (node.token < 0) { return ""; }
@@ -238,6 +240,45 @@ class NativeBindings {
     return true;
   }
 
+  field(graph: SourceGraph, file: int, kind: string, members: List<Member>): string {
+    return this.resources.field(graph, file, kind, members);
+  }
+
+  // Unqualified extern functions with handle inputs or results share the
+  // checked call and link path. Do not expose arbitrary native declarations.
+  resourceCall(graph: SourceGraph, target: int, source: string, tokens: List<Token>, nodes: List<Node>, n: int, name: string, members: List<Member>): boolean {
+    if (graph.path(target).endsWith("/@naxus/io/io-ffi.nx")) { return true; }
+    let sig = nodes[nodes[n].left];
+    if (this.signature(source, tokens, nodes, sig).contains("handle:") == false) { return true; }
+    let result = this.typeName(source, tokens, nodes, sig.right);
+    if (result.startsWith("handle:")) {
+      result = this.resources.bind(graph, target, result, members);
+      if (result == "") { return false; }
+    } else { if (result != "int") { if (result != "void") { return false; } } }
+    let count = 0;
+    for (let p = sig.left; p >= 0; p = nodes[p].left) {
+      let param = nodes[nodes[p].right];
+      let ty = this.typeName(source, tokens, nodes, param.left);
+      if (ty.startsWith("handle:")) {
+        ty = this.resources.bind(graph, target, ty, members);
+        if (ty == "") { return false; }
+      } else { if (ty != "int") { return false; } }
+      members.add(new Member { owner: "c:param", name: name, typeName: ty, position: count });
+      count = count + 1;
+    }
+    for (let j = 0; j < members.length(); j = j + 1) {
+      if (members[j].owner == "resource:drop") {
+        if (members[j].typeName == name) {
+          members.add(new Member { owner: "c:func", name: name, typeName: "resource:release", position: count });
+          return true;
+        }
+      }
+    }
+    members.add(new Member { owner: "c:source", name: name, typeName: graph.path(target), position: n });
+    members.add(new Member { owner: "c:func", name: name, typeName: result, position: count });
+    return true;
+  }
+
   foreign(graph: SourceGraph, target: int, name: string, members: List<Member>): boolean {
     let nodes = graph.nodes(target);
     let source = graph.source(target);
@@ -245,7 +286,11 @@ class NativeBindings {
     for (let n = 0; n < nodes.length(); n = n + 1) {
       let item = nodes[n];
       if (item.kind == NodeKind.ExternFunction) {
-        if (item.right >= 0) {
+        if (item.right < 0) {
+          if (this.word(source, tokens, item) == name) {
+            return this.resourceCall(graph, target, source, tokens, nodes, n, name, members);
+          }
+        } else {
           if (this.word(source, tokens, item) == name) {
             if (this.word(source, tokens, nodes[item.right]) != '"C"') { return false; }
             let sig = nodes[item.left];

@@ -91,7 +91,7 @@ object AggregateInit {
 
   // Return the initialization rule before entering a child expression.
   initializer(field: int, member: Member, nodes: List<Node>, syntax: BodySyntax): FieldSource {
-    if (member.typeName == "handle:IoFile") { return FieldSource.File; }
+    if (member.typeName.startsWith("handle:")) { return FieldSource.File; }
     let list = member.typeName.startsWith("List:");
     let owned = list;
     if (member.typeName.startsWith("Array:u8:")) { owned = true; }

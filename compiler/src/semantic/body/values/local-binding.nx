@@ -32,7 +32,7 @@ object LocalBinding {
     }
     if (out[value].op == "threads:spawn") { return scope.bind(name, value); }
     if (kind == "void") { return syntax.fail(nodes, index, "expected value"); }
-    if (kind == "handle:IoFile") { return syntax.fail(nodes, index, "borrowed handle cannot escape"); }
+    if (kind.startsWith("handle:")) { return syntax.fail(nodes, index, "borrowed handle cannot escape"); }
     if (kind == "SliceU8") { return syntax.fail(nodes, index, "unsupported slice storage"); }
     if (kind == "SliceInt") { return syntax.fail(nodes, index, "unsupported slice storage"); }
     let op = out[value].op;
@@ -79,6 +79,13 @@ object LocalBinding {
     }
     let slot = ops.emit(out, kind, "local", value, -1);
     if (kind == "int") { ops.follow(slot, value); }
+    if (kind.startsWith("Object:")) {
+      for (let i = table.first(kind); i >= 0; i = table.next(i)) {
+        if (members[i].owner == kind) {
+          if (members[i].typeName.startsWith("handle:")) { return scope.declareOwner(name, slot, index, true); }
+        }
+      }
+    }
     return scope.declare(name, slot, index);
   }
 

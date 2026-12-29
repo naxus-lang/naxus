@@ -126,7 +126,7 @@ object MemberTable {
         if (item.typeName == "") { return -1; }
         if (item.typeName != "method") {
           if (item.typeName != "int") {
-            if (item.typeName != "handle:IoFile") {
+            if (item.typeName.startsWith("handle:") == false) {
               if (item.typeName.startsWith("List:") == false) {
                 let text = false;
                 if (item.typeName == "string") { text = true; }
@@ -205,6 +205,7 @@ object MemberTable {
     if (ty == "u32") { return "i32"; }
     if (ty.startsWith("Pointer:")) { return "ptr"; }
     if (ty.startsWith("C:")) { return "ptr"; }
+    if (ty.startsWith("handle:")) { return "ptr"; }
     if (this.pointee(ty) != "") { return "ptr"; }
     if (this.member(members, "layout:c", ty) < 0) { return ""; }
     if (this.member(members, "layout:align", ty) >= 0) { return ""; }

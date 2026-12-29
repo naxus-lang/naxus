@@ -48,7 +48,7 @@ can replace a loop lookup on a nonempty fixed string of up to 64 Unicode scalars
 An escaped or reassigned slot disables the lookup. Clamp the index before
 loading from the table and return -1 for both negative and past-end indices.
 
-During layout discovery, body preparation collects only the string and file fields that need cleanup. Both normal and exceptional exits use this ordered subset for object destruction.
+During layout discovery, body preparation collects the string, file and native handle fields that need cleanup. Both normal and exceptional exits use the destructor selected by semantic analysis. The null check skips uninitialized fields. Run `python3 -B scripts/bootstrap/test-native-handles.py "$NAXUS_SDK" --libpq` in `compiler/` for the ownership and offline libpq tests.
 
 - [Entry result](emitter.nx), [Slots and function bodies](body-emitter.nx), [Service functions](application-emitter.nx), [Request calls](request-emitter.nx), [C ABI](foreign-emitter.nx), [Worker callbacks](worker-emitter.nx), [Instructions](instruction-emitter.nx), [LLVM types](llvm-format.nx), [Native calls](call-emitter.nx), [Cleanup](cleanup-emitter.nx), [Declarations](runtime-declarations.nx), [Owned record copies](record-emitter.nx), [JSON list decoding](json-decoder.nx), [String bytes](literals.nx), [Typed input](../../ir/checked-value.nx)
 - [Entry and DI](../../../scripts/bootstrap/test-codegen.py), [Collections and recursion](../../../scripts/bootstrap/test-values.py), [Native reads and exceptions](../../../scripts/bootstrap/test-effects.py), [SourceGraph and allocation failures](../../../scripts/bootstrap/test-records.py)

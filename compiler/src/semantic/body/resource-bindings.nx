@@ -1,0 +1,111 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+import { IntegerLiteral } from '../types/integer-literal.nx';
+import { Member } from './member.nx';
+
+// An unqualified extern transfers a non-null owner directly into a private
+// object field. Keep its identity separate from nullable C locals and from
+// equally named resources declared in a different FFI file.
+class ResourceBindings {
+  constructor(private diagnostics: Diagnostics) {}
+
+  field(g: SourceGraph, file: int, kind: string, members: List<Member>): string {
+    let name = kind.substring(7, kind.length());
+    for (let j = g.firstImport(file); j >= 0; j = g.nextImport(j)) {
+      if (g.localName(j) == name) {
+        let edge = g.edge(j);
+        if (g.nodeAt(edge.target, g.declarationRoot(edge.target)).kind != NodeKind.ExternBlock) { return ""; }
+        if (g.path(edge.target).endsWith("/@naxus/io/io-ffi.nx")) {
+          if (edge.name == "IoFile") { return "handle:IoFile"; }
+          return "";
+        }
+        return this.bind(g, edge.target, "handle:" + edge.name, members);
+      }
+    }
+    return "";
+  }
+
+  release(g: SourceGraph, f: int, decl: int): string {
+    let attr = g.nodeAt(f, decl).left;
+    if (attr < 0) { return ""; }
+    let decorator = g.nodeAt(f, attr).right;
+    if (g.wordAt(f, decorator) != "NativeResource") { return ""; }
+    let args = g.nodeAt(f, decorator).left;
+    if (args < 0) { return ""; }
+    let seq = g.nodeAt(f, args).left;
+    if (seq < 0) { return ""; }
+    if (g.nodeAt(f, seq).left >= 0) { return ""; }
+    let atom = g.nodeAt(f, seq).right;
+    if (g.nodeAt(f, atom).kind != NodeKind.Atom) { return ""; }
+    if (g.tokenAt(f, g.nodeAt(f, atom).token).kind != TokenKind.StringLiteral) { return ""; }
+    let text = g.wordAt(f, atom);
+    return text.substring(1, text.length() - 1);
+  }
+
+  valid(g: SourceGraph, f: int, fn: int, name: string): boolean {
+    let item = g.nodeAt(f, fn);
+    if (item.right >= 0) { return false; }
+    let sig = g.nodeAt(f, item.left);
+    if (sig.right < 0) { return false; }
+    if (g.nodeAt(f, sig.right).kind != NodeKind.Type) { return false; }
+    if (g.wordAt(f, sig.right) != "void") { return false; }
+    if (g.nodeAt(f, sig.right).left >= 0) { return false; }
+    if (sig.left < 0) { return false; }
+    let args = g.nodeAt(f, sig.left);
+    if (args.left >= 0) { return false; }
+    let ty = g.nodeAt(f, args.right).left;
+    if (ty < 0) { return false; }
+    if (g.nodeAt(f, ty).kind != NodeKind.Type) { return false; }
+    if (g.wordAt(f, ty) != "NativeHandle") { return false; }
+    let list = g.nodeAt(f, ty).left;
+    if (list < 0) { return false; }
+    let params = g.nodeAt(f, list);
+    if (params.left >= 0) { return false; }
+    if (g.nodeAt(f, params.right).kind != NodeKind.Type) { return false; }
+    if (g.nodeAt(f, params.right).left >= 0) { return false; }
+    if (g.wordAt(f, params.right) == name) { return true; }
+    return false;
+  }
+
+  bind(g: SourceGraph, f: int, kind: string, members: List<Member>): string {
+    let number = new IntegerLiteral { text: "" };
+    let key = kind + "@" + number.decimal(f);
+    for (let j = 0; j < members.length(); j = j + 1) {
+      if (members[j].owner == "resource:drop") { if (members[j].name == key) { return key; } }
+    }
+    let name = kind.substring(7, kind.length());
+    let decl = -1;
+    let drop = "";
+    let release = -1;
+    for (let i = 0; i <= g.lastNode(f); i = i + 1) {
+      let item = g.nodeAt(f, i);
+      if (item.kind == NodeKind.ExternType) {
+        if (g.wordAt(f, i) == name) {
+          if (decl >= 0) { return ""; }
+          decl = i;
+          drop = this.release(g, f, i);
+        }
+      }
+      if (item.kind == NodeKind.ExternFunction) {
+        if (g.wordAt(f, i) == drop) {
+          if (release >= 0) { return ""; }
+          release = i;
+        }
+      }
+    }
+    if (decl < 0) { return ""; }
+    if (release >= 0) {
+      if (this.valid(g, f, release, name)) {
+        members.add(new Member { owner: "resource:drop", name: key, typeName: drop, position: f });
+        return key;
+      }
+    }
+    let site = release;
+    if (site < 0) { site = decl; }
+    let token = g.tokenAt(f, g.nodeAt(f, site).token);
+    this.diagnostics.range(g, f, token.start, token.end, "invalid release function " + drop + " for NativeHandle<" + name + ">");
+    return "";
+  }
+}

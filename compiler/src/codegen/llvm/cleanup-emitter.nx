@@ -64,6 +64,13 @@ class CleanupEmitter {
   dropObject(fields: List<CheckedValue>, kind: string, name: string): string {
     let code = "";
     for (let j = 0; j < fields.length(); j = j + 1) {
+      let op = fields[j].op;
+      if (op.startsWith("handle field:")) {
+        if (fields[j].typeName == kind) {
+          // Prepend native releases without reordering unrelated fields.
+          code = "call void @drop.resource(ptr " + name + ", i64 " + this.format.id(fields[j].right) + ", ptr @" + op.substring(13, op.length()) + ") " + code;
+        }
+      }
       if (fields[j].op == "string field") {
         if (fields[j].typeName == kind) {
           code = code + "call void @drop.text(ptr " + name + ", i64 " + this.format.id(fields[j].right) + ") ";

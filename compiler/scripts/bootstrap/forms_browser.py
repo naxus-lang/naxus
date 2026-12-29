@@ -1,4 +1,5 @@
 """Use identical HTML and submit handlers with a local and Store-backed model."""
+from contextlib import contextmanager
 from pathlib import Path
 import runpy
 import shutil
@@ -7,6 +8,7 @@ from js_browser import PROFILES, cli
 
 EXAMPLE = Path(__file__).resolve().parents[2] / 'examples/forms'
 DISABLED = Path(__file__).parent / 'fixtures/forms-disabled'
+IME = Path(__file__).parent / 'fixtures/forms-ime'
 TRACE = """
 let dispatches = 0, external, snapshot, subscriber;
 const originalConnect = typeof nxConnect === 'function' && nxConnect;
@@ -88,6 +90,7 @@ def verify(sdk, chrome, work, server, run):
                 action='if (!window.finished) throw Error("forms checks incomplete");',
                 before=TRACE, after=(folder / 'forms.test.js').read_text())
     disabled(sdk, chrome, work.parent / "disabled", server, run)
+    recovery(sdk, chrome, work.parent / "recovery", server, run)
     ime(sdk, chrome, work.parent / "ime")
     valid = html.read_text()
     for old, new, error in [
@@ -105,11 +108,11 @@ def verify(sdk, chrome, work, server, run):
     cli(sdk, work, 'check')
 
 
-def disabled(sdk, chrome, work, server, run):
+def configurations(sdk, work, fixture):
     shutil.copytree(EXAMPLE, work, ignore=shutil.ignore_patterns('out', '.naxus'))
     folder = work / 'features/profile'
     for name in ('profile-component.nx', 'profile.html'):
-        shutil.copyfile(DISABLED / name, folder / name)
+        shutil.copyfile(fixture / name, folder / name)
     for mode in ('Store', 'local'):
         if mode == 'local':
             unlink_store(folder / 'profile.html', folder / 'profile-component.nx')
@@ -118,17 +121,23 @@ def disabled(sdk, chrome, work, server, run):
             cli(sdk, work, 'build', *flags)
             js = (work / 'out' / profile / 'main.mjs').read_bytes()
             assert (b'function nxConnect(' in js) == (mode == 'Store')
-            public_disabled(chrome, work, server, profile)
-            print(profile, mode, 'public disabled bindings passed')
-            run(chrome, server, work, profile, mode + ' internal disabled controls',
-                action='if (!window.finished) throw Error("disabled checks incomplete");',
-                before=TRACE, after=(DISABLED / 'runtime.test.js').read_text())
-            run(chrome, server, work, profile, mode + ' disabled ownership and lifetime',
-                action='if (!window.finished) throw Error("ownership checks incomplete");',
-                after=(DISABLED / 'structure.test.js').read_text())
+            yield mode, profile
 
 
-def public_disabled(chrome, work, server, profile):
+def disabled(sdk, chrome, work, server, run):
+    for mode, profile in configurations(sdk, work, DISABLED):
+        public_disabled(chrome, work, server, profile)
+        print(profile, mode, 'public disabled bindings passed')
+        run(chrome, server, work, profile, mode + ' internal disabled controls',
+            action='if (!window.finished) throw Error("disabled checks incomplete");',
+            before=TRACE, after=(DISABLED / 'runtime.test.js').read_text())
+        run(chrome, server, work, profile, mode + ' disabled ownership and lifetime',
+            action='if (!window.finished) throw Error("ownership checks incomplete");',
+            after=(DISABLED / 'structure.test.js').read_text())
+
+
+@contextmanager
+def public_page(chrome, work, server, profile):
     # Serve the unmodified SDK output. Only the template and DOM are observable.
     dev = runpy.run_path(str(Path(__file__).with_name('test-dev.py')))
     page = (work / 'index.html').read_text().replace('/debug/', f'/{profile}/')
@@ -138,7 +147,11 @@ def public_disabled(chrome, work, server, profile):
                                                 commands=True) as (ev, command):
         dev['until'](lambda: ev('!!document.querySelector("textarea")'))
         ev('window.find = s => document.querySelector(s)')
+        yield ev, command
 
+
+def public_disabled(chrome, work, server, profile):
+    with public_page(chrome, work, server, profile) as (ev, command):
         def click(*ids):
             for key in ids:
                 ev(f'find("#{key}").click()')
@@ -186,6 +199,80 @@ def public_disabled(chrome, work, server, profile):
         state(False, False, False, False)
         ev('find("form").requestSubmit()')
         assert ev('find("#result").textContent === "2:大阪"')
+
+
+def recovery(sdk, chrome, work, server, run):
+    for mode, profile in configurations(sdk, work, IME):
+        with public_page(chrome, work, server, profile) as (ev, command):
+            public_recovery(ev, command)
+        print(profile, mode, 'Chrome IME recovery passed')
+        run(chrome, server, work, profile, mode + ' IME transitions and synthetic events',
+            action='if (!window.finished) throw Error("IME checks incomplete");',
+            before=TRACE, after=(IME / 'transitions.test.js').read_text() + (IME / 'runtime.test.js').read_text())
+
+
+def public_recovery(ev, command):
+    # Use code-driven clicks so the button cannot finish composition on mousedown.
+    ev('window.click = id => find("#" + id).click(); window.ends = 0; '
+       'document.addEventListener("compositionend", () => ends++)')
+    saves = 0
+    for field, output, reset, disable, enable, initial in (
+            ('input', 'name', 'reset', 'pause', 'resume', '東京'),
+            ('textarea', 'note', 'clear', 'lock', 'unlock', '初期値')):
+        for operation in (disable, reset):
+            for blur in (True, False):
+                case = field, operation, blur
+                ev(f'click("reset"); click("load"); click("clear"); window.box = find("{field}"); '
+                   f'window.model = find("#{output}"); ends = 0; box.focus(); box.select()')
+                assert 'result' in command('Input.imeSetComposition', text='とう', selectionStart=0, selectionEnd=2)
+                assert ev('[box.value, model.textContent]') == ['とう', initial], case
+                if field == 'input':
+                    ev('find("form").requestSubmit()')
+                    assert ev('find("#result").textContent.split(":")[0]') == str(saves), case
+                ev(f'click("{operation}")')
+                if operation == disable:
+                    assert ev('box.disabled && box.value === model.textContent'), case
+                    ev(f'click("{enable}")')
+                elif field == 'input':
+                    assert ev('find("#flags").textContent') == 'false false required', case
+                    ev('find("select").value="13"; find("select").dispatchEvent(new Event("change"))')
+                expected = '' if operation == 'reset' else initial
+                assert ev('[box.value, model.textContent, box.disabled]') == [expected, expected, False], case
+                # Disabling a focused element may itself move focus.
+                if operation == reset:
+                    assert ev('box === document.activeElement'), case
+                if blur:
+                    ev('box.focus(); box.blur()')
+                ev('box.focus(); box.select()')
+                assert ev(f'box === find("{field}") && box === document.activeElement'), case
+                for char, value in (('a', 'a'), ('b', 'ab')):
+                    assert 'result' in command('Input.insertText', text=char)
+                    actual = ev('[box.value, model.textContent, ends]')
+                    assert actual == [value, value, 0], (case, actual)
+                    if field == 'input':
+                        flags = ev('find("#flags").textContent.trim().split(" ")')
+                        assert flags == ['true', str(blur).lower()] + (['minLength'] if char == 'a' else []), (case, flags)
+                        assert ev('find("button").disabled') == (char == 'a'), case
+                    else:
+                        assert ev('find("#note-flags").textContent') == 'true ' + str(blur).lower(), case
+                if field == 'input':
+                    ev('find("button").click()')
+                    saves += 1
+                    assert ev('find("#result").textContent') == f'{saves}:ab', case
+
+            # No intervening plain input or matching end. The next IME session
+            # must keep its own draft and commit normally on this same node.
+            ev('ends = 0; box.focus(); box.select()')
+            assert 'result' in command('Input.imeSetComposition', text='とう', selectionStart=0, selectionEnd=2)
+            ev(f'click("{operation}")')
+            if operation == disable:
+                ev(f'click("{enable}")')
+            ev('box.focus(); box.select()')
+            previous = ev('model.textContent')
+            assert 'result' in command('Input.imeSetComposition', text='おお', selectionStart=0, selectionEnd=2)
+            assert ev('[box.value, model.textContent, ends]') == ['おお', previous, 0], (field, operation)
+            assert 'result' in command('Input.insertText', text='大阪')
+            assert ev('[box.value, model.textContent, ends]') == ['大阪', '大阪', 1], (field, operation)
 
 
 def ime(sdk, chrome, work):

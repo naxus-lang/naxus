@@ -1,0 +1,27 @@
+<form [formGroup]="profile" [storeForm]="ProfileState.editForm" (submit)="save($event)">
+  @if (visible) {
+    <input formControlName="name" required minlength="2" maxlength="50">
+  }
+  <select formControlName="city" required>
+    <option value="">選択してください</option>
+    <option value="13">東京都</option>
+  </select>
+  <button type="submit" [disabled]="profile.invalid">保存</button>
+  <button type="reset" id="reset">リセット</button>
+</form>
+@if (visible) {
+  <textarea [formControl]="note"></textarea>
+}
+<output id="name">{{ profile.controls.name.value }}</output>
+<output id="flags">{{ profile.controls.name.dirty }} {{ profile.controls.name.touched }} {{ profile.controls.name.error }}</output>
+<output id="note">{{ note.value }}</output>
+<output id="note-flags">{{ note.dirty }} {{ note.touched }}</output>
+<output id="result">{{ saves }}:{{ saved }}</output>
+<button id="load" (click)="load()">読み込み</button>
+<button id="pause" (click)="pause()">停止</button>
+<button id="resume" (click)="resume()">再開</button>
+<button id="clear" (click)="clearNote()">メモをリセット</button>
+<button id="lock" (click)="lock()">メモを無効化</button>
+<button id="unlock" (click)="unlock()">メモを有効化</button>
+<button id="hide" (click)="hide()">非表示</button>
+<button id="show" (click)="show()">再表示</button>

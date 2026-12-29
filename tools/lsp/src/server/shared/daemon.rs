@@ -50,7 +50,7 @@ impl Worker {
         let mut frame = format!(
             "NX1 {} {} {}\n",
             self.sequence,
-            snapshot.version,
+            snapshot.generation,
             args.len()
         )
         .into_bytes();
@@ -92,7 +92,7 @@ impl Worker {
             }
             if let Some(i) = end {
                 if data.last() == Some(&b'\n') {
-                    let status = trailer(&data[i + 1..], self.sequence, snapshot.version)
+                    let status = trailer(&data[i + 1..], self.sequence, snapshot.generation)
                         .ok_or(io::ErrorKind::InvalidData)?;
                     data.truncate(i);
                     return Ok((

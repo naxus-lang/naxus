@@ -13,7 +13,6 @@ use std::{
     time::{Duration, Instant},
 };
 use tower_lsp::lsp_types::Diagnostic;
-type Buffers = HashMap<Url, String>;
 
 #[cfg(unix)]
 pub(super) mod daemon;
@@ -22,7 +21,7 @@ pub(super) mod daemon;
 // Dropping the async caller cancels the blocking request.
 pub(super) struct SnapshotId {
     state: Arc<diagnostics::Diagnostics>,
-    version: u64,
+    pub(super) generation: u64,
     caller: std::sync::Weak<()>,
 }
 
@@ -30,14 +29,14 @@ impl SnapshotId {
     pub(super) fn capture(state: &Arc<diagnostics::Diagnostics>, caller: &Arc<()>) -> Self {
         Self {
             state: state.clone(),
-            version: state.generation.load(Ordering::SeqCst),
+            generation: state.generation.load(Ordering::SeqCst),
             caller: Arc::downgrade(caller),
         }
     }
 
     pub(super) fn stale(&self) -> bool {
         self.caller.upgrade().is_none()
-            || self.version != self.state.generation.load(Ordering::SeqCst)
+            || self.generation != self.state.generation.load(Ordering::SeqCst)
     }
 }
 
@@ -82,14 +81,19 @@ pub(super) fn analyzer() -> Option<PathBuf> {
         .or_else(|| std::env::var_os("NAXUS_ANALYZER").map(PathBuf::from))
 }
 
-struct Snapshot(PathBuf);
+pub(super) struct Snapshot(PathBuf);
 impl Drop for Snapshot {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.0);
     }
 }
 impl Snapshot {
-    fn new() -> io::Result<Self> {
+    #[cfg(test)]
+    pub(super) fn path(&self) -> &Path {
+        &self.0
+    }
+
+    pub(super) fn new() -> io::Result<Self> {
         static SEQ: AtomicU64 = AtomicU64::new(0);
         let mut builder = fs::DirBuilder::new();
         #[cfg(unix)]
@@ -123,7 +127,8 @@ struct Overlays {
 impl Overlays {
     fn prepare(buffers: &Buffers) -> io::Result<Self> {
         let mut result = Self::default();
-        for (i, (uri, text)) in buffers.iter().enumerate() {
+        for (i, (uri, doc)) in buffers.iter().enumerate() {
+            let text = doc.text.as_ref();
             let Some(original) = uri_to_path(uri) else {
                 continue;
             };
@@ -295,8 +300,8 @@ fn finish(
 }
 
 fn source(path: &Path, buffers: &Buffers) -> Option<String> {
-    if let Some(text) = buffers.get(&path_to_uri(path)?) {
-        return Some(text.clone());
+    if let Some(doc) = buffers.get(&path_to_uri(path)?) {
+        return Some(doc.text.to_string());
     }
     fs::read_to_string(path).ok()
 }
@@ -440,7 +445,7 @@ pub(super) fn diagnostics(
                 continue;
             };
             let diag = match buffers.get(&target) {
-                Some(text) => crate::analyze::to_lsp_for_source(&issue, text),
+                Some(doc) => crate::analyze::to_lsp_for_source(&issue, &doc.text),
                 None => crate::analyze::to_lsp_diagnostic(&issue),
             };
             let out = result.entry(target).or_default();
@@ -455,6 +460,16 @@ pub(super) fn diagnostics(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn document(text: &str) -> Document {
+        Document {
+            revision: Revision {
+                opened: 1,
+                version: 1,
+            },
+            text: text.into(),
+        }
+    }
 
     #[cfg(unix)]
     #[test]
@@ -494,7 +509,7 @@ mod tests {
         let file = snapshot.0.join("main.nx");
         fs::write(&file, "saved").unwrap();
         let uri = path_to_uri(&file).unwrap();
-        let buffers = HashMap::from([(uri.clone(), "unsaved".to_owned())]);
+        let buffers = HashMap::from([(uri.clone(), document("unsaved"))]);
         let caller = Arc::new(());
         let snapshot = SnapshotId::capture(&Default::default(), &caller);
         let issues = diagnostics(&compiler, &buffers, &snapshot);
@@ -507,7 +522,7 @@ mod tests {
         let snapshot = Snapshot::new().unwrap();
         let entry = snapshot.0.join("main.nx");
         let file = snapshot.0.join("service.nx");
-        let buffers = HashMap::from([(path_to_uri(&file).unwrap(), "abc\n𠮷x".into())]);
+        let buffers = HashMap::from([(path_to_uri(&file).unwrap(), document("abc\n𠮷x"))]);
         let data = format!(
             "source\n{}\nsource\n{}\nparse\n5\n",
             entry.display(),

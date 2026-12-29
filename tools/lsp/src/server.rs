@@ -123,12 +123,27 @@ fn source_completions(
     )
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Revision {
+    // The generation of didOpen is unique even if the client reuses its version.
+    opened: u64,
+    version: i32,
+}
+
+#[derive(Clone)]
+struct Document {
+    revision: Revision,
+    text: Arc<str>,
+}
+
+type Buffers = HashMap<Url, Document>;
+
 #[derive(Clone)]
 pub struct Backend {
     diagnostics: Arc<diagnostics::Diagnostics>,
     client: Client,
     workspaces: Arc<RwLock<Vec<PathBuf>>>,
-    open_buffers: Arc<RwLock<HashMap<Url, String>>>,
+    open_buffers: Arc<RwLock<Buffers>>,
 }
 
 impl Backend {
@@ -201,7 +216,7 @@ impl LanguageServer for Backend {
             .iter()
             .any(|c| c.uri.path().ends_with("/naxus.toml") || c.uri.path().ends_with(".nx"))
         {
-            self.refresh(true);
+            self.update(true, |_, _| {}).await;
         }
     }
     async fn completion(
@@ -262,46 +277,60 @@ impl LanguageServer for Backend {
     async fn initialized(&self, _: tower_lsp::lsp_types::InitializedParams) {}
 
     async fn shutdown(&self) -> tower_lsp::jsonrpc::Result<()> {
-        self.diagnostics
-            .generation
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.invalidate().await;
         #[cfg(unix)]
         self.diagnostics.workers.stop();
         Ok(())
     }
 
     async fn did_open(&self, params: DidOpenTextDocumentParams) {
-        let uri = params.text_document.uri;
-        self.open_buffers
-            .write()
-            .await
-            .insert(uri.clone(), params.text_document.text);
-        self.refresh(false);
+        let item = params.text_document;
+        self.update(false, move |buffers, opened| {
+            buffers.insert(
+                item.uri,
+                Document {
+                    revision: Revision {
+                        opened,
+                        version: item.version,
+                    },
+                    text: item.text.into(),
+                },
+            );
+        })
+        .await;
     }
 
     async fn did_change(&self, params: DidChangeTextDocumentParams) {
-        let uri = params.text_document.uri;
+        let item = params.text_document;
         if let Some(change) = params.content_changes.into_iter().last() {
-            self.open_buffers
-                .write()
-                .await
-                .insert(uri.clone(), change.text);
+            self.update(true, move |buffers, _| {
+                if let Some(doc) = buffers.get_mut(&item.uri)
+                    && item.version > doc.revision.version
+                {
+                    doc.revision.version = item.version;
+                    doc.text = change.text.into();
+                }
+            })
+            .await;
         }
-        self.refresh(true);
     }
 
     async fn did_save(&self, params: DidSaveTextDocumentParams) {
-        let uri = params.text_document.uri;
-        if let Some(text) = params.text {
-            self.open_buffers.write().await.insert(uri.clone(), text);
-        }
-        self.refresh(false);
+        self.update(false, move |buffers, _| {
+            if let Some(text) = params.text
+                && let Some(doc) = buffers.get_mut(&params.text_document.uri)
+            {
+                doc.text = text.into();
+            }
+        })
+        .await;
     }
 
     async fn did_close(&self, params: DidCloseTextDocumentParams) {
-        let uri = params.text_document.uri;
-        self.open_buffers.write().await.remove(&uri);
-        self.refresh(false);
+        self.update(false, move |buffers, _| {
+            buffers.remove(&params.text_document.uri);
+        })
+        .await;
     }
 }
 
@@ -426,8 +455,8 @@ mod tests {
 
     #[test]
     fn view_fields() {
-        let main = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../compiler/examples/views/main.nx");
+        let main =
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../compiler/examples/views/main.nx");
         let text = "class App { f(v: PositionView) { v.";
         let items = source_completions(&main, text, Position::new(0, text.len() as u32)).unwrap();
         assert_eq!(

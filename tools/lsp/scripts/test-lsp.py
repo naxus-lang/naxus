@@ -36,10 +36,15 @@ class GreetingServiceTest {
 
 def exercise(server, root, packages):
     diagnostics = {}
+    expected_versions = {}
+    reported_versions = {}
     serial = 0
 
     def send(method, params, request=False):
         nonlocal serial
+        if method in ("textDocument/didOpen", "textDocument/didChange", "textDocument/didClose"):
+            doc = params["textDocument"]
+            expected_versions[doc["uri"]] = doc.get("version")
         msg = dict(jsonrpc="2.0", method=method)
         if params is not None:
             msg["params"] = params
@@ -66,11 +71,15 @@ def exercise(server, root, packages):
         if msg.get("method") == "textDocument/publishDiagnostics":
             p = msg["params"]
             diagnostics[p["uri"]] = p["diagnostics"]
+            reported_versions[p["uri"]] = p.get("version")
         return msg
 
     def wait(path):
         while path.as_uri() not in diagnostics:
             read()
+        expected = expected_versions[path.as_uri()]
+        actual = reported_versions[path.as_uri()]
+        assert actual == expected, (path, actual, expected, diagnostics[path.as_uri()])
         return diagnostics[path.as_uri()]
 
     def opened(path, text):
@@ -90,7 +99,8 @@ def exercise(server, root, packages):
     def labels(*args):
         return {item["label"] for item in query("completion", *args) or []}
 
-    caps = send("initialize", dict(capabilities={}, rootUri=root.as_uri()), True)["capabilities"]
+    client = dict(textDocument=dict(publishDiagnostics=dict(versionSupport=True)))
+    caps = send("initialize", dict(capabilities=client, rootUri=root.as_uri()), True)["capabilities"]
     assert all(caps[k + "Provider"] for k in ("definition", "completion", "hover", "signatureHelp"))
     send("initialized", {})
     (root/'naxus.toml').write_text('name = "demo"\nversion = "0.1.0"\n[paths]\n"@app" = "src"\n')
@@ -131,8 +141,20 @@ def exercise(server, root, packages):
     assert "Expect" in labels(test, suite, "{ |Test")
     assert "TestApp" not in labels(test, suite, "{ |Test")
     assert "Test" in labels(test, suite, "@|Test")
+    diagnostics.pop(dep.as_uri(), None)
     send("textDocument/didClose", dict(textDocument=dict(uri=dep.as_uri())))
+    assert not wait(dep)
     diagnostics.pop(app.as_uri(), None)
+    # Changing just a dependency must report and then clear a caller error,
+    # without advancing the caller's version.
+    for text, invalid in [(service.replace("choose(", "other("), True), (service, False)]:
+        dep.write_text(text)
+        send("workspace/didChangeWatchedFiles", dict(changes=[dict(uri=dep.as_uri(), type=2)]))
+        errors = wait(app)
+        assert bool(errors) == invalid, errors
+        if invalid:
+            assert errors[0]["range"]["start"]["line"] == 5, errors
+        diagnostics.pop(app.as_uri())
     manifest = root/"naxus.toml"
     original = manifest.read_text()
     for text, invalid in [(original.replace('"src"', '"missing"'), True), (original, False)]:
@@ -186,7 +208,7 @@ def exercise(server, root, packages):
             read()
         index = invalid.index("return ;") + len("return ")
         column = len(invalid[:index].splitlines()[-1].encode("utf-16-le")) // 2
-        at = diagnostics[dep.as_uri()][0]["range"]["start"]
+        at = wait(dep)[0]["range"]["start"]
         assert at == dict(line=2, character=column), at
         assert dep.read_text() == service and app.read_text() == main
         send("textDocument/didClose", dict(textDocument=dict(uri=dep.as_uri())))
@@ -202,7 +224,7 @@ def exercise(server, root, packages):
                                             contentChanges=[dict(text=semantic)]))
         while not diagnostics.get(app.as_uri()) or diagnostics[app.as_uri()][0]["message"] != message:
             read()
-        first = diagnostics[app.as_uri()][0]
+        first = wait(app)[0]
         prefix = semantic.splitlines()[int(row) - 1][:int(scalar) - 1]
         assert first["range"]["start"] == dict(line=int(row) - 1, character=len(prefix.encode("utf-16-le")) // 2)
         assert app.read_text() == main
@@ -215,6 +237,19 @@ def exercise(server, root, packages):
     assert len(errors) == 1, errors
     assert errors[0]["range"] == dict(start=dict(line=1, character=36),
                                       end=dict(line=1, character=37)), errors
+    for version, text, expected in [(8, broken, errors), (9, main, []), (10, main, [])]:
+        diagnostics.pop(app.as_uri())
+        send("textDocument/didChange", dict(textDocument=dict(uri=app.as_uri(), version=version),
+                                            contentChanges=[dict(text=text)]))
+        assert wait(app) == expected, diagnostics
+    diagnostics.pop(app.as_uri())
+    send("textDocument/didClose", dict(textDocument=dict(uri=app.as_uri())))
+    assert not wait(app)
+    diagnostics.pop(app.as_uri())
+    send("textDocument/didOpen", dict(textDocument=dict(
+        uri=app.as_uri(), text=broken, languageId="naxus", version=10)))
+    assert wait(app) == errors and app.read_text() == main
+    print("Versioned diagnostics, dependency edits, clears and reopen passed")
     if analyzer and (packages / "@naxus/browser/template.types").is_file():
         # The disk copy has no astral character. Resolve the HTML diagnostic
         # against the overlay from this revision, then clear it on correction.
@@ -238,7 +273,7 @@ def exercise(server, root, packages):
             uri=html.as_uri(), text=text, languageId="html", version=1)))
         while not diagnostics.get(html.as_uri()):
             read()
-        issue = diagnostics[html.as_uri()][0]
+        issue = wait(html)[0]
         assert "qurey" in issue["message"], issue
         assert issue["range"]["start"] == dict(line=1, character=24), issue
         diagnostics.pop(html.as_uri())
@@ -292,7 +327,8 @@ def exercise(server, root, packages):
             uri=html.as_uri(), text=text, languageId="html", version=1)))
         while not diagnostics.get(html.as_uri()):
             read()
-        issue = diagnostics.pop(html.as_uri())[0]
+        issue = wait(html)[0]
+        diagnostics.pop(html.as_uri())
         column = len(text.split("Unknown")[0].encode("utf-16-le")) // 2
         assert "route is not registered" in issue["message"], issue
         assert issue["range"]["start"] == dict(line=0, character=column), issue

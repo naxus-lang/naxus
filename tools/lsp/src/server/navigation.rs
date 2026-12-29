@@ -27,9 +27,8 @@ impl Backend {
         let uri = params.text_document.uri;
         let file = uri_to_path(&uri)?;
         let caller = Arc::new(());
-        let snapshot = shared::SnapshotId::capture(&self.diagnostics, &caller);
-        let buffers = self.open_buffers.read().await.clone();
-        let text = buffers.get(&uri)?.clone();
+        let (snapshot, buffers) = self.snapshot(&caller).await;
+        let text = buffers.get(&uri)?.text.clone();
         let roots = self.workspaces.read().await.clone();
         tokio::task::spawn_blocking(move || {
             let offset = offset(&text, params.position)?;
@@ -96,13 +95,13 @@ pub(super) fn completion(
     (!items.is_empty()).then_some(CompletionResponse::Array(items))
 }
 
-pub(super) fn location(s: Symbol, buffers: &HashMap<Url, String>) -> Option<Location> {
+pub(super) fn location(s: Symbol, buffers: &Buffers) -> Option<Location> {
     let (path, span) = s.target?;
     let line = span.line.checked_sub(1)?;
     let uri = path_to_uri(&path)?;
     let disk;
-    let text = if let Some(source) = buffers.get(&uri) {
-        source
+    let text = if let Some(doc) = buffers.get(&uri) {
+        doc.text.as_ref()
     } else {
         disk = std::fs::read_to_string(&path).ok()?;
         &disk

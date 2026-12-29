@@ -68,6 +68,19 @@ cargo build --locked
 cargo test --locked
 ```
 
+### 診断の配信試験
+
+開いている文書には版を付け、同じ URI・版で開き直しても最初の結果を通知します。配信途中の編集、再オープン後に遅れたエラーと消去、依存先だけが変わった場合を [実際の送信キューを使う試験](src/server/diagnostics.test.rs) で検査します。
+
+次の例では `sdk` に開発 SDK の絶対パスを指定します。常駐経路だけを確認する場合は、`bin/naxus-editor` を含まない専用の SDK コピーを `daemon_sdk` に指定します。`bin/naxus-daemon` と `lib/naxus-daemon-v1`、パッケージを含めます。単発への再試行では合格できません。
+
+```sh
+NAXUS_ANALYZER="$sdk/bin/naxus-editor" NAXUS_DAEMON= cargo test --locked server::diagnostics::tests
+for mode in fresh reuse; do
+  NAXUS_ANALYZER="$daemon_sdk/bin/naxus-editor" NAXUS_DAEMON="$mode" cargo test --locked server::diagnostics::tests
+done
+```
+
 [SDK 検証](../../.github/actions/verify-sdk/action.yml) では同じリビジョンのコンパイラと LSP を使います。
 
 

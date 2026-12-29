@@ -13,21 +13,24 @@ class RecordMetadata {
     for (let j = 0; j < members.length(); j = j + 1) {
       if (members[j].owner == "layout:optional") { optional = true; }
     }
-    if (optional == false) { if (g.source(file).contains("Fields") == false) { return true; } }
+    let first = g.nextGenericInvoke(file, 0);
+    if (optional == false) { if (first < 0) { return true; } }
     let query = false;
     let maps = new List<string> {};
     let literals = new List<string> {};
-    for (let j = 0; j < g.lastNode(file); j = j + 1) {
-      let item = g.nodeAt(file, j);
-      if (optional) {
+    if (optional) {
+      let last = g.lastNode(file);
+      for (let j = 0; j < last; j = j + 1) {
+        let item = g.nodeAt(file, j);
         if (item.kind == NodeKind.New) { literals.add(g.wordAt(file, item.left)); }
       }
-      if (item.kind == NodeKind.GenericInvoke) {
-        if (g.wordAt(file, item.left) == "Fields") {
-          query = true;
-          if (g.wordAt(file, j) == "map") {
-            maps.add(g.wordAt(file, g.nodeAt(file, item.right).right));
-          }
+    }
+    for (let j = first; j >= 0; j = g.nextGenericInvoke(file, j + 1)) {
+      let item = g.nodeAt(file, j);
+      if (g.wordAt(file, item.left) == "Fields") {
+        query = true;
+        if (g.wordAt(file, j) == "map") {
+          maps.add(g.wordAt(file, g.nodeAt(file, item.right).right));
         }
       }
     }

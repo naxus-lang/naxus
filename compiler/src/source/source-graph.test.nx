@@ -139,5 +139,17 @@ class SourceGraphTest {
     Expect.equal(graph.tokenCount(0), first.length());
     Expect.equal(graph.constructorType(0, "dep"), "Dep");
     Expect.equal(graph.constructorType(1, "dep"), "");
+    let calls = "class Reader { read() { Json.decodeStrict<Entry>(input); Fields.map<Row>(value); } }";
+    let third = this.lexer.tokenize(calls);
+    graph.begin("c", "c", calls);
+    graph.remember(third, this.parser.parse(third));
+    Expect.equal(graph.nextGenericInvoke(1, 0), -1);
+    let decode = graph.nextGenericInvoke(2, 0);
+    let mapping = graph.nextGenericInvoke(2, decode + 1);
+    Expect.equal(graph.wordAt(2, decode), "decodeStrict");
+    Expect.equal(graph.wordAt(2, mapping), "map");
+    Expect.equal(graph.nextGenericInvoke(2, mapping + 1), -1);
+    graph.replaceNode(2, decode, graph.nodeAt(2, graph.declarationRoot(2)));
+    Expect.equal(graph.nextGenericInvoke(2, 0), mapping);
   }
 }

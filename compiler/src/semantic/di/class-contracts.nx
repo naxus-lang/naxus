@@ -96,29 +96,8 @@ class ClassContracts {
   }
 
   check(g: SourceGraph, f: int, scopes: List<string>, origins: List<int>): boolean {
-    // A standalone class has no signatures to compare. Still diagnose an
-    // orphan override, including a method wrapped in a decorator.
-    let declRoot = g.nodeAt(f, this.root(g, f));
-    if (declRoot.kind == NodeKind.Class) {
-      let related = false;
-      let orphan = -1;
-      for (let p = declRoot.left; p >= 0; p = g.nodeAt(f, p).left) {
-        let n = g.nodeAt(f, p).right;
-        if (g.nodeAt(f, n).kind == NodeKind.Decorated) { n = g.nodeAt(f, n).right; }
-        let item = g.nodeAt(f, n);
-        if (item.kind == NodeKind.Base) { related = true; }
-        if (item.kind == NodeKind.Contract) { related = true; }
-        if (item.kind == NodeKind.Method) {
-          if (g.tokenAt(f, item.token - 1).kind == TokenKind.Override) {
-            if (orphan < 0) { orphan = n; }
-          }
-        }
-      }
-      if (related == false) {
-        if (orphan >= 0) { return this.fail(g, f, orphan, "no base method to override " + g.wordAt(f, orphan)); }
-        return true;
-      }
-    }
+    // ScopeDependencies has already screened standalone classes. A lone
+    // override must still reach the ordinary missing-base diagnostic.
     let chain = new List<int> {};
     let required = new List<Member> {};
     let seen = new List<int> {};

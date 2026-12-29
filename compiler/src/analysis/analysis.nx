@@ -7,7 +7,6 @@ import { Checker } from '../semantic/checker.nx';
 import { DependencyPolicy } from '../semantic/di/dependency-policy.nx';
 import { FieldVisibility } from '../semantic/body/field-visibility.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
-import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { Manifest } from 'tooling';
 import { ModuleTarget } from '../project/module-target.nx';
 
@@ -42,16 +41,12 @@ class Analysis {
     let method = "decode";
     if (js) { method = "decodeStrict"; }
     for (let file = 0; file < g.size(); file = file + 1) {
-      if (g.source(file).contains(method)) {
-        for (let i = 0; i <= g.lastNode(file); i = i + 1) {
+      for (let i = g.nextGenericInvoke(file, 0); i >= 0; i = g.nextGenericInvoke(file, i + 1)) {
+        if (g.wordAt(file, i) == method) {
           let node = g.nodeAt(file, i);
-          if (node.kind == NodeKind.GenericInvoke) {
-            if (g.wordAt(file, i) == method) {
-              if (g.wordAt(file, node.left) == "Json") {
-                if (js) { return true; }
-                if (g.wordAt(file, g.nodeAt(file, node.right).right) == "List") { return true; }
-              }
-            }
+          if (g.wordAt(file, node.left) == "Json") {
+            if (js) { return true; }
+            if (g.wordAt(file, g.nodeAt(file, node.right).right) == "List") { return true; }
           }
         }
       }

@@ -215,13 +215,13 @@ class Loader {
     graph.remember(tokens, nodes);
     // Diagnose the original decorator before import narrowing, availability
     // processing or publication. Strings and ordinary names are unaffected.
-    if (source.contains("Requires")) {
-      for (let n = 0; n < nodes.length(); n = n + 1) {
-        if (nodes[n].kind == NodeKind.Decorator) {
-          if (graph.wordAt(id, n) == "Requires") {
-            this.renderer.display(graph, id, tokens[nodes[n].token - 1].start, "NX2620 remove @Requires (no longer supported)");
-            return -1;
-          }
+    let annotated = false;
+    for (let n = 0; n < nodes.length(); n = n + 1) {
+      if (nodes[n].kind == NodeKind.Decorator) {
+        annotated = true;
+        if (graph.wordAt(id, n) == "Requires") {
+          this.renderer.display(graph, id, tokens[nodes[n].token - 1].start, "NX2620 remove @Requires (no longer supported)");
+          return -1;
         }
       }
     }
@@ -405,7 +405,7 @@ class Loader {
       }
     }
     if (selected < 0) {
-      if (source.contains("@")) {
+      if (annotated) {
         if (graph.nodeAt(id, graph.declarationRoot(id)).kind == NodeKind.Decorated) {
           let app = this.availability.application(graph, id, packages, false);
           if (app == "") { return -1; }

@@ -76,16 +76,16 @@ class Layouts {
   // Strict decodes have their own checked layout. Never advertise these
   // non-scalar records to the ordinary LLVM row or storage paths.
   strictUse(g: SourceGraph, file: int, owner: string): boolean {
-    let nodes = g.nodes(file);
-    for (let i = 0; i < nodes.length(); i = i + 1) {
-      if (nodes[i].kind == NodeKind.GenericInvoke) {
-        let wire = false; if (g.wordAt(file, i) == "decodeStrict") { wire = true; }
-        if (g.wordAt(file, i) == "encodePatch") { wire = true; }
-        if (g.wordAt(file, i) == "encodeEnvelope") { wire = true; }
-        if (wire) {
-          if (g.wordAt(file, nodes[i].left) == "Json") {
-            if (g.wordAt(file, nodes[nodes[i].right].right) == owner) { return true; }
-          }
+    for (let i = g.nextGenericInvoke(file, 0); i >= 0; i = g.nextGenericInvoke(file, i + 1)) {
+      let name = g.wordAt(file, i);
+      let wire = false;
+      if (name == "decodeStrict") { wire = true; }
+      if (name == "encodePatch") { wire = true; }
+      if (name == "encodeEnvelope") { wire = true; }
+      if (wire) {
+        let item = g.nodeAt(file, i);
+        if (g.wordAt(file, item.left) == "Json") {
+          if (g.wordAt(file, g.nodeAt(file, item.right).right) == owner) { return true; }
         }
       }
     }

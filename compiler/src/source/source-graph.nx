@@ -368,6 +368,17 @@ object SourceGraph {
   // Constant-time access for cross-file semantic queries.
   nodeAt(file: int, index: int): Node { return this.allNodes[this.nodeStarts[file] + index]; }
 
+  // Search the current syntax slice directly. Store and inherited-member
+  // expansion can replace a slice between analysis phases.
+  nextGenericInvoke(file: int, start: int): int {
+    let base = this.nodeStarts[file];
+    let end = base + this.lastNode(file);
+    for (let i = base + start; i <= end; i = i + 1) {
+      if (this.allNodes[i].kind == NodeKind.GenericInvoke) { return i - base; }
+    }
+    return -1;
+  }
+
   wordAt(file: int, index: int): string {
     if (index < 0) { return ""; }
     let key = this.nodeAt(file, index).token;

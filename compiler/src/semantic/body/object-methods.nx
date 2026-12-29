@@ -676,8 +676,9 @@ class ObjectMethods {
           let fieldType = fields[j].typeName;
           let owned = fieldType.startsWith("List:");
           if (fieldType.startsWith("Object:")) {
+            let children = "child:" + owner;
             for (let n = 0; n < fields.length(); n = n + 1) {
-              if (fields[n].owner == "child:" + owner) {
+              if (fields[n].owner == children) {
                 if (fields[n].name == fields[j].name) { owned = true; }
               }
             }
@@ -736,9 +737,10 @@ class ObjectMethods {
       }
     }
     if (graph.path(id).endsWith(".nxi")) {
+      let prefix = owner + ".";
       for (let j = signatureStart; j < members.length(); j = j + 1) {
         let method = members[j];
-        if (method.owner.startsWith(owner + ".")) {
+        if (method.owner.startsWith(prefix)) {
           if (method.name.startsWith("$")) {
             let symbol = method.owner.substring(7, method.owner.length()) + method.name;
             values.add(new CheckedValue { binary: BinaryOp.None, typeName: method.typeName, op: "library:" + symbol, left: -1, right: -1 });

@@ -1,0 +1,47 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { LocalScope } from '../local-scope.nx';
+
+// Slice copies share a loan. Stop at the array's own slot: a different
+// local initialized from that array has independent storage.
+object SliceLoan {
+  private index: int;
+
+  owner(value: int, out: List<CheckedValue>): int {
+    for (let i = value; i >= 0; i = out[i].left) {
+      if (out[i].op == "slice") {
+        let base = out[i].left;
+        if (out[base].op != "load") { return -1; }
+        let slot = out[base].left;
+        if (out[slot].op != "local") { return -1; }
+        return slot;
+      }
+      if (out[i].op != "load") { if (out[i].op != "local") { return -1; } }
+    }
+    return -1;
+  }
+
+  writable(element: int, scope: LocalScope, nodes: List<Node>, syntax: BodySyntax, out: List<CheckedValue>): boolean {
+    let base = out[element].left;
+    if (out[base].typeName.startsWith("Array:") == false) { return true; }
+    if (out[base].op != "load") { return true; }
+    for (let i = scope.size() - 1; i >= 0; i = i - 1) {
+      let slot = scope.slot(i);
+      if (slot >= 0) {
+        if (syntax.sliceType(out[slot].typeName)) {
+          if (this.owner(slot, out) == out[base].left) {
+            let at = scope.declaration(slot);
+            if (at >= 0) {
+              if (syntax.liveAfter(nodes, this.index, at, scope.name(i))) {
+                syntax.fail(nodes, this.index, "array borrowed by " + scope.name(i) + " at " + syntax.point(nodes[at].token));
+                return false;
+              }
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+}

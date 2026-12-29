@@ -38,9 +38,33 @@ import { Allowed } from './allowed.nx';
     yield ("imported", "service.nx", {"main.nx": app}, method,
            method.replace("|l|et", "let").replace('"error"', '1'),
            "initializer type mismatch: expected int, got string")
+    generic = """class App {
+add<T>(x:T):T { return x|+|x; }
+run() { let n = this.add(1); let x = this.add(true); return 0.0; } }"""
+    for name, call in (("inferred", "add(true)"), ("explicit", "add<boolean>(true)")):
+        yield (name, "main.nx", {}, generic.replace("add(true)", call),
+               generic.replace("|", "").replace("add(true)", "add(2)"),
+               "unsupported expression + (called from {file}:3:43)")
+    array = """class App { run() {
+let a = [1]; let b = a.slice(0, 1);
+console.log("猫𠮷"); a[0] |=| 2; console.log(b[0]); return 0.0; } }"""
+    yield ("slice", "main.nx", {}, array,
+           array.replace("a[0] |=| 2; console.log(b[0]);", "console.log(b[0]); a[0] = 2;"),
+           "array borrowed by b at 2:18")
+    service = "import { Tag } from './tag.nx';\n@|Tag|() class Service {}"
+    yield ("warning", "service.nx", {"main.nx": app, "tag.nx": "@decorator() class Tag {}"},
+           service, service.replace("@|Tag|() ", ""),
+           "デコレータ `Tag` に compile-time handler が未登録のため、効果は適用されません", 2)
+    row = """import { Row } from './row.nx';
+class App { run() { let a = new Row { note: null }; let v = a.note;
+console.log("猫𠮷"); |v| = a.note; return 0.0; } }"""
+    for name, prefix in (("nullable-statement", ""), ("nullable-expression", "let x = ")):
+        yield (name, "main.nx", {"row.nx": "struct Row { note?: string; }"},
+               row.replace("|v|", prefix + "|v|"), row.replace("|v|", "let w"),
+               "nullable 変数への再代入には未対応です")
 
 
-def exercise(sdk, work, observe, name, filename, files, marked, good, reason):
+def exercise(sdk, work, observe, name, filename, files, marked, good, reason, severity=1):
     root = work / name
     src = root / "src"
     src.mkdir(parents=True)
@@ -48,12 +72,15 @@ def exercise(sdk, work, observe, name, filename, files, marked, good, reason):
     for key, source in {"main.nx": "class App { run() { return 0.0; } }", **files}.items():
         (src / key).write_text(source)
     page = src / filename
+    reason = reason.replace("{file}", str(page))
     prefix, token, suffix = marked.split("|")
     bad = prefix + token + suffix
     span = dict(start=position(prefix), end=position(prefix + token))
     error = [str(page), str(prefix.count("\n") + 1), str(len(prefix.split("\n")[-1]) + 1), reason]
     if len(token) > 1:
         error += ["span", str(len(token))]
+    if severity == 2:
+        error.append("warning")
     editor = sdk / "bin/naxus-editor"
     overlay = root / "overlay"
 
@@ -62,7 +89,7 @@ def exercise(sdk, work, observe, name, filename, files, marked, good, reason):
         rows = p.stdout.splitlines()
         while rows and rows[0] == "source":
             del rows[:2]
-        assert p.returncode == int(text == bad) and rows == (error if text == bad else []), (name, p)
+        assert p.returncode == int(text == bad and severity == 1) and rows == (error if text == bad else []), (name, p)
 
     for index, text in enumerate((good, bad, good)):
         page.write_text(text)
@@ -92,7 +119,7 @@ def exercise(sdk, work, observe, name, filename, files, marked, good, reason):
                     assert counts["parse"] == int(filename.endswith(".test.nx")), label
                 if text == bad:
                     issue, = issues
-                    assert issue["severity"] == 1 and issue["message"] == reason and issue["range"] == span, (label, issue)
+                    assert issue["severity"] == severity and issue["message"] == reason and issue["range"] == span, (label, issue)
                 else:
                     assert issues == [], (label, issues)
                 assert (page.read_text() != text) == dirty

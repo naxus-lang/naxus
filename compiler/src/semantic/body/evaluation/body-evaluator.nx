@@ -42,6 +42,7 @@ import { Specialization } from '../calls/specialization.nx';
 import { AwaitPlan } from '../concurrency/await-plan.nx';
 import { CallbackScope } from '../concurrency/callback-scope.nx';
 import { LocalBinding } from '../values/local-binding.nx';
+import { NullableInit } from '../values/nullable-init.nx';
 import { LocalInitializer } from '../values/local-initializer.nx';
 import { MappedTasks } from '../concurrency/mapped-tasks.nx';
 import { ObserverCall } from '../concurrency/observer-call.nx';
@@ -85,6 +86,8 @@ import { Operand } from './operand.nx';
 object BodyEvaluator {
   private probe: int;
   private selections: List<MethodSelection>;
+  private failedSpecialization: int;
+  failedSelection(): int { return this.failedSpecialization; }
   selectionCount(): int { return this.selections.length(); }
   selection(index: int): MethodSelection { return this.selections[index]; }
 
@@ -472,10 +475,7 @@ object BodyEvaluator {
       missing = this.expr(nodes, syntax, members, args[5], out);
       if (missing < 0) { return -1; }
       if (out[missing].typeName != "boolean") { return syntax.fail(nodes, args[5], "expected boolean missing predicate"); }
-      let empty = "zeroinitializer";
-      if (kind == "string") { empty = "literal:"; }
-      if (kind == "decimal") { empty = "literal:0"; }
-      let zero = this.operators.emit(out, kind, empty, -1, -1);
+      let zero = fields.placeholder(kind, this.operators, out);
       let slot = this.operators.emit(out, kind, "local", zero, -1);
       let label = this.operators.emit(out, "void", "if", missing, -1);
       this.operators.emit(out, "void", "else", label, -1);
@@ -520,7 +520,39 @@ object BodyEvaluator {
     return storage;
   }
 
+  nullableLiteral(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, layout: Member, initializers: int, out: List<CheckedValue>): int {
+    let owner = "fields:" + layout.name;
+    let init = new AggregateInit { kind: layout.typeName, isObject: 0, count: 0 };
+    let plan = new NullableInit { storage: layout.typeName, init: init, seen: new List<int> {}, row: -1 };
+    if (plan.begin(index, nodes, syntax, this.table, members, this.operators, out) < 0) { return -1; }
+    let fields = new List<int> {};
+    syntax.arguments(nodes, initializers, fields);
+    for (let j = fields.length() - 1; j >= 0; j = j - 1) {
+      let site = fields[j];
+      let tag = plan.resolve(owner, site, nodes, syntax, this.table, members);
+      if (tag < 0) { return -1; }
+      let expr = nodes[site].left;
+      let missing = false;
+      if (nodes[expr].kind == NodeKind.Atom) {
+        if (syntax.token(nodes[expr].token).kind == TokenKind.Null) { missing = true; }
+      }
+      let value = -1;
+      if (missing == false) {
+        value = this.expr(nodes, syntax, members, expr, out);
+        if (value < 0) { return -1; }
+      }
+      if (plan.store(site, members[tag], value, nodes, syntax, this.table, members, this.scope, this.operators, out) < 0) { return -1; }
+    }
+    return plan.finish(index, owner, nodes, syntax, this.table, members, this.scope, this.operators, out);
+  }
+
   aggregate(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, declared: string, initializers: int, out: List<CheckedValue>): int {
+    let layout = this.table.member(members, "layout:fields", declared);
+    if (layout >= 0) {
+      if (members[layout].typeName.startsWith("$mapped$")) {
+        return this.nullableLiteral(nodes, syntax, members, index, members[layout], initializers, out);
+      }
+    }
     let init = new AggregateInit { kind: declared, isObject: 0, count: 0 };
     let fields = new FieldInitializers { index: index, init: init, fields: new List<int> {}, cursor: 0, field: -1, tag: -1, row: -1 };
     let row = fields.begin(initializers, nodes, syntax, this.table, members, this.operators, out);
@@ -718,9 +750,7 @@ object BodyEvaluator {
       if (step.action != EvaluationAction.Expression) {
         let result = this.evaluate(nodes, syntax, members, step, out);
         if (result >= 0) {
-          let inline = step.action == EvaluationAction.Forward;
-          if (step.action == EvaluationAction.Specialize) { inline = true; }
-          if (inline) {
+          if (step.action == EvaluationAction.Forward) {
             this.selections.add(new MethodSelection { caller: this.state.method(), site: index,
               receiver: kind, method: members[method].position });
           }
@@ -809,15 +839,19 @@ object BodyEvaluator {
     let guard = new GuardedResult { prefix: -1, last: -1, early: -1, slot: -1, label: -1 };
     let plan = new Specialization { method: method, call: call, guard: guard, params: new List<int> {},
       args: new List<int> {}, slots: new List<int> {}, body: -1, cursor: 0 };
-    let first = plan.begin(this.request, nodes, syntax, this.scope, this.table, members, this.operators, out);
-    if (first.action == EvaluationAction.Complete) { return first.index; }
-    let value = this.expr(nodes, syntax, members, first.index, out);
-    for (; true;) {
-      let step = plan.accept(value, this.request, nodes, syntax, this.scope, this.table, members, this.operators, out);
-      if (step.action == EvaluationAction.Complete) { return step.index; }
-      value = this.expr(nodes, syntax, members, step.index, out);
+    let step = plan.begin(this.request, nodes, syntax, this.scope, this.table, members, this.operators, out);
+    for (; step.action != EvaluationAction.Complete;) {
+      let value = this.expr(nodes, syntax, members, step.index, out);
+      step = plan.accept(value, this.request, nodes, syntax, this.scope, this.table, members, this.operators, out);
     }
-    return -1;
+    // Both explicit and inferred calls bind this entry method before
+    // checking its body. Argument errors have no selected specialization.
+    if (plan.bound()) {
+      if (step.index < 0) { this.failedSpecialization = this.selections.length(); }
+      this.selections.add(new MethodSelection { caller: this.state.method(), site: index,
+        receiver: "Object:App", method: method });
+    }
+    return step.index;
   }
 
   taskLoop(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, action: EvaluationAction, index: int, argument: int, out: List<CheckedValue>): int {

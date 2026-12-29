@@ -21,6 +21,11 @@ object Specialization {
   private body: int;
   private cursor: int;
 
+  bound(): boolean {
+    if (this.call.expected() == "") { return false; }
+    return true;
+  }
+
   begin(request: EvaluationRequest,
       nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
     this.body = this.call.prepare(this.params, this.args, nodes, syntax, scope);

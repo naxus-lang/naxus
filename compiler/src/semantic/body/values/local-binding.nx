@@ -6,6 +6,7 @@ import { MemberTable } from '../member-table.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { NodeKind } from '../../../syntax/ast/node-kind.nx';
+import { SliceLoan } from './slice-loan.nx';
 
 object LocalBinding {
   private owner: string;
@@ -33,8 +34,10 @@ object LocalBinding {
     if (out[value].op == "threads:spawn") { return scope.bind(name, value); }
     if (kind == "void") { return syntax.fail(nodes, index, "expected value"); }
     if (kind.startsWith("handle:")) { return syntax.fail(nodes, index, "borrowed handle cannot escape"); }
-    if (kind == "SliceU8") { return syntax.fail(nodes, index, "unsupported slice storage"); }
-    if (kind == "SliceInt") { return syntax.fail(nodes, index, "unsupported slice storage"); }
+    if (syntax.sliceType(kind)) {
+      let loan = new SliceLoan { index: index };
+      if (loan.owner(value, out) < 0) { return syntax.fail(nodes, index, "slice storage requires a named array"); }
+    }
     let op = out[value].op;
     if (op.startsWith("rx:pipe:")) { return scope.bind(name, value); }
     if (kind.startsWith("C:")) {

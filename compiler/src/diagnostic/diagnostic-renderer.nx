@@ -2,11 +2,21 @@ import { Diagnostic } from './diagnostic.nx';
 import { SourceGraph } from '../source/source-graph.nx';
 
 class DiagnosticRenderer {
+  located(graph: SourceGraph, issue: Diagnostic): void {
+    this.display(graph, issue.file, issue.start, issue.message);
+    if (issue.end > issue.start) { console.log("span", issue.end - issue.start); }
+  }
+
+  warnings(graph: SourceGraph, warnings: List<Diagnostic>): void {
+    for (let i = 0; i < warnings.length(); i = i + 1) {
+      this.located(graph, warnings[i]);
+      console.log("warning");
+    }
+  }
+
   render(graph: SourceGraph): void {
     for (let i = 0; i < graph.errorCount(); i = i + 1) {
-      let issue = graph.diagnostic(i);
-      this.display(graph, issue.file, issue.start, issue.message);
-      if (issue.end > issue.start) { console.log("span", issue.end - issue.start); }
+      this.located(graph, graph.diagnostic(i));
     }
   }
 

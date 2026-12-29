@@ -5,6 +5,7 @@ import { MemberTable } from '../member-table.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { Member } from '../member.nx';
+import { SliceLoan } from './slice-loan.nx';
 
 object StorageAddress {
   private index: int;
@@ -32,7 +33,11 @@ object StorageAddress {
         if (record == false) { return syntax.fail(nodes, index, "list reference requires a struct"); }
       }
     }
-    if (write) { if (scope.sharedElement(slot, out)) { return syntax.fail(nodes, index, "shared array is read-only"); } }
+    if (write) {
+      if (scope.sharedElement(slot, out)) { return syntax.fail(nodes, index, "shared array is read-only"); }
+      let loan = new SliceLoan { index: index };
+      if (loan.writable(slot, scope, nodes, syntax, out) == false) { return -1; }
+    }
     return slot;
   }
 

@@ -1,0 +1,92 @@
+import { Diagnostic } from '../diagnostic/diagnostic.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+
+// A marker can have an effect through a sibling's compose method. Compare
+// resolved declarations, including imports under a different spelling.
+class DecoratorWarnings {
+  marker(g: SourceGraph, file: int): boolean {
+    let root = g.nodeAt(file, g.declarationRoot(file));
+    if (root.kind != NodeKind.Decorated) { return false; }
+    let decl = g.nodeAt(file, root.right);
+    if (decl.kind != NodeKind.Class) { return false; }
+    let defined = false;
+    for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
+      if (g.wordAt(file, g.nodeAt(file, p).right) == "decorator") { defined = true; }
+    }
+    if (defined == false) { return false; }
+    for (let p = decl.left; p >= 0; p = g.nodeAt(file, p).left) {
+      let member = g.nodeAt(file, p).right;
+      if (g.nodeAt(file, member).kind == NodeKind.Method) {
+        let name = g.wordAt(file, member);
+        if (name == "compose") { return false; }
+        if (name == "describe") { return false; }
+      }
+    }
+    return true;
+  }
+
+  inspected(g: SourceGraph, file: int, attrs: int, target: int): boolean {
+    for (let p = attrs; p >= 0; p = g.nodeAt(file, p).left) {
+      let other = g.importedFile(file, g.wordAt(file, g.nodeAt(file, p).right));
+      if (other >= 0) {
+        for (let i = 0; i < g.lastNode(other); i = i + 1) {
+          let call = g.nodeAt(other, i);
+          if (call.kind == NodeKind.Invoke) {
+            let name = g.wordAt(other, i);
+            let reads = false;
+            if (name == "has") { reads = true; }
+            if (name == "get") { reads = true; }
+            if (reads) {
+              for (let a = call.right; a >= 0; a = g.nodeAt(other, a).left) {
+                let arg = g.nodeAt(other, a).right;
+                if (g.importedFile(other, g.wordAt(other, arg)) == target) { return true; }
+              }
+            }
+          }
+        }
+      }
+    }
+    return false;
+  }
+
+  unused(g: SourceGraph, sdk: string, file: int, attrs: int, name: string): boolean {
+    let target = g.importedFile(file, name);
+    if (target < 0) { return false; }
+    // SDK-owned markers have compiler consumers (scopes, routes,
+    // platform and application metadata) without a user handler.
+    if (g.path(target).startsWith(sdk)) { return false; }
+    if (this.marker(g, target) == false) { return false; }
+    if (this.inspected(g, file, attrs, target)) { return false; }
+    return true;
+  }
+
+  applications(g: SourceGraph, sdk: string, file: int, attrs: int, warnings: List<Diagnostic>): void {
+    for (let p = attrs; p >= 0; p = g.nodeAt(file, p).left) {
+      let attr = g.nodeAt(file, p).right;
+      let name = g.wordAt(file, attr);
+      if (this.unused(g, sdk, file, attrs, name)) {
+        let token = g.tokenAt(file, g.nodeAt(file, attr).token);
+        warnings.add(new Diagnostic { file: file, start: token.start, end: token.end,
+          message: "デコレータ `" + name + "` に compile-time handler が未登録のため、効果は適用されません" });
+      }
+    }
+  }
+
+  collect(g: SourceGraph, packages: string, warnings: List<Diagnostic>): void {
+    let sdk = packages + "/@naxus/";
+    for (let f = 0; f < g.size(); f = f + 1) {
+      let root = g.declarationRoot(f);
+      if (g.nodeAt(f, root).kind == NodeKind.Decorated) {
+        this.applications(g, sdk, f, g.nodeAt(f, root).left, warnings);
+        root = g.nodeAt(f, root).right;
+      }
+      if (g.nodeAt(f, root).kind == NodeKind.Class) {
+        for (let p = g.nodeAt(f, root).left; p >= 0; p = g.nodeAt(f, p).left) {
+          let member = g.nodeAt(f, g.nodeAt(f, p).right);
+          if (member.kind == NodeKind.Decorated) { this.applications(g, sdk, f, member.left, warnings); }
+        }
+      }
+    }
+  }
+}

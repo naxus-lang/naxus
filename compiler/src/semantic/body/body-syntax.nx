@@ -57,6 +57,12 @@ object BodySyntax {
     return length;
   }
 
+  sliceType(kind: string): boolean {
+    if (kind == "SliceInt") { return true; }
+    if (kind == "SliceU8") { return true; }
+    return false;
+  }
+
   typeName(nodes: List<Node>, index: int): string {
     let name = this.word(nodes, index);
     let args = nodes[index].left;
@@ -94,6 +100,10 @@ object BodySyntax {
       if (nodes[last].left < 0) {
         let arg = this.word(nodes, last);
         if (arg == "i64") { arg = "int"; }
+        if (name == "Slice") {
+          if (arg == "int") { return "SliceInt"; }
+          if (arg == "u8") { return "SliceU8"; }
+        }
         if (name == "Ptr") { return "Pointer:" + arg; }
         if (name == "Observable") { return "Observable:" + arg; }
         return name + "$" + arg;

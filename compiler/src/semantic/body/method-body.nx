@@ -15,6 +15,7 @@ object MethodBody {
   private owner: string;
 
   selectionCount(): int { return this.eval.selectionCount(); }
+  failedSelection(): int { return this.eval.failedSelection(); }
   selection(index: int): MethodSelection { return this.eval.selection(index); }
 
   entry(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, sequence: int, out: List<CheckedValue>): int {

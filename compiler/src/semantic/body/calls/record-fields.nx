@@ -16,6 +16,13 @@ import { Member } from '../member.nx';
 object RecordFields {
   private index: int;
 
+  placeholder(kind: string, ops: BodyOperators, out: List<CheckedValue>): int {
+    let empty = "zeroinitializer";
+    if (kind == "string") { empty = "literal:"; }
+    if (kind == "decimal") { empty = "literal:0"; }
+    return ops.emit(out, kind, empty, -1, -1);
+  }
+
   number(n: int, ops: BodyOperators, out: List<CheckedValue>): int {
     let literal = new IntegerLiteral { text: "" };
     return ops.emit(out, "int", literal.decimal(n), -3, -1);

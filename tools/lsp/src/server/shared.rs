@@ -8,7 +8,7 @@ use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::{Duration, Instant},
 };
-use tower_lsp::lsp_types::Diagnostic;
+use tower_lsp::lsp_types::{Diagnostic, DiagnosticSeverity};
 
 #[cfg(unix)]
 pub(super) mod daemon;
@@ -405,7 +405,7 @@ fn decode(data: &str, buffers: &Buffers) -> Option<Answer> {
     Some(answer)
 }
 
-fn reports(file: &Path, data: &str, buffers: &Buffers) -> Vec<ProjectDiagnostic> {
+fn reports(file: &Path, data: &str, buffers: &Buffers, success: bool) -> Vec<ProjectDiagnostic> {
     let mut origin = file;
     let mut rows = data.lines().peekable();
     while rows.peek() == Some(&"source") {
@@ -438,13 +438,17 @@ fn reports(file: &Path, data: &str, buffers: &Buffers) -> Vec<ProjectDiagnostic>
                 rows.next();
                 d.length = rows.next().and_then(|s| s.parse().ok());
             }
+            if rows.peek() == Some(&"warning") {
+                rows.next();
+                d.severity = DiagnosticSeverity::WARNING;
+            }
             items.push(d);
         } else {
             items.push(ProjectDiagnostic::opaque(file, first.to_string()));
             break;
         }
     }
-    if items.is_empty() {
+    if items.is_empty() && !success {
         items.push(ProjectDiagnostic::opaque(
             file,
             "Naxus analysis failed".into(),
@@ -468,8 +472,7 @@ pub(super) fn diagnostics(
             .map_err(|e| io::Error::new(e.kind(), e.to_string()))
             .and_then(|(bin, s)| s.run(bin, &file, "diagnostics", 0, snapshot))
         {
-            Ok((true, _)) => continue,
-            Ok((false, data)) => reports(&file, &data, buffers),
+            Ok((success, data)) => reports(&file, &data, buffers, success),
             Err(e) => vec![ProjectDiagnostic::opaque(
                 &file,
                 format!("Naxus analyzer: {e}"),
@@ -545,6 +548,27 @@ mod tests {
     }
 
     #[test]
+    fn imported_warning_does_not_change_the_next_diagnostic() {
+        let entry = Path::new("/src/main.nx");
+        let data = "/src/tagged.nx\n1\n2\nmarker\nspan\n3\nwarning\n/src/main.nx\n2\n4\nbad\n";
+        let issues = reports(entry, data, &Buffers::new(), false);
+        assert_eq!(issues.len(), 2);
+        assert_eq!(issues[0].file, Path::new("/src/tagged.nx"));
+        assert_eq!(issues[0].length, Some(3));
+        assert_eq!(issues[0].severity, DiagnosticSeverity::WARNING);
+        assert_eq!(issues[1].file, entry);
+        assert_eq!(issues[1].severity, DiagnosticSeverity::ERROR);
+    }
+
+    #[test]
+    fn successful_analysis_can_have_only_source_records() {
+        let entry = Path::new("/src/main.nx");
+        let data = "source\n/src/main.nx\nsource\n/src/service.nx\n";
+        assert!(reports(entry, data, &Buffers::new(), true).is_empty());
+        assert_eq!(reports(entry, data, &Buffers::new(), false).len(), 1);
+    }
+
+    #[test]
     fn syntax_error_uses_the_last_source_and_the_dirty_text() {
         let snapshot = Snapshot::new().unwrap();
         let entry = snapshot.0.join("main.nx");
@@ -555,7 +579,7 @@ mod tests {
             entry.display(),
             file.display()
         );
-        let issues = reports(&entry, &data, &buffers);
+        let issues = reports(&entry, &data, &buffers, false);
         assert_eq!(issues.len(), 1);
         assert_eq!(issues[0].file, file);
         assert_eq!((issues[0].line, issues[0].column), (Some(2), Some(2)));

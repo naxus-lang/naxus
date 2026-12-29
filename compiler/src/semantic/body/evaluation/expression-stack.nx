@@ -148,6 +148,11 @@ object ExpressionStack {
       }
       return result;
     }
+    if (out[value].typeName.startsWith("$nullable$")) {
+      let access = new FieldAccess { index: parent.left };
+      let result = access.nullTest(frame.node, value, nodes, syntax, table, members, operators, out);
+      if (result != -3) { return result; }
+    }
     let pointer = out[value].typeName.startsWith("C:");
     if (out[value].typeName.startsWith("Pointer:")) { pointer = true; }
     if (pointer) {

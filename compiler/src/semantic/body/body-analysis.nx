@@ -65,7 +65,7 @@ class BodyAnalysis {
     let scalar = new ScalarArguments { request: scalarRequest };
     let flow = new OperandFlow { storage: storage, scalar: scalar };
     let evaluator = new BodyEvaluator {
-      selections: new List<MethodSelection> {}, probe: graph.requested(), flow: flow,
+      selections: new List<MethodSelection> {}, failedSpecialization: -1, probe: graph.requested(), flow: flow,
       receivers: receivers,
       statements: statements,
       request: request,
@@ -90,7 +90,15 @@ class BodyAnalysis {
       }
       graph.recordCall(file, caller, selected.site, receiver, selected.method);
     }
-    if (value < 0) { return this.diagnostics.error(graph, file, syntax.location(), syntax.message()); }
+    if (value < 0) {
+      let reason = syntax.message();
+      let failed = session.failedSelection();
+      if (failed >= 0) {
+        let site = session.selection(failed).site;
+        reason = reason + " (called from " + graph.path(file) + ":" + syntax.point(nodes[site].token) + ")";
+      }
+      return this.diagnostics.error(graph, file, syntax.location(), reason);
+    }
     return value;
   }
 }

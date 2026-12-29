@@ -21,7 +21,9 @@ object FieldAccess {
     if (syntax.token(nodes[test.right].token).kind != TokenKind.Null) { return -3; }
     let op = syntax.word(nodes, parent);
     if (op != "==") { if (op != "!=") { return -3; } }
-    let flag = table.member(members, out[value].typeName, "$null$" + syntax.word(nodes, this.index));
+    let key = "$null$" + syntax.word(nodes, this.index);
+    if (out[value].typeName.startsWith("$nullable$")) { key = "$null"; }
+    let flag = table.member(members, out[value].typeName, key);
     if (flag < 0) { return -3; }
     let bit = ops.emit(out, "boolean", "extract", value, members[flag].position);
     if (op == "==") { return bit; }
@@ -103,6 +105,23 @@ object FieldAccess {
     let deref = table.pointee(out[base].typeName);
     if (deref != "") { base = ops.emit(out, deref, "load", base, -1); }
     let field = table.member(members, out[base].typeName, text);
+    if (field < 0) {
+      if (out[base].typeName.startsWith("$mapped$")) {
+        let flag = table.member(members, out[base].typeName, "$null$" + text);
+        if (flag >= 0) {
+          let source = table.member(members, out[base].typeName, "$" + text);
+          let kind = members[source].typeName;
+          let pair = "$nullable$" + kind;
+          let data = ops.emit(out, kind, "extract", base, members[source].position);
+          let bit = ops.emit(out, "boolean", "extract", base, members[flag].position);
+          let row = ops.emit(out, pair, "row", 2, -1);
+          let slot = ops.emit(out, pair, "field slot", row, 0);
+          let first = ops.emit(out, pair, "insert", slot, data);
+          let second = ops.emit(out, pair, "field slot", first, 1);
+          return ops.emit(out, pair, "insert", second, bit);
+        }
+      }
+    }
     if (field < 0) { field = table.member(members, "inferred:" + out[base].typeName, text); }
     if (field < 0) { return syntax.fail(nodes, index, "unknown field"); }
     let member = members[field];

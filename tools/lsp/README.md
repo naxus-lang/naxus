@@ -21,6 +21,8 @@ Rust サーバーは JSON-RPC、開いた文書と未保存の本文、Unicode �
 
 開くたびに文書 ID を割り当てます。依存先だけの編集や保存でも解析世代を更新し、送信直前に世代と文書を照合します。同じ URI・版で開き直しても最初の結果を通知します。[実際の送信キューを使う試験](src/server/diagnostics.test.rs) では配信途中の編集、遅れたエラーと消去も検査します。
 
+診断要求が成功しても、解析器が返した警告を読み取ります。パス、行、列、理由と任意の `span` に続く `warning` はその1件だけを重要度2にします。`source` の列だけで成功した場合は診断がありません。import 先の警告はそのファイルに配信し、修正後は空の一覧で消去します。特殊化したメソッドの違反は定義側を指し、解析器が理由に含めた呼出位置も表示します。
+
 ## 開発と回帰試験
 
 `tools/lsp` から実行します。`sdk` は同じ変更から作った自己ホスト SDK の絶対パスです。Cargo のビルド出力を直接試す場合だけ `NAXUS_ANALYZER` で解析器の絶対パスを指定できます。
@@ -40,6 +42,7 @@ python3 -B ../../compiler/scripts/bootstrap/test-daemon.py "$sdk"
 
 - [test-analysis.py](scripts/test-analysis.py) の `--issue 50` は複数ルートと保存・再オープン、`--issue 56` は CLI との診断照合、HTTP テンプレート、web と web-pg を検査します。常駐モードで `--require-daemon` を付けると、検査専用コピーで単発版の起動を記録して失敗させ、常駐経路だけの結果を確認できます。
 - [test-language.py](scripts/test-language.py) は入力途中のメンバー、参照、view、型、`offsetOf` 等の補完と、例・テスト・診断の従来の期待を検査します。補完だけなら `--completions` です。CLI と一致しても、借用、NativeHandle、テストの非公開メンバーなど従来の期待を満たさなければ全体は失敗します。
+- [test-generation.py](../../compiler/scripts/bootstrap/test-generation.py) は [縮小入力](../../compiler/scripts/bootstrap/semantic_diagnostics.py) を使い、CLI・単発解析・常駐解析の位置、理由、重要度と未保存編集を照合します。診断中に生成処理へ入ると失敗します。
 - [check-analyzer.py](scripts/check-analyzer.py) は Cargo 依存とソース、SDK の実行ファイルとハッシュ、解析器を除いた場合のエラーを検査します。公開済みの旧 SDK はこの開発版の検証対象に含みません。
 - [test-web-sdk.py](../../compiler/scripts/bootstrap/test-web-sdk.py) は移行した HTTP と PostgreSQL の例を自己ホスト SDK でビルドし、一時ポートと専用 PostgreSQL で検査します。
 

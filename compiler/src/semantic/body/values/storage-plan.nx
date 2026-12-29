@@ -81,11 +81,8 @@ object StoragePlan {
     let left = nodes[index].left;
     let target = nodes[left];
     if (target.kind == NodeKind.Atom) {
-      let slot = scope.lookup(syntax.word(nodes, left));
-      if (slot >= 0) {
-        if (out[slot].typeName.startsWith("const:")) { return this.request.done(syntax.fail(nodes, left, "cannot reassign a constant alias")); }
-      }
-      frame.saveSecond(slot);
+      let assignment = new Assignment { index: index };
+      frame.saveSecond(assignment.local(scope, nodes, syntax, out));
     }
     if (target.kind == NodeKind.Field) {
       if (value < 0) { return this.request.expr(target.left); }

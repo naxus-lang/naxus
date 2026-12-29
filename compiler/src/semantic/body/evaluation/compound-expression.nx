@@ -1,5 +1,6 @@
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { RecordFields } from '../calls/record-fields.nx';
+import { Assignment } from '../values/assignment.nx';
 import { NodeKind } from '../../../syntax/ast/node-kind.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { BodyOperators } from '../body-operators.nx';
@@ -28,6 +29,13 @@ object CompoundExpression {
     if (node.kind == NodeKind.Borrow) { return request.next(EvaluationAction.Address, node.left, -1); }
     if (node.kind == NodeKind.BorrowMut) { return request.next(EvaluationAction.WriteAddress, node.left, -1); }
     let text = syntax.tokenWord(node.token);
+    // Check the destination even where assignment is not a value expression.
+    if (node.kind == NodeKind.Assign) {
+      if (nodes[node.left].kind == NodeKind.Atom) {
+        let assignment = new Assignment { index: index };
+        assignment.local(scope, nodes, syntax, out);
+      }
+    }
     if (node.kind == NodeKind.Unary) {
       if (text == "*") { return request.next(EvaluationAction.Address, index, -1); }
       if (text == "-") { return request.done(-2); }

@@ -4,16 +4,24 @@ import { Diagnostics } from '../../diagnostic/diagnostics.nx';
 import { Member } from './member.nx';
 
 // A wire or ordinary layout may omit fields. Metadata always follows the
-// source. Only a mapped nullable row needs extra slots for null flags.
+// source. Literals and Fields.map share the same nullable storage.
 class RecordMetadata {
   constructor(private diagnostics: Diagnostics) {}
 
   collect(g: SourceGraph, file: int, specialized: int, members: List<Member>): boolean {
-    if (g.source(file).contains("Fields") == false) { return true; }
+    let optional = false;
+    for (let j = 0; j < members.length(); j = j + 1) {
+      if (members[j].owner == "layout:optional") { optional = true; }
+    }
+    if (optional == false) { if (g.source(file).contains("Fields") == false) { return true; } }
     let query = false;
     let maps = new List<string> {};
+    let literals = new List<string> {};
     for (let j = 0; j < g.lastNode(file); j = j + 1) {
       let item = g.nodeAt(file, j);
+      if (optional) {
+        if (item.kind == NodeKind.New) { literals.add(g.wordAt(file, item.left)); }
+      }
       if (item.kind == NodeKind.GenericInvoke) {
         if (g.wordAt(file, item.left) == "Fields") {
           query = true;
@@ -23,7 +31,7 @@ class RecordMetadata {
         }
       }
     }
-    if (query == false) { return true; }
+    if (query == false) { if (literals.length() == 0) { return true; } }
     // The ordinary layout pass has already substituted type arguments
     // for closed generic records. Never describe an open template.
     let end = members.length();
@@ -60,7 +68,14 @@ class RecordMetadata {
             if (maps[k] == binding.name) { map = true; }
             if (g.importedFile(file, maps[k]) < 0) { map = true; }
           }
-          if (this.record(g, f, root, binding.name, map, members) == false) { return false; }
+          for (let k = 0; k < literals.length(); k = k + 1) {
+            if (literals[k] == binding.name) { map = true; }
+          }
+          if (map) {
+            if (this.record(g, f, root, binding.name, true, members) == false) { return false; }
+          } else {
+            if (query) { if (this.record(g, f, root, binding.name, false, members) == false) { return false; } }
+          }
         }
       }
     }
@@ -124,6 +139,22 @@ class RecordMetadata {
         members.add(new Member { owner: mapped, name: key, typeName: field.typeName, position: members.length() - end });
         if (nullable) {
           members.add(new Member { owner: mapped, name: "$null$" + field.name, typeName: "boolean", position: members.length() - end });
+        }
+      }
+    }
+    // A projected nullable local owns a snapshot of both slots. It never
+    // exposes the placeholder as an ordinary value, even after a copy.
+    for (let i = start; i < end; i = i + 1) {
+      if (members[i].owner != owner) {
+        let ty = members[i].typeName;
+        let pair = "$nullable$" + ty;
+        let known = false;
+        for (let k = 0; k < members.length(); k = k + 1) {
+          if (members[k].owner == pair) { known = true; }
+        }
+        if (known == false) {
+          members.add(new Member { owner: pair, name: "$value", typeName: ty, position: 0 });
+          members.add(new Member { owner: pair, name: "$null", typeName: "boolean", position: 1 });
         }
       }
     }

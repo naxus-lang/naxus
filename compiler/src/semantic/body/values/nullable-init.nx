@@ -1,0 +1,75 @@
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { Node } from '../../../syntax/ast/node.nx';
+import { BodyOperators } from '../body-operators.nx';
+import { BodySyntax } from '../body-syntax.nx';
+import { MemberTable } from '../member-table.nx';
+import { Member } from '../member.nx';
+import { LocalScope } from '../local-scope.nx';
+import { RecordFields } from '../calls/record-fields.nx';
+import { AggregateInit } from './aggregate-init.nx';
+
+// Match source fields once. Evaluate explicit expressions in source order,
+// then fill omitted nullable fields with the same representation as null.
+object NullableInit {
+  private storage: string;
+  private init: AggregateInit;
+  private seen: List<int>;
+  private row: int;
+
+  begin(index: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>,
+      ops: BodyOperators, out: List<CheckedValue>): int {
+    this.row = this.init.begin(index, nodes, syntax, table, members, ops, out);
+    return this.row;
+  }
+
+  supplied(tag: int): boolean {
+    for (let i = 0; i < this.seen.length(); i = i + 1) {
+      if (this.seen[i] == tag) { return true; }
+    }
+    return false;
+  }
+
+  resolve(owner: string, field: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>): int {
+    let tag = table.member(members, owner, syntax.word(nodes, field));
+    if (tag < 0) { return syntax.fail(nodes, field, "unknown field"); }
+    if (this.supplied(tag)) { return syntax.fail(nodes, field, "duplicate field"); }
+    this.seen.add(tag);
+    return tag;
+  }
+
+  store(site: int, field: Member, value: int, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>,
+      scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    let tag = table.member(members, this.storage, field.name);
+    let data = value;
+    if (tag >= 0) {
+      if (data < 0) { return syntax.fail(nodes, site, "expected non-null field " + field.name); }
+    } else {
+      tag = table.member(members, this.storage, "$" + field.name);
+      let flag = table.member(members, this.storage, "$null$" + field.name);
+      let missing = "false";
+      if (data < 0) {
+        let fields = new RecordFields { index: site };
+        data = fields.placeholder(field.typeName, ops, out);
+        missing = "true";
+      }
+      let bit = ops.emit(out, "boolean", missing, -1, -1);
+      this.row = this.init.store(this.row, site, members[flag], bit, nodes, syntax, scope, ops, out);
+      if (this.row < 0) { return -1; }
+    }
+    this.row = this.init.store(this.row, site, members[tag], data, nodes, syntax, scope, ops, out);
+    return this.row;
+  }
+
+  finish(index: int, owner: string, nodes: List<Node>, syntax: BodySyntax, table: MemberTable, members: List<Member>,
+      scope: LocalScope, ops: BodyOperators, out: List<CheckedValue>): int {
+    for (let i = table.first(owner); i >= 0; i = table.next(i)) {
+      if (members[i].owner == owner) {
+        if (this.supplied(i) == false) {
+          if (table.member(members, this.storage, members[i].name) >= 0) { return syntax.fail(nodes, index, "missing or extra fields"); }
+          if (this.store(index, members[i], -1, nodes, syntax, table, members, scope, ops, out) < 0) { return -1; }
+        }
+      }
+    }
+    return this.row;
+  }
+}

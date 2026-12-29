@@ -43,6 +43,7 @@ import { CheckedBodies } from '../semantic/body/checked-bodies.nx';
 import { SyntaxImage } from '../project/syntax-image.nx';
 import { SyntaxStore } from './syntax-store.nx';
 import { Diagnostic } from '../diagnostic/diagnostic.nx';
+import { DecoratorWarnings } from '../semantic/decorator-warnings.nx';
 import { Node } from '../syntax/ast/node.nx';
 import { TokenKind } from '../syntax/lexer/token-kind.nx';
 import { Token } from '../syntax/lexer/token.nx';
@@ -66,8 +67,15 @@ import { FrontResult } from './front-result.nx';
 // invocation. Only a narrowed inspection can borrow prior public bounds.
 class FrontEnd {
   constructor(private publicFiles: PublicFiles, private input: AnalysisInput, private modules: ModuleCheck,
-              private jsChecks: JsChecks, private desktopChecks: DesktopChecks, private htmlChecks: HtmlChecks,
+              private jsChecks: JsChecks, private desktopChecks: DesktopChecks, private htmlChecks: HtmlChecks, private decorators: DecoratorWarnings,
               private desktop: DesktopEmitter, private platforms: RenderPlatform, private html: HtmlViews, private branches: ConstantBranches, private templates: Templates, private effects: CheckedEffects, private requirements: Requirements, private js: JsEmitter, private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private host: Host, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
+
+  validated(graph: SourceGraph, packages: string): FrontResult {
+    let warnings = new List<Diagnostic> {};
+    this.decorators.collect(graph, packages, warnings);
+    this.renderer.warnings(graph, warnings);
+    return this.finished(0);
+  }
 
   finished(status: int): FrontResult {
     return new FrontResult { status: status, root: -1, key: "", module: "" };
@@ -349,7 +357,7 @@ class FrontEnd {
       let failure = this.jsChecks.check(values, result, graph, views, live);
       if (this.validate(graph, values, result, options, failure, preserve) != 0) { return this.finished(1); }
       if (plan.stop != AnalysisStop.Generate) {
-        if (plan.ssrSource == false) { return this.finished(0); }
+        if (plan.ssrSource == false) { return this.validated(graph, packages); }
       }
       if (graph.hasServerRoutes()) { renderSource = this.html.emit(graph, views, stamps, ops); }
       if (plan.stop == AnalysisStop.Generate) {
@@ -369,7 +377,10 @@ class FrontEnd {
       if (renderSource == "") { console.log("expected a RenderMode.Server route"); return this.finished(1); }
       console.log(renderSource);
     }
-    if (plan.stop != AnalysisStop.Generate) { return this.finished(0); }
+    if (plan.stop != AnalysisStop.Generate) {
+      if (plan.ssrSource) { return this.finished(0); }
+      return this.validated(graph, packages);
+    }
     if (graph.desktop()) {
       generated = this.desktop.emit(graph, views, values, steps, rules);
       if (generated == "") { this.renderer.render(graph); return this.finished(1); }

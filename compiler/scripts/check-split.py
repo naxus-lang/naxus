@@ -47,8 +47,6 @@ with TemporaryDirectory() as tmp:
         obj = root / f"{name}.o"
         command(builder.clang, "-c", ROOT / "runtime" / f"naxus_{name}.c", "-o", obj)
         links.append(obj)
-    if sys.platform == "darwin":
-        links.append("-liconv")
     (root / "default.txt").write_text("fallback")
     # Check all generated modules, including examples that depend on external services.
     count = 0

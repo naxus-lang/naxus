@@ -22,7 +22,7 @@ def instrumented(base, project=PROJECT, extra=()):
                     project / "src/main.nx", "packages", ir], check=True)
     subprocess.run(["llvm-as", ir, "-o", "/dev/null"], check=True)
     instrument(ir)
-    clang = ["xcrun", "clang", "-liconv"] if sys.platform == "darwin" else ["clang"]
+    clang = ["xcrun", "clang"] if sys.platform == "darwin" else ["clang"]
     subprocess.run([*clang, "-O2", "-Wno-override-module", "-fsanitize=address",
                     "-include", "scripts/track-alloc.h", ir, "scripts/track-alloc.c",
                     *[f"runtime/naxus_{name}.c" for name in ("rt", "io", "map", "list", "json", *extra)],

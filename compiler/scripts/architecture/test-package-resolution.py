@@ -215,3 +215,29 @@ for file, needle, reason in [
         print("rejected distribution mutation", reason)
     else:
         raise AssertionError("surviving distribution mutation " + reason)
+
+# A text codec is selected from a checked call. Only its SDK record can
+# name the concrete conversion library, including in source-only SDKs.
+def codec_violations(path, source):
+    if re.search(r'\biconv(?:_\w+)?\b|-liconv|_iconv\.c', source, re.I):
+        yield "concrete text provider"
+    if path == RUNTIME:
+        for feature in ("Utf16Le", "Utf16Be", "Cp932"):
+            contract = f'"{feature.lower()}"'
+            condition = rf'if\s*\(use\.has\(NativeFeature\.{feature}\)\)\s*{{\s*codecs\.add\({contract}\);\s*}}'
+            if not re.search(condition, source) or source.count(contract) != 1:
+                yield "coupled codec requirements"
+
+
+codec_sources = {k: v for k, v in sources.items() if k.startswith("compiler/src/native/")}
+for file in [*(ROOT / "compiler/packages/@naxus/io").glob("*.nx"),
+             *(ROOT / "compiler/runtime").glob("naxus_io*.[ch]"), ROOT / "compiler/runtime/naxus_text.h"]:
+    codec_sources[file.relative_to(ROOT).as_posix()] = file.read_text()
+assert not [(p, why) for p, text in codec_sources.items() for why in codec_violations(p, text)]
+for path, change in [(RUNTIME, 'if (io) { plan.add(NativeInputKind.Library, "-liconv"); }'),
+                     (LINKER, 'inputs = inputs + "|-liconv";'),
+                     ("compiler/runtime/naxus_io.c", "#include <iconv.h>")]:
+    assert "concrete text provider" in codec_violations(path, codec_sources[path] + "\n" + change)
+combined = sources[RUNTIME].replace("use.has(NativeFeature.Utf16Be)", "io")
+assert "coupled codec requirements" in codec_violations(RUNTIME, combined)
+print("rejected unconditional iconv, inline provider and coupled codec selection")

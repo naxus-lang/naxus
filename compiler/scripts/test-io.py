@@ -9,6 +9,8 @@ from tempfile import TemporaryDirectory
 import os
 import sys
 
+from split_build import runtime_links
+
 clang = ["xcrun", "clang"] if sys.platform == "darwin" else ["clang"]
 compiler = "target/debug/naxus"
 runtime = ["runtime/naxus_" + name + ".c" for name in ("rt", "map", "list", "json")]
@@ -57,7 +59,9 @@ def build(root, source, stack):
         exe = root / "test"
         run([*clang, opt, "-fsanitize=address", "-Wno-override-module", "-include", "scripts/track-alloc.h",
              ir, "scripts/track-alloc.c", "scripts/io/track-io.c", *runtime,
-             *(["-liconv"] if sys.platform == "darwin" else []), "-o", exe], check=True)
+             *(item for item in runtime_links([ir])
+               if str(item).endswith("_iconv.c") or item in ("-DNX_LEGACY_CODECS", "-liconv")),
+             "-o", exe], check=True)
         yield exe.resolve()
 
 

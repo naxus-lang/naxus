@@ -1,0 +1,36 @@
+import { CheckedValue } from './checked-value.nx';
+
+// Native text calls keep their argument chain in left. A negative right
+// operand records the possible external codecs without allocating IR slots.
+// -1 (unanalysed) always retains every implementation.
+class TextCodecs {
+  applies(call: CheckedValue): boolean {
+    if (call.op == "native:nx_io_write_text") { return true; }
+    if (call.op == "native:nx_io_open_text") { return true; }
+    if (call.op == "native:nx_io_encode") { return true; }
+    if (call.op == "native:nx_io_decode") { return true; }
+    return false;
+  }
+
+  argument(values: List<CheckedValue>, call: CheckedValue): int {
+    if (call.op == "native:nx_io_write_text") { return values[call.left].right; }
+    if (this.applies(call)) { return call.left; }
+    return -1;
+  }
+
+  mask(call: CheckedValue): int {
+    if (call.right == -1) { return 14; }
+    return (-2 - call.right) & 14;
+  }
+
+  symbol(bits: int, tag: int): string {
+    if (tag == 1) { if (this.le(bits)) { return "nx_codec_utf16le"; } }
+    if (tag == 2) { if (this.be(bits)) { return "nx_codec_utf16be"; } }
+    if (tag == 3) { if (this.cp(bits)) { return "nx_codec_cp932"; } }
+    return "";
+  }
+
+  le(bits: int): boolean { return (bits & 2) != 0; }
+  be(bits: int): boolean { return (bits & 4) != 0; }
+  cp(bits: int): boolean { return (bits & 8) != 0; }
+}

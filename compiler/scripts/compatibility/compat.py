@@ -247,8 +247,6 @@ def execute(ir, name, profile):
     if name in IO_ERRORS or name in ("examples/compiler-mini/file/main.nx", "examples/io/pcm/main.nx",
                                      "examples/io/fallback/main.nx", "examples/io/main.nx", "examples/compiler-mini/self/src/main.nx"):
         runtime.append("scripts/io/track-io.c")
-        if sys.platform == "darwin":
-            flags.append("-liconv")
     if profile == "debug":
         if "runtime/naxus_threads.c" in runtime:
             flags.append("-DNX_TRACK_THREADS")

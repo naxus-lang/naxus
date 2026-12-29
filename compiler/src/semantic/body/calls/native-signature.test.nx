@@ -10,6 +10,14 @@ class NativeSignatureTest {
     Expect.equal(signature.resource("nx_io_write_text"), true);
     Expect.equal(signature.arguments(), "string/string/int/boolean");
     Expect.equal(signature.result(), "handle:IoFile");
+    Expect.equal(signature.value("nx_io_encode"), false);
+    Expect.equal(signature.effect("nx_io_decode"), false);
+    Expect.equal(signature.resource("nx_io_encode"), true);
+    Expect.equal(signature.arguments(), "string/int");
+    Expect.equal(signature.result(), "handle:IoFile");
+    Expect.equal(signature.resource("nx_io_decode"), true);
+    Expect.equal(signature.arguments(), "SliceU8/int");
+    Expect.equal(signature.result(), "handle:IoFile");
   }
 
   @Test("empty argument lists are distinct from unknown native names")
@@ -30,6 +38,8 @@ class NativeSignatureTest {
     Expect.equal(signature.result(), "void");
     Expect.equal(signature.effect("nx_io_read"), false);
     Expect.equal(signature.value("nx_io_read"), true);
+    Expect.equal(signature.result(), "Array:u8:4096");
+    Expect.equal(signature.value("nx_io_encoded"), true);
     Expect.equal(signature.result(), "Array:u8:4096");
     Expect.equal(signature.value("nx_io_write"), false);
     Expect.equal(signature.effect("nx_io_write"), true);

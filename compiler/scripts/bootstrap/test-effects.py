@@ -30,8 +30,6 @@ def build(folder, profile, io):
         runtime.append("runtime/naxus_process.c")
     if io:
         runtime.append("scripts/io/track-io.c")
-        if sys.platform == "darwin":
-            runtime.append("-liconv")
     flags = ["-O2" if profile == "release" else "-O0"]
     if profile == "debug":
         instrument(ir)

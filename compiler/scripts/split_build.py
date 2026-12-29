@@ -31,8 +31,14 @@ def runtime_links(parts):
     """Resolve direct IR dependencies plus references between C objects."""
     names = set()
     operations = set()
+    codecs = False
     for part in parts:
         text = part.read_text()
+        for call in re.finditer(r"\bcall [^@\n]*@nx_io_(open_text|write_text|decode|encode)\(([^)]*)", text):
+            slot = 2 if call[1] in ("write_text", "decode") else 1
+            args = call[2].split(",")
+            if len(args) <= slot or args[slot].strip() != "i64 0":
+                codecs = True
         names.update(re.findall(r"^declare [^@\n]*@([a-zA-Z0-9_]+)\(", text, re.M))
         if "@nx_async_cmd(" in text:
             # Keep all drivers for a non-constant opcode or an unknown ABI.
@@ -92,9 +98,13 @@ def runtime_links(parts):
         required.add("list")
     if "rt" in required:
         required.difference_update(("core", "console"))
+    if codecs:
+        required.update(("io", "utf16le_iconv", "utf16be_iconv", "cp932_iconv"))
     paths = [ROOT / "runtime" / f"naxus_{name}.c" for name in sorted(required)]
-    if "io" in required and sys.platform == "darwin":
-        paths.append("-liconv")
+    if codecs:
+        paths.append("-DNX_LEGACY_CODECS")
+        if sys.platform == "darwin":
+            paths.append("-liconv")
     if "async" in required:
         paths.append("-DNX_ASYNC_EVENTS")
         if operations and operations <= set(range(1,22)) | {34,35,99}:

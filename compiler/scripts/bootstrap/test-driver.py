@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from channel_close import check_channels
 from package_syntax import check_package_syntax
 from channel_cancellation import check_cancellation
+from io_codecs import inspect as inspect_io, verify as verify_io_codecs
 from worker_capture import check_capture
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -113,9 +114,10 @@ def check_archives(sdk, tmp):
                                  env={**os.environ, "NAXUS_BOOTSTRAP_TRACE": "1"})
             link = next(row.split("\t") for row in run.stderr.splitlines() if row.startswith("link\t"))
             suffix = ".a" if release else "_debug.a"
-            assert ("-liconv" in link and
+            assert ("-liconv" not in link and
                     (str(root / "lib" / ("libnaxus_host" + suffix)) in link) == (root == sdk)), link
-            assert any(arg.endswith("/naxus_io.c") for arg in link) == (root == source_sdk), link
+            inspect_io(dest, run.stderr, (), root == sdk, release, case="copy")
+            assert any(arg.endswith("/naxus_io_binary.c") for arg in link) == (root == source_sdk), link
             symbols = subprocess.check_output(["/usr/bin/nm", dest / "naxus"])
             assert b"_nx_bootstrap_" not in symbols and b"_nx_tasks_" not in symbols
             (dest / "packet.bin").write_bytes(packet)
@@ -928,6 +930,7 @@ def check(sdk, tmp):
     env.pop("NAXUS_SDK", None)
     check_editor(sdk, tmp)
     check_archives(sdk, tmp)
+    verify_io_codecs(tmp / "io-codecs", sdk, copy_checked=True)
     check_channels(sdk)
     check_cancellation(sdk)
     check_capture(sdk)

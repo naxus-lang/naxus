@@ -12,7 +12,7 @@ from instrument import instrument
 
 ROOT = Path(__file__).resolve().parents[2]
 CC = ["xcrun", "clang"] if sys.platform == "darwin" else ["clang"]
-IO = ["scripts/io/track-io.c"] + (["-liconv"] if sys.platform == "darwin" else [])
+IO = ["scripts/io/track-io.c"]
 DROP = "drop 2\ndrop 1\n"
 OUTPUT = "2\n3\n1\ntitle\n25\n1\n0\n0\n0\n0\n6\n232\n記事\n"
 

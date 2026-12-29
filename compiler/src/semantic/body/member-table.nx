@@ -280,6 +280,7 @@ object MemberTable {
     if (op == "region:map") { return false; }
     if (op == "region:list") { return false; }
     if (op == "native:nx_io_read") { return false; }
+    if (op == "native:nx_io_encoded") { return false; }
     return true;
   }
 

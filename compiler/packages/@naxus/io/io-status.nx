@@ -1,15 +1,13 @@
 import { IoFailure } from './io-failure.nx';
 import { IoErrorKind } from './io-error-kind.nx';
 import { TextEncoding } from './text-encoding.nx';
+import { TextCodec } from './text-codec.nx';
 
 class IoStatus {
+  constructor(private codec: TextCodec) {}
+
   encoding(value: TextEncoding): int {
-    match (value) {
-      .Utf8 => { return 0; }
-      .Utf16Le => { return 1; }
-      .Utf16Be => { return 2; }
-      .Cp932 => { return 3; }
-    }
+    return this.codec.number(value);
   }
 
   kind(code: int): IoErrorKind {

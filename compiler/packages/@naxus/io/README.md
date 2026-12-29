@@ -36,6 +36,10 @@ class App {
 
 ストリームは各自の位置を持ち、所有者の破棄時に自動で閉じます。書き込み完了を確認するには `close()` を明示してください。二度目の close は何もせず、閉じた後の読み書きはエラーです。新規作成では失敗時に途中までの内容が残ることがあります。`replaceText` は既存のファイル属性を継承しません。電源断時の永続性や DB との同時コミットは保証しません。
 
+## メモリ上の変換
+
+`@naxus/io/text-conversion` の [TextConversion](text-conversion.nx) を注入すると、ファイルを開かずに変換できます。`decode(bytes, encoding)` は完全な `Slice<u8>` を受け取り、所有文字列を返します。`encode(text, encoding)` が返す [EncodedText](encoded-text.nx) は `read()` で `ChunkRead.Eof` まで読み取ります。BOM と不正な文字の扱いはファイルと同じです。変換時の `IoError` はパスが空で、操作名は `decode` または `encode` です。
+
 ## 実行
 
 コンパイラリポジトリのルートから `mise run aot-io` で検証できます。macOS で [compiler-mini](../../../examples/compiler-mini/file/main.nx) を手動で動かす場合は次の手順を使います。
@@ -43,11 +47,11 @@ class App {
 ```sh
 mise run build
 target/debug/naxus compile examples/compiler-mini/file/main.nx -o out/file-mini.ll
-xcrun clang -O2 -Wno-override-module out/file-mini.ll runtime/naxus_rt.c runtime/naxus_io.c runtime/naxus_map.c runtime/naxus_list.c runtime/naxus_json.c -liconv -o out/file-mini
+xcrun clang -O2 -Wno-override-module out/file-mini.ll runtime/naxus_rt.c runtime/naxus_io.c runtime/naxus_map.c runtime/naxus_list.c runtime/naxus_json.c -o out/file-mini
 (cd examples/compiler-mini/file && ../../../out/file-mini)
 ```
 
-I/O を使うプログラムには POSIX API と iconv が必要です。文字コードの対応範囲はリンク先の iconv に依存します。I/O を使わないプログラムのリンク手順は従来通りです。
+開発 SDK の Native ビルドでは、開閉・コピーにはバイナリ I/O、既定・明示の UTF-8 にはテキスト処理を選びます。追加の変換は文字コードごとに選びます。現在の macOS SDK で libiconv が必要になるのは、UTF-16LE・UTF-16BE・CP932 の実装を選んだ場合か、他の機能が要求した場合です。
 
 ## 可変長のバイトストリーム
 

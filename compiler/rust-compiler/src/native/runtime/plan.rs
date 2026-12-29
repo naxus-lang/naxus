@@ -14,8 +14,24 @@ pub(super) enum Input {
 pub(super) fn select(ir: &str, test: bool) -> Result<Vec<Input>, String> {
     let mut names = BTreeSet::new();
     let mut test_http = false;
+    let mut codecs = false;
     let mut operations = BTreeSet::new();
     for line in ir.lines() {
+        // Legacy IR has no checked variant set. A zero immediate is the
+        // direct UTF-8 ABI. Retain the full adapter for a runtime argument.
+        if line.contains("call ") && line.contains("@nx_io_") {
+            for name in ["open_text", "write_text", "encode", "decode"] {
+                if let Some((_, args)) = line.split_once(&format!("@nx_io_{name}(")) {
+                    let slot = if matches!(name, "write_text" | "decode") {
+                        2
+                    } else {
+                        1
+                    };
+                    let tag = args.split(')').next().and_then(|s| s.split(',').nth(slot));
+                    codecs |= tag.map(str::trim) != Some("i64 0");
+                }
+            }
+        }
         if test && line.contains("call ") && line.contains("@nx_test_get(") {
             test_http = true;
         }
@@ -98,9 +114,15 @@ pub(super) fn select(ir: &str, test: bool) -> Result<Vec<Input>, String> {
     if test_http {
         inputs.extend([Input::Flag("-DNX_TEST_HTTP"), Input::Flag("-lcurl")]);
     }
+    if codecs {
+        units.extend(["io", "utf16le_iconv", "utf16be_iconv", "cp932_iconv"]);
+    }
     inputs.extend(units.iter().copied().map(Input::Unit));
-    if cfg!(target_os = "macos") && units.contains("io") {
-        inputs.push(Input::Flag("-liconv"));
+    if codecs {
+        inputs.push(Input::Flag("-DNX_LEGACY_CODECS"));
+        if cfg!(target_os = "macos") {
+            inputs.push(Input::Flag("-liconv"));
+        }
     }
     if units.contains("async") {
         inputs.push(Input::Flag("-DNX_ASYNC_EVENTS"));

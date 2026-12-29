@@ -13,6 +13,8 @@ object NativeSignature {
   result(): string { return this.output; }
 
   resource(name: string): boolean {
+    if (name == "nx_io_decode") { return this.define("SliceU8/int", "handle:IoFile"); }
+    if (name == "nx_io_encode") { return this.define("string/int", "handle:IoFile"); }
     if (name == "nx_io_open_text") { return this.define("string/int", "handle:IoFile"); }
     if (name == "nx_io_write_text") { return this.define("string/string/int/boolean", "handle:IoFile"); }
     if (name == "nx_io_open_read") { return this.define("string", "handle:IoFile"); }
@@ -33,6 +35,7 @@ object NativeSignature {
     if (name == "nx_path_canonical") { return this.define("string", "string"); }
     if (name == "nx_io_size") { return this.define("handle:IoFile", "int"); }
     if (name == "nx_io_read") { return this.define("handle:IoFile", "Array:u8:4096"); }
+    if (name == "nx_io_encoded") { return this.define("handle:IoFile", "Array:u8:4096"); }
     if (name == "nx_io_entry_name") { return this.define("handle:IoFile/int", "string"); }
     if (name == "nx_io_entry_kind") { return this.define("handle:IoFile/int", "int"); }
     return false;

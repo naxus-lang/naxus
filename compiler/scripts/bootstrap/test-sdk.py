@@ -27,7 +27,7 @@ def build_archives(sdk):
     # Keep object boundaries so ld can select the members used by the IR.
     # Both archives come from this SDK's verified runtime snapshot.
     groups = {"core": ("rt_native.c", "legacy_prefix.c", "list.c", "map.c", "json.c"),
-              "host": ("io.c", "process.c", "path.c", "bootstrap.c"),
+              "host": ("io_binary.c", "io_text.c", "process.c", "path.c", "bootstrap.c"),
               "tasks": ("tasks.c", "switch.S", "reactive.c", "observers.c")}
     with TemporaryDirectory(prefix="naxus-archives-") as d:
         for level, suffix in ((0, "_debug"), (2, "")):
@@ -58,7 +58,7 @@ def build_editor(work, sdk):
         subprocess.run(["/usr/bin/clang", "-O2", "-Wl,-reproducible", "-Wl,-dead_strip",
                         "-DNAXUS_EDITOR_ONLY", out / "main.o", sdk / "lib/libnaxus_core.a",
                         *[sdk / f"runtime/naxus_{unit}.c" for unit in ("io", "process", "path", "bootstrap", "threads")],
-                        "-liconv", "-o", editor], check=True)
+                        "-o", editor], check=True)
     (sdk / "lib/naxus-editor-v2").write_text(digest(editor) + "\n")
 
 
@@ -73,7 +73,7 @@ def build_daemon(work, sdk):
                         "-DNAXUS_DAEMON", "-Wl,-e,_nx_daemon_main", out / "main.o",
                         sdk / "runtime/naxus_bootstrap.c", sdk / "runtime/naxus_threads.c",
                         *[sdk / f"lib/libnaxus_{group}.a" for group in ("host", "core", "tasks")],
-                        "-liconv", "-o", daemon], check=True)
+                        "-o", daemon], check=True)
     (sdk / "lib/naxus-daemon-v1").write_text(digest(daemon) + "\n")
 
 
@@ -95,7 +95,7 @@ def build_browser_tool(sdk, tool):
         subprocess.run(["/usr/bin/clang", "-O2", "-Wl,-reproducible", "-Wl,-dead_strip",
                         f"-DNAXUS_{tool.upper()}", "-Wno-override-module", ir, sdk / "runtime/naxus_bootstrap.c",
                         *[sdk / f"lib/libnaxus_{group}.a" for group in ("host", "core")],
-                        "-liconv", "-o", sdk / f"bin/naxus-{tool}"], check=True)
+                        "-o", sdk / f"bin/naxus-{tool}"], check=True)
 
 
 def install_migration(sdk):

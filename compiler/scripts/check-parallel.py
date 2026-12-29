@@ -104,8 +104,6 @@ with TemporaryDirectory() as tmp:
         obj=root/f"{name}.o"
         command(builder.clang,"-c",ROOT/f"runtime/naxus_{name}.c","-o",obj)
         links.append(obj)
-    if sys.platform=="darwin":
-        links.append("-liconv")
     (root/"input.nx").write_bytes((ROOT/"examples/compiler-mini/self/input.nx").read_bytes())
     (root/"default.txt").write_text("fallback")
     for example in ("cqrs","io/fallback","compiler-mini/self/src","generic-methods","enums","compose"):

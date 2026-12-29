@@ -4,6 +4,10 @@ enum NativeFeature {
   Maps;
   Json;
   Io;
+  TextIo;
+  Utf16Le;
+  Utf16Be;
+  Cp932;
   Process;
   Path;
   Bootstrap;

@@ -131,8 +131,8 @@ def main(seed_sdk=None):
             assert trace[1].split("\t") == ["link", "/usr/bin/clang", "-O" + level, "-Wl,-reproducible",
                 *(["-Wl,-dead_strip"] if flags else []), str(dest / "main.o"),
                 *[str(sdk / f"runtime/naxus_{unit}.c") for unit in
-                                       ("rt", "list", "io", "process", "path", "bootstrap", "threads")],
-                "-liconv", "-o", str(dest / "naxus")], trace
+                                       ("rt", "list", "io_binary", "io_text", "process", "path", "bootstrap", "threads")],
+                "-o", str(dest / "naxus")], trace
             driver = dest / "naxus"
             report["products"][name] = {key: digest(dest / key) for key in PRODUCTS}
             save()
@@ -145,7 +145,7 @@ def main(seed_sdk=None):
             assert not bad.exists() and p.stdout.splitlines() == [str(invalid), "1", "28", "未定義の変数です: unknown（class App.run()）"]
             hello = work / (name + "-hello")
             p = run(driver, "build", work / "examples/main.nx", sdk, hello, *flags)
-            assert "naxus_io.c" not in p.stderr and "naxus_bootstrap.c" not in p.stderr
+            assert "naxus_io" not in p.stderr and "naxus_bootstrap.c" not in p.stderr
             assert run(hello / "naxus").stdout == "naxus\n"
             assert "naxus_kv.c" not in p.stderr
             kv = work / (name + "-kv")

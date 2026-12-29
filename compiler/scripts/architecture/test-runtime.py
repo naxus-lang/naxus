@@ -22,9 +22,10 @@ def split(parts):
                 for v in split_build.runtime_links(parts)]
 
 
-def check(probe, work, names, ops=()):
+def check(probe, work, names, ops=(), extra=""):
     decls = "".join(f"declare void @{name}()\n" for name in names.split())
     calls = "".join(f"  call i64 @nx_async_cmd(ptr %ctx, i32 {op}, i64 0)\n" for op in ops)
+    calls += extra
     rust = subprocess.check_output([probe], input=decls + calls, text=True).splitlines()
     for texts in ((decls + calls,), (decls, calls)):
         parts = []
@@ -105,6 +106,11 @@ def main():
                       "nx_web_serve nx_ws_bytes nx_sse_send", "nx_web_serve nxpq_start",
                       "naxus_list_get naxus_map_get naxus_kv_set", "nx_async_net nx_async_tls"):
             check(probe, work, names)
+        for tag in ("0", "1", "%runtime"):
+            call = f"  %f = call ptr @nx_io_open_text(ptr %path, i64 {tag})\n"
+            inputs = check(probe, work, "nx_io_open_text", extra=call)
+            assert ("-DNX_LEGACY_CODECS" in inputs) == (tag != "0")
+            assert ("-liconv" in inputs) == (tag != "0" and sys.platform == "darwin")
         for tls in (False, True):
             for socket in (False, True):
                 names = "nx_web_serve nx_sse_send" + (" nx_web_tls" if tls else "") + (" nx_ws_next" if socket else "")

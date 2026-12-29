@@ -1,9 +1,10 @@
+import { TextCodecs } from '../../ir/text-codecs.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { LlvmFormat } from './llvm-format.nx';
 import { CleanupEmitter } from './cleanup-emitter.nx';
 
 class CallEmitter {
-  constructor(private format: LlvmFormat, private cleanup: CleanupEmitter) {}
+  constructor(private format: LlvmFormat, private cleanup: CleanupEmitter, private codecs: TextCodecs) {}
 
   textCall(v: CheckedValue, values: List<CheckedValue>, operands: List<string>, name: string, id: string): string {
     let method = v.op.substring(5, v.op.length());
@@ -55,12 +56,38 @@ class CallEmitter {
       if (args != "") { text = text + ", "; }
       args = text + args;
     }
-    if (v.op == "native:nx_io_read") {
-      return "store [4096 x i8] zeroinitializer, ptr " + name + " call void @nx_io_read(ptr " + name + ", i64 4096, " + args + ") ";
+    let symbol = v.op.substring(7, v.op.length());
+    if (v.typeName == "Array:u8:4096") {
+      return "store [4096 x i8] zeroinitializer, ptr " + name + " call void @" + symbol + "(ptr " + name + ", i64 4096, " + args + ") ";
+    }
+    if (v.op.startsWith("native:nx_io_")) {
+      let codecArg = this.codecs.argument(values, v);
+      if (codecArg >= 0) {
+        let mask = this.codecs.mask(v);
+        if (mask != 0) {
+          let tag = operands[values[codecArg].left];
+          let selected = "null";
+          for (let k = 1; k <= 3; k = k + 1) {
+            let provider = this.codecs.symbol(mask, k);
+            if (provider != "") {
+              let key = this.format.id(k);
+              let suffix = id + "." + key;
+              before = before + "%is.codec" + suffix + " = icmp eq i64 " + tag + ", " + key + " ";
+              before = before + "%codec" + suffix + " = select i1 %is.codec" + suffix + ", ptr @" + provider + ", ptr " + selected + " ";
+              selected = "%codec" + suffix;
+            }
+          }
+          args = args + ", ptr " + selected;
+          if (symbol == "nx_io_open_text") { symbol = "nx_io_open_selected"; }
+          if (symbol == "nx_io_write_text") { symbol = "nx_io_write_selected"; }
+          if (symbol == "nx_io_encode") { symbol = "nx_io_encode_selected"; }
+          if (symbol == "nx_io_decode") { symbol = "nx_io_decode_selected"; }
+        }
+      }
     }
     let lhs = name + " = ";
     if (v.typeName == "void") { lhs = ""; }
-    let code = before + lhs + "call " + this.format.typeName(v.typeName, rows) + " @" + v.op.substring(7, v.op.length()) + "(" + args + ") ";
+    let code = before + lhs + "call " + this.format.typeName(v.typeName, rows) + " @" + symbol + "(" + args + ") ";
     if (v.typeName == "handle:IoFile") {
       code = code + "%ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, "oom");
     }

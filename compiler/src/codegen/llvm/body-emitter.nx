@@ -60,6 +60,7 @@ class BodyEmitter {
     let smallInteger = false;
     let halfUp = false;
     let ioError = false;
+    let rowLists = false;
     let timedEvents = false;
     let eventChild = false;
     let stackChild = false;
@@ -67,7 +68,11 @@ class BodyEmitter {
     // Keep the decoded types ahead of the layout markers, across methods.
     let rows = new List<string> {};
     for (let j = 0; j < values.length(); j = j + 1) {
+      // A row can be copied or dropped without ever entering a list.
+      if (values[j].typeName.startsWith("List:")) { rowLists = true; }
+      if (values[j].op.startsWith("layout:!")) { rowLists = true; }
       if (values[j].op == "json:decode") {
+        rowLists = true;
         let marker = "decoded:" + values[j].typeName;
         let seen = false;
         for (let k = 0; k < rows.length(); k = k + 1) {
@@ -86,7 +91,7 @@ class BodyEmitter {
       }
     }
     let dropFields = new List<CheckedValue> {};
-    let definitions = this.preparation.layouts(values, rows, dropFields);
+    let definitions = this.preparation.layouts(values, rows, dropFields, rowLists);
     definitions = definitions + this.cleanup.ownedFields(dropFields, rows);
     let operands = new List<string> {};
     let header = "";
@@ -749,6 +754,7 @@ class BodyEmitter {
         let buffer = false;
         if (op == "array") { buffer = true; }
         if (op == "native:nx_io_read") { buffer = true; }
+        if (op == "native:nx_io_encoded") { buffer = true; }
         if (buffer) {
           let storage = name + " = alloca " + this.format.arrayType(value.typeName) + " ";
           frame.reserve(slotParts, methodStart, storage);
@@ -789,6 +795,7 @@ class BodyEmitter {
       frame.prepend("call void @nx_observers_free() ", "");
     }
     header = header + this.preamble.runtimeHeader(regions, tasks, comparison, io);
+    if (io) { header = header + this.runtime.codecRuntime(values); }
     if (timedEvents) {
       // Only an explicitly selected board clock supplies the timer ABI.
       if (policy != ExternalPolicy.BareClock) { header = header + this.timers.declarations(); }
@@ -820,7 +827,7 @@ class BodyEmitter {
     if (threads) { heap = true; }
     if (definitions != "") {
       heap = true;
-      header = header + "declare i32 @naxus_list_ptr_push(ptr, ptr) ";
+      if (rowLists) { header = header + "declare i32 @naxus_list_ptr_push(ptr, ptr) "; }
       returnedText = true;
     }
     if (returnedText) {

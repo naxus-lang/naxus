@@ -1,4 +1,25 @@
+import { TextCodecs } from '../../ir/text-codecs.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+
 class RuntimeDeclarations {
+  constructor(private codecs: TextCodecs) {}
+
+  codecRuntime(values: List<CheckedValue>): string {
+    let mask = 0;
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].op.startsWith("native:nx_io_")) {
+        if (this.codecs.applies(values[i])) { mask = mask | this.codecs.mask(values[i]); }
+      }
+    }
+    if (mask == 0) { return ""; }
+    let declarations = "declare ptr @nx_io_open_selected(ptr, i64, ptr) declare ptr @nx_io_write_selected(ptr, ptr, i64, i8, ptr) declare ptr @nx_io_encode_selected(ptr, i64, ptr) declare ptr @nx_io_decode_selected(ptr, i64, i64, ptr) ";
+    for (let k = 1; k <= 3; k = k + 1) {
+      let name = this.codecs.symbol(mask, k);
+      if (name != "") { declarations = declarations + "declare i64 @" + name + "(i64, ptr, i64, ptr, i64) "; }
+    }
+    return declarations;
+  }
+
   // A single stdio call keeps a complete integer line together. Unsigned
   // magnitude also handles INT64_MIN without overflowing signed arithmetic.
   integerLine(share: boolean, small: boolean): string {
@@ -69,8 +90,8 @@ class RuntimeDeclarations {
 
   ioRuntime(): string {
     let native = "declare ptr @nx_io_open_read(ptr) declare ptr @nx_io_path(ptr) declare i64 @nx_io_code(ptr) declare ptr @nx_io_open_text(ptr, i64) declare void @nx_io_release(ptr) declare i64 @nx_io_error(ptr) declare ptr @nx_io_text(ptr, i8) declare void @nx_io_close(ptr) ";
-    native = native + "declare void @nx_io_read(ptr, i64, ptr) declare i64 @nx_io_size(ptr) declare ptr @nx_io_open_write(ptr) declare void @nx_io_write(ptr, ptr, i64) declare void @nx_io_write_line(ptr, ptr) ";
-    native = native + "declare ptr @nx_io_write_text(ptr, ptr, i64, i8) declare ptr @nx_io_list(ptr) declare ptr @nx_io_mkdir(ptr) declare ptr @nx_io_entry_name(ptr, i64) declare i64 @nx_io_entry_kind(ptr, i64) ";
+    native = native + "declare void @nx_io_read(ptr, i64, ptr) declare void @nx_io_encoded(ptr, i64, ptr) declare i64 @nx_io_size(ptr) declare ptr @nx_io_open_write(ptr) declare void @nx_io_write(ptr, ptr, i64) declare void @nx_io_write_line(ptr, ptr) ";
+    native = native + "declare ptr @nx_io_encode(ptr, i64) declare ptr @nx_io_decode(ptr, i64, i64) declare ptr @nx_io_write_text(ptr, ptr, i64, i8) declare ptr @nx_io_list(ptr) declare ptr @nx_io_mkdir(ptr) declare ptr @nx_io_entry_name(ptr, i64) declare i64 @nx_io_entry_kind(ptr, i64) ";
     let strings = "declare ptr @naxus_string_dup(ptr) declare void @naxus_string_free(ptr) ";
     let drop = "define internal void @drop.file(ptr %owner, i64 %index) { %absent = icmp eq ptr %owner, null br i1 %absent, label %done, label %check check: %slot = getelementptr i64, ptr %owner, i64 %index %file = load ptr, ptr %slot %empty = icmp eq ptr %file, null br i1 %empty, label %done, label %release release: call void @nx_io_release(ptr %file) br label %done done: ret void } ";
     return native + strings + drop;

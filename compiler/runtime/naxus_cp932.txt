@@ -1,0 +1,2 @@
+source naxus_cp932_iconv
+library iconv

@@ -83,7 +83,7 @@ class BodyPreparation {
     }
   }
 
-  layouts(values: List<CheckedValue>, rows: List<string>, dropFields: List<CheckedValue>): string {
+  layouts(values: List<CheckedValue>, rows: List<string>, dropFields: List<CheckedValue>, rowLists: boolean): string {
     let definitions = "";
     // Only field declarations affect object cleanup. Keep their order
     // without rescanning all instructions for each return and error path.
@@ -110,7 +110,7 @@ class BodyPreparation {
         else { rows.add("aligned:" + values[r].typeName); }
         let layout = values[r];
         rows.add(layout.typeName);
-        definitions = definitions + this.records.definition(layout.typeName, layout.op.substring(7, layout.op.length()), false);
+        definitions = definitions + this.records.definition(layout.typeName, layout.op.substring(7, layout.op.length()), false, false);
       }
       if (values[r].op.startsWith("layout:")) {
         let layout = values[r];
@@ -123,7 +123,7 @@ class BodyPreparation {
         }
         let copy = true;
         if (start == 8) { copy = this.records.snapshots(values, layout.typeName); }
-        definitions = definitions + this.records.definition(layout.typeName, layout.op.substring(start, layout.op.length()), copy);
+        definitions = definitions + this.records.definition(layout.typeName, layout.op.substring(start, layout.op.length()), copy, rowLists);
       }
     }
     return definitions;

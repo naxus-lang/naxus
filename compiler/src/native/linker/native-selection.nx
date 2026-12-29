@@ -1,11 +1,12 @@
 import { Host, Manifest, PackageStore, ResolvedDependency, ResolvedEdge } from 'tooling';
+import { TextCodecs } from '../../ir/text-codecs.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { CallTarget } from '../../ir/call-target.nx';
 import { NativeFeature } from './native-feature.nx';
 import { NativeUsage } from './native-usage.nx';
 
 class NativeSelection {
-  constructor(private store: PackageStore, private manifest: Manifest, private targets: CallTarget, private host: Host) {}
+  constructor(private store: PackageStore, private manifest: Manifest, private targets: CallTarget, private host: Host, private codecs: TextCodecs) {}
 
   // Resolve the selected call, not a library declaration or a type in
   // the overload suffix. Receiver prefixes include both fixed digests.
@@ -77,7 +78,19 @@ class NativeSelection {
       if (op.startsWith("native:nx_bootstrap_")) { usage.require(NativeFeature.Bootstrap); }
       if (op == "file field") { usage.require(NativeFeature.Io); }
       if (op.startsWith("c:call:nx_desktop_")) { usage.require(NativeFeature.Desktop); }
-      if (op.startsWith("native:nx_io_")) { usage.require(NativeFeature.Io); }
+      if (op.startsWith("native:nx_io_")) {
+        usage.require(NativeFeature.Io);
+        if (op == "native:nx_io_write_line") { usage.require(NativeFeature.TextIo); }
+        if (op == "native:nx_io_encoded") { usage.require(NativeFeature.TextIo); }
+        if (op == "native:nx_io_text") { usage.require(NativeFeature.TextIo); }
+        if (this.codecs.applies(values[i])) {
+          usage.require(NativeFeature.TextIo);
+          let bits = this.codecs.mask(values[i]);
+          if (this.codecs.le(bits)) { usage.require(NativeFeature.Utf16Le); }
+          if (this.codecs.be(bits)) { usage.require(NativeFeature.Utf16Be); }
+          if (this.codecs.cp(bits)) { usage.require(NativeFeature.Cp932); }
+        }
+      }
       if (op.startsWith("owned field:List:")) { usage.require(NativeFeature.Lists); }
       if (op.startsWith("layout:!")) { usage.require(NativeFeature.Lists); }
       if (op.startsWith("library:") == false) {

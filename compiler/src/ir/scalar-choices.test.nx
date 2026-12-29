@@ -1,0 +1,28 @@
+import { Test, Expect } from '@naxus/test';
+import { ScalarChoices } from './scalar-choices.nx';
+import { CheckedValue } from './checked-value.nx';
+import { BinaryOp } from './binary-op.nx';
+
+class ScalarChoicesTest {
+  constructor(private choices: ScalarChoices) {}
+
+  @Test("a local retains its initializer and writes across loop iterations")
+  stores() {
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "0", left: -3, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "local", left: 0, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "load", left: 1, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "3", left: -3, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "store", left: 1, right: 3 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "finish", left: -1, right: -1 });
+    let fuel = new List<int> {};
+    fuel.add(16);
+    Expect.equal(this.choices.possible(values, 2, fuel), 9);
+    // The following iteration could observe any value from an unknown producer.
+    values[3] = new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "argc", left: -1, right: -1 };
+    Expect.equal(this.choices.possible(values, 2, fuel), 15);
+    // A self-reference must terminate conservatively.
+    values[4] = new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "store", left: 1, right: 2 };
+    Expect.equal(this.choices.possible(values, 2, fuel), 15);
+  }
+}

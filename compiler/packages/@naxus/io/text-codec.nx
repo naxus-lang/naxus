@@ -1,0 +1,14 @@
+import { TextEncoding } from './text-encoding.nx';
+
+// SDK codec numbers are independent of the declaration order of TextEncoding.
+// UTF-8 validates bytes directly and never requires a transcoder.
+class TextCodec {
+  number(value: TextEncoding): int {
+    match (value) {
+      .Utf16Le => { return 1; }
+      .Utf16Be => { return 2; }
+      .Cp932 => { return 3; }
+      .Utf8 => { return 0; }
+    }
+  }
+}

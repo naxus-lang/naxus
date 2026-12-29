@@ -23,7 +23,9 @@ class Files {
   }
 
   openText(path: string): TextReader {
-    return this.openText(path, TextEncoding.Utf8);
+    let reader = new TextReader { handle: nx_io_open_text(path, 0) };
+    reader.check("openText");
+    return reader;
   }
 
   openText(path: string, encoding: TextEncoding): TextReader {
@@ -33,7 +35,10 @@ class Files {
   }
 
   readText(path: string): string {
-    return this.readText(path, TextEncoding.Utf8);
+    let reader = this.openText(path);
+    let text = reader.readAll();
+    reader.close();
+    return text;
   }
 
   readText(path: string, encoding: TextEncoding): string {
@@ -44,7 +49,8 @@ class Files {
   }
 
   writeText(path: string, text: string): void {
-    this.writeText(path, text, TextEncoding.Utf8);
+    let op = new FileOperation { handle: nx_io_write_text(path, text, 0, false) };
+    op.check("writeText");
   }
 
   writeText(path: string, text: string, encoding: TextEncoding): void {
@@ -53,7 +59,8 @@ class Files {
   }
 
   replaceText(path: string, text: string): void {
-    this.replaceText(path, text, TextEncoding.Utf8);
+    let op = new FileOperation { handle: nx_io_write_text(path, text, 0, true) };
+    op.check("replaceText");
   }
 
   replaceText(path: string, text: string, encoding: TextEncoding): void {

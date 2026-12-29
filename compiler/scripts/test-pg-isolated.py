@@ -88,7 +88,7 @@ import { ListArticles } from './list-articles.nx';
             extra = ["scripts/cqrs-http-test.c"] if case == "http" else []
             if case == "export":
                 entry = source / "export/main.nx"
-                extra = ["runtime/naxus_io.c", "-liconv"]
+                extra = ["runtime/naxus_io.c"]
             run(["target/debug/naxus", "compile", entry, "-o", ir, *args], check=True)
             instrument(ir)
             run(["llvm-as", ir, "-o", "/dev/null"], check=True)

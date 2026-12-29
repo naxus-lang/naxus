@@ -1,0 +1,22 @@
+import { TextCodec } from './text-codec.nx';
+import { TextEncoding } from './text-encoding.nx';
+import { TextReader } from './text-reader.nx';
+import { EncodedText } from './encoded-text.nx';
+import { nx_io_decode, nx_io_encode } from './io-ffi.nx';
+
+// Complete records only. Neither operation opens a file or retains a slice.
+class TextConversion {
+  constructor(private codec: TextCodec) {}
+
+  decode(bytes: Slice<u8>, encoding: TextEncoding): string {
+    let result = new TextReader { handle: nx_io_decode(bytes, this.codec.number(encoding)) };
+    result.check("decode");
+    return result.readAll();
+  }
+
+  encode(text: string, encoding: TextEncoding): EncodedText {
+    let result = new EncodedText { handle: nx_io_encode(text, this.codec.number(encoding)) };
+    result.check("encode");
+    return result;
+  }
+}

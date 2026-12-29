@@ -75,6 +75,20 @@ def check_numbers(work, sdk, kind, column, method):
         print(profile, kind, len(CASES), "literal + argv OK,", len(CASES) - expected.count("invalid"), "folded")
 
 
+def tracked_program(work, sdk, ir, opt):
+    tracked = work / "tracked.ll"
+    tracked.write_text(ir)
+    instrument(tracked)
+    program = work / "tracked"
+    run(ROOT, *BASE["CLANG"], "-Wno-override-module", opt, "-fsanitize=address", "-DNX_ALLOC_PROFILE",
+        "-include", "scripts/track-alloc.h", "scripts/track-alloc.c", tracked,
+        *(sdk / "runtime" / f"naxus_{unit}.c" for unit in ("json", "rt", "list", "map", "process")),
+        "-lm", "-o", program)
+    env = os.environ.copy()
+    env.pop("NX_FAIL_AT", None)
+    return program, env
+
+
 def check_rows(work, sdk):
     (work / "item.nx").write_text("struct Item { name: string; n: i64; small: i32; price: double; }")
     good = '{"name":"𠮷","n":9007199254740993,"small":-2.147483648e9,"price":1.25}'
@@ -101,19 +115,45 @@ def check_rows(work, sdk):
         assert ir.count("call double @naxus_json_value_as_number") == 1
         assert ir.count("call ptr @naxus_json_number_token") == 2
         assert "call void @naxus_list_ptr_free(ptr %list, ptr @drop.Item)" in ir
-        tracked = work / "tracked.ll"
-        tracked.write_text(ir)
-        instrument(tracked)
-        program = work / "tracked"
-        run(ROOT, *BASE["CLANG"], "-Wno-override-module", opt, "-fsanitize=address", "-DNX_ALLOC_PROFILE",
-            "-include", "scripts/track-alloc.h", "scripts/track-alloc.c", tracked,
-            *(sdk / "runtime" / f"naxus_{unit}.c" for unit in ("json", "rt", "list", "map", "process")),
-            "-lm", "-o", program)
-        env = os.environ.copy()
-        env.pop("NX_FAIL_AT", None)
+        program, env = tracked_program(work, sdk, ir, opt)
         result = run(work, program, *args, env=env)
         assert result.stdout.splitlines() == expected and result.stderr.endswith("remaining=0 live=0\n"), result
         print(profile, len(inputs), "whole-list refusals followed by valid rows,", result.stderr.strip())
+
+
+def check_allocations(work, sdk):
+    # Subtract startup, argv and printing using two otherwise identical runs.
+    # These upper bounds come from the pre-exact Native decoder on arm64.
+    (work / "item.nx").write_text("struct Item { name: string; n: int; }")
+    totals = {1: [], 3: []}
+    for count in (1, 101):
+        (work / "main.nx").write_text(PROCESS + """
+    let args = this.process.args();
+    let total = 0;
+    for (let i = 0; i < COUNT; i = i + 1) {
+      let rows = Json.decode<List<Item>>(args[0]);
+      if (Json.peekDecodeOk() == false) { return 1.0; }
+      total = total + rows[0].n;
+    }
+    console.log(total);
+    return 0.0;
+  }
+}
+""".replace("COUNT", str(count)))
+        _, ir = build(work, sdk, "release", "alloc-" + str(count))
+        program, env = tracked_program(work, sdk, ir, "-O2")
+        for size, samples in totals.items():
+            raw = "[" + ",".join(['{"name":"a","n":123}'] * size) + "]"
+            result = run(work, program, raw, env=env)
+            assert result.stdout.strip() == str(count * 123), result
+            match = re.fullmatch(r"allocations=(\d+) bytes=(\d+) peak=\d+ remaining=0 live=0\n", result.stderr)
+            assert match, result
+            samples.append(tuple(map(int, match.groups())))
+    for size, calls, amount in ((1, 17, 438), (3, 45, 1034)):
+        once, repeated = totals[size]
+        delta = [b - a for a, b in zip(once, repeated)]
+        assert 0 < delta[0] <= calls * 100 and 0 < delta[1] <= amount * 100, (size, delta)
+        print("release", size, "rows per decode,", delta[0] / 100, "allocations,", delta[1] / 100, "bytes")
 
 
 def check_binding(work, sdk):
@@ -164,4 +204,5 @@ if __name__ == "__main__":
                                      ("i32", "int_after_i32", "readI32")):
             check_numbers(work, sdk, kind, column, reader)
         check_rows(work, sdk)
+        check_allocations(work, sdk)
         check_binding(work, sdk)

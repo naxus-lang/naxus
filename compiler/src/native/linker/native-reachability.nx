@@ -101,6 +101,12 @@ class NativeReachability {
   }
 
   prune(values: List<CheckedValue>, exports: List<string>): void {
+    this.roots(values, exports, exports.length() == 0);
+  }
+
+  // A UI application has both a normal entry and callbacks invoked by
+  // the platform. The latter are additional roots, just like exports.
+  roots(values: List<CheckedValue>, exports: List<string>, application: boolean): void {
     this.branches.fold(values);
     let headers = new List<int> {};
     let live = new List<int> {};
@@ -115,7 +121,7 @@ class NativeReachability {
     }
     let queue = new List<int> {};
     // Each exported method is an independent root for a package.
-    if (exports.length() == 0) { queue.add(entry); }
+    if (application) { queue.add(entry); }
     for (let e = 0; e < exports.length(); e = e + 1) {
       for (let k = 0; k < headers.length(); k = k + 1) {
         let header = headers[k];
@@ -139,17 +145,18 @@ class NativeReachability {
       }
     }
     // Bind the same codec set for LLVM and the SDK. Module exports may
-    // receive arguments from callers outside the checked stream.
+    // receive arguments from callers outside the checked stream. For
+    // application callbacks only their incoming parameters escape.
     for (let i = 0; i < values.length(); i = i + 1) {
       let call = values[i];
       if (call.op.startsWith("native:nx_io_")) {
         let arg = this.codecs.argument(values, call);
         if (arg >= 0) {
           let bits = 15;
-          if (exports.length() == 0) {
+          if (application) {
             let fuel = new List<int> {};
             fuel.add(128);
-            bits = this.choices.possible(values, values[arg].left, fuel);
+            bits = this.choices.possible(values, values[arg].left, fuel, exports);
           }
           values[i] = new CheckedValue { binary: call.binary, typeName: call.typeName, op: call.op, left: call.left, right: -2 - bits };
         }

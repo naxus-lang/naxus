@@ -15,7 +15,7 @@ class Emitter {
   hosted(values: List<CheckedValue>, root: int, policy: ExternalPolicy): string {
     if (values[root].typeName != "double") { return ""; }
     let parts = new List<string> {};
-    return this.body.configured(values, root, false, false, parts, true, 1, false, policy);
+    return this.body.configured(values, root, false, false, parts, true, 1, false, policy, false);
   }
 
   covered(values: List<CheckedValue>, root: int): string {
@@ -23,10 +23,10 @@ class Emitter {
   }
 
   emit(values: List<CheckedValue>, root: int): string {
-    return this.configured(values, root, 1, false, ExternalPolicy.Default);
+    return this.configured(values, root, 1, false, ExternalPolicy.Default, false);
   }
 
-  configured(values: List<CheckedValue>, root: int, workers: int, timed: boolean, policy: ExternalPolicy): string {
+  configured(values: List<CheckedValue>, root: int, workers: int, timed: boolean, policy: ExternalPolicy, callbacks: boolean): string {
     if (policy != ExternalPolicy.Default) {
       if (values[root].typeName == "string") { console.log("runtime required"); return ""; }
       if (values[root].op == "application") { console.log("runtime required"); return ""; }
@@ -48,6 +48,6 @@ class Emitter {
       return this.application.emit(values, end, native, ioError);
     }
     let parts = new List<string> {};
-    return this.body.configured(values, root, false, false, parts, false, workers, timed, policy);
+    return this.body.configured(values, root, false, false, parts, false, workers, timed, policy, callbacks);
   }
 }

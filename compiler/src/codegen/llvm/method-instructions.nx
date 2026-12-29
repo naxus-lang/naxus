@@ -17,15 +17,19 @@ class MethodInstructions {
       if (op == "return") { early = true; }
       if (op == "threads:begin") { k = this.workers.workerEnd(values, k); }
       else {
-        if (op == "rx:input") {
-          for (; values[k].op != "rx:callback"; k = k + 1) {}
+        if (op == "closure:input") {
+          for (; values[k].op != "closure:finish"; k = k + 1) {}
         } else {
-          if (this.needsInstruction(values, k, op, scheduled)) {
-            let queued = false;
-            if (deferred) {
-              if (op == "binary") { queued = batch.binary(values, operands, k); }
+          if (op == "rx:input") {
+            for (; values[k].op != "rx:callback"; k = k + 1) {}
+          } else {
+            if (this.needsInstruction(values, k, op, scheduled)) {
+              let queued = false;
+              if (deferred) {
+                if (op == "binary") { queued = batch.binary(values, operands, k); }
+              }
+              if (queued == false) { this.append(batch, deferred, values, k, operands, rows, dropFields, chunks); }
             }
-            if (queued == false) { this.append(batch, deferred, values, k, operands, rows, dropFields, chunks); }
           }
         }
       }

@@ -1,0 +1,205 @@
+import { DesktopValues } from './desktop-values.nx';
+import { DesktopSymbols } from './desktop-symbols.nx';
+import { LlvmFormat } from '../llvm/llvm-format.nx';
+import { CleanupEmitter } from '../llvm/cleanup-emitter.nx';
+import { ModuleHeader } from '../llvm/module-header.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { ViewPlan } from '../../template/view-plan.nx';
+
+// UI -> Native calls use the selected method header. Native -> UI calls
+// use ordinary invoke instructions with private, non-source ABI names.
+class DesktopBindings {
+  constructor(private sym: DesktopSymbols, private values: DesktopValues, private format: LlvmFormat, private header: ModuleHeader, private cleanup: CleanupEmitter) {}
+
+  instruction(kind: string, op: string, left: int, right: int): CheckedValue {
+    return new CheckedValue { binary: BinaryOp.None, typeName: kind, op: op, left: left, right: right };
+  }
+
+  // Argument descriptors are not executable. Keep all original slot indices,
+  // including the app result, intact for the view plan and reachability.
+  argument(v: List<CheckedValue>, input: int): int {
+    let kind = v[input].typeName;
+    v.add(this.instruction(kind, "argument", input, -1));
+    return v.length() - 1;
+  }
+
+  callback(v: List<CheckedValue>, index: int, target: string, input: string, result: string, io: boolean): string {
+    let name = this.sym.id(index);
+    let code = "define internal ptr @.receive." + name + "(ptr %c, ptr %arg) uwtable { ";
+    code = code + this.header.failureSlot();
+    let args = "ptr %c";
+    let release = "";
+    let drop = "";
+    if (this.values.ownsRow(v, result)) {
+      let ty = this.values.type(result);
+      code = code + "%out = alloca " + ty + " store " + ty + " zeroinitializer, ptr %out ";
+      drop = "call void @drop." + result + "(ptr %out) ";
+    }
+    if (input != "void") {
+      code = code + this.values.read(v, input);
+      args = args + ", " + this.values.type(input) + " %input";
+      if (input.startsWith("List:")) {
+        code = code + "%valid = icmp ne ptr %input, null br i1 %valid, label %invoke, label %error invoke: ";
+        release = this.values.release(v, input, "%input");
+      }
+    }
+    if (drop != "") { args = args + ", ptr %out"; }
+    if (result != "void") { code = code + "%result = "; }
+    code = code + "call " + this.values.type(result) + " @" + this.format.symbol(target) + "(" + args + ", ptr %failed) " + release;
+    code = code + "%bad = load i1, ptr %failed br i1 %bad, label %error, label %ok error: " + drop;
+    if (io) { code = code + this.header.disposeError(); }
+    code = code + "call void @ui_cancel(ptr %c) ret ptr null ok: ";
+    if (result == "void") { return code + "ret ptr null } "; }
+    code = code + "%answer = " + this.values.box(result, "%result");
+    return code + drop + this.values.release(v, result, "%result") + "ret ptr %answer } ";
+  }
+
+  callbackFor(v: List<CheckedValue>, index: int, io: boolean, names: List<string>, data: List<string>): boolean {
+    let symbol = v[index].op;
+    let input = "void";
+    if (v[index + 1].op == "parameter") { input = v[index + 1].typeName; }
+    if (this.values.require(v, input, names, data) == false) { return false; }
+    if (this.values.require(v, v[index].typeName, names, data) == false) { return false; }
+    data.add(this.callback(v, index, symbol.substring(7, symbol.length()), input, v[index].typeName, io));
+    return true;
+  }
+
+  field(p: ViewPlan, op: string): boolean {
+    if (op.startsWith("static:Object:") == false) { return false; }
+    return this.sym.owner(p, op.substring(7, op.length())) >= 0;
+  }
+
+  read(v: List<CheckedValue>, slot: int, kind: string, name: string): string {
+    let ty = this.values.type(kind);
+    let out = "";
+    if (this.values.ownsRow(v, kind)) { out = ", ptr %out"; }
+    let code = "define internal " + ty + " @" + name + "(ptr %c" + out + ", ptr %failed) { ";
+    code = code + "%arg = call ptr @ui_get(ptr %c, i32 " + this.sym.id(slot) + ") " + this.values.read(v, kind);
+    if (kind == "string") {
+      code = code + "%copy = call ptr @naxus_string_dup(ptr %input) %bad = icmp eq ptr %copy, null store i1 %bad, ptr %failed ret ptr %copy } ";
+      return code;
+    }
+    if (out != "") {
+      code = code + this.cleanup.storeRecord("%out", "%input", "view", kind);
+      return code + "%owned = load " + ty + ", ptr %out ret " + ty + " %owned oom: store i1 true, ptr %failed ret " + ty + " zeroinitializer } ";
+    }
+    return code + "ret " + ty + " %input } ";
+  }
+
+  notify(name: string, kind: string, method: string, args: string): string {
+    let param = "";
+    let body = "";
+    if (kind != "void") {
+      param = ", " + this.values.type(kind) + " %input";
+      body = "%value = " + this.values.box(kind, "%input");
+      args = args + ", ptr %value";
+    }
+    let code = "define internal void @" + name + "(ptr %c" + param + ", ptr %failed) { " + body;
+    code = code + "call void @ui_" + method + "(ptr %c, " + args + ") ";
+    if (method != "set") { code = code + "%bad = call i1 @ui_cancelled(ptr %c) store i1 %bad, ptr %failed "; }
+    return code + "ret void } ";
+  }
+
+  // Replace the checked platform hook before reachability. Its empty
+  // source declaration must not become a second implementation.
+  mount(v: List<CheckedValue>): void {
+    for (let i = 0; i < v.length(); i = i + 1) {
+      if (v[i].op == "invoke:DesktopApplication.mount$") {
+        v[i] = this.instruction("void", "invoke:.mount", v[i].left, -1);
+      }
+    }
+  }
+
+  // Bind only UI fields, selectors, subscriptions and outputs. All other
+  // instructions, including calls to injected services, remain native.
+  lower(v: List<CheckedValue>, p: ViewPlan, targets: List<int>, data: List<string>): boolean {
+    let names = new List<string> {};
+    let io = this.sym.find(v, "raise") >= 0;
+    let count = v.length();
+    let owner = -1;
+    for (let i = 0; i < count; i = i + 1) {
+      let x = v[i];
+      let op = x.op;
+      if (op.startsWith("method:")) { owner = this.sym.owner(p, op); }
+      if (op == "finish") { owner = -1; }
+      let name = ".binding." + this.sym.id(i);
+      if (owner >= 0) {
+        if (op == "load") {
+          if (this.field(p, v[x.left].op)) {
+            if (x.typeName.startsWith("EventEmitter:") == false) {
+              if (this.values.require(v, x.typeName, names, data) == false) { return false; }
+              data.add(this.read(v, x.left, x.typeName, name));
+              v[i] = this.instruction(x.typeName, "invoke:" + name, x.left, -1);
+            }
+          }
+        }
+        if (op == "store") {
+          if (this.field(p, v[x.left].op)) {
+            if (this.values.require(v, x.typeName, names, data) == false) { return false; }
+            data.add(this.notify(name, x.typeName, "set", "i32 " + this.sym.id(x.left)));
+            let arg = this.argument(v, x.right);
+            v[i] = this.instruction("void", "invoke:" + name, x.left, arg);
+          }
+        }
+        if (op == "rx:emit") {
+          if (v[x.left].typeName.startsWith("EventEmitter:")) {
+            let kind = v[x.right].typeName;
+            if (this.values.require(v, kind, names, data) == false) { return false; }
+            let slot = v[x.left].left;
+            data.add(this.notify(name, kind, "emit", "i32 " + this.sym.id(slot)));
+            v[x.left] = this.instruction("void", "self", -1, -1);
+            let arg = this.argument(v, x.right);
+            v[i] = this.instruction("void", "invoke:" + name, x.left, arg);
+          }
+        }
+        if (op == "rx:subscribe:self") {
+          let selection = v[x.left].op;
+          if (selection.startsWith("select:")) {
+            let slot = this.sym.find(v, "method:" + selection.substring(7, selection.length()));
+            if (slot < 0) { return false; }
+            let end = v[x.right];
+            let input = v[end.left].typeName;
+            if (this.values.require(v, input, names, data) == false) { return false; }
+            let cb = this.sym.id(x.right);
+            data.add(this.callback(v, x.right, ".observer." + cb, input, "void", io));
+            data.add(this.notify(name, "void", "subscribe", "i32 " + this.sym.id(owner) + ", i32 " + this.sym.id(slot) + ", ptr @.receive." + cb));
+            v[x.left] = this.instruction("void", "self", -1, -1);
+            v[end.left] = this.instruction(input, "closure:input", -1, -1);
+            v[x.right] = this.instruction("void", "closure:finish", end.left, end.right);
+            v[i] = this.instruction("void", "invoke:" + name, x.left, -1);
+          }
+        }
+        if (op.startsWith("action:")) {
+          let slot = this.sym.find(v, "method:" + op.substring(7, op.length()));
+          if (slot < 0) { return false; }
+          targets.add(slot);
+          data.add(this.notify(name, v[x.right].typeName, "action", "ptr @.receive." + this.sym.id(slot)));
+          v[x.left] = this.instruction("void", "self", -1, -1);
+          v[i] = this.instruction("void", "invoke:" + name, x.left, x.right);
+        }
+        let sample = op.startsWith("sample:");
+        if (op.startsWith("invoke:")) { sample = this.sym.selector(p, "method:" + op.substring(7, op.length())); }
+        if (sample) {
+          let slot = this.sym.find(v, "method:" + op.substring(7, op.length()));
+          if (slot < 0) { return false; }
+          data.add(this.read(v, slot, x.typeName, name));
+          v[x.left] = this.instruction("void", "self", -1, -1);
+          v[i] = this.instruction(x.typeName, "invoke:" + name, x.left, -1);
+        }
+      }
+    }
+    for (let j = 0; j < targets.length(); j = j + 1) {
+      let slot = targets[j];
+      let first = true;
+      for (let k = 0; k < j; k = k + 1) { if (targets[k] == slot) { first = false; } }
+      if (first) { if (this.callbackFor(v, slot, io, names, data) == false) { return false; } }
+    }
+    // A component field refers to its current mount, never a process global.
+    for (let i = 0; i < count; i = i + 1) {
+      let op = v[i].op;
+      if (this.field(p, op)) { v[i] = this.instruction("void", "self", -1, -1); }
+    }
+    return true;
+  }
+}

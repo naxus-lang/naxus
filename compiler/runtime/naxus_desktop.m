@@ -695,7 +695,7 @@ static NSRect accessibleRect(NSView *view, NXPart *part) {
             [self finish];
         } else if (answer) {
           [NSException raise:NSInternalInconsistencyException
-                      format:@"invalid event %d", kind];
+                      format:@"%@ %d", self.cancelled ? @"native callback failed for event" : @"invalid event", kind];
         }
       } @catch (NSException *error) {
         fprintf(stderr, "desktop: %s\n", error.reason.UTF8String);

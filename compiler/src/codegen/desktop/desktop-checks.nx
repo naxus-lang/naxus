@@ -1,4 +1,4 @@
-import { DesktopMethods } from './desktop-methods.nx';
+import { NativeBindings } from '../../semantic/body/native-bindings.nx';
 import { UiNode } from '../../template/ui-node.nx';
 import { HtmlPart } from '../../template/html-part.nx';
 import { DesktopStep } from './desktop-step.nx';
@@ -13,7 +13,7 @@ import { Diagnostics } from '../../diagnostic/diagnostics.nx';
 // One fixed root. Each direct child owns the slots of a distinct type.
 // Only explicitly supported roles and operand shapes reach the adapter.
 class DesktopChecks {
-  constructor(private methods: DesktopMethods, private styles: DesktopStyles, private sym: DesktopSymbols, private diagnostics: Diagnostics) {}
+  constructor(private types: NativeBindings, private styles: DesktopStyles, private sym: DesktopSymbols, private diagnostics: Diagnostics) {}
 
   field(v: List<CheckedValue>, p: ViewPlan, i: int): int {
     let n = p.node(i);
@@ -39,25 +39,42 @@ class DesktopChecks {
     return index;
   }
 
-  handler(v: List<CheckedValue>, p: ViewPlan, i: int): int {
+  handler(g: SourceGraph, v: List<CheckedValue>, p: ViewPlan, i: int): int {
     let n = p.node(i);
     if (n.handler < 0) { return -1; }
+    let call = p.use(n.handler);
+    if (call.source != n.file) { return -1; }
+    let method = g.nodeAt(call.source, call.declaration);
+    let signature = g.nodeAt(call.source, method.left);
     let suffix = "$";
+    let args = "";
     if (n.role == UiRole.Edit) {
       if (n.limit != n.first + 3) { return -1; }
       let ref = p.use(n.first);
       if (ref.kind != "reference") { return -1; }
       if (p.node(i - n.index + ref.declaration).owner != n.owner) { return -1; }
       if (p.use(n.first + 1).kind != "readCurrent") { return -1; }
-      suffix = "$.string";
+      args = "string/";
     } else {
       if (n.role == UiRole.Output) {
         if (n.limit != n.first + 2) { return -1; }
         if (p.use(n.first).kind != "payload") { return -1; }
-        suffix = "$." + p.use(n.first).typeName;
+        args = p.use(n.first).typeName + "/";
       } else { if (n.limit != n.first + 1) { return -1; } }
     }
-    return this.sym.find(v, "method:" + p.item(p.find(n.file)).name + "." + p.use(n.handler).token + suffix);
+    // TemplateScope has already selected one declaration. Use its ordered
+    // parameter types, never the first method having the template spelling.
+    let file = call.source;
+    let nodes = g.nodes(file);
+    let tokens = g.tokens(file);
+    let source = g.source(file);
+    if (this.types.signature(source, tokens, nodes, signature) != args + "void") { return -1; }
+    for (let j = signature.left; j >= 0; j = nodes[j].left) {
+      let kind = this.types.typeName(source, tokens, nodes, nodes[nodes[j].right].left);
+      suffix = suffix + "." + g.symbol(file, kind);
+    }
+    let owner = p.item(p.find(file)).name;
+    return this.sym.find(v, "method:" + owner + "." + g.wordAt(file, call.declaration) + suffix);
   }
 
   // The common schema and link check have already resolved bindings.
@@ -202,18 +219,11 @@ class DesktopChecks {
   }
 
   program(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>, result: int): boolean {
-    let last = -1;
-    for (let i = 0; i < v.length(); i = i + 1) {
-      if (v[i].op.startsWith("method:")) {
-        if (v[i].left >= 0) { return this.fail(g, "shared method body"); }
-        if (this.methods.check(v, i) == false) { return this.fail(g, v[i].op); }
-      }
-      if (v[i].op == "finish") { last = i; }
+    let mounted = false;
+    for (let i = 0; i <= result; i = i + 1) {
+      if (v[i].op == "invoke:DesktopApplication.mount$") { mounted = true; }
     }
-    if (last < 0) { return this.fail(g, "entry"); }
-    if (result != last + 3) { return this.fail(g, "entry: expected mount followed by return 0.0"); }
-    if (v[result - 1].op != "invoke:DesktopApplication.mount$") { return this.fail(g, "entry"); }
-    if (v[result].op != "0.0") { return this.fail(g, "exit value"); }
+    if (mounted == false) { return this.fail(g, "entry"); }
     let state = -1;
     for (let i = 0; i < p.count(); i = i + 1) {
       let item = p.item(i);
@@ -231,7 +241,10 @@ class DesktopChecks {
         let x = v[j];
         if (x.op.startsWith(prefix)) {
           let valid = false;
-          if (x.left >= 0) { valid = this.methods.constantType(v[x.left].op, x.typeName); }
+          if (x.left >= 0) {
+            if (x.typeName == "string") { valid = v[x.left].op.startsWith("literal:"); }
+            if (x.typeName == "int") { valid = v[x.left].left == -3; }
+          }
           else {
             if (x.typeName.startsWith("List:")) { valid = true; }
             if (x.typeName.startsWith("EventEmitter:")) { valid = true; }
@@ -300,7 +313,7 @@ class DesktopChecks {
         if (label < 0) { return this.reject(g, p, i); }
       }
       if ("|event|output|".contains("|" + action + "|")) {
-        slot = this.handler(v, p, i);
+        slot = this.handler(g, v, p, i);
         if (slot < 0) { return this.reject(g, p, i); }
       }
       if ("|input|output|".contains("|" + action + "|")) {

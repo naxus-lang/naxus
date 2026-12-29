@@ -75,8 +75,8 @@ class SplitBuild {
     let ordinary = true;
     if (values[root].op == "application") { ordinary = false; }
     if (values[root].typeName == "string") { ordinary = false; }
-    if (ordinary) { main = this.body.configured(values, root, false, true, parts, false, 1, false, external); }
-    else { main = this.emitter.configured(values, root, 1, false, external); parts.add(""); }
+    if (ordinary) { main = this.body.configured(values, root, false, true, parts, false, 1, false, external, false); }
+    else { main = this.emitter.configured(values, root, 1, false, external, false); parts.add(""); }
     if (main == "") { return 1; }
     let stage = this.host.info("stage", parent);
     if (stage == "") { return 1; }

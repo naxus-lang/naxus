@@ -52,10 +52,19 @@ class ModuleHeader {
     return header;
   }
 
+  failureSlot(): string {
+    return "%failed = alloca { i1, ptr, i64, i32, i1 } store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed store i32 0, ptr %failed ";
+  }
+
+  disposeError(): string {
+    return "%errorptr = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 4 %hasError = load i1, ptr %errorptr br i1 %hasError, label %dispose, label %done " +
+      "dispose: %payload = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 1 %record = load ptr, ptr %payload call void @drop.IoError(ptr %record) call void @free(ptr %record) br label %done done: ";
+  }
+
   errorSlots(objects: boolean, frame: FramePlan, handlers: string, logsInt: boolean, ioError: boolean, console: boolean): string {
     let header = "";
     if (objects) {
-      frame.entrySlot("%failed = alloca { i1, ptr, i64, i32, i1 } store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed store i32 0, ptr %failed ");
+      frame.entrySlot(this.failureSlot());
       if (handlers != "") {
         if (console == false) { header = header + "declare void @naxus_console_log_string(ptr) "; }
         if (logsInt == false) { header = header + "declare void @naxus_console_log_int(i64) "; }
@@ -63,8 +72,7 @@ class ModuleHeader {
       }
     }
     if (ioError) {
-      frame.entryRelease("%errorptr = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 4 %hasError = load i1, ptr %errorptr br i1 %hasError, label %dispose, label %done ");
-      frame.entryRelease("dispose: %payload = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 1 %record = load ptr, ptr %payload call void @drop.IoError(ptr %record) call void @free(ptr %record) br label %done done: ");
+      frame.entryRelease(this.disposeError());
     }
     return header;
   }

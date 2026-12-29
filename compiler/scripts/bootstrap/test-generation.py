@@ -163,7 +163,7 @@ def fixtures(work):
         error = {"desktop": "repeated child", "html": "repeated child", "web": "expected string",
                  "route": "expected fixed router-outlet"}[name]
         bad, token, reason = next(row for row in UI["cases"](name, page.read_text()) if error in row[2])
-        outputs = {"web": ["js", "text", "text", "text", "scalar", "scalar", "views", "publish"], "desktop": ["desktop", "llvm"],
+        outputs = {"web": ["js", "text", "text", "text", "scalar", "scalar", "views", "publish"], "desktop": ["desktop", "native", "body", "llvm"],
                    "route": ["js", "views", "publish"], "html": ["html", "js", "views", "publish"]}[name]
         product = root / "out/debug" / ("store-search" if name == "desktop" else "main.mjs")
         yield name, root, page, bad, token, reason, product, outputs
@@ -326,6 +326,7 @@ def verify(sdk, work):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Python assertions required")
+    runpy.run_path(str(HERE / "test-desktop-structure.py"), run_name="__main__")
     signal.alarm(480)
     with TemporaryDirectory() as tmp:
         base = Path(tmp).resolve()

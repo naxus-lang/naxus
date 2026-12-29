@@ -88,7 +88,8 @@ def desktop(root, profile, flags, sdk):
     if archive.exists():
         direct = run(demo, "build", demo / "main.nx", sdk, root / "ui", *flags, compiler=True, sdk=sdk)
         built = run(demo, "build", *flags, sdk=sdk)
-        assert inputs(direct) == inputs(built) == [str(archive)]
+        core = sdk / "lib" / ("libnaxus_core" + suffix)
+        assert inputs(direct) == inputs(built) == [str(core), str(archive)]
         prior = exe.read_bytes()
         assert prior == (root / "ui/naxus").read_bytes()
         print(profile, "desktop direct and project inputs and binaries match")

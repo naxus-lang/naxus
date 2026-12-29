@@ -12,14 +12,13 @@ import { ProjectBuild } from './project-build.nx';
 import { NativeReachability } from '../native/linker/native-reachability.nx';
 import { NativeBuild } from '../native/native-build.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
-import { Emitter } from '../codegen/llvm/emitter.nx';
 import { ExternalPolicy } from '../codegen/llvm/external-policy.nx';
 import { IrOutput } from './ir-output.nx';
 import { TestBuild } from './test-build.nx';
 import { FrontEnd } from './front-end.nx';
 
 class CompilerDriver {
-  constructor(private modules: ModuleBuild, private js: JsBuild, private workers: ParseWorkers, private config: Manifest, private front: FrontEnd, private split: SplitBuild, private tests: TestBuild, private projects: ProjectBuild, private native: NativeBuild, private emitter: Emitter, private output: IrOutput, private reachability: NativeReachability) {}
+  constructor(private modules: ModuleBuild, private js: JsBuild, private workers: ParseWorkers, private config: Manifest, private front: FrontEnd, private split: SplitBuild, private tests: TestBuild, private projects: ProjectBuild, private native: NativeBuild, private output: IrOutput, private reachability: NativeReachability) {}
 
   execute(args: List<string>, packages: string, level: int): int {
     let options = new List<string> {};
@@ -61,16 +60,13 @@ class CompilerDriver {
     if (this.config.javascript(options)) {
       if (command == "project") { return this.js.build(outcome.module, options); }
     }
+    let desktop = false;
     if (this.config.javascript(options) == false) {
       if (outcome.module != "") {
-        if (command == "compile") {
-          // Desktop generation requires a runtime and bypasses ordinary LLVM emission.
-          if (this.config.get(options, "/strict", "") != "") { console.log("extern disabled"); return 1; }
-          if (this.config.get(options, "/no-runtime", "") != "") { console.log("runtime required"); return 1; }
-          if (this.config.get(options, "/entry-mode", "main") == "baremetal") { console.log("runtime required"); return 1; }
-          return this.output.save(args[3], outcome.module, options);
-        }
-        if (command == "build") { return this.native.build(args[2], args[3], level, outcome.module, values, options, true); }
+        desktop = true;
+        if (this.config.get(options, "/strict", "") != "") { console.log("extern disabled"); return 1; }
+        if (this.config.get(options, "/no-runtime", "") != "") { console.log("runtime required"); return 1; }
+        if (this.config.get(options, "/entry-mode", "main") != "main") { console.log("runtime required"); return 1; }
         if (command == "split") { console.log("desktop split build is unsupported"); return 1; }
       }
     }
@@ -90,7 +86,12 @@ class CompilerDriver {
     }
     if (command == "test-build") { return this.tests.generate(args[2], args[3], level, args[4], values, result, options); }
     if (command == "project") { return this.projects.build(args, outcome.key, level, values, result, options, outcome.module); }
-    if (command == "build") { return this.native.build(args[2], args[3], level, this.emitter.emit(values, result), values, options, false); }
+    if (command == "build") {
+      let ir = this.projects.application(values, result, outcome.module);
+      if (ir == "") { return 1; }
+      return this.native.build(args[2], args[3], level, ir, values, options, desktop);
+    }
+    if (desktop) { return this.output.save(args[3], this.projects.application(values, result, outcome.module), options); }
     if (command == "compile") { return this.output.write(args[3], outcome.key, options, values, result); }
     return 0;
   }

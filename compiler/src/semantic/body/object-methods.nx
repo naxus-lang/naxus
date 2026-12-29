@@ -502,8 +502,11 @@ class ObjectMethods {
     let fields = new List<Member> {};
     if (this.layouts.collectMethods(graph, id, fields, signatures) == false) { return false; }
     if (service) { this.parameters.conversions(graph, id, fields, members); }
-    // Component row declarations supply template types, not native storage descriptors.
-    if (graph.component(id) == false) { if (graph.isState(id) == false) { this.layouts.describe(fields, values); } }
+    // Desktop component and State methods use ordinary Native row storage.
+    // Web and SSR keep these declarations in the template type environment.
+    let nativeRows = graph.desktop();
+    if (graph.component(id) == false) { if (graph.isState(id) == false) { nativeRows = true; } }
+    if (nativeRows) { this.layouts.describe(fields, values); }
     // Object imports are declared by layouts before any signatures. Keep
     // their original positions as fields grows with methods and parameters.
     let objectImports = new List<int> {};

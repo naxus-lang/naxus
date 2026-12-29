@@ -14,12 +14,16 @@ class ScalarChoices {
     return 1 << tag;
   }
 
-  parameter(v: List<CheckedValue>, at: int, fuel: List<int>): int {
+  parameter(v: List<CheckedValue>, at: int, fuel: List<int>, callbacks: List<string>): int {
     let header = -1;
     for (let h = at - 1; h >= 0; h = h - 1) {
       if (v[h].op.startsWith("method:")) { header = h; h = 0; }
     }
     if (header < 0) { return 15; }
+    // Internal calls alone cannot bound a parameter supplied by the UI.
+    for (let i = 0; i < callbacks.length(); i = i + 1) {
+      if (callbacks[i] == v[header].op) { return 15; }
+    }
     let offset = 0;
     for (let p = at + 1; v[p].op != "finish"; p = p + 1) {
       if (v[p].op == "parameter") { offset = offset + 1; }
@@ -38,7 +42,7 @@ class ScalarChoices {
         }
         if (arg < 0) { return 15; }
         if (v[arg].op != "argument") { return 15; }
-        bits = bits | this.possible(v, v[arg].left, fuel);
+        bits = bits | this.possible(v, v[arg].left, fuel, callbacks);
         if (bits == 15) { return bits; }
       }
     }
@@ -46,14 +50,14 @@ class ScalarChoices {
     return bits;
   }
 
-  local(v: List<CheckedValue>, slot: int, fuel: List<int>): int {
+  local(v: List<CheckedValue>, slot: int, fuel: List<int>, callbacks: List<string>): int {
     if (v[slot].op != "local") { return 15; }
-    let bits = this.possible(v, v[slot].left, fuel);
+    let bits = this.possible(v, v[slot].left, fuel, callbacks);
     for (let i = slot + 1; i < v.length(); i = i + 1) {
       let use = v[i];
       if (use.op == "finish") { return bits; }
       if (use.left == slot) {
-        if (use.op == "store") { bits = bits | this.possible(v, use.right, fuel); }
+        if (use.op == "store") { bits = bits | this.possible(v, use.right, fuel, callbacks); }
         else { if (use.op != "load") { return 15; } }
       }
       if (use.right == slot) { return 15; }
@@ -63,15 +67,15 @@ class ScalarChoices {
 
   // A direct equality test can exclude the entire then arm. Other tests
   // keep both paths, including early returns from a runtime selector.
-  impossible(v: List<CheckedValue>, at: int, fuel: List<int>): boolean {
+  impossible(v: List<CheckedValue>, at: int, fuel: List<int>, callbacks: List<string>): boolean {
     let test = v[at];
     if (test.op != "binary") { return false; }
     if (test.binary != BinaryOp.Equal) { return false; }
     if (v[test.right].op != "variant") { return false; }
-    return (this.possible(v, test.left, fuel) & this.bit(v[test.right].left)) == 0;
+    return (this.possible(v, test.left, fuel, callbacks) & this.bit(v[test.right].left)) == 0;
   }
 
-  results(v: List<CheckedValue>, method: string, fuel: List<int>): int {
+  results(v: List<CheckedValue>, method: string, fuel: List<int>, callbacks: List<string>): int {
     for (let i = 0; i < v.length(); i = i + 1) {
       if (v[i].op == method) {
         if (v[i].left >= 0) { return 15; }
@@ -81,7 +85,7 @@ class ScalarChoices {
         for (let j = i + 1; j < v.length(); j = j + 1) {
           let value = v[j];
           if (value.op == "finish") {
-            if (value.right >= 0) { bits = bits | this.possible(v, value.right, fuel); }
+            if (value.right >= 0) { bits = bits | this.possible(v, value.right, fuel, callbacks); }
             if (bits == 0) { return 15; }
             return bits;
           }
@@ -91,8 +95,8 @@ class ScalarChoices {
               if (value.op == "end") { skip = -1; }
             }
           } else {
-            if (value.op == "if") { if (this.impossible(v, value.left, fuel)) { skip = j; } }
-            if (value.op == "return") { bits = bits | this.possible(v, value.left, fuel); }
+            if (value.op == "if") { if (this.impossible(v, value.left, fuel, callbacks)) { skip = j; } }
+            if (value.op == "return") { bits = bits | this.possible(v, value.left, fuel, callbacks); }
           }
         }
       }
@@ -100,7 +104,7 @@ class ScalarChoices {
     return 15;
   }
 
-  possible(v: List<CheckedValue>, index: int, fuel: List<int>): int {
+  possible(v: List<CheckedValue>, index: int, fuel: List<int>, callbacks: List<string>): int {
     if (index < 0) { return 15; }
     if (fuel[0] <= 0) { return 15; }
     fuel[0] = fuel[0] - 1;
@@ -112,9 +116,9 @@ class ScalarChoices {
       if (value.op == "3") { return 8; }
     }
     if (value.op == "variant") { return this.bit(value.left); }
-    if (value.op == "load") { return this.local(v, value.left, fuel); }
-    if (value.op == "parameter") { return this.parameter(v, index, fuel); }
-    if (value.op.startsWith("invoke:")) { return this.results(v, "method:" + this.targets.symbol(value.op), fuel); }
+    if (value.op == "load") { return this.local(v, value.left, fuel, callbacks); }
+    if (value.op == "parameter") { return this.parameter(v, index, fuel, callbacks); }
+    if (value.op.startsWith("invoke:")) { return this.results(v, "method:" + this.targets.symbol(value.op), fuel, callbacks); }
     return 15;
   }
 }

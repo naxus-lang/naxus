@@ -1,5 +1,7 @@
 import { DesktopStep } from './desktop-step.nx';
-import { DesktopMethods } from './desktop-methods.nx';
+import { DesktopBindings } from './desktop-bindings.nx';
+import { NativeReachability } from '../../native/linker/native-reachability.nx';
+import { Literals } from '../llvm/literals.nx';
 import { DesktopViews } from './desktop-views.nx';
 import { DesktopSymbols } from './desktop-symbols.nx';
 import { ViewPlan } from '../../template/view-plan.nx';
@@ -8,10 +10,10 @@ import { SourceGraph } from '../../source/source-graph.nx';
 import { Diagnostics } from '../../diagnostic/diagnostics.nx';
 
 class DesktopEmitter {
-  constructor(private methods: DesktopMethods, private views: DesktopViews, private sym: DesktopSymbols, private diagnostics: Diagnostics) {}
+  constructor(private bindings: DesktopBindings, private reach: NativeReachability, private literals: Literals, private views: DesktopViews, private sym: DesktopSymbols, private diagnostics: Diagnostics) {}
 
   declarations(): string {
-    let values = "declare ptr @ui_string(ptr,i64) declare ptr @ui_int(i64) declare ptr @ui_list() declare ptr @ui_concat(ptr,ptr) declare ptr @ui_insert(ptr,i32,ptr) declare ptr @ui_field(ptr,i32) declare ptr @ui_at(ptr,ptr) declare void @ui_push(ptr,ptr) declare ptr @ui_length(ptr) declare ptr @ui_contains(ptr,ptr) declare ptr @ui_add(ptr,ptr) declare ptr @ui_less(ptr,ptr) declare i1 @ui_truth(ptr) declare i1 @ui_positive(ptr) declare void @ui_log(ptr) ";
+    let values = "declare ptr @ui_string(ptr,i64) declare ptr @ui_int(i64) declare ptr @ui_list() declare ptr @ui_concat(ptr,ptr) declare ptr @ui_insert(ptr,i32,ptr) declare ptr @ui_field(ptr,i32) declare ptr @ui_at(ptr,ptr) declare void @ui_push(ptr,ptr) declare ptr @ui_length(ptr) declare ptr @ui_text(ptr) declare void @ui_view(ptr,ptr) declare i64 @ui_number(ptr) declare void @ui_begin(ptr) declare void @ui_cancel(ptr) declare i1 @ui_cancelled(ptr) declare i1 @ui_positive(ptr) ";
     let store = "declare ptr @ui_get(ptr,i32) declare void @ui_set(ptr,i32,ptr) declare void @ui_project(ptr,i32,ptr) declare void @ui_dep(ptr,i32) declare void @ui_subscribe(ptr,i32,i32,ptr) declare void @ui_action(ptr,ptr,ptr) declare void @ui_emit(ptr,i32,ptr) declare void @ui_bind_output(ptr,i32,i32,i32,ptr) declare i1 @ui_attached(ptr,i32) declare i1 @ui_transition(ptr,i32,ptr,i1) ";
     let ui = "declare void @ui_style(ptr,ptr,i32) declare void @ui_group(ptr,i32,i32,i32,i32) declare void @ui_element(ptr,i32,i32,i32,i32,ptr,ptr,i32) declare void @ui_rows(ptr,i32,i32,ptr,i32,i32) declare i32 @ui_run(ptr) declare void @ui_attach(ptr,i32) declare void @ui_detach(ptr,i32) declare i1 @ui_input(ptr,i32,i32,i32) declare void @ui_schedule(ptr,i32) ";
     return values + store + ui;
@@ -20,7 +22,12 @@ class DesktopEmitter {
   call(v: List<CheckedValue>, p: ViewPlan, file: int, name: string): string {
     let k = this.sym.method(v, p, file, name);
     if (k < 0) { return ""; }
-    return "call ptr @m" + this.sym.id(k) + "(ptr %c, ptr null) ";
+    return "call ptr @.receive." + this.sym.id(k) + "(ptr %c, ptr null) ";
+  }
+
+  text(value: string, id: string, data: List<string>): string {
+    data.add(this.literals.literal("@s" + id, value));
+    return "call ptr @ui_string(ptr @s" + id + ", i64 " + this.sym.id(value.byteOffset(value.length())) + ") ";
   }
 
   fields(v: List<CheckedValue>, name: string, data: List<string>): string {
@@ -30,10 +37,14 @@ class DesktopEmitter {
       if (x.op.startsWith("static:Object:" + name + ".")) {
         let id = this.sym.id(i);
         let init = "";
-        if (x.left >= 0) { init = this.methods.constant(v[x.left].op, x.typeName, "@s" + id, data); }
+        if (x.left >= 0) {
+          let value = v[x.left].op;
+          if (x.typeName == "string") { init = this.text(value.substring(8, value.length()), id, data); }
+          if (x.typeName == "int") { init = "call ptr @ui_int(i64 " + value + ") "; }
+        }
         else {
           if (x.typeName.startsWith("List:")) { init = "call ptr @ui_list() "; }
-          if (x.typeName == "string") { init = this.methods.constant("literal:", "string", "@s" + id, data); }
+          if (x.typeName == "string") { init = this.text("", id, data); }
           if (x.typeName.startsWith("EventEmitter:")) { init = "call ptr @ui_int(i64 " + id + ") "; }
         }
         if (init == "") { return ""; }
@@ -49,7 +60,7 @@ class DesktopEmitter {
       let k = this.sym.find(v, p.projection(i));
       if (k < 0) { return ""; }
       let id = this.sym.id(k);
-      code = code + "call void @ui_project(ptr %c, i32 " + id + ", ptr @m" + id + ") ";
+      code = code + "call void @ui_project(ptr %c, i32 " + id + ", ptr @.receive." + id + ") ";
       for (let j = k + 1; v[j].op != "finish"; j = j + 1) {
         let x = v[j];
         let dep = -1;
@@ -105,7 +116,7 @@ class DesktopEmitter {
           if (step.action == "output") {
             let handler = step.slot;
             let slot = step.target;
-            attach = attach + "call void @ui_bind_output(ptr %c, i32 " + id + ", i32 " + this.sym.id(host.file) + ", i32 " + this.sym.id(slot) + ", ptr @m" + this.sym.id(handler) + ") ";
+            attach = attach + "call void @ui_bind_output(ptr %c, i32 " + id + ", i32 " + this.sym.id(host.file) + ", i32 " + this.sym.id(slot) + ", ptr @.receive." + this.sym.id(handler) + ") ";
           }
         }
       }
@@ -130,13 +141,31 @@ class DesktopEmitter {
     let code = this.declarations();
     let root = p.entry();
     let mount = "";
-    for (let i = 0; i < v.length(); i = i + 1) {
-      if (v[i].op.startsWith("method:")) {
-        let body = this.methods.emit(v, p, i, data);
-        if (body == "") { return this.fail(g, v[i].op); }
-        code = code + body;
+    let targets = new List<int> {};
+    for (let i = 0; i < steps.length(); i = i + 1) {
+      if (steps[i].action == "event") { targets.add(steps[i].slot); }
+      if (steps[i].action == "output") { targets.add(steps[i].slot); }
+    }
+    for (let i = 0; i < p.projectionCount(); i = i + 1) {
+      let k = this.sym.find(v, p.projection(i));
+      if (k < 0) { return this.fail(g, "projection"); }
+      targets.add(k);
+    }
+    for (let i = 0; i < p.count(); i = i + 1) {
+      let item = p.item(i);
+      if (item.component) {
+        let init = this.sym.method(v, p, item.file, "onInit");
+        let changes = this.sym.method(v, p, item.file, "onChanges");
+        let destroy = this.sym.method(v, p, item.file, "onDestroy");
+        if (init >= 0) { targets.add(init); }
+        if (changes >= 0) { targets.add(changes); }
+        if (destroy >= 0) { targets.add(destroy); }
       }
     }
+    let roots = new List<string> {};
+    for (let i = 0; i < targets.length(); i = i + 1) { roots.add(v[targets[i]].op); }
+    this.bindings.mount(v);
+    this.reach.roots(v, roots, true);
     let attach = "";
     let detach = "";
     let clearRoot = "";
@@ -179,17 +208,18 @@ class DesktopEmitter {
       }
       if (steps[i].action == "event") {
         let handler = steps[i].slot;
-        let target = "@m" + this.sym.id(handler);
+        let target = "@.receive." + this.sym.id(handler);
         let id = this.sym.id(i);
         cases = cases + "i32 " + id + ", label %e" + id + " ";
         actions = actions + "e" + id + ": call ptr " + target + "(ptr %c, ptr %arg) call void @ui_schedule(ptr %c, i32 " + this.sym.id(n.file) + ") br label %propagate ";
       }
     }
     let destroy = detach + "call void @ui_detach(ptr %c, i32 " + this.sym.id(root) + ") " + this.call(v, p, root, "onDestroy") + clearRoot;
-    code = code + "define internal i32 @desktop_event(ptr %c, i32 %event, ptr %arg) uwtable { switch i32 %event, label %invalid [ i32 -1, label %mount i32 -2, label %attach i32 -3, label %detach i32 -4, label %destroy i32 -5, label %close i32 -7, label %close i32 -6, label %render " + cases + "] ";
-    code = code + "mount: " + mount + init + "br label %attach attach: " + attach + "ret i32 0 detach: " + detach + "ret i32 0 destroy: " + destroy + "ret i32 0 close: ret i32 12 render: call void @render" + this.sym.id(root) + "(ptr %c, i32 -1) ret i32 0 ";
-    code = code + actions + "propagate: " + inputs + "ret i32 0 invalid: ret i32 1 } ";
+    code = code + "define internal i32 @desktop_event(ptr %c, i32 %event, ptr %arg) uwtable { call void @ui_begin(ptr %c) switch i32 %event, label %invalid [ i32 -1, label %mount i32 -2, label %attach i32 -3, label %detach i32 -4, label %destroy i32 -5, label %close i32 -7, label %close i32 -6, label %render " + cases + "] ";
+    code = code + "mount: " + mount + init + "br label %attach attach: " + attach + "br label %statusCheck detach: " + detach + "br label %statusCheck destroy: " + destroy + "br label %statusCheck close: ret i32 12 render: call void @render" + this.sym.id(root) + "(ptr %c, i32 -1) ret i32 0 ";
+    code = code + actions + "propagate: " + inputs + "br label %statusCheck statusCheck: %failed = call i1 @ui_cancelled(ptr %c) %status = zext i1 %failed to i32 ret i32 %status invalid: ret i32 1 } ";
+    if (this.bindings.lower(v, p, targets, data) == false) { return this.fail(g, "value binding"); }
     for (let i = 0; i < data.length(); i = i + 1) { code = code + data[i]; }
-    return code + "define i32 @main() { %exit = call i32 @ui_run(ptr @desktop_event) ret i32 %exit }";
+    return code + "define internal void @.mount(ptr %self, ptr %failed) { %exit = call i32 @ui_run(ptr @desktop_event) %bad = icmp ne i32 %exit, 0 store i1 %bad, ptr %failed ret void }";
   }
 }

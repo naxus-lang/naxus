@@ -39,6 +39,8 @@ python3 -B compiler/scripts/bootstrap/test-driver.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-analysis-structure.py
 python3 -B compiler/scripts/bootstrap/test-analysis.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-generation.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-desktop-structure.py
+python3 -B compiler/scripts/bootstrap/test-desktop-native.py "$DEST"  # macOS 開発 SDK
 python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-templates.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-browser.py "$DEST"

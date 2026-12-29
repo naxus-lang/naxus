@@ -12,6 +12,13 @@ object FramePlan {
     this.unwind = "";
   }
 
+  // A typed subscription body is nested in the subscribing method's
+  // instruction range, but runs in a separate native frame.
+  resume(normal: string, failure: string): void {
+    this.release = normal;
+    this.unwind = failure;
+  }
+
   reserve(parts: List<string>, method: int, storage: string): void {
     if (method >= 0) { parts.add(storage); }
     else { this.entry = this.entry + storage; }

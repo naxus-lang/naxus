@@ -1,0 +1,133 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { LlvmFormat } from '../llvm/llvm-format.nx';
+
+// Only snapshots that cross the view boundary need conversion. Native
+// methods keep their normal row, string and list representations.
+class DesktopValues {
+  constructor(private format: LlvmFormat) {}
+
+  layout(v: List<CheckedValue>, name: string): string {
+    for (let i = 0; i < v.length(); i = i + 1) {
+      if (v[i].typeName == name) {
+        let op = v[i].op;
+        if (op.startsWith("layout:")) { return op.substring(7, op.length()); }
+        if (op.startsWith("inline:")) { return op.substring(7, op.length()); }
+      }
+    }
+    return "";
+  }
+
+  type(kind: string): string {
+    // require() has already checked any row that crosses the boundary.
+    let rows = new List<string> {};
+    rows.add(kind);
+    return this.format.typeName(kind, rows);
+  }
+
+  box(kind: string, value: string): string {
+    if (kind == "int") { return "call ptr @ui_int(i64 " + value + ") "; }
+    if (kind == "string") { return "call ptr @ui_text(ptr " + value + ") "; }
+    return "call ptr @.box." + this.format.symbol(kind) + "(" + this.type(kind) + " " + value + ") ";
+  }
+
+  // The views point into the immutable snapshot and live only for the
+  // synchronous call. An escaping string or row is copied by Native.
+  read(v: List<CheckedValue>, kind: string): string {
+    if (kind == "int") { return "%input = call i64 @ui_number(ptr %arg) "; }
+    if (kind == "string") { return "%input = alloca { ptr, i64 } call void @ui_view(ptr %arg, ptr %input) "; }
+    if (kind.startsWith("List:")) { return "%input = call ptr @.read." + this.format.symbol(kind) + "(ptr %arg, ptr %failed) "; }
+    let size = this.format.id(this.layout(v, kind).length());
+    return "%views = alloca [" + size + " x { ptr, i64 }] %input = call %row." + kind + " @.read." + kind + "(ptr %arg, ptr %views) ";
+  }
+
+  // A row containing text has a caller-owned result slot in the Native ABI.
+  ownsRow(v: List<CheckedValue>, kind: string): boolean {
+    if (kind == "void") { return false; }
+    if (kind == "string") { return false; }
+    if (kind == "int") { return false; }
+    if (kind.startsWith("List:")) { return false; }
+    return this.layout(v, kind).contains("s");
+  }
+
+  release(v: List<CheckedValue>, kind: string, value: string): string {
+    if (kind == "string") { return "call void @naxus_string_free(ptr " + value + ") "; }
+    if (kind.startsWith("List:")) {
+      let item = kind.substring(5, kind.length());
+      let drop = "null";
+      if (this.layout(v, item).contains("s")) { drop = "@drop." + item; }
+      return "call void @naxus_list_ptr_free(ptr " + value + ", ptr " + drop + ") ";
+    }
+    return "";
+  }
+
+  row(name: string, fields: string): string {
+    let ty = "%row." + name;
+    let box = "define internal ptr @.box." + name + "(" + ty + " %row) { %list = call ptr @ui_list() ";
+    let read = "define internal " + ty + " @.read." + name + "(ptr %row, ptr %views) { ";
+    let previous = "zeroinitializer";
+    for (let i = 0; i < fields.length(); i = i + 1) {
+      let id = this.format.id(i);
+      let code = fields.substring(i, i + 1);
+      let field = "%f" + id;
+      let raw = "%raw" + id;
+      let kind = "int";
+      read = read + raw + " = call ptr @ui_field(ptr %row, i32 " + id + ") ";
+      if (code == "s") {
+        kind = "string";
+        read = read + field + " = getelementptr { ptr, i64 }, ptr %views, i64 " + id + " call void @ui_view(ptr " + raw + ", ptr " + field + ") ";
+      } else {
+        if (code != "i") { return ""; }
+        read = read + field + " = call i64 @ui_number(ptr " + raw + ") ";
+      }
+      read = read + "%r" + id + " = insertvalue " + ty + " " + previous + ", " + this.format.storageType(code) + " " + field + ", " + id + " ";
+      previous = "%r" + id;
+      box = box + field + " = extractvalue " + ty + " %row, " + id + " " + raw + " = " + this.box(kind, field);
+      box = box + "call ptr @ui_insert(ptr %list, i32 " + id + ", ptr " + raw + ") ";
+    }
+    return box + "ret ptr %list } " + read + "ret " + ty + " " + previous + " } ";
+  }
+
+  list(v: List<CheckedValue>, kind: string, item: string, fields: string): string {
+    let symbol = this.format.symbol(kind);
+    let ty = "%row." + item;
+    let loop = "br label %test test: %i = phi i64 [ 0, %begin ], [ %next, %step ] %end = icmp eq i64 %i, %n br i1 %end, label %done, label %copy copy: ";
+    let step = "step: %next = add i64 %i, 1 br label %test done: ";
+    let box = "define internal ptr @.box." + symbol + "(ptr %source) { begin: %dest = call ptr @ui_list() %n = call i64 @naxus_list_ptr_len(ptr %source) ";
+    box = box + loop + "%p = call ptr @naxus_list_ptr_get(ptr %source, i64 %i) %row = load " + ty + ", ptr %p %value = " + this.box(item, "%row");
+    box = box + "call void @ui_push(ptr %dest, ptr %value) br label %step " + step + "ret ptr %dest } ";
+    let read = "define internal ptr @.read." + symbol + "(ptr %source, ptr %failed) { %views = alloca [" + this.format.id(fields.length()) + " x { ptr, i64 }] ";
+    if (fields.contains("s") == false) { read = read + "%tmp = alloca " + ty + " "; }
+    read = read + "%dest = call ptr @naxus_list_ptr_new() %ok = icmp ne ptr %dest, null br i1 %ok, label %begin, label %failedAlloc begin: ";
+    read = read + "%size = call ptr @ui_length(ptr %source) %n = call i64 @ui_number(ptr %size) " + loop;
+    read = read + "%index = call ptr @ui_int(i64 %i) %value = call ptr @ui_at(ptr %source, ptr %index) %row = call " + ty + " @.read." + item + "(ptr %value, ptr %views) ";
+    if (fields.contains("s")) {
+      read = read + "%added = call i1 @push." + item + "(ptr %dest, " + ty + " %row) ";
+    } else {
+      read = read + "store " + ty + " %row, ptr %tmp %status = call i32 @naxus_list_value_push(ptr %dest, ptr %tmp, i64 ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64), i64 8) %added = icmp ne i32 %status, 0 ";
+    }
+    read = read + "br i1 %added, label %step, label %rollback " + step + "ret ptr %dest rollback: " + this.release(v, kind, "%dest");
+    return box + read + "br label %failedAlloc failedAlloc: store i1 true, ptr %failed ret ptr null } ";
+  }
+
+  require(v: List<CheckedValue>, kind: string, names: List<string>, data: List<string>): boolean {
+    if (kind == "void") { return true; }
+    if (kind == "string") { return true; }
+    if (kind == "int") { return true; }
+    for (let i = 0; i < names.length(); i = i + 1) { if (names[i] == kind) { return true; } }
+    names.add(kind);
+    if (kind.startsWith("List:")) {
+      let item = kind.substring(5, kind.length());
+      if (this.require(v, item, names, data) == false) { return false; }
+      let fields = this.layout(v, item);
+      if (fields == "") { return false; }
+      data.add(this.list(v, kind, item, fields));
+    } else {
+      let fields = this.layout(v, kind);
+      if (fields == "") { return false; }
+      let row = this.row(kind, fields);
+      if (row == "") { return false; }
+      data.add(row);
+    }
+    return true;
+  }
+}

@@ -1,6 +1,7 @@
 // Per-mount storage. No AppKit dependency. All calls take place on the UI
 // thread. A method borrows its arguments for the current autorelease pool.
 @import Foundation;
+#import "naxus_string.h"
 #import "naxus_macos_core.h"
 #ifndef NX_UI_TRACE
 #define NX_UI_TRACE(scope, kind, index) ((void)0)
@@ -33,6 +34,7 @@ enum {
 @property(strong) NSMutableArray<NXBinding *> *selectors, *subscriptions;
 @property(strong) NSMutableSet *pending;
 @property BOOL busy, initializing;
+@property BOOL cancelled;
 @property NSUInteger generation;
 @property int64_t sequence;
 @property(readonly) void *registration;
@@ -86,6 +88,19 @@ id ui_string(const char *s, int64_t length) {
                                   length:length
                                 encoding:NSUTF8StringEncoding];
 }
+// Immutable UI snapshots own UTF-8 copied from a native view. In the
+// opposite direction the synchronous native call borrows the event text.
+id ui_text(const NaxusString *value) {
+  return ui_string(value->data, value->len);
+}
+void ui_view(NSString *value, NaxusString *view) {
+  view->data = value.UTF8String;
+  view->len = [value lengthOfBytesUsingEncoding:NSUTF8StringEncoding];
+}
+int64_t ui_number(NSNumber *value) { return value.longLongValue; }
+void ui_begin(NXScope *s) { s.cancelled = NO; }
+void ui_cancel(NXScope *s) { s.cancelled = YES; }
+_Bool ui_cancelled(NXScope *s) { return s.cancelled; }
 id ui_int(int64_t i) { return @(i); }
 id ui_concat(NSString *prefix, id value) {
   return [(prefix ?: @"") stringByAppendingString:[value description]];
@@ -105,19 +120,7 @@ void ui_push(NSMutableArray *list, NSArray *row) {
   [list addObject:[row copy]];
 }
 id ui_length(NSArray *list) { return @(list.count); }
-id ui_contains(NSString *s, NSString *q) {
-  return @(!q.length ||
-           [s rangeOfString:q options:NSLiteralSearch].location != NSNotFound);
-}
-id ui_add(NSNumber *a, NSNumber *b) {
-  return @((int64_t)(a.unsignedLongLongValue + b.unsignedLongLongValue));
-}
-id ui_less(NSNumber *a, NSNumber *b) {
-  return @(a.longLongValue < b.longLongValue);
-}
-_Bool ui_truth(NSNumber *a) { return a.boolValue; }
 _Bool ui_positive(NSNumber *a) { return a.longLongValue > 0; }
-void ui_log(id value) { puts([value description].UTF8String); }
 
 id ui_get(NXScope *s, int slot) { return s.values[@(slot)]; }
 void ui_set(NXScope *s, int slot, id value) {
@@ -232,6 +235,8 @@ void ui_action(NXScope *s, NXMethod reduce, id action) {
 #endif
     NX_UI_TRACE(s, "action", 0);
     reduce(s, action);
+    if (s.cancelled)
+      return;
     for (NSNumber *key in s.values)
       NX_UI_CALL(record, changed, key.longLongValue, [s.values[key] isEqual:old[key]]);
     for (NXBinding *b in s.selectors) {
@@ -239,6 +244,8 @@ void ui_action(NXScope *s, NXMethod reduce, id action) {
         continue;
       NX_UI_TRACE(s, "evaluate", b.slot);
       id value = b.method(s, nil);
+      if (s.cancelled)
+        return;
       if (NX_UI_CALL(record, changed, b.slot, [value isEqual:old[@(b.slot)]])) {
         ui_set(s, b.slot, value);
       }

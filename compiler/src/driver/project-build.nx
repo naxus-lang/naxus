@@ -62,7 +62,7 @@ class ProjectBuild {
     let workers = this.manifest.number(this.manifest.get(options, "/workers", "1"), 64);
     let timed = false;
     if (this.manifest.get(options, "/timings", "") != "") { timed = true; }
-    if (this.manifest.get(options, "/cache", "") == "") { return this.emitter.configured(values, result, workers, timed, policy); }
+    if (this.manifest.get(options, "/cache", "") == "") { return this.emitter.configured(values, result, workers, timed, policy, false); }
     let cache = this.manifest.cache(options);
     if (this.output.tree(root, cache, 1) == false) { return ""; }
     let dir = root + "/" + cache;
@@ -75,12 +75,21 @@ class ProjectBuild {
     let hit = this.cache.match(ir, digest);
     this.cache.report(hit, options);
     if (hit != "") { return hit; }
-    let generated = this.emitter.configured(values, result, workers, timed, policy);
+    let generated = this.emitter.configured(values, result, workers, timed, policy, false);
     if (generated == "") { return ""; }
     return this.cache.publish(dir, ir, stamp, key, generated);
   }
 
-  build(args: List<string>, key: string, level: int, values: List<CheckedValue>, result: int, options: List<string>, generated: string): int {
+  // Desktop contributes only bindings. Emit entry and ordinary methods
+  // from the same reachable stream passed on to NativeSelection.
+  application(values: List<CheckedValue>, result: int, bindings: string): string {
+    if (bindings == "") { return this.emitter.emit(values, result); }
+    let ir = this.emitter.configured(values, result, 1, false, ExternalPolicy.Default, true);
+    if (ir == "") { return ""; }
+    return ir + " " + bindings;
+  }
+
+  build(args: List<string>, key: string, level: int, values: List<CheckedValue>, result: int, options: List<string>, bindings: string): int {
     let root = this.manifest.storage(options);
     let mode = this.manifest.get(options, "/mode", "debug");
     let dir = this.output.profile(options, mode);
@@ -88,12 +97,12 @@ class ProjectBuild {
     let exe = root + "/" + target;
     if (this.output.tree(root, dir, 1) == false) { return 1; }
     if (this.host.perform("owned", exe, "", 0) != 0) { console.log("unmanaged output", exe); return 1; }
-    let ir = generated;
-    if (ir == "") { ir = this.compile(key, options, values, result); }
+    let desktop = false; if (bindings != "") { desktop = true; }
+    let ir = "";
+    if (desktop) { ir = this.application(values, result, bindings); }
+    else { ir = this.compile(key, options, values, result); }
     if (ir == "") { return 1; }
     let plan = new NativePlan { items: new List<NativeInput> {} };
-    let desktop = false;
-    if (generated != "") { desktop = true; }
     let sdk = this.native.inputs(args[2], level, values, options, desktop, plan);
     if (sdk == "") { return 1; }
     plan.extra(this.manifest.get(options, "/links", ""));

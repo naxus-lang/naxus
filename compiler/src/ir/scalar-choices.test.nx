@@ -16,13 +16,32 @@ class ScalarChoicesTest {
     values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "store", left: 1, right: 3 });
     values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "finish", left: -1, right: -1 });
     let fuel = new List<int> {};
+    let callbacks = new List<string> {};
     fuel.add(16);
-    Expect.equal(this.choices.possible(values, 2, fuel), 9);
+    Expect.equal(this.choices.possible(values, 2, fuel, callbacks), 9);
     // The following iteration could observe any value from an unknown producer.
     values[3] = new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "argc", left: -1, right: -1 };
-    Expect.equal(this.choices.possible(values, 2, fuel), 15);
+    Expect.equal(this.choices.possible(values, 2, fuel, callbacks), 15);
     // A self-reference must terminate conservatively.
     values[4] = new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "store", left: 1, right: 2 };
-    Expect.equal(this.choices.possible(values, 2, fuel), 15);
+    Expect.equal(this.choices.possible(values, 2, fuel, callbacks), 15);
+  }
+
+  @Test("a callback parameter keeps external choices alongside known internal calls")
+  callback() {
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "void", op: "method:View.write$.int", left: -1, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "parameter", left: -1, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "void", op: "finish", left: -1, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "0", left: -3, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "int", op: "argument", left: 3, right: -1 });
+    values.add(new CheckedValue { binary: BinaryOp.None, typeName: "void", op: "invoke:View.write$.int", left: -1, right: 4 });
+    let fuel = new List<int> {};
+    let callbacks = new List<string> {};
+    fuel.add(16);
+    callbacks.add("method:View.start$");
+    Expect.equal(this.choices.possible(values, 1, fuel, callbacks), 1);
+    callbacks.add("method:View.write$.int");
+    Expect.equal(this.choices.possible(values, 1, fuel, callbacks), 15);
   }
 }

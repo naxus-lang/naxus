@@ -43,16 +43,18 @@ class BodyEmitter {
   }
 
   generate(values: List<CheckedValue>, root: int, coverage: boolean, split: boolean, parts: List<string>, hosted: boolean): string {
-    return this.configured(values, root, coverage, split, parts, hosted, 1, false, ExternalPolicy.Default);
+    return this.configured(values, root, coverage, split, parts, hosted, 1, false, ExternalPolicy.Default, false);
   }
 
-  configured(values: List<CheckedValue>, root: int, coverage: boolean, split: boolean, parts: List<string>, hosted: boolean, workers: int, timed: boolean, policy: ExternalPolicy): string {
+  configured(values: List<CheckedValue>, root: int, coverage: boolean, split: boolean, parts: List<string>, hosted: boolean, workers: int, timed: boolean, policy: ExternalPolicy, callbacks: boolean): string {
     let borrowedReturns = new List<int> {};
     // A request owns returned strings until the response is complete.
     // Its callers cannot participate in the borrowed-return optimization.
     let request = root < 0;
     let independent = split;
     if (request) { independent = true; }
+    // Callers outside the instruction stream always receive owned results.
+    if (callbacks) { independent = true; }
     this.preparation.optimize(values, independent, borrowedReturns);
     // Decimal uses the immutable string ABI after overload resolution.
     let decimalRuntime = false;
@@ -137,6 +139,10 @@ class BodyEmitter {
     let slotParts = new List<string> {};
     let slotStart = 0;
     let methodSaved = 0;
+    let outerSaved = 0;
+    let outerSlots = "";
+    let outerRelease = "";
+    let outerUnwind = "";
     let entrySaved = 0;
     let frames = false;
     // Keep small functions scalar so LLVM can remove unused slots.
@@ -392,6 +398,7 @@ class BodyEmitter {
           let methodCleanup = frame.methodCleanup();
           let methodUnwind = frame.methodUnwind();
           let methodSlots = this.writer.joinPieces(slotParts, slotStart, slotParts.length());
+          if (outerSlots != "") { methodSlots = outerSlots + methodSlots; outerSlots = ""; }
           if (methodSaved > scalarSlots) {
             let size = methodSaved - scalarSlots;
             methodSlots = this.cleanup.textFrame(size) + methodSlots;
@@ -504,6 +511,32 @@ class BodyEmitter {
           frame.entrySlot(this.ends.storage(values, i));
           frame.entrySlot(name + " = alloca ptr store ptr null, ptr " + name + " ");
           if (scheduled == false) { if (localRx == false) { frame.entryRelease("call void @nx_rx_close(ptr " + name + ") "); } }
+        }
+        if (op == "closure:input") {
+          name = "%event";
+          outerSaved = methodSaved;
+          methodSaved = 0;
+          outerSlots = outerSlots + this.writer.joinPieces(slotParts, slotStart, slotParts.length());
+          slotStart = slotParts.length();
+          outerRelease = frame.methodCleanup();
+          outerUnwind = frame.methodUnwind();
+          frame.begin();
+        }
+        if (op == "closure:finish") {
+          let start = value.left;
+          let args = ", " + this.format.typeName(values[start].typeName, rows) + " %event";
+          let storage = this.writer.joinPieces(slotParts, slotStart, slotParts.length());
+          slotStart = slotParts.length();
+          if (methodSaved > scalarSlots) {
+            let count = methodSaved - scalarSlots;
+            storage = this.cleanup.textFrame(count) + storage;
+            let release = this.cleanup.releaseFrame(count);
+            frame.deferDrop(methodStart, release, release);
+          }
+          let body = this.functions.method(batchOutput, false, values, start, i, id, "void", operands, rows, dropFields, borrowedReturns, scheduled, frame.methodCleanup(), frame.methodUnwind(), request, false);
+          this.writer.writeMethod(methods, parts, split, false, i, "method:.observer." + id, "void", args, storage, body);
+          frame.resume(outerRelease, outerUnwind);
+          methodSaved = outerSaved;
         }
         if (op == "rx:input") {
           name = "%event";

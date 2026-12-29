@@ -340,6 +340,18 @@ class Layouts {
               if (kind == "List:string") {
                 let encoded = this.wireDefaults.encode(graph, binding.target, item.right, kind);
                 if (encoded == "") {
+                  // The decoder sees defaults before an omitted field is
+                  // materialized. Report the same bad element as a normal
+                  // list expression, even when the caller supplies a value.
+                  for (let p = nodes[item.right].right; p >= 0; p = nodes[p].left) {
+                    let entry = nodes[nodes[p].right];
+                    if (entry.kind == NodeKind.Arguments) {
+                      if (this.defaults.valid(graph, binding.target, entry.left, "string") == false) {
+                        this.diagnostics.error(graph, binding.target, tokens[entry.token].start, "wrong list element");
+                        return false;
+                      }
+                    }
+                  }
                   this.diagnostics.error(graph, binding.target, key.start, "expected string list initializer");
                   return false;
                 }

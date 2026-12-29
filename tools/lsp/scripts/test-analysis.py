@@ -193,9 +193,11 @@ def availability(sdk, root):
     app = project / "src/main.nx"
     # With a supplementary character before the injection, subtracting one
     # from the CLI column would give the wrong UTF-16 offset.
-    wide = CLI.replace("class App {\n", 'class App { note() { console.log("文𠮷"); } ')
-    denied = {CLI: (4, 31), wide: (3, 73)}
-    for source in (IMPORT, CLI, wide, API):
+    def wide(source):
+        return source.replace("class App {\n", 'class App { note(): string { return "文𠮷"; } ')
+
+    denied = {CLI: (4, 31), wide(CLI): (3, 75)}
+    for source in (IMPORT, CLI, API, wide(IMPORT), wide(CLI), wide(API)):
         app.write_text(source)
         check(sdk, app, denied.get(source))
         with session(binary, root) as client:
@@ -210,8 +212,11 @@ def availability(sdk, root):
                     assert not issues, issues
                 assert app.read_text() == source
             verify(source, 1)
-            if source == API:
-                for version, text in enumerate((CLI, API, IMPORT, CLI, API, wide, API), 2):
+            if source in (API, wide(API)):
+                edits = (CLI, API, IMPORT, CLI, API)
+                if source == wide(API):
+                    edits = tuple(map(wide, edits))
+                for version, text in enumerate(edits, 2):
                     verify(text, version)
         assert all(p["uri"] == app.as_uri() for p in client.notifications), client.notifications
 

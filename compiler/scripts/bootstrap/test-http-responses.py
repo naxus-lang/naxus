@@ -247,7 +247,13 @@ def reject_invalid(work, sdk):
     assert wire.read_text() != layout
     reject()
     wire.write_text(layout)
-    print("invalid HTTP arguments and reordered HttpWire rejected before generation")
+    rules = sdk / "packages/@naxus/http/http-response-rules.nx"
+    source = rules.read_text()
+    assert source.count("body.byteLength()") == 1
+    rules.write_text(source.replace("body.byteLength()", "body.byteLength(1)"))
+    reject()
+    rules.write_text(source)
+    print("invalid HTTP and byteLength arguments and reordered HttpWire rejected before generation")
 
 
 def mutate(work, sdk):
@@ -273,7 +279,8 @@ def mutate(work, sdk):
                          ("/api/custom?q=raw", 201, "text/example", b"q=raw")])
     print("package-only changes reached both listeners")
     # A stale or forged byte count must not reach either socket.
-    rules.write_text(source.replace("length: Http.byteLength(body)", "length: Http.byteLength(mime)"))
+    assert source.count("length: body.byteLength()") == 1
+    rules.write_text(source.replace("length: body.byteLength()", "length: mime.byteLength()"))
     for web in (False, True):
         with server(work / f"bad-length-{web}", sdk, False, web) as port:
             # An invalid failure frame is not a reason to retry indefinitely.

@@ -35,12 +35,17 @@ class HttpResponseRules {
   }
 
   prepare(value: HttpResponse, web: boolean, bare: boolean, redirect: boolean): HttpWire {
-    if (web) {
-      if (value.status < 200.0) { value = this.failure(); }
-    }
     let status = value.status;
     let body = value.body;
     let mime = value.contentType;
+    if (web) {
+      if (status < 200.0) {
+        let failed = this.failure();
+        status = failed.status;
+        body = failed.body;
+        mime = failed.contentType;
+      }
+    }
     if (mime == "") { mime = "text/plain"; }
     let reason = "OK";
     let hasLength = true;
@@ -66,9 +71,11 @@ class HttpResponseRules {
       reason = "Found";
       mime = "";
     }
+    let sendFields = false;
+    if (status < 500.0) { sendFields = true; }
     return new HttpWire {
       status: status, reason: reason, contentType: mime, body: body,
-      length: Http.byteLength(body), hasLength: hasLength, sendFields: status < 500.0
+      length: body.byteLength(), hasLength: hasLength, sendFields: sendFields
     };
   }
 }

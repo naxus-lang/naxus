@@ -242,6 +242,7 @@ class ServiceCalls {
     }
     if (ty == "string") {
       if (key == "length") { if (count == 0) { return this.ir.one(out, "int", "text_length", receiver); } }
+      if (key == "byteLength") { if (count == 0) { return this.ir.one(out, "int", "byte_length", receiver); } }
       if (key == "substring") {
         if (count != 2) { return -1; }
         if (out[first].typeName != "int") { return -1; }

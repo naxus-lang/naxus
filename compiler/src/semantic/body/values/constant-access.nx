@@ -41,10 +41,33 @@ object ConstantAccess {
     return scope.bind(syntax.word(nodes, this.index), slot);
   }
 
+  // Both reads and writes resolve the qualifier after local shadowing.
+  qualified(nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable,
+      members: List<Member>, writing: boolean): int {
+    let base = nodes[this.index].left;
+    if (nodes[base].kind != NodeKind.Atom) { return -2; }
+    let receiver = syntax.word(nodes, base);
+    if (scope.lookup(receiver) != -1) { return -2; }
+    if (table.member(members, "layout:namespace", receiver) < 0) { return -2; }
+    let name = syntax.word(nodes, this.index);
+    let entry = table.member(members, "constant-string:" + receiver, name);
+    if (entry < 0) {
+      if (table.member(members, "namespace:" + receiver, name) < 0) {
+        return syntax.fail(nodes, this.index, "unknown namespace constant " + receiver + "." + name);
+      }
+      entry = -2;
+    }
+    if (writing) { return syntax.fail(nodes, this.index, "cannot reassign namespace constant " + receiver + "." + name); }
+    return entry;
+  }
+
   read(nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable,
       members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
     let index = this.index;
     let base = nodes[index].left;
+    let entry = this.qualified(nodes, syntax, scope, table, members, false);
+    if (entry == -1) { return -1; }
+    if (entry >= 0) { return ops.atom(TokenKind.StringLiteral, members[entry].typeName, "", scope, out); }
     let path = this.path(base, nodes, syntax, scope, table, members, out);
     if (path == "") {
       if (nodes[base].kind == NodeKind.Field) {

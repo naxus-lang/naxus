@@ -182,12 +182,10 @@ class ObjectFields {
           let isClass = tag == NodeKind.Class;
           if (tag == NodeKind.Object) { isClass = true; }
           if (isClass) {
-            if (kind != "IoStatus") {
-              kind = "Object:" + kind;
-              fields.add(new Member { owner: "service:field", name: "", typeName: kind, position: edge.target });
-              dependencies.add(fields.length() - 1);
-              supported = true;
-            }
+            kind = "Object:" + kind;
+            fields.add(new Member { owner: "service:field", name: "", typeName: kind, position: edge.target });
+            dependencies.add(fields.length() - 1);
+            supported = true;
           }
         }
       }
@@ -199,19 +197,6 @@ class ObjectFields {
           let handle = this.bindings.field(graph, id, kind, fields);
           if (handle != "") { return handle; }
           if (graph.errorCount() > 0) { return ""; }
-        }
-      }
-    }
-    if (kind == "IoStatus") {
-      for (let j = graph.firstImport(id); j >= 0; j = graph.nextImport(j)) {
-        let edge = graph.edge(j);
-        if (graph.declaration(edge.declaration).name == kind) {
-          if (graph.path(edge.target).endsWith("/@naxus/io/io-status.nx")) {
-            kind = "Object:" + kind;
-            supported = true;
-            fields.add(new Member { owner: "service:field", name: "", typeName: kind, position: edge.target });
-            dependencies.add(fields.length() - 1);
-          }
         }
       }
     }

@@ -115,6 +115,21 @@ def verify(sdk, chrome, work, server):
         run(chrome, server, work, profile, 'search')
     run(chrome, server, work, 'debug', 'missing', 'Missing element #total', '')
     run(chrome, server, work, 'debug', 'wrong-type', 'Expected input #query', '')
+    (work / 'labels.nx').write_text('namespace Labels { const City = "京都"; }')
+    (work / 'main.nx').write_text('''import { Browser } from "@naxus/browser/browser";
+    import { Labels } from "./labels.nx";
+    class App {
+      constructor(private browser: Browser) {}
+      run() {
+        let city = Labels.City;
+        this.browser.setText("total", city);
+        return 0.0;
+      }
+    }''')
+    for profile, flags in PROFILES:
+        cli(sdk, work, 'build', *flags)
+        run(chrome, server, work, profile, 'namespace string', action=
+            'if (total.textContent !== "京都") throw Error(total.textContent);')
     # Two registrations of the same method use the same JS function identity.
     # The method is reachable only through the event and retains its DI state.
     (work / 'counter.nx').write_text('''class Counter {

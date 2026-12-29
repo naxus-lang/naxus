@@ -5,14 +5,14 @@ import { Member } from '../body/member.nx';
 import { ConstantSyntax } from './constant-syntax.nx';
 import { ConstantFields } from './constant-fields.nx';
 
-// Resolve the two constructor shapes in ADR 0031. All names and field types
-// come from imports, type parameters and the return expression.
+// Keep literal values separate from the compile-time records of ADR 0031.
 class NamespaceConstants {
   constructor(private syntax: ConstantSyntax, private fields: ConstantFields, private diagnostics: Diagnostics) {}
 
   collect(g: SourceGraph, file: int, namespace: string, members: List<Member>): boolean {
     let decl = g.nodeAt(file, g.declarationRoot(file));
     members.add(new Member { owner: "layout:constants", name: "", typeName: "", position: file });
+    members.add(new Member { owner: "layout:namespace", name: namespace, typeName: "", position: file });
     for (let p = decl.left; p >= 0; p = g.nodeAt(file, p).left) {
       let item = g.nodeAt(file, p).right;
       let node = g.nodeAt(file, item);
@@ -28,24 +28,27 @@ class NamespaceConstants {
             }
           }
         }
-        let valid = false;
-        let f = this.syntax.namespaceFile(g, file, node.left);
-        if (f >= 0) {
-          let method = this.syntax.method(g, f, g.wordAt(file, node.left));
-          if (method >= 0) {
-            if (this.expand(g, file, node.left, f, method, path, members)) {
-              members.add(new Member { owner: "namespace:" + namespace, name: key, typeName: path, position: file });
-              valid = true;
-            }
+        if (this.syntax.literal(g, file, node.left) == "string") {
+          // Keep the token intact for the same decoding as a local literal.
+          members.add(new Member { owner: "constant-string:" + namespace, name: key, typeName: g.wordAt(file, node.left), position: file });
+        } else {
+          if (this.record(g, file, node.left, path, members) == false) {
+            this.diagnostics.error(g, file, start, "invalid namespace constant " + path);
+            return false;
           }
-        }
-        if (valid == false) {
-          this.diagnostics.error(g, file, start, "invalid namespace constant " + path);
-          return false;
+          members.add(new Member { owner: "namespace:" + namespace, name: key, typeName: path, position: file });
         }
       }
     }
     return true;
+  }
+
+  record(g: SourceGraph, file: int, call: int, path: string, members: List<Member>): boolean {
+    let f = this.syntax.namespaceFile(g, file, call);
+    if (f < 0) { return false; }
+    let method = this.syntax.method(g, f, g.wordAt(file, call));
+    if (method < 0) { return false; }
+    return this.expand(g, file, call, f, method, path, members);
   }
 
   expand(g: SourceGraph, source: int, call: int, f: int, method: int, path: string, members: List<Member>): boolean {

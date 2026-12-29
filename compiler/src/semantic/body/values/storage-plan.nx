@@ -11,6 +11,7 @@ import { LocalScope } from '../local-scope.nx';
 import { MemberTable } from '../member-table.nx';
 import { Member } from '../member.nx';
 import { Assignment } from './assignment.nx';
+import { ConstantAccess } from './constant-access.nx';
 import { CollectionAccess } from './collection-access.nx';
 import { StorageAddress } from './storage-address.nx';
 
@@ -85,7 +86,13 @@ object StoragePlan {
       frame.saveSecond(assignment.local(scope, nodes, syntax, out));
     }
     if (target.kind == NodeKind.Field) {
-      if (value < 0) { return this.request.expr(target.left); }
+      if (value < 0) {
+        if (table.member(members, "layout:constants", "") >= 0) {
+          let constant = new ConstantAccess { index: left };
+          if (constant.qualified(nodes, syntax, scope, table, members, true) == -1) { return this.request.done(-1); }
+        }
+        return this.request.expr(target.left);
+      }
       if (frame.first() < 0) {
         frame.saveFirst(value);
         if (out[value].typeName.startsWith("Object:") == false) { return this.request.next(EvaluationAction.WriteAddress, left, -1); }

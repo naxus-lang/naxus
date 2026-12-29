@@ -152,6 +152,22 @@ def check(work, sdk):
     reject(program("let v = Fields.count<Color>();", "import { Color } from './color.nx';"), "concrete struct")
     reject(program("let v = Fields.map<Group>(Field.index);", "import { Group } from './group.nx';"), "unsupported Fields.map")
 
+    errors = work / "errors.nx"
+    names = "import { Errors } from './errors.nx';\nimport { Labels } from './labels.nx';"
+    errors.write_text('namespace Errors { const Missing = "項目なし"; const Empty = ""; }')
+    (work / "labels.nx").write_text('namespace Labels { const Missing = "未登録"; }')
+    execute("strings", program("""
+        let a = Errors.Missing;
+        let b: string = Labels.Missing;
+        console.log(a, b, "[" + Errors.Empty + "]");
+    """, names), "項目なし\n未登録\n[]\n")
+    reject(program("console.log(Errors.Unknown);", names), "unknown namespace constant Errors.Unknown")
+    reject(program('Errors.Missing = "x";', names), "cannot reassign namespace constant Errors.Missing")
+    errors.write_text('namespace Errors { const Missing = "x"; const Missing = "y"; }')
+    reject(program("console.log(Errors.Missing);", names), "duplicate namespace member")
+    errors.write_text('namespace Errors { const Missing = make(); }')
+    reject(program("console.log(Errors.Missing);", names), "invalid namespace constant")
+
     shutil.copytree(ROOT / "examples/pg/schema", work / "schema")
     original = (work / "schema/tables.nx").read_text()
     (work / "more.nx").write_text(original.replace("Tables", "More").replace('"users"', '"people"'))

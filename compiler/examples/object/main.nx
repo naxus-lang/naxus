@@ -10,8 +10,8 @@ class App {
     let c = this.factory.make("draft");
     c.add(2.0).add(3.0).rename("final");
     console.log(c.name());
-    let t = new Tally { counter: c, origin: new Point { x: 1.0, y: 0.0 }, scorer: this.scorer };
+    let t = new Tally { counter: c, origin: new Point { x: 1.0, y: 0.0 } };
     t.bump().bump();
-    return t.score();
+    return this.scorer.score(t);
   }
 }

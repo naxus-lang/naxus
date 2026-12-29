@@ -111,7 +111,6 @@ object MemberTable {
     if (this.bits(kind) > 0) { return true; }
     if (kind == "f32") { return true; }
     if (kind == "double") { return true; }
-    if (kind == "Object:IoStatus") { return true; }
     if (kind == "boolean") { return true; }
     if (this.member(members, "layout:tag", kind) >= 0) { return true; }
     return kind.startsWith("Array:u8:");
@@ -239,9 +238,7 @@ object MemberTable {
     for (let i = 0; i < members.length(); i = i + 1) {
       if (members[i].owner == kind) {
         if (members[i].typeName.startsWith("List:")) { return false; }
-        if (members[i].typeName.startsWith("Object:")) {
-          if (members[i].typeName != "Object:IoStatus") { return false; }
-        }
+        if (members[i].typeName.startsWith("Object:")) { return false; }
       }
     }
     return true;

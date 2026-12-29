@@ -29,36 +29,40 @@ class ScopeDependencies {
 
   check(graph: SourceGraph): boolean {
     let scopes = new List<string> {};
-    let found = false;
     for (let i = 0; i < graph.size(); i = i + 1) {
-      let kind = this.scope(graph, i);
-      if (kind != "") { found = true; }
-      scopes.add(kind);
+      scopes.add(this.scope(graph, i));
     }
-    if (found == false) { return true; }
+    // Even an unscoped application must validate the provider declaration.
+    // Walk class members only, without copying every method body.
     for (let file = 0; file < graph.size(); file = file + 1) {
-      let source = graph.source(file);
-      let tokens = graph.tokens(file);
-      let nodes = graph.nodes(file);
-      let root = nodes.length() - 1;
-      if (nodes[root].kind == NodeKind.File) { root = nodes[root].right; }
-      if (nodes[root].kind == NodeKind.Decorated) { root = nodes[root].right; }
-      if (nodes[root].kind == NodeKind.Class) {
-        for (let i = 0; i < nodes.length(); i = i + 1) {
-          if (nodes[i].kind == NodeKind.Constructor) {
-            for (let p = nodes[i].left; p >= 0; p = nodes[p].left) {
-              let param = nodes[nodes[p].right];
-              let name = this.handlers.word(source, tokens, nodes[param.left]);
+      let root = graph.declarationRoot(file);
+      if (graph.nodeAt(file, root).kind == NodeKind.Decorated) { root = graph.nodeAt(file, root).right; }
+      let decl = graph.nodeAt(file, root);
+      if (decl.kind == NodeKind.Class) {
+        for (let i = decl.left; i >= 0; i = graph.nodeAt(file, i).left) {
+          let ctor = graph.nodeAt(file, graph.nodeAt(file, i).right);
+          if (ctor.kind == NodeKind.Constructor) {
+            for (let p = ctor.left; p >= 0; p = graph.nodeAt(file, p).left) {
+              let arg = graph.nodeAt(file, p).right;
+              let param = graph.nodeAt(file, arg);
+              let ty = graph.tokenAt(file, graph.nodeAt(file, param.left).token);
+              let name = graph.source(file).substring(ty.start, ty.end);
               let target = this.handlers.target(graph, file, name);
               if (target >= 0) {
+                let provider = graph.nodeAt(target, graph.declarationRoot(target));
+                if (provider.kind == NodeKind.Decorated) { provider = graph.nodeAt(target, provider.right); }
+                if (provider.kind == NodeKind.Object) {
+                  this.diagnostics.range(graph, file, ty.start, ty.end, "object " + name + " は DI で注入できません。new で生成してください");
+                  return false;
+                }
                 if (scopes[target] != "") {
                   if (scopes[target] != scopes[file]) {
-                    let owner = this.handlers.word(source, tokens, nodes[root]);
+                    let owner = graph.wordAt(file, root);
                     let kind = scopes[file];
                     if (kind == "") { kind = "アプリ共有"; }
-                    let key = this.handlers.word(source, tokens, param);
+                    let key = graph.wordAt(file, arg);
                     let message = "DI スコープ違反: " + owner + " (" + kind + ") → " + name + " (" + scopes[target] + ")。コンストラクタ引数 `" + key + "` は同じスコープまたは親のインスタンスだけを保持できます";
-                    this.diagnostics.error(graph, file, tokens[param.token].start, message);
+                    this.diagnostics.error(graph, file, graph.tokenAt(file, param.token).start, message);
                     return false;
                   }
                 }

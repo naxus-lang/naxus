@@ -11,13 +11,13 @@ class Files {
   constructor(private status: IoStatus) {}
 
   openRead(path: string): FileReader {
-    let reader = new FileReader { handle: nx_io_open_read(path), status: this.status };
+    let reader = new FileReader { handle: nx_io_open_read(path) };
     reader.check("openRead");
     return reader;
   }
 
   openWrite(path: string): FileWriter {
-    let writer = new FileWriter { handle: nx_io_open_write(path), status: this.status };
+    let writer = new FileWriter { handle: nx_io_open_write(path) };
     writer.check("openWrite");
     return writer;
   }
@@ -27,7 +27,7 @@ class Files {
   }
 
   openText(path: string, encoding: TextEncoding): TextReader {
-    let reader = new TextReader { handle: nx_io_open_text(path, this.status.encoding(encoding)), status: this.status };
+    let reader = new TextReader { handle: nx_io_open_text(path, this.status.encoding(encoding)) };
     reader.check("openText");
     return reader;
   }
@@ -48,7 +48,7 @@ class Files {
   }
 
   writeText(path: string, text: string, encoding: TextEncoding): void {
-    let op = new FileOperation { handle: nx_io_write_text(path, text, this.status.encoding(encoding), false), status: this.status };
+    let op = new FileOperation { handle: nx_io_write_text(path, text, this.status.encoding(encoding), false) };
     op.check("writeText");
   }
 
@@ -57,17 +57,17 @@ class Files {
   }
 
   replaceText(path: string, text: string, encoding: TextEncoding): void {
-    let op = new FileOperation { handle: nx_io_write_text(path, text, this.status.encoding(encoding), true), status: this.status };
+    let op = new FileOperation { handle: nx_io_write_text(path, text, this.status.encoding(encoding), true) };
     op.check("replaceText");
   }
 
   createDirectory(path: string): void {
-    let op = new FileOperation { handle: nx_io_mkdir(path), status: this.status };
+    let op = new FileOperation { handle: nx_io_mkdir(path) };
     op.check("createDirectory");
   }
 
   list(path: string): List<DirectoryEntry> {
-    let op = new FileOperation { handle: nx_io_list(path), status: this.status };
+    let op = new FileOperation { handle: nx_io_list(path) };
     op.check("list");
     return op.entries();
   }

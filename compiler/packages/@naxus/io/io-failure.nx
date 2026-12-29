@@ -1,0 +1,20 @@
+import { IoError } from './io-error.nx';
+import { IoErrorKind } from './io-error-kind.nx';
+
+object IoFailure {
+  private code: int;
+
+  kind(): IoErrorKind {
+    if (this.code == 1) { return IoErrorKind.NotFound; }
+    if (this.code == 2) { return IoErrorKind.AlreadyExists; }
+    if (this.code == 3) { return IoErrorKind.PermissionDenied; }
+    if (this.code == 4) { return IoErrorKind.InvalidPath; }
+    if (this.code == 5) { return IoErrorKind.Closed; }
+    if (this.code == 6) { return IoErrorKind.Encoding; }
+    return IoErrorKind.Other;
+  }
+
+  raise(operation: string, path: string, osCode: int): void {
+    throw new IoError { operation: operation, path: path, kind: this.kind(), osCode: osCode };
+  }
+}

@@ -1,5 +1,7 @@
+import { Tally } from './tally.nx';
+
 class Scorer {
-  weight(n: double) {
-    return n * 2.0;
+  score(tally: Tally) {
+    return tally.total() * 2.0 + tally.offset();
   }
 }

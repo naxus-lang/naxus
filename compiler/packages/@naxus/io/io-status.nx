@@ -1,4 +1,4 @@
-import { IoError } from './io-error.nx';
+import { IoFailure } from './io-failure.nx';
 import { IoErrorKind } from './io-error-kind.nx';
 import { TextEncoding } from './text-encoding.nx';
 
@@ -13,16 +13,12 @@ class IoStatus {
   }
 
   kind(code: int): IoErrorKind {
-    if (code == 1) { return IoErrorKind.NotFound; }
-    if (code == 2) { return IoErrorKind.AlreadyExists; }
-    if (code == 3) { return IoErrorKind.PermissionDenied; }
-    if (code == 4) { return IoErrorKind.InvalidPath; }
-    if (code == 5) { return IoErrorKind.Closed; }
-    if (code == 6) { return IoErrorKind.Encoding; }
-    return IoErrorKind.Other;
+    let failure = new IoFailure { code: code };
+    return failure.kind();
   }
 
   fail(operation: string, path: string, code: int, osCode: int): void {
-    throw new IoError { operation: operation, path: path, kind: this.kind(code), osCode: osCode };
+    let failure = new IoFailure { code: code };
+    failure.raise(operation, path, osCode);
   }
 }

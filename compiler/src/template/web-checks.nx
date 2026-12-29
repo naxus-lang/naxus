@@ -1,0 +1,112 @@
+import { UiRole } from './ui-role.nx';
+import { UiNode } from './ui-node.nx';
+import { WebPart } from './web-part.nx';
+import { ViewPlan } from './view-plan.nx';
+import { TemplateTree } from './template-tree.nx';
+
+// Names, declared types and directive contracts have already been checked
+// against the selected schema. Only the DOM projection owns these operations.
+class WebChecks {
+  checkTwoWay(n: UiNode): string {
+    if (n.input >= 0) { return "channel"; }
+    return "nxInput";
+  }
+
+  checkEvent(name: string): string {
+    if (name == "submit") { return "submit"; }
+    return "nxListen";
+  }
+
+  checkProperty(name: string): string {
+    if (name == "storeForm") { return "nxConnect"; }
+    if (name == "formGroup") { return "nxGroup"; }
+    if (name == "formControl") { return "nxControl"; }
+    if (name == "routerLink") { return "nxLink"; }
+    if (name == "routerParams") { return "params"; }
+    return "nxProperty";
+  }
+
+  checkFixed(name: string): string {
+    if (name == "formControlName") { return "nxControl"; }
+    return "fixed";
+  }
+
+  operation(n: UiNode, name: string): string {
+    match (n.role) {
+      .Child => { return "child"; }
+      .Heading => { return "element"; }
+      .Paragraph => { return "element"; }
+      .List => { return "element"; }
+      .Item => { return "element"; }
+      .TextInput => { return "element"; }
+      .Label => { return "element"; }
+      .Button => { return "element"; }
+      .Element => { return "element"; }
+      .Outlet => { return "outlet"; }
+      .Output => { return "output"; }
+      .Input => { return "input"; }
+      .TwoWay => { return this.checkTwoWay(n); }
+      .Commit => { return "commit"; }
+      .Edit => { return "nxListen"; }
+      .Activate => { return "nxListen"; }
+      .WriteValue => { return "writeValue"; }
+      .Event => { return this.checkEvent(name); }
+      .Property => { return this.checkProperty(name); }
+      .Fixed => { return this.checkFixed(name); }
+      .Attribute => { return "nxAttribute"; }
+      .Reference => { return "reference"; }
+      .Literal => { return "literal"; }
+      .Text => { return "nxText"; }
+      .If => { return "nxBranch"; }
+      .Else => { return "else"; }
+      .For => { return "nxRepeat"; }
+      .Empty => { return "empty"; }
+      .Track => { return "track"; }
+      .Unknown => { return ""; }
+    }
+  }
+
+  form(tree: TemplateTree, owner: int): int {
+    for (let k = owner; k >= 0; k = tree.part(k).owner) {
+      if (tree.part(k).kind == "element") { if (tree.name(k) == "form") { return k; } }
+    }
+    return -1;
+  }
+
+  check(tree: TemplateTree, plan: ViewPlan, at: int): boolean {
+    let n = plan.node(at);
+    let name = plan.htmlPart(at).name;
+    let op = this.operation(n, name);
+    let pair = -1;
+    if (op == "writeValue") {
+      pair = tree.attribute(n.owner, "event", "valueChange");
+      op = "nxProperty";
+      if (pair >= 0) { op = "nxInput"; }
+    }
+    if (op == "nxLink") { pair = tree.attribute(n.owner, "property", "routerParams"); }
+    if (op == "nxGroup") { pair = tree.attribute(n.owner, "event", "submit"); }
+    if (op == "nxConnect") {
+      pair = tree.attribute(n.owner, "property", "formGroup");
+      if (pair < 0) { return tree.fail(n.key, "expected formGroup"); }
+    }
+    if (op == "nxControl") {
+      if (n.role == UiRole.Fixed) {
+        pair = this.form(tree, n.owner);
+        if (pair < 0) { return tree.fail(n.key, "expected enclosing form"); }
+      }
+    }
+    if (pair >= 0) { pair = at - n.index + pair; }
+    if (op == "") { return tree.fail(n.key, "unsupported Web binding: " + name); }
+    if (op == "outlet") {
+      if (n.child != -1) { return tree.fail(n.key, "reserved router-outlet"); }
+      if (plan.host() != n.file) { return tree.fail(n.key, "router-outlet requires routes on root"); }
+      if (plan.hasOutlet()) { return tree.fail(n.key, "duplicate router-outlet"); }
+      if (n.lifetime >= 0) { return tree.fail(n.key, "expected fixed router-outlet"); }
+      plan.display(at);
+    }
+    let numbered = false;
+    if (op == "element") { numbered = "|input|form|button|".contains("|" + name + "|"); }
+    plan.projectWeb(new WebPart { operation: op, pair: pair, eventType: tree.eventType(n.index), numbered: numbered });
+    return true;
+  }
+}

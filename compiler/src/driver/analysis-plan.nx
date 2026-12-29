@@ -7,4 +7,6 @@ struct AnalysisPlan {
   attribute: int;
   stop: AnalysisStop;
   javascript: boolean;
+  // Explicit check --ssr-source requests only the initial HTML source.
+  ssrSource: boolean;
 }

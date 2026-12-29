@@ -1,0 +1,33 @@
+// Meaning of a checked template node. Targets decide how to handle each role.
+enum UiRole {
+  Child;
+  Heading;
+  Paragraph;
+  List;
+  Item;
+  TextInput;
+  Label;
+  Button;
+  Element;
+  Outlet;
+  Output;
+  TwoWay;
+  Input;
+  Commit;
+  Edit;
+  Activate;
+  WriteValue;
+  Event;
+  Property;
+  Fixed;
+  Attribute;
+  Reference;
+  Literal;
+  Text;
+  If;
+  Else;
+  For;
+  Empty;
+  Track;
+  Unknown;
+}

@@ -1,3 +1,4 @@
+import { DesktopStep } from './desktop-step.nx';
 import { DesktopMethods } from './desktop-methods.nx';
 import { DesktopViews } from './desktop-views.nx';
 import { DesktopSymbols } from './desktop-symbols.nx';
@@ -81,32 +82,29 @@ class DesktopEmitter {
 
   // Bind the attributes of this particular use. Changes are coalesced within
   // that child only, even if siblings expose identically named fields.
-  child(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>, index: int, fields: string): string {
+  child(p: ViewPlan, v: List<CheckedValue>, steps: List<DesktopStep>, index: int, fields: string): string {
     let host = p.node(index);
     let file = host.child;
     let id = this.sym.id(file);
     let attach = "call void @ui_attach(ptr %c, i32 " + id + ") " + fields;
     let inputs = "";
     let changed = "false";
-    for (let i = index + 1; i < p.length(); i = i + 1) {
+    for (let i = index + 1; i < index - host.index + host.after; i = i + 1) {
       let n = p.node(i);
       if (n.file == host.file) {
         if (n.owner == host.index) {
-          if (n.role == "input") {
-            let from = this.views.field(v, p, i);
-            let to = this.sym.field(v, p, file, p.binding(n.input).name);
-            if (from < 0) { return this.views.fail(g, p, i); }
-            if (to < 0) { return this.views.fail(g, p, i); }
+          let step = steps[i];
+          if (step.action == "input") {
+            let from = step.slot;
+            let to = step.target;
             let seq = this.sym.id(i);
             inputs = inputs + "%input" + seq + " = call i1 @ui_input(ptr %c, i32 " + id + ", i32 " + this.sym.id(to) + ", i32 " + this.sym.id(from) + ") ";
             inputs = inputs + "%change" + seq + " = or i1 " + changed + ", %input" + seq + " ";
             changed = "%change" + seq;
           }
-          if (n.role == "output") {
-            let handler = this.views.handler(v, p, i);
-            let slot = this.sym.field(v, p, file, p.binding(n.output).name);
-            if (handler < 0) { return this.views.fail(g, p, i); }
-            if (slot < 0) { return this.views.fail(g, p, i); }
+          if (step.action == "output") {
+            let handler = step.slot;
+            let slot = step.target;
             attach = attach + "call void @ui_bind_output(ptr %c, i32 " + id + ", i32 " + this.sym.id(host.file) + ", i32 " + this.sym.id(slot) + ", ptr @m" + this.sym.id(handler) + ") ";
           }
         }
@@ -127,26 +125,18 @@ class DesktopEmitter {
     return "";
   }
 
-  emit(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>, result: int): string {
+  emit(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>, steps: List<DesktopStep>, rules: List<int>): string {
     let data = new List<string> {};
     let code = this.declarations();
     let root = p.entry();
     let mount = "";
-    let state = -1;
-    let last = -1;
     for (let i = 0; i < v.length(); i = i + 1) {
       if (v[i].op.startsWith("method:")) {
-        if (v[i].left >= 0) { return this.fail(g, "shared method body"); }
         let body = this.methods.emit(v, p, i, data);
         if (body == "") { return this.fail(g, v[i].op); }
         code = code + body;
       }
-      if (v[i].op == "finish") { last = i; }
     }
-    if (last < 0) { return this.fail(g, "entry"); }
-    if (result != last + 3) { return this.fail(g, "entry: expected mount followed by return 0.0"); }
-    if (v[result - 1].op != "invoke:DesktopApplication.mount$") { return this.fail(g, "entry"); }
-    if (v[result].op != "0.0") { return this.fail(g, "exit value"); }
     let attach = "";
     let detach = "";
     let clearRoot = "";
@@ -154,8 +144,7 @@ class DesktopEmitter {
     for (let i = 0; i < p.count(); i = i + 1) {
       let item = p.item(i);
       if (item.component) {
-        if (p.enabled(item.file) == false) { return this.fail(g, "unmounted component"); }
-        let render = this.views.render(g, p, v, item.file, data);
+        let render = this.views.render(p, steps, rules, item.file, data);
         if (render == "") { return ""; }
         code = code + render;
         if (item.file == root) {
@@ -167,11 +156,6 @@ class DesktopEmitter {
       } else {
         let fields = this.fields(v, item.name, data);
         if (fields == "") { return this.fail(g, "initializer in " + item.name); }
-        if (g.isState(item.file) == false) { return this.fail(g, "service"); }
-        if (state >= 0) { return this.fail(g, "multiple stores"); }
-        if (item.scope < 0) { return this.fail(g, "unscoped store"); }
-        if (item.scope != p.item(p.find(root)).scope) { return this.fail(g, "nested store scope"); }
-        state = item.file;
         mount = fields + this.projections(v, p);
       }
     }
@@ -180,11 +164,11 @@ class DesktopEmitter {
     let inputs = "";
     for (let i = 0; i < p.length(); i = i + 1) {
       let n = p.node(i);
-      if (n.role == "child") {
+      if (steps[i].action == "child") {
         let item = p.item(p.find(n.child));
         let fields = this.fields(v, item.name, data);
         if (fields == "") { return this.fail(g, "initializer in " + item.name); }
-        let body = this.child(g, p, v, i, fields);
+        let body = this.child(p, v, steps, i, fields);
         if (body == "") { return ""; }
         code = code + body;
         // Match Web creation in template order and teardown in reverse.
@@ -193,9 +177,8 @@ class DesktopEmitter {
         detach = "call void @detach" + id + "(ptr %c, ptr %arg) " + detach;
         inputs = inputs + "call void @inputs" + id + "(ptr %c) ";
       }
-      if ("|edit|activate|".contains("|" + n.role + "|")) {
-        let handler = this.views.handler(v, p, i);
-        if (handler < 0) { return this.views.fail(g, p, i); }
+      if (steps[i].action == "event") {
+        let handler = steps[i].slot;
         let target = "@m" + this.sym.id(handler);
         let id = this.sym.id(i);
         cases = cases + "i32 " + id + ", label %e" + id + " ";

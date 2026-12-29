@@ -1,5 +1,5 @@
+import { UiRole } from './ui-role.nx';
 import { CssRule } from './css-rule.nx';
-import { BrowserTypes } from './browser-types.nx';
 import { WebPart } from './web-part.nx';
 import { HtmlPart } from './html-part.nx';
 import { UiNode } from './ui-node.nx';
@@ -26,6 +26,22 @@ object ViewPlan {
   private types: List<ViewType>;
   private bindings: List<ViewBinding>;
   private nodes: List<UiNode>;
+  private starts: List<int>;
+  // Optional offsets into the server projection. The JS claim and initial
+  // HTML use precisely the same set of components, even for mixed routes.
+  private initial: List<int>;
+  startInitial(file: int, offset: int): void {
+    let k = this.find(file);
+    for (; this.initial.length() <= k; ) { this.initial.add(-1); }
+    this.initial[k] = offset;
+  }
+  initialBase(file: int): int {
+    if (this.initial.length() == 0) { return -1; }
+    let k = this.find(file);
+    if (k < 0) { return -1; }
+    if (k >= this.initial.length()) { return -1; }
+    return this.initial[k];
+  }
   private placements: List<int>;
   private markup: List<HtmlPart>;
   private web: List<WebPart>;
@@ -38,8 +54,9 @@ object ViewPlan {
   configure(file: int, node: int): void { this.shell = file; this.table = node; }
   host(): int { return this.shell; }
   routes(): int { return this.table; }
-  hasOutlet(): boolean { return this.outlet == 1; }
-  display(): void { this.outlet = 1; }
+  hasOutlet(): boolean { return this.outlet > 0; }
+  display(index: int): void { this.outlet = index + 1; }
+  displayIndex(): int { return this.outlet - 1; }
 
   declare(item: ViewType): void { this.types.add(item); }
   count(): int { return this.types.length(); }
@@ -105,44 +122,69 @@ object ViewPlan {
       start: n.value, first: n.first, limit: n.limit };
   }
 
-  save(f: int, tree: TemplateTree, children: List<int>, browser: BrowserTypes, web: boolean): void {
-    let base = this.nodes.length();
-    let cursor = 0;
-    for (let i = 0; i < tree.count(); i = i + 1) {
-      let p = tree.part(i);
-      let first = this.uses.length();
-      let handler = -1;
-      for (let more = cursor < tree.useCount(); more; ) {
-        let u = tree.use(cursor);
-        more = false;
-        if (u.part == i) {
-          if (u.kind == "call") { handler = this.uses.length(); }
-          this.uses.add(u);
-          cursor = cursor + 1;
-          more = cursor < tree.useCount();
-        }
-      }
-      let name = tree.name(i);
-      let lifetime = -1;
-      let target = -1;
-      let tag = "";
-      if (p.owner >= 0) {
-        let parent = this.nodes[base + p.owner];
-        lifetime = parent.lifetime;
-        if ("|if|else|for|empty|".contains("|" + parent.role + "|")) { lifetime = p.owner; }
-        target = parent.child;
-        tag = this.markup[base + p.owner].name;
-      }
-      let role = tree.role(i, name, tag, children[i], target);
-      if (children[i] >= 0) { this.placements.add(base + i); }
-      this.nodes.add(new UiNode { file: f, html: tree.id(), index: i, owner: p.owner, lifetime: lifetime,
-        after: p.after, alternate: p.alternate, track: p.track,
-        child: children[i], role: role, input: p.input, output: p.output, start: p.start, end: p.end,
-        key: p.key, keyEnd: p.keyEnd, value: p.value, valueEnd: p.valueEnd,
-        first: first, limit: this.uses.length(), handler: handler });
-      this.markup.add(new HtmlPart { kind: p.kind, name: name, value: tree.value(i) });
-      if (web) { this.web.add(browser.lower(tree, i, name, target)); }
+  base(file: int): int {
+    let k = this.find(file);
+    if (k < 0) { return this.length(); }
+    if (k >= this.starts.length()) { return this.length(); }
+    return this.starts[k];
+  }
+  end(file: int): int {
+    let k = this.find(file);
+    if (k < 0) { return this.length(); }
+    if (k + 1 >= this.starts.length()) { return this.length(); }
+    return this.starts[k + 1];
+  }
+  // Only earlier siblings of the same definition in this template count.
+  repeated(i: int): boolean {
+    let n = this.nodes[i];
+    for (let j = 0; j < this.placements.length(); j = j + 1) {
+      let at = this.placements[j];
+      if (at >= i) { return false; }
+      if (at >= i - n.index) { if (this.nodes[at].child == n.child) { return true; } }
     }
+    return false;
+  }
+
+  projectWeb(part: WebPart): void { this.web.add(part); }
+  begin(): void { this.starts.add(this.nodes.length()); }
+  record(f: int, tree: TemplateTree, i: int, child: int, cursor: int): int {
+    let base = this.nodes.length() - i;
+    let p = tree.part(i);
+    let first = this.uses.length();
+    let handler = -1;
+    for (let more = cursor < tree.useCount(); more; ) {
+      let u = tree.use(cursor);
+      more = false;
+      if (u.part == i) {
+        if (u.kind == "call") { handler = this.uses.length(); }
+        this.uses.add(u);
+        cursor = cursor + 1;
+        more = cursor < tree.useCount();
+      }
+    }
+    let name = tree.name(i);
+    let lifetime = -1;
+    let target = -1;
+    let tag = "";
+    if (p.owner >= 0) {
+      let parent = this.nodes[base + p.owner];
+      lifetime = parent.lifetime;
+      if (parent.role == UiRole.If) { lifetime = p.owner; }
+      if (parent.role == UiRole.Else) { lifetime = p.owner; }
+      if (parent.role == UiRole.For) { lifetime = p.owner; }
+      if (parent.role == UiRole.Empty) { lifetime = p.owner; }
+      target = parent.child;
+      tag = this.markup[base + p.owner].name;
+    }
+    let role = tree.role(i, name, tag, child, target);
+    if (child >= 0) { this.placements.add(base + i); }
+    this.nodes.add(new UiNode { file: f, html: tree.id(), index: i, owner: p.owner, lifetime: lifetime,
+      after: p.after, alternate: p.alternate, track: p.track,
+      child: child, role: role, input: p.input, output: p.output, start: p.start, end: p.end,
+      key: p.key, keyEnd: p.keyEnd, value: p.value, valueEnd: p.valueEnd,
+      first: first, limit: this.uses.length(), handler: handler });
+    this.markup.add(new HtmlPart { kind: p.kind, name: name, value: tree.value(i) });
+    return cursor;
   }
   matchesBinding(i: int, child: int, output: boolean): boolean {
     if (i < 0) { return false; }
@@ -165,18 +207,18 @@ object ViewPlan {
         let parent = this.nodes[base + n.owner];
         if (parent.after < n.after) { return i; }
         if (parent.child >= 0) {
-          if (n.role != "literal") {
-            if (n.role != "output") { if (this.matchesBinding(n.input, parent.child, false) == false) { return i; } }
-            if (n.role != "input") { if (this.matchesBinding(n.output, parent.child, true) == false) { return i; } }
+          if (n.role != UiRole.Literal) {
+            if (n.role != UiRole.Output) { if (this.matchesBinding(n.input, parent.child, false) == false) { return i; } }
+            if (n.role != UiRole.Input) { if (this.matchesBinding(n.output, parent.child, true) == false) { return i; } }
           }
         }
       }
-      if (n.role == "for") {
+      if (n.role == UiRole.For) {
         if (n.track <= n.index) { return i; }
         if (n.track >= n.after) { return i; }
         let key = this.nodes[base + n.track];
         if (key.owner != n.index) { return i; }
-        if (key.role != "track") { return i; }
+        if (key.role != UiRole.Track) { return i; }
         if (key.first == key.limit) { return base + n.track; }
       }
       if (n.alternate >= 0) {
@@ -185,10 +227,10 @@ object ViewPlan {
         let other = this.nodes[base + n.alternate];
         if (other.file != n.file) { return i; }
         if (other.owner != n.owner) { return i; }
-        if (n.role == "if") { if (other.role != "else") { return i; } }
+        if (n.role == UiRole.If) { if (other.role != UiRole.Else) { return i; } }
         else {
-          if (n.role != "for") { return i; }
-          if (other.role != "empty") { return i; }
+          if (n.role != UiRole.For) { return i; }
+          if (other.role != UiRole.Empty) { return i; }
         }
       }
     }

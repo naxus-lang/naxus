@@ -1,0 +1,12 @@
+// One operation per node. Slots refer to the checked value table. For a
+// repetition, key and label are column indices. Styles reference CSS rules.
+struct DesktopStep {
+  action: string;
+  kind: int;
+  slot: int;
+  target: int;
+  key: int;
+  label: int;
+  first: int;
+  limit: int;
+}

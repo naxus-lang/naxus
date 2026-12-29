@@ -1,5 +1,6 @@
+import { TemplateChecker } from './template-checker.nx';
+import { UiRole } from './ui-role.nx';
 import { CssRule } from './css-rule.nx';
-import { BrowserTypes } from './browser-types.nx';
 import { WebPart } from './web-part.nx';
 import { HtmlPart } from './html-part.nx';
 import { UiNode } from './ui-node.nx';
@@ -13,7 +14,7 @@ import { UiExpression } from './ui-expression.nx';
 import { TemplateParser } from './template-parser.nx';
 
 class TemplateParserTest {
-  constructor(private parser: TemplateParser) {}
+  constructor(private checker: TemplateChecker, private parser: TemplateParser) {}
 
   @Test("retain scalar ranges, ordering and row ownership")
   ranges() {
@@ -72,20 +73,19 @@ class TemplateParserTest {
     for (let mode = 0; mode < 2; mode = mode + 1) {
       let web = mode == 1;
       let plan = new ViewPlan { rules: new List<CssRule> {}, projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
-        nodes: new List<UiNode> {}, placements: new List<int> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
+        nodes: new List<UiNode> {}, starts: new List<int> {}, initial: new List<int> {}, placements: new List<int> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
         uses: new List<UiExpression> {}, active: new List<int> {}, root: -1, shell: -1, table: -1, outlet: 0 };
       let children = new List<int> {};
       for (let i = 0; i < tree.count(); i = i + 1) {
         if (tree.name(i) == "app-search") { children.add(42); }
         else { children.add(-1); }
       }
-      let browser = new BrowserTypes { schema: "" };
       plan.add(new ViewBinding { file: 42, name: "value", typeName: "string", output: false, required: false });
       plan.add(new ViewBinding { file: 42, name: "valueChange", typeName: "string", output: true, required: false });
       plan.add(new ViewBinding { file: 42, name: "picked", typeName: "string", output: true, required: false });
       plan.add(new ViewBinding { file: 42, name: "side", typeName: "string", output: false, required: false });
-      plan.save(7, tree, children, browser, web);
-      plan.save(8, tree, children, browser, web);
+      Expect.equal(this.checker.save(7, tree, children, plan, web), -1);
+      Expect.equal(this.checker.save(8, tree, children, plan, web), -1);
       Expect.equal(plan.length(), 2 * tree.count());
       Expect.equal(plan.invalidLink(), -1);
       Expect.equal(plan.placementCount(), 10);
@@ -111,7 +111,7 @@ class TemplateParserTest {
         Expect.equal(row.after, 9);
         let repeat = plan.node(base + row.lifetime);
         Expect.equal(repeat.alternate, 9);
-        Expect.equal(plan.node(base + repeat.alternate).role, "empty");
+        Expect.equal(plan.node(base + repeat.alternate).role == UiRole.Empty, true);
         Expect.equal(plan.node(base + 10).lifetime, 9);
         Expect.equal(plan.node(base + 1).alternate, 12);
         Expect.equal(plan.node(base + 13).lifetime, 12);
@@ -126,7 +126,7 @@ class TemplateParserTest {
       }
       // A bad reference in a later file must point to that file's binding.
       tree.connect(7, 0, 3);
-      plan.save(10, tree, children, browser, web);
+      Expect.equal(this.checker.save(10, tree, children, plan, web), -1);
       Expect.equal(plan.invalidLink(), 2 * tree.count() + 7);
       tree.connect(7, 0, 1);
     }
@@ -140,7 +140,7 @@ class TemplateParserTest {
       pos: 0, limit: text.length(), reason: "", offset: 0 };
     Expect.equal(this.parser.parse(tree), true);
     let plan = new ViewPlan { rules: new List<CssRule> {}, projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
-      nodes: new List<UiNode> {}, placements: new List<int> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
+      nodes: new List<UiNode> {}, starts: new List<int> {}, initial: new List<int> {}, placements: new List<int> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
       uses: new List<UiExpression> {}, active: new List<int> {}, root: -1, shell: -1, table: -1, outlet: 0 };
     let children = new List<int> {};
     for (let i = 0; i < tree.count(); i = i + 1) { children.add(-1); }
@@ -155,8 +155,7 @@ class TemplateParserTest {
     tree.bindRange("separator", 5, call + 12, call + 13, -1, -1, "void");
     tree.bindRange("field", 5, call + 14, call + 19, 7, 25, "int");
     tree.bindRange("call", 5, call, call + 4, 7, 31, "void");
-    let browser = new BrowserTypes { schema: "" };
-    plan.save(7, tree, children, browser, true);
+    Expect.equal(this.checker.save(7, tree, children, plan, true), -1);
     Expect.equal(plan.length(), tree.count());
     for (let i = 0; i < tree.count(); i = i + 1) {
       let p = plan.part(i);
@@ -180,13 +179,13 @@ class TemplateParserTest {
         Expect.equal(text.substring(u.start, u.end), u.token);
       }
     }
-    Expect.equal(plan.node(0).role, "paragraph");
+    Expect.equal(plan.node(0).role == UiRole.Paragraph, true);
     Expect.equal(plan.htmlPart(1).value, "京𠮷");
     Expect.equal(plan.use(1).typeName, "boolean");
-    Expect.equal(plan.node(3).role, "textInput");
+    Expect.equal(plan.node(3).role == UiRole.TextInput, true);
     Expect.equal(plan.webPart(3).numbered, true);
     Expect.equal(plan.node(5).lifetime, 2);
-    Expect.equal(plan.node(5).role, "edit");
+    Expect.equal(plan.node(5).role == UiRole.Edit, true);
     Expect.equal(plan.webPart(5).operation, "nxListen");
     Expect.equal(plan.webPart(5).eventType, "InputEvent");
     Expect.equal(plan.use(plan.node(5).handler).declaration, 31);

@@ -1,0 +1,317 @@
+import { DesktopMethods } from './desktop-methods.nx';
+import { UiNode } from '../../template/ui-node.nx';
+import { HtmlPart } from '../../template/html-part.nx';
+import { DesktopStep } from './desktop-step.nx';
+import { UiRole } from '../../template/ui-role.nx';
+import { DesktopStyles } from './desktop-styles.nx';
+import { DesktopSymbols } from './desktop-symbols.nx';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { ViewPlan } from '../../template/view-plan.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+
+// One fixed root. Each direct child owns the slots of a distinct type.
+// Only explicitly supported roles and operand shapes reach the adapter.
+class DesktopChecks {
+  constructor(private methods: DesktopMethods, private styles: DesktopStyles, private sym: DesktopSymbols, private diagnostics: Diagnostics) {}
+
+  field(v: List<CheckedValue>, p: ViewPlan, i: int): int {
+    let n = p.node(i);
+    if (n.limit != n.first + 1) { return -1; }
+    let u = p.use(n.first);
+    if (u.kind != "field") { return -1; }
+    return this.sym.field(v, p, n.file, u.token);
+  }
+
+  column(g: SourceGraph, p: ViewPlan, i: int, loop: int): int {
+    let n = p.node(i);
+    if (n.limit != n.first + 2) { return -1; }
+    let row = p.use(n.first);
+    if (row.kind != "for") { return -1; }
+    if (row.declaration != loop) { return -1; }
+    let u = p.use(n.first + 1);
+    if (u.kind != "member") { return -1; }
+    let index = -1;
+    for (let k = g.nodeAt(u.source, g.declarationRoot(u.source)).left; k >= 0; k = g.nodeAt(u.source, k).left) {
+      if (index >= 0) { index = index + 1; }
+      if (g.nodeAt(u.source, k).right == u.declaration) { index = 0; }
+    }
+    return index;
+  }
+
+  handler(v: List<CheckedValue>, p: ViewPlan, i: int): int {
+    let n = p.node(i);
+    if (n.handler < 0) { return -1; }
+    let suffix = "$";
+    if (n.role == UiRole.Edit) {
+      if (n.limit != n.first + 3) { return -1; }
+      let ref = p.use(n.first);
+      if (ref.kind != "reference") { return -1; }
+      if (p.node(i - n.index + ref.declaration).owner != n.owner) { return -1; }
+      if (p.use(n.first + 1).kind != "readCurrent") { return -1; }
+      suffix = "$.string";
+    } else {
+      if (n.role == UiRole.Output) {
+        if (n.limit != n.first + 2) { return -1; }
+        if (p.use(n.first).kind != "payload") { return -1; }
+        suffix = "$." + p.use(n.first).typeName;
+      } else { if (n.limit != n.first + 1) { return -1; } }
+    }
+    return this.sym.find(v, "method:" + p.item(p.find(n.file)).name + "." + p.use(n.handler).token + suffix);
+  }
+
+  // The common schema and link check have already resolved bindings.
+  // A blank action rejects the node before any LLVM or CSS is emitted.
+  checkChild(p: ViewPlan, n: UiNode, i: int): string {
+    if (n.file != p.entry()) { return ""; }
+    if (n.owner >= 0) { return ""; }
+    if (p.repeated(i)) { return ""; }
+    return "child";
+  }
+
+  checkItem(parent: UiRole): string {
+    if (parent == UiRole.For) { return "item"; }
+    return "";
+  }
+
+  checkElement(n: UiNode, h: HtmlPart): string {
+    if (h.name != "div") { return ""; }
+    if (n.owner >= 0) { return ""; }
+    return "panel";
+  }
+
+  checkFixed(h: HtmlPart, parent: UiRole): string {
+    if (h.name == "class") {
+      if (parent == UiRole.Element) { return "class"; }
+      if (parent == UiRole.TextInput) { return "class"; }
+      if (this.content(parent)) { return "class"; }
+    }
+    if (h.name == "type") {
+      if (parent == UiRole.Button) { if (h.value == "button") { return "fixed"; } }
+    }
+    return "";
+  }
+
+  checkAttribute(h: HtmlPart, parent: UiRole): string {
+    if (parent == UiRole.Paragraph) { if (h.name == "data-query") { return "attribute"; } }
+    return "";
+  }
+
+  checkLiteral(h: HtmlPart, parent: UiRole): string {
+    if (this.content(parent)) { return "literal"; }
+    for (let k = 0; k < h.value.length(); k = k + 1) { if (h.value.codePointAt(k) > 32) { return ""; } }
+    return "space";
+  }
+
+  checkText(parent: UiRole): string {
+    if (parent == UiRole.Item) { return "column"; }
+    if (this.content(parent)) { return "value"; }
+    return "";
+  }
+
+  checkIf(p: ViewPlan, n: UiNode): string {
+    if (n.owner >= 0) { return ""; }
+    if (n.alternate < 0) { return ""; }
+    if (n.limit != n.first + 3) { return ""; }
+    let first = p.use(n.first);
+    let last = p.use(n.first + 2);
+    if (first.kind != "field") { return ""; }
+    if (first.typeName != "int") { return ""; }
+    if (p.use(n.first + 1).token != ">") { return ""; }
+    if (last.kind != "literal") { return ""; }
+    if (last.token != "0") { return ""; }
+    return "if";
+  }
+
+  checkFor(parent: UiRole): string {
+    if (parent == UiRole.List) { return "rows"; }
+    return "";
+  }
+
+  checkTrack(parent: UiRole): string {
+    if (parent == UiRole.For) { return "key"; }
+    return "";
+  }
+
+  action(p: ViewPlan, i: int, parent: UiRole): string {
+    let n = p.node(i);
+    let h = p.htmlPart(i);
+    match (n.role) {
+      .Child => { return this.checkChild(p, n, i); }
+      .Heading => { return "heading"; }
+      .Paragraph => { return "paragraph"; }
+      .List => { return "list"; }
+      .Item => { return this.checkItem(parent); }
+      .TextInput => { return "textInput"; }
+      .Label => { return "label"; }
+      .Button => { return "button"; }
+      .Element => { return this.checkElement(n, h); }
+      .Outlet => { return ""; }
+      .Output => { return "output"; }
+      .Input => { return "input"; }
+      .TwoWay => { return ""; }
+      .Commit => { return ""; }
+      .Edit => { return "event"; }
+      .Activate => { return "event"; }
+      .WriteValue => { return "value"; }
+      .Event => { return ""; }
+      .Property => { return ""; }
+      .Fixed => { return this.checkFixed(h, parent); }
+      .Attribute => { return this.checkAttribute(h, parent); }
+      .Reference => { return "reference"; }
+      .Literal => { return this.checkLiteral(h, parent); }
+      .Text => { return this.checkText(parent); }
+      .If => { return this.checkIf(p, n); }
+      .Else => { return "else"; }
+      .For => { return this.checkFor(parent); }
+      .Empty => { return ""; }
+      .Track => { return this.checkTrack(parent); }
+      .Unknown => { return ""; }
+    }
+  }
+
+  content(role: UiRole): boolean {
+    if (role == UiRole.Heading) { return true; }
+    if (role == UiRole.Paragraph) { return true; }
+    if (role == UiRole.Label) { return true; }
+    return role == UiRole.Button;
+  }
+
+  reject(g: SourceGraph, p: ViewPlan, i: int): boolean {
+    let n = p.node(i);
+    let h = p.htmlPart(i);
+    let reason = h.kind;
+    if (h.name != "") { if (h.kind != h.name) { reason = reason + " " + h.name; } }
+    if (n.role == UiRole.Child) {
+      reason = "child (expected a direct child of the root)";
+      if (n.file == p.entry()) { if (n.owner < 0) { reason = "child (repeated child)"; } }
+    }
+    if (n.role == UiRole.Input) { reason = "input (expected a field)"; }
+    if (n.role == UiRole.Output) { reason = "output (expected a payload handler)"; }
+    if (n.role == UiRole.If) { reason = "if (expected one root integer > 0 condition with else)"; }
+    if (n.role == UiRole.For) { reason = "for (expected a list with one keyed item)"; }
+    let message = "unsupported desktop binding: " + reason;
+    if (n.keyEnd > n.key) { this.diagnostics.range(g, n.html, n.key, n.keyEnd, message); }
+    else { this.diagnostics.range(g, n.html, n.start, n.end, message); }
+    return false;
+  }
+
+  fail(g: SourceGraph, message: string): boolean {
+    this.diagnostics.error(g, 0, 0, "unsupported desktop " + message);
+    return false;
+  }
+
+  program(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>, result: int): boolean {
+    let last = -1;
+    for (let i = 0; i < v.length(); i = i + 1) {
+      if (v[i].op.startsWith("method:")) {
+        if (v[i].left >= 0) { return this.fail(g, "shared method body"); }
+        if (this.methods.check(v, i) == false) { return this.fail(g, v[i].op); }
+      }
+      if (v[i].op == "finish") { last = i; }
+    }
+    if (last < 0) { return this.fail(g, "entry"); }
+    if (result != last + 3) { return this.fail(g, "entry: expected mount followed by return 0.0"); }
+    if (v[result - 1].op != "invoke:DesktopApplication.mount$") { return this.fail(g, "entry"); }
+    if (v[result].op != "0.0") { return this.fail(g, "exit value"); }
+    let state = -1;
+    for (let i = 0; i < p.count(); i = i + 1) {
+      let item = p.item(i);
+      if (item.component) {
+        if (p.enabled(item.file) == false) { return this.fail(g, "unmounted component"); }
+      } else {
+        if (g.isState(item.file) == false) { return this.fail(g, "service"); }
+        if (state >= 0) { return this.fail(g, "multiple stores"); }
+        if (item.scope < 0) { return this.fail(g, "unscoped store"); }
+        if (item.scope != p.item(p.find(p.entry())).scope) { return this.fail(g, "nested store scope"); }
+        state = item.file;
+      }
+      let prefix = "static:Object:" + item.name + ".";
+      for (let j = 0; j < v.length(); j = j + 1) {
+        let x = v[j];
+        if (x.op.startsWith(prefix)) {
+          let valid = false;
+          if (x.left >= 0) { valid = this.methods.constantType(v[x.left].op, x.typeName); }
+          else {
+            if (x.typeName.startsWith("List:")) { valid = true; }
+            if (x.typeName.startsWith("EventEmitter:")) { valid = true; }
+            if (x.typeName == "string") { valid = true; }
+          }
+          if (valid == false) { return this.fail(g, "initializer in " + item.name); }
+        }
+      }
+    }
+    return true;
+  }
+
+  check(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>, steps: List<DesktopStep>, rules: List<int>): boolean {
+    let branch = -1;
+    for (let i = 0; i < p.length(); i = i + 1) {
+      let n = p.node(i);
+      let base = i - n.index;
+      let parent = UiRole.Unknown;
+      if (n.owner >= 0) { parent = p.node(base + n.owner).role; }
+      let action = this.action(p, i, parent);
+      if (action == "") { return this.reject(g, p, i); }
+      if (parent == UiRole.Element) {
+        if ("|class|space|button|textInput|paragraph|".contains("|" + action + "|") == false) { return this.reject(g, p, i); }
+      }
+      if (parent == UiRole.For) {
+        if ("|key|item|space|".contains("|" + action + "|") == false) { return this.reject(g, p, i); }
+      }
+      let first = rules.length();
+      let kind = 0;
+      if (action == "heading") { kind = 1; }
+      if (action == "paragraph") { kind = 2; }
+      if (action == "label") { kind = 3; }
+      if (action == "textInput") { kind = 4; }
+      if (action == "button") { kind = 5; }
+      if (action == "panel") { kind = 7; }
+      if (kind > 0) {
+        if (this.styles.check(g, p, i, parent == UiRole.Element, rules) == false) { return false; }
+      }
+      let slot = -1;
+      let target = -1;
+      let key = -1;
+      let label = -1;
+      if (action == "if") {
+        if (branch == n.file) { return this.reject(g, p, i); }
+        branch = n.file;
+        slot = this.sym.field(v, p, n.file, p.use(n.first).token);
+        if (slot < 0) { return this.reject(g, p, i); }
+      }
+      if ("|input|value|attribute|rows|".contains("|" + action + "|")) {
+        slot = this.field(v, p, i);
+        if (slot < 0) { return this.reject(g, p, i); }
+      }
+      if (action == "rows") {
+        key = this.column(g, p, base + n.track, n.index);
+        if (key < 0) { return this.reject(g, p, base + n.track); }
+        for (let j = i + 1; j < base + n.after; j = base + p.node(j).after) {
+          let item = p.node(j);
+          if (item.role == UiRole.Item) {
+            if (label >= 0) { return this.reject(g, p, j); }
+            if (item.after != item.index + 2) { return this.reject(g, p, j); }
+            if (p.node(j + 1).role != UiRole.Text) { return this.reject(g, p, j + 1); }
+            label = this.column(g, p, j + 1, n.index);
+            if (label < 0) { return this.reject(g, p, j + 1); }
+          }
+        }
+        if (label < 0) { return this.reject(g, p, i); }
+      }
+      if ("|event|output|".contains("|" + action + "|")) {
+        slot = this.handler(v, p, i);
+        if (slot < 0) { return this.reject(g, p, i); }
+      }
+      if ("|input|output|".contains("|" + action + "|")) {
+        let binding = n.input;
+        if (action == "output") { binding = n.output; }
+        target = this.sym.field(v, p, p.node(base + n.owner).child, p.binding(binding).name);
+        if (target < 0) { return this.reject(g, p, i); }
+      }
+      steps.add(new DesktopStep { action: action, kind: kind, slot: slot, target: target,
+        key: key, label: label, first: first, limit: rules.length() });
+    }
+    return true;
+  }
+}

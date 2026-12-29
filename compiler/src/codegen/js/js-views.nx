@@ -90,7 +90,7 @@ class JsViews {
         result = result + "c." + this.field(g, plan, values, live, p.file, g.wordAt(p.file, u.declaration));
       } else {
         if ("|reference|for|".contains("|" + u.kind + "|")) {
-          let decl = plan.part(this.base(plan, p.file) + u.declaration);
+          let decl = plan.part(plan.base(p.file) + u.declaration);
           if (decl.kind == "for") { result = result + "r" + this.id(decl.index) + ".value"; }
           else { result = result + "n" + this.id(decl.owner); }
         } else {
@@ -145,16 +145,6 @@ class JsViews {
     return "new NxGroup([" + slots + "])";
   }
 
-  paired(plan: ViewPlan, base: int, p: ViewPart, kind: string, name: string): int {
-    for (let j = base + p.owner + 1; j < plan.length(); j = j + 1) {
-      let b = plan.part(j);
-      if (b.file != p.file) { return -1; }
-      if (b.owner != p.owner) { return -1; }
-      if (b.kind == kind) { if (b.name == name) { return j; } }
-    }
-    return -1;
-  }
-
   child(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive, at: int, owner: string): string {
     let p = plan.node(at);
     let end = at - p.index + p.after;
@@ -163,7 +153,7 @@ class JsViews {
     for (let j = at + 1; j < end; j = j + 1) {
       let b = plan.node(j);
       if (b.owner == p.index) {
-        if (b.role != "literal") {
+        if (plan.webPart(j).operation != "literal") {
           let value = this.expr(g, plan, values, live, plan.part(j));
           if (b.input >= 0) {
             let input = plan.binding(b.input);
@@ -188,32 +178,9 @@ class JsViews {
     let site = 0;
     for (let i = 0; i < at; i = i + 1) {
       let part = plan.node(i);
-      if (part.role == "track") { if (plan.enabled(part.file)) { site = site + 1; } }
+      if (plan.webPart(i).operation == "track") { if (plan.enabled(part.file)) { site = site + 1; } }
     }
     return site;
-  }
-
-  base(plan: ViewPlan, f: int): int {
-    for (let i = 0; i < plan.length(); i = i + 1) {
-      if (plan.node(i).file == f) { return i; }
-    }
-    return plan.length();
-  }
-
-  server(g: SourceGraph, plan: ViewPlan, f: int): boolean {
-    if (g.hasServerRoutes() == false) { return false; }
-    if (f == plan.host()) { return true; }
-    for (let i = 0; i < g.routeCount(); i = i + 1) {
-      let edge = g.route(i);
-      if (edge.server) {
-        if (edge.screen == f) { return true; }
-          for (let j = 0; j < plan.placementCount(); j = j + 1) {
-            let p = plan.placement(j);
-          if (p.file == edge.screen) { if (p.child == f) { return true; } }
-        }
-      }
-    }
-    return false;
   }
 
   seed(g: SourceGraph, plan: ViewPlan, f: int, values: List<CheckedValue>, live: JsLive, index: int, initial: string): string {
@@ -265,12 +232,12 @@ class JsViews {
     let bindings = "";
     let updates = "";
     let children = "";
-    let base = this.base(plan, f);
-    for (let j = base + scope + 1; j < plan.length(); j = j + 1) {
+    let base = plan.base(f);
+    let end = plan.end(f);
+    if (scope >= 0) { end = base + plan.node(base + scope).after; }
+    for (let j = base + scope + 1; j < end; j = j + 1) {
       let node = plan.node(j);
-      let lifetime = -2;
-      if (node.file == f) { lifetime = node.lifetime; }
-      if (lifetime == scope) {
+      if (node.lifetime == scope) {
         let p = plan.part(j);
         let parent = owner + ".host";
         let child = false;
@@ -280,29 +247,30 @@ class JsViews {
         }
         let name = "n" + this.id(p.index);
         let key = this.literal.quote(p.name);
-        if (p.kind == "element") {
+        let web = plan.webPart(j);
+        let operation = web.operation;
+        if ("|element|child|outlet|".contains("|" + operation + "|")) {
           if (claim) {
             slots = slots + "let " + name + ";" + lf;
             let extra = "";
-            if (p.child >= 0) { extra = ",null,true"; }
-            if (plan.webPart(j).numbered) { extra = ",'" + this.id(f) + "-" + this.id(p.index) + "'"; }
+            if (operation == "child") { extra = ",null,true"; }
+            if (web.numbered) { extra = ",'" + this.id(f) + "-" + this.id(p.index) + "'"; }
             nodes = nodes + name + "=h.element(" + parent + "," + key + extra + ");" + lf;
           } else { nodes = nodes + "const " + name + "=nxElement(" + parent + "," + key + ");" + lf; }
-          if (p.name == "router-outlet") { children = children + "nxOutlet(c," + name + ");" + lf; }
-          if (p.child >= 0) {
+          if (operation == "outlet") { children = children + "nxOutlet(c," + name + ");" + lf; }
+          if (operation == "child") {
             if (claim) { children = children + "nxChildWhenVisible(c," + name + ",view" + this.id(live.file(p.child)) + ");" + lf; }
             else { children = children + this.child(g, plan, values, live, j, owner) + lf; }
           }
         } else {
           if (child == false) {
-            let operation = plan.webPart(j).operation;
             let special = false;
             let value = "";
             let connect = false;
             if (p.kind == "property") {
               if (operation == "nxLink") {
                 let route = this.id(plan.use(p.first).declaration);
-                let params = this.paired(plan, base, p, "property", "routerParams");
+                let params = web.pair;
                 bindings = bindings + "nxLink(" + owner + "," + parent + ");" + lf;
                 if (params < 0) {
                   if (claim) { nodes = nodes + "h.fixed(" + parent + ",'href',nxHref(" + route + "));" + lf; }
@@ -324,7 +292,7 @@ class JsViews {
               let store = this.stores.ref(live.file(read.source), live.file(state.scope));
               let selector = this.method(g, plan, values, live, read.source, read.declaration);
               let action = this.method(g, plan, values, live, write.source, write.declaration);
-              let group = plan.part(this.paired(plan, base, p, "property", "formGroup"));
+              let group = plan.part(web.pair);
               let target = this.expr(g, plan, values, live, group);
               bindings = bindings + "nxConnect(" + owner + "," + target + "," + store + ",'v" + selector.substring(1, selector.length()) + "'," + action + ");" + lf;
             }
@@ -335,7 +303,7 @@ class JsViews {
             }
             if (p.kind == "property") {
               if (operation == "nxInput") {
-                let event = this.paired(plan, base, p, "event", "valueChange");
+                let event = web.pair;
                 if (event >= 0) {
                   special = true;
                   let handler = this.expr(g, plan, values, live, plan.part(event));
@@ -347,7 +315,7 @@ class JsViews {
               if (operation == "nxGroup") {
                 special = true;
                 let handler = "null";
-                let submit = this.paired(plan, base, p, "event", "submit");
+                let submit = web.pair;
                 if (submit >= 0) { handler = this.expr(g, plan, values, live, plan.part(submit)); }
                 bindings = bindings + "nxGroup(" + owner + "," + parent + "," + value + "," + handler + ");" + lf;
               }
@@ -359,8 +327,7 @@ class JsViews {
             if (p.kind == "fixed") {
               if (operation == "nxControl") {
                 special = true;
-                let a = p.owner;
-                for (; plan.part(base + a).name != "form"; ) { a = plan.part(base + a).owner; }
+                let a = web.pair - base;
                 let adapter = "nxControl";
                 if (claim) { adapter = "nxClaimControl"; }
                 bindings = bindings + adapter + "(" + owner + "," + parent + ",n" + this.id(a) + ".nxGroup.controls" + value + "," + this.id(p.index) + ");" + lf;
@@ -371,10 +338,10 @@ class JsViews {
               if (operation == "commit") { special = true; }
             }
             if (special == false) {
-              if ("|if|for|".contains("|" + p.kind + "|")) {
+              if ("|nxBranch|nxRepeat|".contains("|" + operation + "|")) {
                 let row = "r" + this.id(p.index);
                 let call = "nxBranch(" + owner + "," + name + ",()=>" + value;
-                if (p.kind == "for") {
+                if (operation == "nxRepeat") {
                   let keyNode = base + node.track;
                   let track = this.expr(g, plan, values, live, plan.part(keyNode));
                   call = "nxRepeat(" + owner + "," + name + "," + this.id(this.track(plan, keyNode)) + ",()=>" + value + "," + row + "=>" + track;
@@ -389,15 +356,15 @@ class JsViews {
                 updates = updates + "u" + name + "?.();" + lf;
               }
               if (claim) {
-                if (p.kind == "literal") { nodes = nodes + "h.literal(" + parent + "," + this.literal.quote(p.value) + ");" + lf; }
-                if (p.kind == "fixed") { nodes = nodes + "h.fixed(" + parent + "," + key + "," + this.literal.quote(p.value) + ");" + lf; }
-                if (p.kind == "attribute") { nodes = nodes + "h.attribute(" + parent + "," + key + "," + this.id(p.index) + ");" + lf; }
-                if (p.kind == "text") {
+                if (operation == "literal") { nodes = nodes + "h.literal(" + parent + "," + this.literal.quote(p.value) + ");" + lf; }
+                if (operation == "fixed") { nodes = nodes + "h.fixed(" + parent + "," + key + "," + this.literal.quote(p.value) + ");" + lf; }
+                if (operation == "nxAttribute") { nodes = nodes + "h.attribute(" + parent + "," + key + "," + this.id(p.index) + ");" + lf; }
+                if (operation == "nxText") {
                   slots = slots + "let " + name + ";" + lf;
                   nodes = nodes + name + "=h.text(" + parent + "," + this.id(p.index) + ");" + lf;
                 }
               } else {
-                if (p.kind == "literal") {
+                if (operation == "literal") {
                   let single = false;
                   if (scope < 0) { if (g.hasServerRoutes() == false) { single = this.standalone(plan, base, p); } }
                   if (single) {
@@ -405,10 +372,10 @@ class JsViews {
                     sites.add(j);
                   } else { nodes = nodes + parent + ".append(" + this.literal.quote(p.value) + ");" + lf; }
                 }
-                if (p.kind == "fixed") { nodes = nodes + parent + ".setAttribute(" + key + "," + this.literal.quote(p.value) + ");" + lf; }
-                if (p.kind == "text") { nodes = nodes + "const " + name + "=" + parent + ".appendChild(document.createTextNode(''));" + lf; }
+                if (operation == "fixed") { nodes = nodes + parent + ".setAttribute(" + key + "," + this.literal.quote(p.value) + ");" + lf; }
+                if (operation == "nxText") { nodes = nodes + "const " + name + "=" + parent + ".appendChild(document.createTextNode(''));" + lf; }
               }
-              if (p.kind == "text") {
+              if (operation == "nxText") {
                 updates = updates + "nxText(l," + this.id(p.index) + "," + name + ",String(" + value + ")," + owner + ");" + lf;
               }
               if (operation == "nxProperty") { updates = updates + "nxProperty(" + parent + "," + key + "," + value + "," + this.id(p.index) + "," + owner + ");" + lf; }
@@ -440,7 +407,7 @@ class JsViews {
         }
         if (view.scope >= 0) { code = code + this.stores.emit(g, plan, values, live, initial, view.scope, lf, kinds); }
         let connect = "";
-        let claim = this.server(g, plan, f);
+        let claim = plan.initialBase(f) >= 0;
         for (let j = 0; j < live.declarations(); j = j + 1) {
           let i = live.declaration(j);
           if (initial[i] != "") {

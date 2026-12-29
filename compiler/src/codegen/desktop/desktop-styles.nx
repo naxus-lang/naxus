@@ -1,3 +1,4 @@
+import { UiRole } from '../../template/ui-role.nx';
 import { ViewPlan } from '../../template/view-plan.nx';
 import { SourceGraph } from '../../source/source-graph.nx';
 import { Diagnostics } from '../../diagnostic/diagnostics.nx';
@@ -17,7 +18,7 @@ class DesktopStyles {
       let u = p.node(j);
       if (u.file != n.file) { return false; }
       if (u.owner != n.index) { return false; }
-      if (u.role == "fixed") {
+      if (u.role == UiRole.Fixed) {
         if (p.htmlPart(j).name == "class") {
           let raw = p.htmlPart(j).value;
           let from = 0;
@@ -40,15 +41,13 @@ class DesktopStyles {
     return "|width|height|min-width|min-height|font-size|font-family|color|background-color|".contains("|" + key + "|");
   }
 
-  emit(g: SourceGraph, p: ViewPlan, i: int, parent: string, data: List<string>): string {
+  check(g: SourceGraph, p: ViewPlan, i: int, child: boolean, rules: List<int>): boolean {
     let n = p.node(i);
     let panel = false; if (p.htmlPart(i).name == "div") { panel = true; }
-    let child = false; if (parent == "element") { child = true; }
     let display = false;
     let direction = 1;
     let sized = false;
     let overflow = -1;
-    let code = " ";
     for (let rank = 0; rank < 2; rank = rank + 1) {
       for (let j = 0; j < p.ruleCount(); j = j + 1) {
         let r = p.rule(j);
@@ -57,15 +56,13 @@ class DesktopStyles {
             if (this.matches(p, i, r.selector)) {
               if (this.allowed(r.property, panel, child) == false) {
                 this.diagnostics.error(g, r.source, r.offset, "desktop CSS: unsupported property for " + p.htmlPart(i).name + ": " + r.property);
-                return "";
+                return false;
               }
               if (r.property == "display") { display = true; }
               if (r.property == "height") { sized = true; }
               if (r.property == "flex-direction") { direction = r.value; }
               if (r.property == "overflow-y") { overflow = j; }
-              let symbol = "@css." + this.sym.id(i) + "." + this.sym.id(j);
-              data.add(this.literals.literal(symbol, r.property));
-              code = code + "call void @ui_style(ptr %c, ptr " + symbol + ", i32 " + this.sym.id(r.value) + ") ";
+              rules.add(j);
             }
           }
         }
@@ -77,17 +74,29 @@ class DesktopStyles {
         let rule = p.rule(overflow);
         if (direction != 2) {
           this.diagnostics.error(g, rule.source, rule.offset, "desktop CSS: overflow-y requires flex-direction: column");
-          return "";
+          return false;
         }
         if (sized == false) {
           this.diagnostics.error(g, rule.source, rule.offset, "desktop CSS: overflow-y requires height");
-          return "";
+          return false;
         }
       }
       if (display == false) {
-        this.diagnostics.error(g, n.html, n.key, "desktop div requires display: flex");
-        return "";
+        this.diagnostics.range(g, n.html, n.key, n.keyEnd, "desktop div requires display: flex");
+        return false;
       }
+    }
+    return true;
+  }
+
+  emit(p: ViewPlan, i: int, rules: List<int>, first: int, limit: int, data: List<string>): string {
+    let code = " ";
+    for (let k = first; k < limit; k = k + 1) {
+      let j = rules[k];
+      let r = p.rule(j);
+      let symbol = "@css." + this.sym.id(i) + "." + this.sym.id(j);
+      data.add(this.literals.literal(symbol, r.property));
+      code = code + "call void @ui_style(ptr %c, ptr " + symbol + ", i32 " + this.sym.id(r.value) + ") ";
     }
     return code;
   }

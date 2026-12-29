@@ -1,0 +1,160 @@
+import { HtmlPart } from '../../template/html-part.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { UiNode } from '../../template/ui-node.nx';
+import { ViewPlan } from '../../template/view-plan.nx';
+import { UiRole } from '../../template/ui-role.nx';
+
+// Only the shell, opted-in screens and their direct children participate.
+// An action is cached once per node, never the rendered source or a reason.
+class HtmlChecks {
+  constructor(private diagnostics: Diagnostics) {}
+
+  binding(plan: ViewPlan, n: UiNode, kind: string): string {
+    if (n.file == plan.host()) { return ""; }
+    if (n.limit != n.first + 1) { return ""; }
+    let u = plan.use(n.first);
+    if (u.source != n.file) { return ""; }
+    if (u.kind != "field") { return ""; }
+    if (u.typeName == "int") { return kind; }
+    if (u.typeName == "string") { return kind; }
+    return "";
+  }
+
+  checkChild(plan: ViewPlan, n: UiNode, i: int, nested: boolean): string {
+    if (nested) { return ""; }
+    if (n.file == plan.host()) { return ""; }
+    if (plan.repeated(i)) { return ""; }
+    return "child";
+  }
+
+  checkElement(h: HtmlPart): string {
+    if ("|table|tr|td|th|thead|tbody|textarea|select|option|pre|".contains("|" + h.name + "|")) { return ""; }
+    return "element";
+  }
+
+  checkOutlet(plan: ViewPlan, i: int): string {
+    if (i != plan.displayIndex()) { return ""; }
+    return "outlet";
+  }
+
+  checkTwoWay(plan: ViewPlan, n: UiNode, h: HtmlPart): string {
+    if (h.name != "value") { return ""; }
+    return this.binding(plan, n, "attribute");
+  }
+
+  checkProperty(g: SourceGraph, plan: ViewPlan, n: UiNode, h: HtmlPart): string {
+    if (h.name == "formGroup") { return "skip"; }
+    if (h.name == "storeForm") { return "skip"; }
+    if (h.name == "routerLink") {
+      if (g.route(plan.use(n.first).declaration).params < 0) { return "link"; }
+    }
+    return "";
+  }
+
+  checkFixed(h: HtmlPart): string {
+    if ("|method|novalidate|data-nx-node|".contains("|" + h.name + "|")) { return ""; }
+    if (h.name == "type") { if (h.value == "password") { return ""; } }
+    if (h.name == "formControlName") { return "skip"; }
+    return "fixed";
+  }
+
+  operation(g: SourceGraph, plan: ViewPlan, i: int, nested: boolean): string {
+    let n = plan.node(i);
+    let h = plan.htmlPart(i);
+    match (n.role) {
+      .Child => { return this.checkChild(plan, n, i, nested); }
+      .Heading => { return "element"; }
+      .Paragraph => { return "element"; }
+      .List => { return "element"; }
+      .Item => { return "element"; }
+      .TextInput => { return "element"; }
+      .Label => { return "element"; }
+      .Button => { return "element"; }
+      .Element => { return this.checkElement(h); }
+      .Outlet => { return this.checkOutlet(plan, i); }
+      .Output => { return ""; }
+      .Input => { return ""; }
+      .TwoWay => { return this.checkTwoWay(plan, n, h); }
+      .Commit => { return "skip"; }
+      .Edit => { return "skip"; }
+      .Activate => { return "skip"; }
+      .WriteValue => { return this.binding(plan, n, "attribute"); }
+      .Event => { return "skip"; }
+      .Property => { return this.checkProperty(g, plan, n, h); }
+      .Fixed => { return this.checkFixed(h); }
+      .Attribute => { return this.binding(plan, n, "attribute"); }
+      .Reference => { return "skip"; }
+      .Literal => { return "literal"; }
+      .Text => { return this.binding(plan, n, "text"); }
+      .If => { return ""; }
+      .Else => { return ""; }
+      .For => { return ""; }
+      .Empty => { return ""; }
+      .Track => { return ""; }
+      .Unknown => { return ""; }
+    }
+  }
+
+  reject(g: SourceGraph, plan: ViewPlan, i: int, nested: boolean): boolean {
+    let n = plan.node(i);
+    let h = plan.htmlPart(i);
+    let reason = "SSR prototype: unsupported " + h.kind;
+    if (h.name != "") { if (h.kind != h.name) { reason = reason + " " + h.name; } }
+    if (n.role == UiRole.Text) { reason = reason + " (expected a direct string or int field)"; }
+    if (n.role == UiRole.Child) {
+      if (nested) { reason = reason + " (nested child)"; }
+      else {
+        if (n.file == plan.host()) { reason = reason + " (child in route shell)"; }
+        else { reason = reason + " (repeated child)"; }
+      }
+    }
+    if (n.keyEnd > n.key) { this.diagnostics.range(g, n.html, n.key, n.keyEnd, reason); }
+    else { this.diagnostics.range(g, n.html, n.start, n.end, reason); }
+    return false;
+  }
+
+  component(g: SourceGraph, plan: ViewPlan, file: int, nested: boolean, ops: List<string>): boolean {
+    if (plan.initialBase(file) >= 0) {
+      // A screen reused as a child is subject to the stricter depth limit.
+      if (nested) {
+        for (let j = 0; j < plan.placementCount(); j = j + 1) {
+          let child = plan.placement(j);
+          if (child.file == file) { return this.reject(g, plan, plan.base(file) + child.index, true); }
+        }
+      }
+      return true;
+    }
+    plan.startInitial(file, ops.length());
+    let base = plan.base(file);
+    let limit = plan.end(file);
+    for (let end = base; end < limit; end = end + 1) {
+      let n = plan.node(end);
+      if (n.owner >= 0) {
+        if (plan.node(base + n.owner).child >= 0) { return this.reject(g, plan, end, nested); }
+      }
+      let op = this.operation(g, plan, end, nested);
+      if (op == "") { return this.reject(g, plan, end, nested); }
+      ops.add(op);
+    }
+    if (nested == false) {
+      for (let j = 0; j < plan.placementCount(); j = j + 1) {
+        let child = plan.placement(j);
+        if (child.file == file) {
+          if (this.component(g, plan, child.child, true, ops) == false) { return false; }
+        }
+      }
+    }
+    return true;
+  }
+
+  check(g: SourceGraph, plan: ViewPlan, ops: List<string>): boolean {
+    for (let r = 0; r < g.routeCount(); r = r + 1) {
+      let route = g.route(r);
+      if (route.server) {
+        if (this.component(g, plan, route.screen, false, ops) == false) { return false; }
+      }
+    }
+    return this.component(g, plan, plan.host(), false, ops);
+  }
+}

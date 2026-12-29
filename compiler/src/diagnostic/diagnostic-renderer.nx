@@ -6,6 +6,7 @@ class DiagnosticRenderer {
     for (let i = 0; i < graph.errorCount(); i = i + 1) {
       let issue = graph.diagnostic(i);
       this.display(graph, issue.file, issue.start, issue.message);
+      if (issue.end > issue.start) { console.log("span", issue.end - issue.start); }
     }
   }
 

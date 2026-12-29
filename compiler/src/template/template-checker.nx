@@ -1,3 +1,4 @@
+import { WebChecks } from './web-checks.nx';
 import { TemplateForms } from './template-forms.nx';
 import { ViewPlan } from './view-plan.nx';
 import { SourceGraph } from '../source/source-graph.nx';
@@ -12,7 +13,7 @@ import { TemplateExpressions } from './template-expressions.nx';
 import { BrowserTypes } from './browser-types.nx';
 
 class TemplateChecker {
-  constructor(private forms: TemplateForms, private types: NativeBindings, private diagnostics: Diagnostics, private expressions: TemplateExpressions) {}
+  constructor(private web: WebChecks, private forms: TemplateForms, private types: NativeBindings, private diagnostics: Diagnostics, private expressions: TemplateExpressions) {}
 
   declarations(g: SourceGraph, f: int, scope: TemplateScope): void {
     let nodes = g.nodes(f);
@@ -59,12 +60,33 @@ class TemplateChecker {
       let p = tree.part(i);
       tree.range(p.value, p.valueEnd);
       if (this.binding(g, f, tree, i, scope, browser, plan, children) == false) {
-        this.diagnostics.error(g, tree.id(), tree.location(), tree.message());
+        let at = tree.location();
+        let end = -1;
+        if (at == p.key) { end = p.keyEnd; }
+        if (at == p.value) { if (p.valueEnd > at) { end = p.valueEnd; } }
+        this.diagnostics.range(g, tree.id(), at, end, tree.message());
         return false;
       }
     }
-    plan.save(f, tree, children, browser, g.desktop() == false);
+    let bad = this.save(f, tree, children, plan, g.desktop() == false);
+    if (bad >= 0) {
+      let n = plan.node(bad);
+      this.diagnostics.range(g, n.html, n.key, n.keyEnd, tree.message());
+      return false;
+    }
     return true;
+  }
+
+  // The same pass that freezes each node selects its DOM operation.
+  save(f: int, tree: TemplateTree, children: List<int>, plan: ViewPlan, web: boolean): int {
+    let cursor = 0;
+    plan.begin();
+    for (let i = 0; i < tree.count(); i = i + 1) {
+      let at = plan.length();
+      cursor = plan.record(f, tree, i, children[i], cursor);
+      if (web) { if (this.web.check(tree, plan, at) == false) { return at; } }
+    }
+    return -1;
   }
 
   childInput(t: TemplateTree, i: int, target: int, plan: ViewPlan): boolean {
@@ -135,13 +157,6 @@ class TemplateChecker {
     let name = t.name(i);
     if (kind == "element") {
       if (name == "router-outlet") {
-        if (children[i] != -1) { return t.fail(p.key, "reserved router-outlet"); }
-        if (plan.host() != f) { return t.fail(p.key, "router-outlet requires routes on root"); }
-        if (plan.hasOutlet()) { return t.fail(p.key, "duplicate router-outlet"); }
-        for (let a = p.owner; a >= 0; a = t.part(a).owner) {
-          if (t.part(a).kind != "element") { return t.fail(p.key, "expected fixed router-outlet"); }
-        }
-        plan.display();
         return true;
       }
       if (children[i] == -2) { return t.fail(p.key, "ambiguous component selector " + name); }

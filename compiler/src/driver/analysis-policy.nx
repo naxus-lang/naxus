@@ -57,6 +57,9 @@ class AnalysisPolicy {
         }
       }
     }
-    return new AnalysisPlan { entry: entry, attribute: attr, stop: stop, javascript: this.config.javascript(options) };
+    let source = false;
+    if (this.config.get(options, "/ssr-source", "") != "") { source = true; }
+    return new AnalysisPlan { entry: entry, attribute: attr, stop: stop, javascript: this.config.javascript(options),
+      ssrSource: source };
   }
 }

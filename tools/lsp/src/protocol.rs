@@ -8,6 +8,7 @@ pub struct ProjectDiagnostic {
     pub severity: DiagnosticSeverity,
     pub line: Option<u32>,
     pub column: Option<u32>,
+    pub length: Option<u32>,
     pub message: String,
 }
 
@@ -18,6 +19,7 @@ impl ProjectDiagnostic {
             severity: DiagnosticSeverity::ERROR,
             line: None,
             column: None,
+            length: None,
             message,
         }
     }
@@ -51,16 +53,31 @@ fn project_range(d: &ProjectDiagnostic, text: &str) -> Range {
         .take(scalar)
         .map(char::len_utf16)
         .sum::<usize>() as u32;
-    let width = source.chars().nth(scalar).map_or(1, char::len_utf16) as u32;
+    let mut end = Position::new(line, col);
+    if let Some(length) = d.length {
+        // The compiler counts Unicode scalars in the exact overlay, including CRLF.
+        for ch in text
+            .split_inclusive('\n')
+            .skip(line as usize)
+            .flat_map(str::chars)
+            .skip(scalar)
+            .take(length as usize)
+        {
+            match ch {
+                '\n' => end = Position::new(end.line + 1, 0),
+                '\r' => (),
+                _ => end.character += ch.len_utf16() as u32,
+            }
+        }
+    } else {
+        end.character += source.chars().nth(scalar).map_or(1, char::len_utf16) as u32;
+    }
     Range {
         start: Position {
             line,
             character: col,
         },
-        end: Position {
-            line,
-            character: col + width,
-        },
+        end,
     }
 }
 

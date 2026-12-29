@@ -2,6 +2,8 @@
 // element uses the component file and local index as its hydration key.
 struct WebPart {
   operation: string;
+  // Absolute index of the paired binding or enclosing form, -1 if absent.
+  pair: int;
   eventType: string;
   numbered: boolean;
 }

@@ -112,7 +112,7 @@ class ApplicationLimits {
         }
       }
     }
-    g.report(new Diagnostic { file: 0, start: start, message: "@Available: unavailable dependency " + kind + " -> " + path });
+    g.report(new Diagnostic { end: -1, file: 0, start: start, message: "@Available: unavailable dependency " + kind + " -> " + path });
     return false;
   }
 }

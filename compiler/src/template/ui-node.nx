@@ -1,3 +1,4 @@
+import { UiRole } from './ui-role.nx';
 // (file, index) identifies a declaration within this request. html indexes
 // the immutable SourceGraph snapshot, including any editor overlay. Owner
 // and lifetime are local indices. Source order is also sibling order.
@@ -13,7 +14,7 @@ struct UiNode {
   alternate: int;
   track: int;
   child: int;
-  role: string;
+  role: UiRole;
   input: int;
   output: int;
   start: int;

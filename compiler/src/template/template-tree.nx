@@ -1,3 +1,4 @@
+import { UiRole } from './ui-role.nx';
 import { TemplatePart } from './template-part.nx';
 import { UiExpression } from './ui-expression.nx';
 
@@ -22,36 +23,50 @@ object TemplateTree {
     }
     return -1;
   }
-  role(i: int, name: string, tag: string, child: int, target: int): string {
+  role(i: int, name: string, tag: string, child: int, target: int): UiRole {
     let kind = this.parts[i].kind;
     if (kind == "element") {
-      if (child >= 0) { return "child"; }
-      if ("|h1|h2|h3|h4|h5|h6|".contains("|" + name + "|")) { return "heading"; }
-      if (name == "p") { return "paragraph"; }
-      if (name == "ul") { return "list"; }
-      if (name == "ol") { return "list"; }
-      if (name == "li") { return "item"; }
+      if (name == "router-outlet") { return UiRole.Outlet; }
+      if (child >= 0) { return UiRole.Child; }
+      if ("|h1|h2|h3|h4|h5|h6|".contains("|" + name + "|")) { return UiRole.Heading; }
+      if (name == "p") { return UiRole.Paragraph; }
+      if (name == "ul") { return UiRole.List; }
+      if (name == "ol") { return UiRole.List; }
+      if (name == "li") { return UiRole.Item; }
       if (name == "input") {
         let k = this.attribute(i, "fixed", "type");
-        if (k < 0) { return "textInput"; }
-        if (this.value(k) == "text") { return "textInput"; }
+        if (k < 0) { return UiRole.TextInput; }
+        if (this.value(k) == "text") { return UiRole.TextInput; }
       }
-      if (name == "label") { return "label"; }
-      if (name == "button") { return "button"; }
-      return "element";
+      if (name == "label") { return UiRole.Label; }
+      if (name == "button") { return UiRole.Button; }
+      return UiRole.Element;
     }
     if (target >= 0) {
-      if (kind == "event") { return "output"; }
-      if (kind == "twoWay") { return "twoWay"; }
-      if (kind != "literal") { return "input"; }
+      if (kind == "event") { return UiRole.Output; }
+      if (kind == "twoWay") { return UiRole.TwoWay; }
+      if (kind != "literal") { return UiRole.Input; }
     }
     if (kind == "event") {
-      if (name == "valueChange") { return "commit"; }
-      if (tag == "input") { if (name == "input") { return "edit"; } }
-      if (tag == "button") { if (name == "click") { return "activate"; } }
+      if (name == "valueChange") { return UiRole.Commit; }
+      if (tag == "input") { if (name == "input") { return UiRole.Edit; } }
+      if (tag == "button") { if (name == "click") { return UiRole.Activate; } }
     }
-    if (kind == "property") { if (name == "value") { return "writeValue"; } }
-    return kind;
+    if (kind == "property") { if (name == "value") { return UiRole.WriteValue; } }
+    if (kind == "twoWay") { return UiRole.TwoWay; }
+    if (kind == "event") { return UiRole.Event; }
+    if (kind == "property") { return UiRole.Property; }
+    if (kind == "fixed") { return UiRole.Fixed; }
+    if (kind == "attribute") { return UiRole.Attribute; }
+    if (kind == "reference") { return UiRole.Reference; }
+    if (kind == "literal") { return UiRole.Literal; }
+    if (kind == "text") { return UiRole.Text; }
+    if (kind == "if") { return UiRole.If; }
+    if (kind == "else") { return UiRole.Else; }
+    if (kind == "for") { return UiRole.For; }
+    if (kind == "empty") { return UiRole.Empty; }
+    if (kind == "track") { return UiRole.Track; }
+    return UiRole.Unknown;
   }
 
   id(): int { return this.file; }

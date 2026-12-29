@@ -1,3 +1,6 @@
+import { DesktopChecks } from '../codegen/desktop/desktop-checks.nx';
+import { DesktopStep } from '../codegen/desktop/desktop-step.nx';
+import { HtmlChecks } from '../codegen/html/html-checks.nx';
 import { AnalysisInput } from './analysis-input.nx';
 import { AnalysisEntry } from './analysis-entry.nx';
 import { AnalysisStop } from './analysis-stop.nx';
@@ -51,6 +54,7 @@ import { FrontResult } from './front-result.nx';
 // to this invocation, including overlays, import indices and diagnostics.
 class FrontEnd {
   constructor(private input: AnalysisInput, private modules: ModuleCheck,
+              private desktopChecks: DesktopChecks, private htmlChecks: HtmlChecks,
               private limitsCheck: ApplicationLimits, private desktop: DesktopEmitter, private platforms: RenderPlatform, private html: HtmlViews, private branches: ConstantBranches, private templates: Templates, private effects: CheckedEffects, private requirements: Requirements, private js: JsEmitter, private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private host: Host, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
 
   finished(status: int): FrontResult {
@@ -234,7 +238,7 @@ class FrontEnd {
     let result = -1;
     let preserve = false;
     let views = new ViewPlan { rules: new List<CssRule> {}, projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
-      nodes: new List<UiNode> {}, placements: new List<int> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
+      nodes: new List<UiNode> {}, starts: new List<int> {}, initial: new List<int> {}, placements: new List<int> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
       uses: new List<UiExpression> {}, active: new List<int> {}, root: -1, shell: -1, table: -1, outlet: 0 };
     let contracts = new List<DependencyContract> {};
     let js = plan.javascript;
@@ -260,33 +264,45 @@ class FrontEnd {
     if (this.limitsCheck.check(graph, values, false) == false) { this.renderer.render(graph); return this.finished(1); }
     if (this.effects.check(graph, contracts, values, result, js) == false) { this.renderer.render(graph); return this.finished(1); }
     if (platform) { this.branches.fold(values); }
-    if (graph.hasServerRoutes()) {
-      renderSource = this.html.emit(graph, views, stamps);
-      if (graph.errorCount() > 0) { this.renderer.render(graph); return this.finished(1); }
-    }
+    let generate = plan.stop == AnalysisStop.Generate;
+    let render = generate;
+    if (plan.ssrSource) { render = true; }
     let desktopModule = "";
+    if (plan.javascript) {
+      if (graph.hasServerRoutes()) {
+        let ops = new List<string> {};
+        if (this.htmlChecks.check(graph, views, ops) == false) { this.renderer.render(graph); return this.finished(1); }
+        if (render) { renderSource = this.html.emit(graph, views, stamps, ops); }
+      }
+    }
     if (graph.desktop()) {
-      desktopModule = this.desktop.emit(graph, views, values, result);
-      if (desktopModule == "") { this.renderer.render(graph); return this.finished(1); }
+      let steps = new List<DesktopStep> {};
+      let rules = new List<int> {};
+      if (this.desktopChecks.check(graph, views, values, steps, rules) == false) { this.renderer.render(graph); return this.finished(1); }
+      if (this.desktopChecks.program(graph, views, values, result) == false) { this.renderer.render(graph); return this.finished(1); }
+      if (generate) {
+        desktopModule = this.desktop.emit(graph, views, values, steps, rules);
+        if (desktopModule == "") { this.renderer.render(graph); return this.finished(1); }
+      }
     }
     if (plan.stop == AnalysisStop.Graph) { return this.finished(this.inspection.graph(graph)); }
     if (plan.stop == AnalysisStop.Layout) { return this.finished(this.inspection.layout(graph)); }
-    // Until target validation is independent of emitters, preserve all
-    // generator-only diagnostics. Never publish their output for Validate.
     let generated = desktopModule;
     let failure = -1;
     if (plan.javascript) {
-      let output = this.js.emit(values, result, graph.tracing(), graph.eventTypes(), graph, views, stamps);
-      if (output.missingRoute >= 0) {
-        let route = graph.route(output.missingRoute);
-        this.renderer.display(graph, route.file, 0, "missing SSR version for route " + route.path);
-        return this.finished(1);
-      }
-      generated = output.module;
-      failure = output.unsupported;
+      if (generate) {
+        let output = this.js.emit(values, result, graph.tracing(), graph.eventTypes(), graph, views, stamps);
+        if (output.missingRoute >= 0) {
+          let route = graph.route(output.missingRoute);
+          this.renderer.display(graph, route.file, 0, "missing SSR version for route " + route.path);
+          return this.finished(1);
+        }
+        generated = output.module;
+        failure = output.unsupported;
+      } else { failure = this.js.check(values, result, graph, views); }
     }
     if (this.validate(graph, values, result, options, failure, preserve) != 0) { return this.finished(1); }
-    if (this.config.get(options, "/ssr-source", "") != "") {
+    if (plan.ssrSource) {
       if (renderSource == "") { console.log("expected a RenderMode.Server route"); return this.finished(1); }
       console.log(renderSource);
     }

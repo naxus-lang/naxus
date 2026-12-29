@@ -54,6 +54,14 @@ class JsEmitter {
     return true;
   }
 
+  // Validate value operations via the same walk as unreachable code. No
+  // mount, view factories, route versions, positions or module are produced.
+  check(values: List<CheckedValue>, root: int, graph: SourceGraph, plan: ViewPlan): int {
+    let stamps = new List<string> {};
+    let result = this.lower(values, root, false, graph.eventTypes(), graph, plan, stamps, false);
+    return result.unsupported;
+  }
+
   emit(values: List<CheckedValue>, root: int, positions: boolean, events: string, graph: SourceGraph, plan: ViewPlan, stamps: List<string>): JsOutput {
     for (let r = 0; r < graph.routeCount(); r = r + 1) {
       if (graph.route(r).server) {
@@ -62,12 +70,22 @@ class JsEmitter {
         }
       }
     }
+    return this.lower(values, root, positions, events, graph, plan, stamps, true);
+  }
+
+  lower(values: List<CheckedValue>, root: int, positions: boolean, events: string, graph: SourceGraph, plan: ViewPlan,
+        stamps: List<string>, generate: boolean): JsOutput {
     if (root + 1 != values.length()) { return this.unsupported(root); }
     let lf = this.host.line();
-    let main = "function main() {" + lf;
-    let end = "}" + lf + "main();" + lf + "export {};" + lf;
+    let main = "";
+    let end = "";
+    if (generate) {
+      main = "function main() {" + lf;
+      end = "}" + lf + "main();" + lf + "export {};" + lf;
+    }
     if (values[root].typeName == "string") {
       if (root != 0) { return this.unsupported(root); }
+      if (generate == false) { return new JsOutput { module: "", unsupported: -1, missingRoute: -1 }; }
       if (positions) { console.log("generated", root, main.length() + 2); }
       return new JsOutput { module: main + "  console.log(" + this.quote(values[root].op) + ");" + lf + end, unsupported: -1, missingRoute: -1 };
     }
@@ -85,10 +103,12 @@ class JsEmitter {
     }
     let live = new JsLive { files: new List<int> {}, heads: new List<int> {}, symbols: new List<int> {}, marks: new List<int> {}, queue: new List<int> {} };
     this.reach.analyze(graph, plan, values, entry, live);
-    live.number(positions);
+    if (generate) { live.number(positions); }
     let stores = false;
     // Register files deterministically before validating any unused bodies.
-    if (plan.entry() >= 0) {
+    let register = generate;
+    if (plan.entry() < 0) { register = false; }
+    if (register) {
       for (let j = 0; j < plan.count(); j = j + 1) {
         let view = plan.item(j);
         if (plan.enabled(view.file)) { live.file(view.file); live.file(view.scope); }
@@ -138,12 +158,14 @@ class JsEmitter {
     let decimals = false;
     for (let i = 0; i < limit; i = i + 1) {
       if (i == entry) { code = code + main; }
-      let emit = live.has(i);
+      let emit = false;
+      if (generate) { emit = live.has(i); }
       let mapped = false;
       if (emit) { mapped = positions; }
       let v = values[i];
       let op = v.op;
-      let id = ids.decimal(live.slot(i));
+      let id = "";
+      if (generate) { id = ids.decimal(live.slot(i)); }
       let name = "v" + id;
       let line = "";
       let expr = "";
@@ -189,6 +211,20 @@ class JsEmitter {
         // construct JS expressions for them when their body is unreachable.
         let skip = false;
         if (emit == false) {
+          if (generate == false) {
+            if (op.startsWith("literal:")) { skip = true; }
+            if ("|row|list|insert|push|length|address|same|different|truth|range|loop|test|repeat|rx:emit|router.params|router.query|router.navigate|router.replace|".contains("|" + op + "|")) { skip = true; }
+            if (live.has(i)) {
+              let helper = "";
+              if (op == "json:envelope") { helper = "nxJsonEnvelope"; }
+              if (op == "json:strict") { helper = "nxJsonStrict"; }
+              if (op == "json:record") { helper = "nxJsonRecord"; }
+              if (op == "js:nxHttpWrite") { helper = "nxHttpRequest"; }
+              if (helper != "") {
+                if (this.helper(helper) == "") { return this.unsupported(i); }
+              }
+            }
+          }
           if (op.startsWith("static:")) { skip = true; }
           if (op.startsWith("form:")) { skip = true; }
           if (op.startsWith("form.get:")) { skip = true; }
@@ -484,8 +520,9 @@ class JsEmitter {
           names.add(name);
         }
       }
-      if (mounted) { initial.add(init); }
+      if (generate) { if (mounted) { initial.add(init); } }
     }
+    if (generate == false) { return new JsOutput { module: "", unsupported: -1, missingRoute: -1 }; }
     if (entry == limit) { code = code + main; }
     if (status) {
       let result = "0";
@@ -514,9 +551,10 @@ class JsEmitter {
         let p = plan.part(k);
         if (plan.enabled(p.file)) {
           if (p.child >= 0) { children = true; }
-          if (p.kind == "if") { branch = true; }
-          if (p.kind == "for") { repeat = true; }
-          if (p.kind == "attribute") { attribute = true; }
+          let operation = plan.webPart(k).operation;
+          if (operation == "nxBranch") { branch = true; }
+          if (operation == "nxRepeat") { repeat = true; }
+          if (operation == "nxAttribute") { attribute = true; }
           if (p.kind == "property") {
             if (p.name == "routerParams") { attribute = true; }
             property = true;

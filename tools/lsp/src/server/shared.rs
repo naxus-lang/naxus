@@ -434,6 +434,10 @@ fn reports(file: &Path, data: &str, buffers: &Buffers) -> Vec<ProjectDiagnostic>
             let mut d = ProjectDiagnostic::opaque(Path::new(first), msg.to_owned());
             d.line = line.parse().ok();
             d.column = col.parse().ok();
+            if rows.peek() == Some(&"span") {
+                rows.next();
+                d.length = rows.next().and_then(|s| s.parse().ok());
+            }
             items.push(d);
         } else {
             items.push(ProjectDiagnostic::opaque(file, first.to_string()));

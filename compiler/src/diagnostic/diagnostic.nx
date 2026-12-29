@@ -1,3 +1,4 @@
 // File and Unicode scalar offset refer to this compilation's SourceGraph.
 // A negative start denotes a program-wide diagnostic without a source span.
-struct Diagnostic { file: int; start: int; message: string; }
+// An explicit end is exclusive. -1 keeps the point diagnostic protocol.
+struct Diagnostic { file: int; start: int; end: int; message: string; }

@@ -3,7 +3,11 @@ import { SourceGraph } from '../source/source-graph.nx';
 
 class Diagnostics {
   error(graph: SourceGraph, file: int, start: int, message: string): int {
-    graph.report(new Diagnostic { file: file, start: start, message: message });
+    return this.range(graph, file, start, -1, message);
+  }
+
+  range(graph: SourceGraph, file: int, start: int, end: int, message: string): int {
+    graph.report(new Diagnostic { file: file, start: start, end: end, message: message });
     return -1;
   }
 }

@@ -201,7 +201,7 @@ class NativeInterface {
     // Keep separate semantic receivers until the LLVM link boundary.
     let owner = this.imports.owner(path, options);
     if (owner == "") { return -1; }
-    let symbol = this.store.receiver(owner, path) + name;
+    let symbol = this.store.boundReceiver(owner, options) + name;
     if (record) { symbol = "nxrow_" + this.store.scope(owner) + "_" + name; }
     if (g.declareScoped(new Declaration { available: mask, file: file, name: symbol, start: token.start, end: token.end }) == false) { return -1; }
     g.finish(file);

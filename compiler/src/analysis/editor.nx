@@ -65,11 +65,12 @@ class Editor {
     }
     console.log("symbol", kind, name, detail, path, offset, params.length());
     for (let i = params.length() - 1; i >= 0; i = i - 1) { console.log(params[i]); }
-    return 0;
+    return 1;
   }
 
   members(g: SourceGraph, f: int, key: string, local: boolean, binding: int): int {
     if (f < 0) { return 0; }
+    let matched = false;
     for (let p = this.decl.body(g, f); p >= 0; p = g.nodeAt(f, p).left) {
       let id = this.decl.inner(g, f, g.nodeAt(f, p).right);
       let node = g.nodeAt(f, id);
@@ -80,8 +81,16 @@ class Editor {
           }
         }
       }
-      if (node.kind == NodeKind.Property) { this.symbol(g, f, id, "field", key, binding); }
-      if (node.kind == NodeKind.Method) { this.symbol(g, f, id, "method", key, binding); }
+      if (node.kind == NodeKind.Property) {
+        if (this.symbol(g, f, id, "field", key, binding) > 0) { matched = true; }
+      }
+      if (node.kind == NodeKind.Method) {
+        if (this.symbol(g, f, id, "method", key, binding) > 0) { matched = true; }
+      }
+    }
+    // No symbol was printed. The driver can retry with all imports.
+    if (matched == false) {
+      if (binding >= 0) { if (g.resolved() == false) { return -1; } }
     }
     return 0;
   }
@@ -112,7 +121,7 @@ class Editor {
     console.log("symbol", kind, name, name, "-", 0, 0);
   }
 
-  query(g: SourceGraph, file: string, cursor: int, mode: string, packages: string): int {
+  query(g: SourceGraph, file: string, cursor: int, mode: string, packages: string, suite: boolean): int {
     let f = g.find(file);
     if (f < 0) { return 1; }
     let source = g.source(f);
@@ -177,9 +186,6 @@ class Editor {
       }
       return 0;
     }
-    let suite = false;
-    if (file.endsWith(".test.nx")) { suite = true; }
-    if (file.endsWith(".spec.nx")) { suite = true; }
     if (suite) {
       if (mode == "complete") {
         if (key == "@") { this.hint("decorator", "Test"); }

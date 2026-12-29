@@ -1,0 +1,111 @@
+import { Manifest, PackageGraph, Numbers } from 'tooling';
+import { Path } from '@naxus/path/path';
+import { ModuleTarget } from '../project/module-target.nx';
+import { AnalysisPolicy } from './analysis-policy.nx';
+import { AnalysisStop } from './analysis-stop.nx';
+
+// Options belong to one request. Buffer names are canonical source paths,
+// never temporary paths used to transport unsaved text.
+class AnalysisInput {
+  constructor(private config: Manifest, private resolver: PackageGraph, private paths: Path,
+              private targets: ModuleTarget, private numbers: Numbers, private policy: AnalysisPolicy) {}
+
+  project(path: string, options: List<string>): string {
+    let dir = ".";
+    if (path != "") { dir = this.paths.parent(path); }
+    let root = this.config.discover(dir);
+    if (root != "") {
+      if (this.config.read(root, options) == false) { console.log("invalid naxus.toml", root); return ""; }
+    } else {
+      if (path == "") { console.log("missing naxus.toml"); return ""; }
+      root = this.paths.canonical(dir);
+      options.add("/root");
+      options.add(root);
+    }
+    return root;
+  }
+
+  dependencies(root: string, options: List<string>, dev: boolean, locate: boolean): boolean {
+    return this.resolver.resolveProject(root, options, dev, locate);
+  }
+
+  tests(root: string, options: List<string>): boolean {
+    if (this.config.read(root, options) == false) { return false; }
+    return this.dependencies(root, options, true, false);
+  }
+
+  // A module with two implementations uses the closest containing
+  // source root. Shared files default to native, as in package resolution.
+  javascript(root: string, path: string, native: string, js: string): boolean {
+    if (js == "") { return false; }
+    if (native == "") { return true; }
+    if (path == "") { return false; }
+    let file = this.paths.canonical(path);
+    let browser = this.paths.canonical(root + "/" + js);
+    if (browser == "") { return false; }
+    if (file.startsWith(browser + "/") == false) { return false; }
+    let host = this.paths.canonical(root + "/" + native);
+    if (host == "") { return true; }
+    if (file.startsWith(host + "/") == false) { return true; }
+    return browser.startsWith(host + "/");
+  }
+
+  // An explicit CLI entry overrides the manifest. An editor document
+  // selects its project; only a suite supplies its own virtual entry.
+  entry(root: string, explicit: string, file: string, command: string, options: List<string>): string {
+    let path = explicit;
+    let suite = false;
+    if (command == "check") { suite = this.policy.suite(explicit); }
+    if (command == "editor") {
+      suite = this.policy.suite(file);
+      if (suite) { path = file; }
+      else {
+        if (this.config.get(options, "/name", "") == "") { path = this.config.nearbyEntry(file); }
+      }
+    }
+    if (suite) {
+      path = this.paths.canonical(path);
+      options.add("/suite");
+      options.add(path);
+    }
+    if (this.config.get(options, "/type", "") == "module") {
+      if (command == "run") { console.log("module has no application entry"); return ""; }
+      let native = this.config.get(options, "target.native/src", "");
+      let js = this.config.get(options, "target.js/src", "");
+      let document = path;
+      if (file != "") { document = file; }
+      if (this.javascript(root, document, native, js)) { options.add("/target"); options.add("js"); }
+      let selected = this.targets.select(root, this.config.get(options, "/name", ""), native, js, ".", options);
+      if (selected.startsWith("NX26")) { console.log(selected); return ""; }
+      if (path == "") {
+        if (selected != root) {
+          if (this.targets.present(selected + "/main.nx", false)) { path = selected + "/main.nx"; }
+        }
+      }
+    }
+    if (path == "") { path = this.config.entry(root, options); }
+    if (this.dependencies(root, options, suite, true) == false) {
+      if (this.config.get(options, "/missing-error", "") == "") { return ""; }
+      if (path == "") { this.missing(options); return ""; }
+    }
+    if (path == "") { console.log("missing or ambiguous entry"); }
+    return path;
+  }
+
+  missing(options: List<string>): void {
+    if (this.config.get(options, "/located", "") == "") {
+      console.log(this.config.get(options, "/missing-manifest", ""), this.config.get(options, "/missing-error", ""));
+      console.log("dependency path: " + this.config.get(options, "/missing-route", ""));
+    }
+  }
+
+  // Only queries can narrow imports or repair a completion site. A
+  // preflight failure must locate the import in the original source.
+  query(stop: AnalysisStop, mode: string, file: string, cursor: int, options: List<string>): void {
+    if (stop == AnalysisStop.Query) {
+      if (mode == "inspect") { options.add("inspect/" + file); options.add(this.numbers.decimal(cursor)); }
+      if (mode == "complete") { options.add("complete/" + file); options.add(this.numbers.decimal(cursor)); }
+    }
+    if (mode == "diagnostics") { options.add("/diagnostics"); options.add("yes"); }
+  }
+}

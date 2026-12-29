@@ -1,3 +1,5 @@
+import { ModuleBuild } from './module-build.nx';
+import { CheckedModule } from './checked-module.nx';
 import { SyntaxCache } from '../source/syntax-cache.nx';
 import { Node } from '../syntax/ast/node.nx';
 import { Token } from '../syntax/lexer/token.nx';
@@ -15,7 +17,7 @@ import { TestBuild } from './test-build.nx';
 import { FrontEnd } from './front-end.nx';
 
 class CompilerDriver {
-  constructor(private js: JsBuild, private workers: ParseWorkers, private config: Manifest, private front: FrontEnd, private split: SplitBuild, private tests: TestBuild, private projects: ProjectBuild, private native: NativeBuild, private emitter: Emitter, private output: IrOutput, private reachability: NativeReachability) {}
+  constructor(private modules: ModuleBuild, private js: JsBuild, private workers: ParseWorkers, private config: Manifest, private front: FrontEnd, private split: SplitBuild, private tests: TestBuild, private projects: ProjectBuild, private native: NativeBuild, private emitter: Emitter, private output: IrOutput, private reachability: NativeReachability) {}
 
   execute(args: List<string>, packages: string, level: int): int {
     let options = new List<string> {};
@@ -34,12 +36,17 @@ class CompilerDriver {
     let command = args[0];
     if (command == "parse-tree") { return this.workers.worker(args[1]); }
     let jobs = this.config.number(this.config.get(options, "/jobs", "1"), 64);
-    if (command == "locate-import") { jobs = 1; }
+    if (this.config.get(options, "/missing-error", "") != "") { jobs = 1; }
     if (jobs > 1) {
       if (this.workers.prepare(args[1], packages, options, jobs) == false) { return 1; }
     }
     let values = new List<CheckedValue> {};
-    let outcome = this.front.request(args[1], packages, options, syntax, values, command, "", 0, "");
+    let checked = new CheckedModule {
+      definition: "", native: 0, paths: new List<string> {}, digests: new List<string> {}, exports: new List<string> {}
+    };
+    let outcome = this.front.request(args[1], packages, options, syntax, values, checked, command, "", 0, "");
+    if (outcome.status != 0) { return outcome.status; }
+    if (checked.ready()) { return this.modules.write(checked, values, packages, options); }
     if (outcome.root < 0) {
       if (outcome.module != "") { return this.output.save(args[3], outcome.module, options); }
       return outcome.status;

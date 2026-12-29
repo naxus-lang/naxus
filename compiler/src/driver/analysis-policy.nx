@@ -1,14 +1,62 @@
-// CLI commands select the last phase. Suite entry points do not use the
-// ordinary application entry contract, including in editor diagnostics.
+import { Manifest } from 'tooling';
+import { PublicModules } from '../source/public-modules.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { AnalysisEntry } from './analysis-entry.nx';
+import { AnalysisStop } from './analysis-stop.nx';
+import { AnalysisPlan } from './analysis-plan.nx';
+
 class AnalysisPolicy {
-  needsCheck(command: string, mode: string, suite: boolean): boolean {
-    if (command == "suite-check") { return false; }
-    if (command == "sources") { return false; }
-    if (command == "imports") { return false; }
+  constructor(private config: Manifest, private modules: PublicModules) {}
+
+  stop(command: string, mode: string): AnalysisStop {
+    if (command == "locate-import") { return AnalysisStop.Locate; }
+    if (command == "sources") { return AnalysisStop.Sources; }
+    if (command == "imports") { return AnalysisStop.Sources; }
     if (command == "editor") {
-      if (mode != "diagnostics") { return false; }
-      if (suite) { return false; }
+      if (mode != "diagnostics") { return AnalysisStop.Query; }
     }
+    if (command == "graph") { return AnalysisStop.Graph; }
+    if (command == "layout") { return AnalysisStop.Layout; }
+    if (command == "project") { return AnalysisStop.Generate; }
+    if (command == "build") { return AnalysisStop.Generate; }
+    if (command == "compile") { return AnalysisStop.Generate; }
+    if (command == "split") { return AnalysisStop.Generate; }
+    if (command == "test-build") { return AnalysisStop.Generate; }
+    return AnalysisStop.Validate;
+  }
+
+  // A module can be validated or packaged, but has no application
+  // graph, layout, executable, or stand-alone LLVM entry.
+  moduleRequest(stop: AnalysisStop, command: string, options: List<string>): boolean {
+    if (stop == AnalysisStop.Validate) {
+      if (this.config.get(options, "/ssr-source", "") != "") { return false; }
+      return true;
+    }
+    if (command != "project") { return false; }
+    if (this.config.get(options, "/run", "") != "") { return false; }
     return true;
+  }
+
+  suite(file: string): boolean {
+    if (file.endsWith(".test.nx")) { return true; }
+    return file.endsWith(".spec.nx");
+  }
+
+  // Inspect only the active tree, after overlays and imports have been bound.
+  // PublicModules.collect verifies the exact SDK owner, including aliases.
+  plan(graph: SourceGraph, options: List<string>, command: string, stop: AnalysisStop): AnalysisPlan {
+    let entry = AnalysisEntry.Application;
+    let attr = -1;
+    if (command == "test-build") { entry = AnalysisEntry.TestRunner; }
+    else {
+      if (this.config.get(options, "/suite", "") != "") { entry = AnalysisEntry.Suite; }
+      else {
+        if (graph.path(0).endsWith("/main.nx")) {
+          attr = this.modules.attribute(graph, 0);
+          if (attr >= 0) { entry = AnalysisEntry.Module; }
+        }
+      }
+    }
+    return new AnalysisPlan { entry: entry, attribute: attr, stop: stop, javascript: this.config.javascript(options) };
   }
 }

@@ -24,9 +24,13 @@ python3 -B compiler/scripts/bootstrap/test-workspace.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-public-modules.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-native-values.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-native-requirements.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-resolved-dependencies.py "$DEST"
+python3 -B compiler/scripts/architecture/test-package-resolution.py
 python3 -B compiler/scripts/bootstrap/test-registry.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-package-definitions.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-driver.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-analysis-structure.py
+python3 -B compiler/scripts/bootstrap/test-analysis.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-templates.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-browser.py "$DEST"

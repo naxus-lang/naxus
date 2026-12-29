@@ -1,3 +1,6 @@
+import { NativePins } from './native-pins.nx';
+import { ResolvedDependency } from './resolved-dependency.nx';
+import { ResolvedEdge } from './resolved-edge.nx';
 import { Host } from '../native/host.nx';
 import { Files } from '@naxus/io/files';
 import { Manifest } from './manifest.nx';
@@ -37,7 +40,10 @@ class NativeRequirements {
 
   // A missing archive is supported when the SDK can compile the units.
   available(runtime: string): string {
-    let sdk = this.host.info("sdk", "");
+    return this.availableAt(this.host.info("sdk", ""), runtime);
+  }
+
+  availableAt(sdk: string, runtime: string): string {
     let file = sdk + "/runtime/naxus_native_abi.txt";
     if (this.host.exists(file) == false) { return "missing SDK native ABI description"; }
     let lf = this.host.line();
@@ -66,51 +72,85 @@ class NativeRequirements {
     return sources;
   }
 
-  // A re-export can bind a method directly to a transitive object. Visit
-  // only this package's normal dependency graph, in manifest order.
-  dependencies(owner: string, state: List<string>, links: string): string {
+  // Read only declared receipt rows. The caller compares the entire
+  // canonical record, including order and all check-only dependencies.
+  links(text: string): List<string> {
+    let names = new List<string> {};
+    let start = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) == 10) {
+        let line = text.substring(start, i);
+        if (line.startsWith("dependency link ")) {
+          let row = line.substring(16, line.length());
+          let end = row.indexOf(" ");
+          if (end > 0) { names.add(row.substring(0, end)); }
+        }
+        start = i + 1;
+      }
+    }
+    return names;
+  }
+
+  // A re-export can refer to a transitive unit. Preserve manifest order,
+  // including every direct normal pin, even when no object is required.
+  dependencies(owner: string, packages: List<ResolvedDependency>, edges: List<ResolvedEdge>, links: List<string>): NativePins {
+    let invalid = new NativePins { valid: false, text: "" };
     let queue = new List<string> {};
     queue.add(owner);
-    let seen = "|";
+    let visited = new List<int> {};
+    for (let n = 0; n < packages.length(); n = n + 1) { visited.add(0); }
     let text = "";
+    let registry = "-";
+    let matched = 0;
     for (let j = 0; j < queue.length(); j = j + 1) {
-      let prefix = "need/" + queue[j] + ":";
-      for (let i = 0; i < state.length(); i = i + 2) {
-        if (state[i].startsWith(prefix)) {
-          let name = state[i].substring(prefix.length(), state[i].length());
-          if (seen.contains("|" + name + "|") == false) {
-            seen = seen + name + "|";
+      for (let i = 0; i < edges.length(); i = i + 1) {
+        let edge = edges[i];
+        let visit = false;
+        if (edge.owner == queue[j]) { visit = true; }
+        if (edge.development) { visit = false; }
+        if (edge.recordedLink) { visit = false; }
+        if (edge.target.startsWith("#")) { visit = false; }
+        if (visit) {
+          let name = edge.target;
+          let index = -1;
+          for (let p = 0; p < packages.length(); p = p + 1) {
+            if (packages[p].name == name) { index = p; }
+          }
+          if (index < 0) { return invalid; }
+          if (visited[index] == 0) {
+            visited[index] = 1;
             queue.add(name);
+            let item = packages[index];
             let kind = "check";
-            if (links.contains(" link " + name + " ")) {
-              if (this.config.get(state, "compiled/" + name, "") == "") { return ""; }
-              kind = "link";
+            for (let k = 0; k < links.length(); k = k + 1) {
+              if (links[k] == name) {
+                if (item.unit == "") { return invalid; }
+                kind = "link";
+                matched = matched + 1;
+              }
             }
-            // Each direct pin covers the dependency's own receipt. Include
-            // indirect pins only when its object is referenced by this unit.
             let include = j == 0;
             if (kind == "link") { include = true; }
             if (include) {
-              let pin = this.config.get(state, "locked/" + name, "");
-              let end = pin.indexOf(" ") + 65;
-              if (end < 66) { return ""; }
-              if (pin.length() < end) { return ""; }
-              text = text + "dependency " + kind + " " + name + " " + pin.substring(0, end) + this.host.line();
+              if (item.digest.length() != 64) { return invalid; }
+              if (item.registry != "") { registry = item.registry; }
+              text = text + "dependency " + kind + " " + name + " " + item.version + " " + item.digest + this.host.line();
             }
           }
         }
       }
     }
-    if (text == "") { return ""; }
-    let registry = this.config.get(state, "/locked-registry", "");
-    if (registry == "") { registry = "-"; }
-    return text + "registry " + registry + this.host.line();
+    if (matched != links.length()) { return invalid; }
+    if (text != "") { text = text + "registry " + registry + this.host.line(); }
+    return new NativePins { valid: true, text: text };
   }
 
-  inputs(source: string, data: List<string>, mode: string, runtime: string, links: string): string {
+  inputs(source: string, data: List<string>, mode: string, runtime: string, packages: List<ResolvedDependency>, edges: List<ResolvedEdge>, links: List<string>): string {
     let lf = this.host.line();
+    let pins = this.dependencies("", packages, edges, links);
+    if (pins.valid == false) { return ""; }
     return source + this.header() + lf + "build " + mode + " O" + this.level(data, mode) + lf +
-      "runtime " + runtime + lf + this.dependencies("", data, links);
+      "runtime " + runtime + lf + pins.text;
   }
 
   seal(inputs: string, path: string): string {
@@ -121,7 +161,7 @@ class NativeRequirements {
     return body + "seal " + this.host.info("digest", body) + this.host.line();
   }
 
-  check(text: string, source: string, path: string, data: List<string>): string {
+  check(text: string, source: string, path: string, data: List<string>, sdk: string): string {
     let header = this.line(text, "naxus-native-");
     if ("naxus-native-" + header != this.header()) { return "incompatible native target or ABI " + header; }
     let build = this.line(text, "build ");
@@ -132,7 +172,7 @@ class NativeRequirements {
     if (runtime != this.features(runtime.contains("list-1"), runtime.contains("map-1"), runtime.contains("json-1"))) {
       return "unsupported runtime features " + runtime;
     }
-    let problem = this.available(runtime);
+    let problem = this.availableAt(sdk, runtime);
     if (problem != "") { return problem; }
     let at = text.indexOf(this.host.line() + "object ");
     if (at < 0) { return "missing native object record"; }

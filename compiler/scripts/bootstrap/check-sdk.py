@@ -26,6 +26,7 @@ def main():
     check("test-public-modules.py", args.destination)
     check("test-native-values.py", args.destination)
     check("test-native-requirements.py", args.destination)
+    check("test-resolved-dependencies.py", args.destination)
     check("test-registry.py", args.destination)
     check("test-package-definitions.py", args.destination)
     check("test-list-fields.py", args.destination)

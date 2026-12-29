@@ -75,22 +75,31 @@ def check_grammar():
 def check_self_dependencies():
     source = ROOT / "src"
     edges = {}
-    for file in source.rglob("*.nx"):
-        edges[file] = set()
-        layer = file.relative_to(source).parts[0]
-        for target in re.findall(r"^\s*import\s+[^;\n]*?\bfrom\s*['\"]([^'\"]+)", file.read_text(), re.M):
-            if target.startswith("@naxus/"):
-                continue
-            path = (file.parent / target).resolve()
-            edges[file].add(path)
-            require(path.is_relative_to(source) and path.is_file(), f"{file}: external source {target}")
-            dep = path.relative_to(source).parts[0]
-            if layer in ("syntax", "source", "semantic", "analysis", "ir", "diagnostic"):
-                require(dep not in ("cli", "driver", "codegen", "native"),
-                        f"{file}: analysis depends on {dep}")
-            if layer == "semantic":
-                require(path.name not in ("parser.nx", "lexer.nx"),
-                        f"{file}: reuse the syntax tree owned by SourceGraph")
+    tooling = ROOT.parent / "tooling/src"
+    # Follow the declared workspace edge through tooling as well. A bare
+    # module import must not allow relative paths across package boundaries.
+    for package in (source, ROOT.parent / "tools/pm/src", tooling):
+        manifest = (package.parent / "naxus.toml").read_text()
+        imports_tooling = re.search(r"""(?m)^tooling\s*=\s*['"]workspace:tooling['"]""", manifest)
+        for file in package.rglob("*.nx"):
+            edges[file] = set()
+            layer = file.relative_to(package).parts[0]
+            for target in re.findall(r"""^\s*import\s+[^;]*?\bfrom\s*['"]([^'"]+)""", file.read_text(), re.M):
+                if target.startswith("@naxus/"):
+                    continue
+                if target == "tooling" and package != tooling and imports_tooling:
+                    edges[file].add(tooling / "main.nx")
+                    continue
+                path = (file.parent / target).resolve()
+                require(path.is_relative_to(package) and path.is_file(), f"{file}: external source {target}")
+                edges[file].add(path)
+                dep = path.relative_to(package).parts[0]
+                if layer in ("syntax", "source", "semantic", "analysis", "ir", "diagnostic"):
+                    require(dep not in ("cli", "driver", "codegen", "native"),
+                            f"{file}: analysis depends on {dep}")
+                if layer == "semantic":
+                    require(path.name not in ("parser.nx", "lexer.nx"),
+                            f"{file}: reuse the syntax tree owned by SourceGraph")
     seen = set()
     pending = [source / "codegen/js/js-build.nx", source / "codegen/js/js-emitter.nx"]
     while pending:

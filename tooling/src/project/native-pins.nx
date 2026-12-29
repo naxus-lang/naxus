@@ -1,0 +1,2 @@
+// An empty receipt section is valid for a package without dependencies.
+struct NativePins { valid: boolean; text: string; }

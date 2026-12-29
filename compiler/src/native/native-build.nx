@@ -1,3 +1,5 @@
+import { ResolvedDependency, ResolvedEdge } from 'tooling';
+import { PackageStore } from 'tooling';
 import { Files } from '@naxus/io/files';
 import { Path } from '@naxus/path/path';
 import { CheckedValue } from '../ir/checked-value.nx';
@@ -6,7 +8,7 @@ import { ClangLinker } from './linker/clang-linker.nx';
 import { SdkResolver } from './sdk/sdk-resolver.nx';
 
 class NativeBuild {
-  constructor(private files: Files, private paths: Path, private sdkResolver: SdkResolver, private llvm: LlvmBackend, private linker: ClangLinker) {}
+  constructor(private store: PackageStore, private files: Files, private paths: Path, private sdkResolver: SdkResolver, private llvm: LlvmBackend, private linker: ClangLinker) {}
 
   build(sdk: string, destination: string, level: int, ir: string, values: List<CheckedValue>, options: List<string>): int {
     this.files.createDirectory(destination);
@@ -28,7 +30,11 @@ class NativeBuild {
   inputs(sdk: string, level: int, values: List<CheckedValue>, options: List<string>): string {
     let root = this.sdkResolver.resolve(sdk);
     if (root == "") { console.log("missing SDK"); return ""; }
-    return this.linker.inputs(root, level, values, options);
+    let dependencies = new List<ResolvedDependency> {};
+    let edges = new List<ResolvedEdge> {};
+    if (this.store.snapshot(options, dependencies, edges) == false) { return ""; }
+    if (this.store.compatibleSdk(dependencies, root, level, options) == false) { return ""; }
+    return this.linker.inputs(root, level, values, options, dependencies, edges);
   }
 
   linked(sdk: string, destination: string, level: int, ir: string, inputs: string): int {

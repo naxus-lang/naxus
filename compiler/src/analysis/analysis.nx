@@ -11,8 +11,12 @@ import { CheckedValue } from '../ir/checked-value.nx';
 class Analysis {
   constructor(private loader: Loader, private checker: Checker) {}
 
-  load(graph: SourceGraph, entry: string, packages: string, options: List<string>, syntax: SyntaxCache, image: SyntaxImage): boolean {
-    return this.loader.configured(graph, entry, packages, 0, options, syntax, image) >= 0;
+  load(graph: SourceGraph, entry: string, packages: string, options: List<string>, syntax: SyntaxCache, image: SyntaxImage, masks: List<int>): boolean {
+    return this.loader.load(graph, entry, packages, 0, options, syntax, image, false, -1, 0, masks) >= 0;
+  }
+
+  application(graph: SourceGraph, packages: string): boolean {
+    return this.loader.application(graph, packages);
   }
 
   check(graph: SourceGraph, values: List<CheckedValue>, workers: int, timed: boolean, cache: CheckedBodies, preserveCalls: boolean): int {

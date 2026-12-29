@@ -1,3 +1,8 @@
+import { AnalysisInput } from './analysis-input.nx';
+import { AnalysisEntry } from './analysis-entry.nx';
+import { AnalysisStop } from './analysis-stop.nx';
+import { ModuleCheck } from './module-check.nx';
+import { CheckedModule } from './checked-module.nx';
 import { ApplicationLimits } from '../semantic/effects/application-limits.nx';
 import { CssRule } from '../template/css-rule.nx';
 import { DesktopEmitter } from '../codegen/desktop/desktop-emitter.nx';
@@ -45,7 +50,8 @@ import { FrontResult } from './front-result.nx';
 // Both entry points borrow the syntax cache. All other graph state belongs
 // to this invocation, including overlays, import indices and diagnostics.
 class FrontEnd {
-  constructor(private limitsCheck: ApplicationLimits, private desktop: DesktopEmitter, private platforms: RenderPlatform, private html: HtmlViews, private branches: ConstantBranches, private templates: Templates, private effects: CheckedEffects, private requirements: Requirements, private js: JsEmitter, private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private host: Host, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
+  constructor(private input: AnalysisInput, private modules: ModuleCheck,
+              private limitsCheck: ApplicationLimits, private desktop: DesktopEmitter, private platforms: RenderPlatform, private html: HtmlViews, private branches: ConstantBranches, private templates: Templates, private effects: CheckedEffects, private requirements: Requirements, private js: JsEmitter, private inputs: DirectInputs, private ir: IrCache, private semantic: SemanticStore, private store: SyntaxStore, private host: Host, private policy: AnalysisPolicy, private config: Manifest, private analysis: Analysis, private queries: Editor, private inspection: Inspection, private renderer: DiagnosticRenderer, private fingerprint: SourceFingerprint) {}
 
   finished(status: int): FrontResult {
     return new FrontResult { status: status, root: -1, key: "", module: "" };
@@ -93,7 +99,17 @@ class FrontEnd {
     return 0;
   }
 
-  request(entry: string, packages: string, options: List<string>, syntax: SyntaxCache, values: List<CheckedValue>, command: string, file: string, cursor: int, mode: string): FrontResult {
+  request(entry: string, packages: string, options: List<string>, syntax: SyntaxCache, values: List<CheckedValue>,
+          moduleOutput: CheckedModule, command: string, file: string, cursor: int, mode: string): FrontResult {
+    let stop = this.policy.stop(command, mode);
+    if (this.config.get(options, "/missing-error", "") != "") { stop = AnalysisStop.Locate; }
+    let initial = options.length();
+    if (command == "editor") { this.input.query(stop, mode, file, cursor, options); }
+    return this.analyze(entry, packages, options, syntax, values, moduleOutput, command, file, cursor, mode, stop, initial);
+  }
+
+  analyze(entry: string, packages: string, options: List<string>, syntax: SyntaxCache, values: List<CheckedValue>,
+          moduleOutput: CheckedModule, command: string, file: string, cursor: int, mode: string, stop: AnalysisStop, initial: int): FrontResult {
     let graph = new SourceGraph {
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, routes: new List<RouteTarget> {}, templateOwners: new List<int> {}, probe: -1,
       errors: new List<Diagnostic> {},
@@ -116,7 +132,9 @@ class FrontEnd {
     let compiler = "";
     let context = "";
     let incremental = false;
-    if (this.config.get(options, "/cache", "") != "") { incremental = true; }
+    if (stop == AnalysisStop.Generate) {
+      if (this.config.get(options, "/cache", "") != "") { incremental = true; }
+    }
     if (this.config.javascript(options)) { incremental = false; }
     if (incremental) {
       if (this.config.get(options, "/entry-mode", "main") == "main") {
@@ -140,28 +158,54 @@ class FrontEnd {
         }
       }
     }
-    if (this.analysis.load(graph, entry, packages, options, syntax, image) == false) { return this.finished(1); }
-    // A failed package preflight may only locate an import. Never check,
-    // cache or emit a partial package closure.
-    if (command == "locate-import") { return this.finished(1); }
+    let masks = new List<int> {};
+    let loaded = this.analysis.load(graph, entry, packages, options, syntax, image, masks);
+    if (stop == AnalysisStop.Locate) {
+      this.input.missing(options);
+      return this.finished(1);
+    }
+    if (loaded == false) { return this.finished(1); }
     if (timed) { console.log("timing load ns " + this.host.info("clock", start)); }
-    let suite = false;
-    if (this.config.get(options, "/suite", "") != "") { suite = true; }
-    let check = this.policy.needsCheck(command, mode, suite);
+    let plan = this.policy.plan(graph, options, command, stop);
+    if (plan.stop == AnalysisStop.Query) {
+      let status = this.queries.query(graph, file, cursor, mode, packages, plan.entry == AnalysisEntry.Suite);
+      if (status >= 0) { return this.finished(status); }
+      // Widen a failed member lookup once. Rebuild from the pre-load
+      // inputs, excluding the narrowing hint and all derived bindings.
+      if (initial < 0) { return this.finished(1); }
+      let full = new List<string> {};
+      for (let i = 0; i < initial; i = i + 1) { full.add(options[i]); }
+      return this.analyze(entry, packages, full, syntax, values, moduleOutput, command, file, cursor, mode, stop, -1);
+    }
+    // A narrowed request must never satisfy validation or a persistent
+    // cache, even if the selected dependency was already fully resolved.
+    if (graph.resolved() == false) { return this.finished(1); }
+    if (plan.stop == AnalysisStop.Sources) { return this.finished(this.inspection.sources(graph, command)); }
+    if (plan.entry == AnalysisEntry.Suite) { return this.finished(0); }
+    if (plan.entry == AnalysisEntry.Module) {
+      if (this.policy.moduleRequest(plan.stop, command, options) == false) {
+        console.log("module has no application entry");
+        return this.finished(1);
+      }
+      let publish = plan.stop == AnalysisStop.Generate;
+      if (this.modules.check(graph, plan.attribute, masks, packages, options, values, publish, moduleOutput) == false) {
+        return this.finished(1);
+      }
+      return this.finished(0);
+    }
+    if (this.analysis.application(graph, packages) == false) { return this.finished(1); }
     let cache = new CheckedBodies { prior: new List<string> {}, slots: new List<int> {}, rows: new List<string> {}, hits: 0 };
     let key = "";
     let prior = "";
     let records = new List<string> {};
     // External desktop HTML is attached after graph fingerprinting. Never
     // publish a source-only key for an artifact containing that HTML.
-    if (check) {
-      if (this.config.javascript(options) == false) {
-        let app = graph.importedFile(0, "DesktopApplication");
-        if (app >= 0) {
-          if (graph.path(app) == packages + "/@naxus/desktop/desktop-application.nx") {
-            graph.enableDesktop(packages);
-            compiler = "";
-          }
+    if (plan.javascript == false) {
+      let app = graph.importedFile(0, "DesktopApplication");
+      if (app >= 0) {
+        if (graph.path(app) == packages + "/@naxus/desktop/desktop-application.nx") {
+          graph.enableDesktop(packages);
+          compiler = "";
         }
       }
     }
@@ -192,52 +236,46 @@ class FrontEnd {
     let views = new ViewPlan { rules: new List<CssRule> {}, projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
       nodes: new List<UiNode> {}, placements: new List<int> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
       uses: new List<UiExpression> {}, active: new List<int> {}, root: -1, shell: -1, table: -1, outlet: 0 };
-    if (check) {
-      let contracts = new List<DependencyContract> {};
-      let js = this.config.javascript(options);
-      if (js) {
-        graph.enableJs(packages);
-        if (this.config.get(options, "/js-positions", "") != "") {
-          graph.tracePositions();
-          for (let f = 0; f < graph.size(); f = f + 1) {
-            console.log("source", graph.path(f), this.host.info("digest", graph.source(f)));
-          }
+    let contracts = new List<DependencyContract> {};
+    let js = plan.javascript;
+    if (js) {
+      graph.enableJs(packages);
+      if (this.config.get(options, "/js-positions", "") != "") {
+        graph.tracePositions();
+        for (let f = 0; f < graph.size(); f = f + 1) {
+          console.log("source", graph.path(f), this.host.info("digest", graph.source(f)));
         }
       }
-      let platform = this.platforms.resolve(graph, packages, js);
-      if (this.requirements.collect(graph, js, contracts) == false) { this.renderer.render(graph); return this.finished(1); }
-      if (this.templates.check(graph, js, packages, options, views) == false) { this.renderer.render(graph); return this.finished(1); }
-      let workers = this.config.number(this.config.get(options, "/workers", "1"), 64);
-      if (timed) { start = this.host.info("clock", ""); }
-      preserve = contracts.length() > 0;
-      if (graph.hasMethodLimits()) { preserve = true; }
-      result = this.analysis.check(graph, values, workers, timed, cache, preserve);
-      if (timed) { console.log("timing check ns " + this.host.info("clock", start)); }
-      if (result < 0) { this.renderer.render(graph); return this.finished(1); }
-      if (this.limitsCheck.check(graph, values, false) == false) { this.renderer.render(graph); return this.finished(1); }
-      if (this.effects.check(graph, contracts, values, result, js) == false) { this.renderer.render(graph); return this.finished(1); }
-      if (platform) { this.branches.fold(values); }
-      if (graph.hasServerRoutes()) {
-        renderSource = this.html.emit(graph, views, stamps);
-        if (graph.errorCount() > 0) { this.renderer.render(graph); return this.finished(1); }
-      }
+    }
+    let platform = this.platforms.resolve(graph, packages, js);
+    if (this.requirements.collect(graph, js, contracts) == false) { this.renderer.render(graph); return this.finished(1); }
+    if (this.templates.check(graph, js, packages, options, views) == false) { this.renderer.render(graph); return this.finished(1); }
+    let workers = this.config.number(this.config.get(options, "/workers", "1"), 64);
+    if (timed) { start = this.host.info("clock", ""); }
+    preserve = contracts.length() > 0;
+    if (graph.hasMethodLimits()) { preserve = true; }
+    result = this.analysis.check(graph, values, workers, timed, cache, preserve);
+    if (timed) { console.log("timing check ns " + this.host.info("clock", start)); }
+    if (result < 0) { this.renderer.render(graph); return this.finished(1); }
+    if (this.limitsCheck.check(graph, values, false) == false) { this.renderer.render(graph); return this.finished(1); }
+    if (this.effects.check(graph, contracts, values, result, js) == false) { this.renderer.render(graph); return this.finished(1); }
+    if (platform) { this.branches.fold(values); }
+    if (graph.hasServerRoutes()) {
+      renderSource = this.html.emit(graph, views, stamps);
+      if (graph.errorCount() > 0) { this.renderer.render(graph); return this.finished(1); }
     }
     let desktopModule = "";
     if (graph.desktop()) {
       desktopModule = this.desktop.emit(graph, views, values, result);
       if (desktopModule == "") { this.renderer.render(graph); return this.finished(1); }
     }
-    if (command == "editor") {
-      if (mode == "diagnostics") { return this.finished(0); }
-      return this.finished(this.queries.query(graph, file, cursor, mode, packages));
-    }
-    if (command == "suite-check") { return this.finished(0); }
-    if (check == false) { return this.finished(this.inspection.sources(graph, command)); }
-    if (command == "graph") { return this.finished(this.inspection.graph(graph)); }
-    if (command == "layout") { return this.finished(this.inspection.layout(graph)); }
+    if (plan.stop == AnalysisStop.Graph) { return this.finished(this.inspection.graph(graph)); }
+    if (plan.stop == AnalysisStop.Layout) { return this.finished(this.inspection.layout(graph)); }
+    // Until target validation is independent of emitters, preserve all
+    // generator-only diagnostics. Never publish their output for Validate.
     let generated = desktopModule;
     let failure = -1;
-    if (this.config.javascript(options)) {
+    if (plan.javascript) {
       let output = this.js.emit(values, result, graph.tracing(), graph.eventTypes(), graph, views, stamps);
       if (output.missingRoute >= 0) {
         let route = graph.route(output.missingRoute);
@@ -252,6 +290,7 @@ class FrontEnd {
       if (renderSource == "") { console.log("expected a RenderMode.Server route"); return this.finished(1); }
       console.log(renderSource);
     }
+    if (plan.stop != AnalysisStop.Generate) { return this.finished(0); }
     if (key != "") {
       this.fingerprint.explain(graph, key, options, records);
       if (command == "compile") {

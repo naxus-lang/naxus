@@ -1,12 +1,18 @@
+import { ResolvedDependency, ResolvedEdge } from 'tooling';
 import { BuildOutput } from '../../project/build-output.nx';
-import { Manifest } from 'tooling';
+import { Manifest, DependencySnapshot } from 'tooling';
 import { Host } from 'tooling';
 import { Files } from '@naxus/io/files';
 
 class JsBuild {
-  constructor(private output: BuildOutput, private config: Manifest, private host: Host, private files: Files) {}
+  constructor(private snapshots: DependencySnapshot, private output: BuildOutput, private config: Manifest, private host: Host, private files: Files) {}
 
   build(module: string, options: List<string>): int {
+    // JS publishes only after the same full resolution as Native. Receipt
+    // references are metadata, never inputs to the JavaScript module.
+    let dependencies = new List<ResolvedDependency> {};
+    let edges = new List<ResolvedEdge> {};
+    if (this.snapshots.checked(options, dependencies, edges) == false) { return 1; }
     let base = this.config.storage(options);
     let dir = this.output.profile(options, this.config.get(options, "/mode", "debug"));
     let target = dir + "/main.mjs";

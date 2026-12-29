@@ -1,0 +1,19 @@
+// One identity per qualified name in the current resolution. Workspace
+// members use their #member id and manifest digest instead of a lock pin.
+struct ResolvedDependency {
+  name: string;
+  version: string;
+  registry: string;
+  digest: string;
+  root: string;
+  workspace: boolean;
+  development: boolean;
+  definition: string;
+  unit: string;
+  abi: string;
+  build: string;
+  runtime: string;
+  needsList: boolean;
+  needsMap: boolean;
+  needsJson: boolean;
+}

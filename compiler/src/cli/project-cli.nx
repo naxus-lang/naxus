@@ -1,4 +1,4 @@
-import { ModuleBuild } from '../driver/module-build.nx';
+import { AnalysisInput } from '../driver/analysis-input.nx';
 import { BuildOutput } from '../project/build-output.nx';
 import { PackageGraph } from 'tooling';
 import { BuildOptions } from './build-options.nx';
@@ -16,7 +16,7 @@ import { Path } from '@naxus/path/path';
 import { Host } from 'tooling';
 
 class ProjectCli {
-  constructor(private modules: ModuleBuild, private resolver: PackageGraph, private buildOptions: BuildOptions, private tests: TestRunner, private editor: EditorCli, private config: Manifest, private paths: Path, private driver: CompilerDriver, private host: Host, private projects: ProjectBuild, private output: BuildOutput, private scaffold: Scaffold, private numbers: Numbers) {}
+  constructor(private input: AnalysisInput, private resolver: PackageGraph, private buildOptions: BuildOptions, private tests: TestRunner, private editor: EditorCli, private config: Manifest, private paths: Path, private driver: CompilerDriver, private host: Host, private projects: ProjectBuild, private output: BuildOutput, private scaffold: Scaffold, private numbers: Numbers) {}
 
   usage(): int {
     console.log("naxus add <name> <constraint> [--dev] | remove <name> [--dev]");
@@ -36,16 +36,17 @@ class ProjectCli {
   // Explicit low-level builds (including self-hosting) still resolve
   // workspace dependencies relative to the requested entry, not cwd.
   explicit(args: List<string>, packages: string, level: int): int {
-    let root = this.config.discover(this.paths.parent(args[1]));
     let options = new List<string> {};
-    if (root != "") {
-      if (this.config.read(root, options) == false) { return 1; }
-      if (this.config.get(options, "table/dependencies", "") != "") {
-        if (this.resolver.resolve(root, options, false) == false) { return 1; }
-        return this.driver.configured(args, packages, level, options);
-      }
+    let root = this.input.project(args[1], options);
+    if (root == "") { return 1; }
+    if (packages.endsWith("/packages")) {
+      options.add("/dependency-sdk");
+      options.add(packages.substring(0, packages.length() - 9));
     }
-    return this.driver.execute(args, packages, level);
+    if (args[0] == "compile") { options.add("/llvm"); options.add("yes"); }
+    if (args[0] == "build") { options.add("/llvm"); options.add("yes"); }
+    if (this.input.entry(root, args[1], "", args[0], options) == "") { return 1; }
+    return this.driver.configured(args, packages, level, options);
   }
 
   execute(args: List<string>): int {
@@ -83,25 +84,12 @@ class ProjectCli {
     let dest = build.dest;
     let mode = build.mode;
     let incremental = build.incremental;
-    // An explicit entry determines the project even when cwd has its own manifest.
-    let startDir = ".";
-    if (entry != "") { startDir = this.paths.parent(entry); }
-    let root = this.config.discover(startDir);
-    if (root != "") {
-      if (this.config.read(root, options) == false) { console.log("invalid naxus.toml", root); return 1; }
-    } else {
-      if (entry == "") { console.log("missing naxus.toml"); return 1; }
-      root = this.paths.canonical(this.paths.parent(entry));
-      options.add("/root");
-      options.add(root);
-    }
+    let root = this.input.project(entry, options);
+    if (root == "") { return 1; }
     if (cmd == "clean") {
       let members = new List<string> {};
       if (this.resolver.locate(root, options, members) == false) { return 1; }
       return this.projects.clean(this.config.storage(options), options);
-    }
-    if (this.config.get(options, "/type", "") == "module") {
-      if (cmd == "run") { console.log("module has no application entry"); return 1; }
     }
     if (cmd == "compile") { options.add("/llvm"); options.add("yes"); }
     if (this.config.javascript(options)) {
@@ -111,35 +99,9 @@ class ProjectCli {
     if (this.config.get(options, "/js-positions", "") != "") {
       if (this.config.javascript(options) == false) { console.log("expected target js"); return 2; }
     }
-    if (this.resolver.resolveProject(root, options, false, true) == false) {
-      let missing = this.config.get(options, "/missing-error", "");
-      if (missing != "") {
-        if (entry == "") { entry = this.config.entry(root, options); }
-        if (entry != "") {
-          let probe = new List<string> {};
-          probe.add("locate-import");
-          probe.add(entry);
-          this.driver.request(probe, sdk + "/packages", 0, options, syntax);
-        }
-        if (this.config.get(options, "/located", "") == "") {
-          console.log(this.config.get(options, "/missing-manifest", ""), missing);
-          console.log("dependency path: " + this.config.get(options, "/missing-route", ""));
-        }
-      }
-      return 1;
-    }
     if (cmd == "compile") { if (entry == "") { return 2; } }
-    if (entry == "") { entry = this.config.entry(root, options); }
-    if (entry == "") { console.log("missing or ambiguous entry"); return 1; }
-    let inspect = false;
-    if (cmd == "check") { inspect = true; }
-    if (cmd == "build") { inspect = true; }
-    if (inspect) {
-      if (entry.endsWith("/main.nx")) {
-        let status = this.modules.inspect(entry, sdk + "/packages", options, syntax, cmd, mode);
-        if (status >= 0) { return status; }
-      }
-    }
+    entry = this.input.entry(root, entry, "", cmd, options);
+    if (entry == "") { return 1; }
     let level = "0";
     if (mode == "release") { level = "2"; }
     level = this.config.get(options, "build/optimization", level);
@@ -147,6 +109,7 @@ class ProjectCli {
     let request = new List<string> {};
     if (build.project) {
       request.add("project");
+      if (cmd == "run") { options.add("/run"); options.add("yes"); }
       incremental = true;
       if (this.config.javascript(options)) { incremental = false; }
       options.add("/mode");

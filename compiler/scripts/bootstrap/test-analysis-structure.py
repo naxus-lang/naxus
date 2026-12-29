@@ -1,0 +1,92 @@
+"""Enforce the analysis boundary separately from end-to-end diagnostics."""
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parents[2] / "src"
+
+
+def check_module_dependencies(files):
+    pending = ["driver/module-check.nx"]
+    seen = set()
+    while pending:
+        source = pending.pop()
+        if source in seen:
+            continue
+        seen.add(source)
+        assert not source.startswith(("native/", "codegen/", "cli/")), source
+        assert source not in ("driver/module-build.nx", "driver/native-module.nx"), source
+        for target in re.findall(r"""\bfrom\s*['"]([.][^'"]+)['"]""", files[source]):
+            imported = (ROOT / source).parent / target
+            pending.append(str(imported.resolve().relative_to(ROOT)))
+
+
+def check(files):
+    entry = "driver/analysis-policy.nx"
+    front = files["driver/front-end.nx"]
+    policy = files[entry]
+    for name in ("cli/project-cli.nx", "cli/editor-cli.nx"):
+        adapter = files[name]
+        assert "this.input.project(" in adapter and "this.input.entry(" in adapter, name
+        assert not re.search(r"\b(ModuleBuild|ModuleCheck|PublicModules|AnalysisEntry|Loader)\b"
+                             r"|\.resolve(Project)?\(|\.config\.entry\(|\.contains\(\"Module\"\)", adapter), name
+    assert "this.resolver.resolveProject(" in files["driver/analysis-input.nx"]
+    assert "this.modules.attribute(graph, 0)" in policy
+    assert not re.search(r'"(editor|check|project)"', policy.split("  plan(")[1]), "request-specific entry"
+    assert front.count("this.policy.plan(") == 1
+    assert front.count("this.analysis.load(") == 1
+    assert not re.search(r"\b(ModuleBuild|NativeModule|Loader)\b", front)
+    assert "this.loader.load(" in files["analysis/analysis.nx"]
+    assert "this.loader.application(" in files["analysis/analysis.nx"]
+    # A partial graph must be positively distinguished at both ends, even
+    # when the target file itself was a fully loaded re-export.
+    loader = files["source/loader.nx"]
+    assert "if (declarationOnly) { graph.partial(id);" in loader, "shallow declaration"
+    assert "if (selected >= 0) { graph.partial(id);" in loader, "partial root"
+    graph = files["source/source-graph.nx"]
+    assert "if (this.complete[i] != 1) { return false; }" in graph, "full closure"
+    assert "if (graph.resolved() == false) { return this.finished(1); }" in front, "partial reuse"
+    assert not re.search(r"\bsyntax\.(reused|parsed)\(", front), "syntax hits are not validation"
+    assert "if (stop == AnalysisStop.Generate)" in front[:front.index("this.inputs.lookup(")]
+    steps = ("this.analysis.load(", "this.policy.plan(", "this.queries.query(", "graph.resolved()",
+             "this.modules.check(", "this.analysis.application(", "this.semantic.open(", "result = this.analysis.check(",
+             "this.effects.check(", "this.validate(", "plan.stop != AnalysisStop.Generate", "this.semantic.publish(")
+    positions = [front.index(step) for step in steps]
+    assert positions == sorted(positions), "analysis order"
+    check_module_dependencies(files)
+    module = files["driver/module-check.nx"]
+    assert not re.search(r"\b(ModuleBuild|NativeModule|Loader|Files|PackageStore|LlvmBackend)\b", module)
+    assert "this.modules.collect(" in module
+    assert (module.index("this.methods.check(") < module.index("this.limitsCheck.check(")
+            < module.index(".distribution(") < module.index("output.accept("))
+    writer = files["driver/module-build.nx"]
+    assert not re.search(r"\b(Loader|PublicModules|SourceGraph|ModuleMethods)\b", writer)
+    driver = files["driver/compiler-driver.nx"]
+    assert driver.index("this.front.request(") < driver.index("if (checked.ready())") < driver.index("this.modules.write(")
+
+
+if __name__ == "__main__":
+    files = {str(path.relative_to(ROOT)): re.sub(r"//[^\n]*", "", path.read_text())
+             for path in ROOT.rglob("*.nx") if not path.name.endswith(".test.nx")}
+    check(files)
+    print("single request plan and independent module publication verified")
+    for name, old, new, reason in [
+        ("driver/analysis-policy.nx", "attr = this.modules.attribute(graph, 0);",
+         'if (command != "editor") { attr = this.modules.attribute(graph, 0); }', "request-specific entry"),
+        ("driver/front-end.nx", "if (graph.resolved() == false) { return this.finished(1); }",
+         "if (graph.resolved() == false) { return this.finished(0); }", "partial reuse"),
+        ("driver/front-end.nx", "if (graph.resolved() == false)",
+         "if (syntax.reused() > 0) { return this.finished(0); } if (graph.resolved() == false)",
+         "syntax hits are not validation"),
+        ("source/loader.nx", "if (declarationOnly) { graph.partial(id);",
+         "if (declarationOnly) { graph.finish(id);", "shallow declaration"),
+        ("source/loader.nx", "if (selected >= 0) { graph.partial(id);",
+         "if (selected >= 0) { graph.finish(id);", "partial root"),
+    ]:
+        assert files[name].count(old) == 1
+        try:
+            check({**files, name: files[name].replace(old, new)})
+        except AssertionError as error:
+            assert str(error) == reason, (reason, error)
+            print("rejected mutation:", reason)
+        else:
+            raise AssertionError(f"mutation survived: {reason}")

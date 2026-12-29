@@ -1,0 +1,75 @@
+import { Test, Expect } from '@naxus/test';
+import { DependencySnapshot } from './dependency-snapshot.nx';
+import { ResolvedDependency } from './resolved-dependency.nx';
+import { ResolvedEdge } from './resolved-edge.nx';
+
+class DependencySnapshotTest {
+  constructor(private snapshot: DependencySnapshot) {}
+
+  @Test("test-only root does not make a shared leaf test-only")
+  shared() {
+    let data = new List<string> {};
+    data.add("/resolved"); data.add("test");
+    data.add("/locked-registry"); data.add("mirror");
+    data.add("need/:kit"); data.add("1");
+    data.add("/dev/need/:kit"); data.add("yes");
+    data.add("need/kit:leaf"); data.add("1");
+    data.add("need/kit:@tools/leaf"); data.add("1");
+    data.add("local/:alias"); data.add("#books");
+    data.add("need/#books:leaf"); data.add("1");
+    data.add("package/kit"); data.add("/kit");
+    data.add("package/leaf"); data.add("/leaf");
+    data.add("package/@tools/leaf"); data.add("/tools/leaf");
+    data.add("package/#books"); data.add("/books");
+    data.add("manifest/#books"); data.add("workspace-manifest");
+    data.add("version/leaf"); data.add("1.0.0");
+    data.add("/digest/leaf"); data.add("content");
+    data.add("/definition/leaf"); data.add("/leaf/leaf.nxi");
+    data.add("/unit/leaf"); data.add("unit");
+    data.add("/abi/leaf"); data.add("target-abi");
+    data.add("/runtime/leaf"); data.add("core-1");
+    data.add("/build/leaf"); data.add("debug O0");
+    data.add("/recorded-link/kit"); data.add("leaf");
+    let packages = new List<ResolvedDependency> {};
+    let edges = new List<ResolvedEdge> {};
+    Expect.equal(this.snapshot.checked(data, packages, edges), true);
+    Expect.equal(packages.length(), 4);
+    Expect.equal(packages[0].development, true);
+    Expect.equal(packages[1].development, false);
+    Expect.equal(packages[2].development, true);
+    Expect.equal(packages[2].name, "@tools/leaf");
+    Expect.equal(packages[3].workspace, true);
+    Expect.equal(packages[3].registry, "");
+    Expect.equal(packages[3].digest, "workspace-manifest");
+    Expect.equal(packages[1].version, "1.0.0");
+    Expect.equal(packages[1].digest, "content");
+    Expect.equal(packages[1].registry, "mirror");
+    Expect.equal(packages[1].unit, "unit");
+    Expect.equal(packages[1].definition, "/leaf/leaf.nxi");
+    Expect.equal(packages[1].abi, "target-abi");
+    Expect.equal(packages[1].runtime, "core-1");
+    Expect.equal(packages[1].build, "debug O0");
+    Expect.equal(edges.length(), 6);
+    Expect.equal(edges[0].development, true);
+    Expect.equal(edges[3].alias, "alias");
+    Expect.equal(edges[3].target, "#books");
+    Expect.equal(edges[3].rule, "workspace:books");
+    Expect.equal(edges[5].recordedLink, true);
+    Expect.equal(edges[5].owner, "kit");
+    Expect.equal(edges[5].target, "leaf");
+  }
+
+  @Test("an incomplete resolution cannot be used for generation")
+  incomplete() {
+    let data = new List<string> {};
+    let packages = new List<ResolvedDependency> {};
+    let edges = new List<ResolvedEdge> {};
+    data.add("dependencies/books"); data.add("1");
+    Expect.equal(this.snapshot.checked(data, packages, edges), false);
+    data.add("package/books"); data.add("/old");
+    data.add("/missing-error"); data.add("missing leaf");
+    Expect.equal(this.snapshot.checked(data, packages, edges), false);
+    Expect.equal(packages.length(), 0);
+    Expect.equal(edges.length(), 0);
+  }
+}

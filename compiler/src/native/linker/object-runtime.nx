@@ -1,0 +1,2 @@
+// Runtime features of the objects included by the existing linker.
+struct ObjectRuntime { valid: boolean; list: boolean; map: boolean; json: boolean; }

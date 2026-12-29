@@ -1,0 +1,110 @@
+import { Manifest } from './manifest.nx';
+import { ResolvedDependency } from './resolved-dependency.nx';
+import { ResolvedEdge } from './resolved-edge.nx';
+
+// Project options still travel through the loader and the common driver.
+// Only tooling knows how to project their checked facts. No disk reads,
+// candidate search or receipt parsing at a generation boundary.
+class DependencySnapshot {
+  constructor(private config: Manifest) {}
+
+  checked(state: List<string>, packages: List<ResolvedDependency>, edges: List<ResolvedEdge>): boolean {
+    if (this.config.get(state, "/missing-error", "") != "") { return false; }
+    let scope = this.config.get(state, "/resolved", "");
+    if (scope == "") {
+      // Standalone compiler requests without dependencies need no resolver.
+      for (let i = 0; i < state.length(); i = i + 2) {
+        if (state[i].startsWith("dependencies/")) { return false; }
+        if (state[i].startsWith("package/")) { return false; }
+      }
+      return true;
+    }
+    this.read(state, packages, edges);
+    if (scope == "test") { return true; }
+    if (scope != "normal") { return false; }
+    for (let j = 0; j < packages.length(); j = j + 1) {
+      if (packages[j].development) { return false; }
+    }
+    return true;
+  }
+
+  read(state: List<string>, packages: List<ResolvedDependency>, edges: List<ResolvedEdge>): void {
+    for (let i = 0; i < state.length(); i = i + 2) {
+      let key = state[i];
+      let start = 0;
+      if (key.startsWith("need/")) { start = 5; }
+      if (key.startsWith("local/")) { start = 6; }
+      if (start > 0) {
+        let at = key.indexOf(":");
+        let owner = key.substring(start, at);
+        let alias = key.substring(at + 1, key.length());
+        let target = alias;
+        let rule = state[i + 1];
+        if (start == 6) {
+          target = rule;
+          rule = "workspace:" + target.substring(1, target.length());
+        }
+        let dev = false;
+        if (this.config.get(state, "/dev/" + key, "") != "") { dev = true; }
+        edges.add(new ResolvedEdge { owner: owner, target: target, alias: alias, rule: rule,
+          development: dev, recordedLink: false });
+      }
+      if (key.startsWith("/recorded-link/")) {
+        edges.add(new ResolvedEdge { owner: key.substring(15, key.length()), target: state[i + 1],
+          alias: "", rule: "", development: false, recordedLink: true });
+      }
+    }
+    let normal = this.normal(edges);
+    let registry = this.config.get(state, "/locked-registry", "");
+    for (let p = 0; p < state.length(); p = p + 2) {
+      let key = state[p];
+      if (key.startsWith("package/")) {
+        let name = key.substring(8, key.length());
+        let local = name.startsWith("#");
+        let origin = registry;
+        let hash = this.config.get(state, "manifest/" + name, "");
+        if (local) { origin = ""; }
+        else { hash = this.config.get(state, "/digest/" + name, ""); }
+        let development = true;
+        for (let n = 0; n < normal.length(); n = n + 1) {
+          if (normal[n] == name) { development = false; }
+        }
+        let runtime = this.config.get(state, "/runtime/" + name, "");
+        packages.add(new ResolvedDependency {
+          name: name, root: state[p + 1], version: this.config.get(state, "version/" + name, ""),
+          registry: origin, digest: hash, workspace: local, development: development,
+          definition: this.config.get(state, "/definition/" + name, ""),
+          unit: this.config.get(state, "/unit/" + name, ""),
+          abi: this.config.get(state, "/abi/" + name, ""),
+          build: this.config.get(state, "/build/" + name, ""),
+          runtime: runtime, needsList: runtime.contains("list-1"),
+          needsMap: runtime.contains("map-1"), needsJson: runtime.contains("json-1")
+        });
+      }
+    }
+  }
+
+  // A shared leaf may be reached first through a test-only path. Classify
+  // it from the entire set of normal paths, independent of selection order.
+  normal(edges: List<ResolvedEdge>): List<string> {
+    let names = new List<string> {};
+    names.add("");
+    for (let i = 0; i < names.length(); i = i + 1) {
+      for (let j = 0; j < edges.length(); j = j + 1) {
+        let edge = edges[j];
+        if (edge.owner == names[i]) {
+          if (edge.development == false) {
+            if (edge.recordedLink == false) {
+              let seen = false;
+              for (let k = 0; k < names.length(); k = k + 1) {
+                if (names[k] == edge.target) { seen = true; }
+              }
+              if (seen == false) { names.add(edge.target); }
+            }
+          }
+        }
+      }
+    }
+    return names;
+  }
+}

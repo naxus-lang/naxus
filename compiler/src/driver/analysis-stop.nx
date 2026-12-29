@@ -1,0 +1,10 @@
+// The result a caller may consume. Only Generate may publish artifacts.
+enum AnalysisStop {
+  Locate;
+  Sources;
+  Query;
+  Validate;
+  Graph;
+  Layout;
+  Generate;
+}

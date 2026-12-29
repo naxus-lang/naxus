@@ -1,12 +1,15 @@
+import { ResolvedDependency } from './resolved-dependency.nx';
+import { ResolvedEdge } from './resolved-edge.nx';
 import { Workspace } from './workspace.nx';
 import { Files } from '@naxus/io/files';
 import { Host } from '../native/host.nx';
 import { Manifest } from './manifest.nx';
 import { Versions } from './versions.nx';
+import { DependencySnapshot } from './dependency-snapshot.nx';
 import { PackageStore } from './package-store.nx';
 
 class PackageGraph {
-  constructor(private workspace: Workspace, private config: Manifest, private store: PackageStore, private versions: Versions, private files: Files, private host: Host) {}
+  constructor(private snapshots: DependencySnapshot, private workspace: Workspace, private config: Manifest, private store: PackageStore, private versions: Versions, private files: Files, private host: Host) {}
 
   edges(owner: string, data: List<string>, state: List<string>, dev: boolean): string {
     let row = "";
@@ -24,6 +27,11 @@ class PackageGraph {
           state.add("need/" + owner + ":" + name);
           state.add(rule);
           row = row + " " + name + "=" + rule;
+        }
+        if (key.startsWith("dev-dependencies/")) {
+          let edge = state[state.length() - 2];
+          state.add("/dev/" + edge);
+          state.add("yes");
         }
       }
       if (owner != "") {
@@ -110,7 +118,7 @@ class PackageGraph {
     let local = name.substring(name.indexOf("/") + 1, name.length());
     if (this.config.get(data, "/name", "") != local) { errors.add("wrong name " + label); return false; }
     if (this.config.get(data, "/version", "") != version) { errors.add("wrong version " + label); return false; }
-    if (this.store.paired(path, path + "/" + local + ".nxi") == false) {
+    if (this.store.verify(path, path + "/" + local + ".nxi", false, name, state) == false) {
       errors.add("NX2613 public definition mismatch " + label);
       return false;
     }
@@ -129,11 +137,8 @@ class PackageGraph {
         if (route != "") { errors.add("package cycle " + route); return false; }
       }
     }
-    let api = path + "/" + local + ".nxi";
-    if (this.store.binary(api)) {
-      state.add("compiled/" + name);
-      state.add(api);
-    }
+    state.add("/digest/" + name);
+    state.add(hash);
     state.add("version/" + name);
     state.add(version);
     state.add("package/" + name);
@@ -145,11 +150,21 @@ class PackageGraph {
 
   // Check after the last selection, independent of traversal order.
   compatible(state: List<string>): string {
-    for (let i = 0; i < state.length(); i = i + 2) {
-      if (state[i].startsWith("compiled/")) {
-        let name = state[i].substring(9, state[i].length());
-        let reason = this.store.resolved(state[i + 1], name, state, "");
-        if (reason != "") { return "NX2613 " + name + " " + this.config.get(state, "version/" + name, "") + " " + reason; }
+    let dependencies = new List<ResolvedDependency> {};
+    let edges = new List<ResolvedEdge> {};
+    this.snapshots.read(state, dependencies, edges);
+    for (let i = 0; i < dependencies.length(); i = i + 1) {
+      let item = dependencies[i];
+      if (item.unit != "") {
+        let text = this.config.get(state, "/receipt/" + item.name, "");
+        let links = new List<string> {};
+        for (let j = 0; j < edges.length(); j = j + 1) {
+          if (edges[j].recordedLink) {
+            if (edges[j].owner == item.name) { links.add(edges[j].target); }
+          }
+        }
+        let reason = this.store.matchReceipt(text, item.name, dependencies, edges, links, "");
+        if (reason != "") { return "NX2613 " + item.name + " " + item.version + " " + reason; }
       }
     }
     return "";
@@ -171,6 +186,8 @@ class PackageGraph {
           if (this.config.read(path, child) == false) { return false; }
           state.add("package/" + id);
           state.add(path);
+          state.add("version/" + id);
+          state.add(this.config.get(child, "/version", ""));
           state.add("manifest/" + id);
           state.add(this.host.info("hash", path + "/naxus.toml"));
           if (this.visit(id, child, false, members, state, chain + id + "/", depth + 1) == false) { return false; }
@@ -253,7 +270,7 @@ class PackageGraph {
         }
       }
     }
-    this.copy(state, 0, options);
+    this.projectState(state, options);
     options.add("/missing-name");
     options.add(name);
     options.add("/missing-manifest");
@@ -265,6 +282,15 @@ class PackageGraph {
     return false;
   }
 
+  projectState(state: List<string>, options: List<string>): void {
+    for (let i = 0; i < state.length(); i = i + 2) {
+      if (state[i].startsWith("/receipt/") == false) {
+        options.add(state[i]);
+        options.add(state[i + 1]);
+      }
+    }
+  }
+
   resolve(project: string, options: List<string>, dev: boolean): boolean {
     return this.resolveProject(project, options, dev, false);
   }
@@ -272,6 +298,8 @@ class PackageGraph {
   // Read only the pinned closure. Never enumerate candidates or start pm.
   resolveProject(project: string, options: List<string>, dev: boolean, locate: boolean): boolean {
     let state = new List<string> {};
+    let sdk = this.config.get(options, "/dependency-sdk", "");
+    if (sdk != "") { state.add("/dependency-sdk"); state.add(sdk); }
     if (this.prepare(project, options, dev, state) == false) { return false; }
     let root = this.config.storage(options);
     let pins = new List<string> {};
@@ -309,7 +337,9 @@ class PackageGraph {
     }
     let conflict = this.compatible(state);
     if (conflict != "") { console.log(conflict); return false; }
-    this.copy(state, 0, options);
+    this.projectState(state, options);
+    options.add("/resolved");
+    if (dev) { options.add("test"); } else { options.add("normal"); }
     return true;
   }
 }

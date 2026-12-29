@@ -111,28 +111,25 @@ class Loader {
     return -1;
   }
 
-  configured(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, image: SyntaxImage): int {
-    let masks = new List<int> {};
-    let result = this.load(graph, input, packages, depth, options, syntax, image, false, -1, 0, masks);
-    if (result < 0) { return -1; }
-    if (result == 0) {
-      let application = this.availability.application(graph, result, packages, true);
-      if (application == "") { return -1; }
-      if (application != "Cli") {
-        if (graph.restrictDeclaration(result, "App", this.availability.kind(application)) == false) { return -1; }
-      }
-      let seen = new List<int> {};
-      let constrained = false;
-      for (let k = 0; k < graph.count(); k = k + 1) {
-        if (graph.edge(k).available != 15) { constrained = true; }
-      }
-      if (constrained) {
-        let methods = new List<int> {};
-        if (this.calls.visit(graph, result, "run", this.availability.kind(application), application, methods) == false) { return -1; }
-        if (this.availability.injected(graph, result, this.availability.kind(application), application, seen) == false) { return -1; }
-      }
+  // App.run constraints are applied only after the driver has selected
+  // an application or the generated test runner on the resolved graph.
+  application(graph: SourceGraph, packages: string): boolean {
+    let application = this.availability.application(graph, 0, packages, true);
+    if (application == "") { return false; }
+    if (application != "Cli") {
+      if (graph.restrictDeclaration(0, "App", this.availability.kind(application)) == false) { return false; }
     }
-    return result;
+    let seen = new List<int> {};
+    let constrained = false;
+    for (let k = 0; k < graph.count(); k = k + 1) {
+      if (graph.edge(k).available != 15) { constrained = true; }
+    }
+    if (constrained) {
+      let methods = new List<int> {};
+      if (this.calls.visit(graph, 0, "run", this.availability.kind(application), application, methods) == false) { return false; }
+      if (this.availability.injected(graph, 0, this.availability.kind(application), application, seen) == false) { return false; }
+    }
+    return true;
   }
 
   load(graph: SourceGraph, input: string, packages: string, depth: int, options: List<string>, syntax: SyntaxCache, image: SyntaxImage, declarationOnly: boolean, origin: int, importOffset: int, masks: List<int>): int {
@@ -242,7 +239,7 @@ class Loader {
       }
       if (this.declareType(graph, id, source, identifier, options) == false) { return -1; }
     }
-    if (declarationOnly) { graph.finish(id); return id; }
+    if (declarationOnly) { graph.partial(id); return id; }
     let directory = this.paths.parent(path);
     let selected = -1;
     if (inspect >= 0) { selected = this.editor.memberImport(graph, id, tokens, nodes, inspect); }
@@ -395,7 +392,8 @@ class Loader {
         }
       }
     }
-    graph.finish(id);
+    if (selected >= 0) { graph.partial(id); }
+    else { graph.finish(id); }
     return id;
   }
 }

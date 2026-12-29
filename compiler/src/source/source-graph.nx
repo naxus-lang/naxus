@@ -411,6 +411,17 @@ object SourceGraph {
 
   finish(id: int): void { this.complete[id] = 1; }
 
+  // A declaration-only file does not satisfy completedInput. The root
+  // of a narrowed lookup is also partial, even for a published target.
+  partial(id: int): void { this.complete[id] = 2; }
+
+  resolved(): boolean {
+    for (let i = 0; i < this.complete.length(); i = i + 1) {
+      if (this.complete[i] != 1) { return false; }
+    }
+    return this.complete.length() > 0;
+  }
+
   loaded(id: int): boolean {
     if (id < 0) { return false; }
     if (id >= this.complete.length()) { return false; }

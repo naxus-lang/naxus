@@ -4,13 +4,14 @@ import { Node } from '../syntax/ast/node.nx';
 import { Token } from '../syntax/lexer/token.nx';
 import { Manifest } from 'tooling';
 import { CheckedValue } from '../ir/checked-value.nx';
-import { EditorInput } from '../analysis/editor-input.nx';
+import { AnalysisInput } from '../driver/analysis-input.nx';
+import { CheckedModule } from '../driver/checked-module.nx';
 import { Path } from '@naxus/path/path';
 
 // Shared by the project CLI and the one-shot editor executable. Both read
 // the same manifest, overlays, dependency graph and semantic diagnostics.
 class EditorCli {
-  constructor(private config: Manifest, private paths: Path, private input: EditorInput, private front: FrontEnd) {}
+  constructor(private config: Manifest, private paths: Path, private input: AnalysisInput, private front: FrontEnd) {}
 
   run(args: List<string>, sdk: string): int {
     let syntax = new SyntaxCache {
@@ -28,27 +29,20 @@ class EditorCli {
     if (cursor < 0) { return 2; }
     let options = new List<string> {};
     if (file == "") { return 1; }
-    let entry = this.input.entry(file, options);
-    if (entry == "") { return 1; }
     for (let i = 4; i < args.length(); i = i + 2) {
       if (i + 1 >= args.length()) { return 2; }
       options.add("buffer/" + this.paths.canonical(args[i]));
       options.add(args[i + 1]);
     }
-    if (mode == "inspect") {
-      options.add("inspect/" + file);
-      options.add(args[3]);
-    }
-    if (mode == "complete") {
-      options.add("complete/" + file);
-      options.add(args[3]);
-    }
-    if (mode == "diagnostics") {
-      options.add("/diagnostics");
-      options.add("yes");
-    }
+    let root = this.input.project(file, options);
+    if (root == "") { return 1; }
+    let entry = this.input.entry(root, "", file, "editor", options);
+    if (entry == "") { return 1; }
+    let output = new CheckedModule {
+      definition: "", native: 0, paths: new List<string> {}, digests: new List<string> {}, exports: new List<string> {}
+    };
     let values = new List<CheckedValue> {};
-    let outcome = this.front.request(entry, sdk + "/packages", options, syntax, values, "editor", file, cursor, mode);
+    let outcome = this.front.request(entry, sdk + "/packages", options, syntax, values, output, "editor", file, cursor, mode);
     return outcome.status;
   }
 }

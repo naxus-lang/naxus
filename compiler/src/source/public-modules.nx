@@ -37,7 +37,7 @@ class PublicModules {
       let attr = g.nodeAt(file, p).right;
       let name = g.wordAt(file, attr);
       if (name == "Module") { return attr; }
-      let id = g.declarationId(name);
+      let id = g.declarationId(g.symbol(file, name));
       if (id >= 0) { if (g.spelling(id) == "Module") { return attr; } }
     }
     return -1;

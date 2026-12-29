@@ -1,5 +1,8 @@
 import { Module } from '@naxus/app';
 import { Manifest } from './project/manifest.nx';
+import { ResolvedDependency } from './project/resolved-dependency.nx';
+import { DependencySnapshot } from './project/dependency-snapshot.nx';
+import { ResolvedEdge } from './project/resolved-edge.nx';
 import { PackageGraph } from './project/package-graph.nx';
 import { PackageStore } from './project/package-store.nx';
 import { Workspace } from './project/workspace.nx';
@@ -14,6 +17,7 @@ import { JsLiteral } from './text/js-literal.nx';
 @Module({
   exports: [
     Manifest, PackageGraph, PackageStore, Workspace, Versions,
+    ResolvedDependency, DependencySnapshot, ResolvedEdge,
     Errors, SyntaxError, Host, nx_bootstrap_info, nx_bootstrap_fs,
     Numbers, JsLiteral
   ]

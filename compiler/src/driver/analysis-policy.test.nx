@@ -1,22 +1,35 @@
 import { Test, Expect } from '@naxus/test';
 import { AnalysisPolicy } from './analysis-policy.nx';
+import { AnalysisStop } from './analysis-stop.nx';
 
 class AnalysisPolicyTest {
   constructor(private policy: AnalysisPolicy) {}
 
-  @Test("editor diagnostics check application entries only")
+  @Test("diagnostics and check require the same validation")
   editor() {
-    Expect.equal(this.policy.needsCheck("editor", "diagnostics", false), true);
-    Expect.equal(this.policy.needsCheck("editor", "diagnostics", true), false);
-    Expect.equal(this.policy.needsCheck("editor", "definition", false), false);
+    Expect.equal(this.policy.stop("editor", "diagnostics") == AnalysisStop.Validate, true);
+    Expect.equal(this.policy.stop("check", "") == AnalysisStop.Validate, true);
+    Expect.equal(this.policy.stop("editor", "inspect") == AnalysisStop.Query, true);
+    Expect.equal(this.policy.stop("editor", "complete") == AnalysisStop.Query, true);
+    Expect.equal(this.policy.stop("editor", "call") == AnalysisStop.Query, true);
   }
 
-  @Test("source inspection stops after loading while graph and compile check bodies")
+  @Test("suite files select the test grammar and development dependencies")
+  suites() {
+    Expect.equal(this.policy.suite("src/a.test.nx"), true);
+    Expect.equal(this.policy.suite("spec/api.spec.nx"), true);
+    Expect.equal(this.policy.suite("src/main.nx"), false);
+    Expect.equal(this.policy.stop("test-build", "") == AnalysisStop.Generate, true);
+  }
+
+  @Test("inspection and failed preflight do not request executable output")
   phases() {
-    Expect.equal(this.policy.needsCheck("suite-check", "", false), false);
-    Expect.equal(this.policy.needsCheck("sources", "", false), false);
-    Expect.equal(this.policy.needsCheck("imports", "", false), false);
-    Expect.equal(this.policy.needsCheck("graph", "", false), true);
-    Expect.equal(this.policy.needsCheck("compile", "", false), true);
+    Expect.equal(this.policy.stop("locate-import", "") == AnalysisStop.Locate, true);
+    Expect.equal(this.policy.stop("sources", "") == AnalysisStop.Sources, true);
+    Expect.equal(this.policy.stop("imports", "") == AnalysisStop.Sources, true);
+    Expect.equal(this.policy.stop("graph", "") == AnalysisStop.Graph, true);
+    Expect.equal(this.policy.stop("layout", "") == AnalysisStop.Layout, true);
+    Expect.equal(this.policy.stop("compile", "") == AnalysisStop.Generate, true);
+    Expect.equal(this.policy.stop("project", "") == AnalysisStop.Generate, true);
   }
 }

@@ -1,0 +1,60 @@
+import { PackageImports } from '../source/package-imports.nx';
+import { ModuleMethods } from '../semantic/body/module-methods.nx';
+import { ApplicationLimits } from '../semantic/effects/application-limits.nx';
+import { CheckedValue } from '../ir/checked-value.nx';
+import { DiagnosticRenderer } from '../diagnostic/diagnostic-renderer.nx';
+import { NativeSignatures } from '../source/native-signatures.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { PublicModules } from '../source/public-modules.nx';
+import { PublicDefinition } from '../source/public-definition.nx';
+import { CheckedModule } from './checked-module.nx';
+import { Host } from 'tooling';
+
+class ModuleCheck {
+  constructor(private imports: PackageImports, private methods: ModuleMethods, private limitsCheck: ApplicationLimits,
+              private renderer: DiagnosticRenderer, private signatures: NativeSignatures, private modules: PublicModules,
+              private definitions: PublicDefinition, private host: Host) {}
+
+  check(graph: SourceGraph, attr: int, masks: List<int>, packages: string, options: List<string>,
+        values: List<CheckedValue>, publish: boolean, output: CheckedModule): boolean {
+    let paths = new List<string> {};
+    let modules = new List<int> {};
+    let keys = new List<string> {};
+    let edges = new List<int> {};
+    let limits = new List<int> {};
+    if (this.modules.collect(graph, 0, attr, "", paths, modules, keys, edges, limits, masks, 15, packages) == false) { return false; }
+    // Report an invalid public signature before errors inside its body.
+    let positions = new List<int> {};
+    let text = this.definitions.render(graph, keys, edges, limits, options, positions);
+    if (text == "") { console.log("cannot describe public declaration", graph.path(0)); return false; }
+    let local = this.imports.localSources(graph, options);
+    let owned = new List<int> {};
+    for (let i = 0; i < edges.length(); i = i + 1) {
+      if (local[graph.edge(edges[i]).target] == 1) { owned.add(edges[i]); }
+    }
+    let exports = new List<string> {};
+    if (this.methods.check(graph, packages, owned, exports, values) == false) { this.renderer.render(graph); return false; }
+    if (this.limitsCheck.check(graph, values, true) == false) { this.renderer.render(graph); return false; }
+    // Source mirrors are verified by the loader against the declarations.
+    // Only source-free packages currently serialize transitive call limits.
+    let nativeStatus = this.signatures.distribution(graph, local, edges);
+    if (nativeStatus > 0) {
+      if (graph.hasMethodLimits()) {
+        let updated = new List<int> {};
+        text = this.definitions.render(graph, keys, edges, limits, options, updated);
+        if (text == "") { console.log("incompatible method availability", graph.path(0)); return false; }
+      }
+    }
+    if (publish) {
+      for (let f = 0; f < graph.size(); f = f + 1) {
+        if (local[f] == 1) {
+          let digest = "";
+          if (nativeStatus > 0) { digest = this.host.info("digest", graph.source(f)); }
+          output.input(graph.path(f), digest);
+        }
+      }
+      output.accept(text, nativeStatus > 0, exports);
+    }
+    return true;
+  }
+}

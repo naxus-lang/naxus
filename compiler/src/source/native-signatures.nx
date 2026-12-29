@@ -63,6 +63,33 @@ class NativeSignatures {
     return root.left >= 0;
   }
 
+  distribution(g: SourceGraph, local: List<int>, edges: List<int>): int {
+    if (edges.length() == 0) { return 0; }
+    // An external service is a declaration backed by a checked object.
+    // Never inline implementation files from the local package cache.
+    for (let e = 0; e < g.count(); e = e + 1) {
+      let dependency = g.edge(e);
+      if (local[dependency.origin] == 1) {
+        let target = g.path(dependency.target);
+        if (local[dependency.target] == 0) {
+          if (dependency.path != "@naxus/app") {
+            if (dependency.path != "@naxus/platform") {
+              if (target.endsWith(".nxi") == false) { return 0; }
+            }
+          }
+        }
+      }
+    }
+    for (let k = 0; k < edges.length(); k = k + 1) {
+      let edge = g.edge(edges[k]);
+      if (this.eligible(g, edge.target) == false) { return 0; }
+      if (local[edge.target] == 0) {
+        if (g.path(edge.target).endsWith(".nxi") == false) { return 0; }
+      }
+    }
+    return 1;
+  }
+
   eligible(g: SourceGraph, file: int): boolean {
     let root = g.nodeAt(file, g.declarationRoot(file));
     if (root.kind == NodeKind.Decorated) { root = g.nodeAt(file, root.right); }

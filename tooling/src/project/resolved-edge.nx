@@ -1,0 +1,10 @@
+// A manifest edge and a receipt reference are distinct. A re-export can
+// reference a transitive unit without declaring it as a direct dependency.
+struct ResolvedEdge {
+  owner: string;
+  target: string;
+  alias: string;
+  rule: string;
+  development: boolean;
+  recordedLink: boolean;
+}

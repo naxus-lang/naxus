@@ -1,0 +1,32 @@
+// Only a successful package build populates this request-local handoff.
+// No source graph or declaration indices survive the front end.
+object CheckedModule {
+  private definition: string;
+  private native: int;
+  private paths: List<string>;
+  private digests: List<string>;
+  private exports: List<string>;
+
+  input(path: string, digest: string): void {
+    this.paths.add(path);
+    this.digests.add(digest);
+  }
+
+  accept(text: string, compiled: boolean, symbols: List<string>): void {
+    this.definition = text;
+    if (compiled) { this.native = 1; }
+    for (let i = 0; i < symbols.length(); i = i + 1) { this.exports.add(symbols[i]); }
+  }
+
+  ready(): boolean { if (this.definition == "") { return false; } return true; }
+  text(): string { return this.definition; }
+  compiled(): boolean { return this.native == 1; }
+  count(): int { return this.paths.length(); }
+  path(file: int): string { return this.paths[file]; }
+  digest(file: int): string { return this.digests[file]; }
+  symbols(): List<string> {
+    let result = new List<string> {};
+    for (let i = 0; i < this.exports.length(); i = i + 1) { result.add(this.exports[i]); }
+    return result;
+  }
+}

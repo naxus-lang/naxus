@@ -1,0 +1,10 @@
+import { AnalysisEntry } from './analysis-entry.nx';
+import { AnalysisStop } from './analysis-stop.nx';
+
+// Entry identity is meaningful only within the graph that resolved its imports.
+struct AnalysisPlan {
+  entry: AnalysisEntry;
+  attribute: int;
+  stop: AnalysisStop;
+  javascript: boolean;
+}

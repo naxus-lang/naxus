@@ -1,10 +1,10 @@
-import { Manifest, PackageStore } from 'tooling';
-import { Host } from 'tooling';
+import { Host, Manifest, ResolvedDependency, ResolvedEdge } from 'tooling';
+import { ObjectRuntime } from './object-runtime.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 import { nx_bootstrap_link } from '../bootstrap-ffi.nx';
 
 class ClangLinker {
-  constructor(private store: PackageStore, private host: Host, private manifest: Manifest) {}
+  constructor(private host: Host, private manifest: Manifest) {}
 
   desktop(root: string, level: int): string {
     if (level == 0) { return root + "/lib/libnaxus_desktop_debug.a"; }
@@ -13,59 +13,53 @@ class ClangLinker {
 
   // Only follow object edges from a receiver actually required by the
   // checked program. Traversal by package name preserves shared leaves.
-  objects(values: List<CheckedValue>, options: List<string>, libraries: List<string>, root: string, level: int): string {
+  objects(values: List<CheckedValue>, dependencies: List<ResolvedDependency>, edges: List<ResolvedEdge>, libraries: List<string>): ObjectRuntime {
     let references = "";
     for (let j = 0; j < values.length(); j = j + 1) {
       if (values[j].op.startsWith("library:")) { references = references + values[j].op; }
     }
-    if (references == "") { return " "; }
-    let units = new List<string> {};
-    for (let p = 0; p < options.length(); p = p + 2) {
-      let id = "";
-      if (options[p].startsWith("compiled/")) { id = this.store.unit(options[p + 1]); }
-      units.add(id);
-    }
-    let needed = "";
+    if (references == "") { return new ObjectRuntime { valid: true, list: false, map: false, json: false }; }
+    let needed = new List<string> {};
     let linked = "";
-    let runtime = " ";
+    let list = false;
+    let map = false;
+    let json = false;
+    let invalid = new ObjectRuntime { valid: false, list: false, map: false, json: false };
     let added = true;
     for (; added; ) {
       added = false;
-      for (let i = 0; i < options.length(); i = i + 2) {
-        let key = options[i];
-        if (key.startsWith("compiled/")) {
-          let api = options[i + 1];
-          let unit = units[i / 2];
-          if (linked.contains(unit) == false) {
-            let use = references.contains("@" + unit);
-            if (needed.contains("dependency link " + key.substring(9, key.length()) + " ")) { use = true; }
+      for (let i = 0; i < dependencies.length(); i = i + 1) {
+        let item = dependencies[i];
+        if (item.unit != "") {
+          if (linked.contains(item.unit) == false) {
+            let use = references.contains("@" + item.unit);
+            for (let j = 0; j < needed.length(); j = j + 1) {
+              if (needed[j] == item.name) { use = true; }
+            }
             if (use) {
-              if (api.startsWith("/") == false) { return ""; }
-              if (api.contains("|")) { return ""; }
-              libraries.add(api + ".o");
-              linked = linked + unit;
-              let receipt = this.store.linkEdges(api);
-              let features = this.store.requirements(receipt);
-              if (level != 0) {
-                if (level != 2) {
-                  if (this.store.runtimeSources(root, features) == false) {
-                    console.log("NX2613", key.substring(9, key.length()), "missing runtime sources", features);
-                    return "";
-                  }
+              if (item.definition.startsWith("/") == false) { return invalid; }
+              if (item.definition.contains("|")) { return invalid; }
+              libraries.add(item.definition + ".o");
+              linked = linked + item.unit;
+              for (let k = 0; k < edges.length(); k = k + 1) {
+                let edge = edges[k];
+                if (edge.owner == item.name) {
+                  if (edge.recordedLink) { needed.add(edge.target); }
                 }
               }
-              needed = needed + receipt;
-              runtime = runtime + features + " ";
+              if (item.needsList) { list = true; }
+              if (item.needsMap) { map = true; }
+              if (item.needsJson) { json = true; }
               added = true;
             }
           }
         }
       }
     }
-    return runtime;
+    return new ObjectRuntime { valid: true, list: list, map: map, json: json };
   }
 
-  inputs(root: string, level: int, values: List<CheckedValue>, options: List<string>): string {
+  inputs(root: string, level: int, values: List<CheckedValue>, options: List<string>, dependencies: List<ResolvedDependency>, edges: List<ResolvedEdge>): string {
     let runtime = root + "/runtime/naxus_";
     let list = "";
     let io = "";
@@ -90,11 +84,11 @@ class ClangLinker {
     let files = "";
     let desktop = false;
     let libraries = new List<string> {};
-    let required = this.objects(values, options, libraries, root, level);
-    if (required == "") { return ""; }
-    if (required.contains(" list-1 ")) { list = runtime + "list.c"; }
-    if (required.contains(" map-1 ")) { mapUnit = runtime + "map.c"; }
-    if (required.contains(" json-1 ")) { jsonUnit = runtime + "json.c"; }
+    let required = this.objects(values, dependencies, edges, libraries);
+    if (required.valid == false) { return ""; }
+    if (required.list) { list = runtime + "list.c"; }
+    if (required.map) { mapUnit = runtime + "map.c"; }
+    if (required.json) { jsonUnit = runtime + "json.c"; }
     for (let i = 0; i < values.length(); i = i + 1) {
       let op = values[i].op;
       if (op.startsWith("link-source:")) {

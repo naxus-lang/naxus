@@ -183,6 +183,14 @@ def verify(sdk, folder):
     entry.write_text('import { Title } from "display/title"; class App { constructor(private title: Title) {} run(){return this.title.text();} }')
     call(*package, 'check', error='NX2612')
     deps = '[dependencies]\ndisplay="workspace:display"\n'
+    # A root main.nx is the public entry, even with per-target source
+    # directories. An invalid entry must not fall through to display/title.
+    for target in ('native', 'js'):
+        select(target, deps)
+        call(*package, 'build', error='parse')
+    # Keep the invalid source off the entry path to check that only the
+    # selected implementation is loaded for a module without a public entry.
+    (module / 'main.nx').rename(module / 'unused.nx')
     for target in ('native', 'js', 'native'):
         select(target, deps)
         call(*package, 'build')

@@ -1,0 +1,14 @@
+// One UTF-8 splice. The saved position is directional. On Undo the
+// current position takes its place for Redo (including intervening moves).
+struct Change {
+  // Removed bytes followed by inserted bytes. Split is a byte offset,
+  // deleted and inserted are scalar counts. Empty sides own no string.
+  payload: string;
+  split: int;
+  deleted: int;
+  inserted: int;
+  start: int;
+  anchor: int;
+  cursor: int;
+  scroll: double;
+}

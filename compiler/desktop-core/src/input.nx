@@ -1,0 +1,71 @@
+// The transition result contains the next state and a one-shot action.
+// Pointer bits: hover 1, capture 2, activate 4. Keyboard: 0 none,
+// 1 space, 2 return, 4 activate. Cancel clears both.
+class Input {
+  // Template order is the candidate order. The platform filters disabled
+  // or unavailable responders according to its keyboard preferences.
+  focusable(kind: int): boolean {
+    if (kind == 4) { return true; }
+    return kind == 5;
+  }
+
+  // Resolve the cyclic candidate order after a mount or removal. With
+  // no current candidate, enter at the first (or last for Shift+Tab).
+  tab(current: int, count: int, reverse: boolean): int {
+    if (count <= 0) { return -1; }
+    if (reverse) {
+      if (current <= 0) { return count - 1; }
+      if (current >= count) { return count - 1; }
+      return current - 1;
+    }
+    if (current < 0) { return 0; }
+    if (current >= count - 1) { return 0; }
+    return current + 1;
+  }
+
+  pressed(captured: boolean, hovered: boolean, key: int): boolean {
+    if (key != 0) { return true; }
+    if (captured) { return hovered; }
+    return false;
+  }
+
+  contains(x: double, y: double, left: double, top: double, width: double, height: double): boolean {
+    if (x >= left) {
+      if (y >= top) {
+        if (x < left + width) {
+          if (y < top + height) { return true; }
+        }
+      }
+    }
+    return false;
+  }
+
+  pointer(phase: int, inside: boolean, captured: boolean, key: int): int {
+    if (phase == 5) { return 0; }
+    let state = 0;
+    if (inside) { if (phase != 4) { state = 1; } }
+    if (phase == 1) {
+      if (inside) { if (key == 0) { return 3; } }
+      return state;
+    }
+    if (phase == 3) {
+      if (captured) { if (inside) { return 5; } }
+      return state;
+    }
+    if (captured) { return state + 2; }
+    return state;
+  }
+
+  keyboard(prior: int, key: int, focused: boolean, captured: boolean,
+           down: boolean, repeat: boolean, composing: boolean): int {
+    if (composing) { return 0; }
+    if (focused == false) { return 0; }
+    if (captured) { return 0; }
+    if (down) {
+      if (repeat == false) { if (prior == 0) { return key; } }
+      return prior;
+    }
+    if (key != 0) { if (prior == key) { return 4; } }
+    return prior;
+  }
+}

@@ -1,0 +1,4 @@
+struct Subscription {
+  owner: int;
+  token: int;
+}

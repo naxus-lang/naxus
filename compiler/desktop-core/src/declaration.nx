@@ -1,0 +1,6 @@
+// One winning declaration for a placement. Selector matching and cascade
+// order come from the template compiler.
+struct Declaration {
+  name: string;
+  value: int;
+}

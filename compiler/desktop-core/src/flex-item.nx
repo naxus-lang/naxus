@@ -1,0 +1,10 @@
+// A measured item in top-left logical points, before viewport projection.
+struct FlexItem {
+  basis: double;
+  minimum: double;
+  grow: double;
+  shrink: double;
+  size: double;
+  offset: double;
+  frozen: boolean;
+}

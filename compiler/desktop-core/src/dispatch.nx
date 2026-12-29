@@ -1,0 +1,30 @@
+// Compiler slots are dense, nonnegative indices. The application values
+// and callbacks never enter the dependency graph. Each dispatch has one
+// change map, discarded on rollback as well as on successful delivery.
+class Dispatch {
+  depend(inputs: List<int>, source: int): int {
+    inputs.add(source);
+    return inputs.length();
+  }
+
+  changed(updates: List<int>, slot: int): boolean {
+    if (slot < 0) { return false; }
+    if (slot >= updates.length()) { return false; }
+    return updates[slot] == 1;
+  }
+
+  record(updates: List<int>, slot: int, equal: boolean): boolean {
+    if (equal) { return false; }
+    if (slot < 0) { return false; }
+    for (; updates.length() <= slot;) { updates.add(0); }
+    updates[slot] = 1;
+    return true;
+  }
+
+  evaluate(inputs: List<int>, updates: List<int>): boolean {
+    for (let i = 0; i < inputs.length(); i = i + 1) {
+      if (this.changed(updates, inputs[i])) { return true; }
+    }
+    return false;
+  }
+}

@@ -1,4 +1,5 @@
-// Private Desktop ABI. Like NXScope, this uses Foundation values only.
+// macOS handles for the private Desktop ABI. Elements.stage validates
+// each proposed mount before any control is detached.
 // Keys are module-wide ViewPlan indices or (loop index, track value).
 #import "naxus_desktop_store.h"
 
@@ -16,13 +17,50 @@ typedef struct {
 @property NXLayout layout;
 @property(strong) NSMutableDictionary<NSString *, NSNumber *> *style;
 @property int owner, event, kind, parentIndex;
+@property NSInteger ordinal;
 @property(strong) NSNumber *generation;
 @property(strong) id key;
 @property(copy) NSString *text, *attribute;
 @property(weak) NXElement *parent;
 @property(strong) NSMutableArray<NXElement *> *children;
+- (void)declare:(const char *)key value:(int)value;
+- (void)resolveStyle;
 @end
-@implementation NXElement
+
+typedef struct {
+  NaxusString *name;
+  int64_t value;
+} NXDeclarationRow;
+static void nxReleaseDeclaration(void *value) {
+  naxus_string_free(((NXDeclarationRow *)value)->name);
+}
+
+@implementation NXElement {
+  void *declarations;
+  int64_t count;
+}
+- (void)dealloc {
+  naxus_list_ptr_free(declarations, nxReleaseDeclaration);
+}
+- (void)declare:(const char *)key value:(int)value {
+  if (!declarations)
+    declarations = naxus_list_ptr_new();
+  if (!declarations)
+    [NSException raise:NSMallocException format:@"Cannot allocate declarations"];
+  NaxusString name = {key, strlen(key)};
+  count = NX_UI_CALL(cascade, declarations, &name, value);
+}
+- (void)resolveStyle {
+  if (!declarations)
+    return;
+  _style = [NSMutableDictionary dictionaryWithCapacity:count];
+  for (int64_t i = 0; i < count; ++i) {
+    NXDeclarationRow *row = naxus_list_ptr_get(declarations, i);
+    _style[ui_string(row->name->data, row->name->len)] = @(row->value);
+  }
+  naxus_list_ptr_free(declarations, nxReleaseDeclaration);
+  declarations = NULL;
+}
 @end
 
 @interface NXTree : NXScope
@@ -54,17 +92,7 @@ void ui_element(NXTree *s, int owner, int index, int parent, int kind,
 // Fixed selectors are matched in the compiler. Fold their declarations in
 // cascade order on the draft, before exposing any computed value to layout.
 void ui_style(NXTree *screen, const char *key, int value) {
-  NXElement *part = screen.draft.lastObject;
-  if (!part.style)
-    part.style = [NSMutableDictionary new];
-  // Expand in cascade order so later longhands can override the shorthand.
-  if (!strcmp(key, "flex")) {
-    part.style[@"flex-grow"] = @1;
-    part.style[@"flex-shrink"] = @1;
-    part.style[@"flex-basis"] = @0;
-  } else {
-    part.style[@(key)] = @(value);
-  }
+  [screen.draft.lastObject declare:key value:value];
 }
 
 // Component host, active branch, list and repetition have no control.
@@ -82,7 +110,10 @@ void ui_rows(NXTree *s, int owner, int index, NSArray *rows, int key,
   }
 }
 
-@implementation NXTree
+@implementation NXTree {
+  void *mounts;
+  NSMutableArray *handles;
+}
 - (instancetype)init {
   if ((self = [super init])) {
     _root = [NXElement new];
@@ -97,60 +128,86 @@ void ui_rows(NXTree *s, int owner, int index, NSArray *rows, int key,
 - (void)retire:(NXElement *)element {
   (void)element;
 }
-- (void)releaseBranch:(NXElement *)node {
-  for (NXElement *child in node.children.reverseObjectEnumerator)
-    [self releaseBranch:child];
-  [node.children removeAllObjects];
-  node.parent = nil;
-  [_elements removeObjectForKey:node.key];
-  [self retire:node];
+- (void)dealloc {
+  naxus_list_ptr_free(mounts, NULL);
+}
+// Drop only host resources here. The Native preorder also covers a parent
+// that is replaced while a descendant retains the same placement key.
+- (void)releaseOwner:(int)owner keeping:(NSDictionary *)next {
+  int64_t i = handles.count;
+  while (i > 0) {
+    i = NX_UI_CALL(retire, mounts, owner, i);
+    if (i < 0)
+      break;
+    if (handles[i] == NSNull.null)
+      continue;
+    NXElement *node = handles[i];
+    [node.children removeAllObjects];
+    if (next[node.key] == node)
+      continue;
+    if (owner >= 0 && node.parent == _root)
+      [_root.children removeObjectIdenticalTo:node];
+    node.parent = nil;
+    handles[i] = NSNull.null;
+    [_elements removeObjectForKey:node.key];
+    [self retire:node];
+  }
+  if (owner < 0)
+    [_root.children removeAllObjects];
 }
 - (void)clearTree {
-  for (NXElement *child in _root.children.reverseObjectEnumerator)
-    [self releaseBranch:child];
-  [_root.children removeAllObjects];
+  [self releaseOwner:-1 keeping:nil];
+  handles = nil;
+  naxus_list_ptr_free(mounts, NULL);
+  mounts = NULL;
   _draft = nil;
 }
 - (void)detach:(int)owner {
   [super detach:owner];
-  // Direct children each own a complete host subtree.
-  for (NXElement *node in _root.children.reverseObjectEnumerator.allObjects) {
-    if (node.owner == owner) {
-      [_root.children removeObjectIdenticalTo:node];
-      [self releaseBranch:node];
-    }
-  }
-}
-- (void)prune:(NXElement *)parent keeping:(NSDictionary *)next {
-  for (NXElement *child in parent.children.reverseObjectEnumerator) {
-    if (next[child.key] == child)
-      [self prune:child keeping:next];
-    else
-      [self releaseBranch:child];
-  }
-  [parent.children removeAllObjects];
+  [self releaseOwner:owner keeping:nil];
 }
 - (NSString *)commitTree {
-  // Validate the entire preorder before changing any live element or view.
-  // Return errors normally so ARC releases next and its retained nodes even
-  // when the adapter is built without -fobjc-arc-exceptions.
+  // The first pass assigns draft ordinals, never mutating a live handle.
+  // Reject a duplicate or missing parent without changing the live tree.
   NSMutableDictionary *next = [NSMutableDictionary new];
-  for (NXElement *d in _draft) {
-    if (next[d.key])
-      return @"duplicate desktop key";
-    NXElement *parent = d.parentIndex < 0 ? _root : next[@(d.parentIndex)];
-    if (!parent)
-      return @"missing desktop parent";
-    NXElement *old = _elements[d.key];
-    if (old.parent != parent || old.kind != d.kind ||
-        ![old.generation isEqual:d.generation])
-      old = nil;
-    next[d.key] = old ?: [self createElement];
+  NSMutableArray *ordered = [NSMutableArray arrayWithCapacity:_draft.count];
+  void *draft = naxus_list_ptr_new();
+  if (!draft)
+    [NSException raise:NSMallocException format:@"Cannot allocate mount table"];
+  @try {
+    for (NXElement *d in _draft) {
+      NXElement *parent = next[@(d.parentIndex)];
+      NXElement *old = _elements[d.key];
+      NSInteger ownerIndex = d.parentIndex < 0 ? -1 : parent ? parent.ordinal : -2;
+      NSInteger index = NX_UI_CALL(stage, mounts, draft, next[d.key] != nil,
+                                   ownerIndex, old ? old.ordinal : -1, d.owner,
+                                   d.generation.longLongValue, d.kind);
+      if (index == -1)
+        return @"duplicate desktop key";
+      if (index == -2)
+        return @"missing desktop parent";
+      d.ordinal = index;
+      next[d.key] = d;
+    }
+    for (NXElement *d in _draft) {
+      [d resolveStyle];
+      NSInteger old = NX_UI_CALL(previous, draft, d.ordinal);
+      NXElement *node = old < 0 ? [self createElement] : handles[old];
+      [ordered addObject:node];
+      next[d.key] = node;
+    }
+    [self releaseOwner:-1 keeping:next];
+    naxus_list_ptr_free(mounts, NULL);
+    mounts = draft;
+    draft = NULL;
+    handles = ordered;
+  } @finally {
+    naxus_list_ptr_free(draft, NULL);
   }
-  [self prune:_root keeping:next];
   _elements = next;
   for (NXElement *d in _draft) {
     NXElement *node = next[d.key];
+    node.ordinal = d.ordinal;
     node.key = d.key;
     node.parentIndex = d.parentIndex;
     node.parent = d.parentIndex < 0 ? _root : next[@(d.parentIndex)];

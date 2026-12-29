@@ -1,0 +1,10 @@
+// One entry in the committed preorder. Index -1 is the synthetic root.
+// The host associates a platform handle with each index. No handle is
+// retained here, including when a detached index waits for the next draft.
+struct Mount {
+  parent: int;
+  rootOwner: int;
+  generation: int;
+  kind: int;
+  previous: int;
+}

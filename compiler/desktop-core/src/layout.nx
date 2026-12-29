@@ -1,0 +1,146 @@
+import { FlexItem } from './flex-item.nx';
+import { Declaration } from './declaration.nx';
+
+class Layout {
+  assign(style: List<Declaration>, name: string, value: int): int {
+    for (let i = 0; i < style.length(); i = i + 1) {
+      if (style[i].name == name) {
+        style[i] = new Declaration { name: name, value: value };
+        return style.length();
+      }
+    }
+    style.add(new Declaration { name: name, value: value });
+    return style.length();
+  }
+
+  cascade(style: List<Declaration>, name: string, value: int): int {
+    if (name == "flex") {
+      this.assign(style, "flex-grow", 1);
+      this.assign(style, "flex-shrink", 1);
+      return this.assign(style, "flex-basis", 0);
+    }
+    return this.assign(style, name, value);
+  }
+
+  indent(kind: int): double {
+    if (kind == 6) { return 42.0; }
+    return 22.0;
+  }
+
+  flowWidth(kind: int, width: double): double {
+    return this.extent(false, 0.0, 1.0, width - this.indent(kind) - 22.0);
+  }
+
+  lineHeight(measured: double): double {
+    return this.extent(false, 0.0, 22.0, measured);
+  }
+
+  // Wrappers enclose the lines in their subtree without a trailing gap.
+  // A zero kind represents the root of the flow.
+  flow(kind: int, top: double, height: double): double {
+    if (kind == 0) { return 18.0; }
+    if (kind > 7) { return this.extent(false, 0.0, 0.0, height - 9.0); }
+    return top + height + 9.0;
+  }
+
+  overflow(mode: int, total: double, height: double): boolean {
+    if (mode == 2) { return true; }
+    if (mode == 1) { if (height < total) { return true; } }
+    return false;
+  }
+
+  clip(start: double, end: double, parentEnd: double): double {
+    let limit = end;
+    if (parentEnd < limit) { limit = parentEnd; }
+    if (limit < start) { return 0.0; }
+    return limit - start;
+  }
+
+  measure(items: List<FlexItem>, index: int, basis: double, minimum: double, grow: double, shrink: double): double {
+    let item = new FlexItem { basis: basis, minimum: minimum, grow: grow, shrink: shrink,
+      size: 0.0, offset: 0.0, frozen: false };
+    if (index == items.length()) { items.add(item); }
+    else { items[index] = item; }
+    return this.extent(false, 0.0, minimum, basis);
+  }
+
+  size(items: List<FlexItem>, index: int): double { return items[index].size; }
+  offset(items: List<FlexItem>, index: int): double { return items[index].offset; }
+
+  // Store the unscrolled positions so the adapter can project a viewport
+  // without resolving layout again. The last item has no trailing gap.
+  arrange(items: List<FlexItem>, available: double, gap: double): double {
+    let space = available;
+    for (let i = 1; i < items.length(); i = i + 1) { space = space - gap; }
+    this.resolve(items, space);
+    let offset = 0.0;
+    for (let i = 0; i < items.length(); i = i + 1) {
+      if (i > 0) { offset = offset + gap; }
+      let item = items[i];
+      items[i] = new FlexItem { basis: item.basis, minimum: item.minimum, grow: item.grow,
+        shrink: item.shrink, size: item.size, offset: offset, frozen: item.frozen };
+      offset = offset + item.size;
+    }
+    return offset;
+  }
+
+  extent(explicit: boolean, value: double, minimum: double, natural: double): double {
+    let size = natural;
+    if (explicit) { size = value; }
+    if (size < minimum) { return minimum; }
+    return size;
+  }
+
+  // Distribute the main axis. Freeze clamped items and redistribute their
+  // share. A column can be measured again after a scrollbar changes width.
+  resolve(items: List<FlexItem>, available: double): int {
+    let hypothetical = 0.0;
+    for (let i = 0; i < items.length(); i = i + 1) {
+      let item = items[i];
+      hypothetical = hypothetical + this.extent(false, 0.0, item.minimum, item.basis);
+    }
+    let growing = false;
+    if (hypothetical < available) { growing = true; }
+    for (let i = 0; i < items.length(); i = i + 1) {
+      let item = items[i];
+      let frozen = false;
+      if (growing) {
+        if (item.grow == 0.0) { frozen = true; }
+      } else {
+        if (item.shrink == 0.0) { frozen = true; }
+        if (item.basis < item.minimum) { frozen = true; }
+      }
+      items[i] = new FlexItem { basis: item.basis, minimum: item.minimum, grow: item.grow,
+        shrink: item.shrink, size: this.extent(false, 0.0, item.minimum, item.basis), offset: 0.0, frozen: frozen };
+    }
+    for (let pass = 0; pass <= items.length(); pass = pass + 1) {
+      let space = available;
+      let weights = 0.0;
+      for (let i = 0; i < items.length(); i = i + 1) {
+        let item = items[i];
+        if (item.frozen) { space = space - item.size; }
+        else {
+          space = space - item.basis;
+          if (growing) { weights = weights + item.grow; }
+          else { weights = weights + item.shrink * item.basis; }
+        }
+      }
+      if (weights == 0.0) { return items.length(); }
+      let again = false;
+      for (let i = 0; i < items.length(); i = i + 1) {
+        let item = items[i];
+        if (item.frozen == false) {
+          let weight = item.shrink * item.basis;
+          if (growing) { weight = item.grow; }
+          let size = item.basis + space * weight / weights;
+          let frozen = false;
+          if (size < item.minimum) { size = item.minimum; frozen = true; again = true; }
+          items[i] = new FlexItem { basis: item.basis, minimum: item.minimum, grow: item.grow,
+            shrink: item.shrink, size: size, offset: 0.0, frozen: frozen };
+        }
+      }
+      if (again == false) { return items.length(); }
+    }
+    return 0;
+  }
+}

@@ -1,0 +1,70 @@
+import { Mount } from './mount.nx';
+import { ReactivePolicy } from './reactive-policy.nx';
+
+// A mount's generation is unique across owners, including detach/attach
+// in the same render. A replacement parent retires the entire old subtree.
+class Elements {
+
+  transition(targeted: boolean, mounted: boolean, attach: boolean): boolean {
+    if (targeted == false) { return false; }
+    if (mounted == attach) { return false; }
+    return true;
+  }
+
+  live(current: int, generation: int, connected: boolean): boolean {
+    if (current == 0) { return false; }
+    if (current != generation) { return false; }
+    return connected;
+  }
+
+  // A selector can suppress an unchanged value. The initial replay still
+  // reaches each subscriber, in registration order, once.
+  notify(replay: boolean, changed: boolean, subscribed: boolean, mounted: boolean): boolean {
+    let policy = new ReactivePolicy { api: "owner" };
+    if (policy.deliver(mounted, subscribed, false) == false) { return false; }
+    if (replay) { return true; }
+    return changed;
+  }
+
+  // Parent and old are ordinal lookups for this placement's key. Reject
+  // missing parents before touching the committed table. A child can only
+  // survive if its new parent denotes the same live mount as before.
+  stage(live: List<Mount>, draft: List<Mount>, duplicate: boolean, parent: int,
+        old: int, owner: int, generation: int, kind: int): int {
+    if (duplicate) { return -1; }
+    if (parent < -1) { return -2; }
+    if (parent >= draft.length()) { return -2; }
+    let root = owner;
+    let candidate = old;
+    let previousParent = -1;
+    if (parent >= 0) {
+      root = draft[parent].rootOwner;
+      previousParent = draft[parent].previous;
+      if (previousParent < 0) { candidate = -1; }
+    }
+    let previous = -1;
+    if (candidate >= 0) {
+      let prior = live[candidate];
+      if (prior.parent == previousParent) {
+        if (prior.kind == kind) {
+          if (prior.generation == generation) { previous = old; }
+        }
+      }
+    }
+    draft.add(new Mount { parent: parent, rootOwner: root, generation: generation,
+      kind: kind, previous: previous });
+    return draft.length() - 1;
+  }
+
+  previous(draft: List<Mount>, index: int): int { return draft[index].previous; }
+
+  // Traverse in reverse preorder, so a host can release children before
+  // their parent. A negative owner closes the whole tree.
+  retire(live: List<Mount>, owner: int, before: int): int {
+    for (let i = before - 1; i >= 0; i = i - 1) {
+      if (owner < 0) { return i; }
+      if (live[i].rootOwner == owner) { return i; }
+    }
+    return -1;
+  }
+}

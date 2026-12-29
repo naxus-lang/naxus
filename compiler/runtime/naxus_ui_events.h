@@ -7,7 +7,7 @@ typedef enum { NXNoKey, NXSpace, NXReturn } NXActivationKey;
 
 static inline BOOL buttonContains(NXElement *node, double x, double y) {
   NXBox b = node.layout.visible;
-  return x >= b.x && y >= b.y && x < b.x + b.width && y < b.y + b.height;
+  return NX_UI_CALL(contains, x, y, b.x, b.y, b.width, b.height);
 }
 
 @interface NXButtonState : NSObject
@@ -20,36 +20,20 @@ static inline BOOL buttonContains(NXElement *node, double x, double y) {
 @end
 
 @implementation NXButtonState
-- (BOOL)pressed { return (_captured && _hovered) || _key != NXNoKey; }
+- (BOOL)pressed { return NX_UI_CALL(pressed, _captured, _hovered, _key); }
 - (BOOL)pointer:(NXPointerPhase)phase inside:(BOOL)inside {
-  if (phase == NXCancel) {
+  int64_t next = NX_UI_CALL(pointer, phase, inside, _captured, _key);
+  if (phase == NXCancel)
     _key = NXNoKey;
-    _captured = _hovered = NO;
-    return NO;
-  }
-  _hovered = inside && phase != NXLeave;
-  if (phase == NXDown)
-    _captured = inside && !_key;
-  if (phase != NXUp)
-    return NO;
-  BOOL activate = _captured && inside;
-  _captured = NO;
-  return activate;
+  _hovered = (next & 1) != 0;
+  _captured = (next & 2) != 0;
+  return (next & 4) != 0;
 }
 - (BOOL)activation:(NXActivationKey)key down:(BOOL)down repeat:(BOOL)repeat
          composing:(BOOL)composing {
-  if (composing || !_focused || _captured) {
-    _key = NXNoKey;
-    return NO;
-  }
-  if (down) {
-    if (!repeat && !_key)
-      _key = key;
-    return NO;
-  }
-  if (!key || _key != key)
-    return NO;
-  _key = NXNoKey;
-  return YES;
+  int64_t next = NX_UI_CALL(keyboard, _key, key, _focused, _captured,
+                            down, repeat, composing);
+  _key = (NXActivationKey)(next & 3);
+  return (next & 4) != 0;
 }
 @end

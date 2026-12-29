@@ -166,18 +166,18 @@
 - (NSAttributedString *)attributedSubstringForProposedRange:(NSRange)r
                                                 actualRange:
                                                     (NSRangePointer)actual {
-  if (!edit || r.location > edit.text.length)
+  if (!edit || r.location > edit.displayLength)
     return nil;
-  r = nxEditRange(r, edit.text.length);
+  r = nxEditRange(r, edit.displayLength);
   if (actual)
     *actual = r;
   return [[NSAttributedString alloc]
-      initWithString:[edit.text substringWithRange:r]
+      initWithString:[edit substring:r]
           attributes:@{NSFontAttributeName : self.font}];
 }
 - (NSRect)firstRectForCharacterRange:(NSRange)r
                          actualRange:(NSRangePointer)actual {
-  r = [_row firstFragment:nxEditRange(r, edit.text.length)];
+  r = [_row firstFragment:nxEditRange(r, edit.displayLength)];
   if (actual)
     *actual = r;
   NSRect rect = [self.window convertRectToScreen:[self convertRect:[_row rect:r]
@@ -217,7 +217,8 @@
   [self interpretKeyEvents:@[ event ]];
 }
 - (void)cancelComposition {
-  [self insertText:@"" replacementRange:edit.marked];
+  [edit cancel];
+  [self refresh];
 }
 - (void)doCommandBySelector:(SEL)cmd {
   if (self.hasMarkedText) {
@@ -241,15 +242,12 @@
 }
 - (void)moveRight:(id)sender {
   (void)sender;
-  [edit move:edit.selection.length ? NSMaxRange(edit.selection)
-                                   : [edit step:YES]
-      extend:NO];
+  [edit arrow:YES];
   [self refresh];
 }
 - (void)moveLeft:(id)sender {
   (void)sender;
-  [edit move:edit.selection.length ? edit.selection.location : [edit step:NO]
-      extend:NO];
+  [edit arrow:NO];
   [self refresh];
 }
 - (void)moveLeftAndModifySelection:(id)sender {
@@ -269,15 +267,11 @@
 }
 - (void)moveToEndOfLine:(id)sender {
   (void)sender;
-  [edit move:edit.text.length extend:NO];
+  [edit move:edit.displayLength extend:NO];
   [self refresh];
 }
 - (void)erase:(BOOL)forward {
-  NSRange r = edit.selection;
-  if (!r.length) {
-    NSUInteger i = [edit step:forward];
-    r = NSUnionRange(r, NSMakeRange(i, 0));
-  }
+  NSRange r = [edit deletion:forward];
   if (r.length)
     [self insertText:@"" replacementRange:r];
 }
@@ -293,9 +287,9 @@
   if (!edit || self.hasMarkedText)
     return NO;
   if (item.action == @selector(undo:))
-    return edit.past.count > 0;
+    return [edit canRestore:NO];
   if (item.action == @selector(redo:))
-    return edit.future.count > 0;
+    return [edit canRestore:YES];
   if (item.action == @selector(copy:) || item.action == @selector(cut:))
     return edit.selection.length > 0;
   return YES;
@@ -315,7 +309,7 @@
   if (!edit || self.hasMarkedText)
     return;
   [edit move:0 extend:NO];
-  [edit move:edit.text.length extend:YES];
+  [edit move:edit.displayLength extend:YES];
   [self refresh];
 }
 - (NSPasteboard *)board {
@@ -326,7 +320,7 @@
   if (!edit.selection.length || self.hasMarkedText)
     return;
   [self.board clearContents];
-  [self.board setString:[edit.text substringWithRange:edit.selection]
+  [self.board setString:[edit substring:edit.selection]
                 forType:NSPasteboardTypeString];
 }
 - (void)cut:(id)sender {

@@ -31,12 +31,7 @@ static BOOL sameBox(NXBox a, NXBox b) {
 
 // Keep intermediate stages available to the comparison host.
 static BOOL paintsElement(NXElement *node, int stage) {
-  switch (node.kind) {
-  case 1: case 2: case 3: return stage >= 1;
-  case 6: return stage >= 2;
-  case 5: return stage >= 3;
-  default: return NO;
-  }
+  return NX_UI_CALL(visible, node.kind, stage);
 }
 
 static NXPaint *command(NXPaintOp op, NXLayout layout, unsigned rgb) {
@@ -57,32 +52,31 @@ static void paintChildren(NXElement *parent, NSMutableArray<NXPaint *> *list,
       NSDictionary *style = node.style;
       BOOL button = node.kind == 5;
       NXButtonState *state = button ? status(node) : nil;
-      NSNumber *bg = style[@"background-color"];
-      if (button || bg) {
-        unsigned fill = bg ? bg.unsignedIntValue : 0xffffff;
-        if (state.pressed)
-          fill = ((fill & 0xfcfcfc) >> 2) * 3;
-        [list addObject:command(NXFill, layout, fill)];
+      NSNumber *bg = style[@"background-color"], *fg = style[@"color"];
+      for (int layer = 0; layer < 4; ++layer) {
+        int64_t color = NX_UI_CALL(layer, layer, node.kind, bg ? bg.longLongValue : -1,
+                                   fg ? fg.longLongValue : -1, state.pressed, state.focused,
+                                   state.hovered, layout.frame.width, layout.frame.height);
+        if (color < 0)
+          continue;
+        NXLayout target = layout;
+        if (layer == 2) {
+          target.frame.x++;
+          target.frame.y++;
+          target.frame.width -= 2;
+          target.frame.height -= 2;
+        }
+        NXPaintOp ops[] = {NXFill, NXBorder, NXBorder, NXText};
+        NXPaint *p = command(ops[layer], target, (unsigned)color);
+        if (p.op == NXText) {
+          p.text = node.text;
+          p.centered = button;
+          p.bold = NX_UI_CALL(bold, node.kind, style[@"font-size"] != nil, style[@"font-family"] != nil);
+          p.size = NX_UI_CALL(size, node.kind,
+                              style[@"font-size"] ? [style[@"font-size"] doubleValue] : -1);
+        }
+        [list addObject:p];
       }
-      if (button)
-        [list addObject:command(NXBorder, layout, state.focused ? 0x0066db :
-            state.hovered ? 0x363640 : 0x9e9ea3)];
-      if (state.focused && layout.frame.width > 4 && layout.frame.height > 4) {
-        NXLayout inner = layout;
-        inner.frame.x++;
-        inner.frame.y++;
-        inner.frame.width -= 2;
-        inner.frame.height -= 2;
-        [list addObject:command(NXBorder, inner, 0x0066db)];
-      }
-      NSNumber *fg = style[@"color"];
-      NXPaint *label = command(NXText, layout, fg ? fg.unsignedIntValue : 0x19191c);
-      label.text = node.text;
-      label.centered = button;
-      label.bold = node.kind == 1 && !style[@"font-size"] && !style[@"font-family"];
-      label.size = style[@"font-size"] ? [style[@"font-size"] doubleValue] :
-          (button ? 13 : node.kind == 1 ? 22 : 15);
-      [list addObject:label];
     }
     // A label's child can remain visible even when the label is clipped.
     if (node.children.count)
@@ -92,7 +86,7 @@ static void paintChildren(NXElement *parent, NSMutableArray<NXPaint *> *list,
 
 static NSArray<NXPaint *> *displayList(NXElement *root, int stage, NXButtonStatus status) {
   NSMutableArray *list = [NSMutableArray new];
-  [list addObject:command(NXFill, root.layout, 0xf5f5f7)];
+  [list addObject:command(NXFill, root.layout, (unsigned)NX_UI_CALL(layer, 0, 0, -1, -1, 0, 0, 0, 0, 0))];
   paintChildren(root, list, stage, status);
   return list;
 }

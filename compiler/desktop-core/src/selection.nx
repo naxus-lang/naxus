@@ -1,0 +1,10 @@
+// Logical positions are Unicode scalar offsets. Mark is -1 when idle.
+struct Selection {
+  anchor: int;
+  cursor: int;
+  length: int;
+  mark: int;
+  marked: int;
+  past: int;
+  scroll: double;
+}

@@ -104,7 +104,7 @@
   if (n < 0)
     return 0;
   if (n >= (NSInteger)rows.count)
-    return self.buffer.text.length;
+    return self.buffer.displayLength;
   return [rows[n] hit:x];
 }
 - (NSRange)currentLine {
@@ -134,7 +134,7 @@
     NSRange sel = self.buffer.selection;
     if (sel.length &&
         sel.location < (n + 1 < rows.count ? rows[n + 1].range.location
-                                           : self.buffer.text.length) &&
+                                           : self.buffer.displayLength) &&
         NSMaxRange(sel) > r.location) {
       CGFloat left = [row offset:MAX(sel.location, r.location)];
       CGFloat right = NSMaxRange(sel) > NSMaxRange(r)
@@ -199,10 +199,6 @@
 - (void)insertNewline:(id)sender {
   if (!self.hasMarkedText)
     [self insertText:@"\n" replacementRange:NSMakeRange(NSNotFound, 0)];
-}
-- (void)cancelComposition {
-  [self.row.buffer cancel];
-  [self refresh];
 }
 - (void)insertText:(id)value replacementRange:(NSRange)r {
   if (self.hasMarkedText && ![self plainText:value].length &&

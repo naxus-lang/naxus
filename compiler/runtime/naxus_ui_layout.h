@@ -6,8 +6,8 @@ typedef NXLayoutSize (^NXMeasure)(NXElement *element, double width);
 
 static NXBox intersectBoxes(NXBox a, NXBox b) {
   double x = MAX(a.x, b.x), y = MAX(a.y, b.y);
-  double w = MIN(a.x + a.width, b.x + b.width) - x;
-  double h = MIN(a.y + a.height, b.y + b.height) - y;
+  double w = NX_UI_CALL(clip, x, a.x + a.width, b.x + b.width);
+  double h = NX_UI_CALL(clip, y, a.y + a.height, b.y + b.height);
   return w > 0 && h > 0 ? (NXBox){x, y, w, h} : (NXBox){0};
 }
 
@@ -19,57 +19,11 @@ static void placeElement(NXElement *element, NXBox frame, NXBox clip) {
 static double extent(NXElement *part, NSString *key, NSString *minimum,
                       double natural) {
   NSNumber *value = part.style[key];
-  return MAX([part.style[minimum] doubleValue], value ? value.doubleValue : natural);
-}
-
-// One line, without wrapping or maximum constraints. Resolve the main axis
-// from measured sizes and keep fractional logical coordinates.
-typedef struct {
-  double basis, minimum, grow, shrink, size;
-  BOOL frozen;
-} NXFlexItem;
-
-static void resolveFlex(NXFlexItem *items, NSUInteger count, double available) {
-  double hypothetical = 0;
-  for (NSUInteger i = 0; i < count; ++i)
-    hypothetical += MAX(items[i].basis, items[i].minimum);
-  BOOL growing = hypothetical < available;
-  for (NSUInteger i = 0; i < count; ++i) {
-    NXFlexItem *item = &items[i];
-    item->size = MAX(item->minimum, item->basis);
-    item->frozen = growing ? !item->grow
-                           : (!item->shrink || item->basis < item->minimum);
-  }
-  for (;;) {
-    double freeSpace = available, weights = 0;
-    for (NSUInteger i = 0; i < count; ++i) {
-      NXFlexItem item = items[i];
-      freeSpace -= item.frozen ? item.size : item.basis;
-      if (!item.frozen)
-        weights += growing ? item.grow : item.shrink * item.basis;
-    }
-    if (!weights)
-      return;
-    BOOL clamped = NO;
-    for (NSUInteger i = 0; i < count; ++i) {
-      NXFlexItem *item = &items[i];
-      if (item->frozen)
-        continue;
-      double weight = growing ? item->grow : item->shrink * item->basis;
-      item->size = item->basis + freeSpace * weight / weights;
-      if (item->size < item->minimum) {
-        item->size = item->minimum;
-        item->frozen = YES;
-        clamped = YES;
-      }
-    }
-    if (!clamped)
-      return;
-  }
+  return NX_UI_CALL(extent, value != nil, value.doubleValue, [part.style[minimum] doubleValue], natural);
 }
 
 static double measuredHeight(NXElement *node, double width, NXMeasure measure) {
-  return extent(node, @"height", @"min-height", MAX(22, measure(node, width).height));
+  return extent(node, @"height", @"min-height", NX_UI_CALL(lineHeight, measure(node, width).height));
 }
 
 // Scrolling changes the projection only. Document positions, editing state
@@ -92,7 +46,7 @@ static void projectPanel(NXElement *panel, double scrollY) {
 
 // The compiler restricts panels to one level with control children.
 // Measure a column at its final cross size, and a row after flex distribution.
-static double layoutPanel(NXElement *panel, NXBox root, double top, NXMeasure measure) {
+static double placePanel(NXElement *panel, NXBox root, double top, NXMeasure measure, void *items) {
   NSArray<NXElement *> *children = panel.children;
   NSUInteger count = children.count;
   BOOL column = [panel.style[@"flex-direction"] intValue] == 2;
@@ -102,9 +56,7 @@ static double layoutPanel(NXElement *panel, NXBox root, double top, NXMeasure me
   double gaps = count ? gap * (count - 1) : 0;
   double width = MAX(0, root.width - 2 * pad);
   double inner = width, height = 0, total = 0;
-  BOOL scroller = overflow == 2;
-  NSMutableData *storage = [NSMutableData dataWithLength:count * sizeof(NXFlexItem)];
-  NXFlexItem *items = storage.mutableBytes;
+  BOOL scroller = NX_UI_CALL(overflow, overflow, 0, 0);
   // A non-overlay scroll bar may narrow a column and cause more text to wrap.
   for (;;) {
     if (scroller)
@@ -114,35 +66,33 @@ static double layoutPanel(NXElement *panel, NXBox root, double top, NXMeasure me
       NXElement *child = children[j];
       NSDictionary *style = child.style;
       NSNumber *basis = style[@"flex-basis"] ?: style[column ? @"height" : @"width"];
-      NXFlexItem *item = &items[j];
-      item->minimum = [style[column ? @"min-height" : @"min-width"] doubleValue];
-      item->grow = [style[@"flex-grow"] doubleValue];
-      item->shrink = style[@"flex-shrink"] ? [style[@"flex-shrink"] doubleValue] : 1;
+      double minimum = [style[column ? @"min-height" : @"min-width"] doubleValue];
+      double grow = [style[@"flex-grow"] doubleValue];
+      double shrink = style[@"flex-shrink"] ? [style[@"flex-shrink"] doubleValue] : 1;
+      double measured;
       if (basis)
-        item->basis = basis.doubleValue;
+        measured = basis.doubleValue;
       else if (column) {
         double w = extent(child, @"width", @"min-width", inner);
-        item->basis = MAX(22, measure(child, w).height);
+        measured = NX_UI_CALL(lineHeight, measure(child, w).height);
       } else
-        item->basis = measure(child, -1).width;
-      naturalHeight += MAX(item->basis, item->minimum);
+        measured = measure(child, -1).width;
+      naturalHeight += NX_UI_CALL(measure, items, j, measured, minimum, grow, shrink);
     }
     if (column)
       height = extent(panel, @"height", @"min-height", naturalHeight);
-    resolveFlex(items, count, (column ? height : inner) - gaps);
+    double used = NX_UI_CALL(arrange, items, column ? height : inner, gap);
     if (!column) {
       naturalHeight = 0;
       for (NSUInteger j = 0; j < count; ++j) {
-        double h = measuredHeight(children[j], items[j].size, measure);
+        double h = measuredHeight(children[j], NX_UI_CALL(mainSize, items, j), measure);
         naturalHeight = MAX(naturalHeight, h);
       }
       height = extent(panel, @"height", @"min-height", naturalHeight);
       break;
     }
-    total = gaps;
-    for (NSUInteger j = 0; j < count; ++j)
-      total += items[j].size;
-    if (overflow != 1 || scroller || total <= height)
+    total = used;
+    if (scroller || !NX_UI_CALL(overflow, overflow, total, height))
       break;
     scroller = YES;
   }
@@ -152,11 +102,12 @@ static double layoutPanel(NXElement *panel, NXBox root, double top, NXMeasure me
   box.scroller = scroller;
   box.documentSize = (NXLayoutSize){inner, MAX(total, height)};
   panel.layout = box;
-  double offset = 0;
   for (NSUInteger j = 0; j < count; ++j) {
     NXElement *child = children[j];
-    double w = column ? extent(child, @"width", @"min-width", inner) : items[j].size;
-    double h = column ? items[j].size : extent(child, @"height", @"min-height", height);
+    double offset = NX_UI_CALL(offset, items, j);
+    double size = NX_UI_CALL(mainSize, items, j);
+    double w = column ? extent(child, @"width", @"min-width", inner) : size;
+    double h = column ? size : extent(child, @"height", @"min-height", height);
     NXBox local = {column ? 0 : offset, column ? offset : 0, w, h};
     if (overflow)
       child.layout = (NXLayout){.documentFrame = local};
@@ -165,31 +116,41 @@ static double layoutPanel(NXElement *panel, NXBox root, double top, NXMeasure me
       local.y += frame.y;
       placeElement(child, local, root);
     }
-    offset += items[j].size + gap;
   }
   if (overflow)
     projectPanel(panel, 0);
   return height + 2 * pad;
 }
 
+static double layoutPanel(NXElement *panel, NXBox root, double top, NXMeasure measure) {
+  void *items = naxus_list_ptr_new();
+  if (!items)
+    [NSException raise:NSMallocException format:@"Cannot allocate flex measurements"];
+  @try {
+    return placePanel(panel, root, top, measure, items);
+  } @finally {
+    naxus_list_ptr_free(items, NULL);
+  }
+}
+
 static double layoutChildren(NXElement *parent, NXBox root, double top, NXMeasure measure) {
   for (NXElement *node in parent.children) {
     if (node.kind == 7) {
-      top += layoutPanel(node, root, top, measure) + 9;
+      top = NX_UI_CALL(flow, node.kind, top, layoutPanel(node, root, top, measure));
       continue;
     }
     if (node.kind > 7) {
       // Hosts, branches, lists and repetitions add no spacing.
       double start = top;
       top = layoutChildren(node, root, top, measure);
-      placeElement(node, (NXBox){0, start, root.width, MAX(0, top - start - 9)}, root);
+      placeElement(node, (NXBox){0, start, root.width, NX_UI_CALL(flow, node.kind, start, top - start)}, root);
       continue;
     }
-    double indent = node.kind == 6 ? 42 : 22;
-    double width = extent(node, @"width", @"min-width", MAX(1, root.width - indent - 22));
+    double indent = NX_UI_CALL(indent, node.kind);
+    double width = extent(node, @"width", @"min-width", NX_UI_CALL(flowWidth, node.kind, root.width));
     double height = measuredHeight(node, width, measure);
     placeElement(node, (NXBox){indent, top, width, height}, root);
-    top += height + 9;
+    top = NX_UI_CALL(flow, node.kind, top, height);
     // A label may own an input, which occupies the next line.
     top = layoutChildren(node, root, top, measure);
   }
@@ -199,5 +160,5 @@ static double layoutChildren(NXElement *parent, NXBox root, double top, NXMeasur
 static void layoutTree(NXTree *tree, NXLayoutSize size, NXMeasure measure) {
   NXBox root = {0, 0, size.width, size.height};
   placeElement(tree.root, root, root);
-  layoutChildren(tree.root, root, 18, measure);
+  layoutChildren(tree.root, root, NX_UI_CALL(flow, 0, 0, 0), measure);
 }

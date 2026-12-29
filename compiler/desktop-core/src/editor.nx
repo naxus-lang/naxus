@@ -1,0 +1,254 @@
+import { Change } from './change.nx';
+import { Selection } from './selection.nx';
+
+// The journal owns the initial UTF-8 text, a provisional composition and
+// committed splices. No edit takes a snapshot of the whole document.
+class Editor {
+  open(text: string): List<Change> {
+    let changes = new List<Change> {};
+    changes.add(new Change { payload: text, split: 0, deleted: 0, inserted: text.length(),
+      start: 0, anchor: 0, cursor: 0, scroll: 0.0 });
+    changes.add(this.empty());
+    return changes;
+  }
+
+  empty(): Change {
+    return new Change { payload: "", split: 0, deleted: 0, inserted: 0,
+      start: -1, anchor: 0, cursor: 0, scroll: 0.0 };
+  }
+
+  removed(change: Change): string {
+    if (change.deleted == 0) { return ""; }
+    return change.payload.substring(0, change.deleted);
+  }
+
+  added(change: Change): string {
+    if (change.deleted == 0) { return change.payload; }
+    return change.payload.substring(change.deleted, change.deleted + change.inserted);
+  }
+
+  view(length: int): List<Selection> {
+    let pane = new List<Selection> {};
+    pane.add(new Selection { anchor: 0, cursor: length, length: length, mark: -1, marked: 0, past: 0, scroll: 0.0 });
+    return pane;
+  }
+
+  clamp(position: int, length: int): int {
+    if (position < 0) { return 0; }
+    if (position > length) { return length; }
+    return position;
+  }
+
+  move(pane: List<Selection>, position: int, extend: boolean, scroll: double): int {
+    let s = pane[0];
+    let cursor = this.clamp(position, s.length);
+    let anchor = cursor;
+    if (extend) { anchor = s.anchor; }
+    pane[0] = new Selection { anchor: anchor, cursor: cursor, length: s.length, mark: s.mark,
+      marked: s.marked, past: s.past, scroll: scroll };
+    return cursor;
+  }
+
+  // Cursor commands consume a boundary supplied by text segmentation.
+  // Do not assume that one scalar (or one byte) is a grapheme.
+  step(pane: List<Selection>, boundary: int, right: boolean): int {
+    let s = pane[0];
+    let target = this.clamp(boundary, s.length);
+    if (right) { if (target < s.cursor) { return s.cursor; } }
+    else { if (target > s.cursor) { return s.cursor; } }
+    return target;
+  }
+
+  start(pane: List<Selection>): int {
+    let s = pane[0];
+    if (s.mark >= 0) { return s.mark; }
+    if (s.anchor < s.cursor) { return s.anchor; }
+    return s.cursor;
+  }
+
+  end(pane: List<Selection>): int {
+    let s = pane[0];
+    if (s.mark >= 0) { return s.mark + s.marked; }
+    if (s.anchor < s.cursor) { return s.cursor; }
+    return s.anchor;
+  }
+
+  // A plain arrow collapses an existing selection towards that edge.
+  // Shift and deletion at a caret still consume a supplied grapheme.
+  collapse(pane: List<Selection>, right: boolean): int {
+    let s = pane[0];
+    if (s.anchor == s.cursor) { return -1; }
+    if (right) { return this.end(pane); }
+    return this.start(pane);
+  }
+
+  eraseEdge(pane: List<Selection>, boundary: int, forward: boolean, upper: boolean): int {
+    let selected = this.collapse(pane, upper);
+    if (selected >= 0) { return selected; }
+    if (forward == upper) { return this.step(pane, boundary, forward); }
+    return pane[0].cursor;
+  }
+
+  // Explicit replacement ranges may extend outside a previous mark.
+  // Borrow just the union of both spans from the current projection.
+  left(pane: List<Selection>, changes: List<Change>, start: int): int {
+    let s = pane[0];
+    if (s.mark >= 0) { if (changes[1].start < start) { return changes[1].start; } }
+    return start;
+  }
+
+  right(pane: List<Selection>, changes: List<Change>, end: int): int {
+    let s = pane[0];
+    if (s.mark >= 0) { let limit = changes[1].start + changes[1].inserted; if (limit > end) { return limit; } }
+    return end;
+  }
+
+  splice(text: string, start: int, end: int, value: string): string {
+    return text.substring(0, start) + value + text.substring(end, text.length());
+  }
+
+  // Implicit insertion at the end of the history needs no borrowed slice.
+  // Return the position to project, or -1 to request a range replacement.
+  insert(pane: List<Selection>, changes: List<Change>, value: string, scroll: double): int {
+    let s = pane[0];
+    if (s.mark >= 0) { return -1; }
+    if (s.anchor != s.cursor) { return -1; }
+    if (s.past + 2 != changes.length()) { return -1; }
+    let n = value.length();
+    if (n == 0) { return -1; }
+    changes.add(new Change { payload: value, split: 0, deleted: 0, inserted: n, start: s.cursor,
+      anchor: s.anchor, cursor: s.cursor, scroll: scroll });
+    pane[0] = new Selection { anchor: s.cursor + n, cursor: s.cursor + n,
+      length: s.length + n, mark: -1, marked: 0, past: s.past + 1, scroll: scroll };
+    return s.cursor;
+  }
+
+  replace(pane: List<Selection>, changes: List<Change>, start: int, end: int, span: string,
+          value: string, mark: boolean, anchor: int, cursor: int, scroll: double): boolean {
+    let s = pane[0];
+    let first = this.left(pane, changes, start);
+    let last = this.right(pane, changes, end);
+    if (start < 0) { return false; }
+    if (end < start) { return false; }
+    if (end > s.length) { return false; }
+    if (span.length() != last - first) { return false; }
+    let n = value.length();
+    let length = s.length - (end - start) + n;
+    let original = span;
+    let updated = value;
+    let savedAnchor = s.anchor;
+    let savedCursor = s.cursor;
+    let savedScroll = scroll;
+    if (s.mark >= 0) {
+      let previous = changes[1];
+      original = this.removed(previous);
+      if (previous.inserted != last - first) {
+        let offset = previous.start - first;
+        original = this.splice(span, offset, offset + previous.inserted, original);
+      }
+      if (end - start != last - first) { updated = this.splice(span, start - first, end - first, value); }
+      savedAnchor = previous.anchor;
+      savedCursor = previous.cursor;
+      savedScroll = previous.scroll;
+    }
+    let change = new Change { payload: original + updated, split: original.byteLength(),
+      deleted: original.length(), inserted: updated.length(), start: first,
+      anchor: savedAnchor, cursor: savedCursor, scroll: savedScroll };
+    if (mark) {
+      if (n > 0) {
+        changes[1] = change;
+        pane[0] = new Selection { anchor: start + this.clamp(anchor, n), cursor: start + this.clamp(cursor, n),
+          length: length, mark: start, marked: n, past: s.past, scroll: scroll };
+        return false;
+      }
+    }
+    return this.commit(pane, changes, change, start + n, start + n, length, scroll);
+  }
+
+  commit(pane: List<Selection>, changes: List<Change>, change: Change, anchor: int, cursor: int,
+         length: int, scroll: double): boolean {
+    let s = pane[0];
+    let past = s.past;
+    let changed = false;
+    let different = true;
+    if (change.deleted == change.inserted) {
+      if (this.removed(change) == this.added(change)) { different = false; }
+    }
+    if (different) {
+      // Publish the splice before trimming the redo tail. Cancellation and
+      // an unchanged commit both leave the redo branch available.
+      if (changes.length() == past + 2) { changes.add(change); }
+      else { changes[past + 2] = change; }
+      past = past + 1;
+      for (let i = past + 2; i < changes.length(); i = i + 1) {
+        if (changes[i].start < 0) { i = changes.length(); }
+        else { changes[i] = this.empty(); }
+      }
+      changed = true;
+    }
+    if (s.mark >= 0) { changes[1] = this.empty(); }
+    pane[0] = new Selection { anchor: anchor, cursor: cursor, length: length, mark: -1,
+      marked: 0, past: past, scroll: scroll };
+    return changed;
+  }
+
+  finish(pane: List<Selection>, changes: List<Change>, scroll: double): boolean {
+    let s = pane[0];
+    if (s.mark < 0) { return false; }
+    return this.commit(pane, changes, changes[1], s.anchor, s.cursor, s.length, scroll);
+  }
+
+  future(pane: List<Selection>, changes: List<Change>): int {
+    let start = pane[0].past + 2;
+    for (let i = start; i < changes.length(); i = i + 1) {
+      if (changes[i].start < 0) { return i - start; }
+    }
+    return changes.length() - start;
+  }
+
+  // 0 cancels a composition, -1 undoes, +1 redoes. Index zero is
+  // reserved for the immutable initial text and never restored as a patch.
+  target(pane: List<Selection>, changes: List<Change>, direction: int): int {
+    let s = pane[0];
+    if (s.mark >= 0) {
+      if (direction == 0) { return 1; }
+      return 0;
+    }
+    if (direction == -1) { if (s.past > 0) { return s.past + 1; } }
+    if (direction == 1) { if (s.past + 2 < changes.length()) { if (changes[s.past + 2].start >= 0) { return s.past + 2; } } }
+    return 0;
+  }
+
+  restore(pane: List<Selection>, changes: List<Change>, direction: int, scroll: double): boolean {
+    let index = this.target(pane, changes, direction);
+    if (index == 0) { return false; }
+    let s = pane[0];
+    let change = changes[index];
+    let diff = change.inserted - change.deleted;
+    if (direction != 1) { diff = 0 - diff; }
+    let next = new Selection { anchor: change.anchor, cursor: change.cursor, length: s.length + diff,
+      mark: -1, marked: 0, past: s.past + direction, scroll: change.scroll };
+    if (direction == 0) { changes[1] = this.empty(); }
+    else {
+      changes[index] = new Change { payload: change.payload, split: change.split, deleted: change.deleted,
+        inserted: change.inserted, start: change.start,
+        anchor: s.anchor, cursor: s.cursor, scroll: scroll };
+    }
+    pane[0] = next;
+    return true;
+  }
+  // Reconstruct only for assertions. The interactive path exchanges the
+  // changed slice, never the full text, with the host's display projection.
+  text(pane: List<Selection>, changes: List<Change>): string {
+    let text = changes[0].payload;
+    for (let k = 2; k < pane[0].past + 2; k = k + 1) {
+      let patch = changes[k];
+      text = this.splice(text, patch.start, patch.start + patch.deleted, this.added(patch));
+    }
+    if (pane[0].mark >= 0) {
+      let patch = changes[1];
+      text = this.splice(text, patch.start, patch.start + patch.deleted, this.added(patch));
+    }
+    return text;
+  }
+}

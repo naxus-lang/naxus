@@ -1,0 +1,17 @@
+import { Mount } from './mount.nx';
+import { Declaration } from './declaration.nx';
+import { Dispatch } from './dispatch.nx';
+import { Subscription } from './subscription.nx';
+import { Subscriptions } from './subscriptions.nx';
+import { Editor } from './editor.nx';
+import { Change } from './change.nx';
+import { Selection } from './selection.nx';
+import { Paint } from './paint.nx';
+import { FlexItem } from './flex-item.nx';
+import { Layout } from './layout.nx';
+import { Module } from '@naxus/app';
+import { Elements } from './elements.nx';
+import { Input } from './input.nx';
+
+@Module({ exports: [Elements, Mount, Input, Declaration, FlexItem, Layout, Paint, Editor, Change, Selection, Subscription, Subscriptions, Dispatch] })
+class DesktopCore {}

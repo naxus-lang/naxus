@@ -1,0 +1,63 @@
+// Compare progressively painted controls with their platform counterparts.
+// A negative colour means that there is no command for that layer.
+class Paint {
+  // Emit layers in order. A negative colour omits a command. The host
+  // looks up the already measured frame and glyphs for the current node.
+  layer(index: int, kind: int, background: int, foreground: int, pressed: boolean,
+        focused: boolean, hover: boolean, width: double, height: double): int {
+    if (kind == 0) {
+      if (index == 0) { return 0xf5f5f7; }
+      return -1;
+    }
+    let button = kind == 5;
+    if (index == 0) { return this.fill(button, background, pressed); }
+    if (index == 1) { return this.border(button, focused, hover); }
+    if (index == 2) {
+      if (button) {
+        if (focused) { if (width > 4.0) { if (height > 4.0) { return 0x0066db; } } }
+      }
+    }
+    if (index == 3) {
+      if (foreground < 0) { return 0x19191c; }
+      return foreground;
+    }
+    return -1;
+  }
+
+  bold(kind: int, sized: boolean, family: boolean): boolean {
+    if (sized) { return false; }
+    if (family) { return false; }
+    return kind == 1;
+  }
+
+  visible(kind: int, stage: int): boolean {
+    if (kind == 5) { if (stage >= 3) { return true; } }
+    if (kind == 6) { if (stage >= 2) { return true; } }
+    if (kind >= 1) { if (kind <= 3) { if (stage >= 1) { return true; } } }
+    return false;
+  }
+
+  fill(button: boolean, color: int, pressed: boolean): int {
+    let result = color;
+    if (result < 0) {
+      if (button == false) { return -1; }
+      result = 0xffffff;
+    }
+    if (pressed) { return ((result & 0xfcfcfc) >> 2) * 3; }
+    return result;
+  }
+
+  border(button: boolean, focused: boolean, hover: boolean): int {
+    if (button == false) { return -1; }
+    if (focused) { return 0x0066db; }
+    if (hover) { return 0x363640; }
+    return 0x9e9ea3;
+  }
+
+  size(kind: int, explicit: double): double {
+    if (explicit >= 0.0) { return explicit; }
+    if (kind == 5) { return 13.0; }
+    if (kind == 1) { return 22.0; }
+    return 15.0;
+  }
+}

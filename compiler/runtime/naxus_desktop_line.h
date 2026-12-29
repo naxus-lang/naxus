@@ -63,7 +63,7 @@ static bool paintLine(void *context, int index, void *pixels, size_t bytes) {
   if (local <= 0)
     return 0;
   CFIndex i = CTLineGetStringIndexForPosition(line, CGPointMake(local, 0));
-  return i == kCFNotFound ? _buffer.text.length : (NSUInteger)i;
+  return i == kCFNotFound ? _buffer.displayLength : (NSUInteger)i;
 }
 - (BOOL)raster:(void *)pixels bytes:(size_t)bytes {
   size_t w = width * scale, h = height * scale;
@@ -120,7 +120,7 @@ static bool paintLine(void *context, int index, void *pixels, size_t bytes) {
 - (void)constrainScroll:(CGFloat)s {
   CGFloat visible = width - 1;
   CGFloat cursor = [self x:_buffer.cursor];
-  CGFloat right = [self x:_buffer.text.length];
+  CGFloat right = [self x:_buffer.displayLength];
   _buffer.scroll =
       round(s *
             MAX(0, MIN(right - visible,

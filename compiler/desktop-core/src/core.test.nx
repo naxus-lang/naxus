@@ -1,0 +1,135 @@
+import { Mount } from './mount.nx';
+import { Declaration } from './declaration.nx';
+import { Dispatch } from './dispatch.nx';
+import { Subscription } from './subscription.nx';
+import { Subscriptions } from './subscriptions.nx';
+import { Test, Expect } from '@naxus/test';
+import { Elements } from './elements.nx';
+import { Input } from './input.nx';
+import { Layout } from './layout.nx';
+import { FlexItem } from './flex-item.nx';
+import { Paint } from './paint.nx';
+
+class DesktopTest {
+  constructor(private elements: Elements, private input: Input, private layout: Layout, private paint: Paint,
+              private dispatch: Dispatch, private subscriptions: Subscriptions) {}
+
+  @Test("removing an earlier registration cannot skip a survivor or replay a new one")
+  delivery() {
+    let entries = new List<Subscription> {};
+    this.subscriptions.add(entries, 1, 1);
+    this.subscriptions.add(entries, 1, 2);
+    this.subscriptions.add(entries, 2, 3);
+    Expect.equal(this.subscriptions.next(entries, 0, 3), 0);
+    Expect.equal(this.subscriptions.remove(entries, 1), 1);
+    this.subscriptions.add(entries, 1, 4);
+    Expect.equal(this.subscriptions.next(entries, 1, 3), 0);
+    Expect.equal(entries[0].token, 3);
+    Expect.equal(this.subscriptions.next(entries, 3, 3), -1);
+    Expect.equal(this.subscriptions.next(entries, 3, 4), 1);
+    this.subscriptions.remove(entries, 2);
+    this.subscriptions.remove(entries, 1);
+    Expect.equal(this.subscriptions.next(entries, 0, 4), -1);
+  }
+
+  @Test("selector propagation uses changed slots in dependency order")
+  selectors() {
+    let updates = new List<int> {};
+    let first = new List<int> {};
+    let second = new List<int> {};
+    this.dispatch.depend(first, 0);
+    this.dispatch.depend(first, 7);
+    this.dispatch.depend(second, 9);
+    Expect.equal(this.dispatch.record(updates, 0, true), false);
+    Expect.equal(this.dispatch.evaluate(first, updates), false);
+    this.dispatch.record(updates, 7, false);
+    Expect.equal(this.dispatch.evaluate(first, updates), true);
+    Expect.equal(this.dispatch.evaluate(second, updates), false);
+    this.dispatch.record(updates, 9, false);
+    Expect.equal(this.dispatch.evaluate(second, updates), true);
+  }
+
+  @Test("validate before replacing a mount")
+  tree() {
+    let empty = new List<Mount> {};
+    let live = new List<Mount> {};
+    let draft = new List<Mount> {};
+    Expect.equal(this.elements.stage(empty, live, false, -1, -1, 1, 2, 8), 0);
+    Expect.equal(this.elements.stage(empty, live, false, 0, -1, 1, 2, 4), 1);
+    Expect.equal(this.elements.stage(live, draft, true, -1, 0, 1, 2, 8), -1);
+    Expect.equal(this.elements.stage(live, draft, false, 0, 1, 1, 2, 4), -2);
+    Expect.equal(draft.length(), 0);
+    Expect.equal(this.elements.stage(live, draft, false, -1, 0, 1, 2, 8), 0);
+    Expect.equal(this.elements.stage(live, draft, false, 0, 1, 1, 2, 4), 1);
+    Expect.equal(this.elements.previous(draft, 1), 1);
+    Expect.equal(this.elements.stage(live, draft, false, -1, 0, 1, 3, 8), 2);
+    Expect.equal(this.elements.stage(live, draft, false, 2, 1, 1, 2, 4), 3);
+    Expect.equal(this.elements.previous(draft, 3), -1);
+    Expect.equal(this.elements.retire(live, 1, 2), 1);
+    Expect.equal(this.elements.retire(live, 1, 1), 0);
+    Expect.equal(this.elements.retire(live, 1, 0), -1);
+    Expect.equal(this.elements.live(2, 1, true), false);
+    Expect.equal(this.elements.live(0, 1, true), false);
+    Expect.equal(this.elements.notify(true, false, true, true), true);
+    Expect.equal(this.elements.notify(false, false, true, true), false);
+    Expect.equal(this.elements.notify(true, true, false, true), false);
+    Expect.equal(this.elements.notify(false, true, false, true), false);
+    Expect.equal(this.elements.notify(false, true, true, false), false);
+  }
+
+  @Test("clipping, capture, key repeat and composition")
+  events() {
+    Expect.equal(this.input.focusable(4), true);
+    Expect.equal(this.input.focusable(6), false);
+    Expect.equal(this.input.tab(-1, 0, false), -1);
+    Expect.equal(this.input.tab(-1, 3, false), 0);
+    Expect.equal(this.input.tab(0, 3, false), 1);
+    Expect.equal(this.input.tab(2, 3, false), 0);
+    Expect.equal(this.input.tab(0, 3, true), 2);
+    Expect.equal(this.input.tab(1, 1, false), 0);
+    Expect.equal(this.input.pressed(true, false, 0), false);
+    Expect.equal(this.input.contains(4.0, 5.0, 4.0, 5.0, 10.0, 15.0), true);
+    Expect.equal(this.input.contains(14.0, 5.0, 4.0, 5.0, 10.0, 15.0), false);
+    Expect.equal(this.input.pointer(1, true, false, 0), 3);
+    Expect.equal(this.input.pointer(3, true, true, 0), 5);
+    Expect.equal(this.input.pointer(5, true, true, 1), 0);
+    Expect.equal(this.input.keyboard(0, 1, true, false, true, false, false), 1);
+    Expect.equal(this.input.keyboard(1, 1, true, false, false, false, true), 0);
+    Expect.equal(this.input.keyboard(0, 1, true, false, true, true, false), 0);
+  }
+
+  @Test("fractional distribution, minimum and visible commands")
+  geometry() {
+    let style = new List<Declaration> {};
+    this.layout.cascade(style, "flex-basis", 75);
+    this.layout.cascade(style, "flex", 1);
+    this.layout.cascade(style, "flex-shrink", 0);
+    Expect.equal(style.length(), 3);
+    Expect.equal(style[0].value, 0);
+    Expect.equal(style[1].value, 1);
+    Expect.equal(style[2].value, 0);
+    Expect.equal(this.layout.overflow(1, 61.0, 60.0), true);
+    Expect.equal(this.layout.clip(5.0, 14.0, 4.0), 0.0);
+    let items = new List<FlexItem> {};
+    Expect.equal(this.layout.flow(0, 0.0, 0.0), 18.0);
+    Expect.equal(this.layout.flow(4, 18.0, this.layout.lineHeight(12.0)), 49.0);
+    Expect.equal(this.layout.flow(8, 18.0, 31.0), 22.0);
+    Expect.equal(this.layout.flowWidth(6, 100.0), 36.0);
+    Expect.equal(this.layout.flowWidth(2, 20.0), 1.0);
+    Expect.equal(this.layout.arrange(items, 280.0, 8.0), 0.0);
+    this.layout.measure(items, 0, 0.0, 50.0, 1.0, 0.0);
+    this.layout.measure(items, 1, 71.5, 0.0, 0.0, 0.0);
+    Expect.equal(this.layout.arrange(items, 280.0, 8.0), 280.0);
+    Expect.equal(items[0].size, 200.5);
+    Expect.equal(this.layout.offset(items, 1), 208.5);
+    Expect.equal(this.layout.arrange(items, 100.0, 8.0), 129.5);
+    Expect.equal(items[0].size, 50.0);
+    Expect.equal(this.layout.offset(items, 1), 58.0);
+    Expect.equal(this.paint.visible(5, 2), false);
+    Expect.equal(this.paint.fill(true, -1, true), 0xbdbdbd);
+    Expect.equal(this.paint.border(true, true, true), 0x0066db);
+    Expect.equal(this.paint.layer(2, 5, -1, -1, false, true, false, 4.0, 8.0), -1);
+    Expect.equal(this.paint.layer(2, 5, -1, -1, false, true, false, 5.0, 8.0), 0x0066db);
+    Expect.equal(this.paint.layer(3, 5, -1, -1, false, true, false, 5.0, 8.0), 0x19191c);
+  }
+}

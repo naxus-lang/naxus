@@ -1,0 +1,88 @@
+import { Test, Expect } from '@naxus/test';
+import { Editor } from './editor.nx';
+import { Change } from './change.nx';
+import { Selection } from './selection.nx';
+
+class EditorTest {
+  constructor(private editor: Editor) {}
+
+  @Test("implicit insertion and replacement share one history")
+  insert() {
+    let changes = this.editor.open("ab");
+    let pane = this.editor.view(2);
+    Expect.equal(this.editor.insert(pane, changes, "京", 0.0), -1);
+    this.editor.move(pane, 1, false, 0.0);
+    Expect.equal(this.editor.insert(pane, changes, "𠮷é", 0.0), 1);
+    Expect.equal(this.editor.insert(pane, changes, "京", 0.0), 4);
+    Expect.equal(this.editor.text(pane, changes), "a𠮷é京b");
+    Expect.equal(this.editor.restore(pane, changes, -1, 0.0), true);
+    Expect.equal(this.editor.insert(pane, changes, "別", 0.0), -1);
+    Expect.equal(this.editor.text(pane, changes), "a𠮷éb");
+    Expect.equal(this.editor.restore(pane, changes, 1, 0.0), true);
+    Expect.equal(this.editor.text(pane, changes), "a𠮷é京b");
+  }
+
+  @Test("scalar selection, composition cancellation, commit and history")
+  composition() {
+    let text = "京𠮷é都";
+    let changes = this.editor.open(text);
+    let pane = this.editor.view(text.length());
+    Expect.equal(text.byteLength(), 13);
+    Expect.equal(text.length(), 5);
+    Expect.equal(text.byteOffset(2), 7);
+    Expect.equal(text.scalarIndex(7), 2);
+    Expect.equal(text.scalarIndex(5), -1);
+    this.editor.move(pane, 4, false, 3.5);
+    Expect.equal(this.editor.step(pane, 2, false), 2);
+    Expect.equal(this.editor.eraseEdge(pane, 2, false, false), 2);
+    Expect.equal(this.editor.eraseEdge(pane, 2, false, true), 4);
+    this.editor.move(pane, 1, true, 3.5);
+    Expect.equal(this.editor.collapse(pane, true), 4);
+    Expect.equal(this.editor.collapse(pane, false), 1);
+    Expect.equal(this.editor.eraseEdge(pane, 2, true, false), 1);
+    Expect.equal(this.editor.eraseEdge(pane, 2, true, true), 4);
+    Expect.equal(this.editor.start(pane), 1);
+    Expect.equal(this.editor.end(pane), 4);
+    Expect.equal(this.editor.replace(pane, changes, 1, 4, "𠮷é", "に", true, 1, 1, 3.5), false);
+    Expect.equal(this.editor.replace(pane, changes, 1, 2, "に", "にほん", true, 1, 3, 0.0), false);
+    Expect.equal(this.editor.text(pane, changes), "京にほん都");
+    Expect.equal(this.editor.restore(pane, changes, -1, 0.0), false);
+    Expect.equal(this.editor.restore(pane, changes, 0, 0.0), true);
+    Expect.equal(this.editor.text(pane, changes), text);
+    Expect.equal(pane[0].anchor, 4);
+    Expect.equal(pane[0].cursor, 1);
+    Expect.equal(pane[0].scroll, 3.5);
+    Expect.equal(pane[0].past, 0);
+    Expect.equal(this.editor.replace(pane, changes, 1, 4, "𠮷é", "にほん", true, 0, 3, 3.5), false);
+    Expect.equal(this.editor.replace(pane, changes, 1, 4, "にほん", "日本", false, 0, 0, 0.0), true);
+    Expect.equal(this.editor.finish(pane, changes, 0.0), false);
+    Expect.equal(this.editor.text(pane, changes), "京日本都");
+    Expect.equal(pane[0].past, 1);
+    Expect.equal(this.editor.restore(pane, changes, -1, 1.0), true);
+    Expect.equal(this.editor.text(pane, changes), text);
+    Expect.equal(pane[0].anchor, 4);
+    Expect.equal(pane[0].cursor, 1);
+    Expect.equal(this.editor.restore(pane, changes, 1, 3.5), true);
+    Expect.equal(this.editor.text(pane, changes), "京日本都");
+    Expect.equal(pane[0].scroll, 1.0);
+  }
+
+  @Test("replacement outside marked span, no-op and branching history")
+  history() {
+    let changes = this.editor.open("abc");
+    let pane = this.editor.view(3);
+    Expect.equal(this.editor.replace(pane, changes, 1, 2, "b", "東", true, 0, 1, 0.0), false);
+    Expect.equal(this.editor.replace(pane, changes, 0, 1, "a東", "大", true, 0, 1, 0.0), false);
+    Expect.equal(this.editor.finish(pane, changes, 0.0), true);
+    Expect.equal(this.editor.text(pane, changes), "大東c");
+    Expect.equal(this.editor.replace(pane, changes, 2, 3, "c", "京", false, 0, 0, 0.0), true);
+    Expect.equal(this.editor.restore(pane, changes, -1, 0.0), true);
+    Expect.equal(this.editor.restore(pane, changes, -1, 0.0), true);
+    Expect.equal(this.editor.text(pane, changes), "abc");
+    Expect.equal(this.editor.replace(pane, changes, 1, 2, "b", "b", false, 0, 0, 0.0), false);
+    Expect.equal(this.editor.target(pane, changes, 1), 2);
+    Expect.equal(this.editor.replace(pane, changes, 1, 2, "b", "別", false, 0, 0, 0.0), true);
+    Expect.equal(this.editor.target(pane, changes, 1), 0);
+    Expect.equal(this.editor.text(pane, changes), "a別c");
+  }
+}

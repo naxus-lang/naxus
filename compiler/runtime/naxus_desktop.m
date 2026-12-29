@@ -393,11 +393,12 @@ static NSRect accessibleRect(NSView *view, NXPart *part) {
   if (self.closing || [self.focusOrder isEqualToArray:controls])
     return;
   self.focusOrder = controls;
-  self.window.initialFirstResponder = controls.firstObject;
-  NSControl *previous = controls.lastObject;
-  for (NSControl *control in controls) {
-    previous.nextKeyView = control;
-    previous = control;
+  NSInteger count = controls.count;
+  NSInteger first = NX_UI_CALL(tab, -1, count, false);
+  self.window.initialFirstResponder = first < 0 ? nil : controls[first];
+  for (NSInteger i = 0; i < count; ++i) {
+    NSInteger next = NX_UI_CALL(tab, i, count, false);
+    controls[i].nextKeyView = controls[next];
   }
 }
 - (void)detach:(int)owner {
@@ -576,7 +577,7 @@ static NSRect accessibleRect(NSView *view, NXPart *part) {
       [(container ?: content) addSubview:p.control];
     }
     NSControl *c = p.control;
-    if (p.kind == 4 || p.kind == 5)
+    if (NX_UI_CALL(focusable, p.kind))
       [focus addObject:c];
     BOOL styleChanged = created;
     if (p.kind == 5) {
@@ -641,7 +642,7 @@ static NSRect accessibleRect(NSView *view, NXPart *part) {
     [self.canvas.graphics stop];
     self.canvas = nil;
     [self clearTree];
-    [self.subscriptions removeAllObjects];
+    [self clearBindings];
     [self.outputs removeAllObjects];
     [self.owners removeAllObjects];
     [self.pending removeAllObjects];
@@ -671,8 +672,8 @@ static NSRect accessibleRect(NSView *view, NXPart *part) {
       int kind = [frame[0] intValue];
       if (frame[1] != NSNull.null) {
         NXPart *p = frame[1];
-        if (![self.owners[@(p.owner)] isEqual:p.generation] ||
-            self.parts[p.key] != p)
+        if (!NX_UI_CALL(live, [self.owners[@(p.owner)] longLongValue],
+                        p.generation.longLongValue, self.parts[p.key] == p))
           continue;
       }
       @try {

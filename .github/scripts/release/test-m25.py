@@ -90,7 +90,8 @@ with TemporaryDirectory() as temp:
             env['NAXUS_DAEMON'] = mode
             print(run(sys.executable, '-B', scripts/'test-lsp.py', server, sdk))
             print(run(sys.executable, '-B', scripts/'test-analysis.py', sdk))
-            print(run(sys.executable, '-B', scripts/'test-language.py', sdk, '--completions'))
+            print(run(sys.executable, '-B', scripts/'test-delivery.py', sdk))
+            print(run(sys.executable, '-B', scripts/'test-language.py', sdk))
         del env['NAXUS_DAEMON']
         run(nx, 'new', 'hello')
         run(nx, 'check', cwd=workspace/'hello')

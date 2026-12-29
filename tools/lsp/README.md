@@ -4,13 +4,15 @@ Naxus 用の言語サーバーと VS Code・Cursor 用の拡張です。解析�
 
 ## VS Code / Cursor で使う
 
-1. Apple Silicon Mac で [SDK の導入手順](https://github.com/naxus-lang/naxus/blob/main/README.ja.md) に従い、mise で SDK を導入します。初回のバイナリ公開まではローカル配布試験用です。
+1. Apple Silicon Mac で [SDK の導入手順](../../README.ja.md) に従い、mise で SDK を導入します。
 2. プロジェクトで `mise which naxus` と `mise which naxus-lsp` を実行し、同じ SDK の bin 以下を指していることを確認します。
 3. 拡張機能の「VSIX からインストール…」で同じリリースの `naxus-0.1.0.vsix` を選びます。信頼できるプロジェクトをフォルダーで開き、`.nx` を開きます。制限モードでは言語サーバーを起動しません。
 
 拡張は `naxus.languageServerPath` の絶対パスを優先し、未設定時はフォルダーごとに `mise which naxus` の隣の `naxus-lsp` を使います。mise で CLI が見つからない場合は PATH を検索します。SDK を更新したら「Naxus: Restart Language Server」を実行してください。起動先は「出力」の Naxus で確認できます。
 
 ## M32.2.3 の解析経路
+
+以下は開発版の動作です。[公開済みの alpha.2](https://github.com/naxus-lang/naxus/releases/tag/v0.1.0-alpha.2) では診断に文書版が付きません。ローカルで作成した Developer Preview も同じ版を表示することがあるため、比較時はビルド元のコミットとアーカイブの SHA-256 も記録します。
 
 Rust サーバーは JSON-RPC、開いた文書と未保存の本文、Unicode スカラー位置と UTF-16 位置の変換、診断配信を担当します。定義、補完、ホバー、引数ヒント、診断には同じ SDK の `bin/naxus-editor` と `lib/naxus-editor-v2` が必要です。欠落時は初期化でエラーを返します。Rust のブートストラップ用シードだけでは利用できません。SDK の bin に置いたサーバーは別の SDK を探索しません。
 
@@ -37,13 +39,15 @@ for mode in off fresh reuse; do
   NAXUS_DAEMON="$mode" NAXUS_ANALYZER="$sdk/bin/naxus-editor" cargo test --locked
   NAXUS_DAEMON="$mode" python3 -B scripts/test-lsp.py "$sdk/bin/naxus-lsp" "$sdk"
   NAXUS_DAEMON="$mode" python3 -B scripts/test-analysis.py "$sdk"
+  NAXUS_DAEMON="$mode" python3 -B scripts/test-delivery.py "$sdk"
   NAXUS_DAEMON="$mode" python3 -B scripts/test-language.py "$sdk"
 done
 python3 -B ../../compiler/scripts/bootstrap/test-daemon.py "$sdk"
 ```
 
 - [test-analysis.py](scripts/test-analysis.py) の `--issue 50` は複数ルートと保存・再オープン、`--issue 56` は CLI との診断照合、HTTP テンプレート、web と web-pg を検査します。常駐モードで `--require-daemon` を付けると、検査専用コピーで単発版の起動を記録して失敗させ、常駐経路だけの結果を確認できます。
-- [test-language.py](scripts/test-language.py) は入力途中のメンバー、参照、view、型、`offsetOf` 等の補完と、例・テスト・診断の従来の期待を検査します。補完だけなら `--completions` です。CLI と一致しても、借用、NativeHandle、テストの非公開メンバーなど従来の期待を満たさなければ全体は失敗します。
+- [test-delivery.py](scripts/test-delivery.py) は SDK の一時コピーで、入口のない文書とワークスペース外の文書を単独時と登録順の異なる複数ルートで比較します。実際の解析結果を保留して同じ URI・版で開き直し、古いエラーや消去が届かないことを検査します。常駐時は応答済みの子を停止し、同梱の単発解析での再試行と常駐の再開も確認します。
+- [test-language.py](scripts/test-language.py) は入力途中のメンバー、参照、view、型、`offsetOf` 等の補完と、例・テスト・診断の従来の期待を検査します。補完だけなら `--completions` です。CLI と一致しても、借用、NativeHandle、テストの非公開メンバーなど従来の期待を満たさなければ全体は失敗します。[隔離導入試験](../../.github/scripts/release/test-m25.py) も自己ホスト SDK で上記の標準入出力試験と全言語試験を3モードで実行します。
 - [test-generation.py](../../compiler/scripts/bootstrap/test-generation.py) は [縮小入力](../../compiler/scripts/bootstrap/semantic_diagnostics.py) を使い、CLI・単発解析・常駐解析の位置、理由、重要度と未保存編集を照合します。診断中に生成処理へ入ると失敗します。
 - [check-analyzer.py](scripts/check-analyzer.py) は Cargo 依存とソース、SDK の実行ファイルとハッシュ、解析器を除いた場合のエラーを検査します。公開済みの旧 SDK はこの開発版の検証対象に含みません。
 - [test-web-sdk.py](../../compiler/scripts/bootstrap/test-web-sdk.py) は移行した HTTP と PostgreSQL の例を自己ホスト SDK でビルドし、一時ポートと専用 PostgreSQL で検査します。

@@ -79,6 +79,8 @@ runs:
         python3 -B compiler/scripts/bootstrap/test-availability-diagnostics.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-navigation-structure.py
         python3 -B compiler/scripts/bootstrap/test-workspace-navigation.py "$sdk"
+        python3 -B compiler/scripts/bootstrap/test-reference-structure.py
+        python3 -B compiler/scripts/bootstrap/test-overload-navigation.py "$sdk"
         for suite in public-guarantees public-conditions public-condition-probe resolved-calls public-modules resolved-dependencies native-requirements package-definitions http-responses js-structs; do
           python3 -B "compiler/scripts/bootstrap/test-$suite.py" "$sdk"
         done

@@ -9,6 +9,7 @@ BODY = "semantic/body/body-analysis.nx"
 LIMITS = "semantic/effects/application-limits.nx"
 EDITOR = "analysis/editor.nx"
 QUERY = "analysis/reference-query.nx"
+HINTS = "analysis/member-hints.nx"
 CACHE = "semantic/body/scalar-bodies.nx"
 PUBLIC = "source/public-definition.nx"
 NATIVE = "source/native-interface.nx"
@@ -47,9 +48,29 @@ def check(files):
     assert "g.nodeAt(file, use.site).token == token" in selected, "query token"
     assert not re.search(r"\b(find|members|named|candidates|indexOf)\(", selected), "query lookup"
     assert "this.references.candidates(" in editor and "candidates.length() > 1" in editor, "candidates"
+    assert "g.constructorBinding(f, base)" in editor and (
+        "return this.members(g, g.edge(binding).target, key, false, binding)" in editor
+    ), "candidate route"
+    assert "this.constructorBinding(file, this.wordAt(file, target))" in graph, "alias binding"
+    assert "this.references.recorded(g, f, value.token)" in files[HINTS] and (
+        "choices.length() != 1" in files[HINTS] and ".decl.find(" not in files[HINTS]
+    ), "return type"
+    assert "if (location.node == node)" in graph and "location.section == section" in graph and (
+        "location.path == this.edges[binding].definition" in graph
+    ), "section identity"
+    assert "if (cursor.complete() == false) { return false; }" in files[PUBLIC] and (
+        files[PUBLIC].index("cursor.complete()") < files[PUBLIC].index("g.locateMembers(pending)")
+    ), "atomic projection"
+    assert files[NATIVE].count("this.bindMembers(g, text, pending)") == 2 and (
+        "text.substring(item.offset, item.end) != g.wordAt(item.file, item.node)" in files[NATIVE]
+    ), "native name range"
+    for entry in ("goto_definition", "hover"):
+        handler = files["server.rs"].split(f"async fn {entry}(")[1].split("async fn ")[0]
+        assert "Query::Inspect" in handler and ".symbols" in handler, "shared inspect"
     cache = files[CACHE]
     for text in ("callee != fields[selected].position", "g.tokenAt(file, node.token).start",
                  "g.tokenAt(target, g.nodeAt(target, callee).token).start", "site <= lastSite",
+                 "g.wordAt(target, callee) != fields[selected].name",
                  "g.resolveCall(file, caller, site, declaration, callee)", "g.restoreCalls(pending)"):
         assert text in cache, "restore " + text
     assert cache.index("g.restoreCalls(pending)") > cache.rindex("return false;"), "atomic restore"
@@ -67,8 +88,11 @@ def check(files):
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Enable assertions")
     files = {str(p.relative_to(ROOT)): re.sub(r"//[^\n]*", "", p.read_text())
              for p in ROOT.rglob("*.nx") if not p.name.endswith(".test.nx")}
+    files["server.rs"] = (ROOT.parents[1] / "tools/lsp/src/server.rs").read_text()
     check(files)
     for path, old, new, reason in [
         (GRAPH, "site: site,\n      receiver: receiver", "site: 0,\n      receiver: receiver", "identity site"),
@@ -79,9 +103,18 @@ if __name__ == "__main__":
         (LIMITS, "end = g.callToken(i).end;", "end = start + 1;", "diagnostic end"),
         (EDITOR, "offset = g.memberOffset", "this.files.readText(path).indexOf(name); offset = g.memberOffset", "editor lookup"),
         (EDITOR, "let use = g.call(selected);", "let use = g.call(selected); g.named(key);", "selected lookup"),
+        (EDITOR, "g.constructorBinding(f, base)", "g.firstImport(f)", "candidate route"),
+        (GRAPH, "this.constructorBinding(file, this.wordAt(file, target))", "first", "alias binding"),
+        (HINTS, "this.references.recorded(g, f, value.token)", "this.decl.find(g, f, index, name)", "return type"),
+        (GRAPH, "location.section == section", "true", "section identity"),
+        (PUBLIC, "if (cursor.complete() == false) { return false; }", "", "atomic projection"),
+        (NATIVE, "text.substring(item.offset, item.end)", "signature", "native name range"),
+        ("server.rs", "let values: Vec<_> = a\n            .symbols", "let values = get_hints()", "shared inspect"),
         (NATIVE, "g.memberLocation(file, nodes[p].right,", "g.memberLocation(file, 0,", "native span"),
         (CACHE, "site <= lastSite", "site < 0", "restore site <= lastSite"),
         (CACHE, "g.restoreCalls(pending);", "", "restore g.restoreCalls(pending)"),
+        (CACHE, "g.wordAt(target, callee) != fields[selected].name", "false",
+         "restore g.wordAt(target, callee) != fields[selected].name"),
         (QUERY, "class ReferenceQuery", "import { JsEmitter } from '../codegen/js/js-emitter.nx';\nclass ReferenceQuery", "backend dependency"),
     ]:
         assert files[path].count(old) == 1, old

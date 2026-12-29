@@ -1,3 +1,4 @@
+import { MemberLocation } from './member-location.nx';
 import { PackageImports } from './package-imports.nx';
 import { Path } from '@naxus/path/path';
 import { NativeSignatures } from './native-signatures.nx';
@@ -76,6 +77,19 @@ class NativeInterface {
     if (target < 0) { return false; }
     let origin = this.paths.parent(g.path(target));
     return g.bind(file, target, route, original, ty, token.start, token.end, info[1], origin, info[0], info[2]);
+  }
+
+  // A reused signature tree still needs positions from this physical section.
+  // Check the entire token at the supplied offset without searching by name.
+  bindMembers(g: SourceGraph, text: string, pending: List<MemberLocation>): boolean {
+    for (let i = 0; i < pending.length(); i = i + 1) {
+      let item = pending[i];
+      if (item.end <= item.offset) { return false; }
+      if (item.end > text.length()) { return false; }
+      if (text.substring(item.offset, item.end) != g.wordAt(item.file, item.node)) { return false; }
+    }
+    g.locateMembers(pending);
+    return true;
   }
 
   // Construct a signature-only tree for the existing overload checker.
@@ -177,6 +191,7 @@ class NativeInterface {
     let declarations = uses.indexOf("// /");
     if (declarations >= 0) { uses = uses.substring(0, declarations); }
     source = source + "}" + lf;
+    let pending = new List<MemberLocation> {};
     // Multiple sections may expose one implementation. Keep their offsets
     // separate and require identical signatures and method bounds.
     if (known >= 0) {
@@ -188,9 +203,10 @@ class NativeInterface {
         if (slot < 0) { return -1; }
         let node = g.nodeAt(known, p).right;
         if (g.methodLimit(known, node) != conditions[slot]) { return -1; }
-        g.memberLocation(known, node, positions[0], offsets[slot], path);
+        pending.add(g.memberLocation(known, node, positions[0], offsets[slot], path));
       }
       if (slot != 0) { return -1; }
+      if (this.bindMembers(g, text, pending) == false) { return -1; }
       return known;
     }
     let tokens = new List<Token> {};
@@ -213,10 +229,11 @@ class NativeInterface {
     for (let p = nodes[root].left; p >= 0; p = nodes[p].left) {
       member = member - 1;
       if (member < 0) { return -1; }
-      g.memberLocation(file, nodes[p].right, positions[0], offsets[member], path);
+      pending.add(g.memberLocation(file, nodes[p].right, positions[0], offsets[member], path));
       if (record == false) { g.constrainMethod(file, nodes[p].right, conditions[member]); }
     }
     if (member != 0) { return -1; }
+    if (this.bindMembers(g, text, pending) == false) { return -1; }
     if (record == false) {
       for (let n = 0; n < root; n = n + 1) {
         if (nodes[n].kind == NodeKind.Type) {

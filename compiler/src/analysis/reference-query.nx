@@ -13,6 +13,8 @@ class ReferenceQuery {
               private modules: ModuleMethods, private decl: Declarations) {}
 
   selected(g: SourceGraph, file: int, token: int, packages: string): int {
+    let prior = this.recorded(g, file, token);
+    if (prior >= 0) { return prior; }
     if (g.resolved() == false) { return -1; }
     let values = new List<CheckedValue> {};
     let root = this.decl.inner(g, 0, g.declarationRoot(0));
@@ -22,6 +24,10 @@ class ReferenceQuery {
     } else {
       this.modules.inspect(g, file, packages, values);
     }
+    return this.recorded(g, file, token);
+  }
+
+  recorded(g: SourceGraph, file: int, token: int): int {
     for (let i = 0; i < g.callCount(); i = i + 1) {
       let use = g.call(i);
       if (use.file == file) {

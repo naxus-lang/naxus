@@ -98,8 +98,10 @@ class Editor {
       if (node.kind == NodeKind.Property) {
         if (this.symbol(g, f, id, "field", key, binding) > 0) { matched = true; }
       }
-      if (node.kind == NodeKind.Method) {
-        if (this.symbol(g, f, id, "method", key, binding) > 0) { matched = true; }
+      if (key == "") {
+        if (node.kind == NodeKind.Method) {
+          if (this.symbol(g, f, id, "method", key, binding) > 0) { matched = true; }
+        }
       }
     }
     // No symbol was printed. The driver can retry with all imports.
@@ -222,7 +224,13 @@ class Editor {
       if (base == "this") { return this.members(g, f, key, true, -1); }
       let owner = "";
       if (this.word(g, f, source, pos - 3) == ".") {
-        if (this.word(g, f, source, pos - 4) == "this") { owner = this.decl.dependency(g, f, base); }
+        if (this.word(g, f, source, pos - 4) == "this") {
+          if (key != "") {
+            let binding = g.constructorBinding(f, base);
+            if (binding >= 0) { return this.members(g, g.edge(binding).target, key, false, binding); }
+          }
+          owner = this.decl.dependency(g, f, base);
+        }
       }
       if (owner == "") { owner = this.hints.receiver(g, f, pos - 2, base, false); }
       if (owner == "") {
@@ -247,7 +255,17 @@ class Editor {
     for (let n = nodes.length() - 1; n >= 0; n = n - 1) {
       let node = nodes[n];
       if (node.kind == NodeKind.Let) {
-        if (g.tokenAt(f, node.token).start <= cursor) { this.symbol(g, f, n, "variable", key, -1); }
+        if (g.tokenAt(f, node.token).start <= cursor) {
+          if (mode == "inspect") {
+            if (g.wordAt(f, n) == key) {
+              if (node.right >= 0) {
+                let value = nodes[node.right];
+                if (value.kind == NodeKind.Invoke) { this.references.selected(g, f, value.token, packages); }
+              }
+            }
+          }
+          this.symbol(g, f, n, "variable", key, -1);
+        }
       }
     }
     this.members(g, f, key, true, -1);

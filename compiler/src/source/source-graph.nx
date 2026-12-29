@@ -28,8 +28,17 @@ object SourceGraph {
     return this.tokenAt(ref.file, this.nodeAt(ref.file, ref.site).token);
   }
 
-  // Constructor types can bind the same declaration through distinct
-  // imports. Keep the spelling at the source token for that choice.
+  // Preserve the local type spelling until its import has been selected.
+  // Two aliases of one declaration can expose different public sections.
+  constructorBinding(file: int, field: string): int {
+    let name = this.constructorSpelling(file, field);
+    if (name == "") { return -1; }
+    for (let e = this.firstImport(file); e >= 0; e = this.nextImport(e)) {
+      if (this.localName(e) == name) { return e; }
+    }
+    return -1;
+  }
+
   callRoute(file: int, site: int, receiver: int): int {
     if (this.firstImport(file) < 0) { return -1; }
     let first = -1;
@@ -42,12 +51,8 @@ object SourceGraph {
             let target = this.nodeAt(file, site).left;
             if (target >= 0) {
               if (this.nodeAt(file, target).kind == NodeKind.Field) {
-                let name = this.constructorSpelling(file, this.wordAt(file, target));
-                for (let e = this.firstImport(file); e >= 0; e = this.nextImport(e)) {
-                  if (this.edges[e].declaration == receiver) {
-                    if (this.localName(e) == name) { return e; }
-                  }
-                }
+                let e = this.constructorBinding(file, this.wordAt(file, target));
+                if (e >= 0) { if (this.edges[e].declaration == receiver) { return e; } }
               }
             }
             return first;
@@ -78,11 +83,18 @@ object SourceGraph {
     for (let i = 0; i < pending.length(); i = i + 1) { this.calls.add(pending[i]); }
   }
 
-  memberLocation(file: int, node: int, section: int, offset: int, path: string): void {
-    this.locations.add(new MemberLocation { file: file, node: node, path: path, section: section, offset: offset });
+  memberLocation(file: int, node: int, section: int, offset: int, path: string): MemberLocation {
+    let token = this.tokenAt(file, this.nodeAt(file, node).token);
+    return new MemberLocation { file: file, node: node, path: path, section: section,
+      offset: offset, end: offset + (token.end - token.start) };
+  }
+
+  locateMembers(items: List<MemberLocation>): void {
+    for (let i = 0; i < items.length(); i = i + 1) { this.locations.add(items[i]); }
   }
 
   memberOffset(file: int, node: int, binding: int): int {
+    if (this.edges[binding].target != file) { return -1; }
     let section = this.edges[binding].offset;
     for (let i = this.locations.length() - 1; i >= 0; i = i - 1) {
       let location = this.locations[i];

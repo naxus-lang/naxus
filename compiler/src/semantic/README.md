@@ -23,6 +23,12 @@ keeps unresolved candidates separate from selected calls. Run
 `python3 -B compiler/scripts/bootstrap/test-resolved-calls.py "$DEST"` from
 the repository root with a self-built SDK.
 
+For each import route, [MemberLocation](../source/member-location.nx) links
+the declaration node to its name range in the verified public section.
+Run `python3 -B compiler/scripts/bootstrap/test-overload-navigation.py "$DEST"`
+to compare editor and LSP results for resolved calls and unfinished arguments
+across source files, regenerated interfaces and Native re-exports.
+
 When several uses in App.run violate the effective limits, ApplicationLimits
 selects the earliest source token and reports the route of that same reference.
 Run `python3 -B compiler/scripts/bootstrap/test-availability-diagnostics.py "$DEST"`

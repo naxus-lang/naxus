@@ -1,3 +1,4 @@
+import { MemberLocation } from './member-location.nx';
 import { DefinitionCursor } from './definition-cursor.nx';
 import { DefinitionStatus } from './definition-status.nx';
 import { AvailabilityText } from './availability-text.nx';
@@ -267,6 +268,7 @@ class PublicDefinition {
   }
 
   project(g: SourceGraph, first: int, end: int, options: List<string>, positions: List<int>, path: string, cursor: DefinitionCursor): boolean {
+    let pending = new List<MemberLocation> {};
     let edges = new List<int> {};
     for (let i = first; i < end; i = i + 1) { edges.add(g.publication(i).edge); }
     let lf = this.host.line();
@@ -322,14 +324,18 @@ class PublicDefinition {
           }
         }
         for (let j = ids.length() - 1; j >= 0; j = j - 1) {
-          g.memberLocation(file, ids[j], positions[positions.length() - 1], cursor.position() + 2, path);
+          let start = cursor.position() + 2;
           if (cursor.consume(lines[j]) == false) { return false; }
+          if (path != "") { pending.add(g.memberLocation(file, ids[j], positions[positions.length() - 1], start, path)); }
         }
         if (cursor.consume("}" + lf) == false) { return false; }
         for (let u = 0; u < uses.length(); u = u + 1) { if (cursor.consume(uses[u] + lf) == false) { return false; } }
       }
       if (cursor.consume(this.format.origins(route, lf)) == false) { return false; }
     }
-    return cursor.complete();
+    // A mismatch in a later section invalidates the entire source mirror.
+    if (cursor.complete() == false) { return false; }
+    g.locateMembers(pending);
+    return true;
   }
 }

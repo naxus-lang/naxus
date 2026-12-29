@@ -332,6 +332,7 @@ class ScalarBodies {
                 if (callee < 0) { return false; }
                 if (callee != fields[selected].position) { return false; }
                 if (g.wordAt(file, site) != fields[selected].name) { return false; }
+                if (g.wordAt(target, callee) != fields[selected].name) { return false; }
                 if (reader.location() != g.tokenAt(file, node.token).start) { return false; }
                 if (reader.location() != g.tokenAt(target, g.nodeAt(target, callee).token).start) { return false; }
                 pending.add(g.resolveCall(file, caller, site, declaration, callee));

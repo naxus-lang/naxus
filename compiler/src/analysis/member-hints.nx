@@ -1,3 +1,4 @@
+import { ReferenceQuery } from './reference-query.nx';
 import { Declarations } from '../semantic/application/declarations.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { SourceGraph } from '../source/source-graph.nx';
@@ -5,7 +6,7 @@ import { SourceGraph } from '../source/source-graph.nx';
 // Completion works on an incomplete expression, before body checking. Use
 // the loaded file's tokens and bindings, never names from another project.
 class MemberHints {
-  constructor(private decl: Declarations) {}
+  constructor(private decl: Declarations, private references: ReferenceQuery) {}
 
   builtin(g: SourceGraph, f: int, ty: string): boolean {
     let origin = g.importedFile(f, ty);
@@ -27,11 +28,21 @@ class MemberHints {
     let value = g.nodeAt(f, index);
     if (value.kind == NodeKind.Invoke) {
       if (value.left < 0) { return ""; }
-      let owner = this.decl.dependency(g, f, g.wordAt(f, value.left));
-      let target = g.importedFile(f, owner);
-      if (target < 0) { return ""; }
-      let method = this.decl.find(g, target, this.decl.body(g, target), g.wordAt(f, index));
-      if (method < 0) { return ""; }
+      let target = -1;
+      let method = -1;
+      let selected = this.references.recorded(g, f, value.token);
+      if (selected < 0) {
+        let binding = g.constructorBinding(f, g.wordAt(f, value.left));
+        if (binding < 0) { return ""; }
+        target = g.edge(binding).target;
+        let choices = this.references.candidates(g, target, g.wordAt(f, index));
+        if (choices.length() != 1) { return ""; }
+        method = choices[0];
+      } else {
+        let use = g.call(selected);
+        target = g.declaration(use.receiver).file;
+        method = use.method;
+      }
       let fn = g.nodeAt(target, method);
       let signature = g.nodeAt(target, fn.left);
       if (signature.right >= 0) { return g.wordAt(target, signature.right); }

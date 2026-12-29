@@ -31,6 +31,6 @@ class WorkerBody {
       if (end.typeName == "boolean") { ir = ir + "%out = zext i1 " + operands[end.right] + " to i64 "; value = "%out"; }
       if (end.typeName.startsWith("List:")) { ir = ir + "%out = ptrtoint ptr " + operands[end.right] + " to i64 "; value = "%out"; }
     }
-    return ir + "ret i64 " + value + " trap: br label %bounds oom: store i32 5, ptr %thread.state ret i64 0 bounds: store i32 4, ptr %thread.state ret i64 0 } ";
+    return ir + "ret i64 " + value + " trap: br label %bounds oom: store i32 5, ptr %thread.state ret i64 0 bounds: store i32 4, ptr %thread.state ret i64 0 thread.failure: ret i64 0 } ";
   }
 }

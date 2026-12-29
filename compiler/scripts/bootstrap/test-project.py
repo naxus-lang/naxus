@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts.bootstrap.channel_close import check_channels
+from scripts.bootstrap.channel_cancellation import check_cancellation
 from scripts.bootstrap.seed import ALPHA, snapshot
 from scripts.self_hosting.fixture import workspace_sdk
 
@@ -115,6 +116,7 @@ class App {
 
 def project(sdk):
     check_channels(sdk)
+    check_cancellation(sdk)
     cli = sdk / "bin/naxus"
     driver = sdk / "bin/naxus-compiler"
     run(driver, "check", ROOT / ENTRIES[0], ROOT / "packages")

@@ -60,6 +60,15 @@ struct Job {
   int joined;
 };
 static _Thread_local Group *current;
+// Each scope joins its children before it can release itself or its parent.
+// The chain is immutable during a wait, only the flags change concurrently.
+static int cancelled(void) {
+  for (Group *g = current; g; g = g->previous)
+    if (atomic_load(&g->cancelled))
+      return 1;
+  return 0;
+}
+
 void *naxus_threads_scope(void) {
   Group *g = calloc(1, sizeof *g);
   if (g) {
@@ -198,7 +207,7 @@ void naxus_threads_close(Channel *c) {
 int64_t naxus_threads_transfer(Channel *c, int send, int64_t value, State *s) {
   pthread_mutex_lock(&c->lock);
   while (!c->closed && (send ? c->len == c->capacity : !c->len)) {
-    if (current && atomic_load(&current->cancelled)) {
+    if (cancelled()) {
       s->error = CANCELLED;
       break;
     }

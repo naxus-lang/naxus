@@ -15,7 +15,7 @@ class FunctionEmitter {
   constructor(private methodCode: MethodInstructions, private loops: LoopHints, private fixed: FixedObservers, private records: RecordEmitter, private format: LlvmFormat, private cleanup: CleanupEmitter, private instructions: InstructionEmitter, private workers: WorkerBody, private writer: ModuleWriter, private events: LocalEvents) {}
 
   // Emit one method after all of its storage and unwind paths are known.
-  method(batch: MethodOutput, deferred: boolean, values: List<CheckedValue>, methodStart: int, i: int, id: string, ty: string, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>, borrowedReturns: List<int>, scheduled: boolean, methodCleanup: string, methodUnwind: string, request: boolean): string {
+  method(batch: MethodOutput, deferred: boolean, values: List<CheckedValue>, methodStart: int, i: int, id: string, ty: string, operands: List<string>, rows: List<string>, dropFields: List<CheckedValue>, borrowedReturns: List<int>, scheduled: boolean, methodCleanup: string, methodUnwind: string, request: boolean, threads: boolean): string {
     let value = values[i];
     let piece = "";
     if (ty != "void") { piece = piece + "%answer = alloca " + ty + " "; }
@@ -33,6 +33,11 @@ class FunctionEmitter {
     let chunks = new List<string> {};
     if (this.methodCode.write(batch, deferred, values, methodStart + 1, i, operands, rows, dropFields, scheduled, chunks)) {
       directResult = false;
+    }
+    if (threads) {
+      let forward = "call void @forward.worker(ptr %thread.state, ptr %failed) ";
+      methodCleanup = methodCleanup + forward;
+      methodUnwind = "call void @take.worker(ptr %thread.state, ptr %failed) br label %thread.failure thread.failure: " + methodUnwind + forward;
     }
     let tail = this.result(values, methodStart, i, id, ty, operands, rows, borrowedReturns, directResult, freshText, methodCleanup, methodUnwind, request);
     if (deferred) { batch.put(tail, "", 0); return ""; }
@@ -150,21 +155,33 @@ class FunctionEmitter {
     return ir;
   }
 
-  exit(answer: string, hosted: boolean, fallible: boolean, traps: boolean, objects: boolean, foreignFailure: boolean, handlers: string, cases: string, cleanup: string, trapCleanup: string): string {
+  exit(answer: string, hosted: boolean, fallible: boolean, traps: boolean, objects: boolean, foreignFailure: boolean, handlers: string, cases: string, cleanup: string, trapCleanup: string, threads: boolean): string {
     let ir = "";
     ir = ir + "store double " + answer + ", ptr %answer br label %return return: %value = load double, ptr %answer ";
     if (hosted) { ir = ir + "store double %value, ptr %out %exit = add i32 0, 0 "; }
     else { ir = ir + "%exit = fptosi double %value to i32 "; }
     if (fallible) {
       ir = ir + "br label %success success: br label %cleanup ";
-      if (traps) { ir = ir + "trap: " + trapCleanup + "call void @llvm.trap() unreachable "; }
-      ir = ir + "oom: call void @naxus_report_error(i32 5) br label %cleanup ";
+      if (traps) {
+        ir = ir + "trap: ";
+        if (threads) { ir = ir + "store i32 4, ptr %thread.state "; }
+        ir = ir + trapCleanup + "call void @llvm.trap() unreachable ";
+      }
+      ir = ir + "oom: " + this.failure("5", threads);
       let caught = "";
       let failures = "";
+      if (threads) {
+        ir = ir + "thread.failure: br label %cleanup ";
+        caught = ", [ 1, %thread.failure ]";
+        if (objects) {
+          failures = "i32 -2, label %thread.restore ";
+          ir = ir + "thread.restore: call void @take.worker(ptr %thread.state, ptr %failed) br label %thread.failure ";
+        }
+      }
       if (foreignFailure) {
-        failures = "i32 -7, label %ffi i32 -8, label %ffi i32 -9, label %ffi i32 -10, label %ffi ";
-        ir = ir + "ffi: %reason = sub i32 0, %tag call void @naxus_report_error(i32 %reason) br label %cleanup ";
-        caught = ", [ 1, %ffi ]";
+        failures = failures + "i32 -7, label %ffi i32 -8, label %ffi i32 -9, label %ffi i32 -10, label %ffi ";
+        ir = ir + "ffi: %reason = sub i32 0, %tag " + this.failure("%reason", threads);
+        caught = caught + ", [ 1, %ffi ]";
       }
       if (objects) {
         if (handlers != "") {
@@ -175,13 +192,24 @@ class FunctionEmitter {
           ir = ir + "handled: %caught = load i32, ptr %code br label %cleanup ";
           caught = caught + ", [ %caught, %handled ]";
         } else { ir = ir + "propagate: %t = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 %tag = load i32, ptr %t ";
-          if (foreignFailure) { ir = ir + "switch i32 %tag, label %bounds [ i32 -1, label %oom " + failures + "] "; }
+          if (failures != "") { ir = ir + "switch i32 %tag, label %bounds [ i32 -1, label %oom " + failures + "] "; }
           else { ir = ir + "%nomem = icmp eq i32 %tag, -1 br i1 %nomem, label %oom, label %bounds "; }
         }
       }
-      ir = ir + "bounds: call void @naxus_report_error(i32 4) br label %cleanup ";
-      ir = ir + "cleanup: %status = phi i32 [ %exit, %success ], [ 1, %oom ], [ 1, %bounds ]" + caught + " " + cleanup + "ret i32 %status }";
+      ir = ir + "bounds: " + this.failure("4", threads);
+      ir = ir + "cleanup: %status = phi i32 [ %exit, %success ], [ 1, %oom ], [ 1, %bounds ]" + caught + " " + cleanup;
+      if (threads) {
+        // All live scopes have now merged their jobs, innermost first.
+        ir = ir + "%selected = load i32, ptr %thread.state %clean = icmp eq i32 %selected, 0 br i1 %clean, label %finished, label %report ";
+        ir = ir + "report: call void @naxus_report_error(i32 %selected) call void @discard.worker(ptr %thread.state) ret i32 1 finished: ";
+      }
+      ir = ir + "ret i32 %status }";
     } else { ir = ir + "ret i32 %exit }"; }
     return ir;
+  }
+
+  failure(code: string, threads: boolean): string {
+    if (threads) { return "store i32 " + code + ", ptr %thread.state br label %cleanup "; }
+    return "call void @naxus_report_error(i32 " + code + ") br label %cleanup ";
   }
 }

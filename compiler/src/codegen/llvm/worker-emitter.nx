@@ -11,8 +11,7 @@ class WorkerEmitter {
     ir = ir + "declare ptr @naxus_threads_mutex(ptr) declare i64 @naxus_threads_lock(ptr, ptr, ptr, ptr) declare void @naxus_threads_unlock_free(ptr) ";
     ir = ir + "declare ptr @naxus_threads_channel(i64) declare i64 @naxus_threads_transfer(ptr, i32, i64, ptr) declare void @naxus_threads_close(ptr) declare void @naxus_threads_channel_free(ptr) ";
     ir = ir + "declare ptr @naxus_threads_pool(i64) declare void @naxus_threads_pool_free(ptr) declare i64 @naxus_threads_batch(ptr, i32, i64, ptr, ptr, ptr, ptr, ptr, ptr, ptr) ";
-    ir = ir + "define internal void @discard.worker(ptr %state) { ret void } ";
-    ir = ir + "define internal void @leave.worker(ptr %slot, ptr %state) { %g = load ptr, ptr %slot %absent = icmp eq ptr %g, null br i1 %absent, label %end, label %leave leave: store i32 5, ptr %state call void @naxus_threads_leave(ptr %g, ptr %state, ptr @discard.worker) br label %end end: ret void } ";
+    ir = ir + this.failures();
     ir = ir + "define internal void @release.worker(ptr %slot, ptr %drop) { %value = load ptr, ptr %slot %absent = icmp eq ptr %value, null br i1 %absent, label %end, label %release release: call void %drop(ptr %value) br label %end end: ret void } ";
     if (batch) {
       ir = ir + "define internal i32 @append.worker(ptr %list, i64 %value) { %slot = alloca i64 store i64 %value, ptr %slot %ok = call i32 @naxus_list_value_push(ptr %list, ptr %slot, i64 8, i64 8) ret i32 %ok } ";
@@ -20,8 +19,32 @@ class WorkerEmitter {
     return ir;
   }
 
+  failures(): string {
+    // A payload owns one flat numeric record. merge moves that ownership
+    // to the winner, calling discard for every losing error.
+    let ir = "define internal void @discard.worker(ptr %state) { %slot = getelementptr i64, ptr %state, i64 2 %record = load ptr, ptr %slot call void @free(ptr %record) store ptr null, ptr %slot ret void } ";
+    // Lexical leave has already cleared its slot. A live slot with no
+    // failure means early return: cancel waiters without masking a real
+    // child failure, then withdraw only our own cancellation.
+    ir = ir + "define internal void @leave.worker(ptr %slot, ptr %state) { %g = load ptr, ptr %slot %absent = icmp eq ptr %g, null br i1 %absent, label %end, label %active ";
+    ir = ir + "active: %original = load i32, ptr %state %early = icmp eq i32 %original, 0 br i1 %early, label %cancel, label %leave cancel: store i32 2147483646, ptr %state br label %leave ";
+    ir = ir + "leave: call void @naxus_threads_leave(ptr %g, ptr %state, ptr @discard.worker) %result = load i32, ptr %state %cancelled = icmp eq i32 %result, 2147483646 %clear = and i1 %early, %cancelled br i1 %clear, label %reset, label %end reset: store i32 0, ptr %state br label %end end: ret void } ";
+    // The method ABI uses a separate failure record. Tag -2 carries a
+    // thread result through callers, including callers without a group.
+    let record = "{ i1, ptr, i64, i32, i1 }";
+    let fields = "%data = getelementptr " + record + ", ptr %failed, i32 0, i32 1 %code = getelementptr " + record + ", ptr %failed, i32 0, i32 2 %tag = getelementptr " + record + ", ptr %failed, i32 0, i32 3 %slot = getelementptr i64, ptr %state, i64 2 ";
+    ir = ir + "define internal void @forward.worker(ptr %state, ptr %failed) { %err = load i32, ptr %state %ok = icmp eq i32 %err, 0 %parent = load i1, ptr %failed %skip = or i1 %parent, %ok br i1 %skip, label %end, label %move move: " + fields;
+    ir = ir + "%wide = zext i32 %err to i64 %payload = load ptr, ptr %slot store ptr %payload, ptr %data store i64 %wide, ptr %code store i32 -2, ptr %tag store i1 true, ptr %failed br label %end end: ret void } ";
+    ir = ir + "define internal void @take.worker(ptr %state, ptr %failed) { " + fields;
+    ir = ir + "%kind = load i32, ptr %tag %worker = icmp eq i32 %kind, -2 br i1 %worker, label %move, label %parent ";
+    ir = ir + "move: %wide = load i64, ptr %code %err = trunc i64 %wide to i32 %payload = load ptr, ptr %data store ptr %payload, ptr %slot store i32 %err, ptr %state store " + record + " zeroinitializer, ptr %failed ret void ";
+    // Leave the original method exception and any owned data in %failed.
+    ir = ir + "parent: %oom = icmp eq i32 %kind, -1 %failure = select i1 %oom, i32 5, i32 4 store i32 %failure, ptr %state ret void } ";
+    return ir;
+  }
+
   check(id: string): string {
-    return "%err" + id + " = load i32, ptr %thread.state %ok" + id + " = icmp eq i32 %err" + id + ", 0 br i1 %ok" + id + ", label %next" + id + ", label %bounds next" + id + ": ";
+    return "%err" + id + " = load i32, ptr %thread.state %ok" + id + " = icmp eq i32 %err" + id + ", 0 br i1 %ok" + id + ", label %next" + id + ", label %thread.failure next" + id + ": ";
   }
 
   instruction(values: List<CheckedValue>, index: int, operands: List<string>, rows: List<string>): string {
@@ -31,6 +54,20 @@ class WorkerEmitter {
     let op = v.op;
     let assign = name + " = ";
     let a = operands[v.left];
+    if (op == "threads:throw") {
+      let kind = values[v.left].typeName;
+      let ty = this.format.typeName(kind, rows);
+      // Built-in errors occupy 1..10. Use the row identity, not the throw
+      // site, so two workers throwing the same type have the same tag.
+      let tag = 11;
+      for (let i = 0; i < rows.length(); i = i + 1) {
+        if (rows[i] == kind) { tag = i + 11; }
+      }
+      let alloc = assign + "call ptr @malloc(i64 ptrtoint (ptr getelementptr (" + ty + ", ptr null, i32 1) to i64)) ";
+      let check = "%allocated" + id + " = icmp ne ptr " + name + ", null br i1 %allocated" + id + ", label %raise" + id + ", label %oom ";
+      let data = "raise" + id + ": store " + ty + " " + a + ", ptr " + name + " %payload" + id + " = getelementptr i64, ptr %thread.state, i64 2 store ptr " + name + ", ptr %payload" + id + " ";
+      return alloc + check + data + "store i32 " + this.format.id(tag) + ", ptr %thread.state br label %thread.failure dead" + id + ": ";
+    }
     if (op == "threads:binding") {
       if (values[v.left].typeName.startsWith("batch")) {
         if (v.right >= 0) {

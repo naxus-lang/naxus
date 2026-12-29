@@ -332,7 +332,7 @@ class BodyEmitter {
           if (this.records.owns(rows, value.typeName)) { parameters = parameters + ", ptr %recordOut"; }
           if (value.typeName.startsWith("Array:")) { parameters = parameters + ", ptr %output"; }
           let deferred = batchOutput.begin(values, methodStart, i, pending, methods.length());
-          let piece = this.functions.method(batchOutput, deferred, values, methodStart, i, id, ty, operands, rows, dropFields, borrowedReturns, scheduled, methodCleanup, methodUnwind, request);
+          let piece = this.functions.method(batchOutput, deferred, values, methodStart, i, id, ty, operands, rows, dropFields, borrowedReturns, scheduled, methodCleanup, methodUnwind, request, methodThreads);
           originalBinding = "";
           let slotsForBody = methodSlots;
           if (boundLiteral >= 0) {
@@ -658,6 +658,7 @@ class BodyEmitter {
     if (methods.length() > 0) { declareTrap = true; }
     header = header + this.preamble.collections(strings, lists, declareTrap, fallible);
     let heap = objects;
+    if (threads) { heap = true; }
     if (definitions != "") {
       heap = true;
       header = header + "declare i32 @naxus_list_ptr_push(ptr, ptr) ";
@@ -704,7 +705,7 @@ class BodyEmitter {
     if (split) { parts.add(header + definitions); }
     let prologue = main + "%answer = alloca double " + slots;
     let ir = this.functions.entry(values, entry, operands, rows, dropFields, plan, scheduled, localRx, split, hosted, prologue);
-    ir = ir + this.functions.exit(operands[root], hosted, fallible, traps, objects, foreignFailure, catches.blocks(), catches.labels(), frame.cleanup(), frame.abort());
+    ir = ir + this.functions.exit(operands[root], hosted, fallible, traps, objects, foreignFailure, catches.blocks(), catches.labels(), frame.cleanup(), frame.abort(), threads);
     // Include the entry in the balanced join to avoid retaining a second
     // complete module just to append its final function.
     if (ordered.length() > 0) {

@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import xml.etree.ElementTree as ET
 
 from channel_close import check_channels
+from channel_cancellation import check_cancellation
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -926,6 +927,7 @@ def check(sdk, tmp):
     check_editor(sdk, tmp)
     check_archives(sdk, tmp)
     check_channels(sdk)
+    check_cancellation(sdk)
     project = tmp / "demo"
 
     def call(*args, cwd=project, success=True):

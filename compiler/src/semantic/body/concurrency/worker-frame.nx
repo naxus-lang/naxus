@@ -130,7 +130,12 @@ object WorkerFrame {
       }
       for (let n = sequence; n >= 0; n = nodes[n].left) {
         let child = nodes[n].right;
-        if (nodes[child].kind != NodeKind.Statement) {
+        let statement = false;
+        if (nodes[child].kind == NodeKind.Statement) { statement = true; }
+        if (nodes[child].kind == NodeKind.Throw) {
+          if (n == sequence) { if (returned < 0) { statement = true; } }
+        }
+        if (statement == false) {
           if (mode != "batch0") { return syntax.fail(nodes, index, "unsupported worker statement"); }
           if (this.batchBranch(child, nodes, syntax) == false) { return syntax.fail(nodes, index, "unsupported worker statement"); }
         }
@@ -174,6 +179,7 @@ object WorkerFrame {
     this.restore(scope);
     if (result >= 0) { kind = out[result].typeName; }
     if (this.mode == "owned") {
+      if (out[out.length() - 1].op == "threads:throw") { kind = out[this.input].typeName; }
       if (kind != out[this.input].typeName) { return syntax.fail(nodes, this.index, "expected returned ownership"); }
     } else {
       if (kind != "int") {

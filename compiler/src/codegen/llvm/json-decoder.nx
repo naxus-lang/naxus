@@ -94,7 +94,7 @@ class JsonDecoder {
           init = init + ", ";
         }
         let field = values[j];
-        let key = field.op.substring(9, field.op.length());
+        let key = this.key(field.op);
         pos = this.consume(text, pos, '"' + key + '"');
         if (pos < 0) { return ""; }
         pos = this.consume(text, pos, ":");
@@ -146,6 +146,12 @@ class JsonDecoder {
     return code + "%int" + n + " = extractvalue " + ty + " %number" + n + ", 1 ";
   }
 
+  key(op: string): string {
+    let end = op.indexOf("=");
+    if (end < 0) { end = op.length(); }
+    return op.substring(9, end);
+  }
+
   definition(values: List<CheckedValue>, index: int): string {
     let id = this.format.id(index);
     let kind = values[index].typeName;
@@ -164,12 +170,18 @@ class JsonDecoder {
       let field = values[j];
       let n = this.format.id(count);
       let key = "@key." + id + "." + n;
-      constants = constants + this.literals.literal(key, field.op.substring(9, field.op.length()));
+      constants = constants + this.literals.literal(key, this.key(field.op));
       if (count > 0) { keys = keys + ", "; }
       keys = keys + "ptr " + key;
       let tag = "2";
       if (field.typeName == "string") { tag = "1"; }
       fields = fields + "%f" + n + " = call ptr @naxus_json_object_field(ptr %obj, ptr " + key + ") ";
+      let marker = field.op.indexOf("=");
+      if (marker >= 0) {
+        // Only a missing key has a null pointer. An explicit JSON null
+        // still reaches the ordinary kind check and fails for these rows.
+        fields = fields + "%missing" + n + " = icmp eq ptr %f" + n + ", null br i1 %missing" + n + ", label %default" + n + ", label %present" + n + " present" + n + ": ";
+      }
       fields = fields + "%t" + n + " = call i32 @naxus_json_value_kind(ptr %f" + n + ") %ok" + n + " = icmp eq i32 %t" + n + ", " + tag + " br i1 %ok" + n + ", label %read" + n + ", label %fail read" + n + ": ";
       let value = "";
       if (field.typeName == "string") {
@@ -192,7 +204,23 @@ class JsonDecoder {
           value = "i32 %narrow" + n;
         }
       }
-      fields = fields + "%r" + n + " = insertvalue " + ty + " " + current + ", " + value + ", " + n + " ";
+      if (marker >= 0) {
+        let initial = field.op.substring(marker + 1, field.op.length());
+        if (field.typeName == "string") {
+          let symbol = "@initial." + id + "." + n;
+          constants = constants + this.literals.literal(symbol, initial);
+          constants = constants + symbol + ".view = private unnamed_addr constant { ptr, i64 } { ptr " + symbol + ", i64 " + this.format.id(initial.byteOffset(initial.length())) + " } ";
+          initial = "ptr " + symbol + ".view";
+        } else {
+          if (field.typeName == "double") { initial = "double " + initial; }
+          else { initial = "i64 " + initial; }
+        }
+        fields = fields + "%given" + n + " = insertvalue " + ty + " " + current + ", " + value + ", " + n + " br label %selected" + n + " selected" + n + ": br label %merge" + n + " ";
+        fields = fields + "default" + n + ": %fallback" + n + " = insertvalue " + ty + " " + current + ", " + initial + ", " + n + " br label %merge" + n + " ";
+        fields = fields + "merge" + n + ": %r" + n + " = phi " + ty + " [ %given" + n + ", %selected" + n + " ], [ %fallback" + n + ", %default" + n + " ] ";
+      } else {
+        fields = fields + "%r" + n + " = insertvalue " + ty + " " + current + ", " + value + ", " + n + " ";
+      }
       current = "%r" + n;
       count = count + 1;
     }

@@ -263,7 +263,12 @@ class JsEmitter {
             for (let p = v.right; p >= 0; p = values[p].right) {
               if (keys != "") { keys = keys + ","; }
               let field = values[p].op;
-              keys = keys + this.quote(field.substring(11, field.length()));
+              let key = this.quote(field.substring(11, field.length()));
+              if (values[p].left >= 0) {
+                let fieldDefault = values[values[p].left].op;
+                key = "[" + key + "," + fieldDefault.substring(12, fieldDefault.length()) + "]";
+              }
+              keys = keys + key;
             }
             if (linked.contains("|nxJsonRecord|") == false) {
               let source = live.helper("nxJsonRecord");

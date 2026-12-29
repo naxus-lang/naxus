@@ -17,6 +17,30 @@ class WireDefaults {
     return this.literal.quote(value);
   }
 
+  // Flat Native rows carry a typed literal. The first '=' separates the
+  // identifier from its contents, including an empty string or more '='.
+  flat(g: SourceGraph, file: int, index: int, ty: string): string {
+    let n = g.nodeAt(file, index);
+    if (n.kind == NodeKind.Field) {
+      let atom = this.defaults.constant(g, file, index);
+      if (atom < 0) { return ""; }
+      return this.flat(g, g.importedFile(file, g.wordAt(file, n.left)), atom, ty);
+    }
+    if (ty == "string") {
+      let raw = g.wordAt(file, index);
+      return "=" + raw.substring(1, raw.length() - 1);
+    }
+    if (ty == "double") {
+      if (n.kind == NodeKind.Unary) { return "=-" + g.wordAt(file, n.left); }
+      return "=" + g.wordAt(file, index);
+    }
+    if (ty == "int") {
+      let encoded = this.encode(g, file, index, ty);
+      if (encoded != "") { return "=" + encoded; }
+    }
+    return "";
+  }
+
   encode(g: SourceGraph, file: int, index: int, ty: string): string {
     if (index < 0) { return ""; }
     let n = g.nodeAt(file, index);

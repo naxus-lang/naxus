@@ -156,6 +156,31 @@ def check_allocations(work, sdk):
         print("release", size, "rows per decode,", delta[0] / 100, "allocations,", delta[1] / 100, "bytes")
 
 
+def check_defaults(work, sdk):
+    (work / "item.nx").write_text(
+        'struct Item { name: string = "初=期"; n: int = -9007199254740993; weight: double = 2.5; }')
+    (work / "main.nx").write_text(PROCESS + """
+    let args = this.process.args();
+    let rows = Json.decode<List<Item>>(args[0]);
+    if (Json.peekDecodeOk() == false) { console.log("invalid"); return 0.0; }
+    console.log(rows[0].name, rows[0].n, rows[0].weight);
+    return 0.0;
+  }
+}
+""")
+    for profile, _ in PROFILES:
+        exe, _ = build(work, sdk, profile, "defaults")
+        for row, output in (
+                ('{}', ['初=期', '-9007199254740993', '2.5']),
+                ('{"weight":0,"n":0,"name":""}', ['', '0', '0']),
+                ('{"name":null}', ['invalid']), ('{"n":null}', ['invalid']),
+                ('{"n":"1"}', ['invalid']), ('{"weight":null}', ['invalid']),
+                ('{"n":9223372036854775808}', ['invalid']), ('{"unknown":0}', ['invalid'])):
+            got = run(work, exe, "[" + row + "]").stdout.splitlines()
+            assert got == output, (profile, row, got)
+    print("Native missing fields, explicit values, nulls and exact integers OK")
+
+
 def check_binding(work, sdk):
     # A reordered literal and one beyond the optimization limit still preserve
     # exact values. Explicit and implicit use must not introduce two readers.
@@ -205,4 +230,5 @@ if __name__ == "__main__":
             check_numbers(work, sdk, kind, column, reader)
         check_rows(work, sdk)
         check_allocations(work, sdk)
+        check_defaults(work, sdk)
         check_binding(work, sdk)

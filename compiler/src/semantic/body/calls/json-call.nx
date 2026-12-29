@@ -160,7 +160,15 @@ object JsonCall {
         let field = members[i];
         if (field.owner == kind) {
           if (field.typeName != "List:string") { return syntax.fail(nodes, index, "expected required string list fields"); }
-          chain = ops.emit(out, "void", "json field:" + field.name, -1, chain);
+          let initial = -1;
+          for (let j = i + 1; j < members.length(); j = j + 1) {
+            if (members[j].owner == "decode-default:" + kind) {
+              if (members[j].name == field.name) {
+                initial = ops.emit(out, "void", "json schema:" + members[j].typeName, -1, -1);
+              }
+            }
+          }
+          chain = ops.emit(out, "void", "json field:" + field.name, initial, chain);
         }
       }
       return ops.emit(out, kind, "json:record", input, chain);
@@ -187,7 +195,16 @@ object JsonCall {
             reader = ops.emit(out, members[binding].typeName, "json reader:" + symbol, -1, -1);
           }
         }
-        chain = ops.emit(out, member.typeName, "json key:" + member.name, reader, chain);
+        let key = "json key:" + member.name;
+        for (let k = j + 1; k < members.length(); k = k + 1) {
+          if (members[k].owner == "decode-default:" + row) {
+            if (members[k].name == member.name) {
+              key = key + members[k].typeName;
+              k = members.length();
+            }
+          }
+        }
+        chain = ops.emit(out, member.typeName, key, reader, chain);
       }
     }
     if (owns == false) { return syntax.fail(nodes, index, "expected a string-bearing record"); }

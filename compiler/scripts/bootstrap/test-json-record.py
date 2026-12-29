@@ -78,6 +78,33 @@ def verify(root, sdk):
         assert script.read_text().count("function nxJsonRecord(") == 1
         p = run(root, "node", script)
         assert p.stdout.splitlines() == ["0", "old", "3", "new", "expected string: second[1]", "b"], p
+    fields.write_text(FIELDS.replace("first: List<string>", 'first: List<string> = new List<string> { "a", "初" }'))
+    entry.write_text("""import { Labels } from "./labels.nx";
+class App {
+  run() {
+    let a = Json.decode<Labels>('{"second":[]}');
+    if (Json.peekDecodeOk() == false) { return 1.0; }
+    a.first.add("private");
+    let b = Json.decode<Labels>('{"second":[]}');
+    console.log(b.first.length(), b.first[1]);
+    let c = Json.decode<Labels>('{"first":[],"second":[]}');
+    console.log(c.first.length());
+    let d = Json.decode<Labels>('{"first":null,"second":[]}');
+    console.log(Json.peekDecodeError());
+    let e = Json.decode<Labels>('{"extra":[],"second":[]}');
+    console.log(Json.peekDecodeError());
+    let f = Json.decode<Labels>('{"second":[],"second":[]}');
+    console.log(Json.peekDecodeError());
+    return 0.0;
+  }
+}
+""")
+    for mode in ("debug", "release"):
+        run(root, cli, "build", *(["--release"] if mode == "release" else []))
+        result = run(root, "node", root / "out" / mode / "main.mjs")
+        assert result.stdout.splitlines() == [
+            "2", "初", "0", "expected array: first", "unknown field", "duplicate field"], result
+    entry.write_text(JS)
     fields.write_text(FIELDS.replace("first: List<string>", "first: string"))
     failed = run(root, cli, "check", ok=False)
     assert "expected required string list fields" in failed.stdout + failed.stderr, failed

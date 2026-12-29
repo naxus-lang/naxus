@@ -335,6 +335,25 @@ class Layouts {
                 return false;
               }
               initializers.add(new Member { owner: "default-source:" + owner, name: name, typeName: kind, position: binding.target });
+              // The flat JSON decoders use the same declaring module and
+              // literal validation as ordinary omitted fields.
+              if (kind == "List:string") {
+                let encoded = this.wireDefaults.encode(graph, binding.target, item.right, kind);
+                if (encoded == "") {
+                  this.diagnostics.error(graph, binding.target, key.start, "expected string list initializer");
+                  return false;
+                }
+                initializers.add(new Member { owner: "decode-default:" + owner, name: name, typeName: encoded, position: position });
+              } else {
+                if ("|string|double|int|".contains("|" + kind + "|")) {
+                  let encoded = this.wireDefaults.flat(graph, binding.target, item.right, kind);
+                  if (encoded == "") {
+                    this.diagnostics.error(graph, binding.target, key.start, "invalid default for " + name);
+                    return false;
+                  }
+                  initializers.add(new Member { owner: "decode-default:" + owner, name: name, typeName: encoded, position: position });
+                }
+              }
             }
             members.add(new Member { owner: owner, name: name, typeName: kind, position: position });
             position = position + 1;

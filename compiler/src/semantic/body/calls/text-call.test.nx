@@ -1,0 +1,25 @@
+import { Test, Expect } from '@naxus/test';
+import { TextCall } from './text-call.nx';
+import { CheckedValue } from '../../../ir/checked-value.nx';
+import { BinaryOp } from '../../../ir/binary-op.nx';
+
+class TextCallTest {
+  @Test("substring checks known scalar bounds without rejecting runtime positions")
+  range() {
+    let call = new TextCall { index: 0, method: "substring" };
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "literal:記事𠮷", typeName: "string", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "0", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "3", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "4", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "binary", typeName: "int", left: 2, right: 3, binary: BinaryOp.Subtract });
+    values.add(new CheckedValue { op: "local", typeName: "int", left: 1, right: -1, binary: BinaryOp.None });
+    Expect.equal(call.rangeError(0, 1, 2, values), "");
+    Expect.equal(call.rangeError(0, 2, 2, values), "");
+    Expect.equal(call.rangeError(0, 1, 3, values), "substring の終了位置が範囲外です");
+    Expect.equal(call.rangeError(0, 2, 1, values), "substring の開始位置が終了位置を超えています");
+    Expect.equal(call.rangeError(0, 4, 1, values), "substring の開始位置が範囲外です");
+    Expect.equal(call.rangeError(0, 5, 2, values), "");
+    Expect.equal(call.rangeError(0, 3, 5, values), "substring の開始位置が範囲外です");
+  }
+}

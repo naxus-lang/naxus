@@ -6,6 +6,17 @@ import { NodeKind } from '../ast/node-kind.nx';
 class ParserTest {
   constructor(private lexer: Lexer, private parser: Parser) {}
 
+  @Test("match diagnostics use the keyword rather than a nested subject")
+  matchPosition() {
+    let tokens = this.lexer.tokenize("class App { run() { match (Mode.All) { .All => {} } } }");
+    let nodes = this.parser.parse(tokens);
+    let keyword = -1;
+    for (let i = 0; i < nodes.length(); i = i + 1) {
+      if (nodes[i].kind == NodeKind.Match) { keyword = nodes[i].token; }
+    }
+    Expect.equal(keyword, 7);
+  }
+
   @Test("the class root points to its name and has no methods")
   emptyClass() {
     let tokens = this.lexer.tokenize("class Empty {}");

@@ -42,12 +42,25 @@ object MatchArms {
         if (members[variant].typeName != "") { return syntax.fail(nodes, arm, "missing binding"); }
       }
       for (let a = 0; a < this.variants.length(); a = a + 1) {
-        if (this.variants[a] == variant) { return syntax.fail(nodes, arm, "duplicate match arm"); }
+        // The linked list visits the last arm first. Report the later occurrence.
+        if (this.variants[a] == variant) { return syntax.fail(nodes, this.arms[a], "duplicate match arm " + members[variant].name); }
       }
       this.variants.add(variant);
       this.arms.add(arm);
     }
-    if (this.arms.length() != total) { return syntax.fail(nodes, index, "incomplete match"); }
+    if (this.arms.length() != total) {
+      let missing = "";
+      for (let m = table.first(owner); m >= 0; m = table.next(m)) {
+        if (members[m].owner == owner) {
+          let seen = false;
+          for (let k = 0; k < this.variants.length(); k = k + 1) {
+            if (this.variants[k] == m) { seen = true; }
+          }
+          if (seen == false) { missing = missing + " " + members[m].name; }
+        }
+      }
+      return syntax.fail(nodes, index, "incomplete match, missing" + missing);
+    }
     return tag;
   }
 

@@ -25,6 +25,16 @@ object GenericCall {
     let declaration = nodes[method];
     let signature = nodes[declaration.left];
     this.parameter = syntax.word(nodes, declaration.left);
+    if (signature.kind == NodeKind.Signature) {
+      if (nodes[index].kind == NodeKind.GenericInvoke) {
+        let supplied = nodes[nodes[index].right].right;
+        if (nodes[supplied].kind == NodeKind.TypeParams) {
+          return syntax.fail(nodes, index, "expected one type argument for " + syntax.word(nodes, index));
+        }
+      } else {
+        if (signature.left < 0) { return syntax.fail(nodes, index, "cannot infer " + this.parameter + ", provide an explicit type argument"); }
+      }
+    }
     if (signature.right < 0) { return syntax.fail(nodes, method, "expected generic result"); }
     if (nodes[signature.right].left >= 0) { return syntax.fail(nodes, method, "unsupported generic result"); }
     let body = nodes[declaration.right].left;
@@ -68,7 +78,7 @@ object GenericCall {
       if (this.inferred == "") { this.inferred = actual; }
       required = this.inferred;
     }
-    if (actual != required) { return syntax.fail(nodes, index, "generic argument type mismatch"); }
+    if (actual != required) { return syntax.fail(nodes, index, "generic argument type mismatch, expected " + required + ", got " + actual); }
     return 0;
   }
 

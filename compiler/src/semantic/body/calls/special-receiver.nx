@@ -106,7 +106,11 @@ object SpecialReceiver {
       operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
     if (variant < 0) { return this.request.next(EvaluationAction.Receiver, index, data); }
     let item = members[variant];
-    if (item.typeName != "payload:" + out[data].typeName) { return this.request.done(syntax.fail(nodes, index, "wrong payload type")); }
+    if (item.typeName != "payload:" + out[data].typeName) {
+      if (item.typeName.startsWith("payload:") == false) { return this.request.done(syntax.fail(nodes, index, "unexpected payload")); }
+      let expected = item.typeName.substring(8, item.typeName.length());
+      return this.request.done(syntax.fail(nodes, index, "wrong payload type, expected " + expected + ", got " + out[data].typeName));
+    }
     return this.request.done(operators.emit(out, item.owner, "pack", data, item.position));
   }
 }

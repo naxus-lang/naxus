@@ -2,6 +2,7 @@ import { BodySyntax } from '../body-syntax.nx';
 import { BodyOperators } from '../body-operators.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
+import { ArrayBounds } from '../../types/array-bounds.nx';
 
 object TextCall {
   private index: int;
@@ -26,6 +27,29 @@ object TextCall {
     return 1;
   }
 
+  rangeError(base: int, start: int, end: int, out: List<CheckedValue>): string {
+    let bounds = new ArrayBounds { limit: 65536 };
+    let values = new List<int> {};
+    let first = -1;
+    if (bounds.position(start, out, values)) {
+      first = values[values.length() - 1];
+      if (first < 0) { return "substring の開始位置が範囲外です"; }
+    }
+    let last = -1;
+    if (bounds.position(end, out, values)) {
+      last = values[values.length() - 1];
+      if (last < 0) { return "substring の終了位置が範囲外です"; }
+      if (first > last) { return "substring の開始位置が終了位置を超えています"; }
+    }
+    let op = out[base].op;
+    if (op.startsWith("literal:") == false) { return ""; }
+    // The literal instruction holds the unquoted string in scalar positions.
+    let length = op.length() - 8;
+    if (first > length) { return "substring の開始位置が範囲外です"; }
+    if (last > length) { return "substring の終了位置が範囲外です"; }
+    return "";
+  }
+
   apply(base: int, start: int, arg: int, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {
     let index = this.index;
     let method = this.method;
@@ -33,20 +57,27 @@ object TextCall {
     if (method == "substring") {
       if (out[start].typeName != "int") { return syntax.fail(nodes, index, "expected integer start"); }
       if (out[arg].typeName != "int") { return syntax.fail(nodes, index, "expected integer end"); }
+      let problem = this.rangeError(base, start, arg, out);
+      if (problem != "") { return syntax.fail(nodes, index, problem); }
       let bounds = ops.emit(out, "void", "range", start, arg);
       return ops.emit(out, "string", "text:substring", base, bounds);
     }
-    if (out[arg].typeName == "int") {
-      if (method == "codePointAt") { return ops.emit(out, "int", "text:code_point_at", base, arg); }
-      if (method == "scalarIndex") { return ops.emit(out, "int", "text:scalar_index", base, arg); }
-      if (method == "byteOffset") { return ops.emit(out, "int", "text:byte_offset", base, arg); }
+    let operation = "";
+    let expected = "int";
+    let result = "int";
+    if (method == "codePointAt") { operation = "text:code_point_at"; }
+    if (method == "scalarIndex") { operation = "text:scalar_index"; }
+    if (method == "byteOffset") { operation = "text:byte_offset"; }
+    if (operation == "") {
+      expected = "string";
+      result = "boolean";
+      if (method == "startsWith") { operation = "text:starts_with"; }
+      if (method == "endsWith") { operation = "text:ends_with"; }
+      if (method == "contains") { operation = "text:index_of"; }
+      if (method == "indexOf") { operation = "text:index_of"; result = "int"; }
     }
-    if (out[arg].typeName == "string") {
-      if (method == "startsWith") { return ops.emit(out, "boolean", "text:starts_with", base, arg); }
-      if (method == "endsWith") { return ops.emit(out, "boolean", "text:ends_with", base, arg); }
-      if (method == "indexOf") { return ops.emit(out, "int", "text:index_of", base, arg); }
-      if (method == "contains") { return ops.emit(out, "boolean", "text:index_of", base, arg); }
-    }
-    return syntax.fail(nodes, index, "unsupported string call " + method);
+    if (operation == "") { return syntax.fail(nodes, index, "unsupported string call " + method); }
+    if (out[arg].typeName != expected) { return syntax.fail(nodes, index, method + " expects " + expected); }
+    return ops.emit(out, result, operation, base, arg);
   }
 }

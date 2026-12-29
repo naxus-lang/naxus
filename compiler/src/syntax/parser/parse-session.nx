@@ -572,6 +572,7 @@ object ParseSession {
   }
 
   matchStmt(tokens: List<Token>, nodes: List<Node>): int {
+    let keyword = this.pos;
     this.expect(tokens, TokenKind.Match);
     this.expect(tokens, TokenKind.LParen);
     let subject = this.expression(tokens, nodes);
@@ -594,7 +595,7 @@ object ParseSession {
       arms = this.append(nodes, NodeKind.Sequence, -1, arms, arm);
     }
     this.expect(tokens, TokenKind.RBrace);
-    return this.append(nodes, NodeKind.Match, -1, subject, arms);
+    return this.append(nodes, NodeKind.Match, keyword, subject, arms);
   }
 
   statement(tokens: List<Token>, nodes: List<Node>): int {

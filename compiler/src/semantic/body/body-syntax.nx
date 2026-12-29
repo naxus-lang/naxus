@@ -102,6 +102,46 @@ object BodySyntax {
     return "";
   }
 
+  point(key: int): string {
+    let line = 1;
+    let column = 1;
+    for (let i = 0; i < this.tokens[key].start; i = i + 1) {
+      if (this.source.codePointAt(i) == 10) { line = line + 1; column = 1; }
+      else { column = column + 1; }
+    }
+    let number = new IntegerLiteral { text: "" };
+    return number.decimal(line) + ":" + number.decimal(column);
+  }
+
+  // The parser appends a block after its statements. End at the block
+  // declaring this local. Only enclosing loops have a back edge to a
+  // previous use. Field names and declarations are not variable reads.
+  liveAfter(nodes: List<Node>, index: int, declaration: int, name: string): boolean {
+    let first = nodes[index].token;
+    let end = nodes.length();
+    for (let j = index + 1; j < end; j = j + 1) {
+      let node = nodes[j];
+      if (node.kind == NodeKind.Sequence) {
+        if (node.token >= 0) {
+          if (node.token < first) {
+            if (this.tokens[node.token].kind == TokenKind.For) { first = node.token; }
+          }
+        }
+      }
+      if (node.kind == NodeKind.Block) {
+        for (let p = node.left; p >= 0; p = nodes[p].left) {
+          if (nodes[p].right == declaration) { end = j; }
+        }
+      }
+    }
+    for (let j = declaration + 1; j < end; j = j + 1) {
+      if (nodes[j].kind == NodeKind.Atom) {
+        if (nodes[j].token >= first) { if (this.word(nodes, j) == name) { return true; } }
+      }
+    }
+    return false;
+  }
+
   // A later binding of the same name in a sibling block is a different loan.
   // Keep loans across a loop back edge when their owner is outside the loop.
   referenceLive(nodes: List<Node>, index: int, name: string): boolean {

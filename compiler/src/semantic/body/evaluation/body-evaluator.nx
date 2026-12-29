@@ -339,7 +339,7 @@ object BodyEvaluator {
           else {
             let plan = new CompoundExpression { index: site };
             let step = plan.begin(node, this.request, nodes, syntax, this.scope, this.table, members, this.operators, out);
-            value = plan.finish(node, this.evaluate(nodes, syntax, members, step, out), this.operators, out);
+            value = plan.finish(node, this.evaluate(nodes, syntax, members, step, out), this.operators, out, this.scope, nodes, syntax);
           }
         }
         if (value == -2) { this.stack.suspend(site, -1); next = node.left; }
@@ -851,6 +851,9 @@ object BodyEvaluator {
 
   observe(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, target: int, out: List<CheckedValue>): int {
     let call = new ObserverCall { index: index, name: syntax.word(nodes, index), argument: -1, width: -1, checkedWidth: -1, operation: "" };
+    if (call.publisher(target, this.scope, nodes, syntax, out) == false) {
+      return syntax.fail(nodes, index, "Observable is read-only: " + syntax.word(nodes, index) + " requires Subject");
+    }
     let value = -1;
     for (; true;) {
       let step = call.next(value, target, this.owner, this.request, nodes, syntax, this.operators, out);

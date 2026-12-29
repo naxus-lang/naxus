@@ -9,6 +9,8 @@ import { Token } from '../../syntax/lexer/token.nx';
 import { ObjectFields } from './object-fields.nx';
 import { ServiceTemplate } from './service-template.nx';
 import { SignatureIndex } from './signature-index.nx';
+import { MethodJob } from './evaluation/method-job.nx';
+import { MethodLoad } from './evaluation/method-load.nx';
 import { BinaryOp } from '../../ir/binary-op.nx';
 import { Diagnostics } from '../../diagnostic/diagnostics.nx';
 import { NativeBindings } from './native-bindings.nx';
@@ -26,6 +28,31 @@ class ObjectMethods {
   reject(graph: SourceGraph, file: int, offset: int, message: string): boolean {
     this.diagnostics.error(graph, file, offset, message);
     return false;
+  }
+
+  checkInjected(graph: SourceGraph, members: int, cache: CheckedBodies): boolean {
+    for (let m = members; m >= 0; m = graph.nodeAt(0, m).left) {
+      let ctor = graph.nodeAt(0, graph.nodeAt(0, m).right);
+      if (ctor.kind == NodeKind.Constructor) {
+        let signatures = new SignatureIndex {
+          jobLimit: 0, plans: new List<MethodJob> {}, code: new List<int> {}, records: new List<MethodLoad> {},
+          starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}
+        };
+        let scratch = new List<CheckedValue> {};
+        for (let p = ctor.left; p >= 0; p = graph.nodeAt(0, p).left) {
+          let param = graph.nodeAt(0, graph.nodeAt(0, p).right);
+          let name = graph.wordAt(0, param.left);
+          let f = graph.importedFile(0, name);
+          if (f >= 0) {
+            if (graph.nodeAt(f, graph.declarationRoot(f)).kind == NodeKind.Class) {
+              let fields = new List<Member> {};
+              if (this.readMethods(graph, signatures, cache, f, "Object:" + name, fields, scratch, -1, true) == false) { return false; }
+            }
+          }
+        }
+      }
+    }
+    return true;
   }
 
   collect(graph: SourceGraph, signatures: SignatureIndex, cache: CheckedBodies, file: int, members: List<Member>, values: List<CheckedValue>): boolean {

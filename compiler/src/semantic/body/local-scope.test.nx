@@ -3,6 +3,23 @@ import { LocalScope } from './local-scope.nx';
 import { Local } from './local.nx';
 
 class LocalScopeTest {
+  @Test("a restored local retains its declaration across nested slot reuse")
+  declaration() {
+    let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };
+    let saved = new List<Local> {};
+    scope.declare("source", 4, 17);
+    scope.snapshot(scope.size(), saved);
+    scope.rewind(0);
+    scope.bind("other", 4);
+    Expect.equal(scope.declaration(4), -1);
+    scope.restore(saved);
+    Expect.equal(scope.declaration(4), 17);
+    scope.enterGeneric();
+    Expect.equal(scope.declaration(4), -1);
+    scope.exitGeneric();
+    Expect.equal(scope.declaration(4), 17);
+  }
+
   @Test("generic arguments hide outer names and restore shadowed bindings")
   generic() {
     let scope = new LocalScope { locals: new List<Local> {}, active: 0, genericBase: -1 };

@@ -4,12 +4,20 @@ import { SyntaxCache } from '../source/syntax-cache.nx';
 import { Loader } from '../source/loader.nx';
 import { SourceGraph } from '../source/source-graph.nx';
 import { Checker } from '../semantic/checker.nx';
+import { DependencyPolicy } from '../semantic/di/dependency-policy.nx';
+import { FieldVisibility } from '../semantic/body/field-visibility.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
 
 // Each invocation owns its graph and checked values. Only validated local
 // syntax and relocatable scalar bodies can cross the request boundary.
 class Analysis {
-  constructor(private loader: Loader, private checker: Checker) {}
+  constructor(private loader: Loader, private checker: Checker, private policy: DependencyPolicy, private fields: FieldVisibility) {}
+
+  declarations(graph: SourceGraph, suite: boolean): boolean {
+    if (this.policy.check(graph) == false) { return false; }
+    if (suite) { return this.fields.check(graph, 0); }
+    return true;
+  }
 
   load(graph: SourceGraph, entry: string, packages: string, options: List<string>, syntax: SyntaxCache, image: SyntaxImage, masks: List<int>): boolean {
     return this.loader.load(graph, entry, packages, 0, options, syntax, image, false, -1, 0, masks) >= 0;

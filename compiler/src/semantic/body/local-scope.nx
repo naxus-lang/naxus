@@ -13,7 +13,11 @@ object LocalScope {
   private genericBase: int;
 
   bind(name: string, slot: int): int {
-    let variable = new Local { name: name, slot: slot };
+    return this.declare(name, slot, -1);
+  }
+
+  declare(name: string, slot: int, declaration: int): int {
+    let variable = new Local { name: name, slot: slot, declaration: declaration };
     if (this.active == this.locals.length()) { this.locals.add(variable); }
     else { this.locals[this.active] = variable; }
     this.active = this.active + 1;
@@ -40,11 +44,11 @@ object LocalScope {
   slot(index: int): int { return this.locals[index].slot; }
   name(index: int): string { return this.locals[index].name; }
   consume(index: int, name: string): void {
-    this.locals[index] = new Local { name: name, slot: -2 };
+    this.locals[index] = new Local { name: name, slot: -2, declaration: -1 };
   }
 
   rebind(index: int, slot: int): void {
-    this.locals[index] = new Local { name: this.locals[index].name, slot: slot };
+    this.locals[index] = new Local { name: this.locals[index].name, slot: slot, declaration: this.locals[index].declaration };
   }
 
   snapshot(count: int, target: List<Local>): void {
@@ -57,6 +61,47 @@ object LocalScope {
 
   restoreRange(saved: List<Local>, start: int, end: int): void {
     for (let i = start; i < end; i = i + 1) { this.locals[i - start] = saved[i]; }
+  }
+
+  declaration(slot: int): int {
+    for (let i = this.active - 1; i >= 0; i = i - 1) {
+      if (i < this.genericBase) { return -1; }
+      if (this.locals[i].slot == slot) { return this.locals[i].declaration; }
+    }
+    return -1;
+  }
+
+  // Follow copies of references back to their storage, never by name.
+  borrowedSlot(slot: int, out: List<CheckedValue>): int {
+    for (let n = slot; n >= 0; n = out[n].left) {
+      if (out[n].op == "pointer") { return out[n].left; }
+      if (out[n].op != "local") { if (out[n].op != "load") { return -1; } }
+    }
+    return -1;
+  }
+
+  borrow(storage: int, write: boolean, site: int, nodes: List<Node>, syntax: BodySyntax, out: List<CheckedValue>): boolean {
+    for (let i = this.active - 1; i >= 0; i = i - 1) {
+      if (i < this.genericBase) { return true; }
+      let local = this.locals[i];
+      if (local.declaration >= 0) {
+        if (local.slot >= 0) {
+          let ty = out[local.slot].typeName;
+          let conflict = ty.startsWith("MutRef:");
+          if (write) { if (ty.startsWith("Ref:")) { conflict = true; } }
+          if (conflict) {
+            if (this.borrowedSlot(local.slot, out) == storage) {
+              if (syntax.liveAfter(nodes, site, local.declaration, local.name)) {
+                let origin = nodes[local.declaration].right;
+                syntax.fail(nodes, site, "conflicting borrow: " + local.name + " borrowed at " + syntax.point(nodes[origin].token));
+                return false;
+              }
+            }
+          }
+        }
+      }
+    }
+    return true;
   }
 
   // List growth and removal may invalidate references into the backing store.

@@ -1,0 +1,184 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+
+// Check constructor edges against direct ClassRef policies before lowering.
+// Declarations and decorator roles are identified in the importing file.
+class DependencyPolicy {
+  constructor(private diagnostics: Diagnostics) {}
+
+  owner(g: SourceGraph, f: int): int {
+    let root = g.declarationRoot(f);
+    if (g.nodeAt(f, root).kind == NodeKind.Decorated) { return g.nodeAt(f, root).right; }
+    return root;
+  }
+
+  parameters(g: SourceGraph, f: int): int {
+    let decl = g.nodeAt(f, this.owner(g, f));
+    if (decl.kind != NodeKind.Class) { return -1; }
+    for (let p = decl.left; p >= 0; p = g.nodeAt(f, p).left) {
+      let member = g.nodeAt(f, g.nodeAt(f, p).right);
+      if (member.kind == NodeKind.Constructor) { return member.left; }
+    }
+    return -1;
+  }
+
+  dependency(g: SourceGraph, f: int, p: int): int {
+    let param = g.nodeAt(f, g.nodeAt(f, p).right);
+    return g.importedFile(f, g.wordAt(f, param.left));
+  }
+
+  // Build a shortest path only on failure. An unrelated import is not
+  // an injection and cannot be used to shorten the diagnostic path.
+  path(g: SourceGraph, from: int, target: int): string {
+    let parent = new List<int> {};
+    let queue = new List<int> {};
+    for (let i = 0; i < g.size(); i = i + 1) { parent.add(-1); }
+    queue.add(0);
+    for (let i = 0; i < queue.length(); i = i + 1) {
+      let f = queue[i];
+      for (let p = this.parameters(g, f); p >= 0; p = g.nodeAt(f, p).left) {
+        let next = this.dependency(g, f, p);
+        if (next > 0) {
+          if (parent[next] < 0) { parent[next] = f; queue.add(next); }
+        }
+      }
+    }
+    let path = g.wordAt(target, this.owner(g, target));
+    for (let f = from; f >= 0; f = parent[f]) {
+      path = g.wordAt(f, this.owner(g, f)) + " -> " + path;
+    }
+    return path;
+  }
+
+  matches(g: SourceGraph, target: int, allowed: int): boolean {
+    if (target == allowed) { return true; }
+    let root = g.nodeAt(target, g.declarationRoot(target));
+    if (root.kind != NodeKind.Decorated) { return false; }
+    for (let p = root.left; p >= 0; p = g.nodeAt(target, p).left) {
+      let name = g.wordAt(target, g.nodeAt(target, p).right);
+      if (g.importedFile(target, name) == allowed) { return true; }
+    }
+    return false;
+  }
+
+  // Resolve a decorator parameter in the file applying it. Both lists
+  // use the parser's reverse order, so each pair has the same ordinal.
+  argument(g: SourceGraph, f: int, rule: int, attribute: int, field: string): int {
+    let args = g.nodeAt(f, attribute).left;
+    if (args < 0) { return -1; }
+    let actual = g.nodeAt(f, args).left;
+    for (let p = this.parameters(g, rule); p >= 0; p = g.nodeAt(rule, p).left) {
+      if (actual < 0) { return -1; }
+      let param = g.nodeAt(rule, p).right;
+      if (g.wordAt(rule, param) == field) {
+        if (g.wordAt(rule, g.nodeAt(rule, param).left) != "ClassRef") { return -1; }
+        return g.importedFile(f, g.wordAt(f, g.nodeAt(f, actual).right));
+      }
+      actual = g.nodeAt(f, actual).left;
+    }
+    return -1;
+  }
+
+  permits(g: SourceGraph, f: int, rule: int, attribute: int, args: int, target: int): boolean {
+    for (let p = args; p >= 0; p = g.nodeAt(rule, p).left) {
+      let arg = g.nodeAt(rule, p).right;
+      let name = g.wordAt(rule, arg);
+      let allowed = -1;
+      let item = g.nodeAt(rule, arg);
+      if (item.kind == NodeKind.Atom) {
+        allowed = g.importedFile(rule, name);
+        if (name == g.wordAt(rule, this.owner(g, rule))) { allowed = rule; }
+      }
+      if (item.kind == NodeKind.Field) {
+        if (g.wordAt(rule, item.left) == "this") { allowed = this.argument(g, f, rule, attribute, name); }
+      }
+      if (allowed >= 0) { if (this.matches(g, target, allowed)) { return true; } }
+    }
+    return false;
+  }
+
+  checkRule(g: SourceGraph, f: int, params: int, rule: int, attribute: int, args: int): boolean {
+    for (let p = params; p >= 0; p = g.nodeAt(f, p).left) {
+      let target = this.dependency(g, f, p);
+      if (target >= 0) {
+        if (this.permits(g, f, rule, attribute, args, target) == false) {
+          let param = g.nodeAt(f, g.nodeAt(f, p).right);
+          let token = g.tokenAt(f, g.nodeAt(f, param.left).token);
+          let attr = g.wordAt(rule, this.owner(g, rule));
+          this.diagnostics.range(g, f, token.start, token.end,
+            "DI: " + this.path(g, f, target) + " is not allowed by @" + attr + ".allowDependencies");
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  direct(g: SourceGraph, rule: int, expression: int, receiver: string): boolean {
+    let call = g.nodeAt(rule, expression);
+    if (call.kind != NodeKind.Invoke) { return false; }
+    if (g.nodeAt(rule, call.left).kind != NodeKind.Atom) { return false; }
+    if (g.wordAt(rule, call.left) != receiver) { return false; }
+    if (g.wordAt(rule, expression) == "allowDependencies") { return true; }
+    return false;
+  }
+
+  compose(g: SourceGraph, f: int, params: int, rule: int, attribute: int, method: int): boolean {
+    let item = g.nodeAt(rule, method);
+    let args = g.nodeAt(rule, item.left).left;
+    if (args < 0) { return true; }
+    if (g.nodeAt(rule, args).left >= 0) { return true; }
+    let param = g.nodeAt(rule, args).right;
+    if (g.wordAt(rule, g.nodeAt(rule, param).left) != "ClassRef") { return true; }
+    let receiver = g.wordAt(rule, param);
+    for (let p = g.nodeAt(rule, item.right).left; p >= 0; p = g.nodeAt(rule, p).left) {
+      let stmt = g.nodeAt(rule, g.nodeAt(rule, p).right);
+      if (stmt.kind == NodeKind.Statement) {
+        if (this.direct(g, rule, stmt.left, receiver)) {
+          let call = g.nodeAt(rule, stmt.left);
+          if (this.checkRule(g, f, params, rule, attribute, call.right) == false) { return false; }
+        }
+      }
+    }
+    return true;
+  }
+
+  decorator(g: SourceGraph, f: int, params: int, attribute: int): boolean {
+    let rule = g.importedFile(f, g.wordAt(f, attribute));
+    if (rule < 0) { return true; }
+    let root = g.nodeAt(rule, g.declarationRoot(rule));
+    if (root.kind != NodeKind.Decorated) { return true; }
+    let defined = false;
+    for (let p = root.left; p >= 0; p = g.nodeAt(rule, p).left) {
+      if (g.wordAt(rule, g.nodeAt(rule, p).right) == "decorator") { defined = true; }
+    }
+    if (defined == false) { return true; }
+    let decl = g.nodeAt(rule, root.right);
+    if (decl.kind != NodeKind.Class) { return true; }
+    for (let p = decl.left; p >= 0; p = g.nodeAt(rule, p).left) {
+      let method = g.nodeAt(rule, p).right;
+      if (g.nodeAt(rule, method).kind == NodeKind.Method) {
+        if (g.wordAt(rule, method) == "compose") {
+          if (this.compose(g, f, params, rule, attribute, method) == false) { return false; }
+        }
+      }
+    }
+    return true;
+  }
+
+  check(g: SourceGraph): boolean {
+    for (let f = 0; f < g.size(); f = f + 1) {
+      let root = g.nodeAt(f, g.declarationRoot(f));
+      if (root.kind == NodeKind.Decorated) {
+        let params = this.parameters(g, f);
+        if (params >= 0) {
+          for (let p = root.left; p >= 0; p = g.nodeAt(f, p).left) {
+            if (this.decorator(g, f, params, g.nodeAt(f, p).right) == false) { return false; }
+          }
+        }
+      }
+    }
+    return true;
+  }
+}

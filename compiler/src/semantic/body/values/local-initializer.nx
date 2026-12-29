@@ -42,9 +42,15 @@ object LocalInitializer {
       let ty = syntax.typeName(nodes, nodes[expr].left);
       let shared = new SharedLocal { index: index, kind: ty };
       if (ty == "Subject$int") {
+        if (nodes[index].left >= 0) {
+          let expected = syntax.typeName(nodes, nodes[index].left);
+          if (expected != ty) {
+            if (expected != "Observable:int") { return request.done(syntax.fail(nodes, index, "expected " + expected + ", got Subject<int>")); }
+          }
+        }
         let slot = shared.subject(owner, nodes, syntax, operators, out);
         if (slot < 0) { return request.done(-1); }
-        return request.done(scope.bind(this.name, slot));
+        return request.done(scope.declare(this.name, slot, index));
       }
       let arg = shared.argument(nodes, syntax);
       if (arg == -2) { return request.expr(expr); }

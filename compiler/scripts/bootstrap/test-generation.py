@@ -75,6 +75,7 @@ def instrument(seed, top):
         ("source/loader", "let source = this.files.readText(sourcePath);", "read", 1),
         ("template/templates", "let text = this.files.readText(input);", "template", 2),
         ("source/source-parser", "syntax.save(key, source, tokens, nodes);", "parse", 1),
+        ("source/source-parser", "this.parser.suiteInto(source, tokens, nodes);", "parse", 1),
         ("project/syntax-image", "this.hits = this.hits + 1;", "image", 1),
         ("source/syntax-cache", "this.hits = this.hits + 1;", "hit", 1),
         ("source/public-definition", "input: this.files.readText(path)", "compare", 1),
@@ -303,6 +304,8 @@ def exercise(sdk, case):
 
 def verify(sdk, work):
     work.mkdir(parents=True, exist_ok=True)
+    semantics = runpy.run_path(str(HERE / "semantic_diagnostics.py"))
+    semantics["verify"](sdk, work, observe)
     for case in fixtures(work):
         exercise(sdk, case)
     app = shutil.copytree(HERE / "fixtures/component-instances", work / "instances", ignore=UI["IGNORE"])

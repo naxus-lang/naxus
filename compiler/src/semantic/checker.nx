@@ -312,6 +312,11 @@ class Checker {
       let declarations = new List<int> {};
       return this.bodies.check(graph, file, target, signatures, declarations, fields, nodes, syntax, values);
     }
+    // A literal return needs no runtime service values, but the constructor
+    // still imports concrete bodies. Keep validation out of the live stream.
+    if (file == 0) {
+      if (this.objects.checkInjected(graph, members, cache) == false) { return -1; }
+    }
     let stmt = nodes[nodes[body].right];
     if (stmt.kind != NodeKind.Return) {
       if (file == 0) { return this.diagnostics.error(graph, file, offset, "class App.run(): return がないか、return の型を決定できません"); }

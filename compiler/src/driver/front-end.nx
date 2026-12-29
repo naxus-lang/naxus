@@ -231,6 +231,10 @@ class FrontEnd {
     // cache, even if the selected dependency was already fully resolved.
     if (graph.resolved() == false) { return this.finished(1); }
     if (plan.stop == AnalysisStop.Sources) { return this.finished(this.inspection.sources(graph, command)); }
+    if (this.analysis.declarations(graph, plan.entry == AnalysisEntry.Suite) == false) {
+      this.renderer.render(graph);
+      return this.finished(1);
+    }
     if (plan.entry == AnalysisEntry.Suite) { return this.finished(0); }
     if (plan.entry == AnalysisEntry.Module) {
       if (this.policy.moduleRequest(plan.stop, command, options) == false) {

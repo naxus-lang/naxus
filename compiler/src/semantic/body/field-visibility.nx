@@ -1,0 +1,61 @@
+import { SourceGraph } from '../../source/source-graph.nx';
+import { Diagnostics } from '../../diagnostic/diagnostics.nx';
+import { NodeKind } from '../../syntax/ast/node-kind.nx';
+import { TokenKind } from '../../syntax/lexer/token-kind.nx';
+
+// An injected receiver belongs to its defining class. A test has no
+// application entry to lower, so check access on the original graph.
+class FieldVisibility {
+  constructor(private diagnostics: Diagnostics) {}
+
+  hidden(g: SourceGraph, target: int, name: string): boolean {
+    let root = g.nodeAt(target, g.declarationRoot(target));
+    if (root.kind == NodeKind.Decorated) { root = g.nodeAt(target, root.right); }
+    if (root.kind != NodeKind.Class) { return false; }
+    for (let p = root.left; p >= 0; p = g.nodeAt(target, p).left) {
+      let id = g.nodeAt(target, p).right;
+      let member = g.nodeAt(target, id);
+      if (member.kind == NodeKind.Decorated) { id = member.right; member = g.nodeAt(target, id); }
+      if (member.kind == NodeKind.Property) {
+        if (g.wordAt(target, id) == name) { return g.tokenAt(target, member.token - 1).kind == TokenKind.Private; }
+      }
+      if (member.kind == NodeKind.Constructor) {
+        for (let a = member.left; a >= 0; a = g.nodeAt(target, a).left) {
+          let param = g.nodeAt(target, a).right;
+          if (g.wordAt(target, param) == name) { return g.tokenAt(target, g.nodeAt(target, param).token - 1).kind == TokenKind.Private; }
+        }
+      }
+    }
+    return false;
+  }
+
+  receiverType(g: SourceGraph, f: int, receiver: int): string {
+    let field = g.nodeAt(f, receiver);
+    if (field.kind != NodeKind.Field) { return ""; }
+    let base = g.nodeAt(f, field.left);
+    if (base.kind != NodeKind.Atom) { return ""; }
+    if (g.tokenAt(f, base.token).kind != TokenKind.This) { return ""; }
+    return g.constructorSpelling(f, g.wordAt(f, receiver));
+  }
+
+  check(g: SourceGraph, f: int): boolean {
+    for (let n = 0; n <= g.lastNode(f); n = n + 1) {
+      let access = g.nodeAt(f, n);
+      if (access.kind == NodeKind.Field) {
+        let ty = this.receiverType(g, f, access.left);
+        if (ty != "") {
+          let target = g.importedFile(f, ty);
+          if (target >= 0) {
+            let name = g.wordAt(f, n);
+            if (this.hidden(g, target, name)) {
+              let token = g.tokenAt(f, access.token);
+              this.diagnostics.range(g, f, token.start, token.end, "private field " + ty + "." + name);
+              return false;
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+}

@@ -27,7 +27,7 @@ object LocalBinding {
       kind = out[value].typeName;
       if (kind != expected) {
         if (this.owner == "") { return syntax.failAt(this.statementStart, "class App.run(): 型注釈 " + expected + " と式の型 " + kind + " が一致しません"); }
-        return syntax.fail(nodes, index, "initializer type mismatch");
+        return syntax.failAt(this.statementStart, "initializer type mismatch: expected " + expected + ", got " + kind);
       }
     }
     if (out[value].op == "threads:spawn") { return scope.bind(name, value); }
@@ -79,7 +79,7 @@ object LocalBinding {
     }
     let slot = ops.emit(out, kind, "local", value, -1);
     if (kind == "int") { ops.follow(slot, value); }
-    return scope.bind(name, slot);
+    return scope.declare(name, slot, index);
   }
 
   // A lambda binds immediately. Other initializers are evaluated by the caller.

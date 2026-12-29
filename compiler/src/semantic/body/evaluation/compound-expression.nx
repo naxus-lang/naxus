@@ -50,11 +50,13 @@ object CompoundExpression {
     return request.done(syntax.fail(nodes, index, "unsupported expression " + text));
   }
 
-  finish(node: Node, value: int, operators: BodyOperators, out: List<CheckedValue>): int {
+  finish(node: Node, value: int, operators: BodyOperators, out: List<CheckedValue>, scope: LocalScope, nodes: List<Node>, syntax: BodySyntax): int {
     if (value < 0) { return value; }
     if (node.kind == NodeKind.Unary) { return operators.emit(out, out[value].typeName, "load", value, -1); }
-    if (node.kind == NodeKind.Borrow) { return operators.emit(out, "Ref:" + out[value].typeName, "pointer", value, -1); }
-    if (node.kind == NodeKind.BorrowMut) { return operators.emit(out, "MutRef:" + out[value].typeName, "pointer", value, -1); }
-    return value;
+    let write = node.kind == NodeKind.BorrowMut;
+    if (write == false) { if (node.kind != NodeKind.Borrow) { return value; } }
+    if (scope.borrow(value, write, this.index, nodes, syntax, out) == false) { return -1; }
+    if (write) { return operators.emit(out, "MutRef:" + out[value].typeName, "pointer", value, -1); }
+    return operators.emit(out, "Ref:" + out[value].typeName, "pointer", value, -1);
   }
 }

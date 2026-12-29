@@ -4,6 +4,7 @@ import { EvaluationStep } from '../evaluation/evaluation-step.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { TokenKind } from '../../../syntax/lexer/token-kind.nx';
 import { BodySyntax } from '../body-syntax.nx';
+import { LocalScope } from '../local-scope.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
 import { BodyOperators } from '../body-operators.nx';
 
@@ -19,6 +20,30 @@ object ObserverCall {
   sends(): boolean {
     if (this.name == "next") { return true; }
     if (this.name == "nextAsync") { return true; }
+    return false;
+  }
+
+  // The runtime slot is shared. Only the subject owns the right to publish.
+  publisher(target: int, scope: LocalScope, nodes: List<Node>, syntax: BodySyntax, out: List<CheckedValue>): boolean {
+    if (out[target].typeName != "Observable:int") { return true; }
+    if (this.sends() == false) {
+      if (this.name != "complete") { if (this.name != "error") { return true; } }
+    }
+    for (let value = target; value >= 0; ) {
+      let op = out[value].op;
+      if (op == "rx:source") { return true; }
+      if (op.startsWith("static:")) { return true; }
+      if (op == "object address") { return true; }
+      if (op == "local") {
+        let binding = scope.declaration(value);
+        if (binding < 0) { return false; }
+        let annotation = nodes[binding].left;
+        if (annotation >= 0) {
+          if (syntax.word(nodes, annotation) == "Observable") { return false; }
+        }
+      } else { if (op != "load") { return false; } }
+      value = out[value].left;
+    }
     return false;
   }
 

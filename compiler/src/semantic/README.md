@@ -268,6 +268,14 @@ Each importing file still controls which names are visible.
 
 ## di
 
+Before evaluating the entry, [DependencyPolicy](di/dependency-policy.nx)
+checks constructor edges against direct `allowDependencies` calls in
+`compose(ClassRef)`. Diagnostics identify the dependency path and the
+decorator that restricts it. For a literal entry result,
+[ObjectMethods.checkInjected](body/object-methods.nx) checks the methods
+of directly injected classes even when the entry makes no calls. Its
+temporary instructions stay separate from the entry result.
+
 Resolve constructor-injected methods and match the entry interceptor to an error overload.
 For HTTP and database entries, [Application](application/application.nx) resolves providers and routes in declaration order.
 [ServiceBody](application/service-body.nx) checks handlers and delegates receiver and overload selection to [ServiceCalls](application/service-calls.nx). [Queries](application/queries.nx) resolves SQL projections.
@@ -288,6 +296,16 @@ Validate declarations, initializer fields, collection element types, index bound
 - [ADR 0043](https://github.com/naxus-lang/naxus-docs/blob/main/adr/compiler/0043-collection-value-copy.md)
 
 ## ownership
+
+For suites, [FieldVisibility](body/field-visibility.nx) resolves fields
+of injected receivers against their original declarations.
+[LocalScope](body/local-scope.nx) follows stored references to the borrowed
+slot and checks later reads, including reads on loop back edges.
+[ObserverCall](body/concurrency/observer-call.nx) checks whether a receiver
+can publish through its declared type. Run
+`python3 -B compiler/scripts/bootstrap/test-generation.py "$DEST"` to
+check the [saved files and overlays](../../scripts/bootstrap/semantic_diagnostics.py)
+with generator tracing enabled.
 
 Check private fields, receiver borrows, moved locals and native handle initialization. For returned objects, follow `ObjectMethods.read`, `MemberTable.transferable` and `CleanupEmitter.dropObject`.
 

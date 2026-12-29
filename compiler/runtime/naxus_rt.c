@@ -10,6 +10,9 @@
 
 #include "naxus_text_search.h"
 
+// Emit the single out-of-line definition for both archive members.
+extern int nx_text_matches_at(const NaxusString *, size_t, const NaxusString *);
+
 // Keep the original single-source link contract for manual clang users.
 #ifndef NX_CORE_ONLY
 #include "naxus_console.c"

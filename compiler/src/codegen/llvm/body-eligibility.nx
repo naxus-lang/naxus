@@ -60,8 +60,9 @@ class BodyEligibility {
     if (parameter == false) {
       if (source.startsWith("literal:") == false) { return false; }
     }
+    let limit = 192;
     for (let n = slot + 1; n < values.length(); n = n + 1) {
-      if (n - slot > 192) { return false; }
+      if (n - slot > limit) { return false; }
       let v = values[n];
       if (v.left == slot) { if (v.op != "load") { return false; } }
       if (v.right == slot) { return false; }
@@ -70,6 +71,9 @@ class BodyEligibility {
         if (this.leafTextStep(v.op) == false) {
           if (source != "parameter") { return false; }
           if (this.scalarStep(values, v) == false) { return false; }
+          // Bounded byte readers can validate a whole UTF-8 scalar in
+          // one leaf. Continue checking every step through the finish.
+          if (v.op == "native:nx_text_byte") { limit = 512; }
         }
       }
     }

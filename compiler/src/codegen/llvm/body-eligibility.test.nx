@@ -21,6 +21,24 @@ class BodyEligibilityTest {
     Expect.equal(this.eligibility.borrowedText(values, 1), false);
   }
 
+  @Test("a longer byte reader still rejects an escaping parameter")
+  byteReader() {
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "parameter", typeName: "string", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "local", typeName: "string", left: 0, right: -1, binary: BinaryOp.None });
+    for (let i = 0; i < 240; i = i + 1) {
+      values.add(new CheckedValue { op: "load", typeName: "string", left: 1, right: -1, binary: BinaryOp.None });
+    }
+    Expect.equal(this.eligibility.borrowedText(values, 1), false);
+    values[3] = new CheckedValue { op: "native:nx_text_byte", typeName: "int", left: 2, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.eligibility.borrowedText(values, 1), true);
+    values[230] = new CheckedValue { op: "address", typeName: "int", left: 1, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.eligibility.borrowedText(values, 1), false);
+    values[230] = values[2];
+    for (let j = 0; j < 273; j = j + 1) { values.add(values[2]); }
+    Expect.equal(this.eligibility.borrowedText(values, 1), false);
+  }
+
   @Test("borrowed text permits leaf reads and excludes writes and calls")
   leaf() {
     Expect.equal(this.eligibility.leafTextStep("load"), true);

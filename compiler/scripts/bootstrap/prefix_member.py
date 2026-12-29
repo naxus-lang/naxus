@@ -39,7 +39,7 @@ def candidate(compiler, work, packages):
     assert "@naxus_string_starts_with" not in ir
     body = ir.split(header)[1].split("define ")[0]
     callees = set(re.findall(r'call [^ ]+ @([^ (]+)\(', body))
-    assert callees == {"nx_text_byte", "naxus_string_code_point_at", "llvm.trap"}, callees
+    assert callees == {"nx_text_byte", "llvm.trap"}, callees
     assert body.count("call ") == len(re.findall(r'call [^ ]+ @[^ (]+\(', body))
     assert not re.search(r'label %(oom|propagate|bounds)\b', body.split("propagate:")[0])
     assert ir.count("define internal i64 @nx_text_byte(") == 1

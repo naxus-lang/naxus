@@ -1,43 +1,100 @@
 import { nx_text_byte } from './text-ffi.nx';
 
-// The internal result is 0 or 1. Both arguments stay with the caller.
 class StringPrefix {
   matches(text: string, prefix: string): int {
-    let slow = false;
+    let b = nx_text_byte(prefix, 0);
+    if (b < 0) { return 1; }
     let i = 0;
-    for (; slow == false; i = i + 1) {
-      let expected = nx_text_byte(prefix, i);
-      if (expected < 0) {
-        if (i == 0) { return 1; }
-        // A truncated prefix can end inside a valid scalar of text.
-        let next = nx_text_byte(text, i);
-        if (next < 128) { return 1; }
-        if (next >= 192) { return 1; }
-        slow = true;
+    if (b < 128) {
+      if (nx_text_byte(text, 0) != b) { return 0; }
+      b = nx_text_byte(prefix, 1);
+      i = 1;
+    }
+    // Run through ASCII with a shared offset. The first non-ASCII byte
+    // starts at a known boundary, even if the source is malformed.
+    for (; b < 128; b = nx_text_byte(prefix, i)) {
+      if (b < 0) { return 1; }
+      if (nx_text_byte(text, i) != b) { return 0; }
+      i = i + 1;
+    }
+
+    // For well-formed scalars the encoding is unique. Only U+FFFD
+    // requires decoding the other side, which may advance by one or three.
+    let j = i;
+    let key = true;
+    for (; i >= 0; ) {
+      let lead = 0;
+      if (key) {
+        lead = nx_text_byte(prefix, i);
+        if (lead < 0) { return 1; }
       } else {
-        let actual = nx_text_byte(text, i);
-        if (expected != actual) {
-          // Only reject ASCII at a known boundary. A shared lead byte
-          // can itself become U+FFFD on just one side.
-          if (i == 0) {
-            if (expected < 128) { return 0; }
-            if (actual < 128) { return 0; }
-          } else {
-            if (nx_text_byte(prefix, i - 1) < 128) {
-              if (expected < 128) { return 0; }
-              if (actual < 128) { return 0; }
+        lead = nx_text_byte(text, j);
+        if (lead < 128) { return 0; }
+      }
+      if (lead < 128) {
+        if (nx_text_byte(text, j) != lead) { return 0; }
+        i = i + 1;
+        j = j + 1;
+      } else {
+        let width = 1;
+        let second = 0;
+        let third = 0;
+        let fourth = 0;
+        if (lead >= 194) {
+          if (lead <= 244) {
+            if (key) {
+              second = nx_text_byte(prefix, i + 1);
+              third = nx_text_byte(prefix, i + 2);
+              fourth = nx_text_byte(prefix, i + 3);
+            } else {
+              second = nx_text_byte(text, j + 1);
+              third = nx_text_byte(text, j + 2);
+              fourth = nx_text_byte(text, j + 3);
             }
+            width = 2;
+            if (lead >= 224) {
+              width = 3;
+              if (lead >= 240) {
+                width = 4;
+                if (fourth < 128) { width = 1; }
+                if (fourth > 191) { width = 1; }
+              }
+              if (third < 128) { width = 1; }
+              if (third > 191) { width = 1; }
+              // Exclude overlong encodings, surrogates and values > U+10FFFF.
+              if (lead == 224) { if (second < 160) { width = 1; } }
+              if (lead == 237) { if (second >= 160) { width = 1; } }
+              if (lead == 240) { if (second < 144) { width = 1; } }
+              if (lead == 244) { if (second >= 144) { width = 1; } }
+            }
+            if (second < 128) { width = 1; }
+            if (second > 191) { width = 1; }
           }
-          slow = true;
+        }
+        let replacement = width == 1;
+        if (lead == 239) {
+          if (second == 191) { if (third == 189) { replacement = true; } }
+        }
+        if (key) {
+          i = i + width;
+          if (replacement) { key = false; }
+          else {
+            if (nx_text_byte(text, j) != lead) { return 0; }
+            if (nx_text_byte(text, j + 1) != second) { return 0; }
+            if (width >= 3) {
+              if (nx_text_byte(text, j + 2) != third) { return 0; }
+            }
+            if (width == 4) {
+              if (nx_text_byte(text, j + 3) != fourth) { return 0; }
+            }
+            j = j + width;
+          }
+        } else {
+          if (replacement == false) { return 0; }
+          j = j + width;
+          key = true;
         }
       }
-    }
-    // Different bytes can denote the same replacement scalar. The two
-    // independent cursors advance by one byte per malformed input byte.
-    for (let j = 0; j >= 0; j = j + 1) {
-      let scalar = prefix.codePointAt(j);
-      if (scalar < 0) { return 1; }
-      if (text.codePointAt(j) != scalar) { return 0; }
     }
     return 1;
   }

@@ -25,9 +25,31 @@ static void check_bytes(void) {
     }
 }
 
+// A malformed byte can match three bytes on the other side. Exercise
+// both offset directions and every limit on the second byte of a scalar.
+static void check_boundaries(void) {
+    char a[] = "\xffz\xf0\x90\x80\x80X";
+    char b[] = "�z\xf0\x90\x80\x80X";
+    NaxusString text = {a, sizeof a - 1}, key = {b, sizeof b - 1};
+    for (int x = 128; x < 256; ++x) {
+        a[2] = b[4] = (char)x;
+        for (int y = 0; y < 256; ++y) {
+            a[3] = b[5] = (char)y;
+            // The other two bytes are continuations. A truncated key
+            // can end here only if neither lead decodes a longer scalar.
+            for (size_t n = 1; n <= 4; ++n) {
+                NaxusString left = {a, 2 + n}, right = {b, 4 + n};
+                assert(prefix_probe(&text, &right) == (naxus_string_index_of(&text, &right) == 0));
+                assert(prefix_probe(&key, &left) == (naxus_string_index_of(&key, &left) == 0));
+            }
+        }
+    }
+}
+
 __attribute__((constructor)) static void check_prefix(void) {
     int before = live;
     check_bytes();
+    check_boundaries();
     assert(!prefix_probe(NULL, VIEW("")));
     assert(!prefix_probe(VIEW("x"), NULL));
     assert(prefix_probe(VIEW("A\0B"), VIEW("A\0")));
@@ -49,5 +71,9 @@ __attribute__((constructor)) static void check_prefix(void) {
     assert(prefix_probe(&text, &key));
     b[sizeof b - 1] = 'y';
     assert(!prefix_probe(&text, &key));
+    // Crossing an ASCII run must leave the two cursors independent.
+    memcpy(a + sizeof a - 3, "\xffzy", 3);
+    memcpy(b + sizeof b - 3, "�", 3);
+    assert(prefix_probe(&text, &key));
     assert(live == before);
 }

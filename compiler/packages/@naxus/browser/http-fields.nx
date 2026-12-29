@@ -1,0 +1,30 @@
+import { JsonInteger } from '@naxus/json';
+
+// The host owns the row until completion. Replace each numeric token once,
+// including a rejected one, whichever accessor is called first.
+class HttpFields {
+  constructor(private numbers: JsonInteger) {}
+
+  @JsRuntime(nxHttpToken)
+  token(ticket: int, row: int, key: string): string {}
+
+  @JsRuntime(nxHttpRemember)
+  remember(ticket: int, row: int, key: string, accepted: boolean, value: int): void {}
+
+  @JsRuntime(nxHttpKind)
+  kind(ticket: int, row: int, key: string): string {}
+
+  @JsRuntime(nxHttpInt)
+  integer(ticket: int, row: int, key: string): int {}
+
+  resolve(ticket: int, row: int, key: string): void {
+    let token = this.token(ticket, row, key);
+    if (token != "") {
+      let result = this.numbers.readI64(token, 0, token.length());
+      let accepted = result.ok;
+      if (result.value < -9007199254740991) { accepted = false; }
+      if (result.value > 9007199254740991) { accepted = false; }
+      this.remember(ticket, row, key, accepted, result.value);
+    }
+  }
+}

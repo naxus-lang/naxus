@@ -246,7 +246,9 @@ class JsEmitter {
               linked = linked + "nxJsonStrict|";
             }
             let schema = values[v.right].op;
-            line = "const {value:" + name + ",error:e" + id + "}=nxJsonStrict(" + a + "," + schema.substring(12, schema.length()) + ");";
+            let reader = "";
+            if (target >= 0) { reader = ",m" + ids.decimal(live.slot(target)); }
+            line = "const {value:" + name + ",error:e" + id + "}=nxJsonStrict(" + a + "," + schema.substring(12, schema.length()) + reader + ");";
           }
           .Record => {
             let keys = "";

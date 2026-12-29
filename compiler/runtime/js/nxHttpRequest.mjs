@@ -15,7 +15,9 @@ function nxHttpRequest(method, url, body, done, headers) {
       if (this.status < 200n || this.status >= 300n) return null;
       rows = null;
       try {
-        const value = JSON.parse(this.raw);
+        // Count/text-only programs do not link the numeric token reader.
+        const capture = typeof nxHttpNumberSource === "function" ? nxHttpNumberSource : undefined;
+        const value = JSON.parse(this.raw, capture);
         const items = Array.isArray(value) ? value : [value];
         if (items.every(r => r && typeof r === "object" && !Array.isArray(r))) rows = items;
       } catch { /* Malformed JSON retains the HTTP status. */ }

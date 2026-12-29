@@ -255,7 +255,14 @@ class JsChecks {
       if (kind == JsKind.Finish) { instance = false; }
       if (live.has(i)) {
         if (kind == JsKind.Envelope) { if (this.available(live, "nxJsonEnvelope") == false) { return i; } }
-        if (kind == JsKind.Strict) { if (this.available(live, "nxJsonStrict") == false) { return i; } }
+        if (kind == JsKind.Strict) {
+          if (this.available(live, "nxJsonStrict") == false) { return i; }
+          if (this.symbols.integerSlot(values[v.right].op)) {
+            target = live.find(graph, values, this.symbols.integerReader(graph));
+            if (target < 0) { return i; }
+            if (live.has(target) == false) { return i; }
+          }
+        }
         if (kind == JsKind.Record) { if (this.available(live, "nxJsonRecord") == false) { return i; } }
         if (v.op == "js:nxHttpWrite") { if (this.available(live, "nxHttpRequest") == false) { return i; } }
       }

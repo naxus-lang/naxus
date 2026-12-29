@@ -1,9 +1,9 @@
 // Parse against the declared slots. Do not let JSON.parse collapse duplicate
 // keys or round a number before we know its destination type.
-function nxJsonStrict(source, schema) {
+function nxJsonStrict(source, schema, readInteger) {
   let pos = 0;
   const quoted = /"(?:[^"\\\x00-\x1f]|\\(?:["\\/bfnrt]|u[0-9a-fA-F]{4}))*"/y;
-  const numeric = /-?(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?/y;
+  const numeric = /-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?/y;
   function fail(path) { throw path || "$"; }
   function space() { while (pos < source.length && " \r\n\t".includes(source[pos])) pos++; }
   function take(token) {
@@ -29,21 +29,11 @@ function nxJsonStrict(source, schema) {
     if (!match) fail(path);
     pos = numeric.lastIndex;
     if (raw) return match[0];
-    const fraction = match[2] || "";
-    const digits = (match[1] + fraction).replace(/^0+/, "");
-    if (!digits) return 0n;
-    // Saturate outside the range that any mantissa here could cancel.
-    let exponent = 0;
-    for (const digit of match[3] || "") {
-      if (digit === "+" || digit === "-") continue;
-      exponent = exponent * 10 + digit.charCodeAt(0) - 48;
-      if (exponent > source.length + 19) fail(path);
-    }
-    if (match[3]?.startsWith("-")) exponent = -exponent;
-    const width = digits.length + exponent - fraction.length;
-    if (width < 1 || width > 19 || /[1-9]/.test(digits.slice(width))) fail(path);
-    const value = BigInt(digits.slice(0, width).padEnd(width, "0")) * (match[0][0] === "-" ? -1n : 1n);
-    if (BigInt.asIntN(64, value) !== value) fail(path);
+    // A JSON number contains only ASCII, so these are scalar offsets
+    // within the token, independent of the UTF-16 position in the document.
+    const token = match[0];
+    const [ok, value] = readInteger(token, 0n, BigInt(token.length));
+    if (!ok) fail(path);
     return value;
   }
   function object(path, fields) {

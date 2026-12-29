@@ -1,5 +1,9 @@
+import { HttpFields } from './http-fields.nx';
+
 // Same-origin JSON requests. Response fields live only during done().
 class HttpClient {
+  constructor(private fields: HttpFields) {}
+
   @JsRuntime(nxHttpRequest)
   request(method: string, url: string, body: string, done: JsHandler): int {}
 
@@ -33,11 +37,15 @@ class HttpClient {
   @JsRuntime(nxHttpText)
   text(ticket: int, row: int, key: string): string {}
 
-  @JsRuntime(nxHttpInt)
-  integer(ticket: int, row: int, key: string): int {}
+  integer(ticket: int, row: int, key: string): int {
+    this.fields.resolve(ticket, row, key);
+    return this.fields.integer(ticket, row, key);
+  }
 
-  @JsRuntime(nxHttpKind)
-  kind(ticket: int, row: int, key: string): string {}
+  kind(ticket: int, row: int, key: string): string {
+    this.fields.resolve(ticket, row, key);
+    return this.fields.kind(ticket, row, key);
+  }
 
   @JsRuntime(nxHttpQuote)
   quote(value: string): string {}

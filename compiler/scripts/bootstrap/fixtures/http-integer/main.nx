@@ -1,0 +1,54 @@
+import { JsonInteger } from './json-integer.nx';
+import { Browser } from '@naxus/browser/browser';
+import { HttpClient } from '@naxus/browser/http-client';
+import { Amount } from './amount.nx';
+
+class App {
+  private ticket: int;
+
+  constructor(private browser: Browser, private http: HttpClient, private local: JsonInteger) {}
+
+  request(): void {
+    this.ticket = this.http.request("GET", "/rows", "", this.done);
+  }
+
+  inspect(): void {
+    let t = this.ticket;
+    console.log(this.http.status(t));
+    console.log(this.http.count(t));
+    console.log(this.http.body(t));
+    console.log(this.http.kind(t, 0, "version"));
+    console.log(this.http.integer(t, 0, "version"));
+  }
+
+  done(): void {
+    let t = this.ticket;
+    let text = this.http.body(t);
+    console.log(this.http.status(t));
+    console.log(text);
+    let count = this.http.count(t);
+    console.log(count);
+    if (count > 1) {
+      console.log(this.http.integer(t, 0, "version"));
+      console.log(this.http.kind(t, 0, "version"));
+      console.log(this.http.text(t, 0, "name"));
+    }
+    let amount = Json.decodeStrict<Amount>(text);
+    if (Json.peekDecodeOk()) { console.log(amount.version); }
+    else { console.log("invalid"); }
+    let row = 0;
+    if (count > 1) { row = 1; }
+    console.log(this.http.kind(t, row, "version"));
+    console.log(this.http.kind(t, row, "version"));
+    console.log(this.http.integer(t, row, "version"));
+    console.log(this.http.integer(t, row, "version"));
+  }
+
+  run() {
+    // The local declaration must not replace the implicit SDK dependency.
+    if (this.local.readI64("9", 0, 1) != 17) { return 1.0; }
+    this.browser.onClick("send", this.request);
+    this.browser.onClick("inspect", this.inspect);
+    return 0.0;
+  }
+}

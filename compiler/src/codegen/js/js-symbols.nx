@@ -6,6 +6,16 @@ import { NativeBindings } from '../../semantic/body/native-bindings.nx';
 class JsSymbols {
   constructor(private types: NativeBindings) {}
 
+  // Only a typed integer slot needs the SDK reader. Names and raw
+  // JsonParams numbers do not create a dependency on integer conversion.
+  integerSlot(schema: string): boolean { return schema.contains(',"int",'); }
+
+  integerReader(g: SourceGraph): string {
+    let file = g.completedInput("@naxus/json/JsonInteger");
+    if (file < 0) { return ""; }
+    return "method:" + g.symbol(file, "JsonInteger") + ".readI64$.string.int.int";
+  }
+
   owner(plan: ViewPlan, op: string): int {
     if (plan.entry() < 0) { return -1; }
     let start = 7;

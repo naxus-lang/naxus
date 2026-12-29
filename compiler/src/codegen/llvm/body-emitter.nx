@@ -136,6 +136,8 @@ class BodyEmitter {
     let comparison = false;
     let returnedText = false;
     let textRuntime = false;
+    let textPrefix = false;
+    let byteLoad = false;
     let textBytes = false;
     let textCharAt = false;
     let textFields = false;
@@ -570,6 +572,9 @@ class BodyEmitter {
           let status = "%status" + id + " = alloca i32 ";
           frame.reserve(slotParts, methodStart, status);
         }
+        if (op == "native:nx_text_byte") { byteLoad = true; }
+        if (op == "text:starts_with") { textPrefix = true; }
+        if (op == "loopRead:text:starts_with") { textPrefix = true; }
         if (op.startsWith("loopRead:text:")) { textRuntime = true; }
         if (op.startsWith("text:")) {
           textRuntime = true;
@@ -702,6 +707,8 @@ class BodyEmitter {
     let ordered = new List<string> {};
     if (batchOutput.publish(pending, methods, ordered, workers, timed) == false) { return ""; }
     if (textRuntime) { returnedText = true; header = header + this.runtime.textRuntime(textBytes, textCharAt); }
+    if (textPrefix) { header = header + "declare i64 @naxus_string_starts_with(ptr, ptr) "; }
+    if (byteLoad) { header = header + this.runtime.byteLoad(); }
     if (threads) {
       header = header + this.instructions.threadRuntime(batch);
       frame.entrySlot("%thread.state = alloca [5 x i64] store [5 x i64] zeroinitializer, ptr %thread.state ");

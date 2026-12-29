@@ -6,6 +6,21 @@ import { LiteralQueries } from './literal-queries.nx';
 class LiteralQueriesTest {
   constructor(private queries: LiteralQueries) {}
 
+  @Test("fold prefixes by scalar without normalization or runtime operands")
+  prefix() {
+    let ops = new List<CheckedValue> {};
+    ops.add(new CheckedValue { op: "literal:日𐐀a", typeName: "string", left: -1, right: -1, binary: BinaryOp.None });
+    ops.add(new CheckedValue { op: "literal:日𐐀", typeName: "string", left: -1, right: -1, binary: BinaryOp.None });
+    let query = new CheckedValue { op: "text:starts_with", typeName: "boolean", left: 0, right: 1, binary: BinaryOp.None };
+    Expect.equal(this.queries.query(ops, query), "true");
+    ops[1] = new CheckedValue { op: "literal:日𐐁", typeName: "string", left: -1, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.queries.query(ops, query), "false");
+    ops[1] = new CheckedValue { op: "literal:", typeName: "string", left: -1, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.queries.query(ops, query), "true");
+    ops[1] = new CheckedValue { op: "parameter", typeName: "string", left: -1, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.queries.query(ops, query), "");
+  }
+
   @Test("a literal byte count and a single scalar use different units")
   characters() {
     let ops = new List<CheckedValue> {};

@@ -44,6 +44,8 @@ class NativeReachability {
     // unchanged unless the unit can reference an external implementation.
     for (let i = 0; i < values.length(); i = i + 1) {
       if (values[i].op.startsWith("library:")) { return true; }
+      if (values[i].op == "text:starts_with") { return true; }
+      if (values[i].op == "loopRead:text:starts_with") { return true; }
       if (values[i].op.startsWith("link-source:")) { return true; }
     }
     return false;

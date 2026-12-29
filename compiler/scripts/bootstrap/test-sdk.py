@@ -26,7 +26,7 @@ def digest(file):
 def build_archives(sdk):
     # Keep object boundaries so ld can select the members used by the IR.
     # Both archives come from this SDK's verified runtime snapshot.
-    groups = {"core": ("rt.c", "list.c", "map.c", "json.c"),
+    groups = {"core": ("rt_native.c", "legacy_prefix.c", "list.c", "map.c", "json.c"),
               "host": ("io.c", "process.c", "path.c", "bootstrap.c"),
               "tasks": ("tasks.c", "switch.S", "reactive.c", "observers.c")}
     with TemporaryDirectory(prefix="naxus-archives-") as d:
@@ -39,8 +39,11 @@ def build_archives(sdk):
                                     sdk / "runtime" / ("naxus_" + unit), "-o", obj], check=True)
                     objects.append(obj)
                 archive = sdk / "lib" / f"libnaxus_{group}{suffix}.a"
-                subprocess.run(["/usr/bin/ar", "rcs", archive, *objects], check=True,
+                # Replacing named members alone would retain stale seed objects.
+                fresh = Path(d) / archive.name
+                subprocess.run(["/usr/bin/ar", "rcs", fresh, *objects], check=True,
                                env={**os.environ, "ZERO_AR_DATE": "1"})
+                shutil.move(fresh, archive)
 
 
 def build_editor(work, sdk):

@@ -24,4 +24,5 @@ enum NativeFeature {
   Files;
   Desktop;
   Events;
+  TextPrefix;
 }

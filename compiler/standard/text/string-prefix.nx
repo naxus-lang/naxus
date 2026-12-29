@@ -1,0 +1,44 @@
+import { nx_text_byte } from './text-ffi.nx';
+
+// The internal result is 0 or 1. Both arguments stay with the caller.
+class StringPrefix {
+  matches(text: string, prefix: string): int {
+    let slow = false;
+    let i = 0;
+    for (; slow == false; i = i + 1) {
+      let expected = nx_text_byte(prefix, i);
+      if (expected < 0) {
+        if (i == 0) { return 1; }
+        // A truncated prefix can end inside a valid scalar of text.
+        let next = nx_text_byte(text, i);
+        if (next < 128) { return 1; }
+        if (next >= 192) { return 1; }
+        slow = true;
+      } else {
+        let actual = nx_text_byte(text, i);
+        if (expected != actual) {
+          // Only reject ASCII at a known boundary. A shared lead byte
+          // can itself become U+FFFD on just one side.
+          if (i == 0) {
+            if (expected < 128) { return 0; }
+            if (actual < 128) { return 0; }
+          } else {
+            if (nx_text_byte(prefix, i - 1) < 128) {
+              if (expected < 128) { return 0; }
+              if (actual < 128) { return 0; }
+            }
+          }
+          slow = true;
+        }
+      }
+    }
+    // Different bytes can denote the same replacement scalar. The two
+    // independent cursors advance by one byte per malformed input byte.
+    for (let j = 0; j >= 0; j = j + 1) {
+      let scalar = prefix.codePointAt(j);
+      if (scalar < 0) { return 1; }
+      if (text.codePointAt(j) != scalar) { return 0; }
+    }
+    return 1;
+  }
+}

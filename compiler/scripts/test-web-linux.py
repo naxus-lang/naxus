@@ -17,7 +17,8 @@ with TemporaryDirectory() as tmp:
         'tar xf -',
     ]
     files = set(Path('runtime').glob('*.h'))
-    files.update(map(Path, ['runtime/naxus_rt.c', 'scripts/test-web.py', 'scripts/test-web-pg.py',
+    files.update(map(Path, ['runtime/naxus_rt.c', 'runtime/naxus_legacy_prefix.c',
+                            'scripts/test-web.py', 'scripts/test-web-pg.py',
                             'scripts/test-web-tls.py']))
     with tarfile.open(archive, 'w') as tar:
         tls = runpy.run_path('scripts/test-web-tls.py')

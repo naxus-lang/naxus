@@ -6,6 +6,21 @@ import { BodyEligibility } from './body-eligibility.nx';
 class BodyEligibilityTest {
   constructor(private eligibility: BodyEligibility) {}
 
+  @Test("scalar counters do not transfer borrowed input ownership")
+  scalarCounter() {
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { op: "parameter", typeName: "string", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "local", typeName: "string", left: 0, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "local", typeName: "int", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "loop", typeName: "void", left: -1, right: -1, binary: BinaryOp.None });
+    values.add(new CheckedValue { op: "store", typeName: "void", left: 2, right: 2, binary: BinaryOp.None });
+    Expect.equal(this.eligibility.borrowedText(values, 1), true);
+    values[4] = new CheckedValue { op: "store", typeName: "void", left: 1, right: 0, binary: BinaryOp.None };
+    Expect.equal(this.eligibility.borrowedText(values, 1), false);
+    values[4] = new CheckedValue { op: "invoke:App.mutate", typeName: "void", left: -1, right: -1, binary: BinaryOp.None };
+    Expect.equal(this.eligibility.borrowedText(values, 1), false);
+  }
+
   @Test("borrowed text permits leaf reads and excludes writes and calls")
   leaf() {
     Expect.equal(this.eligibility.leafTextStep("load"), true);

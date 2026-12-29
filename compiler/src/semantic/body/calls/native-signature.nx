@@ -23,6 +23,7 @@ object NativeSignature {
   }
 
   value(name: string): boolean {
+    if (name == "nx_text_byte") { return this.define("string/int", "int"); }
     if (name == "nx_bootstrap_emit") { return this.define("string/string/string/string/int", "int"); }
     if (name == "nx_test_hits") { return this.define("int", "int"); }
     if (name == "nx_test_status") { return this.define("", "double"); }

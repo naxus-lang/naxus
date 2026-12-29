@@ -7,6 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from instrument import instrument
+from prefix import test as test_prefix
 
 ROOT = Path(__file__).resolve().parents[2]
 PROFILES = (("debug", ()), ("release", ("--release",)))
@@ -160,3 +161,4 @@ if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         for target in ("native", "js"):
             verify(sdk / "bin/naxus", Path(tmp).resolve() / target, target)
+        test_prefix(sdk, Path(tmp).resolve())

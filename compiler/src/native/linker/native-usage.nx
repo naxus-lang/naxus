@@ -27,6 +27,8 @@ object NativeUsage {
     if (seen == false) { this.packages.add(name); }
   }
 
+  hasPackages(): boolean { return this.packages.length() > 0; }
+
   links(): List<string> {
     let names = new List<string> {};
     for (let i = 0; i < this.packages.length(); i = i + 1) { names.add(this.packages[i]); }

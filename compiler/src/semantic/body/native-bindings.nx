@@ -350,6 +350,7 @@ class NativeBindings {
     let process = -1;
     let path = -1;
     let tests = -1;
+    let bytes = -1;
     let backend = -1;
     for (let i = graph.firstImport(file); i >= 0; i = graph.nextImport(i)) {
       let edge = graph.edge(i);
@@ -359,12 +360,17 @@ class NativeBindings {
       }
       let sourcePath = graph.path(edge.target);
       if (sourcePath.endsWith("-ffi.nx")) {
+        if (sourcePath.endsWith("/@naxus/text/text-ffi.nx")) { bytes = edge.target; }
         if (sourcePath.endsWith("/@naxus/test/test-ffi.nx")) { tests = edge.target; }
         if (sourcePath.endsWith("/native/bootstrap-ffi.nx")) { backend = edge.target; }
         if (sourcePath.endsWith("/@naxus/path/path-ffi.nx")) { path = edge.target; }
         if (sourcePath.endsWith("/@naxus/process/process-ffi.nx")) { process = edge.target; }
         if (sourcePath.endsWith("/@naxus/io/io-ffi.nx")) { target = edge.target; }
       }
+    }
+    if (bytes >= 0) {
+      if (graph.path(file).endsWith("/@naxus/text/string-prefix.nx") == false) { return false; }
+      if (this.inspect(graph, file, bytes, members, false) == false) { return false; }
     }
     if (tests >= 0) {
       if (this.inspect(graph, file, tests, members, false) == false) { return false; }

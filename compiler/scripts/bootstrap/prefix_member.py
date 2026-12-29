@@ -1,0 +1,62 @@
+"""Build an alternative core archive member using the normal checked standard library."""
+import re
+import subprocess
+
+IMPL = "StringPrefix.matches$.string.string"
+ABI = "naxus_string_starts_with"
+DRIVER = """import { StringPrefix } from '@naxus/text/string-prefix';
+class App {
+  constructor(private prefix: StringPrefix) {}
+  run() {
+    if (this.prefix.matches("日", "日") == 1) { return 0.0; }
+    return 1.0;
+  }
+}"""
+# Only the signature, null precondition and the normal hidden arguments are
+# adapted. No string data is decoded in the test harness.
+BRIDGE = """define i64 @naxus_string_starts_with(ptr %text, ptr %key) {
+  %a = icmp eq ptr %text, null
+  %b = icmp eq ptr %key, null
+  %missing = or i1 %a, %b
+  br i1 %missing, label %absent, label %compare
+absent:
+  ret i64 0
+compare:
+  %r = call i64 @StringPrefix.matches$.string.string(ptr null, ptr %text, ptr %key, ptr null)
+  ret i64 %r
+}
+"""
+
+
+def candidate(compiler, work, packages):
+    main = work / "main.nx"
+    main.write_text(DRIVER)
+    probe = work / "verified.ll"
+    subprocess.run([compiler, "compile", main, packages, probe], cwd=work, check=True)
+    ir = probe.read_text()
+    header = "define internal i64 @" + IMPL + "("
+    assert ir.count(header) == 1
+    assert "@naxus_string_starts_with" not in ir
+    body = ir.split(header)[1].split("define ")[0]
+    callees = set(re.findall(r'call [^ ]+ @([^ (]+)\(', body))
+    assert callees == {"nx_text_byte", "naxus_string_code_point_at", "llvm.trap"}, callees
+    assert body.count("call ") == len(re.findall(r'call [^ ]+ @[^ (]+\(', body))
+    assert not re.search(r'label %(oom|propagate|bounds)\b', body.split("propagate:")[0])
+    assert ir.count("define internal i64 @nx_text_byte(") == 1
+    byte_load = ir.split("define internal i64 @nx_text_byte(")[1].split("define ")[0]
+    assert "call " not in byte_load and "invoke " not in byte_load
+    assert ir.count("define i32 @main(") == 1
+    member = work / "prefix.ll"
+    member.write_text(ir.replace("define i32 @main(", "define internal i32 @main(") + "\n" + BRIDGE)
+    return member
+
+
+def replace(sdk, work, member):
+    for suffix, opt in (("_debug", "-O0"), ("", "-O2")):
+        archive = sdk / "lib" / ("libnaxus_core" + suffix + ".a")
+        obj = work / "legacy_prefix.o"
+        subprocess.run(["/usr/bin/clang", "-Wno-override-module", opt, "-c", member, "-o", obj], check=True)
+        subprocess.run(["/usr/bin/ar", "rcs", archive, obj], check=True)
+        table = subprocess.check_output(["nm", "-g", archive], text=True)
+        assert table.count(" T _" + ABI + "\n") == 1
+        assert " T _main\n" not in table

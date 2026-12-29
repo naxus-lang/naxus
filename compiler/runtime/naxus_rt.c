@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#include "naxus_string.h"
+#include "naxus_text_search.h"
 
 // Keep the original single-source link contract for manual clang users.
 #ifndef NX_CORE_ONLY
@@ -270,7 +270,7 @@ long long naxus_string_length(const NaxusString *s, size_t *cursor) {
 
 // All offsets below refer to the original bytes. Invalid bytes each stand for
 // one replacement scalar, even if several occur consecutively.
-static unsigned next_scalar(const NaxusString *s, size_t *offset) {
+unsigned nx_text_next_scalar(const NaxusString *s, size_t *offset) {
     const unsigned char *p = (const unsigned char *)s->data + *offset;
     size_t w = scalar_width(p, s->len - *offset);
     *offset += w ? w : 1;
@@ -342,7 +342,7 @@ long long naxus_string_code_point_at(const NaxusString *s, long long index, size
     long long pos = seek_boundary(s, index, 0, cursor);
     if (pos < 0 || (size_t)pos == s->len) return -1;
     size_t off = (size_t)pos;
-    return next_scalar(s, &off);
+    return nx_text_next_scalar(s, &off);
 }
 
 NaxusString *naxus_string_char_at(const NaxusString *s, long long index, size_t *cursor) {
@@ -394,22 +394,10 @@ NaxusString *naxus_string_substring(const NaxusString *s, long long start, long 
     return out;
 }
 
-static int matches_at(const NaxusString *s, size_t off, const NaxusString *needle) {
-    size_t j = 0;
-    while (j < needle->len) {
-        if (off == s->len || next_scalar(s, &off) != next_scalar(needle, &j)) return 0;
-    }
-    return 1;
-}
-
-long long naxus_string_starts_with(const NaxusString *s, const NaxusString *needle) {
-    if (!s || !needle) return 0;
-    if (!needle->len) return 1;
-    if (!s->len) return 0;
-    // Unequal leading ASCII bytes cannot match a replacement scalar.
-    if ((unsigned char)needle->data[0] < 0x80 && needle->data[0] != s->data[0]) return 0;
-    return matches_at(s, 0, needle);
-}
+// Legacy Rust and bootstrap compilers still link the original single file.
+#ifndef NX_STANDARD_TEXT
+#include "naxus_legacy_prefix.c"
+#endif
 
 // Step back at most four bytes. A candidate must end exactly at the old
 // boundary, otherwise the last byte is a standalone replacement scalar.
@@ -418,7 +406,7 @@ static unsigned previous_scalar(const NaxusString *s, size_t *end) {
     const unsigned char *p = (const unsigned char *)s->data;
     while (start && *end - start < 4 && (p[start] & 0xc0) == 0x80) start--;
     size_t off = start;
-    unsigned cp = next_scalar(s, &off);
+    unsigned cp = nx_text_next_scalar(s, &off);
     if (off != *end) {
         (*end)--;
         return 0xfffd;
@@ -447,14 +435,14 @@ long long naxus_string_index_of(const NaxusString *s, const NaxusString *needle)
     while (j < needle->len) {
         if (right == s->len) return -1;
         if (j) power *= base;
-        expected = expected * base + next_scalar(needle, &j);
-        actual = actual * base + next_scalar(s, &right);
+        expected = expected * base + nx_text_next_scalar(needle, &j);
+        actual = actual * base + nx_text_next_scalar(s, &right);
     }
     for (long long i = 0;; i++) {
-        if (actual == expected && matches_at(s, left, needle)) return i;
+        if (actual == expected && nx_text_matches_at(s, left, needle)) return i;
         if (right == s->len) return -1;
-        actual -= power * next_scalar(s, &left);
-        actual = actual * base + next_scalar(s, &right);
+        actual -= power * nx_text_next_scalar(s, &left);
+        actual = actual * base + nx_text_next_scalar(s, &right);
     }
 }
 

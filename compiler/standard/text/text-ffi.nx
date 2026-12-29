@@ -1,0 +1,2 @@
+// Read a borrowed byte, or -1 outside the view. No pointer escapes.
+extern function nx_text_byte(text: string, offset: int): int;

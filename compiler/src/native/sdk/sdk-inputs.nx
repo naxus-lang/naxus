@@ -34,7 +34,15 @@ class SdkInputs {
     let core = this.archive(root, "core", level);
     if (core != "") { plan.add(NativeInputKind.Archive, core); }
     else {
-      plan.add(NativeInputKind.Source, runtime + "rt.c");
+      // Older module receipts only record core-1. Keep the complete
+      // source unit for those links and for SDKs predating the split.
+      let source = runtime + "rt.c";
+      if (use.has(NativeFeature.TextPrefix) == false) {
+        if (use.hasPackages() == false) {
+          if (this.host.exists(runtime + "rt_native.c")) { source = runtime + "rt_native.c"; }
+        }
+      }
+      plan.add(NativeInputKind.Source, source);
       if (this.either(app, use.has(NativeFeature.Lists))) { plan.add(NativeInputKind.Source, runtime + "list.c"); }
     }
     let io = use.has(NativeFeature.Io);

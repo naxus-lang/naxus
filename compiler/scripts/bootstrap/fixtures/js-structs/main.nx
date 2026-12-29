@@ -1,0 +1,59 @@
+import { Result } from './result.nx';
+import { Reading } from './reading.nx';
+import { Limits } from './limits.nx';
+
+class App {
+  make(n: i64): Result {
+    return new Result { ok: true, value: n };
+  }
+
+  read(success: boolean, n: int): Reading {
+    if (success) { return new Reading { valid: true, amount: n }; }
+    let failed = new Reading { amount: 0, valid: false };
+    return failed;
+  }
+
+  show(item: Reading): void {
+    if (item.valid) { console.log("ok"); } else { console.log("failed"); }
+    console.log(item.amount);
+  }
+
+  change(item: Result): Result {
+    item.value = item.value + 1;
+    return item;
+  }
+
+  limits(): Limits {
+    return new Limits { label: "limits", ratio: 2.5, total: 18446744073709551615,
+                        high: 4294967295, low: -2147483648, tag: 255 };
+  }
+
+  run() {
+    let first = this.make(9007199254740993);
+    let zero = this.read(true, 0);
+    let failed = this.read(false, 42);
+    let negative = this.read(true, -17);
+    let low = this.make(-9223372036854775808);
+    let high = this.make(9223372036854775807);
+    let saved = first;
+    let changed = this.change(first);
+    first.ok = false;
+    first.value = 0;
+    if (saved.ok) { console.log(saved.value); }
+    if (changed.ok) { console.log(changed.value); }
+    if (first.ok == false) { console.log(first.value); }
+    this.show(zero);
+    this.show(failed);
+    this.show(negative);
+    if (low.ok) { console.log(low.value); }
+    if (high.ok) { console.log(high.value); }
+    let bounds = this.limits();
+    console.log(bounds.label);
+    console.log(bounds.tag);
+    console.log(bounds.low);
+    console.log(bounds.high);
+    console.log(bounds.total);
+    console.log(bounds.ratio);
+    return 0.0;
+  }
+}

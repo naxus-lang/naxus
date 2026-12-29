@@ -35,7 +35,7 @@ class JsChecks {
     }
     if (op.length() == 7) { return false; }
     for (let i = 7; i < op.length(); i = i + 1) {
-      if ("bids".contains(op.substring(i, i + 1)) == false) { return false; }
+      if ("bidscw".contains(op.substring(i, i + 1)) == false) { return false; }
     }
     return true;
   }
@@ -70,7 +70,7 @@ class JsChecks {
     return false;
   }
 
-  operation(values: List<CheckedValue>, i: int, events: string, rows: string, mounted: boolean, instance: boolean): JsKind {
+  operation(values: List<CheckedValue>, i: int, events: string, rows: string, scalarRows: string, mounted: boolean, instance: boolean): JsKind {
     let v = values[i];
     let op = v.op;
     if (op == "self") { return JsKind.Metadata; }
@@ -131,6 +131,14 @@ class JsChecks {
     if (op == "load") { return JsKind.Load; }
     if (op == "row") { return JsKind.Row; }
     if (op == "field slot") { return JsKind.Field; }
+    if (op.startsWith("fieldptr:")) {
+      // Only a local scalar row can be replaced without updating an owner.
+      let base = values[v.left];
+      if (base.op != "local") { return JsKind.Invalid; }
+      if (this.types.scalar(v.typeName) == false) { return JsKind.Invalid; }
+      if (scalarRows.contains("|" + base.typeName + "|")) { return JsKind.LocalField; }
+      return JsKind.Invalid;
+    }
     if (op == "insert") { return JsKind.Insert; }
     if (op == "list") { return JsKind.ListValue; }
     if (op == "json:present") { return JsKind.Present; }
@@ -207,21 +215,23 @@ class JsChecks {
     let events = graph.eventTypes();
     let mounted = plan.entry() >= 0;
     let rows = "|";
+    let scalarRows = "|";
     if (mounted) { rows = this.rows(graph); }
-    else {
-      for (let r = 0; r < values.length(); r = r + 1) {
-        if (this.scalarRow(values[r].op)) { rows = rows + values[r].typeName + "|"; }
+    for (let r = 0; r < values.length(); r = r + 1) {
+      if (this.scalarRow(values[r].op)) { scalarRows = scalarRows + values[r].typeName + "|"; }
+      if (mounted == false) {
         if (values[r].op.startsWith("layout:!")) { rows = rows + values[r].typeName + "|"; }
         // In a standalone JS program there is no component graph to register
         // the checked string rows used by the envelope and its modes.
         if (values[r].op == "json:envelope") { rows = rows + values[values[r].left].typeName + "|"; }
       }
     }
+    if (mounted == false) { rows = rows + scalarRows; }
     let instance = false;
     for (let i = 0; i < limit; i = i + 1) {
       let v = values[i];
       if (this.accepts(v, plan, events, rows, mounted) == false) { return i; }
-      let kind = this.operation(values, i, events, rows, mounted, instance);
+      let kind = this.operation(values, i, events, rows, scalarRows, mounted, instance);
       if (kind == JsKind.Invalid) { return i; }
       let owner = -1;
       let target = -1;

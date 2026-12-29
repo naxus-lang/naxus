@@ -213,6 +213,12 @@ class JsEmitter {
           .Load => { expr = a; }
           .Row => { expr = "[]"; }
           .Field => { name = a; }
+          .LocalField => {
+            // Copies, arguments and returns share the row until a local writes
+            // a field. Its slots are all scalars, so a shallow copy suffices.
+            line = a + "=" + a + ".slice();";
+            name = a + "[" + ids.decimal(v.right) + "]";
+          }
           .Insert => {
             line = a + "[" + ids.decimal(values[v.left].right) + "] = " + b + ";";
             name = a;

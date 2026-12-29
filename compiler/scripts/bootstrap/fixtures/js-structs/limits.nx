@@ -1,0 +1,8 @@
+struct Limits {
+  tag: u8;
+  low: i32;
+  high: u32;
+  total: u64;
+  ratio: double;
+  label: string;
+}

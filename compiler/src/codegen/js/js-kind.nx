@@ -25,6 +25,7 @@ enum JsKind {
   Load;
   Row;
   Field;
+  LocalField;
   Insert;
   ListValue;
   Present;

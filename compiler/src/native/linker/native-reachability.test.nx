@@ -1,0 +1,27 @@
+import { Test, Expect } from '@naxus/test';
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { BinaryOp } from '../../ir/binary-op.nx';
+import { NativeReachability } from './native-reachability.nx';
+
+class NativeReachabilityTest {
+  constructor(private reachability: NativeReachability) {}
+
+  @Test("only live owners retain nested drop and copy helpers")
+  nested() {
+    let values = new List<CheckedValue> {};
+    values.add(new CheckedValue { typeName: "Item", op: "layout:s", binary: BinaryOp.None, left: -1, right: -1 });
+    values.add(new CheckedValue { typeName: "Rows", op: "layout:!LItem;", binary: BinaryOp.None, left: -1, right: -1 });
+    values.add(new CheckedValue { typeName: "Model", op: "owned field:Rows", binary: BinaryOp.None, left: -1, right: -1 });
+    values.add(new CheckedValue { typeName: "UnusedItem", op: "layout:s", binary: BinaryOp.None, left: -1, right: -1 });
+    values.add(new CheckedValue { typeName: "UnusedRows", op: "layout:!LUnusedItem;", binary: BinaryOp.None, left: -1, right: -1 });
+    values.add(new CheckedValue { typeName: "UnusedModel", op: "owned field:UnusedRows", binary: BinaryOp.None, left: -1, right: -1 });
+    values.add(new CheckedValue { typeName: "Object:Model", op: "object", binary: BinaryOp.None, left: -1, right: -1 });
+    this.reachability.prepare(values);
+    Expect.equal(values[0].op, "layout:s");
+    Expect.equal(values[1].op, "layout:!LItem;");
+    Expect.equal(values[2].op, "owned field:Rows");
+    Expect.equal(values[3].op, "false");
+    Expect.equal(values[4].op, "false");
+    Expect.equal(values[5].op, "false");
+  }
+}

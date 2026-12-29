@@ -76,10 +76,10 @@ class NativeReachability {
     return op.startsWith("layout:");
   }
 
-  referenced(values: List<CheckedValue>, kept: List<int>, name: string): boolean {
+  referenced(values: List<CheckedValue>, kept: List<int>, start: int, limit: int, name: string): boolean {
     // The unwind path can reference this type implicitly.
     if (name == "IoError") { return true; }
-    for (let i = 0; i < kept.length(); i = i + 1) {
+    for (let i = start; i < limit; i = i + 1) {
       let index = kept[i];
       let op = values[index].op;
       if (this.metadata(op) == false) {
@@ -128,23 +128,40 @@ class NativeReachability {
         for (let j = start; j <= end; j = j + 1) { values[j] = unused; }
       }
     }
-    // Skip the pruned bodies on subsequent scans, and check all
-    // destructor slots of the same owner together.
+    // A nested layout is an edge from its owner, never an independent
+    // root. Seed the scan with live instructions and visit each retained
+    // layout once, including owners declared after their field types.
     let kept = new List<int> {};
+    let layouts = new List<int> {};
     for (let i = 0; i < values.length(); i = i + 1) {
-      if (values[i].op != "false") { kept.add(i); }
-    }
-    let previous = "";
-    let keep = true;
-    for (let i = 0; i < kept.length(); i = i + 1) {
-      let index = kept[i];
-      if (this.metadata(values[index].op)) {
-        if (previous != values[index].typeName) {
-          previous = values[index].typeName;
-          keep = this.referenced(values, kept, previous);
-        }
-        if (keep == false) { values[index] = unused; }
+      if (values[i].op != "false") {
+        if (this.metadata(values[i].op)) { layouts.add(i); }
+        else { kept.add(i); }
       }
+    }
+    let start = 0;
+    for (; start < kept.length(); ) {
+      let boundary = kept.length();
+      let previous = "";
+      let keep = true;
+      for (let i = 0; i < layouts.length(); i = i + 1) {
+        let index = layouts[i];
+        if (live[index] == 0) {
+          if (previous != values[index].typeName) {
+            previous = values[index].typeName;
+            keep = this.referenced(values, kept, start, boundary, previous);
+          }
+          if (keep) {
+            live[index] = 1;
+            kept.add(index);
+          }
+        }
+      }
+      start = boundary;
+    }
+    for (let i = 0; i < layouts.length(); i = i + 1) {
+      let index = layouts[i];
+      if (live[index] == 0) { values[index] = unused; }
     }
   }
 }

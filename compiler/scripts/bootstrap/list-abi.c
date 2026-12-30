@@ -275,6 +275,55 @@ static void *allocate(void *ctx, size_t bytes, size_t alignment) {
     return block;
 }
 
+// The region keeps both buffers alive. Different fill bytes distinguish
+// the live prefix from spare rows even if both allocations are readable.
+static void *filled_block(void *ctx, size_t size, size_t alignment) {
+    void *block = allocate(ctx, size, alignment);
+    return block ? memset(block, 0xa5, size) : NULL;
+}
+
+static void relocate_region(void) {
+    static const size_t widths[] = {1, 3, 4, 7, 8, 9, 15, 16, 17, 24, 32, 64};
+    unsigned char row[64];
+    for (size_t k = 0; k < sizeof(widths) / sizeof(*widths); ++k) {
+        size_t width = widths[k], align = width & -width;
+        for (size_t count = 0; count <= 5; ++count) {
+            Arena arena = {0};
+            NxRegion region = {.context = &arena, .allocate = filled_block};
+            void *p = naxus_list_ptr_in(&region, 5, width, align);
+            assert(p);
+            unsigned char *old = header(p).data;
+            memset(old, 0x5a, 5 * width);
+            for (size_t i = 0; i < count; ++i) {
+                for (size_t j = 0; j < width; ++j) row[j] = 13 * i + j;
+                assert(naxus_list_value_push(p, row, width, align));
+            }
+            size_t used = arena.used;
+            arena.deny = 1;
+            assert(naxus_list_ptr_reserve(p, 5, width, align) == 1);
+            assert(naxus_list_ptr_reserve(p, 9, width, align) == 0);
+            Rows failed = header(p);
+            assert(failed.data == old && failed.capacity == 5 && failed.length == count);
+            assert(failed.stride == width && failed.alignment == align && failed.region == &region);
+            assert(arena.used == used);
+            arena.deny = 0;
+            assert(naxus_list_ptr_reserve(p, 9, width, align) == 1);
+            Rows moved = header(p);
+            assert(arena.used == used + 1 && moved.data == arena.blocks[used]);
+            assert(moved.capacity == 9 && moved.length == count && moved.region == &region);
+            assert(moved.stride == width && moved.alignment == align && moved.data != old);
+            unsigned char *next = moved.data;
+            naxus_list_ptr_free(p, NULL);
+            for (size_t i = 0; i < 9 * width; ++i) {
+                unsigned char value = 13 * (i / width) + i % width;
+                if (i < 5 * width) assert(old[i] == (i < count * width ? value : 0x5a));
+                assert(next[i] == (i < count * width ? value : 0xa5));
+            }
+            for (size_t i = 0; i < arena.used; ++i) free(arena.blocks[i]);
+        }
+    }
+}
+
 // Reserving the pointer table does not transfer ownership of a failed
 // append. A retry must keep the same row and destroy it exactly once.
 static int next_row;
@@ -952,6 +1001,7 @@ int main(int argc, char **argv) {
         edit_strings(0);
         edit_strings(1);
         relocate();
+        relocate_region();
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "inject")) {

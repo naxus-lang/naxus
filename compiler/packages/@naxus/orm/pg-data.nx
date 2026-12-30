@@ -1,12 +1,13 @@
 import { PgReader } from './pg-reader.nx';
 import { PgIndexError } from './pg-index-error.nx';
 import { naxus_parse_int, naxus_parse_double } from './pg-ffi.nx';
+import { PgProjection } from './pg-projection.nx';
 import { PgColumn } from './pg-column.nx';
 import { PgCell } from './pg-cell.nx';
 import { PgStatement } from './pg-statement.nx';
 
-// One operation, owned by the calling method. Only the final statement
-// may return rows. The driver publishes them after a confirmed commit.
+// One transaction. Each projection describes the immediately preceding
+// statement. Results become visible together after a confirmed commit.
 object PgData {
   private steps: List<PgStatement>;
   private columns: List<PgColumn>;
@@ -15,6 +16,12 @@ object PgData {
   private state: string;
   private constraintName: string;
   private outcome: string;
+  private projections: List<PgProjection> = new List<PgProjection>();
+  private multiple: boolean = false;
+  private firstColumn: int = 0;
+  private columnCount: int = 0;
+  private firstCell: int = 0;
+  private rowCount: int = 0;
 
   statement(sql: string, size: int, a: string, b: string, nulls: int): PgStatement {
     return new PgStatement { sql: sql, size: size, first: a, second: b, nulls: nulls,
@@ -72,12 +79,12 @@ object PgData {
   }
 
   expect(name: string, oid: int, nullable: boolean): void {
-    this.columns.add(new PgColumn { name: name, oid: oid, nullable: nullable, strings: false });
+    this.columns.add(new PgColumn { step: this.steps.length(), name: name, oid: oid, nullable: nullable, strings: false });
   }
 
   // List<string> cannot represent a NULL element. Fail before COMMIT.
   expectStrings(name: string, nullable: boolean): void {
-    this.columns.add(new PgColumn { name: name, oid: 1009, nullable: nullable, strings: true });
+    this.columns.add(new PgColumn { step: this.steps.length(), name: name, oid: 1009, nullable: nullable, strings: true });
   }
 
   strings(row: int, col: int): List<string> {
@@ -106,6 +113,12 @@ object PgData {
   begin(): boolean {
     if (this.outcome != "") { return false; }
     if (this.steps.length() == 0) { return false; }
+    // A single group has always described the last command, including
+    // callers that register its shape before adding the command.
+    if (this.columns.length() > 1) {
+      this.multiple = this.columns[0].step != this.columns[this.columns.length() - 1].step;
+      if (this.multiple) { if (this.columns[0].step == 0) { return false; } }
+    }
     for (let i = 0; i < this.steps.length(); i = i + 1) {
       if (this.allowed(this.steps[i].sql) == false) { return false; }
     }
@@ -114,15 +127,18 @@ object PgData {
   }
 
   finish(schema: string): int {
-    if (schema == "") { return this.steps.length() + 3; }
-    return this.steps.length() + 4;
+    if (schema == "") { return this.steps.length() + 1; }
+    return this.steps.length() + 2;
   }
 
   guard(index: int, schema: string): boolean {
     if (schema == "") { return false; }
-    return index == 3;
+    return index == 1;
   }
-  width(): int { return this.columns.length(); }
+  width(): int {
+    if (this.outcome == "") { return this.columns.length(); }
+    return this.columnCount;
+  }
   sqlState(): string { return this.state; }
   constraint(): string { return this.constraintName; }
 
@@ -138,12 +154,98 @@ object PgData {
     return "failed";
   }
 
-  publish(): void { this.outcome = "committed"; }
+  // Both drivers copy the libpq parameter strings before the next call.
+  session(schema: string, encoding: string, role: string): string {
+    if (encoding != "UTF8") { return "encoding"; }
+    if (schema != "") { if (role != "off") { return "denied"; } }
+    return "";
+  }
+
+  outcomeFor(rollback: boolean): string {
+    if (rollback) { return "rolled-back"; }
+    return "committed";
+  }
+
+  // Losing the reply to COMMIT is not evidence of rollback. Conversely,
+  // failure to reset a connection cannot undo a confirmed transaction.
+  failureAt(step: int, finish: int, rollback: boolean): string {
+    if (step > finish) { return this.outcomeFor(rollback); }
+    if (step == finish) { if (rollback == false) { return "unknown"; } }
+    return "failed";
+  }
+
+  // Inspect the result shape before fetching any cell, including for an
+  // empty projection. Drivers retain ownership of the native result.
+  inspect(step: int, finish: int, schema: string, status: int, width: int, count: int, failure: string): string {
+    if (this.guard(step, schema)) {
+      if (status != 2) { return "denied"; }
+      if (width != 1) { return "denied"; }
+      if (count != 1) { return "denied"; }
+      return "";
+    }
+    let first = this.firstColumn + this.columnCount;
+    let last = first;
+    if (this.multiple) {
+      let ordinal = step - finish + this.steps.length() + 1;
+      let scanning = last < this.columns.length();
+      for (; scanning; ) {
+        if (this.columns[last].step == ordinal) {
+          last = last + 1;
+          scanning = last < this.columns.length();
+        } else { scanning = false; }
+      }
+    } else {
+      if (step == finish - 1) { last = this.columns.length(); }
+    }
+    if (first == last) {
+      if (status != 1) { return failure; }
+      return "";
+    }
+    if (status != 2) { return "columns"; }
+    if (width != last - first) { return "columns"; }
+    this.firstColumn = first;
+    this.columnCount = width;
+    this.firstCell = this.cells.length();
+    this.rowCount = count;
+    if (this.multiple) {
+      this.projections.add(new PgProjection { firstColumn: first, width: width, firstCell: this.firstCell, rows: count });
+    }
+    return "";
+  }
+
+  // Called once the complete result has been drained and the connection
+  // is still live. DISCARD ALL must also leave an idle connection.
+  drained(step: int, finish: int, rollback: boolean, transaction: int): boolean {
+    if (step < finish) { return transaction == 2; }
+    if (transaction != 0) { return false; }
+    if (step == finish) {
+      if (this.outcome != "pending") { return false; }
+      if (this.firstColumn + this.columnCount != this.columns.length()) { return false; }
+      this.outcome = this.outcomeFor(rollback);
+    }
+    return true;
+  }
+
+  // Existing single-result callers see the last projection without selecting it.
+  result(index: int): boolean {
+    if (this.outcome != "committed") { return false; }
+    if (this.multiple == false) {
+      if (this.columnCount == 0) { return false; }
+      return index == 0;
+    }
+    if (index < 0) { return false; }
+    if (index >= this.projections.length()) { return false; }
+    let selected = this.projections[index];
+    this.firstColumn = selected.firstColumn;
+    this.columnCount = selected.width;
+    this.firstCell = selected.firstCell;
+    this.rowCount = selected.rows;
+    return true;
+  }
 
   rows(): int {
     if (this.outcome != "committed") { return 0; }
-    if (this.width() == 0) { return 0; }
-    return this.cells.length() / this.width();
+    return this.rowCount;
   }
 
   cell(row: int, col: int): PgCell {
@@ -151,7 +253,7 @@ object PgData {
     if (row >= this.rows()) { throw new PgIndexError { phase: "row", offset: row }; }
     if (col < 0) { throw new PgIndexError { phase: "col", offset: col }; }
     if (col >= this.width()) { throw new PgIndexError { phase: "col", offset: col }; }
-    return this.cells[row * this.width() + col];
+    return this.cells[this.firstCell + row * this.columnCount + col];
   }
 
   element(row: int, col: int, index: int): PgCell {
@@ -167,11 +269,11 @@ object PgData {
 
   checkColumn(i: int, name: string, oid: int, nullable: boolean): void {
     if (this.matches(i, name, oid) == false) { throw new PgIndexError { phase: "column", offset: i }; }
-    if (this.columns[i].nullable != nullable) { throw new PgIndexError { phase: "nullable", offset: i }; }
+    if (this.columns[this.firstColumn + i].nullable != nullable) { throw new PgIndexError { phase: "nullable", offset: i }; }
   }
 
   matches(i: int, name: string, oid: int): boolean {
-    let expected = this.columns[i];
+    let expected = this.columns[this.firstColumn + i];
     if (expected.name != name) { return false; }
     return expected.oid == oid;
   }
@@ -229,7 +331,7 @@ object PgData {
   }
 
   append(col: int, missing: boolean, value: string): string {
-    let field = this.columns[col];
+    let field = this.columns[this.firstColumn + col];
     let start = this.elements.length();
     let integer: i64 = 0;
     let number = 0.0;
@@ -272,17 +374,11 @@ object PgData {
     if (index == 0) {
       if (schema != "") { sql = "BEGIN READ ONLY"; }
     }
-    if (index == 1) {
-      sql = "SET LOCAL DateStyle TO ISO, YMD";
-    }
-    if (index == 2) {
-      sql = "SET LOCAL TIME ZONE 'UTC'";
-    }
     if (this.guard(index, schema)) {
       let reader = new PgReader { schema: schema };
       return this.statement(reader.allowed(), 1, reader.namespace(), "", 0);
     }
-    if (index >= 3) {
+    if (index >= 1) {
       let finish = this.finish(schema);
       if (index < finish) { return this.steps[index - (finish - this.steps.length())]; }
       sql = "COMMIT";

@@ -19,6 +19,7 @@ extern "C" function nx_web_store(pool: NativeHandle<RequestPermit>, db: NativeHa
 extern "C" function PQconnectPoll(c: NativeHandle<Conn>): CUInt;
 extern "C" function PQsocket(c: NativeHandle<Conn>): CInt;
 extern "C" function PQsetnonblocking(c: NativeHandle<Conn>, enabled: CInt): CInt;
+extern "C" function PQsendQuery(c: NativeHandle<Conn>, sql: CStr): CInt;
 @CountedBy("values", "n")
 extern "C" function PQsendQueryParams(c: NativeHandle<Conn>, sql: CStr, n: CInt, types: Ptr<u32>, values: CStrArray?, lengths: Ptr<i32>, formats: Ptr<i32>, format: CInt): CInt;
 extern "C" function PQsendPrepare(c: NativeHandle<Conn>, name: CStr, sql: CStr, n: CInt, types: Ptr<u32>): CInt;

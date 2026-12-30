@@ -1,0 +1,7 @@
+// A result borrows no libpq storage. These offsets index PgData's owned lists.
+struct PgProjection {
+  firstColumn: int;
+  width: int;
+  firstCell: int;
+  rows: int;
+}

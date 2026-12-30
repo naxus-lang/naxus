@@ -185,6 +185,33 @@ class HelloService {
     def execute(name):
         return subprocess.check_output([build(name)], cwd=work, env=env, timeout=10, text=True)
     assert execute("pg") == "7\nAda\n"
+
+    # Read the first list after the second temporary builder is gone. Checking
+    # both IDs distinguishes a second transaction from a second connection.
+    sql("CREATE VIEW snapshots AS SELECT pg_backend_pid() AS id, pg_current_xact_id()::text AS name")
+    table, service = examples / "pg/schema/tables.nx", examples / "pg/pg-service.nx"
+    definitions, program = table.read_text(), service.read_text()
+    try:
+        table.write_text(definitions.replace('Schema.table("users"', 'Schema.table("snapshots"'))
+        reads = program.replace("    return 0.0;", """    console.log(b[0].id);
+    console.log(b[0].name);
+    return 0.0;""")
+        service.write_text(reads)
+        binary = build("pg", "-pinned")
+        lines = subprocess.check_output([binary], cwd=work, env=env, timeout=10, text=True).splitlines()
+        assert len(lines) == 4 and lines[:2] == lines[2:], lines
+        assert all(int(number) > 0 for number in lines), lines
+        failed = reads.replace("    let b =", """    this.pg.execute("INSERT INTO m24 VALUES ('undo', pg_backend_pid())");
+    this.pg.execute("SELECT 1 / 0");
+    let b =""")
+        service.write_text(failed)
+        binary = build("pg", "-rollback")
+        assert subprocess.run([binary], cwd=work, env=env, timeout=10).returncode != 0
+        assert sql("SELECT count(*) FROM m24 WHERE name='undo'") == "0"
+    finally:
+        table.write_text(definitions)
+        service.write_text(program)
+    print("pg: typed and inferred rows share one session and transaction, failure rolled back")
     assert execute("cqrs-strict") == (examples / "cqrs-strict/expected.stdout").read_text()
     lines = execute("cqrs-strict/export")
     assert lines == (work / "articles.jsonl").read_text()

@@ -82,6 +82,9 @@ class NativeReachability {
   // would still generate copy, push and drop functions in Debug. Keep
   // composite types, payloads and encoded operands conservatively.
   metadata(op: string): boolean {
+    // A scalar-only record may be nested in a live layout. Its declaration
+    // alone must not keep the row or the record helpers in the module.
+    if (op.startsWith("inline:")) { return true; }
     if (op.startsWith("owned field:")) { return true; }
     if (op == "string field") { return true; }
     if (op == "file field") { return true; }

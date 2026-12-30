@@ -1,7 +1,7 @@
 import { PgData } from '@naxus/orm/pg-data';
 import { PgStatement } from '@naxus/orm/pg-statement';
-import { PQparameterStatus, PQresultErrorField, PQntuples, PQnfields, PQfname, PQftype, PQgetisnull, PQgetvalue, PQgetlength } from '@naxus/orm/pg-ffi';
-import { nx_web_take, nx_web_store, PQconnectPoll, PQsocket, PQsetnonblocking, PQstatus, PQtransactionStatus, PQsendPrepare, PQsendQueryPrepared, PQsendQueryParams, PQflush, PQconsumeInput, PQisBusy, PQgetResult, PQresultStatus, PQcmdStatus, PQcancelCreate, PQcancelStart, PQcancelPoll, PQcancelSocket } from '@naxus/orm/pg-ffi';
+import { PgProtocol } from '@naxus/orm/pg-protocol';
+import { nx_web_take, nx_web_store, PQconnectPoll, PQsocket, PQsetnonblocking, PQstatus, PQflush, PQconsumeInput, PQisBusy, PQgetResult, PQcancelCreate, PQcancelStart, PQcancelPoll, PQcancelSocket } from '@naxus/orm/pg-ffi';
 import { nx_web_acquire, nx_web_now, nx_web_peer_closed, nx_web_cancelled, nx_web_wait_io, nx_web_wait_cleanup } from '@naxus/http/request-io';
 
 object PgAsync {
@@ -51,103 +51,23 @@ object PgAsync {
     if (int(PQsetnonblocking(db, CInt(1))) != 0) { return "connect"; }
 
     let until = nx_web_now() + i64(timeoutMs);
-    // Limit borrowed parameter strings to this block before polling again.
-    if (int(PQstatus(db)) != 0) { return "connect"; }
-    else {
-      let encoding = PQparameterStatus(db, "client_encoding");
-      if (encoding == null) { return "encoding"; }
-      if (cCopy(encoding) != "UTF8") { return "encoding"; }
-      if (schema != "") {
-        let role = PQparameterStatus(db, "is_superuser");
-        if (role == null) { return "denied"; }
-        if (cCopy(role) != "off") { return "denied"; }
-      }
-    }
     let finish = data.finish(schema);
-    let outcome = "committed";
-    if (rollback) { outcome = "rolled-back"; }
+    let protocol = new PgProtocol { finish: finish, rollback: rollback };
+    let error = protocol.configure(db, data, schema);
+    if (error != "") { return error; }
+    let outcome = data.outcomeFor(rollback);
     for (let step = 0; step <= finish + 1; step = step + 1) {
       let op = data.operation(step, schema, rollback);
       let command = op.sql;
-      let failure = "failed";
+      let failure = data.failureAt(step, finish, rollback);
       let interrupted = "cancelled";
       if (step > finish) {
-        failure = outcome;
         interrupted = outcome;
         until = nx_web_now() + 2000;
       }
       if (this.expired(until)) { return interrupted; }
       if (int(nx_web_peer_closed()) != 0) { return interrupted; }
-      if (step == finish) {
-        if (rollback == false) { failure = "unknown"; }
-      }
-      let sent = 0;
-      if (op.protocol == "prepare") {
-        sent = int(PQsendPrepare(db, "", command, CInt(0), null));
-      }
-      if (op.protocol == "execute") {
-        if (op.size == 0) {
-          sent = int(PQsendQueryPrepared(db, "", CInt(0), null, null, null, CInt(0)));
-        }
-        if (op.size == 1) {
-          sent = int(PQsendQueryPrepared(db, "", CInt(1), cStrings(op.first), null, null, CInt(0)));
-        }
-        if (op.size == 2) {
-          sent = int(PQsendQueryPrepared(db, "", CInt(2), cStrings(op.first, op.second), null, null, CInt(0)));
-        }
-        if (op.size == 3) {
-          sent = int(PQsendQueryPrepared(db, "", CInt(3), cStrings(op.first, op.second, op.v3), null, null, CInt(0)));
-        }
-        if (op.size == 4) {
-          sent = int(PQsendQueryPrepared(db, "", CInt(4), cStrings(op.first, op.second, op.v3, op.v4), null, null, CInt(0)));
-        }
-        if (op.size == 5) {
-          sent = int(PQsendQueryPrepared(db, "", CInt(5), cStrings(op.first, op.second, op.v3, op.v4, op.v5), null, null, CInt(0)));
-        }
-        if (op.size == 6) {
-          sent = int(PQsendQueryPrepared(db, "", CInt(6), cStrings(op.first, op.second, op.v3, op.v4, op.v5, op.v6), null, null, CInt(0)));
-        }
-        if (op.size == 7) {
-          sent = int(PQsendQueryPrepared(db, "", CInt(7), cStrings(op.first, op.second, op.v3, op.v4, op.v5, op.v6, op.v7), null, null, CInt(0)));
-        }
-        if (op.size == 8) {
-          sent = int(PQsendQueryPrepared(db, "", CInt(8), cStrings(op.first, op.second, op.v3, op.v4, op.v5, op.v6, op.v7, op.v8), null, null, CInt(0)));
-        }
-        if (op.size == 9) {
-          sent = int(PQsendQueryPrepared(db, "", CInt(9), cStrings(op.first, op.second, op.v3, op.v4, op.v5, op.v6, op.v7, op.v8, op.v9), null, null, CInt(0)));
-        }
-        if (op.size == 10) {
-          sent = int(PQsendQueryPrepared(db, "", CInt(10), cStrings(op.first, op.second, op.v3, op.v4, op.v5, op.v6, op.v7, op.v8, op.v9, op.v10), null, null, CInt(0)));
-        }
-      }
-      if (op.protocol == "params") {
-        if (op.size == 0) {
-          sent = int(PQsendQueryParams(db, command, CInt(0), null, null, null, null, CInt(0)));
-        }
-        if (op.size == 1) {
-          if (op.nulls == 0) {
-            sent = int(PQsendQueryParams(db, command, CInt(1), null, cStrings(op.first), null, null, CInt(0)));
-          } else {
-            sent = int(PQsendQueryParams(db, command, CInt(1), null, cStrings(null), null, null, CInt(0)));
-          }
-        }
-        if (op.size == 2) {
-          if (op.nulls == 0) {
-            sent = int(PQsendQueryParams(db, command, CInt(2), null, cStrings(op.first, op.second), null, null, CInt(0)));
-          }
-          if (op.nulls == 1) {
-            sent = int(PQsendQueryParams(db, command, CInt(2), null, cStrings(null, op.second), null, null, CInt(0)));
-          }
-          if (op.nulls == 2) {
-            sent = int(PQsendQueryParams(db, command, CInt(2), null, cStrings(op.first, null), null, null, CInt(0)));
-          }
-          if (op.nulls == 3) {
-            sent = int(PQsendQueryParams(db, command, CInt(2), null, cStrings(null, null), null, null, CInt(0)));
-          }
-        }
-      }
-      if (sent != 1) { return failure; }
-      let received = false;
+      if (protocol.send(db, op, step) == false) { return failure; }
       let done = false;
       for (; done == false; ) {
         let flush = int(PQflush(db));
@@ -160,64 +80,10 @@ object PgAsync {
         if (events == 0) {
           let result = PQgetResult(db);
           if (result == null) {
-            if (received == false) { return failure; }
             done = true;
           } else {
-            if (received) { return failure; }
-            let status = int(PQresultStatus(result));
-            if (status == 7) {
-              if (step > finish) { return outcome; }
-              let code = PQresultErrorField(result, CInt(67));
-              if (code == null) { return failure; }
-              let state = cCopy(code);
-              let name = PQresultErrorField(result, CInt(110));
-              if (name == null) { return data.error(state, ""); }
-              return data.error(state, cCopy(name));
-            }
-            let guard = data.guard(step, schema);
-            let projection = false;
-            if (step == finish - 1) { if (data.width() > 0) { projection = true; } }
-            if (guard) {
-              if (status != 2) { return "denied"; }
-              if (int(PQntuples(result)) != 1) { return "denied"; }
-              let len = PQgetlength(result, CInt(0), CInt(0));
-              let allowed = PQgetvalue(result, CInt(0), CInt(0));
-              unsafe { if (cCopyBytes(allowed, int(len)) != "t") { return "denied"; } }
-            } else {
-              if (projection) {
-                if (status != 2) { return "columns"; }
-                let width = int(PQnfields(result));
-                if (width != data.width()) { return "columns"; }
-                for (let i = 0; i < width; i = i + 1) {
-                  let label = PQfname(result, CInt(i));
-                  if (label == null) { return "column"; }
-                  let owned = cCopy(label);
-                  if (data.matches(i, owned, int(PQftype(result, CInt(i)))) == false) { return "column"; }
-                }
-                let count = int(PQntuples(result));
-                for (let row = 0; row < count; row = row + 1) {
-                  for (let col = 0; col < width; col = col + 1) {
-                    let missing = int(PQgetisnull(result, CInt(row), CInt(col))) != 0;
-                    let value = "";
-                    if (missing == false) {
-                      let length = PQgetlength(result, CInt(row), CInt(col));
-                      let bytes = PQgetvalue(result, CInt(row), CInt(col));
-                      unsafe { value = cCopyBytes(bytes, int(length)); }
-                    }
-                    let error = data.append(col, missing, value);
-                    if (error != "") { return error; }
-                  }
-                }
-              } else {
-                if (status != 1) { return failure; }
-                if (step >= finish) {
-                  let tag = PQcmdStatus(result);
-                  if (tag == null) { return failure; }
-                  if (cCopy(tag) != command) { return failure; }
-                }
-              }
-            }
-            received = true;
+            let problem = protocol.receive(result, data, schema, step, command, failure);
+            if (problem != "") { return problem; }
           }
         } else {
           if (int(nx_web_wait_io(PQsocket(db), CInt(events), until)) != 0) {
@@ -238,13 +104,7 @@ object PgAsync {
           if (int(PQconsumeInput(db)) == 0) { return failure; }
         }
       }
-      if (int(PQstatus(db)) != 0) { return failure; }
-      if (step >= finish) {
-        if (int(PQtransactionStatus(db)) != 0) { return failure; }
-        if (step == finish) { if (rollback == false) { data.publish(); } }
-      } else {
-        if (int(PQtransactionStatus(db)) != 2) { return "failed"; }
-      }
+      if (protocol.drained(db, data, step) == false) { return failure; }
     }
     if (int(nx_web_peer_closed()) != 0) { return outcome; }
     nx_web_store(permit, db);

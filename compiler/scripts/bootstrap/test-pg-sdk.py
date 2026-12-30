@@ -15,6 +15,18 @@ import { PgAsync } from '@naxus/orm/async/pg-async';
 import { PgMigration } from '@naxus/migration/pg-migration';
 import { PQconnectdb } from '@naxus/orm/pg-ffi';
 """
+SNAPSHOT = """import { PgProjection } from '@naxus/orm/pg-projection';
+import { Snapshot } from './snapshot.nx';
+"""
+LIVE = """class App {
+  run() {
+    let view = new PgProjection { firstColumn: 0, width: 2, firstCell: 0, rows: 7 };
+    let saved = new Snapshot { view: view };
+    console.log(saved.view.rows);
+    return 0.0;
+  }
+}
+"""
 PLAIN = 'class App { run() { console.log("ok"); return 0.0; } }'
 DEAD = """class App {
   unused(): void { let db = PQconnectdb("never reached"); }
@@ -98,12 +110,21 @@ def verify(sdk, work, with_pq):
     assert 'naxus migrate' in run(cli, '--help').stdout
     for mode, flags in [('debug', []), ('release', ['--release'])]:
         entry = work / 'main.nx'
-        for label, source in [('plain', PLAIN), ('imports', IMPORTS + PLAIN), ('dead', IMPORTS + DEAD)]:
+        (work / 'snapshot.nx').write_text(
+            "import { PgProjection } from '@naxus/orm/pg-projection';\nstruct Snapshot { view: PgProjection; }\n")
+        for label, source in [('plain', PLAIN), ('imports', IMPORTS + PLAIN), ('dead', IMPORTS + DEAD),
+                              ('unused-layout', IMPORTS + SNAPSHOT + PLAIN)]:
             entry.write_text(source)
             binary = build(label, entry)
             assert run(binary).stdout == 'ok\n'
             assert binary.read_bytes() == (work / mode / 'plain/naxus').read_bytes()
-            assert '%row.Pg' not in (binary.parent / 'main.ll').read_text()
+            ir = (binary.parent / 'main.ll').read_text()
+            assert '%row.Pg' not in ir and '%row.Snapshot' not in ir
+        entry.write_text(IMPORTS + SNAPSHOT + LIVE)
+        used = build('live-layout', entry)
+        assert run(used).stdout == '7\n'
+        ir = (used.parent / 'main.ll').read_text()
+        assert '%row.PgProjection = type' in ir and '%row.Snapshot = type' in ir
         # SQL and row generation require files, but no connection or DB client.
         gen = build('generator', ROOT / 'scripts/bootstrap/fixtures/pg-queries/main.nx')
         directory = gen.parent

@@ -4,10 +4,7 @@ import { TagRow } from './tag-row.nx';
 import { Pg } from '@naxus/orm/async/pg';
 import { TransactionInterceptor } from '@naxus/orm/async/transaction-interceptor';
 import { Transactional } from '@naxus/orm/async/transactional';
-import { Controller } from '@naxus/http/controller';
-import { Post } from '@naxus/http/post';
-import { HttpRequest } from '@naxus/http/http-request';
-import { HttpResponse } from '@naxus/http/http-response';
+import { Controller, Post, HttpRequest, HttpResponse } from '@naxus/http';
 
 @Controller("/db")
 class DbController {

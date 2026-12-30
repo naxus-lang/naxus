@@ -1,4 +1,5 @@
 struct PgColumn {
+  step: int = 0;
   name: string;
   oid: int;
   strings: boolean;

@@ -77,7 +77,11 @@ class Queries {
       let more = new List<string> {};
       more.add("7");
       d.prepared(command, more);
-      if (d.finish("") != 6) { return "prepare repeated"; }
+      // Transaction setup is one exchange. Only one Parse precedes the two executions.
+      if (d.finish("") != 4) { return "prepare repeated"; }
+      if (d.operation(1, "", false).protocol != "prepare") { return "missing prepare"; }
+      if (d.operation(2, "", false).protocol != "execute") { return "missing first execute"; }
+      if (d.operation(3, "", false).protocol != "execute") { return "missing second execute"; }
     }
     if (key == "widths") {
       // Check every fixed CStrArray length with different positional values.

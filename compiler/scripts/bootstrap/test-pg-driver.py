@@ -22,7 +22,11 @@ CASES = {
     'duplicate': 'duplicate/23505/audit_pkey', 'fk': 'foreign-key/23503/child_note_fkey',
     'retry': 'retryable/40001/', 'rollback': 'rolled-back//', 'commit': 'committed',
     'read-root': 'denied//', 'read-missing': 'denied//', 'read-grant': 'denied//',
-    'read-count': 'committed', 'read': 'committed', 'read-write': 'failed/25006/',
+    'read-count': 'committed', 'read': 'committed', 'read-write': 'failed/25006/', 'wrong-encoding': 'encoding//',
+    'discard': 'rolled-back//', 'misplaced': 'failed//', 'guard': 'ok',
+    'unconfirmed': 'ok', 'multi-ok': 'committed', 'multi-rollback': 'rolled-back//',
+    'multi-name': 'column//', 'multi-null': 'null//',
+    'settings': 'committed', 'two-statements': 'failed/42601/',
 }
 DDL = """
 CREATE TABLE audit(note text PRIMARY KEY, pid int);
@@ -45,6 +49,13 @@ GRANT USAGE ON SCHEMA writable TO reader;
 GRANT SELECT, UPDATE(id) ON writable.books TO reader;
 """
 POOLS = """
+    if (key.startsWith("interrupt-")) {
+      d.single("INSERT INTO audit(note) VALUES ($1)", key);
+      d.command("SELECT 7 AS id");
+      d.expect("id", 23, false);
+      d.command("SELECT 8 AS id FROM pg_sleep(30)");
+      d.expect("id", 23, false);
+    }
     if (key.startsWith("pool-")) {
       let number = 1;
       if (key == "pool-low") { number = 0 - 1; }
@@ -73,6 +84,25 @@ class ApiController {
   }
 }
 """
+
+
+def shared_policy(sdk):
+    orm = sdk / 'packages/@naxus/orm'
+    protocol = (orm / 'pg-protocol.nx').read_text()
+    starts = [line.strip() for line in protocol.splitlines() if 'PQsendQuery(' in line]
+    assert len(starts) == 2 and all('PQsendQuery(db, "BEGIN' in line for line in starts), starts
+    for path in ('pg-sync.nx', 'async/pg-async.nx'):
+        driver = (orm / path).read_text()
+        for method in ('configure', 'send', 'receive', 'drained'):
+            assert driver.count('protocol.' + method + '(') == 1, (path, method)
+        for method in ('operation', 'failureAt', 'outcomeFor'):
+            assert driver.count('data.' + method + '(') == 1, (path, method)
+        for api in ('PQparameterStatus', 'PQsendQueryParams', 'PQsendPrepare', 'PQsendQueryPrepared',
+                    'PQresultStatus', 'PQfname', 'PQftype', 'PQtransactionStatus', 'PQcmdStatus'):
+            assert api + '(' in protocol and api not in driver, (path, api)
+        for method in ('session', 'inspect', 'matches', 'append', 'drained'):
+            assert 'data.' + method + '(' in protocol and 'data.' + method + '(' not in driver
+        assert 'data.publish(' not in driver and 'UTF8' not in driver and '"off"' not in driver
 
 
 def build(sdk, work, workers, flags, port):
@@ -110,7 +140,36 @@ class App {
     return dest / 'naxus'
 
 
+def interruptions(port, sql, send):
+    # Observe the second SELECT in this private cluster before interrupting
+    # the backend. Neither the inserted row nor the first result may escape.
+    active = """FROM pg_stat_activity WHERE application_name='nx_driver'
+                AND state='active' AND query='SELECT 8 AS id FROM pg_sleep(30)'"""
+    for key, control, outcomes in (
+        ('cancel', 'pg_cancel_backend', ('failed/57014/',)),
+        ('disconnect', 'pg_terminate_backend', ('failed/57P01/', 'failed//')),
+        ('deadline', None, ('cancelled//',)),
+    ):
+        conn = HTTPConnection('127.0.0.1', port, timeout=6)
+        try:
+            conn.request('POST', '/api/check', 'interrupt-' + key)
+            PG['eventually'](lambda: sql('SELECT count(*) ' + active) == '1')
+            pid = int(sql('SELECT pid ' + active))
+            if control:
+                assert sql(f'SELECT {control}(pid) ' + active) == 't'
+            reply = conn.getresponse()
+            value = reply.read().decode()
+            assert reply.status == 200 and value in outcomes, (key, reply.status, value)
+        finally:
+            conn.close()
+        PG['eventually'](lambda: sql(f'SELECT count(*) FROM pg_stat_activity WHERE pid={pid}') == '0')
+        assert sql("SELECT count(*) FROM audit WHERE note LIKE 'interrupt-%'") == '0'
+        assert send('zero') == 'committed'
+    print('second SELECT cancelled, disconnected or expired, rollback and reconnect OK')
+
+
 def verify(sdk, flags):
+    shared_policy(sdk)
     with PG['cluster'](52543) as (env, sql):
         sql(DDL)
         print('driver', sql('SHOW server_version'), flags, flush=True)
@@ -144,20 +203,24 @@ def verify(sdk, flags):
                         def ready():
                             assert server.poll() is None
                             try:
-                                return send('zero') == 'committed'
+                                with socket.create_connection(('127.0.0.1', port), timeout=1):
+                                    return True
                             except ConnectionRefusedError:
                                 return False
 
                         PG['eventually'](ready)
+                        assert send('zero') == 'committed'
                         for key, want in CASES.items():
                             value = send(key)
                             assert value == want, (key, value, want)
-                            if key == "read-root":
+                            if key in ("read-root", "read-write", "wrong-encoding"):
                                 # A gate binds its first settings for the life of the server.
                                 server.terminate()
                                 server.wait(timeout=5)
                                 server = subprocess.Popen([app], env=env, cwd=work)
                                 PG["eventually"](ready)
+                                if key != "read-write":
+                                    assert send('zero') == 'committed'
                         assert send('read') == 'committed'
                         for key, expected in [('pool-low','invalid'), ('pool-high','invalid'),
                                               ('pool-write','postgres'), ('pool-read','reader'),
@@ -166,6 +229,7 @@ def verify(sdk, flags):
                             actual = send(key)
                             assert actual == expected, (key, actual)
                         print('two independent writer/reader pairs, invalid pools and key mismatch OK')
+                        interruptions(port, sql, send)
                         sql('GRANT UPDATE(id) ON lib.books TO reader')
                         assert send('read') == 'denied//'
                         sql('REVOKE UPDATE(id) ON lib.books FROM reader')
@@ -174,7 +238,7 @@ def verify(sdk, flags):
                         server.terminate()
                         server.wait(timeout=5)
                 PG['eventually'](lambda: sql("SELECT count(*) FROM pg_stat_activity WHERE application_name IN ('nx_driver','nx_secondary')") == '0')
-                assert sql('SELECT note FROM audit ORDER BY note') == "fixed\npin\n雪'); DROP TABLE audit; --𠮷"
+                assert sql('SELECT note FROM audit ORDER BY note') == "fixed\nmulti-ok\npin\n雪'); DROP TABLE audit; --𠮷"
                 assert sql('SELECT count(*) FROM delayed') == '0'
                 print('workers', workers, len(CASES), 'driver cases, committed rows and release OK', flush=True)
 

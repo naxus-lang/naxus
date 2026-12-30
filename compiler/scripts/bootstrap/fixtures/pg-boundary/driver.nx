@@ -10,6 +10,62 @@ class Driver {
     let info = "host=/private/naxus-test-socket dbname=postgres user=postgres application_name=nx_driver";
     let schema = "";
     let rollback = false;
+    if (key == "guard") {
+      if (d.session("lib", "UTF8", "") != "denied") { return "missing role"; }
+      if (d.session("lib", "UTF8", "on") != "denied") { return "superuser"; }
+      if (d.session("", "", "") != "encoding") { return "missing encoding"; }
+      if (d.inspect(1, 3, "lib", 2, 0, 1, "failed") != "denied") { return "no column"; }
+      if (d.inspect(1, 3, "lib", 2, 1, 0, "failed") != "denied") { return "no row"; }
+      return "ok";
+    }
+    if (key == "unconfirmed") {
+      d.expect("id", 23, false);
+      d.append(0, false, "17");
+      if (d.drained(4, 4, false, 2)) { return "open transaction"; }
+      if (d.rows() != 0) { return "published"; }
+      if (d.failureAt(4, 4, false) != "unknown") { return "commit"; }
+      if (d.failureAt(4, 4, true) != "failed") { return "rollback"; }
+      if (d.failureAt(5, 4, false) != "committed") { return "reset"; }
+      return "ok";
+    }
+    if (key == "settings") {
+      d.command("SELECT current_setting('DateStyle') AS style, current_setting('TimeZone') AS zone");
+      d.expect("style", 25, false);
+      d.expect("zone", 25, false);
+    }
+    if (key == "two-statements") { d.command("SELECT 7; SELECT 8"); }
+    if (key == "wrong-encoding") {
+      info = info + " client_encoding=LATIN1";
+      d.command("SELECT 7 AS id");
+      d.expect("id", 23, false);
+    }
+    if (key == "discard") {
+      d.single("INSERT INTO audit(note) VALUES ($1)", key);
+      d.command("SELECT 7 AS id");
+      d.expect("id", 23, false);
+      rollback = true;
+    }
+    if (key.startsWith("multi-")) {
+      d.single("INSERT INTO audit(note,pid) VALUES ($1,pg_backend_pid())", key);
+      d.command("SELECT pg_backend_pid() AS pid, pg_current_xact_id()::text AS xid, ARRAY['雪','',NULL]::text[] AS tags");
+      d.expect("pid", 23, false);
+      d.expect("xid", 25, false);
+      d.expect("tags", 1009, false);
+      d.command("SELECT 1 AS empty WHERE false");
+      if (key == "multi-name") { d.expect("wrong", 23, false); }
+      else { d.expect("empty", 23, false); }
+      d.single("SELECT pg_current_xact_id()::text AS xid, pid, NULL::text AS missing FROM audit WHERE note=$1", key);
+      d.expect("xid", 25, false);
+      d.expect("pid", 23, false);
+      if (key == "multi-null") { d.expect("missing", 25, false); }
+      else { d.expect("missing", 25, true); }
+      if (key == "multi-rollback") { rollback = true; }
+    }
+    if (key == "misplaced") {
+      d.single("INSERT INTO audit(note) VALUES ($1)", key);
+      d.command("SELECT 7 AS id");
+      d.command("UPDATE audit SET pid=0");
+    }
     let hostile = "雪'); DROP TABLE audit; --𠮷";
     if (key == "rows") {
       d.pair("SELECT i, $1::text AS note, $2::text AS empty, i=1 AS flag, 12.3400::numeric AS price, 0.25::float8 AS ratio, timestamp '2026-01-02 03:04:05.006' AS stamp FROM generate_series(1,2) i ORDER BY i", hostile, false, "", false);
@@ -110,9 +166,34 @@ class Driver {
     let status = driver.run(d, schema, rollback);
     if (status != "committed") {
       if (d.rows() != 0) { return "partial rows"; }
+      if (d.result(0)) { return "partial result"; }
       return status + "/" + d.sqlState() + "/" + d.constraint();
     }
+    if (key == "settings") {
+      if (d.cell(0, 0).text != "ISO, YMD") { return "date format"; }
+      if (d.cell(0, 1).text != "UTC") { return "time zone"; }
+    }
+    if (key == "multi-ok") {
+      if (d.rows() != 1) { return "last"; }
+      let xid = d.cell(0, 0).text;
+      let pid = d.cell(0, 1).integer;
+      if (d.cell(0, 2).missing == false) { return "missing"; }
+      if (d.result(0) == false) { return "first"; }
+      d.checkColumn(0, "pid", 23, false);
+      if (d.cell(0, 0).integer != pid) { return "connection"; }
+      if (d.cell(0, 1).text != xid) { return "transaction"; }
+      if (d.element(0, 2, 0).text != "雪") { return "tags"; }
+      if (d.element(0, 2, 2).missing == false) { return "element"; }
+      if (d.result(1) == false) { return "empty"; }
+      if (d.rows() != 0) { return "unexpected row"; }
+      if (d.result(2) == false) { return "third"; }
+      if (d.result(0 - 1)) { return "before start"; }
+      if (d.result(3)) { return "past end"; }
+      if (d.cell(0, 0).text != xid) { return "lost result"; }
+    }
     if (key == "rows") {
+      if (d.result(0) == false) { return "single result"; }
+      if (d.result(1)) { return "extra result"; }
       if (d.rows() != 2) { return "count"; }
       if (d.cell(1, 0).integer != 2) { return "int"; }
       if (d.cell(0, 1).text != hostile) { return "text"; }

@@ -100,7 +100,8 @@ def generate(sdk, flags, root):
     assert 'bookId__null: boolean' in (out/'shelves-row.nx').read_text()
     assert 'location__null' not in (out/'find-book-row.nx').read_text()
     assert 'total__null: boolean' in (out/'stats-row.nx').read_text()
-    assert 'copies: int' in (out/'stats-row.nx').read_text()
+    assert 'copies: i64' in (out/'stats-row.nx').read_text()
+    assert 'total: i64' in (out/'stats-row.nx').read_text()
     assert 'ignore_caption(' in (out/'shelf-query.nx').read_text()
     return out
 

@@ -11,7 +11,7 @@ class ApiController {
 
   @Get("/queue")
   queue() {
-    let count = int(nx_web_waiting(0));
+    let count = int(nx_web_waiting(i64(0)));
     if (count == 0) { return Http.ok("empty"); }
     if (count == 1) { return Http.ok("one"); }
     if (count == 2) { return Http.ok("full"); }

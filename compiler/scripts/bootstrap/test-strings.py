@@ -175,12 +175,15 @@ def query_parameters(execute, cli, work, target):
     console.log(this.size(s));
     if (this.same(s, "𐐀日A日")) { console.log(5); }
     if (this.different(s, "𐐀日A月")) { console.log(6); }
+    if (this.same(s, "𐐀日A月")) { return 1.0; }
+    if (this.different(s, s)) { return 2.0; }
+    if (this.same(s, s)) { console.log(s); }
     if (this.replace(s, "日")) { console.log(7); }
     console.log(this.change(s, "日"));
     console.log(s);
     return 0.0;
   }
-}""", "1\n2\n3\n4\n11\n5\n6\n7\n4\n𐐀日A日\n")
+}""", "1\n2\n3\n4\n11\n5\n6\n𐐀日A日\n7\n4\n𐐀日A日\n")
     if target == "native":
         path = work / "queries.ll"
         run(work, cli, "compile", "main.nx", "-o", path)

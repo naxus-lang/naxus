@@ -234,11 +234,21 @@ class Compatibility(unittest.TestCase):
                 self.assertTrue(regression(name, "reject-match"))
                 self.assertFalse(regression(name, "compile-match"))
 
-    def test_web_screens_requires_generated_ir_and_exact_rust_rejection(self):
-        name = "examples/web-screens/src/main.nx"
-        self.assert_checked_example(name, compat.ROOT / name, ["$DIR/shell.nx", "3", "8", "("])
+    def test_static_web_requires_generated_ir_and_exact_rust_rejection(self):
+        self.assert_web_server_example("examples/static-web/src/main.nx", ["@Available"])
 
-    def assert_checked_example(self, name, entry, diag):
+    def test_web_screens_requires_generated_ir_and_exact_rust_rejection(self):
+        self.assert_web_server_example("examples/web-screens/src/main.nx", ["$DIR/shell.nx", "3", "8", "("])
+
+    def assert_web_server_example(self, name, former):
+        path = compat.ROOT / "packages/@naxus/http/request-io.nx"
+        message = ": !> extern 専用ファイル名は `*-self.ffi.nx` にしてください"
+        self.assert_checked_example(
+            name, compat.ROOT / name, [f"{path}{message}"],
+            [f"{path.with_name('other.nx')}{message}"], [f"{path}{message} extra"], former,
+        )
+
+    def assert_checked_example(self, name, entry, diag, *other_diagnostics):
         self.assertTrue(entry.is_file())
         legacy = {"accepted": False, "diagnostics": diag}
         ok = {"accepted": True}
@@ -256,12 +266,18 @@ class Compatibility(unittest.TestCase):
         self.assertFalse(regression(name, "compile-match"))
         failures = probe(legacy, debug=legacy, release={"error": "invalid-ir"})
         self.assertEqual(failures["status"], {"debug": "over-reject", "release": "invalid-ir"})
+        self.assertEqual(probe(legacy, stage1=legacy)["status"],
+                         {"debug": "false-accept", "release": "false-accept"})
         for status in ("over-reject", "invalid-ir", "reject-match", "false-accept"):
             self.assertTrue(regression(name, status))
-        for bad in (ok, dict(legacy, diagnostics=diag[:2] + [str(int(diag[2]) + 1), diag[3]]),
-                    dict(legacy, diagnostics=diag + ["extra"]), dict(legacy, diagnostics=diag[:-1] + ["}"])):
+        wrong = [diag + ["extra"], diag[:-1] + ["}"], *other_diagnostics]
+        if len(diag) == 4:
+            wrong.append(diag[:2] + [str(int(diag[2]) + 1), diag[3]])
+        with self.assertRaises(AssertionError):
+            probe(ok)
+        for lines in wrong:
             with self.assertRaises(AssertionError):
-                probe(bad)
+                probe(dict(legacy, diagnostics=lines))
         with patch.object(compat, "measure", side_effect=[legacy, ok, ok]):
             raw = compat.survey(name, entry, Path("out"))
         self.assertEqual(raw["status"], {"debug": "false-accept", "release": "false-accept"})

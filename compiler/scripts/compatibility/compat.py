@@ -353,18 +353,23 @@ def compare(ref, actual):
     return "run-match" if ref == actual else "runtime-diff"
 
 
+# Rust follows WebServer -> WebDelivery -> LoopbackRequest before it
+# checks @Available or parses the application's remaining imports.
+WEB_SERVER_REJECTION = {
+    "accepted": False,
+    "diagnostics": [
+        f"{ROOT / 'packages/@naxus/http/request-io.nx'}: !> extern 専用ファイル名は `*-self.ffi.nx` にしてください",
+    ],
+}
+
 # Every entry still runs on Rust. Only these known language gaps require
 # an additional reference for successful code generation (including ASan).
 WORKSPACE = {
     "compiler/self": "不正な外部依存: tooling",
     "examples/compiler-mini/self/src/main.nx": "不正な外部依存: tooling",
     "examples/web/main.nx": "@Available",
-    "examples/static-web/src/main.nx": "@Available",
-    # The Rust parser expects a method at Shell's first state field.
-    "examples/web-screens/src/main.nx": {
-        "accepted": False,
-        "diagnostics": ["$DIR/shell.nx", "3", "8", "("],
-    },
+    "examples/static-web/src/main.nx": WEB_SERVER_REJECTION,
+    "examples/web-screens/src/main.nx": WEB_SERVER_REJECTION,
     "examples/web-pg/main.nx": "@Available",
     "examples/store-desktop/main.nx": "search-component.nx\n14\n8\n(",
     "examples/text-editor/main.nx": "extern 専用ファイル名",

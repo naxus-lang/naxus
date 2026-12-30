@@ -275,10 +275,9 @@ class InstructionEmitter {
       return "%ok" + id + " = icmp ult i64 " + b + ", " + bound + this.cleanup.guard(id, "bounds") + assign + "getelementptr " + kind + ", ptr " + a + ", i64 " + b + " ";
     }
     if (source == "List:string") {
-      let bounds = "%len" + id + " = call i64 @naxus_list_string_len(ptr " + a + ") %ok" + id + " = icmp ult i64 " + b + ", %len" + id + this.cleanup.guard(id, "trap");
-      let data = "%data" + id + " = call ptr @naxus_list_string_get_cstr(ptr " + a + ", i64 " + b + ") %size" + id + " = call i64 @strlen(ptr %data" + id + ") ";
-      let view = "store ptr %data" + id + ", ptr %string" + id + " %length" + id + " = getelementptr { ptr, i64 }, ptr %string" + id + ", i32 0, i32 1 store i64 %size" + id + ", ptr %length" + id + " ";
-      return bounds + data + view + "store ptr %string" + id + ", ptr " + name + " ";
+      let read = "%read" + id + " = call i32 @naxus_list_string_get(ptr " + a + ", i64 " + b + ", ptr %string" + id + ") ";
+      let checked = "%ok" + id + " = icmp ne i32 %read" + id + ", 0" + this.cleanup.guard(id, "trap");
+      return read + checked + "store ptr %string" + id + ", ptr " + name + " ";
     }
     let direct = false;
     if (source.startsWith("List:")) { direct = this.directList(rows, v.typeName); }

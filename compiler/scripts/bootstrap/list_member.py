@@ -27,6 +27,10 @@ UNITS.update({f"list-{kind}-{op}": f"naxus_list_{kind}_{op}"
 UNITS.update({f"list-{kind}-reserve": f"naxus_list_{kind}_reserve"
               for kind in ("int", "bool", "f64", "string")})
 
+UNITS.update({f"list-string-{op.replace('_', '-')}": "naxus_list_string_" + op
+              for op in ("new", "in", "push", "push_cstr", "set", "pop", "remove", "free")})
+UNITS["list-string-view"] = "naxus_list_string_get"
+
 # C ABI only. The first character is the result. Trailing arguments not
 # present on the Naxus side are reserved layout or clone callback slots.
 TYPES = dict(p="ptr", w="i64", b="i8", d="double", i="i32", v="void")
@@ -51,7 +55,8 @@ def exports():
         ("f64_get", "ipwp", "floatGet"), ("f64_pop", "ipp", "wordPop"),
         ("int_get", "wpw", "wordGet"), ("int_pop", "ipp", "wordPop"),
         ("string_get_cstr", "ppw", "stringGet"), ("string_push_cstr", "ipp", "stringPushCstr"),
-        ("string_pop", "pp", "stringPop"), ("boxed_reserve", "ipw", "wordReserve"),
+        ("string_get", "ipwp", "stringView"), ("string_pop", "pp", "stringPop"),
+        ("boxed_reserve", "ipw", "wordReserve"),
         ("ptr_new", "p", "ptrNew"), ("ptr_in", "ppwww", "ptrIn"),
         ("ptr_len", "wp", "length"), ("ptr_get", "ppw", "ptrGet"),
         ("ptr_push", "ipp", "ptrPush"), ("ptr_try_push", "ipp", "ptrPush"),

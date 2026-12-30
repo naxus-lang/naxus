@@ -123,6 +123,47 @@ def tracked(folder, sdk, expected, error=None, inject=False):
             print(opt, count, "allocation failures rolled back")
 
 
+def embedded_zero(folder, sdk, target):
+    # Construct NUL at runtime, using a JSON escape for the JS backend
+    # where the Native stream binding is unavailable.
+    methods = ""
+    setup = r"""let input = Json.decode<Group>('{"names":["\u0000"]}');
+    let zero = input.names[0];"""
+    if target == "native":
+        methods = "constructor(private streams: StandardStreams) {}"
+        setup = "let zero = this.streams.ascii(0);"
+    body = LOCAL + setup + """
+    let trailing = "AA" + zero;
+    let middle = "二" + zero + "Z";
+    let values = new List<string> {};
+    values.add(trailing);
+    console.log(trailing.byteLength());
+    console.log(values[0].byteLength());
+    row.names.add(values[0]);
+    for (let i = 0; i < 17; i = i + 1) { row.names.add(row.names[0]); }
+    row.names[0] = middle;
+    row.names[0] = row.names[0];
+    console.log(row.names[0].byteLength());
+    console.log(row.names[17].byteLength());
+    if (row.names[0] == middle) { console.log("equal"); }
+    if (row.names[17] != "AA") { console.log("distinct"); }"""
+    expected = "3\n3\n5\n3\nequal\ndistinct\n"
+    if target == "native":
+        # A nested record in a List uses the generated clone helper.
+        body += """
+    let groups = new List<Group> {};
+    groups.add(row);
+    row.names[0] = "changed";
+    console.log(groups[0].names[0].byteLength());
+    console.log(groups[0].names[17].byteLength());"""
+        expected += "5\n3\n"
+    write(folder, target, RECORD, methods, body)
+    if target == "native":
+        main = folder / "main.nx"
+        main.write_text("import { StandardStreams } from '@naxus/io/standard-streams';\n" + main.read_text())
+    build(folder, sdk / "bin/naxus", target, expected)
+
+
 def positive(folder, sdk, target):
     cli = sdk / "bin/naxus"
     write(folder, target, RECORD, "", LOCAL + """
@@ -498,6 +539,7 @@ def test(native, js):
             if target == "native":
                 service_fields(folder, sdk, js)
                 composed(folder, sdk, js)
+            embedded_zero(folder, sdk, target)
             positive(folder, sdk, target)
             replacements(folder, sdk, target)
             bounds(folder, sdk / "bin/naxus", target)

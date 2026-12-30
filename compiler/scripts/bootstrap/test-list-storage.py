@@ -95,6 +95,18 @@ def read_unit(work, archive, mode):
         elif key == "list-value-push":
             assert {"_aligned_alloc", "_free", "_malloc", "_realloc"} <= imports
             assert imports <= {"_aligned_alloc", "_free", "_malloc", "_realloc", "_memcpy", "_memmove"}
+        elif key == "list-string-view":
+            assert imports == {"_strlen"}
+        elif key == "list-string-pop":
+            assert imports == {"_strlen", "_free", "_naxus_string_dup"}
+        elif key == "list-string-set":
+            assert imports == {"_malloc", "_free", "_memchr", "_memcpy"}
+        elif key in ("list-string-push", "list-string-push-cstr"):
+            read = "_strlen" if key.endswith("-cstr") else "_memchr"
+            required = {"_malloc", "_free", "_memcpy", "_realloc", read}
+            assert required <= imports <= required | {"_memmove"}
+        elif key == "list-string-remove":
+            assert imports == {"_strlen", "_memcmp", "_free", "_memmove"}
         elif key == "list-string-clone":
             assert imports == {"_malloc", "_calloc", "_free", "_abort", "_memcpy", "_strlen"}
         elif key.endswith("-clone"):
@@ -125,9 +137,14 @@ def read_unit(work, archive, mode):
                            ("list-int-clone", "void *{}(void *, void *(*)(void *))"),
                            ("list-bool-clone", "void *{}(void *, void *(*)(void *))"),
                            ("list-f64-clone", "void *{}(void *, void *(*)(void *))"),
+                           ("list-string-view", "int {}(void *, long long, void *)"),
+                           ("list-string-push", "int {}(void *, const void *)"),
+                           ("list-string-set", "int {}(void *, long long, const void *)"),
+                           ("list-string-remove", "int {}(void *, const void *)"),
                            ("list-string-clone", "void *{}(void *, void *(*)(void *))")):
         symbol = UNITS[key]
-        args = "0, 0, 0, 0" if key == "list-value-push" else "0, 0"
+        arity = {"list-value-push": 4, "list-string-view": 3, "list-string-set": 3}.get(key, 2)
+        args = ", ".join(["0"] * arity)
         source = work / (key + ".c")
         source.write_text(f"#include <stddef.h>\nextern {signature.format(symbol)};\n"
                           f"int main(void) {{ {symbol}({args}); return 0; }}\n")
@@ -181,7 +198,7 @@ def boundary(sdk, work, implementation):
         # Reject the following allocation too to prove the sweep is exact.
         cases = [(("scalar-failure", str(i)), 2) for i in range(3)]
         # Header, reserved table, then nine individual string copies.
-        cases.append((("text-failure",), 11))
+        cases.extend([(("text-failure",), 11), (("binary-failure",), 11)])
         for args, count in cases:
             for at in range(1, count + 1):
                 abort = subprocess.run([exe, *args], cwd=work, capture_output=True,
@@ -196,7 +213,7 @@ def boundary(sdk, work, implementation):
             assert p.stdout == ("" if args else "ok\n") and p.stderr.endswith("remaining=0 live=0\n"), p
             print(mode, implementation, args, p.stderr.strip(), flush=True)
         count = int(re.search(r"allocations=(\d+)", p.stderr)[1])
-        assert count >= 25  # Includes reservation and growth with an incoming owned row.
+        assert count >= 32  # Includes growth, replacement and pop with embedded NUL.
         profiles.append(p.stderr)
         for at in range(1, count + 1):
             failed = run(work, exe, "inject", env={**env, "NX_FAIL_AT": str(at)})
@@ -225,6 +242,8 @@ def clients(sdk, work):
                 assert symbols.count(" T _naxus_list_value_push\n") == 1
             elif label == "borrow":
                 assert symbols.count(" T _naxus_list_string_push\n") == 1
+                assert symbols.count(" T _naxus_list_string_get\n") == 1
+                assert b"@naxus_list_string_get_cstr" not in ir
             elif label == "live-rows":
                 assert b"@App.read" in ir and b"@naxus_list_ptr_get(" in ir
                 assert symbols.count(" T _naxus_list_ptr_get\n") == 1

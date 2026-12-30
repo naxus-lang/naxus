@@ -17,6 +17,8 @@ typedef struct NaxusListInt {
     NxRegion *region;
 } NaxusListInt;
 
+// Development SDKs link these operations from separate ListStorage members.
+#ifndef NAXUS_STANDARD_LIST_ROWS
 static void *grow_items(NxRegion *region, void *items, size_t *cap, size_t item_size) {
     if (*cap > SIZE_MAX / item_size / 2) {
         return NULL;
@@ -35,17 +37,40 @@ static void *grow_items(NxRegion *region, void *items, size_t *cap, size_t item_
     return grown;
 }
 
-static char *copy_cstr(NxRegion *region, const char *s) {
-    if (s == NULL) {
-        s = "";
-    }
-    size_t n = strlen(s);
-    char *p = nx_storage(region, n + 1, 1);
-    if (p == NULL) {
-        return NULL;
-    }
-    memcpy(p, s, n + 1);
-    return p;
+// Every entry points to its first data byte. A two-byte aligned allocation
+// starts with either the ordinary C string, or a length and one padding
+// byte followed by a string that contains an embedded NUL. The latter
+// data address is odd. Keep the table, count and region ABI unchanged.
+static size_t text_prefix(const char *data) {
+    return ((uintptr_t)data & 1) ? sizeof(size_t) + 1 : 0;
+}
+
+static size_t text_length(const char *data) {
+    size_t prefix = text_prefix(data), size;
+    if (!prefix) return strlen(data);
+    memcpy(&size, data - prefix, sizeof(size));
+    return size;
+}
+
+static void release_text(NxRegion *region, char *data) {
+    if (data) nx_release(region, data - text_prefix(data));
+}
+
+static char *copy_text(NxRegion *region, const char *data, size_t size, size_t prefix) {
+    if (size >= SIZE_MAX - prefix) return NULL;
+    char *raw = nx_storage(region, prefix + size + 1, 2);
+    if (!raw) return NULL;
+    if (prefix) memcpy(raw, &size, sizeof(size));
+    char *copy = raw + prefix;
+    if (size) memcpy(copy, data, size);
+    copy[size] = 0;
+    return copy;
+}
+
+static char *copy_view(NxRegion *region, const char *data, size_t size) {
+    if (size == SIZE_MAX) return NULL;
+    size_t prefix = size && memchr(data, 0, size) ? sizeof(size_t) + 1 : 0;
+    return copy_text(region, data, size, prefix);
 }
 
 void *naxus_list_string_in(NxRegion *region, size_t capacity, size_t stride, size_t align) {
@@ -75,25 +100,20 @@ void naxus_list_string_free(void *list) {
         return;
     }
     for (size_t i = 0; i < l->len; i++) {
-        nx_release(l->region, l->items[i]);
+        release_text(l->region, l->items[i]);
     }
     nx_release(l->region, l->items);
     nx_release(l->region, l);
 }
 
-int naxus_list_string_push_cstr(void *list, const char *cstr) {
-    NaxusListString *l = (NaxusListString *)list;
-    if (l == NULL) {
-        return 0;
-    }
-    char *owned = copy_cstr(l->region,cstr);
+static int append_text(NaxusListString *l, char *owned) {
     if (owned == NULL) {
         return 0;
     }
     if (l->len == l->cap) {
         char **ni = grow_items(l->region, l->items, &l->cap, sizeof(*l->items));
         if (ni == NULL) {
-            nx_release(l->region, owned);
+            release_text(l->region, owned);
             return 0;
         }
         l->items = ni;
@@ -102,8 +122,12 @@ int naxus_list_string_push_cstr(void *list, const char *cstr) {
     return 1;
 }
 
-// Development SDKs link these operations from separate ListStorage members.
-#ifndef NAXUS_STANDARD_LIST_ROWS
+int naxus_list_string_push_cstr(void *list, const char *data) {
+    NaxusListString *l = list;
+    if (!l) return 0;
+    return append_text(l, copy_text(l->region, data, data ? strlen(data) : 0, 0));
+}
+
 long long naxus_list_string_len(void *list) {
     NaxusListString *l = (NaxusListString *)list;
     if (l == NULL) {
@@ -346,31 +370,33 @@ void *naxus_list_ptr_get(void *list, long long index) {
 }
 #endif
 
+#ifndef NAXUS_STANDARD_LIST_ROWS
 typedef struct NaxusString {
     const char *data;
     unsigned long len;
 } NaxusString;
 
-extern void *naxus_string_from_cstr(const char *s);
+extern void *naxus_string_dup(const NaxusString *);
 
-static int cstr_eq(const char *item, const NaxusString *val) {
-    size_t n;
-    if (item == NULL) {
-        item = "";
-    }
-    n = strlen(item);
-    if (val == NULL || val->data == NULL) {
-        return n == 0;
-    }
-    if (n != val->len) {
-        return 0;
-    }
-    return n == 0 || memcmp(item, val->data, n) == 0;
+int naxus_list_string_get(void *list, long long index, NaxusString *out) {
+    NaxusListString *l = list;
+    if (!l || (size_t)index >= l->len) return 0;
+    out->data = l->items[index];
+    out->len = text_length(out->data);
+    return 1;
+}
+
+static int text_equal(const char *item, const NaxusString *val) {
+    size_t n = text_length(item);
+    size_t size = val && val->data ? val->len : 0;
+    return size == n && (!n || !memcmp(item, val->data, n));
 }
 
 int naxus_list_string_push(void *list, const NaxusString *val) {
-    const char *data = val != NULL && val->data != NULL ? val->data : "";
-    return naxus_list_string_push_cstr(list, data);
+    NaxusListString *l = list;
+    if (!l) return 0;
+    const char *data = val ? val->data : NULL;
+    return append_text(l, copy_view(l->region, data, data ? val->len : 0));
 }
 
 int naxus_list_string_remove(void *list, const NaxusString *val) {
@@ -380,10 +406,10 @@ int naxus_list_string_remove(void *list, const NaxusString *val) {
         return 0;
     }
     for (i = 0; i < l->len; i++) {
-        if (!cstr_eq(l->items[i], val)) {
+        if (!text_equal(l->items[i], val)) {
             continue;
         }
-        nx_release(l->region, l->items[i]);
+        release_text(l->region, l->items[i]);
         memmove(&l->items[i], &l->items[i + 1], (l->len - i - 1) * sizeof(*l->items));
         l->len--;
         return 1;
@@ -399,10 +425,11 @@ void *naxus_list_string_pop(void *list) {
         return NULL;
     }
     item = l->items[l->len-1];
-    owned = naxus_string_from_cstr(item);
+    NaxusString view = {item, text_length(item)};
+    owned = naxus_string_dup(&view);
     if (!owned) return NULL;
     --l->len;
-    nx_release(l->region, item);
+    release_text(l->region, item);
     return owned;
 }
 
@@ -414,14 +441,16 @@ int naxus_list_string_set(void *list, long long index, const NaxusString *val) {
         return 1;
     }
     data = val != NULL && val->data != NULL ? val->data : "";
-    owned = copy_cstr(l->region, data);
+    owned = copy_view(l->region, data, val && val->data ? val->len : 0);
     if (owned == NULL) {
         return 1;
     }
-    nx_release(l->region, l->items[(size_t)index]);
+    release_text(l->region, l->items[(size_t)index]);
     l->items[(size_t)index] = owned;
     return 0;
 }
+
+#endif
 
 int naxus_list_int_remove(void *list, long long value) {
     NaxusListInt *l = list;
@@ -734,9 +763,8 @@ void *naxus_list_string_clone(void *list, void *(*clone)(void *)) {
     if (!dst) abort();
     (void)clone;
     for (size_t i = 0; i < src->len; i++) {
-        NaxusString s = {src->items[i], strlen(src->items[i])};
-        naxus_list_string_push(dst, &s);
-        if (dst->len != i + 1) {
+        const char *data = src->items[i];
+        if (!append_text(dst, copy_text(NULL, data, text_length(data), text_prefix(data)))) {
             naxus_list_string_free(dst);
             abort();
         }

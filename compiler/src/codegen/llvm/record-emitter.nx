@@ -61,9 +61,11 @@ class RecordEmitter {
   cloneList(symbol: string, element: string, owned: boolean): string {
     let length = "ptr";
     let append = "";
+    let setup = "";
     if (element == "string") {
       length = "string";
-      append = "%text = call ptr @naxus_list_string_get_cstr(ptr %source, i64 %i) %added = call i32 @naxus_list_string_push_cstr(ptr %dest, ptr %text) %ok = icmp ne i32 %added, 0 ";
+      setup = "%text = alloca { ptr, i64 } ";
+      append = "%read = call i32 @naxus_list_string_get(ptr %source, i64 %i, ptr %text) %added = call i32 @naxus_list_string_push(ptr %dest, ptr %text) %ok = icmp ne i32 %added, 0 ";
     } else {
       let ty = "%row." + element;
       append = "%p = call ptr @naxus_list_ptr_get(ptr %source, i64 %i) ";
@@ -76,7 +78,7 @@ class RecordEmitter {
       }
     }
     let api = "@naxus_list_" + length;
-    let start = "define internal i1 " + symbol + "(ptr %source, ptr %slot) { entry: %dest = call ptr " + api + "_new() store ptr %dest, ptr %slot %valid = icmp ne ptr %dest, null br i1 %valid, label %begin, label %failed ";
+    let start = "define internal i1 " + symbol + "(ptr %source, ptr %slot) { entry: " + setup + "%dest = call ptr " + api + "_new() store ptr %dest, ptr %slot %valid = icmp ne ptr %dest, null br i1 %valid, label %begin, label %failed ";
     let loop = "begin: %n = call i64 " + api + "_len(ptr %source) br label %loop loop: %i = phi i64 [ 0, %begin ], [ %next, %append ] %end = icmp eq i64 %i, %n br i1 %end, label %done, label %append append: ";
     return start + loop + append + "%next = add i64 %i, 1 br i1 %ok, label %loop, label %failed failed: ret i1 false done: ret i1 true } ";
   }

@@ -542,10 +542,13 @@ class Application {
   // from this SDK is a host entry. User-defined listen methods are ordinary.
   combine(g: SourceGraph, service: List<CheckedValue>, native: List<CheckedValue>, root: int): int {
     if (root < 0) { return -1; }
-    if (native[root].typeName != "double") { return this.diagnostics.error(g, 0, 0, "expected numeric API exit status"); }
-    let end = service.length();
     let server = g.apiServer();
-    let call = "invoke:" + g.symbol(server, "HttpServer") + ".listen$.int";
+    let typeName = "HttpServer";
+    let kind = "API";
+    if (g.listener() >= 0) { server = g.listener(); typeName = "WebServer"; kind = "Web"; }
+    if (native[root].typeName != "double") { return this.diagnostics.error(g, 0, 0, "expected numeric " + kind + " exit status"); }
+    let end = service.length();
+    let call = "invoke:" + g.symbol(server, typeName) + ".listen$.int";
     for (let k = 0; k < native.length(); k = k + 1) {
       let value = native[k];
       if (value.op == call) { value.op = "invoke:.api.listen"; }
@@ -723,7 +726,27 @@ class Application {
       let last = g.nodeAt(0, g.nodeAt(0, seq).right);
       if (last.kind != NodeKind.Return) { return -1; }
       if (op == "web") {
+        if (g.wordAt(0, last.left) != "listen") { return -1; }
+        let field = g.nodeAt(0, last.left).left;
+        if (g.listener() >= 0) {
+          if (field < 0) { return -1; }
+          if (g.nodeAt(0, field).kind != NodeKind.Field) { return -1; }
+          if (g.wordAt(0, g.nodeAt(0, field).left) != "this") { return -1; }
+          if (g.importedFile(0, g.constructorSpelling(0, g.wordAt(0, field))) != g.listener()) { return -1; }
+        } else {
+          if (this.decl.dependency(g, 0, g.wordAt(0, field)) != "HttpServer") { return -1; }
+        }
         if (g.nodeAt(0, seq).left >= 0) {
+          // A Web app can run ordinary code before it starts listening.
+          // Keep the dispatch section and resolve startup through the same
+          // checked method body as other Native application entries.
+          if (g.listener() >= 0) {
+            let literal = this.integer(port);
+            if (literal == "") { return this.diagnostics.error(g, 0, 0, "expected literal listen port"); }
+            let dispatch = this.lower(g, run, method, "web", literal, -2, out);
+            if (dispatch < 0) { return this.providerError(g, out); }
+            return -3;
+          }
           if (this.api(g) == false) { return -1; }
           let setup = this.decl.single(g, 0, g.nodeAt(0, seq).left);
           if (setup < 0) { return -1; }
@@ -735,16 +758,6 @@ class Application {
           if (g.nodeAt(0, receiver).kind != NodeKind.Field) { return -1; }
           if (g.wordAt(0, g.nodeAt(0, receiver).left) != "this") { return -1; }
           serve = invoke;
-        }
-        if (g.wordAt(0, last.left) != "listen") { return -1; }
-        let field = g.nodeAt(0, last.left).left;
-        if (g.listener() >= 0) {
-          if (field < 0) { return -1; }
-          if (g.nodeAt(0, field).kind != NodeKind.Field) { return -1; }
-          if (g.wordAt(0, g.nodeAt(0, field).left) != "this") { return -1; }
-          if (g.importedFile(0, g.constructorSpelling(0, g.wordAt(0, field))) != g.listener()) { return -1; }
-        } else {
-          if (this.decl.dependency(g, 0, g.wordAt(0, field)) != "HttpServer") { return -1; }
         }
       } else {
         if (g.wordAt(0, last.left) != "0.0") { return -1; }

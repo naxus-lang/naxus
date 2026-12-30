@@ -215,11 +215,11 @@ class ApplicationEmitter {
         header = header + "@nx_http_codes = constant [" + this.id(n - v.right) + " x i32] [" + codes + "] ";
       }
       if (op == "bind") {
-        header = header + "declare void @nx_web_bind(ptr) ";
+        if (startupBody == false) { header = header + "declare void @nx_web_bind(ptr) "; }
         setup = setup + "call void @nx_web_bind(ptr inttoptr (i64 " + names[v.left] + " to ptr)) ";
       }
       if (op == "limits") {
-        header = header + "declare void @nx_web_limits(i64, i64, i64, i64) ";
+        if (startupBody == false) { header = header + "declare void @nx_web_limits(i64, i64, i64, i64) "; }
         setup = setup + "call void @nx_web_limits(i64 " + names[v.left] + ", i64 " + names[v.left + 1] + ", i64 " + names[v.left + 2] + ", i64 " + names[v.left + 3] + ") ";
       }
       if (op == "web-tls") {
@@ -238,7 +238,13 @@ class ApplicationEmitter {
         // Resolve the port exactly once, before starting any workers. Only
         // scalar startup results cross this boundary. No request exists yet.
         entry = "define i32 @main(i32 %argc, ptr %argv) { entry: call void @nx_process_init(i32 %argc, ptr %argv) ";
-        setup = setup + "%failed = alloca { i1, ptr, i64, i32, i1 } store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed ";
+        if (startupBody) {
+          // The checked entry supplies the argument and failure slot. Resolve
+          // the port through the same WebDelivery as a literal-only entry.
+          names[values[v.left].left] = "%number";
+        } else {
+          setup = setup + "%failed = alloca { i1, ptr, i64, i32, i1 } store { i1, ptr, i64, i32, i1 } zeroinitializer, ptr %failed ";
+        }
         setup = setup + this.requests.invoke(v, id, names, values) + "%port = sitofp i64 " + name + " to double ";
         startupFailure = "failure: ret i32 1 ";
         port = "%port";
@@ -250,7 +256,12 @@ class ApplicationEmitter {
       let dec = "declare ptr @nx_app_dispatch(ptr, ptr, ptr) declare double @nx_web_serve(double, ptr, ptr) ";
       dec = dec + "declare void @nx_web_bind(ptr) declare void @nx_web_limits(i64, i64, i64, i64) ";
       let hook = "@instance = internal global i8 0 define internal double @.api.listen(ptr %self, i64 %number, ptr %failed) { ";
-      hook = hook + "%port = sitofp i64 %number to double %exit = call double @nx_web_serve(double %port, ptr @instance, ptr @nx_app_dispatch) ret double %exit } ";
+      let fallback = "";
+      if (startup >= 0) {
+        hook = hook + setup;
+        fallback = "failure: ret double 1.0 ";
+      } else { hook = hook + "%port = sitofp i64 %number to double "; }
+      hook = hook + "%exit = call double @nx_web_serve(double %port, ptr @instance, ptr @nx_app_dispatch) ret double %exit " + fallback + "} ";
       return header + dec + body + hook;
     }
     if (server == "") {

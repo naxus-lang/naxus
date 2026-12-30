@@ -13,6 +13,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 PRODUCTS = ("main.ll", "main.o", "naxus")
+boundaries = runpy.run_path(str(Path(__file__).with_name("tooling_boundaries.py")))
 
 
 def digest(path):
@@ -143,13 +144,11 @@ def main(seed_sdk=None):
             assert len(trace) == 2 and trace[0].split("\t") == [
                 "llvm", str(sdk / "lib/libnaxus_llvm.dylib"), report["llvm"], str(dest / "main.ll"),
                 str(dest / "main.o"), level], trace
-            assert trace[1].split("\t") == ["link", "/usr/bin/clang", "-O" + level, "-Wl,-reproducible",
+            link = trace[1].split("\t")
+            boundaries["check_link_inputs"](link)
+            assert link == ["link", "/usr/bin/clang", "-O" + level, "-Wl,-reproducible",
                 *(["-Wl,-dead_strip"] if flags else []), str(dest / "main.o"),
-                *[str(sdk / f"runtime/naxus_{unit}.c") for unit in
-                                       ("rt", "list", "io_binary", "io_text", "process", "file_kind", "path", "llvm",
-                                        "child", "environment", "entries", "lines", "temporary", "words", "batch",
-                                        "verified", "jobs",
-                                        "clock", "metadata", "streams", "scratch", "sha256", "threads")],
+                *boundaries["compiler_sources"](sdk),
                 "-o", str(dest / "naxus")], trace
             driver = dest / "naxus"
             # The pinned transition compiler may use the old bridge. Neither

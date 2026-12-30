@@ -6,6 +6,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 from bootstrap.instrument import instrument
+from bootstrap.tooling_boundaries import check_link_inputs, compiler_sources
 
 from self_hosting.cases import extensions, legacy, wrap
 from self_hosting.compare import (
@@ -16,23 +17,23 @@ from self_hosting.tree import normalize
 from self_hosting.fixture import workspace_sdk
 
 
-def instrumented(base, project=PROJECT, extra=()):
+def instrumented(base, project, runtime):
     ir, exe = base / "self.ll", base / "self-asan"
     subprocess.run([workspace_sdk() / "bin/naxus-compiler", "compile",
                     project / "src/main.nx", "packages", ir], check=True)
     subprocess.run(["llvm-as", ir, "-o", "/dev/null"], check=True)
     instrument(ir)
     clang = ["xcrun", "clang"] if sys.platform == "darwin" else ["clang"]
-    subprocess.run([*clang, "-O2", "-Wno-override-module", "-fsanitize=address",
-                    "-include", "scripts/track-alloc.h", ir, "scripts/track-alloc.c",
-                    *[f"runtime/naxus_{name}.c" for name in ("rt", "io", "map", "list", "json", *extra)],
-                    "-o", exe], check=True)
+    args = [*clang, "-O2", "-Wno-override-module", "-fsanitize=address",
+            "-include", "scripts/track-alloc.h", ir, "scripts/track-alloc.c", *runtime, "-o", exe]
+    check_link_inputs(args)
+    subprocess.run(args, check=True)
     return exe
 
 
 def check_driver_memory(base):
     entry = Path("src/main.nx")
-    exe = instrumented(base, Path("."), ("path", "process", "bootstrap", "threads"))
+    exe = instrumented(base, Path("."), compiler_sources(Path(".")))
     for command, source, status in (("imports", entry, 0), ("check", Path("examples/main.nx"), 0),
                                     ("check", base / "invalid.nx", 1)):
         if status:
@@ -139,7 +140,8 @@ def main():
         programs = {p: build(compiler, base, p) for p in ("debug", "release")}
         if not args.project_only:
             check_driver_memory(base)
-            programs["asan"] = instrumented(base)
+            runtime = [f"runtime/naxus_{unit}.c" for unit in ("rt", "io", "map", "list", "json")]
+            programs["asan"] = instrumented(base, PROJECT, runtime)
         for profile in ("debug", "release"):
             check_imports(base, programs[profile])
             check_declarations(base, programs[profile])

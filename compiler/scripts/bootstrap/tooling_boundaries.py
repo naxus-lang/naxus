@@ -16,6 +16,23 @@ INCLUDE = re.compile(r'^\s*#\s*(?:include|import)\s*"([^"]+)"', re.M)
 SHARED = ("runtime", "packages", "standard")
 
 
+def compiler_sources(sdk):
+    # The source SDK plan checked against the Stage 2 and 3 linker trace
+    # also supplies the ASan build. Keep the order of the real link.
+    units = ("rt", "list", "io_binary", "io_text", "process", "file_kind", "path", "llvm",
+             "child", "environment", "entries", "lines", "temporary", "words", "batch",
+             "verified", "jobs", "clock", "metadata", "streams", "scratch", "sha256", "threads")
+    return [str(sdk / f"runtime/naxus_{unit}.c") for unit in units]
+
+
+def check_link_inputs(args):
+    # Check expanded arguments, including names constructed from unit keys.
+    for arg in args:
+        name = Path(arg).name
+        assert name not in RETIRED and not re.fullmatch(
+            r"(?:lib)?(?:naxus_)?bootstrap(?:_debug)?\.(?:a|c|o)", name), arg
+
+
 def check_source(path, text, packages=()):
     # Shared sources have the same relative paths in the compiler and SDK.
     area = path.parts[0]
@@ -67,6 +84,13 @@ def archives(sdk):
 
 
 def mutations():
+    for unit, suffix in (("bootstrap", ".c"), ("bootstrap_debug", ".o"), ("bootstrap", ".a")):
+        try:
+            check_link_inputs(["clang", f"runtime/naxus_{unit}{suffix}"])
+        except AssertionError:
+            continue
+        raise AssertionError((unit, suffix))
+    check_link_inputs(["clang", "/tmp/naxus-bootstrap-123/runtime/naxus_llvm.c"])
     for file, text in (
         ("src/driver/test.nx", "import { Host } from 'tooling';"),
         ("tooling/test.nx", "constructor(private host: Host)"),
@@ -101,6 +125,7 @@ def mutations():
 
 def check(root, sdk):
     mutations()
+    check_link_inputs(compiler_sources(root / "compiler"))
     for name in ("src", *SHARED):
         sources(root / "compiler" / name, name)
     for name in ("tooling/src", "cli/src", "cli/migrate", "tools/pm/src", "tools/dev/src", "tools/debug/src"):

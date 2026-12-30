@@ -57,7 +57,9 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
         # runtime and release assembly keep their single-source link.
         if compiler is not None:
             from llvm_object import ir_object
-            text_units = ("naxus_string_bytes.ll", "naxus_string_starts_with.ll")
+            from search_member import INDEX, SUFFIX, debug_runtime, runtime_flags
+            text_units = ("naxus_string_bytes.ll", "naxus_string_starts_with.ll",
+                          SUFFIX + ".ll", INDEX + ".ll")
             builder = Path(__file__).with_name("text_member.py").resolve()
             subprocess.run([sys.executable, "-B", builder, sdk, Path(d) / "text", compiler, standard], check=True)
             groups["core"] = tuple(unit for unit in groups["core"] if unit != "legacy_prefix.c") + text_units
@@ -88,6 +90,10 @@ def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
                         flags.append("-DNAXUS_STANDARD_LIST_ROWS")
                     if text_units and unit == "rt_native.c":
                         flags.append("-DNX_STANDARD_BYTES")
+                        flags.extend(runtime_flags(Path(d) / "text", source))
+                        if level == 0:
+                            objects.extend(debug_runtime(Path(d) / "text", source, flags))
+                            continue
                     if unit in text_units:
                         source = Path(d) / "text" / unit
                     if unit in list_units:

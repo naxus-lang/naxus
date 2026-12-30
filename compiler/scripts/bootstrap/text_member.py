@@ -1,4 +1,4 @@
-"""Build a checked, read-only text member without the storage or search machinery."""
+"""Build the development SDK's independent, read-only text members."""
 from pathlib import Path
 import re
 import shutil
@@ -76,6 +76,9 @@ def read_only(sdk, work, compiler, standard, *, selected=("naxus_string_bytes",)
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Enable assertions")
+    from search_member import search_members
+
     sdk, work, compiler, standard = (Path(arg).resolve() for arg in sys.argv[1:])
     read_only(sdk, work, compiler, standard)
     development_prefix(compiler, work, standard)
+    search_members(compiler, work, standard)

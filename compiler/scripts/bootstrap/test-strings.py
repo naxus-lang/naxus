@@ -62,6 +62,8 @@ VIEWS = (
     ("", "", 0, 0, 0, -1, "", 0, True, True),
     ("A日𐐀", "", 2, 2, 4, -1, "", 0, True, True),
     ("A日𐐀", "日𐐀", 1, 3, 1, -1, "日𐐀", 1, False, True),
+    ("日𐐀", "日𐐀", 0, 2, 0, -1, "日𐐀", 0, True, True),
+    ("日𐐀", "日𐐁", 0, 2, 0, -1, "日𐐀", -1, False, False),
     ("𐐀A𐐀", "𐐀", 0, 1, 0, -1, "𐐀", 0, True, True),
     ("𐐀日A", "日", 1, 2, 4, -1, "日", 1, False, False),
     ("é", "é", 1, 2, 1, -1, "́", -1, False, False),
@@ -81,11 +83,17 @@ def view_checks(execute):
     if (text.contains(key)) { console.log(1); } else { console.log(0); }
     if (text.startsWith(key)) { console.log(1); } else { console.log(0); }
     if (text.endsWith(key)) { console.log(1); } else { console.log(0); }
+    let same = this.equal(text, key);
+    let different = this.different(text, key);
+    if (same == 1.0) { console.log(1); } else { console.log(0); }
+    if (different == 1.0) { console.log(1); } else { console.log(0); }
+    if (same + different != 1.0) { console.log("unexpected comparison result"); }
     let owner = text;
     let part = owner.substring(start, end);
     let copy = part;
     owner = "changed";
     part = owner;
+    if (this.matches(copy, key)) { console.log(1); } else { console.log(0); }
     console.log(copy);
     return copy;
 """
@@ -94,8 +102,17 @@ def view_checks(execute):
     for text, key, start, end, offset, invalid, part, index, prefix, suffix in VIEWS:
         between = offset + 1
         calls.append(f'console.log(this.read("{text}", "{key}", {start}, {end}, {between}));')
-        expected.extend([offset, start, invalid, index, int(index >= 0), int(prefix), int(suffix), part, part])
+        expected.extend([offset, start, invalid, index, int(index >= 0), int(prefix), int(suffix),
+                         int(text == key), int(text != key), int(part == key), part, part])
+    # String equality returns numeric predicates (ADR 0018). An ordinary
+    # condition can use the result to return a boolean to its caller.
     source = """class App {
+  equal(a: string, b: string): double { return a == b; }
+  different(a: string, b: string): double { return a != b; }
+  matches(a: string, b: string): boolean {
+    if (a == b) { return true; }
+    return false;
+  }
   read(text: string, key: string, start: int, end: int, between: int): string {
 """ + body + "} run() {\n" + "\n".join(calls) + "\nreturn 0.0; } }"
     execute(source, "".join(f"{line}\n" for line in expected))

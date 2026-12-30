@@ -106,10 +106,10 @@ class StringSearch {
     return true;
   }
 
-  matches(text: string, offset: i64, key: string): boolean {
+  matches(text: string, offset: i64, key: string, start: i64): boolean {
     let i = offset;
     let size = nx_text_size(key);
-    let j: i64 = 0;
+    let j = start;
     for (; j < size; ) {
       let a = this.scalar.read(text, i);
       if (a < 0) { return false; }
@@ -121,10 +121,70 @@ class StringSearch {
     return true;
   }
 
-  // Maintain a scalar window. A hash hit always requires a full comparison.
+  // The last eight bytes reject most candidate positions in constant time.
+  // -1 is a miss. Retry by scalar (-2) for a non-ASCII key or after four
+  // long partial matches. The all-ones sentinel cannot match an ASCII byte.
+  asciiWindow(text: string, key: string, size: i64): i64 {
+    let target = i64(0);
+    let mask = i64(0);
+    let high: int = 0;
+    for (let at: i64 = 0; at < size; at = at + 1) {
+      let b = nx_text_byte_at(key, at);
+      high = high | b;
+      target = (target << 8) | i64(b);
+      mask = (mask << 8) | i64(255);
+    }
+    if (high < 128) {
+      let window = i64(-1);
+      let failures: int = 0;
+      let n = nx_text_size(text);
+      let pos: i64 = 0;
+      for (let ordinal: i64 = 0; pos < n; ordinal = ordinal + 1) {
+        let b = nx_text_byte_at(text, pos);
+        if (b < 128) {
+          window = (window << 8) | i64(b);
+          if ((window & mask) == target) {
+            if (size <= 8) { return ordinal + 1 - size; }
+            // Check the leading and remaining words. No byte can
+            // cross a scalar boundary because the key is entirely ASCII.
+            if (pos + 1 >= size) {
+              let start = pos + 1 - size;
+              // A mismatching first word needs only one load each.
+              if (nx_text_word(text, start) == nx_text_word(key, 0)) {
+                let i: i64 = 8;
+                for (; i < size - 8; ) {
+                  if (nx_text_word(text, start + i) == nx_text_word(key, i)) {
+                    i = i + 8;
+                  } else {
+                    i = size;
+                  }
+                }
+                if (i < size) { return ordinal + 1 - size; }
+                // Fall back to scalar hashing only after costly scans.
+                failures = failures + 1;
+                if (failures == 4) { return -2; }
+              }
+            }
+          }
+          pos = pos + 1;
+        } else {
+          window = i64(-1);
+          pos = pos + i64(this.scalar.read(text, pos) & 7);
+        }
+      }
+      return -1;
+    }
+    return -2;
+  }
+
+  // Empty keys need no decoder or search state.
   index(text: string, key: string): i64 {
     let size = nx_text_size(key);
     if (size == 0) { return 0; }
+    return this.present(text, key, size);
+  }
+
+  present(text: string, key: string, size: i64): i64 {
     // An ASCII byte never occurs within a multibyte scalar. Short ASCII
     // needles need only a forward scan, including across malformed input.
     if (size <= 2) {
@@ -148,11 +208,44 @@ class StringSearch {
         }
       }
     }
+    if (nx_text_byte_at(key, 0) < 128) {
+      let found = this.asciiWindow(text, key, size);
+      if (found != -2) { return found; }
+    }
+    // Compare the first scalar directly for short keys. Skip ASCII and
+    // advance the two inputs by their own widths, even for U+FFFD.
+    // After four failed matches continue at the next untested scalar.
+    let pos: i64 = 0;
+    let ordinal: i64 = 0;
+    if (size <= 12) {
+      let head = nx_text_byte_at(key, 0);
+      if (head >= 194) {
+        let first = this.scalar.read(key, 0);
+        let after = i64(first & 7);
+        let n = nx_text_size(text);
+        let candidates: int = 0;
+        for (; candidates < 4; ordinal = ordinal + 1) {
+          if (pos == n) { return -1; }
+          if (nx_text_byte_at(text, pos) < 128) {
+            pos = pos + 1;
+          } else {
+            let a = this.scalar.read(text, pos);
+            if (a / 8 == first / 8) {
+              if (after == size) { return ordinal; }
+              if (this.matches(text, pos + i64(a & 7), key, after)) { return ordinal; }
+              candidates = candidates + 1;
+            }
+            pos = pos + i64(a & 7);
+          }
+        }
+      }
+    }
+    // Hash the untested suffix. Verify every hit in scalar coordinates.
     let expected: i64 = 0;
     let actual: i64 = 0;
     let power: i64 = 1;
-    let left: i64 = 0;
-    let right: i64 = 0;
+    let left = pos;
+    let right = pos;
     let j: i64 = 0;
     for (; j < size; ) {
       let a = this.scalar.read(text, right);
@@ -164,10 +257,10 @@ class StringSearch {
       right = right + i64(a % 8);
       j = j + i64(b % 8);
     }
-    let index: i64 = 0;
+    let index = ordinal;
     for (; index >= 0; index = index + 1) {
       if (actual == expected) {
-        if (this.matches(text, left, key)) { return index; }
+        if (this.matches(text, left, key, 0)) { return index; }
       }
       let next = this.scalar.read(text, right);
       if (next < 0) { return -1; }

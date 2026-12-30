@@ -42,6 +42,17 @@ object MethodArguments {
     } else { this.push(value, operators, out); }
     let arg = this.args.take();
     if (arg >= 0) {
+      if (nodes[arg].kind == NodeKind.Anonymous) {
+        let invocation = new MethodInvocation { index: this.index, method: this.method };
+        let expected = invocation.expected(this.count, this.args.position(), this.chain, table, members, operators, out);
+        if (expected == "") { return request.done(syntax.fail(nodes, arg, "expected a concrete struct type")); }
+        // The parameter's defining module can own the layout without
+        // introducing a source-level type name into the caller.
+        if (table.width(members, expected) < 1) {
+          if (table.width(members, "inferred:" + expected) > 0) { expected = "inferred:" + expected; }
+        }
+        return request.aggregate(arg, expected);
+      }
       if (this.args.position() != 0) { return request.expr(arg); }
       // Resolve this.method exactly once. A package wrapper can forward
       // its opaque parameter through ordinary argument type checking.

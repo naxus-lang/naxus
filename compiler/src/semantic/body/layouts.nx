@@ -281,7 +281,31 @@ class Layouts {
               members.add(new Member { owner: owner, name: key, typeName: "List:" + ty, position: position });
               listField = tokens[item.token].start;
               position = position + 1;
-            } else { optional = true; }
+            } else {
+              optional = true;
+              let ty = this.bindings.typeName(source, tokens, nodes, item.left);
+              let name = graph.wordAt(binding.target, i);
+              if (this.metadata.scalar(ty)) {
+                if (item.right >= 0) {
+                  let absent = false;
+                  if (nodes[item.right].kind == NodeKind.Atom) {
+                    absent = tokens[nodes[item.right].token].kind == TokenKind.Null;
+                  }
+                  if (absent == false) {
+                    if (this.defaults.valid(graph, binding.target, item.right, ty) == false) {
+                      this.diagnostics.error(graph, binding.target, tokens[item.token].start, "unsupported struct initializer " + name);
+                      return false;
+                    }
+                    initializers.add(new Member { owner: "default-source:" + owner, name: name, typeName: ty, position: binding.target });
+                  }
+                }
+                // Keep one physical row for locals, parameters and results.
+                // Presence is independent of false, zero and an empty string.
+                members.add(new Member { owner: owner, name: "$" + name, typeName: ty, position: position });
+                members.add(new Member { owner: owner, name: "$null$" + name, typeName: "boolean", position: position + 1 });
+                position = position + 2;
+              }
+            }
           }
           let field = item.kind == NodeKind.Property;
           if (item.kind == NodeKind.Variant) { field = true; }
@@ -451,10 +475,10 @@ class Layouts {
               }
             }
           }
-          // Optional fields are absent from an ordinary row. Do not let a
-          // flat wire projection silently discard them.
+          // A flat wire projection cannot encode presence slots.
           if (optional) {
             members.add(new Member { owner: "layout:optional", name: owner, typeName: "", position: 0 });
+            if (this.metadata.record(graph, binding.target, root, owner, true, members) == false) { return false; }
           }
         }
       }

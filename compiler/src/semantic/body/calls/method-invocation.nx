@@ -28,6 +28,35 @@ object MethodInvocation {
   // still need an exact match unless an integer literal is unresolved.
   candidate(signature: int, count: int, chain: int, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): boolean {
     if (members[signature].position != count) { return false; }
+    return this.matches(signature, count, chain, table, members, ops, out);
+  }
+
+  // Arguments are evaluated left to right. Use only known types, never
+  // the names or values in a literal, to determine its expected type.
+  expected(count: int, remaining: int, chain: int, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): string {
+    let method = members[this.method];
+    let scope = method.owner + "." + method.name;
+    if (method.position < 0) { scope = members[0 - method.position - 1].owner; }
+    let result = "";
+    for (let k = table.first(scope); k >= 0; k = table.next(k)) {
+      let item = members[k];
+      if (item.owner == scope) {
+        if (item.name.startsWith("$")) {
+          if (item.position == count) {
+            let slot = k - remaining - 1;
+            if (this.matches(slot, count - remaining - 1, chain, table, members, ops, out)) {
+              let ty = members[slot].typeName;
+              if (result != "") { if (result != ty) { return ""; } }
+              result = ty;
+            }
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  matches(signature: int, count: int, chain: int, table: MemberTable, members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): boolean {
     let arg = chain;
     for (let j = 1; j <= count; j = j + 1) {
       let expected = members[signature - j].typeName;

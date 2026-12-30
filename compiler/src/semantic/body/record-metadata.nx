@@ -10,32 +10,11 @@ class RecordMetadata {
   constructor(private diagnostics: Diagnostics) {}
 
   collect(g: SourceGraph, file: int, specialized: int, members: List<Member>): boolean {
-    let optional = false;
-    for (let j = 0; j < members.length(); j = j + 1) {
-      if (members[j].owner == "layout:optional") { optional = true; }
-    }
-    let first = g.nextGenericInvoke(file, 0);
-    if (optional == false) { if (first < 0) { return true; } }
     let query = false;
-    let maps = new List<string> {};
-    let literals = new List<string> {};
-    if (optional) {
-      let last = g.lastNode(file);
-      for (let j = 0; j < last; j = j + 1) {
-        let item = g.nodeAt(file, j);
-        if (item.kind == NodeKind.New) { literals.add(g.wordAt(file, item.left)); }
-      }
+    for (let j = g.nextGenericInvoke(file, 0); j >= 0; j = g.nextGenericInvoke(file, j + 1)) {
+      if (g.wordAt(file, g.nodeAt(file, j).left) == "Fields") { query = true; }
     }
-    for (let j = first; j >= 0; j = g.nextGenericInvoke(file, j + 1)) {
-      let item = g.nodeAt(file, j);
-      if (g.wordAt(file, item.left) == "Fields") {
-        query = true;
-        if (g.wordAt(file, j) == "map") {
-          maps.add(g.wordAt(file, g.nodeAt(file, item.right).right));
-        }
-      }
-    }
-    if (query == false) { if (literals.length() == 0) { return true; } }
+    if (query == false) { return true; }
     // The ordinary layout pass has already substituted type arguments
     // for closed generic records. Never describe an open template.
     let end = members.length();
@@ -66,19 +45,12 @@ class RecordMetadata {
       if (g.nodeAt(f, root).kind == NodeKind.Decorated) { root = g.nodeAt(f, root).right; }
       if (g.nodeAt(f, root).kind == NodeKind.Struct) {
         if (g.nodeAt(f, root).right < 0) {
-          let map = false;
-          for (let k = 0; k < maps.length(); k = k + 1) {
-            // A generic body is expanded after binding its type argument.
-            if (maps[k] == binding.name) { map = true; }
-            if (g.importedFile(file, maps[k]) < 0) { map = true; }
+          let known = false;
+          for (let k = 0; k < end; k = k + 1) {
+            if (members[k].owner == "layout:fields") { if (members[k].name == binding.name) { known = true; } }
           }
-          for (let k = 0; k < literals.length(); k = k + 1) {
-            if (literals[k] == binding.name) { map = true; }
-          }
-          if (map) {
-            if (this.record(g, f, root, binding.name, true, members) == false) { return false; }
-          } else {
-            if (query) { if (this.record(g, f, root, binding.name, false, members) == false) { return false; } }
+          if (known == false) {
+            if (this.record(g, f, root, binding.name, false, members) == false) { return false; }
           }
         }
       }
@@ -122,31 +94,16 @@ class RecordMetadata {
     }
     let storage = name;
     if (scalar == false) { storage = ""; }
-    if (map) {
-      if (optional) {
-        if (scalar) { storage = this.layout(name, owner, start, members); }
-      }
+    if (optional) {
+      if (map) { this.projections(owner, start, members); }
+      else { storage = ""; }
     }
     members.add(new Member { owner: "layout:fields", name: name, typeName: storage, position: position });
     return true;
   }
 
-  layout(name: string, owner: string, start: int, members: List<Member>): string {
-    let mapped = "$mapped$" + name;
+  projections(owner: string, start: int, members: List<Member>): void {
     let end = members.length();
-    for (let i = start; i < end; i = i + 1) {
-      let field = members[i];
-      if (field.owner == owner) {
-        let key = field.name;
-        let nullable = false;
-        if (i + 1 < end) { if (members[i + 1].owner != owner) { nullable = true; } }
-        if (nullable) { key = "$" + key; }
-        members.add(new Member { owner: mapped, name: key, typeName: field.typeName, position: members.length() - end });
-        if (nullable) {
-          members.add(new Member { owner: mapped, name: "$null$" + field.name, typeName: "boolean", position: members.length() - end });
-        }
-      }
-    }
     // A projected nullable local owns a snapshot of both slots. It never
     // exposes the placeholder as an ordinary value, even after a copy.
     for (let i = start; i < end; i = i + 1) {
@@ -163,6 +120,5 @@ class RecordMetadata {
         }
       }
     }
-    return mapped;
   }
 }

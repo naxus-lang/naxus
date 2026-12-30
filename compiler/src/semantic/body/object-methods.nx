@@ -544,6 +544,26 @@ class ObjectMethods {
         }
         let item = new Member { owner: qualifier, name: field.name, typeName: field.typeName, position: field.position };
         inferred.add(item);
+      } else {
+        // Preserve the declaration's defaults and nullable source fields
+        // for contextual literals. Only method signatures can select these
+        // qualified layouts, even if the caller has no import for the row.
+        if (field.owner == "layout:optional") {
+          inferred.add(new Member { owner: field.owner, name: "inferred:" + field.name, typeName: "", position: 0 });
+        }
+        if (field.owner == "layout:fields") {
+          let storage = field.typeName;
+          if (storage != "") { storage = "inferred:" + storage; }
+          inferred.add(new Member { owner: field.owner, name: "inferred:" + field.name, typeName: storage, position: field.position });
+        }
+        if (field.owner.startsWith("fields:")) {
+          let suffix = field.owner.substring(7, field.owner.length());
+          inferred.add(new Member { owner: "fields:inferred:" + suffix, name: field.name, typeName: field.typeName, position: field.position });
+        }
+        if (field.owner.startsWith("default-source:")) {
+          let suffix = field.owner.substring(15, field.owner.length());
+          inferred.add(new Member { owner: "default-source:inferred:" + suffix, name: field.name, typeName: field.typeName, position: field.position });
+        }
       }
     }
     signatures.appendFields(members, inferred, 0, inferred.length());

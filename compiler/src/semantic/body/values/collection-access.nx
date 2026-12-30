@@ -16,17 +16,6 @@ object CollectionAccess {
     let node = nodes[index];
     if (kind.startsWith("List:")) {
       let element = kind.substring(5, kind.length());
-      // Nullable mappings have a physical slot for each null bit. The
-      // element stride and the list copy/drop functions must use that row.
-      let layout = table.member(members, "layout:fields", element);
-      if (layout >= 0) {
-        if (members[layout].typeName.startsWith("$mapped$")) {
-          element = members[layout].typeName;
-          let size = table.width(members, element);
-          if (size < 1) { return syntax.fail(nodes, index, "invalid mapped list element"); }
-          return ops.emit(out, "List:" + element, "list", size, -1);
-        }
-      }
       let width = ops.listWidth(table, members, element);
       // A default expression is copied from its declaring module. Its
       // record may be private there, so use the imported signature layout

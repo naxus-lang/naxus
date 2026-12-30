@@ -92,7 +92,7 @@ object ExpressionStack {
         let result = -3;
         if (parent.kind == NodeKind.Field) {
           if (this.depth > base) {
-            if (out[value].typeName.startsWith("$mapped$")) {
+            if (nodes[this.frames[this.depth - 1].node].kind == NodeKind.Binary) {
               let access = new FieldAccess { index: frame.node };
               result = access.nullTest(this.frames[this.depth - 1].node, value, nodes, syntax, table, members, operators, out);
               if (result >= 0) { this.depth = this.depth - 1; }

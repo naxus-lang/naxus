@@ -62,7 +62,6 @@ object Specialization {
     if (step.action != EvaluationAction.Complete) { return step; }
     scope.exitGeneric();
     if (step.index < 0) { return step; }
-    if (out[step.index].typeName == "$mapped$" + expected) { return step; }
     if (out[step.index].typeName != expected) { return request.done(syntax.fail(nodes, this.method, "generic result mismatch")); }
     return step;
   }

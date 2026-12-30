@@ -31,6 +31,9 @@ object AggregateInit {
       if (storage >= 0) { words = members[storage].position; }
     }
     this.count = size;
+    // The lookup namespace is private to semantic analysis. Both forms
+    // of a literal have the declared row type in the checked program.
+    if (kind.startsWith("inferred:")) { kind = kind.substring(9, kind.length()); }
     return ops.emit(out, kind, operation, words, -1);
   }
 
@@ -141,8 +144,8 @@ object AggregateInit {
           }
         }
       }
-      let slot = ops.emit(out, this.kind, "field slot", row, member.position);
-      row = ops.emit(out, this.kind, "insert", slot, value);
+      let slot = ops.emit(out, out[row].typeName, "field slot", row, member.position);
+      row = ops.emit(out, out[row].typeName, "insert", slot, value);
     }
     return row;
   }

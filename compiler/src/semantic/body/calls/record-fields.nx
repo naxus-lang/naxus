@@ -17,6 +17,11 @@ object RecordFields {
   private index: int;
 
   placeholder(kind: string, ops: BodyOperators, out: List<CheckedValue>): int {
+    // Checked literals are understood by both the Native and JS backends.
+    if (kind == "int") { return ops.emit(out, kind, "0", -3, -1); }
+    if (kind == "i64") { return ops.emit(out, kind, "0", -3, -1); }
+    if (kind == "double") { return ops.emit(out, kind, "0.0", -1, -1); }
+    if (kind == "boolean") { return ops.emit(out, kind, "false", -1, -1); }
     let empty = "zeroinitializer";
     if (kind == "string") { empty = "literal:"; }
     if (kind == "decimal") { empty = "literal:0"; }

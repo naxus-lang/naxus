@@ -246,6 +246,10 @@ object BodyOperators {
     let kind = out[ref].typeName;
     let slot = this.emit(out, kind, "load", ref, -1);
     if (kind == "int") { return this.follow(slot, ref); }
+    if (kind.startsWith("$nullable$")) {
+      let field = new NullGuard { absent: "null", present: "present" };
+      if (field.guarded(ref, 1, out)) { return this.emit(out, kind.substring(10, kind.length()), "extract", slot, 0); }
+    }
     if (kind.startsWith("MapResult:")) {
       let guard = new NullGuard { absent: "map:null", present: "map:present" };
       if (guard.narrowed(ref, out)) { return this.emit(out, kind.substring(10, kind.length()), "extract", slot, 1); }

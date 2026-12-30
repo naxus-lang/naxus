@@ -18,6 +18,7 @@ object CompoundExpression {
   begin(node: Node, request: EvaluationRequest, nodes: List<Node>, syntax: BodySyntax,
       scope: LocalScope, table: MemberTable, members: List<Member>, operators: BodyOperators, out: List<CheckedValue>): EvaluationStep {
     let index = this.index;
+    if (node.kind == NodeKind.Anonymous) { return request.done(syntax.fail(nodes, index, "expected a concrete struct type")); }
     if (node.kind == NodeKind.New) {
       let constructed = syntax.word(nodes, node.left);
       if (table.width(members, "Object:" + constructed) > 0) { return request.done(syntax.fail(nodes, index, "expected local object")); }

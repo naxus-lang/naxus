@@ -1,3 +1,4 @@
+import { NullGuard } from './null-guard.nx';
 import { BodySyntax } from '../body-syntax.nx';
 import { BodyOperators } from '../body-operators.nx';
 import { MemberTable } from '../member-table.nx';
@@ -136,13 +137,17 @@ object FieldAccess {
     if (deref != "") { base = ops.emit(out, deref, "load", base, -1); }
     let field = table.member(members, out[base].typeName, text);
     if (field < 0) {
-      if (out[base].typeName.startsWith("$mapped$")) {
+      if (table.member(members, "layout:optional", out[base].typeName) >= 0) {
         let flag = table.member(members, out[base].typeName, "$null$" + text);
         if (flag >= 0) {
           let source = table.member(members, out[base].typeName, "$" + text);
           let kind = members[source].typeName;
           let pair = "$nullable$" + kind;
           let data = ops.emit(out, kind, "extract", base, members[source].position);
+          if (out[base].op == "load") {
+            let guard = new NullGuard { absent: "null", present: "present" };
+            if (guard.guarded(out[base].left, members[flag].position, out)) { return data; }
+          }
           let bit = ops.emit(out, "boolean", "extract", base, members[flag].position);
           let row = ops.emit(out, pair, "row", 2, -1);
           let slot = ops.emit(out, pair, "field slot", row, 0);

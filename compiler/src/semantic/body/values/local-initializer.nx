@@ -37,6 +37,10 @@ object LocalInitializer {
     if (status != -2) { return request.done(status); }
     let expr = nodes[index].right;
     let kind = nodes[expr].kind;
+    if (kind == NodeKind.Anonymous) {
+      if (nodes[index].left < 0) { return request.done(syntax.fail(nodes, expr, "expected a concrete struct type")); }
+      return request.aggregate(expr, syntax.typeName(nodes, nodes[index].left));
+    }
     if (kind == NodeKind.New) { return request.next(EvaluationAction.Construct, expr, -1); }
     if (kind == NodeKind.NewCall) {
       let ty = syntax.typeName(nodes, nodes[expr].left);

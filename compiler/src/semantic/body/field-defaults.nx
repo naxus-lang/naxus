@@ -147,7 +147,9 @@ class FieldDefaults {
         for (let p = root.left; p >= 0; p = g.nodeAt(file, p).left) {
           let key = g.nodeAt(file, p).right;
           let field = g.nodeAt(file, key);
-          if (field.kind == NodeKind.Property) {
+          let property = field.kind == NodeKind.Property;
+          if (field.kind == NodeKind.Optional) { property = true; }
+          if (property) {
             if (g.wordAt(file, key) == value.name) {
               let expr = this.copy(g, file, field.right, nodes, syntax);
               let token = syntax.literalToken(TokenKind.Identifier, value.name);

@@ -21,10 +21,6 @@ object LocalBinding {
       let expected = syntax.typeName(nodes, node.left);
       if (expected == "CBytes") { expected = "C:bytes"; }
       if (expected == "CStr") { expected = "C:str"; }
-      if (kind == "$mapped$" + expected) { expected = kind; }
-      if (expected.startsWith("List:")) {
-        if (kind == "List:$mapped$" + expected.substring(5, expected.length())) { expected = kind; }
-      }
       if (ops.requireType(value, expected, nodes, syntax, out) == false) { return -1; }
       kind = out[value].typeName;
       if (kind != expected) {

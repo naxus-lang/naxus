@@ -75,6 +75,8 @@ object MethodArguments {
     return request.done(syntax.fail(nodes, index, "expected method"));
   }
 
+  arguments(): int { return this.chain; }
+
   push(value: int, operators: BodyOperators, out: List<CheckedValue>): void {
     let ty = out[value].typeName;
     this.suffix = this.suffix + "." + ty;

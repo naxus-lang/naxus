@@ -48,7 +48,10 @@ object ObserverLifetime {
         if (op.startsWith("rx:subscribe:")) { if (op != "rx:subscribe:self") { operators.emit(out, "void", "rx:release", slot, -1); } }
         if (op.startsWith("rx:buffer:")) { operators.emit(out, "void", "rx:detach", slot, -1); }
         if (out[slot].typeName.startsWith("C:handle:")) {
-          if (op == "local") { operators.emit(out, "void", "c:release", out[slot].left, -1); }
+          if (op == "local") {
+            let origin = out[slot].left;
+            if (out[origin].op.startsWith("c:call:")) { operators.emit(out, "void", "c:release", origin, -1); }
+          }
         }
       }
     }

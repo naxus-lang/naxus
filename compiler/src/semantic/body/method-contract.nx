@@ -134,6 +134,7 @@ object MethodContract {
         if (param.typeName == "Map:i64") { supported = true; }
         if (param.typeName == "Map:int") { supported = true; }
         if (param.typeName.startsWith("Array:")) { supported = true; }
+        if (param.typeName.startsWith("C:handle:")) { supported = true; }
         if (supported == false) {
           if (table.simple(members, param.typeName) == false) { return this.reject("unsupported parameter " + param.typeName); }
         }

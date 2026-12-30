@@ -50,6 +50,14 @@ object ForeignLoans {
     return value;
   }
 
+  exclusive(value: int, chain: int, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable, members: List<Member>, out: List<CheckedValue>): int {
+    if (out[value].op != "load") { return syntax.fail(nodes, this.index, "expected local C handle"); }
+    let slot = out[value].left;
+    if (out[slot].op != "local") { return syntax.fail(nodes, this.index, "expected local C handle"); }
+    if (this.uses(chain, slot, out)) { return syntax.fail(nodes, this.index, "duplicate C handle borrow"); }
+    return this.accept(value, nodes, syntax, scope, table, members, out);
+  }
+
   // A later argument must not invalidate an earlier, still-pending borrow,
   // even if the borrowed pointer was never bound to a variable.
   uses(chain: int, owner: int, out: List<CheckedValue>): boolean {
@@ -69,6 +77,13 @@ object ForeignLoans {
     for (let i = value + 1; i < out.length(); i = i + 1) {
       if (out[i].op.startsWith("c:call:")) {
         if (this.uses(out[out[i].left].right, owner, out)) { return false; }
+      }
+      // Later arguments can also reach the owner through a normal method.
+      if (out[i].op.startsWith("invoke:")) {
+        if (this.uses(out[i].right, owner, out)) { return false; }
+      }
+      if (out[i].op.startsWith("borrow:")) {
+        if (this.uses(out[i].right, owner, out)) { return false; }
       }
     }
     return true;

@@ -140,22 +140,67 @@ def check(work, sdk, libpq):
     verify("back-edge", loop, "still borrowed")
     verify("no-return", source.replace("return cCopyBytes(data, int(n));", "console.log(0);"), "expected return")
     print("C loans: last use, loop back edge, unsafe tail and missing return OK")
+    # An ordinary method may reborrow a narrowed handle, but never take
+    # the caller's release slot. Exercise the same result before and after it.
+    helpers = """
+  oid(r: NativeHandle<Result>): int { return int(PQftype(r, i32(0))); }
+  forward(r: NativeHandle<Result>): int { return this.oid(r); }
+"""
+    borrowed = source.replace("fixture_rows,", "Result, PQclear, fixture_rows,").replace(
+        "class App {", "class App {" + helpers).replace(call, "console.log(this.forward(r));")
+    ordinary = verify("ordinary", borrowed)
+    verify("aliased-loan", borrowed.replace("Result, PQclear,", "Result as Answer, PQclear,").replace(
+        "NativeHandle<Result>", "NativeHandle<Answer>"))
+    verify("wrong-type-name", borrowed.replace("NativeHandle<Result>", "NativeHandle<PQclear>"),
+           "unknown native resource")
+    check = 'if (r == null) { return "missing result"; }'
+    before = 'console.log(int(PQresultStatus(r)));'
+    verify("nullable-loan", borrowed.replace(check, "").replace(before, "console.log(this.oid(r));"),
+           "check nullable")
+    verify("direct-loan", borrowed.replace("this.forward(r)", "this.forward(fixture_rows())"),
+           "expected handle initializer")
+    verify("live-loan", borrowed.replace("console.log(this.forward(r));",
+           "console.log(this.forward(r)); console.log(cCopy(name));"), "still borrowed")
+    verify("pending-loan", borrowed.replace("cCopyBytes(data, int(n))",
+           "cCopyBytes(PQgetvalue(r, i32(2), i32(0)), this.forward(r))"), "argument invalidated")
+    double = borrowed.replace("forward(r: NativeHandle<Result>)", "forward(r: NativeHandle<Result>, b: NativeHandle<Result>)")
+    verify("double-loan", double.replace("this.forward(r)", "this.forward(r, r)"), "duplicate C handle borrow")
+    for name, change, error in [
+        ("copy", "let other = r;", "cannot copy C resource"),
+        ("drop", "PQclear(r);", "automatic C handle release"),
+    ]:
+        verify("borrow-" + name, borrowed.replace("return this.oid(r);", change + " return this.oid(r);"), error)
+    verify("borrow-return", borrowed.replace("int { return this.oid(r); }",
+           "NativeHandle<Result> { return r; }"), "unsupported result")
+    (work / "other-ffi.nx").write_text("""import { NativeResource } from '@naxus/io/native-resource';
+@NativeResource("other_clear")
+extern type Different;
+extern "C" function other_clear(value: NativeHandle<Different>): void;
+""")
+    other = borrowed.replace("Result, PQclear,", "PQclear,")
+    verify("wrong-resource", "import { Different as Result } from './other-ffi.nx';\n" + other, "type mismatch")
+    print("C handle method parameters: nested borrow, identity and rejection cases OK")
     if libpq:
-        ir.write_text(ir.read_text().replace("@PQclear(", "@tracked_clear("))
-        inc = run("pg_config", "--includedir").stdout.strip()
-        lib = run("pg_config", "--libdir").stdout.strip()
-        for exe in binaries(ir, "scripts/ffi/rows.c", "scripts/bootstrap/fixtures/c-abi/track-pq.c",
-                            "-I" + inc, "-L" + lib, "-lpq"):
-            p = run(exe)
-            assert p.stdout == OUTPUT, p
+        for case in (ir, ordinary):
+            offline(case)
+
+
+def offline(ir):
+    ir.write_text(ir.read_text().replace("@PQclear(", "@tracked_clear("))
+    inc = run("pg_config", "--includedir").stdout.strip()
+    lib = run("pg_config", "--libdir").stdout.strip()
+    for exe in binaries(ir, "scripts/ffi/rows.c", "scripts/bootstrap/fixtures/c-abi/track-pq.c",
+                        "-I" + inc, "-L" + lib, "-lpq"):
+        p = run(exe)
+        assert p.stdout == OUTPUT, p
+        clean(p, pq=True)
+        count = int(re.search(r"allocations=(\d+)", p.stderr)[1])
+        assert count > 0
+        for fail in range(1, count + 1):
+            p = run(exe, status=1, fail=fail)
+            assert "OutOfMemoryError" in p.stderr, p
             clean(p, pq=True)
-            count = int(re.search(r"allocations=(\d+)", p.stderr)[1])
-            assert count > 0
-            for fail in range(1, count + 1):
-                p = run(exe, status=1, fail=fail)
-                assert "OutOfMemoryError" in p.stderr, p
-                clean(p, pq=True)
-            print("offline libpq: output and one PQclear on success and", count, "failures OK")
+        print("offline libpq: output and one PQclear on success and", count, "failures OK")
 
 
 if __name__ == "__main__":

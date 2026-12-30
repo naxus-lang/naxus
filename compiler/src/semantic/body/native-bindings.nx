@@ -100,9 +100,13 @@ class NativeBindings {
     return result;
   }
 
-  abi(source: string, tokens: List<Token>, nodes: List<Node>, index: int): string {
+  handle(g: SourceGraph, file: int, ty: string): string {
+    return this.resources.cHandle(g, file, ty.substring(7, ty.length()));
+  }
+
+  abi(g: SourceGraph, file: int, source: string, tokens: List<Token>, nodes: List<Node>, index: int): string {
     if (index < 0) { return ""; }
-    if (nodes[index].kind == NodeKind.Nullable) { return this.abi(source, tokens, nodes, nodes[index].left); }
+    if (nodes[index].kind == NodeKind.Nullable) { return this.abi(g, file, source, tokens, nodes, nodes[index].left); }
     let ty = this.typeName(source, tokens, nodes, index);
     if (ty == "CInt") { return "int"; }
     if (ty == "CUInt") { return "u32"; }
@@ -110,13 +114,13 @@ class NativeBindings {
     if (ty == "CSize") { return "u64"; }
     if (ty == "CStr") { return "C:str"; }
     if (ty == "CStrArray") { return "C:argv"; }
-    if (ty.startsWith("handle:")) { return "C:" + ty; }
+    if (ty.startsWith("handle:")) { return this.handle(g, file, ty); }
     return ty;
   }
 
   // The parameter list and the call's argument chain share a reverse index.
   // Resolve attribute names here, where the original tokens are still available.
-  contract(source: string, tokens: List<Token>, nodes: List<Node>, item: Node, name: string, result: string, members: List<Member>): boolean {
+  contract(g: SourceGraph, file: int, source: string, tokens: List<Token>, nodes: List<Node>, item: Node, name: string, result: string, members: List<Member>): boolean {
     let take = "";
     let store = "";
     let borrowed = "";
@@ -173,7 +177,7 @@ class NativeBindings {
     let position = 0;
     for (let k = sig.left; k >= 0; k = nodes[k].left) {
       let param = nodes[nodes[k].right];
-      let ty = this.abi(source, tokens, nodes, param.left);
+      let ty = this.abi(g, file, source, tokens, nodes, param.left);
       if (ty == "") { return false; }
       let label = this.word(source, tokens, param);
       if (label == borrowed) {
@@ -217,7 +221,7 @@ class NativeBindings {
             if (nodes[nodes[i].right].left >= 0) { return false; }
             let make = nodes[nodes[i].left];
             if (nodes[make.right].kind != NodeKind.Nullable) { return false; }
-            if (this.abi(source, tokens, nodes, make.right) != result) { return false; }
+            if (this.abi(g, file, source, tokens, nodes, make.right) != result) { return false; }
             if (make.left < 0) { return false; }
             if (nodes[make.left].left >= 0) { return false; }
             if (this.typeName(source, tokens, nodes, nodes[nodes[make.left].right].left) != "CStr") { return false; }
@@ -289,6 +293,17 @@ class NativeBindings {
     let tokens = graph.tokens(target);
     for (let n = 0; n < nodes.length(); n = n + 1) {
       let item = nodes[n];
+      if (item.kind == NodeKind.ExternType) {
+        if (this.word(source, tokens, item) == name) {
+          // A borrower may import the type and its release function but
+          // no factory. The destructor must still be inaccessible.
+          let drop = this.resources.release(graph, target, n);
+          if (drop != "") {
+            let key = this.resources.cHandle(graph, target, name);
+            members.add(new Member { owner: "c:drop", name: key, typeName: drop, position: n });
+          }
+        }
+      }
       if (item.kind == NodeKind.ExternFunction) {
         if (item.right < 0) {
           if (this.word(source, tokens, item) == name) {
@@ -305,33 +320,25 @@ class NativeBindings {
           if (this.word(source, tokens, item) == name) {
             if (this.word(source, tokens, nodes[item.right]) != '"C"') { return false; }
             let sig = nodes[item.left];
-            let result = this.abi(source, tokens, nodes, sig.right);
+            let result = this.abi(graph, target, source, tokens, nodes, sig.right);
             if (result == "") { return false; }
             members.add(new Member { owner: "c:source", name: name, typeName: graph.path(target), position: n });
-            if (this.contract(source, tokens, nodes, item, name, result, members) == false) { return false; }
+            if (this.contract(graph, target, source, tokens, nodes, item, name, result, members) == false) { return false; }
             if (result.startsWith("C:handle:")) {
               let found = false;
               for (let j = 0; j < nodes.length(); j = j + 1) {
                 let decl = nodes[j];
                 if (decl.kind == NodeKind.ExternType) {
-                  if ("C:handle:" + this.word(source, tokens, decl) == result) {
-                    if (decl.left < 0) { return false; }
-                    let attr = nodes[nodes[decl.left].right];
-                    if (this.word(source, tokens, attr) != "NativeResource") { return false; }
-                    if (attr.left < 0) { return false; }
-                    let args = nodes[attr.left].left;
-                    if (args < 0) { return false; }
-                    if (nodes[args].left >= 0) { return false; }
-                    let atom = nodes[nodes[args].right];
-                    if (tokens[atom.token].kind != TokenKind.StringLiteral) { return false; }
-                    let literal = this.word(source, tokens, atom);
-                    let drop = literal.substring(1, literal.length() - 1);
+                  let resource = this.word(source, tokens, decl);
+                  if (this.resources.cHandle(graph, target, resource) == result) {
+                    let drop = this.resources.release(graph, target, j);
+                    if (drop == "") { return false; }
                     for (let m = 0; m < nodes.length(); m = m + 1) {
                       if (nodes[m].kind == NodeKind.ExternFunction) {
                         if (this.word(source, tokens, nodes[m]) == drop) {
                           if (nodes[m].right < 0) { return false; }
                           if (this.word(source, tokens, nodes[nodes[m].right]) != '"C"') { return false; }
-                          if ("C:" + this.signature(source, tokens, nodes, nodes[nodes[m].left]) != result + "/void") { return false; }
+                          if (this.resources.destructor(graph, target, m, resource) == false) { return false; }
                           found = true;
                           members.add(new Member { owner: "c:drop", name: result, typeName: drop, position: j });
                         }
@@ -360,7 +367,7 @@ class NativeBindings {
       let edge = graph.edge(i);
       let index = graph.declarationRoot(edge.target);
       if (graph.nodeAt(edge.target, index).kind == NodeKind.ExternBlock) {
-        if (this.foreign(graph, edge.target, edge.name, members) == false) { return false; }
+        if (this.foreign(graph, edge.target, graph.spelling(edge.declaration), members) == false) { return false; }
       }
       let sourcePath = graph.path(edge.target);
       if (sourcePath.endsWith("-ffi.nx")) {

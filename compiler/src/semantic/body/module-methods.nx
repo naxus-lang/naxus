@@ -32,6 +32,7 @@ class ModuleMethods {
       for (let p = signature.left; p >= 0; p = nodes[p].left) {
         let param = nodes[nodes[p].right];
         let ty = this.bindings.typeName(g.source(f), tokens, nodes, param.left);
+        if (ty.startsWith("handle:")) { ty = this.bindings.handle(g, f, ty); }
         suffix = "." + g.symbol(f, ty) + suffix;
       }
     }

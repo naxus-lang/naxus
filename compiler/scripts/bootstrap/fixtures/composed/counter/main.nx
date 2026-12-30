@@ -24,6 +24,11 @@ class App {
     let c = new Ledger { title: "C", count: 4, steps: steps };
     console.log(c.first());
     console.log(c.total());
+    let other = new Ledger { title: "D", recorded: true };
+    if (c.changed()) { return 1.0; }
+    if (other.changed() == false) { return 2.0; }
+    c.record("追加");
+    if (c.changed() == false) { return 3.0; }
     return 0.0;
   }
 }

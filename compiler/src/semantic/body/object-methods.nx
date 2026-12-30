@@ -334,6 +334,11 @@ class ObjectMethods {
       let param = nodes[params[j]];
       let token = tokens[param.token];
       let ty = graph.symbol(id, this.bindings.typeName(source, tokens, nodes, param.left));
+      if (ty.startsWith("handle:")) {
+        if (item.kind != NodeKind.Method) { this.reject(graph, id, token.start, "expected synchronous handle borrow"); return -1; }
+        ty = this.bindings.handle(graph, id, ty);
+        if (ty == "") { this.reject(graph, id, token.start, "unknown native resource"); return -1; }
+      }
       if (service) {
         if (item.kind == NodeKind.Method) {
           let file = this.parameters.target(graph, id, ty);

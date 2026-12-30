@@ -55,6 +55,7 @@ class ClassParameters {
 
   argument(g: SourceGraph, f: int, index: int): string {
     let ty = g.symbol(f, this.bindings.typeName(g.source(f), g.tokens(f), g.nodes(f), index));
+    if (ty.startsWith("handle:")) { return this.bindings.handle(g, f, ty); }
     if (this.target(g, f, ty) >= 0) { return "Object:" + ty; }
     return ty;
   }

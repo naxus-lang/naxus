@@ -241,6 +241,7 @@ class ObjectFields {
     if (kind == "int") { supported = true; }
     if (kind == "i64") { supported = true; }
     if (kind == "double") { supported = true; }
+    if (service == false) { if (kind == "boolean") { supported = true; } }
     if (this.layouts.plainRow(fields, kind)) { supported = true; }
     if (supported == false) {
       for (let k = graph.firstImport(id); k >= 0; k = graph.nextImport(k)) {

@@ -65,7 +65,17 @@ def verify(sdk, tmp):
                                                   'strdup(s: CStr): NativeHandle<Message>;')),
     ):
         compile_case(label, original, bad, "")
-    print("native store: checked transfer, 15 invalid programs rejected before IR")
+    borrower = original.replace("nx_web_take, nx_web_store", "Message, nx_web_take, nx_web_store").replace(
+        "nx_web_now, nx_web_wait_io", "RequestPermit, nx_web_now, nx_web_wait_io")
+    borrower = borrower.replace(put, "this.stash(first, msg);").replace("class Permit {", """class Permit {
+  stash(first: NativeHandle<RequestPermit>, msg: NativeHandle<Message>): void {
+    nx_web_store(first, msg);
+  }
+""")
+    (source / "main.nx").write_text(borrower.replace("class Permit", "class App").replace(
+        "  check(divisor:", "  run() { console.log(this.check(1)); return 0.0; }\n  check(divisor:"))
+    compile_case("borrowed-store", original, error="wrong native store")
+    print("native store: checked transfer, 16 invalid programs rejected before IR")
 
 
 if __name__ == "__main__":

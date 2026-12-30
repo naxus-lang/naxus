@@ -44,9 +44,38 @@ class ResourceBindings {
     return text.substring(1, text.length() - 1);
   }
 
+  // Both import aliases and transitive FFI uses refer to the declaring
+  // file. Two unrelated extern types with the same name must not match.
+  cHandle(g: SourceGraph, file: int, name: string): string {
+    let number = new IntegerLiteral { text: "" };
+    for (let j = g.firstImport(file); j >= 0; j = g.nextImport(j)) {
+      if (g.localName(j) == name) {
+        let edge = g.edge(j);
+        if (g.nodeAt(edge.target, g.declarationRoot(edge.target)).kind != NodeKind.ExternBlock) { return ""; }
+        let declared = g.spelling(edge.declaration);
+        let nodes = g.nodes(edge.target);
+        for (let k = 0; k < nodes.length(); k = k + 1) {
+          if (nodes[k].kind == NodeKind.ExternType) {
+            if (g.wordAt(edge.target, k) == declared) {
+              if (this.release(g, edge.target, k) == "") { return ""; }
+              return "C:handle:" + declared + ":" + number.decimal(edge.target);
+            }
+          }
+        }
+        return "";
+      }
+    }
+    if (g.nodeAt(file, g.declarationRoot(file)).kind != NodeKind.ExternBlock) { return ""; }
+    return "C:handle:" + name + ":" + number.decimal(file);
+  }
+
   valid(g: SourceGraph, f: int, fn: int, name: string): boolean {
+    if (g.nodeAt(f, fn).right >= 0) { return false; }
+    return this.destructor(g, f, fn, name);
+  }
+
+  destructor(g: SourceGraph, f: int, fn: int, name: string): boolean {
     let item = g.nodeAt(f, fn);
-    if (item.right >= 0) { return false; }
     let sig = g.nodeAt(f, item.left);
     if (sig.right < 0) { return false; }
     if (g.nodeAt(f, sig.right).kind != NodeKind.Type) { return false; }

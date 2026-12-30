@@ -839,6 +839,10 @@ object BodyEvaluator {
       }
       value = this.expr(nodes, syntax, members, step.index, out);
       if (value < 0) { return -1; }
+      if (out[value].typeName.startsWith("C:handle:")) {
+        let loans = new ForeignLoans { index: index };
+        if (loans.exclusive(value, plan.arguments(), nodes, syntax, this.scope, this.table, members, out) < 0) { return -1; }
+      }
     }
     return -1;
   }

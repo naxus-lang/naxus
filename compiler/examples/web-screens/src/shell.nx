@@ -1,0 +1,5 @@
+@Component({ selector: "app-root", templateUrl: "./shell.html" })
+class Shell {
+  count: int = 0;
+  increment(): void { this.count = this.count + 1; }
+}

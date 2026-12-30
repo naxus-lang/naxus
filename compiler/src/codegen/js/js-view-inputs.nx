@@ -103,6 +103,7 @@ class JsViewInputs {
 
   collect(g: SourceGraph, plan: ViewPlan, links: JsPlan, site: int): boolean {
     if (plan.entry() < 0) { return false; }
+    if (g.screens()) { links.need("nxMount", site); }
     for (let k = 0; k < plan.length(); k = k + 1) {
       let p = plan.part(k);
       if (plan.enabled(p.file)) {

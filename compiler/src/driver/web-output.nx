@@ -1,0 +1,89 @@
+import { Files } from '@naxus/io/files';
+import { FileInfo } from '@naxus/io/file-info';
+import { LineEnding } from '@naxus/io/line-ending';
+import { Sha256 } from '@naxus/io/sha256';
+import { TemporaryDirectory } from '@naxus/io/temporary-directory';
+import { Manifest } from 'tooling';
+import { OutputFiles } from './output-files.nx';
+import { BuildOutput } from '../project/build-output.nx';
+import { WebBundle } from './web-bundle.nx';
+
+class WebOutput {
+  constructor(private outputs: OutputFiles, private output: BuildOutput, private config: Manifest, private files: Files,
+              private info: FileInfo, private sha: Sha256, private ending: LineEnding, private temporary: TemporaryDirectory) {}
+
+  check(file: string): boolean {
+    if (this.outputs.check(file)) { return true; }
+    console.log("unmanaged output", file);
+    return false;
+  }
+
+  // The private record is the commit point for the downstream assembler.
+  // Check ownership before replacing even the Native executable.
+  prepare(root: string, dir: string, cache: string, mode: string, bundle: WebBundle): boolean {
+    let path = root + "/" + dir + "/main.mjs";
+    if (bundle.js() == "") {
+      // The cache can be removed independently of managed profile outputs.
+      if (this.info.isMissing(path)) {
+        if (this.info.isMissing(path + ".map")) {
+          if (this.info.isMissing(root + "/" + cache + "/web-" + mode)) { return true; }
+        }
+      }
+      bundle.removePrevious();
+    }
+    if (this.output.tree(root, cache, 0) == false) { return false; }
+    if (this.check(path) == false) { return false; }
+    if (this.check(path + ".map") == false) { return false; }
+    if (this.check(root + "/" + cache + "/web-" + mode) == false) { return false; }
+    if (bundle.js() == "") { return true; }
+    if (mode == "release") { if (bundle.mapText() != "") { return false; } }
+    return this.output.tree(root, cache, 1);
+  }
+
+  update(root: string, dir: string, name: string, content: string, digest: string): boolean {
+    let path = root + "/" + dir + "/" + name;
+    if (content == "") {
+      if (this.info.isMissing(path)) { return true; }
+      return this.outputs.clean(path) == 0;
+    }
+    if (digest == "") { return false; }
+    if (this.info.isFile(path)) { if (this.sha.file(path) == digest) { return true; } }
+    let stage = this.temporary.create(root + "/" + dir, ".naxus-stage-");
+    if (stage == "") { return false; }
+    this.files.writeText(stage + "/" + name, content);
+    if (this.output.tree(root, dir, 0) == false) { return false; }
+    if (this.outputs.publish(path, stage, name) == digest) { return true; } return false;
+  }
+
+  publish(root: string, dir: string, exe: string, mode: string, options: List<string>, bundle: WebBundle): boolean {
+    let cache = this.config.cache(options);
+    let script = bundle.js();
+    if (script == "") { if (bundle.removing() == false) { return true; } }
+    let mapText = bundle.mapText();
+    let hash = "";
+    let mapHash = "-";
+    let record = "";
+    if (script != "") {
+      let lf = this.ending.lf();
+      if (mapText != "") {
+        mapHash = this.sha.text(mapText);
+        script = script + "//# sourceMappingURL=main.mjs.map" + lf;
+      }
+      hash = this.sha.text(script);
+      let binary = this.sha.file(exe);
+      if (binary == "") { return false; }
+      let table = bundle.routes();
+      record = "web-v1 " + mode + lf + "index.html " + bundle.html() + lf + "native " + binary + lf + "main.mjs " + hash + lf
+        + "map " + mapHash + lf + "routes " + this.sha.text(table) + lf + table;
+    }
+    if (this.update(root, dir, "main.mjs.map", mapText, mapHash) == false) { return false; }
+    if (this.update(root, dir, "main.mjs", script, hash) == false) { return false; }
+    if (this.update(root, cache, "web-" + mode, record, this.sha.text(record)) == false) { return false; }
+    if (script != "") {
+      if (this.config.get(options, "/js-positions", "") != "") {
+        console.log("artifact", root + "/" + dir + "/main.mjs", hash);
+      } else { console.log(dir + "/main.mjs"); }
+    }
+    return true;
+  }
+}

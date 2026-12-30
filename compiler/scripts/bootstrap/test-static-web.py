@@ -27,10 +27,16 @@ def command(app, sdk, *args, error=None):
     return p.stdout
 
 
-def build(app, sdk, release):
+def build(app, sdk, release, *, screens=False):
     command(app, sdk, "check")
     command(app, sdk, "build", *(["--release"] if release else []))
-    assert not list(app.rglob("*.mjs")) and not list(app.rglob("*.js"))
+    if screens:
+        product = app / "out" / ("release" if release else "debug") / "main.mjs"
+        assert "PRIVATE" in product.read_text()
+        assert product.with_suffix(".mjs.map").exists() == (not release)
+    else:
+        assert not list(app.rglob("*.mjs")) and not list(app.rglob("*.js"))
+        assert not list(app.rglob("*.mjs.map"))
     return app / "out" / ("release" if release else "debug") / "static-web"
 
 
@@ -163,6 +169,7 @@ def standalone(work, sdk, release):
 
 def screens(work, sdk, release):
     app = site(work / "screens")
+    (app / "index.html").write_text("<app-root></app-root>")
     src = app / "src"
     main = src / "main.nx"
     original = main.read_text()
@@ -202,7 +209,7 @@ class AppRoutes {}
     conflict(numeric, "/article/:id")
     word = numeric.rename(public / "article/help")
     css = (public / "css/site.css").read_bytes()
-    binary = build(app, sdk, release)
+    binary = build(app, sdk, release, screens=True)
     link_inputs(app, binary)
     with listening(binary, work) as web:
         pair(web, "/css/site.css", CSS, css)
@@ -211,12 +218,14 @@ class AppRoutes {}
     params.write_text("struct Params { id: string; }")
     conflict(word, "/article/:id")
     public.rename(app / "saved")
-    with listening(build(app, sdk, release), work) as web:
+    with listening(build(app, sdk, release, screens=True), work) as web:
         pair(web, "/")
         pair(web, "/css/site.css")
 
     main.write_text(original.replace("@WebApplication()", """import { Home } from './home.nx';
 @WebApplication({ root: Home })"""))
+    home = src / "home.nx"
+    home.write_text(home.read_text().replace("templateUrl:", 'selector: "app-root", templateUrl:'))
     command(app, sdk, "check")
     public.mkdir()
     (public / "index.html").write_text("duplicate")

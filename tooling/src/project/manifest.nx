@@ -1,3 +1,4 @@
+import { ApplicationTarget } from './application-target.nx';
 import { FileInfo } from '@naxus/io/file-info';
 import { LineEnding } from '@naxus/io/line-ending';
 import { Versions } from './versions.nx';
@@ -6,7 +7,7 @@ import { Path } from '@naxus/path/path';
 
 // Keep project options per request, including [paths] used by the loader.
 class Manifest {
-  constructor(private versions: Versions, private files: Files, private paths: Path, private info: FileInfo, private ending: LineEnding) {}
+  constructor(private target: ApplicationTarget, private versions: Versions, private files: Files, private paths: Path, private info: FileInfo, private ending: LineEnding) {}
 
   javascript(options: List<string>): boolean {
     if (this.get(options, "/target", "") != "js") { return false; }
@@ -172,11 +173,7 @@ class Manifest {
         if (data == "application") { valid = true; }
         if (data == "module") { valid = true; }
       }
-      if (key == "target") {
-        if (data == "native") { valid = true; }
-        if (data == "js") { valid = true; }
-        if (valid == false) { console.log("NX2601 unsupported target", data, "expected native or js"); }
-      }
+      if (key == "target") { valid = this.target.accept(data); }
       if (key == "entry") {
         if (("/" + data).endsWith("/main.nx")) { valid = this.relative(data); }
       }

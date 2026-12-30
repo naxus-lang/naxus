@@ -1,17 +1,18 @@
+import { ChildProcess } from '@naxus/process/child-process';
 import { Jobs } from '@naxus/process/jobs';
 import { CapturedLines } from '@naxus/process/captured-lines';
 import { Sha256 } from '@naxus/io/sha256';
 import { Installation } from '@naxus/process/installation';
 import { LiteralSite } from './literal-site.nx';
-import { Symbol } from './symbol.nx';
+import { Symbol } from 'tooling';
 import { Manifest } from 'tooling';
 import { Files } from '@naxus/io/files';
-import { Positions } from './positions.nx';
+import { Positions } from 'tooling';
 import { Snapshot } from './snapshot.nx';
-import { SourceMap } from './source-map.nx';
+import { SourceMap } from 'tooling';
 
 class Rebuild {
-  constructor(private children: Jobs, private capture: CapturedLines, private sha: Sha256, private location: Installation, private config: Manifest, private files: Files, private maps: SourceMap) {}
+  constructor(private child: ChildProcess, private children: Jobs, private capture: CapturedLines, private sha: Sha256, private location: Installation, private config: Manifest, private files: Files, private maps: SourceMap) {}
 
   line(): string { return this.capture.line(); }
   number(): int { return this.config.number(this.line(), 2147483647); }
@@ -28,10 +29,20 @@ class Rebuild {
   }
 
   // Keep the compiler output private. Never mix a changed source with a prior module.
-  read(data: Positions, inputs: List<string>, patterns: List<string>, sites: List<LiteralSite>): boolean {
+  read(launch: boolean, data: Positions, inputs: List<string>, patterns: List<string>, sites: List<LiteralSite>): boolean {
     let file = -1;
     for (let tag = this.line(); tag != ""; tag = this.line()) {
       let known = false;
+      if (tag == "native") {
+        let executable = this.line();
+        if (launch) {
+          // The project build selected a Native-only entry. Forward any port
+          // to that executable, without leaving a development server running.
+          this.child.replace(executable, "", 1);
+          return false;
+        }
+        return true;
+      }
       if (tag == "route") { patterns.add(this.line()); known = true; }
       if (tag == "template") {
         let path = this.line();
@@ -141,6 +152,13 @@ class Rebuild {
         if (this.sha.file(output) != expected) { return false; }
         let js = this.files.readText(output);
         if (this.sha.text(js) != expected) { return false; }
+        // HTTP provides a session-specific SourceMap header. Do not let
+        // the disk product's relative URL select a different generation.
+        let suffix = "//# sourceMappingURL=main.mjs.map";
+        let end = js.length() - suffix.length() - 1;
+        if (end >= 0) {
+          if (js.substring(end, js.length() - 1) == suffix) { js = js.substring(0, end); }
+        }
         data.compact();
         data.finish(js);
         return true;
@@ -179,9 +197,9 @@ class Rebuild {
     }
   }
 
-  build(next: Snapshot, inputs: List<string>, sites: List<LiteralSite>): boolean {
-    if (this.sha.file("index.html") == "") { console.log("missing index.html"); return false; }
-    let html = this.files.readText("index.html");
+  build(launch: boolean, next: Snapshot, inputs: List<string>, sites: List<LiteralSite>): boolean {
+    let html = "";
+    if (this.sha.file("index.html") != "") { html = this.files.readText("index.html"); }
     let compiler = this.location.root("NAXUS_SDK") + "/bin/naxus-compiler";
     let command = new List<string> {};
     command.add(compiler);
@@ -196,9 +214,15 @@ class Rebuild {
       omitted: new List<int> {}, instructions: new List<int> {}, generated: new List<int> {}, prefix: 0, tracks: "", trace: "", components: "", moduleText: ""
     };
     let patterns = new List<string> {};
-    if (this.read(data, inputs, patterns, sites) == false) { console.log("inconsistent JS build"); return false; }
+    if (this.read(launch, data, inputs, patterns, sites) == false) { console.log("inconsistent JS build"); return false; }
+    if (data.js() == "") { next.publish("", "", "", ""); return true; }
     let routes = "";
     for (let i = 0; i < patterns.length(); i = i + 1) { routes = routes + patterns[i] + "|"; }
+    if (html.contains("out/debug/main.mjs") == false) {
+      let at = html.indexOf("</body>");
+      if (at < 0) { at = html.length(); }
+      html = html.substring(0, at) + '<script type="module" src="/out/debug/main.mjs"></script>' + html.substring(at, html.length());
+    }
     next.publish(html, data.js(), this.maps.encode(data), routes);
     return true;
   }

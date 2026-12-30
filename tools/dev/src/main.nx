@@ -27,7 +27,7 @@ class App {
     let paths = new List<string> {};
     let sites = new List<LiteralSite> {};
     let values = new List<HotText> {};
-    let ok = this.rebuild.build(next, paths, sites);
+    let ok = this.rebuild.build(page.version() == 0, next, paths, sites);
     let key = "";
     if (ok) {
       this.watch.manifests(paths);
@@ -40,13 +40,12 @@ class App {
     this.watch.replace(inputs, active, paths);
     if (hot.enabled()) { this.updates.publish(hot, next, page.version() + 1, key, values); }
     page.publish(next.page(), next.moduleText(), next.map(), next.routes());
-    let action = "Reload ";
-    if (hot.changes() != "") { action = "HMR "; }
-    console.log(action + this.numbers.decimal(page.version()));
+    if (next.moduleText() == "") { return 1; }
     return 0;
   }
 
-  serve(port: string, enabled: boolean): int {
+  serve(requested: int, enabled: boolean): int {
+    let port = "";
     let epoch = "";
     let client = "";
     if (enabled) {
@@ -74,6 +73,17 @@ class App {
           if (now == pending) {
             let status = this.update(page, inputs, active, now, failed, hot);
             if (status != 2) {
+              if (port == "") {
+                let actual = this.http.listen(requested);
+                if (actual <= 0) { console.log("cannot listen on loopback"); return 1; }
+                port = this.numbers.decimal(actual);
+                console.log("http://127.0.0.1:" + port + "/");
+              }
+              if (status == 0) {
+                let action = "Reload ";
+                if (hot.changes() != "") { action = "HMR "; }
+                console.log(action + this.numbers.decimal(page.version()));
+              }
               failed = status != 0;
               prior = this.watch.fingerprint(inputs, active, failed);
             }
@@ -82,9 +92,11 @@ class App {
         pending = now;
         clock = this.timer.now();
       }
-      let ready = this.http.receive(75);
-      if (ready < 0) { return 0; }
-      if (ready > 0) { this.routes.respond(port, page, hot); }
+      if (port != "") {
+        let ready = this.http.receive(75);
+        if (ready < 0) { return 0; }
+        if (ready > 0) { this.routes.respond(port, page, hot); }
+      }
     }
     return 0;
   }
@@ -100,12 +112,9 @@ class App {
       if (port < 0) { return 2.0; }
     }
     if (this.info.pointsToFile("naxus.toml") == false) { console.log("expected naxus.toml in the application directory"); return 1.0; }
-    let actual = this.http.listen(port);
-    if (actual <= 0) { console.log("cannot listen on loopback"); return 1.0; }
-    let text = this.numbers.decimal(actual);
-    console.log("http://127.0.0.1:" + text + "/");
     let enabled = true;
-    if (args[0] == "debug") { enabled = false; }
-    return double(this.serve(text, enabled));
+    if (args[0] == "--debugger") { enabled = false; }
+    else { if (args[0] != "debug") { return 2.0; } }
+    return double(this.serve(port, enabled));
   }
 }

@@ -66,10 +66,10 @@ def check_examples(probe, work):
         elif target == "js" and source.parent not in (examples / "js", examples / "js-calculation"):
             print(f"{name}: JS entry, no native link inputs (SDK browser tests)")
             continue
-        elif name.as_posix() == "static-web/src/main.nx":
+        elif name.as_posix() in ("static-web/src/main.nx", "web-screens/src/main.nx"):
             # WebServer first shipped in the self-hosted compiler. Its actual
-            # Debug and Release link inputs are checked by test-static-web.py.
-            print(f"{name}: static Web, self-hosted SDK only")
+            # Dedicated Native and Web product checks cover both profiles.
+            print(f"{name}: Web, self-hosted SDK only")
             continue
         elif name.as_posix() in ("store-desktop/main.nx", "text-editor/main.nx"):
             # Desktop lowering and the document FFI have no Rust AOT equivalent.

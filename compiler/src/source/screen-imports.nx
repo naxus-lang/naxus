@@ -1,0 +1,112 @@
+import { SourceGraph } from './source-graph.nx';
+import { Node } from '../syntax/ast/node.nx';
+import { EditorSource } from './editor-source.nx';
+import { NodeKind } from '../syntax/ast/node-kind.nx';
+import { DiagnosticRenderer } from '../diagnostic/diagnostic-renderer.nx';
+import { Path } from '@naxus/path/path';
+
+// Bind the SDK entry decorator before choosing a source implementation.
+// Only names in root and routes cross into the browser. RouteChecks owns
+// validation of the options and component identities on the resulting graph.
+class ScreenImports {
+  constructor(private editor: EditorSource, private paths: Path, private renderer: DiagnosticRenderer) {}
+
+  // Only argument-bearing entry annotations can register screens.
+  // Bind the local spelling first, including a re-export or alias. The
+  // resolved declaration below still has to belong to the SDK.
+  importSite(g: SourceGraph, nodes: List<Node>): int {
+    let root = nodes[g.declarationRoot(0)];
+    if (root.kind != NodeKind.Decorated) { return -1; }
+    for (let p = root.left; p >= 0; p = nodes[p].left) {
+      let attr = nodes[p].right;
+      if (this.arguments(g, attr)) {
+        let local = g.wordAt(0, attr);
+        for (let i = 0; i < nodes.length(); i = i + 1) {
+          if (nodes[i].kind == NodeKind.Import) {
+            if (this.editor.binds(g, 0, nodes, i, local)) { return i; }
+          }
+        }
+      }
+    }
+    return -1;
+  }
+
+  attribute(g: SourceGraph, packages: string): int {
+    let root = g.nodeAt(0, g.declarationRoot(0));
+    if (root.kind == NodeKind.Decorated) {
+      for (let p = root.left; p >= 0; p = g.nodeAt(0, p).left) {
+        let a = g.nodeAt(0, p).right;
+        if (g.standard(0, g.wordAt(0, a), this.paths.canonical(packages) + "/@naxus/app/") == "WebApplication") { return a; }
+      }
+    }
+    return -1;
+  }
+
+  query(g: SourceGraph, attr: int, file: string, cursor: int): boolean {
+    if (this.arguments(g, attr) == false) { return false; }
+    if (g.find(file) < 0) { return true; }
+    if (file != g.path(0)) { return false; }
+    for (let i = 0; i < g.tokenCount(0); i = i + 1) {
+      let token = g.tokenAt(0, i);
+      if (token.start <= cursor) {
+        if (token.end >= cursor) { if (this.registered(g, attr, g.source(0).substring(token.start, token.end))) { return true; } }
+      }
+    }
+    return false;
+  }
+
+  legacy(g: SourceGraph, packages: string): boolean {
+    let base = packages + "/@naxus/browser/";
+    for (let k = g.firstImport(0); k >= 0; k = g.nextImport(k)) {
+      let edge = g.edge(k);
+      if (edge.name == "BrowserApplication") {
+        if (g.path(edge.target).startsWith(base)) {
+          this.renderer.display(g, 0, edge.start, "unsupported BrowserApplication in Native entry");
+          return false;
+        }
+      }
+    }
+    return true;
+  }
+
+  arguments(g: SourceGraph, attr: int): boolean {
+    if (attr < 0) { return false; }
+    let args = g.nodeAt(0, attr).left;
+    if (args < 0) { return false; }
+    let seq = g.nodeAt(0, args).left;
+    if (seq < 0) { return false; }
+    let arg = g.nodeAt(0, seq);
+    if (arg.left < 0) {
+      let obj = g.nodeAt(0, arg.right);
+      if (obj.kind == NodeKind.Anonymous) { if (obj.left < 0) { return false; } }
+    }
+    return true;
+  }
+
+  registered(g: SourceGraph, attr: int, local: string): boolean {
+    let seq = g.nodeAt(0, g.nodeAt(0, attr).left).left;
+    let options = g.nodeAt(0, g.nodeAt(0, seq).right);
+    if (options.kind != NodeKind.Anonymous) { return false; }
+    for (let p = options.left; p >= 0; p = g.nodeAt(0, p).left) {
+      let site = g.nodeAt(0, p).right;
+      let item = g.nodeAt(0, site);
+      if (item.kind == NodeKind.Initializer) {
+        let key = g.wordAt(0, site);
+        if (key == "root") { if (g.wordAt(0, item.left) == local) { return true; } }
+        if (key == "routes") { if (g.wordAt(0, item.left) == local) { return true; } }
+      }
+    }
+    return false;
+  }
+
+  include(g: SourceGraph, attr: int, names: int, browser: boolean): boolean {
+    if (names < 0) { return browser == false; }
+    for (let p = names; p >= 0; p = g.nodeAt(0, p).left) {
+      let name = g.nodeAt(0, p).right;
+      let alias = g.nodeAt(0, name).left;
+      if (alias >= 0) { name = alias; }
+      if (this.registered(g, attr, g.wordAt(0, name)) == browser) { return true; }
+    }
+    return false;
+  }
+}

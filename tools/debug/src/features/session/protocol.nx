@@ -159,7 +159,7 @@ class Protocol {
     if (this.interrupt.watch() != 0) { return false; }
     let serve = new List<string> {};
     serve.add(root + "/bin/naxus-dev");
-    serve.add("debug");
+    serve.add("--debugger");
     serve.add("--port");
     serve.add("0");
     if (this.pipes.open(2, this.children.arguments(serve), -1, 1, 10) != 0) { return false; }

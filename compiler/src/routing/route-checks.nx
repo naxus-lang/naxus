@@ -65,6 +65,7 @@ class RouteChecks {
       let field = g.nodeAt(0, n);
       if (field.kind != NodeKind.Initializer) { return this.syntax.fail(g, 0, n, "expected Web option"); }
       let key = g.wordAt(0, n);
+      if (key != "root") { if (key != "routes") { return this.syntax.fail(g, 0, n, "unknown Web option " + key); } }
       if (key == "root") {
         if (root >= 0) { return this.syntax.fail(g, 0, n, "duplicate root"); }
         root = field.left;
@@ -76,7 +77,7 @@ class RouteChecks {
     }
     if (table < 0) {
       if (root >= 0) {
-        if (g.listener() >= 0) {
+        if (g.screens()) {
           let component = this.syntax.component(g, plan, 0, root);
           if (component < 0) { return false; }
           plan.mount(component);
@@ -89,6 +90,7 @@ class RouteChecks {
     if (plan.host() >= 0) { return this.syntax.fail(g, 0, table, "expected one route table"); }
     let file = this.syntax.component(g, plan, 0, root);
     if (file < 0) { return false; }
+    if (g.screens()) { plan.mount(file); }
     plan.configure(file, 0, table);
     return true;
   }
@@ -158,6 +160,7 @@ class RouteChecks {
     for (let k = fields; k >= 0; k = g.nodeAt(table, k).left) {
       if (g.wordAt(table, g.nodeAt(table, k).right) == "pages") { return this.pages.check(g, plan, table, fields); }
     }
+    if (g.screens()) { return this.syntax.fail(g, table, fields, "expected pages"); }
     let list = new List<int> {};
     for (let k = fields; k >= 0; k = g.nodeAt(table, k).left) { list.add(g.nodeAt(table, k).right); }
     let fallback = -1;
@@ -208,21 +211,38 @@ class RouteChecks {
             if (g.component(f) == false) { return this.syntax.fail(g, f, arg, "inject router in component only"); }
             let args = g.nodeAt(f, arg).left;
             if (name == "ActivatedRoute") {
+              let model = -1;
               let error = "expected ActivatedRoute<T> for this route component";
-              if (args < 0) { return this.syntax.fail(g, f, arg, error); }
-              let seq = g.nodeAt(f, args);
-              if (seq.left >= 0) { return this.syntax.fail(g, f, arg, error); }
-              if (g.nodeAt(f, seq.right).left >= 0) { return this.syntax.fail(g, f, arg, error); }
-              let route = g.routeIndex(g.importedFile(f, g.wordAt(f, seq.right)));
-              if (route < 0) { return this.syntax.fail(g, f, arg, error); }
-              if (g.route(route).screen != f) { return this.syntax.fail(g, f, arg, error); }
-              for (let r = 0; r < g.routeCount(); r = r + 1) {
-                if (r != route) { if (g.route(r).screen == f) { return this.syntax.fail(g, f, arg, error); } }
+              if (plan.pageCount() > 0) {
+                if (args >= 0) { return this.syntax.fail(g, f, arg, "unexpected ActivatedRoute type argument"); }
+                error = "ActivatedRoute requires one registered page";
+                let page = -1;
+                for (let r = 0; r < plan.pageCount(); r = r + 1) {
+                  if (plan.page(r).screen == f) {
+                    if (page >= 0) { return this.syntax.fail(g, f, arg, error); }
+                    page = r;
+                  }
+                }
+                if (page < 0) { return this.syntax.fail(g, f, arg, error); }
+                if (f == plan.entry()) { return this.syntax.fail(g, f, arg, error); }
+                model = plan.page(page).params;
+              } else {
+                if (args < 0) { return this.syntax.fail(g, f, arg, error); }
+                let seq = g.nodeAt(f, args);
+                if (seq.left >= 0) { return this.syntax.fail(g, f, arg, error); }
+                if (g.nodeAt(f, seq.right).left >= 0) { return this.syntax.fail(g, f, arg, error); }
+                let route = g.routeIndex(g.importedFile(f, g.wordAt(f, seq.right)));
+                if (route < 0) { return this.syntax.fail(g, f, arg, error); }
+                if (g.route(route).screen != f) { return this.syntax.fail(g, f, arg, error); }
+                for (let r = 0; r < g.routeCount(); r = r + 1) {
+                  if (r != route) { if (g.route(r).screen == f) { return this.syntax.fail(g, f, arg, error); } }
+                }
+                model = g.route(route).params;
               }
               for (let p = 0; p < plan.length(); p = p + 1) {
                 if (plan.part(p).child == f) { return this.syntax.fail(g, f, arg, error); }
               }
-              let model = g.route(route).params;
+              g.activatePage(f, model);
               if (model >= 0) {
                 if (g.importedFile(f, g.wordAt(model, g.declarationRoot(model))) != model) { return this.syntax.fail(g, f, arg, "import route params directly"); }
               }

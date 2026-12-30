@@ -1,0 +1,11 @@
+import { Routes } from '@naxus/router/routes';
+import { Home } from './home.nx';
+import { About } from './about.nx';
+
+@Routes({
+  pages: [
+    { path: "/", component: Home },
+    { path: "/about", component: About }
+  ]
+})
+class AppRoutes {}

@@ -255,6 +255,12 @@ object SourceGraph {
     this.webServer = server;
     this.webPackages = packages + "/@naxus/";
   }
+  // The browser pass shares the checked SDK identity, never the listener.
+  enableScreens(packages: string): void { this.webPackages = packages + "/@naxus/"; }
+  screens(): boolean {
+    if (this.webServer >= 0) { return false; }
+    if (this.webPackages == "") { return false; } return true;
+  }
   listener(): int { return this.webServer; }
   addWebFile(file: WebFile): void { this.webFiles.add(file); }
   webFileCount(): int { return this.webFiles.length(); }
@@ -272,6 +278,10 @@ object SourceGraph {
     if (this.paths[file] == base + path + ".nx") { return true; } return false;
   }
   private jsPackages: string;
+  javascript(): boolean {
+    if (this.jsPackages == "") { return false; }
+    return true;
+  }
   enableJs(packages: string): void { this.jsPackages = packages + "/@naxus/"; }
   jsPackage(file: int): boolean {
     if (this.jsPackages == "") { return false; }
@@ -295,6 +305,19 @@ object SourceGraph {
 
   // Optional instruction to locate when replaying a failed lowering.
   private probe: i64;
+  // Debug builds retain checked instruction ranges. The development
+  // protocol additionally streams lexical bindings to the debugger.
+  private ranges: List<int>;
+  mapPositions(): void { this.probe = 9223372036854775806; }
+  mapping(): boolean { return this.probe >= 9223372036854775806; }
+  recordRange(file: int, first: int, end: int, start: int): void {
+    this.ranges.add(file);
+    this.ranges.add(first);
+    this.ranges.add(end);
+    this.ranges.add(start);
+  }
+  rangeCount(): int { return this.ranges.length(); }
+  rangeValue(i: int): int { return this.ranges[i]; }
   // Reserve an unreachable instruction index to collect ranges in one pass.
   tracePositions(): void { this.probe = 9223372036854775807; }
   tracing(): boolean { return this.probe == 9223372036854775807; }
@@ -768,6 +791,17 @@ object SourceGraph {
   }
   routeCount(): int { return this.routes.length(); }
   route(i: int): RouteTarget { return this.routes[i]; }
+  // Page occurrences include layouts with children. Only leaf pages
+  // have route targets, so retain the exact checked model at injection.
+  private activePages: List<int>;
+  activatePage(file: int, params: int): void { this.activePages.add(file); this.activePages.add(params); }
+  pageModel(file: int): int {
+    for (let i = 0; i < this.activePages.length(); i = i + 2) {
+      if (this.activePages[i] == file) { return this.activePages[i + 1]; }
+    }
+    return -2;
+  }
+
   routeIndex(file: int): int {
     if (file >= 0) {
       for (let i = 0; i < this.routes.length(); i = i + 1) {

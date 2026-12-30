@@ -326,6 +326,6 @@ class JsChecks {
       live.accept(new JsStep { kind: kind, owner: owner, target: target, copy: copy });
     }
     this.views.collect(graph, plan, links, root);
-    return this.inputs.load(links);
+    return this.inputs.load(links, options);
   }
 }

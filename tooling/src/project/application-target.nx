@@ -1,0 +1,8 @@
+// A module may still provide distinct implementations. A user application
+// always starts with a Native build, even when it also registers screens.
+class ApplicationTarget {
+  accept(data: string): boolean {
+    console.log("NX2601 unsupported application target " + data);
+    return false;
+  }
+}

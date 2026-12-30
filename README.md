@@ -34,56 +34,58 @@ python3 -B compiler/scripts/bootstrap/test-workspace.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-public-modules.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-native-values.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-native-requirements.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-resolved-dependencies.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-web-screens.py "$DEST"
+# Create a disposable compiler for the historical paired Native/JS fixtures.
+PROBES="$(mktemp -d)/sdk"
+python3 -B compiler/scripts/bootstrap/build-comparison.py "$DEST" "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-resolved-dependencies.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-js-plan.py "$PROBES"
 python3 -B compiler/scripts/architecture/test-package-resolution.py
 python3 -B compiler/scripts/bootstrap/test-registry.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-package-definitions.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-driver.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-analysis-structure.py
-python3 -B compiler/scripts/bootstrap/test-analysis.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-analysis.py "$PROBES"
 python3 -B compiler/scripts/bootstrap/test-generation.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-desktop-structure.py
 python3 -B compiler/scripts/bootstrap/test-desktop-native.py "$DEST"  # macOS workspace SDK
-python3 -B compiler/scripts/bootstrap/test-js.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-templates.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-browser.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-js.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-templates.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-browser.py "$PROBES"
 python3 -B compiler/scripts/bootstrap/test-static-web.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-routing.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-platform.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-hydration.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-site.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-hmr.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-dev.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-debug.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-component-debug.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-component-instances.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-state-debug.py "$DEST"
-python3 -B compiler/scripts/bootstrap/test-browser-debug.py "$DEST"
+python3 -B compiler/scripts/bootstrap/test-routing.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-platform.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-hydration.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-site.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-hmr.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-dev.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-debug.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-component-debug.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-component-instances.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-state-debug.py "$PROBES"
+python3 -B compiler/scripts/bootstrap/test-browser-debug.py "$PROBES"
 python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 ```
 
 
-The [JavaScript example](compiler/examples/js/) sets `target = "js"` in the application manifest and emits an ES module that joins and prints strings.
+Run `naxus debug` in the [Web screens example](compiler/examples/web-screens/).
+Click one of the two counters, then follow the About link. Both hosts use the
+same checked route table and keep separate component state. Change a text
+literal to try hot updates. Use `naxus debug --headless` or
+[`naxus debug --stdio`](tools/debug/README.md#browser-commands) for the debugger.
 
-The [external template example](compiler/examples/templates/) uses `@Component` with a relative `templateUrl`. Both `check` and `build` check text, attributes, properties and events against the component and report errors in the HTML file. Inline templates are rejected. This example stops at type checking.
+The Native entry registers the root component and optional routes with
+`@WebApplication`. The same `naxus build` publishes the executable and
+`main.mjs` for registered screens. Debug also produces `main.mjs.map`.
+The [static Web example](compiler/examples/static-web/) serves HTML and CSS
+from `public/` with a Native executable alone. Run `naxus build --release`
+there and launch `./out/release/static-web`.
 
-The [component search example](compiler/examples/components/) mounts a fixed external template with two instances of the same input component. It demonstrates scoped DI, typed inputs and outputs, and automatic cleanup of listeners and subscriptions.
-
-The [Store example](compiler/examples/store/) derives the query, matching cities and count from a scoped `Store<SearchState>`. It updates the query, attribute, input and count directly. The console shows which selectors changed. The application entry point is identical to the component example.
-
-The [static Web example](compiler/examples/static-web/) serves HTML and CSS from the package's `public/` directory. With a development SDK, run `naxus build --release` there and launch `./out/release/static-web --port 8081`. Open `http://127.0.0.1:8081/` and use Ctrl+C to stop. Rebuild after changing the files. The executable runs independently of the source tree, a JavaScript runtime, API and database.
-
-The [routing example](compiler/examples/browser-routing/) maps typed routes to screens in an external HTML shell. Run `naxus dev` there and open `/articles/123?from=home` to try direct navigation and reloads.
-
-The [site example](compiler/examples/site/) combines a scoped document search with app-wide appearance and code selection. Try `Store 一覧`, change the theme, then visit the About page and go back. Search resets while both choices survive.
-
-Run `naxus dev` in the [site example](compiler/examples/site/) and edit the heading in `features/home/home.html`. Compatible static text updates preserve the current page. Other edits trigger a full reload. [Development server and HMR](tools/dev/README.md#hot-module-replacement)
-
-The [browser example](compiler/examples/browser/) loads a single generated `main.mjs` directly in HTML. Run `"$DEST/bin/naxus" dev` in that directory for loopback HTTP, source maps and automatic page reloads. Run `"$DEST/bin/naxus" debug --stdio` for a dedicated Chrome session with JSON Lines commands. Browser development does not require Node.js. The browser tests run Chrome or Chromium headlessly. Set `CHROME` to the executable path if needed. The JS test uses Node.js to compare the same search function with Native.
-
-Use [browser commands](tools/debug/README.md#browser-commands) with `naxus debug` or `naxus debug --headless` to drive Chrome, check conditions and inspect HTTP requests.
-
-Use [component observation](tools/debug/README.md#component-lifetime) with `naxus debug --stdio --components` to inspect ownership and lifetime in that session. Run `naxus debug --stdio --trace-state` to [trace Store updates through DOM writes](tools/debug/README.md#state-and-rendering).
+The [comparison driver](compiler/scripts/bootstrap/build-comparison.py)
+links a private manifest policy into a disposable copy. Historical examples
+with `target`, including [the calculation fixture](compiler/examples/js-calculation/),
+exercise the generators through that copy. The SDK rejects application
+`target` and has no standalone JavaScript build command.
 
 At the root, `check`, `build` and `test` run applicable tasks in dependency order. Inside a package, they target that package. Use `--package pm...` to include its dependencies or `--package ...compiler` to include consumers of the compiler. Repeat `--package` to combine selections. Put `--dry` before the command to preview the order.
 

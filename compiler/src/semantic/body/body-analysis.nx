@@ -76,7 +76,7 @@ class BodyAnalysis {
     let scalar = new ScalarArguments { request: scalarRequest };
     let flow = new OperandFlow { storage: storage, scalar: scalar };
     let evaluator = new BodyEvaluator {
-      selections: new List<MethodSelection> {}, failedSpecialization: -1, probe: graph.requested(), flow: flow,
+      selections: new List<MethodSelection> {}, failedSpecialization: -1, ranges: new List<int> {}, probe: graph.requested(), flow: flow,
       receivers: receivers, owned: owned,
       statements: statements,
       request: request,
@@ -87,6 +87,11 @@ class BodyAnalysis {
     let value = -1;
     if (target.owner == "") { value = session.entry(nodes, syntax, fields, target.sequence, values); }
     else { value = session.methods(nodes, syntax, fields, declarations, target.entryIndex, signatures, file, values); }
+    if (graph.mapping()) {
+      for (let k = 0; k < session.rangeCount(); k = k + 3) {
+        graph.recordRange(file, session.rangeValue(k), session.rangeValue(k + 1), session.rangeValue(k + 2));
+      }
+    }
     // Translate typed receiver keys to graph IDs while the local table
     // is alive. The declaration node follows the exact overload signature.
     // Earlier complete calls are usable even with a later editing error.

@@ -39,7 +39,10 @@ class ProjectCli {
 
   // Explicit low-level builds (including self-hosting) still resolve
   // workspace dependencies relative to the requested entry, not cwd.
-  explicit(args: List<string>, packages: string, level: int): int {
+  explicit(args: List<string>, directory: string, level: int): int {
+    // The loader records physical paths, including for SDK decorators.
+    let packages = this.paths.canonical(directory);
+    if (packages == "") { packages = directory; }
     let options = new List<string> {};
     let root = this.input.project(args[1], options, false);
     if (root == "") { return 1; }
@@ -102,7 +105,7 @@ class ProjectCli {
       if (build.links != "") { console.log("native links unsupported for js"); return 2; }
     }
     if (this.config.get(options, "/js-positions", "") != "") {
-      if (this.config.javascript(options) == false) { console.log("expected target js"); return 2; }
+      if (mode != "debug") { console.log("JS positions require Debug"); return 2; }
     }
     if (cmd == "compile") { if (entry == "") { return 2; } }
     entry = this.input.entry(root, entry, "", cmd, options);

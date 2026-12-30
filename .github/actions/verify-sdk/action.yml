@@ -74,13 +74,15 @@ runs:
         python3 -B compiler/scripts/bootstrap/test-analysis-structure.py
         python3 -B compiler/scripts/bootstrap/test-generation.py "$sdk"
         mise exec -- python3 -B compiler/scripts/bootstrap/test-text-storage.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-strings.py "$sdk"
-        mise exec -- python3 -B compiler/scripts/bootstrap/test-decimal.py "$sdk" --track --from-package
+        comparison="$RUNNER_TEMP/comparison"
+        python3 -B compiler/scripts/bootstrap/build-comparison.py "$sdk" "$comparison"
+        python3 -B compiler/scripts/bootstrap/test-strings.py "$comparison"
+        mise exec -- python3 -B compiler/scripts/bootstrap/test-decimal.py "$comparison" --track --from-package
         python3 -B compiler/scripts/bootstrap/test-integer-structure.py
-        python3 -B compiler/scripts/bootstrap/test-integer-literals.py "$sdk"
+        python3 -B compiler/scripts/bootstrap/test-integer-literals.py "$comparison"
         python3 -B compiler/scripts/bootstrap/test-layout-structure.py
         mise exec -- python3 -B compiler/scripts/bootstrap/test-layout-abi.py "$sdk"
-        mise exec -- python3 -B compiler/scripts/bootstrap/test-map.py "$sdk" --from-package
+        mise exec -- python3 -B compiler/scripts/bootstrap/test-map.py "$comparison" --from-package
         mise exec -- python3 -B compiler/scripts/bootstrap/test-layout-cli.py "$sdk"
         mise exec -- python3 -B compiler/scripts/bootstrap/test-list-storage.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-array-results.py "$sdk"
@@ -93,14 +95,18 @@ runs:
         python3 -B compiler/scripts/bootstrap/test-overload-navigation.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-entry-navigation-structure.py
         python3 -B compiler/scripts/bootstrap/test-entry-navigation.py "$sdk"
-        for suite in public-guarantees public-conditions public-condition-probe resolved-calls public-modules resolved-dependencies native-requirements retired-requires standalone package-definitions http-responses js-structs js-enums; do
+        for suite in public-guarantees public-conditions public-condition-probe resolved-calls public-modules native-requirements standalone package-definitions http-responses; do
           python3 -B "compiler/scripts/bootstrap/test-$suite.py" "$sdk"
+        done
+        for suite in resolved-dependencies retired-requires js-structs js-enums; do
+          python3 -B "compiler/scripts/bootstrap/test-$suite.py" "$comparison"
         done
         python3 -B compiler/scripts/bootstrap/test-reactive.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-static-web.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-native-plan.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-native-plan-probe.py "$sdk"
-        python3 -B compiler/scripts/bootstrap/test-js-plan.py "$sdk"
+        python3 -B compiler/scripts/bootstrap/test-js-plan.py "$comparison"
+        python3 -B compiler/scripts/bootstrap/test-web-screens.py "$sdk" --comparison "$comparison"
     - name: Source preview
       working-directory: naxus
       shell: bash

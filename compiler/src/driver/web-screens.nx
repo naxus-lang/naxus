@@ -1,0 +1,169 @@
+import { Sha256 } from '@naxus/io/sha256';
+import { WebBundle } from './web-bundle.nx';
+import { Diagnostic } from '../diagnostic/diagnostic.nx';
+import { SourceGraph } from '../source/source-graph.nx';
+import { ViewPlan } from '../template/view-plan.nx';
+import { Availability } from '../source/availability.nx';
+import { RouteSyntax } from '../routing/route-syntax.nx';
+import { ApplicationLimits } from '../semantic/effects/application-limits.nx';
+import { Files } from '@naxus/io/files';
+import { FileInfo } from '@naxus/io/file-info';
+import { LineEnding } from '@naxus/io/line-ending';
+import { Manifest, Numbers } from 'tooling';
+
+class WebScreens {
+  constructor(private sha: Sha256, private config: Manifest, private files: Files, private info: FileInfo, private ending: LineEnding,
+              private numbers: Numbers, private availability: Availability, private limits: ApplicationLimits, private syntax: RouteSyntax) {}
+
+  // Share the resolved dependency snapshot, never the Native pass's
+  // selected package roots, excluded trees, link inputs or analysis caches.
+  browser(options: List<string>, count: int, entryHash: string): List<string> {
+    let result = new List<string> {};
+    result.add("/screens");
+    result.add(entryHash);
+    result.add("/target");
+    result.add("js");
+    for (let i = 0; i < count; i = i + 2) {
+      let key = options[i];
+      if (key != "/llvm") { if (key != "/cache") { result.add(key); result.add(options[i + 1]); } }
+    }
+    return result;
+  }
+
+  host(bundle: WebBundle, g: SourceGraph, plan: ViewPlan, options: List<string>): boolean {
+    let root = plan.entry();
+    if (root < 0) { return this.syntax.fail(g, 0, -1, "missing Web root"); }
+    let selector = plan.item(plan.find(root)).selector;
+    let page = this.config.get(options, "/root", "") + "/index.html";
+    if (selector == "") { return this.syntax.fail(g, root, g.declarationRoot(root), "missing root selector for " + page); }
+    let file = this.config.get(options, "buffer/" + page, page);
+    if (this.info.pointsToFile(file)) {
+      let html = this.files.readText(file);
+      if (this.contains(html, selector)) { bundle.host(this.sha.text(html)); return true; }
+    }
+    return this.syntax.fail(g, root, g.declarationRoot(root), "missing <" + selector + "> in " + page);
+  }
+
+  tag(text: string, name: string): boolean {
+    if (text.startsWith(name)) {
+      if (text.length() > name.length()) {
+        let c = text.codePointAt(name.length());
+        if (c == 62) { return true; }
+        if (c <= 32) { return true; }
+      }
+    }
+    return false;
+  }
+
+  contains(html: string, selector: string): boolean {
+    let pos = 0;
+    for (; pos < html.length();) {
+      let start = html.substring(pos, html.length()).indexOf("<");
+      if (start < 0) { return false; }
+      pos = pos + start + 1;
+      let tag = html.substring(pos, html.length());
+      if (tag.startsWith("!--")) {
+        let end = tag.indexOf("-->");
+        if (end < 0) { return false; }
+        pos = pos + end + 3;
+      } else {
+        if (this.tag(tag, selector)) { return true; }
+        let raw = "";
+        if (this.tag(tag, "script")) { raw = "script"; }
+        if (this.tag(tag, "style")) { raw = "style"; }
+        if (this.tag(tag, "textarea")) { raw = "textarea"; }
+        if (this.tag(tag, "title")) { raw = "title"; }
+        if (this.tag(tag, "template")) { raw = "template"; }
+        let quote = 0;
+        let scanning = true;
+        for (; scanning;) {
+          if (pos >= html.length()) { return false; }
+          let ch = html.codePointAt(pos);
+          pos = pos + 1;
+          if (quote == 0) {
+            if (ch == 62) { scanning = false; }
+            if (ch == 34) { quote = ch; }
+            if (ch == 39) { quote = ch; }
+          } else { if (ch == quote) { quote = 0; } }
+        }
+        if (raw != "") {
+          let end = html.substring(pos, html.length()).indexOf("</" + raw + ">");
+          if (end < 0) { return false; }
+          pos = pos + end + raw.length() + 3;
+        }
+      }
+    }
+    return false;
+  }
+
+  dependencies(g: SourceGraph, plan: ViewPlan): boolean {
+    let seen = new List<int> {};
+    for (let j = 0; j < plan.count(); j = j + 1) {
+      let item = plan.item(j);
+      if (plan.enabled(item.file)) {
+        if (this.availability.injected(g, item.file, 1, "Web", seen) == false) { return false; }
+      }
+    }
+    for (let k = 0; k < g.guardCount(); k = k + 1) {
+      if (this.availability.injected(g, g.guard(k).file, 1, "Web", seen) == false) { return false; }
+    }
+    return true;
+  }
+
+  // Reuse the route-specific public mask and the fixed point from the
+  // ordinary application check. Components and guards have no App.run edge.
+  methods(g: SourceGraph, plan: ViewPlan): boolean {
+    if (g.hasMethodLimits() == false) { return true; }
+    let bad = -1;
+    for (let i = 0; i < g.callCount(); i = i + 1) {
+      let use = g.call(i);
+      let root = plan.enabled(use.file);
+      if (root == false) {
+        for (let k = 0; k < g.guardCount(); k = k + 1) {
+          if (use.file == g.guard(k).file) { root = true; }
+        }
+      }
+      if (root) {
+        if ((this.limits.selected(g, i) & 1) == 0) {
+          if (bad < 0) { bad = i; }
+          else {
+            if (use.file == g.call(bad).file) { if (g.callToken(i).start < g.callToken(bad).start) { bad = i; } }
+          }
+        }
+      }
+    }
+    if (bad < 0) { return true; }
+    let use = g.call(bad);
+    let token = g.callToken(bad);
+    let name = g.spelling(use.receiver);
+    if (use.binding >= 0) { name = g.edge(use.binding).path + "/" + name; }
+    if (use.method >= 0) { name = name + "." + g.wordAt(g.declaration(use.receiver).file, use.method); }
+    g.report(new Diagnostic { file: use.file, start: token.start, end: token.end, message: "@Available: unavailable dependency Web -> " + name });
+    return false;
+  }
+
+  // Keep pattern type, table order and parent occurrence. No JavaScript
+  // is parsed to build the SDK's internal index.
+  routes(g: SourceGraph, plan: ViewPlan): string {
+    let lf = this.ending.lf();
+    let text = plan.item(plan.find(plan.entry())).selector + lf;
+    for (let j = 0; j < plan.pageCount(); j = j + 1) {
+      let page = plan.page(j);
+      let name = "-";
+      if (page.screen >= 0) { name = g.wordAt(page.screen, g.declarationRoot(page.screen)); }
+      let mode = "client";
+      if (page.server) { mode = "server"; }
+      text = text + "page " + this.numbers.decimal(page.parent + 1) + " " + name + " " + mode + " " + page.path + lf;
+    }
+    for (let k = 0; k < g.routeCount() - 1; k = k + 1) {
+      let r = g.route(k);
+      text = text + "route " + this.numbers.decimal(r.page + 1) + " " + r.pattern + " " + r.path + lf;
+    }
+    for (let k = 0; k < g.guardCount(); k = k + 1) {
+      let guard = g.guard(k);
+      text = text + "guard " + this.numbers.decimal(guard.page + 1) + " " + guard.kind + " "
+        + g.wordAt(guard.file, g.declarationRoot(guard.file)) + lf;
+    }
+    return text;
+  }
+}

@@ -1,3 +1,4 @@
-// ActivatedRoute<T>.params is the checked record for the current screen.
+// Inject ActivatedRoute without a type argument. The registered page
+// supplies the checked params record for the current screen.
 // query(name) returns the first value or an empty string.
 class ActivatedRoute {}

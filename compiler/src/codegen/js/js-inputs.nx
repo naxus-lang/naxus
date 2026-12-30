@@ -1,3 +1,4 @@
+import { Manifest } from 'tooling';
 import { JsPlan } from './js-plan.nx';
 import { Files } from '@naxus/io/files';
 import { FileInfo } from '@naxus/io/file-info';
@@ -6,7 +7,7 @@ import { Installation } from '@naxus/process/installation';
 // The SDK owns the additional runtime symbols needed by its browser
 // bindings. A binding may only require another symbol, never a path.
 class JsInputs {
-  constructor(private info: FileInfo, private location: Installation, private files: Files) {}
+  constructor(private config: Manifest, private info: FileInfo, private location: Installation, private files: Files) {}
 
   symbol(name: string): boolean {
     if (name == "") { return false; }
@@ -59,9 +60,9 @@ class JsInputs {
     return true;
   }
 
-  load(links: JsPlan): int {
+  load(links: JsPlan, options: List<string>): int {
     if (links.count() == 0) { return -1; }
-    let sdk = this.location.root("NAXUS_SDK");
+    let sdk = this.config.get(options, "/dependency-sdk", this.location.root("NAXUS_SDK"));
     let runtime = sdk + "/runtime/js/";
     if (this.expand(links, this.read(runtime + "links.txt")) == false) {
       return links.fail("invalid JS runtime dependencies links.txt", links.item(0).site);

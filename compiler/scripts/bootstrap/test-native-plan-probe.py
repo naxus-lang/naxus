@@ -18,6 +18,9 @@ def compiler(root):
         shutil.copytree(ROOT / name / "src", root / name / "src")
         shutil.copy(ROOT / name / "naxus.toml", root / name)
     (root / "naxus.workspace.toml").write_text('[packages]\ncompiler="compiler"\ntooling="tooling"\n')
+    # The JS-only extraction test deliberately exercises the private driver.
+    shutil.copyfile(HERE / "fixtures/comparison/application-target.nx",
+                    root / "tooling/src/project/application-target.nx")
     source = root / "compiler/src"
 
     def inject(path, token, replacement):
@@ -51,8 +54,8 @@ def compiler(root):
            '    console.log("provider " + contract);\n    let path = dir + "naxus_"')
     inject("native/sdk/sdk-libraries.nx", 'let path = sdk + "/runtime/naxus_libraries.txt";',
            'console.log("library table"); let path = sdk + "/runtime/naxus_libraries.txt";')
-    inject("codegen/js/js-inputs.nx", "  load(links: JsPlan): int {",
-           '  load(links: JsPlan): int { console.log("JS plan");')
+    inject("codegen/js/js-inputs.nx", "  load(links: JsPlan, options: List<string>): int {",
+           '  load(links: JsPlan, options: List<string>): int { console.log("JS plan");')
     inject("codegen/js/js-selection.nx", "    if (kind == JsKind.Runtime)",
            '    console.log("JS instruction", i);\n    if (kind == JsKind.Runtime)')
     subprocess.run([SDK / "bin/naxus-compiler", "build", source / "main.nx", SDK,

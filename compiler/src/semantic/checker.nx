@@ -3,6 +3,7 @@ import { CheckedBodies } from './body/checked-bodies.nx';
 import { BodySyntax } from './body/body-syntax.nx';
 import { BodyAnalysis } from './body/body-analysis.nx';
 import { BodyTarget } from './body/body-target.nx';
+import { MethodLoad } from './body/evaluation/method-load.nx';
 import { MethodJob } from './body/evaluation/method-job.nx';
 import { MethodBatch } from './body/evaluation/method-batch.nx';
 import { SignatureIndex } from './body/signature-index.nx';
@@ -156,7 +157,25 @@ class Checker {
     return this.configured(graph, file, name, values, 1, false, cache, false);
   }
 
+  // Browser roots are the registered components and guards. Their
+  // checked methods use the same declaration and service collection.
+  screens(graph: SourceGraph, cache: CheckedBodies, values: List<CheckedValue>): int {
+    if (this.scopes.check(graph) == false) { return -1; }
+    let signatures = new SignatureIndex {
+      jobLimit: 0, plans: new List<MethodJob> {}, code: new List<int> {}, records: new List<MethodLoad> {},
+      starts: new List<int> {}, ends: new List<int> {}, entries: new List<Member> {}, owned: new List<ServiceObject> {}
+    };
+    let fields = new List<Member> {};
+    if (this.layouts.collect(graph, 0, fields) == false) { return -1; }
+    this.layouts.describe(fields, values);
+    if (this.objects.collect(graph, signatures, cache, 0, fields, values) == false) { return -1; }
+    if (this.objects.serviceObjects(graph, signatures, cache, fields, values) == false) { return -1; }
+    values.add(new CheckedValue { typeName: "double", op: "0.0", left: -1, right: -1, binary: BinaryOp.None });
+    return values.length() - 1;
+  }
+
   configured(graph: SourceGraph, file: int, name: string, values: List<CheckedValue>, workers: int, timed: boolean, cache: CheckedBodies, preserveCalls: boolean): int {
+    if (graph.screens()) { return this.screens(graph, cache, values); }
     return this.resolveEntry(graph, file, name, values, workers, timed, cache, preserveCalls, -1, -1, -1);
   }
 

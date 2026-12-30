@@ -12,6 +12,7 @@ object Snapshot {
     this.html = html;
     this.js = js;
     this.prior = this.mapText;
+    if (js == "") { this.prior = ""; }
     this.mapText = mapText;
     this.generation = this.generation + 1;
   }

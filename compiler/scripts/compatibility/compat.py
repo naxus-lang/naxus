@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -337,6 +338,7 @@ WORKSPACE = {
     "examples/compiler-mini/self/src/main.nx": "不正な外部依存: tooling",
     "examples/web/main.nx": "@Available",
     "examples/static-web/src/main.nx": "@Available",
+    "examples/web-screens/src/main.nx": "@Available",
     "examples/web-pg/main.nx": "@Available",
     "examples/store-desktop/main.nx": "search-component.nx\n14\n8\n(",
     "examples/text-editor/main.nx": "extern 専用ファイル名",
@@ -359,7 +361,14 @@ def js_fixture(entry, profile, dest, stages):
     shutil.copytree(entry.parent, dest, ignore=shutil.ignore_patterns("out", ".naxus"))
     sdk = stages / "candidate" if (stages / "candidate").is_dir() else stages / "SDK 日本"
     env = dict(os.environ, NAXUS_SDK=str(sdk))
-    subprocess.run([compiler(profile, stages), "build"], cwd=dest, env=env, check=True, timeout=60)
+    # A separate, unshipped comparison compiler per verified generation.
+    # The copied fixtures in this run share the temporary fixtures directory.
+    work = entry.parent.parent / ("comparison-" + profile)
+    binary = work / "probe/naxus"
+    if not binary.exists():
+        driver = runpy.run_path(str(ROOT / "scripts/bootstrap/build-comparison.py"))["driver"]
+        binary = driver(compiler(profile, stages), sdk, work, release=profile != "debug")
+    subprocess.run([binary, "build"], cwd=dest, env=env, check=True, timeout=60)
     module = dest / "out/debug/main.mjs"
     subprocess.run(["node", "--check", module], check=True, timeout=30)
     return {"accepted": True, "js": sha256(module.read_bytes()).hexdigest()}

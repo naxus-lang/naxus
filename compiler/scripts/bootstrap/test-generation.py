@@ -69,6 +69,9 @@ def instrument(seed, top):
         shutil.copy(ROOT / source / "naxus.toml", top / dest)
     (top / "naxus.workspace.toml").write_text('[packages]\ncompiler="naxus-compiler"\ntooling="tooling"\n')
     src = top / "naxus-compiler/src"
+    # The generator comparison cases deliberately exercise the internal JS entry.
+    shutil.copyfile(HERE / "fixtures/comparison/application-target.nx",
+                    top / "tooling/src/project/application-target.nx")
     CONTRACT["instrument"](src)
     for tag, (file, method) in {**OUTPUT, **STAGES}.items():
         path = src / (file + ".nx")

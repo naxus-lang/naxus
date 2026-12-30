@@ -1,0 +1,31 @@
+// A single project request. Public paths are discovered by the Native pass.
+// Only checked browser products and the route index outlive the browser graph.
+object WebBundle {
+  private urls: List<string>;
+  private files: List<string>;
+  private script: string;
+  private mapping: string;
+  private table: string;
+  private index: string;
+  private previous: int;
+
+  removePrevious(): void { this.previous = 1; }
+  removing(): boolean { return this.previous == 1; }
+
+  host(digest: string): void { this.index = digest; }
+  html(): string { return this.index; }
+
+  reserve(url: string, path: string): void { this.urls.add(url); this.files.add(path); }
+  count(): int { return this.urls.length(); }
+  url(i: int): string { return this.urls[i]; }
+  path(i: int): string { return this.files[i]; }
+
+  accept(js: string, mapText: string, routes: string): void {
+    this.script = js;
+    this.mapping = mapText;
+    this.table = routes;
+  }
+  js(): string { return this.script; }
+  mapText(): string { return this.mapping; }
+  routes(): string { return this.table; }
+}

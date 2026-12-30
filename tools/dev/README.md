@@ -3,7 +3,7 @@
 Build the [self-hosted development SDK](../../README.md#self-hosted-development-workspace).
 The server listens through [LoopbackSocket](../../compiler/packages/@naxus/io/loopback-socket.nx).
 The SDK builds the same Naxus entry point as the workspace.
-Run `naxus dev` from the [browser example](../../compiler/examples/browser/).
+Run `naxus debug` from the [Web screens example](../../compiler/examples/web-screens/).
 Use `--port 0` for an available loopback port.
 
 ## Request and build lifetime
@@ -18,9 +18,11 @@ Use `--port 0` for an available loopback port.
   the first instruction, exclusive end and source offset. A generated record
   gives an instruction and body offset. The prefix length accounts for state
   and runtime helpers. The final artifact record contains the output path
-  and digest. Diagnostics on failure do not publish a generation.
-- [Positions](src/positions.nx) keeps the first, most specific origin for
-  each instruction. [SourceMap](src/source-map.nx) converts Unicode scalar
+  and digest. With no screens the first successful build hands off to the
+  Native executable. Removing the last screen withdraws the module and
+  maps. Diagnostics on failure do not publish a generation.
+- [Positions](../../tooling/src/text/positions.nx) keeps the first, most specific origin for
+  each instruction. [SourceMap](../../tooling/src/text/source-map.nx) converts Unicode scalar
   offsets into line numbers and UTF-16 columns, then encodes signed deltas.
   Generated-only helpers have no source entry.
 - [Routes](src/routes.nx) serves the [published snapshot](src/snapshot.nx)
@@ -53,7 +55,7 @@ for this one build. Runtime instance IDs belong to the debugger session.
 
 ## Hot Module Replacement
 
-`naxus dev` automatically updates isolated text in fixed elements in the
+`naxus debug` automatically updates isolated text in fixed elements in the
 [site example](../../compiler/examples/site/). Keep the standard module tag
 with `src="/out/debug/main.mjs"` or `src="./out/debug/main.mjs"`. Unsupported
 entry markup and applications with server routes use the reload script.

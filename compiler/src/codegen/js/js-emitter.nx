@@ -4,7 +4,7 @@ import { JsDecimal } from './js-decimal.nx';
 import { JsPlan } from './js-plan.nx';
 import { JsKind } from './js-kind.nx';
 import { JsLive } from './js-live.nx';
-import { JsLiteral } from 'tooling';
+import { JsLiteral, Positions, SourceMap } from 'tooling';
 import { JsViews } from './js-views.nx';
 import { JsStores } from './js-stores.nx';
 import { StateValues } from '../../store/state-values.nx';
@@ -19,7 +19,7 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 import { LineEnding } from '@naxus/io/line-ending';
 
 class JsEmitter {
-  constructor(private decimals: JsDecimal, private stores: JsStores, private literal: JsLiteral, private views: JsViews, private strings: JsText, private ending: LineEnding, private scalar: JsScalar, private stateValues: StateValues, private json: JsonSyntax) {}
+  constructor(private maps: SourceMap, private decimals: JsDecimal, private stores: JsStores, private literal: JsLiteral, private views: JsViews, private strings: JsText, private ending: LineEnding, private scalar: JsScalar, private stateValues: StateValues, private json: JsonSyntax) {}
 
   schemaSlot(schemas: List<string>, key: string): int {
     for (let i = 0; i < schemas.length(); i = i + 1) {
@@ -75,7 +75,7 @@ class JsEmitter {
     return true;
   }
 
-  emit(values: List<CheckedValue>, root: int, positions: boolean, live: JsLive, graph: SourceGraph, plan: ViewPlan, stamps: List<string>, links: JsPlan): JsOutput {
+  emit(data: Positions, values: List<CheckedValue>, root: int, positions: boolean, live: JsLive, graph: SourceGraph, plan: ViewPlan, stamps: List<string>, links: JsPlan): JsOutput {
     for (let r = 0; r < graph.routeCount(); r = r + 1) {
       if (graph.route(r).server) {
         if (this.hasStamp(stamps, r) == false) {
@@ -97,6 +97,14 @@ class JsEmitter {
     let names = new List<string> {};
     let ids = new IntegerLiteral { text: "" };
     let entry = live.first();
+    if (graph.mapping()) {
+      let first = -1;
+      for (let i = 0; i < limit; i = i + 1) {
+        if (live.has(i)) {
+          if (first >= 0) { data.omit(first, i); first = -1; }
+        } else { if (first < 0) { first = i; } }
+      }
+    }
     live.number(positions);
     let stores = links.stores();
     let mounted = plan.entry() >= 0;
@@ -174,6 +182,7 @@ class JsEmitter {
           .Extract => { expr = a + "[" + ids.decimal(v.right) + "]"; }
           .Text => { expr = this.strings.call(op, v.typeName, a, b); }
           .Method => {
+            if (graph.mapping()) { data.point(i, code.length()); }
             if (positions) { console.log("generated", i, code.length()); }
             let params = this.parameters(values, live, i);
             contextBound = owner >= 0;
@@ -187,6 +196,7 @@ class JsEmitter {
           .Finish => {
             contextBound = false;
             if (v.typeName != "void") {
+              if (graph.mapping()) { data.point(i, code.length()); }
               if (positions) { console.log("generated", i, code.length()); }
               code = code + "return " + b + ";" + lf;
             }
@@ -392,6 +402,7 @@ class JsEmitter {
         }
         if (expr != "") { line = "const " + name + "=" + expr + ";"; }
         if (line != "") {
+          if (graph.mapping()) { data.point(i, code.length()); }
           if (positions) { console.log("generated", i, code.length()); }
           code = code + line + lf;
         }
@@ -400,6 +411,12 @@ class JsEmitter {
       if (mounted) { initial.add(init); }
     }
     if (entry == limit) { code = code + main; }
+    if (graph.screens()) {
+      let selector = plan.item(plan.find(plan.entry())).selector;
+      code = code + "for(const host of document.querySelectorAll(" + this.quote(selector) + ")){" + lf
+        + "  const slot={host,create:nxRoot,values:()=>({}),outputs:{}};" + lf
+        + "  host.replaceChildren();nxCreate(slot);nxRoots.set(host,slot.current);" + lf + "}" + lf;
+    }
     if (status) {
       let result = "0";
       if (limit > root) { result = names[root]; }
@@ -411,38 +428,49 @@ class JsEmitter {
     }
     // Prefixes are inserted after lowering. Offsets are Unicode scalars.
     let bodyLength = 0;
-    if (positions) { bodyLength = code.length(); }
+    if (graph.mapping()) { bodyLength = code.length(); }
     if (mounted) {
-      if (positions) {
-        for (let r = 0; r < graph.routeCount() - 1; r = r + 1) { console.log("route", graph.route(r).pattern); }
+      if (graph.mapping()) {
+        if (positions) {
+          for (let r = 0; r < graph.routeCount() - 1; r = r + 1) { console.log("route", graph.route(r).pattern); }
+        }
         for (let k = 0; k < plan.length(); k = k + 1) {
           let part = plan.part(k);
           if (part.kind == "track") {
-            if (plan.enabled(part.file)) { console.log("track", this.views.track(plan, k), graph.path(part.html), part.start); }
+            if (plan.enabled(part.file)) {
+              data.addTrack(this.maps.track(this.views.track(plan, k), graph.path(part.html), part.start));
+              if (positions) { console.log("track", this.views.track(plan, k), graph.path(part.html), part.start); }
+            }
           }
         }
       }
       let sites = new List<int> {};
       code = this.views.emit(graph, plan, values, live, initial, lf, sites, links, stamps) + code;
-      if (positions) {
-        if (stores) { this.stores.positions(graph, plan, values, live, links); }
+      if (graph.mapping()) {
+        if (positions) { if (stores) { this.stores.positions(graph, plan, values, live, links); } }
         for (let j = 0; j < plan.length(); j = j + 1) {
           let part = plan.part(j);
           if (plan.enabled(part.file)) {
             let mapped = "|text|attribute|property|twoWay|for|if|".contains("|" + part.kind + "|");
             if (part.name == "formControlName") { mapped = true; }
-            if (mapped) { console.log("dom", live.file(part.file), part.index, graph.path(part.html), part.start); }
+            if (mapped) {
+              data.addTrace(this.maps.dom(live.file(part.file), part.index, graph.path(part.html), part.start));
+              if (positions) { console.log("dom", live.file(part.file), part.index, graph.path(part.html), part.start); }
+            }
           }
         }
         for (let k = 0; k < plan.count(); k = k + 1) {
           let view = plan.item(k);
           if (view.component) {
-            if (plan.enabled(view.file)) { console.log("component", live.file(view.file), view.name); }
+            if (plan.enabled(view.file)) {
+              data.addComponent(this.maps.component(live.file(view.file), view.name));
+              if (positions) { console.log("component", live.file(view.file), view.name); }
+            }
           }
         }
         for (let i = 0; i < sites.length(); i = i + 1) {
           let part = plan.part(sites[i]);
-          console.log("literal", graph.path(part.file), graph.path(part.html), part.index, i, part.start, part.value.length());
+          if (positions) { console.log("literal", graph.path(part.file), graph.path(part.html), part.index, i, part.start, part.value.length()); }
         }
       }
     }
@@ -465,6 +493,7 @@ class JsEmitter {
     }
     if (helpers != "") { code = helpers + descriptors + code; }
     if (state != "") { code = state + code; }
+    if (graph.mapping()) { data.prepend(code.length() - bodyLength); }
     if (positions) { console.log("prefix", code.length() - bodyLength); }
     return new JsOutput { module: code + end, unsupported: -1, missingRoute: -1 };
   }

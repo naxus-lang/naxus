@@ -1,3 +1,5 @@
+import { WebBundle } from './web-bundle.nx';
+import { WebOutput } from './web-output.nx';
 import { OutputFiles } from '../driver/output-files.nx';
 import { ChildProcess } from '@naxus/process/child-process';
 import { Jobs } from '@naxus/process/jobs';
@@ -14,7 +16,7 @@ import { Emitter } from '../codegen/llvm/emitter.nx';
 import { CheckedValue } from '../ir/checked-value.nx';
 
 class ProjectBuild {
-  constructor(private outputs: OutputFiles, private child: ChildProcess, private jobs: Jobs, private output: BuildOutput, private programs: NativeCache, private temporary: TemporaryDirectory, private manifest: Manifest, private cache: IrCache, private emitter: Emitter, private native: NativeBuild) {}
+  constructor(private web: WebOutput, private outputs: OutputFiles, private child: ChildProcess, private jobs: Jobs, private output: BuildOutput, private programs: NativeCache, private temporary: TemporaryDirectory, private manifest: Manifest, private cache: IrCache, private emitter: Emitter, private native: NativeBuild) {}
 
   clean(root: string, options: List<string>): int {
     let targets = new List<string> {};
@@ -26,6 +28,8 @@ class ProjectBuild {
       if (this.output.tree(root, dir, 0) == false) { return 1; }
       targets.add(root + "/" + dir + "/" + name);
       targets.add(root + "/" + dir + "/main.mjs");
+      targets.add(root + "/" + dir + "/main.mjs.map");
+      targets.add(root + "/" + this.manifest.cache(options) + "/web-" + mode);
       targets.add(root + "/" + this.manifest.cache(options) + "/native-" + mode);
     }
     if (this.output.tree(root, this.manifest.cache(options), 0) == false) { return 1; }
@@ -92,7 +96,7 @@ class ProjectBuild {
     return ir + " " + bindings;
   }
 
-  build(args: List<string>, key: string, level: int, values: List<CheckedValue>, result: int, options: List<string>, bindings: string): int {
+  build(bundle: WebBundle, args: List<string>, key: string, level: int, values: List<CheckedValue>, result: int, options: List<string>, bindings: string): int {
     let root = this.manifest.storage(options);
     let mode = this.manifest.get(options, "/mode", "debug");
     let dir = this.output.profile(options, mode);
@@ -100,6 +104,11 @@ class ProjectBuild {
     let exe = root + "/" + target;
     if (this.output.tree(root, dir, 1) == false) { return 1; }
     if (this.outputs.check(exe) == false) { console.log("unmanaged output", exe); return 1; }
+    // An application owns both products. Single-backend compiler probes
+    // have separate owners and must leave the other backend's result alone.
+    if (this.manifest.get(options, "/target", "") == "") {
+      if (this.web.prepare(root, dir, this.manifest.cache(options), mode, bundle) == false) { return 1; }
+    }
     let desktop = false; if (bindings != "") { desktop = true; }
     let ir = "";
     if (desktop) { ir = this.application(values, result, bindings); }
@@ -122,6 +131,11 @@ class ProjectBuild {
       if (this.output.tree(root, dir, 0) == false) { return 1; }
       if (this.output.tree(root, this.manifest.cache(options), 0) == false) { return 1; }
       if (this.programs.publish(cacheDir, record, exe, stage, id) == false) { return 1; }
+    }
+    if (this.web.publish(root, dir, exe, mode, options, bundle) == false) { return 1; }
+    if (this.manifest.get(options, "/js-positions", "") != "") {
+      if (bundle.js() == "") { console.log("native", exe); }
+      return 0;
     }
     if (args[3] == "run") {
       let offset = this.manifest.number(this.manifest.get(options, "/arguments", "0"), 65535);

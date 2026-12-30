@@ -1,4 +1,4 @@
-"""Exercise naxus dev with one persistent Chrome tab, no external HTTP server or Node."""
+"""Exercise naxus debug with one persistent Chrome tab, no external HTTP server or Node."""
 import argparse
 from contextlib import contextmanager
 from http.client import HTTPConnection
@@ -170,12 +170,12 @@ def verify(sdk, chrome, tmp):
     env = dict(os.environ, PATH='/usr/bin:/bin')
     assert not shutil.which('node', path=env['PATH'])
     cli = sdk / 'bin/naxus'
-    args = [cli, 'dev', '--port', '0']
+    args = [cli, 'debug', '--port', '0']
     search = work / 'search.nx'
     entry = work / 'main.nx'
     html = work / 'index.html'
     for invalid in ('-1', '65536', 'not-a-port'):
-        assert subprocess.run([cli, 'dev', '--port', invalid], cwd=work, env=env, timeout=5).returncode == 2
+        assert subprocess.run([cli, 'debug', '--port', invalid], cwd=work, env=env, timeout=5).returncode == 2
     initial = search.read_text()
     log = tmp / 'log'
     with log.open('w') as f:
@@ -371,7 +371,7 @@ fi
     log = tmp / 'inflight.log'
     pause = work / 'pause'
     with log.open('w') as f:
-        server = subprocess.Popen([sdk / 'bin/naxus-dev', 'dev', '--port', '0'], cwd=work,
+        server = subprocess.Popen([sdk / 'bin/naxus-dev', 'debug', '--port', '0'], cwd=work,
                                   stdout=f, stderr=subprocess.STDOUT, env=env)
     try:
         until(lambda: 'Reload 1' in log.read_text())
@@ -410,7 +410,7 @@ def template_edits(sdk, tmp, name='templates'):
     env = dict(os.environ, PATH='/usr/bin:/bin')
     cli = sdk / 'bin/naxus'
     with log.open('w') as output:
-        server = subprocess.Popen([cli, 'dev', '--port', '0'], cwd=app, env=env,
+        server = subprocess.Popen([cli, 'debug', '--port', '0'], cwd=app, env=env,
                                   stdout=output, stderr=subprocess.STDOUT)
     try:
         until(lambda: 'Build failed' in log.read_text())

@@ -1,3 +1,4 @@
+import { ScreenImports } from './screen-imports.nx';
 import { Sha256 } from '@naxus/io/sha256';
 import { NativeInterface } from './native-interface.nx';
 import { ApplicationCalls } from './application-calls.nx';
@@ -20,7 +21,7 @@ import { Declaration } from './declaration.nx';
 import { SourceGraph } from './source-graph.nx';
 
 class Loader {
-  constructor(private sha: Sha256, private interfaces: NativeInterface, private calls: ApplicationCalls, private availability: Availability, private modules: PublicModules, private targets: ModuleTarget, private renderer: DiagnosticRenderer, private imports: PackageImports, private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser, private shared: PackageSyntax) {}
+  constructor(private screens: ScreenImports, private sha: Sha256, private interfaces: NativeInterface, private calls: ApplicationCalls, private availability: Availability, private modules: PublicModules, private targets: ModuleTarget, private renderer: DiagnosticRenderer, private imports: PackageImports, private editor: EditorSource, private files: Files, private paths: Path, private parser: SourceParser, private shared: PackageSyntax) {}
 
   declareType(graph: SourceGraph, id: int, source: string, token: Token, options: List<string>): boolean {
     let name = source.substring(token.start, token.end);
@@ -265,6 +266,13 @@ class Loader {
       }
       if (this.declareType(graph, id, source, identifier, options) == false) { return -1; }
     }
+    if (id == 0) {
+      if (graph.screens()) {
+        // No server constructor, fields or run body in the browser unit.
+        let app = graph.nodeAt(0, root);
+        graph.replaceNode(0, root, new Node { kind: app.kind, token: app.token, left: -1, right: -1 });
+      }
+    }
     let directory = this.paths.parent(path);
     let selected = -1;
     if (inspect >= 0) {
@@ -272,8 +280,33 @@ class Loader {
         selected = this.editor.memberImport(graph, id, tokens, nodes, inspect);
       }
     }
-    for (let i = 0; i < nodes.length(); i = i + 1) {
+    // Resolve the actual SDK decorator first. Do not infer Web from a
+    // method spelling, an unrelated import or a user-defined annotation.
+    let application = -1;
+    if (id == 0) {
+      if (annotated) {
+        if (graph.javascript() == graph.screens()) { application = this.screens.importSite(graph, nodes); }
+      }
+    }
+    let registration = -1;
+    let first = 0;
+    if (application >= 0) { first = -1; }
+    for (let step = first; step < nodes.length(); step = step + 1) {
+      let i = step;
+      if (step < 0) { i = application; }
+      if (step == 0) {
+        if (application >= 0) {
+          let attr = this.screens.attribute(graph, packages);
+          if (this.screens.arguments(graph, attr)) { registration = attr; }
+        }
+      }
       let visit = nodes[i].kind == NodeKind.Import;
+      if (step == application) { visit = false; }
+      if (visit) {
+        if (registration >= 0) {
+          if (step >= 0) { visit = this.screens.include(graph, registration, nodes[i].left, graph.screens()); }
+        }
+      }
       if (visit) {
         if (declarationOnly) {
           visit = this.editor.receiverImport(graph, id, nodes, root, i);
@@ -399,7 +432,11 @@ class Loader {
               let local = name;
               let alias = nodes[nodes[n].right].left;
               if (alias >= 0) { local = graph.wordAt(id, alias); }
-              if (graph.bind(id, target, spec, name, local, key.start, key.end, limit & graph.injection(target), location, offset, publication) == false) { return -1; }
+              let bind = true;
+              if (registration >= 0) { bind = this.screens.registered(graph, registration, local) == graph.screens(); }
+              if (bind) {
+                if (graph.bind(id, target, spec, name, local, key.start, key.end, limit & graph.injection(target), location, offset, publication) == false) { return -1; }
+              }
             }
           }
         }

@@ -85,7 +85,7 @@ def diagnostics(sdk, app):
 def serve(sdk, app, *, debugger=False):
     log = app.parent / 'dev.log'
     with log.open('w') as output:
-        command = [sdk / 'bin/naxus-dev', 'debug'] if debugger else [sdk / 'bin/naxus', 'dev']
+        command = [sdk / 'bin/naxus-dev', '--debugger'] if debugger else [sdk / 'bin/naxus', 'debug']
         proc = subprocess.Popen([*command, '--port', '0'], cwd=app,
                                 env=dict(os.environ, PATH='/usr/bin:/bin'), stdout=output, stderr=subprocess.STDOUT)
     try:

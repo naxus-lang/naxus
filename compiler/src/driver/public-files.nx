@@ -1,3 +1,4 @@
+import { WebBundle } from './web-bundle.nx';
 import { VerifiedFile } from '@naxus/io/verified-file';
 import { FileInfo } from '@naxus/io/file-info';
 import { Sha256 } from '@naxus/io/sha256';
@@ -87,7 +88,7 @@ class PublicFiles {
     return "";
   }
 
-  collect(g: SourceGraph, plan: ViewPlan, base: string, prefix: string, media: int, depth: int): boolean {
+  collect(g: SourceGraph, bundle: WebBundle, base: string, prefix: string, media: int, depth: int): boolean {
     if (depth > 64) { return this.routes.fail(g, 0, -1, "public directory too deep " + prefix); }
     let entries = this.files.list(base + prefix);
     for (let i = 0; i < entries.length(); i = i + 1) {
@@ -97,10 +98,10 @@ class PublicFiles {
           let url = prefix + "/" + item.name;
           if (this.routes.reserved(url) == false) {
             if (item.isDirectory) {
-              if (this.collect(g, plan, base, url, media, depth + 1) == false) { return false; }
+              if (this.collect(g, bundle, base, url, media, depth + 1) == false) { return false; }
             }
             if (item.isFile) {
-              if (this.add(g, plan, base, url, this.media(g, media, item.name)) == false) { return false; }
+              if (this.add(g, bundle, base, url, this.media(g, media, item.name)) == false) { return false; }
             }
           }
         }
@@ -109,7 +110,7 @@ class PublicFiles {
     return true;
   }
 
-  add(g: SourceGraph, plan: ViewPlan, base: string, relative: string, mime: string): boolean {
+  add(g: SourceGraph, bundle: WebBundle, base: string, relative: string, mime: string): boolean {
     let url = relative;
     if (relative == "/index.html") { url = "/"; }
     let path = base + relative;
@@ -117,19 +118,7 @@ class PublicFiles {
     // extensions still participate in route checks, but are never bundled.
     let hash = this.verified.exact(path, 1);
     if (hash == "") { return true; }
-    if (url == "/") {
-      if (plan.entry() >= 0) {
-        return this.routes.fail(g, plan.routeSource(), plan.routes(), "public file " + path + " conflicts with route /");
-      }
-    }
-    for (let i = 0; i < g.routeCount(); i = i + 1) {
-      let route = g.route(i);
-      if (this.matches(route.pattern, url)) {
-        let site = -1;
-        if (route.page >= 0) { site = plan.page(route.page).site; }
-        return this.routes.fail(g, route.file, site, "public file " + path + " conflicts with route " + route.path);
-      }
-    }
+    bundle.reserve(url, path);
     if (mime == "") { return true; }
     let text = this.files.readText(path);
     if (this.sha.text(text) != hash) {
@@ -142,7 +131,7 @@ class PublicFiles {
     return true;
   }
 
-  check(g: SourceGraph, plan: ViewPlan, options: List<string>): boolean {
+  check(g: SourceGraph, bundle: WebBundle, options: List<string>): boolean {
     let root = this.config.get(options, "/root", "");
     if (root == "") { root = this.config.discoverCanonical(this.paths.parent(g.path(0))); }
     if (root == "") { root = this.paths.parent(g.path(0)); }
@@ -150,7 +139,28 @@ class PublicFiles {
     if (this.info.isDirectory(base) == false) { return true; }
     let media = g.importedFile(g.listener(), "WebMedia");
     if (media < 0) { return this.routes.fail(g, 0, -1, "missing Web media types"); }
-    return this.collect(g, plan, base, "", media, 0);
+    return this.collect(g, bundle, base, "", media, 0);
+  }
+
+  conflicts(g: SourceGraph, plan: ViewPlan, bundle: WebBundle): boolean {
+    for (let k = 0; k < bundle.count(); k = k + 1) {
+      let url = bundle.url(k);
+      let path = bundle.path(k);
+      if (url == "/") {
+        if (plan.pageCount() == 0) {
+          return this.routes.fail(g, plan.routeSource(), plan.routes(), "public file " + path + " conflicts with route /");
+        }
+      }
+      for (let i = 0; i < g.routeCount(); i = i + 1) {
+        let route = g.route(i);
+        if (this.matches(route.pattern, url)) {
+          let site = -1;
+          if (route.page >= 0) { site = plan.page(route.page).site; }
+          return this.routes.fail(g, route.file, site, "public file " + path + " conflicts with route " + route.path);
+        }
+      }
+    }
+    return true;
   }
 
   fingerprint(g: SourceGraph, context: string): string {

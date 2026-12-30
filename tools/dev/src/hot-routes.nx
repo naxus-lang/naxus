@@ -31,11 +31,12 @@ class HotRoutes {
     if (target.startsWith(base) == false) { return false; }
     let suffix = target.substring(base.length(), target.length());
     if (suffix == version + "/out/debug/main.mjs") {
-      if (page.version() == 0) { return false; }
+      if (page.moduleText() == "") { return false; }
       this.http.reply("200 OK", "text/javascript", page.moduleText(), base + version + "/main.mjs.map");
       return true;
     }
     if (suffix.endsWith("/main.mjs.map")) {
+      if (page.moduleText() == "") { return false; }
       let n = this.config.number(suffix.substring(0, suffix.indexOf("/")), 2147483647);
       if (n < 1) { return false; }
       if (suffix != this.numbers.decimal(n) + "/main.mjs.map") { return false; }

@@ -1,3 +1,6 @@
+import { SourceMap } from './text/source-map.nx';
+import { Positions } from './text/positions.nx';
+import { Symbol } from './text/symbol.nx';
 import { PackageFiles } from './project/package-files.nx';
 import { Publication } from './project/publication.nx';
 import { Module } from '@naxus/app';
@@ -21,7 +24,7 @@ import { JsonFields } from './text/json-fields.nx';
     Manifest, PackageGraph, PackageStore, PackageFiles, Publication, DefinitionFormat, Workspace, Versions,
     ResolvedDependency, DependencySnapshot, ResolvedEdge,
     Errors, SyntaxError,
-    Numbers, JsLiteral, JsonFields
+    Numbers, JsLiteral, JsonFields, SourceMap, Positions, Symbol
   ]
 })
 class ToolingModule {}

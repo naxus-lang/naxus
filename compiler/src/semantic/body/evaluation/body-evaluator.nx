@@ -87,6 +87,10 @@ import { Operand } from './operand.nx';
 // session's syntax, bindings and IR, and never call back into the evaluator.
 object BodyEvaluator {
   private probe: i64;
+  private ranges: List<int>;
+  rangeCount(): int { return this.ranges.length(); }
+  rangeValue(i: int): int { return this.ranges[i]; }
+  mapping(): boolean { return this.probe >= 9223372036854775806; }
   private selections: List<MethodSelection>;
   private failedSpecialization: int;
   failedSelection(): int { return this.failedSpecialization; }
@@ -97,12 +101,15 @@ object BodyEvaluator {
 
   // Inner evaluations finish first, so the most specific expression wins.
   locate(nodes: List<Node>, syntax: BodySyntax, index: int, first: int, out: List<CheckedValue>): int {
-    if (this.tracing()) {
+    if (this.mapping()) {
       if (first < out.length()) {
         for (let cursor = index; cursor >= 0; cursor = nodes[cursor].left) {
           let key = nodes[cursor].token;
           if (key >= 0) {
-            console.log("range", first, out.length(), syntax.token(key).start);
+            this.ranges.add(first);
+            this.ranges.add(out.length());
+            this.ranges.add(syntax.token(key).start);
+            if (this.tracing()) { console.log("range", first, out.length(), syntax.token(key).start); }
             return 0;
           }
         }
@@ -182,8 +189,8 @@ object BodyEvaluator {
   begin(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, boundary: MethodBoundary, out: List<CheckedValue>): int {
     let first = out.length();
     let result = this.state.begin(index, boundary, nodes, syntax, this.table, members, this.scope, this.operators, out);
+    if (this.mapping()) { this.locate(nodes, syntax, index, first, out); }
     if (this.tracing()) {
-      this.locate(nodes, syntax, index, first, out);
       if (result >= 0) {
         console.log("method", first, this.owner.substring(7, this.owner.length()) + "." + syntax.word(nodes, index));
         for (let k = 0; k < this.scope.size(); k = k + 1) {
@@ -216,7 +223,7 @@ object BodyEvaluator {
   // A linear method plan can bypass expression evaluation. Map those remaining
   // instructions, including its implicit finish, to the return statement.
   returned(nodes: List<Node>, syntax: BodySyntax, body: int, first: int, out: List<CheckedValue>): void {
-    if (this.tracing()) {
+    if (this.mapping()) {
       if (body >= 0) { this.locate(nodes, syntax, body, first, out); }
     }
   }

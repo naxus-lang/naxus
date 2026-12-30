@@ -1,6 +1,7 @@
 """Compile all examples for their declared target and verify generated products."""
 import ctypes
 import os
+import runpy
 from pathlib import Path
 import tempfile
 import shutil
@@ -18,6 +19,7 @@ emit.restype = ctypes.c_int
 def check_examples(root, compiler, work, *, legacy=False):
     work.mkdir()
     native = js = negative = 0
+    comparison = None
     examples = root / "examples"
     invalid = examples / "di-scopes/invalid/main.nx"
     assert invalid.is_file()
@@ -30,11 +32,15 @@ def check_examples(root, compiler, work, *, legacy=False):
             negative += 1
             continue
         if example_target(main, examples) == "js":
+            if comparison is None:
+                sdk = workspace_sdk()
+                driver = runpy.run_path(str(root / "scripts/bootstrap/build-comparison.py"))["driver"]
+                comparison = driver(compiler, sdk, work / "comparison")
             project = work / f"js-{js}"
             shutil.copytree(main.parent, project, ignore=shutil.ignore_patterns("out", ".naxus"))
             for mode in ("debug", "release"):
-                subprocess.run([compiler, "build", *(["--release"] if mode == "release" else [])],
-                               cwd=project, check=True)
+                subprocess.run([comparison, "build", *(["--release"] if mode == "release" else [])],
+                               cwd=project, env=dict(os.environ, NAXUS_SDK=str(sdk)), check=True)
                 module = project / "out" / mode / "main.mjs"
                 assert module.stat().st_size > 0
                 subprocess.run(["node", "--check", module], check=True)

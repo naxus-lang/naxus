@@ -15,6 +15,8 @@ object MethodBody {
   private eval: BodyEvaluator;
   private owner: string;
 
+  rangeCount(): int { return this.eval.rangeCount(); }
+  rangeValue(i: int): int { return this.eval.rangeValue(i); }
   selectionCount(): int { return this.eval.selectionCount(); }
   failedSelection(): int { return this.eval.failedSelection(); }
   selection(index: int): MethodSelection { return this.eval.selection(index); }

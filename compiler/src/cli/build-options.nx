@@ -38,7 +38,7 @@ class BuildOptions {
     if (project == false) {
       if (cmd != "check") {
         if (cmd != "compile") {
-          if (cmd != "clean") { if (cmd != "graph") { if (cmd != "layout") { return this.error(2); } } }
+          if (cmd != "clean") { if (cmd != "graph") { if (cmd != "layout") { console.log("unknown command " + cmd); return this.error(2); } } }
         }
       }
     }

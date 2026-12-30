@@ -36,6 +36,10 @@ class App {
     let cmd = "";
     if (args.length() > skip) { cmd = args[skip]; }
     let tool = this.dispatch.tool(cmd);
+    if (cmd == "debug") {
+      if (args.length() == skip + 1) { tool = "dev"; }
+      else { if (args[skip + 1] == "--port") { tool = "dev"; } }
+    }
     let root = this.location.root("NAXUS_SDK");
     if (root == "") { console.log("cannot locate SDK"); return 1.0; }
     let file = root + "/bin/naxus-" + tool;
@@ -56,7 +60,7 @@ class App {
     if (cmd == "lsp") { skip = skip + 1; }
     if (cmd == "--help") {
       console.log("naxus migrate init|status|diff|dev|deploy|baseline|resolve|reset | db pull|push");
-      console.log("naxus dev [--port 0..65535]");
+      console.log("naxus debug [--port 0..65535]");
       console.log("naxus debug [--headless] [--api-port PORT]");
       console.log("naxus [--package <name>] <command>");
       console.log("naxus [--dry] [--package <name|name...|...name>]... check|build|test");

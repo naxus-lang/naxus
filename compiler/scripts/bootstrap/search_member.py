@@ -1,4 +1,4 @@
-"""Exercise the borrowed Naxus suffix and index readers in separate SDK members."""
+"""Build the borrowed Naxus suffix and index readers as separate SDK members."""
 import re
 import shutil
 import subprocess
@@ -119,8 +119,20 @@ def search_members(compiler, work, standard):
             read_only_member(work, ir, INDEX, "index", -1, (PRESENT, WINDOW)))
 
 
+def runtime_flags(work, source):
+    # Older development snapshots can omit only the suffix. Give their
+    # remaining, unreferenced C index definition internal linkage so clang
+    # drops it at both optimization levels. Never edit the input snapshot.
+    if "#ifndef NX_STANDARD_SUFFIX" in source.with_name("naxus_rt.c").read_text():
+        local = work / "private-index.h"
+        local.write_text('#include "naxus_string.h"\n'
+                         f'static long long {INDEX}(const NaxusString *, const NaxusString *);\n')
+        return ["-DNX_STANDARD_SUFFIX", "-I", source.parent, "-include", local]
+    return ["-DNX_STANDARD_SEARCH"]
+
+
 def debug_runtime(work, source, flags):
-    """Keep unrelated C operations out of Debug links in the search trial."""
+    """Keep unrelated C operations out of Debug links in the development SDK."""
     from llvm_object import ir_object
 
     # Release strips dead functions. Debug loads the whole object, so the
@@ -163,30 +175,3 @@ def debug_runtime(work, source, flags):
         ir_object(member, obj, "-O0")
         result.append(obj)
     return result
-
-
-def trial_sdk(sdk, work, source):
-    """Replace both search operations only in a private development SDK."""
-    from llvm_object import CC, ir_object
-
-    members = search_members(sdk / "bin/naxus-compiler", work, source / "standard")
-    trial = shutil.copytree(sdk, work / "search-sdk")
-    runtime = work / "rt_native.o"
-    objects = {member: member.with_suffix(".o") for member in members}
-    for suffix, opt in (("_debug", "-O0"), ("", "-O2")):
-        archive = trial / "lib" / f"libnaxus_core{suffix}.a"
-        table = subprocess.check_output(["/usr/bin/ar", "t", archive], text=True).splitlines()
-        assert table.count(runtime.name) == 1 and all(obj.name not in table for obj in objects.values())
-        assert table.count("naxus_string_bytes.o") == 1
-        flags = ["-DNX_SPLIT_DECIMAL"] if "decimal.o" in table else []
-        flags += ["-DNX_STANDARD_BYTES", "-DNX_STANDARD_SEARCH"]
-        core = source / "runtime/naxus_rt_native.c"
-        if suffix:
-            units = debug_runtime(work, core, flags)
-        else:
-            subprocess.run([CC, opt, *flags, "-c", core, "-o", runtime], check=True)
-            units = [runtime]
-        for member, obj in objects.items():
-            ir_object(member, obj, opt)
-        subprocess.run(["/usr/bin/ar", "rcs", archive, *units, *objects.values()], check=True)
-    return trial

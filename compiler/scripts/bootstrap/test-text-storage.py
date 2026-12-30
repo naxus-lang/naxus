@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from list_member import CC, ROOT, SOURCE as MEMORY, bridge, lowering
 from text_member import VIEWS
 from llvm_object import ir_object, native_ir
-from search_member import INDEX, POSITIONS, SUFFIX, trial_sdk
+from search_member import INDEX, POSITIONS, SUFFIX, runtime_flags
 
 EXPORTS = {
     **VIEWS,
@@ -241,7 +241,7 @@ def checked_search(sdk, work, opt):
     assert output == "allocations=0 bytes=0 peak=0 remaining=0 live=0\n", output
 
 
-def checked_views(sdk, work, *, development=False, packaged=False, trial=False):
+def checked_views(sdk, work, *, development=False, packaged=False, reference=False):
     """Verify archive selection, empty programs and operation-specific callers."""
     from prefix import DYNAMIC, LOOP, MODES, run
     from prefix_member import ABI, installed
@@ -279,8 +279,10 @@ def checked_views(sdk, work, *, development=False, packaged=False, trial=False):
     if development:
         assert installed(sdk)
         selected_names.add(ABI)
-    if trial:
+    if reference:
         assert development and not packaged
+    search = development and not reference
+    if search:
         selected_names.update((SUFFIX, INDEX))
     for mode, opt, flags in MODES:
         suffix = "_debug" if mode == "debug" else ""
@@ -303,7 +305,7 @@ def checked_views(sdk, work, *, development=False, packaged=False, trial=False):
             assert symbols(archive).count("_" + name) == 1
             assert symbols(name + ".o") == ["_" + name]
             assert not symbols(name + ".o", "-uj")
-        if trial:
+        if search:
             checked_search(sdk, work, opt)
             if mode == "debug":
                 split = ("text_positions.o", "text_equal.o")
@@ -339,7 +341,7 @@ def checked_views(sdk, work, *, development=False, packaged=False, trial=False):
                 assert ("@" + name + "(" in ir) == (name in selected), (label, name)
                 if name in selected_names or name in selected or not selected:
                     assert names.count("_" + name) == int(name in selected), (label, name)
-            if trial and mode == "debug":
+            if search and mode == "debug":
                 assert not any("_" + name in names for name in POSITIONS)
                 assert names.count("_naxus_string_eq") == int("naxus_string_eq" in selected)
             return exe
@@ -383,7 +385,7 @@ class App {
         for a, b, first, status in (("", "", 0, 0), ("𐐀日x日", "日", 1, 0),
                                     ("𐐀日x", "日", 1, 1), ("é", "é", -1, 1)):
             assert run(work, exe, a, b, status=status) == f"{first}\n"
-        if trial:
+        if search:
             # Pull the cursor member back in. Slice a borrowed argument, then
             # compare, search and release the returned string in the caller.
             mixed = combined.replace("    let first =", """    console.log(text.length());
@@ -406,8 +408,27 @@ class App {
                                     ("contains", "𐐀", "naxus_string_index_of")):
             loop = LOOP.replace('startsWith("日𐐀")', f'{method}("{key}")')
             assert run(work, client("loop-" + method, loop, symbol)) == "7\n"
-        label = "packaged" if packaged else "search trial" if trial else "development"
+        label = "packaged" if packaged else "C search reference" if reference else "development"
         print(mode, label, "text members,", len(dead), "unused,", len(calls), "dynamic, combined and two loop callers passed")
+
+
+def reference_sdk(sdk, work):
+    """Recheck the same callers with just suffix and index restored to C."""
+    baseline = shutil.copytree(sdk, work / "sdk")
+    for suffix, opt in (("_debug", "-O0"), ("", "-O2")):
+        archive = baseline / "lib" / f"libnaxus_core{suffix}.a"
+        table = subprocess.check_output(["/usr/bin/ar", "t", archive], text=True).splitlines()
+        remove = [SUFFIX + ".o", INDEX + ".o"]
+        if suffix:
+            remove.extend(("text_positions.o", "text_equal.o"))
+        assert all(table.count(name) == 1 for name in remove)
+        subprocess.run(["/usr/bin/ar", "d", archive, *remove], check=True)
+        flags = ["-DNX_SPLIT_DECIMAL"] if "decimal.o" in table else []
+        runtime = work / "rt_native.o"
+        subprocess.run([CC, opt, "-DNX_STANDARD_BYTES", *flags, "-c",
+                        baseline / "runtime/naxus_rt_native.c", "-o", runtime], check=True)
+        subprocess.run(["/usr/bin/ar", "rcs", archive, runtime], check=True)
+    return baseline
 
 
 def check(sdk, work, *, development=False, from_package=False):
@@ -421,12 +442,13 @@ def check(sdk, work, *, development=False, from_package=False):
         tools = runpy.run_path(str(Path(__file__).with_name("test-sdk.py")))
         tools["build_archives"](sdk, sdk / "bin/naxus-compiler")
         tools["checksums"](sdk)
-    checked_views(sdk, work, development=development or from_package)
+    from prefix_member import installed
+    checked_views(sdk, work, development=development or from_package or installed(sdk))
     if development or from_package:
-        probe = work / "search-check"
+        probe = work / "reference"
         probe.mkdir()
-        trial = trial_sdk(sdk, probe, ROOT)
-        checked_views(trial, probe, development=True, trial=True)
+        baseline = reference_sdk(sdk, probe)
+        checked_views(baseline, probe, development=True, reference=True)
     unit = native_ir(build(sdk, work))
     for opt in ("-O0", "-O2"):
         exe = work / ("ownership" + opt)
@@ -484,15 +506,15 @@ def storage_sdk(sdk, work):
         assert table.count("rt_native.o") == 1 and "text-storage.o" not in table
         # The trial supplies both view definitions with the checked storage
         # unit, even if the input is an older self-contained C archive.
-        for symbol in VIEWS:
-            member = symbol + ".o"
+        # The replacement runtime also provides cursor operations.
+        for member in (*(symbol + ".o" for symbol in VIEWS), "text_positions.o", "text_equal.o"):
             if member in table:
                 assert table.count(member) == 1
                 subprocess.run(["/usr/bin/ar", "d", archive, member], check=True)
         flags = ["-DNX_SPLIT_DECIMAL"] if "decimal.o" in table else []
         if SUFFIX + ".o" in table:
             assert INDEX + ".o" in table
-            flags.append("-DNX_STANDARD_SEARCH")
+            flags.extend(runtime_flags(work, trial / "runtime/naxus_rt_native.c"))
         runtime = work / "rt_native.o"
         storage = work / "text-storage.o"
         subprocess.run([CC, opt, "-DNX_SPLIT_TEXT", *flags, "-c", trial / "runtime/naxus_rt_native.c",

@@ -119,6 +119,13 @@ class App {
       return 0.0;
     }
     if (op == "duplicate") { return double(this.files.link(file, args[2])); }
+    if (op == "linked") {
+      if (this.verified.exact(file, 1) != "") { return 1.0; }
+      for (let n = 0; n < 2048; n = n + 1) {
+        if (this.verified.exact(file, 0) != args[2]) { return 2.0; }
+      }
+      return 0.0;
+    }
     if (op == "retain") { return double(this.files.dropLink(file, args[2])); }
     if (op == "matching") { return double(this.files.removeMatching(file, args[2])); }
     if (op == "empty") { return double(this.files.removeEmpty(file)); }
@@ -185,6 +192,22 @@ def exercise(exe, work):
     folder.mkdir()
     link = folder / "link"
     call("duplicate", source, link)
+    # A Web build checks the linked Native file while the original program
+    # may be read under another name. Neither reader changes the contents.
+    digest = sha256(source.read_bytes()).hexdigest()
+    with subprocess.Popen([exe, "linked", link, digest], cwd=work) as child:
+        for _ in range(10000):
+            if child.poll() is not None:
+                break
+            with source.open("rb"):
+                pass
+        assert child.wait(timeout=10) == 0
+    call("linked", link.with_name("Link"), digest, code=2)
+    call("linked", str(folder) + "/./link", digest, code=2)
+    alias = folder / "alias"
+    alias.symlink_to(link)
+    call("linked", alias, digest, code=2)
+    alias.unlink()
     call("empty", folder, code=1)
     call("retain", link, output, code=1)
     call("retain", link, source)

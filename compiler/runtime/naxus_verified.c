@@ -2,11 +2,44 @@
 // the caller. Validate the pair under the destination directory lock.
 #include "naxus_file_kind.h"
 #include "naxus_sha256.h"
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <sys/file.h>
 #include <unistd.h>
+
+#ifdef O_NOFOLLOW_ANY
+// On macOS another reader of a hard link can change F_GETPATH for an
+// already open descriptor. Check the exact directory entry against the
+// opened inode, retaining the spelling and no-symlink requirements.
+static int exact_link(int fd, const char *file) {
+    struct stat st;
+    if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_nlink < 2) return 0;
+    const char *slash = strrchr(file, '/');
+    if (!slash || !slash[1] || (slash > file && slash[-1] == '/')) return 0;
+    const char *leaf = slash + 1;
+    char parent[PATH_MAX], actual[PATH_MAX];
+    size_t length = slash == file ? 1 : (size_t)(slash - file);
+    memcpy(parent, file, length);
+    parent[length] = 0;
+    int dir = open(parent, O_RDONLY | O_DIRECTORY | O_NOFOLLOW_ANY | O_CLOEXEC);
+    if (dir < 0) return 0;
+    if (fcntl(dir, F_GETPATH, actual) || strcmp(parent, actual)) { close(dir); return 0; }
+    DIR *entries = fdopendir(dir);
+    if (!entries) { close(dir); return 0; }
+    int ok = 0;
+    struct dirent *entry;
+    while ((entry = readdir(entries))) {
+        if (strcmp(entry->d_name, leaf)) continue;
+        struct stat current;
+        ok = !fstatat(dirfd(entries), leaf, &current, AT_SYMLINK_NOFOLLOW) &&
+             current.st_dev == st.st_dev && current.st_ino == st.st_ino;
+        break;
+    }
+    return !closedir(entries) && ok;
+}
+#endif
 
 static int exact_hash(const char *file, char *digest, int single) {
 #ifdef O_NOFOLLOW_ANY
@@ -16,7 +49,8 @@ static int exact_hash(const char *file, char *digest, int single) {
     char path[PATH_MAX];
     struct stat st;
     if ((single && (fstat(fd, &st) || st.st_nlink != 1)) ||
-        fcntl(fd, F_GETPATH, path) || strcmp(file, path)) { close(fd); return 0; }
+        fcntl(fd, F_GETPATH, path) ||
+        (strcmp(file, path) && (single || !exact_link(fd, file)))) { close(fd); return 0; }
     return nx_sha256_fd(fd, digest);
 #else
     return 0;

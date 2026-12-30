@@ -1,0 +1,129 @@
+import { PublicPath } from './public-path.nx';
+import { PublicTarget } from './public-target.nx';
+import { nx_sys_lines_lf } from '@naxus/io/io-ffi';
+import { PublicSettings } from './public-settings.nx';
+
+// Public reads have a separate policy from page matching and API forwarding.
+// Validate the original wire target. Never normalize a denied path into a hit.
+object PublicPaths {
+  private maxRows: int = 128;
+
+  pattern(path: string, params: boolean): boolean {
+    let parser = new PublicTarget {};
+    if (path.byteLength() > 4096) { return false; }
+    if (path.startsWith("/") == false) { return false; }
+    if (path.endsWith("/")) { return false; }
+    let parts = new List<string> {};
+    parser.split(path, 47, parts);
+    for (let i = 1; i < parts.length(); i = i + 1) {
+      let part = parts[i];
+      if (part.startsWith(":")) {
+        if (params == false) { return false; }
+        if (parser.name(part.substring(1, part.length())) == false) { return false; }
+      } else {
+        if (parser.value(part, false) == false) { return false; }
+      }
+    }
+    return true;
+  }
+
+  install(host: string, port: int, paths: List<PublicPath>, reserved: List<string>): boolean {
+    let parser = new PublicTarget {};
+    let rows = this.table(paths, reserved);
+    if (rows == "") { return false; }
+    let lf = nx_sys_lines_lf();
+    let settings = new PublicSettings {};
+    return settings.save(host + lf + parser.decimal(port) + lf + rows);
+  }
+
+  // Only commit a complete, bounded table. Reserved literal paths take
+  // priority over any parameter, independent of the order of registration.
+  table(paths: List<PublicPath>, reserved: List<string>): string {
+    let parser = new PublicTarget {};
+    if (paths.length() == 0) { return ""; }
+    if (paths.length() + reserved.length() > this.maxRows) { return ""; }
+    let lf = nx_sys_lines_lf();
+    let rows = "";
+    for (let i = 0; i < reserved.length(); i = i + 1) {
+      if (this.pattern(reserved[i], false) == false) { return ""; }
+      rows = rows + "-" + reserved[i] + lf;
+      if (rows.byteLength() > 32768) { return ""; }
+    }
+    for (let j = 0; j < paths.length(); j = j + 1) {
+      let row = paths[j];
+      if (this.pattern(row.pattern, true) == false) { return ""; }
+      if (row.queryKeys.byteLength() > 4096) { return ""; }
+      let keys = new List<string> {};
+      parser.split(row.queryKeys, 32, keys);
+      for (let k = 0; k < keys.length(); k = k + 1) {
+        if (parser.name(keys[k]) == false) { return ""; }
+      }
+      rows = rows + "+" + row.pattern + " " + row.queryKeys + lf;
+      if (rows.byteLength() > 32768) { return ""; }
+    }
+    return rows;
+  }
+
+  query(keys: string, raw: string): boolean {
+    let parser = new PublicTarget {};
+    if (raw == "") { return true; }
+    if (raw.endsWith("&")) { return false; }
+    let pairs = new List<string> {};
+    parser.split(raw, 38, pairs);
+    let seen = " ";
+    for (let i = 0; i < pairs.length(); i = i + 1) {
+      let pair = pairs[i];
+      let eq = pair.indexOf("=");
+      if (eq < 1) { return false; }
+      let key = pair.substring(0, eq);
+      if (parser.name(key) == false) { return false; }
+      if ((" " + keys + " ").contains(" " + key + " ") == false) { return false; }
+      if (seen.contains(" " + key + " ")) { return false; }
+      seen = seen + key + " ";
+      if (parser.value(pair.substring(eq + 1, pair.length()), true) == false) { return false; }
+    }
+    return true;
+  }
+
+  matches(pattern: string, parts: List<string>): boolean {
+    let parser = new PublicTarget {};
+    let keys = new List<string> {};
+    parser.split(pattern, 47, keys);
+    if (keys.length() != parts.length()) { return false; }
+    for (let i = 1; i < parts.length(); i = i + 1) {
+      if (keys[i].startsWith(":") == false) {
+        if (keys[i] != parts[i]) { return false; }
+      }
+    }
+    return true;
+  }
+
+  allows(rows: List<string>, target: string): boolean {
+    let parser = new PublicTarget {};
+    let path = target;
+    let query = "";
+    let mark = target.indexOf("?");
+    if (mark >= 0) {
+      path = target.substring(0, mark);
+      query = target.substring(mark + 1, target.length());
+      if (query == "") { return false; }
+    }
+    if (this.pattern(path, false) == false) { return false; }
+    let parts = new List<string> {};
+    parser.split(path, 47, parts);
+    let found = false;
+    for (let i = 2; i < rows.length(); i = i + 1) {
+      let row = rows[i];
+      if (row == "-" + path) { return false; }
+      if (row.startsWith("+")) {
+        let end = row.indexOf(" ");
+        if (this.matches(row.substring(1, end), parts)) {
+          if (found) { return false; }
+          if (this.query(row.substring(end + 1, row.length()), query) == false) { return false; }
+          found = true;
+        }
+      }
+    }
+    return found;
+  }
+}

@@ -356,6 +356,32 @@ class NativeBindings {
     return true;
   }
 
+  // A renderer can run in either Native listener. Check the resolved SDK
+  // paths, then admit only the two startup snapshot operations.
+  publicSettings(graph: SourceGraph, file: int, settings: int): boolean {
+    if (graph.listener() >= 0) {
+      if (graph.uiDeclaration(settings, "public-get/settings-ffi") == false) { return false; }
+      if (graph.uiDeclaration(file, "public-get/public-settings") == false) { return false; }
+    } else {
+      let listener = graph.apiServer();
+      if (listener < 0) { return false; }
+      let sdk = graph.path(listener);
+      let suffix = "/http/http-server.nx";
+      if (sdk.endsWith(suffix) == false) { return false; }
+      let base = sdk.substring(0, sdk.length() - suffix.length()) + "/public-get/";
+      if (graph.path(settings) != base + "settings-ffi.nx") { return false; }
+      if (graph.path(file) != base + "public-settings.nx") { return false; }
+    }
+    for (let k = graph.firstImport(file); k >= 0; k = graph.nextImport(k)) {
+      let edge = graph.edge(k);
+      if (edge.target == settings) {
+        let name = graph.spelling(edge.declaration);
+        if (name != "nx_sys_web_store") { if (name != "nx_sys_web_text") { return false; } }
+      }
+    }
+    return true;
+  }
+
   collect(graph: SourceGraph, file: int, members: List<Member>): boolean {
     let target = -1;
     let process = -1;
@@ -365,6 +391,7 @@ class NativeBindings {
     let backend = -1;
     let http = -1;
     let delivery = -1;
+    let settings = -1;
     for (let i = graph.firstImport(file); i >= 0; i = graph.nextImport(i)) {
       let edge = graph.edge(i);
       let index = graph.declarationRoot(edge.target);
@@ -376,6 +403,7 @@ class NativeBindings {
         if (sourcePath.endsWith("/@naxus/text/text-ffi.nx")) { bytes = edge.target; }
         if (sourcePath.endsWith("/@naxus/test/test-ffi.nx")) { tests = edge.target; }
         if (sourcePath.endsWith("/@naxus/http/http-options-ffi.nx")) { http = edge.target; }
+        if (sourcePath.endsWith("/@naxus/public-get/settings-ffi.nx")) { settings = edge.target; }
         if (sourcePath.endsWith("/@naxus/web/delivery-ffi.nx")) { delivery = edge.target; }
         if (sourcePath.endsWith("/native/llvm-ffi.nx")) { backend = edge.target; }
         if (sourcePath.endsWith("/@naxus/path/path-ffi.nx")) { path = edge.target; }
@@ -403,6 +431,10 @@ class NativeBindings {
       if (graph.path(http) != base + "http-options-ffi.nx") { return false; }
       if (graph.path(file) != base + "http-options.nx") { return false; }
       if (this.inspect(graph, file, http, members, false) == false) { return false; }
+    }
+    if (settings >= 0) {
+      if (this.publicSettings(graph, file, settings) == false) { return false; }
+      if (this.inspect(graph, file, settings, members, false) == false) { return false; }
     }
     if (delivery >= 0) {
       // Only the private providers next to the selected SDK listener can

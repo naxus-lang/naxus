@@ -394,6 +394,7 @@ WORKSPACE = {
     },
     "fixtures/component-instances": "board.nx\n10\n10\n(",
     "fixtures/nested-routing": "search.nx\n9\n7\n(",
+    "fixtures/public-get": "public-reads.nx\n21\n30\nstruct リテラルには少なくとも 1 フィールドが必要です",
 }
 
 

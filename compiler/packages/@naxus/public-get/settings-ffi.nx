@@ -1,0 +1,3 @@
+// The two existing startup snapshot operations used by this package.
+extern function nx_sys_web_store(key: string, value: string): int;
+extern function nx_sys_web_text(key: string): string;

@@ -1,0 +1,33 @@
+import { Controller, Get, HttpRequest, HttpResponse } from '@naxus/http';
+import { ServerRenderer } from '@naxus/ssr/server-renderer';
+import { PageData } from './page-data.nx';
+
+@Controller("/test")
+class PageController {
+  constructor(private data: PageData, private renderer: ServerRenderer) {}
+
+  @Get("/health")
+  health() { return Http.ok("up"); }
+
+  @Get("/page")
+  page() {
+    let value = this.data.read("/settings/data");
+    if (this.data.success(value) == false) { return Http.badRequest(value); }
+    let text = this.renderer.escape(value.substring(1, value.length()), false);
+    return new HttpResponse { status: 200.0, body: "<main>" + text + "</main>", contentType: "text/html" };
+  }
+
+  // Only the isolated fixture lets a test choose the target verbatim.
+  @Get("/probe")
+  probe(req: HttpRequest) {
+    let value = this.data.read(req.query);
+    if (this.data.success(value)) { return Http.ok(value.substring(1, value.length())); }
+    return Http.badRequest(value);
+  }
+
+  @Get("/install")
+  install() {
+    if (this.data.install()) { return Http.badRequest("changed"); }
+    return Http.ok("unchanged");
+  }
+}

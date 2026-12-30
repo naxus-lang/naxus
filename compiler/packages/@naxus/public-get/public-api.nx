@@ -1,0 +1,23 @@
+import { PublicPath } from './public-path.nx';
+import { PublicPaths } from './public-paths.nx';
+import { PublicJson } from '@naxus/http-client';
+
+// The empty host in the snapshot belongs only to the loopback mode.
+// An absent or invalid HTTPS host must never select plaintext.
+object PublicApi {
+  private loopbackHost: string = "127.0.0.1";
+
+  loopback(port: int, paths: List<PublicPath>, reserved: List<string>): boolean {
+    let client = new PublicJson {};
+    if (client.valid(this.loopbackHost, port) == false) { return false; }
+    let policy = new PublicPaths {};
+    return policy.install("", port, paths, reserved);
+  }
+
+  https(host: string, port: int, paths: List<PublicPath>, reserved: List<string>): boolean {
+    let client = new PublicJson {};
+    if (client.valid(host, port) == false) { return false; }
+    let policy = new PublicPaths {};
+    return policy.install(host, port, paths, reserved);
+  }
+}

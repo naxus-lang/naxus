@@ -11,6 +11,12 @@ class ClassParameters {
   constructor(private contracts: ClassContracts, private bindings: NativeBindings) {}
 
   target(g: SourceGraph, file: int, name: string): int {
+    return this.receiver(g, file, name, false);
+  }
+
+  // Object arguments use the same signature prefix as class receivers.
+  // Their members come from the object import, never a service provider.
+  receiver(g: SourceGraph, file: int, name: string, includeObjects: boolean): int {
     // Callers have already resolved aliases on the complete type.
     if (name.startsWith("List:")) { return -1; }
     let f = g.importedSymbol(file, name);
@@ -21,6 +27,7 @@ class ClassParameters {
     let decl = g.nodeAt(f, this.contracts.root(g, f));
     if (decl.kind == NodeKind.Class) { return f; }
     if (decl.kind == NodeKind.Interface) { return f; }
+    if (includeObjects) { if (decl.kind == NodeKind.Object) { return f; } }
     return -1;
   }
 
@@ -56,7 +63,7 @@ class ClassParameters {
   argument(g: SourceGraph, f: int, index: int): string {
     let ty = g.symbol(f, this.bindings.typeName(g.source(f), g.tokens(f), g.nodes(f), index));
     if (ty.startsWith("handle:")) { return this.bindings.handle(g, f, ty); }
-    if (this.target(g, f, ty) >= 0) { return "Object:" + ty; }
+    if (this.receiver(g, f, ty, true) >= 0) { return "Object:" + ty; }
     return ty;
   }
 

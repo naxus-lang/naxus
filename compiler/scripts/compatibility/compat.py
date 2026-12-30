@@ -124,9 +124,22 @@ def alpha_graph(old):
     return legacy / "main.nx"
 
 
+# These two historical JS fixtures also have standalone Native programs.
+# Keep their sources identical across all compilers. The original manifests
+# and the JS/Native executions are checked in test-web-screens.py.
+PAIRED_EXAMPLES = {"examples/js/main.nx", "examples/js-calculation/main.nx"}
+
+
 def cases(tmp):
     for entry in sorted((ROOT / "examples").rglob("main.nx")):
-        yield str(entry.relative_to(ROOT)), entry
+        name = str(entry.relative_to(ROOT))
+        if name in PAIRED_EXAMPLES:
+            folder = (tmp / name).parent
+            shutil.copytree(entry.parent, folder, ignore=shutil.ignore_patterns(".naxus", "out"))
+            manifest = folder / "naxus.toml"
+            manifest.write_bytes(manifest.read_bytes().replace(b'target = "js"\n', b""))
+            entry = folder / entry.name
+        yield name, entry
     for name, (entry, _, _) in IO_ERRORS.items():
         yield name, ROOT / entry
     yield "compiler/self", ROOT / "src/main.nx"
@@ -347,7 +360,11 @@ WORKSPACE = {
     "examples/compiler-mini/self/src/main.nx": "不正な外部依存: tooling",
     "examples/web/main.nx": "@Available",
     "examples/static-web/src/main.nx": "@Available",
-    "examples/web-screens/src/main.nx": "@Available",
+    # The Rust parser expects a method at Shell's first state field.
+    "examples/web-screens/src/main.nx": {
+        "accepted": False,
+        "diagnostics": ["$DIR/shell.nx", "3", "8", "("],
+    },
     "examples/web-pg/main.nx": "@Available",
     "examples/store-desktop/main.nx": "search-component.nx\n14\n8\n(",
     "examples/text-editor/main.nx": "extern 専用ファイル名",
@@ -444,7 +461,7 @@ SERVICES = {f"examples/{app}/main.nx" for app in (
 def regression(name, status):
     if name in INTEGER_REJECTIONS:
         return status != "reject-match"
-    if name in SERVICES or (name in WORKSPACE and name not in RUN):
+    if name in PAIRED_EXAMPLES or name in SERVICES or (name in WORKSPACE and name not in RUN):
         return status != "compile-match"
     if name in RUN:
         return status != "run-match"

@@ -211,9 +211,35 @@ class Compatibility(unittest.TestCase):
     def test_pg_queries_requires_generated_ir_and_exact_rust_rejection(self):
         name = "fixtures/pg-queries"
         entry = compat.ROOT / "scripts/bootstrap" / name / "main.nx"
-        self.assertTrue(entry.is_file())
         path = str(compat.ROOT / "packages/@naxus/orm/pg-data.nx")
-        diag = [path, "19", "43", ";"]
+        self.assert_checked_example(name, entry, [path, "19", "43", ";"])
+
+    def test_paired_examples_compare_identical_native_inputs(self):
+        with TemporaryDirectory() as tmp:
+            examples = {}
+            for name, entry in compat.cases(Path(tmp)):
+                if name in ("examples/js/main.nx", "examples/js-calculation/main.nx"):
+                    examples[name] = entry
+                    if len(examples) == 2:
+                        break
+            self.assertEqual(len(examples), 2)
+            for name, entry in examples.items():
+                original = compat.ROOT / name
+                self.assertEqual(entry.read_bytes(), original.read_bytes())
+                manifest = original.with_name("naxus.toml").read_bytes()
+                old = b'target = "js"\n'
+                self.assertEqual(manifest.count(old), 1)
+                self.assertEqual(entry.with_name("naxus.toml").read_bytes(), manifest.replace(old, b""))
+                self.assertTrue(regression(name, "over-reject"))
+                self.assertTrue(regression(name, "reject-match"))
+                self.assertFalse(regression(name, "compile-match"))
+
+    def test_web_screens_requires_generated_ir_and_exact_rust_rejection(self):
+        name = "examples/web-screens/src/main.nx"
+        self.assert_checked_example(name, compat.ROOT / name, ["$DIR/shell.nx", "3", "8", "("])
+
+    def assert_checked_example(self, name, entry, diag):
+        self.assertTrue(entry.is_file())
         legacy = {"accepted": False, "diagnostics": diag}
         ok = {"accepted": True}
 
@@ -232,7 +258,7 @@ class Compatibility(unittest.TestCase):
         self.assertEqual(failures["status"], {"debug": "over-reject", "release": "invalid-ir"})
         for status in ("over-reject", "invalid-ir", "reject-match", "false-accept"):
             self.assertTrue(regression(name, status))
-        for bad in (ok, dict(legacy, diagnostics=[path, "19", "44", ";"]),
+        for bad in (ok, dict(legacy, diagnostics=diag[:2] + [str(int(diag[2]) + 1), diag[3]]),
                     dict(legacy, diagnostics=diag + ["extra"]), dict(legacy, diagnostics=diag[:-1] + ["}"])):
             with self.assertRaises(AssertionError):
                 probe(bad)

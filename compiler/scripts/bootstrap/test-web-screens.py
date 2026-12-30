@@ -382,22 +382,24 @@ def public(sdk, root):
     print("Web availability, local names and public re-export selection passed", flush=True)
 
 
-def calculation(sdk, comparison, root):
-    source = HERE.parents[1] / "examples/js-calculation"
+def calculation(sdk, comparison, root, name, executable, expected):
+    source = HERE.parents[1] / "examples" / name
     app = shutil.copytree(source, root, ignore=shutil.ignore_patterns(".naxus", "out"))
     config = app / "naxus.toml"
     old = config.read_bytes()
-    run(sdk, app, "check", error="unsupported application target js")
+    reason = "unsupported application target js"
+    rejected = run(sdk, app, "check", error=reason)
     for profile, flags in PLAN["PROFILES"]:
         config.write_bytes(old)
+        assert run(sdk, app, "build", *flags, error=reason) == rejected
         run(comparison, app, "build", *flags)
         out = app / "out" / profile
-        PLAN["execute"](out / "main.mjs", "21\n")
+        PLAN["execute"](out / "main.mjs", expected)
         config.write_bytes(old.replace(b'target = "js"\n', b""))
         run(sdk, app, "build", *flags)
-        PLAN["execute"](out / "js-calculation", "21\n")
+        PLAN["execute"](out / executable, expected)
         assert not (out / "main.mjs").exists()
-    print("Private JS generator and Native calculation agree", flush=True)
+    print(name, "private JS generator and Native execution agree", flush=True)
 
 
 def live(sdk, app, chrome):
@@ -456,7 +458,9 @@ if __name__ == "__main__":
             live(sdk, root / "live", args.chrome)
         else:
             if args.comparison:
-                calculation(sdk, args.comparison.resolve(), root / "calculation")
+                comparison = args.comparison.resolve()
+                calculation(sdk, comparison, root / "greeting", "js", "hello-js", "Hello, Naxus!\n")
+                calculation(sdk, comparison, root / "calculation", "js-calculation", "js-calculation", "21\n")
             diagnostics(sdk, root / "errors")
             explicit(sdk, root / "explicit")
             for mode, flags in PLAN["PROFILES"]:

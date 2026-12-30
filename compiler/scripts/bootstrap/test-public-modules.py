@@ -102,6 +102,27 @@ def library(lib, version, folder):
     write(lib / "src/internal/helper.nx", "class Helper { value(): int { return 42; } }")
 
 
+def object_parameter(lib):
+    write(lib / "naxus.toml", 'name="coordinates"\nversion="1.0.0"')
+    write(lib / "src/main.nx", """import { Module } from '@naxus/app';
+import { Cursor } from './cursor.nx';
+import { Offset } from './offset.nx';
+@Module({ exports: [Cursor, Offset] }) class Coordinates {}""")
+    write(lib / "src/cursor.nx", "object Cursor { private pos: int; read(): int { return this.pos; } }")
+    source = """import { Cursor } from './cursor.nx';
+class Offset {
+  value(n: int): int { return n; }
+  value(cursor: Cursor): int { return cursor.read(); }
+}"""
+    write(lib / "src/offset.nx", source)
+    run(lib, "check")
+    write(lib / "src/offset.nx", source.replace("cursor.read()", "missing"))
+    run(lib, "check", error="undefined variable missing")
+    write(lib / "src/offset.nx", source)
+    run(lib, "check")
+    print("exported object parameter, overload and diagnostic recovery passed")
+
+
 def scalar_methods(registry):
     lib = root / "maths"
     write(lib / "naxus.toml", 'name="maths"\nversion="1.0.0"')
@@ -500,6 +521,7 @@ class ConsumerTest {
 
 
 def exercise():
+    object_parameter(root / "coordinates")
     development_rejections(root / "development")
     reexports(root / "reexports")
     calls(root / "calls")

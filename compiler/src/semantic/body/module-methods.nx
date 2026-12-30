@@ -1,5 +1,5 @@
 import { ServiceObject } from './service-object.nx';
-import { NativeBindings } from './native-bindings.nx';
+import { ClassParameters } from './class-parameters.nx';
 import { Diagnostic } from '../../diagnostic/diagnostic.nx';
 import { ObjectMethods } from './object-methods.nx';
 import { CheckedBodies } from './checked-bodies.nx';
@@ -14,7 +14,7 @@ import { SourceGraph } from '../../source/source-graph.nx';
 // Check local bodies once, before any choice of distribution format.
 // Re-exports use the defining package's implementation.
 class ModuleMethods {
-  constructor(private bindings: NativeBindings, private objects: ObjectMethods) {}
+  constructor(private parameters: ClassParameters, private objects: ObjectMethods) {}
 
   declaration(g: SourceGraph, file: int): int {
     let index = g.declarationRoot(file);
@@ -28,12 +28,9 @@ class ModuleMethods {
     let suffix = "";
     if (signature.left >= 0) {
       let nodes = g.nodes(f);
-      let tokens = g.tokens(f);
       for (let p = signature.left; p >= 0; p = nodes[p].left) {
         let param = nodes[nodes[p].right];
-        let ty = this.bindings.typeName(g.source(f), tokens, nodes, param.left);
-        if (ty.startsWith("handle:")) { ty = this.bindings.handle(g, f, ty); }
-        suffix = "." + g.symbol(f, ty) + suffix;
+        suffix = "." + this.parameters.argument(g, f, param.left) + suffix;
       }
     }
     return g.symbol(f, g.wordAt(f, root)) + "." + g.wordAt(f, index) + "$" + suffix;

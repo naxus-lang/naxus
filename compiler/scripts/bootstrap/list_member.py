@@ -1,5 +1,6 @@
 """Build a private List archive member from checked Naxus, never from the old List."""
 from pathlib import Path
+from runpy import run_path
 import os
 import re
 import shutil
@@ -135,10 +136,11 @@ def member(sdk, work, tracked=False):
     # Drop the artificial entry and internalize the byte operations. Expose
     # only the existing ABI. Promote local variables and fold constant offsets
     # before the final Debug or Release code generation, with no IR patching.
-    subprocess.run(["opt", *lowering(public),
+    subprocess.run(["opt", *storage_lowering(public),
                     "-S", linked, "-o", output], check=True)
     ir = output.read_text()
-    assert "@main(" not in ir and not re.search(r'call [^ ]+ @naxus_list_', ir)
+    assert "@main(" not in ir and "@naxus_map_" not in ir
+    assert not re.search(r'\bcall\b[^\n]*@naxus_list_', ir)
     assert set(re.findall(r'define [^@]*@(naxus_list_\w+)\(', ir)) == public
     return output
 
@@ -152,6 +154,15 @@ def lowering(public):
             "-internalize-public-api-list=" + ",".join(sorted(public))]
 
 
+def storage_lowering(public):
+    # Fold byte-copy sizes after inlining and lift invariant loads out
+    # of search loops. Apply the same passes to the C comparison unit.
+    args = lowering(public)
+    args[0] += (",function(lower-constant-intrinsics,instcombine,loop-rotate,"
+                "loop-mssa(licm),gvn,dse,instcombine,simplifycfg),globaldce,verify")
+    return args
+
+
 def prepare(sdk, work):
     trial = work / "trial"
     shutil.copytree(sdk, trial)
@@ -160,9 +171,23 @@ def prepare(sdk, work):
         archive = trial / "lib" / f"libnaxus_core{suffix}.a"
         obj = work / "list.o"
         subprocess.run([CC, "-Wno-override-module", opt, "-c", unit, "-o", obj], check=True)
+        symbols = subprocess.check_output(["nm", "-gUj", obj], text=True).splitlines()
+        assert sorted(symbols) == sorted("_" + n for n, *_ in exports())
+        imports = subprocess.check_output(["nm", "-uj", obj], text=True)
+        assert "naxus_list_" not in imports and "naxus_map_" not in imports
         subprocess.run(["/usr/bin/ar", "rcs", archive, obj], check=True,
                        env={**os.environ, "ZERO_AR_DATE": "1"})
+        original = sdk / "lib" / archive.name
+        before = subprocess.check_output(["/usr/bin/ar", "t", original]).splitlines()
+        assert before.count(b"list.o") == 1
+        assert subprocess.check_output(["/usr/bin/ar", "t", archive]).splitlines() == before
+        # The archive index records offsets and is rebuilt by ar.
+        for filename in before:
+            if filename != b"list.o" and not filename.startswith(b"__.SYMDEF"):
+                expected = subprocess.check_output(["/usr/bin/ar", "p", original, filename])
+                assert expected and subprocess.check_output(["/usr/bin/ar", "p", archive, filename]) == expected
         table = subprocess.check_output(["nm", "-gUj", archive], text=True).splitlines()
         assert sorted(s[1:] for s in table if s.startswith("_naxus_list_")) == sorted(n for n, *_ in exports())
         assert "_main" not in table and "_nx_load_word" not in table
+    run_path(str(Path(__file__).with_name("test-sdk.py")))["checksums"](trial)
     return trial

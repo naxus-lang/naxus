@@ -55,6 +55,37 @@ extern int naxus_list_ptr_try_push(void *, void *);
 extern int naxus_list_ptr_push(void *, void *);
 extern int naxus_list_value_push(void *, const void *, size_t, size_t);
 extern int naxus_list_ptr_reserve(void *, size_t, size_t, size_t);
+extern int naxus_list_boxed_reserve(void *, size_t);
+
+static void empty(void) {
+    void *a = naxus_list_int_new();
+    void *b = naxus_list_bool_new();
+    void *c = naxus_list_f64_new();
+    void *s = naxus_list_string_new();
+    assert(a && b && c && s);
+    Wide x = 5;
+    char y = 2;
+    double z = 1.5;
+    assert(!naxus_list_int_pop(a, &x) && x == 5);
+    assert(!naxus_list_bool_pop(b, &y) && y == 2);
+    assert(!naxus_list_f64_pop(c, &z) && z == 1.5);
+    assert(!naxus_list_string_pop(s));
+    assert(!naxus_list_int_remove(NULL, 0));
+    assert(!naxus_list_bool_remove(b, 0));
+    assert(!naxus_list_f64_remove(c, 0));
+    assert(!naxus_list_string_remove(s, NULL));
+    assert(!naxus_list_int_in(NULL, SIZE_MAX, 0, 0));
+    assert(!naxus_list_ptr_in(NULL, SIZE_MAX, 8, 8));
+    assert(!naxus_list_bool_get(b, 0, &y) && y == 2);
+    assert(!naxus_list_f64_get(c, -1, &z) && z == 1.5);
+    assert(!naxus_list_string_clone(NULL, NULL));
+    naxus_list_int_free(a);
+    naxus_list_bool_free(b);
+    naxus_list_f64_free(c);
+    naxus_list_string_free(s);
+    naxus_list_string_free(NULL);
+    naxus_list_ptr_free(NULL, NULL);
+}
 
 static Rows header(void *list) {
     Rows result;
@@ -137,6 +168,10 @@ static void boxed(void) {
     assert(naxus_list_ptr_try_push(p, first));
     for (int k = 2; k <= 19; ++k) assert(naxus_list_ptr_push(p, box(k)));
     assert(naxus_list_ptr_get(p, 0) == first);
+    assert(naxus_list_boxed_reserve(p, SIZE_MAX) == -1);
+    assert(naxus_list_boxed_reserve(p, 37) == 1);
+    assert(naxus_list_ptr_reserve(p, 37, 8, 3) == -1);
+    assert(!header(p).stride && header(p).capacity == 37);
     assert(naxus_list_ptr_reserve(p, 40, 4, 4) == 1);
     assert(!header(p).stride && header(p).capacity == 40);
     int extra = 20;
@@ -153,6 +188,55 @@ static void boxed(void) {
     assert(drops == 40 && *(int *)owned == 4);
     drop(owned);
     free(owned);
+}
+
+// A region owns its allocations even after List destruction. All rows
+// extracted by value and all heap clones must survive the region itself.
+typedef struct {
+    void *blocks[64];
+    size_t used;
+    int deny;
+} Arena;
+
+static void *allocate(void *ctx, size_t bytes, size_t alignment) {
+    Arena *arena = ctx;
+    if (arena->deny) return NULL;
+    assert(arena->used < 64);
+    void *block = nx_storage(NULL, bytes, alignment);
+    assert(block && (uintptr_t)block % alignment == 0);
+    arena->blocks[arena->used++] = block;
+    return block;
+}
+
+static void region_lifetime(void) {
+    Arena arena = {0};
+    NxRegion region = {.context = &arena, .allocate = allocate};
+    void *words = naxus_list_string_in(&region, 1, 0, 0);
+    void *rows = naxus_list_ptr_in(&region, 1, 32, 32);
+    assert(words && rows);
+    unsigned char row[32] = {7};
+    assert(naxus_list_value_push(rows, row, 32, 32));
+    void *first = naxus_list_ptr_get(rows, 0);
+    arena.deny = 1;
+    assert(!naxus_list_ptr_reserve(rows, 17, 32, 32));
+    assert(!naxus_list_value_push(rows, first, 32, 32));
+    assert(header(rows).capacity == 1 && header(rows).data == first);
+    arena.deny = 0;
+    for (int i = 0; i < 17; ++i) {
+        assert(naxus_list_value_push(rows, naxus_list_ptr_get(rows, i), 32, 32));
+        assert(naxus_list_string_push_cstr(words, "abc"));
+    }
+    assert(header(rows).region == &region && header(rows).capacity == 32);
+    assert(header(rows).data != first && *(unsigned char *)first == 7);
+    void *detached = naxus_list_ptr_take_at(rows, 6);
+    void *copy = naxus_list_string_clone(words, NULL);
+    naxus_list_string_free(words);
+    naxus_list_ptr_free(rows, NULL);
+    for (size_t i = 0; i < arena.used; ++i) free(arena.blocks[i]);
+    assert(detached && (uintptr_t)detached % 32 == 0 && *(unsigned char *)detached == 7);
+    assert(naxus_list_string_len(copy) == 17 && !strcmp(naxus_list_string_get_cstr(copy, 16), "abc"));
+    free(detached);
+    naxus_list_string_free(copy);
 }
 
 static void scalars(void) {
@@ -285,8 +369,10 @@ int main(int argc, char **argv) {
         return 0;
     }
     const size_t cases[][2] = {{1,1}, {4,4}, {8,8}, {12,4}, {32,16}, {64,32}, {128,64}};
+    empty();
     for (size_t i = 0; i < sizeof(cases)/sizeof(*cases); ++i) packed(cases[i][0], cases[i][1]);
     boxed();
+    region_lifetime();
     scalars();
     strings();
     puts("ok");

@@ -1,5 +1,6 @@
 // Private LP64 unit. No container, growth, bounds or ownership policy.
-// Use byte copies for untyped storage so payloads retain their bit patterns.
+// Fixed-size byte copies are LLVM intrinsics, even without optimization.
+// No aliasing or alignment requirement is added to the untyped storage.
 #include "naxus_memory.h"
 
 _Static_assert(sizeof(uintptr_t) == 8 && sizeof(size_t) == 8, "LP64 storage");
@@ -7,11 +8,11 @@ _Static_assert(sizeof(uintptr_t) == 8 && sizeof(size_t) == 8, "LP64 storage");
 
 PRIMITIVE uint64_t nx_load_word(uintptr_t address) {
     uint64_t value;
-    memcpy(&value, (void *)address, sizeof(value));
+    __builtin_memcpy(&value, (void *)address, sizeof(value));
     return value;
 }
 PRIMITIVE void nx_store_word(uintptr_t address, uint64_t value) {
-    memcpy((void *)address, &value, sizeof(value));
+    __builtin_memcpy((void *)address, &value, sizeof(value));
 }
 PRIMITIVE uint64_t nx_load_byte(uintptr_t address) {
     return *(unsigned char *)address;
@@ -21,7 +22,7 @@ PRIMITIVE void nx_store_byte(uintptr_t address, uint64_t value) {
 }
 PRIMITIVE double nx_float_value(uint64_t bits) {
     double value;
-    memcpy(&value, &bits, sizeof(value));
+    __builtin_memcpy(&value, &bits, sizeof(value));
     return value;
 }
 PRIMITIVE uintptr_t nx_zero_bytes(uintptr_t region, size_t bytes) {

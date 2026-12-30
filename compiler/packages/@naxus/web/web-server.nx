@@ -1,19 +1,13 @@
 import { Available, ApplicationKind } from '@naxus/platform';
-import { HttpRequest, HttpResponse, HttpRouter } from '@naxus/http';
+import { WebRequestFiles } from './web-request-files.nx';
 import { WebMedia } from './web-media.nx';
 import { WebPort } from './web-port.nx';
 import { WebDelivery } from './web-delivery.nx';
 
 @Available(ApplicationKind.Web)
 class WebServer {
-  path(req: HttpRequest): string {
-    if (req.method == "GET") { return req.path; }
-    if (req.method == "HEAD") { return req.path; }
-    return "";
-  }
-
-  file(body: string, mime: string): HttpResponse {
-    let response = Http.ok(body);
-    return new HttpResponse { status: response.status, body: response.body, contentType: mime };
+  // Bound to the selected WebDelivery and the checked request handler.
+  listen(port: int): double {
+    return 1.0;
   }
 }

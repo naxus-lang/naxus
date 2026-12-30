@@ -1,6 +1,7 @@
 """Build real Native listeners and inspect complete HTTP replies, including HEAD."""
 from contextlib import contextmanager
 from pathlib import Path
+import hashlib
 import os
 import runpy
 import shutil
@@ -16,6 +17,7 @@ response = HTTP["response"]
 HTML = "text/html; charset=utf-8"
 CSS = "text/css; charset=utf-8"
 MISS = (404, "text/plain", "0", b"")
+HOME_TEXT = "PRIVATE_SCREEN_HOME"
 
 
 def command(app, sdk, *args, error=None):
@@ -32,7 +34,16 @@ def build(app, sdk, release, *, screens=False):
     command(app, sdk, "build", *(["--release"] if release else []))
     if screens:
         product = app / "out" / ("release" if release else "debug") / "main.mjs"
-        assert "PRIVATE" in product.read_text()
+        public = product.parent / ".naxus-web/public"
+        entry = product.read_bytes()
+        assert entry == (public / "main.mjs").read_bytes()
+        # All three routes share Home. Only its referenced factory contains the template.
+        screen, = public.glob("screen-*.mjs")
+        content = screen.read_bytes()
+        digest = hashlib.sha256(content).hexdigest()
+        assert screen.name == f"screen-{digest}.mjs"
+        assert f"nxLazy('{digest}'".encode() in entry
+        assert f'"{HOME_TEXT}"'.encode() in content and b"PRIVATE" not in entry
         assert product.with_suffix(".mjs.map").exists() == (not release)
     else:
         assert not list(app.rglob("*.mjs")) and not list(app.rglob("*.js"))
@@ -179,7 +190,7 @@ import { AppRoutes } from './app-routes.nx';
     for name in ("shell", "home"):
         shutil.copy2(ROOT / f"scripts/bootstrap/fixtures/nested-routing/{name}.nx", src)
     (src / "shell.html").write_text("<main><router-outlet></router-outlet></main>")
-    (src / "home.html").write_text("<h1>PRIVATE</h1>")
+    (src / "home.html").write_text(f"<h1>{HOME_TEXT}</h1>")
     table = src / "app-routes.nx"
     table.write_text("""import { Routes } from '@naxus/router/routes';
 import { Home } from './home.nx';
@@ -223,10 +234,13 @@ class AppRoutes {}
     css = (public / "css/site.css").read_bytes()
     binary = build(app, sdk, release, screens=True)
     link_inputs(app, binary)
+    screen, = (binary.parent / ".naxus-web/public").glob("screen-*.mjs")
     with listening(binary, work) as web:
         pair(web, "/css/site.css", CSS, css)
         pair(web, "/")
         pair(web, "/article/7")
+        pair(web, "/main.mjs")
+        pair(web, "/" + screen.name)
     params.write_text("struct Params { id: string; }")
     conflict(word, "/article/:id")
     public.rename(app / "saved")

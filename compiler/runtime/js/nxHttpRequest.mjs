@@ -1,83 +1,50 @@
-// Keep the response scoped to its callback, including nested requests.
-function nxHttpRequest(method, url, body, done, headers) {
-  const owner = done.owner;
-  if (owner && !owner.live) return 0;
-  const pending = nxHttpRequest.pending ??= new Map();
-  let ticket = nxHttpRequest.next ?? 0;
-  do { ticket = ticket === 2147483647 ? 1 : ticket + 1; }
-  while (pending.has(ticket));
-  nxHttpRequest.next = ticket;
+// The handle can be reused while a previous fetch is still settling.
+function nxHttpRequest(id, method, url, body, entity, mode, credentials, referrerPolicy,
+                       redirect, cache, timeout, initial, ready) {
+  const jobs = nxHttpOpen.jobs, job = jobs.get(id), owner = job.done.owner;
   const controller = new AbortController();
-  // Only the legacy row readers need a normalized array. A typed reader
-  // must see the original root and every wire key, including duplicates.
-  let rows;
-  const state = {
-    status: 0, raw: "", type: "", cancel,
-    get rows() {
-      if (rows !== undefined) return rows;
-      if (this.status < 200 || this.status >= 300) return null;
-      rows = null;
-      // Count/text-only programs do not link the numeric token reader.
-      const capture = typeof nxHttpNumberSource === "function" ? nxHttpNumberSource : undefined;
-      try {
-        if (capture) rows = nxHttpInternRows(this.raw);
-        if (!rows) {
-          const value = JSON.parse(this.raw, capture);
-          const items = Array.isArray(value) ? value : [value];
-          if (items.every(r => r && typeof r === "object" && !Array.isArray(r))) rows = items;
-        }
-      } catch { /* Malformed JSON retains the HTTP status. */ }
-      // This is the one synchronous callback currently reading fields.
-      if (capture && rows) nxHttpRequest.reading = {ticket, rows};
-      return rows;
-    }
-  };
-  pending.set(ticket, state);
-  const timer = setTimeout(() => controller.abort(), 15000);
-  if (owner) owner.off.push(cancel);
-  function release() {
-    clearTimeout(timer);
-    if (owner) {
-      const index = owner.off.indexOf(cancel);
-      if (index >= 0) owner.off.splice(index, 1);
-    }
-  }
-  function forget() {
-    if (pending.get(ticket) !== state) return false;
-    if (nxHttpRequest.reading?.ticket === ticket) nxHttpRequest.reading = undefined;
-    return pending.delete(ticket);
-  }
-  function cancel() {
-    if (!forget()) return;
+  const live = () => jobs.get(id) === job;
+  const timer = setTimeout(() => deliver("timeout"), timeout);
+  const dispose = () => deliver("dispose");
+  if (owner) owner.off.push(dispose);
+  job.abort = () => {
     release();
     controller.abort();
+  };
+  function release() {
+    if (!live()) return;
+    jobs.delete(id);
+    clearTimeout(timer);
+    if (owner) {
+      const i = owner.off.indexOf(dispose);
+      if (i >= 0) owner.off.splice(i, 1);
+    }
+  }
+  let delivering = false;
+  function deliver(event, status, raw, type) {
+    if (!live() || delivering) return;
+    delivering = true;
+    const previous = nxHttpRequest.frame;
+    nxHttpRequest.frame = {job, event, status, raw, type};
+    try { ready(); }
+    finally { nxHttpRequest.frame = previous; release(); }
   }
   async function send() {
+    if (!live()) return;
+    let reply, raw, type;
     try {
-      const response = await fetch(url, {
-        method, mode: "same-origin", redirect: "error", cache: "no-store",
-        signal: controller.signal, credentials: "same-origin",
-        headers: headers ?? {"Content-Type": "application/json"},
-        body: method === "GET" || method === "HEAD" ? undefined : body
-      });
-      const raw = await response.text();
-      state.status = response.status;
-      state.raw = raw;
-      state.type = response.headers?.get("content-type")?.split(";", 1)[0].trim().toLowerCase() ?? "";
-    } catch {
-      // Network loss or timeout keeps status zero. Malformed JSON keeps the HTTP status.
-    }
-    if (pending.get(ticket) !== state) return;
-    release();
-    try {
-      if (!owner) done();
-      else if (owner.live) {
-        try { done.invoke(); } finally { owner.invalidate?.(); }
-      }
-    } finally {
-      forget();
-    }
+      reply = await fetch(url, {method, mode, credentials, referrerPolicy, redirect, cache,
+        headers: job.headers, body: entity ? body : undefined, signal: controller.signal});
+      raw = await reply.text();
+      type = reply.headers?.get("content-type");
+    } catch { return deliver("failure"); }
+    deliver("response", reply.status, raw, type);
   }
-  queueMicrotask(() => { if (pending.get(ticket) === state) send(); });
-  return ticket;
+  const queue = initial && nxHttpRequest.initial;
+  queueMicrotask(() => {
+    if (!live()) return;
+    if (queue) {
+      queue.push({url, send, reply: (status, raw, type) => deliver("response", status, raw, type)});
+    } else send();
+  });
 }

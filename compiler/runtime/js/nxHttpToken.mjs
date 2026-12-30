@@ -33,14 +33,6 @@ function nxHttpInternRows(raw) {
   } catch { return null; }
 }
 
-function nxHttpRow(ticket, row) {
-  if (typeof nxHttpRequest === "undefined") throw new Error("No HTTP request");
-  const current = nxHttpRequest.reading;
-  const rows = current?.ticket === ticket ? current.rows : nxHttpRequest.pending?.get(ticket)?.rows;
-  // Only the array index crosses this boundary. Numeric fields keep their source.
-  return rows?.[Number(row)];
-}
-
 function nxHttpToken(ticket, row, key) {
   const value = nxHttpRow(ticket, row)?.[key];
   return typeof value === "symbol" ? value.description : "";

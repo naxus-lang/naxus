@@ -1,4 +1,5 @@
-function nxHttpCancel(ticket) {
-  if (typeof nxHttpRequest === "undefined") throw new Error("No HTTP request");
-  nxHttpRequest.pending?.get(ticket)?.cancel();
+function nxHttpCancel(id) {
+  const job = nxHttpOpen.jobs.get(id);
+  job.visible = 0;
+  job.abort();
 }

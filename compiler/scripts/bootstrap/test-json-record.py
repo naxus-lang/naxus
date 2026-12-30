@@ -414,6 +414,17 @@ def tracked(root):
         print(opt, count, "allocation failures rolled back")
 
 
+def http(root, sdk):
+    root.mkdir()
+    project(root, "js")
+    probe = Path(__file__).with_name("http-client-test.nx")
+    (root / "main.nx").write_text(probe.read_text())
+    for profile, flags in (("debug", []), ("release", ["--release"])):
+        run(root, sdk / "bin/naxus", "build", *flags)
+        print(run(ROOT, "node", "scripts/bootstrap/http-record.mjs", sdk / "runtime/js",
+                  root / "out" / profile / "main.mjs").stdout, end="")
+
+
 if __name__ == "__main__":
     with TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
@@ -423,5 +434,5 @@ if __name__ == "__main__":
         envelope(root, sdk)
         patch(root, sdk)
         input_defaults(root, sdk)
-        print(run(ROOT, "node", "scripts/bootstrap/http-record.mjs", sdk / "runtime/js").stdout, end="")
+        http(root / "client", sdk)
         tracked(root)

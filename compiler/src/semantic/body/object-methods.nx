@@ -374,6 +374,13 @@ class ObjectMethods {
           }
         }
       }
+      // Only the SDK can declare an opaque registration parameter. It is
+      // never a general function type, nor identified by an app's type name.
+      if (ty == "JsHandler") {
+        if (graph.jsPackage(id)) {
+          if (j == 0) { ty = "Js:Handler"; }
+        }
+      }
       suffix = suffix + "." + ty;
       let entry = new Member { owner: scope, name: source.substring(token.start, token.end), typeName: ty, position: params.length() - 1 - j };
       members.add(entry);

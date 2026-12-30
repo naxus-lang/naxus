@@ -130,6 +130,7 @@ object MethodContract {
         if (table.simple(members, element) == false) { return this.reject("unsupported list parameter " + element); }
       } else {
         let supported = param.typeName.startsWith("Object:");
+        if (param.typeName == "Js:Handler") { supported = true; }
         if (param.typeName == "Map:string") { supported = true; }
         if (param.typeName == "Map:i64") { supported = true; }
         if (param.typeName == "Map:int") { supported = true; }

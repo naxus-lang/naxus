@@ -66,6 +66,9 @@ class JsChecks {
       }
     }
     if (v.typeName == "void") { return true; }
+    if (v.typeName == "Js:Handler") {
+      return "|parameter|local|load|argument|".contains("|" + op + "|");
+    }
     if (this.types.scalar(v.typeName)) { return true; }
     if (op.startsWith("static:")) { if (v.typeName.startsWith("List:")) { return true; } }
     if (events.contains("|" + v.typeName + "|")) { return true; }

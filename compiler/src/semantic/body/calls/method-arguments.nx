@@ -2,6 +2,7 @@ import { MethodSelection } from './method-selection.nx';
 import { JsBinding } from './js-binding.nx';
 import { ArgumentCursor } from './argument-cursor.nx';
 import { CheckedValue } from '../../../ir/checked-value.nx';
+import { NodeKind } from '../../../syntax/ast/node-kind.nx';
 import { Node } from '../../../syntax/ast/node.nx';
 import { BodyOperators } from '../body-operators.nx';
 import { BodySyntax } from '../body-syntax.nx';
@@ -41,14 +42,16 @@ object MethodArguments {
     } else { this.push(value, operators, out); }
     let arg = this.args.take();
     if (arg >= 0) {
-      if (kind == "method") { return request.expr(arg); }
       if (this.args.position() != 0) { return request.expr(arg); }
-      // SDK signatures are not overloaded. Only a final JsHandler accepts a method reference.
-      if (members[this.method - 1].name.endsWith(".JsHandler") == false) { return request.expr(arg); }
+      // Resolve this.method exactly once. A package wrapper can forward
+      // its opaque parameter through ordinary argument type checking.
+      if (this.method == 0) { return request.expr(arg); }
+      if (members[this.method - 1].name.endsWith(".Js:Handler") == false) { return request.expr(arg); }
+      if (nodes[arg].kind == NodeKind.Atom) { return request.expr(arg); }
       let binding = new JsBinding { index: arg };
       let handler = binding.handler(selections, declaration, owner, nodes, syntax, table, members, operators, out);
       if (handler < 0) { return request.done(-1); }
-      this.suffix = this.suffix + ".JsHandler";
+      this.suffix = this.suffix + ".Js:Handler";
       this.chain = operators.emit(out, "void", "argument", handler, this.chain);
     }
     return request.done(this.finish(selections, target, this.count, owner, declaration, nodes, syntax, table, members, operators, out));

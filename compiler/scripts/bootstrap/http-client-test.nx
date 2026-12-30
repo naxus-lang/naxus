@@ -1,0 +1,22 @@
+// Distinct arguments let the transport harness resolve the generated methods
+// without relying on compiler slot numbering or adding test SDK exports.
+import { HttpClient } from '@naxus/browser/http-client';
+import { HttpTransport } from '@naxus/browser/http-transport';
+class App {
+  constructor(private http: HttpClient, private transport: HttpTransport) {}
+  done(): void { console.log("done"); }
+  run() {
+    let metric = this.transport.anonymous("METRIC", "", this.done);
+    let get = this.http.request("READ", "", "", this.done);
+    let post = this.http.write("WRITE", "", "", this.done);
+    let put = this.http.writeHeaders("HEADERS", "", "", "", "", "", "", this.done);
+    this.http.cancel(101);
+    console.log(this.http.status(102));
+    console.log(this.http.body(103));
+    console.log(this.http.contentType(104));
+    console.log(this.http.count(105));
+    console.log(this.http.segment("SEGMENT"));
+    console.log(this.http.queryPart("QUERY"));
+    return 0.0;
+  }
+}

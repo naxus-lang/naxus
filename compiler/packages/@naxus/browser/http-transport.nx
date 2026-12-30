@@ -1,0 +1,98 @@
+// Only the host holds a browser callback, signal and timer. Ticket allocation,
+// termination and the observable result of each event belong to the client.
+class HttpTransport {
+  private next: int;
+
+  @JsRuntime(nxHttpRestoring)
+  restoring(): boolean {}
+
+  @JsRuntime(nxHttpPending)
+  pending(ticket: int): boolean {}
+
+  @JsRuntime(nxHttpOpen)
+  retain(ticket: int, done: JsHandler): boolean {}
+
+  @JsRuntime(nxHttpRequest)
+  start(ticket: int, method: string, url: string, body: string, entity: boolean,
+    mode: string, credentials: string, referrer: string, redirect: string, cache: string,
+    timeout: int, initial: boolean, ready: JsHandler): void {}
+
+  @JsRuntime(nxHttpHeader)
+  header(ticket: int, name: string, value: string): void {}
+
+  @JsRuntime(nxHttpCancel)
+  abort(ticket: int): void {}
+
+  @JsRuntime(nxHttpEvent)
+  event(): string {}
+
+  @JsRuntime(nxHttpTicket)
+  ticket(): int {}
+
+  @JsRuntime(nxHttpStatus)
+  code(): int {}
+
+  @JsRuntime(nxHttpPublish)
+  publish(ticket: int, status: int): void {}
+
+  @JsRuntime(nxHttpCurrent)
+  current(): int {}
+
+  open(done: JsHandler): int {
+    let id = this.next;
+    for (let busy = true; busy; ) {
+      if (id == 2147483647) { id = 0; }
+      id = id + 1;
+      busy = this.pending(id);
+    }
+    if (this.retain(id, done) == false) { return 0; }
+    this.next = id;
+    return id;
+  }
+
+  cancel(ticket: int): void {
+    if (this.pending(ticket)) { this.abort(ticket); }
+  }
+
+  ready(): void {
+    let id = this.ticket();
+    if (this.pending(id)) {
+      let reason = this.event();
+      if (reason == "dispose") {
+        this.cancel(id);
+      } else {
+        if (reason == "timeout") { this.abort(id); }
+        let status = 0;
+        if (reason == "response") { status = this.code(); }
+        this.publish(id, status);
+      }
+    }
+  }
+
+  send(ticket: int, method: string, url: string, body: string, entity: boolean, replay: boolean): int {
+    return this.dispatch(ticket, method, url, body, entity, replay, "same-origin", "");
+  }
+
+  // Internal transport policy. The application still owns consent and the
+  // choice of payload. This is not an overload of HttpClient.request.
+  anonymous(url: string, body: string, done: JsHandler): int {
+    if (this.restoring()) { return 0; }
+    let id = this.open(done);
+    if (id == 0) { return 0; }
+    return this.dispatch(id, "POST", url, body, true, false, "omit", "no-referrer");
+  }
+
+  dispatch(ticket: int, method: string, url: string, body: string, entity: boolean, replay: boolean,
+      credentials: string, referrer: string): int {
+    this.start(ticket, method, url, body, entity, "same-origin", credentials, referrer, "error", "no-store",
+      15000, replay, this.ready);
+    return ticket;
+  }
+
+  status(ticket: int): int {
+    if (ticket > 0) {
+      if (ticket == this.current()) { return this.code(); }
+    }
+    return 0;
+  }
+}

@@ -1,52 +1,90 @@
 import { HttpFields } from './http-fields.nx';
+import { HttpTransport } from './http-transport.nx';
+import { HttpHeaders } from './http-headers.nx';
 
 // Same-origin JSON requests. Response fields live only during done().
 class HttpClient {
-  constructor(private fields: HttpFields) {}
+  constructor(private fields: HttpFields, private transport: HttpTransport, private headers: HttpHeaders) {}
 
-  @JsRuntime(nxHttpRequest)
-  request(method: string, url: string, body: string, done: JsHandler): int {}
+  request(method: string, url: string, body: string, done: JsHandler): int {
+    if (this.transport.restoring()) { if (method != "GET") { return 0; } }
+    let id = this.transport.open(done);
+    if (id == 0) { return 0; }
+    this.transport.header(id, "Content-Type", "application/json");
+    let entity = true;
+    let get = false;
+    if (method == "GET") { entity = false; get = true; }
+    if (method == "HEAD") { entity = false; }
+    return this.transport.send(id, method, url, body, entity, get);
+  }
 
-  // Same-origin writes with XSRF-TOKEN. Empty body means no entity.
-  @JsRuntime(nxHttpWrite)
-  write(method: string, url: string, body: string, done: JsHandler): int {}
+  write(method: string, url: string, body: string, done: JsHandler): int {
+    return this.writeHeaders(method, url, body, "", "", "", "", done);
+  }
 
-  // Either additional pair can be omitted with two empty strings.
-  @JsRuntime(nxHttpWrite)
   writeHeaders(method: string, url: string, body: string, name: string, value: string,
-    second: string, other: string, done: JsHandler): int {}
+    second: string, other: string, done: JsHandler): int {
+    if (this.transport.restoring()) { return 0; }
+    if (method != "POST") {
+      if (method != "PUT") {
+        if (method != "DELETE") { return 0; }
+      }
+    }
+    let href = this.headers.target(url);
+    if (href == "") { return 0; }
+    let token = this.headers.token();
+    if (token == "") { return 0; }
+    let first = this.headers.lower(name);
+    let last = this.headers.lower(second);
+    if (this.headers.valid(name, first, value) == false) { return 0; }
+    if (this.headers.valid(second, last, other) == false) { return 0; }
+    if (first != "") { if (first == last) { return 0; } }
+    let id = this.transport.open(done);
+    if (id == 0) { return 0; }
+    this.transport.header(id, "Accept", "application/json");
+    this.transport.header(id, "x-xsrf-token", token);
+    let entity = false;
+    if (body != "") { entity = true; this.transport.header(id, "Content-Type", "application/json"); }
+    if (first != "") { this.transport.header(id, first, value); }
+    if (last != "") { this.transport.header(id, last, other); }
+    return this.transport.send(id, method, href, body, entity, false);
+  }
 
   @JsRuntime(nxRandomUuid)
   randomUuid(): string {}
 
-  @JsRuntime(nxHttpCancel)
-  cancel(ticket: int): void {}
+  cancel(ticket: int): void { this.transport.cancel(ticket); }
 
-  @JsRuntime(nxHttpStatus)
-  status(ticket: int): int {}
+  status(ticket: int): int { return this.transport.status(ticket); }
 
-  @JsRuntime(nxHttpBody)
-  body(ticket: int): string {}
+  body(ticket: int): string {
+    if (this.status(ticket) == 0) { return ""; }
+    return this.fields.raw();
+  }
 
-  @JsRuntime(nxHttpContentType)
-  contentType(ticket: int): string {}
+  contentType(ticket: int): string {
+    if (this.status(ticket) == 0) { return ""; }
+    return this.fields.mediaType(";");
+  }
 
-  @JsRuntime(nxHttpCount)
-  count(ticket: int): int {}
+  count(ticket: int): int { return this.fields.count(ticket); }
 
-  @JsRuntime(nxHttpText)
-  text(ticket: int, row: int, key: string): string {}
+  text(ticket: int, row: int, key: string): string {
+    return this.fields.text(this.fields.checked(ticket, row), row, key);
+  }
 
   integer(ticket: int, row: int, key: string): int {
-    this.fields.resolve(ticket, row, key);
-    return this.fields.integer(ticket, row, key);
+    let id = this.fields.checked(ticket, row);
+    this.fields.resolve(id, row, key);
+    return this.fields.integer(id, row, key);
   }
 
   kind(ticket: int, row: int, key: string): string {
-    let cached = this.fields.kind(ticket, row, key);
+    let id = this.fields.checked(ticket, row);
+    let cached = this.fields.kind(id, row, key);
     if (cached != "") { return cached; }
-    this.fields.resolve(ticket, row, key);
-    return this.fields.kind(ticket, row, key);
+    this.fields.resolve(id, row, key);
+    return this.fields.kind(id, row, key);
   }
 
   @JsRuntime(nxHttpQuote)
@@ -58,6 +96,10 @@ class HttpClient {
   @JsRuntime(nxHttpQueryPart)
   queryPart(value: string): string {}
 
-  @JsRuntime(nxHttpSegment)
-  segment(value: string): string {}
+  segment(value: string): string {
+    if (value == "") { return ""; }
+    if (value == ".") { return ""; }
+    if (value == "..") { return ""; }
+    return this.fields.encode(value);
+  }
 }

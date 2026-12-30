@@ -1,4 +1,7 @@
-nxHttpWrite nxHttpRequest
+nxHttpRequest nxHttpOpen
+nxHttpHeader nxHttpOpen
+nxHttpText nxHttpRow
+nxHttpToken nxHttpRow
 nxHttpKind nxHttpToken
 nxHttpRemember nxHttpToken
 nxHttpInt nxHttpToken

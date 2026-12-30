@@ -1,9 +1,63 @@
+import { HttpTransport } from './http-transport.nx';
 import { JsonInteger } from '@naxus/json';
 
 // The host owns the row until completion. Replace each numeric token once,
 // including a rejected one, whichever accessor is called first.
 class HttpFields {
-  constructor(private numbers: JsonInteger) {}
+  constructor(private numbers: JsonInteger, private transport: HttpTransport) {}
+
+  @JsRuntime(nxHttpBody)
+  raw(): string {}
+
+  @JsRuntime(nxHttpContentType)
+  mediaType(separator: string): string {}
+
+  @JsRuntime(nxHttpSegment)
+  encode(value: string): string {}
+
+  @JsRuntime(nxHttpText)
+  text(ticket: int, row: int, key: string): string {}
+
+  @JsRuntime(nxHttpCount)
+  cached(): int {}
+
+  @JsRuntime(nxHttpLength)
+  parse(): int {}
+
+  @JsRuntime(nxHttpObject)
+  isObject(index: int): boolean {}
+
+  @JsRuntime(nxHttpCache)
+  rememberCount(count: int): int {}
+
+  // The typed decoder always sees the untouched source. Inspect the root
+  // and validate the entire array only on the first legacy field access.
+  count(ticket: int): int {
+    let status = this.transport.status(ticket);
+    if (status < 200) { return -1; }
+    if (status >= 300) { return -1; }
+    let cached = this.cached();
+    if (cached >= -1) { return cached; }
+    let size = this.parse();
+    if (size < 0) {
+      if (this.isObject(-1)) { return this.rememberCount(1); }
+      return this.rememberCount(-1);
+    }
+    for (let i = 0; i < size; i = i + 1) {
+      if (this.isObject(i) == false) { return this.rememberCount(-1); }
+    }
+    return this.rememberCount(size);
+  }
+
+  checked(ticket: int, row: int): int {
+    if (ticket <= 0) { return 0; }
+    if (ticket != this.transport.current()) { return 0; }
+    let size = this.cached();
+    if (size < -1) { size = this.count(ticket); }
+    if (row < 0) { return 0; }
+    if (row >= size) { return 0; }
+    return ticket;
+  }
 
   @JsRuntime(nxHttpToken)
   token(ticket: int, row: int, key: string): string {}

@@ -2,6 +2,7 @@ import { JsonSyntax, JsonPolicy } from '@naxus/json';
 import { ReactivePolicy } from '@naxus/reactive';
 import { JsDecimal } from './js-decimal.nx';
 import { JsPlan } from './js-plan.nx';
+import { JsTemporaries } from './js-temporaries.nx';
 import { JsKind } from './js-kind.nx';
 import { JsLive } from './js-live.nx';
 import { JsLiteral, Positions, SourceMap } from 'tooling';
@@ -135,6 +136,8 @@ class JsEmitter {
     let descriptors = "";
     let initial = new List<string> {};
     let contextBound = false;
+    let temps = new JsTemporaries { uses: new List<int> {}, written: new List<int> {}, first: 0, count: 0 };
+    let compact = false;
     for (let i = 0; i < limit; i = i + 1) {
       if (i == entry) { code = code + main; }
       let init = "";
@@ -184,6 +187,7 @@ class JsEmitter {
           .Method => {
             if (graph.mapping()) { data.point(i, code.length()); }
             if (positions) { console.log("generated", i, code.length()); }
+            compact = temps.begin(graph, values, live, i);
             let params = this.parameters(values, live, i);
             contextBound = owner >= 0;
             if (this.objectReceiver(graph, op)) { contextBound = true; }
@@ -194,6 +198,7 @@ class JsEmitter {
             code = code + "function m" + id + "(" + params + ") {" + lf;
           }
           .Finish => {
+            compact = false;
             contextBound = false;
             if (v.typeName != "void") {
               if (graph.mapping()) { data.point(i, code.length()); }
@@ -249,7 +254,17 @@ class JsEmitter {
           .StringValue => { name = this.quote(op.substring(8, op.length())); }
           .Local => {
             if (step.copy) { a = "nxValueCopy(" + a + ")"; }
-            line = "let " + name + "=" + a + ";";
+            let parameter = false;
+            if (compact) {
+              if (step.copy == false) {
+                if (values[v.left].op == "parameter") { parameter = temps.stable(i); }
+              }
+            }
+            if (parameter) { name = a; }
+            else {
+              if (compact) { name = temps.next(); }
+              line = "let " + name + "=" + a + ";";
+            }
           }
           .Store => {
             if (step.copy) { b = "nxValueCopy(" + b + ")"; }
@@ -259,6 +274,15 @@ class JsEmitter {
           .Load => {
             expr = a;
             if (step.copy) { expr = "nxValueCopy(" + a + ")"; }
+            else {
+              if (compact) {
+                if (op == "load") {
+                  if (values[v.left].op == "local") {
+                    if (temps.direct(live, i, v.left)) { name = a; expr = ""; }
+                  }
+                }
+              }
+            }
           }
           .Row => { expr = "[]"; }
           .Field => { name = a; }
@@ -337,7 +361,10 @@ class JsEmitter {
             line = "return " + a + ";";
           }
           .If => { line = "if (" + a + ") {"; }
-          .Else => { line = "} else {"; }
+          .Else => {
+            line = "} else {";
+            if (compact) { if (values[i + 1].op == "end") { line = ""; } }
+          }
           .End => { line = "}"; }
           .Loop => { line = "while (true) {"; }
           .Test => { line = "if (!(" + b + ")) break;"; }
@@ -400,7 +427,15 @@ class JsEmitter {
             if (v.typeName == "void") { line = call + ";"; } else { expr = call; }
           }
         }
-        if (expr != "") { line = "const " + name + "=" + expr + ";"; }
+        if (expr != "") {
+          let consume = false;
+          if (compact) { consume = temps.adjacent(values, live, i); }
+          if (consume) { name = expr; }
+          else {
+            if (compact) { name = temps.next(); }
+            line = "const " + name + "=" + expr + ";";
+          }
+        }
         if (line != "") {
           if (graph.mapping()) { data.point(i, code.length()); }
           if (positions) { console.log("generated", i, code.length()); }

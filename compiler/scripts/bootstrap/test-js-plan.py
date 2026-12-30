@@ -3,6 +3,7 @@ from contextlib import closing
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -99,6 +100,7 @@ def runtime(sdk, root):
 
 
 def browser(sdk, root):
+    runpy.run_path(str(Path(__file__).with_name("test-http-policy.py")))["check"]()
     app = root / "browser"
     write(app / "naxus.toml", 'name="client"\nversion="1"\ntarget="js"\n')
     main = app / "src/main.nx"
@@ -110,20 +112,103 @@ class App {
   run() { %s return 0.0; }
 }
 """
+    # The same registration works for an SDK wrapper unrelated to HTTP.
+    wrapper = sdk / "packages/@naxus/browser/forward.nx"
+    assert not wrapper.exists()
+    try:
+        write(wrapper, """class Forward {
+  private count: int;
+
+  tick(n: int): int { this.count = this.count + 1; return n; }
+  snapshot(value: int): int {
+    let n = this.tick(value);
+    let saved = n;
+    n = n + 1;
+    if (n == 1) { return -1; }
+    return saved + this.count;
+  }
+
+  @JsRuntime(nxOnClick)
+  listen(name: string, done: JsHandler): void {}
+  register(name: string, done: JsHandler): void { this.listen(name, done); }
+}
+""")
+        write(main, """import { Forward } from '@naxus/browser/forward';
+class App {
+  constructor(private bridge: Forward) {}
+  clicked(): void { console.log("clicked"); }
+  run() {
+    this.bridge.register("button", this.clicked);
+    console.log(this.bridge.snapshot(7));
+    console.log(this.bridge.snapshot(0));
+    console.log(this.bridge.snapshot(7));
+    return 0.0;
+  }
+}
+""")
+        write(app / "click.mjs", """globalThis.HTMLElement = class {
+  addEventListener(kind, fn) { if (kind === 'click') fn(); }
+};
+globalThis.document = {getElementById: name => name === 'button' ? new HTMLElement() : null};
+await import(process.argv[2]);
+""")
+        for profile, flags in PROFILES:
+            invoke(sdk, app, "build", *flags)
+            js = app / "out" / profile / "main.mjs"
+            code = js.read_bytes()
+            assert b"nxHttp" not in code
+            # A forwarding wrapper has no local copies of either parameter.
+            assert re.search(rb"function m\d+\((\w+),(\w+)\) \{\s*nxOnClick\(\1,\2\);", code)
+            assert subprocess.check_output(["node", app / "click.mjs", js], timeout=10) == b"clicked\n8\n-1\n10\n"
+    finally:
+        wrapper.unlink()
+    # An SDK wrapper must retain the original signature and diagnostics.
+    # A local type with the same spelling cannot receive a method reference.
+    write(main, (template % "this.send();").replace("this.done);", "this.done());"))
+    reject(sdk, app, "expected this.method with signature (): void")
+    write(main, """class App {
+  register(handler: JsHandler): void { console.log("unexpected"); }
+  run() { return 0.0; }
+}
+""")
+    reject(sdk, app, "unsupported parameter JsHandler")
     request = sdk / "runtime/js/nxHttpRequest.mjs"
     writer = sdk / "runtime/js/nxHttpWrite.mjs"
+    retain = sdk / "runtime/js/nxHttpOpen.mjs"
+    write(app / "src/amount.nx", "struct Amount { version: int; }")
+    typed = ("import { Amount } from './amount.nx';\n" + template).replace('console.log("callback");', """
+    let row = Json.decodeStrict<Amount>(this.http.body(1));
+    if (Json.peekDecodeOk()) { console.log(row.version); }
+    console.log(this.http.kind(1, 0, "version"));
+    """)
     for profile, flags in PROFILES:
         js = app / "out" / profile / "main.mjs"
+        read = 'let id = this.http.request("GET", "/load", "", this.done);'
+        for probe in (template, typed):
+            write(main, probe % read)
+            invoke(sdk, app, "build", *flags)
+            code = js.read_bytes()
+            assert code.count(request.read_bytes()) == code.count(retain.read_bytes()) == 1
+            assert writer.read_bytes() not in code and b"XSRF-TOKEN" not in code
+            assert b"no-referrer" not in code
+            for name in (b"nxHttpCount", b"nxHttpRow", b"nxHttpToken", b"nxJsonStrict"):
+                assert code.count(b"function " + name + b"(") == int(probe == typed)
+            if probe == typed:
+                reader = re.search(rb"=nxJsonStrict\(.*?,(m[0-9]+)\);", code)[1]
+                assert code.count(b"function " + reader + b"(") == code.count(b"=" + reader + b"(") == 1
+                assert code.count(b'"fraction"') == 1
         for calls in ("this.send();", 'let id = this.http.request("GET", "/load", "", this.done); this.send();'):
             write(main, template % calls)
             invoke(sdk, app, "check")
             invoke(sdk, app, "build", *flags)
             code = js.read_bytes()
             assert code.count(request.read_bytes()) == code.count(writer.read_bytes()) == 1
-            assert b"nxHttpText" not in code
+            assert code.count(retain.read_bytes()) == 1
+            for absent in (b"nxHttpText", b"nxHttpToken", b"nxHttpCount", b"nxJsonStrict", b"nxHttpRow", b"no-referrer"):
+                assert absent not in code
             subprocess.run(["node", "--check", js], check=True, timeout=10)
         write(main, template % "this.send();")
-        for helper in (request, writer):
+        for helper in (request, writer, retain):
             original = helper.read_bytes()
             helper.unlink()
             try:
@@ -143,12 +228,19 @@ class App {
         saved = table.read_bytes()
         # A second hop belongs to the SDK, even when both paths converge.
         extra = sdk / "runtime/js/nxRandomUuid.mjs"
-        assert extra.read_bytes() not in code
+        transitive = sdk / "runtime/js/nxSessionRemove.mjs"
+        assert extra.read_bytes() not in code and transitive.read_bytes() not in code
         try:
-            table.write_bytes(saved + b"nxHttpRequest nxRandomUuid\nnxHttpWrite nxHttpRequest\n")
+            edges = (b"nxHttpRequest nxRandomUuid\nnxHttpRequest nxHttpOpen\n"
+                     b"nxHttpOpen nxRandomUuid\nnxRandomUuid nxSessionRemove\n")
+            table.write_bytes(saved + edges)
             invoke(sdk, app, "build", *flags)
             revised = js.read_bytes()
             assert revised.count(request.read_bytes()) == revised.count(extra.read_bytes()) == 1
+            assert revised.count(transitive.read_bytes()) == 1
+            table.write_bytes(saved + edges + b"nxSessionRemove nxAbsent\n")
+            reject(sdk, app, "missing JS implementation nxAbsent", *flags)
+            assert js.read_bytes() == revised
             table.write_bytes(saved + b"nxHttpRequest nxAbsent\n")
             reject(sdk, app, "missing JS implementation nxAbsent", *flags)
             table.write_bytes(saved + b"nxHttpRequest ../native\n")

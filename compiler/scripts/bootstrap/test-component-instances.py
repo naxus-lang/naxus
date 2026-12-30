@@ -176,7 +176,7 @@ def scenario(root, url, js, steps):
                 request = requests.pop(step["reply"])
                 if op == "recreateAtDelivery":
                     # Stop after response.text() but before the ticket/live checks.
-                    line = js.splitlines().index(b"    if (!pending.has(ticket)) return;")
+                    line = js.splitlines().index(b'    deliver("response", reply.status, raw, type);')
                     script, = modules
                     pause = command("Debugger.setBreakpoint", location={"scriptId": script, "lineNumber": line})
                 reply = send("Fetch.continueResponse", requestId=request["requestId"])
@@ -189,14 +189,14 @@ def scenario(root, url, js, steps):
                                          expression=expression, includeCommandLineAPI=True, returnByValue=True)
                         assert "exceptionDetails" not in result, result
                         return result["result"]["value"]
-                    assert inspect("[state.raw,owner.live,pending.has(ticket)]") == ["1", True, True]
-                    assert inspect("owner.off.includes(state.cancel)")
+                    assert inspect("[raw,owner.live,live()]") == ["1", True, True]
+                    assert inspect("owner.off.includes(dispose)")
                     # Run the actual listeners and flush each scheduled render
                     # while the old completion is suspended. Never edit the owner.
                     for operation in ("close", "open"):
                         button = click(operation).removesuffix(".click()")
                         inspect(f"getEventListeners({button}).click[0].listener();nxFlush();true")
-                    state = inspect("[owner.live,pending.has(ticket)]")
+                    state = inspect("[owner.live,live()]")
                     assert state == [False, False], state
                     assert inspect("owner.off.length") == 0
                     print("held after body read; owner.live and ticket pending:", state)

@@ -1,0 +1,126 @@
+import { CheckedValue } from '../../ir/checked-value.nx';
+import { SourceGraph } from '../../source/source-graph.nx';
+import { JsLive } from './js-live.nx';
+import { JsKind } from './js-kind.nx';
+import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
+
+// SDK bodies often forward parameters through several layers. Keep their
+// temporary names local to the function. Application slots, source locations,
+// static storage and externally referenced method numbers keep their names.
+object JsTemporaries {
+  private uses: List<int>;
+  private written: List<int>;
+  private first: int;
+  private count: int;
+
+  begin(graph: SourceGraph, values: List<CheckedValue>, live: JsLive, method: int): boolean {
+    let symbol = values[method].op;
+    let end = symbol.indexOf(".");
+    if (end <= 7) { return false; }
+    let decl = graph.declarationId(symbol.substring(7, end));
+    if (decl < 0) { return false; }
+    if (graph.jsPackage(graph.declaration(decl).file) == false) { return false; }
+    this.first = method + 1;
+    this.count = 0;
+    for (let i = this.first; i < live.limit(); i = i + 1) {
+      let slot = i - this.first;
+      if (slot == this.uses.length()) {
+        this.uses.add(0);
+        this.written.add(0);
+      } else {
+        this.uses[slot] = 0;
+        this.written[slot] = 0;
+      }
+      if (live.has(i)) {
+        let v = values[i];
+        this.use(v.left, i);
+        this.use(v.right, i);
+        let kind = live.step(i).kind;
+        if (kind == JsKind.Store) { this.write(v.left, i); }
+        if (kind == JsKind.LocalField) { this.write(v.left, i); }
+        if (kind == JsKind.Finish) { return true; }
+      }
+    }
+    return false;
+  }
+
+  // Non-operands (e.g. field numbers) can only prevent an optimization.
+  use(id: int, i: int): void {
+    if (id >= this.first) {
+      if (id < i) {
+        let j = id - this.first;
+        if (this.uses[j] == 0) { this.uses[j] = i; }
+        else { this.uses[j] = -1; }
+      }
+    }
+  }
+
+  write(id: int, i: int): void {
+    if (id >= this.first) {
+      if (id < i) { this.written[id - this.first] = 1; }
+    }
+  }
+
+  stable(id: int): boolean {
+    if (id < this.first) { return false; }
+    return this.written[id - this.first] == 0;
+  }
+
+  // A mutable local can be read directly by a scalar operation if there
+  // are only other simple reads or constants between the load and its sole
+  // use. In particular an argument list, call, assignment or control-flow
+  // boundary cannot defer the read until after another write.
+  direct(live: JsLive, i: int, id: int): boolean {
+    if (this.stable(id)) { return true; }
+    let end = this.uses[i - this.first];
+    if (end <= i) { return false; }
+    let kind = live.step(end).kind;
+    let scalar = kind == JsKind.Binary;
+    if (kind == JsKind.Same) { scalar = true; }
+    if (kind == JsKind.Different) { scalar = true; }
+    if (kind == JsKind.Text) { scalar = true; }
+    if (kind == JsKind.Cast) { scalar = true; }
+    if (kind == JsKind.Length) { scalar = true; }
+    if (scalar == false) { return false; }
+    for (let j = i + 1; j < end; j = j + 1) {
+      let step = live.step(j);
+      if (step.kind != JsKind.Literal) {
+        if (step.kind != JsKind.StringValue) {
+          if (step.kind != JsKind.Load) { return false; }
+          if (step.copy) { return false; }
+        }
+      }
+    }
+    return true;
+  }
+
+  next(): string {
+    let ids = new IntegerLiteral { text: "" };
+    let name = "t" + ids.decimal(this.count);
+    this.count = this.count + 1;
+    return name;
+  }
+
+  // Consume a single-use expression immediately, without crossing any
+  // operation or duplicating an evaluation. A store to a nonlocal address
+  // could evaluate an index or a receiver before its RHS, so keep the snapshot.
+  adjacent(values: List<CheckedValue>, live: JsLive, i: int): boolean {
+    if (this.uses[i - this.first] != i + 1) { return false; }
+    if (i + 1 >= live.limit()) { return false; }
+    if (live.has(i + 1) == false) { return false; }
+    let v = values[i + 1];
+    let kind = live.step(i + 1).kind;
+    if (v.left == i) {
+      if (kind == JsKind.Local) { return true; }
+      if (kind == JsKind.Truth) { return true; }
+      if (kind == JsKind.If) { return true; }
+      if (kind == JsKind.Return) { return true; }
+    }
+    if (v.right == i) {
+      if (kind == JsKind.Test) { return true; }
+      if (kind == JsKind.Finish) { return true; }
+      if (kind == JsKind.Store) { if (values[v.left].op == "local") { return true; } }
+    }
+    return false;
+  }
+}

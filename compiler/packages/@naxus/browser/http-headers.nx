@@ -1,0 +1,37 @@
+class HttpHeaders {
+  @JsRuntime(nxHttpWrite)
+  address(url: string, part: string): string {}
+
+  @JsRuntime(nxHttpCookie)
+  singleCookie(name: string): string {}
+
+  @JsRuntime(nxHttpMatches)
+  matches(value: string, pattern: string): boolean {}
+
+  @JsRuntime(nxHttpLower)
+  lower(value: string): string {}
+
+  target(url: string): string {
+    let href = this.address(url, "href");
+    if (href == "") { return ""; }
+    if (this.address(href, "origin") != this.address("", "location")) { return ""; }
+    if (this.address(href, "username") != "") { return ""; }
+    if (this.address(href, "password") != "") { return ""; }
+    return href;
+  }
+
+  token(): string {
+    let value = this.singleCookie("XSRF-TOKEN");
+    if (this.matches(value, "^[!-~]+$")) { return value; }
+    return "";
+  }
+
+  valid(name: string, key: string, value: string): boolean {
+    if (key == "") { if (value == "") { return true; } return false; }
+    if (this.matches(name, "^[a-zA-Z][a-zA-Z0-9-]*$") == false) { return false; }
+    if (this.matches(value, "^[!-~]+$") == false) { return false; }
+    if (key.startsWith("sec-")) { return false; }
+    if (key.startsWith("proxy-")) { return false; }
+    return "|accept|content-type|x-xsrf-token|authorization|cookie|host|origin|referer|connection|content-length|transfer-encoding|".contains("|" + key + "|") == false;
+  }
+}

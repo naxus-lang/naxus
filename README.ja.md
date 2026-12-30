@@ -28,6 +28,8 @@ python3 -B compiler/scripts/bootstrap/test-workspace.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-public-modules.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-native-values.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-native-requirements.py "$DEST"
+# macOS の @naxus/crypto には Homebrew の openssl@3 が必要です。--listen を付けるとループバック API も確認します。
+bash compiler/scripts/bootstrap/test-auth-crypto.sh "$DEST"
 python3 -B compiler/scripts/bootstrap/test-retired-requires-structure.py
 PROBES="$(mktemp -d)/sdk"
 python3 -B compiler/scripts/bootstrap/build-comparison.py "$DEST" "$PROBES"

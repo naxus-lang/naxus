@@ -1,5 +1,7 @@
-|element|div|label|input|button|p|ul|li|h1|
+|element|div|label|input|textarea|button|p|ul|li|h1|
 |attribute|class|type|
 |property:input.value=string|
 |event:input.input=InputEvent|
+|property:textarea.value=string|
+|event:textarea.input=InputEvent|
 |event:button.click=MouseEvent|

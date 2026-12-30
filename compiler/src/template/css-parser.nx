@@ -92,7 +92,7 @@ object CssParser {
       if (name == "") { return this.fail(start, "unsupported selector"); }
       if (first < 65) { return this.fail(start, "unsupported selector"); }
       if (cls == false) {
-        if ("|div|input|button|h1|p|label|".contains("|" + name + "|") == false) { return this.fail(start, "unsupported selector"); }
+        if ("|div|input|textarea|button|h1|p|label|".contains("|" + name + "|") == false) { return this.fail(start, "unsupported selector"); }
       }
       let selector = this.text.substring(start, this.pos);
       this.space();

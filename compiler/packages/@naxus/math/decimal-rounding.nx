@@ -1,0 +1,17 @@
+// Zero requests exact division. This service owns no memory.
+class DecimalRounding {
+  half(): int { return 5; }
+
+  // Only called with a nonzero discarded part.
+  increment(mode: int, negative: boolean, odd: boolean, next: int, tail: boolean): boolean {
+    if (mode == 3) { return false; }
+    if (mode == 4) { return true; }
+    if (mode == 5) { return negative; }
+    if (mode == 6) { return negative == false; }
+    if (next != this.half()) { return next > this.half(); }
+    if (mode == 1) { return true; }
+    if (tail) { return true; }
+    if (mode == 2) { return odd; }
+    return false;
+  }
+}

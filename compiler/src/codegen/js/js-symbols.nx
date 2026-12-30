@@ -19,6 +19,20 @@ class JsSymbols {
     return "method:" + g.symbol(file, "JsonInteger") + ".readSigned$.string.int.int.boolean";
   }
 
+  decimalMethod(g: SourceGraph, op: string): string {
+    let file = g.completedInput("@naxus/math/DecimalDigits");
+    if (file < 0) { return ""; }
+    let owner = "method:" + g.symbol(file, "DecimalDigits") + ".";
+    if (op == "dec:parse") { return owner + "parse$.string"; }
+    if (op == "dec:43") { return owner + "sum$.string.string.boolean"; }
+    if (op == "dec:45") { return owner + "sum$.string.string.boolean"; }
+    if (op == "dec:42") { return owner + "product$.string.string"; }
+    if (op == "dec:47") { return owner + "divide$.string.string.int.int"; }
+    if (op.startsWith("dec:round")) { return owner + "divide$.string.string.int.int"; }
+    if (op.startsWith("decimal compare:")) { return owner + "compare$.string.string.boolean"; }
+    return "";
+  }
+
   receiver(op: string): string {
     let start = 7;
     if (op.startsWith("static:Object:")) { start = 14; }

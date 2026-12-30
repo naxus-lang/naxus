@@ -1,0 +1,2 @@
+// The caller fills exactly len bytes and never writes to the result again.
+extern "C" function nx_string_storage(len: u64): u64;

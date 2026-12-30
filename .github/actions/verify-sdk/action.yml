@@ -74,6 +74,7 @@ runs:
         python3 -B compiler/scripts/bootstrap/test-analysis-structure.py
         python3 -B compiler/scripts/bootstrap/test-generation.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-strings.py "$sdk"
+        mise exec -- python3 -B compiler/scripts/bootstrap/test-decimal.py "$sdk" --track
         python3 -B compiler/scripts/bootstrap/test-integer-structure.py
         python3 -B compiler/scripts/bootstrap/test-integer-literals.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-layout-structure.py

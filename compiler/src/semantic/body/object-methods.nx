@@ -72,6 +72,12 @@ class ObjectMethods {
       return this.reject(graph, file, 0, "invalid native bindings");
     }
     if (this.jsonReader(graph, signatures, cache, values) == false) { return false; }
+    let digits = graph.completedInput("@naxus/math/DecimalDigits");
+    if (digits >= 0) {
+      let decimalOwner = "Object:" + graph.symbol(digits, "DecimalDigits");
+      let decimalMembers = new List<Member> {};
+      if (this.readMethods(graph, signatures, cache, digits, decimalOwner, decimalMembers, values, -1, true) == false) { return false; }
+    }
     // Template children have no constructor edge from their parent. Check
     // each component body with a separate member table and shared signatures.
     for (let i = 0; i < graph.componentCount(); i = i + 1) {

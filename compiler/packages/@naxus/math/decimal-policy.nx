@@ -1,0 +1,55 @@
+// Decimal syntax and rounding belong to the library. The numeric IDs are
+// private to the checked decimal calls. Zero requests exact division.
+object DecimalPolicy {
+  private limit: int;
+
+  rounding(name: string): string {
+    if (name == "HalfUp") { return "1"; }
+    if (name == "HalfEven") { return "2"; }
+    if (name == "Down") { return "3"; }
+    if (name == "Up") { return "4"; }
+    if (name == "Floor") { return "5"; }
+    if (name == "Ceiling") { return "6"; }
+    if (name == "HalfDown") { return "7"; }
+    return "";
+  }
+
+  // An empty result denotes an invalid spelling. Never accept exponents,
+  // locale separators, whitespace or a point without digits on both sides.
+  normalize(text: string): string {
+    let end = this.limit;
+    if (end == 0) { return ""; }
+    let first = text.codePointAt(0);
+    let start = 0;
+    if (first == 45) { start = 1; }
+    if (first == 43) { start = 1; }
+    if (start == end) { return ""; }
+    let point = end;
+    let begin = end;
+    let limit = 0;
+    for (let i = start; i < end; i = i + 1) {
+      let c = text.codePointAt(i);
+      if (c == 46) {
+        if (point != end) { return ""; }
+        if (i == start) { return ""; }
+        if (i + 1 == end) { return ""; }
+        point = i;
+      } else {
+        if (c < 48) { return ""; }
+        if (c > 57) { return ""; }
+        if (c != 48) {
+          if (begin == end) { begin = i; }
+          limit = i + 1;
+        }
+      }
+    }
+    if (begin == end) { return "0"; }
+    if (begin > point) { begin = point - 1; }
+    if (limit < point) { limit = point; }
+    if (first == 45) {
+      if (begin == 1) { return text.substring(0, limit); }
+      return "-" + text.substring(begin, limit);
+    }
+    return text.substring(begin, limit);
+  }
+}

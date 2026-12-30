@@ -73,6 +73,7 @@ struct JsonMember {
     NaxusJsonValue value;
 };
 
+#ifndef NX_JSON_DECIMAL_ONLY
 static const char *skip_ws(const char *p) {
     while ((unsigned char)*p < 128 && nx_json_space[(unsigned char)*p]) {
         p++;
@@ -405,6 +406,12 @@ int naxus_json_value_kind(const NaxusJsonValue *v) {
     return (int)v->kind;
 }
 
+#endif
+
+// In the development SDK these three functions are a separate archive
+// member. Reading integer tokens alone must not link decimal arithmetic.
+#ifndef NX_SPLIT_DECIMAL
+extern void naxus_string_free(NaxusString *s);
 extern NaxusString *naxus_decimal_parse(const NaxusString *s);
 
 NaxusString *naxus_json_decimal(const NaxusJsonValue *v) {
@@ -420,7 +427,7 @@ int naxus_json_fill_list_decimal(const NaxusJsonValue *arr, void *list) {
         NaxusString *val = naxus_json_decimal(&arr->as.arr.values[i]);
         if (!val) return -1;
         int ok = naxus_list_string_push_cstr(list,val->data);
-        free(val);
+        naxus_string_free(val);
         if (!ok) return -1;
     }
     return 0;
@@ -434,12 +441,15 @@ int naxus_json_fill_map_decimal(const NaxusJsonValue *obj, void *map) {
         NaxusString *val = naxus_json_decimal(&obj->as.obj.members[i].value);
         if (!val) return -1;
         double status = naxus_map_set_string(map,&key,val);
-        free(val);
+        naxus_string_free(val);
         if (status != 0.0) return -1;
     }
     return 0;
 }
 
+#endif
+
+#ifndef NX_JSON_DECIMAL_ONLY
 // Borrow the complete ASCII token held by the tree. The caller checks
 // the JSON tag and must finish reading before naxus_json_free.
 const char *naxus_json_number_token(const NaxusJsonValue *v) {
@@ -729,3 +739,4 @@ NaxusString *naxus_json_quote(const NaxusString *s) {
     write_byte(&w, 0);
     return naxus_string_from_owned_cstr(w.data);
 }
+#endif

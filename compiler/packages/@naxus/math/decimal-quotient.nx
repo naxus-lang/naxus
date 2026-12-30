@@ -1,0 +1,5 @@
+// A failed division has no decimal value. In particular, "0" is a success.
+struct DecimalQuotient {
+  value: string;
+  code: int;
+}

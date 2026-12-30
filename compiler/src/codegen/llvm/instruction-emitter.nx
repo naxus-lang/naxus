@@ -406,7 +406,8 @@ class InstructionEmitter {
       return wide + check + view + "%ptr" + id + " = insertvalue { ptr, i64 } zeroinitializer, ptr %first" + id + ", 0 " + assign + "insertvalue { ptr, i64 } %ptr" + id + ", i64 %count" + id + ", 1 ";
     }
     if (op.startsWith("decimal compare:")) {
-      let cmp = "%cmp" + id + " = call i32 @naxus_decimal_cmp(ptr " + a + ", ptr " + operands[v.right] + ") ";
+      let cmp = "%cmp" + id + " = call i32 @naxus_decimal_try_cmp(ptr " + a + ", ptr " + operands[v.right] + ") ";
+      cmp = cmp + "%ok" + id + " = icmp ne i32 %cmp" + id + ", -2147483648" + this.cleanup.guard(id, "oom");
       return cmp + assign + "icmp " + op.substring(16, op.length()) + " i32 %cmp" + id + ", 0 ";
     }
     if (op.startsWith("dec:")) { return this.services.decimal(values, operands, v, index, id, name, op, a, assign); }

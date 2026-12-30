@@ -47,6 +47,12 @@ def snapshot(work):
                 target = sdk / file.relative_to(ROOT)
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(file, target)
+    # Record the checked sources of the private archive member alongside
+    # the SDK inputs. Do not install raw address operations as a public package.
+    shutil.copytree(ROOT / "standard/decimal", work / "standard/decimal")
+    (work / "standard/list").mkdir()
+    for name in ("memory-ffi.nx", "raw-memory.c"):
+        shutil.copyfile(ROOT / "standard/list" / name, work / "standard/list" / name)
     return sdk
 
 

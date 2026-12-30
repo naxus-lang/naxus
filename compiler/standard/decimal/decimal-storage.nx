@@ -1,0 +1,422 @@
+import { DecimalRounding } from './decimal-rounding.nx';
+import { nx_load_word, nx_load_byte, nx_store_byte, nx_zero_bytes, nx_release_bytes,
+  nx_move_bytes, nx_copy_bytes, nx_realloc_bytes } from './memory-ffi.nx';
+import { nx_string_storage } from './output-ffi.nx';
+
+// Private LP64 specialization. Borrow canonical input spans and allocate
+// the final immutable result exactly once. The native adapter converts the
+// reserved results 1..4 to domain errors. Zero is allocation failure.
+class DecimalStorage {
+  constructor(private rounding: DecimalRounding) {}
+
+  data(s: u64): u64 { return nx_load_word(s); }
+  length(s: u64): u64 { return nx_load_word(s + u64(8)); }
+
+  zero(): u64 {
+    let out = nx_string_storage(u64(1));
+    if (out != u64(0)) { nx_store_byte(this.data(out), u64(48)); }
+    return out;
+  }
+
+  // Work backwards from the units digit. Negating the unsigned magnitude
+  // also handles the most negative signed input.
+  integer(bits: u64, signed: u64): u64 {
+    let negative = false;
+    let x = bits;
+    let n = u64(1);
+    if (signed != u64(0)) {
+      if (bits > u64(9223372036854775807)) {
+        x = u64(0) - bits;
+        negative = true;
+        n = n + u64(1);
+      }
+    }
+    for (let t = x; t >= u64(10); t = t / u64(10)) { n = n + u64(1); }
+    let out = nx_string_storage(n);
+    if (out == u64(0)) { return out; }
+    let start = this.data(out);
+    let i = start + n - u64(1);
+    for (; x >= u64(10); i = i - u64(1)) {
+      nx_store_byte(i, u64(48) + x % u64(10));
+      x = x / u64(10);
+    }
+    nx_store_byte(i, u64(48) + x);
+    if (negative) { nx_store_byte(start, u64(45)); }
+    return out;
+  }
+
+  parse(s: u64): u64 {
+    if (s == u64(0)) { return u64(3); }
+    let p = this.data(s);
+    let end = p + this.length(s);
+    if (p == end) { return u64(3); }
+    if (p == u64(0)) { return u64(3); }
+    let sign = u64(0);
+    let first = nx_load_byte(p);
+    if (first == u64(45)) { sign = u64(1); p = p + u64(1); }
+    if (first == u64(43)) { p = p + u64(1); }
+    if (p == end) { return u64(3); }
+    let point = end;
+    let begin = end;
+    let last = p;
+    for (let i = p; i < end; i = i + u64(1)) {
+      let c = nx_load_byte(i);
+      if (c == u64(46)) {
+        if (point != end) { return u64(3); }
+        if (i == p) { return u64(3); }
+        if (i + u64(1) == end) { return u64(3); }
+        point = i;
+      } else {
+        if (c < u64(48)) { return u64(3); }
+        if (c > u64(57)) { return u64(3); }
+        if (c != u64(48)) {
+          if (begin == end) { begin = i; }
+          last = i + u64(1);
+        }
+      }
+    }
+    if (begin == end) { return this.zero(); }
+    if (begin > point) { begin = point - u64(1); }
+    if (last < point) { last = point; }
+    let out = nx_string_storage(last - begin + sign);
+    if (out != u64(0)) {
+      let dest = this.data(out);
+      if (sign != u64(0)) { nx_store_byte(dest, u64(45)); }
+      nx_copy_bytes(dest + sign, begin, last - begin);
+    }
+    return out;
+  }
+
+  scale(p: u64, n: u64): u64 {
+    for (let i = n; i > u64(0); i = i - u64(1)) {
+      if (nx_load_byte(p + i - u64(1)) == u64(46)) { return n - i; }
+    }
+    return u64(0);
+  }
+
+  compare(a: u64, b: u64): int {
+    let x = this.data(a);
+    let y = this.data(b);
+    let at = this.length(a);
+    let bt = this.length(b);
+    let negative = nx_load_byte(x) == u64(45);
+    if (negative != (nx_load_byte(y) == u64(45))) {
+      if (negative) { return -1; }
+      return 1;
+    }
+    let sign = 1;
+    if (negative) { sign = -1; }
+    let i = u64(0);
+    let order = 0;
+    for (; i < at; i = i + u64(1)) {
+      let ca = nx_load_byte(x + i);
+      if (i == bt) {
+        if (ca != u64(46)) { return sign; }
+        if (order == 0) { return sign; }
+        return order;
+      }
+      let cb = nx_load_byte(y + i);
+      if (ca == u64(46)) {
+        if (cb != u64(46)) { return 0 - sign; }
+        if (order != 0) { return order; }
+        for (let k = i + u64(1); k < at; k = k + u64(1)) {
+          if (k == bt) { return sign; }
+          if (nx_load_byte(x + k) > nx_load_byte(y + k)) { return sign; }
+          if (nx_load_byte(x + k) < nx_load_byte(y + k)) { return 0 - sign; }
+        }
+        if (at == bt) { return 0; }
+        return 0 - sign;
+      }
+      if (cb == u64(46)) { return sign; }
+      if (order == 0) {
+        if (ca > cb) { order = sign; }
+        if (ca < cb) { order = 0 - sign; }
+      }
+    }
+    if (i == bt) { return order; }
+    if (nx_load_byte(y + i) != u64(46)) { return 0 - sign; }
+    if (order == 0) { return 0 - sign; }
+    return order;
+  }
+
+  // The workspace is zero-filled. Coefficients grow toward higher
+  // addresses, with pad zero positions below the least significant digit.
+  unpack(p: u64, n: u64, dst: u64, pad: u64): u64 {
+    let used = pad;
+    for (let i = n; i > u64(0); i = i - u64(1)) {
+      let c = nx_load_byte(p + i - u64(1));
+      if (c >= u64(48)) {
+        nx_store_byte(dst + used, c - u64(48));
+        used = used + u64(1);
+      }
+    }
+    return this.trim(dst, used);
+  }
+
+  trim(p: u64, n: u64): u64 {
+    let used = n;
+    for (; used > u64(0); used = used - u64(1)) {
+      if (nx_load_byte(p + used - u64(1)) != u64(0)) { return used; }
+    }
+    return u64(0);
+  }
+
+  format(p: u64, n: u64, scale: u64, negative: boolean): u64 {
+    let end = this.trim(p, n);
+    if (end == u64(0)) { return this.zero(); }
+    let start = u64(0);
+    let skip = scale;
+    for (; start < skip; ) {
+      if (nx_load_byte(p + start) != u64(0)) { skip = start; }
+      else { start = start + u64(1); }
+    }
+    let i = end;
+    if (end <= scale) { i = scale + u64(1); }
+    let width = i - start;
+    if (negative) { width = width + u64(1); }
+    if (start < scale) { width = width + u64(1); }
+    let out = nx_string_storage(width);
+    if (out == u64(0)) { return out; }
+    let dest = this.data(out);
+    if (negative) { nx_store_byte(dest, u64(45)); dest = dest + u64(1); }
+    for (; i > start; i = i - u64(1)) {
+      if (i == scale) { nx_store_byte(dest, u64(46)); dest = dest + u64(1); }
+      let c = u64(48);
+      if (i <= end) { c = c + nx_load_byte(p + i - u64(1)); }
+      nx_store_byte(dest, c);
+      dest = dest + u64(1);
+    }
+    return out;
+  }
+
+  less(x: u64, n: u64, y: u64, m: u64): boolean {
+    if (n != m) { return n < m; }
+    for (let i = n; i > u64(0); i = i - u64(1)) {
+      let a = nx_load_byte(x + i - u64(1));
+      let b = nx_load_byte(y + i - u64(1));
+      if (a != b) { return a < b; }
+    }
+    return false;
+  }
+
+  subtract(x: u64, n: u64, y: u64, m: u64): void {
+    let borrow = u64(0);
+    for (let i = u64(0); i < n; i = i + u64(1)) {
+      let v = nx_load_byte(x + i) + u64(10) - borrow;
+      if (i < m) { v = v - nx_load_byte(y + i); }
+      borrow = u64(0);
+      if (v < u64(10)) { borrow = u64(1); }
+      else { v = v - u64(10); }
+      nx_store_byte(x + i, v);
+    }
+  }
+
+  sum(x: u64, n: u64, y: u64, m: u64, scale: u64, neg: boolean, other: boolean): u64 {
+    if (neg != other) {
+      if (this.less(x, n, y, m)) {
+        this.subtract(y, m, x, n);
+        return this.format(y, m, scale, other);
+      }
+      this.subtract(x, n, y, m);
+      return this.format(x, n, scale, neg);
+    }
+    let used = n;
+    if (m > n) { used = m; }
+    let carry = u64(0);
+    // Both slices have max(n,m)+1 bytes, including a spare high byte.
+    for (let i = u64(0); i < used; i = i + u64(1)) {
+      let v = nx_load_byte(x + i) + nx_load_byte(y + i) + carry;
+      carry = u64(0);
+      if (v >= u64(10)) { v = v - u64(10); carry = u64(1); }
+      nx_store_byte(x + i, v);
+    }
+    nx_store_byte(x + used, carry);
+    return this.format(x, used + carry, scale, neg);
+  }
+
+  product(x: u64, n: u64, y: u64, m: u64, dest: u64, scale: u64, negative: boolean): u64 {
+    for (let i = u64(0); i < n; i = i + u64(1)) {
+      let carry = u64(0);
+      let unit = nx_load_byte(x + i);
+      for (let j = u64(0); j < m; j = j + u64(1)) {
+        let at = dest + i + j;
+        let v = unit * nx_load_byte(y + j) + nx_load_byte(at) + carry;
+        nx_store_byte(at, v % u64(10));
+        carry = v / u64(10);
+      }
+      nx_store_byte(dest + i + m, carry);
+    }
+    return this.format(dest, n + m, scale, negative);
+  }
+
+  // The previous remainder is less than the divisor. Bring down one
+  // digit, subtract at most nine times, leave the remainder in place.
+  next(rem: u64, y: u64, m: u64, digit: u64): u64 {
+    if (m == u64(1)) {
+      let combined = nx_load_byte(rem) * u64(10) + digit;
+      let unit = nx_load_byte(y);
+      nx_store_byte(rem, combined % unit);
+      return combined / unit;
+    }
+    nx_move_bytes(rem + u64(1), rem, m);
+    nx_store_byte(rem, digit);
+    let d = u64(0);
+    let n = this.trim(rem, m + u64(1));
+    for (; this.less(rem, n, y, m) == false; ) {
+      this.subtract(rem, n, y, m);
+      n = this.trim(rem, n);
+      d = d + u64(1);
+    }
+    return d;
+  }
+
+  divide(x: u64, n: u64, y: u64, m: u64, rem: u64, negative: boolean, places: u64, mode: u64): u64 {
+    if (m == u64(0)) { return u64(1); }
+    if (places > u64(2147483647)) { return u64(4); }
+    if (n == u64(0)) { return this.zero(); }
+    // A finite reduced denominator has only powers of two and five.
+    // Each exponent is below 4m. Do not preallocate an arbitrary precision
+    // requested by the caller when the expansion may end after a few digits.
+    let bound = m * u64(4);
+    let limit = bound;
+    if (mode != u64(0)) { limit = places; }
+    let reserved = limit;
+    if (reserved > bound) { reserved = bound; }
+    let q = nx_zero_bytes(u64(0), n + reserved + u64(1));
+    if (q == u64(0)) { return q; }
+    for (let i = n; i > u64(0); i = i - u64(1)) {
+      nx_store_byte(q + n - i, this.next(rem, y, m, nx_load_byte(x + i - u64(1))));
+    }
+    let count = u64(0);
+    let tail = this.trim(rem, m) > u64(0);
+    for (; count < limit; ) {
+      if (tail == false) { limit = count; }
+      else {
+        if (count == reserved) {
+          let expanded = nx_realloc_bytes(q, n + limit + u64(1));
+          if (expanded == u64(0)) { nx_release_bytes(u64(0), q); return u64(0); }
+          q = expanded;
+        }
+        nx_store_byte(q + n + count, this.next(rem, y, m, u64(0)));
+        count = count + u64(1);
+        tail = this.trim(rem, m) > u64(0);
+      }
+    }
+    let used = n + count;
+    let carry = u64(0);
+    if (tail) {
+      if (mode == u64(0)) { nx_release_bytes(u64(0), q); return u64(2); }
+      let odd = nx_load_byte(q + used - u64(1)) % u64(2) != u64(0);
+      let guard = this.next(rem, y, m, u64(0));
+      if (this.rounding.increment(int(mode), negative, odd, int(guard), this.trim(rem, m) > u64(0))) {
+        carry = u64(1);
+      }
+    }
+    for (let k = u64(0); k < used / u64(2); k = k + u64(1)) {
+      let at = q + used - k - u64(1);
+      let tmp = nx_load_byte(at);
+      nx_store_byte(at, nx_load_byte(q + k));
+      nx_store_byte(q + k, tmp);
+    }
+    let out = this.finish(q, used, count, negative, carry);
+    nx_release_bytes(u64(0), q);
+    return out;
+  }
+
+  finish(q: u64, size: u64, scale: u64, negative: boolean, increment: u64): u64 {
+    let used = size;
+    let carry = increment;
+    for (let j = u64(0); carry != u64(0); j = j + u64(1)) {
+      if (j == used) {
+        nx_store_byte(q + j, u64(1));
+        used = used + u64(1);
+        carry = u64(0);
+      } else {
+        let v = nx_load_byte(q + j) + u64(1);
+        if (v == u64(10)) { nx_store_byte(q + j, u64(0)); }
+        else { nx_store_byte(q + j, v); carry = u64(0); }
+      }
+    }
+    return this.format(q, used, scale, negative);
+  }
+
+  // Round is division by one. The canonical fractional part always
+  // ends in a nonzero digit, so any discarded suffix is significant.
+  round(left: u64, na: u64, scale: u64, places: u64, mode: u64): u64 {
+    if (places > u64(2147483647)) { return u64(4); }
+    let x = nx_zero_bytes(u64(0), na + u64(1));
+    if (x == u64(0)) { return x; }
+    let n = this.unpack(left, na, x, u64(0));
+    let negative = nx_load_byte(left) == u64(45);
+    let skip = u64(0);
+    let carry = u64(0);
+    if (mode != u64(0)) {
+      if (places < scale) {
+        skip = scale - places;
+        let odd = nx_load_byte(x + skip) % u64(2) != u64(0);
+        let guard = nx_load_byte(x + skip - u64(1));
+        if (this.rounding.increment(int(mode), negative, odd, int(guard), skip > u64(1))) {
+          carry = u64(1);
+        }
+      }
+    }
+    let kept = u64(0);
+    if (n > skip) { kept = n - skip; }
+    let out = this.finish(x + skip, kept, scale - skip, negative, carry);
+    nx_release_bytes(u64(0), x);
+    return out;
+  }
+
+  calculate(op: u64, a: u64, b: u64, places: u64, mode: u64): u64 {
+    let left = this.data(a);
+    let right = this.data(b);
+    let na = this.length(a);
+    let nb = this.length(b);
+    // Bound all workspace offsets and the 4m precision limit, including
+    // the spare carry byte. No fixed digit count or machine coefficient.
+    if (na > u64(-1) / u64(32)) { return u64(0); }
+    if (nb > u64(-1) / u64(32)) { return u64(0); }
+    let sa = this.scale(left, na);
+    if (op == u64(47)) {
+      if (nb == u64(1)) {
+        if (nx_load_byte(right) == u64(48)) { return u64(1); }
+        if (nx_load_byte(right) == u64(49)) { return this.round(left, na, sa, places, mode); }
+      }
+    }
+    let sb = this.scale(right, nb);
+    let scale = sa;
+    if (sb > sa) { scale = sb; }
+    let shiftA = scale - sa;
+    let shiftB = scale - sb;
+    if (op == u64(42)) { shiftA = u64(0); shiftB = u64(0); }
+    let width = na + shiftA;
+    let rightWidth = nb + shiftB;
+    let capacity = u64(0);
+    if (op == u64(42)) { capacity = (na + nb) * u64(2); }
+    else {
+      if (op == u64(47)) { capacity = width + rightWidth * u64(2) + u64(1); }
+      else {
+        if (rightWidth > width) { width = rightWidth; }
+        width = width + u64(1);
+        capacity = width * u64(2);
+      }
+    }
+    let x = nx_zero_bytes(u64(0), capacity);
+    if (x == u64(0)) { return x; }
+    let y = x + width;
+    let n = this.unpack(left, na, x, shiftA);
+    let m = this.unpack(right, nb, y, shiftB);
+    let neg = nx_load_byte(left) == u64(45);
+    let other = nx_load_byte(right) == u64(45);
+    let result = u64(0);
+    if (op == u64(47)) {
+      result = this.divide(x, n, y, m, y + rightWidth, neg != other, places, mode);
+    } else {
+      if (op == u64(42)) {
+        result = this.product(x, n, y, m, y + rightWidth, sa + sb, neg != other);
+      } else { result = this.sum(x, n, y, m, scale, neg, other != (op == u64(45))); }
+    }
+    nx_release_bytes(u64(0), x);
+    return result;
+  }
+}

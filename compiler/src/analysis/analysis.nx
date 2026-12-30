@@ -1,3 +1,4 @@
+import { TokenKind } from '../syntax/lexer/token-kind.nx';
 import { NodeKind } from '../syntax/ast/node-kind.nx';
 import { CheckedBodies } from '../semantic/body/checked-bodies.nx';
 import { SyntaxImage } from '../project/syntax-image.nx';
@@ -28,7 +29,17 @@ class Analysis {
     if (graph.resolved() == false) { return true; }
     // Load the intrinsic's implementation through the ordinary SDK loader
     // before fingerprinting. It is not an import into the user's scope.
-    if (this.jsonReader(graph, this.config.javascript(options))) {
+    let js = this.config.javascript(options);
+    if (js) {
+      if (this.decimalLibrary(graph)) {
+        let math = this.targets.official(packages, "@naxus/math", options);
+        if (math.startsWith("NX26")) { console.log(math); return false; }
+        let digits = this.loader.load(graph, math + "/decimal-digits.nx", packages, 0, options, syntax, image, false, -1, 0, masks);
+        if (digits < 0) { return false; }
+        graph.rememberInput("@naxus/math/DecimalDigits", digits);
+      }
+    }
+    if (this.jsonReader(graph, js)) {
       let base = this.targets.official(packages, "@naxus/json", options);
       if (base.startsWith("NX26")) { console.log(base); return false; }
       let reader = this.loader.load(graph, base + "/json-integer.nx", packages, 0, options, syntax, image, false, -1, 0, masks);
@@ -36,6 +47,27 @@ class Analysis {
       graph.rememberInput("@naxus/json/JsonInteger", reader);
     }
     return true;
+  }
+
+  // A decimal literal or type can introduce operators without a conversion
+  // call. Exclude ordinary method names such as numbers.decimal(index).
+  decimalLibrary(g: SourceGraph): boolean {
+    for (let f = 0; f < g.size(); f = f + 1) {
+      let count = g.tokenCount(f);
+      for (let i = 0; i < count; i = i + 1) {
+        let t = g.tokenAt(f, i);
+        if (t.kind == TokenKind.Decimal) { return true; }
+        if (t.kind == TokenKind.Identifier) {
+          if (t.end - t.start == 7) {
+            if (g.spelling(f, t) == "decimal") {
+              if (i == 0) { return true; }
+              if (g.tokenAt(f, i - 1).kind != TokenKind.Dot) { return true; }
+            }
+          }
+        }
+      }
+    }
+    return false;
   }
 
   jsonReader(g: SourceGraph, js: boolean): boolean {

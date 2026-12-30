@@ -1,8 +1,10 @@
+import { DecimalRounding } from '@naxus/math/decimal-rounding';
+import { IntegerLiteral } from '../../semantic/types/integer-literal.nx';
 import { TextCodecs } from '../../ir/text-codecs.nx';
 import { CheckedValue } from '../../ir/checked-value.nx';
 
 class RuntimeDeclarations {
-  constructor(private codecs: TextCodecs) {}
+  constructor(private rounding: DecimalRounding, private codecs: TextCodecs) {}
 
   codecRuntime(values: List<CheckedValue>): string {
     let mask = 0;
@@ -67,6 +69,8 @@ class RuntimeDeclarations {
   // rounding, including for negative values. Preserve the full runtime
   // path when a carry or removal of trailing zeros would be necessary.
   decimalHalfUp(): string {
+    let numbers = new IntegerLiteral { text: "" };
+    let threshold = numbers.decimal(48 + this.rounding.half());
     let code = "declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1 immarg) ";
     code = code + "define internal ptr @nx.decimal.halfup(ptr %input, ptr %one, i64 %places, ptr %status) { entry: ";
     code = code + "%size = getelementptr { ptr, i64 }, ptr %input, i32 0, i32 1 %len = load i64, ptr %size %data = load ptr, ptr %input ";
@@ -75,7 +79,7 @@ class RuntimeDeclarations {
     code = code + "read: %addr = getelementptr i8, ptr %data, i64 %i %c = load i8, ptr %addr %dot = icmp eq i8 %c, 46 %next = add i64 %i, 1 br i1 %dot, label %fraction, label %scan ";
     code = code + "fraction: %scale = sub i64 %len, %next %keep = icmp uge i64 %places, %scale br i1 %keep, label %same, label %round ";
     code = code + "same: %dup = call ptr @naxus_string_dup(ptr %input) ret ptr %dup ";
-    code = code + "round: %cut = add i64 %next, %places %last = sub i64 %cut, 1 %at = getelementptr i8, ptr %data, i64 %cut %first = load i8, ptr %at %up = icmp uge i8 %first, 53 ";
+    code = code + "round: %cut = add i64 %next, %places %last = sub i64 %cut, 1 %at = getelementptr i8, ptr %data, i64 %cut %first = load i8, ptr %at %up = icmp uge i8 %first, " + threshold + " ";
     code = code + "%tail = getelementptr i8, ptr %data, i64 %last %digit = load i8, ptr %tail %inc = zext i1 %up to i8 %new = add i8 %digit, %inc ";
     code = code + "%zero = icmp eq i8 %new, 48 %carry = icmp ugt i8 %new, 57 %fallback = or i1 %zero, %carry br i1 %fallback, label %slow, label %copy ";
     code = code + "copy: %buf = alloca [64 x i8] call void @llvm.memcpy.p0.p0.i64(ptr %buf, ptr %data, i64 %last, i1 false) %slot = getelementptr i8, ptr %buf, i64 %last store i8 %new, ptr %slot ";

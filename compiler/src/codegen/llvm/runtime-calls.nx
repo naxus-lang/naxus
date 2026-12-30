@@ -131,14 +131,14 @@ class RuntimeCalls {
 
   decimal(values: List<CheckedValue>, operands: List<string>, v: CheckedValue, index: int, id: string, name: string, op: string, a: string, assign: string): string {
     let call = "";
-    if (op == "dec:parse") { call = "store i32 3, ptr %status" + id + " " + assign + "call ptr @naxus_decimal_parse(ptr " + a + ") "; }
+    if (op == "dec:parse") { call = assign + "call ptr @naxus_decimal_read(ptr " + a + ", ptr %status" + id + ") "; }
     if (op == "dec:int") {
       let value = a;
       if (values[v.left].typeName == "int") {
         value = "%dec." + id;
         call = this.format.widen(value, a);
       }
-      call = call + "store i32 4, ptr %status" + id + " " + assign + "call ptr @nx.decimal.integer(i64 " + value + ") ";
+      call = call + "store i32 0, ptr %status" + id + " " + assign + "call ptr @nx.decimal.integer(i64 " + value + ") ";
     }
     if (call == "") {
       let code = op.substring(4, op.length());
@@ -153,10 +153,10 @@ class RuntimeCalls {
         digits = "%digits." + id;
         setup = this.format.widen(digits, operands[values[v.right].right]);
       }
-      call = setup + "store i32 4, ptr %status" + id + " " + assign + "call ptr @naxus_decimal_calc(i32 " + code + ", ptr " + a + ", ptr " + divisor + ", i64 " + digits + ", i32 " + mode + ", ptr %status" + id + ") ";
+      call = setup + assign + "call ptr @naxus_decimal_calc(i32 " + code + ", ptr " + a + ", ptr " + divisor + ", i64 " + digits + ", i32 " + mode + ", ptr %status" + id + ") ";
       if (op == "dec:round1") {
         if (values[values[v.right].left].op == "literal:1") {
-          call = setup + "store i32 4, ptr %status" + id + " " + assign + "call ptr @nx.decimal.halfup(ptr " + a + ", ptr " + divisor + ", i64 " + digits + ", ptr %status" + id + ") ";
+          call = setup + "store i32 0, ptr %status" + id + " " + assign + "call ptr @nx.decimal.halfup(ptr " + a + ", ptr " + divisor + ", i64 " + digits + ", ptr %status" + id + ") ";
         }
       }
     }
@@ -165,7 +165,9 @@ class RuntimeCalls {
       if (values[j].op == "catch:DecimalError") { tag = j + 1; }
     }
     call = call + "%ok" + id + " = icmp ne ptr " + name + ", null br i1 %ok" + id + ", label %next" + id + ", label %bad" + id + " bad" + id + ": ";
-    call = call + "%error" + id + " = load i32, ptr %status" + id + " %reason" + id + " = zext i32 %error" + id + " to i64 %offset" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 2 store i64 %reason" + id + ", ptr %offset" + id + " ";
+    // Only domain errors reach the interceptor. Null without a code is OOM.
+    call = call + "%error" + id + " = load i32, ptr %status" + id + " %noMemory" + id + " = icmp eq i32 %error" + id + ", 0 br i1 %noMemory" + id + ", label %oom, label %domain" + id + " domain" + id + ": ";
+    call = call + "%reason" + id + " = zext i32 %error" + id + " to i64 %offset" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 2 store i64 %reason" + id + ", ptr %offset" + id + " ";
     call = call + "%tag" + id + " = getelementptr { i1, ptr, i64, i32, i1 }, ptr %failed, i32 0, i32 3 store i32 " + this.format.id(tag) + ", ptr %tag" + id + " store i1 true, ptr %failed br label %propagate next" + id + ": ";
     return call + this.cleanup.replaceString("%saved" + id, name);
   }

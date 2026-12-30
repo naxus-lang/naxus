@@ -538,6 +538,7 @@ def check_app_lowering(binary, tmp):
     } }""")
     ir = execute(binary, main, tmp, "canonical", 0, "0\n120.03\n", rt)
     assert "call ptr @naxus_decimal_parse" not in ir
+    assert "call ptr @naxus_decimal_read" not in ir
 
 
 def check_value_lowering(binary, tmp):

@@ -1,3 +1,4 @@
+import { DecimalPolicy } from '@naxus/math/decimal-policy';
 import { BodySyntax } from '../body-syntax.nx';
 import { BodyOperators } from '../body-operators.nx';
 import { Node } from '../../../syntax/ast/node.nx';
@@ -10,14 +11,8 @@ object DecimalCall {
   private divisor: int;
 
   rounding(name: string): string {
-    if (name == "HalfUp") { return "1"; }
-    if (name == "HalfEven") { return "2"; }
-    if (name == "Down") { return "3"; }
-    if (name == "Up") { return "4"; }
-    if (name == "Floor") { return "5"; }
-    if (name == "Ceiling") { return "6"; }
-    if (name == "HalfDown") { return "7"; }
-    return "";
+    let policy = new DecimalPolicy { limit: name.length() };
+    return policy.rounding(name);
   }
 
   // A round call uses an implicit divisor. Validate the entire shape first.
@@ -55,6 +50,9 @@ object DecimalCall {
   finish(target: int, divisor: int, scale: int, nodes: List<Node>, syntax: BodySyntax, ops: BodyOperators, out: List<CheckedValue>): int {
     if (ops.requireType(scale, "int", nodes, syntax, out) == false) { return -1; }
     if (out[scale].typeName != "int") { return syntax.fail(nodes, this.index, "expected integer scale"); }
+    if (out[scale].left == -3) {
+      if (out[scale].op.startsWith("-")) { return syntax.fail(nodes, this.index, "negative decimal scale"); }
+    }
     let args = ops.emit(out, "void", "range", divisor, scale);
     return ops.emit(out, "decimal", "dec:round" + this.mode, target, args);
   }

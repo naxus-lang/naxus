@@ -460,7 +460,13 @@ NaxusString *naxus_string_concat(const NaxusString *a, const NaxusString *b) {
 }
 
 #ifndef NX_CORE_ONLY
+// Private storage for builders that know the final length. Fill the bytes
+// before publishing the immutable string. Normal string drop applies.
+uintptr_t nx_string_storage(size_t len) { return (uintptr_t)allocate_string(len); }
+
+#ifndef NX_SPLIT_DECIMAL
 #include "naxus_decimal.h"
+#endif
 #endif
 
 // C ABI conversions. Owned strings and literal storage have a trailing zero.

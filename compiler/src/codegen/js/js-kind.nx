@@ -3,6 +3,8 @@ enum JsKind {
   Invalid;
   Metadata;
   Literal;
+  Decimal;
+  DecimalHandler;
   Variant;
   EventType;
   Extract;

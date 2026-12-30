@@ -1,8 +1,10 @@
-// Included by naxus_rt.c. The external representation is an immutable,
+// Compatibility for standalone compilation without the development archive.
+// The external representation is an immutable,
 // canonical base-ten string. The same copy/drop ABI works for collections.
 #include <limits.h>
 #include <stdint.h>
 
+#ifndef NX_DECIMAL_MEMBER
 typedef struct {
     unsigned char *digits; // little endian coefficient, one digit per byte
     size_t n, scale;
@@ -10,15 +12,11 @@ typedef struct {
 } NxDec;
 
 static size_t dec_size(size_t a, size_t b) {
-    if (a > SIZE_MAX - b)
-        abort();
-    return a + b;
+    return a > SIZE_MAX - b ? SIZE_MAX : a + b;
 }
 
 static NxDec dec_new(size_t cap) {
     NxDec a = {calloc(cap, 1), 1, 0, 0};
-    if (!a.digits)
-        abort();
     return a;
 }
 
@@ -29,7 +27,7 @@ static void dec_trim(NxDec *a) {
 
 static int dec_zero(NxDec a) { return a.n == 1 && a.digits[0] == 0; }
 
-// Reject non-decimal strings before any arithmetic. No strtod or binary float.
+// Return 1 for success, 0 for malformed input and -1 for allocation failure.
 static int dec_read(const NaxusString *s, NxDec *a) {
     if (!s || !s->len || !s->data)
         return 0;
@@ -45,6 +43,8 @@ static int dec_read(const NaxusString *s, NxDec *a) {
             return 0;
     }
     *a = dec_new(s->len);
+    if (!a->digits)
+        return -1;
     a->scale = scale;
     a->n = 0;
     for (size_t i = s->len; i > start; --i) {
@@ -59,16 +59,17 @@ static int dec_read(const NaxusString *s, NxDec *a) {
 static NaxusString *dec_text(NxDec a) {
     dec_trim(&a);
     if (dec_zero(a))
-        return copy_string("0", 1);
+        return naxus_string_from_cstr("0");
     while (a.scale && !a.digits[0]) {
         ++a.digits;
         --a.scale;
         --a.n;
     }
     size_t n = a.n > a.scale ? a.n : dec_size(a.scale, 1);
-    char *buf = malloc(dec_size(n, 2));
-    if (!buf)
-        abort();
+    NaxusString *out = (NaxusString *)nx_string_storage(dec_size(n, (size_t)a.negative + (a.scale != 0)));
+    if (!out)
+        return NULL;
+    char *buf = (char *)out->data;
     size_t len = 0;
     if (a.negative)
         buf[len++] = '-';
@@ -77,19 +78,26 @@ static NaxusString *dec_text(NxDec a) {
             buf[len++] = '.';
         buf[len++] = i <= a.n ? '0' + a.digits[i - 1] : '0';
     }
-    NaxusString *result = copy_string(buf, len);
-    free(buf);
-    return result;
+    return out;
 }
 
-NaxusString *naxus_decimal_parse(const NaxusString *s) {
+// Null with no decimal error propagates the ordinary allocation failure.
+NaxusString *naxus_decimal_read(const NaxusString *s, int *error) {
     NxDec a;
-    if (!dec_read(s, &a))
+    int state = dec_read(s, &a);
+    *error = state == 0 ? 3 : 0;
+    if (state != 1)
         return NULL;
     NaxusString *out = dec_text(a);
     free(a.digits);
     return out;
 }
+
+NaxusString *naxus_decimal_parse(const NaxusString *s) {
+    int error;
+    return naxus_decimal_read(s, &error);
+}
+#endif
 
 NaxusString *naxus_decimal_from_int(uint64_t value, int is_signed) {
     char buf[32];
@@ -100,23 +108,27 @@ NaxusString *naxus_decimal_from_int(uint64_t value, int is_signed) {
     return naxus_string_from_cstr(buf);
 }
 
-static void dec_shift(NxDec *a, size_t places) {
+#ifndef NX_DECIMAL_MEMBER
+static int dec_shift(NxDec *a, size_t places) {
     if (!places || dec_zero(*a))
-        return;
+        return 1;
     size_t n = dec_size(a->n, places);
-    a->digits = realloc(a->digits, n);
-    if (!a->digits)
-        abort();
+    unsigned char *expanded = realloc(a->digits, n);
+    if (!expanded)
+        return 0;
+    a->digits = expanded;
     memmove(a->digits + places, a->digits, a->n);
     memset(a->digits, 0, places);
     a->n = n;
+    return 1;
 }
 
-static void dec_align(NxDec *a, NxDec *b) {
+static int dec_align(NxDec *a, NxDec *b) {
     size_t scale = a->scale > b->scale ? a->scale : b->scale;
-    dec_shift(a, scale - a->scale);
-    dec_shift(b, scale - b->scale);
+    if (!dec_shift(a, scale - a->scale) || !dec_shift(b, scale - b->scale))
+        return 0;
     a->scale = b->scale = scale;
+    return 1;
 }
 
 static int dec_mag(NxDec a, NxDec b) {
@@ -129,17 +141,49 @@ static int dec_mag(NxDec a, NxDec b) {
     return 0;
 }
 
-int naxus_decimal_cmp(const NaxusString *left, const NaxusString *right) {
+static int dec_pair(const NaxusString *left, const NaxusString *right,
+                    NxDec *a, NxDec *b, int align) {
+    if (dec_read(left, a) != 1)
+        return 0;
+    if (dec_read(right, b) == 1) {
+        if (!align || dec_align(a, b))
+            return 1;
+        free(b->digits);
+    }
+    free(a->digits);
+    return 0;
+}
+
+int naxus_decimal_try_cmp(const NaxusString *left, const NaxusString *right) {
+    // Canonical operands of equal width, sign and scale can be compared
+    // in place, even if no temporary storage is available.
+    if (left && right && left->len == right->len && left->len &&
+        (left->data[0] == '-') == (right->data[0] == '-')) {
+        size_t n = left->len;
+        const char *x = memchr(left->data, '.', n), *y = memchr(right->data, '.', n);
+        if ((!x && !y) || (x && y && x - left->data == y - right->data)) {
+            int order = memcmp(left->data, right->data, n);
+            int result = (order > 0) - (order < 0);
+            return left->data[0] == '-' ? -result : result;
+        }
+    }
     NxDec a, b;
-    if (!dec_read(left, &a) || !dec_read(right, &b))
-        abort();
-    dec_align(&a, &b);
+    if (!dec_pair(left, right, &a, &b, 1))
+        return INT_MIN;
     int cmp = a.negative != b.negative ? 1 : dec_mag(a, b);
     if (a.negative)
         cmp = -cmp;
     free(a.digits);
     free(b.digits);
     return cmp;
+}
+
+// Preserve the historical compiler's three-way comparison ABI.
+int naxus_decimal_cmp(const NaxusString *left, const NaxusString *right) {
+    int result = naxus_decimal_try_cmp(left, right);
+    if (result == INT_MIN)
+        abort();
+    return result;
 }
 
 // Subtract magnitudes in place, with a >= b.
@@ -164,6 +208,8 @@ static NaxusString *dec_sum(NxDec a, NxDec b) {
         return dec_text(a);
     }
     NxDec sum = dec_new(dec_size(a.n, 1));
+    if (!sum.digits)
+        return NULL;
     sum.negative = a.negative;
     sum.scale = a.scale;
     int carry = 0;
@@ -182,6 +228,8 @@ static NaxusString *dec_sum(NxDec a, NxDec b) {
 
 static NaxusString *dec_mul(NxDec a, NxDec b) {
     NxDec product = dec_new(dec_size(a.n, b.n));
+    if (!product.digits)
+        return NULL;
     product.n = a.n + b.n;
     product.scale = dec_size(a.scale, b.scale);
     product.negative = a.negative != b.negative;
@@ -249,11 +297,17 @@ static NaxusString *dec_div(NxDec a, NxDec b, int64_t places, int mode, int *err
     // Both exponents are < 4 * digits(b). A nonzero remainder beyond this
     // bound proves the decimal expansion repeats, without a precision cutoff.
     if (b.n > SIZE_MAX / 4)
-        abort();
+        return NULL;
     size_t bound = 4 * b.n;
     size_t limit = mode && (uint64_t)places < bound ? (size_t)places : bound;
     NxDec rem = dec_new(dec_size(b.n, 1));
+    if (!rem.digits)
+        return NULL;
     NxDec q = dec_new(dec_size(dec_size(a.n, limit), 1));
+    if (!q.digits) {
+        free(rem.digits);
+        return NULL;
+    }
     q.negative = a.negative != b.negative;
     q.n = 0;
     for (size_t i = a.n; i; --i)
@@ -266,8 +320,9 @@ static NaxusString *dec_div(NxDec a, NxDec b, int64_t places, int mode, int *err
         size_t size = dec_size(dec_size(a.n, (size_t)places), 1);
         unsigned char *expanded = realloc(q.digits, size);
         if (!expanded) {
-            *error = 4;
-            goto done;
+            free(q.digits);
+            free(rem.digits);
+            return NULL;
         }
         q.digits = expanded;
         while (q.scale < (size_t)places) {
@@ -307,15 +362,22 @@ done:
 NaxusString *naxus_decimal_calc(int op, const NaxusString *left, const NaxusString *right,
                                 int64_t places, int mode, int *error) {
     NxDec a, b;
-    if (!dec_read(left, &a) || !dec_read(right, &b))
-        abort();
+    if (error)
+        *error = 0;
+    if (op == '/' && right && right->len == 1 && right->data[0] == '0' && error) {
+        *error = 1;
+        return NULL;
+    }
+    if (!dec_pair(left, right, &a, &b, op != '*')) {
+        if (!error)
+            abort();
+        return NULL;
+    }
     NaxusString *out;
     if (op == '*')
         out = dec_mul(a, b);
     else {
-        dec_align(&a, &b);
         if (op == '/') {
-            *error = 0;
             out = dec_div(a, b, places, mode, error);
         } else {
             if (op == '-')
@@ -325,5 +387,8 @@ NaxusString *naxus_decimal_calc(int op, const NaxusString *left, const NaxusStri
     }
     free(a.digits);
     free(b.digits);
+    if (!out && !error)
+        abort();
     return out;
 }
+#endif

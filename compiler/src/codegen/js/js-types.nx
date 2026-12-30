@@ -20,6 +20,7 @@ class JsTypes {
     if (kind == "double") { return true; }
     if (kind == "boolean") { return true; }
     if (kind == "string") { return true; }
+    if (kind == "decimal") { return true; }
     return false;
   }
 

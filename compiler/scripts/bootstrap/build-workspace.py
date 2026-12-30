@@ -93,7 +93,7 @@ def build(seed, destination, server):
         subprocess.run([compiler, "build", COMPILER / "src/main.nx", sdk, work / "stage", "--release"], check=True)
         shutil.copy2(work / "stage/naxus", binary / "naxus")
         (work / "naxus-compiler").symlink_to(COMPILER, target_is_directory=True)
-        SDK["build_archives"](sdk)
+        SDK["build_archives"](sdk, binary / "naxus")
         SDK["build_editor"](work, sdk)
         SDK["build_daemon"](work, sdk)
         SDK["build_tools"](sdk)

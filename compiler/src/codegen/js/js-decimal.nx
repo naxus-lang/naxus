@@ -1,0 +1,31 @@
+// Bind checked SDK methods to JS call sites. Decimal values stay strings,
+// including integer conversions (the i64 operand is a BigInt).
+class JsDecimal {
+  compare(op: string): string {
+    if (op == "decimal compare:eq") { return "===0"; }
+    if (op == "decimal compare:ne") { return "!==0"; }
+    if (op == "decimal compare:slt") { return "<0"; }
+    if (op == "decimal compare:sle") { return "<=0"; }
+    if (op == "decimal compare:sgt") { return ">0"; }
+    return ">=0";
+  }
+
+  emit(op: string, name: string, target: string, a: string, b: string): string {
+    let bind = "const " + name + "=";
+    if (op == "dec:int") { return bind + "String(" + a + ");"; }
+    let call = "m" + target + "(" + a;
+    if (op == "dec:parse") {
+      return bind + call + ");if(" + name + "==='')throw new NxDecimalError(3);";
+    }
+    call = call + "," + b;
+    if (op.startsWith("decimal compare:")) { return bind + call + ",true)" + this.compare(op) + ";"; }
+    if (op == "dec:42") { return bind + call + ");"; }
+    if (op == "dec:43") { return bind + call + ",false);"; }
+    if (op == "dec:45") { return bind + call + ",true);"; }
+    let args = ",0,0";
+    if (op.startsWith("dec:round")) { args = "," + op.substring(9, op.length()); }
+    let result = "q" + name;
+    let check = "if(" + result + "[1])throw new NxDecimalError(" + result + "[1]);";
+    return "const " + result + "=" + call + args + ");" + check + bind + result + "[0];";
+  }
+}

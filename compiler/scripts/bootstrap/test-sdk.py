@@ -23,7 +23,7 @@ def digest(file):
     return sha256(file.read_bytes()).hexdigest()
 
 
-def build_archives(sdk):
+def build_archives(sdk, compiler=None, standard=ROOT / "standard"):
     # Keep object boundaries so ld can select the members used by the IR.
     # All inputs come from this SDK's verified runtime snapshot.
     groups = {"core": ("rt_native.c", "legacy_prefix.c", "list.c", "map.c", "json.c"),
@@ -50,13 +50,29 @@ def build_archives(sdk):
               "sha256": ("sha256.c",),
               "tasks": ("tasks.c", "switch.S", "reactive.c", "observers.c")}
     with TemporaryDirectory(prefix="naxus-archives-") as d:
+        # The development SDK supplies a checked compiler. The standalone
+        # runtime and release assembly keep their single-source link.
+        if compiler is not None:
+            builder = Path(__file__).with_name("decimal_storage.py").resolve()
+            subprocess.run([sys.executable, "-B", builder, sdk, d, compiler, standard], check=True)
+            groups["core"] += ("decimal.ll", "json_decimal.c")
         for level, suffix in ((0, "_debug"), (2, "")):
             for group, units in groups.items():
                 objects = []
                 for unit in units:
                     obj = Path(d) / (Path(unit).stem + ".o")
-                    subprocess.run(["/usr/bin/clang", f"-O{level}", "-c",
-                                    sdk / "runtime" / ("naxus_" + unit), "-o", obj], check=True)
+                    flags = []
+                    source = sdk / "runtime" / ("naxus_" + unit)
+                    if compiler is not None and unit in ("rt_native.c", "json.c"):
+                        flags.append("-DNX_SPLIT_DECIMAL")
+                    if unit == "json_decimal.c":
+                        source = sdk / "runtime/naxus_json.c"
+                        flags.append("-DNX_JSON_DECIMAL_ONLY")
+                    if unit == "decimal.ll":
+                        source = Path(d) / "storage.ll"
+                        flags.append("-Wno-override-module")
+                    subprocess.run(["/usr/bin/clang", f"-O{level}", *flags, "-c", source, "-o", obj],
+                                   check=True)
                     objects.append(obj)
                 archive = sdk / "lib" / f"libnaxus_{group}{suffix}.a"
                 # Replacing named members alone would retain stale seed objects.
@@ -147,7 +163,7 @@ def checksums(sdk):
                                 for f in sorted(sdk.rglob("*")) if f.is_file() and f != manifest))
 
 
-def assemble(work, destination, server):
+def assemble(work, destination, server, *, development=False):
     report = json.loads((work / "report.json").read_text())
     binary = work / "release-3/naxus"
     assert digest(binary) == report["products"]["release-2"]["naxus"] == report["products"]["release-3"]["naxus"]
@@ -156,6 +172,8 @@ def assemble(work, destination, server):
     shutil.copy2(binary, destination / "bin/naxus")
     shutil.copy2(server, destination / "bin/naxus-lsp")
     for name, expected in report["input"].items():
+        if development and name.startswith("standard/"):
+            assert digest(work / name) == expected
         if not name.startswith("SDK 日本/"):
             continue
         src = work / name
@@ -163,7 +181,7 @@ def assemble(work, destination, server):
         assert digest(src) == expected
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(src, target)
-    build_archives(destination)
+    build_archives(destination, destination / "bin/naxus" if development else None, work / "standard")
     build_editor(work.resolve(), destination.resolve())
     build_daemon(work.resolve(), destination.resolve())
     build_tools(destination.resolve())
@@ -280,7 +298,7 @@ def main():
     with TemporaryDirectory(prefix="naxus-sdk-") as temp:
         root = Path(temp).resolve()
         candidate = (args.keep or root / "SDK 開発版").resolve()
-        manifest = assemble(args.stages.resolve(), candidate, args.server.resolve())
+        manifest = assemble(args.stages.resolve(), candidate, args.server.resolve(), development=True)
         exercise(root, args.archives.resolve(), candidate)
         assert all(digest(candidate / f) == expected for f, expected in manifest.items())
         print("SDK installation and rollback verified", len(manifest), "files")

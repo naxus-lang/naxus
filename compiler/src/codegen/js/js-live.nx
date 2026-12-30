@@ -23,6 +23,8 @@ object JsLive {
     for (let i = 0; i < values.length(); i = i + 1) {
       this.marks.add(0);
       let op = values[i].op;
+      // Entry interceptors are declared before helper method bodies.
+      if (op == "catch:DecimalError") { this.mark(i); }
       let symbol = op.startsWith("method:");
       if (op.startsWith("static:")) { symbol = true; }
       if (symbol) {

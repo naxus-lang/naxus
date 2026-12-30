@@ -1,5 +1,6 @@
 import { JsonSyntax, JsonPolicy } from '@naxus/json';
 import { ReactivePolicy } from '@naxus/reactive';
+import { JsDecimal } from './js-decimal.nx';
 import { JsPlan } from './js-plan.nx';
 import { JsKind } from './js-kind.nx';
 import { JsLive } from './js-live.nx';
@@ -18,7 +19,7 @@ import { CheckedValue } from '../../ir/checked-value.nx';
 import { LineEnding } from '@naxus/io/line-ending';
 
 class JsEmitter {
-  constructor(private stores: JsStores, private literal: JsLiteral, private views: JsViews, private strings: JsText, private ending: LineEnding, private scalar: JsScalar, private stateValues: StateValues, private json: JsonSyntax) {}
+  constructor(private decimals: JsDecimal, private stores: JsStores, private literal: JsLiteral, private views: JsViews, private strings: JsText, private ending: LineEnding, private scalar: JsScalar, private stateValues: StateValues, private json: JsonSyntax) {}
 
   schemaSlot(schemas: List<string>, key: string): int {
     for (let i = 0; i < schemas.length(); i = i + 1) {
@@ -91,6 +92,8 @@ class JsEmitter {
     }
     let limit = live.limit();
     let status = limit > root;
+    let handler = "";
+    let decimalErrors = false;
     let names = new List<string> {};
     let ids = new IntegerLiteral { text: "" };
     let entry = live.first();
@@ -152,6 +155,19 @@ class JsEmitter {
             if (op == "service") { name = "null"; }
           }
           .Literal => { name = this.scalar.literal(v); }
+          .DecimalHandler => {
+            handler = v.typeName;
+            decimalErrors = true;
+            if (i < entry) { main = main + "try {" + lf; }
+            else { line = "try {"; }
+            status = true;
+          }
+          .Decimal => {
+            if (op == "dec:parse") { decimalErrors = true; }
+            if (op == "dec:47") { decimalErrors = true; }
+            if (op.startsWith("dec:round")) { decimalErrors = true; }
+            line = this.decimals.emit(op, name, ids.decimal(live.slot(target)), a, b);
+          }
           // Construction and match tests use the same declaration position.
           .Variant => { name = ids.decimal(v.left); }
           .EventType => { expr = a + ".type"; }
@@ -387,7 +403,11 @@ class JsEmitter {
     if (status) {
       let result = "0";
       if (limit > root) { result = names[root]; }
-      end = "  return " + result + ";" + lf + "}" + lf + "export const status = main();" + lf;
+      end = "  return " + result + ";" + lf;
+      if (handler != "") {
+        end = end + "} catch (e) { if (!(e instanceof NxDecimalError)) throw e; console.log(e.code); return " + handler + "; }" + lf;
+      }
+      end = end + "}" + lf + "export const status = main();" + lf;
     }
     // Prefixes are inserted after lowering. Offsets are Unicode scalars.
     let bodyLength = 0;
@@ -427,6 +447,7 @@ class JsEmitter {
       }
     }
     let helpers = "";
+    if (decimalErrors) { helpers = "class NxDecimalError extends Error { constructor(code){super();this.code=code;} }" + lf; }
     for (let j = 0; j < links.count(); j = j + 1) {
       let name = links.item(j).name;
       let source = links.source(j);

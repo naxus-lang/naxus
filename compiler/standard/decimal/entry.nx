@@ -1,0 +1,19 @@
+import { DecimalStorage } from './decimal-storage.nx';
+
+// Only the ABI entry points survive internalization. The private operations
+// are checked here, but this synthetic entry never dereferences an address.
+class App {
+  constructor(private storage: DecimalStorage) {}
+
+  run() { return this.check(false); }
+
+  check(enabled: boolean): double {
+    if (enabled) {
+      this.storage.integer(u64(0), u64(1));
+      this.storage.parse(u64(0));
+      this.storage.compare(u64(0), u64(0));
+      this.storage.calculate(u64(0), u64(0), u64(0), u64(0), u64(0));
+    }
+    return 0.0;
+  }
+}

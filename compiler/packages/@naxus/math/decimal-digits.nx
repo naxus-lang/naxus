@@ -1,0 +1,304 @@
+import { DecimalRounding } from './decimal-rounding.nx';
+import { DecimalPolicy } from './decimal-policy.nx';
+import { DecimalQuotient } from './decimal-quotient.nx';
+
+// Values crossing a call boundary are canonical, immutable ASCII strings.
+// Arithmetic borrows them. Only the current operation owns its work lists.
+// Store nine digits per limb, least significant first. A product plus a
+// limb and carry is at most 10^18 - 1, within signed i64.
+class DecimalDigits {
+  constructor(private rounding: DecimalRounding) {}
+
+  parse(source: string): string {
+    let policy = new DecimalPolicy { limit: source.length() };
+    return policy.normalize(source);
+  }
+
+  scale(value: string): int {
+    let dot = value.indexOf(".");
+    if (dot < 0) { return 0; }
+    return value.length() - dot - 1;
+  }
+
+  // A leaf scanner can borrow both arguments even on Native. Remember
+  // the first difference, but integer width takes priority over it.
+  compare(a: string, b: string, signed: boolean): int {
+    let i = 0;
+    let j = 0;
+    let sign = 1;
+    if (a.codePointAt(0) == 45) { i = 1; }
+    if (b.codePointAt(0) == 45) { j = 1; }
+    if (signed) {
+      if (i != j) { return j - i; }
+      if (i == 1) { sign = 0 - sign; }
+    }
+    let order = 0;
+    let whole = true;
+    for (; whole; ) {
+      let x = a.codePointAt(i);
+      let y = b.codePointAt(j);
+      if (x < 48) {
+        if (y >= 48) { return 0 - sign; }
+        whole = false;
+      } else {
+        if (y < 48) { return sign; }
+        if (order == 0) {
+          if (x < y) { order = 0 - sign; }
+          if (x > y) { order = sign; }
+        }
+      }
+      i = i + 1;
+      j = j + 1;
+    }
+    if (order != 0) { return order; }
+    // Once aligned, a longer equal prefix necessarily adds a nonzero
+    // fractional suffix. Both end sentinels compare equal.
+    for (; i > 0; i = i + 1) {
+      let x = a.codePointAt(i);
+      let y = b.codePointAt(j);
+      if (x < y) { return 0 - sign; }
+      if (x > y) { return sign; }
+      if (x < 0) { return 0; }
+      j = j + 1;
+    }
+    return 0;
+  }
+
+  // Pad at the least significant end instead of multiplying the input.
+  unpack(text: string, pad: int, digits: List<i64>): void {
+    for (let i = 0; i < pad / 9; i = i + 1) { digits.add(0); }
+    let weight: i64 = 1;
+    for (let j = 0; j < pad % 9; j = j + 1) { weight = weight * 10; }
+    let limb: i64 = 0;
+    for (let k = text.length() - 1; k >= 0; k = k - 1) {
+      let c = text.codePointAt(k);
+      if (c >= 48) {
+        limb = limb + i64(c - 48) * weight;
+        weight = weight * 10;
+        if (weight == 1000000000) {
+          digits.add(limb);
+          limb = 0;
+          weight = 1;
+        }
+      }
+    }
+    if (weight != 1) { digits.add(limb); }
+  }
+
+  size(digits: List<i64>): int {
+    let n = digits.length();
+    for (; n > 0; ) {
+      if (digits[n - 1] != 0) { return n; }
+      n = n - 1;
+    }
+    return 0;
+  }
+
+  digit(value: i64): string {
+    return "0123456789".charAt(int(value));
+  }
+
+  // Produce a balanced tree of concatenations for long coefficients.
+  text(digits: List<i64>, first: int, end: int, top: boolean): string {
+    if (end - first > 1) {
+      let middle = first + (end - first) / 2;
+      return this.text(digits, middle, end, top) + this.text(digits, first, middle, false);
+    }
+    let x = digits[first];
+    let chunk = this.digit(x % 10);
+    x = x / 10;
+    let count = 9;
+    if (top) { count = 1; }
+    for (let i = 1; i < count; i = i + 1) {
+      chunk = this.digit(x % 10) + chunk;
+      x = x / 10;
+    }
+    for (; x > 0; ) {
+      chunk = this.digit(x % 10) + chunk;
+      x = x / 10;
+    }
+    return chunk;
+  }
+
+  format(digits: List<i64>, scale: i64, negative: boolean): string {
+    let n = this.size(digits);
+    if (n == 0) { return "0"; }
+    let raw = this.text(digits, 0, n, true);
+    let point = i64(raw.length()) - scale;
+    let result = "";
+    if (negative) { result = "-"; }
+    if (point <= 0) {
+      result = result + "0.";
+      let count = 0 - point;
+      let zeros = "0";
+      for (; count > 0; ) {
+        if (count % 2 == 1) { result = result + zeros; }
+        count = count / 2;
+        if (count > 0) { zeros = zeros + zeros; }
+      }
+    } else { result = result + raw.substring(0, int(point)); }
+    let end = raw.length();
+    for (; i64(end) > point; ) {
+      if (raw.codePointAt(end - 1) != 48) {
+        if (point <= 0) { return result + raw.substring(0, end); }
+        return result + "." + raw.substring(int(point), end);
+      }
+      end = end - 1;
+    }
+    return result;
+  }
+
+  // The larger magnitude always supplies the sign and the final borrow
+  // must be zero when the signs differ.
+  sum(a: string, b: string, minus: boolean): string {
+    let sa = this.scale(a);
+    let sb = this.scale(b);
+    let places = sa;
+    if (sb > sa) { places = sb; }
+    let x = new List<i64> {};
+    let y = new List<i64> {};
+    let negative = a.codePointAt(0) == 45;
+    let other = (b.codePointAt(0) == 45) != minus;
+    if (this.compare(a, b, false) < 0) {
+      this.unpack(b, places - sb, x);
+      this.unpack(a, places - sa, y);
+      let swap = negative;
+      negative = other;
+      other = swap;
+    } else {
+      this.unpack(a, places - sa, x);
+      this.unpack(b, places - sb, y);
+    }
+    let carry: i64 = 0;
+    for (let i = 0; i < x.length(); i = i + 1) {
+      let v = x[i] + carry;
+      if (i < y.length()) {
+        if (negative != other) { v = v - y[i]; }
+        else { v = v + y[i]; }
+      }
+      carry = 0;
+      if (v < 0) { v = v + 1000000000; carry = -1; }
+      if (v >= 1000000000) { v = v - 1000000000; carry = 1; }
+      x[i] = v;
+    }
+    if (carry == 1) { x.add(1); }
+    return this.format(x, i64(places), negative);
+  }
+
+  product(a: string, b: string): string {
+    let x = new List<i64> {};
+    let y = new List<i64> {};
+    let digits = new List<i64> {};
+    this.unpack(a, 0, x);
+    this.unpack(b, 0, y);
+    for (let k = 0; k < y.length(); k = k + 1) { digits.add(0); }
+    for (let i = 0; i < x.length(); i = i + 1) {
+      let carry: i64 = 0;
+      let unit = x[i];
+      for (let j = 0; j < y.length(); j = j + 1) {
+        let v = unit * y[j] + carry + digits[i + j];
+        digits[i + j] = v % 1000000000;
+        carry = v / 1000000000;
+      }
+      digits.add(carry);
+    }
+    let negative = (a.codePointAt(0) == 45) != (b.codePointAt(0) == 45);
+    return this.format(digits, i64(this.scale(a)) + i64(this.scale(b)), negative);
+  }
+
+  atLeast(rem: List<i64>, divisor: List<i64>): boolean {
+    if (rem[divisor.length()] != 0) { return true; }
+    for (let i = divisor.length() - 1; i >= 0; i = i - 1) {
+      if (rem[i] != divisor[i]) { return rem[i] > divisor[i]; }
+    }
+    return true;
+  }
+
+  // The old remainder is strictly below the divisor. Bring down one
+  // decimal digit, so at most nine subtractions can be necessary.
+  next(rem: List<i64>, divisor: List<i64>, digit: i64): i64 {
+    let carry = digit;
+    for (let i = 0; i < rem.length(); i = i + 1) {
+      let v = rem[i] * 10 + carry;
+      rem[i] = v % 1000000000;
+      carry = v / 1000000000;
+    }
+    let result: i64 = 0;
+    for (; this.atLeast(rem, divisor); ) {
+      let borrow: i64 = 0;
+      for (let j = 0; j < divisor.length(); j = j + 1) {
+        let v = rem[j] - divisor[j] - borrow;
+        borrow = 0;
+        if (v < 0) { v = v + 1000000000; borrow = 1; }
+        rem[j] = v;
+      }
+      let high = divisor.length();
+      rem[high] = rem[high] - borrow;
+      result = result + 1;
+    }
+    return result;
+  }
+
+  // Convert most-significant-first quotient digits back to limbs.
+  finish(quotient: List<i64>, up: boolean, scale: i64, negative: boolean): string {
+    let limbs = new List<i64> {};
+    let weight: i64 = 1;
+    let limb: i64 = 0;
+    if (up) { limb = 1; }
+    for (let i = quotient.length() - 1; i >= 0; i = i - 1) {
+      limb = limb + weight * quotient[i];
+      weight = weight * 10;
+      if (weight == 1000000000) {
+        limbs.add(limb % weight);
+        limb = limb / weight;
+        weight = 1;
+      }
+    }
+    if (limb != 0) { limbs.add(limb); }
+    return this.format(limbs, scale, negative);
+  }
+
+  divide(a: string, b: string, places: int, mode: int): DecimalQuotient {
+    if (b == "0") { return new DecimalQuotient { value: "", code: 1 }; }
+    if (places < 0) { return new DecimalQuotient { value: "", code: 4 }; }
+    let negative = (a.codePointAt(0) == 45) != (b.codePointAt(0) == 45);
+    let sa = this.scale(a);
+    let sb = this.scale(b);
+    let scale = sa;
+    if (sb > sa) { scale = sb; }
+    let divisor = new List<i64> {};
+    this.unpack(b, scale - sb, divisor);
+    let rem = new List<i64> {};
+    for (let j = 0; j <= divisor.length(); j = j + 1) { rem.add(0); }
+    let quotient = new List<i64> {};
+    for (let i = 0; i < a.length(); i = i + 1) {
+      let c = a.codePointAt(i);
+      if (c >= 48) { quotient.add(this.next(rem, divisor, i64(c - 48))); }
+    }
+    for (let pad = sa; pad < scale; pad = pad + 1) {
+      quotient.add(this.next(rem, divisor, 0));
+    }
+    // For an aligned d-digit denominator the powers of 2 and 5 are
+    // both below 4d. Round only on request, never at the exactness bound.
+    let limit = i64(places);
+    if (mode == 0) { limit = 4 * (i64(b.length()) + i64(scale - sb)); }
+    let count: i64 = 0;
+    for (; count < limit; ) {
+      if (this.size(rem) == 0) { limit = count; }
+      else {
+        if (quotient.length() == 2147483647) { return new DecimalQuotient { value: "", code: 4 }; }
+        quotient.add(this.next(rem, divisor, 0));
+        count = count + 1;
+      }
+    }
+    let up = false;
+    if (this.size(rem) != 0) {
+      if (mode == 0) { return new DecimalQuotient { value: "", code: 2 }; }
+      let odd = quotient[quotient.length() - 1] % 2 != 0;
+      let digit = this.next(rem, divisor, 0);
+      up = this.rounding.increment(mode, negative, odd, int(digit), this.size(rem) != 0);
+    }
+    let result = this.finish(quotient, up, count, negative);
+    return new DecimalQuotient { value: result, code: 0 };
+  }
+}

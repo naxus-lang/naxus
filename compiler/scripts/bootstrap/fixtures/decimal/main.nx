@@ -1,0 +1,22 @@
+import { DecimalDigits } from '@naxus/math/decimal-digits';
+import { DecimalQuotient } from '@naxus/math/decimal-quotient';
+
+// The test member exports the existing native ABI. Checked application
+// calls still pass signed i64, including widened int, and an int precision.
+class App {
+  constructor(private digits: DecimalDigits) {}
+
+  calculate(op: int, left: string, right: string, scale: int, mode: int): DecimalQuotient {
+    if (op == 47) { return this.digits.divide(left, right, scale, mode); }
+    if (op == 42) {
+      return new DecimalQuotient { value: this.digits.product(left, right), code: 0 };
+    }
+    return new DecimalQuotient { value: this.digits.sum(left, right, op == 45), code: 0 };
+  }
+
+  run() {
+    let result = this.calculate(43, "1", "2", 0, 0);
+    console.log(result.value);
+    return 0.0;
+  }
+}

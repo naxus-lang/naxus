@@ -83,6 +83,8 @@ class JsChecks {
       if (v.typeName.startsWith("List:")) { return true; }
     }
     if (v.typeName == "List:string") { return true; }
+    if (v.typeName == "List:i64") { return true; }
+    if (op == "catch:DecimalError") { return true; }
     if (v.typeName.startsWith("Wire:")) { return true; }
     if (v.typeName.startsWith("List:Wire:")) { return true; }
     if (v.typeName == "Json:Text") { return true; }
@@ -200,6 +202,9 @@ class JsChecks {
       return JsKind.Projection;
     }
     if (op == "range") { return JsKind.Range; }
+    if (op == "catch:DecimalError") { return JsKind.DecimalHandler; }
+    if (op.startsWith("dec:")) { return JsKind.Decimal; }
+    if (op.startsWith("decimal compare:")) { return JsKind.Decimal; }
     if (op == "same") { return JsKind.Same; }
     if (op == "different") { return JsKind.Different; }
     if (op == "cast") {
@@ -303,6 +308,13 @@ class JsChecks {
         this.selection.collect(links, values, i, kind, owner);
         copy = this.selection.copy(graph, values, live, kind, i, links.stores());
         if (copy) { links.need("nxValueCopy", i); }
+        if (kind == JsKind.Decimal) {
+          if (v.op != "dec:int") {
+            target = live.find(graph, values, this.symbols.decimalMethod(graph, v.op));
+            if (target < 0) { return i; }
+            if (live.has(target) == false) { return i; }
+          }
+        }
         if (kind == JsKind.Strict) {
           if (this.symbols.integerSlot(values[v.right].op)) {
             target = live.find(graph, values, this.symbols.integerReader(graph));

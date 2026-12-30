@@ -1,4 +1,5 @@
 import { NullGuard } from './values/null-guard.nx';
+import { DecimalPolicy } from '@naxus/math/decimal-policy';
 import { BodySyntax } from './body-syntax.nx';
 import { LocalScope } from './local-scope.nx';
 import { MemberTable } from './member-table.nx';
@@ -178,23 +179,10 @@ object BodyOperators {
   }
 
   decimalLiteral(text: string, out: List<CheckedValue>): int {
-    let raw = text.substring(0, text.length() - 1);
-    if (raw.endsWith(".")) { return this.reject("invalid decimal"); }
-    // The token is unsigned. Canonicalize without binary floating point.
-    let begin = 0;
-    let end = raw.length();
-    let point = raw.indexOf(".");
-    if (point >= 0) {
-      for (; raw.codePointAt(end - 1) == 48;) { end = end - 1; }
-      if (end == point + 1) { end = point; }
-    } else { point = end; }
-    for (; begin + 1 < point;) {
-      if (raw.codePointAt(begin) != 48) {
-        return this.emit(out, "decimal", "literal:" + raw.substring(begin, end), -1, -1);
-      }
-      begin = begin + 1;
-    }
-    return this.emit(out, "decimal", "literal:" + raw.substring(begin, end), -1, -1);
+    let policy = new DecimalPolicy { limit: text.length() - 1 };
+    let value = policy.normalize(text);
+    if (value == "") { return this.reject("invalid decimal"); }
+    return this.emit(out, "decimal", "literal:" + value, -1, -1);
   }
 
   // Both the ordinary evaluator and a linear return bind identifiers in

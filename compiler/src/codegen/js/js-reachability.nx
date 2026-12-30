@@ -78,6 +78,12 @@ class JsReachability {
           if (values[v.left].op.startsWith("static:")) { live.mark(v.left); }
         }
         if (op == "finish") { i = values.length(); }
+        if (op.startsWith("dec:")) {
+          if (op != "dec:int") { live.require(g, values, this.symbols.decimalMethod(g, op)); }
+        }
+        if (op.startsWith("decimal compare:")) {
+          live.require(g, values, this.symbols.decimalMethod(g, op));
+        }
         if (op == "json:strict") {
           if (this.symbols.integerSlot(values[v.right].op)) {
             live.require(g, values, this.symbols.integerReader(g));

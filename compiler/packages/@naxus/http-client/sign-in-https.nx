@@ -1,7 +1,7 @@
 import { FormField } from './form-field.nx';
 import { JsonReply } from './json-reply.nx';
 import { JsonExchange } from './json-exchange.nx';
-import { nx_web_now } from './request-io.nx';
+import { nx_web_now } from '@naxus/http/request-io';
 import { EncodedText } from '@naxus/io/encoded-text';
 import { nx_io_encode, nx_sys_lines_crlf, nx_sys_streams_ascii } from '@naxus/io/io-ffi';
 

@@ -1,5 +1,5 @@
 import { JsonReply } from './json-reply.nx';
-import { nx_web_now, nx_web_wait_io, nx_web_peer_closed } from './request-io.nx';
+import { nx_web_now, nx_web_wait_io, nx_web_peer_closed } from '@naxus/http/request-io';
 import { nx_sys_streams_ascii } from '@naxus/io/io-ffi';
 import { RequestNet, nx_request_net_open, nx_request_net_fd, nx_request_net_connect,
          nx_request_net_write, nx_request_net_read, nx_request_net_available, nx_request_net_find,

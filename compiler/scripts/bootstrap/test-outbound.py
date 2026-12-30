@@ -168,6 +168,7 @@ def check(app, work, port, listener, good, other):
         exchange(response(), OK, "token", limit, prefix + limit + suffix, path=b"/token")
         exchange(response(), OK, "token", "a+b &=%日本".encode(),
                  b"code=a%2Bb+%26%3D%25%E6%97%A5%E6%9C%AC&client_secret=fixture-only", path=b"/token")
+        exchange(response(), OK, "token", b"a\x00b\r\n", prefix + b"a%00b%0D%0A" + suffix, path=b"/token")
         exchange(response(), OK, "public", path=b"/api/tags")
         exchange(response(), OK, "local", ctx=None, path=b"/api/tags")
         exchange(response(mime=b'application/json; charset="UTF-8"'), OK)
@@ -278,9 +279,25 @@ def compile_probe(src, sdk, dest, release, outgoing=True, incoming=False):
     return dest / "naxus"
 
 
+def check_unused(work, sdk):
+    # Link-time removal alone does not prevent loading and parsing a public
+    # module's imports. Existing HTTP users must keep their original inputs.
+    src = work / "server-only"
+    src.mkdir()
+    entry = src / "main.nx"
+    for name, package in [("RequestPermit", "http/request-io"), ("HttpResponse", "http")]:
+        entry.write_text(f"import {{ {name} }} from '@naxus/{package}';\n"
+                         'class App { run() { console.log("ok"); return 0.0; } }\n')
+        files = subprocess.check_output([sdk / "bin/naxus-compiler", "sources", entry, sdk / "packages"],
+                                        cwd=src, text=True, timeout=30).splitlines()
+        assert any("/@naxus/http/" in file for file in files)
+        assert not any("/@naxus/http-client/" in file for file in files)
+
+
 def main(sdk):
     with TemporaryDirectory() as tmp, socket.socket() as listener:
         work = Path(tmp)
+        check_unused(work, sdk)
         good, other = context(work / "trusted"), context(work / "untrusted")
         listener.bind(("127.0.0.1", 0))
         listener.listen()
@@ -294,6 +311,20 @@ def main(sdk):
                     file.write_text(file.read_text().replace("19080", str(port)).replace(
                         "19081", str(listener.getsockname()[1])))
                 app = compile_probe(src, sdk, src / "out", release)
+                if release:
+                    # Exercise the standard project entry and automatic API
+                    # controller discovery with the new SDK package as well.
+                    project = work / "project"
+                    (project / "src").mkdir(parents=True)
+                    (project / "naxus.toml").write_text('name="outbound"\nversion="1"\n')
+                    for file in src.glob("*.nx"):
+                        shutil.copyfile(file, project / "src" / file.name)
+                    entry = project / "src/main.nx"
+                    entry.write_text("".join(line for line in entry.read_text().splitlines(True)
+                                             if "ProbeController" not in line))
+                    for args in (["check"], ["build", "--release"]):
+                        subprocess.run([sdk / "bin/naxus", *args], cwd=project, check=True, timeout=60)
+                    app = project / "out/release/outbound"
             check(app, work, port, listener, good, other)
             print(src.name, "outbound HTTPS, bounds, cancellation and recovery passed")
 
@@ -302,7 +333,7 @@ def main(sdk):
         TLS["configure"](src, TLS["LIMITS"] + " " + TLS["TLS"])
         compile_probe(src, sdk, src / "both", True, incoming=True)
         TLS["configure"](src, TLS["LIMITS"])
-        (src / "probe.nx").write_text("""import { PublicJson, SignInHttps } from '@naxus/http/outbound';
+        (src / "probe.nx").write_text("""import { PublicJson, SignInHttps } from '@naxus/http-client';
 
 class Probe {
   config(): string {

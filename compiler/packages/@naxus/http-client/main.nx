@@ -4,5 +4,5 @@ import { PublicJson } from './public-json.nx';
 import { JsonReply } from './json-reply.nx';
 import { FormField } from './form-field.nx';
 
-@Module({ path: "outbound", exports: [SignInHttps, PublicJson, JsonReply, FormField] })
-class OutboundModule {}
+@Module({ exports: [SignInHttps, PublicJson, JsonReply, FormField] })
+class HttpClientModule {}

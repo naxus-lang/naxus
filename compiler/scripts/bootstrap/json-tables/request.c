@@ -43,6 +43,14 @@ Word nx_application_body(Context *c) {
 }
 
 int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "--parse")) {
+        for (int i = 2; i < argc; ++i) {
+            Json *doc = naxus_json_parse_value(argv[i]);
+            puts(doc ? "ok" : "invalid");
+            naxus_json_free(doc);
+        }
+        return 0;
+    }
     if (argc > 1 && !strcmp(argv[1], "--collections")) {
         for (int i = 2; i < argc; ++i) collection(argv[i]);
         return 0;

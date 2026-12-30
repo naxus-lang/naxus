@@ -53,6 +53,7 @@ static int copy_token(JsonText *out, const char *data, size_t len) {
 
 struct NaxusJsonValue {
     NaxusJsonKind kind;
+    int embedded;
     union {
         JsonText text;
         int boolean;
@@ -83,20 +84,20 @@ static void json_clear(NaxusJsonValue *v) {
     switch (v->kind) {
     case NX_JSON_STRING:
     case NX_JSON_NUMBER:
-        free(v->as.text.heap);
+        if (v->as.text.heap) free(v->as.text.heap);
         break;
     case NX_JSON_OBJECT:
         for (size_t i = 0; i < v->as.obj.len; i++) {
-            free(v->as.obj.members[i].key.heap);
+            if (v->as.obj.members[i].key.heap) free(v->as.obj.members[i].key.heap);
             json_clear(&v->as.obj.members[i].value);
         }
-        free(v->as.obj.members);
+        if (!v->embedded) free(v->as.obj.members);
         break;
     case NX_JSON_ARRAY:
         for (size_t i = 0; i < v->as.arr.len; i++) {
             json_clear(&v->as.arr.values[i]);
         }
-        free(v->as.arr.values);
+        if (!v->embedded) free(v->as.arr.values);
         break;
     default:
         break;
@@ -201,38 +202,65 @@ static int parse_number(const char **inp, JsonText *out) {
     const char *p = *inp;
     unsigned state = 1;
     for (;;) {
-        unsigned char ch = (unsigned char)*p;
-        unsigned input = ch < 128 ? nx_json_numeric[ch] : 0;
-        unsigned next = nx_json_edges[state * 7 + input];
+        // A run of self-transitions can use one row of the SDK table.
+        // No character depends on the preceding table load within a run.
+        const signed char *row = &nx_json_edges[state * 7];
+        unsigned next;
+        do {
+            unsigned char ch = (unsigned char)*p++;
+            next = row[ch < 128 ? nx_json_numeric[ch] : 0];
+        } while (next == state);
         if (!next) break;
         state = next;
-        ++p;
     }
+    --p; // The stop character still belongs to the enclosing reader.
     if (!nx_json_final[state]) return 0;
     if (!copy_token(out, *inp, (size_t)(p - *inp))) return 0;
     *inp = p;
     return 1;
 }
 
-static int parse_value(const char **inp, NaxusJsonValue *value);
+static int parse_value(const char **inp, NaxusJsonValue *value, size_t reserved);
+
+// Only storage within the root is immovable. On the first resize transfer
+// ownership of all initialized children, keeping the old slots on failure.
+static void *grow_slots(NaxusJsonValue *owner, void *slots, size_t n, size_t next, size_t width) {
+    if (next <= n || next > SIZE_MAX / width) return NULL;
+    if (!owner->embedded) return realloc(slots, next * width);
+    void *grown = malloc(next * width);
+    if (!grown) return NULL;
+    memcpy(grown, slots, n * width);
+    owner->embedded = 0;
+    return grown;
+}
 
 // Count each initialized slot before descending. A single cleanup at the
 // root then includes the unfinished member on every parse or allocation error.
-static int parse_container(const char **inp, NaxusJsonValue *parent, const char *syntax) {
+static int parse_container(const char **inp, NaxusJsonValue *parent, const char *syntax, size_t reserved) {
     const char *p = skip_ws(*inp + 1);
     if (*p == syntax[1]) {
         *inp = p + 1;
         return 1;
     }
     size_t capacity = 0;
+    size_t child_bytes = 0;
+    if (syntax[3] && reserved >= 2 * sizeof(JsonMember)) {
+        capacity = 2;
+        parent->as.obj.members = (JsonMember *)(parent + 1);
+        parent->embedded = 1;
+    } else if (!syntax[3] && reserved >= sizeof(*parent)) {
+        capacity = 1;
+        parent->as.arr.values = parent + 1;
+        parent->embedded = 1;
+        child_bytes = reserved - sizeof(*parent);
+    }
     for (;;) {
         NaxusJsonValue *slot;
         if (syntax[3]) {
             size_t n = parent->as.obj.len;
             if (n == capacity) {
                 size_t next = n ? 2 * n : 2;
-                if (next <= n || next > SIZE_MAX / sizeof(JsonMember)) return 0;
-                JsonMember *members = realloc(parent->as.obj.members, next * sizeof(*members));
+                JsonMember *members = grow_slots(parent, parent->as.obj.members, n, next, sizeof(*members));
                 if (!members) return 0;
                 parent->as.obj.members = members;
                 capacity = next;
@@ -243,14 +271,13 @@ static int parse_container(const char **inp, NaxusJsonValue *parent, const char 
             if (!parse_string(&p, &member->key)) return 0;
             p = skip_ws(p);
             if (*p != syntax[3]) return 0;
-            ++p;
+            p = skip_ws(p + 1);
             slot = &member->value;
         } else {
             size_t n = parent->as.arr.len;
             if (n == capacity) {
                 size_t next = n ? 2 * n : 1;
-                if (next <= n || next > SIZE_MAX / sizeof(NaxusJsonValue)) return 0;
-                NaxusJsonValue *values = realloc(parent->as.arr.values, next * sizeof(*values));
+                NaxusJsonValue *values = grow_slots(parent, parent->as.arr.values, n, next, sizeof(*values));
                 if (!values) return 0;
                 parent->as.arr.values = values;
                 capacity = next;
@@ -258,7 +285,8 @@ static int parse_container(const char **inp, NaxusJsonValue *parent, const char 
             parent->as.arr.len = n + 1;
             slot = &parent->as.arr.values[n];
         }
-        if (!parse_value(&p, slot)) return 0;
+        if (!parse_value(&p, slot, child_bytes)) return 0;
+        child_bytes = 0;
         p = skip_ws(p);
         if (*p == syntax[1]) {
             *inp = p + 1;
@@ -269,10 +297,9 @@ static int parse_container(const char **inp, NaxusJsonValue *parent, const char 
     }
 }
 
-static int parse_value(const char **inp, NaxusJsonValue *v) {
+static int parse_value(const char **inp, NaxusJsonValue *v, size_t reserved) {
     *v = (NaxusJsonValue){0};
-    const char *p = skip_ws(*inp);
-    *inp = p;
+    const char *p = *inp;
     unsigned char first = (unsigned char)*p;
     if (first >= 128 || nx_json_token[first] < 0) return 0;
     v->kind = (NaxusJsonKind)nx_json_token[first];
@@ -280,8 +307,8 @@ static int parse_value(const char **inp, NaxusJsonValue *v) {
     switch (v->kind) {
         case NX_JSON_STRING: return parse_string(inp, &v->as.text);
         case NX_JSON_NUMBER: return parse_number(inp, &v->as.text);
-        case NX_JSON_OBJECT: return parse_container(inp, v, NX_JSON_OBJECT_SYNTAX);
-        case NX_JSON_ARRAY: return parse_container(inp, v, NX_JSON_ARRAY_SYNTAX);
+        case NX_JSON_OBJECT: return parse_container(inp, v, NX_JSON_OBJECT_SYNTAX, reserved);
+        case NX_JSON_ARRAY: return parse_container(inp, v, NX_JSON_ARRAY_SYNTAX, reserved);
         case NX_JSON_BOOL:
             v->as.boolean = *p == NX_JSON_TRUE[0];
             literal = v->as.boolean ? NX_JSON_TRUE : NX_JSON_FALSE;
@@ -297,9 +324,21 @@ static int parse_value(const char **inp, NaxusJsonValue *v) {
 
 NaxusJsonValue *naxus_json_parse_value(const char *text) {
     if (!text) return NULL;
-    NaxusJsonValue *v = malloc(sizeof(*v));
+    // Keep the normal initial capacity (one element, two members) but
+    // allocate it together with the root. This bounded lookahead only
+    // sizes storage. The reader still checks every token from the start.
+    text = skip_ws(text);
+    const char *head = text;
+    size_t reserved = 0;
+    if (*head == NX_JSON_ARRAY_SYNTAX[0]) {
+        head = skip_ws(head + 1);
+        if (*head != NX_JSON_ARRAY_SYNTAX[1]) reserved = sizeof(NaxusJsonValue);
+    }
+    if (*head == NX_JSON_OBJECT_SYNTAX[0] && *skip_ws(head + 1) != NX_JSON_OBJECT_SYNTAX[1])
+        reserved += 2 * sizeof(JsonMember);
+    NaxusJsonValue *v = malloc(sizeof(*v) + reserved);
     if (!v) return NULL;
-    if (!parse_value(&text, v) || *skip_ws(text)) {
+    if (!parse_value(&text, v, reserved) || *skip_ws(text)) {
         naxus_json_free(v);
         return NULL;
     }

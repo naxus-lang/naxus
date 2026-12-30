@@ -127,6 +127,7 @@ def negative(root, sdk):
     assert generated(scratch, alt) == expected
     policy.write_text(current)
     print("a single flat-key policy change affected only its generated entry")
+    number_runs(root, sdk, alt)
     reader = alt / "packages/@naxus/json/json-integer.nx"
     original = reader.read_text()
     assert original.count("if (start < 0)") == 1
@@ -145,6 +146,39 @@ def negative(root, sdk):
         assert run(work, exe, raw).stdout.splitlines() == ["7", expected]
     print("one-sided integer change distinguished argv from the folded literal")
     return alt
+
+
+def number_runs(root, sdk, alt):
+    # Suppress the self-transition for zero in the middle of an integer.
+    # No other digit, fraction or exponent should be affected. Build from
+    # source against this header, with the original integer reader.
+    syntax = alt / "packages/@naxus/json/json-syntax.nx"
+    original = syntax.read_text()
+    assert original.count('"0440057"') == 1
+    syntax.write_text(original.replace('"0440057"', '"0040057"'))
+    scratch = root / "transition"
+    scratch.mkdir()
+    header = generated(scratch, alt)[TABLES[0]]
+    syntax.write_text(original)
+    assert header != (sdk / TABLES[0]).read_text()
+    source = root / "source-edge"
+    shutil.copytree(sdk / "runtime", source / "runtime")
+    (source / TABLES[0]).write_text(header)
+    for name in ("bin", "packages"):
+        (source / name).symlink_to(sdk / name, target_is_directory=True)
+    (source / "lib").mkdir()
+    backend = sdk / "lib/libnaxus_llvm.dylib"
+    (source / "lib" / backend.name).symlink_to(backend)
+    work = CONTRACT["materialize"](root / "run-edges", "native")
+    (work / "item.nx").write_text("struct Item { name: string; n: i64; }")
+    (work / "main.nx").write_text(NATIVE["PROCESS"] + NATIVE["RUNTIME"])
+    inputs = ['[{"name":"x","n":' + token + '}]' for token in
+              ("1234567890123456", "1234567891123456", "-12.0000e+0001", "1e+", "0", "1.0e0")]
+    for variant, first in ((sdk, "1234567890123456"), (source, "invalid")):
+        exe, _ = NATIVE["build"](work, variant, "release", variant.name)
+        assert run(work, exe, *inputs).stdout.splitlines() == [
+            first, "1234567891123456", "-120", "invalid", "0", "1"]
+    print("Native digit runs observe the generated transition table")
 
 
 def js_negative(root, sdk, changed):
@@ -195,6 +229,29 @@ def unused(root, sdk):
     print("JSON-free Release applications OK")
 
 
+def array_growth(work, exe, env, profile):
+    # The first element owns its keys, descendants and number token both
+    # before and after the first resize. Fail every allocation in that move.
+    first = '{"long-key-1": [9007199254740993, "long-string"], "a": {}, "b": 1}'
+    many = ' [ ' + first + ', ["two"], {"more":[1,2,3]}, null, false ] '
+    one = '[' + first + ']'
+    result = run(work, exe, "--parse", " [ ] ", one, "[1,", many[:-3], many, env=env)
+    assert result.stdout.splitlines() == ["ok", "ok", "invalid", "invalid", "ok"]
+    assert result.stderr.endswith("remaining=0 live=0\n"), result
+    for value in ("[1]", '{"x":1}', '[{"name":"a","n":123}]'):
+        small = run(work, exe, "--parse", value, env=env)
+        assert small.stdout == "ok\n" and "allocations=1 " in small.stderr, small
+        assert small.stderr.endswith("remaining=0 live=0\n"), small
+    large = run(work, exe, "--parse", many, env=env)
+    count = int(re.search(r"allocations=(\d+)", large.stderr)[1])
+    assert count > 1
+    for i in range(1, count + 1):
+        result = run(work, exe, "--parse", many, one, env=dict(env, NX_FAIL_AT=str(i)))
+        assert result.stdout.splitlines() == ["invalid", "ok"], (i, result)
+        assert result.stderr.endswith("remaining=0 live=0\n"), (i, result)
+    print(profile, count, "array growth failures released, next input OK")
+
+
 def tracked(work, sdk, code):
     # Keep the real emitted reader, its result drop and all dependencies.
     # Replace the network entry only so we can force failure at each allocation.
@@ -229,6 +286,7 @@ def tracked(work, sdk, code):
             assert attempt.stdout in ("", "invalid\n"), (i, attempt)
             assert attempt.stderr.endswith("remaining=0 live=0\n"), (i, attempt)
         print(profile, count, "request failures released, next input OK")
+        array_growth(work, exe, env, profile)
         inputs_old, expected = [], []
         for row in NATIVE["CASES"]:
             raw, value = row["token"], row["i64"]

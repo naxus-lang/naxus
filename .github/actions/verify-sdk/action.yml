@@ -111,6 +111,7 @@ runs:
         python3 -B compiler/scripts/bootstrap/test-web-screens.py "$sdk" --comparison "$comparison"
         python3 -B compiler/scripts/bootstrap/test-web-assembly.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-web-styles.py "$sdk"
+        python3 -B compiler/scripts/bootstrap/test-web-rendering.py "$sdk"
     - name: Source preview
       working-directory: naxus
       shell: bash

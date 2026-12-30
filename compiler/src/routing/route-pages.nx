@@ -1,4 +1,6 @@
 import { RouteSyntax } from './route-syntax.nx';
+import { IntegerLiteral } from '../semantic/types/integer-literal.nx';
+import { RouteRender } from './route-render.nx';
 import { RoutePage } from './route-page.nx';
 import { RouteGuard } from '../source/route-guard.nx';
 import { RouteTarget } from '../source/route-target.nx';
@@ -72,12 +74,15 @@ class RoutePages {
     let page = g.nodeAt(file, node);
     if (page.kind != NodeKind.Anonymous) { return this.syntax.fail(g, file, node, "expected route object"); }
     let base = "";
-    let server = false;
+    let render = RouteRender.Client;
+    let seconds = "";
+    let interval = -1;
     let model = -1;
     if (parent >= 0) {
       let outer = plan.page(parent);
       base = outer.path;
-      server = outer.server;
+      render = outer.render;
+      seconds = outer.revalidate;
       model = outer.params;
     }
     let seen = "|";
@@ -98,7 +103,10 @@ class RoutePages {
         if (this.guards(g, file, n, plan.pageCount(), key) == false) { return false; }
       } else {
         let option = "|path|component|children|params|render|".contains("|" + key + "|");
-        if (g.screens()) { if (key == "lazy") { option = true; } }
+        if (g.screens()) {
+          if (key == "lazy") { option = true; }
+          if (key == "revalidate") { option = true; }
+        }
         if (option == false) {
           return this.syntax.fail(g, file, n, "unsupported route option " + key);
         }
@@ -127,16 +135,41 @@ class RoutePages {
         if (atom == "false") { lazy = false; }
         else { if (atom != "true") { return this.syntax.fail(g, file, field.left, expected); } }
       }
+      if (key == "revalidate") { interval = field.left; }
       if (key == "render") {
         let expected = "expected RenderMode.Client or RenderMode.Server";
+        if (g.screens()) { expected = "expected RenderMode.Client, RenderMode.Server or RenderMode.Static"; }
         if (value.kind != NodeKind.Field) { return this.syntax.fail(g, file, n, expected); }
         if (g.nodeAt(file, value.left).kind != NodeKind.Atom) { return this.syntax.fail(g, file, n, expected); }
         if (this.syntax.sdk(g, file, g.wordAt(file, value.left), "render-mode") == false) { return this.syntax.fail(g, file, n, expected); }
         let mode = g.wordAt(file, field.left);
-        if (mode != "Server") { if (mode != "Client") { return this.syntax.fail(g, file, field.left, expected); } }
-        server = false;
-        if (mode == "Server") { server = true; }
+        if (mode == "Server") { render = RouteRender.Server; }
+        else {
+          if (mode == "Client") { render = RouteRender.Client; }
+          else {
+            if (g.screens() == false) { return this.syntax.fail(g, file, field.left, expected); }
+            if (mode != "Static") { return this.syntax.fail(g, file, field.left, expected); }
+            render = RouteRender.Static;
+          }
+        }
+        seconds = "";
       }
+    }
+    // Resolve the pair after collecting both keys. An explicit render
+    // always replaces the interval, even when it repeats the parent mode.
+    let server = render == RouteRender.Server;
+    if (interval >= 0) {
+      let modeError = "revalidate requires render: RenderMode.Server on this route";
+      if (seen.contains("|render|") == false) { return this.syntax.fail(g, file, interval, modeError); }
+      if (server == false) { return this.syntax.fail(g, file, interval, modeError); }
+      let invalid = "expected positive integer seconds for revalidate";
+      let literal = g.nodeAt(file, interval);
+      if (literal.kind != NodeKind.Atom) { return this.syntax.fail(g, file, interval, invalid); }
+      if (g.tokenAt(file, literal.token).kind != TokenKind.Integer) { return this.syntax.fail(g, file, interval, invalid); }
+      let numbers = new IntegerLiteral { text: "" };
+      seconds = numbers.read(g.wordAt(file, interval), false);
+      if (seconds == "") { return this.syntax.fail(g, file, interval, invalid); }
+      if (seconds == "0") { return this.syntax.fail(g, file, interval, invalid); }
     }
     if (site < 0) { return this.syntax.fail(g, file, node, "missing route path"); }
     if (screen < 0) { if (children < 0) { return this.syntax.fail(g, file, site, "route requires component or children"); } }
@@ -162,7 +195,7 @@ class RoutePages {
     }
     let index = plan.pageCount();
     plan.addPage(new RoutePage { table: file, site: site, parent: parent, screen: screen, children: children,
-      path: path, server: server, lazy: lazy, params: model });
+      path: path, render: render, revalidate: seconds, lazy: lazy, params: model });
     if (children >= 0) {
       let child = g.nodeAt(file, children).left;
       let item = g.nodeAt(file, child);

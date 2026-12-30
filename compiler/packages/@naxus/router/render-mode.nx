@@ -1,4 +1,5 @@
 enum RenderMode {
   Client;
   Server;
+  Static;
 }

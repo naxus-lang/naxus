@@ -7,6 +7,7 @@ import { Diagnostic } from '../diagnostic/diagnostic.nx';
 import { SourceGraph } from '../source/source-graph.nx';
 import { ViewPlan } from '../template/view-plan.nx';
 import { Availability } from '../source/availability.nx';
+import { RouteRender } from '../routing/route-render.nx';
 import { RouteSyntax } from '../routing/route-syntax.nx';
 import { ApplicationLimits } from '../semantic/effects/application-limits.nx';
 import { Files } from '@naxus/io/files';
@@ -201,8 +202,12 @@ class WebScreens {
       let name = "-";
       if (page.screen >= 0) { name = g.wordAt(page.screen, g.declarationRoot(page.screen)); }
       let mode = "client";
-      if (page.server) { mode = "server"; }
+      if (page.render == RouteRender.Server) { mode = "server"; }
+      if (page.render == RouteRender.Static) { mode = "static"; }
       text = text + "page " + this.numbers.decimal(page.parent + 1) + " " + name + " " + mode + " " + page.path + lf;
+      if (page.revalidate != "") {
+        text = text + "revalidate " + this.numbers.decimal(j + 1) + " " + page.revalidate + lf;
+      }
     }
     for (let k = 0; k < g.routeCount() - 1; k = k + 1) {
       let r = g.route(k);

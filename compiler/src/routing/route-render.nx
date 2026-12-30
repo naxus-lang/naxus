@@ -1,0 +1,6 @@
+// A page can replace or inherit the whole rendering policy.
+enum RouteRender {
+  Client;
+  Server;
+  Static;
+}

@@ -232,6 +232,38 @@ class App {
     print(mode, "API direct and delegated startup, early return and lifecycle cleanup passed")
 
 
+def explicit_entry(sdk, app):
+    # The manifest belongs to the enclosing project. Each explicit example
+    # has its own entry and must not acquire the others' controller tables.
+    write(app / "naxus.toml", WEB["MANIFEST"])
+    write(app / "src/main.nx", "class App { run() { return 0.0; } }")
+    root = app / "examples/selected"
+    main = root / "main.nx"
+    write(main, APP.replace("PORT", "19080"))
+    write(root / "features/items.nx", ITEMS)
+    for sibling in ("other", "another"):
+        write(app / "examples" / sibling / "items.nx", ITEMS)
+    run(sdk, app, "check", main)
+    output = app / "selected.ll"
+    command = [sdk / "bin/naxus-compiler", "compile", main, "-o", output]
+    result = subprocess.run(command, cwd=app, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0 and "@nx_web_serve(" in output.read_text(), result
+    output.unlink()
+    write(root / "extra.nx", EXTRA.replace("Post", "Get"))
+    reason = "duplicate HTTP route GET /api/items"
+    run(sdk, app, "check", main, error=reason)
+    result = subprocess.run(command, cwd=app, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 1 and reason in result.stdout + result.stderr and not output.exists(), result
+
+    # A real package entry in src/ still owns controllers at package level.
+    packaged = app.parent / "packaged"
+    source = fixture(packaged, 19081)
+    write(packaged / "extra.nx", EXTRA.replace("Post", "Get"))
+    run(sdk, packaged, "check", error=reason)
+    run(sdk, packaged, "check", source / "main.nx", error=reason)
+    print("Explicit example isolated from siblings and package-wide duplicate routes preserved")
+
+
 def entry_checks(sdk, app):
     import shutil
     src = app / "src"
@@ -285,6 +317,7 @@ if __name__ == "__main__":
     parser.add_argument("--listen", action="store_true")
     args = parser.parse_args()
     with TemporaryDirectory() as temp:
+        explicit_entry(args.sdk.resolve(), Path(temp).resolve() / "explicit")
         entry_checks(args.sdk.resolve(), Path(temp).resolve() / "entries")
         for mode in ("debug", "release"):
             exercise(args.sdk.resolve(), Path(temp).resolve() / mode, mode, args.listen)

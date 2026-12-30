@@ -340,7 +340,10 @@ Build the local SDK before running `mise run check-examples`.
 [Developer Preview](.github/workflows/preview.yml) runs package resolution and
 compiler structure regressions on Linux for pushes to work branches and for
 pull requests. The push checks the branch head. The pull request checks the
-proposed merge. Run the relevant local tests before opening a pull request.
+proposed merge. Both check preview links, compare the dependency list with
+`Cargo.lock` and scan source files for sensitive data. To run these checks locally,
+use `python3 -B compiler/scripts/check-preview.py` from the repository root.
+Run the relevant tests for your changes before opening a pull request.
 
 Pushes to `main` and manual runs use the full macOS
 [SDK verification pipeline](.github/actions/verify-sdk/action.yml).

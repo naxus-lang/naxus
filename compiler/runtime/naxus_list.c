@@ -279,22 +279,23 @@ int naxus_list_ptr_push(void *list, void *ptr) {
 int naxus_list_value_push(void *list, const void *row, size_t size, size_t align) {
     NaxusListPtr *l = list;
     if (!l) return 0;
-    if (!l->stride && !valid_row_layout(size, align)) return 0;
-#ifndef NAXUS_BOXED_ROWS
-    if (!l->cap && !l->stride) {
-        l->stride = size;
-        l->alignment = align;
-    }
-#endif
     if (!l->stride) {
-        void *copy = nx_storage(NULL, size, align);
-        if (!copy) return 0;
-        memcpy(copy, row, size);
-        if (naxus_list_ptr_try_push(l, copy)) return 1;
-        free(copy);
+        if (!valid_row_layout(size, align)) return 0;
+        int boxed = l->cap != 0;
+#ifdef NAXUS_BOXED_ROWS
+        boxed = 1;
+#endif
+        if (boxed) {
+            void *copy = nx_storage(NULL, size, align);
+            if (!copy) return 0;
+            memcpy(copy, row, size);
+            if (naxus_list_ptr_try_push(l, copy)) return 1;
+            free(copy);
+            return 0;
+        }
+    } else if (size != l->stride || align != l->alignment) {
         return 0;
     }
-    if (size != l->stride || align != l->alignment) return 0;
     if (l->len == l->cap) {
         if (l->cap > SIZE_MAX / size / 2 || size > SIZE_MAX / 8) return 0;
         size_t cap = l->cap ? l->cap * 2 : 8;
@@ -303,6 +304,9 @@ int naxus_list_value_push(void *list, const void *row, size_t size, size_t align
         if (l->len) memcpy(next, l->data, l->len * size);
         memcpy(next + l->len * size, row, size);
         nx_release(l->region, l->data);
+        // Commit the first row's layout together with its storage.
+        l->stride = size;
+        l->alignment = align;
         l->cap = cap;
         l->data = next;
     } else {

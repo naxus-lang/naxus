@@ -37,6 +37,11 @@ int main(void) {
     naxus_list_ptr_free(rows, NULL);
 
     NxRegion region = {.allocate = deny};
+    NaxusListPtr pending = {.region = &region};
+    assert(!naxus_list_value_push(&pending, &row, 8, 8));
+    assert(!pending.len && !pending.cap && !pending.stride && !pending.alignment && !pending.data);
+    assert(!naxus_list_value_push(&pending, &row, SIZE_MAX, 1));
+    assert(!pending.len && !pending.cap && !pending.stride && !pending.alignment && !pending.data);
     long long first = 17;
     NaxusListInt ints = {.items = &first, .len = 1, .cap = 1, .region = &region};
     assert(!naxus_list_int_push(&ints, 18));

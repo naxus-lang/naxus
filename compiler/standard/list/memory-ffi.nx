@@ -1,0 +1,20 @@
+// Only the private Native unit can supply addresses. Byte ranges are
+// borrowed for one operation. Layout and ownership stay in ListStorage.
+extern "C" function nx_load_word(address: u64): u64;
+extern "C" function nx_store_word(address: u64, value: u64): void;
+extern "C" function nx_load_byte(address: u64): u64;
+extern "C" function nx_store_byte(address: u64, value: u64): void;
+extern "C" function nx_float_value(bits: u64): double;
+extern "C" function nx_zero_bytes(region: u64, bytes: u64): u64;
+extern "C" function nx_alloc_bytes(region: u64, bytes: u64, alignment: u64): u64;
+extern "C" function nx_realloc_bytes(address: u64, bytes: u64): u64;
+extern "C" function nx_release_bytes(region: u64, address: u64): void;
+extern "C" function nx_copy_bytes(dest: u64, src: u64, bytes: u64): void;
+extern "C" function nx_move_bytes(dest: u64, src: u64, bytes: u64): void;
+extern "C" function nx_equal_bytes(left: u64, right: u64, bytes: u64): i32;
+extern "C" function nx_cstring_length(address: u64): u64;
+extern "C" function nx_empty_cstring(): u64;
+extern "C" function nx_owned_string(address: u64): u64;
+extern "C" function nx_invoke_drop(callback: u64, item: u64): void;
+extern "C" function nx_invoke_clone(callback: u64, item: u64): u64;
+extern "C" function nx_abort(): void;

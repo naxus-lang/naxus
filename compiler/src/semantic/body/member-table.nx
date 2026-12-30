@@ -227,6 +227,7 @@ object MemberTable {
   cType(members: List<Member>, ty: string): string {
     if (ty == "void") { return "void"; }
     if (ty == "int") { return "i32"; }
+    if (ty == "double") { return "double"; }
     if (ty == "u64") { return "i64"; }
     if (ty == "i64") { return "i64"; }
     if (ty == "u32") { return "i32"; }

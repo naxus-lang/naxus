@@ -114,6 +114,16 @@ def tracked(folder, sdk, expected, error=None, inject=False):
 
 def positive(folder, sdk, target):
     cli = sdk / "bin/naxus"
+    write(folder, target, RECORD, "", LOCAL + """
+    row.names.add("first");
+    for (let i = 1; i < 65; i = i + 1) {
+      row.names.add(row.names[0]);
+    }
+    let moved = row;
+    console.log(moved.names.length());
+    console.log(moved.names[8]);
+    console.log(moved.names[64]);""")
+    build(folder, cli, target, "65\nfirst\nfirst\n")
     write(folder, target, MIXED, METHODS, BODY)
     build(folder, cli, target, EXPECTED)
     if target == "native":

@@ -15,6 +15,7 @@ extern "C" function probe_bad(h: NativeHandle<Message>): CStr;
 extern "C" function probe_len(s: CStr): CSize;
 extern "C" function probe_data(s: CBytes, n: i64): CUInt;
 extern "C" function probe_wide(n: i64, high: u64, sentinel: CInt): i64;
+extern "C" function probe_double(x: double, scale: CInt, y: double): double;
 extern "C" function probe_ptr(p: Ptr<i64>, v: Ptr<void>): CInt;
 extern "C" function probe_null(text: CStr?, data: CBytes?): CInt;
 @CountedBy("args", "count")

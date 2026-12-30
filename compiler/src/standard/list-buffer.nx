@@ -1,0 +1,12 @@
+// Private LP64 ABI. Scalar lists end immediately before alignment.
+// A nonzero stride selects packed rows. Only rows without owned fields
+// may be packed. A boxed row owns a separate allocation.
+struct ListBuffer {
+  items: u64;
+  length: u64;
+  capacity: u64;
+  region: u64;
+  alignment: u64;
+  stride: u64;
+  data: u64;
+}

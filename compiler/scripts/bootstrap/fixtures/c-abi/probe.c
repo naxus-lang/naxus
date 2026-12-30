@@ -6,6 +6,10 @@
 static char messages[][2] = {"A", "B"};
 static int live_handles;
 
+double probe_double(double x, int scale, double y) {
+    return x * scale + y;
+}
+
 char *probe_new(int n) {
     if (n < 1 || n > 2) return NULL;
     if (live_handles + 1 != n) abort();

@@ -94,6 +94,10 @@ def check(work, sdk):
       console.log(int(probe_send(null, CUInt(0), CInt(9))));
     ''', LOG + "A\n255\n4294967295\nB\n4294967295\n1\n1\n1\n2147483647\n-2147483648\n4294967295\n4294967296\n雪\n二\n1\n1\n" + DROP,
             helpers="arg(text: string): string { console.log(text); return text; }")
+    execute("floating", """
+      let value = probe_double(1.25, CInt(4), 0.0 - 0.5);
+      if (probe_double(value, CInt(-2), 0.25) != 0.0 - 8.75) { return 1.0; }
+    """, "")
     execute("widths", """
       let high: u64 = 0xffffffffffffffff;
       let low: i32 = -2147483648;
@@ -147,6 +151,7 @@ def check(work, sdk):
             execute(error + str(i), TWO + case, LOG + DROP, error)
 
     invalid = [
+        "let n: int = 3; let bad = probe_double(n, CInt(1), 1.0);",
         "let n = probe_mix(a, probe_bytes(a, CInt(1)));",
         "let n: int = 1; let bad = probe_wide(n, u64(0), CInt(0));",
         "let bad: Ptr<int> = probe_oid();", "let bad: CInt = CUInt(2);",

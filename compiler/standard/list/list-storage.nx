@@ -1,0 +1,511 @@
+import { ListBuffer } from './list-buffer.nx';
+import { nx_load_word, nx_store_word, nx_load_byte, nx_store_byte, nx_float_value, nx_zero_bytes,
+  nx_alloc_bytes, nx_realloc_bytes, nx_release_bytes, nx_copy_bytes, nx_move_bytes,
+  nx_equal_bytes, nx_cstring_length, nx_empty_cstring, nx_owned_string,
+  nx_invoke_drop, nx_invoke_clone, nx_abort } from './memory-ffi.nx';
+
+class ListStorage {
+  length(p: u64): u64 {
+    if (p == u64(0)) { return u64(0); }
+    return nx_load_word(p + u64(offsetOf<ListBuffer>("length")));
+  }
+
+  capacity(p: u64): u64 { return nx_load_word(p + u64(offsetOf<ListBuffer>("capacity"))); }
+  region(p: u64): u64 { return nx_load_word(p + u64(offsetOf<ListBuffer>("region"))); }
+  stride(p: u64): u64 { return nx_load_word(p + u64(offsetOf<ListBuffer>("stride"))); }
+  alignment(p: u64): u64 { return nx_load_word(p + u64(offsetOf<ListBuffer>("alignment"))); }
+  data(p: u64): u64 { return nx_load_word(p + u64(offsetOf<ListBuffer>("data"))); }
+
+  resize(p: u64, count: u64): void {
+    nx_store_word(p + u64(offsetOf<ListBuffer>("length")), count);
+  }
+
+  valid(width: u64, align: u64): boolean {
+    if (width == u64(0)) { return false; }
+    if (align == u64(0)) { return false; }
+    if (align > u64(64)) { return false; }
+    let mask = align - u64(1);
+    return ((width | align) & mask) == u64(0);
+  }
+
+  // Do not publish a layout or retire the old buffer until all copies
+  // have completed. The incoming row can be borrowed from the old buffer.
+  publish(p: u64, address: u64, count: u64, stride: u64, align: u64): void {
+    if (stride == u64(0)) {
+      nx_store_word(p, address);
+    } else {
+      nx_store_word(p + u64(offsetOf<ListBuffer>("data")), address);
+      nx_store_word(p + u64(offsetOf<ListBuffer>("stride")), stride);
+      nx_store_word(p + u64(offsetOf<ListBuffer>("alignment")), align);
+    }
+    nx_store_word(p + u64(offsetOf<ListBuffer>("capacity")), count);
+  }
+
+  scalarNew(): u64 { return nx_zero_bytes(u64(0), u64(offsetOf<ListBuffer>("alignment"))); }
+  ptrNew(): u64 { return nx_zero_bytes(u64(0), u64(sizeOf<ListBuffer>())); }
+
+  create(region: u64, count: u64, width: u64, stride: u64, align: u64, header: u64): u64 {
+    if (count > u64(-1) / width) { return u64(0); }
+    let p = nx_zero_bytes(region, header);
+    if (p == u64(0)) { return p; }
+    let items = u64(0);
+    if (count != u64(0)) {
+      items = nx_alloc_bytes(region, count * width, align);
+      if (items == u64(0)) {
+        nx_release_bytes(region, p);
+        return u64(0);
+      }
+    }
+    nx_store_word(p + u64(offsetOf<ListBuffer>("region")), region);
+    this.publish(p, items, count, stride, align);
+    return p;
+  }
+
+  wordIn(region: u64, count: u64): u64 {
+    return this.create(region, count, u64(8), u64(0), u64(8), u64(offsetOf<ListBuffer>("alignment")));
+  }
+
+  byteIn(region: u64, count: u64): u64 {
+    return this.create(region, count, u64(1), u64(0), u64(8), u64(offsetOf<ListBuffer>("alignment")));
+  }
+
+  ptrIn(region: u64, count: u64, stride: u64, align: u64): u64 {
+    if (stride == u64(0)) {
+      let p = this.create(region, count, u64(8), stride, u64(8), u64(sizeOf<ListBuffer>()));
+      if (p != u64(0)) { nx_store_word(p + u64(offsetOf<ListBuffer>("alignment")), align); }
+      return p;
+    }
+    if (this.valid(stride, align) == false) { return u64(0); }
+    return this.create(region, count, stride, stride, align, u64(sizeOf<ListBuffer>()));
+  }
+
+  // reserve requests a minimum total capacity. Return -1 for layout or
+  // size errors, 0 for allocation failure, 1 for success including no-op.
+  reserve(p: u64, count: u64, width: u64, stride: u64, align: u64): int {
+    if (count <= this.capacity(p)) { return 1; }
+    if (count > u64(-1) / width) { return -1; }
+    let region = this.region(p);
+    let next = nx_alloc_bytes(region, count * width, align);
+    if (next == u64(0)) { return 0; }
+    let old = nx_load_word(p);
+    if (stride != u64(0)) { old = this.data(p); }
+    let n = this.length(p);
+    if (n != u64(0)) { nx_copy_bytes(next, old, n * width); }
+    nx_release_bytes(region, old);
+    this.publish(p, next, count, stride, align);
+    return 1;
+  }
+
+  wordReserve(p: u64, count: u64): int {
+    return this.reserve(p, count, u64(8), u64(0), u64(8));
+  }
+
+  byteReserve(p: u64, count: u64): int {
+    return this.reserve(p, count, u64(1), u64(0), u64(8));
+  }
+
+  ptrReserve(p: u64, count: u64, stride: u64, align: u64): int {
+    if (stride != u64(0)) { if (this.valid(stride, align) == false) { return -1; } }
+    let prior = this.stride(p);
+    if (prior != u64(0)) {
+      if (prior != stride) { return -1; }
+      if (this.alignment(p) != align) { return -1; }
+    } else {
+      if (this.capacity(p) != u64(0)) { return this.wordReserve(p, count); }
+    }
+    if (stride == u64(0)) { return this.wordReserve(p, count); }
+    return this.reserve(p, count, stride, stride, align);
+  }
+
+  grow(p: u64, width: u64): u64 {
+    let count = this.capacity(p);
+    if (count > (u64(-1) / width) >> 1) { return u64(0); }
+    let next = count * u64(2);
+    if (count == u64(0)) { next = u64(8); }
+    let region = this.region(p);
+    let prior = nx_load_word(p);
+    let address = u64(0);
+    if (region == u64(0)) {
+      address = nx_realloc_bytes(prior, next * width);
+    } else {
+      address = nx_alloc_bytes(region, next * width, u64(8));
+      if (address != u64(0)) {
+        if (count != u64(0)) { nx_copy_bytes(address, prior, count * width); }
+      }
+    }
+    if (address != u64(0)) { this.publish(p, address, next, u64(0), u64(8)); }
+    return address;
+  }
+
+  append(p: u64, value: u64, width: u64): int {
+    if (p == u64(0)) { return 0; }
+    let n = this.length(p);
+    let items = nx_load_word(p);
+    if (n == this.capacity(p)) {
+      items = this.grow(p, width);
+      if (items == u64(0)) { return 0; }
+    }
+    if (width == u64(1)) { nx_store_byte(items + n, value); }
+    else { nx_store_word(items + n * width, value); }
+    this.resize(p, n + u64(1));
+    return 1;
+  }
+
+  wordPush(p: u64, value: u64): int { return this.append(p, value, u64(8)); }
+  bytePush(p: u64, value: u64): int { return this.append(p, value, u64(1)); }
+
+  ptrPush(p: u64, row: u64): int {
+    if (p == u64(0)) { return 0; }
+    if (this.stride(p) != u64(0)) { return 0; }
+    return this.wordPush(p, row);
+  }
+
+  valuePush(p: u64, row: u64, width: u64, align: u64): int {
+    if (p == u64(0)) { return 0; }
+    let stride = this.stride(p);
+    let cap = this.capacity(p);
+    if (stride == u64(0)) {
+      if (this.valid(width, align) == false) { return 0; }
+      if (cap != u64(0)) {
+        let box = nx_alloc_bytes(u64(0), width, align);
+        if (box == u64(0)) { return 0; }
+        nx_copy_bytes(box, row, width);
+        if (this.wordPush(p, box) == 1) { return 1; }
+        nx_release_bytes(u64(0), box);
+        return 0;
+      }
+    } else {
+      if (stride != width) { return 0; }
+      if (this.alignment(p) != align) { return 0; }
+    }
+    let n = this.length(p);
+    let prior = this.data(p);
+    let bytes = n * width;
+    if (n == cap) {
+      if (width > (u64(-1) >> 3)) { return 0; }
+      if (cap > (u64(-1) / width) >> 1) { return 0; }
+      let count = cap * u64(2);
+      if (cap == u64(0)) { count = u64(8); }
+      let region = this.region(p);
+      let next = nx_alloc_bytes(region, count * width, align);
+      if (next == u64(0)) { return 0; }
+      if (n != u64(0)) { nx_copy_bytes(next, prior, bytes); }
+      nx_copy_bytes(next + bytes, row, width);
+      nx_release_bytes(region, prior);
+      this.publish(p, next, count, width, align);
+    } else {
+      nx_copy_bytes(prior + bytes, row, width);
+    }
+    this.resize(p, n + u64(1));
+    return 1;
+  }
+
+  wordGet(p: u64, index: u64): u64 {
+    if (index >= this.length(p)) { return u64(0); }
+    return nx_load_word(nx_load_word(p) + index * u64(8));
+  }
+
+  read(p: u64, index: u64, dest: u64, width: u64): int {
+    if (index >= this.length(p)) { return 0; }
+    if (width == u64(1)) { nx_store_byte(dest, nx_load_byte(nx_load_word(p) + index)); }
+    else { nx_store_word(dest, nx_load_word(nx_load_word(p) + index * width)); }
+    return 1;
+  }
+
+  byteGet(p: u64, i: u64, dest: u64): int { return this.read(p, i, dest, u64(1)); }
+  floatGet(p: u64, i: u64, dest: u64): int { return this.read(p, i, dest, u64(8)); }
+
+  wordSet(p: u64, index: u64, value: u64): int {
+    if (index >= this.length(p)) { return 1; }
+    nx_store_word(nx_load_word(p) + index * u64(8), value);
+    return 0;
+  }
+
+  byteSet(p: u64, index: u64, value: u64): int {
+    if (index >= this.length(p)) { return 1; }
+    nx_store_byte(nx_load_word(p) + index, value);
+    return 0;
+  }
+
+  wordPop(p: u64, dest: u64): int {
+    let n = this.length(p);
+    if (n == u64(0)) { return 0; }
+    this.resize(p, n - u64(1));
+    nx_store_word(dest, nx_load_word(nx_load_word(p) + (n - u64(1)) * u64(8)));
+    return 1;
+  }
+
+  bytePop(p: u64, dest: u64): int {
+    let n = this.length(p);
+    if (n == u64(0)) { return 0; }
+    this.resize(p, n - u64(1));
+    nx_store_byte(dest, nx_load_byte(nx_load_word(p) + n - u64(1)));
+    return 1;
+  }
+
+  erase(p: u64, base: u64, index: u64, width: u64): void {
+    let last = this.length(p) - u64(1);
+    let start = base + index * width;
+    nx_move_bytes(start, start + width, (last - index) * width);
+    this.resize(p, last);
+  }
+
+  intRemove(p: u64, value: u64): int {
+    let n = this.length(p);
+    for (let i = u64(0); i < n; i = i + u64(1)) {
+      let items = nx_load_word(p);
+      if (nx_load_word(items + i * u64(8)) == value) {
+        this.erase(p, items, i, u64(8));
+        return 1;
+      }
+    }
+    return 0;
+  }
+
+  floatRemove(p: u64, value: u64): int {
+    let n = this.length(p);
+    for (let i = u64(0); i < n; i = i + u64(1)) {
+      let items = nx_load_word(p);
+      if (nx_float_value(nx_load_word(items + i * u64(8))) == nx_float_value(value)) {
+        this.erase(p, items, i, u64(8));
+        return 1;
+      }
+    }
+    return 0;
+  }
+
+  byteRemove(p: u64, value: u64): int {
+    let n = this.length(p);
+    for (let i = u64(0); i < n; i = i + u64(1)) {
+      let items = nx_load_word(p);
+      if (nx_load_byte(items + i) == value) {
+        this.erase(p, items, i, u64(1));
+        return 1;
+      }
+    }
+    return 0;
+  }
+
+  // Boxed ownership moves to the caller. A packed value needs an
+  // independent allocation, even when its source region remains alive.
+  ptrGet(p: u64, index: u64): u64 {
+    if (index >= this.length(p)) { return u64(0); }
+    let width = this.stride(p);
+    if (width != u64(0)) { return this.data(p) + index * width; }
+    return nx_load_word(nx_load_word(p) + index * u64(8));
+  }
+
+  detach(p: u64, index: u64): u64 {
+    let width = this.stride(p);
+    if (width == u64(0)) { return nx_load_word(nx_load_word(p) + index * u64(8)); }
+    let box = nx_alloc_bytes(u64(0), width, this.alignment(p));
+    if (box != u64(0)) { nx_copy_bytes(box, this.data(p) + index * width, width); }
+    return box;
+  }
+
+  ptrPop(p: u64): u64 {
+    let n = this.length(p);
+    if (n == u64(0)) { return u64(0); }
+    let row = this.detach(p, n - u64(1));
+    if (row != u64(0)) { this.resize(p, n - u64(1)); }
+    return row;
+  }
+
+  ptrTakeAt(p: u64, index: u64): u64 {
+    if (index >= this.length(p)) { return u64(0); }
+    let row = this.detach(p, index);
+    if (row == u64(0)) { return row; }
+    let width = this.stride(p);
+    if (width == u64(0)) { this.erase(p, nx_load_word(p), index, u64(8)); }
+    else { this.erase(p, this.data(p), index, width); }
+    return row;
+  }
+
+  ptrReplace(p: u64, index: u64, row: u64): u64 {
+    if (index >= this.length(p)) { return u64(0); }
+    let old = this.detach(p, index);
+    if (old == u64(0)) { nx_release_bytes(u64(0), row); return old; }
+    let width = this.stride(p);
+    if (width == u64(0)) { nx_store_word(nx_load_word(p) + index * u64(8), row); }
+    else {
+      nx_copy_bytes(this.data(p) + index * width, row, width);
+      nx_release_bytes(u64(0), row);
+    }
+    return old;
+  }
+
+  // The existing string List ABI stores independent, NUL-terminated copies.
+  stringData(view: u64): u64 {
+    if (view == u64(0)) { return u64(0); }
+    return nx_load_word(view);
+  }
+
+  copyText(region: u64, address: u64): u64 {
+    let src = address;
+    if (src == u64(0)) { src = nx_empty_cstring(); }
+    let bytes = nx_cstring_length(src) + u64(1);
+    let dest = nx_alloc_bytes(region, bytes, u64(1));
+    if (dest != u64(0)) { nx_copy_bytes(dest, src, bytes); }
+    return dest;
+  }
+
+  stringGet(p: u64, index: u64): u64 {
+    if (index >= this.length(p)) { return nx_empty_cstring(); }
+    return nx_load_word(nx_load_word(p) + index * u64(8));
+  }
+
+  stringPushCstr(p: u64, src: u64): int {
+    if (p == u64(0)) { return 0; }
+    let region = this.region(p);
+    let copy = this.copyText(region, src);
+    if (copy == u64(0)) { return 0; }
+    if (this.wordPush(p, copy) == 1) { return 1; }
+    nx_release_bytes(region, copy);
+    return 0;
+  }
+
+  stringPush(p: u64, view: u64): int { return this.stringPushCstr(p, this.stringData(view)); }
+
+  stringSet(p: u64, index: u64, view: u64): int {
+    if (index >= this.length(p)) { return 1; }
+    let region = this.region(p);
+    let copy = this.copyText(region, this.stringData(view));
+    if (copy == u64(0)) { return 1; }
+    let slot = nx_load_word(p) + index * u64(8);
+    nx_release_bytes(region, nx_load_word(slot));
+    nx_store_word(slot, copy);
+    return 0;
+  }
+
+  stringPop(p: u64): u64 {
+    let n = this.length(p);
+    if (n == u64(0)) { return u64(0); }
+    let src = nx_load_word(nx_load_word(p) + (n - u64(1)) * u64(8));
+    let text = nx_owned_string(src);
+    if (text != u64(0)) {
+      this.resize(p, n - u64(1));
+      nx_release_bytes(this.region(p), src);
+    }
+    return text;
+  }
+
+  stringRemove(p: u64, view: u64): int {
+    let n = this.length(p);
+    if (n == u64(0)) { return 0; }
+    let value = this.stringData(view);
+    let size = u64(0);
+    if (value != u64(0)) { size = nx_load_word(view + u64(8)); }
+    let items = nx_load_word(p);
+    for (let i = u64(0); i < n; i = i + u64(1)) {
+      let stored = nx_load_word(items + i * u64(8));
+      if (nx_cstring_length(stored) == size) {
+        let same = size == u64(0);
+        if (same == false) { same = nx_equal_bytes(stored, value, size) != 0; }
+        if (same) {
+          nx_release_bytes(this.region(p), stored);
+          this.erase(p, items, i, u64(8));
+          return 1;
+        }
+      }
+    }
+    return 0;
+  }
+
+  scalarFree(p: u64): void {
+    if (p != u64(0)) {
+      let region = this.region(p);
+      nx_release_bytes(region, nx_load_word(p));
+      nx_release_bytes(region, p);
+    }
+  }
+
+  stringFree(p: u64): void {
+    let n = this.length(p);
+    for (let i = u64(0); i < n; i = i + u64(1)) {
+      nx_release_bytes(this.region(p), nx_load_word(nx_load_word(p) + i * u64(8)));
+    }
+    this.scalarFree(p);
+  }
+
+  ptrFree(p: u64, drop: u64): void {
+    if (p != u64(0)) {
+      if (this.stride(p) != u64(0)) {
+        let region = this.region(p);
+        nx_release_bytes(region, this.data(p));
+        nx_release_bytes(region, p);
+      } else {
+        let n = this.length(p);
+        for (let i = u64(0); i < n; i = i + u64(1)) {
+          let row = nx_load_word(nx_load_word(p) + i * u64(8));
+          if (row != u64(0)) {
+            if (drop != u64(0)) { nx_invoke_drop(drop, row); }
+            nx_release_bytes(u64(0), row);
+          }
+        }
+        this.scalarFree(p);
+      }
+    }
+  }
+
+  // The legacy clone ABI has no fallible return channel for a non-null
+  // source. Reserve boxed slots before invoking a user clone callback so
+  // the List never needs an allocation after acquiring a row.
+  cloneCapacity(n: u64): u64 {
+    if (n == u64(0)) { return n; }
+    let count = u64(8);
+    for (; count < n; count = count * u64(2)) {
+      if (count > (u64(-1) >> 1)) { nx_abort(); }
+    }
+    return count;
+  }
+
+  scalarClone(p: u64, width: u64): u64 {
+    if (p == u64(0)) { return u64(0); }
+    let n = this.length(p);
+    let dest = this.create(u64(0), this.cloneCapacity(n), width, u64(0), u64(8), u64(offsetOf<ListBuffer>("alignment")));
+    if (dest == u64(0)) { nx_abort(); }
+    if (n != u64(0)) { nx_copy_bytes(nx_load_word(dest), nx_load_word(p), n * width); }
+    this.resize(dest, n);
+    return dest;
+  }
+
+  wordClone(p: u64): u64 { return this.scalarClone(p, u64(8)); }
+  byteClone(p: u64): u64 { return this.scalarClone(p, u64(1)); }
+
+  stringClone(p: u64): u64 {
+    if (p == u64(0)) { return u64(0); }
+    let n = this.length(p);
+    let dest = this.wordIn(u64(0), this.cloneCapacity(n));
+    if (dest == u64(0)) { nx_abort(); }
+    for (let i = u64(0); i < n; i = i + u64(1)) {
+      if (this.stringPushCstr(dest, this.wordGet(p, i)) == 0) {
+        this.stringFree(dest);
+        nx_abort();
+      }
+    }
+    return dest;
+  }
+
+  ptrClone(p: u64, copy: u64): u64 {
+    if (p == u64(0)) { return u64(0); }
+    let n = this.length(p);
+    if (n == u64(0)) {
+      let empty = this.ptrNew();
+      if (empty == u64(0)) { nx_abort(); }
+      return empty;
+    }
+    let width = this.stride(p);
+    let dest = this.ptrIn(u64(0), this.cloneCapacity(n), width, this.alignment(p));
+    if (dest == u64(0)) { nx_abort(); }
+    if (width != u64(0)) {
+      nx_copy_bytes(this.data(dest), this.data(p), n * width);
+    } else {
+      for (let i = u64(0); i < n; i = i + u64(1)) {
+        let row = nx_invoke_clone(copy, this.wordGet(p, i));
+        nx_store_word(nx_load_word(dest) + i * u64(8), row);
+      }
+    }
+    this.resize(dest, n);
+    return dest;
+  }
+}

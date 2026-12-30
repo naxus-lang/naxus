@@ -1,3 +1,4 @@
+import { ListBuffer } from '../../standard/list-buffer.nx';
 import { ControlEmitter } from './control-emitter.nx';
 import { NumericEmitter } from './numeric-emitter.nx';
 import { RuntimeCalls } from './runtime-calls.nx';
@@ -190,7 +191,7 @@ class InstructionEmitter {
       return assign + extract;
     }
     if (source != "List:string") {
-      return this.listGuard(rows, source, id, a) + "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 " + this.format.narrow(name, "load i64, ptr %lenPtr" + id + " ");
+      return this.listGuard(rows, source, id, a) + "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 " + this.format.id(offsetOf<ListBuffer>("length") / sizeOf<u64>()) + " " + this.format.narrow(name, "load i64, ptr %lenPtr" + id + " ");
     }
     return this.format.narrow(name, "call i64 @naxus_list_string_len(ptr " + a + ") ");
   }
@@ -249,7 +250,7 @@ class InstructionEmitter {
   }
 
   packedLayout(a: string, id: string, stride: string): string {
-    return "%widthPtr" + id + " = getelementptr i64, ptr " + a + ", i64 5 %width" + id + " = load i64, ptr %widthPtr" + id + " %sameWidth" + id + " = icmp eq i64 %width" + id + ", " + stride + " %inline" + id + " = icmp ne i64 %width" + id + ", 0 %packed" + id + " = and i1 %sameWidth" + id + ", %inline" + id + " br i1 %packed" + id + ", label %fast" + id + ", label %slow" + id + " fast" + id + ": ";
+    return "%widthPtr" + id + " = getelementptr i64, ptr " + a + ", i64 " + this.format.id(offsetOf<ListBuffer>("stride") / sizeOf<u64>()) + " %width" + id + " = load i64, ptr %widthPtr" + id + " %sameWidth" + id + " = icmp eq i64 %width" + id + ", " + stride + " %inline" + id + " = icmp ne i64 %width" + id + ", 0 %packed" + id + " = and i1 %sameWidth" + id + ", %inline" + id + " br i1 %packed" + id + ", label %fast" + id + ", label %slow" + id + " fast" + id + ": ";
   }
 
   address(rows: List<string>, v: CheckedValue, id: string, name: string, a: string, b: string, assign: string, source: string, kind: string): string {
@@ -267,8 +268,8 @@ class InstructionEmitter {
     if (source.startsWith("List:")) { direct = this.directList(rows, v.typeName); }
     if (direct) {
       let stride = "ptrtoint (ptr getelementptr (" + kind + ", ptr null, i32 1) to i64)";
-      let bound = "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 %len" + id + " = load i64, ptr %lenPtr" + id + " %ok" + id + " = icmp ult i64 " + b + ", %len" + id;
-      let fast = "%dataPtr" + id + " = getelementptr i64, ptr " + a + ", i64 6 %data" + id + " = load ptr, ptr %dataPtr" + id + " %item" + id + " = getelementptr " + kind + ", ptr %data" + id + ", i64 " + b + " br label %found" + id + " ";
+      let bound = "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 " + this.format.id(offsetOf<ListBuffer>("length") / sizeOf<u64>()) + " %len" + id + " = load i64, ptr %lenPtr" + id + " %ok" + id + " = icmp ult i64 " + b + ", %len" + id;
+      let fast = "%dataPtr" + id + " = getelementptr i64, ptr " + a + ", i64 " + this.format.id(offsetOf<ListBuffer>("data") / sizeOf<u64>()) + " %data" + id + " = load ptr, ptr %dataPtr" + id + " %item" + id + " = getelementptr " + kind + ", ptr %data" + id + ", i64 " + b + " br label %found" + id + " ";
       let slow = "%boxed" + id + " = call ptr @naxus_list_ptr_get(ptr " + a + ", i64 " + b + ") %valid" + id + " = icmp ne ptr %boxed" + id + ", null br i1 %valid" + id + ", label %found" + id + ", label %trap ";
       return bound + this.cleanup.guard(id, "trap") + this.packedLayout(a, id, stride) + fast + "slow" + id + ": " + slow + "found" + id + ": " + assign + "phi ptr [ %item" + id + ", %fast" + id + " ], [ %boxed" + id + ", %slow" + id + " ] ";
     }
@@ -295,11 +296,11 @@ class InstructionEmitter {
         if (rows[r] == marker) { aligned = true; }
       }
       if (aligned == false) { return size + slow; }
-      size = size + "%alignPtr" + id + " = getelementptr i64, ptr " + a + ", i64 4 %alignment" + id + " = load i64, ptr %alignPtr" + id + " ";
+      size = size + "%alignPtr" + id + " = getelementptr i64, ptr " + a + ", i64 " + this.format.id(offsetOf<ListBuffer>("alignment") / sizeOf<u64>()) + " %alignment" + id + " = load i64, ptr %alignPtr" + id + " ";
       size = size + "%aligned" + id + " = icmp eq i64 %alignment" + id + ", " + align + " br i1 %aligned" + id + ", label %layout" + id + ", label %slow" + id + " layout" + id + ": ";
     }
-    let room = "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 1 %len" + id + " = load i64, ptr %lenPtr" + id + " %capPtr" + id + " = getelementptr i64, ptr " + a + ", i64 2 %cap" + id + " = load i64, ptr %capPtr" + id + " %room" + id + " = icmp ult i64 %len" + id + ", %cap" + id + " br i1 %room" + id + ", label %append" + id + ", label %slow" + id + " append" + id + ": ";
-    let append = "%dataPtr" + id + " = getelementptr i64, ptr " + a + ", i64 6 %data" + id + " = load ptr, ptr %dataPtr" + id + " %item" + id + " = getelementptr " + element + ", ptr %data" + id + ", i64 %len" + id + " store " + element + " " + b + ", ptr %item" + id + " %inc" + id + " = add i64 %len" + id + ", 1 store i64 %inc" + id + ", ptr %lenPtr" + id + " br label %next" + id + " ";
+    let room = "%lenPtr" + id + " = getelementptr i64, ptr " + a + ", i64 " + this.format.id(offsetOf<ListBuffer>("length") / sizeOf<u64>()) + " %len" + id + " = load i64, ptr %lenPtr" + id + " %capPtr" + id + " = getelementptr i64, ptr " + a + ", i64 " + this.format.id(offsetOf<ListBuffer>("capacity") / sizeOf<u64>()) + " %cap" + id + " = load i64, ptr %capPtr" + id + " %room" + id + " = icmp ult i64 %len" + id + ", %cap" + id + " br i1 %room" + id + ", label %append" + id + ", label %slow" + id + " append" + id + ": ";
+    let append = "%dataPtr" + id + " = getelementptr i64, ptr " + a + ", i64 " + this.format.id(offsetOf<ListBuffer>("data") / sizeOf<u64>()) + " %data" + id + " = load ptr, ptr %dataPtr" + id + " %item" + id + " = getelementptr " + element + ", ptr %data" + id + ", i64 %len" + id + " store " + element + " " + b + ", ptr %item" + id + " %inc" + id + " = add i64 %len" + id + ", 1 store i64 %inc" + id + ", ptr %lenPtr" + id + " br label %next" + id + " ";
     return size + this.packedLayout(a, id, "%stride" + id) + room + append + "slow" + id + ": " + slow;
   }
 

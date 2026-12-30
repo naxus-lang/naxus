@@ -311,7 +311,7 @@ def checked_views(sdk, work, *, development=False, packaged=False, trial=False):
                 assert symbols("rt_native.o").count("_" + name) == 1
                 assert symbols(archive).count("_" + name) == 1
 
-        def client(label, source, selected):
+        def client(label, source, *selected):
             main = work / "main.nx"
             main.write_text(source)
             dest = work / (mode + "-" + label)
@@ -320,18 +320,18 @@ def checked_views(sdk, work, *, development=False, packaged=False, trial=False):
             ir = (dest / "main.ll").read_text()
             names = symbols(exe)
             assert "_" + ABI not in names
-            if selected is None:
+            if not selected:
                 assert "@naxus_string_" not in ir, label
                 assert not any(s.startswith("_naxus_string_") for s in names), label
-            for name in (*VIEWS, "naxus_string_ends_with", "naxus_string_index_of"):
-                assert ("@" + name + "(" in ir) == (name == selected), (label, name)
-                if name in selected_names or selected == name or selected is None:
-                    assert names.count("_" + name) == int(name == selected), (label, name)
+            for name in (*VIEWS, SUFFIX, INDEX):
+                assert ("@" + name + "(" in ir) == (name in selected), (label, name)
+                if name in selected_names or name in selected or not selected:
+                    assert names.count("_" + name) == int(name in selected), (label, name)
             return exe
 
         empty_size = None
         for label, method in dead.items():
-            exe = client(label, "class App { " + method + " run() { return 0.0; } }", None)
+            exe = client(label, "class App { " + method + " run() { return 0.0; } }")
             assert not run(work, exe)
             if not method:
                 empty_size = exe.stat().st_size
@@ -343,12 +343,37 @@ def checked_views(sdk, work, *, development=False, packaged=False, trial=False):
                 expected = {"bytes": len(a.encode()) == 7, "same": a == b, "different": a != b,
                             "suffix": a.endswith(b), "index": a.find(b) == 1, "contains": b in a}
                 assert not run(work, exe, a, b, status=int(not expected[label]))
+        # A suffix match need not be the first occurrence. Both archive
+        # members must link once even when contains also calls indexOf.
+        combined = """import { Process } from '@naxus/process/process';
+class App {
+  constructor(private process: Process) {}
+  run() {
+    let args = this.process.args();
+    let text = args[0];
+    let key = args[1];
+    let first = text.indexOf(key);
+    let found = text.contains(key);
+    if (found) {
+      if (first < 0) { return 10.0; }
+    } else {
+      if (first != -1) { return 11.0; }
+    }
+    console.log(first);
+    if (text.endsWith(key)) { return 0.0; }
+    return 1.0;
+  }
+}"""
+        exe = client("combined", combined, SUFFIX, INDEX)
+        for a, b, first, status in (("", "", 0, 0), ("𐐀日x日", "日", 1, 0),
+                                    ("𐐀日x", "日", 1, 1), ("é", "é", -1, 1)):
+            assert run(work, exe, a, b, status=status) == f"{first}\n"
         for method, key, symbol in (("endsWith", "本", "naxus_string_ends_with"),
                                     ("contains", "𐐀", "naxus_string_index_of")):
             loop = LOOP.replace('startsWith("日𐐀")', f'{method}("{key}")')
             assert run(work, client("loop-" + method, loop, symbol)) == "7\n"
         label = "packaged" if packaged else "search trial" if trial else "development"
-        print(mode, label, "text members,", len(dead), "unused,", len(calls), "dynamic and two loop callers passed")
+        print(mode, label, "text members,", len(dead), "unused,", len(calls), "dynamic, combined and two loop callers passed")
 
 
 def check(sdk, work, *, development=False, from_package=False):

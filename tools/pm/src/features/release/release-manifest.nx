@@ -1,0 +1,25 @@
+// The development SDK has one native implementation slot. Unsupported
+// targets are rejected, never silently omitted from this document.
+struct ReleaseManifest {
+  repository: string;
+  name: string;
+  version: string;
+  commit: string;
+  run: string;
+  base: string;
+  approval: string;
+  compiler: string;
+  compilerSha256: string;
+  dependencies: string;
+  resolved: string;
+  targetAbi: string;
+  build: string;
+  runtime: string;
+  manifestSha256: string;
+  definition: string;
+  definitionSha256: string;
+  receipt: string;
+  receiptSha256: string;
+  implementation: string;
+  implementationSha256: string;
+}

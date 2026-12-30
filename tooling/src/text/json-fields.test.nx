@@ -1,0 +1,22 @@
+import { Test, Expect } from '@naxus/test';
+import { LineEnding } from '@naxus/io/line-ending';
+import { JsonFields } from './json-fields.nx';
+
+class JsonFieldsTest {
+  constructor(private json: JsonFields, private ending: LineEnding) {}
+
+  @Test("flat JSON escapes string fields and rejects incomplete or repeated keys")
+  fields() {
+    let fields = new List<string> {};
+    Expect.equal(this.json.encode(fields), "{}");
+    fields.add("a");
+    Expect.equal(this.json.encode(fields), "");
+    fields.add('"' + this.ending.lf());
+    fields.add("b");
+    fields.add("");
+    Expect.equal(this.json.encode(fields), '{"a":"\"\u000a","b":""}');
+    fields.add("a");
+    fields.add("duplicate");
+    Expect.equal(this.json.encode(fields), "");
+  }
+}

@@ -1,0 +1,20 @@
+import { JsLiteral } from './js-literal.nx';
+
+// Deterministic flat JSON for tool metadata. Use the same escaping as
+// serialized request defaults. No caller-supplied fragments are spliced in.
+class JsonFields {
+  constructor(private literal: JsLiteral) {}
+
+  encode(fields: List<string>): string {
+    if (fields.length() % 2 != 0) { return ""; }
+    let text = "{";
+    for (let i = 0; i < fields.length(); i = i + 2) {
+      for (let j = 0; j < i; j = j + 2) {
+        if (fields[i] == fields[j]) { return ""; }
+      }
+      if (i > 0) { text = text + ","; }
+      text = text + this.literal.quote(fields[i]) + ":" + this.literal.quote(fields[i + 1]);
+    }
+    return text + "}";
+  }
+}

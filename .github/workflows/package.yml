@@ -1,0 +1,61 @@
+name: Verify a Naxus package from a pinned commit
+on:
+  workflow_call:
+    inputs:
+      commit: {required: true, type: string}
+      base: {required: true, type: string}
+      version: {required: true, type: string}
+      approval: {required: true, type: string}
+      bump: {required: true, type: string}
+      fixture: {required: true, type: string}
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: naxus-lang/naxus
+          ref: ${{ job.workflow_sha }}
+          path: naxus
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Build the toolchain at the workflow revision
+        working-directory: naxus
+        run: |
+          brew install mise openssl@3 zstd
+          mise trust
+          mise install
+          mise run package-mise
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ inputs.commit }}
+          path: author
+          fetch-depth: 0
+          persist-credentials: false
+      # Isolated verification only. The fixture supplies a separate snapshot
+      # of the test registry and evidence, never a production trust root.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        id: evidence
+        with:
+          ref: ${{ inputs.fixture }}
+          path: fixture
+          persist-credentials: false
+      - name: Rebuild and verify the approval without publication
+        working-directory: author
+        env:
+          NAXUS_TRIAL_REPOSITORY: ${{ github.repository }}
+          NAXUS_TRIAL_FIXTURE: ${{ inputs.fixture }}
+          NAXUS_TRIAL_FIXTURE_HEAD: ${{ steps.evidence.outputs.commit }}
+          TARGET: ${{ inputs.commit }}
+          BASE: ${{ inputs.base }}
+          VERSION: ${{ inputs.version }}
+          APPROVAL: ${{ inputs.approval }}
+          BUMP: ${{ inputs.bump }}
+        run: |
+          sdk="$(cat ../naxus/compiler/out/self-hosted/stages)/candidate"
+          "$sdk/bin/naxus" publish --trial ../fixture/registry --commit "$TARGET" \
+            --run "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --trust ../fixture/trust \
+            --verify "$BASE" "$VERSION" "$APPROVAL" "$BUMP"

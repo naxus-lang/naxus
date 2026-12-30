@@ -1,0 +1,41 @@
+import { Versions } from 'tooling';
+
+// Decimal components have no machine-word bound, just as in Versions.
+class ReleaseVersion {
+  constructor(private versions: Versions) {}
+
+  increment(value: string): string {
+    let digits = "0123456789";
+    let zeros = "";
+    for (let i = value.length() - 1; i >= 0; i = i - 1) {
+      let digit = value.codePointAt(i) - 48;
+      if (digit != 9) { return value.substring(0, i) + digits.substring(digit + 1, digit + 2) + zeros; }
+      zeros = zeros + "0";
+    }
+    return "1" + zeros;
+  }
+
+  next(base: string, change: string, request: string): string {
+    if (request != "auto") { if (request != "minor") { if (request != "major") { return ""; } } }
+    if (base == "-") {
+      if (request == "major") { return "1.0.0"; }
+      return "0.1.0";
+    }
+    let parts = this.versions.parts(base);
+    if (parts.length() != 3) { return ""; }
+    if (change != "patch") { if (change != "minor") { if (change != "major") { return ""; } } }
+    let bump = change;
+    if (parts[0] == "0") {
+      bump = "patch";
+      if (change == "major") { bump = "minor"; }
+    }
+    if (request == "major") { bump = "major"; }
+    if (request == "minor") {
+      if (bump == "major") { console.log("incompatible API requires --major"); return ""; }
+      bump = "minor";
+    }
+    if (bump == "major") { return this.increment(parts[0]) + ".0.0"; }
+    if (bump == "minor") { return parts[0] + "." + this.increment(parts[1]) + ".0"; }
+    return parts[0] + "." + parts[1] + "." + this.increment(parts[2]);
+  }
+}

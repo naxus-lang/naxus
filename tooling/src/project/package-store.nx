@@ -184,6 +184,26 @@ class PackageStore {
     return this.info.pointsToFile(definition + ".o");
   }
 
+  // Project an already verified native receipt into the distribution manifest.
+  // Keep record labels and ABI interpretation here, outside the transport.
+  releaseDetails(definition: string, details: List<string>, lf: string): boolean {
+    if (this.binary(definition) == false) { return false; }
+    let text = this.files.readText(definition + ".inputs");
+    let build = this.native.line(text, "build ");
+    if (build.startsWith("release ") == false) { return false; }
+    let runtime = this.native.line(text, "runtime ");
+    let marker = lf + "runtime " + runtime + lf;
+    let at = text.indexOf(marker);
+    let end = text.indexOf(lf + "object ");
+    if (at < 0) { return false; }
+    if (end + 1 < at + marker.length()) { return false; }
+    details.add(this.native.header());
+    details.add(build);
+    details.add(runtime);
+    details.add(text.substring(at + marker.length(), end + 1));
+    return true;
+  }
+
   present(definition: string): boolean {
     if (this.info.isMissing(definition) == false) { return true; }
     if (this.info.isMissing(definition + ".inputs") == false) { return true; }

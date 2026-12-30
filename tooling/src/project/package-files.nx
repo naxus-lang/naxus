@@ -35,6 +35,7 @@ class PackageFiles {
         let protect = item.name.endsWith(".nxi");
         if (item.name.endsWith(".nxi.inputs")) { protect = true; }
         if (item.name.endsWith(".nxi.o")) { protect = true; }
+        if (item.name == "naxus-package.json") { protect = true; }
         if (installed == false) { protect = false; }
         if (protect) {
           if (this.entries.removeWrite(toPath) != 0) { return false; }

@@ -4,6 +4,7 @@ import { FileEntries } from '@naxus/io/file-entries';
 import { ChildProcess } from '@naxus/process/child-process';
 import { LineEnding } from '@naxus/io/line-ending';
 import { CommitTree } from './commit-tree.nx';
+import { ReleaseTrial } from '../release/release-trial.nx';
 import { PackageFiles, Publication } from 'tooling';
 import { RemoteRegistry } from './remote-registry.nx';
 import { Path } from '@naxus/path/path';
@@ -19,7 +20,7 @@ import { PackageImporter } from '../install/package-importer.nx';
 class Registry {
   constructor(private remote: RemoteRegistry, private config: Manifest, private info: FileInfo, private sha: Sha256, private entries: FileEntries, private child: ChildProcess, private ending: LineEnding, private location: Installation, private temporary: TemporaryDirectory, private files: Files, private paths: Path,
               private versions: Versions, private importer: PackageImporter, private store: PackageStore, private graph: PackageGraph,
-              private commits: CommitTree, private publication: Publication, private packages: PackageFiles) {}
+              private commits: CommitTree, private publication: Publication, private packages: PackageFiles, private trial: ReleaseTrial) {}
 
   open(root: string, url: string): string {
     return this.remote.open(root, url);
@@ -63,8 +64,15 @@ class Registry {
   }
 
   publish(root: string, args: List<string>): int {
-    if (args.length() != 7) { console.log("expected publish --to <directory|URL> --commit <SHA> --run <id>"); return 2; }
-    if (args[1] != "--to") { return 2; }
+    if (args.length() < 7) { console.log("expected publish --to <directory|URL> --commit <SHA> --run <id>"); return 2; }
+    let release = false;
+    if (args[1] == "--trial") { release = true; }
+    if (release) {
+      if (this.trial.valid(args) == false) { return 2; }
+    } else {
+      if (args[1] != "--to") { return 2; }
+      if (args.length() != 7) { return 2; }
+    }
     if (args[3] != "--commit") { return 2; }
     if (args[5] != "--run") { return 2; }
     if (this.config.validName(args[6]) == false) { return 2; }
@@ -86,6 +94,7 @@ class Registry {
       console.log("manifest differs from approved commit");
       return 1;
     }
+    if (release) { if (this.trial.assign(project, args) == false) { return 1; } }
     let data = new List<string> {};
     if (this.config.read(project, data) == false) { return 1; }
     let name = this.config.get(data, "/name", "");
@@ -95,7 +104,18 @@ class Registry {
     for (let i = 0; i < data.length(); i = i + 2) {
       if (this.config.trim(data[i + 1]).startsWith("workspace:")) { console.log("local dependency", data[i]); return 1; }
     }
-    if (this.restore(project, depot) == false) { return 1; }
+    if (release) {
+      let mirror = "";
+      if (args[2].contains("://")) { mirror = this.remote.connect(stage + "/history", args[2]); }
+      else { mirror = this.paths.canonical(args[2]); }
+      if (mirror == "") { return 1; }
+      let id = this.identity(mirror);
+      if (id == "") { return 1; }
+      if (this.trial.prepare(depot, stage, args, mirror, id, data) == false) { return 1; }
+      data.add("/release-identity"); data.add(id);
+    } else {
+      if (this.restore(project, depot) == false) { return 1; }
+    }
     if (this.graph.resolve(project, data, false) == false) { return 1; }
     let request = this.publication.request(stage, args[4], args[6], data);
     if (request == "") { return 1; }
@@ -113,6 +133,15 @@ class Registry {
     let result = stage + "/result";
     let reason = this.verify(result, data, request, proof);
     if (reason != "") { console.log(this.store.mismatch(name + " " + version, reason)); return 1; }
+    if (release) {
+      let record = this.trial.decide(stage, args, data, sdk);
+      if (record == "") { console.log("release verification failed"); return 1; }
+      if (args[9] == "--plan") { return 0; }
+      if (args[9] == "--verify") { console.log("verified", name, version); return 0; }
+      if (args[9] != "--approve") { return 1; }
+      if (this.trial.current(depot, stage, args, data) == false) { console.log("release history changed"); return 1; }
+      data.add("/release-metadata"); data.add(record);
+    }
     return this.deliver(root, args[2], data, request, proof, result);
   }
 
@@ -124,7 +153,10 @@ class Registry {
     if (network) { base = this.remote.connect(this.paths.parent(result) + "/destination", url); }
     else { base = this.paths.canonical(url); }
     if (base == "") { console.log("cannot open registry"); return 1; }
-    if (this.identity(base) == "") { console.log("invalid registry"); return 1; }
+    let identity = this.identity(base);
+    if (identity == "") { console.log("invalid registry"); return 1; }
+    if (identity != this.config.get(data, "/release-identity", identity)) { return 1; }
+    if (network == false) { if (base != this.config.get(data, "/release-mirror", base)) { return 1; } }
     let dir = base + "/" + name;
     let dest = dir + "/" + version;
     if (network) { this.files.createDirectory(dir); }
@@ -136,6 +168,13 @@ class Registry {
     if (this.packages.copyTree(result, temp, 0, false) == false) { return 1; }
     let reason = this.verify(temp, data, request, proof);
     if (reason != "") { console.log(this.store.mismatch(name + " " + version, reason)); return 1; }
+    let metadata = this.config.get(data, "/release-metadata", "");
+    if (metadata != "") {
+      let file = temp + "/naxus-package.json";
+      this.files.writeText(file, metadata);
+      if (this.sha.file(file) != this.sha.text(metadata)) { return 1; }
+      console.log("naxus-package.json", this.sha.text(metadata));
+    }
     if (network) {
       if (this.remote.publish(url, name, version, temp) == false) {
         console.log("registry upload failed", name, version);

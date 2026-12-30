@@ -1,0 +1,111 @@
+import { Manifest, Versions } from 'tooling';
+import { CommitTree } from '../registry/commit-tree.nx';
+import { FileInfo } from '@naxus/io/file-info';
+import { Files } from '@naxus/io/files';
+import { LineEnding } from '@naxus/io/line-ending';
+import { Environment } from '@naxus/process/environment';
+import { ReleaseProof } from './release-proof.nx';
+
+// The local contract uses a separate, explicitly trusted snapshot, never
+// evidence downloaded alongside the files it authenticates. No GitHub
+// authentication, tag naming policy or production trust root is implied.
+class ReleaseTrust {
+  constructor(private config: Manifest, private tree: CommitTree, private info: FileInfo,
+              private versions: Versions, private files: Files, private ending: LineEnding, private environment: Environment) {}
+
+  // The reusable workflow can only verify a fixed checkout. The trust file
+  // alone cannot declare a different caller or select a moving fixture ref.
+  workflow(repo: string, mode: string): boolean {
+    let expected = this.environment.value("NAXUS_TRIAL_REPOSITORY");
+    let fixture = this.environment.value("NAXUS_TRIAL_FIXTURE");
+    let head = this.environment.value("NAXUS_TRIAL_FIXTURE_HEAD");
+    if (expected == "") { if (fixture == "") { if (head == "") { return true; } } }
+    if (mode != "--verify") { return false; }
+    if (expected != repo) { return false; }
+    if (fixture.length() != 40) { return false; }
+    if (fixture != head) { return false; }
+    return this.tree.revision(fixture);
+  }
+
+  destination(url: string): boolean {
+    if (url.contains("://") == false) { if (url == "") { return false; } return true; }
+    let prefix = "http://127.0.0.1:";
+    if (url.startsWith(prefix) == false) { return false; }
+    let port = url.substring(prefix.length(), url.length());
+    if (port.length() > 5) { return false; }
+    if (this.versions.parts(port).length() != 1) { return false; }
+    return this.config.number(port, 65535) > 0;
+  }
+
+  snapshot(path: string): string {
+    if (this.info.isFile(path) == false) { return ""; }
+    let text = this.files.readText(path);
+    if (text.length() > 262144) { return ""; }
+    if (text.endsWith(this.ending.lf()) == false) { return ""; }
+    return text;
+  }
+
+  // A partial index must not downgrade a lock. A pinned restore skips
+  // discovery entirely and checks just the requested version and its hash.
+  complete(name: string, rule: string, choices: List<string>, proofs: List<ReleaseProof>): boolean {
+    let count = 0;
+    for (let i = 0; i < proofs.length(); i = i + 1) {
+      let item = proofs[i];
+      if (item.name == name) {
+        if (this.versions.matches(rule, item.version)) {
+          let found = false;
+          for (let j = 0; j < choices.length(); j = j + 1) {
+            if (choices[j] == item.version) { found = true; }
+          }
+          if (found == false) { return false; }
+          count = count + 1;
+        }
+      }
+    }
+    return count == choices.length();
+  }
+
+  repository(text: string, identity: string, proofs: List<ReleaseProof>): string {
+    let lf = this.ending.lf();
+    let end = text.indexOf(lf);
+    if (end < 1) { return ""; }
+    let repo = text.substring(0, end);
+    let slash = repo.indexOf("/");
+    if (slash < 1) { return ""; }
+    if (repo.substring(0, slash) != identity) { return ""; }
+    if (this.config.validName(repo.substring(slash + 1, repo.length())) == false) { return ""; }
+    let start = end + 1;
+    for (let i = start; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) == 10) {
+        let row = new List<string> {};
+        let at = start;
+        for (let j = start; j <= i; j = j + 1) {
+          if (text.codePointAt(j) <= 32) {
+            if (at == j) { return ""; }
+            row.add(text.substring(at, j));
+            at = j + 1;
+          }
+        }
+        if (row.length() != 6) { return ""; }
+        if (this.config.validName(row[0]) == false) { return ""; }
+        if (this.versions.parts(row[1]).length() != 3) { return ""; }
+        if (this.config.validName(row[2]) == false) { return ""; }
+        if (this.tree.revision(row[3]) == false) { return ""; }
+        if (this.config.validName(row[4]) == false) { return ""; }
+        if (row[5].length() != 64) { return ""; }
+        if (this.tree.revision(row[5]) == false) { return ""; }
+        for (let k = 0; k < proofs.length(); k = k + 1) {
+          if (proofs[k].tag == row[2]) { return ""; }
+          if (proofs[k].name == row[0]) {
+            if (proofs[k].version == row[1]) { return ""; }
+            if (proofs[k].commit == row[3]) { return ""; }
+          }
+        }
+        proofs.add(new ReleaseProof { name: row[0], version: row[1], tag: row[2], commit: row[3], run: row[4], digest: row[5] });
+        start = i + 1;
+      }
+    }
+    if (start != text.length()) { return ""; }
+    return repo;
+  }
+}

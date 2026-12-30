@@ -6,6 +6,7 @@ import child_process
 from pathlib import Path
 from publication_fixture import approve
 from publication_cases import exercise_publication
+from release_cases import exercise_releases
 import shutil
 import subprocess
 import sys
@@ -247,6 +248,7 @@ if __name__ == "__main__":
         server.data = {"/v1/id": b"test-registry\n"}
         server.requests.clear()
         exercise_publication(Path(sys.argv[1]).resolve(), server)
+        exercise_releases(Path(sys.argv[1]).resolve(), server)
         server.data = {"/v1/id": b"test-registry\n"}
         server.requests.clear()
         exercise(Path(sys.argv[1]).resolve() / "bin/naxus", Path(folder).resolve() / "workspace", server)

@@ -1,0 +1,43 @@
+import { Test, Expect } from '@naxus/test';
+import { DefinitionFormat } from 'tooling';
+import { LineEnding } from '@naxus/io/line-ending';
+import { ApiChanges } from './api-changes.nx';
+import { ReleaseVersion } from './release-version.nx';
+
+class ReleaseVersionTest {
+  constructor(private releases: ReleaseVersion, private changes: ApiChanges, private format: DefinitionFormat, private ending: LineEnding) {}
+
+  @Test("initial and zero series do not require a manifest release version")
+  zero() {
+    Expect.equal(this.releases.next("-", "initial", "auto"), "0.1.0");
+    Expect.equal(this.releases.next("0.2.3", "minor", "auto"), "0.2.4");
+    Expect.equal(this.releases.next("0.2.3", "major", "auto"), "0.3.0");
+    Expect.equal(this.releases.next("0.2.3", "patch", "minor"), "0.3.0");
+    Expect.equal(this.releases.next("0.2.3", "major", "major"), "1.0.0");
+  }
+
+  @Test("stable changes respect the minimum bump without integer truncation")
+  stable() {
+    Expect.equal(this.releases.next("1.2.3", "minor", "auto"), "1.3.0");
+    Expect.equal(this.releases.next("1.2.3", "major", "minor"), "");
+    Expect.equal(this.releases.next("1.2.3", "patch", "major"), "2.0.0");
+    Expect.equal(this.releases.next("1.2.99999999999999999999", "patch", "auto"), "1.2.100000000000000000000");
+    Expect.equal(this.releases.next("1.2", "patch", "auto"), "");
+  }
+
+  @Test("compare effective availability, type and public route")
+  apiChanges() {
+    let lf = this.ending.lf();
+    let header = this.format.header() + lf + "// /";
+    let reader = "Reader" + lf + this.format.available(15) + lf + "class Reader {" + lf + "  read(): ";
+    let prefix = header + reader + "int; // ";
+    let suffix = lf + "}" + lf + "// declared none" + lf + "// inherited none" + lf + "// inferred " + this.format.available(15) + lf;
+    let before = prefix + this.format.available(3) + suffix;
+    Expect.equal(this.changes.compare(before, before), "patch");
+    Expect.equal(this.changes.compare(before, prefix + this.format.available(1) + suffix), "major");
+    Expect.equal(this.changes.compare(before, prefix + this.format.available(7) + suffix), "minor");
+    Expect.equal(this.changes.compare(before, header + reader + "string; // " + this.format.available(3) + suffix), "major");
+    Expect.equal(this.changes.compare(before, header + "next/" + reader + "int; // " + this.format.available(3) + suffix), "major");
+    Expect.equal(this.changes.compare("", before), "");
+  }
+}

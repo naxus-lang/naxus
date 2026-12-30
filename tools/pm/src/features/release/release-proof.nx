@@ -1,0 +1,10 @@
+// An independently supplied fixture stands in for a verified release attestation.
+// The release transport never constructs this record.
+struct ReleaseProof {
+  name: string;
+  version: string;
+  tag: string;
+  commit: string;
+  run: string;
+  digest: string;
+}

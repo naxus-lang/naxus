@@ -321,7 +321,9 @@ class Manifest {
     }
     if (this.dependencies(options) == false) { return false; }
     if (this.get(options, "/name", "") == "") { return false; }
-    if (this.get(options, "/version", "") == "") { return false; }
+    // A module's release version is assigned from its publication history.
+    // PackageGraph still requires a complete, matching version on install.
+    if (kind != "module") { if (this.get(options, "/version", "") == "") { return false; } }
     options.add("/root");
     options.add(root);
     return true;

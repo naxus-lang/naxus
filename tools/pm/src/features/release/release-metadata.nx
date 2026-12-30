@@ -1,0 +1,101 @@
+import { Manifest, PackageStore, Versions, JsonFields } from 'tooling';
+import { FileInfo } from '@naxus/io/file-info';
+import { Files } from '@naxus/io/files';
+import { LineEnding } from '@naxus/io/line-ending';
+import { Sha256 } from '@naxus/io/sha256';
+import { ReleaseManifest } from './release-manifest.nx';
+import { ReleaseProof } from './release-proof.nx';
+import { CommitTree } from '../registry/commit-tree.nx';
+
+class ReleaseMetadata {
+  constructor(private config: Manifest, private store: PackageStore, private versions: Versions,
+              private files: Files, private info: FileInfo, private ending: LineEnding, private sha: Sha256, private tree: CommitTree,
+              private json: JsonFields) {}
+
+  render(dir: string, repo: string, name: string, version: string, commit: string, run: string,
+         base: string, approval: string, compiler: string, binary: string): string {
+    let data = new List<string> {};
+    if (this.info.isFile(dir + "/naxus.toml") == false) { return ""; }
+    if (this.config.read(dir, data) == false) { return ""; }
+    if (this.config.get(data, "/name", "") != name) { return ""; }
+    if (this.config.get(data, "/version", "") != version) { return ""; }
+    if (base != "-") { if (this.versions.parts(base).length() != 3) { return ""; } }
+    if (approval.length() != 64) { return ""; }
+    if (this.tree.revision(approval) == false) { return ""; }
+    if (compiler == "") { return ""; }
+    if (binary.length() != 64) { return ""; }
+    if (this.tree.revision(binary) == false) { return ""; }
+    let api = name + ".nxi";
+    let file = dir + "/" + api;
+    if (this.store.verifyPair(dir, file) != "") { return ""; }
+    let details = new List<string> {};
+    if (this.store.releaseDetails(file, details, this.ending.lf()) == false) { return ""; }
+    let deps = "";
+    for (let i = 0; i < data.length(); i = i + 2) {
+      if (data[i].startsWith("dependencies/")) {
+        deps = deps + data[i].substring(13, data[i].length()) + " " + data[i + 1] + this.ending.lf();
+      }
+    }
+    let record = new ReleaseManifest {
+      repository: repo, name: name, version: version, commit: commit, run: run, base: base, approval: approval,
+      compiler: compiler, compilerSha256: binary, dependencies: deps, resolved: details[3],
+      targetAbi: details[0], build: details[1], runtime: details[2],
+      manifestSha256: this.sha.file(dir + "/naxus.toml"), definition: api, definitionSha256: this.sha.file(file),
+      receipt: api + ".inputs", receiptSha256: this.sha.file(file + ".inputs"),
+      implementation: api + ".o", implementationSha256: this.sha.file(file + ".o")
+    };
+    let fields = new List<string> {};
+    fields.add("repository"); fields.add(record.repository);
+    fields.add("name"); fields.add(record.name);
+    fields.add("version"); fields.add(record.version);
+    fields.add("commit"); fields.add(record.commit);
+    fields.add("run"); fields.add(record.run);
+    fields.add("base"); fields.add(record.base);
+    fields.add("approval"); fields.add(record.approval);
+    fields.add("compiler"); fields.add(record.compiler);
+    fields.add("compilerSha256"); fields.add(record.compilerSha256);
+    fields.add("dependencies"); fields.add(record.dependencies);
+    fields.add("resolved"); fields.add(record.resolved);
+    fields.add("targetAbi"); fields.add(record.targetAbi);
+    fields.add("build"); fields.add(record.build);
+    fields.add("runtime"); fields.add(record.runtime);
+    fields.add("manifestSha256"); fields.add(record.manifestSha256);
+    fields.add("definition"); fields.add(record.definition);
+    fields.add("definitionSha256"); fields.add(record.definitionSha256);
+    fields.add("receipt"); fields.add(record.receipt);
+    fields.add("receiptSha256"); fields.add(record.receiptSha256);
+    fields.add("implementation"); fields.add(record.implementation);
+    fields.add("implementationSha256"); fields.add(record.implementationSha256);
+    let encoded = this.json.encode(fields);
+    if (encoded == "") { return ""; }
+    return encoded + this.ending.lf();
+  }
+
+  verify(dir: string, repo: string, proof: ReleaseProof): boolean {
+    let path = dir + "/naxus-package.json";
+    if (this.info.isFile(path) == false) { return false; }
+    if (this.files.list(dir).length() != 5) { return false; }
+    if (this.sha.file(path) != proof.digest) { return false; }
+    let text = this.files.readText(path);
+    let rows = Json.decode<List<ReleaseManifest>>("[" + text + "]");
+    if (Json.peekDecodeOk() == false) { return false; }
+    if (rows.length() != 1) { return false; }
+    let record = rows[0];
+    let expected = this.render(dir, repo, proof.name, proof.version, proof.commit, proof.run,
+                               record.base, record.approval, record.compiler, record.compilerSha256);
+    if (expected == "") { return false; }
+    if (text != expected) { return false; }
+    return true;
+  }
+
+  accepts(dir: string, repo: string, proofs: List<ReleaseProof>, name: string, version: string): boolean {
+    if (repo == "") { return false; }
+    for (let i = 0; i < proofs.length(); i = i + 1) {
+      let proof = proofs[i];
+      if (proof.name == name) {
+        if (proof.version == version) { return this.verify(dir, repo, proof); }
+      }
+    }
+    return false;
+  }
+}

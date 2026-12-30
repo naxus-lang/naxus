@@ -1,0 +1,109 @@
+import { Versions } from 'tooling';
+import { Files } from '@naxus/io/files';
+import { LineEnding } from '@naxus/io/line-ending';
+import { ChildProcess } from '@naxus/process/child-process';
+import { CommitTree } from '../registry/commit-tree.nx';
+import { ReleaseProof } from './release-proof.nx';
+
+// The trial checks local tracking refs. Production must separately query
+// GitHub for current permissions, refs and a complete authenticated history.
+class ReleaseHistory {
+  constructor(private tree: CommitTree, private child: ChildProcess, private files: Files,
+              private ending: LineEnding, private versions: Versions) {}
+
+  clean(root: string, commit: string, stage: string): boolean {
+    if (this.tree.revision(commit) == false) { return false; }
+    let status = this.tree.git(root);
+    status.add("status");
+    status.add("--porcelain");
+    status.add("--untracked-files=normal");
+    if (this.child.command(status, stage + "/status") != 0) { return false; }
+    if (this.files.readText(stage + "/status") != "") { return false; }
+    let depth = this.tree.git(root);
+    depth.add("rev-parse");
+    depth.add("--is-shallow-repository");
+    if (this.child.command(depth, stage + "/depth") != 0) { return false; }
+    if (this.files.readText(stage + "/depth") != "false" + this.ending.lf()) { return false; }
+    let refs = this.tree.git(root);
+    refs.add("for-each-ref");
+    refs.add("--format=%(objectname)");
+    refs.add("--contains=" + commit);
+    refs.add("refs/remotes/origin");
+    if (this.child.command(refs, stage + "/pushed") != 0) { return false; }
+    if (this.files.readText(stage + "/pushed") == "") { return false; }
+    return true;
+  }
+
+  tagged(root: string, stage: string, proof: ReleaseProof): boolean {
+    let tag = this.tree.git(root);
+    tag.add("rev-parse");
+    tag.add("--verify");
+    tag.add("refs/tags/" + proof.tag + "^{commit}");
+    let output = stage + "/tag-" + proof.version;
+    if (this.child.command(tag, output) != 0) { return false; }
+    if (this.files.readText(output) != proof.commit + this.ending.lf()) { return false; }
+    return true;
+  }
+
+  ancestor(root: string, before: string, after: string): int {
+    let check = this.tree.git(root);
+    check.add("merge-base");
+    check.add("--is-ancestor");
+    check.add(before);
+    check.add(after);
+    return this.child.command(check, "");
+  }
+
+  // A unique maximal ancestor dominates every other eligible release.
+  // Never use listing order, the branch name or a global version maximum.
+  base(root: string, stage: string, name: string, commit: string, proofs: List<ReleaseProof>, published: List<string>): string {
+    let ancestors = new List<ReleaseProof> {};
+    let known = 0;
+    for (let i = 0; i < proofs.length(); i = i + 1) {
+      let item = proofs[i];
+      if (item.name == name) {
+        known = known + 1;
+        if (item.commit == commit) { return ""; }
+        let found = false;
+        for (let j = 0; j < published.length(); j = j + 1) {
+          if (published[j] == item.version) { found = true; }
+        }
+        if (found == false) { return ""; }
+        if (this.tagged(root, stage, item) == false) { return ""; }
+        let status = this.ancestor(root, item.commit, commit);
+        if (status == 0) { ancestors.add(item); }
+        else { if (status != 1) { return ""; } }
+      }
+    }
+    if (published.length() != known) { return ""; }
+    if (known == 0) { return "-"; }
+    if (ancestors.length() == 0) { return ""; }
+    let best = ancestors[0];
+    for (let a = 1; a < ancestors.length(); a = a + 1) {
+      let later = this.ancestor(root, best.commit, ancestors[a].commit);
+      if (later == 0) { best = ancestors[a]; }
+      else { if (later != 1) { return ""; } }
+    }
+    for (let b = 0; b < ancestors.length(); b = b + 1) {
+      if (this.ancestor(root, ancestors[b].commit, best.commit) != 0) { return ""; }
+    }
+    return best.version;
+  }
+
+  available(next: string, published: List<string>): boolean {
+    let series = this.versions.parts(next);
+    if (series.length() != 3) { return false; }
+    for (let i = 0; i < published.length(); i = i + 1) {
+      let prior = published[i];
+      if (prior == next) { return false; }
+      if (this.versions.newer(prior, next)) {
+        let parts = this.versions.parts(prior);
+        if (parts[0] == series[0]) {
+          if (series[0] != "0") { return false; }
+          if (parts[1] == series[1]) { return false; }
+        }
+      }
+    }
+    return true;
+  }
+}

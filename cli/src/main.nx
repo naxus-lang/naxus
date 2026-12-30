@@ -61,6 +61,9 @@ class App {
       console.log("naxus [--package <name>] <command>");
       console.log("naxus [--dry] [--package <name|name...|...name>]... check|build|test");
       console.log("naxus publish --to <directory|URL> --commit <SHA> --run <id> | install --registry <directory|URL> | update --registry <directory|URL> | lsp");
+      console.log("naxus publish --workflow <reviewed-sha> [--replace <old-sha>]");
+      console.log("naxus publish --trial <directory|loopback> --commit <SHA> --run <id> --trust <snapshot> --plan|--verify|--approve [base version digest] [--minor|--major]");
+      console.log("naxus add <name> <constraint> | install | update  --trial <directory|loopback> --trust <snapshot>");
     }
     if (this.child.replace(file, dir, skip) != 0) { console.log("cannot start", file); return 1.0; }
     return 0.0;

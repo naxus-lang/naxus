@@ -8,9 +8,13 @@ import { Files } from '@naxus/io/files';
 import { Manifest } from 'tooling';
 import { Versions } from 'tooling';
 import { PackageStore } from 'tooling';
+import { ReleaseMetadata } from '../release/release-metadata.nx';
+import { ReleaseTrust } from '../release/release-trust.nx';
+import { ReleaseProof } from '../release/release-proof.nx';
 
 class PackageResolver {
-  constructor(private remote: RemoteRegistry, private graph: PackageGraph, private importer: PackageImporter, private config: Manifest, private store: PackageStore, private versions: Versions, private files: Files, private info: FileInfo, private entries: FileEntries, private ending: LineEnding) {}
+  constructor(private remote: RemoteRegistry, private graph: PackageGraph, private importer: PackageImporter, private config: Manifest, private store: PackageStore, private versions: Versions, private files: Files, private info: FileInfo, private entries: FileEntries, private ending: LineEnding,
+              private trust: ReleaseTrust, private metadata: ReleaseMetadata) {}
 
   // Branch state is private until every remaining edge has been satisfied.
   solve(root: string, prefix: string, state: List<string>, at: int, pins: List<string>, write: boolean, update: boolean, errors: List<string>, attempts: List<int>, depth: int): boolean {
@@ -32,6 +36,13 @@ class PackageResolver {
           let pin = this.config.get(pins, name, "");
           let prior = pin;
           if (update) { pin = ""; }
+          let snapshot = this.config.get(state, "/release-trust", "");
+          let proofs = new List<ReleaseProof> {};
+          let repo = "";
+          if (snapshot != "") {
+            repo = this.trust.repository(snapshot, this.config.get(state, "/locked-registry", ""), proofs);
+            if (repo == "") { attempts[0] = -1; return false; }
+          }
           let choices = new List<string> {};
           if (this.entries.checkTree(root, prefix + name) == false) { errors.add("invalid package path " + name); return false; }
           if (pin != "") {
@@ -52,6 +63,13 @@ class PackageResolver {
               }
             }
             if (this.info.isDirectory(dir)) { this.store.candidates(dir, rule, choices); }
+            if (snapshot != "") {
+              if (this.trust.complete(name, rule, choices, proofs) == false) {
+                errors.add("incomplete release index " + name);
+                attempts[0] = -1;
+                return false;
+              }
+            }
           }
           if (choices.length() == 0) { errors.add("offline missing " + name + " " + rule); return false; }
           for (let j = 0; j < choices.length(); j = j + 1) {
@@ -64,11 +82,28 @@ class PackageResolver {
             let version = choices[j];
             let path = dir + "/" + version;
             if (url != "") {
-              if (this.remote.fetch(url, root, name, version) == false) {
+              let release = false;
+              if (snapshot != "") { release = true; }
+              if (this.remote.fetch(url, root, name, version, release) == false) {
                 errors.add("invalid registry package " + name + " " + version);
                 // Transport failures invalidate the whole search, including prior branches.
                 attempts[0] = -1;
                 return false;
+              }
+            }
+            if (snapshot != "") {
+              if (this.metadata.accepts(path, repo, proofs, name, version) == false) {
+                errors.add("NX2613 invalid release evidence " + name + " " + version);
+                attempts[0] = -1;
+                return false;
+              }
+            } else {
+              if (this.info.isMissing(path + "/naxus-package.json") == false) {
+                if (prior.startsWith(version + " ") == false) {
+                  errors.add("release evidence required for " + name);
+                  attempts[0] = -1;
+                  return false;
+                }
               }
             }
             let branch = new List<string> {};
@@ -84,6 +119,7 @@ class PackageResolver {
             } else {
               // An inconsistent artifact must stop the entire resolution.
               // Retrying an older version would hide a failed verification.
+              if (snapshot != "") { attempts[0] = -1; return false; }
               if (errors.length() > 0) {
                 if (errors[errors.length() - 1].startsWith("NX2613 ")) {
                   attempts[0] = -1;
@@ -97,8 +133,41 @@ class PackageResolver {
       }
     }
     let conflict = this.graph.compatible(state);
-    if (conflict != "") { errors.add(conflict); return false; }
+    if (conflict != "") {
+      if (this.config.get(state, "/release-trust", "") != "") { attempts[0] = -1; }
+      errors.add(conflict);
+      return false;
+    }
     return true;
+  }
+
+  // A clean checkout restores only the committed ordinary dependency
+  // closure, using the same integrity checks as a consumer. No lock writes.
+  restorePinned(project: string, mirror: string, url: string, identity: string, snapshot: string): boolean {
+    let options = new List<string> {};
+    if (this.config.read(project, options) == false) { return false; }
+    let state = new List<string> {};
+    if (this.graph.prepare(project, options, false, state) == false) { return false; }
+    let pins = new List<string> {};
+    let lock = project + "/naxus.lock";
+    if (this.info.isFile(lock)) {
+      let text = this.files.readText(lock);
+      if (this.graph.pins(text, pins) == false) { return false; }
+      if (pins.length() > 0) {
+        if (this.graph.registry(text.substring(0, text.indexOf(this.ending.lf()))) != identity) { return false; }
+      }
+    }
+    state.add("/locked-registry"); state.add(identity);
+    state.add("/remote"); state.add(url);
+    state.add("/release-trust"); state.add(snapshot);
+    let errors = new List<string> {};
+    let attempts = new List<int> {};
+    attempts.add(0);
+    if (this.solve(mirror, "", state, 0, pins, false, false, errors, attempts, 0) == false) {
+      if (errors.length() > 0) { console.log(errors[errors.length() - 1]); }
+      return false;
+    }
+    return this.importer.install(project, state);
   }
 
   resolve(project: string, options: List<string>, dev: boolean, write: boolean, update: boolean): boolean {
@@ -132,6 +201,8 @@ class PackageResolver {
     state.add(registry);
     state.add("/remote");
     state.add(this.config.get(options, "/remote", ""));
+    state.add("/release-trust");
+    state.add(this.config.get(options, "/release-trust", ""));
     let ok = this.solve(base, prefix, state, 0, pins, search, update, errors, attempts, 0);
     if (ok == false) {
       if (errors.length() > 0) { console.log(errors[errors.length() - 1]); }

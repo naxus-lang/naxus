@@ -1,0 +1,175 @@
+import { PackageStore, Manifest, Versions } from 'tooling';
+import { Files } from '@naxus/io/files';
+import { FileInfo } from '@naxus/io/file-info';
+import { Sha256 } from '@naxus/io/sha256';
+import { LineEnding } from '@naxus/io/line-ending';
+import { ChildProcess } from '@naxus/process/child-process';
+import { ReleaseTrust } from './release-trust.nx';
+import { ReleaseProof } from './release-proof.nx';
+import { ReleaseHistory } from './release-history.nx';
+import { ReleaseMetadata } from './release-metadata.nx';
+import { ReleaseVersion } from './release-version.nx';
+import { ApiChanges } from './api-changes.nx';
+import { RemoteRegistry } from '../registry/remote-registry.nx';
+import { PackageResolver } from '../resolve/package-resolver.nx';
+
+// Trial arguments keep the same commit/run positions as publish --to.
+// Only the approval path can send a release. Planning and workflow
+// verification intentionally discard their own isolated builds.
+class ReleaseTrial {
+  constructor(private trust: ReleaseTrust, private history: ReleaseHistory, private metadata: ReleaseMetadata,
+              private releases: ReleaseVersion, private changes: ApiChanges, private remote: RemoteRegistry,
+              private resolver: PackageResolver, private config: Manifest, private store: PackageStore, private versions: Versions,
+              private files: Files, private info: FileInfo, private sha: Sha256, private ending: LineEnding, private child: ChildProcess) {}
+
+  valid(args: List<string>): boolean {
+    if (args.length() < 10) { return false; }
+    if (args[7] != "--trust") { return false; }
+    if (this.trust.destination(args[2]) == false) { return false; }
+    let count = 10;
+    if (args[9] != "--plan") {
+      if (args[9] != "--approve") { if (args[9] != "--verify") { return false; } }
+      count = 13;
+      if (args.length() < count) { return false; }
+      if (this.versions.parts(args[11]).length() != 3) { return false; }
+    }
+    if (args.length() == count) { return true; }
+    if (args.length() != count + 1) { return false; }
+    if (args[count] == "--auto") { return true; }
+    if (args[count] == "--major") { return true; }
+    if (args[count] == "--minor") { return true; }
+    return false;
+  }
+
+  // Replace the version only inside the private checkout. The planning
+  // value never escapes. Approval rebuilds with the exact intended version.
+  assign(project: string, args: List<string>): boolean {
+    let path = project + "/naxus.toml";
+    let original = this.files.readText(path);
+    let values = new List<string> {};
+    let span = new List<int> {};
+    if (this.config.parse(project, original, values, "/version", span) == false) { return false; }
+    if (this.config.get(values, "table/target.native.links", "") != "") { return false; }
+    let version = "0.0.0";
+    if (args[9] != "--plan") { version = args[11]; }
+    let body = original;
+    if (span.length() == 2) {
+      body = original.substring(0, span[0]);
+      if (span[1] < original.length()) { body = body + original.substring(span[1], original.length()); }
+    }
+    this.files.replaceText(path, 'version="' + version + '"' + this.ending.lf() + body);
+    return true;
+  }
+
+  prepare(root: string, stage: string, args: List<string>, mirror: string, identity: string, data: List<string>): boolean {
+    let project = stage + "/project";
+    let name = this.config.get(data, "/name", "");
+    if (args[2].contains("://") == false) {
+      if ((mirror + "/").startsWith(root + "/")) { console.log("expected registry outside author repository"); return false; }
+    }
+    if (this.history.clean(root, args[4], stage) == false) { console.log("expected clean, pushed commit with full history"); return false; }
+    let snapshot = this.trust.snapshot(args[8]);
+    let proofs = new List<ReleaseProof> {};
+    let repo = this.trust.repository(snapshot, identity, proofs);
+    if (repo == "") { console.log("missing or invalid release history"); return false; }
+    if (this.trust.workflow(repo, args[9]) == false) { console.log("wrong workflow repository or fixture"); return false; }
+    let url = "";
+    if (args[2].contains("://")) {
+      url = args[2];
+      if (this.remote.index(url, mirror, name) == false) { return false; }
+    }
+    let dir = mirror + "/" + name;
+    if (this.info.isDirectory(dir) == false) { return false; }
+    let published = new List<string> {};
+    this.store.candidates(dir, ">=0.0.0", published);
+    let base = this.history.base(root, stage, name, args[4], proofs, published);
+    if (base == "") { console.log("incomplete, ambiguous or conflicting release history"); return false; }
+    let prior = "";
+    if (base != "-") {
+      if (url != "") { if (this.remote.fetch(url, mirror, name, base, true) == false) { return false; } }
+      let old = dir + "/" + base;
+      if (this.metadata.accepts(old, repo, proofs, name, base) == false) { console.log("invalid base release", base); return false; }
+      prior = this.files.readText(old + "/" + name + ".nxi");
+    }
+    if (this.resolver.restorePinned(project, mirror, url, identity, snapshot) == false) { return false; }
+    data.add("/release-repository"); data.add(repo);
+    data.add("/release-snapshot"); data.add(snapshot);
+    data.add("/release-base"); data.add(base);
+    data.add("/release-mirror"); data.add(mirror);
+    data.add("/release-prior"); data.add(prior);
+    for (let i = 0; i < published.length(); i = i + 1) {
+      data.add("/release-existing"); data.add(published[i]);
+    }
+    return true;
+  }
+
+  // Read the index again after the build. This detects a stale decision
+  // before sending anything. The destination still has to create exclusively.
+  current(root: string, stage: string, args: List<string>, data: List<string>): boolean {
+    let name = this.config.get(data, "/name", "");
+    let check = stage + "/current";
+    this.files.createDirectory(check);
+    if (this.history.clean(root, args[4], check) == false) { return false; }
+    let snapshot = this.trust.snapshot(args[8]);
+    if (this.config.get(data, "/release-snapshot", "") != snapshot) { return false; }
+    let proofs = new List<ReleaseProof> {};
+    let id = this.config.get(data, "/release-identity", "");
+    if (this.trust.repository(snapshot, id, proofs) == "") { return false; }
+    let mirror = this.config.get(data, "/release-mirror", "");
+    if (args[2].contains("://")) {
+      mirror = check + "/index";
+      this.files.createDirectory(mirror);
+      if (this.remote.index(args[2], mirror, name) == false) { return false; }
+    }
+    let published = new List<string> {};
+    this.store.candidates(mirror + "/" + name, ">=0.0.0", published);
+    if (this.history.base(root, check, name, args[4], proofs, published) != args[10]) { return false; }
+    return true;
+  }
+
+  // The token binds the decision to the reviewed graph and API. It is not
+  // a signature. The workflow must still authenticate the approving actor.
+  decide(stage: string, args: List<string>, data: List<string>, sdk: string): string {
+    let name = this.config.get(data, "/name", "");
+    let repo = this.config.get(data, "/release-repository", "");
+    let snapshot = this.config.get(data, "/release-snapshot", "");
+    if (this.trust.snapshot(args[8]) != snapshot) { return ""; }
+    let dir = stage + "/result";
+    let api = dir + "/" + name + ".nxi";
+    let details = new List<string> {};
+    if (this.store.releaseDetails(api, details, this.ending.lf()) == false) { console.log("expected compiled release", name); return ""; }
+    let base = this.config.get(data, "/release-base", "");
+    let change = "initial";
+    if (base != "-") {
+      let before = this.config.get(data, "/release-prior", "");
+      change = this.changes.compare(before, this.files.readText(api));
+    }
+    let request = "auto";
+    let last = args[args.length() - 1];
+    if (last == "--major") { request = "major"; }
+    if (last == "--minor") { request = "minor"; }
+    let next = this.releases.next(base, change, request);
+    let published = new List<string> {};
+    for (let i = 0; i < data.length(); i = i + 2) {
+      if (data[i] == "/release-existing") { published.add(data[i + 1]); }
+    }
+    if (this.history.available(next, published) == false) { console.log("release version conflict"); return ""; }
+    let decision = repo + " " + name + " " + args[4] + " " + base + " " + next + " " + request + " " + this.sha.text(snapshot);
+    let approval = this.sha.text(decision + " " + this.sha.file(api) + " " + details[0] + " " + details[1] + " " + details[2] + " " + details[3]);
+    console.log("release " + repo + " " + name + " " + args[4] + " " + change + " " + request);
+    if (args[9] == "--plan") {
+      console.log("--approve " + base + " " + next + " " + approval);
+      return "plan";
+    }
+    if (base != args[10]) { return ""; }
+    if (next != args[11]) { return ""; }
+    if (approval != args[12]) { return ""; }
+    let command = new List<string> {};
+    command.add(sdk + "/bin/naxus-compiler");
+    command.add("--version");
+    if (this.child.command(command, stage + "/compiler-version") != 0) { return ""; }
+    let compiler = this.config.trim(this.files.readText(stage + "/compiler-version"));
+    return this.metadata.render(dir, repo, name, next, args[4], args[6], base, approval,
+                                compiler, this.sha.file(sdk + "/bin/naxus-compiler"));
+  }
+}

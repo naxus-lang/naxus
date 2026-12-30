@@ -1,0 +1,80 @@
+import { DefinitionFormat } from 'tooling';
+import { LineEnding } from '@naxus/io/line-ending';
+
+// Both definitions have already passed PackageStore. Compare public routes,
+// signatures and effective guarantees, never source paths or author intent.
+class ApiChanges {
+  constructor(private format: DefinitionFormat, private ending: LineEnding) {}
+
+  collect(text: string, keys: List<string>, masks: List<int>): boolean {
+    if (this.format.check(text, this.ending.lf()) != "") { return false; }
+    let route = "";
+    let owner = "";
+    let available = 0;
+    let start = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) == 10) {
+        let row = text.substring(start, i);
+        start = i + 1;
+        if (row.startsWith("// /")) { route = row.substring(3, row.length()); }
+        if (row.startsWith("@Available(")) { available = this.format.mask(row); }
+        if (row.endsWith(" {")) {
+          owner = route + " " + row.substring(0, row.length() - 2);
+          keys.add(owner);
+          masks.add(available);
+        }
+        if (row.startsWith("extern ")) {
+          keys.add(route + " " + row);
+          masks.add(available);
+        }
+        if (row.startsWith("  ")) {
+          let at = row.indexOf("; // ");
+          if (at < 2) { return false; }
+          keys.add(owner + "." + row.substring(2, at));
+          masks.add(available & this.format.mask(row.substring(at + 5, row.length())));
+        }
+        if (row.startsWith("// type ")) {
+          keys.add(owner + " " + row);
+          masks.add(available);
+        }
+      }
+    }
+    return true;
+  }
+
+  // Compare as a multiset so overloads, removals and moves across routes
+  // are visible, while declaration order is immaterial.
+  compare(before: string, after: string): string {
+    let prior = new List<string> {};
+    let limits = new List<int> {};
+    let current = new List<string> {};
+    let now = new List<int> {};
+    if (this.collect(before, prior, limits) == false) { return ""; }
+    if (this.collect(after, current, now) == false) { return ""; }
+    let change = "patch";
+    for (let i = 0; i < prior.length(); i = i + 1) {
+      let matchAt = -1;
+      for (let j = 0; j < current.length(); j = j + 1) {
+        if (now[j] >= 0) { if (current[j] == prior[i]) { matchAt = j; } }
+      }
+      if (matchAt < 0) {
+        console.log("removed", prior[i]);
+        change = "major";
+      } else {
+        if (limits[i] != now[matchAt]) {
+          console.log("availability", prior[i], limits[i], now[matchAt]);
+          if ((limits[i] & now[matchAt]) != limits[i]) { change = "major"; }
+          if (change == "patch") { change = "minor"; }
+        }
+        now[matchAt] = -1;
+      }
+    }
+    for (let k = 0; k < current.length(); k = k + 1) {
+      if (now[k] >= 0) {
+        console.log("added", current[k]);
+        if (change == "patch") { change = "minor"; }
+      }
+    }
+    return change;
+  }
+}

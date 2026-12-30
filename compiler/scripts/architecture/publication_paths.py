@@ -1,10 +1,16 @@
-"""Source ownership along the development SDK's two publication routes."""
+"""Source ownership for registry publication and pinned release verification."""
 import re
 
 REGISTRY = "tools/pm/src/features/registry/registry.nx"
 REMOTE = "tools/pm/src/features/registry/remote-registry.nx"
 TRANSFER = "tools/pm/src/features/registry/registry-transfer.nx"
 TREE = "tools/pm/src/features/registry/commit-tree.nx"
+TRIAL = "tools/pm/src/features/release/release-trial.nx"
+HISTORY = "tools/pm/src/features/release/release-history.nx"
+METADATA = "tools/pm/src/features/release/release-metadata.nx"
+CALLER = "tools/pm/src/features/release/release-workflow.nx"
+RESOLVER = "tools/pm/src/features/resolve/package-resolver.nx"
+WORKFLOW = ".github/workflows/package.yml"
 STORE = "tooling/src/project/package-store.nx"
 PROOF = "tooling/src/project/publication.nx"
 BUILD = "compiler/src/cli/package-build.nx"
@@ -24,6 +30,7 @@ LISTINGS = {
     REMOTE: (("collect", "file"), ("publish", "root")),
     STORE: (("digest", "dir"), ("candidates", "dir")),
     PROOF: (("evidence", "dir"),),
+    METADATA: (("verify", "dir"),),
     "tooling/src/project/package-files.nx": (("copyTree", "source"),),
     "cli/src/features/workspace/package-plan.nx": (("tests", "path"),),
 }
@@ -70,9 +77,11 @@ def boundary(path, source):
             assert moves + source.count('"swap"') == int(path == REGISTRY), "alternate delivery"
             assert uploads + source.count('"upload"') == {REMOTE: 2, TRANSFER: 1}.get(path, 0), "alternate delivery"
             assert len(re.findall(r"\.\s*publish\s*\(", source)) == int(path == REGISTRY), "alternate delivery"
-        # The sole compiler process is package-build. Other commands in
-        # the PM materialize the approved commit without interpreting it.
-        expected = {TREE: 3, REGISTRY: 1}.get(path, 0)
+        if path.startswith("tools/pm/src/features/release/"):
+            assert not re.search(r"\.\s*(?:upload|publish|exchange)\s*\(", source), "alternate delivery"
+            assert len(re.findall(r"\.\s*move\s*\(", source)) == int(path == CALLER), "alternate delivery"
+        # One compiler build, a version query and bounded Git operations.
+        expected = {TREE: 3, REGISTRY: 1, HISTORY: 5, TRIAL: 1}.get(path, 0)
         assert len(re.findall(r"\.\s*(?:command|runForwarded|replace)\s*\(", source)) == expected, "extra process"
         assert not re.search(r'["\x27](?:sources|imports|task|command)["\x27]', source), "compiler query"
 
@@ -88,17 +97,43 @@ def routes(files):
     require("cli/src/main.nx", "run", "this.dispatch.tool(cmd)", '"/bin/naxus-" + tool',
             'this.child.replace(file, dir, skip)')
     require("tools/pm/src/main.nx", "run", "this.cli.run(args, options)")
-    require("tools/pm/src/package-cli.nx", "run", 'if (cmd == "publish") { return this.registry.publish(root, args); }')
+    require("tools/pm/src/package-cli.nx", "run", 'if (args[1] == "--workflow") { return this.workflow.install(root, args); }',
+            'if (cmd == "publish") { return this.registry.publish(root, args); }')
+    require("tools/pm/src/package-cli.nx", "edit", "this.trial(root, args, 3, checked)",
+            "this.resolver.resolve(root, checked, true, true, false)", "this.files.replaceText(file, after)")
     require(TREE, "checkout", 'head.add("HEAD^{commit}")', 'tree.add("ls-tree")', "tree.add(sha)",
             'read.add("cat-file")', "this.child.command(read, output)")
-    require(REGISTRY, "publish", "this.commits.checkout(root, depot, args[4], stage)",
-            'let project = stage + "/project"', "this.restore(project, depot)", "this.graph.resolve(project, data, false)",
+    require(REGISTRY, "publish", "this.trial.valid(args)", "this.commits.checkout(root, depot, args[4], stage)",
+            'let project = stage + "/project"', 'this.trial.assign(project, args)', "this.publication.supported(data)",
+            "this.trial.prepare(depot, stage, args, mirror, id, data)", "this.restore(project, depot)", "this.graph.resolve(project, data, false)",
             'let sdk = this.location.root("NAXUS_SDK")', 'if (sdk == "") { return 1; }',
             'build.add(sdk + "/bin/naxus-compiler")', 'build.add("package-build")',
             "build.add(stage)", "build.add(args[4])", "build.add(args[6])",
             'if (this.child.command(build, "") != 0) { return 1; }', 'let result = stage + "/result"',
             "this.verify(result, data, request, proof)", 'if (reason != "")', 'return 1;',
+            "this.trial.decide(stage, args, data, sdk)", 'if (record == "")',
+            'if (args[9] == "--plan") { return 0; }', 'if (args[9] == "--verify")', 'return 0;',
+            'if (args[9] != "--approve") { return 1; }', 'this.trial.current(depot, stage, args, data)',
+            'data.add("/release-metadata"); data.add(record)',
             "return this.deliver(root, args[2], data, request, proof, result)")
+    require(TRIAL, "prepare", "this.history.clean(", "this.trust.repository(", "this.trust.workflow(", "this.history.base(",
+            "this.metadata.accepts(", "this.resolver.restorePinned(")
+    require(TRIAL, "decide", 'let dir = stage + "/result"', "this.store.releaseDetails(", "this.changes.compare(",
+            "this.releases.next(", "this.history.available(", "if (base != args[10])", "if (next != args[11])",
+            "if (approval != args[12])", 'command.add("--version")', "this.child.command(command,", "this.metadata.render(")
+    require(HISTORY, "base", "this.tagged(", "this.ancestor(", "published.length() != known",
+            "this.ancestor(root, ancestors[b].commit, best.commit)")
+    require(TRIAL, "current", "this.history.clean(", "this.trust.snapshot(", "this.remote.index(", "this.history.base(")
+    require(RESOLVER, "solve", "this.trust.complete(", "this.remote.fetch(url, root, name, version, release)",
+            "this.metadata.accepts(", "this.graph.select(", "this.graph.compatible(")
+    require(RESOLVER, "restorePinned", "this.graph.pins(", 'state.add("/release-trust"); state.add(snapshot)',
+            'this.solve(mirror, "", state, 0, pins, false, false,', "this.importer.install(project, state)")
+    require(METADATA, "verify", "this.sha.file(path) != proof.digest", "this.render(dir, repo, proof.name, proof.version,",
+            "proof.commit, proof.run", "if (text != expected) { return false; }")
+    require(METADATA, "render", "this.store.verifyPair(", "this.store.releaseDetails(", "this.json.encode(fields)")
+    require(CALLER, "caller", 'workflow_dispatch:', 'contents: read', 'naxus-lang/naxus/.github/workflows/package.yml@" + sha')
+    require(CALLER, "install", "this.pin(args[2])", 'this.entries.move(temp + "/caller", path)',
+            "this.files.readText(path) != this.caller(args[4])", "this.files.replaceText(path, body)")
     require("compiler/src/cli/cli.nx", "run", 'if (cmd == "package-build") { return this.packages.run(args); }')
     require(BUILD, "build", "this.input.entry(", 'options.add("/publication")', "options.add(stage)",
             "this.driver.configured(", '"/generated-package"')
@@ -125,6 +160,7 @@ def routes(files):
     require(REGISTRY, "verify", "this.store.verifyPair(dir, api)", "this.store.resolved(", "this.publication.evidence(")
     require(REGISTRY, "deliver", "this.packages.copyTree(result, temp, 0, false)",
             "this.verify(temp, data, request, proof)", 'if (reason != "")', 'return 1;',
+            'temp + "/naxus-package.json"', "this.files.writeText(file, metadata)", "this.sha.file(file) != this.sha.text(metadata)",
             "this.remote.publish(url, name, version, temp)", 'this.entries.move(temp, dest)')
     require(REMOTE, "publish", 'this.collect(root,', 'this.transfer.upload(dest,',
             'this.transfer.upload(base + "/" + version + "/files", file, 1)')
@@ -134,7 +170,41 @@ def routes(files):
             "this.native.check(", "this.remember(")
 
 
+def workflow(text):
+    assert re.findall(r"^  (\w+):$", text, re.M) == ["workflow_call", "verify"]
+    assert "contents: read" in text and "write" not in text
+    assert text.count("persist-credentials: false") == 3
+    assert text.count("uses:") == len(re.findall(r"uses: actions/checkout@[0-9a-f]{40}$", text, re.M)) == 3
+    assert "ref: ${{ job.workflow_sha }}" in text and "ref: ${{ inputs.commit }}" in text
+    assert "ref: ${{ inputs.fixture }}" in text
+    assert "NAXUS_TRIAL_REPOSITORY: ${{ github.repository }}" in text
+    assert "NAXUS_TRIAL_FIXTURE: ${{ inputs.fixture }}" in text
+    assert "NAXUS_TRIAL_FIXTURE_HEAD: ${{ steps.evidence.outputs.commit }}" in text
+    # No arbitrary hooks, second PM, source selection or publication from YAML.
+    commands = [line.strip() for line in text.splitlines() if line.startswith("          ") and
+                not re.match(r"^          [\w-]+: ", line)]
+    assert text.count("run:") == 2 and commands == [
+        "brew install mise openssl@3 zstd", "mise trust", "mise install", "mise run package-mise",
+        'sdk="$(cat ../naxus/compiler/out/self-hosted/stages)/candidate"',
+        '"$sdk/bin/naxus" publish --trial ../fixture/registry --commit "$TARGET" \\',
+        '--run "$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" --trust ../fixture/trust \\',
+        '--verify "$BASE" "$VERSION" "$APPROVAL" "$BUMP"']
+
+
 def check_publication_paths(root, sources):
+    yaml = (root / WORKFLOW).read_text()
+    workflow(yaml)
+    for old, new in [("workflow_call:", "push:"), ("--verify", "--approve"),
+                     ("steps.evidence.outputs.commit", "inputs.fixture"), ("job.workflow_sha", "github.sha"),
+                     ('--commit "$TARGET"', '--commit HEAD'), ("mise install", "find . -name '*.nx'"),
+                     ("mise trust", "cp -R ../author/out/release ./result"), ("contents: read", "contents: write")]:
+        assert old in yaml
+        try:
+            workflow(yaml.replace(old, new))
+        except AssertionError:
+            print("rejected workflow mutation", new)
+        else:
+            raise AssertionError(new)
     files = dict(sources)
     for path in COMPILER:
         files[path] = (root / path).read_text()
@@ -151,6 +221,9 @@ def check_publication_paths(root, sources):
     routes(files)
 
     for path, needle, replacement, reason in [
+        (TRIAL, "let change =", "this.transfer.upload(url, old, 0); let change =", "alternate delivery"),
+        (TRIAL, "let change =", 'this.files.list(project); let change =', "directory selection"),
+        (HISTORY, "let status =", 'this.child.command(scan, ""); let status =', "extra process"),
         (REGISTRY, "let scratch =", "this.deliver(root, url, data, request, proof, old); let scratch =", "alternate delivery"),
         (REGISTRY, "let scratch =", 'this.host.perform("swap", old, dest, 0); let scratch =', "alternate delivery"),
         (REMOTE, "let rows =", 'this.host.perform("upload", url, old, 0); let rows =', "alternate delivery"),
@@ -178,6 +251,23 @@ def check_publication_paths(root, sources):
             raise AssertionError(replacement)
 
     for path, needle, replacement in [
+        (TRIAL, 'stage + "/result"', 'root + "/custom/release"'),
+        (TRIAL, "this.metadata.accepts(", "skip("),
+        (TRIAL, "this.resolver.restorePinned(", "skip("),
+        (TRIAL, "if (approval != args[12])", "if (false)"),
+        (REGISTRY, "this.trial.decide(", "skip("),
+        (REGISTRY, "this.trial.current(", "skip("),
+        ("tools/pm/src/package-cli.nx", "this.resolver.resolve(root, checked, true, true, false)", "true"),
+        (RESOLVER, "this.trust.complete(", "skip("),
+        (RESOLVER, "this.remote.fetch(url, root, name, version, release)", "this.remote.fetch(url, root, name, version, false)"),
+        (RESOLVER, 'this.solve(mirror, "", state, 0, pins, false, false,', 'this.solve(mirror, "", state, 0, pins, true, true,'),
+        (TRIAL, "this.trust.workflow(", "skip("),
+        (REGISTRY, 'if (args[9] != "--approve")', "if (false)"),
+        (REGISTRY, 'temp + "/naxus-package.json"', 'old + "/naxus-package.json"'),
+        (HISTORY, "this.tagged(", "skip("),
+        (RESOLVER, "this.metadata.accepts(", "skip("),
+        (METADATA, "this.sha.file(path) != proof.digest", "false"),
+        (CALLER, "workflow_dispatch:", "push:"),
         (DISPATCH, 'if (cmd == "publish")', 'if (cmd == "old-publish")'),
         (REGISTRY, 'if (this.child.command(build, "") != 0) { return 1; }', 'this.child.command(build, "");'),
         (REGISTRY, 'stage + "/result"', 'root + "/custom/release"'),

@@ -14,13 +14,14 @@ import { Errors } from './diagnostic/errors.nx';
 import { SyntaxError } from './diagnostic/syntax-error.nx';
 import { Numbers } from './text/numbers.nx';
 import { JsLiteral } from './text/js-literal.nx';
+import { JsonFields } from './text/json-fields.nx';
 
 @Module({
   exports: [
     Manifest, PackageGraph, PackageStore, PackageFiles, Publication, DefinitionFormat, Workspace, Versions,
     ResolvedDependency, DependencySnapshot, ResolvedEdge,
     Errors, SyntaxError,
-    Numbers, JsLiteral
+    Numbers, JsLiteral, JsonFields
   ]
 })
 class ToolingModule {}

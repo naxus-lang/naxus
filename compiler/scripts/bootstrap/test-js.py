@@ -30,7 +30,7 @@ def verify(sdk, folder):
     module = folder / 'display'
     app.mkdir()
     module.mkdir()
-    (folder / 'naxus.workspace.toml').write_text('[members]\ndemo="demo"\ndisplay="display"\n')
+    (folder / 'naxus.workspace.toml').write_text('[packages]\ndemo="demo"\ndisplay="display"\n')
     config = app / 'naxus.toml'
     entry = app / 'main.nx'
     out = folder / '.naxus/out/demo'

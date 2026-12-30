@@ -130,7 +130,7 @@ class Manifest {
     if (name == "target.native") { return true; }
     if (name == "target.native.links") { return true; }
     if (name == "target.js") { return true; }
-    if (name == "members") { return true; }
+    if (name == "packages") { return true; }
     if (name == "paths") { return true; }
     if (name == "build") { return true; }
     if (name == "build.debug") { return true; }
@@ -187,7 +187,7 @@ class Manifest {
         if (key == "src") { valid = this.relative(data); }
       }
     }
-    if (section == "members") {
+    if (section == "packages") {
       if (this.validName(key) == false) { return false; }
       if (("/" + data + "/").contains("/./")) { return false; }
       if (("/" + data + "/").contains("//")) { return false; }
@@ -254,7 +254,7 @@ class Manifest {
   read(root: string, options: List<string>): boolean {
     let span = new List<int> {};
     if (this.parse(root, this.files.readText(root + "/naxus.toml"), options, "", span) == false) { return false; }
-    if (this.get(options, "table/members", "") != "") { return false; } return true;
+    if (this.get(options, "table/packages", "") != "") { return false; } return true;
   }
 
   // Record the requested header or assignment during the same validated scan.
@@ -275,7 +275,10 @@ class Manifest {
           if (line.startsWith("[")) {
             if (line.endsWith("]") == false) { return false; }
             section = this.trim(line.substring(1, line.length() - 1));
-            if (section == "packages") { section = "members"; }
+            if (section == "members") {
+              console.log("naxus.workspace.toml: replace [members] with [packages], keeping package names and paths");
+              return false;
+            }
             if (this.section(section) == false) { return false; }
             if (this.get(options, "table/" + section, "") != "") { return false; }
             if (locate == "table/" + section) { span.add(start); span.add(i + 1); }

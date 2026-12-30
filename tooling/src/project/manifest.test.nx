@@ -7,10 +7,10 @@ class ManifestTest {
   @Test("workspace member names and paths are explicit")
   members() {
     let options = new List<string> {};
-    Expect.equal(this.manifest.pair(options, "members", "pm='tools/pm'"), true);
-    Expect.equal(this.manifest.pair(options, "members", "pm='other'"), false);
-    Expect.equal(this.manifest.pair(options, "members", "util='../util'"), false);
-    Expect.equal(this.manifest.pair(options, "members", "util='a//b'"), false);
+    Expect.equal(this.manifest.pair(options, "packages", "pm='tools/pm'"), true);
+    Expect.equal(this.manifest.pair(options, "packages", "pm='other'"), false);
+    Expect.equal(this.manifest.pair(options, "packages", "util='../util'"), false);
+    Expect.equal(this.manifest.pair(options, "packages", "util='a//b'"), false);
     Expect.equal(this.manifest.pair(options, "dependencies", "local='workspace:util'"), true);
     Expect.equal(this.manifest.dependencies(options), true);
   }

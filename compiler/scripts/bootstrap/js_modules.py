@@ -57,7 +57,7 @@ def exercise(sdk, root):
         return js.read_text() if target == 'js' else ''
 
     names = ['app', 'search', 'local-files', 'one', 'two', 'shared']
-    put('naxus.workspace.toml', '[members]\n' + ''.join(f'{n}="{n}"\n' for n in names))
+    put('naxus.workspace.toml', '[packages]\n' + ''.join(f'{n}="{n}"\n' for n in names))
     for name in names[1:]:
         module(name)
     app('js', 'search')

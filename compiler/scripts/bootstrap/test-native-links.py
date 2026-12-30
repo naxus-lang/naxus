@@ -26,7 +26,7 @@ def verify(root, sdk):
     app.mkdir()
     (module / 'native/c').mkdir(parents=True)
     (module / 'browser').mkdir()
-    (root / 'naxus.workspace.toml').write_text('[members]\ndemo="demo"\ntools="tools"\n')
+    (root / 'naxus.workspace.toml').write_text('[packages]\ndemo="demo"\ntools="tools"\n')
     config = app / 'naxus.toml'
     manifest = module / 'naxus.toml'
     ffi = module / 'native/c/size-ffi.nx'

@@ -179,7 +179,7 @@ def exercise(binary, root, server):
     env = dict(os.environ, NAXUS_REGISTRY_URL=url, NAXUS_REGISTRY_TOKEN="test-only")
     app = root / "shop"
     app.mkdir(parents=True)
-    (root / "naxus.workspace.toml").write_text('[members]\nshop="shop"\n')
+    (root / "naxus.workspace.toml").write_text('[packages]\nshop="shop"\n')
     (app / "naxus.toml").write_text('name="shop"\nversion="1"\n[dependencies]\nbooks="1"\n')
     lock = root / "naxus.lock"
     packages = root / ".naxus/packages"

@@ -17,7 +17,7 @@ def exercise(sdk, root):
     feature.mkdir(parents=True)
     (lib / "src").mkdir(parents=True)
     workspace = root / "naxus.workspace.toml"
-    members = '[members]\nshop="apps/shop"\nbooks="libs/books"\n'
+    members = '[packages]\nshop="apps/shop"\nbooks="libs/books"\n'
     workspace.write_text(members)
     manifest = app / "naxus.toml"
     base = 'name="shop"\nversion="1"\n[dependencies]\nbooks="workspace:books"\n'
@@ -40,6 +40,14 @@ class Order { constructor(private title: Title) {} text(): string { return this.
         return p.stdout
 
     title("one")
+    retired = members.replace("[packages]", "[members]")
+    workspace.write_text(retired)
+    saved = {p: p.read_bytes() for p in (workspace, manifest, package, main, source)}
+    for operation in ("check", "build"):
+        problem = call("--package", "shop", operation, success=False)
+        assert "replace [members] with [packages]" in problem, problem
+        assert all(p.read_bytes() == value for p, value in saved.items())
+    workspace.write_text(members)
     assert "--package" in call("--help")
     call("--package", "shop", "check")
     call("check", cwd=app, exe=binary.with_name("naxus-compiler"))
@@ -140,7 +148,7 @@ class Order { constructor(private title: Title) {} text(): string { return this.
 
 def batch(binary, root):
     workspace = root / "naxus.workspace.toml"
-    workspace.write_text('[members]\napp="apps/app"\npeer="apps/peer"\nlib="lib"\ncore="core"\n')
+    workspace.write_text('[packages]\napp="apps/app"\npeer="apps/peer"\nlib="lib"\ncore="core"\n')
     paths = {"app": "apps/app", "peer": "apps/peer", "lib": "lib", "core": "core"}
     dependencies = {"app": "lib", "peer": "core", "lib": "core"}
     for name, path in paths.items():
@@ -190,7 +198,7 @@ def batch(binary, root):
 
 
 def scoped_types(binary, root):
-    (root / "naxus.workspace.toml").write_text('[members]\napp="app"\none="one"\ntwo="two"\n')
+    (root / "naxus.workspace.toml").write_text('[packages]\napp="app"\none="one"\ntwo="two"\n')
     for name, value in (("one", 1), ("two", 7)):
         lib = root / name / "src"
         lib.mkdir(parents=True)

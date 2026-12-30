@@ -28,9 +28,9 @@ class Workspace {
     if (this.config.parse(root, header + text, parsed, "", span) == false) { return false; }
     for (let i = 4; i < parsed.length() - 2; i = i + 2) {
       let key = parsed[i];
-      if (key != "table/members") {
-        if (key.startsWith("members/") == false) { return false; }
-        let name = key.substring(8, key.length());
+      if (key != "table/packages") {
+        if (key.startsWith("packages/") == false) { return false; }
+        let name = key.substring(9, key.length());
         let path = root + "/" + parsed[i + 1];
         if ((path + "/").contains("/.naxus/")) { return false; }
         if (this.paths.canonical(path) != path) { return false; }

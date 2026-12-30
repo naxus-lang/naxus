@@ -178,15 +178,17 @@ static void *duplicate(void *item) {
 // Move an exactly full buffer. Cover both sides of the small byte copies,
 // including the same byte count obtained from different element counts.
 static void relocate(void) {
-    static const size_t widths[] = {1, 2, 3, 4, 5, 7, 8, 9, 12, 16, 32, 64};
-    unsigned char data[64];
+    static const size_t widths[] = {1, 2, 3, 4, 5, 7, 8, 9, 12, 15, 16, 17,
+                                    24, 31, 32, 33, 63, 64, 65, 127, 128, 129};
+    unsigned char data[129];
     for (size_t k = 0; k < sizeof(widths) / sizeof(*widths); ++k) {
         size_t width = widths[k], align = width & -width;
+        if (align > 64) align = 64;
         for (size_t count = 0; count <= 9; ++count) {
             void *p = naxus_list_ptr_in(NULL, count, width, align);
             assert(p);
             for (size_t i = 0; i < count; ++i) {
-                for (size_t j = 0; j < width; ++j) data[j] = 13 * i + j;
+                for (size_t j = 0; j < width; ++j) data[j] = (unsigned char)(13 * i + j);
                 assert(naxus_list_value_push(p, data, width, align));
             }
             Rows before = header(p);

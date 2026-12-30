@@ -80,6 +80,25 @@ class ListStorage {
     return this.create(region, count, stride, stride, align, u64(sizeOf<ListBuffer>()));
   }
 
+  // Fixed byte counts let the backend inline small copies. Only the
+  // initialized prefix is readable, even when the buffer has spare rows.
+  copyPrefix(next: u64, old: u64, size: u64): void {
+    if (size == u64(4)) { nx_copy_bytes(next, old, u64(4)); }
+    else {
+      if (size == u64(8)) { nx_copy_bytes(next, old, u64(8)); }
+      else {
+        if (size == u64(16)) { nx_copy_bytes(next, old, u64(16)); }
+        else {
+          if (size == u64(32)) { nx_copy_bytes(next, old, u64(32)); }
+          else {
+            if (size == u64(64)) { nx_copy_bytes(next, old, u64(64)); }
+            else { if (size != u64(0)) { nx_copy_bytes(next, old, size); } }
+          }
+        }
+      }
+    }
+  }
+
   // reserve requests a minimum total capacity. Return -1 for layout or
   // size errors, 0 for allocation failure, 1 for success including no-op.
   reserveRows(p: u64, count: u64, width: u64, align: u64): int {
@@ -112,22 +131,7 @@ class ListStorage {
       return 1;
     }
     let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
-    // Both ranges cover the complete live prefix. Give small copies
-    // constant sizes without ever reading or writing the spare capacity.
-    let size = n * width;
-    if (size == u64(4)) {
-      nx_copy_bytes(next, old, u64(4));
-    } else {
-      if (size == u64(8)) {
-        nx_copy_bytes(next, old, u64(8));
-      } else {
-        if (size == u64(16)) {
-          nx_copy_bytes(next, old, u64(16));
-        } else {
-          if (size != u64(0)) { nx_copy_bytes(next, old, size); }
-        }
-      }
-    }
+    this.copyPrefix(next, old, n * width);
     nx_store_word_at(p, u64(offsetOf<ListBuffer>("data")), next);
     nx_store_word_at(p, u64(offsetOf<ListBuffer>("capacity")), count);
     nx_release_bytes(region, old);

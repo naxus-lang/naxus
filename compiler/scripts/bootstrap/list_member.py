@@ -136,9 +136,11 @@ def checked(work, compiler, source, public):
         visit("ListStorage." + method + "$" + ".u64" * count, [])
     assert visited == set(graph)
     module = work / "bridge.ll"
-    # Keep List entry points on a common instruction boundary when each
-    # archive member is linked separately, including unoptimized links.
-    entries = (bridge(*args, alignment=16) for args in bindings)
+    # Avoid splitting the unoptimized scalar length accessors across
+    # 64-byte boundaries. Keep the ordinary alignment for row operations.
+    entries = (bridge(name, sig, method, count,
+                      alignment=64 if method == "length" and name != UNITS["list-length"] else 16)
+               for name, sig, method, count in bindings)
     module.write_text(ir + "\n" + "\n".join(entries))
     return module
 

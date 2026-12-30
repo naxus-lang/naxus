@@ -9,6 +9,13 @@ class StringScalar {
     if (a < 128) { return a * 8 + 1; }
     let bad = 65533 * 8 + 1;
     if (a < 194) { return bad; }
+    return this.decode(text, offset, a);
+  }
+
+  // Keep the ASCII path at the call site. Share the multibyte decoder
+  // between search loops without fetching the leading byte again.
+  decode(text: string, offset: i64, a: int): int {
+    let bad = 65533 * 8 + 1;
     if (a > 244) { return bad; }
     let b = nx_text_byte_at(text, offset + 1);
     if (b < 128) { return bad; }

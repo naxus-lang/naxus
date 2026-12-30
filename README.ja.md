@@ -44,6 +44,10 @@ python3 -B compiler/scripts/bootstrap/test-analysis.py "$PROBES"
 python3 -B compiler/scripts/bootstrap/test-generation.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-desktop-structure.py
 python3 -B compiler/scripts/bootstrap/test-desktop-native.py "$DEST"  # macOS 開発 SDK
+python3 -B compiler/scripts/bootstrap/test-private-libraries.py "$DEST"  # ローカル登録と移動先での起動
+python3 -B compiler/scripts/bootstrap/test-tailwind.py "$DEST" --reject-only  # ダウンロードなし
+# CSS 生成の試験には macOS arm64 用の Tailwind 公式 CLI v4.3.5 を指定します。
+# python3 -B compiler/scripts/bootstrap/test-tailwind.py "$DEST" /path/to/tailwindcss-macos-arm64
 python3 -B compiler/scripts/bootstrap/test-js.py "$PROBES"
 python3 -B compiler/scripts/bootstrap/test-js-plan.py "$PROBES"
 python3 -B compiler/scripts/bootstrap/test-templates.py "$PROBES"

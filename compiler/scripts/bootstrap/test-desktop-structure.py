@@ -58,6 +58,9 @@ GUARDS = [
     (BINDINGS, ['"subscribe", "i32 %owner', '@ui_owner(ptr %c)'], "subscription"),
     (UI, ["@ui_detach(ptr %c, i32 %owner)", "@ui_prune(ptr %c, ptr @dispose)"], "disposal"),
     (INSTANCES, ["row.parent == parent", "row.site == site", "row.key == key"], "identity"),
+    # Never intercept a same-named application or server HTTP client.
+    (BINDINGS, ['g.uiDeclaration(i, "desktop/http-client")', 'g.symbol(i, "HttpClient")',
+                'if (client != "")', "if (op.startsWith(client))"], "desktop client resolution"),
     (DELIVERIES, ["entry.owner != owner", "entry.generation != generation", "entry.number == number", "this.remove(entries, i);"], "pending request"),
     (REQUESTS, ["live, generation, _generation, true", "takeRequest, s.deliveries, _number, _owner, generation",
                 "retireRequest, s.deliveries, owner", "r.owner != s.current", "[r.task cancel]"], "transport"),

@@ -145,6 +145,13 @@ def main(seed_sdk=None):
                                         "clock", "metadata", "streams", "scratch", "sha256", "threads")],
                 "-o", str(dest / "naxus")], trace
             driver = dest / "naxus"
+            # The pinned transition compiler may use the old bridge. Neither
+            # a declaration left in the IR nor a symbol in these generations may.
+            ir = (dest / "main.ll").read_bytes()
+            assert b"@nx_llvm_emit(" in ir and b"@nx_llvm_check(" in ir, name
+            symbols = subprocess.check_output(["/usr/bin/nm", dest / "main.o", driver])
+            for old in (b"nx_bootstrap_", b"nx_daemon_main"):
+                assert b"@" + old not in ir and b"_" + old not in symbols, (name, old)
             report["products"][name] = {key: digest(dest / key) for key in PRODUCTS}
             save()
             if stage == 3:

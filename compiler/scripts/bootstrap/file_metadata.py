@@ -60,27 +60,53 @@ class App { constructor(private f: Files) {} run() { console.log(this.f.readText
         assert 'executable cache miss' in build()
         body = exe.read_bytes()
         symbols = subprocess.check_output(['nm', exe], text=True)
-        assert not re.search(r'_nx_(?:bootstrap_|sys_|path_kind|sha256_)', symbols), name
+        assert not re.search(r'_nx_(?:bootstrap_|daemon_main|llvm_|sys_|path_kind|sha256_)', symbols), name
         assert subprocess.check_output([exe], cwd=app) == {'plain': b'', 'args': b'0\n', 'io': b'ok\n'}[name]
         initial = build()
         reusable = 'executable cache hit' in initial
         if not reusable:
             assert not (app / '.naxus/cache/self' / ('native-' + mode)).exists(), initial
         previous = exe.stat().st_ino
-        for file in (bridge, archive, *(copy / f'lib/libnaxus_{unit}{suffix}.a'
-                                      for unit in ('entries', 'environment', 'child', 'lines', 'temporary', 'transfer',
-                                                   'words', 'batch', 'streams', 'scratch', 'metadata', 'verified',
-                                                   'jobs', 'pipes', 'interrupt', 'capture', 'clock', 'loopback'))):
+
+        def unchanged(file):
+            report = build()
+            assert 'IR cache hit' in report, (file, report)
+            assert ('executable cache hit' in report) == reusable, (file, report)
+            assert exe.read_bytes() == body, file
+            if reusable:
+                assert exe.stat().st_ino == previous, file
+
+        # Check content changes as well as absence. A cache key could skip
+        # missing files but still fingerprint every tool that is installed.
+        for file in (bridge, copy / 'lib/naxus-hmr.js', copy / 'lib/migrate/migration-project.nx'):
+            original = file.read_bytes()
+            try:
+                file.write_bytes(original + b'\n')
+                unchanged(file)
+            finally:
+                file.write_bytes(original)
+        units = ('entries', 'environment', 'child', 'lines', 'temporary', 'transfer',
+                 'words', 'batch', 'streams', 'scratch', 'metadata', 'verified',
+                 'jobs', 'pipes', 'interrupt', 'capture', 'clock', 'loopback')
+        for file in (bridge, copy / 'bin/naxus-debug', archive, *(copy / f'lib/libnaxus_{u}{suffix}.a' for u in units)):
             saved = file.with_suffix('.saved')
             file.rename(saved)
             try:
-                report = build()
-                assert ('executable cache hit' in report) == reusable, report
-                assert exe.read_bytes() == body
-                if reusable:
-                    assert exe.stat().st_ino == previous
+                unchanged(file)
             finally:
                 saved.rename(file)
+
+        # Tracing disables executable reuse. Keep it outside the cache probe.
+        out = app / 'direct'
+        result = subprocess.run([copy / 'bin/naxus-compiler', 'build', app / 'src/main.nx', copy, out, *flags],
+                                cwd=app, text=True, capture_output=True, check=True, timeout=60,
+                                env=dict(env, NAXUS_BOOTSTRAP_TRACE='1'))
+        link, = [line.split('\t') for line in result.stderr.splitlines() if line.startswith('link\t')]
+        inputs = link[link.index(str(out / 'main.o')) + 1:link.index('-o')]
+        groups = ['core'] if name == 'plain' else ['core', 'host']
+        assert inputs == [str(copy / f'lib/libnaxus_{group}{suffix}.a') for group in groups], link
+        assert not re.search(r'@nx_(?:bootstrap_|daemon_main|llvm_|sys_)', (out / 'main.ll').read_text()), name
+        assert (out / 'naxus').read_bytes() == body, name
         print(mode, name, 'cache reuse' if reusable else 'cache disabled by toolchain', len(body))
 
 

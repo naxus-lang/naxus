@@ -1,11 +1,12 @@
 """The toolchain's OS operations also work in a standalone program."""
 from hashlib import sha256
 import os
-import re
 from pathlib import Path
 import socket
 import subprocess
 from tempfile import TemporaryDirectory
+
+import tooling_boundaries
 
 PROGRAM = """import { Process } from '@naxus/process/process';
 import { Environment } from '@naxus/process/environment';
@@ -211,7 +212,8 @@ def check(sdk):
                      *(["--release"] if mode == "release" else [])], capture_output=True, cwd=work,
                     env=dict(os.environ, NAXUS_BOOTSTRAP_TRACE="1"), text=True, timeout=60)
                 assert result.returncode == 0, result
-                assert "nx_bootstrap_" not in (out / "main.ll").read_text()
+                ir = (out / "main.ll").read_text()
+                assert not tooling_boundaries.BRIDGE.search(ir) and "nx_llvm_" not in ir, out
                 for unit in ("words", "batch", "scratch", "streams", "loopback", "pipes", "capture",
                              "interrupt", "clock", "jobs", "metadata", "verified"):
                     suffix = "" if mode == "release" else "_debug"
@@ -220,28 +222,9 @@ def check(sdk):
                 exercise(out / "naxus", work)
     print("Standard operations passed from a standalone program using source and archived runtime inputs")
 
+
 def boundaries(root, sdk):
-    prohibited = re.compile(r"\bnx_bootstrap_|\b(?:import|private)\b[^\n]*\bHost\b|bootstrap-ffi|native/host\.nx")
-    for folder in ("compiler/src", "compiler/packages", "tooling/src", "cli/src", "tools/pm/src",
-                   "tools/dev/src", "tools/debug/src"):
-        for source in (root / folder).rglob("*.nx"):
-            text = source.read_text()
-            assert not prohibited.search(text), source
-            if folder != "compiler/src":
-                assert "nx_llvm_" not in text, source
-    for example in ("import { Host } from 'tooling';", "constructor(private host: Host)",
-                    "nx_bootstrap_info(", "import { f } from './native/bootstrap-ffi.nx';"):
-        assert prohibited.search(example), example
-    for folder in (sdk / "runtime", root / "compiler/runtime"):
-        for old in ("bootstrap.c", "driver.h", "daemon.h", "dev.h", "debug.h", "text_batch.h"):
-            assert not (folder / ("naxus_" + old)).exists()
-        for unit in ("batch", "words", "verified", "jobs", "clock", "metadata", "streams",
-                     "scratch", "pipes", "loopback", "capture", "interrupt", "environment", "llvm"):
-            text = (folder / f"naxus_{unit}.c").read_text()
-            assert not re.search(r"nx_bootstrap_|naxus_driver|NAXUS_(?:SDK|ENV|DEBUG|DEV|EDITOR|DAEMON)|"
-                                 r"naxus-(?:compiler|editor|daemon|dev|debug|pm)|NX1 |Chrome|/usr/bin/clang", text), unit
-    assert not list((sdk / "lib").glob("naxus_bootstrap*.o"))
-    assert not (sdk / "bin/naxus-nx").exists()
+    tooling_boundaries.check(root, sdk)
     for name in ("naxus", "naxus-compiler", "naxus-editor", "naxus-daemon", "naxus-pm", "naxus-dev", "naxus-debug"):
         symbols = subprocess.check_output(["/usr/bin/nm", sdk / "bin" / name], text=True)
         assert "_nx_bootstrap_" not in symbols and "_nx_daemon_main" not in symbols, name

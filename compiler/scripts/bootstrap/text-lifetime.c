@@ -83,6 +83,30 @@ static void expire(void) {
     naxus_string_free(joined);
 }
 
+static void counted_bytes(void) {
+    // No spare terminator. A trailing NUL counts as one scalar and
+    // becomes an interior byte when a second view is appended.
+    char raw[] = {'A', 'A', 0};
+    char right[] = {'B', 0, 'C'};
+    NaxusString left = {raw, sizeof raw}, tail = {right, sizeof right};
+    NaxusString prefix = {"AA", 2};
+    NaxusString *copy = naxus_string_dup(&left);
+    NaxusString *whole = naxus_string_concat(&left, &tail);
+    memset(raw, 'x', sizeof raw);
+    memset(right, 'y', sizeof right);
+    bytes(copy, "AA\0", 3);
+    assert(naxus_string_eq(copy, &prefix) == 0);
+    bytes(whole, "AA\0B\0C", 6);
+    NaxusString *zero = naxus_string_char_at(copy, 2, NULL);
+    NaxusString *slice = naxus_string_substring(whole, 2, 6, NULL);
+    naxus_string_free(copy);
+    naxus_string_free(whole);
+    bytes(zero, "\0", 1);
+    bytes(slice, "\0B\0C", 4);
+    naxus_string_free(zero);
+    naxus_string_free(slice);
+}
+
 static void retain(size_t n) {
     char *source = malloc(n + 1);
     assert(source);
@@ -110,6 +134,7 @@ static void exercise(void) {
     assert(naxus_string_eq(&missing, &missing) == 0 && naxus_string_eq(&a, &empty) == 0);
     assert(naxus_string_eq(&a, &b) == 0 && naxus_string_eq(&a, &copy) == 1);
     expire();
+    counted_bytes();
     retain(0);
     retain(31);
     retain(32);

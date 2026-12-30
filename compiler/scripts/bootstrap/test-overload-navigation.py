@@ -198,6 +198,16 @@ def widths(sdk, server, app, mode, target, path):
         assert wire.update(main, 2, text.replace("42", "2147483648"))
         assert not wire.update(main, 3, text)
         expect(sdk, wire, main, text, target, "r", "b", ["value: i64"])
+        # Only the operands change. The cached declaration at the call must
+        # follow the inferred product type, including in a restored package.
+        product = text.replace("return 0.0;", "let n: int = 50000; let product = n * n; "
+                               "console.log(this.r.read(product)); return 0.0;")
+        overlay = app / "overlay"
+        for version, expression, param in ((4, "n * n", INT), (5, "i64(n) * i64(n)", "value: i64")):
+            edited = product.replace("n * n", expression)
+            write(overlay, edited)
+            assert not wire.update(main, version, edited), wire.notifications
+            expect(sdk, wire, main, edited, target, "r", "product", [param], (main, overlay))
     assert run(sdk, app, "run").splitlines() == ["32", "64"]
 
 

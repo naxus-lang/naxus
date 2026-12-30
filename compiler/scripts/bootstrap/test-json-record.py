@@ -57,14 +57,19 @@ class DemoController {
 
 
 def run(cwd, *args, ok=True, env=None):
+    # The comparison CLI must use its own compiler even in an SDK shell.
+    if env is None and "NAXUS_SDK" in os.environ:
+        env = os.environ.copy()
+        del env["NAXUS_SDK"]
     p = subprocess.run(args, cwd=cwd, capture_output=True, text=True, timeout=60, env=env)
     assert p.returncode == (0 if ok else 1), p
     return p
 
 
 def project(root, target):
+    directive = '' if target == "native" else f'target="{target}"\n'
     (root / "naxus.toml").write_text('name="probe"\nversion="1"\ntype="application"\n'
-                                    f'entry="main.nx"\ntarget="{target}"\n')
+                                    'entry="main.nx"\n' + directive)
 
 
 def verify(root, sdk):

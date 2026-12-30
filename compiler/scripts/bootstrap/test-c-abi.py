@@ -104,7 +104,10 @@ def check(work, sdk):
       console.log(probe_wide(-9223372036854775808, high, CInt(low)));
       console.log(probe_wide(9223372036854775807, high, CInt(low)));
       console.log(probe_wide(i64(low), high, CInt(low)));
-    """, "-9223372036854775808\n9223372036854775807\n-2147483648\n")
+      let count: int = 50000;
+      console.log(probe_wide(i64(count * count), high, CInt(low)));
+      console.log(probe_wide(i64(count) * i64(count), high, CInt(low)));
+    """, "-9223372036854775808\n9223372036854775807\n-2147483648\n-1794967296\n2500000000\n")
     execute("typed", '''
       let texts = new List<string> {};
       texts.add("日本");

@@ -79,7 +79,8 @@ runs:
         python3 -B compiler/scripts/bootstrap/test-strings.py "$comparison"
         mise exec -- python3 -B compiler/scripts/bootstrap/test-decimal.py "$comparison" --track --from-package
         python3 -B compiler/scripts/bootstrap/test-integer-structure.py
-        python3 -B compiler/scripts/bootstrap/test-integer-literals.py "$comparison"
+        python3 -B compiler/scripts/bootstrap/test-integer-literals.py "$sdk" "$comparison"
+        python3 -B compiler/scripts/bootstrap/test-json-list-integers.py "$sdk"
         python3 -B compiler/scripts/bootstrap/test-layout-structure.py
         mise exec -- python3 -B compiler/scripts/bootstrap/test-layout-abi.py "$sdk"
         mise exec -- python3 -B compiler/scripts/bootstrap/test-map.py "$sdk" "$comparison" --from-package

@@ -219,11 +219,16 @@ class App {
         for profile, _ in PROFILES:
             exe, ir = build(work, sdk, profile, name)
             assert ir.count("call ptr @naxus_json_number_token") == 2
-            assert len(re.findall(r"define internal %row\.\w+ @\w+\.readSigned\$", ir)) == 1
-            # The SDK receiver includes the public wrapper in both builds.
-            # Only the explicit SDK call may use it, never the local namesake.
-            assert len(re.findall(r"define internal %row\.\w+ @\w+\.readI64\$", ir)) == 1
-            assert len(re.findall(r"call %row\.\w+ @\w+\.readI64\$", ir)) == int(name == "shared")
+            # Both decoders use the same SDK reader. Native reachability keeps
+            # the public wrapper only for the explicit SDK call, not its namesake.
+            prefix = "" if name == "shared" else "nxpkg_"
+            receiver = f"%row.{prefix}JsonIntegerResult @{prefix}JsonInteger."
+            signed = receiver + "readSigned$"
+            wrapper = [receiver + "readI64$"] if name == "shared" else []
+            for op, expected in (("define internal", [signed] + wrapper),
+                                 ("call", [signed] * (2 + len(wrapper)) + wrapper)):
+                actual = re.findall(op + r" (%row\.\w+ @\w+\.read(?:Signed|I64|I32)\$)", ir)
+                assert sorted(actual) == sorted(expected), (name, profile, op, actual)
             assert run(work, exe).stdout.splitlines() == [first, "9007199254740993", "-9223372036854775808"]
     print("fallback, shared SDK method and same-named local declarations OK")
 

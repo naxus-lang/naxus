@@ -358,11 +358,14 @@ reader and range check. Array storage limits are checked separately.
 by checked instruction index. A local, its loads and same-type operations share
 a group. A type annotation or a parameter of the selected overload settles the
 group. A fixed operand cannot be retagged. At the end of each method, remaining
-groups use the current default `int` (`i64`). A checked integer immediate has
+groups use the current default `int` (`i32`). Use `i64` for signed 64-bit
+intermediates, including the operands of a wide product. A checked integer immediate has
 `left == -3`, its type in `typeName` and its decimal value in `op`.
 Backends use this value directly and apply width and signedness to operations.
 
-Run these checks from the repository root with a self-built SDK.
+Run these checks from the repository root with a self-built SDK. The Native
+tests use that SDK. The script builds a private comparison SDK for the JS
+fixtures unless you pass an existing one as its second argument.
 
 ```sh
 python3 -B compiler/scripts/bootstrap/test-integer-structure.py

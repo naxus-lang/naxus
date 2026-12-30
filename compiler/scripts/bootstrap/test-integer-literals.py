@@ -1,5 +1,7 @@
-"""Integer semantics through the public SDK, before either backend and at runtime."""
+"""Integer semantics through the Native SDK and private JS comparison driver."""
+import os
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -24,7 +26,8 @@ def invoke(work, *args, ok=True):
 def verify(sdk, work, target):
     cli = sdk / 'bin/naxus'
     work.mkdir()
-    (work/'naxus.toml').write_text(f'name="ints"\nversion="1"\nentry="main.nx"\ntarget="{target}"\n')
+    directive = 'target="js"\n' if target == 'js' else ''
+    (work/'naxus.toml').write_text('name="ints"\nversion="1"\nentry="main.nx"\n' + directive)
     (work/'width.nx').write_text("""class Width {
       signed(n: i64): i64 { return n; }
       pick(n: int): int { return 32; }
@@ -126,6 +129,15 @@ def verify(sdk, work, target):
     base = width.read_text()
     width.write_text(base.replace('pick(n: i64)', 'pick(n: i32)'))
     reject('let n: i32=1; console.log(this.width.pick(n));', 'が重複しています')
+    # Both declarations are distinct on either side of the int migration.
+    # A cast on the result must not change the width of the multiplication.
+    width.write_text(base.replace('pick(n: int)', 'pick(n: i32)'))
+    execute("""let count: int = 50000;
+        let product = count * count;
+        let wide = i64(count) * i64(count);
+        console.log(this.width.pick(product), product, i64(count * count));
+        console.log(this.width.pick(wide), wide, u64(product));""",
+        [32, -1794967296, -1794967296, 64, 2500000000, 2**64 - 1794967296])
     width.write_text(base)
     reject('let n=2147483648; console.log(this.width.pick(n));', 'integer literal out of range for int')
     execute('console.log(this.width.pick(1), this.width.pick(i64(1)));', [32, 64])
@@ -215,7 +227,7 @@ def error_offsets(sdk, root):
                                        ('u64', 2**64-1, False, 'syntax error at')):
         work = root / ('offset-' + kind)
         work.mkdir()
-        (work / 'naxus.toml').write_text('name="position"\nversion="1"\nentry="main.nx"\ntarget="native"\n')
+        (work / 'naxus.toml').write_text('name="position"\nversion="1"\nentry="main.nx"\n')
         fields = 'phase: string; ' if phase else ''
         prefix = 'phase: "parse", ' if phase else ''
         (work / 'syntax-error.nx').write_text('struct SyntaxError { ' + fields + 'offset: ' + kind + '; }')
@@ -245,7 +257,7 @@ class App {{
     print('Native signed and unsigned exception offsets passed')
 
 
-def other_entries(sdk, work):
+def template_operands(sdk, work):
     cli = sdk/'bin/naxus'
     views = work/'views'
     shutil.copytree(ROOT/'examples/store', views, ignore=shutil.ignore_patterns('.naxus', 'out'))
@@ -267,6 +279,11 @@ def other_entries(sdk, work):
             result = invoke(views, cli, command, ok=False)
             assert 'integer literal' in result and 'search.html' in result, result
 
+    print('template operands passed')
+
+
+def constant_fields(sdk, work):
+    cli = sdk/'bin/naxus'
     const = work/'constants'
     const.mkdir()
     (const/'naxus.toml').write_text('name="fold"\nversion="1"\nentry="main.nx"\n')
@@ -304,16 +321,26 @@ class App { run() { console.log(Tables.users.id._brand); return 0.0; } }""")
         assert invoke(const, cli, 'run').strip() == str(2**64-1)
         path.write_text(factory.replace('_brand: index', '_brand: '+fmt(2**64)))
         assert 'invalid namespace constant' in invoke(const, cli, 'check', ok=False)
-    print('constant fields and template operands passed')
+    print('constant fields passed')
 
 
 if __name__ == '__main__':
     if not __debug__:
         raise SystemExit('Enable assertions')
+    if len(sys.argv) not in (2, 3):
+        raise SystemExit('usage: test-integer-literals.py SDK [COMPARISON_SDK]')
+    # Each CLI must resolve its own SDK, even in a shell with an installed SDK.
+    os.environ.pop('NAXUS_SDK', None)
     sdk = Path(sys.argv[1]).resolve()
     with TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
-        other_entries(sdk, root)
+        constant_fields(sdk, root)
         error_offsets(sdk, root)
-        for platform in ('native', 'js'):
-            verify(sdk, root/platform, platform)
+        verify(sdk, root/'native', 'native')
+        if len(sys.argv) == 3:
+            comparison = Path(sys.argv[2]).resolve()
+        else:
+            comparison = root/'comparison'
+            runpy.run_path(str(Path(__file__).with_name('build-comparison.py')))['build'](sdk, comparison)
+        template_operands(comparison, root)
+        verify(comparison, root/'js', 'js')

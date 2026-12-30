@@ -6,6 +6,11 @@
 #include <stdio.h>
 #include <signal.h>
 #include <setjmp.h>
+#if defined(__has_feature)
+#if __has_feature(address_sanitizer)
+#include <sanitizer/asan_interface.h>
+#endif
+#endif
 
 typedef struct {
     void *items;
@@ -283,7 +288,7 @@ static void *filled_block(void *ctx, size_t size, size_t alignment) {
 }
 
 static void relocate_region(void) {
-    static const size_t widths[] = {1, 3, 4, 7, 8, 9, 15, 16, 17, 24, 32, 64};
+    static const size_t widths[] = {1, 3, 4, 7, 8, 9, 15, 16, 17, 24, 31, 32, 33, 64};
     unsigned char row[64];
     for (size_t k = 0; k < sizeof(widths) / sizeof(*widths); ++k) {
         size_t width = widths[k], align = width & -width;
@@ -298,6 +303,11 @@ static void relocate_region(void) {
                 for (size_t j = 0; j < width; ++j) row[j] = 13 * i + j;
                 assert(naxus_list_value_push(p, row, width, align));
             }
+            // Guard the source as well as checking the fill in the destination.
+            // A read of a spare row can leave both fill patterns intact.
+#ifdef ASAN_POISON_MEMORY_REGION
+            ASAN_POISON_MEMORY_REGION(old + count * width, (5 - count) * width);
+#endif
             size_t used = arena.used;
             arena.deny = 1;
             assert(naxus_list_ptr_reserve(p, 5, width, align) == 1);
@@ -308,6 +318,9 @@ static void relocate_region(void) {
             assert(arena.used == used);
             arena.deny = 0;
             assert(naxus_list_ptr_reserve(p, 9, width, align) == 1);
+#ifdef ASAN_UNPOISON_MEMORY_REGION
+            ASAN_UNPOISON_MEMORY_REGION(old + count * width, (5 - count) * width);
+#endif
             Rows moved = header(p);
             assert(arena.used == used + 1 && moved.data == arena.blocks[used]);
             assert(moved.capacity == 9 && moved.length == count && moved.region == &region);

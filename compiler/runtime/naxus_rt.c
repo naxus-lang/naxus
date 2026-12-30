@@ -357,7 +357,8 @@ NaxusString *naxus_string_char_at(const NaxusString *s, long long index, size_t 
     return w ? copy_string(p, w) : copy_string("\xef\xbf\xbd", 3);
 }
 
-// NULL signals only an invalid range. The caller converts it to BoundsError.
+// NULL means that no owned result was produced. The caller checks the
+// requested range on this cold path to distinguish allocation failure.
 NaxusString *naxus_string_substring(const NaxusString *s, long long start, long long end, size_t *cursor) {
     if (!s || start < 0 || end < start || (size_t)end > s->len) return NULL;
     long long pos = seek_boundary(s, start, 0, cursor);
@@ -379,15 +380,11 @@ NaxusString *naxus_string_substring(const NaxusString *s, long long start, long 
     }
     if (cursor) { cursor[1] = (size_t)end; cursor[2] = off; }
     size_t n = off - first;
-    if (!invalid) {
-        NaxusString *out = copy_string(n ? s->data + first : "", n);
-        if (!out) abort();
-        return out;
-    }
+    if (!invalid) return copy_string(n ? s->data + first : "", n);
     // Only malformed input needs a second pass to expand replacement scalars.
-    if (invalid > ((size_t)-1 - n) / 2) abort();
+    if (invalid > ((size_t)-1 - n) / 2) return NULL;
     NaxusString *out = allocate_string(n + invalid * 2);
-    if (!out) abort();
+    if (!out) return NULL;
     char *dst = (char *)(out + 1);
     for (size_t i = first; i < off;) {
         size_t w = scalar_width((const unsigned char *)s->data + i, off - i);

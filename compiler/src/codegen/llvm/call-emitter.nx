@@ -37,10 +37,21 @@ class CallEmitter {
       return before + "%scalar" + id + " = call i64" + call + name + " = icmp " + check;
     }
     if (v.typeName == "int") { return before + this.format.narrow(name, "call i64" + call); }
-    let error = "oom";
-    if (method == "substring") { error = "bounds"; }
-    let value = name + " = call ptr" + call + "%ok" + id + " = icmp ne ptr " + name + ", null" + this.cleanup.guard(id, error);
+    let value = name + " = call ptr" + call + "%ok" + id + " = icmp ne ptr " + name + ", null";
+    if (method == "substring") { value = value + this.sliceFailure(id, operands[v.left]); }
+    else { value = value + this.cleanup.guard(id, "oom"); }
     return before + value + this.cleanup.replaceString("%saved" + id, name);
+  }
+
+  // An unsuccessful slice retains its input. Recheck only this edge, with
+  // no cursor or allocation. A valid range failed to acquire its result.
+  sliceFailure(id: string, source: string): string {
+    let code = " br i1 %ok" + id + ", label %next" + id + ", label %slice.fail." + id + " slice.fail." + id + ": ";
+    code = code + "%slice.order." + id + " = icmp ule i64 %start." + id + ", %end." + id + " ";
+    code = code + "%slice.offset." + id + " = call i64 @naxus_string_byte_offset(ptr " + source + ", i64 %end." + id + ", ptr null) ";
+    code = code + "%slice.fits." + id + " = icmp sge i64 %slice.offset." + id + ", 0 ";
+    code = code + "%slice.valid." + id + " = and i1 %slice.order." + id + ", %slice.fits." + id + " ";
+    return code + "br i1 %slice.valid." + id + ", label %oom, label %bounds next" + id + ": ";
   }
 
   nativeCall(v: CheckedValue, values: List<CheckedValue>, operands: List<string>, rows: List<string>, name: string, id: string): string {

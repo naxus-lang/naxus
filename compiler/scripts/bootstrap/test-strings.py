@@ -46,9 +46,58 @@ OWNERSHIP = """class App {
     }
     console.log(first);
     console.log(this.select(s, 1));
+    let part = s.substring(1, s.length());
+    let copy = part;
+    part = s.substring(0, 0);
+    console.log(copy);
+    console.log(part.byteLength());
   }
   run() { this.replace("日𐐀"); return 0.0; }
 }"""
+
+# Specify byte positions, scalar positions and slice results independently
+# of either target's string primitives. Do not normalize composed input.
+VIEWS = (
+    ("", "", 0, 0, 0, -1, "", 0, True, True),
+    ("A日𐐀", "", 2, 2, 4, -1, "", 0, True, True),
+    ("A日𐐀", "日𐐀", 1, 3, 1, -1, "日𐐀", 1, False, True),
+    ("𐐀A𐐀", "𐐀", 0, 1, 0, -1, "𐐀", 0, True, True),
+    ("𐐀日A", "日", 1, 2, 4, -1, "日", 1, False, False),
+    ("é", "é", 1, 2, 1, -1, "́", -1, False, False),
+    ("é", "é", 1, 1, 2, -1, "", -1, False, False),
+    ("�a", "�", 0, 2, 0, -1, "�a", 0, True, False),
+)
+
+
+def view_checks(execute):
+    # An argument crosses a method boundary. Reassign the owner after
+    # taking a slice, then read both the returned value and its copy.
+    body = """
+    console.log(text.byteOffset(start));
+    console.log(text.scalarIndex(text.byteOffset(start)));
+    console.log(text.scalarIndex(between));
+    console.log(text.indexOf(key));
+    if (text.contains(key)) { console.log(1); } else { console.log(0); }
+    if (text.startsWith(key)) { console.log(1); } else { console.log(0); }
+    if (text.endsWith(key)) { console.log(1); } else { console.log(0); }
+    let owner = text;
+    let part = owner.substring(start, end);
+    let copy = part;
+    owner = "changed";
+    part = owner;
+    console.log(copy);
+    return copy;
+"""
+    calls = []
+    expected = []
+    for text, key, start, end, offset, invalid, part, index, prefix, suffix in VIEWS:
+        between = offset + 1
+        calls.append(f'console.log(this.read("{text}", "{key}", {start}, {end}, {between}));')
+        expected.extend([offset, start, invalid, index, int(index >= 0), int(prefix), int(suffix), part, part])
+    source = """class App {
+  read(text: string, key: string, start: int, end: int, between: int): string {
+""" + body + "} run() {\n" + "\n".join(calls) + "\nreturn 0.0; } }"
+    execute(source, "".join(f"{line}\n" for line in expected))
 
 
 def run(work, *args, status=0, env=None):
@@ -61,6 +110,7 @@ def track(cli, work):
     ir = work / "owned.ll"
     run(work, cli, "compile", "main.nx", "-o", ir)
     assert "call ptr @naxus_string_char_at(" in ir.read_text()
+    assert "call ptr @naxus_string_substring(" in ir.read_text()
     assert "call i64 @naxus_string_bytes(" in ir.read_text()
     instrument(ir)
     for level in ("-O0", "-O2"):
@@ -113,9 +163,19 @@ def verify(cli, work, target):
     expected = "\n".join(lines) + "\n"
     for source in (literals, calls):
         execute(source + "return 0.0; } }", expected)
-    execute(OWNERSHIP, "4\n0\n日\n𐐀\n")
+    execute(OWNERSHIP, "4\n0\n日\n𐐀\n𐐀\n0\n")
     if target == "native":
         track(cli, work)
+        for start, end in ((-1, 1), (1, 0), (0, 2), (0, -1)):
+            main.write_text("""class App {
+  cut(text: string, start: int, end: int): string { return text.substring(start, end); }
+  run() { console.log(this.cut("𐐀", %d, %d)); return 0.0; }
+}""" % (start, end))
+            for profile, flags in PROFILES:
+                run(work, cli, "build", *flags)
+                error = run(work, work / "out" / profile / "probe", status=1)
+                assert "unhandled error" in error and "OutOfMemoryError" not in error, error
+    view_checks(execute)
 
     execute('class App { size(s: string): int { return s.length(); } '
             'run() { console.log(this.size("日")); return 0.0; } }', "1\n")

@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from list_member import CC, ROOT, SOURCE as MEMORY, bridge, lowering
 from text_member import VIEWS
 from llvm_object import ir_object, native_ir
-from search_member import INDEX, SUFFIX, trial_sdk
+from search_member import INDEX, POSITIONS, SUFFIX, trial_sdk
 
 EXPORTS = {
     **VIEWS,
@@ -305,6 +305,18 @@ def checked_views(sdk, work, *, development=False, packaged=False, trial=False):
             assert not symbols(name + ".o", "-uj")
         if trial:
             checked_search(sdk, work, opt)
+            if mode == "debug":
+                split = ("text_positions.o", "text_equal.o")
+                assert all(table.count(name) == 1 for name in split)
+                run(work, "/usr/bin/ar", "x", archive, *split)
+                assert symbols("text_equal.o") == ["_naxus_string_eq"]
+                for name in (*POSITIONS, "naxus_string_eq"):
+                    assert "_" + name not in symbols("rt_native.o")
+                    assert symbols(archive).count("_" + name) == 1
+                assert all("_" + name in symbols("text_positions.o") for name in POSITIONS)
+                assert "_nx_text_scratch" in symbols("rt_native.o")
+                assert "_nx_text_scratch" in symbols("text_positions.o", "-uj")
+                assert symbols(archive).count("_nx_text_scratch") == 1
         else:
             for name in (SUFFIX, INDEX):
                 assert name + ".o" not in table
@@ -327,6 +339,9 @@ def checked_views(sdk, work, *, development=False, packaged=False, trial=False):
                 assert ("@" + name + "(" in ir) == (name in selected), (label, name)
                 if name in selected_names or name in selected or not selected:
                     assert names.count("_" + name) == int(name in selected), (label, name)
+            if trial and mode == "debug":
+                assert not any("_" + name in names for name in POSITIONS)
+                assert names.count("_naxus_string_eq") == int("naxus_string_eq" in selected)
             return exe
 
         empty_size = None
@@ -368,6 +383,25 @@ class App {
         for a, b, first, status in (("", "", 0, 0), ("𐐀日x日", "日", 1, 0),
                                     ("𐐀日x", "日", 1, 1), ("é", "é", -1, 1)):
             assert run(work, exe, a, b, status=status) == f"{first}\n"
+        if trial:
+            # Pull the cursor member back in. Slice a borrowed argument, then
+            # compare, search and release the returned string in the caller.
+            mixed = combined.replace("    let first =", """    console.log(text.length());
+    console.log(text.byteOffset(1));
+    console.log(text.scalarIndex(4));
+    console.log(text.codePointAt(1));
+    console.log(text.charAt(1));
+    let part = text.substring(1, 3);
+    if (part != "日A") { return 12.0; }
+    let first =""")
+            main = work / "main.nx"
+            main.write_text(mixed)
+            dest = work / (mode + "-positions")
+            run(work, compiler, "build", main, sdk, dest, *flags)
+            names = symbols(dest / "naxus")
+            for name in (*POSITIONS, "naxus_string_eq", SUFFIX, INDEX):
+                assert names.count("_" + name) == 1, name
+            assert run(work, dest / "naxus", "𐐀日A日", "日") == "4\n4\n1\n26085\n日\n1\n"
         for method, key, symbol in (("endsWith", "本", "naxus_string_ends_with"),
                                     ("contains", "𐐀", "naxus_string_index_of")):
             loop = LOOP.replace('startsWith("日𐐀")', f'{method}("{key}")')

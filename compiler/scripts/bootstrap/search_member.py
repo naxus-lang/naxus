@@ -8,6 +8,8 @@ from text_readers import borrowed_readers
 
 SUFFIX = "naxus_string_ends_with"
 INDEX = "naxus_string_index_of"
+POSITIONS = ("naxus_string_length", "naxus_string_byte_offset", "naxus_string_scalar_index",
+             "naxus_string_code_point_at", "naxus_string_char_at", "naxus_string_substring")
 TAIL = "StringSearch.nonempty$.string.string"
 PRESENT = "StringSearch.present$.string.string.i64"
 WINDOW = "StringSearch.asciiWindow$.string.string.i64"
@@ -117,6 +119,52 @@ def search_members(compiler, work, standard):
             read_only_member(work, ir, INDEX, "index", -1, (PRESENT, WINDOW)))
 
 
+def debug_runtime(work, source, flags):
+    """Keep unrelated C operations out of Debug links in the search trial."""
+    from llvm_object import ir_object
+
+    # Release strips dead functions. Debug loads the whole object, so the
+    # existing cursor and comparison code must be independently selectable.
+    # Compile once, including the TLS slot. Never clone storage across units.
+    common = ("ascii_run", "scalar_width", "shared_text", "copy_string", "allocate_string", "scratch")
+    aliases = ["-D" + key + "=nx_text_" + key for key in common]
+    sysroot = subprocess.check_output(["xcrun", "--show-sdk-path"], text=True).strip()
+    bundle = work / "runtime.ll"
+    subprocess.run(["clang", "-isysroot", sysroot, "-mcpu=generic", "-S", "-emit-llvm", "-O0",
+                    *flags, *aliases, source, "-o", bundle], check=True)
+    ir = bundle.read_text()
+    public = set(re.findall(r"^define (?!internal |private )[^@\n]+@([^ (]+)\(", ir, re.M))
+    cursor = (*POSITIONS, "nx_text_matches_at", "nx_text_next_scalar", "seek_boundary")
+    equal = ("naxus_string_eq",)
+    assert set((*POSITIONS, *equal)) <= public
+    assert not {SUFFIX, INDEX}.intersection(public)
+    assert ir.count("@nx_text_scratch = internal thread_local global ") == 1
+    result = []
+    for name, functions in (("rt_native", cursor + equal), ("text_positions", cursor),
+                            ("text_equal", equal)):
+        core = name == "rt_native"
+        extracted = work / (name + "-extracted.ll")
+        member = work / (name + ".ll")
+        select = ["--func=" + key for key in functions]
+        if core:
+            select.append("--delete")
+        subprocess.run(["llvm-extract", "--keep-const-init", *select, "-S", bundle,
+                        "-o", extracted], check=True)
+        # Extraction promotes referenced locals. Keep only the necessary
+        # hidden imports and restore local linkage for all constants.
+        keep = public | ({"nx_text_" + key for key in common} if core else set())
+        subprocess.run(["opt", "-passes=internalize,globaldce,verify",
+                        "-internalize-public-api-list=" + ",".join(sorted(keep)),
+                        "-S", extracted, "-o", member], check=True)
+        code = member.read_text()
+        assert not re.search(r"^@\.str.* = (?:external|hidden) ", code, re.M)
+        assert ("@nx_text_scratch = hidden thread_local global " in code) == core
+        obj = member.with_suffix(".o")
+        ir_object(member, obj, "-O0")
+        result.append(obj)
+    return result
+
+
 def trial_sdk(sdk, work, source):
     """Replace both search operations only in a private development SDK."""
     from llvm_object import CC, ir_object
@@ -131,9 +179,14 @@ def trial_sdk(sdk, work, source):
         assert table.count(runtime.name) == 1 and all(obj.name not in table for obj in objects.values())
         assert table.count("naxus_string_bytes.o") == 1
         flags = ["-DNX_SPLIT_DECIMAL"] if "decimal.o" in table else []
-        subprocess.run([CC, opt, "-DNX_STANDARD_BYTES", "-DNX_STANDARD_SEARCH", *flags,
-                        "-c", source / "runtime/naxus_rt_native.c", "-o", runtime], check=True)
+        flags += ["-DNX_STANDARD_BYTES", "-DNX_STANDARD_SEARCH"]
+        core = source / "runtime/naxus_rt_native.c"
+        if suffix:
+            units = debug_runtime(work, core, flags)
+        else:
+            subprocess.run([CC, opt, *flags, "-c", core, "-o", runtime], check=True)
+            units = [runtime]
         for member, obj in objects.items():
             ir_object(member, obj, opt)
-        subprocess.run(["/usr/bin/ar", "rcs", archive, runtime, *objects.values()], check=True)
+        subprocess.run(["/usr/bin/ar", "rcs", archive, *units, *objects.values()], check=True)
     return trial

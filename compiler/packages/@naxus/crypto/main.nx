@@ -1,0 +1,10 @@
+import { DecodedBytes } from './decoded-bytes.nx';
+import { Module } from '@naxus/app';
+import { AuthCrypto } from './auth-crypto.nx';
+import { Base64Url } from './base64-url.nx';
+import { CryptoError } from './crypto-error.nx';
+import { RsaJwk } from './rsa-jwk.nx';
+import { Rs256 } from './rs256.nx';
+
+@Module({ exports: [AuthCrypto, Base64Url, DecodedBytes, CryptoError, RsaJwk, Rs256] })
+class CryptoModule {}

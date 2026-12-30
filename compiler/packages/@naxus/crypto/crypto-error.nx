@@ -1,0 +1,2 @@
+// Never include key material, data or library diagnostics.
+struct CryptoError { phase: string; offset: int; }

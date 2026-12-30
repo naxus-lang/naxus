@@ -1,0 +1,181 @@
+import { AuthCrypto, Rs256, RsaJwk, Base64Url } from '@naxus/crypto';
+import { StandardStreams } from '@naxus/io/standard-streams';
+import { fixture_start, fixture_case, fixture_pair, fixture_private, fixture_public } from './probe-ffi.nx';
+
+class App {
+  constructor(private streams: StandardStreams) {}
+
+  vectors(): int {
+    let auth = new AuthCrypto {};
+    if (auth.sha256("") != "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") { return 10; }
+    if (auth.sha256("abc") != "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") { return 11; }
+    // RFC 7636, Appendix B.
+    if (auth.sha256Url("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") != "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM") { return 12; }
+    // RFC 4231, case 1.
+    let key = new Array<u8, 20> {};
+    for (let i = 0; i < key.length(); i = i + 1) { key[i] = u8(11); }
+    let mac = "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7";
+    if (auth.hmacSha256(key.slice(0, 20), "Hi There") != mac) { return 13; }
+    if (auth.verifyHmacSha256(key.slice(0, 20), "Hi There", mac) == false) { return 14; }
+    if (auth.verifyHmacSha256(key.slice(0, 20), "Hi there", mac)) { return 15; }
+    if (auth.verifyHmacSha256(key.slice(0, 20), "Hi There", mac + "0")) { return 16; }
+    key[0] = u8(0);
+    if (auth.verifyHmacSha256(key.slice(0, 20), "Hi There", mac)) { return 17; }
+    return 0;
+  }
+
+  encoding(): int {
+    let auth = new AuthCrypto {};
+    let codec = new Base64Url {};
+    if (codec.encodeText("foobar") != "Zm9vYmFy") { return 20; }
+    if (codec.encodeText("日") != "5pel") { return 21; }
+    if (codec.encodeText("") != "") { return 22; }
+    let empty = codec.decode("");
+    if (empty.valid == false) { return 23; }
+    if (empty.size != 0) { return 24; }
+    let binary = [u8(251), u8(255), u8(0), u8(128)];
+    if (codec.encode(binary.slice(0, 4)) != "-_8AgA") { return 25; }
+    let decoded = codec.decode("-_8AgA");
+    if (decoded.valid == false) { return 26; }
+    if (decoded.size != 4) { return 27; }
+    for (let i = 0; i < 4; i = i + 1) {
+      if (decoded.data[i] != binary[i]) { return 28; }
+    }
+    let bad = new List<string> {};
+    bad.add("A");
+    bad.add("AA=");
+    bad.add("AA==");
+    bad.add("AA/");
+    bad.add("+g");
+    bad.add("A A");
+    bad.add("AB");
+    bad.add("AAB");
+    bad.add("日");
+    for (let i = 0; i < bad.length(); i = i + 1) {
+      let rejected = codec.decode(bad[i]);
+      if (rejected.valid) { return 29; }
+    }
+    let token = auth.randomUrl(32);
+    if (token.length() != 43) { return 30; }
+    if (auth.randomUrl(32) == token) { return 31; }
+    let limit = auth.randomUrl(4095);
+    if (limit.length() != 5460) { return 32; }
+    let roundTrip = codec.decode(limit);
+    if (roundTrip.size != 4095) { return 33; }
+    let over = codec.decode(limit + "AA");
+    if (over.valid) { return 34; }
+    let nul = "AA" + this.streams.ascii(0);
+    if (nul.byteLength() != 3) { return 35; }
+    let invalid = codec.decode(nul);
+    if (invalid.valid) { return 36; }
+    return 0;
+  }
+
+  // Public verification vector only, RFC 7515 A.2.
+  jwk(): int {
+    let modulus = "ofgWCuLjybRlzo0tZWJjNiuSfb4p4fAkd_wWJcyQoTbji9k0l8W26mPddx" +
+      "HmfHQp-Vaw-4qPCJrcS2mJPMEzP1Pt0Bm4d4QlL-yRT-SFd2lZS-pCgNMs" +
+      "D1W_YpRPEwOWvG6b32690r2jZ47soMZo9wGzjb_7OMg0LOL-bSf63kpaSH" +
+      "SXndS5z5rexMdbBYUsLA9e-KXBdQOS-UTo7WTBEMa2R2CapHg665xsmtdV" +
+      "MTBQY4uDZlxvb3qCo5ZwKh9kG4LT6_I5IhlJH7aGhyxXFvUK-DWNmoudF8" +
+      "NAco9_h9iaGNj8q2ethFkMLs91kzk2PAcDTW9gb54h4FRWyuXpoQ";
+    let text = "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ";
+    let sig = "cC4hiUPoj9Eetdgtv3hF80EGrhuB__dzERat0XF9g2VtQgr9PJbu3XOiZj5RZmh7" +
+      "AAuHIm4Bh-0Qc_lF5YKt_O8W2Fp5jujGbds9uJdbF9CUAr7t1dnZcAcQjbKBYNX4" +
+      "BAynRFdiuB--f_nZLgrnbyTyWzO75vRK5h6xBArLIARNPvkSjtQBMHlb1L07Qe7K" +
+      "0GarZRmB_eSN9383LcOLn6_dO--xi12jzDwusC-eOkHWEsqtFZESc6BfI7noOPqv" +
+      "hJ1phCnvWh6IeYI2w9QOYEUipUTI8np6LbgGY9Fs98rqVt5AXLIhWkWywlVmtVrB" +
+      "p0igcN_IoypGlUPQGe77Rw";
+    let rsa = new Rs256 { text: text };
+    let changed = new Rs256 { text: text + "x" };
+    let jwk = new RsaJwk { kty: "RSA", n: modulus, e: "AQAB" };
+    if (rsa.verifyJwk(jwk, sig) == false) { return 40; }
+    if (changed.verifyJwk(jwk, sig)) { return 41; }
+    if (rsa.verifyJwk(jwk, sig + "=")) { return 42; }
+    if (rsa.verifyJwk(new RsaJwk { kty: "EC", n: modulus, e: "AQAB" }, sig)) { return 43; }
+    if (rsa.verifyJwk(new RsaJwk { kty: "RSA", n: modulus, e: "AAEAAQ" }, sig)) { return 44; }
+    if (rsa.verifyJwk(new RsaJwk { kty: "RSA", n: "Ag", e: "AQAB" }, sig)) { return 45; }
+    if (rsa.verifyJwk(new RsaJwk { kty: "RSA", n: modulus, e: "Ag" }, sig)) { return 46; }
+    if (rsa.verifyJwk(new RsaJwk { kty: "RSA", n: modulus, e: "" }, sig)) { return 47; }
+    if (rsa.verifyJwk(new RsaJwk { kty: "RSA", n: modulus, e: "AQAB=" }, sig)) { return 48; }
+    if (rsa.verifyJwk(jwk, sig.substring(0, 340))) { return 49; }
+    return 0;
+  }
+
+  pem(): int {
+    let first = fixture_pair(CInt(2048));
+    if (first == null) { return 50; }
+    let second = fixture_pair(CInt(2048));
+    if (second == null) { return 51; }
+    let secret = cCopy(fixture_private(first));
+    let pub = cCopy(fixture_public(first));
+    let other = cCopy(fixture_public(second));
+    let text = "value.日本語";
+    let rsa = new Rs256 { text: text };
+    let changed = new Rs256 { text: text + "X" };
+    let sig = rsa.sign(secret);
+    if (sig.length() != 342) { return 52; }
+    if (rsa.verifyPem(pub, sig) == false) { return 53; }
+    if (rsa.verifyPem(other, sig)) { return 54; }
+    if (rsa.verifyPem(pub, sig.substring(0, 340))) { return 55; }
+    if (rsa.verifyPem(pub, sig.substring(1, 342) + "A")) { return 56; }
+    if (changed.verifyPem(pub, sig)) { return 57; }
+    if (rsa.verifyPem(pub + pub, sig)) { return 58; }
+    if (rsa.verifyPem(secret, sig)) { return 59; }
+    let lf = this.streams.ascii(10);
+    if (rsa.verifyPem("-----BEGIN PUBLIC KEY-----" + lf + "AAAA" + lf + "-----END PUBLIC KEY-----", sig)) { return 60; }
+    if (rsa.verifyPem(pub, sig) == false) { return 61; }
+    if (rsa.sign(secret) != sig) { return 62; }
+    if (rsa.verifyPem(pub + "extra", sig)) { return 63; }
+    if (rsa.verifyPem(pub + this.streams.ascii(0), sig)) { return 64; }
+    let bare = pub.substring(0, pub.length() - 1);
+    if (rsa.verifyPem(bare, sig) == false) { return 65; }
+    let crlf = this.streams.ascii(13) + lf;
+    if (rsa.verifyPem(bare + crlf, sig) == false) { return 66; }
+    return 0;
+  }
+
+  run() {
+    if (int(fixture_start()) != 1) { return 2.0; }
+    let auth = new AuthCrypto {};
+    let rsa = new Rs256 { text: "" };
+    let which = int(fixture_case());
+    if (which == 1) { let ignored = auth.randomUrl(32); return 3.0; }
+    if (which == 2) { let ignored = auth.randomUrl(32); return 4.0; }
+    if (which == 3) { let ignored = auth.randomUrl(0); return 5.0; }
+    if (which == 4) { let ignored = auth.randomUrl(4096); return 6.0; }
+    if (which == 5) {
+      let lf = this.streams.ascii(10);
+      let ignored = rsa.sign("-----BEGIN PRIVATE KEY-----" + lf + "AAAA" + lf + "-----END PRIVATE KEY-----");
+      return 7.0;
+    }
+    if (which == 6) {
+      let weak = fixture_pair(CInt(1024));
+      if (weak == null) { return 8.0; }
+      let ignored = rsa.sign(cCopy(fixture_private(weak)));
+      return 9.0;
+    }
+    if (which == 7) {
+      let bytes = new Array<u8, 1> {};
+      let ignored = auth.hmacSha256(bytes.slice(0, 0), "text");
+      return 11.0;
+    }
+    if (which == 8) {
+      let bytes = new Array<u8, 4096> {};
+      let codec = new Base64Url {};
+      let ignored = codec.encode(bytes.slice(0, 4096));
+      return 12.0;
+    }
+    if (which == 9) {
+      let lf = this.streams.ascii(10);
+      let ignored = rsa.sign("-----BEGIN ENCRYPTED PRIVATE KEY-----" + lf + "AAAA" + lf + "-----END ENCRYPTED PRIVATE KEY-----");
+      return 13.0;
+    }
+    let status = this.vectors();
+    if (status == 0) { status = this.encoding(); }
+    if (status == 0) { status = this.jwk(); }
+    if (status == 0) { status = this.pem(); }
+    if (status != 0) { console.log(status); return 10.0; }
+    return 0.0;
+  }
+}

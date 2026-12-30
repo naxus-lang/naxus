@@ -1,0 +1,90 @@
+import { DecodedBytes } from './decoded-bytes.nx';
+import { nx_io_decode } from '@naxus/io/io-ffi';
+import { TextReader } from '@naxus/io/text-reader';
+import { CryptoError } from './crypto-error.nx';
+import { EVP_EncodeBlock, EVP_DecodeBlock } from './openssl-ffi.nx';
+
+object Base64Url {
+  private maxBytes: int = 4095;
+
+  // EVP_EncodeBlock adds a final NUL. Reserve it even for a full block.
+  url(chars: Slice<u8>, count: int): string {
+    if (count < 0) { throw new CryptoError { phase: "encode", offset: 0 }; }
+    if (count > 5460) { throw new CryptoError { phase: "encode", offset: 0 }; }
+    if (count >= chars.length()) { throw new CryptoError { phase: "encode", offset: 0 }; }
+    let data = new Array<u8, 5460> {};
+    let size = count;
+    if (count >= 4) {
+      if (int(chars[count - 1]) == 61) { size = size - 1; }
+      if (int(chars[count - 2]) == 61) { size = size - 1; }
+    }
+    for (let i = 0; i < size; i = i + 1) {
+      let c = int(chars[i]);
+      if (c == 43) { c = 45; }
+      if (c == 47) { c = 95; }
+      data[i] = u8(c);
+    }
+    let reader = new TextReader { handle: nx_io_decode(data.slice(0, size), 0) };
+    reader.check("base64url");
+    return reader.readAll();
+  }
+
+  encode(bytes: Slice<u8>): string {
+    if (bytes.length() > this.maxBytes) { throw new CryptoError { phase: "size", offset: 0 }; }
+    if (bytes.length() > 4095) { throw new CryptoError { phase: "size", offset: 0 }; }
+    let chars = new Array<u8, 5461> {};
+    let count = 0;
+    unsafe { count = int(EVP_EncodeBlock(addressOf(&mut chars), bytes, CInt(bytes.length()))); }
+    if (count != (bytes.length() + 2) / 3 * 4) { throw new CryptoError { phase: "encode", offset: 0 }; }
+    return this.url(chars.slice(0, chars.length()), count);
+  }
+
+  encodeText(text: string): string {
+    if (text.byteLength() > this.maxBytes) { throw new CryptoError { phase: "size", offset: 0 }; }
+    if (text.byteLength() > 4095) { throw new CryptoError { phase: "size", offset: 0 }; }
+    let chars = new Array<u8, 5461> {};
+    let count = 0;
+    unsafe { count = int(EVP_EncodeBlock(addressOf(&mut chars), text, CInt(text.byteLength()))); }
+    if (count != (text.byteLength() + 2) / 3 * 4) { throw new CryptoError { phase: "encode", offset: 0 }; }
+    return this.url(chars.slice(0, chars.length()), count);
+  }
+
+  standard(c: int): int {
+    if (c == 45) { return 43; }
+    if (c == 95) { return 47; }
+    if (c >= 48) { if (c <= 57) { return c; } }
+    if (c >= 65) { if (c <= 90) { return c; } }
+    if (c >= 97) { if (c <= 122) { return c; } }
+    return -1;
+  }
+
+  invalid(): DecodedBytes {
+    let empty = new Array<u8, 4096> {};
+    return new DecodedBytes { valid: false, data: empty, size: 0 };
+  }
+
+  decode(value: string): DecodedBytes {
+    let n = value.byteLength();
+    if (n > 5460) { return this.invalid(); }
+    if (n % 4 == 1) { return this.invalid(); }
+    let encoded = new Array<u8, 5460> {};
+    for (let i = 0; i < n; i = i + 1) {
+      let code = this.standard(value.codePointAt(i));
+      if (code < 0) { return this.invalid(); }
+      encoded[i] = u8(code);
+    }
+    let padded = n;
+    for (; padded % 4 != 0; padded = padded + 1) { encoded[padded] = u8(61); }
+    let data = new Array<u8, 4096> {};
+    let count = 0;
+    if (padded > 0) {
+      unsafe { count = int(EVP_DecodeBlock(addressOf(&mut data), encoded.slice(0, padded), CInt(padded))); }
+      if (count != padded / 4 * 3) { return this.invalid(); }
+      count = count - (padded - n);
+      if (count > this.maxBytes) { return this.invalid(); }
+      // Reject encodings with nonzero trailing bits, even with a valid alphabet.
+      if (this.encode(data.slice(0, count)) != value) { return this.invalid(); }
+    }
+    return new DecodedBytes { valid: true, data: data, size: count };
+  }
+}

@@ -1,0 +1,2 @@
+// Public members of a single selected JWK (RFC 7518 section 6.3.1).
+struct RsaJwk { kty: string; n: string; e: string; }

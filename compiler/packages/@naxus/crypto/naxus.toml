@@ -1,0 +1,9 @@
+name = "crypto"
+version = "0.1.0"
+type = "module"
+
+[target.native]
+src = "."
+
+[target.native.links]
+"openssl-ffi.nx" = "crypto"

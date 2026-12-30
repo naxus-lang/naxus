@@ -1,0 +1,102 @@
+import { Base64Url } from './base64-url.nx';
+import { CryptoError } from './crypto-error.nx';
+import { RsaJwk } from './rsa-jwk.nx';
+import { RsaInput } from './rsa-input.nx';
+import { RsaKey, Signature, BIO_s_mem, BIO_s_secmem, BIO_new, BIO_ctrl_pending,
+  PEM_read_bio_PrivateKey, PEM_read_bio_PUBKEY, d2i_PUBKEY_bio,
+  EVP_PKEY_is_a, EVP_PKEY_get_bits, EVP_PKEY_get_size, EVP_PKEY_CTX_new_from_pkey,
+  EVP_PKEY_public_check, EVP_PKEY_private_check, EVP_MD_CTX_new,
+  EVP_DigestSignInit_ex, EVP_DigestVerifyInit_ex, EVP_MD_CTX_get_pkey_ctx,
+  EVP_PKEY_CTX_set_rsa_padding, EVP_DigestSign, EVP_DigestVerify, ERR_clear_error } from './openssl-ffi.nx';
+
+object Rs256 {
+  private text: string;
+
+  valid(key: NativeHandle<RsaKey>, signing: boolean): boolean {
+    if (int(EVP_PKEY_is_a(key, "RSA")) != 1) { return false; }
+    let bits = int(EVP_PKEY_get_bits(key));
+    if (bits < 2048) { return false; }
+    if (bits > 8192) { return false; }
+    if (int(EVP_PKEY_get_size(key)) != (bits + 7) / 8) { return false; }
+    let check = EVP_PKEY_CTX_new_from_pkey(null, key, null);
+    if (check == null) { return false; }
+    if (int(EVP_PKEY_public_check(check)) != 1) { return false; }
+    if (signing) { return int(EVP_PKEY_private_check(check)) == 1; }
+    return true;
+  }
+
+  pkcs1(ctx: NativeHandle<Signature>): boolean {
+    let params = EVP_MD_CTX_get_pkey_ctx(ctx);
+    if (params == null) { return false; }
+    // RSA_PKCS1_PADDING from openssl/rsa.h, never selected by the input.
+    return int(EVP_PKEY_CTX_set_rsa_padding(params, CInt(1))) > 0;
+  }
+
+  sign(privatePem: string): string {
+    let bio = BIO_new(BIO_s_secmem());
+    if (bio == null) { throw new CryptoError { phase: "buffer", offset: 0 }; }
+    let label = "PRIVATE KEY";
+    if (privatePem.startsWith("-----BEGIN RSA ")) { label = "RSA PRIVATE KEY"; }
+    let keys = new RsaInput { maxPemBytes: 16384 };
+    if (keys.pem(bio, privatePem, label) == false) { throw new CryptoError { phase: "pem", offset: 0 }; }
+    // A non-null, empty password prevents the library from prompting.
+    let key = PEM_read_bio_PrivateKey(bio, null, null, "");
+    if (key == null) { ERR_clear_error(); throw new CryptoError { phase: "key", offset: 0 }; }
+    if (BIO_ctrl_pending(bio) != u64(0)) { throw new CryptoError { phase: "pem", offset: 0 }; }
+    if (this.valid(key, true) == false) { throw new CryptoError { phase: "rsa", offset: 0 }; }
+    let ctx = EVP_MD_CTX_new();
+    if (ctx == null) { throw new CryptoError { phase: "context", offset: 0 }; }
+    if (int(EVP_DigestSignInit_ex(ctx, null, "SHA256", null, null, key, null)) != 1) {
+      throw new CryptoError { phase: "sign", offset: 0 };
+    }
+    if (this.pkcs1(ctx) == false) { throw new CryptoError { phase: "padding", offset: 0 }; }
+    let result = new Array<u8, 1024> {};
+    let size: u64 = 1024;
+    unsafe {
+      if (int(EVP_DigestSign(ctx, addressOf(&mut result), &mut size, this.text, CSize(this.text.byteLength()))) != 1) {
+        throw new CryptoError { phase: "sign", offset: 0 };
+      }
+    }
+    if (size != u64(EVP_PKEY_get_size(key))) { throw new CryptoError { phase: "size", offset: 0 }; }
+    let codec = new Base64Url {};
+    return codec.encode(result.slice(0, int(size)));
+  }
+
+  verifyPem(publicPem: string, signature: string): boolean {
+    let bio = BIO_new(BIO_s_mem());
+    if (bio == null) { return false; }
+    let keys = new RsaInput { maxPemBytes: 16384 };
+    if (keys.pem(bio, publicPem, "PUBLIC KEY") == false) { return false; }
+    let key = PEM_read_bio_PUBKEY(bio, null, null, "");
+    if (key == null) { ERR_clear_error(); return false; }
+    if (BIO_ctrl_pending(bio) != u64(0)) { return false; }
+    return this.verify(key, signature);
+  }
+
+  verifyJwk(jwk: RsaJwk, signature: string): boolean {
+    let bio = BIO_new(BIO_s_mem());
+    if (bio == null) { return false; }
+    let keys = new RsaInput { maxPemBytes: 16384 };
+    if (keys.jwk(bio, jwk) == false) { return false; }
+    let key = d2i_PUBKEY_bio(bio, null);
+    if (key == null) { ERR_clear_error(); return false; }
+    if (BIO_ctrl_pending(bio) != u64(0)) { return false; }
+    return this.verify(key, signature);
+  }
+
+  verify(key: NativeHandle<RsaKey>, signature: string): boolean {
+    if (signature.byteLength() > 1366) { return false; }
+    let codec = new Base64Url {};
+    let decoded = codec.decode(signature);
+    if (decoded.valid == false) { return false; }
+    if (decoded.size != int(EVP_PKEY_get_size(key))) { return false; }
+    if (this.valid(key, false) == false) { ERR_clear_error(); return false; }
+    let ctx = EVP_MD_CTX_new();
+    if (ctx == null) { return false; }
+    if (int(EVP_DigestVerifyInit_ex(ctx, null, "SHA256", null, null, key, null)) != 1) { return false; }
+    if (this.pkcs1(ctx) == false) { return false; }
+    let status = EVP_DigestVerify(ctx, decoded.data.slice(0, decoded.size), CSize(decoded.size), this.text, CSize(this.text.byteLength()));
+    if (int(status) != 1) { ERR_clear_error(); return false; }
+    return true;
+  }
+}

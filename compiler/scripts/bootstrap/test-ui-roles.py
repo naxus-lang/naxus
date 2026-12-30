@@ -1,4 +1,5 @@
 """Compare checked UI operations through the real CLI, editor, and stdio LSP."""
+import os
 from pathlib import Path
 import shutil
 import signal
@@ -77,7 +78,8 @@ def verify(sdk, work, name):
     target = "store-search" if name == "desktop" else "main.mjs"
     with session(sdk / "bin/naxus-lsp", root) as client:
         version = 1
-        assert client.update(page, version, opening=True) == []
+        initial = client.update(page, version, opening=True)
+        assert initial == [], (name, initial)
         assert invoke(sdk, root, "check") == []
         assert invoke(sdk, root, "editor", page, "diagnostics", 0, editor=True) == []
         assert not (root / "out").exists()
@@ -166,5 +168,13 @@ if __name__ == "__main__":
         raise RuntimeError("Python assertions required")
     signal.alarm(180)
     with TemporaryDirectory() as tmp:
-        for name in ("web", "desktop", "html", "route"):
-            verify(Path(sys.argv[1]).resolve(), Path(tmp).resolve(), name)
+        os.environ.pop("NAXUS_SDK", None)
+        sdk = Path(sys.argv[1]).resolve()
+        work = Path(tmp).resolve()
+        verify(sdk, work, "desktop")
+        # Only the old BrowserApplication examples need the private JS entry.
+        comparison = work / "comparison"
+        subprocess.run([sys.executable, "-B", Path(__file__).with_name("build-comparison.py"),
+                        sdk, comparison], check=True)
+        for name in ("web", "html", "route"):
+            verify(comparison, work, name)

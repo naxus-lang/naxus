@@ -1,4 +1,5 @@
 """Build real compiler mutations in an isolated workspace, never in the checkout."""
+import os
 from pathlib import Path
 import runpy
 import shutil
@@ -39,6 +40,9 @@ def verify(sdk, root):
     shutil.copytree(ROOT / "compiler/src", src)
     shutil.copy(ROOT / "compiler/naxus.toml", compiler)
     shutil.copytree(ROOT / "tooling", root / "tooling", ignore=shutil.ignore_patterns(".naxus", "out"))
+    # The instrumented compiler also checks the legacy JS fixtures.
+    shutil.copyfile(HERE / "fixtures/comparison/application-target.nx",
+                    root / "tooling/src/project/application-target.nx")
     (root / "naxus.workspace.toml").write_text('[packages]\ncompiler="compiler"\ntooling="tooling"\n')
     replace(src / "template/ui-role.nx", "  Unknown;", "  Probe;\n  Unknown;")
     replace(src / "template/template-tree.nx", "return UiRole.Heading;", "return UiRole.Probe;")
@@ -101,5 +105,6 @@ def verify(sdk, root):
 if __name__ == "__main__":
     if not __debug__:
         raise RuntimeError("Python assertions required")
+    os.environ.pop("NAXUS_SDK", None)
     with TemporaryDirectory() as temp:
         verify(Path(sys.argv[1]).resolve(), Path(temp).resolve())

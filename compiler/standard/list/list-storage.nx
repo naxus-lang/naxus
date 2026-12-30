@@ -162,15 +162,17 @@ class ListStorage {
   wordPush(p: u64, value: u64): int { return this.append(p, value, u64(8)); }
   bytePush(p: u64, value: u64): int { return this.append(p, value, u64(1)); }
 
+  // Keep both counters available before testing the layout. Once space
+  // is known to exist, neither store can fail or invoke user code.
   ptrPush(p: u64, row: u64): int {
     if (p == u64(0)) { return 0; }
-    if (nx_load_word_at(p, u64(offsetOf<ListBuffer>("stride"))) != u64(0)) { return 0; }
     let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
-    if (n == nx_load_word_at(p, u64(offsetOf<ListBuffer>("capacity")))) {
-      return this.growAndAppend(p, row, u64(8));
-    }
-    nx_store_word_at(nx_load_word(p), n * u64(8), row);
+    let end = nx_load_word_at(p, u64(offsetOf<ListBuffer>("capacity")));
+    if (nx_load_word_at(p, u64(offsetOf<ListBuffer>("stride"))) != u64(0)) { return 0; }
+    if (n == end) { return this.growAndAppend(p, row, u64(8)); }
+    let items = nx_load_word(p);
     nx_store_word_at(p, u64(offsetOf<ListBuffer>("length")), n + u64(1));
+    nx_store_word_at(items, n * u64(8), row);
     return 1;
   }
 
@@ -485,24 +487,32 @@ class ListStorage {
     }
   }
 
+  // Individual rows belong to the list even when the pointer table is
+  // region-backed. Dispatch on the field destructor once per list.
   ptrFree(p: u64, drop: u64): void {
     if (p != u64(0)) {
+      let region = nx_load_word_at(p, u64(offsetOf<ListBuffer>("region")));
       if (this.stride(p) != u64(0)) {
-        let region = this.region(p);
         nx_release_bytes(region, this.data(p));
-        nx_release_bytes(region, p);
       } else {
-        let n = this.length(p);
+        let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
         let items = nx_load_word(p);
-        for (let i = u64(0); i < n; i = i + u64(1)) {
-          let row = nx_load_word(items + i * u64(8));
-          if (row != u64(0)) {
-            if (drop != u64(0)) { nx_invoke_drop(drop, row); }
-            nx_release_bytes(u64(0), row);
+        if (drop == u64(0)) {
+          for (let i = u64(0); i < n; i = i + u64(1)) {
+            nx_release_bytes(u64(0), nx_load_word_at(items, i * u64(8)));
+          }
+        } else {
+          for (let i = u64(0); i < n; i = i + u64(1)) {
+            let row = nx_load_word_at(items, i * u64(8));
+            if (row != u64(0)) {
+              nx_invoke_drop(drop, row);
+              nx_release_bytes(u64(0), row);
+            }
           }
         }
-        this.scalarFree(p);
+        nx_release_bytes(region, items);
       }
+      nx_release_bytes(region, p);
     }
   }
 
@@ -554,14 +564,19 @@ class ListStorage {
       return empty;
     }
     let width = this.stride(p);
-    let dest = this.ptrIn(u64(0), this.cloneCapacity(n), width, this.alignment(p));
+    // A clone starts as an empty heap List. Boxed rows have no layout
+    // of their own, even if the source pointer table was preallocated.
+    let align = u64(0);
+    if (width != u64(0)) { align = this.alignment(p); }
+    let dest = this.ptrIn(u64(0), this.cloneCapacity(n), width, align);
     if (dest == u64(0)) { nx_abort(); }
     if (width != u64(0)) {
       nx_copy_bytes(this.data(dest), this.data(p), n * width);
     } else {
+      let items = nx_load_word(dest);
       for (let i = u64(0); i < n; i = i + u64(1)) {
-        let row = nx_invoke_clone(copy, this.wordGet(p, i));
-        nx_store_word(nx_load_word(dest) + i * u64(8), row);
+        let row = nx_invoke_clone(copy, nx_load_word_at(nx_load_word(p), i * u64(8)));
+        nx_store_word_at(items, i * u64(8), row);
       }
     }
     this.resize(dest, n);

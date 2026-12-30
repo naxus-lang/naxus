@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <math.h>
 #include <stdio.h>
+#include <signal.h>
 
 typedef struct {
     void *items;
@@ -127,6 +128,11 @@ static void packed(size_t width, size_t align) {
     assert(header(p).capacity == 300 && header(p).length == 130);
     void *copy = naxus_list_ptr_clone(p, NULL);
     assert(copy && header(copy).data != header(p).data);
+    Rows cloned = header(copy);
+    assert(!cloned.region && cloned.capacity == 256 && cloned.length == 130);
+    assert(cloned.stride == width && cloned.alignment == align);
+    assert((uintptr_t)cloned.data % align == 0);
+    assert(!memcmp(cloned.data, header(p).data, width * cloned.length));
     void *replacement = nx_storage(NULL, width, align);
     assert(replacement);
     memset(replacement, 183, width);
@@ -252,6 +258,51 @@ static void *allocate(void *ctx, size_t bytes, size_t alignment) {
     assert(block && (uintptr_t)block % alignment == 0);
     arena->blocks[arena->used++] = block;
     return block;
+}
+
+// Reserving the pointer table does not transfer ownership of a failed
+// append. A retry must keep the same row and destroy it exactly once.
+static int next_row;
+static void ordered_drop(void *item) {
+    assert(*(int *)item == next_row++);
+}
+
+static void boxed_region(void) {
+    Arena arena = {0};
+    NxRegion region = {.context = &arena, .allocate = allocate};
+    void *p = naxus_list_ptr_in(&region, 1, 0, 16);
+    assert(p);
+    next_row = 1;
+    for (int i = 1; i <= 65; ++i) {
+        int *item = box(i);
+        Rows before = header(p);
+        arena.deny = 1;
+        if (before.length == before.capacity) {
+            assert(!naxus_list_ptr_try_push(p, item));
+            assert(!naxus_list_ptr_push(p, item));
+            Rows after = header(p);
+            assert(after.items == before.items && after.length == before.length);
+            assert(after.capacity == before.capacity && *item == i);
+            arena.deny = 0;
+        }
+        assert(naxus_list_ptr_push(p, item));
+        assert(header(p).length == (size_t)i && naxus_list_ptr_get(p, i - 1) == item);
+        assert(next_row == 1);
+    }
+    int before_clones = clones;
+    void *copy = naxus_list_ptr_clone(p, duplicate);
+    Rows cloned = header(copy);
+    assert(!cloned.region && cloned.length == 65 && cloned.capacity == 128);
+    assert(!cloned.alignment && !cloned.stride && !cloned.data);
+    assert(clones == before_clones + 65);
+    assert(naxus_list_ptr_try_push(p, NULL));
+    naxus_list_ptr_free(p, ordered_drop);
+    assert(next_row == 66 && arena.used == 9);
+    for (size_t i = 0; i < arena.used; ++i) free(arena.blocks[i]);
+    // The clone and its rows outlive the source region.
+    next_row = 1;
+    naxus_list_ptr_free(copy, ordered_drop);
+    assert(next_row == 66);
 }
 
 static void region_lifetime(void) {
@@ -485,7 +536,32 @@ cleanup:
     naxus_list_string_free(strings);
 }
 
+// Clone has no recoverable error channel. Observe its fatal allocation
+// failure in a separate process, including whether it acquired a row.
+#ifdef NX_ALLOC_PROFILE
+static volatile sig_atomic_t copied;
+static void clone_failed(int sig) {
+    _Exit(sig == SIGABRT ? 70 + copied : 1);
+}
+static void *observe_clone(void *row) {
+    static int dest;
+    copied = 1;
+    dest = *(int *)row;
+    return &dest;
+}
+#endif
+
 int main(int argc, char **argv) {
+#ifdef NX_ALLOC_PROFILE
+    if (argc == 2 && !strcmp(argv[1], "clone-failure")) {
+        int value = 9;
+        void *items[] = {&value};
+        Rows src = {.items = items, .length = 1, .capacity = 1};
+        if (signal(SIGABRT, clone_failed) == SIG_ERR) return 2;
+        naxus_list_ptr_clone(&src, observe_clone);
+        return 3;
+    }
+#endif
     if (argc == 2 && !strcmp(argv[1], "scan")) {
         scan();
         relocate();
@@ -499,6 +575,7 @@ int main(int argc, char **argv) {
     empty();
     for (size_t i = 0; i < sizeof(cases)/sizeof(*cases); ++i) packed(cases[i][0], cases[i][1]);
     boxed();
+    boxed_region();
     region_lifetime();
     scalars();
     strings();

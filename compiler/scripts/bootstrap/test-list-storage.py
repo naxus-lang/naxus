@@ -75,6 +75,14 @@ def read_unit(work, archive, mode):
         imports = set(run(work, "nm", "-uj", key + ".o").stdout.splitlines())
         if key == "list-replace":
             assert imports <= {"_malloc", "_aligned_alloc", "_free", "_memcpy", "_memmove"}
+        elif key in ("list-append", "list-try-append"):
+            assert "_realloc" in imports and imports <= {"_realloc", "_memcpy", "_memmove"}
+        elif key == "list-drop":
+            assert imports == {"_free"}
+        elif key == "list-clone":
+            assert "_abort" in imports
+            assert imports <= {"_malloc", "_aligned_alloc", "_calloc", "_free", "_abort",
+                               "_memcpy", "_memmove"}
         else:
             assert not imports
         assert "_" + symbol not in remaining
@@ -88,6 +96,22 @@ def read_unit(work, archive, mode):
     run(work, work / binary)
     assert run(work, "nm", "-gUj", binary).stdout.splitlines().count("_" + READ) == 1
     assert run(work, "nm", binary).stdout.count("_naxus_") == 1
+
+    # A single append, clone or destructor must also link independently
+    # of the legacy List member, other entry points and string helpers.
+    for key, signature in (("list-append", "int {}(void *, void *)"),
+                           ("list-try-append", "int {}(void *, void *)"),
+                           ("list-drop", "void {}(void *, void (*)(void *))"),
+                           ("list-clone", "void *{}(void *, void *(*)(void *))")):
+        symbol = UNITS[key]
+        source = work / (key + ".c")
+        source.write_text(f"extern {signature.format(symbol)};\n"
+                          f"int main(void) {{ {symbol}(0, 0); return 0; }}\n")
+        binary = mode + "-" + key
+        run(work, CC, source, archive, "-o", binary)
+        run(work, work / binary)
+        symbols = run(work, "nm", binary).stdout
+        assert symbols.count("_naxus_") == 1 and " T _" + symbol + "\n" in symbols
 
 
 def boundary(sdk, work, implementation):
@@ -121,6 +145,13 @@ def boundary(sdk, work, implementation):
             runtime / "naxus_rt.c", "-o", exe)
         env = os.environ.copy()
         env.pop("NX_FAIL_AT", None)
+        # The original C clone grows after calling the copier. Naxus
+        # reserves first, so neither failed allocation acquires a row.
+        for at in (1, 2):
+            abort = subprocess.run([exe, "clone-failure"], cwd=work, capture_output=True,
+                                   env={**env, "NX_FAIL_AT": str(at)}, timeout=10)
+            expected = 71 if at == 2 and implementation == "C" else 70
+            assert abort.returncode == expected and not abort.stderr, (at, abort)
         scan = run(work, exe, "scan", env=env)
         assert not scan.stdout and scan.stderr.endswith("remaining=0 live=0\n"), scan
         for args in ([], ["inject"]):

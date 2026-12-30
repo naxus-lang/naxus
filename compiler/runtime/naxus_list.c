@@ -230,6 +230,10 @@ void *naxus_list_ptr_new(void) {
     return calloc(1, sizeof(NaxusListPtr));
 }
 
+#ifdef NAXUS_STANDARD_LIST_ROWS
+// The boxed fallback uses the checked append operation.
+extern int naxus_list_ptr_try_push(void *list, void *ptr);
+#else
 void naxus_list_ptr_free(void *list, void (*drop_fields)(void *)) {
     NaxusListPtr *l = list;
     if (l == NULL) {
@@ -274,6 +278,7 @@ int naxus_list_ptr_try_push(void *list, void *ptr) {
 int naxus_list_ptr_push(void *list, void *ptr) {
     return naxus_list_ptr_try_push(list, ptr);
 }
+#endif
 
 // Copy the source before retiring any storage: row may be inside l->data.
 int naxus_list_value_push(void *list, const void *row, size_t size, size_t align) {
@@ -762,6 +767,7 @@ void *naxus_list_f64_clone(void *list, void *(*clone)(void *)) {
     return dst;
 }
 
+#ifndef NAXUS_STANDARD_LIST_ROWS
 void *naxus_list_ptr_clone(void *list, void *(*clone)(void *)) {
     NaxusListPtr *src = list;
     if (!src) return NULL;
@@ -774,6 +780,7 @@ void *naxus_list_ptr_clone(void *list, void *(*clone)(void *)) {
     }
     return dst;
 }
+#endif
 
 // reserve is a minimum total capacity. The old storage is published until
 // allocation succeeds. A zero stride selects individually owned rows.

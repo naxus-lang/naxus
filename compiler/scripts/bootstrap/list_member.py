@@ -11,7 +11,9 @@ SOURCE = ROOT / "standard/list"
 CC = "/usr/bin/clang"
 READ = "naxus_list_ptr_get"
 UNITS = {"list-read": READ, "list-length": "naxus_list_ptr_len",
-         "list-replace": "naxus_list_ptr_replace"}
+         "list-replace": "naxus_list_ptr_replace",
+         "list-append": "naxus_list_ptr_push", "list-try-append": "naxus_list_ptr_try_push",
+         "list-drop": "naxus_list_ptr_free", "list-clone": "naxus_list_ptr_clone"}
 
 # C ABI only. The first character is the result. Trailing arguments not
 # present on the Naxus side are reserved layout or clone callback slots.
@@ -194,7 +196,7 @@ def development_units(sdk, work, *, compiler=None, source=SOURCE):
                         "-internalize-public-api-list=" + symbol, "-S", unit, "-o", path], check=True)
         ir = path.read_text()
         assert set(re.findall(r'define [^@]*@(naxus_list_\w+)\(', ir)) == {symbol}
-        if key != "list-replace":
+        if key in ("list-read", "list-length"):
             # Read-only units depend on neither the heap nor other operations.
             assert ir.count("define ") == 1
             body = ir.split("define ")[1].split("}")[0]

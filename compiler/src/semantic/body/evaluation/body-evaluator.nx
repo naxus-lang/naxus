@@ -668,7 +668,7 @@ object BodyEvaluator {
         if (id >= 0) {
           if (out[id].op == "event:handle") {
             if (nodes[index].right >= 0) { return syntax.fail(nodes, index, "unexpected abort arguments"); }
-            let controller = this.operators.emit(out, "int", "load", out[id].left, -1);
+            let controller = this.operators.emit(out, "i64", "load", out[id].left, -1);
             return this.operators.emit(out, "void", "event:abort", controller, -1);
           }
         }

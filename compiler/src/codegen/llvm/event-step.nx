@@ -19,6 +19,7 @@ class EventStep {
       let op = v.op;
       if (op == "local") {
         let scalar = false; if (v.typeName == "int") { scalar = true; }
+        if (v.typeName == "i64") { scalar = true; }
         if (v.typeName == "boolean") { scalar = true; }
         if (v.typeName == "double") { scalar = true; }
         if (scalar == false) { return ""; }

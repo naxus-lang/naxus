@@ -1,6 +1,7 @@
 // Only the SDK test links this observer. The runtime, generated callbacks,
 // cancellation flags, error selection and destructors are the real ones.
 #include <assert.h>
+#include <inttypes.h>
 #include <pthread.h>
 #include <sched.h>
 #include <stdatomic.h>
@@ -70,8 +71,10 @@ static int observe_wait(pthread_cond_t *cv, pthread_mutex_t *lock, const struct 
 }
 
 static void trace(const char *where, State *s) {
-  long long *p = s->payload;
-  fprintf(stderr, "%s %d %lld %lld\n", where, s->error, p ? p[0] : 0, p ? p[1] : 0);
+  // The thrown Point in examples/thread-ownership holds two Naxus int fields.
+  int32_t point[2] = {0};
+  if (s->payload) memcpy(point, s->payload, sizeof point);
+  fprintf(stderr, "%s %d %" PRId32 " %" PRId32 "\n", where, s->error, point[0], point[1]);
 }
 
 static void *observe_start(void *arg) {

@@ -29,7 +29,9 @@ object MatchArms {
     for (let i = table.first(owner); i >= 0; i = table.next(i)) {
       if (members[i].owner == owner) {
         total = total + 1;
-        if (members[i].typeName.startsWith("payload:")) { tag = ops.emit(out, "int", "extract", subject, 0); }
+        // The first field of a payload enum is a 64-bit discriminant.
+        // It remains wide even when the payload contains 32-bit integers.
+        if (members[i].typeName.startsWith("payload:")) { tag = ops.emit(out, "i64", "extract", subject, 0); }
       }
     }
     for (let j = node.right; j >= 0; j = nodes[j].left) {
@@ -78,7 +80,9 @@ object MatchArms {
       if (k == 0) { conditional = false; }
     }
     if (conditional) {
-      let expected = operators.emit(out, "int", "variant", variant.position, -1);
+      let tagType = "int";
+      if (tag != subject) { tagType = out[tag].typeName; }
+      let expected = operators.emit(out, tagType, "variant", variant.position, -1);
       let test = operators.binary(out, "boolean", BinaryOp.Equal, tag, expected);
       this.branch = operators.emit(out, "void", "if", test, -1);
     }

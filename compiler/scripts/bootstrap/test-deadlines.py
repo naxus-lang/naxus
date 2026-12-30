@@ -58,6 +58,21 @@ SAVED = """class App {
   }
 }"""
 
+# A loaded timeout is i32, while both the outer deadline and the signal
+# travel through the clock ABI as i64. A constant would hide a width mismatch.
+CHILD = """class App {
+  async work(n: int): Future<int> {
+    let c = new AbortController();
+    await Task.sleep(n, c.signal);
+    return n + 40;
+  }
+  async run() {
+    let limit = 3;
+    let value = await this.work(2).timeout(limit);
+    return double(value);
+  }
+}"""
+
 
 def board(d, ir):
     for opt in ("-O0", "-O2"):
@@ -89,7 +104,7 @@ def check(sdk, d):
 
     check_timer_cases(d, compile_case, ir, True)
     clock = ("--entry", "baremetal", "--async-driver", "clock")
-    for source, value, elapsed in ((OVERLAP, 42, 40), (MIXED, 13, 4), (SAVED, 15, 5)):
+    for source, value, elapsed in ((OVERLAP, 42, 40), (MIXED, 13, 4), (SAVED, 15, 5), (CHILD, 42, 2)):
         for driver in ("clock", "reactor"):
             flags = clock if driver == "clock" else ("--entry", "host")
             compile_case(source, *flags)

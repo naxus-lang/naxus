@@ -21,6 +21,13 @@ class TimerEvents {
     return code + "store i64 " + name + ", ptr %ev.reason br label %ev.error ok." + id + ": ";
   }
 
+  // Durations are language int values. The shared clock ABI uses i64
+  // for signed milliseconds, absolute deadlines and registration handles.
+  deadline(name: string, duration: string): string {
+    let ms = name + ".ms";
+    return this.format.widen(ms, duration) + this.checked(name, this.command("8", ms, "0", "0", "null"));
+  }
+
   release(): string { return this.command("99", "0", "0", "0", "null"); }
 
   pause(values: List<CheckedValue>, operands: List<string>, index: int, child: boolean): string {
@@ -49,7 +56,7 @@ class TimerEvents {
       if (args.right >= 0) { signal = operands[args.right]; }
       if (v.right >= 0) {
         limit = "%limit." + id;
-        code = this.checked(limit, this.command("8", operands[v.right], "0", "0", "null"));
+        code = this.deadline(limit, operands[v.right]);
         if (child) {
           code = code + "%outer." + id + " = icmp ult i64 %ev.limit, " + limit + " %earlier." + id + " = select i1 %outer." + id + ", i64 %ev.limit, i64 " + limit + " ";
           limit = "%earlier." + id;

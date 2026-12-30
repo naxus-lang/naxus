@@ -38,8 +38,8 @@ def verify(sdk, work, target):
     }""")
     main = work/'main.nx'
 
-    def program(body):
-        main.write_text("import { Width } from './width.nx';\nclass App { "
+    def program(body, imports=''):
+        main.write_text(imports + "import { Width } from './width.nx';\nclass App { "
                         "constructor(private width: Width) {} run() {\n" + body + "\nreturn 0.0; } }\n")
 
     def outputs():
@@ -68,8 +68,8 @@ def verify(sdk, work, target):
                   f'integer literal out of range for {kind}')
         rejected(reason, (3, body.index(text) + 1))
 
-    def execute(body, expected):
-        program(body)
+    def execute(body, expected, imports=''):
+        program(body, imports)
         invoke(work, cli, 'check')
         for profile, flags in PROFILES:
             invoke(work, cli, 'build', *flags)
@@ -172,6 +172,20 @@ def verify(sdk, work, target):
         code = (work / 'out/release/main.mjs').read_text()
         assert '9007199254740993n' in code and 'BigInt.asIntN(64,' in code, code
     if target == 'native':
+        # A mixed enum carries a 64-bit tag even if the first payload field is int.
+        (work/'reading.nx').write_text('struct Reading { n: int; id: i64; }')
+        (work/'choice.nx').write_text("import { Reading } from './reading.nx'; enum Choice { End; Data(Reading); }")
+        execute("""let sample = Choice.Data(new Reading { n: -2147483648, id: 9007199254740993 });
+            match (sample) {
+              .End => { console.log("unexpected"); }
+              .Data(row) => { console.log(row.n, row.id); }
+            }
+            let empty = Choice.End;
+            match (empty) {
+              .End => { console.log("end"); }
+              .Data(row) => { console.log(row.n); }
+            }""", [-2**31, 9007199254740993, 'end'],
+            "import { Choice } from './choice.nx'; import { Reading } from './reading.nx';\n")
         execute("""let m = new Map<string, i64> {};
             m.set("high", 9007199254740993);
             let n = new Map<string, i32> {}; n.set("min", -2147483648);

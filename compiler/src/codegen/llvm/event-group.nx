@@ -67,7 +67,7 @@ class EventGroup {
     let limit = "-1";
     if (values[group].right >= 0) {
       limit = p + ".limit";
-      setup = this.events.checked(limit, this.events.command("8", operands[values[group].right], "0", "0", "null"));
+      setup = this.events.deadline(limit, operands[values[group].right]);
     }
     for (let j = group + 1; j < end; j = j + 1) {
       let item = values[j];

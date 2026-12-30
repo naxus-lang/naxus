@@ -64,6 +64,11 @@ python3 -B compiler/scripts/bootstrap/test-browser-debug.py "$PROBES"
 python3 -B compiler/scripts/bootstrap/test-stages.py --seed-sdk "$SEED"
 ```
 
+`test-public-get.py` は [Native の描画例](compiler/scripts/bootstrap/fixtures/public-get/) から、起動時に登録した公開パスを匿名で取得します。
+通常の API 転送は `test-static-web.py` で別に検証します。両方とも接続先はループバックです。
+公開 GET の HTTPS 試験には OpenSSL 3 が必要です。試験用の認証局と証明書を一時ディレクトリに作成し、試験プロセス内だけで信頼します。
+配備先のサービスや認証情報は使いません。
+
 [Web 画面の例](compiler/examples/web-screens/)で `naxus debug` を実行し、片方のカウンターを操作してから「About」に移動します。同じ経路表を使う二つの画面で、状態が独立していることを確認できます。固定文言を編集して保存すると表示が更新されます。
 
 Native の入口で `@WebApplication({ root: Shell, routes: AppRoutes })` のように登録します。画面を登録すると、同じ `naxus build` で実行ファイルと `main.mjs` が生成されます。Debug では `main.mjs.map` も出力します。画面の経路情報は引数の有無にかかわらず `private route: ActivatedRoute` で受け取り、パス引数の型は登録したページの `params` から決まります。

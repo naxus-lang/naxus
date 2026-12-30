@@ -532,7 +532,7 @@ static void clone_boundaries(void) {
     void (*drop[])(void *) = {naxus_list_int_free, naxus_list_f64_free, naxus_list_bool_free};
     const size_t widths[] = {sizeof(Wide), sizeof(double), sizeof(char)};
     for (size_t k = 0; k < 3; ++k) {
-        for (size_t bytes = 64; bytes <= MAX_CLONE_BYTES; bytes *= 2) {
+        for (size_t bytes = 2 * widths[k]; bytes <= MAX_CLONE_BYTES; bytes *= 2) {
             const size_t middle = bytes / widths[k];
             for (size_t n = middle - 1; n <= middle + 1; ++n) {
                 const size_t size = n * widths[k];
@@ -567,7 +567,7 @@ static void clone_live_prefixes(void) {
     void (*drop[])(void *) = {naxus_list_int_free, naxus_list_f64_free, naxus_list_bool_free};
     const size_t widths[] = {sizeof(Wide), sizeof(double), sizeof(char)};
     for (size_t k = 0; k < 3; ++k) {
-        for (size_t bytes = 64; bytes <= MAX_CLONE_BYTES; bytes *= 2) {
+        for (size_t bytes = 2 * widths[k]; bytes <= MAX_CLONE_BYTES; bytes *= 2) {
             const size_t middle = bytes / widths[k];
             for (size_t n = middle - 1; n <= middle + 1; ++n) {
                 void *list = create[k](NULL, n, 0, 0);

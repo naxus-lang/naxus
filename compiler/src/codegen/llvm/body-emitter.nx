@@ -639,6 +639,15 @@ class BodyEmitter {
         if (op == "scope") {
           let allocation = name + " = alloca [" + this.instructions.scopeWidth(values) + " x i64] ";
           frame.reserve(slotParts, methodStart, allocation);
+          if (value.typeName.startsWith("Scope:$expression:")) {
+            // A throwing call skips the normal scope end. Detach while
+            // the child and all its owned fields are still valid.
+            let detach = false;
+            for (let j = 0; j < values.length(); j = j + 1) {
+              if (values[j].op.startsWith("rx:subscribe:")) { detach = true; }
+            }
+            if (detach) { frame.prependOwner(methodStart, "", "call void @nx_unbind_owner(ptr " + name + ") "); }
+          }
         }
         if (op == "float int") { floatInt = true; }
         if (op == "argc") { process = true; name = "%v" + id; }

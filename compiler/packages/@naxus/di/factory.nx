@@ -1,0 +1,3 @@
+// Constructor-only dependency. The caller of create (or a forwarding
+// method) owns the new child until its full expression has completed.
+class Factory<T> {}

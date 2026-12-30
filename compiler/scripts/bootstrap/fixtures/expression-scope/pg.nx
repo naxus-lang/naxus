@@ -1,0 +1,15 @@
+import { Scoped } from '@naxus/di/scoped';
+import { Factory } from '@naxus/di/factory';
+import { PgTable } from '@naxus/orm/pg-table';
+import { Transaction } from './transaction.nx';
+import { UserRow } from './user-row.nx';
+import { PgQuery } from './pg-query.nx';
+
+@Scoped(Transaction)
+class Pg {
+  constructor(private query: Factory<PgQuery>) {}
+
+  from(table: PgTable<string, UserRow>): PgQuery {
+    return this.query.create().from(table.sqlIdentifier);
+  }
+}

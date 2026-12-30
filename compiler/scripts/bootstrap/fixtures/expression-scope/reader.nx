@@ -1,0 +1,22 @@
+import { Scoped } from '@naxus/di/scoped';
+import { Transaction } from './transaction.nx';
+import { Pg } from './pg.nx';
+import { Events } from './events.nx';
+import { Tables } from './tables.nx';
+import { UserRow } from './user-row.nx';
+
+@Scoped(Transaction)
+class Reader {
+  constructor(private pg: Pg, private events: Events) {}
+
+  read(): List<UserRow> {
+    let users = Tables.users;
+    let rows = this.pg.from(users).select(users.id, users.name).many();
+    this.events.send(90);
+    let typed: List<UserRow> = this.pg.from(users).select(users.id, users.name).many();
+    this.events.send(91);
+    console.log(rows[0].id);
+    console.log(rows[0].name);
+    return typed;
+  }
+}

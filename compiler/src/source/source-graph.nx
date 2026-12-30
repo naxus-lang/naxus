@@ -15,6 +15,48 @@ import { Declaration } from './declaration.nx';
 import { ImportEdge } from './import-edge.nx';
 
 object SourceGraph {
+  private factoryFile: int;
+  private factoryParents: List<int>;
+
+  // Use the resolved SDK declaration. A user class named Factory is ordinary.
+  registerFactory(packages: string): void {
+    this.factoryFile = this.find(packages + "/@naxus/di/factory.nx");
+  }
+
+  hasFactory(): boolean { return this.factoryFile >= 0; }
+
+  isFactory(file: int): boolean {
+    if (file < 0) { return false; }
+    return file == this.factoryFile;
+  }
+
+  factoryTarget(file: int, annotation: int): int {
+    if (this.nodeAt(file, annotation).kind != NodeKind.Type) { return -1; }
+    let args = this.nodeAt(file, annotation).left;
+    if (args < 0) { return -1; }
+    if (this.nodeAt(file, args).left >= 0) { return -1; }
+    let item = this.nodeAt(file, args).right;
+    if (item < 0) { return -1; }
+    if (this.nodeAt(file, item).kind != NodeKind.Type) { return -1; }
+    if (this.nodeAt(file, item).left >= 0) { return -1; }
+    let target = this.importedFile(file, this.wordAt(file, item));
+    if (target <= 0) { return -1; }
+    if (this.nodeAt(target, this.declarationRoot(target)).kind != NodeKind.Class) { return -1; }
+    if (this.isFactory(target)) { return -1; }
+    return target;
+  }
+
+  registerChild(child: int, parent: int): void {
+    for (; this.factoryParents.length() <= child;) { this.factoryParents.add(-1); }
+    this.factoryParents[child] = parent;
+  }
+
+  factoryParent(file: int): int {
+    if (file < 0) { return -1; }
+    if (file >= this.factoryParents.length()) { return -1; }
+    return this.factoryParents[file];
+  }
+
   private entryMethod: int;
   setEntry(node: int): void { this.entryMethod = node; }
   entry(): int { return this.entryMethod; }

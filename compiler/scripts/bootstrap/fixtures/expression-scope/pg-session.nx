@@ -1,0 +1,10 @@
+import { Scoped } from '@naxus/di/scoped';
+import { Transaction } from './transaction.nx';
+@Scoped(Transaction)
+class PgSession {
+  private visits: int;
+  visit(): int {
+    this.visits = this.visits + 1;
+    return this.visits;
+  }
+}

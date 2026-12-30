@@ -208,6 +208,11 @@ class Compatibility(unittest.TestCase):
                     compat.main()
                 error.assert_called_once_with("missing integer probe: " + missing)
 
+    def test_expression_scope_requires_generated_ir_and_exact_rust_rejection(self):
+        name = "fixtures/expression-scope"
+        entry = compat.ROOT / "scripts/bootstrap" / name / "main.nx"
+        self.assert_checked_example(name, entry, ["$DIR/pg.nx", "10", "37", ")"])
+
     def test_pg_queries_requires_generated_ir_and_exact_rust_rejection(self):
         name = "fixtures/pg-queries"
         entry = compat.ROOT / "scripts/bootstrap" / name / "main.nx"

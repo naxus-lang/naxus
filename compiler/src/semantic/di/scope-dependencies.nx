@@ -73,10 +73,52 @@ class ScopeDependencies {
     return this.prepare(graph, scopes, origins);
   }
 
+  // Resolve all child registrations first. An earlier declaration must
+  // not be able to capture a later factory's child by direct injection.
+  factories(graph: SourceGraph, scopes: List<string>, origins: List<int>): boolean {
+    for (let f = 0; f < graph.size(); f = f + 1) {
+      let decl = graph.nodeAt(f, this.contracts.root(graph, f));
+      if (decl.kind == NodeKind.Class) {
+        for (let i = decl.left; i >= 0; i = graph.nodeAt(f, i).left) {
+          let ctor = graph.nodeAt(f, graph.nodeAt(f, i).right);
+          if (ctor.kind == NodeKind.Constructor) {
+            for (let p = ctor.left; p >= 0; p = graph.nodeAt(f, p).left) {
+              let arg = graph.nodeAt(f, graph.nodeAt(f, p).right);
+              if (graph.isFactory(graph.importedFile(f, graph.wordAt(f, arg.left)))) {
+                let pos = graph.tokenAt(f, arg.token).start;
+                let child = graph.factoryTarget(f, arg.left);
+                if (child < 0) {
+                  this.diagnostics.error(graph, f, pos, "Factory<T> requires one unscoped class");
+                  return false;
+                }
+                if (scopes[origins[child]] != "") {
+                  this.diagnostics.error(graph, f, pos, "Factory<T> cannot replace an inherited scope");
+                  return false;
+                }
+                let previous = graph.factoryParent(child);
+                if (previous >= 0) {
+                  if (scopes[origins[previous]] != scopes[origins[f]]) {
+                    this.diagnostics.error(graph, f, pos, "incompatible Factory parent scopes");
+                    return false;
+                  }
+                }
+                graph.registerChild(child, f);
+              }
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+
   check(graph: SourceGraph): boolean {
     let scopes = new List<string> {};
     let origins = new List<int> {};
     if (this.hierarchy(graph, scopes, origins) == false) { return false; }
+    if (graph.hasFactory()) {
+      if (this.factories(graph, scopes, origins) == false) { return false; }
+    }
     // Even an unscoped application must validate the provider declaration.
     for (let file = 0; file < graph.size(); file = file + 1) {
       let root = graph.declarationRoot(file);
@@ -93,6 +135,17 @@ class ScopeDependencies {
               let name = graph.source(file).substring(ty.start, ty.end);
               let target = this.handlers.target(graph, file, name);
               if (target >= 0) {
+                let parent = graph.factoryParent(file);
+                if (parent >= 0) {
+                  if (graph.isFactory(target)) {
+                    this.diagnostics.error(graph, file, ty.start, "nested Factory dependency");
+                    return false;
+                  }
+                }
+                if (graph.factoryParent(target) >= 0) {
+                  this.diagnostics.error(graph, file, ty.start, "expression-scoped class requires Factory<T>");
+                  return false;
+                }
                 let provider = graph.nodeAt(target, graph.declarationRoot(target));
                 if (provider.kind == NodeKind.Decorated) { provider = graph.nodeAt(target, provider.right); }
                 if (provider.kind == NodeKind.Interface) {
@@ -104,9 +157,12 @@ class ScopeDependencies {
                   return false;
                 }
                 if (scopes[origins[target]] != "") {
-                  if (scopes[origins[target]] != scopes[origins[file]]) {
+                  let sourceScope = file;
+                  if (parent >= 0) { sourceScope = parent; }
+                  if (scopes[origins[target]] != scopes[origins[sourceScope]]) {
                     let owner = graph.wordAt(file, root);
-                    let kind = scopes[origins[file]];
+                    let kind = scopes[origins[sourceScope]];
+                    if (parent >= 0) { kind = "expression"; }
                     if (kind == "") { kind = "アプリ共有"; }
                     let key = graph.wordAt(file, arg);
                     let message = "DI スコープ違反: " + owner + " (" + kind + ") → " + name + " (" + scopes[origins[target]] + ")。コンストラクタ引数 `" + key + "` は同じスコープまたは親のインスタンスだけを保持できます";

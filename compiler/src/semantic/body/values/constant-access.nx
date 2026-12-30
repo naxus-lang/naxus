@@ -61,6 +61,83 @@ object ConstantAccess {
     return entry;
   }
 
+  // A call may expect a closed descriptor. Resolve the originating
+  // declaration, value type and field order before constructing an IR row.
+  materialize(path: string, kind: string, record: boolean, scope: LocalScope, table: MemberTable,
+      members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let layout = "inferred:" + kind;
+    let count = table.width(members, layout);
+    if (count < 1) { return -1; }
+    let first = -1;
+    for (let j = table.first(layout); j >= 0; j = table.next(j)) {
+      if (members[j].owner == layout) { if (members[j].position == 0) { first = j; } }
+    }
+    if (first < 0) { return -1; }
+    let row = ops.emit(out, kind, "row", count, -1);
+    for (let i = 0; i < count; i = i + 1) {
+      let field = members[first + i];
+      if (field.owner != layout) { return -1; }
+      if (field.position != i) { return -1; }
+      let value = -1;
+      if (record) {
+        if (i == 0) {
+          let source = table.member(members, "result:" + path, field.name);
+          let target = table.member(members, "descriptor:record", kind);
+          if (source < 0) { return -1; }
+          if (members[source].position != members[target].position) { return -1; }
+          if (table.width(members, "inferred:" + path) != count - 1) { return -1; }
+        } else {
+          let input = table.member(members, "inferred:" + path, field.name);
+          if (input < 0) { return -1; }
+          if (members[input].position != i - 1) { return -1; }
+          let element = table.member(members, "descriptor:element", field.typeName);
+          if (element < 0) { return -1; }
+          if (members[input].typeName != members[element].typeName) { return -1; }
+          value = this.materialize(path + "." + field.name, field.typeName, false, scope, table, members, ops, out);
+          if (value < 0) { return -1; }
+        }
+      }
+      if (value < 0) {
+        let literal = table.member(members, "scalar:" + path, field.name);
+        if (literal < 0) { return -1; }
+        let raw = members[literal].typeName;
+        if (raw.startsWith(field.typeName + ":") == false) { return -1; }
+        value = this.scalar(raw, scope, table, ops, out);
+        if (value < 0) { return -1; }
+      }
+      let slot = ops.emit(out, kind, "field slot", row, i);
+      row = ops.emit(out, kind, "insert", slot, value);
+    }
+    return row;
+  }
+
+  argument(kind: string, nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable,
+      members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
+    let path = this.path(this.index, nodes, syntax, scope, table, members, out);
+    let record = false;
+    if (path != "") { record = true; }
+    if (record) {
+      if (table.member(members, "descriptor:record", kind) < 0) { return -2; }
+    } else {
+      if (nodes[this.index].kind != NodeKind.Field) { return -2; }
+      let element = table.member(members, "descriptor:element", kind);
+      if (element < 0) { return -2; }
+      path = this.path(nodes[this.index].left, nodes, syntax, scope, table, members, out);
+      if (path == "") { return -2; }
+      let mapped = table.member(members, "mapped:" + path, "");
+      let key = syntax.word(nodes, this.index);
+      let source = table.member(members, "inferred:" + path, key);
+      if (source < 0) { return syntax.fail(nodes, this.index, "unknown mapped field " + key); }
+      if (mapped < 0) { return syntax.fail(nodes, this.index, "expected mapped descriptor"); }
+      if (members[mapped].position != members[element].position) { return syntax.fail(nodes, this.index, "descriptor type mismatch"); }
+      if (members[source].typeName != members[element].typeName) { return syntax.fail(nodes, this.index, "mapped field type mismatch"); }
+      path = path + "." + key;
+    }
+    let result = this.materialize(path, kind, record, scope, table, members, ops, out);
+    if (result < 0) { return syntax.fail(nodes, this.index, "descriptor layout mismatch"); }
+    return result;
+  }
+
   read(nodes: List<Node>, syntax: BodySyntax, scope: LocalScope, table: MemberTable,
       members: List<Member>, ops: BodyOperators, out: List<CheckedValue>): int {
     let index = this.index;
@@ -81,7 +158,10 @@ object ConstantAccess {
     }
     let field = table.member(members, "scalar:" + path, syntax.word(nodes, index));
     if (field < 0) { return syntax.fail(nodes, index, "expected a constant scalar field"); }
-    let literal = members[field].typeName;
+    return this.scalar(members[field].typeName, scope, table, ops, out);
+  }
+
+  scalar(literal: string, scope: LocalScope, table: MemberTable, ops: BodyOperators, out: List<CheckedValue>): int {
     let split = literal.indexOf(":");
     let ty = literal.substring(0, split);
     let raw = literal.substring(split + 1, literal.length());

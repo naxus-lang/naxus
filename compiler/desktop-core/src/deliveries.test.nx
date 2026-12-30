@@ -7,15 +7,18 @@ class DeliveriesTest {
 
   @Test("the development transport accepts only explicit bounded loopback requests")
   target() {
-    let uri = "http://127.0.0.1:49222/test/search";
+    let loopback = "http://127.0.0.1:";
+    let uri = loopback + "49222/test/search";
     Expect.equal(this.deliveries.port("POST", uri, 1048576), 49222);
     Expect.equal(this.deliveries.port("GET", uri, 0), 49222);
     Expect.equal(this.deliveries.port("GET", uri, 1), 0);
     Expect.equal(this.deliveries.port("POST", uri, 1048577), 0);
     Expect.equal(this.deliveries.port("DELETE", uri, 0), 0);
-    Expect.equal(this.deliveries.port("GET", "http://127.0.0.1:65536/", 0), 0);
-    Expect.equal(this.deliveries.port("GET", "http://127.0.0.1:0/", 0), 0);
-    Expect.equal(this.deliveries.port("GET", "http://127.0.0.1:80@host/", 0), 0);
+    Expect.equal(this.deliveries.port("GET", loopback + "65535/", 0), 65535);
+    Expect.equal(this.deliveries.port("GET", loopback + "65536/", 0), 0);
+    Expect.equal(this.deliveries.port("GET", loopback + "0/", 0), 0);
+    // A port followed by an authority delimiter must never change the destination.
+    Expect.equal(this.deliveries.port("GET", loopback + "80@host/", 0), 0);
     Expect.equal(this.deliveries.port("GET", "http://127.0.0.1/", 0), 0);
     Expect.equal(this.deliveries.port("GET", "http://localhost:80/", 0), 0);
     Expect.equal(this.deliveries.port("GET", uri + "#x", 0), 0);

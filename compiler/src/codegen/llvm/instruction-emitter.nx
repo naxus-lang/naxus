@@ -32,6 +32,14 @@ class InstructionEmitter {
     let op = values[index].op;
     if (op == "binary") { return this.numeric.arithmetic(values, index, operands, rows); }
     if (op == "load") { return operands[index] + " = load " + this.format.typeName(values[index].typeName, rows) + ", ptr " + operands[values[index].left] + " "; }
+    if (op == "list text copy") {
+      let id = this.format.id(index);
+      let view = "%listView" + id;
+      let result = operands[index];
+      let read = view + " = load ptr, ptr " + operands[values[index].left] + " ";
+      let copy = result + " = call ptr @naxus_string_dup(ptr " + view + ") %ok" + id + " = icmp ne ptr " + result + ", null" + this.cleanup.guard(id, "oom");
+      return read + copy + this.cleanup.replaceString("%saved" + id, result);
+    }
     if (op == "forward") { return ""; }
     if (op == "fixed list") { return ""; }
     if (op.startsWith("place:")) { return this.place(values, index, operands, rows, op); }
@@ -114,6 +122,7 @@ class InstructionEmitter {
       let op = values[source].op;
       let fresh = op.startsWith("dec:");
       if (op == "text:substring") { fresh = true; }
+      if (op == "list text copy") { fresh = true; }
       if (op == "text:char_at") { fresh = true; }
       if (fresh) {
         return "store ptr null, ptr %saved" + this.format.id(source) + " " + this.cleanup.replaceString(slot, input);
@@ -516,6 +525,16 @@ class InstructionEmitter {
     if (op == "store") {
       if (this.records.owns(rows, v.typeName)) { return this.cleanup.storeRecord(a, b, id, v.typeName); }
       if (v.typeName == "string") {
+        let target = values[v.left];
+        if (target.op == "address") {
+          if (values[target.left].typeName == "List:string") {
+            // The address checked the index after evaluating the RHS. Its
+            // string view borrows the bytes and is never an owning slot.
+            let at = "%at." + this.format.id(v.left);
+            let call = "%replaced" + id + " = call i32 @naxus_list_string_set(ptr " + operands[target.left] + ", i64 " + at + ", ptr " + b + ") ";
+            return call + "%ok" + id + " = icmp eq i32 %replaced" + id + ", 0" + this.cleanup.guard(id, "oom");
+          }
+        }
         let reset = "";
         if (values[v.left].op == "local") { reset = "store [3 x i64] zeroinitializer, ptr %cursor" + this.format.id(v.left) + " "; }
         if (values[v.left].op == "local") { return reset + this.assignText(values, index, v.right, a, b, id); }

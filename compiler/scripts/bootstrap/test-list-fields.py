@@ -139,6 +139,7 @@ def positive(folder, sdk, target):
     build(folder, cli, target, EXPECTED)
     if target == "native":
         tracked(folder, sdk, EXPECTED, inject=True)
+        assert "@naxus_list_string_set(" not in (folder / "probe.ll").read_text()
     write(folder, target, RECORD, """
   make(): Group {
     let row = new Group { names: new List<string> {} };
@@ -171,6 +172,62 @@ def positive(folder, sdk, target):
     console.log(g.same().count());''')
         build(folder, cli, target, "1\n")
         tracked(folder, sdk, "1\n")
+
+
+def replacements(folder, sdk, target):
+    cli = sdk / "bin/naxus"
+    write(folder, target, RECORD, """
+  replace(xs: List<string>, old: string): string {
+    xs[0] = "変更";
+    return old;
+  }
+  grow(xs: List<string>): string {
+    for (let i = 0; i < 17; i = i + 1) { xs.add("extra"); }
+    return "grown";
+  }
+  both(a: string, b: string): void {
+    console.log(a);
+    console.log(b);
+  }
+""", LOCAL + """
+    row.names.add("original");
+    row.names.add("second");
+    let old = row.names[0];
+    row.names[0] = row.names[1];
+    row.names[1] = row.names[1];
+    console.log(old);
+    console.log(row.names[0]);
+    this.both(row.names[0], this.replace(row.names, row.names[0]));
+    console.log(row.names[0]);
+    row.names[1] = this.grow(row.names);
+    console.log(row.names[1]);
+    console.log(row.names[18]);
+    for (let j = 0; j < 3; j = j + 1) { row.names[1] = row.names[0]; }
+    console.log(row.names[1]);""")
+    expected = "original\nsecond\nsecond\nsecond\n変更\ngrown\nextra\n変更\n"
+    build(folder, cli, target, expected)
+    if target == "native":
+        tracked(folder, sdk, expected, inject=True)
+        ir = (folder / "probe.ll").read_text()
+        assert "call i32 @naxus_list_string_set(" in ir
+        # Only the two arguments whose values cross the nested call
+        # require a snapshot. Direct replacement already copies its input.
+        assert ir.count("call ptr @naxus_string_dup(ptr %listView") == 2
+    write(folder, target, RECORD, "", LOCAL + 'row.names.add("x"); row.names[0] = 1;')
+    for action in ("check", "build"):
+        command(folder, cli, action, error="assignment type mismatch")
+    for index in ("-1", "1"):
+        write(folder, target, RECORD, "", LOCAL + f'row.names.add("ok"); row.names[{index}] = "bad";')
+        for mode in ("debug", "release"):
+            command(folder, cli, "build", *(["--release"] if mode == "release" else []))
+            out = folder / "out" / mode
+            if target == "js":
+                command(folder, "node", out / "main.mjs", error="List index out of bounds")
+            else:
+                p = subprocess.run([out / "probe"], cwd=folder, capture_output=True, timeout=10)
+                assert p.returncode in (-signal.SIGTRAP, -signal.SIGILL), p
+    print(target, "string list replacement, aliasing, argument order and bounds verified")
+
 
 
 def bounds(folder, cli, target):
@@ -442,6 +499,7 @@ def test(native, js):
                 service_fields(folder, sdk, js)
                 composed(folder, sdk, js)
             positive(folder, sdk, target)
+            replacements(folder, sdk, target)
             bounds(folder, sdk / "bin/naxus", target)
             transfers(folder, sdk / "bin/naxus", target)
             imported(folder, sdk / "bin/naxus", target)

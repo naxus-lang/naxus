@@ -30,7 +30,6 @@ object Assignment {
     if (out[slot].op == "slice index") { return syntax.fail(nodes, index, "read-only slice"); }
     let loan = new SliceLoan { index: index };
     if (loan.writable(slot, scope, nodes, syntax, out) == false) { return -1; }
-    if (out[out[slot].left].typeName == "List:string") { return syntax.fail(nodes, index, "unsupported string list replacement"); }
     return slot;
   }
 

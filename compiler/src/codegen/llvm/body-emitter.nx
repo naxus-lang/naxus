@@ -46,6 +46,38 @@ class BodyEmitter {
     return this.configured(values, root, coverage, split, parts, hosted, 1, false, ExternalPolicy.Default, false);
   }
 
+  // These consumers finish before another expression can write to the
+  // list. A local obtains its own copy through the normal binding path.
+  saveListText(values: List<CheckedValue>, index: int): boolean {
+    let slot = values[values[index].left];
+    if (slot.op != "address") { return false; }
+    if (values[slot.left].typeName != "List:string") { return false; }
+    if (index + 1 < values.length()) {
+      let use = values[index + 1];
+      if (use.left == index) {
+        if (use.op == "local") { return false; }
+        if (use.op == "log") { return false; }
+      }
+      if (use.right == index) {
+        if (use.op == "push") { return false; }
+      }
+      // An indexed assignment refreshes the destination immediately
+      // before the store. The setter copies its input before releasing
+      // any bytes, even when source and destination are the same slot.
+      if (use.op == "address") {
+        if (index + 2 < values.length()) {
+          let store = values[index + 2];
+          if (store.op == "store") {
+            if (store.left == index + 1) {
+              if (store.right == index) { return false; }
+            }
+          }
+        }
+      }
+    }
+    return true;
+  }
+
   configured(values: List<CheckedValue>, root: int, coverage: boolean, split: boolean, parts: List<string>, hosted: boolean, workers: int, timed: boolean, policy: ExternalPolicy, callbacks: boolean): string {
     let borrowedReturns = new List<int> {};
     // A request owns returned strings until the response is complete.
@@ -64,6 +96,7 @@ class BodyEmitter {
     let halfUp = false;
     let ioError = false;
     let rowLists = false;
+    let writesTextList = false;
     let arrayValues = false;
     let arrayTransfers = false;
     let timedEvents = false;
@@ -76,6 +109,14 @@ class BodyEmitter {
       // A row can be copied or dropped without ever entering a list.
       if (values[j].typeName.startsWith("List:")) { rowLists = true; }
       if (values[j].op.startsWith("layout:!")) { rowLists = true; }
+      if (values[j].op == "store") {
+        if (values[j].typeName == "string") {
+          let target = values[values[j].left];
+          if (target.op == "address") {
+            if (values[target.left].typeName == "List:string") { writesTextList = true; }
+          }
+        }
+      }
       if (values[j].op == "json:decode") {
         rowLists = true;
         let marker = "decoded:" + values[j].typeName;
@@ -224,6 +265,17 @@ class BodyEmitter {
       let id = prefix + pairs.substring(digitStart, pair + 2);
       let name = "%v" + id;
       let op = values[i].op;
+      // A callee can replace the element via another argument or alias.
+      // Save the old text at evaluation time, before evaluating later arguments.
+      if (writesTextList) {
+        if (op == "load") {
+          if (this.saveListText(values, i)) {
+            let read = values[i];
+            op = "list text copy";
+            values[i] = new CheckedValue { binary: read.binary, typeName: read.typeName, op: op, left: read.left, right: read.right };
+          }
+        }
+      }
       if (op.startsWith("owned field:List:")) { lists = true; strings = true; }
       if (op.startsWith("layout:!")) { lists = true; strings = true; fallible = true; }
       // A borrowed list parameter can be indexed without a local allocation.
@@ -606,6 +658,7 @@ class BodyEmitter {
         }
         if (op == "string field") { textRuntime = true; textFields = true; }
         let producesText = false;
+        if (op == "list text copy") { producesText = true; }
         if (op.startsWith("c:")) {
           if (this.foreign.checked(op)) {
             objects = true;
@@ -924,7 +977,7 @@ class BodyEmitter {
     let report = policy == ExternalPolicy.Default;
     let reportErrors = fallible;
     if (report == false) { reportErrors = false; }
-    header = header + this.preamble.collections(strings, lists, declareTrap, reportErrors);
+    header = header + this.preamble.collections(strings, writesTextList, lists, declareTrap, reportErrors);
     let heap = objects;
     // A scalar invocation needs the stack failure slot, not an allocator.
     if (invoked) { objects = true; }

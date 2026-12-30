@@ -100,11 +100,12 @@ class ModuleHeader {
 
   trap(): string { return "declare void @llvm.trap() "; }
 
-  collections(strings: boolean, lists: boolean, traps: boolean, fallible: boolean): string {
+  collections(strings: boolean, writesTextList: boolean, lists: boolean, traps: boolean, fallible: boolean): string {
     let header = "";
     if (strings) {
       header = header + "declare ptr @naxus_list_string_new() declare void @naxus_list_string_free(ptr) declare i32 @naxus_list_string_push(ptr, ptr) declare ptr @naxus_list_string_get_cstr(ptr, i64) declare i32 @naxus_list_string_push_cstr(ptr, ptr) declare i64 @naxus_list_string_len(ptr) declare i64 @strlen(ptr) ";
     }
+    if (writesTextList) { header = header + "declare i32 @naxus_list_string_set(ptr, i64, ptr) "; }
     if (lists) { header = header + this.runtime.listRuntime(); }
     if (traps) { header = header + this.trap(); }
     if (fallible) { header = header + "declare void @naxus_report_error(i32) "; }

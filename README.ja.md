@@ -444,6 +444,8 @@ python3 -B compiler/scripts/bootstrap/test-outbound.py "$sdk"
 
 最初の 2 つの試験は一時 PostgreSQL クラスターを作成します。WebSocket には OpenSSL の libcrypto、DB には pg_config と libpq が必要です。DB サーバー側での実行中断には libpq 17 以上を使用します。
 
+`test-outbound.py` は OpenSSL の `libssl`、`libcrypto` と証明書生成用の `openssl` コマンドを使用します。一時的な認証局を信頼する設定は試験用の子プロセスだけに適用します。`@naxus/http-client` のフォーム POST と JSON GET はローカルの対向先で検証し、外部サービスや実際の認証情報は使いません。
+
 バイナリ専用の WebSocket では、受信した WebSocketBinary の bytes を List<int> として読み書きできます。各要素は 0〜255、1メッセージは最大 1 MiB です。
 
 ```ts

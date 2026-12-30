@@ -208,6 +208,43 @@ def verify(sdk, work, target):
     print(target, len(valid), 'valid,', errors, 'out-of-range plus inference and conversions passed')
 
 
+def error_offsets(sdk, root):
+    # Both offsets share a 64-bit exception slot. Signedness is determined
+    # by the checked field, even when the handler prints a literal prefix.
+    for kind, offset, phase, label in (('int', -2**31, True, 'parse'),
+                                       ('u64', 2**64-1, False, 'syntax error at')):
+        work = root / ('offset-' + kind)
+        work.mkdir()
+        (work / 'naxus.toml').write_text('name="position"\nversion="1"\nentry="main.nx"\ntarget="native"\n')
+        fields = 'phase: string; ' if phase else ''
+        prefix = 'phase: "parse", ' if phase else ''
+        (work / 'syntax-error.nx').write_text('struct SyntaxError { ' + fields + 'offset: ' + kind + '; }')
+        handler = (ROOT / 'examples/compiler-mini/errors.nx').read_text()
+        if phase:
+            handler = handler.replace('"syntax error at"', 'e.phase')
+        (work / 'errors.nx').write_text(handler)
+        (work / 'parser.nx').write_text(f"""import {{ SyntaxError }} from './syntax-error.nx';
+class Parser {{
+  fail(n: {kind}): int {{
+    if (n != 0) {{ throw new SyntaxError {{ {prefix}offset: n }}; }}
+    return 0;
+  }}
+}}""")
+        (work / 'main.nx').write_text(f"""import {{ UseInterceptor }} from '@naxus/di/use-interceptor';
+import {{ Errors }} from './errors.nx';
+import {{ Parser }} from './parser.nx';
+class App {{
+  constructor(private parser: Parser, private errors: Errors) {{}}
+  @UseInterceptor(Errors)
+  run() {{ return double(this.parser.fail({offset})); }}
+}}""")
+        for profile, flags in PROFILES:
+            invoke(work, sdk / 'bin/naxus', 'build', *flags)
+            output = invoke(work, work / 'out' / profile / 'position', ok=False)
+            assert output.splitlines() == [label, str(offset)], (kind, profile, output)
+    print('Native signed and unsigned exception offsets passed')
+
+
 def other_entries(sdk, work):
     cli = sdk/'bin/naxus'
     views = work/'views'
@@ -277,5 +314,6 @@ if __name__ == '__main__':
     with TemporaryDirectory() as tmp:
         root = Path(tmp).resolve()
         other_entries(sdk, root)
+        error_offsets(sdk, root)
         for platform in ('native', 'js'):
             verify(sdk, root/platform, platform)

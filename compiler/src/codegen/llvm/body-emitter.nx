@@ -755,7 +755,11 @@ class BodyEmitter {
         if (op.startsWith("throw:")) {
           header = header + this.preamble.errorPhase(values, value, i, id, op);
         }
-        if (op.startsWith("catch:")) { catches.add(value, id, this.format.id(i + 1), ioError); }
+        if (op.startsWith("catch:")) {
+          let unsignedOffset = catches.unsignedOffset(values, op);
+          if (unsignedOffset) { logsUnsigned = true; }
+          catches.add(value, id, this.format.id(i + 1), ioError, unsignedOffset);
+        }
         let ownsObject = false;
         if (op == "object") { ownsObject = true; }
         if (invoke) {

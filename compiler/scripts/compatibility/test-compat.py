@@ -87,6 +87,28 @@ class Compatibility(unittest.TestCase):
                 self.assertTrue(regression(name, probe(accepted, rejected, bad)["status"]["release"]))
         self.assertTrue(regression(name, probe(rejected, rejected, rejected)["status"]["debug"]))
 
+    def test_int_alias_requires_both_the_original_diagnostic_and_converted_execution(self):
+        legacy = {"exit": 255, "stdout": "", "stderr": "", "files": {}}
+        diagnostic = ["$DIR/main.nx", "8", "5", "class App.run(): 型注釈 i64 と式の型 int が一致しません"]
+        rejected = {"accepted": False, "diagnostics": diagnostic}
+
+        def probe(runtime, debug, release):
+            with patch.object(compat, "measure", side_effect=[{"accepted": True}, debug, release]), \
+                    patch.object(compat, "execute", return_value=runtime):
+                return compat.survey("spec/primitives/4", Path("main.nx"), Path("out"))
+
+        row = probe(legacy, rejected, rejected)
+        self.assertEqual(row["rust_status"], {"debug": "over-reject", "release": "over-reject"})
+        self.assertEqual(row["status"], {"debug": "reject-match", "release": "reject-match"})
+        for bad in ({"accepted": True}, {"error": "invalid-ir"}, dict(rejected, diagnostics=diagnostic[:-1])):
+            self.assertTrue(regression(compat.ALIAS_CASE, probe(legacy, bad, rejected)["status"]["debug"]))
+            self.assertTrue(regression(compat.ALIAS_CASE, probe(legacy, rejected, bad)["status"]["release"]))
+        self.assertTrue(regression(compat.ALIAS_CASE, probe(dict(legacy, exit=0), rejected, rejected)["status"]["debug"]))
+        self.assertIn(compat.CONVERTED_CASE, compat.RUN)
+        for status in ("reject-match", "compile-match", "runtime-diff", "over-reject"):
+            self.assertTrue(regression(compat.CONVERTED_CASE, status))
+        self.assertFalse(regression(compat.CONVERTED_CASE, "run-match"))
+
     def test_explicit_u64_requires_execution(self):
         name = "numeric/overflow-u64"
         self.assertIn(name, compat.RUN)
@@ -154,7 +176,8 @@ class Compatibility(unittest.TestCase):
             probe("15")
 
     def test_incomplete_integer_survey(self):
-        probes = {"numeric/overflow", "numeric/overflow-magnitude", "numeric/overflow-u64"}
+        probes = {"numeric/overflow", "numeric/overflow-magnitude", "numeric/overflow-u64",
+                  "spec/primitives/4", "spec/primitives/4-explicit"}
         for missing in probes:
             entries = [(name, Path("main.nx")) for name in probes - {missing}]
             with TemporaryDirectory() as tmp, patch.object(compat, "cases", return_value=entries), \

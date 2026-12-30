@@ -8,7 +8,23 @@ object CatchHandlers {
   labels(): string { return this.cases; }
   blocks(): string { return this.handlers; }
 
-  add(value: CheckedValue, id: string, next: string, ioError: boolean): void {
+  // A handler may precede the throw. The offset type comes from the
+  // checked operand, independently of the text printed before it.
+  unsignedOffset(values: List<CheckedValue>, op: string): boolean {
+    let kind = op.substring(6, op.length());
+    for (let i = 0; i < values.length(); i = i + 1) {
+      if (values[i].typeName == kind) {
+        if (values[i].op.startsWith("throw:")) {
+          let offset = values[i].left;
+          if (values[offset].typeName == "u64") { return true; }
+          return false;
+        }
+      }
+    }
+    return false;
+  }
+
+  add(value: CheckedValue, id: string, next: string, ioError: boolean, wide: boolean): void {
     let op = value.op;
     let enabled = true;
     if (op == "catch:IoError") { enabled = ioError; }
@@ -22,7 +38,9 @@ object CatchHandlers {
         if (op != "catch:DecimalError") {
           if (op != "catch:ReactiveError") { this.handlers = this.handlers + "call void @naxus_console_log_string(ptr %phase) "; }
         }
-        this.handlers = this.handlers + "call void @naxus_console_log_int(i64 %offset) ";
+        let output = "int";
+        if (wide) { output = "u64"; }
+        this.handlers = this.handlers + "call void @naxus_console_log_" + output + "(i64 %offset) ";
       }
       this.handlers = this.handlers + "%result" + id + " = fptosi double " + value.typeName + " to i32 store i32 %result" + id + ", ptr %code br label %handled ";
     }

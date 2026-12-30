@@ -68,7 +68,13 @@ PROBES = {
 }
 # ADR 0048: the current default is signed int. Rust inferred u64 at 2^63
 # and diagnosed 2^64 at the end of the literal. Pin both sides of the change.
+# Keep the Rust alias test verbatim and also run its explicitly converted form.
+ALIAS_CASE = "spec/primitives/4"
+CONVERTED_CASE = ALIAS_CASE + "-explicit"
 INTEGER_REJECTIONS = {
+    ALIAS_CASE: (
+        {"accepted": True, "runtime": {"exit": 255, "stdout": "", "stderr": "", "files": {}}},
+        ["$DIR/main.nx", "8", "5", "class App.run(): 型注釈 i64 と式の型 int が一致しません"]),
     "numeric/overflow": (
         {"accepted": True},
         ["$DIR/main.nx", "1", "35", "integer literal out of range for int"]),
@@ -95,7 +101,7 @@ RUN = set(IO_ERRORS) | {"examples/compiler-mini/main.nx", "examples/compiler-min
        "examples/generics/main.nx", "patterns/order", "patterns/text", "generics/multiple", "kv/snapshot",
        "examples/destructure/main.nx", "examples/kv/main.nx",
        "examples/numeric/main.nx", "examples/arrays/main.nx", "examples/io/pcm/main.nx",
-       "spec/primitives/4", "numeric/bits", "numeric/casts", "numeric/overflow-u64", "arrays/literal",
+       ALIAS_CASE, CONVERTED_CASE, "numeric/bits", "numeric/casts", "numeric/overflow-u64", "arrays/literal",
        "examples/compiler-mini/self/src/main.nx", "examples/cqrs-basic/main.nx",
        "examples/enums/main.nx", "helpers/overloads", "helpers/inferred",
        "examples/bench/main.nx", "examples/struct/main.nx", "services/inferred",
@@ -192,6 +198,10 @@ def cases(tmp):
                 continue
             name = f"spec/{spec.name.split('.')[0]}/{i}"
             yield name, write(tmp, name, source)
+            if name == ALIAS_CASE:
+                converted = source.replace("let value: i64 = int(m);", "let value: i64 = i64(m);")
+                converted = converted.replace("let i: int = value;", "let i: int = int(value);")
+                yield CONVERTED_CASE, write(tmp, CONVERTED_CASE, converted)
 
 
 def write(tmp, name, source):
@@ -449,7 +459,7 @@ def main():
                 continue
             with TemporaryDirectory() as out:
                 rows[name] = survey(name, entry, Path(out).resolve(), args.stages)
-    for name in (*INTEGER_REJECTIONS, "numeric/overflow-u64"):
+    for name in (*INTEGER_REJECTIONS, "numeric/overflow-u64", CONVERTED_CASE):
         if args.filter in name and name not in rows:
             parser.error(f"missing integer probe: {name}")
     if not rows:

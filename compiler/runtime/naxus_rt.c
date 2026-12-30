@@ -437,7 +437,7 @@ NaxusString *naxus_string_substring(const NaxusString *s, long long start, long 
 #include "naxus_legacy_prefix.c"
 #endif
 
-#ifndef NX_STANDARD_SUFFIX
+#ifndef NX_STANDARD_SEARCH
 // Step back at most four bytes. A candidate must end exactly at the old
 // boundary, otherwise the last byte is a standalone replacement scalar.
 static unsigned previous_scalar(const NaxusString *s, size_t *end) {
@@ -462,7 +462,6 @@ long long naxus_string_ends_with(const NaxusString *s, const NaxusString *needle
     }
     return 1;
 }
-#endif
 
 // Keep a rolling scalar hash over the candidate window. Compare every hash
 // match to handle collisions. No decoding buffers or owned strings are needed.
@@ -485,6 +484,7 @@ long long naxus_string_index_of(const NaxusString *s, const NaxusString *needle)
         actual = actual * base + nx_text_next_scalar(s, &right);
     }
 }
+#endif
 
 NaxusString *naxus_string_concat(const NaxusString *a, const NaxusString *b) {
 #ifdef NX_SPLIT_TEXT

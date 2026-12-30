@@ -2,7 +2,7 @@ import { ListBuffer } from './list-buffer.nx';
 import { nx_load_word, nx_store_word, nx_load_word_at, nx_store_word_at,
   nx_load_byte, nx_store_byte, nx_float_value, nx_zero_bytes,
   nx_alloc_bytes, nx_realloc_bytes, nx_release_bytes, nx_copy_bytes, nx_move_bytes,
-  nx_equal_bytes, nx_cstring_length, nx_empty_cstring, nx_owned_string,
+  nx_equal_bytes, nx_contains_byte, nx_cstring_length, nx_empty_cstring, nx_owned_string,
   nx_invoke_drop, nx_invoke_clone, nx_abort } from './memory-ffi.nx';
 
 class ListStorage {
@@ -480,54 +480,111 @@ class ListStorage {
     return nx_load_word(view);
   }
 
-  copyText(region: u64, address: u64): u64 {
-    let src = address;
-    if (src == u64(0)) { src = nx_empty_cstring(); }
-    let bytes = nx_cstring_length(src) + u64(1);
-    let dest = nx_alloc_bytes(region, bytes, u64(1));
-    if (dest != u64(0)) { nx_copy_bytes(dest, src, bytes); }
-    return dest;
+  // The table still holds pointers to terminated byte ranges. Ordinary
+  // entries start at their allocation, aligned to two bytes. A string
+  // containing NUL starts one byte after a length word instead, so its
+  // odd address identifies that private prefix without tagging a pointer.
+  textPrefix(data: u64): u64 {
+    return (data & u64(1)) * (u64(sizeOf<u64>()) + u64(1));
+  }
+
+  textLength(data: u64): u64 {
+    let prefix = this.textPrefix(data);
+    if (prefix == u64(0)) { return nx_cstring_length(data); }
+    return nx_load_word(data - prefix);
+  }
+
+  releaseText(region: u64, data: u64): void {
+    nx_release_bytes(region, data - this.textPrefix(data));
+  }
+
+  copyText(region: u64, data: u64, size: u64, prefix: u64): u64 {
+    if (size >= u64(-1) - prefix) { return u64(0); }
+    let raw = nx_alloc_bytes(region, prefix + size + u64(1), u64(2));
+    if (raw == u64(0)) { return u64(0); }
+    if (prefix != u64(0)) { nx_store_word(raw, size); }
+    let copy = raw + prefix;
+    if (size != u64(0)) { nx_copy_bytes(copy, data, size); }
+    nx_store_byte(copy + size, u64(0));
+    return copy;
+  }
+
+  copyView(region: u64, view: u64): u64 {
+    let data = this.stringData(view);
+    let size = u64(0);
+    let prefix = u64(0);
+    if (data != u64(0)) {
+      size = nx_load_word_at(view, u64(8));
+      if (size == u64(-1)) { return u64(0); }
+      if (nx_contains_byte(data, u64(0), size) != 0) {
+        prefix = u64(sizeOf<u64>()) + u64(1);
+      }
+    }
+    return this.copyText(region, data, size, prefix);
   }
 
   stringGet(p: u64, index: u64): u64 {
     if (index >= this.length(p)) { return nx_empty_cstring(); }
-    return nx_load_word(nx_load_word(p) + index * u64(8));
+    return nx_load_word_at(nx_load_word(p), index * u64(8));
+  }
+
+  stringView(p: u64, index: u64, dest: u64): int {
+    if (index >= this.length(p)) { return 0; }
+    let data = nx_load_word_at(nx_load_word(p), index * u64(8));
+    let size = this.textLength(data);
+    nx_store_word(dest, data);
+    nx_store_word_at(dest, u64(8), size);
+    return 1;
+  }
+
+  appendText(p: u64, region: u64, copy: u64): int {
+    if (copy == u64(0)) { return 0; }
+    let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
+    let items = nx_load_word(p);
+    if (n == nx_load_word_at(p, u64(offsetOf<ListBuffer>("capacity")))) {
+      if (this.growStorage(p, copy, u64(8), items) == 1) { return 1; }
+      this.releaseText(region, copy);
+      return 0;
+    }
+    nx_store_word_at(items, n * u64(8), copy);
+    nx_store_word_at(p, u64(offsetOf<ListBuffer>("length")), n + u64(1));
+    return 1;
   }
 
   stringPushCstr(p: u64, src: u64): int {
     if (p == u64(0)) { return 0; }
     let region = this.region(p);
-    let copy = this.copyText(region, src);
-    if (copy == u64(0)) { return 0; }
-    if (this.wordPush(p, copy) == 1) { return 1; }
-    nx_release_bytes(region, copy);
-    return 0;
+    let size = u64(0);
+    if (src != u64(0)) { size = nx_cstring_length(src); }
+    return this.appendText(p, region, this.copyText(region, src, size, u64(0)));
   }
 
-  stringPush(p: u64, view: u64): int { return this.stringPushCstr(p, this.stringData(view)); }
+  stringPush(p: u64, view: u64): int {
+    if (p == u64(0)) { return 0; }
+    let region = this.region(p);
+    return this.appendText(p, region, this.copyView(region, view));
+  }
 
   stringSet(p: u64, index: u64, view: u64): int {
-    if (p == u64(0)) { return 1; }
-    if (index >= nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")))) { return 1; }
-    let region = nx_load_word_at(p, u64(offsetOf<ListBuffer>("region")));
-    let copy = this.copyText(region, this.stringData(view));
+    if (index >= this.length(p)) { return 1; }
+    let region = this.region(p);
+    let copy = this.copyView(region, view);
     if (copy == u64(0)) { return 1; }
     let items = nx_load_word(p);
     let prior = nx_load_word_at(items, index * u64(8));
     nx_store_word_at(items, index * u64(8), copy);
-    nx_release_bytes(region, prior);
+    this.releaseText(region, prior);
     return 0;
   }
 
   stringPop(p: u64): u64 {
-    if (p == u64(0)) { return u64(0); }
-    let n = nx_load_word_at(p, u64(offsetOf<ListBuffer>("length")));
+    let n = this.length(p);
     if (n == u64(0)) { return u64(0); }
     let src = nx_load_word_at(nx_load_word(p), (n - u64(1)) * u64(8));
-    let text = nx_owned_string(src);
+    let text = nx_owned_string(src, this.textLength(src));
     if (text != u64(0)) {
-      nx_store_word_at(p, u64(offsetOf<ListBuffer>("length")), n - u64(1));
-      nx_release_bytes(nx_load_word_at(p, u64(offsetOf<ListBuffer>("region"))), src);
+      this.resize(p, n - u64(1));
+      this.releaseText(this.region(p), src);
     }
     return text;
   }
@@ -537,15 +594,15 @@ class ListStorage {
     if (n == u64(0)) { return 0; }
     let value = this.stringData(view);
     let size = u64(0);
-    if (value != u64(0)) { size = nx_load_word(view + u64(8)); }
+    if (value != u64(0)) { size = nx_load_word_at(view, u64(8)); }
     let items = nx_load_word(p);
     for (let i = u64(0); i < n; i = i + u64(1)) {
-      let stored = nx_load_word(items + i * u64(8));
-      if (nx_cstring_length(stored) == size) {
+      let stored = nx_load_word_at(items, i * u64(8));
+      if (this.textLength(stored) == size) {
         let same = size == u64(0);
         if (same == false) { same = nx_equal_bytes(stored, value, size) != 0; }
         if (same) {
-          nx_release_bytes(this.region(p), stored);
+          this.releaseText(this.region(p), stored);
           this.erase(p, items, i, u64(8));
           return 1;
         }
@@ -569,7 +626,7 @@ class ListStorage {
         let items = nx_load_word(p);
         let n = this.length(p);
         for (let i = u64(0); i < n; i = i + u64(1)) {
-          nx_release_bytes(region, nx_load_word(items + i * u64(8)));
+          this.releaseText(region, nx_load_word_at(items, i * u64(8)));
         }
         nx_release_bytes(region, items);
         nx_release_bytes(region, p);
@@ -654,7 +711,8 @@ class ListStorage {
     let items = nx_load_word(p);
     let copies = nx_load_word(dest);
     for (let i = u64(0); i < n; i = i + u64(1)) {
-      let text = this.copyText(u64(0), nx_load_word_at(items, i * u64(8)));
+      let data = nx_load_word_at(items, i * u64(8));
+      let text = this.copyText(u64(0), data, this.textLength(data), this.textPrefix(data));
       if (text == u64(0)) {
         this.resize(dest, i);
         this.stringFree(dest);

@@ -52,9 +52,15 @@ PRIMITIVE size_t nx_cstring_length(uintptr_t address) {
 PRIMITIVE uintptr_t nx_empty_cstring(void) {
     return (uintptr_t)"";
 }
-extern void *naxus_string_from_cstr(const char *);
-PRIMITIVE uintptr_t nx_owned_string(uintptr_t address) {
-    return (uintptr_t)naxus_string_from_cstr((const char *)address);
+PRIMITIVE int nx_contains_byte(uintptr_t address, uint64_t value, size_t bytes) {
+    return memchr((const void *)address, (unsigned char)value, bytes) != NULL;
+}
+// Adapt an explicit byte range to the existing owned-string ABI.
+typedef struct { const char *data; size_t len; } NxTextView;
+extern void *naxus_string_dup(const NxTextView *);
+PRIMITIVE uintptr_t nx_owned_string(uintptr_t address, size_t bytes) {
+    NxTextView text = {(const char *)address, bytes};
+    return (uintptr_t)naxus_string_dup(&text);
 }
 PRIMITIVE void nx_invoke_drop(uintptr_t callback, uintptr_t address) {
     ((void (*)(void *))callback)((void *)address);

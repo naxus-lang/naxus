@@ -46,6 +46,7 @@ extern int naxus_list_bool_pop(void *, char *);
 extern int naxus_list_f64_pop(void *, double *);
 extern int naxus_list_string_push_cstr(void *, const char *);
 extern const char *naxus_list_string_get_cstr(void *, Wide);
+extern int naxus_list_string_get(void *, Wide, Text *);
 extern Text *naxus_list_string_pop(void *);
 extern void naxus_string_free(void *);
 extern void *naxus_list_ptr_get(void *, Wide);
@@ -477,6 +478,125 @@ static void clone_boundaries(void) {
     }
 }
 
+// Test real scalar lists at each copy boundary too. The input capacity
+// ends at its live prefix. Inspect the ABI through byte copies only.
+static void clone_live_prefixes(void) {
+    void *(*create[])(NxRegion *, size_t, size_t, size_t) = {
+        naxus_list_int_in, naxus_list_f64_in, naxus_list_bool_in};
+    void *(*copy[])(void *, Clone) = {
+        naxus_list_int_clone, naxus_list_f64_clone, naxus_list_bool_clone};
+    void (*drop[])(void *) = {naxus_list_int_free, naxus_list_f64_free, naxus_list_bool_free};
+    const size_t widths[] = {sizeof(Wide), sizeof(double), sizeof(char)};
+    for (size_t k = 0; k < 3; ++k) {
+        for (size_t bytes = 64; bytes <= 65536; bytes *= 2) {
+            const size_t middle = bytes / widths[k];
+            for (size_t n = middle - 1; n <= middle + 1; ++n) {
+                void *list = create[k](NULL, n, 0, 0);
+                assert(list);
+                for (size_t i = 0; i < n; ++i) {
+                    if (!k) assert(naxus_list_int_push(list, LLONG_MIN + (Wide)(i * 37)));
+                    else if (k == 1) assert(naxus_list_f64_push(list, i ? i / 4.0 : -0.0));
+                    else assert(naxus_list_bool_push(list, (i ^ (i >> 3)) & 1));
+                }
+                void *dup = copy[k](list, NULL);
+                assert(dup);
+                struct { void *items; size_t length, capacity; NxRegion *region; } src, dst;
+                memcpy(&src, list, sizeof(src));
+                memcpy(&dst, dup, sizeof(dst));
+                size_t cap = 8;
+                while (cap < n) cap *= 2;
+                assert(src.capacity == n && src.length == n);
+                assert(dst.capacity == cap && dst.length == n && !dst.region);
+                assert(dst.items && dst.items != src.items);
+                assert(!memcmp(dst.items, src.items, n * widths[k]));
+                drop[k](list);
+                if (!k) assert(naxus_list_int_get(dup, n - 1) == LLONG_MIN + (Wide)((n - 1) * 37));
+                else if (k == 1) {
+                    double value;
+                    assert(naxus_list_f64_get(dup, 0, &value) && value == 0 && signbit(value));
+                    assert(naxus_list_f64_get(dup, n - 1, &value) && value == (n - 1) / 4.0);
+                } else {
+                    char bit;
+                    assert(naxus_list_bool_get(dup, n - 1, &bit) && bit == (((n - 1) ^ ((n - 1) >> 3)) & 1));
+                }
+                drop[k](dup);
+            }
+        }
+    }
+}
+
+static void check_entry(void *list, Wide index, const char *data, size_t size) {
+    Text view;
+    assert(naxus_list_string_get(list, index, &view));
+    assert(view.size == size && !memcmp(view.data, data, size));
+    assert(view.data == naxus_list_string_get_cstr(list, index));
+    assert(view.data[size] == 0);
+}
+
+static void byte_strings(int use_region) {
+    Arena arena = {0};
+    NxRegion region = {.context = &arena, .allocate = allocate};
+    void *p = naxus_list_string_in(use_region ? &region : NULL, 1, 0, 0);
+    // The final byte is live. Reading an extra byte trips ASan.
+    char plain[] = {'X', 'Y', 'Z'};
+    char raw[] = {'A', 0, 'Z'};
+    Text middle = {raw, sizeof(raw)}, view = middle;
+    assert(p && !naxus_list_string_get(NULL, 0, &view));
+    assert(!naxus_list_string_get(p, 0, &view));
+    assert(view.data == raw && view.size == sizeof(raw));
+    assert(!naxus_list_string_push(p, &(Text){plain, SIZE_MAX}));
+    assert(naxus_list_string_push(p, &(Text){plain, sizeof(plain)}));
+    check_entry(p, 0, "XYZ", 3);
+    assert(naxus_list_string_remove(p, &(Text){plain, sizeof(plain)}));
+    assert(naxus_list_string_push(p, &middle));
+    raw[2] = 'X';
+    check_entry(p, 0, "A\0Z", 3);
+    assert(!naxus_list_string_remove(p, &middle));
+    assert(!naxus_list_string_remove(p, &(Text){"A", 1}));
+    assert(naxus_list_string_get(p, 0, &view));
+    assert(!naxus_list_string_get(p, -1, &view));
+    assert(!naxus_list_string_get(p, 1, &view));
+    assert(view.size == 3 && view.data == naxus_list_string_get_cstr(p, 0));
+    // Append the borrowed bytes across an exact-capacity growth.
+    assert(naxus_list_string_push(p, &view));
+    assert(naxus_list_string_push_cstr(p, view.data));
+    assert(naxus_list_string_remove(p, &view));
+    check_entry(p, 0, "A\0Z", 3);
+    check_entry(p, 1, "A", 1);
+    assert(naxus_list_string_get(p, 0, &view));
+    assert(!naxus_list_string_set(p, 0, &view));
+    assert(naxus_list_string_get(p, 0, &view));
+    Text suffix = {view.data + 1, 2};
+    assert(!naxus_list_string_set(p, 0, &suffix));
+    check_entry(p, 0, "\0Z", 2);
+    assert(naxus_list_string_push(p, &(Text){"", 0}));
+    assert(naxus_list_string_push(p, &(Text){"\0", 1}));
+    assert(naxus_list_string_push(p, &(Text){"AA\0", 3}));
+    assert(naxus_list_string_push(p, &(Text){"二\0\0Z", 6}));
+    if (use_region) {
+        arena.deny = 1;
+        assert(naxus_list_string_set(p, 0, &middle));
+        assert(!naxus_list_string_push(p, &middle));
+    }
+    void *copy = naxus_list_string_clone(p, NULL);
+    naxus_list_string_free(p);
+    for (size_t i = 0; i < arena.used; ++i) free(arena.blocks[i]);
+    assert(naxus_list_string_len(copy) == 6);
+    check_entry(copy, 0, "\0Z", 2);
+    check_entry(copy, 1, "A", 1);
+    check_entry(copy, 2, "", 0);
+    check_entry(copy, 3, "\0", 1);
+    check_entry(copy, 4, "AA\0", 3);
+    check_entry(copy, 5, "二\0\0Z", 6);
+    assert(naxus_list_string_remove(copy, &(Text){"\0", 1}));
+    check_entry(copy, 2, "", 0);
+    check_entry(copy, 3, "AA\0", 3);
+    Text *out = naxus_list_string_pop(copy);
+    naxus_list_string_free(copy);
+    assert(out && out->size == 6 && !memcmp(out->data, "二\0\0Z", 6));
+    naxus_string_free(out);
+}
+
 static void scan(void) {
     const Wide needle = LLONG_MIN + 7;
     for (int n = 0; n <= 17; ++n) {
@@ -582,6 +702,33 @@ static void failures(void) {
         goto cleanup;
     }
     naxus_string_free(pop);
+    naxus_list_string_free(strings);
+    strings = naxus_list_string_in(NULL, 1, 0, 0);
+    if (!strings) goto cleanup;
+    Text binary = {"A\0Z", 3}, view;
+    if (!naxus_list_string_push(strings, &binary)) {
+        assert(!naxus_list_string_len(strings));
+        goto cleanup;
+    }
+    assert(naxus_list_string_get(strings, 0, &view));
+    if (!naxus_list_string_push(strings, &view)) {
+        assert(naxus_list_string_len(strings) == 1);
+        assert(naxus_list_string_get_cstr(strings, 0) == view.data);
+        check_entry(strings, 0, binary.data, binary.size);
+        goto cleanup;
+    }
+    if (naxus_list_string_set(strings, 1, &(Text){"\0B", 2})) {
+        check_entry(strings, 1, binary.data, binary.size);
+        goto cleanup;
+    }
+    pop = naxus_list_string_pop(strings);
+    if (!pop) {
+        assert(naxus_list_string_len(strings) == 2);
+        check_entry(strings, 1, "\0B", 2);
+        goto cleanup;
+    }
+    assert(pop->size == 2 && !memcmp(pop->data, "\0B", 2));
+    naxus_string_free(pop);
     void *replacement = malloc(8);
     if (!replacement) goto cleanup;
     memcpy(replacement, &value, 8);
@@ -656,6 +803,49 @@ static void *observe_clone(void *row) {
     dest = *(int *)row;
     return &dest;
 }
+
+// Construct the source through the List ABI without consuming a failure
+// point. Provide only the requested alignment for byte ranges.
+typedef struct {
+    _Alignas(64) unsigned char bytes[1024];
+    size_t used;
+} TextArena;
+
+static void *allocate_text(void *ctx, size_t bytes, size_t alignment) {
+    TextArena *arena = ctx;
+    assert(alignment && !(alignment & (alignment - 1)) && alignment <= 64);
+    size_t at = (arena->used + alignment - 1) & ~(alignment - 1);
+    if (alignment < 8 && !(at % 8)) at += alignment;
+    assert(at <= sizeof(arena->bytes) && bytes <= sizeof(arena->bytes) - at);
+    arena->used = at + bytes;
+    return arena->bytes + at;
+}
+
+static void text_copy_failure(int binary) {
+    TextArena arena = {0};
+    NxRegion region = {.context = &arena, .allocate = allocate_text};
+    Text items[] = {{"1", 1}, {"二", 3}, {"", 0}, {"4", 1}, {"5", 1},
+                    {"6", 1}, {"7", 1}, {"8", 1}, {"9", 1}};
+    if (binary) {
+        items[0] = (Text){"A\0B", 3};
+        items[3] = (Text){"\0", 1};
+        items[8] = (Text){"AA\0", 3};
+    }
+    void *src = naxus_list_string_in(&region, 9, 0, 0);
+    assert(src);
+    for (int i = 0; i < 9; ++i) assert(naxus_list_string_push(src, &items[i]));
+    assert(!live);
+    // Inspect the allocation counter outside the signal handler.
+    if (sigsetjmp(copy_abort, 1)) _Exit(live ? 73 : 72);
+    if (signal(SIGABRT, copy_failed) == SIG_ERR) _Exit(2);
+    void *dup = naxus_list_string_clone(src, NULL);
+    assert(dup && naxus_list_string_len(dup) == 9);
+    naxus_list_string_free(src);
+    memset(arena.bytes, 0xa5, arena.used);
+    for (int i = 0; i < 9; ++i) check_entry(dup, i, items[i].data, items[i].size);
+    naxus_list_string_free(dup);
+    _Exit(live ? 73 : 0);
+}
 #endif
 
 int main(int argc, char **argv) {
@@ -681,17 +871,8 @@ int main(int argc, char **argv) {
         drop[kind](dup);
         _Exit(live ? 73 : 0);
     }
-    if (argc == 2 && !strcmp(argv[1], "text-failure")) {
-        char *items[] = {"1", "二", "", "4", "5", "6", "7", "8", "9"};
-        Rows src = {.items = items, .length = 9, .capacity = 9};
-        // Inspect the allocation counter outside the signal handler.
-        if (sigsetjmp(copy_abort, 1)) _Exit(live ? 73 : 72);
-        if (signal(SIGABRT, copy_failed) == SIG_ERR) return 2;
-        void *dup = naxus_list_string_clone(&src, NULL);
-        assert(dup && naxus_list_string_len(dup) == 9);
-        naxus_list_string_free(dup);
-        _Exit(live ? 73 : 0);
-    }
+    if (argc == 2 && !strcmp(argv[1], "text-failure")) text_copy_failure(0);
+    if (argc == 2 && !strcmp(argv[1], "binary-failure")) text_copy_failure(1);
     if (argc == 2 && !strcmp(argv[1], "clone-failure")) {
         int value = 9;
         void *items[] = {&value};
@@ -705,6 +886,9 @@ int main(int argc, char **argv) {
     if (argc == 2 && !strcmp(argv[1], "scan")) {
         scan();
         clone_boundaries();
+        clone_live_prefixes();
+        byte_strings(0);
+        byte_strings(1);
         relocate();
         return 0;
     }

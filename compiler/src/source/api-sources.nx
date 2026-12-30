@@ -77,7 +77,15 @@ class ApiSources {
   }
 
   root(g: SourceGraph, options: List<string>): string {
-    return this.config.get(options, "/root", this.paths.parent(g.path(0)));
+    let path = g.path(0);
+    let directory = this.paths.parent(path);
+    let root = this.config.get(options, "/root", directory);
+    if (root == directory) { return root; }
+    // An explicit entry can inherit dependency resolution from an enclosing
+    // manifest without owning all its sources (e.g. sibling examples).
+    // Only the package entry can discover controllers outside its directory.
+    if (this.config.entry(root, options) == path) { return root; }
+    return directory;
   }
 
   controller(g: SourceGraph, file: int, base: string): int {

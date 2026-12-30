@@ -26,9 +26,38 @@ class StringSearch {
     return true;
   }
 
+  // Equal trailing bytes are conclusive only back to a scalar boundary.
+  // A continuation byte by itself may belong to an earlier lead byte in
+  // just one of the two inputs. Leave both positions unchanged in that case.
+  commonTail(text: string, i: i64, key: string, j: i64): i64 {
+    for (let width: i64 = 2; width <= 4; width = width + 1) {
+      let b = nx_text_byte_at(key, j - width);
+      if (b < 0) { return 0; }
+      if (nx_text_byte_at(text, i - width) != b) { return 0; }
+      if ((b & 192) != 128) { return width; }
+    }
+    return 0;
+  }
+
   ends(text: string, key: string): boolean {
+    if (nx_text_size(key) == 0) { return true; }
     let i = nx_text_size(text);
+    if (i == 0) { return false; }
     let j = nx_text_size(key);
+    // Keep the first mismatch and one-byte match out of the scalar loop.
+    let finalByte = nx_text_byte_at(key, j - 1);
+    if (finalByte < 128) {
+      if (nx_text_byte_at(text, i - 1) != finalByte) { return false; }
+      if (j == 1) { return true; }
+      let previousByte = nx_text_byte_at(key, j - 2);
+      if (previousByte < 128) {
+        if (previousByte != nx_text_byte_at(text, i - 2)) { return false; }
+        i = i - 1;
+        j = j - 1;
+      }
+      i = i - 1;
+      j = j - 1;
+    }
     for (; j > 0; ) {
       if (i == 0) { return false; }
       let last = nx_text_byte_at(key, j - 1);
@@ -36,12 +65,35 @@ class StringSearch {
         if (last != nx_text_byte_at(text, i - 1)) { return false; }
         i = i - 1;
         j = j - 1;
+        if (j == 0) { return true; }
+        // A second ASCII byte is also a complete scalar. If it is
+        // missing in text the checked byte read returns -1.
+        let next = nx_text_byte_at(key, j - 1);
+        if (next < 128) {
+          if (next != nx_text_byte_at(text, i - 1)) { return false; }
+          i = i - 1;
+          j = j - 1;
+        }
       } else {
-        let a = this.scalar.previous(text, i);
-        let b = this.scalar.previous(key, j);
-        if (a / 8 != b / 8) { return false; }
-        i = i - i64(a % 8);
-        j = j - i64(b % 8);
+        let tail = nx_text_byte_at(text, i - 1);
+        if (tail < 128) { return false; }
+        let width: i64 = 0;
+        if (last == tail) {
+          if (last >= 192) { width = 1; }
+          else { width = this.commonTail(text, i, key, j); }
+        }
+        if (width > 0) {
+          i = i - width;
+          j = j - width;
+        } else {
+          // A valid scalar other than U+FFFD has only one encoding.
+          let a = this.scalar.replacementWidth(text, i, tail);
+          if (a == 0) { return false; }
+          let b = this.scalar.replacementWidth(key, j, last);
+          if (b == 0) { return false; }
+          i = i - a;
+          j = j - b;
+        }
       }
     }
     return true;

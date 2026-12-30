@@ -29,24 +29,22 @@ class StringScalar {
     return (((a - 240) * 4096 + tail) * 64 + d - 128) * 8 + 4;
   }
 
-  // A truncated candidate that spans the old boundary cannot be its
-  // predecessor. The last byte then represents one replacement scalar.
-  previous(text: string, end: i64): int {
-    if (end <= 0) { return -1; }
-    let offset = end - 1;
-    let more = true;
-    for (; more; ) {
-      more = false;
-      if (offset > 0) {
-        if (end - offset < 4) {
-          let b = nx_text_byte_at(text, offset);
-          if (b >= 128) { if (b < 192) { offset = offset - 1; more = true; } }
-        }
+  // Distinct encodings can compare equal only for U+FFFD. Return 1 for
+  // a malformed byte, 3 for EF BF BD and 0 for any other scalar. The
+  // caller supplies the last non-ASCII byte at a scalar boundary.
+  replacementWidth(text: string, end: i64, last: int): i64 {
+    if (last >= 192) { return 1; }
+    for (let width: i64 = 2; width <= 4; width = width + 1) {
+      let offset = end - width;
+      let head = nx_text_byte_at(text, offset);
+      if (head < 128) { return 1; }
+      if (head >= 192) {
+        let token = this.read(text, offset);
+        if (i64(token & 7) != width) { return 1; }
+        if (token == 65533 * 8 + 3) { return 3; }
+        return 0;
       }
     }
-    let token = this.read(text, offset);
-    if (token < 0) { return -1; }
-    if (offset + i64(token % 8) != end) { return 65533 * 8 + 1; }
-    return token;
+    return 1;
   }
 }

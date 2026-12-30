@@ -17,7 +17,8 @@ def check(sdk, work):
     ir = probe.read_text()
     methods = re.findall(r'define internal \w+ @(String(?:Scalar|Search|Positions)\.[^(]+)\((.*?)(?=define |$)', ir, re.S)
     assert {method.split("$")[0] for method, _ in methods} == {
-        "StringScalar.read", "StringScalar.previous", "StringSearch.equal", "StringSearch.ends",
+        "StringScalar.read", "StringScalar.replacementWidth", "StringSearch.equal", "StringSearch.ends",
+        "StringSearch.commonTail",
         "StringSearch.matches", "StringSearch.index", "StringPositions.advance", "StringPositions.length", "StringPositions.seek", "StringPositions.resume",
         "StringPositions.point", "StringPositions.asciiWidth", "StringPositions.sliceSize", "StringPositions.slicePlan",
     }

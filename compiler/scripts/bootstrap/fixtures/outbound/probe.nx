@@ -1,4 +1,4 @@
-import { SignInHttps, FormField, PublicJson } from '@naxus/http/outbound';
+import { SignInHttps, FormField, PublicJson } from '@naxus/http-client';
 
 class Probe {
   result(status: int, body: string, error: string): string {

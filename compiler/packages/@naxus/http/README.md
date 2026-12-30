@@ -17,4 +17,4 @@
 
 ## 要求中の外向き通信
 
-開発 SDK では `@naxus/http/outbound` から `SignInHttps`、`FormField`、`JsonReply`、`PublicJson` を読み込めます。認証用の固定先には `SignInHttps` の `postForm` または `getJson` を使用します。呼び出し元でエラーを確認し、本文や認証情報をログに残さないでください。[利用例と制限](https://github.com/naxus-lang/naxus-docs/blob/main/packages/http.md#認証先への-https-送信)と[隔離試験](../../../scripts/bootstrap/test-outbound.py)を参照してください。
+開発 SDK では `@naxus/http-client` から `SignInHttps`、`FormField`、`JsonReply`、`PublicJson` を読み込めます。認証用の固定先には `SignInHttps` の `postForm` または `getJson` を使用します。呼び出し元でエラーを確認し、本文や認証情報をログに残さないでください。[利用例と制限](https://github.com/naxus-lang/naxus-docs/blob/main/packages/http.md#認証先への-https-送信)と[隔離試験](../../../scripts/bootstrap/test-outbound.py)を参照してください。

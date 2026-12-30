@@ -1,6 +1,6 @@
 import { JsonReply } from './json-reply.nx';
 import { JsonExchange } from './json-exchange.nx';
-import { nx_web_now } from './request-io.nx';
+import { nx_web_now } from '@naxus/http/request-io';
 import { nx_sys_lines_crlf } from '@naxus/io/io-ffi';
 
 // A public read has no request headers, credentials or upload argument.

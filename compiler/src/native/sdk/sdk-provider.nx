@@ -13,7 +13,7 @@ class SdkProvider {
   dependency(kind: string, name: string, pending: List<string>, plan: NativePlan): boolean {
     if (kind == "library") {
       if (this.names.libraryName(name) == false) { return false; }
-      plan.add(NativeInputKind.Library, "-l" + name);
+      plan.add(NativeInputKind.Library, name);
       return true;
     }
     if (kind != "depend") { return false; }

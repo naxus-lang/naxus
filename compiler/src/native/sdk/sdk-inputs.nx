@@ -127,25 +127,34 @@ class SdkInputs {
       plan.add(NativeInputKind.Source, runtime + "http.c");
       plan.add(NativeInputKind.Source, runtime + "service_http.c");
     }
-    if (web) {
-      let streams = new List<string> {};
-      if (use.has(NativeFeature.ServerTls)) {
-        plan.add(NativeInputKind.Flag, "-DNX_WEB_TLS");
-        streams.add("web_tls");
-      } else {
-        plan.add(NativeInputKind.Source, runtime + "web.c");
+    // Keep a single work list even when a stream and a codec share a
+    // transitive provider. SdkProvider visits each contract once.
+    if (this.either(web, io)) {
+      let contracts = new List<string> {};
+      if (web) {
+        if (use.has(NativeFeature.ServerTls)) {
+          plan.add(NativeInputKind.Flag, "-DNX_WEB_TLS");
+          contracts.add("web_tls");
+        } else {
+          plan.add(NativeInputKind.Source, runtime + "web.c");
+        }
+        plan.add(NativeInputKind.Source, runtime + "service_web.c");
+        plan.add(NativeInputKind.Flag, "-DNX_WEB");
+        if (use.has(NativeFeature.Sse)) { contracts.add("sse"); }
+        if (use.has(NativeFeature.StreamQueue)) { contracts.add("stream_queue"); }
+        if (use.has(NativeFeature.WebSocket)) { contracts.add("ws"); }
+        if (use.has(NativeFeature.WebSocketBinary)) { contracts.add("ws_binary"); }
       }
-      plan.add(NativeInputKind.Source, runtime + "service_web.c");
-      plan.add(NativeInputKind.Flag, "-DNX_WEB");
-      if (use.has(NativeFeature.Sse)) { streams.add("sse"); }
-      if (use.has(NativeFeature.StreamQueue)) { streams.add("stream_queue"); }
-      if (use.has(NativeFeature.WebSocket)) { streams.add("ws"); }
-      if (use.has(NativeFeature.WebSocketBinary)) { streams.add("ws_binary"); }
-      if (this.provider.select(root, streams, plan) == false) { return false; }
+      if (io) {
+        if (use.has(NativeFeature.Utf16Le)) { contracts.add("utf16le"); }
+        if (use.has(NativeFeature.Utf16Be)) { contracts.add("utf16be"); }
+        if (use.has(NativeFeature.Cp932)) { contracts.add("cp932"); }
+      }
+      if (this.provider.select(root, contracts, plan) == false) { return false; }
     }
     if (this.either(use.has(NativeFeature.Settings), use.has(NativeFeature.Database))) {
       plan.add(NativeInputKind.Source, runtime + "service_pg.c");
-      plan.add(NativeInputKind.Library, "-lpq");
+      plan.add(NativeInputKind.Library, "pq");
     }
     if (use.has(NativeFeature.Database)) {
       plan.add(NativeInputKind.Source, root + "/packages/@naxus/orm/async/pool.c");
@@ -153,13 +162,6 @@ class SdkInputs {
     }
     if (use.has(NativeFeature.Files)) { plan.add(NativeInputKind.Source, runtime + "service_io.c"); }
     if (use.has(NativeFeature.Desktop)) { this.desktop(root, level, plan); }
-    if (io) {
-      let codecs = new List<string> {};
-      if (use.has(NativeFeature.Utf16Le)) { codecs.add("utf16le"); }
-      if (use.has(NativeFeature.Utf16Be)) { codecs.add("utf16be"); }
-      if (use.has(NativeFeature.Cp932)) { codecs.add("cp932"); }
-      if (this.provider.select(root, codecs, plan) == false) { return false; }
-    }
     return true;
   }
 }

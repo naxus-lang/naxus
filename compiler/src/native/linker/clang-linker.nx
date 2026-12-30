@@ -2,13 +2,12 @@ import { NativePlan } from './native-plan.nx';
 import { NativeInputKind } from './native-input-kind.nx';
 import { Jobs } from '@naxus/process/jobs';
 import { Environment } from '@naxus/process/environment';
-import { SdkLibraries } from '../sdk/sdk-libraries.nx';
 import { StandardStreams } from '@naxus/io/standard-streams';
 import { Numbers } from 'tooling';
 import { LlvmBackend } from '../llvm/llvm-backend.nx';
 
 class ClangLinker {
-  constructor(private jobs: Jobs, private env: Environment, private libraries: SdkLibraries,
+  constructor(private jobs: Jobs, private env: Environment,
               private streams: StandardStreams, private numbers: Numbers, private llvm: LlvmBackend) {}
 
   check(sdk: string): int {
@@ -28,7 +27,7 @@ class ClangLinker {
     return false;
   }
 
-  link(sdk: string, objectPath: string, dir: string, level: int, plan: NativePlan): int {
+  link(objectPath: string, dir: string, level: int, plan: NativePlan): int {
     if (level < 0) { return 1; }
     if (level > 3) { return 1; }
     if (objectPath.startsWith("/") == false) { return 1; }
@@ -40,19 +39,18 @@ class ClangLinker {
     if (level >= 2) { args.add("-Wl,-dead_strip"); }
     args.add(objectPath);
     for (let i = 0; i < plan.count(); i = i + 1) {
-      let value = plan.item(i).value;
+      let item = plan.item(i);
       if (args.length() > 58) { return 1; }
-      if (plan.item(i).kind == NativeInputKind.Library) {
-        if (value.startsWith("-l") == false) { return 1; }
-        let name = value.substring(2, value.length());
-        if (this.libraries.find(sdk, args, name) == false) {
-          console.log("native link failed, requested library", name);
-          return 1;
+      if (item.kind == NativeInputKind.Library) {
+        if (item.search != "") {
+          args.add("-I" + item.search + "/include");
+          args.add("-L" + item.search + "/lib");
         }
+        args.add("-l" + item.value);
       } else {
-        if (this.supported(value) == false) { return 1; }
+        if (this.supported(item.value) == false) { return 1; }
+        args.add(item.value);
       }
-      args.add(value);
     }
     args.add("-o");
     args.add(dir + "/naxus");
@@ -66,7 +64,7 @@ class ClangLinker {
       for (let j = 0; j < plan.count(); j = j + 1) {
         let item = plan.item(j);
         if (item.kind == NativeInputKind.Library) {
-          console.log("native link failed, requested library", item.value.substring(2, item.value.length()));
+          console.log("native link failed, requested library", item.value);
         }
       }
     }

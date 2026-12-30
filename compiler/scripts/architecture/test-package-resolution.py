@@ -21,6 +21,8 @@ PLAN = "compiler/src/native/linker/native-plan.nx"
 SELECT = "compiler/src/native/linker/native-selection.nx"
 REACH = "compiler/src/native/linker/native-reachability.nx"
 RUNTIME = "compiler/src/native/sdk/sdk-inputs.nx"
+LIBRARIES = "compiler/src/native/sdk/sdk-libraries.nx"
+PROVIDER = "compiler/src/native/sdk/sdk-provider.nx"
 PROJECT = "compiler/src/driver/project-build.nx"
 CACHE = "compiler/src/driver/native-cache.nx"
 DRIVER = "compiler/src/driver/compiler-driver.nx"
@@ -42,14 +44,15 @@ def violations(path, source):
                 yield "reverse import"
         if path.startswith("tools/pm/") and RECEIPT.search(source):
             yield "PM receipt interpretation"
-    if path in NATIVE_FILES or path.startswith(("compiler/src/native/", JS_DIR)):
+    if path.startswith(("compiler/src/driver/", "compiler/src/native/", JS_DIR)):
         if RECEIPT.search(source) or re.search(r"""['"](?:compiled/|/receipt/|/unit/|/recorded-link/)""", source):
             yield "raw package data"
     if path in (NATIVE, MODULE, SELECT, JS, JS_SELECTION):
         if "List<ResolvedDependency>" not in source or "List<ResolvedEdge>" not in source:
             yield "untyped handoff"
     if path in (NATIVE, MODULE):
-        if source.count(".selection.collect(") != 1 or source.count(".snapshot(") != 1:
+        if (source.count(".selection.collect(") != 1 or source.count(".snapshot(") != 1 or
+                source.count("new NativeUsage") != 1):
             yield "extract once"
     if path == NATIVE:
         order = [source.find(call) for call in (".snapshot(", ".compatibleSdk(", ".selection.collect(",
@@ -71,6 +74,21 @@ def violations(path, source):
     if path in (LINKER, CACHE, RUNTIME):
         if "plan: NativePlan" not in source:
             yield "untyped plan"
+    if path in (LINKER, CACHE) and re.search(r"Sdk(?:Inputs|Provider|Libraries)|NativeUsage|NativeSelection|naxus_libraries\.txt", source):
+        yield "late SDK selection"
+    if path == LINKER and ("item.search" not in source or 'args.add("-l" + item.value)' not in source or "link(sdk:" in source):
+        yield "unresolved library"
+    if path in (PROVIDER, NATIVE, RUNTIME, LIBRARIES) and re.search(r'"-l(?:\w+)?"', source):
+        yield "premature linker argument"
+    if path == LIBRARIES:
+        if source.count(".readText(") != 1 or "plan.search(" not in source:
+            yield "library resolution"
+    if path == RUNTIME and (source.count(".provider.select(") != 1 or
+                            ".provider.select(root, contracts, plan)" not in source):
+        yield "separate provider closures"
+    if path == NATIVE:
+        if source.count(".libraries.resolve(") != 1 or ".libraries.resolve(" in source.split("  linked(")[-1]:
+            yield "unresolved library"
     if path == PROJECT:
         if (source.count(".native.inputs(") != 1 or
                 not all(re.search(r"\." + call + r"\([^;]+, plan\)", source)
@@ -78,11 +96,17 @@ def violations(path, source):
             yield "shared plan"
     if path == DRIVER and source.index(".reachability.prepare(") > source.index(".projects.build("):
         yield "late reachability"
-    if path in (NATIVE, MODULE, PROJECT, DRIVER) or path.startswith("compiler/src/native/"):
+    if path.startswith(("compiler/src/driver/", "compiler/src/native/")):
+        if path not in (NATIVE, MODULE, SELECT) and re.search(r"\b(?:import\s*\{[^}]*NativeSelection|new\s+NativeUsage)\b", source):
+            yield "extra extraction path"
         if path not in (REACH, SELECT) and (re.search(r"""['"](?:library:|link-source:|invoke:|borrow:)""", source)
                                             or "targets.symbol(" in source):
             yield "duplicate instruction reader"
     if path.startswith(JS_DIR):
+        if path not in (JS, JS_SELECTION) and re.search(r"\bJsSelection\b|\.selection\s*\.\s*(?:collect|declarations)\s*\(", source):
+            yield "JS repeated extraction"
+        if path in (JS_BUILD, JS_EMIT) and re.search(r"\blinks\s*\.\s*(?:need|accept|select)\s*\(|\bJsInputs\b", source):
+            yield "JS plan recomputed"
         if re.search(r"ClangLinker|NativePlan|NativeSelection|\.nxi\.o|\.needs(?:List|Map|Json)|/native-library/", source):
             yield "JS resolution"
         if path != JS_INPUTS and re.search(r"\.readText\(|/runtime/js/|\.mjs[\x22\x27]", source):
@@ -115,8 +139,9 @@ sources = {path: (ROOT / path).read_text() for path in (*NATIVE_FILES, JS)}
 for file in (ROOT / JS_DIR).glob("*.nx"):
     if not file.name.endswith(".test.nx"):
         sources[file.relative_to(ROOT).as_posix()] = file.read_text()
-for file in (ROOT / "compiler/src/native").rglob("*.nx"):
-    sources[file.relative_to(ROOT).as_posix()] = file.read_text()
+for folder in ("compiler/src/native", "compiler/src/driver"):
+    for file in (ROOT / folder).rglob("*.nx"):
+        sources[file.relative_to(ROOT).as_posix()] = file.read_text()
 for package in ("tooling", "tools/pm"):
     for file in [ROOT / package / "naxus.toml", *(ROOT / package / "src").rglob("*.nx")]:
         sources[file.relative_to(ROOT).as_posix()] = file.read_text()
@@ -137,12 +162,21 @@ for path, change, expected in [
     (LINKER, 'let receipt = this.store.linkEdges(api);', "raw package data"),
     (LINKER, 'if (values[i].op.startsWith("library:")) {}', "reinterpreted input"),
     (CACHE, 'let name = values[i].op;', "reinterpreted input"),
+    (CACHE, 'private libraries: SdkLibraries', "late SDK selection"),
+    (LINKER, 'private libraries: SdkLibraries', "late SDK selection"),
+    (PROVIDER, 'plan.add(NativeInputKind.Library, "-l" + name);', "premature linker argument"),
+    (PROJECT, "import { NativeSelection } from '../native/linker/native-selection.nx';", "extra extraction path"),
+    ("compiler/src/driver/test-build.nx", 'let usage = new NativeUsage {};', "extra extraction path"),
+    (RUNTIME, 'this.provider.select(root, more, plan);', "separate provider closures"),
+    (LIBRARIES, 'this.files.readText(path);', "library resolution"),
     (RUNTIME, 'let calls = new List<CheckedValue> {};', "reinterpreted input"),
     (MODULE, 'if (op.startsWith("library:")) {}', "duplicate instruction reader"),
     (NATIVE, 'this.selection.collect(values, options, dependencies, usage);', "extract once"),
     (PROJECT, 'this.native.inputs(sdk, level, values, options, desktop, plan);', "shared plan"),
     (JS_BUILD, 'let objectPath = item.definition + ".nxi.o";', "JS resolution"),
     (JS_EMIT, 'this.files.readText(path);', "JS SDK input outside selection"),
+    (JS_EMIT, 'this.selection.collect(links, values, i, kind, owner);', "JS repeated extraction"),
+    (JS_BUILD, 'links.need("scalar-count", site);', "JS plan recomputed"),
     (JS_SELECTION, 'this.imports.owner(path, options);', "JS reinterpreted package"),
     (JS_SELECTION, 'if (name == "nxHttpWrite") {}', "JS binding policy"),
     (JS_SELECTION, 'links.need("nxBlocks", i);', "JS binding policy"),
@@ -153,6 +187,9 @@ for path, change, expected in [
     assert expected in violations(path, sources[path] + "\n" + change), (path, expected)
     print("rejected", path, expected)
 for path, name, expected in [(NATIVE, ".compatibleSdk(", "SDK before selection"),
+                             (NATIVE, ".libraries.resolve(", "unresolved library"),
+                             (LINKER, "item.search", "unresolved library"),
+                             (LIBRARIES, "plan.search(", "library resolution"),
                              (LINKER, "plan: NativePlan", "untyped plan"),
                              (MODULE, ".reachability.prune(", "module roots"),
                              (SELECT, "edge.recordedLink", "object closure"),
@@ -177,7 +214,7 @@ def stream_violations(path, source):
         if path == RUNTIME:
             for feature, contract in (("Sse", "sse"), ("StreamQueue", "stream_queue"),
                                       ("WebSocket", "ws"), ("WebSocketBinary", "ws_binary")):
-                condition = rf'if\s*\(use\.has\(NativeFeature\.{feature}\)\)\s*{{\s*streams\.add\("{contract}"\);\s*}}'
+                condition = rf'if\s*\(use\.has\(NativeFeature\.{feature}\)\)\s*{{\s*contracts\.add\("{contract}"\);\s*}}'
                 if not re.search(condition, source) or source.count(f'"{contract}"') != 1:
                     yield "coupled stream requirements"
     elif re.search(r'openssl/|\b(?:EVP_|SHA1\b|CC_SHA)|-lcrypto|digest_openssl', source, re.I):
@@ -323,7 +360,7 @@ def codec_violations(path, source):
     if path == RUNTIME:
         for feature in ("Utf16Le", "Utf16Be", "Cp932"):
             contract = f'"{feature.lower()}"'
-            condition = rf'if\s*\(use\.has\(NativeFeature\.{feature}\)\)\s*{{\s*codecs\.add\({contract}\);\s*}}'
+            condition = rf'if\s*\(use\.has\(NativeFeature\.{feature}\)\)\s*{{\s*contracts\.add\({contract}\);\s*}}'
             if not re.search(condition, source) or source.count(contract) != 1:
                 yield "coupled codec requirements"
 

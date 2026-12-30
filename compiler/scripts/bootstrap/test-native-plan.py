@@ -60,6 +60,24 @@ def cache(sdk, app, profile, flags):
         print(profile, "host toolchain disables executable reuse")
         return
     reuse(True)
+    # Tracing would disable executable reuse. Exercise the real hit path:
+    # a cached program is never authority to skip full dependency checks.
+    record = app / ".naxus/cache/self" / ("native-" + profile)
+    lock = app / "naxus.lock"
+    saved = exe.stat().st_ino, exe.read_bytes(), record.read_bytes(), lock.read_bytes()
+    for name in ("@team/leaf", "leaf"):
+        obj = app / ".naxus/packages" / name / "1.0.0/leaf.nxi.o"
+        held = obj.rename(obj.with_suffix(".held"))
+        try:
+            failed = subprocess.run([sdk / "bin/naxus", "build", *flags, "--explain-cache"],
+                                    cwd=app, text=True, env=env, timeout=60, capture_output=True)
+            assert failed.returncode == 1 and "NX2613" in failed.stdout + failed.stderr, failed
+            assert "executable cache hit" not in failed.stdout, failed
+            assert saved == (exe.stat().st_ino, exe.read_bytes(), record.read_bytes(), lock.read_bytes())
+        finally:
+            held.rename(obj)
+        reuse(True)
+    print(profile, "warm cache rejected missing unused and used dependencies, prior result reusable after recovery")
     suffix, other = ("_debug.a", ".a") if not flags else (".a", "_debug.a")
     for group, hit in (("tasks", True), ("core", False)):
         archive = sdk / "lib" / ("libnaxus_" + group + suffix)

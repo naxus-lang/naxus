@@ -12,12 +12,13 @@ import { NativeNeed } from './linker/native-need.nx';
 import { NativeUsage } from './linker/native-usage.nx';
 import { NativeSelection } from './linker/native-selection.nx';
 import { SdkInputs } from './sdk/sdk-inputs.nx';
+import { SdkLibraries } from './sdk/sdk-libraries.nx';
 import { SdkResolver } from './sdk/sdk-resolver.nx';
 
 class NativeBuild {
   constructor(private store: PackageStore, private files: Files, private paths: Path, private sdkResolver: SdkResolver,
               private llvm: LlvmBackend, private linker: ClangLinker, private selection: NativeSelection,
-              private runtime: SdkInputs, private info: FileInfo) {}
+              private runtime: SdkInputs, private libraries: SdkLibraries, private info: FileInfo) {}
 
   build(sdk: string, destination: string, level: int, ir: string, values: List<CheckedValue>, options: List<string>, desktop: boolean): int {
     this.files.createDirectory(destination);
@@ -46,7 +47,7 @@ class NativeBuild {
     if (this.selection.objects(usage, dependencies, edges, objects) == false) { return ""; }
     if (this.runtime.select(root, level, usage, plan) == false) { return ""; }
     for (let i = 0; i < objects.length(); i = i + 1) { plan.add(NativeInputKind.Object, objects[i]); }
-    for (let j = 0; j < usage.count(); j = j + 1) { plan.add(NativeInputKind.Library, "-l" + usage.name(j)); }
+    for (let j = 0; j < usage.count(); j = j + 1) { plan.add(NativeInputKind.Library, usage.name(j)); }
     if (desktop) { this.runtime.desktop(root, level, plan); }
     for (let k = 0; k < plan.count(); k = k + 1) {
       let arg = plan.item(k).value;
@@ -54,6 +55,7 @@ class NativeBuild {
         if (this.info.pointsToFile(arg) == false) { console.log("missing native input", arg); return ""; }
       }
     }
+    if (this.libraries.resolve(root, plan) == false) { return ""; }
     return root;
   }
 
@@ -65,6 +67,6 @@ class NativeBuild {
     this.files.writeText(input, ir);
     let status = this.llvm.emit(root, input, objectPath, level);
     if (status != 0) { return status; }
-    return this.linker.link(root, objectPath, dir, level, plan);
+    return this.linker.link(objectPath, dir, level, plan);
   }
 }

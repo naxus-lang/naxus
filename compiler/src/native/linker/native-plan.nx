@@ -1,8 +1,8 @@
 import { NativeInput } from './native-input.nx';
 import { NativeInputKind } from './native-input-kind.nx';
 
-// Ordered inputs shared by executable reuse and the actual link. Only
-// the bridge adapter serializes this list. Preserve explicit --link order.
+// Ordered inputs shared by executable reuse and the actual link.
+// Preserve explicit --link order.
 object NativePlan {
   private items: List<NativeInput>;
 
@@ -13,7 +13,19 @@ object NativePlan {
         if (this.items[i].value == value) { seen = true; }
       }
     }
-    if (seen == false) { this.items.add(new NativeInput { kind: kind, value: value }); }
+    if (seen == false) { this.items.add(new NativeInput { kind: kind, value: value, search: "" }); }
+  }
+
+  // Keep a shared search root immediately before its first library.
+  search(index: int, root: string): void {
+    let seen = false;
+    for (let i = 0; i < index; i = i + 1) {
+      if (this.items[i].search == root) { seen = true; }
+    }
+    if (seen == false) {
+      let value = this.items[index].value;
+      this.items[index] = new NativeInput { kind: NativeInputKind.Library, value: value, search: root };
+    }
   }
 
   extra(paths: string): void {

@@ -52,7 +52,7 @@ def check_source(path, text, packages=()):
 def sources(folder, prefix):
     packages = {p.name for p in (folder.parent / "packages/@naxus").glob("*") if p.is_dir()}
     for source in folder.rglob("*"):
-        if source.suffix in (".nx", ".c", ".h", ".m", ".inc", ".S", ".mjs", ".toml",
+        if source.suffix in (".nx", ".c", ".h", ".m", ".inc", ".S", ".ll", ".mjs", ".toml",
                              ".in", ".txt", ".types") and source.is_file():
             check_source(Path(prefix) / source.relative_to(folder), source.read_text(), packages)
 
@@ -74,6 +74,7 @@ def mutations():
         ("src/test.nx", "import { f } from './native/bootstrap-ffi.nx';"),
         ("packages/io/test.nx", "import { PackageStore } from 'tooling';"),
         ("standard/test.nx", "import { Store } from '@naxus/tooling';"),
+        ("standard/abi.ll", "declare i64 @nx_bootstrap_fs(ptr, ptr, ptr, i64)"),
         ("packages/io/test.nx", "import * from '../../tools/dev/src';"),
         ("standard/test.nx", "import { X } from '../tools/dev/src/x.nx';"),
         ("packages/io/naxus.toml", 'tools="workspace:tooling"'),
@@ -108,9 +109,10 @@ def check(root, sdk):
         sources(sdk / name, name)
     # These assemble both development and distribution SDKs. seed.py is a
     # separate, pinned input used only to produce the transitional compiler.
-    for script in ("compiler/scripts/bootstrap/build-workspace.py", "compiler/scripts/bootstrap/test-sdk.py",
-                   ".github/scripts/release/package-mise.py"):
-        text = (root / script).read_text()
+    build = root / "compiler/scripts/bootstrap"
+    for script in (build / "build-workspace.py", build / "test-sdk.py", *build.glob("*_member.py"),
+                   root / ".github/scripts/release/package-mise.py"):
+        text = script.read_text()
         assert not BRIDGE.search(text) and not any(name in text for name in RETIRED), script
     for base in (root / "compiler", sdk):
         for unit in ("batch", "words", "verified", "jobs", "clock", "metadata", "streams",

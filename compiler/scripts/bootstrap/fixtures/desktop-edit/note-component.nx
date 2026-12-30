@@ -1,0 +1,23 @@
+import { Transfer } from './transfer.nx';
+import { nx_io_open_text } from '@naxus/io/io-ffi';
+
+@Component({
+  selector: "app-note",
+  templateUrl: "./note.html",
+  styleUrl: "./note.css"
+})
+class NoteComponent {
+  body: string = "";
+  edits: int = 0;
+
+  onInit(): void {
+    let input = new Transfer { handle: nx_io_open_text("documents/kyoto.txt", 0) };
+    let text = input.read();
+    if (input.finishRead() == 0) { this.body = text; }
+  }
+
+  edit(text: string): void {
+    this.body = text;
+    this.edits = this.edits + 1;
+  }
+}

@@ -33,6 +33,7 @@ object TemplateTree {
       if (name == "ul") { return UiRole.List; }
       if (name == "ol") { return UiRole.List; }
       if (name == "li") { return UiRole.Item; }
+      if (name == "textarea") { return UiRole.TextInput; }
       if (name == "input") {
         let k = this.attribute(i, "fixed", "type");
         if (k < 0) { return UiRole.TextInput; }
@@ -49,7 +50,7 @@ object TemplateTree {
     }
     if (kind == "event") {
       if (name == "valueChange") { return UiRole.Commit; }
-      if (tag == "input") { if (name == "input") { return UiRole.Edit; } }
+      if ("|input|textarea|".contains("|" + tag + "|")) { if (name == "input") { return UiRole.Edit; } }
       if (tag == "button") { if (name == "click") { return UiRole.Activate; } }
     }
     if (kind == "property") { if (name == "value") { return UiRole.WriteValue; } }

@@ -303,6 +303,21 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
 - (void)send:(int)event part:(NXPart *)part value:(id)value;
 @end
 
+@interface NXTextArea : NXMultilineInput
+@property(weak) NXPart *part;
+@end
+@implementation NXTextArea
+- (NSRect)accessibilityFrame { return accessibleRect(self, self.part); }
+- (NSSize)fittingSize {
+  NSSize size = super.fittingSize;
+  return NSMakeSize(size.width, size.height * 4);
+}
+- (void)disconnectInput {
+  self.part = nil;
+  [super disconnectInput];
+}
+@end
+
 @interface NXLineInput : NXEditorControl
 @property(weak) NXPart *part;
 @end
@@ -506,6 +521,15 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
 }
 - (NSControl *)make:(NXPart *)p {
   if (p.kind == 4) {
+    if (p.editorSlot) {
+      NXTextArea *area = [NXTextArea new];
+      if (!area)
+        [NSException raise:NSInternalInconsistencyException format:@"Cannot create text area"];
+      area.part = p;
+      area.target = self;
+      area.action = @selector(changed:);
+      return area;
+    }
     if (self.canvas.stage == 4) {
       NXLineInput *field = [NXLineInput new];
       if (field) {
@@ -799,7 +823,7 @@ void ui_window(const char *packageName, const NaxusString *title, _Bool named,
     [self.window toggleFullScreen:nil];
 #endif
   // AppKit does not automatically enter a custom field in a background window.
-  if ([self.window.initialFirstResponder isKindOfClass:NXLineInput.class])
+  if ([self.window.initialFirstResponder isKindOfClass:NXEditorControl.class])
     [self.window makeFirstResponder:self.window.initialFirstResponder];
 }
 @end

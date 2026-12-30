@@ -41,6 +41,7 @@ class DesktopViews {
     let text = "null";
     let attr = "null";
     let event = "0";
+    let binding = -1;
     for (let j = i + 1; j < i - n.index + n.after; j = j + 1) {
       let u = p.node(j);
       if (u.file == n.file) {
@@ -57,6 +58,7 @@ class DesktopViews {
           }
           if ("|value|attribute|".contains("|" + action + "|")) {
             let slot = steps[j].slot;
+            if (u.role == UiRole.WriteValue) { binding = slot; }
             code = code + part + " = call ptr @ui_get(ptr %c, i32 " + this.sym.id(slot) + ") ";
             if (action == "attribute") { attr = part; } else { append = true; }
           }
@@ -68,7 +70,13 @@ class DesktopViews {
         }
       }
     }
-    return code + "call void @ui_element(ptr %c, i32 %owner, i32 " + id + ", i32 " + this.parentId(p, i) + ", i32 " + this.sym.id(kind) + ", ptr " + text + ", ptr " + attr + ", i32 " + event + ") ";
+    code = code + "call void @ui_element(ptr %c, i32 %owner, i32 " + id + ", i32 " + this.parentId(p, i) + ", i32 " + this.sym.id(kind) + ", ptr " + text + ", ptr " + attr + ", i32 " + event + ") ";
+    if (n.role == UiRole.TextInput) {
+      if (p.htmlPart(i).name == "textarea") {
+        code = code + "call void @ui_multiline(ptr %c, i32 " + this.sym.id(binding) + ") ";
+      }
+    }
+    return code;
   }
 
   inLoop(p: ViewPlan, i: int): boolean {

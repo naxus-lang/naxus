@@ -17,6 +17,7 @@ typedef struct {
 @property NXLayout layout;
 @property(strong) NSMutableDictionary<NSString *, NSNumber *> *style;
 @property int owner, event, kind;
+@property(strong) NSNumber *editorSlot;
 @property int64_t parentIndex;
 @property NSInteger ordinal;
 @property(strong) NSNumber *generation;
@@ -88,6 +89,12 @@ void ui_element(NXTree *s, int owner, int index, int parent, int kind,
   p.attribute = attribute;
   p.event = event;
   [s.draft addObject:p];
+}
+
+// A multiline field is a text input for layout, focus and event dispatch.
+// Only the resolved value slot may join panes, never the displayed text.
+void ui_multiline(NXTree *tree, int slot) {
+  tree.draft.lastObject.editorSlot = @(slot);
 }
 
 // Fixed selectors are matched in the compiler. Fold their declarations in
@@ -226,6 +233,7 @@ void ui_rows(NXTree *s, int owner, int index, NSArray *rows, int key,
     node.generation = d.generation;
     node.kind = d.kind;
     node.event = d.event;
+    node.editorSlot = d.editorSlot;
     node.text = d.text;
     node.style = d.style;
     if (d.attribute && ![node.attribute isEqual:d.attribute])

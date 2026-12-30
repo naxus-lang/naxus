@@ -108,6 +108,16 @@ class App {
     return 0;
   }
 
+  // Keep only labels in the source. Real key material comes from fixture_pair.
+  pemHeader(label: string): string {
+    return "-----BEGIN " + label + "-----";
+  }
+
+  invalidPem(label: string): string {
+    let lf = this.streams.ascii(10);
+    return this.pemHeader(label) + lf + "AAAA" + lf + "-----END " + label + "-----";
+  }
+
   pem(): int {
     let first = fixture_pair(CInt(2048), CInt(0));
     if (first == null) { return 50; }
@@ -129,7 +139,7 @@ class App {
     if (rsa.verifyPem(pub + pub, sig)) { return 58; }
     if (rsa.verifyPem(secret, sig)) { return 59; }
     let lf = this.streams.ascii(10);
-    if (rsa.verifyPem("-----BEGIN PUBLIC KEY-----" + lf + "AAAA" + lf + "-----END PUBLIC KEY-----", sig)) { return 60; }
+    if (rsa.verifyPem(this.invalidPem("PUBLIC KEY"), sig)) { return 60; }
     if (rsa.verifyPem(pub, sig) == false) { return 61; }
     if (rsa.sign(secret) != sig) { return 62; }
     if (rsa.verifyPem(pub + "extra", sig)) { return 63; }
@@ -139,8 +149,8 @@ class App {
     let crlf = this.streams.ascii(13) + lf;
     if (rsa.verifyPem(bare + crlf, sig) == false) { return 66; }
     let traditional = cCopy(fixture_private(second));
-    if (secret.startsWith("-----BEGIN PRIVATE KEY-----") == false) { return 67; }
-    if (traditional.startsWith("-----BEGIN RSA PRIVATE KEY-----") == false) { return 68; }
+    if (secret.startsWith(this.pemHeader("PRIVATE KEY")) == false) { return 67; }
+    if (traditional.startsWith(this.pemHeader("RSA PRIVATE KEY")) == false) { return 68; }
     let prefix = text + this.streams.ascii(0);
     let binary = new Rs256 { text: prefix + "a" };
     let different = new Rs256 { text: prefix + "b" };
@@ -160,8 +170,7 @@ class App {
     if (which == 3) { let ignored = auth.randomUrl(0); return 5.0; }
     if (which == 4) { let ignored = auth.randomUrl(4096); return 6.0; }
     if (which == 5) {
-      let lf = this.streams.ascii(10);
-      let ignored = rsa.sign("-----BEGIN PRIVATE KEY-----" + lf + "AAAA" + lf + "-----END PRIVATE KEY-----");
+      let ignored = rsa.sign(this.invalidPem("PRIVATE KEY"));
       return 7.0;
     }
     if (which == 6) {
@@ -182,8 +191,7 @@ class App {
       return 12.0;
     }
     if (which == 9) {
-      let lf = this.streams.ascii(10);
-      let ignored = rsa.sign("-----BEGIN ENCRYPTED PRIVATE KEY-----" + lf + "AAAA" + lf + "-----END ENCRYPTED PRIVATE KEY-----");
+      let ignored = rsa.sign(this.invalidPem("ENCRYPTED PRIVATE KEY"));
       return 13.0;
     }
     let status = this.vectors();

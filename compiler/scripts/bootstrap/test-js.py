@@ -56,6 +56,9 @@ def verify(sdk, folder):
         return subprocess.run(command, check=True, capture_output=True, timeout=10).stdout
 
     select('native')
+    # Workspace tasks follow the entry file after type and entry were retired.
+    call('--dry', 'build', error='no workspace tasks')
+    entry.write_text('class App { run() { return 0.0; } }')
     assert call('--dry', 'build').strip() == 'demo#build'
     for source, expected in [
         ('return "Hello";', 'Hello\n'),

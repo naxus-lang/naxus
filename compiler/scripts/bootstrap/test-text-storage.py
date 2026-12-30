@@ -125,12 +125,15 @@ def build(sdk, work, *, tracked=True):
     for name, body in methods:
         calls = re.findall(r"call [^ ]+ @([^ (]+)\(", body)
         assert body.count("call ") == len(calls) and "invoke " not in body
-        if name.startswith("BorrowedSlice."):
+        if name.startswith("BorrowedSlice.cut"):
+            assert calls.count("StringStorage.asciiPrefix$.u64.u64") == 1
+            assert calls.count("BorrowedSlice.mixed$.u64.u64.i64.i64.u64") == 2
+            graph[name] = set(calls) - allowed
+        elif name.startswith("BorrowedSlice.mixed"):
             assert set(READERS) <= set(calls) and "naxus_string_dup" not in calls
             # Only seek to the beginning. Measuring the range determines
             # whether a byte copy is safe, even for a literal U+FFFD.
             assert calls.count("nx_view_seek") == calls.count("nx_view_measure") == 1
-            assert calls.count("StringStorage.asciiPrefix$.u64.u64") == 1
             graph[name] = {READERS[c][0] if c in READERS else c for c in calls} - allowed
         elif name.startswith("OwnedSlice."):
             assert calls.count("naxus_string_dup") == 1
@@ -147,9 +150,9 @@ def build(sdk, work, *, tracked=True):
         "StringStorage.largeSlot", "StringStorage.retain", "StringStorage.decrement",
         "StringStorage.bin", "StringStorage.reserve", "StringStorage.shortCopy", "StringStorage.retire",
         "StringStorage.bins", "StringStorage.small", "StringStorage.metadata", "StringStorage.ascii",
-        "OwnedSlice.cut", "BorrowedSlice.cut", "StringPositions.advance", "StringPositions.sliceSize",
+        "OwnedSlice.cut", "BorrowedSlice.cut", "BorrowedSlice.mixed", "StringPositions.advance", "StringPositions.sliceSize",
         "StringPositions.seek", "StringPositions.asciiWidth", "StringPositions.slicePlan", "StringScalar.read",
-        "StringStorage.asciiPrefix", "StringStorage.asciiBlocks",
+        "StringStorage.asciiPrefix", "StringStorage.asciiBlocks", "StringStorage.asciiGroup",
     }, graph
     while graph:
         leaves = {name for name, calls in graph.items() if not calls}

@@ -1,6 +1,6 @@
 import { StringView } from './string-view.nx';
 import { StringStorage } from './string-storage.nx';
-import { nx_copy_bytes, nx_store_byte } from './memory-ffi.nx';
+import { nx_copy_bytes, nx_store_byte, nx_load_byte } from './memory-ffi.nx';
 import { nx_view_seek, nx_view_measure, nx_view_scalar } from './borrowed-ffi.nx';
 
 // The view belongs to the caller for the complete operation. The checked
@@ -14,27 +14,51 @@ class BorrowedSlice {
     if (end < start) { return u64(0); }
     if (u64(end) > this.view.length(view)) { return u64(0); }
     let src = this.view.data(view);
+    if (src == u64(0)) {
+      if (end != 0) { return u64(0); }
+      return this.storage.create(u64(0), u64(0));
+    }
     let scalars = end - start;
     // Every boundary in the ASCII prefix uses identical byte and scalar
     // positions. Never inspect past end bytes until the range is measured.
-    let prefix = this.storage.asciiPrefix(src, u64(end));
+    let prefix = u64(0);
+    if (end >= 8) {
+      prefix = this.storage.asciiPrefix(src, u64(end));
+    } else {
+      for (; prefix < u64(end); ) {
+        if (nx_load_byte(src + prefix) >= u64(128)) { return this.mixed(view, src, start, end, prefix); }
+        prefix = prefix + u64(1);
+      }
+    }
     if (prefix == u64(end)) {
       return this.storage.copy(u64(0), src + u64(start), u64(scalars));
     }
+    return this.mixed(view, src, start, end, prefix);
+  }
+
+  mixed(view: u64, src: u64, start: i64, end: i64, prefix: u64): u64 {
+    let scalars = end - start;
     let first = start;
     if (prefix < u64(start)) {
       first = nx_view_seek(view, start);
       if (first < 0) { return u64(0); }
     }
-    let plan = nx_view_measure(view, first, scalars);
+    // Include the checked ASCII part in the copy but omit it from the
+    // size calculation and the replacement scan.
+    let skip: i64 = 0;
+    if (prefix > u64(start)) { skip = i64(prefix) - start; }
+    let plan = nx_view_measure(view, first + skip, scalars - skip);
     if (plan == -1) { return u64(0); }
-    if (plan >= 0) { return this.storage.copy(u64(0), src + u64(first), u64(plan)); }
-    let result = this.storage.create(u64(0), u64(-1 - plan));
+    if (plan >= 0) { return this.storage.copy(u64(0), src + u64(first), u64(plan + skip)); }
+    let length = -1 - plan + skip;
+    if (length < 0) { return u64(0); }
+    let result = this.storage.create(u64(0), u64(length));
     if (result == u64(0)) { return result; }
-    let dest = this.view.data(result);
+    let output = this.view.data(result);
+    let dest = output;
     let run = first;
-    let pos = first;
-    for (let index = start; index < end; index = index + 1) {
+    let pos = first + skip;
+    for (let index = start + skip; index < end; index = index + 1) {
       let token = nx_view_scalar(view, pos);
       if (token == 65533 * 8 + 1) {
         if (run < pos) {
@@ -46,6 +70,13 @@ class BorrowedSlice {
         nx_store_byte(dest + u64(2), u64(189));
         dest = dest + u64(3);
         run = pos + 1;
+        // The measured suffix is all ASCII when one byte remains per
+        // scalar. Copy that run directly without decoding it again.
+        let remaining = end - index - 1;
+        if (u64(length) - (dest - output) == u64(remaining)) {
+          if (remaining != 0) { nx_copy_bytes(dest, src + u64(run), u64(remaining)); }
+          return result;
+        }
       }
       pos = pos + i64(token & 7);
     }

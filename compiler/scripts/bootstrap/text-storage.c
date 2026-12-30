@@ -166,6 +166,21 @@ static void boundaries(Cut cut) {
     }
     assert(!cut(&source, INT64_MIN, INT64_MAX));
     assert(!cut(&source, INT64_MAX, INT64_MAX));
+    // The borrowed ABI must test for a missing data pointer before a
+    // short byte load as well as before a complete word load.
+    NaxusString missing = {NULL, 64};
+    assert(!cut(&missing, 0, 1));
+    assert(!cut(&missing, 0, 64));
+    NaxusString blank = {NULL, 0};
+    NaxusString *blank_copy = cut(&blank, 0, 0);
+    check(blank_copy, "", 0);
+    text_release(NULL, blank_copy);
+    // The first replacement cannot start a bulk copy: a multibyte
+    // scalar and a second replacement still follow. NUL is a byte.
+    NaxusString mixed = {"xab\xff日\xff\0yz", 11};
+    NaxusString *inside = cut(&mixed, 1, 9);
+    check(inside, "ab�日�\0yz", 14);
+    text_release(NULL, inside);
     NaxusString bad = {"x\xff\xfe" "日\0�\xc0z", 12};
     NaxusString *literal = cut(&bad, 5, 6);
     check(literal, "�", 3);

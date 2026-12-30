@@ -35,16 +35,24 @@ class StringStorage {
 
   // Both the cache and a borrowed slice provide a checked byte limit.
   // Never round a partial word up or read past that limit.
+  asciiGroup(at: u64): u64 {
+    let a = nx_load_word(at) | nx_load_word_at(at, u64(8));
+    let b = nx_load_word_at(at, u64(16)) | nx_load_word_at(at, u64(24));
+    let c = nx_load_word_at(at, u64(32)) | nx_load_word_at(at, u64(40));
+    let d = nx_load_word_at(at, u64(48)) | nx_load_word_at(at, u64(56));
+    return (a | b) | (c | d);
+  }
+
   asciiBlocks(data: u64, length: u64): u64 {
     let mask: i64 = -9187201950435737472;
-    let i = u64(0);
-    for (; length - i >= u64(64); i = i + u64(64)) {
-      let at = data + i;
-      let a = nx_load_word(at) | nx_load_word_at(at, u64(8));
-      let b = nx_load_word_at(at, u64(16)) | nx_load_word_at(at, u64(24));
-      let c = nx_load_word_at(at, u64(32)) | nx_load_word_at(at, u64(40));
-      let d = nx_load_word_at(at, u64(48)) | nx_load_word_at(at, u64(56));
-      if ((((a | b) | (c | d)) & u64(mask)) != u64(0)) { return i; }
+    let limit = data + (length & u64(-128));
+    for (let at = data; at < limit; at = at + u64(128)) {
+      let pair = this.asciiGroup(at) | this.asciiGroup(at + u64(64));
+      if ((pair & u64(mask)) != u64(0)) { return at - data; }
+    }
+    let i = limit - data;
+    if (length - i >= u64(64)) {
+      if ((this.asciiGroup(data + i) & u64(mask)) == u64(0)) { return i + u64(64); }
     }
     return i;
   }

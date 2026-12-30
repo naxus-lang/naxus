@@ -100,7 +100,8 @@ class StringPositions {
     let count: i64 = 0;
     let i: i64 = 0;
     for (; i < scalars; ) {
-      let ascii = this.asciiWidth(text, offset, scalars - i);
+      let ascii = 0;
+      if (scalars - i >= 8) { ascii = this.asciiWidth(text, offset, scalars - i); }
       if (ascii > 0) {
         offset = offset + i64(ascii);
         count = count + i64(ascii);

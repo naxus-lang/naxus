@@ -306,6 +306,23 @@ decorator that restricts it. For a literal entry result,
 of directly injected classes even when the entry makes no calls. Its
 temporary instructions stay separate from the entry result.
 
+For Native synchronous calls, [ScopeDependencies](di/scope-dependencies.nx)
+registers the target of a constructor parameter imported from
+[`@naxus/di/factory`](../../packages/@naxus/di/factory.nx).
+Every `create()` starts a new child. Its constructor can use the producing
+service's scope and the application scope. When a method forwards the fresh
+child, [MethodBoundary](body/method-boundary.nx) adds a borrowed storage
+parameter after overload selection. The caller keeps that storage alive for
+the entire expression, including subsequent receiver calls. On completion
+[BodyEvaluator](body/evaluation/body-evaluator.nx) ends the children in
+reverse creation order, detaching subscriptions before freeing owned objects.
+
+Run `python3 -B compiler/scripts/bootstrap/test-expression-scope.py "$DEST"`
+from the repository root with a self-built SDK. The
+[fixture](../../scripts/bootstrap/fixtures/expression-scope/reader.nx)
+uses ordinary methods and a transaction-local counter. It checks the lifetime
+of the session and the returned rows without opening a database connection.
+
 Resolve constructor-injected methods and match the entry interceptor to an error overload.
 For HTTP and database entries, [Application](application/application.nx) resolves providers and routes in declaration order.
 [ServiceBody](application/service-body.nx) checks handlers and delegates receiver and overload selection to [ServiceCalls](application/service-calls.nx). [Queries](application/queries.nx) resolves SQL projections.

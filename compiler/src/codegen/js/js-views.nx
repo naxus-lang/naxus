@@ -1,5 +1,6 @@
 import { JsScreens } from './js-screens.nx';
 import { JsScalar } from './js-scalar.nx';
+import { JsStyle } from './js-style.nx';
 import { JsPlan } from './js-plan.nx';
 import { JsLive } from './js-live.nx';
 import { NodeKind } from '../../syntax/ast/node-kind.nx';
@@ -370,6 +371,22 @@ class JsViews {
     return nodes + bindings + children;
   }
 
+  // Mark nested hosts even when only an ancestor has a stylesheet. The
+  // scope ends below each child host, including a router outlet.
+  style(plan: ViewPlan, file: int, id: string, lf: string): string {
+    let code = 'c.host.setAttribute("data-nx-view","' + id + '");' + lf;
+    let text = plan.sheetText(file);
+    if (text == "") { return code; }
+    let sheet = new JsStyle { text: text };
+    let css = this.literal.quote(sheet.scope(id));
+    // Use textContent so CSS text cannot become HTML. One sheet per
+    // component type and document, installed before creating any nodes.
+    return code + '{const d=c.host.ownerDocument,k="' + id + '",css=' + css + ';' + lf
+      + 'let s=d.head.querySelector("style[data-nx-sheet=' + id + ']");' + lf
+      + 'if(!s){s=d.createElement("style");s.setAttribute("data-nx-sheet",k);s.textContent=css;d.head.append(s);}' + lf
+      + 'else if(s.textContent!==css)s.textContent=css;}' + lf;
+  }
+
   emit(g: SourceGraph, plan: ViewPlan, values: List<CheckedValue>, live: JsLive, initial: List<string>, lf: string, sites: List<int>, links: JsPlan, stamps: List<string>, chunks: List<string>): string {
     let helpers = "";
     if (g.screens()) {
@@ -382,6 +399,7 @@ class JsViews {
       if (plan.enabled(f)) {
         let factory = "view" + this.id(live.file(f));
         let code = "function " + factory + "(c,inputs,outputs){" + lf;
+        if (plan.hasSheets()) { code = code + this.style(plan, f, factory, lf); }
         if (view.scope >= 0) {
           code = code + "c.scopes={...c.scopes,s" + this.id(live.file(view.scope)) + ":{owner:c}};" + lf;
         }

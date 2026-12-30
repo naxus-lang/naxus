@@ -19,6 +19,18 @@ object ViewPlan {
   projectionCount(): int { return this.projections.length(); }
   projection(i: int): string { return this.projections[i]; }
 
+  // Keep Web CSS separate from the restricted Desktop rule language.
+  private styled: List<int>;
+  private sheets: List<string>;
+  sheet(file: int, text: string): void { this.styled.add(file); this.sheets.add(text); }
+  hasSheets(): boolean { return this.styled.length() > 0; }
+  sheetText(file: int): string {
+    for (let i = 0; i < this.styled.length(); i = i + 1) {
+      if (this.styled[i] == file) { return this.sheets[i]; }
+    }
+    return "";
+  }
+
   private rules: List<CssRule>;
   style(rule: CssRule): void { this.rules.add(rule); }
   ruleCount(): int { return this.rules.length(); }

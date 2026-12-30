@@ -24,6 +24,7 @@ class Watch {
       }
       if (entry.isFile) {
         if (name.endsWith(".html")) { stamp = stamp + path + this.sha.file(path); }
+        if (name.endsWith(".css")) { stamp = stamp + path + this.sha.file(path); }
         if (name.endsWith(".nx")) { stamp = stamp + path + this.sha.file(path); }
         if (name == "naxus.toml") { stamp = stamp + path + this.sha.file(path); }
       }

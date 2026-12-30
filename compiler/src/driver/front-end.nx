@@ -338,7 +338,7 @@ class FrontEnd {
     let renderSource = "";
     let stamps = new List<string> {};
     let result = -1;
-    let views = new ViewPlan { rules: new List<CssRule> {}, projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
+    let views = new ViewPlan { styled: new List<int> {}, sheets: new List<string> {}, rules: new List<CssRule> {}, projections: new List<string> {}, types: new List<ViewType> {}, bindings: new List<ViewBinding> {},
       nodes: new List<UiNode> {}, starts: new List<int> {}, initial: new List<int> {}, placements: new List<int> {}, markup: new List<HtmlPart> {}, web: new List<WebPart> {},
       uses: new List<UiExpression> {}, active: new List<int> {}, root: -1, shell: -1, table: -1, registration: -1,
       outlets: new List<int> {}, pages: new List<RoutePage> {} };

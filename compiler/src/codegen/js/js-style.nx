@@ -1,0 +1,58 @@
+// CSS selectors in an external Web sheet use :host for the mount itself.
+// Leave comments, quoted text, escaped colons and longer names intact.
+object JsStyle {
+  private text: string;
+
+  code(i: int): int {
+    if (i >= this.text.length()) { return -1; }
+    return this.text.codePointAt(i);
+  }
+
+  name(c: int): boolean {
+    if (c >= 97) { if (c <= 122) { return true; } }
+    if (c >= 65) { if (c <= 90) { return true; } }
+    if (c >= 48) { if (c <= 57) { return true; } }
+    if (c == 45) { return true; }
+    if (c == 95) { return true; }
+    if (c == 92) { return true; }
+    return c >= 128;
+  }
+
+  scope(id: string): string {
+    let out = '@scope ([data-nx-view="' + id + '"]) to (:scope [data-nx-view] > *) {';
+    let start = 0;
+    let quote = 0;
+    let comment = false;
+    for (let i = 0; i < this.text.length(); i = i + 1) {
+      let c = this.code(i);
+      if (comment) {
+        if (c == 42) { if (this.code(i + 1) == 47) { comment = false; i = i + 1; } }
+      } else {
+        if (c == 92) { i = i + 1; }
+        else {
+          if (quote != 0) {
+            if (c == quote) { quote = 0; }
+          } else {
+            if (c == 34) { quote = c; }
+            if (c == 39) { quote = c; }
+            if (c == 47) { if (this.code(i + 1) == 42) { comment = true; i = i + 1; } }
+            if (c == 58) {
+              if (i + 5 <= this.text.length()) {
+                if (this.text.substring(i, i + 5) == ":host") {
+                  let next = this.code(i + 5);
+                  if (this.name(next) == false) {
+                    out = out + this.text.substring(start, i) + ":scope";
+                    if (next == 40) { out = out + ":is"; }
+                    start = i + 5;
+                    i = i + 4;
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    return out + this.text.substring(start, this.text.length()) + "}";
+  }
+}

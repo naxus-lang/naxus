@@ -177,7 +177,9 @@ class Templates {
     for (let k = 0; k < paths.length(); k = k + 1) {
       if (this.load(g, plan.item(k).file, paths[k], schema, options, plan) == false) { return false; }
     }
-    if (g.desktop()) {
+    let linked = g.desktop();
+    if (g.screens()) { linked = true; }
+    if (linked) {
       for (let i = 0; i < sheets.length(); i = i + 1) {
         let path = sheets[i];
         if (path != "") {
@@ -187,15 +189,19 @@ class Templates {
             if (options[j] == "/diagnostics") { console.log("source", path); }
           }
           let text = this.files.readText(input);
-          let file = g.attachSource(path, text);
           if (g.tracing()) { console.log("template", path, this.sha.text(text)); }
-          let parser = new CssParser { text: text, pos: 0, error: 0, reason: "" };
-          if (parser.parse(plan, plan.item(i).file, file) == false) {
-            this.diagnostics.error(g, file, parser.location(), parser.message());
-            return false;
-          }
+          if (g.desktop()) {
+            let file = g.attachSource(path, text);
+            let parser = new CssParser { text: text, pos: 0, error: 0, reason: "" };
+            if (parser.parse(plan, plan.item(i).file, file) == false) {
+              this.diagnostics.error(g, file, parser.location(), parser.message());
+              return false;
+            }
+          } else { plan.sheet(plan.item(i).file, text); }
         }
       }
+    }
+    if (g.desktop()) {
       if (this.scopes.check(g, plan) == false) { return false; }
       if (plan.entry() < 0) { this.diagnostics.error(g, 0, 0, "expected mount<Component>()"); return false; }
     }

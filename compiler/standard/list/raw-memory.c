@@ -2,6 +2,7 @@
 // Fixed-size byte copies are LLVM intrinsics, even without optimization.
 // No aliasing or alignment requirement is added to the untyped storage.
 #include "naxus_memory.h"
+#include "naxus_string.h"
 
 _Static_assert(sizeof(uintptr_t) == 8 && sizeof(size_t) == 8, "LP64 storage");
 #define PRIMITIVE __attribute__((always_inline))
@@ -56,10 +57,9 @@ PRIMITIVE int nx_contains_byte(uintptr_t address, uint64_t value, size_t bytes) 
     return memchr((const void *)address, (unsigned char)value, bytes) != NULL;
 }
 // Adapt an explicit byte range to the existing owned-string ABI.
-typedef struct { const char *data; size_t len; } NxTextView;
-extern void *naxus_string_dup(const NxTextView *);
+extern NaxusString *naxus_string_dup(const NaxusString *);
 PRIMITIVE uintptr_t nx_owned_string(uintptr_t address, size_t bytes) {
-    NxTextView text = {(const char *)address, bytes};
+    NaxusString text = {(const char *)address, bytes};
     return (uintptr_t)naxus_string_dup(&text);
 }
 PRIMITIVE void nx_invoke_drop(uintptr_t callback, uintptr_t address) {

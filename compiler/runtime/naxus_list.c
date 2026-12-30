@@ -1,4 +1,5 @@
 #include "naxus_memory.h"
+#include "naxus_string.h"
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -371,12 +372,7 @@ void *naxus_list_ptr_get(void *list, long long index) {
 #endif
 
 #ifndef NAXUS_STANDARD_LIST_ROWS
-typedef struct NaxusString {
-    const char *data;
-    unsigned long len;
-} NaxusString;
-
-extern void *naxus_string_dup(const NaxusString *);
+extern NaxusString *naxus_string_dup(const NaxusString *);
 
 int naxus_list_string_get(void *list, long long index, NaxusString *out) {
     NaxusListString *l = list;

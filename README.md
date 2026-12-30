@@ -34,6 +34,8 @@ python3 -B compiler/scripts/bootstrap/test-workspace.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-public-modules.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-native-values.py "$DEST"
 python3 -B compiler/scripts/bootstrap/test-native-requirements.py "$DEST"
+# @naxus/crypto uses Homebrew openssl@3 on macOS. Add --listen to test the loopback API.
+bash compiler/scripts/bootstrap/test-auth-crypto.sh "$DEST"
 python3 -B compiler/scripts/bootstrap/test-web-screens.py "$DEST"
 # Create a disposable compiler for the historical paired Native/JS fixtures.
 PROBES="$(mktemp -d)/sdk"

@@ -37,11 +37,21 @@ class ObjectFields {
       let target = graph.importedFile(id, dependency);
       if (target < 0) { return this.reject(graph, id, ty.start, "unknown injected class " + dependency); }
       for (let j = 0; j < fields.length(); j = j + 1) {
+        if (fields[j].owner == "factory") {
+          if (fields[j].name == key) { return this.reject(graph, id, token.start, "duplicate injection " + key); }
+        }
         if (fields[j].owner == "injected") {
           if (fields[j].name == key) { return this.reject(graph, id, token.start, "duplicate injection " + key); }
         }
       }
-      fields.add(new Member { owner: "injected", name: key, typeName: "Object:" + dependency, position: target });
+      let binding = "injected";
+      if (graph.isFactory(target)) {
+        target = graph.factoryTarget(id, param.left);
+        if (target < 0) { return this.reject(graph, id, ty.start, "invalid factory target"); }
+        dependency = graph.wordAt(target, graph.declarationRoot(target));
+        binding = "factory";
+      }
+      fields.add(new Member { owner: binding, name: key, typeName: "Object:" + dependency, position: target });
       dependencies.add(fields.length() - 1);
       if (graph.routeCount() > 0) {
         if (graph.jsPackage(target)) {

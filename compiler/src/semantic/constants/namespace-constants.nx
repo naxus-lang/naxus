@@ -43,6 +43,81 @@ class NamespaceConstants {
     return true;
   }
 
+  // Close an existing mapFields descriptor for an ordinary method.
+  // Keep its nominal identity and materialize only the declared scalar slots.
+  element(g: SourceGraph, file: int, value: string, members: List<Member>): string {
+    let root = g.declarationRoot(file);
+    let name = g.wordAt(file, root) + "$string$" + value;
+    for (let k = 0; k < members.length(); k = k + 1) {
+      if (members[k].owner == name) { return name; }
+    }
+    let fields = new List<int> {};
+    for (let p = g.nodeAt(file, root).left; p >= 0; p = g.nodeAt(file, p).left) {
+      let i = g.nodeAt(file, p).right;
+      let item = g.nodeAt(file, i);
+      if (item.kind != NodeKind.Property) { return ""; }
+      if (item.right >= 0) { return ""; }
+      if (g.nodeAt(file, item.left).left >= 0) { return ""; }
+      let ty = g.wordAt(file, item.left);
+      if (ty != "int") { if (ty != "string") { return ""; } }
+      fields.add(i);
+    }
+    if (fields.length() < 1) { return ""; }
+    for (let j = fields.length() - 1; j >= 0; j = j - 1) {
+      let i = fields[j];
+      members.add(new Member { owner: name, name: g.wordAt(file, i),
+        typeName: g.wordAt(file, g.nodeAt(file, i).left), position: fields.length() - 1 - j });
+    }
+    members.add(new Member { owner: "descriptor:element", name: name, typeName: value, position: file });
+    return name;
+  }
+
+  specialize(g: SourceGraph, file: int, index: int, members: List<Member>): boolean {
+    let args = g.nodeAt(file, index).left;
+    let value = g.wordAt(file, g.nodeAt(file, args).right);
+    let target = this.syntax.typeFile(g, file, index, "string", value);
+    if (target < 0) { return false; }
+    if ("|int|string|double|boolean|decimal|i64|".contains("|" + value + "|")) {
+      if (this.element(g, target, value, members) == "") { return false; }
+      return true;
+    }
+    let root = g.declarationRoot(target);
+    let decl = g.nodeAt(target, root);
+    let label = this.syntax.firstOfTwo(g, target, decl.left);
+    if (label < 0) { return false; }
+    let fixed = g.nodeAt(target, label);
+    if (fixed.kind != NodeKind.Property) { return false; }
+    let first = g.wordAt(target, g.nodeAt(target, decl.right).left);
+    if (this.syntax.simple(g, target, fixed.left, first) == false) { return false; }
+    let tail = g.nodeAt(target, decl.left).right;
+    let spread = g.nodeAt(target, tail);
+    if (spread.kind != NodeKind.Spread) { return false; }
+    if (g.wordAt(target, tail) != g.wordAt(target, decl.right)) { return false; }
+    let wrapper = this.syntax.typeFile(g, target, spread.left, first, "_");
+    if (wrapper < 0) { return false; }
+    let row = g.importedFile(file, value);
+    if (row < 0) { return false; }
+    if (g.nodeAt(row, g.declarationRoot(row)).kind != NodeKind.Struct) { return false; }
+    let name = g.wordAt(target, root) + "$string$" + value;
+    let entries = new List<Member> {};
+    entries.add(new Member { owner: name, name: g.wordAt(target, label), typeName: "string", position: 0 });
+    let limit = members.length();
+    for (let i = 0; i < limit; i = i + 1) {
+      let field = members[i];
+      if (field.owner == value) {
+        if (field.name == g.wordAt(target, label)) { return false; }
+        if ("|int|string|double|boolean|decimal|i64|".contains("|" + field.typeName + "|") == false) { return false; }
+        let kind = this.element(g, wrapper, field.typeName, members);
+        if (kind == "") { return false; }
+        entries.add(new Member { owner: name, name: field.name, typeName: kind, position: field.position + 1 });
+      }
+    }
+    if (entries.length() == 1) { return false; }
+    for (let k = 0; k < entries.length(); k = k + 1) { members.add(entries[k]); }
+    members.add(new Member { owner: "descriptor:record", name: name, typeName: value, position: target });
+    return true;
+  }
+
   record(g: SourceGraph, file: int, call: int, path: string, members: List<Member>): boolean {
     let f = this.syntax.namespaceFile(g, file, call);
     if (f < 0) { return false; }

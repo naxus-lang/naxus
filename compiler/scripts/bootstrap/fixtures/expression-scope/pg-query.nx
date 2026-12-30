@@ -1,0 +1,29 @@
+import { Column } from '@naxus/orm/column';
+import { Events } from './events.nx';
+import { PgSession } from './pg-session.nx';
+import { UserRow } from './user-row.nx';
+
+class PgQuery {
+  private state: int;
+  constructor(private session: PgSession, private events: Events) {}
+
+  from(table: string): PgQuery {
+    if (table == "users") { this.state = this.state + 10; }
+    this.events.updated().subscribe(this, x => this.record(x));
+    return this;
+  }
+
+  record(x: int): void { console.log(this.state + x); }
+
+  select(id: Column<string, int>, name: Column<string, string>): PgQuery {
+    this.state = this.state + id._brand * 10 + name._brand;
+    return this;
+  }
+
+  many(): List<UserRow> {
+    let rows = new List<UserRow> {};
+    rows.add(new UserRow { id: this.session.visit(), name: "Ada" });
+    this.events.send(20);
+    return rows;
+  }
+}

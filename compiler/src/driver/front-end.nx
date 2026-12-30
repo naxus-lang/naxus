@@ -163,6 +163,7 @@ class FrontEnd {
           moduleOutput: CheckedModule, command: string, file: string, cursor: int, mode: string, stop: AnalysisStop, initial: int, queries: QueryCache): FrontResult {
     let graph = new SourceGraph {
       webServer: -1, webPackages: "", webFiles: new List<WebFile> {},
+      factoryFile: -1, factoryParents: new List<int> {},
       entryMethod: -1, calls: new List<ResolvedCall> {}, locations: new List<MemberLocation> {},
       publicMembers: new List<PublicMember> {}, directLimits: 0, publications: new List<PublicRoute> {}, checkedBodies: new List<int> {}, injections: new List<int> {},
       methodLimits: new List<int> {}, platformFile: -1, platformRole: "", jsPackages: "", desktopPackages: "", states: new List<int> {}, sdkDirectory: "", httpServer: 0, controllers: new List<int> {}, routes: new List<RouteTarget> {}, guards: new List<RouteGuard> {}, templateOwners: new List<int> {}, activePages: new List<int> {}, ranges: new List<int> {}, probe: -1,
@@ -225,6 +226,7 @@ class FrontEnd {
       return this.finished(1);
     }
     if (loaded == false) { return this.finished(1); }
+    graph.registerFactory(packages);
     if (timed) { console.log("timing load ns " + this.numbers.wideDecimal(this.timer.now() - start)); }
     if (graph.screens()) {
       if (registration != this.sha.text(graph.source(0))) { console.log("Web entry changed during build"); return this.finished(1); }

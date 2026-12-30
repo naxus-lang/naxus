@@ -133,6 +133,75 @@ object BodyEvaluator {
   private stack: ExpressionStack;
   private owner: string;
   private owned: List<ServiceObject>;
+  private pending: List<int>;
+  private pendingCount: int;
+
+  // The expression owns each scope and its fields. The storage is in
+  // the caller, so the producer may return without ending the scope.
+  deferChild(value: int): void {
+    if (this.pendingCount == this.pending.length()) { this.pending.add(value); }
+    else { this.pending[this.pendingCount] = value; }
+    this.pendingCount = this.pendingCount + 1;
+  }
+
+  endChildren(mark: int, out: List<CheckedValue>): void {
+    for (; this.pendingCount > mark;) {
+      this.pendingCount = this.pendingCount - 1;
+      let id = this.pending[this.pendingCount];
+      if (out[id].op == "scope") { this.operators.emit(out, "void", "scope end", id, -1); }
+      else { this.operators.emit(out, "void", "release owned object", id, -1); }
+    }
+  }
+
+  child(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, marker: int, receiver: int,
+      call: int, out: List<CheckedValue>): int {
+    let info = members[marker];
+    let kind = "Scope:" + info.typeName;
+    let slot = call;
+    if (call < 0) { slot = this.operators.emit(out, kind, "scope", 0, -1); }
+    let method = out[slot];
+    if (call >= 0) {
+      // Insert the allocation after evaluation of explicit arguments.
+      out[slot] = new CheckedValue { binary: method.binary, typeName: kind, op: "scope", left: 0, right: -1 };
+    }
+    let address = this.operators.emit(out, out[receiver].typeName, "object address", slot, info.position);
+    this.operators.emit(out, out[receiver].typeName, "store", address, receiver);
+    if (this.owned.length() > 0) {
+      let fields = new List<int> {};
+      if (this.serviceFields(nodes, syntax, members, slot, fields, out) == false) { return -1; }
+      for (let i = 0; i < fields.length(); i = i + 1) { this.deferChild(fields[i]); }
+    }
+    this.deferChild(slot);
+    if (call < 0) { return this.operators.emit(out, info.name, "pointer", slot, -1); }
+    let arg = this.operators.emit(out, info.name, "argument", slot, method.right);
+    let symbol = "borrow:" + method.op.substring(7, method.op.length());
+    return this.operators.emit(out, info.name, symbol, receiver, arg);
+  }
+
+  create(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, out: List<CheckedValue>): int {
+    let field = nodes[index].left;
+    if (nodes[field].kind != NodeKind.Field) { return -2; }
+    let base = nodes[field].left;
+    if (syntax.token(nodes[base].token).kind != TokenKind.This) { return -2; }
+    let factory = this.table.member(members, "factory", syntax.word(nodes, field));
+    if (factory < 0) { return -2; }
+    if (nodes[index].right >= 0) { return syntax.fail(nodes, index, "Factory.create takes no arguments"); }
+    let ty = members[factory].typeName;
+    let marker = this.table.member(members, "factory:child", ty);
+    if (marker < 0) { return syntax.fail(nodes, index, "unresolved factory child"); }
+    let hidden = this.scope.lookup("$factory");
+    if (hidden >= 0) {
+      for (let i = this.table.first("factory:return"); i >= 0; i = this.table.next(i)) {
+        if (members[i].owner == "factory:return") {
+          if (members[i].position == index) { return this.operators.emit(out, ty, "pointer", hidden, -1); }
+        }
+      }
+    }
+    let parent = -1;
+    if (this.owner == "") { parent = this.operators.emit(out, "Object:App", "service", -1, -1); }
+    else { parent = this.operators.emit(out, this.owner, "self", -1, -1); }
+    return this.child(nodes, syntax, members, marker, parent, -1, out);
+  }
   private table: MemberTable;
   private state: MethodState;
   private operators: BodyOperators;
@@ -221,9 +290,13 @@ object BodyEvaluator {
         let params = nodes[nodes[index].left].left;
         for (let i = out.length() - 1; i >= first; i = i - 1) {
           if (out[i].op == "parameter") {
-            if (params < 0) { return syntax.fail(nodes, index, "instruction site"); }
-            if (i64(i) == this.probe) { return syntax.fail(nodes, nodes[params].right, "instruction site"); }
-            params = nodes[params].left;
+            if (i == this.scope.lookup("$factory")) {
+              if (i64(i) == this.probe) { return syntax.fail(nodes, index, "instruction site"); }
+            } else {
+              if (params < 0) { return syntax.fail(nodes, index, "instruction site"); }
+              if (i64(i) == this.probe) { return syntax.fail(nodes, nodes[params].right, "instruction site"); }
+              params = nodes[params].left;
+            }
           }
         }
         return syntax.fail(nodes, index, "instruction site");
@@ -268,7 +341,24 @@ object BodyEvaluator {
   }
 
   transfer(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, last: int, result: int, out: List<CheckedValue>): int {
-    return this.state.transfer(last, result, nodes, syntax, this.table, members, this.operators, out);
+    let hidden = -1;
+    if (out[result].typeName.startsWith("Object:")) { hidden = this.scope.lookup("$factory"); }
+    if (hidden >= 0) {
+      let source = result;
+      for (; out[source].op.startsWith("borrow:");) { source = out[source].left; }
+      if (out[source].op == "pointer") {
+        if (out[source].left == hidden) {
+          if (out[result].typeName == this.state.result()) {
+            this.endChildren(0, out);
+            return result;
+          }
+        }
+      }
+      return syntax.fail(nodes, last, "expected fresh factory child");
+    }
+    let value = this.state.transfer(last, result, nodes, syntax, this.table, members, this.operators, out);
+    this.endChildren(0, out);
+    return value;
   }
 
   closeBindings(saved: int, end: int): void {
@@ -294,7 +384,9 @@ object BodyEvaluator {
         }
       }
       let child = this.statements.next(step, walk, this.state, nodes, syntax, this.scope, this.operators, out);
+      let mark = this.pendingCount;
       let value = this.evaluate(nodes, syntax, members, child, out);
+      if (this.pendingCount > mark) { this.endChildren(mark, out); }
       if (child.action == EvaluationAction.Expression) {
         value = this.statements.accept(step, child.index, value, walk, this.state, nodes, syntax,
           this.scope, this.table, members, this.operators, out);
@@ -691,6 +783,10 @@ object BodyEvaluator {
   }
 
   invoke(nodes: List<Node>, syntax: BodySyntax, members: List<Member>, index: int, out: List<CheckedValue>): int {
+    if (syntax.word(nodes, index) == "create") {
+      let child = this.create(nodes, syntax, members, index, out);
+      if (child != -2) { return child; }
+    }
     if (syntax.word(nodes, index) == "abort") {
       let base = nodes[index].left;
       if (nodes[base].kind == NodeKind.Atom) {
@@ -862,6 +958,12 @@ object BodyEvaluator {
       if (argument == false) {
         let result = this.evaluate(nodes, syntax, members, step, out);
         if (result >= 0) {
+          if (out[result].typeName.startsWith("Object:")) {
+            if (out[result].op.startsWith("invoke:")) {
+              let marker = this.table.member(members, "factory:child", out[result].typeName);
+              if (marker >= 0) { return this.child(nodes, syntax, members, marker, target, result, out); }
+            }
+          }
           if (step.action == EvaluationAction.Forward) {
             this.selections.add(new MethodSelection { caller: this.state.method(), site: index,
               receiver: kind, method: members[method].position });
@@ -869,7 +971,17 @@ object BodyEvaluator {
         }
         return result;
       }
-      value = this.evaluate(nodes, syntax, members, step, out);
+      value = -2;
+      if (this.stack.hasConstants()) {
+        if (step.action == EvaluationAction.Expression) {
+          let expected = plan.expected(this.table, members, this.operators, out);
+          if (expected.contains("$string$")) {
+            let constant = new ConstantAccess { index: step.index };
+            value = constant.argument(expected, nodes, syntax, this.scope, this.table, members, this.operators, out);
+          }
+        }
+      }
+      if (value == -2) { value = this.evaluate(nodes, syntax, members, step, out); }
       if (value < 0) { return -1; }
       if (out[value].typeName.startsWith("C:handle:")) {
         let loans = new ForeignLoans { index: index };

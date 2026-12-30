@@ -613,6 +613,17 @@ class Layouts {
           let args = nodes[ty.left];
           let arg = this.bindings.typeName(source, tokens, nodes, args.right);
           let owner = base + "$" + arg;
+          if (args.left >= 0) {
+            owner = "";
+            let first = nodes[args.left];
+            if (first.left < 0) {
+              if (nodes[first.right].left < 0) {
+                if (graph.wordAt(file, first.right) == "string") {
+                  if (nodes[args.right].left < 0) { owner = base + "$string$" + arg; }
+                }
+              }
+            }
+          }
           let seen = false;
           for (let j = limit; j < members.length(); j = j + 1) {
             if (members[j].owner == owner) { seen = true; }
@@ -621,18 +632,25 @@ class Layouts {
             for (let k = 0; k < limit; k = k + 1) {
               let field = members[k];
               if (field.owner == template) {
-                let valid = this.plain(arg);
-                if (this.plainRow(members, arg)) { valid = true; }
-                if (args.left >= 0) { valid = false; }
-                if (nodes[args.right].left >= 0) { valid = false; }
-                let kind = field.typeName;
-                if (kind == "$") { kind = arg; }
-                else { if (this.plain(kind) == false) { valid = false; } }
-                if (valid == false) {
-                  this.diagnostics.error(graph, file, tokens[ty.token].start, "unsupported specialization " + base);
-                  return false;
+                if (args.left >= 0) {
+                  if (this.constants.specialize(graph, file, i, members) == false) {
+                    this.diagnostics.error(graph, file, tokens[ty.token].start, "unsupported specialization " + base);
+                    return false;
+                  }
+                  k = limit;
+                } else {
+                  let valid = this.plain(arg);
+                  if (this.plainRow(members, arg)) { valid = true; }
+                  if (nodes[args.right].left >= 0) { valid = false; }
+                  let kind = field.typeName;
+                  if (kind == "$") { kind = arg; }
+                  else { if (this.plain(kind) == false) { valid = false; } }
+                  if (valid == false) {
+                    this.diagnostics.error(graph, file, tokens[ty.token].start, "unsupported specialization " + base);
+                    return false;
+                  }
+                  members.add(new Member { owner: owner, name: field.name, typeName: kind, position: field.position });
                 }
-                members.add(new Member { owner: owner, name: field.name, typeName: kind, position: field.position });
               }
             }
           }

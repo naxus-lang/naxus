@@ -311,7 +311,14 @@ class Checker {
             }
             let target = this.handlers.target(graph, file, service);
             if (target < 0) { return this.diagnostics.error(graph, file, tokens[param.token].start, "unknown injected class " + service); }
-            fields.add(new Member { owner: "injected", name: key, typeName: "Object:" + service, position: target });
+            let binding = "injected";
+            if (graph.isFactory(target)) {
+              target = graph.factoryTarget(file, param.left);
+              if (target < 0) { return this.diagnostics.error(graph, file, tokens[param.token].start, "invalid factory target"); }
+              service = graph.wordAt(target, graph.declarationRoot(target));
+              binding = "factory";
+            }
+            fields.add(new Member { owner: binding, name: key, typeName: "Object:" + service, position: target });
           }
         }
       }

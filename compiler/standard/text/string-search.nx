@@ -26,25 +26,32 @@ class StringSearch {
     return true;
   }
 
-  // Equal trailing bytes are conclusive only back to a scalar boundary.
+  // A negative width gives the first pair of bytes still to inspect.
   // A continuation byte by itself may belong to an earlier lead byte in
   // just one of the two inputs. Leave both positions unchanged in that case.
   commonTail(text: string, i: i64, key: string, j: i64): i64 {
     for (let width: i64 = 2; width <= 4; width = width + 1) {
       let b = nx_text_byte_at(key, j - width);
-      if (b < 0) { return 0; }
-      if (nx_text_byte_at(text, i - width) != b) { return 0; }
+      if (b < 0) { return i64(0) - width; }
+      if (nx_text_byte_at(text, i - width) != b) { return i64(0) - width; }
       if ((b & 192) != 128) { return width; }
     }
+    // Four trailing continuation bytes guarantee a malformed last byte.
+    return 1;
+  }
+
+  // Return the predicate in the width required by the borrowed ABI.
+  // For an empty key no scalar decoder or cursor is needed.
+  ends(text: string, key: string): i64 {
+    if (nx_text_size(key) == 0) { return 1; }
+    if (this.nonempty(text, key)) { return 1; }
     return 0;
   }
 
-  ends(text: string, key: string): boolean {
-    if (nx_text_size(key) == 0) { return true; }
+  nonempty(text: string, key: string): boolean {
     let i = nx_text_size(text);
     if (i == 0) { return false; }
     let j = nx_text_size(key);
-    // Keep the first mismatch and one-byte match out of the scalar loop.
     let finalByte = nx_text_byte_at(key, j - 1);
     if (finalByte < 128) {
       if (nx_text_byte_at(text, i - 1) != finalByte) { return false; }
@@ -77,7 +84,7 @@ class StringSearch {
       } else {
         let tail = nx_text_byte_at(text, i - 1);
         if (tail < 128) { return false; }
-        let width: i64 = 0;
+        let width: i64 = -2;
         if (last == tail) {
           if (last >= 192) { width = 1; }
           else { width = this.commonTail(text, i, key, j); }
@@ -87,9 +94,9 @@ class StringSearch {
           j = j - width;
         } else {
           // A valid scalar other than U+FFFD has only one encoding.
-          let a = this.scalar.replacementWidth(text, i, tail);
+          let a = this.scalar.replacementWidth(text, i, tail, i64(0) - width);
           if (a == 0) { return false; }
-          let b = this.scalar.replacementWidth(key, j, last);
+          let b = this.scalar.replacementWidth(key, j, last, i64(0) - width);
           if (b == 0) { return false; }
           i = i - a;
           j = j - b;

@@ -221,7 +221,7 @@ def build(sdk, work, *, tracked=True):
 
 def checked_views(sdk, work, *, development=False, packaged=False):
     """Verify archive selection, empty programs and operation-specific callers."""
-    from prefix import DYNAMIC, MODES, run
+    from prefix import DYNAMIC, LOOP, MODES, run
     from prefix_member import ABI, installed
 
     def symbols(obj, flags="-gUj"):
@@ -229,12 +229,24 @@ def checked_views(sdk, work, *, development=False, packaged=False):
 
     calls = {
         "bytes": ("args[0].byteLength() == 7", "naxus_string_bytes"),
+        "suffix": ("args[0].endsWith(args[1])", "naxus_string_ends_with"),
+        "index": ("args[0].indexOf(args[1]) == 1", "naxus_string_index_of"),
+        "contains": ("args[0].contains(args[1])", "naxus_string_index_of"),
         "same": ("args[0] == args[1]", "naxus_string_eq"),
         "different": ("args[0] != args[1]", "naxus_string_eq"),
     }
     dead = {
         "unused": "",
         "unused-bytes": "size(s: string): int { return s.byteLength(); }",
+        "unused-length": "size(s: string): int { return s.length(); }",
+        "unused-point": "point(s: string): int { return s.codePointAt(1); }",
+        "unused-char": "takeChar(s: string): string { return s.charAt(1); }",
+        "unused-offset": "pos(s: string): int { return s.byteOffset(1); }",
+        "unused-scalar": "pos(s: string): int { return s.scalarIndex(1); }",
+        "unused-cut": "cut(s: string): string { return s.substring(0, 1); }",
+        "unused-suffix": 'suffix(s: string): boolean { return s.endsWith("x"); }',
+        "unused-index": 'find(s: string): int { return s.indexOf("x"); }',
+        "unused-contains": 'has(s: string): boolean { return s.contains("x"); }',
         "unused-same": "same(s: string, t: string): boolean { if (s == t) { return true; } return false; }",
         "unused-different": "diff(s: string, t: string): boolean { if (s != t) { return true; } return false; }"
     }
@@ -276,22 +288,35 @@ def checked_views(sdk, work, *, development=False, packaged=False):
             ir = (dest / "main.ll").read_text()
             names = symbols(exe)
             assert "_" + ABI not in names
-            for name in VIEWS:
+            if selected is None:
+                assert "@naxus_string_" not in ir, label
+                assert not any(s.startswith("_naxus_string_") for s in names), label
+            for name in (*VIEWS, "naxus_string_ends_with", "naxus_string_index_of"):
                 assert ("@" + name + "(" in ir) == (name == selected), (label, name)
                 if name in selected_names or selected == name or selected is None:
                     assert names.count("_" + name) == int(name == selected), (label, name)
             return exe
 
+        empty_size = None
         for label, method in dead.items():
             exe = client(label, "class App { " + method + " run() { return 0.0; } }", None)
             assert not run(work, exe)
+            if not method:
+                empty_size = exe.stat().st_size
+            assert exe.stat().st_size == empty_size, label
         for label, (expression, symbol) in calls.items():
             exe = client(label, DYNAMIC.replace("args[0].startsWith(args[1])", expression), symbol)
-            for a, b in (("", ""), ("日𐐀", "日𐐀"), ("日𐐀", "日𐐁"), ("é", "é")):
-                expected = {"bytes": len(a.encode()) == 7, "same": a == b, "different": a != b}
+            for a, b in (("", ""), ("日𐐀", "日𐐀"), ("日𐐀", "日𐐁"), ("é", "é"),
+                         ("𐐀日", "日"), ("𐐀日x", "日")):
+                expected = {"bytes": len(a.encode()) == 7, "same": a == b, "different": a != b,
+                            "suffix": a.endswith(b), "index": a.find(b) == 1, "contains": b in a}
                 assert not run(work, exe, a, b, status=int(not expected[label]))
+        for method, key, symbol in (("endsWith", "本", "naxus_string_ends_with"),
+                                    ("contains", "𐐀", "naxus_string_index_of")):
+            loop = LOOP.replace('startsWith("日𐐀")', f'{method}("{key}")')
+            assert run(work, client("loop-" + method, loop, symbol)) == "7\n"
         label = "packaged" if packaged else "development"
-        print(mode, label, "text members, four unused and three dynamic callers passed")
+        print(mode, label, "text members,", len(dead), "unused,", len(calls), "dynamic and two loop callers passed")
 
 
 def check(sdk, work, *, development=False, from_package=False):

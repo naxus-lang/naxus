@@ -49,6 +49,15 @@ __attribute__((constructor)) static void check_views(void) {
     assert(!verify_views(VIEW("!a\xff" "bcd"), VIEW("a\0bcd")));
     assert(!verify_views(VIEW("\0a\0\0b"), VIEW("\0\0b")));
     assert(!verify_views(VIEW("\x80" "01234567"), VIEW("01234567")));
+    // An eight-byte suffix hit is insufficient to establish a longer match.
+    assert(!verify_views(VIEW("X12345678"), VIEW("Y12345678")));
+    assert(!verify_views(VIEW("01234567X1234567"), VIEW("0123456781234567")));
+    assert(!verify_views(VIEW("x𐐀0123456789abcdef"), VIEW("0123456789abcdef")));
+    assert(!verify_views(VIEW("x𐐀0123456789abcdefg"), VIEW("0123456789abcdefg")));
+    assert(!verify_views(VIEW("1234567\0abcdefgh"), VIEW("1234567\0abcdefgh")));
+    assert(!verify_views(VIEW("𐐀abcdefgh"), VIEW("zabcdefgh")));
+    assert(!verify_views(VIEW("àxàyàzàqà!"), VIEW("à!")));
+    assert(!verify_views(VIEW("\xff" "1\xff" "2\xff" "3\xff" "4\xff" "5"), VIEW("�5")));
     char sequence[] = "A𐐀z";
     for (int i = 1; i <= 4; ++i) {
         for (int byte = 0; byte < 256; ++byte) {

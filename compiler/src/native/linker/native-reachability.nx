@@ -56,13 +56,12 @@ class NativeReachability {
       // Decimal is a separate archive member, including in Debug.
       // Drop unused callers after all methods have been type checked.
       if (values[i].typeName == "decimal") { return true; }
-      // Even an unused string comparison can pull the runtime into an
-      // otherwise empty Debug program. Byte length has its own member.
-      if (values[i].op == "text:bytes") { return true; }
+      // Unused text methods can pull the entire runtime into a Debug
+      // program. Include invariant reads moved out of a loop as well.
+      if (values[i].op.startsWith("text:")) { return true; }
+      if (values[i].op.startsWith("loopRead:text:")) { return true; }
       if (values[i].op == "same") { return true; }
       if (values[i].op == "different") { return true; }
-      if (values[i].op == "text:starts_with") { return true; }
-      if (values[i].op == "loopRead:text:starts_with") { return true; }
       if (values[i].typeName.startsWith("Map:")) { return true; }
       if (values[i].op.startsWith("link-source:")) { return true; }
     }

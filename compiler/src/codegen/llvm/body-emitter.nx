@@ -206,6 +206,8 @@ class BodyEmitter {
     let returnedText = false;
     let textRuntime = false;
     let textPrefix = false;
+    let textSuffix = false;
+    let textIndex = false;
     let byteLoad = false;
     let viewSize = false;
     let wordLoad = false;
@@ -759,6 +761,8 @@ class BodyEmitter {
           if (op == "native:nx_text_word") { wordLoad = true; }
         }
         if (op == "text:starts_with") { textPrefix = true; }
+        if (op == "text:ends_with") { textSuffix = true; }
+        if (op == "text:index_of") { textIndex = true; }
         if (op == "loopRead:map:get") {
           maps = true;
           integerTrap = true;
@@ -766,6 +770,8 @@ class BodyEmitter {
         }
         if (op == "loopRead:map:stored") { maps = true; }
         if (op == "loopRead:text:starts_with") { textPrefix = true; }
+        if (op == "loopRead:text:ends_with") { textSuffix = true; }
+        if (op == "loopRead:text:index_of") { textIndex = true; }
         if (op.startsWith("loopRead:text:")) { textRuntime = true; }
         if (op.startsWith("text:")) {
           textRuntime = true;
@@ -926,6 +932,8 @@ class BodyEmitter {
     if (batchOutput.publish(pending, methods, ordered, workers, timed) == false) { return ""; }
     if (textRuntime) { returnedText = true; header = header + this.runtime.textRuntime(textBytes, textCharAt); }
     if (textPrefix) { header = header + "declare i64 @naxus_string_starts_with(ptr, ptr) "; }
+    if (textSuffix) { header = header + "declare i64 @naxus_string_ends_with(ptr, ptr) "; }
+    if (textIndex) { header = header + "declare i64 @naxus_string_index_of(ptr, ptr) "; }
     if (byteLoad) { header = header + this.runtime.byteLoad(); }
     if (viewSize) { header = header + this.runtime.viewSize(); }
     if (wordLoad) { header = header + this.runtime.wordLoad(); }

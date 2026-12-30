@@ -1,0 +1,128 @@
+import { Process } from '@naxus/process/process';
+import { Environment } from '@naxus/process/environment';
+import { WebPort } from './web-port.nx';
+import { HostScripts } from './host-scripts.nx';
+import { WebRoutes } from './web-routes.nx';
+import { WebSnapshot } from './web-snapshot.nx';
+import { LoopbackRequest } from './loopback-request.nx';
+import { HttpText } from './http-text.nx';
+import { nx_sys_web_store, nx_sys_web_select, nx_sys_web_text, nx_sys_web_field, nx_sys_web_append,
+         nx_sys_web_reply } from './delivery-ffi.nx';
+
+class WebDelivery {
+  constructor(private process: Process, private environment: Environment, private port: WebPort,
+              private snapshot: WebSnapshot, private routes: WebRoutes, private text: HttpText,
+              private api: LoopbackRequest, private scripts: HostScripts) {}
+
+  resolve(fallback: int): int {
+    let exe = this.environment.executable();
+    if (exe == "") { return 0; }
+    // The separate executable outside the assembled set remains a
+    // standalone HTML/CSS listener, even for applications with screens.
+    if (exe.endsWith("/.naxus-web/native") == false) { return this.port.resolve(fallback); }
+    let args = this.process.args();
+    let port = fallback;
+    let explicit = false;
+    let api = 0;
+    for (let i = 0; i < args.length(); i = i + 2) {
+      if (i + 1 >= args.length()) { return 0; }
+      let number = this.text.number(args[i + 1], 65535);
+      if (number < 1) { return 0; }
+      if (args[i] == "--port") {
+        if (explicit) { return 0; }
+        port = number;
+        explicit = true;
+      } else {
+        if (args[i] != "--api-port") { return 0; }
+        if (api != 0) { return 0; }
+        api = number;
+      }
+    }
+    if (api == port) { return 0; }
+    if (this.snapshot.load(exe.substring(0, exe.length() - 7)) == false) {
+      console.log("inconsistent Web generation");
+      return 0;
+    }
+    let hashes = this.scripts.hashes(nx_sys_web_text("host"));
+    if (hashes.length() > 7500) { return 0; }
+    if (nx_sys_web_store("hashes", hashes) == 0) { return 0; }
+    if (nx_sys_web_store("api", this.text.decimal(api)) == 0) { return 0; }
+    return port;
+  }
+
+  positive(q: string): boolean {
+    if (q == "1") { return true; }
+    if (q.length() < 2) { return false; }
+    if (q.length() > 5) { return false; }
+    if (q.startsWith("1.")) {
+      for (let k = 2; k < q.length(); k = k + 1) { if (q.codePointAt(k) != 48) { return false; } }
+      return true;
+    }
+    if (q.startsWith("0.")) { return this.text.number(q.substring(2, q.length()), 999) > 0; }
+    return false;
+  }
+
+  gzip(): boolean {
+    let values = new List<string> {};
+    this.text.split(nx_sys_web_field("accept-encoding"), 44, values);
+    let wildcard = false;
+    for (let i = 0; i < values.length(); i = i + 1) {
+      let token = this.text.lower(this.text.trim(values[i]));
+      let semi = token.indexOf(";");
+      let accept = true;
+      if (semi >= 0) {
+        let quality = this.text.trim(token.substring(semi + 1, token.length()));
+        token = this.text.trim(token.substring(0, semi));
+        accept = false;
+        if (quality.startsWith("q=")) { accept = this.positive(quality.substring(2, quality.length())); }
+      }
+      if (token == "gzip") { return accept; }
+      if (token == "*") { wildcard = accept; }
+    }
+    return wildcard;
+  }
+
+  asset(key: string): boolean {
+    let media = this.snapshot.mime(key);
+    if (key == "/") { media = "text/html; charset=utf-8"; }
+    if (media == "") { return false; }
+    let compress = media.startsWith("text/");
+    let coding = 0;
+    if (compress) { if (this.gzip()) { coding = 1; } }
+    let size = nx_sys_web_select(key, coding);
+    if (size < 0) { return false; }
+    if (nx_sys_web_append("X-Content-Type-Options", "nosniff") == 0) { return false; }
+    if (nx_sys_web_append("Referrer-Policy", "no-referrer") == 0) { return false; }
+    if (nx_sys_web_append("Cache-Control", "no-store") == 0) { return false; }
+    if (compress) { if (nx_sys_web_append("Vary", "Accept-Encoding") == 0) { return false; } }
+    if (coding == 1) { if (nx_sys_web_append("Content-Encoding", "gzip") == 0) { return false; } }
+    if (media.startsWith("text/html")) {
+      let hashes = "";
+      if (key == "host") { hashes = nx_sys_web_text("hashes"); }
+      let policy = "default-src 'self'; script-src 'self'" + hashes + "; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'none'";
+      if (nx_sys_web_append("Content-Security-Policy", policy) == 0) { return false; }
+      if (nx_sys_web_append("X-Robots-Tag", "noindex, nofollow") == 0) { return false; }
+    }
+    return nx_sys_web_reply(200, "OK", media, size, 1) == 1;
+  }
+
+  deliver(method: string, path: string, query: string, body: string): boolean {
+    let destination = nx_sys_web_text("api");
+    if (destination == "") { return false; }
+    let api = path.startsWith("/api/");
+    if (path == "/api") { api = true; }
+    if (api) {
+      let port = this.text.number(destination, 65535);
+      if (port > 0) { return this.api.forward(port, method, path, query, body); }
+    } else {
+      let read = false;
+      if (method == "GET") { read = true; }
+      if (method == "HEAD") { read = true; }
+      if (read) {
+        if (this.asset(path)) { return true; }
+        if (this.routes.screen(path)) { if (this.asset("host")) { return true; } }
+      }
+    }
+    return nx_sys_web_reply(404, "", "text/plain", 0, 0) == 1;
+  }
+}

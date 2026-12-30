@@ -13,7 +13,8 @@ class WebListener {
   port(g: SourceGraph, value: string, out: List<CheckedValue>): int {
     let fallback = this.config.number(value, 65535);
     if (fallback < 1) { return -1; }
-    let file = g.importedFile(g.listener(), "WebPort");
+    let file = g.importedFile(g.listener(), "WebDelivery");
+    if (file < 0) { file = g.importedFile(g.listener(), "WebPort"); }
     if (file < 0) { return -1; }
     let args = new List<int> {};
     args.add(this.ir.number(out, fallback));
@@ -25,6 +26,27 @@ class WebListener {
   }
 
   files(g: SourceGraph, out: List<CheckedValue>): int {
+    let delivery = g.importedFile(g.listener(), "WebDelivery");
+    if (delivery >= 0) {
+      // The package processes the raw request before the standalone
+      // literal files. No screen, URL, or MIME rules in the emitter.
+      let file = delivery;
+      let row = g.named("HttpRequest");
+      if (row < 0) { return -1; }
+      let input = this.ir.zero(out, "HttpRequest", "request");
+      let args = new List<int> {};
+      args.add(this.ir.two(out, "string", "get", input, this.ir.number(out, this.ir.field(g, row, "body"))));
+      args.add(this.ir.two(out, "string", "get", input, this.ir.number(out, this.ir.field(g, row, "query"))));
+      args.add(this.ir.two(out, "string", "get", input, this.ir.number(out, this.ir.field(g, row, "path"))));
+      args.add(this.ir.two(out, "string", "get", input, this.ir.number(out, this.ir.field(g, row, "method"))));
+      let method = this.body.method(g, file, "deliver", args, out);
+      if (method < 0) { return -1; }
+      let done = this.native.method(g, file, method, args, out);
+      if (out[done].typeName != "boolean") { return -1; }
+      let sent = this.ir.emit(out, "void", "if", done, -1);
+      this.ir.emit(out, "void", "result", done, -1);
+      this.ir.emit(out, "void", "end", sent, -1);
+    }
     if (g.webFileCount() == 0) { return 0; }
     let req = this.ir.zero(out, "HttpRequest", "request");
     let path = this.body.handler(g, out, g.listener(), "path", req);

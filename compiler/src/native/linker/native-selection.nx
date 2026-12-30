@@ -68,6 +68,7 @@ class NativeSelection {
       if (op == "http") { usage.require(NativeFeature.Http); }
       if (op == "web") { usage.require(NativeFeature.Web); }
       if (op == "web-tls") { usage.require(NativeFeature.ServerTls); }
+      if (op.startsWith("native:nx_sys_web_")) { usage.require(NativeFeature.WebDelivery); }
       if (op == "app:ws") { usage.require(NativeFeature.WebSocket); }
       if (op == "app:ws_binary") { usage.require(NativeFeature.WebSocketBinary); }
       if (op == "app:ws_send_bytes") { usage.require(NativeFeature.WebSocketBinary); }

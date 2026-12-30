@@ -81,6 +81,10 @@ The [static Web example](compiler/examples/static-web/) serves HTML and CSS
 from `public/` with a Native executable alone. Run `naxus build --release`
 there and launch `./out/release/static-web`.
 
+For registered screens, start the assembled `./out/release/.naxus-web/native --port 8081`.
+Add `--api-port 19273` to forward `/api` and its descendants to a separate
+Native API on IPv4 loopback. See the [four-package example](https://github.com/naxus-lang/naxus-realworld-example-app/blob/main/README.md#web-と-api-の分離起動).
+
 The [comparison driver](compiler/scripts/bootstrap/build-comparison.py)
 links a private manifest policy into a disposable copy. Historical examples
 with `target`, including [the calculation fixture](compiler/examples/js-calculation/),

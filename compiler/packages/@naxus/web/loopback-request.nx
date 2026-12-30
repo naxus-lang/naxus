@@ -1,0 +1,124 @@
+import { nx_web_now, nx_web_wait_io, nx_web_peer_closed } from '@naxus/http/request-io';
+import { nx_sys_web_connect, nx_sys_web_connected, nx_sys_web_send, nx_sys_web_receive,
+         nx_sys_web_take, nx_sys_web_prefix, nx_sys_web_field, nx_sys_web_append, nx_sys_web_reply } from './delivery-ffi.nx';
+import { LineEnding } from '@naxus/io/line-ending';
+import { HttpText } from './http-text.nx';
+
+// One request, one fixed loopback peer, no redirects or retries. The
+// receiving listener has already validated and dechunked the request.
+class LoopbackRequest {
+  constructor(private text: HttpText, private lines: LineEnding) {}
+
+  field(name: string): string {
+    let value = nx_sys_web_field(name);
+    if (value == "") { return ""; }
+    return name + ": " + value + this.lines.crlf();
+  }
+
+  write(fd: int, data: string, until: i64): boolean {
+    for (let at = 0; at < data.byteLength(); ) {
+      if (nx_web_now() >= until) { return false; }
+      let n = nx_sys_web_send(data, at);
+      if (n < 0) { return false; }
+      if (n == 0) {
+        if (int(nx_web_wait_io(CInt(fd), CInt(2), until)) != 0) { return false; }
+      }
+      at = at + n;
+    }
+    return true;
+  }
+
+  exchange(port: int, header: string, body: string, until: i64): int {
+    let fd = nx_sys_web_connect(port);
+    if (fd < 0) { return -1; }
+    if (int(nx_web_wait_io(CInt(fd), CInt(2), until)) != 0) { return -1; }
+    if (nx_sys_web_connected() != 1) { return -1; }
+    if (this.write(fd, header, until) == false) { return -1; }
+    if (this.write(fd, body, until) == false) { return -1; }
+    for (; nx_web_now() < until; ) {
+      if (int(nx_web_wait_io(CInt(fd), CInt(1), until)) != 0) { return -1; }
+      let size = nx_sys_web_receive(16777216);
+      if (size != -2) { return size; }
+    }
+    return -1;
+  }
+
+  // The Native API emits Content-Length (except 204/304). Validate the
+  // whole frame before committing any fields or body to the browser.
+  response(method: string, size: int): boolean {
+    let crlf = this.lines.crlf();
+    let header = nx_sys_web_prefix(crlf + crlf, 32768);
+    if (header.startsWith("HTTP/1.1 ") == false) { return false; }
+    let rows = new List<string> {};
+    this.text.split(header + crlf, 10, rows);
+    if (rows.length() < 2) { return false; }
+    let status = rows[0];
+    if (status.length() < 14) { return false; }
+    if (status.codePointAt(12) != 32) { return false; }
+    let code = this.text.number(status.substring(9, 12), 599);
+    if (code < 200) { return false; }
+    let reason = status.substring(13, status.length() - 1);
+    if (reason.byteLength() > 31) { return false; }
+    let length = -1;
+    let mime = "";
+    let extra = new List<string> {};
+    for (let j = 1; j < rows.length(); j = j + 1) {
+      let line = rows[j];
+      let pos = line.indexOf(":");
+      if (pos < 1) { return false; }
+      if (line.codePointAt(line.length() - 1) != 13) { return false; }
+      let key = this.text.lower(line.substring(0, pos));
+      let value = this.text.trim(line.substring(pos + 1, line.length() - 1));
+      if (key == "transfer-encoding") { return false; }
+      if (key == "content-length") {
+        if (length != -1) { return false; }
+        length = this.text.number(value, 16777216);
+        if (length < 0) { return false; }
+      }
+      if (key == "content-type") {
+        if (mime != "") { return false; }
+        if (value.byteLength() > 1024) { return false; }
+        mime = value;
+      }
+      if (key == "set-cookie") { extra.add("Set-Cookie"); extra.add(value); }
+      if (key == "location") {
+        if (value.startsWith("/") == false) { return false; }
+        if (value.startsWith("//")) { return false; }
+        if (value.contains("\\")) { return false; }
+        extra.add("Location");
+        extra.add(value);
+      }
+    }
+    let offset = header.byteLength() + 4;
+    let noLength = code == 204;
+    if (code == 304) { noLength = true; }
+    if (noLength != (length == -1)) { return false; }
+    let count = length;
+    if (noLength) { count = 0; }
+    if (method == "HEAD") { count = 0; }
+    if (offset + count != size) { return false; }
+    if (nx_sys_web_take(offset, count) == 0) { return false; }
+    for (let k = 0; k < extra.length(); k = k + 2) {
+      if (nx_sys_web_append(extra[k], extra[k + 1]) == 0) { return false; }
+    }
+    return nx_sys_web_reply(code, reason, mime, length, 1) == 1;
+  }
+
+  forward(port: int, method: string, path: string, query: string, body: string): boolean {
+    let target = path;
+    if (query != "") { target = target + "?" + query; }
+    let end = this.lines.crlf();
+    let header = method + " " + target + " HTTP/1.1" + end
+      + "Host: 127.0.0.1:" + this.text.decimal(port) + end + "Connection: close" + end
+      + this.field("accept") + this.field("content-type") + this.field("origin")
+      + this.field("cookie") + this.field("authorization") + this.field("x-xsrf-token")
+      + this.field("article-version") + this.field("idempotency-key")
+      + "Content-Length: " + this.text.decimal(body.byteLength()) + end + end;
+    let until = nx_web_now() + 5000;
+    let size = this.exchange(port, header, body, until);
+    if (int(nx_web_peer_closed()) != 0) { return true; }
+    if (size >= 0) { if (this.response(method, size)) { return true; } }
+    if (nx_web_now() >= until) { return nx_sys_web_reply(504, "Gateway Timeout", "text/plain", 0, 0) == 1; }
+    return nx_sys_web_reply(502, "Bad Gateway", "text/plain", 0, 0) == 1;
+  }
+}

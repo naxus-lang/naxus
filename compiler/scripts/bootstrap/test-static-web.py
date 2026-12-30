@@ -62,6 +62,9 @@ def link_inputs(app, binary):
         assert name not in "".join(libraries), libraries
     for symbol in ("_nxpq_", "_naxus_kv_", "_nx_sse_", "_nx_ws_", "_nx_io_open_", "_nx_desktop_"):
         assert symbol not in symbols, symbol
+    assembled = (binary.parent / ".naxus-web").exists()
+    assert ("_nx_sys_web_connect" in symbols) == assembled
+    assert ("libz." in "".join(libraries)) == assembled
     # Debug retains unused functions from shared HTTP translation units.
     # Neither profile calls them. Release strips the unused symbols too.
     for symbol in ("nx_app_match", "naxus_http_serve", "nx_app_query"):
@@ -77,9 +80,11 @@ def free_port():
 
 
 @contextmanager
-def listening(binary, cwd, default=None):
+def listening(binary, cwd, default=None, *, api=None):
     port = default or free_port()
     args = [] if default else ["--port", str(port)]
+    if api is not None:
+        args += ["--api-port", str(api)]
     p = subprocess.Popen([binary, *args], cwd=cwd, env={"PATH": ""})
     try:
         for _ in range(150):
@@ -116,7 +121,7 @@ def site(folder):
     return folder
 
 
-def standalone(work, sdk, release):
+def standalone(work, sdk, release, api):
     app = site(work / "site")
     public = app / "public"
     index = (public / "index.html").read_bytes()
@@ -155,13 +160,12 @@ def standalone(work, sdk, release):
             assert first != second
             pair(second, "/", HTML, index)
         pair(first, "/", HTML, index)
-    with HTTP["server"](work / "api", sdk, release, True) as api:
-        pair(api, "/api/text", "text/plain", HTTP["TEXT"])
-        with listening(exe, work) as web:
-            assert web != api
-            pair(web, "/api/text")
-            pair(web, "/", HTML, index)
-        pair(api, "/api/text", "text/plain", HTTP["TEXT"])
+    pair(api, "/api/text", "text/plain", HTTP["TEXT"])
+    with listening(exe, work) as web:
+        assert web != api
+        pair(web, "/api/text")
+        pair(web, "/", HTML, index)
+    pair(api, "/api/text", "text/plain", HTTP["TEXT"])
     with listening(build(app, sdk, release), work) as web:
         pair(web, "/")
         pair(web, "/private.css")
@@ -178,7 +182,7 @@ def standalone(work, sdk, release):
         pair(web, "/css/site.css")
 
 
-def screens(work, sdk, release):
+def screens(work, sdk, release, api):
     app = site(work / "screens")
     (app / "index.html").write_text("<app-root></app-root>")
     src = app / "src"
@@ -232,6 +236,10 @@ class AppRoutes {}
     conflict(numeric, "/article/:id")
     word = numeric.rename(public / "article/help")
     css = (public / "css/site.css").read_bytes()
+    png = bytes.fromhex("89504e470d0a1a0a") + bytes(range(256))
+    (public / "sample.png").write_bytes(png)
+    (public / "favicon.ico").write_bytes(b"\0\0\1\0\xff")
+    (public / "unlisted.js").write_text("PRIVATE")
     binary = build(app, sdk, release, screens=True)
     link_inputs(app, binary)
     screen, = (binary.parent / ".naxus-web/public").glob("screen-*.mjs")
@@ -241,12 +249,30 @@ class AppRoutes {}
         pair(web, "/article/7")
         pair(web, "/main.mjs")
         pair(web, "/" + screen.name)
+    # Run the assembled set separately. The loose executable above must
+    # still have exactly its original, embedded HTML/CSS behavior.
+    delivery = runpy.run_path(str(Path(__file__).with_name("web-delivery.py")))
+    delivery["exercise"](work, binary.parent / ".naxus-web", api, png, css, pair, listening)
     params.write_text("struct Params { id: string; }")
     conflict(word, "/article/:id")
     public.rename(app / "saved")
-    with listening(build(app, sdk, release, screens=True), work) as web:
+    # A more specific non-client page takes precedence over a string
+    # parameter. Serving its actual initial document belongs to rendering.
+    source = table.read_text()
+    table.write_text("import { RenderMode } from '@naxus/router/render-mode';\n" +
+                     source.replace('    { path: ":id",',
+                                    '    { path: "latest", component: Home, render: RenderMode.Server },\n'
+                                    '    { path: ":id",'))
+    loose = build(app, sdk, release, screens=True)
+    with listening(loose, work) as web:
         pair(web, "/")
         pair(web, "/css/site.css")
+    bundle = loose.parent / ".naxus-web"
+    with listening(bundle / "native", work) as web:
+        pair(web, "/article/name", HTML, (bundle / "index.html").read_bytes())
+        pair(web, "/article/latest")
+        pair(web, "/css/site.css")
+    table.write_text(source)
 
     main.write_text(original.replace("@WebApplication()", """import { Home } from './home.nx';
 @WebApplication({ root: Home })"""))
@@ -281,7 +307,8 @@ if __name__ == "__main__":
     for release in (False, True):
         with TemporaryDirectory() as temp:
             work = Path(temp).resolve()
-            standalone(work, sdk, release)
-            screens(work, sdk, release)
+            with HTTP["server"](work / "api", sdk, release, True) as api:
+                standalone(work, sdk, release, api)
+                screens(work, sdk, release, api)
             startup(work, sdk, release)
             print("Release" if release else "Debug", "static Web, request bytes, restart, API, links and routes passed")

@@ -81,6 +81,8 @@ Native の入口で `@WebApplication({ root: Shell, routes: AppRoutes })` のよ
 
 [静的 Web の例](compiler/examples/static-web/) はパッケージ直下の `public/` に置いた HTML と CSS を配信します。開発 SDK で例のディレクトリから `naxus build --release` を実行し、`./out/release/static-web --port 8081` で起動します。`http://127.0.0.1:8081/` を開き、Ctrl+C で停止できます。ファイルを変更したときは再ビルドしてください。実行時にソース一式、JS 実行環境、API、DB は不要です。
 
+画面を登録した場合は `./out/release/.naxus-web/native --port 8081` で配信用の一式を起動します。`--api-port 19273` を追加すると `/api` とその下の要求を、別に起動したループバックの API へ送ります。[4 メンバーの例](https://github.com/naxus-lang/naxus-realworld-example-app/blob/main/README.md#web-と-api-の分離起動)で両方の起動方法を確認できます。
+
 比較試験では、[ルーティングの例](compiler/examples/browser-routing/)で履歴移動と画面の再生成を、[統合例](compiler/examples/site/)で検索語や選択を維持したまま固定文言を更新する動作を確認します。[ブラウザの例](compiler/examples/browser/)を使う `test-browser.py`、`test-dev.py`、`test-debug.py` は Chrome または Chromium をヘッドレスで実行します。必要に応じて環境変数 `CHROME` に実行ファイルを指定してください。開発 SDK で登録した画面を実ブラウザで検証するには `python3 -B compiler/scripts/bootstrap/test-web-screens.py "$DEST" --chrome "$CHROME"` を使います。
 
 `naxus debug` または `naxus debug --headless` で、[ブラウザ操作と通信](https://github.com/naxus-lang/naxus-docs/blob/main/tooling/cli.md#ブラウザ操作と通信)の確認、状態と描画の観測ができます。

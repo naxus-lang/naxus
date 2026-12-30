@@ -1,0 +1,16 @@
+// Private Native buffer and socket operations. Strings returned by the
+// host are borrowed views, copied by the ordinary runtime ABI.
+extern function nx_sys_web_list(base: string): string;
+extern function nx_sys_web_pin(key: string, path: string, digest: string, compress: int): int;
+extern function nx_sys_web_store(key: string, value: string): int;
+extern function nx_sys_web_text(key: string): string;
+extern function nx_sys_web_select(key: string, gzip: int): int;
+extern function nx_sys_web_field(name: string): string;
+extern function nx_sys_web_append(name: string, value: string): int;
+extern function nx_sys_web_reply(code: int, reason: string, media: string, length: int, prepared: int): int;
+extern function nx_sys_web_connect(port: int): int;
+extern function nx_sys_web_connected(): int;
+extern function nx_sys_web_send(data: string, start: int): int;
+extern function nx_sys_web_receive(limit: int): int;
+extern function nx_sys_web_prefix(delimiter: string, limit: int): string;
+extern function nx_sys_web_take(offset: int, count: int): int;

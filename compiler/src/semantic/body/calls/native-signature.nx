@@ -32,6 +32,20 @@ object NativeSignature {
     if (name == "nx_llvm_check") { return this.define("string/string", "int"); }
     if (name == "nx_llvm_emit") { return this.define("string/string/string/string/int", "int"); }
     if (name == "nx_test_hits") { return this.define("int", "int"); }
+    if (name == "nx_sys_web_list") { return this.define("string", "string"); }
+    if (name == "nx_sys_web_pin") { return this.define("string/string/string/int", "int"); }
+    if (name == "nx_sys_web_store") { return this.define("string/string", "int"); }
+    if (name == "nx_sys_web_text") { return this.define("string", "string"); }
+    if (name == "nx_sys_web_select") { return this.define("string/int", "int"); }
+    if (name == "nx_sys_web_field") { return this.define("string", "string"); }
+    if (name == "nx_sys_web_append") { return this.define("string/string", "int"); }
+    if (name == "nx_sys_web_reply") { return this.define("int/string/string/int/int", "int"); }
+    if (name == "nx_sys_web_connect") { return this.define("int", "int"); }
+    if (name == "nx_sys_web_connected") { return this.define("", "int"); }
+    if (name == "nx_sys_web_send") { return this.define("string/int", "int"); }
+    if (name == "nx_sys_web_receive") { return this.define("int", "int"); }
+    if (name == "nx_sys_web_prefix") { return this.define("string/int", "string"); }
+    if (name == "nx_sys_web_take") { return this.define("int/int", "int"); }
     if (name == "nx_test_status") { return this.define("", "double"); }
     if (name == "nx_path_kind") { return this.define("string", "int"); }
     if (name == "nx_sys_child_run") { return this.define("string/string/int", "int"); }

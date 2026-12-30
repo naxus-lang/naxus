@@ -138,6 +138,9 @@ struct Client {
   int redirect;
   size_t field_bytes;
   void *headers;
+#ifdef NX_WEB_DELIVERY
+  Response *output;
+#endif
   char *data;
   size_t size, cap, offset;
 };
@@ -570,13 +573,79 @@ const NaxusString *nx_web_header(const char *key) {
   return naxus_map_get_string(thread->current->headers, &k);
 }
 // Buffer complete fields per request. An abort before reply() drops the
-// entire batch. Location and Set-Cookie are the only supported additions.
+// entire batch.
 static void drop_fields(Client *c) {
   free(c->fields);
   c->fields = NULL;
   c->field_bytes = 0;
   c->redirect = 0;
 }
+
+#ifdef NX_WEB_DELIVERY
+// The SDK supplies the status, representation and extra fields. Reuse the
+// ordinary response storage, HEAD suppression and keep-alive write path.
+Response *nx_web_output(void) {
+  return nx_web_active() ? thread->current->output : NULL;
+}
+const NaxusString *nx_sys_web_field(const NaxusString *name) {
+  static const NaxusString empty = {"", 0};
+  if (!nx_web_output()) return &empty;
+  const NaxusString *v = naxus_map_get_string(thread->current->headers, name);
+  return v ? v : &empty;
+}
+static int field_text(const NaxusString *s, size_t max) {
+  if (s->len > max) return 0;
+  for (size_t i = 0; i < s->len; ++i) {
+    unsigned char b = s->data[i];
+    if (b == 127 || (b < 32 && b != '\t')) return 0;
+  }
+  return 1;
+}
+int64_t nx_sys_web_append(const NaxusString *name, const NaxusString *value) {
+  if (!nx_web_output() || !name->len || name->len > 64 || !field_text(value, 8100)) return 0;
+  for (size_t i = 0; i < name->len; ++i)
+    if (!isalnum((unsigned char)name->data[i]) && name->data[i] != '-') return 0;
+  Client *c = thread->current;
+  char line[8192];
+  int n = snprintf(line, sizeof line, "%.*s: %.*s\r\n", (int)name->len, name->data,
+                   (int)value->len, value->data);
+  return n > 0 && (size_t)n < sizeof line && nx_http_append_field(&c->fields, &c->field_bytes, line, n);
+}
+int64_t nx_sys_web_reply(int64_t status, const NaxusString *reason,
+                         const NaxusString *type, int64_t length, int64_t prepared) {
+  Response *out = nx_web_output();
+  if (!out || out->frame.state != NX_HTTP_RAW || status < 200 || status > 599 ||
+      !field_text(reason, sizeof out->frame.reason - 1) || !field_text(type, 1024))
+    return 0;
+  NxHttpStorage *store = out->frame.storage;
+  if (!prepared) {
+    // If assembly failed after selecting the body or a field, no partial
+    // data (especially a cookie) may survive on the fallback response.
+    drop_fields(thread->current);
+    if (out->body != &store->body) naxus_string_free(out->body);
+    out->body = NULL;
+  }
+  if (length < -1 || (!store->head && (size_t)(length < 0 ? 0 : length) !=
+                                      (out->body ? out->body->len : 0))) return 0;
+  if (type->len && type->len <= sizeof store->media) {
+    memcpy(store->media, type->data, type->len);
+    store->type = (NaxusString){store->media, type->len};
+    out->type = &store->type;
+  } else if (type->len) {
+    extern NaxusString *naxus_string_dup(const NaxusString *);
+    out->type = naxus_string_dup(type);
+    if (!out->type) return 0;
+  }
+  out->status = status;
+  memcpy(out->frame.reason, reason->data, reason->len);
+  out->frame.reason[reason->len] = 0;
+  out->frame.has_length = length >= 0;
+  out->frame.length = length < 0 ? 0 : (size_t)length;
+  out->frame.send_fields = 1;
+  out->frame.state = NX_HTTP_PREPARED;
+  return 1;
+}
+#endif
 
 int nx_web_location(const NaxusString *target) {
   if (!nx_web_active() || !local_path(target, 1)) return 0;
@@ -1010,8 +1079,14 @@ static void handle_request(void) {
                 body = {p + r.header, r.body};
     Request req = {&method, &path, &query, &body, c->headers};
     storage.head = r.head;
+#ifdef NX_WEB_DELIVERY
+    c->output = &out;
+#endif
     if (!s->handle(s->instance, &out, &req))
       code = NX_DISPATCH_FAILED;
+#ifdef NX_WEB_DELIVERY
+    c->output = NULL;
+#endif
     if (c->error)
       code = c->error;
   }

@@ -354,6 +354,12 @@ class Loader {
         let token = tokens[nodes[i].token];
         let spec = source.substring(token.start + 1, token.end - 1);
         let builtin = false;
+        if (spec == "./web-delivery.nx") {
+          if (path == this.availability.directory(graph, packages) + "/@naxus/web/web-server.nx") {
+            // Standalone literal files have no bundle or upstream dependency.
+            if (this.screens.arguments(graph, this.screens.attribute(graph, packages)) == false) { builtin = true; }
+          }
+        }
         if (suite) { if (spec == "@naxus/test") { builtin = true; } }
         if (builtin == false) {
           let names = nodes[i].left;

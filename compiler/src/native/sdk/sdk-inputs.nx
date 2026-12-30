@@ -140,6 +140,10 @@ class SdkInputs {
         }
         plan.add(NativeInputKind.Source, runtime + "service_web.c");
         plan.add(NativeInputKind.Flag, "-DNX_WEB");
+        if (use.has(NativeFeature.WebDelivery)) {
+          plan.add(NativeInputKind.Flag, "-DNX_WEB_DELIVERY");
+          contracts.add("delivery");
+        }
         if (use.has(NativeFeature.Sse)) { contracts.add("sse"); }
         if (use.has(NativeFeature.StreamQueue)) { contracts.add("stream_queue"); }
         if (use.has(NativeFeature.WebSocket)) { contracts.add("ws"); }

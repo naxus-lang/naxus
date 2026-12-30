@@ -50,4 +50,5 @@ enum NativeFeature {
   Desktop;
   Events;
   TextPrefix;
+  WebDelivery;
 }

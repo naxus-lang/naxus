@@ -1,0 +1,107 @@
+import { WebRoutes } from './web-routes.nx';
+import { VerifiedFile } from '@naxus/io/verified-file';
+import { Sha256 } from '@naxus/io/sha256';
+import { LineEnding } from '@naxus/io/line-ending';
+import { HttpText } from './http-text.nx';
+import { nx_sys_web_list, nx_sys_web_pin, nx_sys_web_text } from './delivery-ffi.nx';
+
+// Take one snapshot before opening the listener. We enumerate actual
+// entries, never paths supplied by a request or a receipt.
+class WebSnapshot {
+  constructor(private verified: VerifiedFile, private sha: Sha256, private lines: LineEnding,
+              private text: HttpText, private routes: WebRoutes) {}
+
+  mime(path: string): string {
+    if (path == "host") { return "text/html; charset=utf-8"; }
+    if (path.endsWith(".html")) { return "text/html; charset=utf-8"; }
+    if (path.endsWith(".css")) { return "text/css; charset=utf-8"; }
+    if (path.endsWith(".mjs")) { return "text/javascript; charset=utf-8"; }
+    if (path.endsWith(".png")) { return "image/png"; }
+    if (path == "/favicon.ico") { return "image/x-icon"; }
+    return "";
+  }
+
+  asset(root: string, name: string, digest: string): boolean {
+    let key = name.substring(7, name.length());
+    let mime = this.mime(key);
+    if (mime == "") { return false; }
+    if (key.endsWith(".mjs")) {
+      if (key != "/main.mjs") { if (key != "/screen-" + digest + ".mjs") { return false; } }
+    }
+    let compression = 0;
+    if (mime.startsWith("text/")) { compression = 1; }
+    if (key == "/index.html") { key = "/"; }
+    return nx_sys_web_pin(key, root + name, digest, compression) == 1;
+  }
+
+  table(mode: string, native: string, module: string, mapping: string): boolean {
+    let record = nx_sys_web_text("record");
+    let headers = new List<string> {};
+    let start = 0;
+    for (let i = 0; i < 6; i = i + 1) {
+      let size = record.substring(start, record.length()).indexOf(this.lines.lf());
+      if (size < 0) { return false; }
+      headers.add(record.substring(start, start + size));
+      start = start + size + 1;
+    }
+    if (headers[0] != "web-v1 " + mode) { return false; }
+    if (headers[2] != "native " + native) { return false; }
+    if (headers[3] != "main.mjs " + module) { return false; }
+    if (headers[4] != "map " + mapping) { return false; }
+    let table = record.substring(start, record.length());
+    if (headers[5] != "routes " + this.sha.text(table)) { return false; }
+    return this.routes.prepare(table);
+  }
+
+  load(root: string): boolean {
+    let names = new List<string> {};
+    this.text.split(nx_sys_web_list(root), 10, names);
+    let version = "";
+    let receipt = "";
+    let native = "";
+    let module = "";
+    let mapping = "-";
+    let host = false;
+    let dto = false;
+    for (let j = 0; j < names.length(); j = j + 1) {
+      let name = names[j];
+      if (name == "/.version") {
+        version = this.verified.exact(root + name, 1);
+      } else {
+        let digest = "-";
+        if (name.endsWith("/")) {
+          name = name.substring(0, name.length() - 1);
+        } else {
+          let single = 1;
+          if (name == "/native") { single = 0; }
+          digest = this.verified.exact(root + name, single);
+          if (digest == "") { return false; }
+          if (name == "/native") { native = digest; }
+          if (name == "/dto") { dto = true; }
+          if (name == "/main.mjs.map") { mapping = digest; }
+          if (name == "/web-v1") {
+            if (nx_sys_web_pin("record", root + name, digest, 0) != 1) { return false; }
+          }
+          if (name == "/index.html") {
+            if (nx_sys_web_pin("host", root + name, digest, 1) != 1) { return false; }
+            host = true;
+          }
+          if (name.startsWith("/public/")) {
+            if (this.asset(root, name, digest) == false) { return false; }
+            if (name == "/public/main.mjs") { module = digest; }
+          }
+        }
+        receipt = receipt + digest + " " + name + this.lines.lf();
+      }
+    }
+    if (version == "") { return false; }
+    if (native == "") { return false; }
+    if (module == "") { return false; }
+    if (host == false) { return false; }
+    if (dto == false) { return false; }
+    let mode = "release";
+    if (mapping != "-") { mode = "debug"; }
+    if (version != this.sha.text("web-set-v1 " + mode + this.lines.lf() + receipt)) { return false; }
+    return this.table(mode, native, module, mapping);
+  }
+}

@@ -1,0 +1,72 @@
+// ASCII fields on a bounded HTTP message.
+class HttpText {
+  decimal(value: int): string {
+    let n = value;
+    let digits = "0123456789";
+    let result = "";
+    for (; n > 0; n = n / 10) { result = digits.charAt(n % 10) + result; }
+    if (result == "") { return "0"; }
+    return result;
+  }
+
+  number(text: string, limit: int): int {
+    if (text == "") { return -1; }
+    let n = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      let d = text.codePointAt(i) - 48;
+      if (d < 0) { return -1; }
+      if (d > 9) { return -1; }
+      if (n > (limit - d) / 10) { return -1; }
+      n = n * 10 + d;
+      if (n > limit) { return -1; }
+    }
+    return n;
+  }
+
+  lower(text: string): string {
+    let result = "";
+    let start = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      let b = text.codePointAt(i);
+      if (b >= 65) {
+        if (b <= 90) {
+          result = result + text.substring(start, i) + "abcdefghijklmnopqrstuvwxyz".charAt(b - 65);
+          start = i + 1;
+        }
+      }
+    }
+    return result + text.substring(start, text.length());
+  }
+
+  space(c: int): boolean {
+    if (c == 32) { return true; }
+    return c == 9;
+  }
+
+  trim(text: string): string {
+    let first = 0;
+    let end = text.length();
+    let leading = first < end;
+    for (; leading; ) {
+      leading = this.space(text.codePointAt(first));
+      if (leading) { first = first + 1; leading = first < end; }
+    }
+    let trailing = end > first;
+    for (; trailing; ) {
+      trailing = this.space(text.codePointAt(end - 1));
+      if (trailing) { end = end - 1; trailing = end > first; }
+    }
+    return text.substring(first, end);
+  }
+
+  split(text: string, separator: int, parts: List<string>): void {
+    let start = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) == separator) {
+        parts.add(text.substring(start, i));
+        start = i + 1;
+      }
+    }
+    if (start < text.length()) { parts.add(text.substring(start, text.length())); }
+  }
+}

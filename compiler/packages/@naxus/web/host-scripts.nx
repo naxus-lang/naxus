@@ -1,0 +1,94 @@
+import { Sha256 } from '@naxus/io/sha256';
+import { LineEnding } from '@naxus/io/line-ending';
+
+// Compute CSP hash sources only from the pinned entry document. Do not
+// interpret script text, change module bytes, or grant inline handlers.
+class HostScripts {
+  constructor(private sha: Sha256, private lines: LineEnding) {}
+
+  // Pack three hexadecimal digits into two Base64 digits. SHA-256
+  // leaves one final nibble, followed by two zero bits and one pad.
+  encoded(source: string): string {
+    let hex = this.sha.text(source);
+    if (hex.length() != 64) { return ""; }
+    let digits = "0123456789abcdef";
+    let alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let result = "";
+    for (let i = 0; i < 63; i = i + 3) {
+      let a = digits.indexOf(hex.charAt(i));
+      let b = digits.indexOf(hex.charAt(i + 1));
+      let c = digits.indexOf(hex.charAt(i + 2));
+      result = result + alphabet.charAt(a * 4 + b / 4) + alphabet.charAt(b % 4 * 16 + c);
+    }
+    return " 'sha256-" + result + alphabet.charAt(digits.indexOf(hex.charAt(63)) * 4) + "='";
+  }
+
+  // HTML normalizes CR and CRLF to LF before CSP hashes the text.
+  normalize(text: string): string {
+    let result = "";
+    let start = 0;
+    for (let i = 0; i < text.length(); i = i + 1) {
+      if (text.codePointAt(i) == 13) {
+        result = result + text.substring(start, i) + this.lines.lf();
+        if (i + 1 < text.length()) { if (text.codePointAt(i + 1) == 10) { i = i + 1; } }
+        start = i + 1;
+      }
+    }
+    return result + text.substring(start, text.length());
+  }
+
+  end(tag: string): int {
+    let quote = 0;
+    for (let i = 0; i < tag.length(); i = i + 1) {
+      let c = tag.codePointAt(i);
+      if (quote == 0) {
+        if (c == 62) { return i + 1; }
+        if (c == 34) { quote = c; }
+        if (c == 39) { quote = c; }
+      } else { if (c == quote) { quote = 0; } }
+    }
+    return -1;
+  }
+
+  hashes(html: string): string {
+    let allowed = "";
+    let pos = 0;
+    for (; pos < html.length(); ) {
+      let next = html.substring(pos, html.length()).indexOf("<");
+      if (next < 0) { return allowed; }
+      pos = pos + next + 1;
+      let tag = html.substring(pos, html.length());
+      if (tag.startsWith("!--")) {
+        let comment = tag.indexOf("-->");
+        if (comment < 0) { return allowed; }
+        pos = pos + comment + 3;
+      } else {
+        let end = this.end(tag);
+        if (end < 0) { return allowed; }
+        let open = tag.substring(0, end - 1);
+        let name = open.substring(0, (open + " ").indexOf(" "));
+        pos = pos + end;
+        let raw = false;
+        if (name == "script") { raw = true; }
+        if (name == "style") { raw = true; }
+        if (name == "title") { raw = true; }
+        if (name == "textarea") { raw = true; }
+        if (name == "template") { raw = true; }
+        if (raw) {
+          let close = html.substring(pos, html.length()).indexOf("</" + name + ">");
+          if (close < 0) { return allowed; }
+          if (name == "script") {
+            if (open.contains("src") == false) {
+              if (close > 0) {
+                let hash = this.encoded(this.normalize(html.substring(pos, pos + close)));
+                if (allowed.contains(hash) == false) { allowed = allowed + hash; }
+              }
+            }
+          }
+          pos = pos + close + name.length() + 3;
+        }
+      }
+    }
+    return allowed;
+  }
+}

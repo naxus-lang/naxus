@@ -2,6 +2,7 @@ import { Available, ApplicationKind } from '@naxus/platform';
 import { HttpRequest, HttpResponse, HttpRouter } from '@naxus/http';
 import { WebMedia } from './web-media.nx';
 import { WebPort } from './web-port.nx';
+import { WebDelivery } from './web-delivery.nx';
 
 @Available(ApplicationKind.Web)
 class WebServer {

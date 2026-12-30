@@ -1,0 +1,54 @@
+import { Controller, Post, HttpRequest } from "@naxus/http";
+import { Item } from "./item.nx";
+import { Values } from "./values.nx";
+import { Labels } from "./labels.nx";
+import { Box } from "./box.nx";
+import { Change } from "./change.nx";
+
+@Controller("/json")
+class DemoController {
+  @Post("/flat")
+  flat(req: HttpRequest) {
+    let row = Json.decode<Item>(req.body);
+    if (Json.peekDecodeOk() == false) { return Http.badRequest(Json.peekDecodeError()); }
+    return Http.ok(Json.encode(row));
+  }
+
+  @Post("/input")
+  read(req: HttpRequest) {
+    let row = Json.decodeInput<Item>(req.body, "");
+    if (Json.peekDecodeOk() == false) { return Http.badRequest(Json.peekDecodeError()); }
+    return Http.ok(Json.encode(row));
+  }
+
+  @Post("/labels")
+  labels(req: HttpRequest) {
+    let row = Json.decode<Labels>(req.body);
+    if (Json.peekDecodeOk() == false) { return Http.badRequest(Json.peekDecodeError()); }
+    return Http.ok(Json.encode(row));
+  }
+
+  @Post("/values")
+  values(req: HttpRequest) {
+    let row = Json.decode<Values>(req.body);
+    if (Json.peekDecodeOk() == false) { return Http.badRequest(Json.peekDecodeError()); }
+    if (row.meta == null) { return Http.ok("null"); }
+    let value = row.meta.get("x");
+    if (value == null) { return Http.ok("absent"); }
+    return Http.ok(value);
+  }
+
+  @Post("/box")
+  box(req: HttpRequest) {
+    let row = Json.decodeInput<Box>(req.body, "entry.tags");
+    if (Json.peekDecodeOk() == false) { return Http.badRequest(Json.peekDecodeError()); }
+    return Http.ok(Json.encode(row));
+  }
+
+  @Post("/patch")
+  patch(req: HttpRequest) {
+    let row = Json.decodePatch<Change>(req.body);
+    if (Json.peekDecodeOk() == false) { return Http.badRequest(Json.peekDecodeError()); }
+    return Http.ok(Json.inputState(row.entry, "name"));
+  }
+}

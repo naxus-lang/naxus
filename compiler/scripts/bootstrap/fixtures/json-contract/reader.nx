@@ -1,0 +1,50 @@
+import { HttpClient } from '@naxus/browser/http-client';
+import { Item } from './item.nx';
+import { Name } from "./name.nx";
+import { Labels } from './labels.nx';
+import { Box } from './box.nx';
+import { Change } from './change.nx';
+
+class App {
+  private ticket: int;
+
+  constructor(private http: HttpClient) {}
+
+  done(): void {
+    let t = this.ticket;
+    let raw = this.http.body(t);
+    let kind = this.http.kind(t, 0, "name");
+    console.log(this.http.count(t));
+    console.log(kind);
+    if (kind == "string") { console.log(this.http.text(t, 0, "name")); }
+    let row = Json.decodeStrict<Name>(raw);
+    let error = Json.peekDecodeError();
+    console.log(error);
+    if (error == "") { console.log(row.name); }
+    let arrays = Json.decode<Labels>(raw);
+    let reason = Json.peekDecodeError();
+    console.log(reason);
+    if (reason == "") {
+      console.log(arrays.tags.length());
+      for (let i = 0; i < arrays.tags.length(); i = i + 1) { console.log(arrays.tags[i]); }
+    }
+    let nested = Json.decodeStrict<Box>(raw);
+    let path = Json.peekDecodeError();
+    console.log(path);
+    if (path == "") { console.log(nested.entry.tags.length()); }
+  }
+
+  request(): void { this.ticket = this.http.request("GET", "/rows", "", this.done); }
+
+  run() {
+    let item = new Item { name: '𠮷"文' };
+    console.log(Json.encodeFields<Item>(item));
+    let a = new Labels { tags: new List<string> {} };
+    a.tags.add("初");
+    console.log(Json.encodeEnvelope<Box>(a));
+    let mode = new Item { name: "null" };
+    console.log(Json.encodePatch<Change>(item, mode));
+    this.request();
+    return 0.0;
+  }
+}

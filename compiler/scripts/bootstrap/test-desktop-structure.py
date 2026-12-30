@@ -7,6 +7,12 @@ BUILD = "native/native-build.nx"
 REACH = "native/linker/native-reachability.nx"
 BINDINGS = "codegen/desktop/desktop-bindings.nx"
 UI = "codegen/desktop/desktop-emitter.nx"
+VIEWS = "codegen/desktop/desktop-views.nx"
+INSTANCES = "desktop-core/src/instances.nx"
+STORE = "runtime/naxus_desktop_store.h"
+DELIVERIES = "desktop-core/src/deliveries.nx"
+REQUESTS = "runtime/naxus_desktop_requests.m"
+TREE = "runtime/naxus_ui_tree.h"
 CHECK = "codegen/desktop/desktop-checks.nx"
 METHODS = "semantic/body/object-methods.nx"
 PROJECT = "driver/project-build.nx"
@@ -25,6 +31,9 @@ def check(files):
     assert "this.callbackFor(v, slot" in files[BINDINGS] and "this.format.symbol(target)" in files[BINDINGS], "typed target"
     assert "let nativeRows = graph.desktop();" in files[METHODS], "component layouts"
     assert "this.header.failureSlot()" in files[BINDINGS] and "this.header.disposeError()" in files[BINDINGS], "failure ABI"
+    for path, terms, reason in GUARDS:
+        assert all(term in files[path] for term in terms), reason
+    assert "p.repeated(" not in files[CHECK]
     project = files[PROJECT]
     assert "let ir = this.emitter.configured(values, result, 1, false, ExternalPolicy.Default, true);" in project and 'return ir + " " + bindings;' in project, "native generation"
     assert "this.application(values, result, bindings)" in project, "project bindings"
@@ -39,12 +48,45 @@ def check(files):
         assert "runtime.desktop" not in files[name] and "libnaxus_desktop" not in files[name], "plan bypass"
 
 
+# Independently change the source of each identity. A checked definition
+# may select code, but must never select state, a receiver or a disposal.
+GUARDS = [
+    (CHECK, ["p.placement(k)", "p.base(site.file) + site.index == i", "node.lifetime"], "site"),
+    (VIEWS, ['this.frame(steps[i]) + ", i32 " + id', 'this.frame(step) + ", i32 " + id', 'ptr %track'], "region"),
+    (VIEWS, ['@ui_select(ptr %c, i32 " + owner', '@ui_read(ptr %c, i32 %owner'], "fields"),
+    (VIEWS, ['@ui_bind_output(ptr %c, i32 " + owner + ", i32 %owner', 'step.source'], "output"),
+    (BINDINGS, ['"subscribe", "i32 %owner', '@ui_owner(ptr %c)'], "subscription"),
+    (UI, ["@ui_detach(ptr %c, i32 %owner)", "@ui_prune(ptr %c, ptr @dispose)"], "disposal"),
+    (INSTANCES, ["row.parent == parent", "row.site == site", "row.key == key"], "identity"),
+    (DELIVERIES, ["entry.owner != owner", "entry.generation != generation", "entry.number == number", "this.remove(entries, i);"], "pending request"),
+    (REQUESTS, ["live, generation, _generation, true", "takeRequest, s.deliveries, _number, _owner, generation",
+                "retireRequest, s.deliveries, owner", "r.owner != s.current", "[r.task cancel]"], "transport"),
+    (STORE, ["watch.generation, true", "watch.owner = s.current", "[watch cancel]"], "observer"),
+    (STORE, ["nxSlot(s.current, slot)", "s.current = b.receiver", "s.current = b.owner"], "delivery"),
+    (STORE, ["b.receiverGeneration, true", "b.generation, true", "invalidate, s.owners.rows"], "generation"),
+    (TREE, ["nxSlot(s.current, index)", "nxSlot(receiver, parent)"], "control"),
+]
+
+
 if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("enable assertions")
     files = {str(p.relative_to(SRC)): re.sub(r"//[^\n]*", "", p.read_text())
              for p in SRC.rglob("*.nx") if not p.name.endswith(".test.nx")}
+    for path in (INSTANCES, DELIVERIES, STORE, TREE, REQUESTS):
+        files[path] = (SRC.parent / path).read_text()
     check(files)
+    mutations = 0
+    for path, terms, reason in GUARDS:
+        for term in terms:
+            try:
+                check({**files, path: files[path].replace(term, "definition")})
+            except AssertionError as error:
+                assert str(error) == reason, error
+            else:
+                raise AssertionError(term)
+            mutations += 1
+    print(mutations, "placement, lifetime and dispatch mutations detected")
     for file, old, new, reason in [
         (UI, "@desktop_event(", "@main(", "second entry or method"),
         (UI, "class DesktopEmitter", "class DesktopMethods", "second entry or method"),

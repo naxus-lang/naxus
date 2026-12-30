@@ -178,7 +178,7 @@ def observe(sdk, label, run, *, route="", expected=(), stop="Validate", passes=1
 def fixtures(work):
     for name in ("web", "route", "html", "desktop"):
         root, page = UI["prepare"](work, name)
-        error = {"desktop": "repeated child", "html": "repeated child", "web": "expected string",
+        error = {"desktop": "unsupported desktop binding: attribute", "html": "repeated child", "web": "expected string",
                  "route": "expected fixed router-outlet"}[name]
         bad, token, reason = next(row for row in UI["cases"](name, page.read_text()) if error in row[2])
         outputs = {"web": ["js", "text", "text", "text", "scalar", "scalar", "views", "publish"], "desktop": ["desktop", "native", "body", "llvm"],

@@ -60,23 +60,48 @@ class DesktopBindings {
     let symbol = v[index].op;
     let input = "void";
     if (v[index + 1].op == "parameter") { input = v[index + 1].typeName; }
+    if (input == "string") {
+      // MethodContract emits a parameter and a local slot for each
+      // argument. The next parameter follows both of those instructions.
+      if (v[index + 3].op == "parameter") {
+        if (v[index + 3].typeName != "string") { return false; }
+        if (v[index].typeName != "void") { return false; }
+        // The checker allows a row string and the event string in that order.
+        let code = "define internal ptr @.receive." + this.sym.id(index) + "(ptr %c, ptr %arg) uwtable { " + this.header.failureSlot();
+        code = code + "%a = call ptr @ui_field(ptr %arg, i32 0) %b = call ptr @ui_field(ptr %arg, i32 1) ";
+        code = code + "%first = alloca { ptr, i64 } %second = alloca { ptr, i64 } call void @ui_view(ptr %a, ptr %first) call void @ui_view(ptr %b, ptr %second) ";
+        code = code + "call void @" + this.format.symbol(symbol.substring(7, symbol.length())) + "(ptr %c, ptr %first, ptr %second, ptr %failed) ";
+        code = code + "%bad = load i1, ptr %failed br i1 %bad, label %error, label %ok error: ";
+        if (io) { code = code + this.header.disposeError(); }
+        data.add(code + "call void @ui_cancel(ptr %c) br label %ok ok: ret ptr null } ");
+        return true;
+      }
+    }
     if (this.values.require(v, input, names, data) == false) { return false; }
     if (this.values.require(v, v[index].typeName, names, data) == false) { return false; }
     data.add(this.callback(v, index, symbol.substring(7, symbol.length()), input, v[index].typeName, io));
     return true;
   }
 
-  field(p: ViewPlan, op: string): boolean {
+  field(g: SourceGraph, p: ViewPlan, op: string): boolean {
     if (op.startsWith("static:Object:") == false) { return false; }
-    return this.sym.owner(p, op.substring(7, op.length())) >= 0;
+    return this.sym.definition(g, p, op.substring(7, op.length())) >= 0;
   }
 
-  read(v: List<CheckedValue>, slot: int, kind: string, name: string): string {
+  owned(v: List<CheckedValue>, kind: string, id: string): string {
+    let drop = "define internal void @.view.drop." + id + "(ptr %raw) { " + this.cleanup.dropObject(v, kind, "%raw") + "ret void } ";
+    let code = "define internal ptr @.view.new." + id + "(ptr %c) { " + this.header.failureSlot();
+    code = code + "%raw = call ptr @.view.init." + id + "(ptr %c, ptr %failed) %bad = load i1, ptr %failed br i1 %bad, label %fail, label %ok fail: ";
+    if (this.sym.find(v, "raise") >= 0) { code = code + this.header.disposeError(); }
+    return drop + code + "call void @ui_cancel(ptr %c) ret ptr null ok: %holder = call ptr @ui_own(ptr %raw, ptr @.view.drop." + id + ") ret ptr %holder } ";
+  }
+
+  read(v: List<CheckedValue>, slot: int, kind: string, name: string, source: string): string {
     let ty = this.values.type(kind);
     let out = "";
     if (this.values.ownsRow(v, kind)) { out = ", ptr %out"; }
     let code = "define internal " + ty + " @" + name + "(ptr %c" + out + ", ptr %failed) { ";
-    code = code + "%arg = call ptr @ui_get(ptr %c, i32 " + this.sym.id(slot) + ") " + this.values.read(v, kind);
+    code = code + "%arg = call ptr @ui_" + source + "(ptr %c, i32 " + this.sym.id(slot) + ") " + this.values.read(v, kind);
     if (kind == "string") {
       code = code + "%copy = call ptr @naxus_string_dup(ptr %input) %bad = icmp eq ptr %copy, null store i1 %bad, ptr %failed ret ptr %copy } ";
       return code;
@@ -97,6 +122,7 @@ class DesktopBindings {
       args = args + ", ptr %value";
     }
     let code = "define internal void @" + name + "(ptr %c" + param + ", ptr %failed) { " + body;
+    if (method == "subscribe") { code = code + "%owner = call i32 @ui_owner(ptr %c) "; }
     code = code + "call void @ui_" + method + "(ptr %c, " + args + ") ";
     if (method != "set") { code = code + "%bad = call i1 @ui_cancelled(ptr %c) store i1 %bad, ptr %failed "; }
     return code + "ret void } ";
@@ -104,44 +130,94 @@ class DesktopBindings {
 
   // Replace the checked platform hook before reachability. Its empty
   // source declaration must not become a second implementation.
-  mount(g: SourceGraph, v: List<CheckedValue>): void {
-    let window = this.sym.window(g);
-    for (let i = 0; i < v.length(); i = i + 1) {
-      if (v[i].op == window) {
-        v[i] = this.instruction("double", "invoke:.mount", v[i].left, v[i].right);
+  // Resolve only the Desktop SDK declaration. An application class with
+  // the same spelling keeps its ordinary Native implementation.
+  client(g: SourceGraph): string {
+    for (let i = 0; i < g.size(); i = i + 1) {
+      if (g.uiDeclaration(i, "desktop/http-client")) {
+        return "invoke:" + g.symbol(i, "HttpClient") + ".";
       }
     }
+    return "";
+  }
+
+  mount(g: SourceGraph, p: ViewPlan, v: List<CheckedValue>): boolean {
+    let window = this.sym.window(g);
+    let client = this.client(g);
+    let definition = -1;
+    for (let i = 0; i < v.length(); i = i + 1) {
+      let op = v[i].op;
+      if (op == window) {
+        v[i] = this.instruction("double", "invoke:.mount", v[i].left, v[i].right);
+      }
+      if (op.startsWith("method:")) { definition = this.sym.definition(g, p, op); }
+      if (op == "finish") { definition = -1; }
+      if (client != "") {
+        if (op.startsWith(client)) {
+          if (definition < 0) { return false; }
+          let target = "";
+          if (op == client + "request$.string.string.string") { target = "ui_request"; }
+          if (op == client + "completed$.int") { target = ".completed"; }
+          if (op == client + "cancel$.int") { target = "ui_abort_request"; }
+          if (op == client + "status$.int") { target = "ui_status"; }
+          if (op == client + "body$.int") { target = "ui_body"; }
+          if (target == "") { return false; }
+          let receiver = v[i].left;
+          v[receiver] = this.instruction("void", "self", -1, -1);
+          v[i] = this.instruction(v[i].typeName, "invoke:" + target, receiver, v[i].right);
+        }
+      }
+    }
+    return true;
   }
 
   // Bind only UI fields, selectors, subscriptions and outputs. All other
   // instructions, including calls to injected services, remain native.
-  lower(v: List<CheckedValue>, p: ViewPlan, targets: List<int>, data: List<string>): boolean {
+  lower(g: SourceGraph, v: List<CheckedValue>, p: ViewPlan, targets: List<int>, data: List<string>): boolean {
     let names = new List<string> {};
     let io = this.sym.find(v, "raise") >= 0;
     let count = v.length();
-    let owner = -1;
+    let definition = -1;
     for (let i = 0; i < count; i = i + 1) {
       let x = v[i];
       let op = x.op;
-      if (op.startsWith("method:")) { owner = this.sym.owner(p, op); }
-      if (op == "finish") { owner = -1; }
+      if (op.startsWith("method:")) { definition = this.sym.definition(g, p, op); }
+      if (op == "finish") { definition = -1; }
       let name = ".binding." + this.sym.id(i);
-      if (owner >= 0) {
+      if (definition >= 0) {
         if (op == "load") {
-          if (this.field(p, v[x.left].op)) {
-            if (x.typeName.startsWith("EventEmitter:") == false) {
+          if (this.field(g, p, v[x.left].op)) {
+            if (x.typeName.startsWith("Object:")) {
+              data.add("define internal ptr @" + name + "(ptr %c, ptr %failed) { %raw = call ptr @ui_object(ptr %c, i32 " + this.sym.id(x.left) + ") %bad = icmp eq ptr %raw, null store i1 %bad, ptr %failed ret ptr %raw } ");
+              v[i] = this.instruction(x.typeName, "borrow:" + name, x.left, -1);
+            } else { if (x.typeName.startsWith("EventEmitter:") == false) {
               if (this.values.require(v, x.typeName, names, data) == false) { return false; }
-              data.add(this.read(v, x.left, x.typeName, name));
+              data.add(this.read(v, x.left, x.typeName, name, "get"));
               v[i] = this.instruction(x.typeName, "invoke:" + name, x.left, -1);
-            }
+            } }
           }
         }
         if (op == "store") {
-          if (this.field(p, v[x.left].op)) {
+          if (this.field(g, p, v[x.left].op)) {
             if (this.values.require(v, x.typeName, names, data) == false) { return false; }
             data.add(this.notify(name, x.typeName, "set", "i32 " + this.sym.id(x.left)));
             let arg = this.argument(v, x.right);
             v[i] = this.instruction("void", "invoke:" + name, x.left, arg);
+          }
+        }
+        if (op == "push") {
+          // Push into the snapshot, not the transient native read of a
+          // component list. Local lists retain the ordinary Native ABI.
+          let source = v[x.left];
+          if (source.op.startsWith("invoke:.binding.")) {
+            if (this.field(g, p, v[source.left].op)) {
+              let kind = v[x.right].typeName;
+              if (this.values.require(v, kind, names, data) == false) { return false; }
+              data.add(this.notify(name, kind, "append", "i32 " + this.sym.id(source.left)));
+              v[x.left] = this.instruction("void", "self", -1, -1);
+              let arg = this.argument(v, x.right);
+              v[i] = this.instruction("void", "invoke:" + name, x.left, arg);
+            }
           }
         }
         if (op == "rx:emit") {
@@ -165,11 +241,17 @@ class DesktopBindings {
             if (this.values.require(v, input, names, data) == false) { return false; }
             let cb = this.sym.id(x.right);
             data.add(this.callback(v, x.right, ".observer." + cb, input, "void", io));
-            data.add(this.notify(name, "void", "subscribe", "i32 " + this.sym.id(owner) + ", i32 " + this.sym.id(slot) + ", ptr @.receive." + cb));
+            data.add(this.notify(name, "void", "subscribe", "i32 %owner, i32 " + this.sym.id(slot) + ", ptr @.receive." + cb));
             v[x.left] = this.instruction("void", "self", -1, -1);
             v[end.left] = this.instruction(input, "closure:input", -1, -1);
             v[x.right] = this.instruction("void", "closure:finish", end.left, end.right);
             v[i] = this.instruction("void", "invoke:" + name, x.left, -1);
+          } else {
+            if (selection.startsWith("rx:pipe:")) { return false; }
+            let cb = v[x.right];
+            if (cb.op != "rx:callback") { return false; }
+            if (v[cb.left].typeName != "int") { return false; }
+            v[i] = this.instruction(x.typeName, "rx:subscribe:desktop", x.left, x.right);
           }
         }
         if (op.startsWith("action:")) {
@@ -185,7 +267,7 @@ class DesktopBindings {
         if (sample) {
           let slot = this.sym.find(v, "method:" + op.substring(7, op.length()));
           if (slot < 0) { return false; }
-          data.add(this.read(v, slot, x.typeName, name));
+          data.add(this.read(v, slot, x.typeName, name, "shared"));
           v[x.left] = this.instruction("void", "self", -1, -1);
           v[i] = this.instruction(x.typeName, "invoke:" + name, x.left, -1);
         }
@@ -200,7 +282,7 @@ class DesktopBindings {
     // A component field refers to its current mount, never a process global.
     for (let i = 0; i < count; i = i + 1) {
       let op = v[i].op;
-      if (this.field(p, op)) { v[i] = this.instruction("void", "self", -1, -1); }
+      if (this.field(g, p, op)) { v[i] = this.instruction("void", "self", -1, -1); }
     }
     return true;
   }

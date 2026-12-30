@@ -1,0 +1,124 @@
+import { Instance } from './instance.nx';
+
+// One dense table per window. The root occupies zero. A placement is the
+// absolute ViewPlan index (template base + local index). A loop contributes
+// another level, so equal keys in different parents or loops cannot alias.
+class Instances {
+  empty(): Instance {
+    return new Instance { parent: -1, site: -1, key: 0, definition: -1,
+      generation: 0, seen: 0, order: -1, muted: false };
+  }
+
+  update(row: Instance, generation: i64, seen: i64, order: int, muted: boolean): Instance {
+    return new Instance { parent: row.parent, site: row.site, key: row.key, definition: row.definition,
+      generation: generation, seen: seen, order: order, muted: muted };
+  }
+
+  generation(rows: List<Instance>, id: int): i64 {
+    if (id < 0) { return 0; }
+    if (id >= rows.length()) { return 0; }
+    if (rows[id].generation < 0) { return 0; }
+    return rows[id].generation;
+  }
+
+  attach(rows: List<Instance>, id: int, generation: i64): int {
+    for (; rows.length() <= id;) { rows.add(this.empty()); }
+    let row = rows[id];
+    rows[id] = this.update(row, generation, row.seen, row.order, row.muted);
+    return id;
+  }
+
+  visit(rows: List<Instance>, parent: int, site: int, key: i64, definition: int,
+        epoch: i64, order: int): int {
+    // Most passes keep their preorder. Probe that slot first but always
+    // compare the full identity. A reorder falls back to the same search
+    // without needing a second index or a per-placement allocation.
+    let vacant = -1;
+    let first = order + 1;
+    if (first >= rows.length()) { first = 1; }
+    for (let offset = 0; offset < rows.length() - 1; offset = offset + 1) {
+      let i = first + offset;
+      if (i >= rows.length()) { i = i - rows.length() + 1; }
+      let row = rows[i];
+      if (row.site < 0) {
+        if (vacant < 0) { vacant = i; }
+      } else {
+        if (row.parent == parent) {
+          if (row.site == site) {
+            if (row.key == key) {
+              if (row.seen == epoch) { return -2; }
+              if (row.muted) {
+                rows[i] = this.update(row, row.generation, epoch, row.order, true);
+                return -1;
+              }
+              rows[i] = this.update(row, row.generation, epoch, order, false);
+              return i;
+            }
+          }
+        }
+      }
+    }
+    if (vacant < 0) { vacant = rows.length(); rows.add(this.empty()); }
+    rows[vacant] = new Instance { parent: parent, site: site, key: key,
+      definition: definition, generation: 0, seen: epoch, order: order, muted: false };
+    return vacant;
+  }
+
+  // The optional host detach operation persists across later renders. A
+  // removed branch drops the reservation, including the muted flag.
+  mute(rows: List<Instance>, target: int, muted: boolean): int {
+    for (let i = 1; i < rows.length(); i = i + 1) {
+      let matchTarget = target < 0;
+      if (target == i) { matchTarget = true; }
+      if (matchTarget) {
+        let row = rows[i];
+        if (row.definition >= 0) { rows[i] = this.update(row, row.generation, row.seen, row.order, muted); }
+      }
+    }
+    return target;
+  }
+
+  // Invalidate the complete retiring set before the first user hook runs.
+  invalidate(rows: List<Instance>, epoch: i64): int {
+    let count = 0;
+    for (let i = 1; i < rows.length(); i = i + 1) {
+      let row = rows[i];
+      if (row.site >= 0) {
+        let retire = row.seen != epoch;
+        if (row.muted) { retire = true; }
+        if (retire) {
+          if (row.generation > 0) {
+            rows[i] = this.update(row, -1, row.seen, row.order, row.muted);
+            count = count + 1;
+          } else {
+            if (row.seen != epoch) { rows[i] = this.empty(); }
+          }
+        }
+      }
+    }
+    return count;
+  }
+
+  // Descending preorder of the last completed visit, including reorders.
+  retiring(rows: List<Instance>): int {
+    let last = -1;
+    let order = -1;
+    for (let i = 1; i < rows.length(); i = i + 1) {
+      let row = rows[i];
+      if (row.generation < 0) {
+        if (row.order > order) {
+          last = i;
+          order = row.order;
+        }
+      }
+    }
+    return last;
+  }
+
+  release(rows: List<Instance>, id: int, epoch: i64): int {
+    let definition = rows[id].definition;
+    if (rows[id].seen != epoch) { rows[id] = this.empty(); }
+    else { this.attach(rows, id, 0); }
+    return definition;
+  }
+}

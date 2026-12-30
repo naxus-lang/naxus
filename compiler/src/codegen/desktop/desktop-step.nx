@@ -3,6 +3,10 @@
 struct DesktopStep {
   action: string;
   kind: int;
+  // Nearest enclosing keyed loop and optional row column used as an
+  // input or captured by an output. Both loop references are absolute.
+  region: int;
+  source: int;
   slot: int;
   target: int;
   key: int;

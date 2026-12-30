@@ -41,6 +41,10 @@ def check(files):
     assert "this.resolver.resolveProject(" in files["driver/analysis-input.nx"]
     assert "this.modules.attribute(graph, 0)" in policy
     assert not re.search(r'"(editor|check|project)"', policy.split("  plan(")[1]), "request-specific entry"
+    for name, code in files.items():
+        if name != entry and name.startswith(("cli/", "driver/")):
+            assert not re.search(r'\bnew\s+AnalysisPlan\b|(?<![=!])=\s*AnalysisEntry\.'
+                                 r'|["\'](?:@?Module|\.(?:test|spec)\.nx)["\']', code), "duplicate entry"
     assert front.count("this.policy.plan(") == 1
     assert front.count("this.analysis.load(") == 1
     assert not re.search(r"\b(ModuleBuild|NativeModule|Loader)\b", front)
@@ -54,6 +58,9 @@ def check(files):
     graph = files["source/source-graph.nx"]
     assert "if (this.complete[i] != 1) { return false; }" in graph, "full closure"
     assert "if (graph.resolved() == false) { return this.finished(1); }" in front, "partial reuse"
+    before, after = front.split("if (graph.resolved() == false)")
+    assert not re.search(r'\b(?:inputs|semantic|store)\s*\.\s*(?:save|publish)\s*\(', before), "partial publication"
+    assert not re.search(r'\bqueries\s*\.\s*(?:save|restore)\s*\(', after), "query cache in validation"
     assert not re.search(r"\bsyntax\.(reused|parsed)\(", front), "syntax hits are not validation"
     assert "if (stop == AnalysisStop.Generate)" in front[:front.index("this.inputs.lookup(")]
     application = "this.analysis.application("
@@ -114,6 +121,15 @@ if __name__ == "__main__":
         ("driver/front-end.nx", "if (plan.ssrSource == false)", "if (false)", "output order"),
         ("driver/analysis-policy.nx", "attr = this.modules.attribute(graph, 0);",
          'if (command != "editor") { attr = this.modules.attribute(graph, 0); }', "request-specific entry"),
+        ("cli/editor-cli.nx", "let mode = args[2];",
+         'if (args[1].endsWith(".test.nx")) { return 0; } let mode = args[2];', "duplicate entry"),
+        ("driver/front-end.nx", "if (plan.entry == AnalysisEntry.Module)",
+         'if (command == "editor") { plan.entry = AnalysisEntry.Application; } '
+         'if (plan.entry == AnalysisEntry.Module)', "duplicate entry"),
+        ("driver/front-end.nx", "let status = this.queries.query(",
+         "this.store.publish(image, graph.size(), options); let status = this.queries.query(", "partial publication"),
+        ("driver/front-end.nx", "let bounds = new List<int> {};",
+         "let bounds = new List<int> {}; queries.restore(key, bounds);", "query cache in validation"),
         ("driver/front-end.nx", "if (graph.resolved() == false) { return this.finished(1); }",
          "if (graph.resolved() == false) { return this.finished(0); }", "partial reuse"),
         ("driver/front-end.nx", "if (graph.resolved() == false)",

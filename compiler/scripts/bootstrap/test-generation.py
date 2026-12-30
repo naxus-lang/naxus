@@ -19,6 +19,7 @@ GUARANTEE = runpy.run_path(str(HERE / "test-public-guarantees.py"))
 APPLICATION = runpy.run_path(str(ROOT / "tools/lsp/scripts/test-analysis.py"))
 SDK = runpy.run_path(str(HERE / "test-sdk.py"))
 position, session = UI["position"], UI["session"]
+CONTRACT = runpy.run_path(str(HERE / "analysis_contract.py"))
 
 # Instrument method entries, including the output handoff, not just writes.
 OUTPUT = {
@@ -43,6 +44,9 @@ STAGES = {
     "request": ("driver/front-end", "request"),
     "load": ("analysis/analysis", "load"),
     "plan": ("driver/analysis-policy", "plan"),
+    "declarations": ("analysis/analysis", "declarations"),
+    "application": ("analysis/analysis", "application"),
+    "query": ("analysis/editor", "query"),
     "check": ("analysis/analysis", "check"),
     "library": ("driver/module-check", "check"),
     "methods": ("semantic/body/module-methods", "check"),
@@ -65,6 +69,7 @@ def instrument(seed, top):
         shutil.copy(ROOT / source / "naxus.toml", top / dest)
     (top / "naxus.workspace.toml").write_text('[packages]\ncompiler="naxus-compiler"\ntooling="tooling"\n')
     src = top / "naxus-compiler/src"
+    CONTRACT["instrument"](src)
     for tag, (file, method) in {**OUTPUT, **STAGES}.items():
         path = src / (file + ".nx")
         code = path.read_text()
@@ -123,7 +128,7 @@ def instrument(seed, top):
     return sdk
 
 
-def observe(sdk, label, run, *, route="", expected=()):
+def observe(sdk, label, run, *, route="", expected=(), stop="Validate", passes=1, signatures=None):
     events = sdk.parent / "events"
     events.write_text("")
     result = run()
@@ -131,7 +136,12 @@ def observe(sdk, label, run, *, route="", expected=()):
     pids = {pid for pid, _ in records}
     tags = [tag for _, tag in records]
     count = Counter(tags)
-    assert len(pids) == 1 and count["request"] == count["plan"] == count["load"] == 1, (label, records)
+    assert len(pids) == 1 and count["request"] == 1, (label, records)
+    assert count["plan"] == count["load"] == passes, (label, records)
+    assert count[stop] == passes, (label, records)
+    assert count["partial"] + count["full"] == passes, (label, records)
+    if stop != "Query":
+        assert count["full"] == count["declarations"] == 1, (label, records)
     for entry in ("editor", "worker"):
         assert count[entry] == int(entry == route), (label, tags)
     assert count["read"] > 0 and count["read"] == count["parse"] + count["hit"] + count["image"], (label, tags)
@@ -148,6 +158,11 @@ def observe(sdk, label, run, *, route="", expected=()):
         if "js" in output:
             assert count["js-check"] == count["reach"] == 1, tags
     reads = ("read", "parse", "hit", "image", "template", "compare", "helper")
+    if signatures is not None:
+        # CLI, editor and daemon may reuse different syntax for the same inputs.
+        # Compare the full ordered execution path, including the source reads.
+        signatures.append([t for t in tags if t not in ("editor", "worker", "hit", "parse", "image")])
+        assert signatures[-1] == signatures[0], (label, signatures[0], signatures[-1])
     stages = []
     for tag, group in groupby(t for t in tags if t not in reads):
         size = len(list(group))
@@ -227,6 +242,7 @@ def exercise(sdk, case):
     overlay = root / "overlay"
     cli = sdk / "bin/naxus"
     editor = sdk / "bin/naxus-editor"
+    paths = {good: [], bad: []}
 
     def invoke(binary, args, failed):
         p = subprocess.run([binary, *map(str, args)], cwd=root, capture_output=True, text=True, timeout=60)
@@ -237,7 +253,9 @@ def exercise(sdk, case):
         return rows
 
     def command(args, failed=False, emits=()):
-        rows, _, counts = observe(sdk, name + "/" + args[0], lambda: invoke(cli, args, failed), expected=emits)
+        rows, _, counts = observe(sdk, name + "/" + args[0], lambda: invoke(cli, args, failed),
+                                  expected=emits, stop="Generate" if args[0] == "build" else "Validate",
+                                  signatures=paths[bad if failed else good] if args == ["check"] else None)
         if name == "late" and failed:
             assert counts["html-check"] == counts["js-check"] == 1
         if name.startswith("consumer"):
@@ -280,10 +298,12 @@ def exercise(sdk, case):
                 overlay.write_text(text)
                 args = ["editor", page, "diagnostics", "0"] + ([page, overlay] if dirty else [])
                 label = f"{name}/{mode}/{version}"
-                rows, _, _ = observe(sdk, label + "/editor", lambda: invoke(editor, args, text == bad), route="editor")
+                rows, _, _ = observe(sdk, label + "/editor", lambda: invoke(editor, args, text == bad),
+                                     route="editor", signatures=paths[text])
                 assert rows == (error if text == bad else []), (label, rows)
                 issues, pid, counts = observe(sdk, label + "/lsp", lambda: client.update(
-                    page, version, text, opening=version == 1), route="editor" if mode == "off" else "worker")
+                    page, version, text, opening=version == 1), route="editor" if mode == "off" else "worker",
+                    signatures=paths[text])
                 if version > 1:
                     assert (pid == previous) == (mode != "off"), label
                 previous = pid
@@ -304,6 +324,7 @@ def exercise(sdk, case):
 
 def verify(sdk, work):
     work.mkdir(parents=True, exist_ok=True)
+    CONTRACT["verify"](sdk, work, observe)
     semantics = runpy.run_path(str(HERE / "semantic_diagnostics.py"))
     semantics["verify"](sdk, work, observe)
     for case in fixtures(work):
